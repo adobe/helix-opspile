@@ -940,7 +940,10 @@ the signal. The watch holds on to its own window, since another tab can sign in 
 
 **Job pipeline.** delayed → retried → dead (`consume` in `src/normalizer.js`). Five retries, then a
 record in `dead_jobs`, which `/diag/dead` lists and sends out again. A dead `refile` does not heal by
-itself: a sweep would apply today's rules to every channel.
+itself: a sweep would apply today's rules to every channel. A job D1 turns away as overloaded
+(`overloaded`, src/d1batch.js) waits 30 s to 2 min, spread out, and so does the rest of its batch,
+untried, but a job on its last delivery is tried anyway; at most five batches run at once
+(`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.
 
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet

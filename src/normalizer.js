@@ -21,6 +21,7 @@ import { LABEL_DELAY_SECONDS, labelThread } from './label.js';
 import { VECTORIZE_DELAY_SECONDS, vectorizeThread } from './vectors.js';
 import { linkThread } from './threadlinks.js';
 import { dethread, rethread, RETHREAD_DELAY_SECONDS } from './rethread.js';
+import { overloaded } from './d1batch.js';
 import {
   botIdentity, getChannel, getIdentity, loadRules, toAuthor, updateChannelName,
 } from './lookup.js';
@@ -677,6 +678,13 @@ const exportKey = (keys) => {
   return `export:${all[0]}${all.length > 1 ? ` +${all.length - 1}` : ''}`;
 };
 
+/**
+ * How long a job waits when D1 turned the batch away as overloaded (`overloaded`, src/d1batch.js):
+ * 30 s to 2 min, spread out, so the jobs of the batches it turned away together do not come back
+ * together and overload it again.
+ */
+const overloadDelay = () => 30 + Math.floor(Math.random() * 90);
+
 /** A job's last delivery: the queue retries it five times (`maxRetries`, cloudflare.config.ts). */
 const LAST_ATTEMPT = 6;
 /**
@@ -692,8 +700,16 @@ export const LINK_DELAY_SECONDS = 60;
 export async function consume(batch, baseEnv, meter = null) {
   const cache = {};
   const share = 1 / Math.max(1, batch.messages.length);
+  // D1 turned a job away as overloaded: the rest of the batch waits too (shed).
+  let shed = false;
   for (const msg of batch.messages) {
     const body = msg.body || {};
+    // A job on its last delivery is still tried: shedding it would lose it unrecorded.
+    if (shed && msg.attempts < LAST_ATTEMPT) {
+      msg.retry({ delaySeconds: overloadDelay() });
+      // eslint-disable-next-line no-continue
+      continue;
+    }
     // Counted for the job's thread (src/cogs/meter.js); a raw event names its customer once it
     // is filed (processKey). One invocation is one Workers request, shared by its messages.
     const env = meter ? meter.env(jobSubject(body)) : baseEnv;
@@ -785,12 +801,19 @@ export async function consume(batch, baseEnv, meter = null) {
       console.error(JSON.stringify({ route: 'normalize', key, error: e.message }));
       // Rate limits (Vectorize, Workers AI) back off longer and spread out.
       const limited = /Too Many Requests|429|rate.?limit/i.test(e.message);
+      shed = overloaded(e);
       // A root that cannot be re-threaded still gets its agent, before the job is given up.
       if (body.rethread && body.poke && msg.attempts >= LAST_ATTEMPT) {
         // eslint-disable-next-line no-await-in-loop
         await env.NORMALIZE.send({ agent: body.rethread }).catch(() => {});
       }
-      msg.retry({ delaySeconds: limited ? 60 + Math.floor(Math.random() * 240) : 30 });
+      let delaySeconds = 30;
+      if (shed) {
+        delaySeconds = overloadDelay();
+      } else if (limited) {
+        delaySeconds = 60 + Math.floor(Math.random() * 240);
+      }
+      msg.retry({ delaySeconds });
 
       if (msg.attempts >= LAST_ATTEMPT) {
         // eslint-disable-next-line no-await-in-loop
