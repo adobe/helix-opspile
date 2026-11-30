@@ -241,6 +241,33 @@ describe('personal view', () => {
     assert.equal(same.unreadMentions, 2);
   });
 
+  it('does not count system notices naming me, alone or in a conversation', async () => {
+    const DB = fresh();
+    const at = (m) => `2026-10-21T10:0${m}:00Z`;
+    const post = async (thread, author, minute, namesMe = false) => {
+      const message = await say(DB, {
+        thread, channelId: 'C1', team: 'helix', author, at: at(minute),
+      });
+      if (namesMe) {
+        await recordMentions(DB, { thread, message, at: at(minute) }, [{ person: 1, via: 'id' }]);
+      }
+    };
+    await post('notice', 'system', 1, true); // An entry the inbox never shows.
+    await post('mixed', 'system', 2, true);
+    await post('mixed', 'person', 3); // The notice did not make this a reply to me.
+    await advanceWatermark(DB, 1, 'mixed', at(3), 'open');
+    await post('mixed', 'system', 4, true); // Nor does a notice make a read thread unread.
+    await post('reply', 'system', 5, true);
+    await post('reply', 'person', 6);
+    await post('reply', 'bot', 7, true); // A bot actually mentioning me still counts.
+    await post('reply', 'system', 8, true); // Even in my thread, this is not a second mention.
+    const { threads } = await waitingFor({ DB }, people[0], new Date('2026-10-22T00:00:00Z'));
+    assert.deepEqual(threads.map((t) => [t.thread, t.n]), [['reply', 1]]);
+    const personal = await inbox({ DB }, me, null, { personal: true });
+    assert.deepEqual(personal.threads.map((t) => [t.thread, t.unread, t.unreadMentions,
+      t.unreadForYou]), [['reply', true, 1, 1], ['mixed', false, 0, 0]]);
+  });
+
   it('counts what is new for me as Slack\'s badge does: mentions, and replies in my threads', async () => {
     const DB = fresh();
     const at = (m) => `2026-10-21T10:${String(m).padStart(2, '0')}:00Z`;
