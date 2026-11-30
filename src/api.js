@@ -372,22 +372,8 @@ async function members(env, teams) {
   return results || [];
 }
 
-/**
- * SQL: the thread row `alias` is in the inbox, with `?1` bound to `inboxTeams(…).value`. A
- * team's inbox has its own channels, the channels shared with it and the threads that show a
- * technology it follows (src/follows.js). The personal view has the conversations in the
- * channels the viewer posted or was mentioned in (`me`: the parameter bound to their id), and
- * those that show a technology they follow, whichever team they are filed under, on a team or
- * not; alerts are not in it.
- */
-function inInbox(alias, personal, me) {
-  if (!personal) {
-    return `(${alias}.team = ?1 OR ${sharedWith(alias, '?1')} OR ${followedByTeam(alias, '?1')})`;
-  }
-  // ?1 (the viewer's teams) is not needed here, but is bound: say so, so it stays numbered.
-  return `?1 IS NOT NULL AND ${alias}.kind != 'alert'
-    AND ${inPersonalInbox(alias, me)}`;
-}
+/** SQL: filed under team ?1, shared with it, or followed by it. */
+const inTeamInbox = (t) => `(${t}.team = ?1 OR ${sharedWith(t, '?1')} OR ${followedByTeam(t, '?1')})`;
 
 const rank = (a) => (a ? ATTENTION.indexOf(a) : ATTENTION.length);
 const max = (xs) => xs.filter(Boolean).sort().pop() || null;
@@ -497,6 +483,135 @@ async function unreadElsewhere(env, me) {
   }));
 }
 
+// Both page queries return the same thread columns, including the link to its first message.
+const THREAD_FIELDS = `r.thread, source, org, team, kind,
+      channel_name, title, root_at, last_at, last_author, last_staff, last_text, any_at,
+      messages, imported, root_at IS NOT NULL AS root_known, logical_thread,
+      (SELECT m.permalink FROM messages m WHERE m.thread = r.thread AND m.deleted = 0
+        AND m.permalink IS NOT NULL ORDER BY (m.id = r.root_id) DESC, m.at LIMIT 1) AS permalink`;
+
+// A thread of nothing but system notices adds nothing to its group's totals or activity.
+const hasPost = (t) => `NOT (${t}.kind = 'channel' AND ${t}.last_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM messages m WHERE m.thread = ${t}.thread AND m.author_key IS NOT NULL
+      AND m.deleted = 0))`;
+
+/** One extra group on a paged read supplies the cursor; a targeted read has no next page. */
+function groupPage(groups, { only, size, before }) {
+  const more = !only && groups.length > size;
+  if (more) {
+    groups.pop();
+  }
+  const last = groups.at(-1);
+  return {
+    more,
+    sizes: new Map(groups.map((g) => [g.g, g])),
+    page: { next: more ? `${last.latest}|${last.g}` : null, before },
+  };
+}
+
+/** Separate group and member queries for teams: an alert group can have thousands of members. */
+async function teamPage(db, team, params) {
+  const {
+    only, beforeAt, beforeG, size,
+  } = params;
+  const shown = (t) => `${t}.kind != 'ignore' AND ${hasPost(t)}
+      ${only ? `AND COALESCE(${t}.logical_thread, ${t}.thread) IN (SELECT value FROM json_each(?5))` : ''}`;
+  const sums = `COALESCE(t.logical_thread, t.thread) AS g, COUNT(*) AS n, SUM(t.messages) AS total,
+      MAX(COALESCE(t.last_at, t.any_at)) AS latest`;
+  // A team's inbox: the team's own channels' threads group by group from `threads_inbox`
+  // (migration 0069), which has all this needs, then those of the channels shared with it
+  // (migration 0024), then the other threads that show a technology it follows (migration
+  // 0072). An alert channel files tens of thousands of threads under its team: as one
+  // `team = ? OR <shared channel>`, every one of them was read from the table and sorted.
+  const grouped = `SELECT g, SUM(n) AS n, SUM(total) AS total, MAX(latest) AS latest FROM (
+        SELECT ${sums} FROM threads t WHERE t.team = ?1 AND ${shown('t')}
+          GROUP BY COALESCE(t.logical_thread, t.thread)
+        UNION ALL SELECT ${sums} FROM threads t
+          WHERE t.team != ?1 AND ${sharedWith('t', '?1')} AND ${shown('t')} GROUP BY 1
+        UNION ALL SELECT ${sums} FROM threads t
+          WHERE t.team != ?1 AND NOT ${sharedWith('t', '?1')} AND ${followedByTeam('t', '?1')}
+            AND ${shown('t')} GROUP BY 1)
+      GROUP BY g`;
+  const { results: groups } = await db.prepare(`SELECT g, n, total, latest FROM (${grouped})
+    WHERE ?2 IS NULL OR latest < ?2 OR (latest = ?2 AND g < ?3)
+    ORDER BY latest DESC, g DESC LIMIT ?4`)
+    .bind(
+      team,
+      beforeAt,
+      beforeG,
+      only ? only.length : size + 1,
+      ...(only ? [JSON.stringify(only)] : []),
+    ).all();
+  const paging = groupPage(groups, params);
+  const groupKeys = JSON.stringify([...paging.sizes.keys()]);
+  const { results: threads } = await db.prepare(`WITH g(k) AS (SELECT value FROM json_each(?2)),
+      c(thread) AS (SELECT k FROM g
+        UNION SELECT x.thread FROM g JOIN threads x ON x.thread IN (SELECT y.thread FROM threads y
+          WHERE y.logical_thread = g.k AND ${inTeamInbox('y')} AND y.kind != 'ignore'
+          ORDER BY COALESCE(y.last_at, y.any_at) DESC LIMIT 5))
+    SELECT ${THREAD_FIELDS}
+    FROM (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(t.logical_thread, t.thread)
+          ORDER BY COALESCE(t.last_at, t.any_at) DESC) AS rn
+        FROM c JOIN threads t ON t.thread = c.thread
+        WHERE ${inTeamInbox('t')} AND t.kind != 'ignore'
+          AND COALESCE(t.logical_thread, t.thread) IN g) r
+    WHERE r.rn <= 5 OR r.thread IN g`)
+    .bind(team, groupKeys).all();
+  return { threads, ...paging };
+}
+
+/**
+ * One statement and one visibility check for Personal. Group only visible members, page the
+ * groups, then rank just that page's members. A system-only member cannot put a group on the
+ * page or add to its totals, but can be among its displayed members, as in the team listing.
+ */
+async function personalPage(db, person, params) {
+  const {
+    only, beforeAt, beforeG, size,
+  } = params;
+  // A targeted read starts from the root and logical_thread indexes, then intersects visibility.
+  const targets = only ? `AND t.thread IN (SELECT value FROM json_each(?5) UNION ALL
+      SELECT c.thread FROM threads c WHERE c.logical_thread IN (SELECT value FROM json_each(?5)))
+    AND COALESCE(t.logical_thread, t.thread) IN (SELECT value FROM json_each(?5))` : '';
+  const { results } = await db.prepare(`WITH visible AS MATERIALIZED (
+      SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g, t.messages,
+        COALESCE(t.last_at, t.any_at) AS activity, ${hasPost('t')} AS shown
+      FROM threads t WHERE t.kind NOT IN ('alert', 'ignore') AND ${inPersonalInbox('t', '?1')}
+        ${targets}),
+    pg AS MATERIALIZED (SELECT g, COUNT(*) AS n, SUM(messages) AS total, MAX(activity) AS latest
+      FROM visible WHERE shown GROUP BY g
+      HAVING ?2 IS NULL OR latest < ?2 OR (latest = ?2 AND g < ?3)
+      ORDER BY latest DESC, g DESC LIMIT ?4),
+    ranked AS (SELECT v.thread, v.g, pg.n, pg.total, pg.latest,
+        ROW_NUMBER() OVER (PARTITION BY v.g ORDER BY v.activity DESC) AS rn
+      FROM pg JOIN visible v ON v.g = pg.g)
+    SELECT ${THREAD_FIELDS}, p.n AS group_n, p.total AS group_total, p.latest AS group_latest
+      FROM ranked p JOIN threads r ON r.thread = p.thread
+      WHERE p.rn <= 5 OR p.thread = p.g
+      ORDER BY p.latest DESC, p.g DESC, p.rn`)
+    .bind(
+      person,
+      beforeAt,
+      beforeG,
+      only ? only.length : size + 1,
+      ...(only ? [JSON.stringify(only)] : []),
+    ).all();
+  const groups = new Map();
+  const threads = results.map(({
+    group_n: n, group_total: total, group_latest: latest, ...t
+  }) => {
+    const g = t.logical_thread || t.thread;
+    groups.set(g, {
+      g, n, total, latest,
+    });
+    return t;
+  });
+  const paging = groupPage([...groups.values()], params);
+  const onPage = paging.more
+    ? threads.filter((t) => paging.sizes.has(t.logical_thread || t.thread)) : threads;
+  return { ...paging, threads: onPage };
+}
+
 /**
  * A page of a team's inbox, or with `personal` (and no team) of the viewer's personal view.
  * `before` is the `next` cursor of the previous page (`<latest>|<group>`): the groups whose
@@ -525,70 +640,13 @@ export async function inbox(env, me, team, {
   teamRowsP.catch(() => {});
   membersP.catch(() => {});
   roomsP.catch(() => {});
-  // The latest groups (a re-threaded group counts once), then for each group its first
-  // thread (title, link) and its five most recent members (activity, read state).
-  const shown = (t) => `${t}.kind != 'ignore'
-      -- Threads of nothing but system events ("has joined the channel", a member was added)
-      -- are not shown: no person posted, and no message has an author account (bots do).
-      AND NOT (${t}.kind = 'channel' AND ${t}.last_at IS NULL AND NOT EXISTS (SELECT 1 FROM messages m
-        WHERE m.thread = ${t}.thread AND m.author_key IS NOT NULL AND m.deleted = 0))
-      ${only ? `AND COALESCE(${t}.logical_thread, ${t}.thread) IN (SELECT value FROM json_each(?6))` : ''}`;
-  const sums = `COALESCE(t.logical_thread, t.thread) AS g, COUNT(*) AS n, SUM(t.messages) AS total,
-      MAX(COALESCE(t.last_at, t.any_at)) AS latest`;
-  // A team's inbox: the team's own channels' threads group by group from `threads_inbox`
-  // (migration 0069), which has all this needs, then those of the channels shared with it
-  // (migration 0024), then the other threads that show a technology it follows (migration
-  // 0072). An alert channel files tens of thousands of threads under its team: as one
-  // `team = ? OR <shared channel>`, every one of them was read from the table and sorted.
-  const grouped = personal
-    ? `SELECT ${sums} FROM threads t WHERE ${inInbox('t', personal, '?5')} AND ${shown('t')}
-      GROUP BY g`
-    : `SELECT g, SUM(n) AS n, SUM(total) AS total, MAX(latest) AS latest FROM (
-        SELECT ${sums} FROM threads t WHERE t.team = ?1 AND ${shown('t')}
-          GROUP BY COALESCE(t.logical_thread, t.thread)
-        UNION ALL SELECT ${sums} FROM threads t
-          WHERE t.team != ?1 AND ${sharedWith('t', '?1')} AND ${shown('t')} GROUP BY 1
-        UNION ALL SELECT ${sums} FROM threads t
-          WHERE t.team != ?1 AND NOT ${sharedWith('t', '?1')} AND ${followedByTeam('t', '?1')}
-            AND ${shown('t')} GROUP BY 1)
-      GROUP BY g`;
-  const { results: groups } = await env.DB.prepare(`SELECT g, n, total, latest FROM (${grouped})
-    WHERE ?2 IS NULL OR latest < ?2 OR (latest = ?2 AND g < ?3)
-    ORDER BY latest DESC, g DESC LIMIT ?4`)
-    .bind(...[scope.value, only ? null : beforeAt, beforeG, only ? only.length + 1 : size + 1]
-      .concat(personal || only ? [personal ? me.id : null] : [])
-      .concat(only ? [JSON.stringify(only)] : [])).all();
-  // One more than the page says whether there is another.
-  const more = !only && (groups || []).length > size;
-  if (more) {
-    groups.pop();
-  }
-  const last = (groups || [])[groups.length - 1];
-  const page = { next: more && last ? `${last.latest}|${last.g}` : null, before: before || null };
-  const groupKeys = JSON.stringify((groups || []).map((g) => g.g));
-  // Each group's first thread and its five latest members, these by index (migration 0068): an
-  // alert channel folds thousands of posts into one entry, and ranking every thread of the
-  // inbox to find them was the query D1 spent the most time on.
-  const { results: threads } = await env.DB.prepare(`WITH g(k) AS (SELECT value FROM json_each(?2)),
-      c(thread) AS (SELECT k FROM g
-        UNION SELECT x.thread FROM g JOIN threads x ON x.thread IN (SELECT y.thread FROM threads y
-          WHERE y.logical_thread = g.k AND ${inInbox('y', personal, '?3')} AND y.kind != 'ignore'
-          ORDER BY COALESCE(y.last_at, y.any_at) DESC LIMIT 5))
-    SELECT thread, source, org, team, kind,
-      channel_name, title, root_at, last_at, last_author, last_staff, last_text, any_at,
-      messages, imported,
-      root_at IS NOT NULL AS root_known, logical_thread,
-      (SELECT m.permalink FROM messages m WHERE m.thread = r.thread AND m.deleted = 0
-        AND m.permalink IS NOT NULL ORDER BY (m.id = r.root_id) DESC, m.at LIMIT 1)
-        AS permalink
-    FROM (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY COALESCE(t.logical_thread, t.thread)
-          ORDER BY COALESCE(t.last_at, t.any_at) DESC) AS rn
-        FROM c JOIN threads t ON t.thread = c.thread
-        WHERE ${inInbox('t', personal, '?3')} AND t.kind != 'ignore'
-          AND COALESCE(t.logical_thread, t.thread) IN g) r
-    WHERE r.rn <= 5 OR r.thread IN g`)
-    .bind(...[scope.value, groupKeys, personal ? me.id : []].flat()).all();
-  const sizes = new Map((groups || []).map((g) => [g.g, g]));
+  const params = {
+    only, before, beforeAt: only ? null : beforeAt, beforeG, size,
+  };
+  const {
+    threads, sizes, page, more,
+  } = personal
+    ? await personalPage(env.DB, me.id, params) : await teamPage(env.DB, team, params);
   if (!threads.length) {
     return {
       team: personal ? null : team,

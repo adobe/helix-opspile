@@ -210,6 +210,51 @@ describe('personal view', () => {
     assert.deepEqual(team.threads.map((t) => t.thread).sort(), ['alert', 'mentioned', 'posted', 'quiet', 'same-channel']);
   });
 
+  it('pages visible groups once and ranks only their visible members', async () => {
+    const DB = fresh();
+    const at = (i) => `2026-10-21T10:${String(i).padStart(2, '0')}:00Z`;
+    const post = (thread, i, extra = {}) => say(DB, {
+      thread, channelId: 'C1', team: 'helix', at: at(i), ...extra,
+    });
+    const foldIn = (thread, group) => DB.sqlite.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?').run(group, thread);
+    await post('root', 0, { person: 1 });
+    for (let i = 1; i <= 7; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await post(`member${i}`, i);
+      foldIn(`member${i}`, 'root');
+    }
+    // System-only members can appear but do not count toward totals or the page cursor.
+    await post('notice', 8, { author: 'system' });
+    foldIn('notice', 'root');
+    await post('outside', 9, { channelId: 'C2' });
+    foldIn('outside', 'root');
+    // The other way round: a visible child does not make a hidden root visible.
+    await post('other', 12, { channelId: 'C2' });
+    await post('child', 7);
+    foldIn('child', 'other');
+    await post('only-notice', 13, { author: 'system' });
+    const page = (opts) => inbox({ DB }, me, null, { personal: true, limit: 1, ...opts });
+    const first = await page();
+    assert.equal(first.page.next, `${at(7)}|root`);
+    assert.deepEqual(first.threads.map((t) => t.thread), ['root']);
+    const [t] = first.threads;
+    assert.deepEqual([t.messages, t.occurrences], [8, 8]);
+    assert.deepEqual(
+      t.members.map((m) => m.thread).sort(),
+      ['member4', 'member5', 'member6', 'member7', 'notice', 'root'],
+    );
+    const second = await page({ before: first.page.next });
+    assert.equal(second.page.next, null);
+    assert.deepEqual(
+      second.threads.map((x) => [x.thread, x.members.map((m) => m.thread)]),
+      [['other', ['child']]],
+    );
+    const asked = await page({ groups: ['root', 'only-notice', 'unknown', 'child'] });
+    assert.deepEqual(asked.threads, first.threads);
+    assert.equal(asked.page.next, null);
+    assert.deepEqual((await page({ groups: ['only-notice', 'child'] })).threads, []);
+  });
+
   it('is asked for with view=personal, whatever the team', async () => {
     const DB = fresh();
     await say(DB, {
