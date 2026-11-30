@@ -39,6 +39,11 @@ a portal message's `deletedAt`) or, on Teams, a fetched copy with `deletedDateTi
 change notification itself, since Graph answers 404 for a deleted channel message. A message restored
 on the platform afterwards stays a tombstone.
 
+**Weekly trend count.** A live counted message contributes one to its platform thread and UTC
+week. Migration 0123 seeds the counts; insert, update and delete triggers keep them transactionally.
+The last contribution leaving removes the row. Logical groups and channel kinds are resolved
+when read, not stored in the counts.
+
 **Read watermark.** One moving position per person and thread (`watermarks`, `advanceWatermark` in
 `src/threads.js`). The write is conditional on being newer, so it never moves back. Posting moves
 it: one's own message as it is indexed, a post as the opspile app as it is sent (`recordAppPost`).

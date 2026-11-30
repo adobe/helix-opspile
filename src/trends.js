@@ -306,10 +306,10 @@ export async function trendsData(env, { now = new Date() } = {}) {
         LEFT JOIN trend_threads g ON g.thread = t.thread AND g.map = ?
       WHERE ${COUNTED}`).bind(map ? map.id : -1, from).all(),
     env.DB.prepare(`SELECT COALESCE(t.logical_thread, t.thread) AS thread,
-        date(m.at, '-6 days', 'weekday 1') AS week, COUNT(*) AS n
-      FROM messages m JOIN threads t ON t.thread = m.thread
-      WHERE m.counted = 1 AND m.deleted = 0 AND m.at >= ? AND t.kind = 'channel'
-      GROUP BY 1, 2`).bind(from).all(),
+        w.week, SUM(w.n) AS n
+      FROM trend_message_weeks w JOIN threads t ON t.thread = w.thread
+      WHERE w.week >= ? AND t.kind = 'channel'
+      GROUP BY 1, 2`).bind(weeks[0]).all(),
     env.DB.prepare('SELECT slug, name, type FROM orgs').all(),
     env.DB.prepare(`SELECT tech, name, product FROM tech_stack WHERE enabled = 1
       ORDER BY team = 'admin' DESC`).all(),
