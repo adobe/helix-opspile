@@ -161,6 +161,42 @@ describe('slackEvents', () => {
     assert.equal(e.queued.length, 0);
   });
 
+  describe('another Slack org\'s app', () => {
+    const OTHER = 'other-made-up-secret';
+    const apps = {
+      ...vars,
+      SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], clientId: 'c2' }]),
+      SLACK_CORP_SIGNING_SECRET: OTHER,
+    };
+    const signedAs = (secret, body) => request(body, {
+      'x-slack-request-timestamp': TS, 'x-slack-signature': sign(body, TS, secret),
+    });
+    const theirs = callback.replace('"E1"', '"E2"');
+
+    it('takes its events at its own path, signed with its own secret', async () => {
+      const e = fakeEnv(apps);
+      const res = await quiet(() => atNow(() => slackEvents(signedAs(OTHER, theirs), e, null, 'corp')));
+      assert.equal(res.status, 200);
+      const key = 'slack/E2/C1/2026/10/21/1792584000.000100-Ev1.json';
+      assert.deepEqual([...e.objects.keys()], [key]);
+      assert.equal(e.objects.get(key).options.customMetadata.app, 'corp');
+    });
+
+    it('refuses the first app\'s secret there, and its own at the first app\'s path', async () => {
+      const e = fakeEnv(apps);
+      const first = await quiet(() => atNow(() => slackEvents(signedAs(SECRET, theirs), e, null, 'corp')));
+      assert.equal(first.status, 401);
+      const other = await quiet(() => atNow(() => slackEvents(signedAs(OTHER, theirs), e)));
+      assert.equal(other.status, 401);
+      assert.equal(e.objects.size, 0);
+    });
+
+    it('answers 404 for an app there is not', async () => {
+      const res = await atNow(() => slackEvents(signedAs(OTHER, theirs), fakeEnv(apps), null, 'nope'));
+      assert.equal(res.status, 404);
+    });
+  });
+
   it('acknowledges other signed payloads without storing them', async () => {
     const e = fakeEnv(vars);
     const res = await quiet(() => atNow(() => slackEvents(signed('{"type":"app_rate_limited"}'), e)));

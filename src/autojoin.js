@@ -12,13 +12,15 @@
 
 import { connectedTeams, loadRules, slackApi } from './lookup.js';
 import { classify } from './rules.js';
+import { slackApps } from './slackapps.js';
 
 /**
  * The Slack app joins every public channel of the workspaces in SLACK_JOIN_TEAMS
- * (comma-separated Slack team ids), so nobody has to invite it: a new channel as it is
- * created, and the cron catches every other one it is not in (created while this was off,
- * unarchived, or left). Needs the bot scope `channels:join`. Private channels still need an
- * invite, and channels the rules mark `ignore` are left alone.
+ * (comma-separated Slack team ids; another Slack org's app those of its `joinTeams`,
+ * src/slackapps.js), so nobody has to invite it: a new channel as it is created, and the cron
+ * catches every other one it is not in (created while this was off, unarchived, or left).
+ * Needs the bot scope `channels:join`. Private channels still need an invite, and channels the
+ * rules mark `ignore` are left alone.
  */
 
 /** Joins per cron run: conversations.join is Tier 3 (50+ a minute). */
@@ -32,10 +34,13 @@ const TRANSIENT = new Set([
   'ratelimited', 'internal_error', 'fatal_error', 'service_unavailable', 'request_timeout',
 ]);
 
-/** The workspaces whose public channels the app joins; empty when this is off. */
+/** The workspaces whose public channels the first app joins; empty when this is off. */
 export function joinTeams(env) {
   return String(env.SLACK_JOIN_TEAMS || '').split(',').map((t) => t.trim()).filter(Boolean);
 }
+
+/** The apps that join channels by themselves: those with a bot token and workspaces to join. */
+const joining = (env) => slackApps(env).filter((a) => a.botToken && a.joinTeams.length);
 
 /** Whether the rules mark a channel (a Slack conversation object) `ignore`. */
 const ignored = (rules, c) => classify(rules, {
@@ -62,82 +67,88 @@ async function notJoined(slack, team) {
 }
 
 /**
- * Cron: joins up to `limit` public channels the app is not in yet. A rate limit ends the run
- * (the next one goes on); other errors are counted by Slack's error code.
+ * Cron: joins up to `limit` public channels each app is not in yet (rate limits are each app's
+ * own). A rate limit ends the app's run (the next one goes on); other errors are counted by
+ * Slack's error code. `slack(method, params, app)` calls Slack as `app`.
  *
  * @returns {Promise<object>} counts, for the log; never channel names
  */
 export async function joinPublicChannels(env, {
-  slack = (method, params) => slackApi(env, method, params), limit = JOIN_PER_RUN, now = Date.now(),
+  slack = (method, params, app) => slackApi(env, method, params, app),
+  limit = JOIN_PER_RUN, now = Date.now(),
 } = {}) {
-  const teams = joinTeams(env);
-  if (!teams.length || !env.SLACK_BOT_TOKEN) {
+  const apps = joining(env);
+  if (!apps.length) {
     return { off: true };
   }
   const rules = await loadRules(env);
   const { results } = await env.DB.prepare('SELECT channel_id FROM slack_joins WHERE tried_at > ?')
     .bind(new Date(now - RETRY_MS).toISOString()).all();
   const refused = new Set((results || []).map((r) => r.channel_id));
-  const missing = [];
-  for (const team of teams) {
-    // eslint-disable-next-line no-await-in-loop
-    missing.push(...(await notJoined(slack, team)).filter((c) => !ignored(rules, c)));
-  }
-  const todo = missing.filter((c) => !refused.has(c.id));
+  const out = {
+    teams: 0, missing: 0, refused: 0, joined: 0, failed: {}, left: 0,
+  };
   const joined = [];
-  let tried = 0;
-  const failed = {};
-  for (const channel of todo.slice(0, limit)) {
-    tried += 1;
-    try {
+  for (const app of apps) {
+    const as = (method, params) => slack(method, params, app);
+    const missing = [];
+    for (const team of app.joinTeams) {
       // eslint-disable-next-line no-await-in-loop
-      await slack('conversations.join', { channel: channel.id });
-      joined.push(channel.id);
-    } catch (e) {
-      const code = String(e.message).split(': ').pop();
-      failed[code] = (failed[code] || 0) + 1;
-      if (code === 'ratelimited') {
-        break;
-      }
-      if (!TRANSIENT.has(code)) {
+      missing.push(...(await notJoined(as, team)).filter((c) => !ignored(rules, c)));
+    }
+    const todo = missing.filter((c) => !refused.has(c.id));
+    let tried = 0;
+    for (const channel of todo.slice(0, limit)) {
+      tried += 1;
+      try {
         // eslint-disable-next-line no-await-in-loop
-        await env.DB.prepare(`INSERT INTO slack_joins (channel_id, error, tried_at) VALUES (?, ?, ?)
-          ON CONFLICT (channel_id) DO UPDATE SET error = excluded.error, tried_at = excluded.tried_at`)
-          .bind(channel.id, code, new Date(now).toISOString()).run();
+        await as('conversations.join', { channel: channel.id });
+        joined.push(channel.id);
+      } catch (e) {
+        const code = String(e.message).split(': ').pop();
+        out.failed[code] = (out.failed[code] || 0) + 1;
+        if (code === 'ratelimited') {
+          break;
+        }
+        if (!TRANSIENT.has(code)) {
+          // eslint-disable-next-line no-await-in-loop
+          await env.DB.prepare(`INSERT INTO slack_joins (channel_id, error, tried_at) VALUES (?, ?, ?)
+            ON CONFLICT (channel_id) DO UPDATE SET error = excluded.error, tried_at = excluded.tried_at`)
+            .bind(channel.id, code, new Date(now).toISOString()).run();
+        }
       }
     }
+    out.teams += app.joinTeams.length;
+    out.missing += missing.length;
+    out.refused += missing.length - todo.length;
+    out.left += todo.length - tried;
   }
   if (joined.length) {
     // Refused once, joined on a later try.
     await env.DB.prepare('DELETE FROM slack_joins WHERE channel_id IN (SELECT value FROM json_each(?))')
       .bind(JSON.stringify(joined)).run();
   }
-  return {
-    teams: teams.length,
-    missing: missing.length,
-    refused: missing.length - todo.length,
-    joined: joined.length,
-    failed,
-    left: todo.length - tried,
-  };
+  return { ...out, joined: joined.length, ...(apps.length > 1 ? { apps: apps.length } : {}) };
 }
 
 /**
- * Events: a public channel created (or unarchived) in one of SLACK_JOIN_TEAMS is joined at
- * once, so its first thread is not missed. The events name the channel only partly (an
- * unarchive just its id), so the channel is looked up first and the same rules as on the cron
- * decide. Errors are logged; the cron tries again.
+ * Events: a public channel created (or unarchived) in one of the workspaces the app that
+ * delivered the event joins (`app`, the first by default) is joined at once, so its first
+ * thread is not missed. The events name the channel only partly (an unarchive just its id),
+ * so the channel is looked up first and the same rules as on the cron decide. Errors are
+ * logged; the cron tries again.
  */
 export async function joinOnEvent(env, payload, {
-  slack = (method, params) => slackApi(env, method, params),
+  app = slackApps(env)[0],
+  slack = (method, params) => slackApi(env, method, params, app),
 } = {}) {
   const event = payload.event || {};
   if (!['channel_created', 'channel_unarchive'].includes(event.type)) {
     return null;
   }
   const id = typeof event.channel === 'string' ? event.channel : event.channel?.id;
-  const teams = joinTeams(env);
-  if (!id || !teams.length || !env.SLACK_BOT_TOKEN) {
+  const teams = app.joinTeams;
+  if (!id || !teams.length || !app.botToken) {
     return null;
   }
   try {

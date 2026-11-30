@@ -19,7 +19,7 @@ import { api } from '../src/api.js';
 import { refreshGlobalTools } from '../src/mcpadmin.js';
 import { AgentMcp, CATALOG_TTL_MS, mcpSection } from '../src/agent/mcp.js';
 import { serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
-import { GITHUB_MCP_URL, GLOBAL_SERVERS } from '../src/agent/globals.js';
+import { forSource, GITHUB_MCP_URL, GLOBAL_SERVERS } from '../src/agent/globals.js';
 import {
   appJwt, appManifest, forgetGithub, manifestAction, pkcs8Pem,
 } from '../src/github.js';
@@ -413,5 +413,19 @@ describe('global MCP servers in thread agents', () => {
     await allow(admin, { id: 42, approved: false });
     const back = await mcp.refresh({ team: 'helix', org: 'acme', channelId: 'C1' });
     assert.deepEqual(back.catalog.servers.map((s) => s.ns), ['github']);
+  });
+});
+
+describe('forSource', () => {
+  const slack = GLOBAL_SERVERS.find((g) => g.server === 'slack_channels');
+  const apps = { SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], clientId: 'c' }]) };
+
+  it('offers Slack channel management for the first Slack org\'s threads only', () => {
+    assert.equal(forSource(slack, 'slack', apps, 'E1'), true);
+    assert.equal(forSource(slack, 'slack', apps, 'E2'), false);
+    assert.equal(forSource(slack, 'teams', apps, 'T'), false);
+    // A server for every platform is for every org's threads.
+    const any = GLOBAL_SERVERS.find((g) => !g.platforms);
+    assert.equal(forSource(any, 'slack', apps, 'E2'), true);
   });
 });

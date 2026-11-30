@@ -17,8 +17,8 @@ import {
 import {
   channelPlace, checkState, connections, finishAuth, knownMentions, learnMembers, makeState,
   keepTeamsPost, mentionable, post,
-  postableChannels, seal, slackText, splitMentions, teamsMessage, unseal, withTypedBots,
-  writtenMentions,
+  postableChannels, seal, slackAccounts, slackText, splitMentions, startAuth, teamsMessage, unseal,
+  withTypedBots, writtenMentions,
 } from '../src/post.js';
 import { htmlToMarkdown } from '../src/html.js';
 import { suggestMentions } from '../src/mention-match.js';
@@ -664,6 +664,43 @@ describe('connecting and posting', () => {
     const sent = calls.find((c) => c.u.endsWith('/chat.postMessage'));
     assert.equal(sent.init.headers.authorization, 'Bearer xoxp-ada');
     assert.deepEqual(JSON.parse(sent.init.body), { channel: 'C1', thread_ts: '1.1', text: 'On it.' });
+  });
+
+  it('connects and replies in another Slack org through its own app, account by account', async () => {
+    const e = {
+      ...env(),
+      SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], clientId: 'cid-corp' }]),
+      SLACK_CORP_CLIENT_SECRET: 'csecret-corp',
+      SLACK_CORP_BOT_TOKEN: 'xoxb-corp',
+    };
+    e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+      path, any_at, updated_at) VALUES ('slack:E2:C2:2.1', 'slack', 'E2', 'C2', '2.1', 'acme', 'helix',
+      'r/', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z')`).run();
+    await finishAuth(e, ME, 'slack', new URL(`https://opspile.test/api/auth/slack/callback?code=c&state=${await makeState(e, 1, 'slack')}`));
+    // Connected in the first org: the other org's thread asks for its own account.
+    const ask = await post(e, ME, { thread: 'slack:E2:C2:2.1', text: 'hi' }, inTeam);
+    assert.equal(ask.status, 409);
+    assert.equal((await ask.json()).connect, 'slack:corp');
+
+    const start = await startAuth(e, ME, 'slack', { app: 'corp' });
+    const consent = new URL(start.headers.get('location'));
+    assert.equal(consent.searchParams.get('client_id'), 'cid-corp');
+    // Every app comes back to the one callback, the state says which.
+    assert.equal(consent.searchParams.get('redirect_uri'), 'https://opspile.test/api/auth/slack/callback');
+    calls.length = 0;
+    await finishAuth(e, ME, 'slack', new URL(`https://opspile.test/api/auth/slack/callback?code=c&state=${consent.searchParams.get('state')}`));
+    const redeem = calls.find((c) => c.u.endsWith('/oauth.v2.access'));
+    assert.equal(redeem.init.body.get('client_id'), 'cid-corp');
+    assert.equal(redeem.init.body.get('client_secret'), 'csecret-corp');
+    assert.deepEqual(await connections(e, 1), {
+      slack: true, 'slack:corp': true, teams: false, discord: false,
+    });
+    assert.deepEqual(e.DB.rows('SELECT platform FROM user_tokens ORDER BY platform').map((r) => r.platform), ['slack', 'slack:corp']);
+
+    const res = await post(e, ME, { thread: 'slack:E2:C2:2.1', text: 'On it.' }, inTeam);
+    assert.equal(res.status, 200);
+    assert.equal(slackAccounts(e).E2, 'slack:corp');
+    assert.equal((await startAuth(e, ME, 'slack', { app: 'nope' })).status, 404);
   });
 
   it('sends a table to Slack as a markdown block, with mentions, the text as mrkdwn', async () => {

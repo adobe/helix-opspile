@@ -936,7 +936,16 @@ request. Changing it without a value keeps the sealed one.
 
 **Personal token.** none → valid → expired → refreshed, or gone (`user_tokens`, `src/post.js`). A
 token Microsoft no longer accepts on any scope ends the connection, so the page asks to connect
-again. A failure that may pass leaves it.
+again. A failure that may pass leaves it. Its `platform` is the account's (`accountKey` in
+`src/slackapps.js`): on Slack the key of the app of the thread's org, `slack` or `slack:<name>`, so
+a person has a token per Slack org. One of an app no longer set up stays, unused, until they
+disconnect it.
+
+**Slack app membership.** unknown → member or not → asked again a day later (`slack_app_members`,
+`src/slackowner.js`). Asked only of an older Slack app, for a younger app's event of a shared channel,
+and kept with the time Slack said it. A member files nothing of the channel for the younger org;
+Slack saying to ask later (`ratelimited`) keeps nothing and fails the job, which the queue tries
+again. An app that left gives the channel back to the younger org from the next check on.
 
 **Opspile OAuth codes and tokens.** issued → used or expired (`src/oauth.js`). Single use is
 `DELETE … RETURNING`, so two redemptions cannot both win. The cron removes what ran out.

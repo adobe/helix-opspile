@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
 import {
   joinOnEvent, joinPublicChannels, joinTeams, RETRY_MS,
 } from '../src/autojoin.js';
+import { slackApps } from '../src/slackapps.js';
 import { d1 } from './d1.js';
 
 // Made-up ids and names only.
@@ -97,6 +98,29 @@ describe('joinPublicChannels', () => {
     });
   });
 
+  it('joins as each Slack org\'s app the workspaces it names', async () => {
+    const { slack, calls } = fakeSlack({ T1: [ch('C1', 'a')], T5: [ch('C5', 'e')] });
+    const as = [];
+    const r = await joinPublicChannels(env({
+      SLACK_JOIN_TEAMS: 'T1',
+      SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], joinTeams: ['T5'] }]),
+      SLACK_CORP_BOT_TOKEN: 'xoxb-corp',
+    }), {
+      slack: (method, params, app) => {
+        as.push([method, params.team_id || params.channel, app.key]);
+        return slack(method, params);
+      },
+      now: NOW,
+    });
+    assert.deepEqual(as, [
+      ['conversations.list', 'T1', 'slack'], ['conversations.join', 'C1', 'slack'],
+      ['conversations.list', 'T5', 'slack:corp'], ['conversations.join', 'C5', 'slack:corp'],
+    ]);
+    assert.equal(r.joined, 2);
+    assert.equal(r.apps, 2);
+    assert.equal(calls.length, 4);
+  });
+
   it('stops at the limit and at a rate limit', async () => {
     const list = [ch('C1', 'a'), ch('C2', 'b'), ch('C3', 'c'), ch('C4', 'd')];
     const limited = fakeSlack({ T1: list });
@@ -148,6 +172,19 @@ describe('joinOnEvent', () => {
     const { slack, joins } = fakeSlack({}, {}, info);
     const r = await joinOnEvent(env(), created('T1', { id: 'C9', name: 'aem-acme' }), { slack });
     assert.deepEqual(r, { joined: 'C9' });
+    assert.deepEqual(joins(), ['C9']);
+  });
+
+  it('joins only what the workspaces of the app that had the event name', async () => {
+    const { slack, joins } = fakeSlack({}, {}, info);
+    const e = env({
+      SLACK_JOIN_TEAMS: 'T2',
+      SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], joinTeams: ['T1'] }]),
+      SLACK_CORP_BOT_TOKEN: 'xoxb-corp',
+    });
+    const [first, corp] = slackApps(e);
+    assert.equal(await joinOnEvent(e, created('T1', { id: 'C9' }), { slack, app: first }), null);
+    assert.deepEqual(await joinOnEvent(e, created('T1', { id: 'C9' }), { slack, app: corp }), { joined: 'C9' });
     assert.deepEqual(joins(), ['C9']);
   });
 

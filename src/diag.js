@@ -12,6 +12,8 @@
 
 import { syncInstalledBots } from './bots.js';
 import { graphClient, graphToken } from './graph.js';
+import { slackApi } from './lookup.js';
+import { slackApps } from './slackapps.js';
 import { ensureSubscription } from './subscription.js';
 
 async function countTeams(graph) {
@@ -84,4 +86,47 @@ export async function diagTeams(url, env) {
     out.bots = await syncInstalledBots(env, { graph }).catch((e) => ({ error: e.message }));
   }
   return out;
+}
+
+/**
+ * GET /diag/slack — every Slack app (src/slackapps.js), oldest first, without a token: its
+ * events path, the tenants it is the app of, which of its credentials are set, and what
+ * `auth.test` says its bot token is (the org's and workspace's ids, which are what to list as
+ * its `tenants`), or why it failed.
+ */
+export async function diagSlack(env) {
+  const apps = await Promise.all(slackApps(env).map(async (a) => {
+    let bot = null;
+    if (a.botToken) {
+      try {
+        const t = await slackApi(env, 'auth.test', {}, a);
+        bot = {
+          ok: true,
+          enterprise: t.enterprise_id || null,
+          team: t.team_id || null,
+          user: t.user_id || null,
+        };
+      } catch (e) {
+        bot = { ok: false, error: e.code || e.message };
+      }
+    }
+    // The first app is the app of every tenant no other names, its own listed or not.
+    const tenants = a.index || a.tenants.length ? a.tenants : 'every other';
+    return {
+      name: a.name || null,
+      key: a.key,
+      events: a.name ? `/slack/events/${a.name}` : '/slack/events',
+      tenants,
+      set: {
+        botToken: Boolean(a.botToken),
+        signingSecret: Boolean(a.signingSecret),
+        clientId: Boolean(a.clientId),
+        clientSecret: Boolean(a.clientSecret),
+        adminToken: Boolean(a.adminToken),
+      },
+      joinTeams: a.joinTeams.length,
+      bot,
+    };
+  }));
+  return { apps };
 }

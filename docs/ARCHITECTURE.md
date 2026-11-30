@@ -4913,6 +4913,7 @@ Two new apps:
   and on the cron, at most 40 a run, every other public channel it is not in. Channels Slack
   refuses (`app_cannot_join_channel`, say) are tried again after a week (`slack_joins`).
   Private channels still need an invite; channels the rules mark `ignore` are not joined.
+  Each **Slack org** has an app of its own, its internal app (see "Slack orgs", below).
 - A **Microsoft Entra app registration** in the support tenant with application permissions
   to read teams, channels and channel messages. One tenant-wide change-notification
   subscription on `/teams/getAllMessages` delivers root messages and replies. It carries no
@@ -4942,6 +4943,42 @@ Two new apps:
   The events carry the channel's name and the author's name and mail address, so the
   normalizer's lookups take them from the event (`channelHint` and `authorRef` in
   `src/normalize.js`, `src/lookup.js`) and a replay asks the portal nothing.
+
+### Slack orgs
+
+opspile reads each Slack org (an Enterprise Grid org, or a workspace on its own) through an app
+of that org's (`src/slackapps.js`): one installed as an internal app of each org keeps Slack's
+usual rate limits, where one distributed to the others would be cut to one `conversations.history`
+or `conversations.replies` a minute outside Slack's Marketplace. The apps are ordered, oldest
+first: the first (the `SLACK_*` bindings, events at `/slack/events`) is the one opspile began with,
+then `SLACK_APPS` (events at `/slack/events/<name>`, each verified with its own signing secret).
+
+- **The tenant picks the app.** The inbox keys Slack by tenant (`enterprise_id || team_id` of an
+  event, in pile-1 keys and thread keys). An app lists its tenants; the first is the app of every
+  tenant no other names, so a deployment of one app has none to list. Every call to Slack goes as
+  the app of the thread's (or channel's, or account's) tenant: `slackApi(env, method, params,
+  tenant)`, `slackToken(env, tenant)`. Never `env.SLACK_BOT_TOKEN` directly: it is the first
+  app's alone.
+- **People's accounts are each an org's.** A person's Slack token is kept under the key of its
+  app (`user_tokens.platform`: `slack`, `slack:<name>`, `accountKey`); `connected`, `react`,
+  `edit` and `attach` of `/api/me` have one entry per app, and `slack_accounts` names the
+  tenants of the apps but the first, so the page asks for the right account in a thread
+  (`accountFor` in `ui/inbox.js`). Every app returns to the one OAuth callback, the signed state
+  says which app the sign-in began with.
+- **What belongs to one org stays there.** AEM Ops Automation (membership requests, the
+  `slack_channels` MCP server) manages the first org's workspaces, and is offered in its threads
+  only (`firstSlackOrg` in `src/agent/globals.js`). Each app has its own admin token and
+  workspaces to join (`joinTeams`). The inbox's custom emoji are every org's (a name two orgs have
+  is the older one's); a reply's emoji are its org's.
+- **A shared channel is the older org's.** A Slack Connect channel between two of the orgs has the
+  same id in both and reaches opspile through both apps, as two tenants. A younger app's events
+  of a channel an older app is a member of are skipped before they are filed (`olderOwner` in
+  `src/slackowner.js`, the result `skip`), so each conversation is one inbox thread, under the
+  older org's tenant. Whether an app is a member is what `conversations.info` says as that app,
+  kept a day (`slack_app_members`); an event Slack marks as not shared
+  (`is_ext_shared_channel: false`) asks nothing, and the oldest app's are never checked. Pile 1
+  keeps both copies. What a younger app filed of a channel before an older app joined it stays
+  where it was, and is not moved: from then on its conversations are the older org's.
 
 **Failed jobs.** The NORMALIZE queue retries a job five times. Its last failure is recorded in
 `dead_jobs` (migration 0050, `src/deadjobs.js`; ids and keys only, kept for 30 days), which

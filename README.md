@@ -30,7 +30,7 @@ still answer.
 
 | Route | Purpose |
 | --- | --- |
-| `POST /slack/events` | Slack Events API request URL. Rejects requests without a valid signature (401). Answers `url_verification`; stores every event callback in pile 1 (without Slack's verification `token`) before acknowledging it, and answers 500 if that fails so Slack retries. |
+| `POST /slack/events`, `POST /slack/events/<name>` | Slack Events API request URL: of the first Slack app, and of the app of another Slack org named `<name>` in `SLACK_APPS` ([Slack orgs](#slack-orgs)), each verified with its own signing secret. Rejects requests without a valid signature (401). Answers `url_verification`; stores every event callback in pile 1 (without Slack's verification `token`) before acknowledging it, and answers 500 if that fails so Slack retries. |
 | `POST /teams/notify` | Microsoft Graph change-notification URL. Echoes `validationToken`. Drops notifications whose `clientState` is not `GRAPH_CLIENT_STATE`, stores the rest in pile 1, answers 202, then fetches and stores the message. Its log line has how long each step took (`steps`: `body`, `hash`, `r2`, `queue`) and in all (`ms`); a step over 1.5 s is logged while it runs (`slow`, with the notification's resource), since Graph cancels a notification it has had no answer to within seconds. |
 | `POST /teams/lifecycle` | Graph lifecycle-notification URL. Stores lifecycle notifications the same way, then renews (`reauthorizationRequired`) or recreates (`subscriptionRemoved`) the subscription. `missed` starts a catch-up of the last two hours. |
 | `GET /` | Redirects to `/inbox`. |
@@ -87,7 +87,7 @@ still answer.
 | `GET /api/emoji?q=` | The composer's emoji suggestions for `:q` being typed: the candidates of `src/shortcodes.js` (the emoji most alike by name and CLDR keywords, then common ones), as Slack names, most likely first by Clef's probabilities, all of them. The inbox shows them after the names that have `q` in them, until its list is full. Empty when Clef fails or takes over 4 seconds; rankings are remembered per isolate and for a day in the data center's cache, and the browser may keep one for a day. |
 | `GET /api/emoji/custom` | Slack's custom emoji for the inbox, from `emoji.list`: `images` (name → address), `aliases` (name → the standard emoji it stands for), `complete` (whether Slack said). |
 | `GET /api/emoji/closest?names=` | For names with neither a character nor an image (comma-separated, at most three looked at): name → the Slack name of the emoji Clef picks, without those it picks none for. Empty until `emoji.list` answered. |
-| `GET /api/auth/{slack,teams}/start`, `…/callback`, `DELETE /api/auth/{slack,teams}` | Connect or disconnect a person's Slack (user scopes `chat:write`, `reactions:write`) or Microsoft account (delegated `ChannelMessage.Send`, `offline_access`, `User.Read`). `start?files=1` also asks for file uploads (Slack `files:write`; Microsoft `Files.ReadWrite.All`, for files other than inline images on Teams), which the inbox offers when someone first attaches a file. The account must be the person's own (same person in D1, or same email). Tokens are stored encrypted with `TOKEN_KEY`. |
+| `GET /api/auth/{slack,teams}/start`, `…/callback`, `DELETE /api/auth/{slack,teams}` | Connect or disconnect a person's Slack (user scopes `chat:write`, `reactions:write`) or Microsoft account (delegated `ChannelMessage.Send`, `offline_access`, `User.Read`). `start?files=1` also asks for file uploads (Slack `files:write`; Microsoft `Files.ReadWrite.All`, for files other than inline images on Teams), which the inbox offers when someone first attaches a file. The account must be the person's own (same person in D1, or same email). Tokens are stored encrypted with `TOKEN_KEY`. On Slack, `?app=<name>` connects (or disconnects) the account in another Slack org, through its app, and `/api/me` says which threads' tenants that is (`slack_accounts`); every app returns to the one callback ([Slack orgs](#slack-orgs)). |
 | `GET /api/file/open?t=&u=` | A file of the [customer portal](#customer-portal) a message of thread `t` links to, through the portal's Worker: an image is shown, anything else is a download. The other platforms' files open on their platform. |
 | `GET /api/portal/avatar/<account>`, `/api/portal/logo/<domain>` | A picture someone uploaded in the customer portal, and a customer's logo there, through the portal's Worker, for anyone signed in: what the inbox shows as a portal account's avatar, on a customer's request and as the icon of a customer first met there. |
 | `GET /api/favicon?domain=` | Google's favicon of a domain, for anyone Access signed in (without looking them up): the inbox's and the admin pages' icons of customers, links and platforms (`src/favicons.js`). Google's redirect is followed in the Worker and the image kept in the data center's cache (the Cache API) for a week; the browser keeps it a week too (`private, max-age=604800, stale-while-revalidate=604800`, with an ETag). 404 for an hour where Google has only its globe, 502 for a minute where it did not answer. Raster images only, sniffed, never an SVG. |
@@ -116,6 +116,7 @@ still answer.
 | `GET`, `POST /diag/agent?name=` | One agent by name (an inbox entry key, `kb:<team>:<org>`, or `kb:<team>:` for no customer), guarded by `x-opspile-diag`: `GET` its status, `POST {}` delivers new messages, `POST { text }` seeds it. |
 | `GET`, `POST /diag/dead` | The queue jobs that used up their retries, guarded by `x-opspile-diag`: `GET` lists them and counts them by kind; `POST` sends them out again, the oldest 100 or those of `{ "ids": […] }` |
 | `GET`, `POST /diag/discord` | The Discord poller, guarded by `x-opspile-diag`: `GET` says when it polls next and how the last poll went (an error, e.g. a missing permission, included); `POST` polls now, and reads the last day again for edits, deletions and reactions. |
+| `GET /diag/slack` | The Slack apps, one per Slack org, oldest first, guarded by `x-opspile-diag`: each one's events path, its tenants, which of its credentials are set, and what `auth.test` says of its bot token (its org's and workspace's ids). Never returns a token. |
 | `GET /diag/teams` | Self-test of the Microsoft side, guarded by the `x-opspile-diag` header. Returns the token's granted roles and the number of visible teams; `?sub=1` also creates and immediately deletes a `/teams/getAllMessages` probe subscription; `?ensure=1` runs the cron's renewal now. Never returns a token. |
 | entrypoint `PortalSource` | Not a route: where the [customer portal](#customer-portal)'s Worker reaches this one, through a service binding (`src/portalentry.js`). `events(list)` stores the portal's events in pile 1 and queues them, as `/slack/events` does Slack's; `technologies()` lists the tech stack's entries marked for the portal; `accessRequested({ id } | { channel })` says someone asked for access through a host of its integration, or was auto-approved into a channel, and the admin team's inboxes load their requests; `status({ domain, channel, root? })` says what a customer is told of Adobe's side of a thread (`src/portalstatus.js`): how many listen, the typical wait for the next answer, whether the thread's agent works on it, whether a draft waits. Only a Worker of the same account can bind it. |
 | queue `helix-opspile-normalize` | Also carries thread backfill requests, the pages of a history import (`scripts/import.mjs`), label and vector jobs, thread-agent pokes, the updates of watched threads (`{ watched }`, src/watches.js) and re-filing after a rule change (see ARCHITECTURE). Pile 1 → pile 2: reads the raw object, looks up the channel and author (cached in D1), applies the rules, and writes `channels/<org>/<team>/<source>-<channelId>/<rootId>/<messageId>.md`. Five retries, then `helix-opspile-normalize-dlq`. |
@@ -145,6 +146,10 @@ Nothing below is committed; set it on the Worker.
 | `MS_CLIENT_ID` | var | Application (client) id of the Entra app |
 | `SLACK_CLIENT_ID` | var | Client id of the opspile Slack app |
 | `SLACK_JOIN_TEAMS` | var | Optional, comma-separated Slack workspace (team) ids: the app joins every public channel there by itself, a new one when it is created and the rest on the cron (40 a run). Needs the bot scope `channels:join` and the `channel_created` and `channel_unarchive` events. Private channels still need an invite; channels the rules mark `ignore` are left out |
+| `SLACK_APPS` | var | Optional: the opspile Slack apps of **other Slack orgs**, a JSON array, oldest first: `[{ "name", "tenants", "clientId", "joinTeams", "admin" }]` (`name` lowercase letters and digits; `tenants` the org's Enterprise Grid id or workspace id, as `/diag/slack` shows them; `joinTeams` as `SLACK_JOIN_TEAMS` for that org; `admin: true` has `cf` check its admin token exists). Each app is an internal app of its org, with the manifest and scopes of the first, its Event Subscriptions request URL `<origin>/slack/events/<name>` and the same OAuth redirect URL. The first app (the `SLACK_*` bindings above) is the oldest. See [Slack orgs](#slack-orgs) |
+| `SLACK_<NAME>_BOT_TOKEN`, `SLACK_<NAME>_SIGNING_SECRET`, `SLACK_<NAME>_CLIENT_SECRET` | secret | Of each app in `SLACK_APPS` (`<NAME>` its name in capitals): its bot token, signing secret and client secret, as `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and `SLACK_CLIENT_SECRET` are the first app's |
+| `SLACK_<NAME>_ADMIN_TOKEN` | secret | Optional: that org's admin token, as `SLACK_ADMIN_TOKEN` is the first's |
+| `SLACK_TENANTS` | var | Optional, comma-separated: the first Slack app's tenants. It is the app of every tenant no app of `SLACK_APPS` names anyway; with them, `/diag/slack` lists them |
 | `MS_TENANT_ID` | var | Directory (tenant) id |
 | `PUBLIC_ORIGIN` | var | This Worker's `https://` origin; Graph sends notifications there |
 | `RETIRED_ORIGINS` | var | Optional, comma-separated origins the Worker answered on before `PUBLIC_ORIGIN`: pages opened there (`/`, `/inbox…`, the OAuth consent and connect pages) get a 301 to `PUBLIC_ORIGIN`; Slack events, Graph notifications, `/mcp` and the API still answer; the cron deletes Graph subscriptions that still point there |
@@ -708,6 +713,32 @@ that is not a standard one, since it may be a custom emoji, and the inbox shows 
 events carry only a stub, which opspile looks up with `files.info`), and `files:write` for files
 sent as the opspile app. Its Event Subscriptions request URL is
 `<origin>/slack/events`.
+
+### Slack orgs
+
+opspile reads one Slack org (an Enterprise Grid org, or a workspace) per Slack app, each an
+**internal** app of its org: Slack keeps `conversations.history` and `conversations.replies`
+at its usual limits for internal apps, and cuts them to one call a minute for a distributed
+app that is not in its Marketplace, which the history import and the backfills could not
+live with. The first app is the `SLACK_*` bindings; another org's app is an entry of
+`SLACK_APPS` with its own `SLACK_<NAME>_*` secrets (src/slackapps.js). To add one:
+
+1. Create the app in that org, from the first app's manifest (the same bot and user scopes,
+   events and OAuth redirect URLs), with the Event Subscriptions request URL
+   `<origin>/slack/events/<name>`, and have the org's admins install it.
+2. Set its secrets (`npx wrangler secret put SLACK_<NAME>_BOT_TOKEN --name …`, and the
+   signing and client secrets), then add it to `SLACK_APPS` (the repository secret) with its
+   client id, and deploy.
+3. `GET /diag/slack` says what its bot token is: list the `enterprise` id it shows (or the
+   `team` id of a workspace on its own) as its `tenants`, and deploy again.
+
+Every Slack call is made as the app of the thread's tenant (`slackToken`): posts, reactions,
+lookups, files, emoji, the history import. People connect an account in each org they reply
+in; the inbox asks for the org's account where it has none. AEM Ops Automation (membership
+requests, the `slack_channels` MCP server) manages the first org's workspaces, and is offered
+only in its threads. A channel shared between two orgs (Slack Connect) reaches opspile through
+both apps, and is **the older org's**: a younger app's events of a channel an older app is a
+member of are not filed (src/slackowner.js; docs/ARCHITECTURE.md, "Slack orgs").
 
 ### Discord
 

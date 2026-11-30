@@ -347,6 +347,26 @@ describe('posting as the opspile app', () => {
     globalThis.fetch = realFetch;
   });
 
+  it('replies in another Slack org\'s thread with that org\'s app', async () => {
+    const e = env({
+      SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], clientId: 'c' }]),
+      SLACK_CORP_BOT_TOKEN: 'xoxb-corp',
+    });
+    e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org,
+        team, kind, channel_name, path, any_at, updated_at)
+      VALUES ('slack:E2:C2:1.1', 'slack', 'E2', 'C2', '1.1', 'acme', 'helix', 'channel', 'x',
+        'channels/y/', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z')`).run();
+    const res = await postAsApp(e, 'slack:E2:C2:1.1', 'Hello');
+    assert.equal(res.ok, true);
+    assert.equal(sent[0].auth, 'Bearer xoxb-corp');
+    // The first org's threads still go as the first app.
+    await postAsApp(e, SLACK, 'Hello');
+    assert.equal(sent[1].auth, 'Bearer xoxb-made-up');
+    // An org whose app has no bot token: nothing goes out.
+    const none = env({ SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E1'], clientId: 'c' }]) });
+    assert.match((await postAsApp(none, SLACK, 'Hello')).error, /not set up/);
+  });
+
   it('replies in the Slack thread with the bot token', async () => {
     const md = 'Purges take **up to** 5 minutes <here>, see [the docs](https://docs.example/purge)';
     const res = await postAsApp(env(), SLACK, md);

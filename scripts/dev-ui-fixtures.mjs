@@ -25,6 +25,11 @@ import { previewOf, titleOf } from '../src/threads.js';
 
 const MIN = 60 * 1000;
 const TENANT = 'T-FAKE';
+// Another Slack org's tenant, which has an opspile app of its own (src/slackapps.js): the
+// composer of its threads asks for an account there, besides the one Dana connected.
+export const OTHER_SLACK_TENANT = 'E-OTHER';
+/** A channel's tenant: its own (another Slack org's), else the fake one. */
+const tenantOf = (ch) => ch.tenant || TENANT;
 
 const PEOPLE = [
   {
@@ -289,6 +294,11 @@ const CHANNELS = {
   },
   edgeQ: {
     source: 'slack', channelId: 'C0EDGEQ01', name: 'edge-questions', org: 'opspile', team: 'edge',
+  },
+  // In another Slack org, with an opspile app of its own: Dana has not connected her account
+  // there, so its composer asks her to (`slack_accounts` of /api/me, scripts/dev-ui.mjs).
+  edgeOther: {
+    source: 'slack', tenant: OTHER_SLACK_TENANT, channelId: 'C0EDGEORG2', name: 'edge-escalations', org: 'opspile', team: 'edge',
   },
   // Moved to Forms ops, which Dana is not on, at her asking: she sees it and talks to its agent
   // (`agent`: it has one), and may not work it (src/shares.js, `maySee`).
@@ -667,7 +677,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       return `${ch.source}:${TENANT}:${ch.channelId}:${rootId}`;
     }
     return ch.source === 'slack'
-      ? `slack:${TENANT}:${ch.channelId}:${rootId}`
+      ? `slack:${tenantOf(ch)}:${ch.channelId}:${rootId}`
       : `teams:${TENANT}:${ch.teamId}:${ch.channelId}:${rootId}`;
   }
 
@@ -706,7 +716,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       permalink: root ? permalink(ch, root.id) : null,
       thread: entry.key,
       source: ch.source,
-      tenant: TENANT,
+      tenant: tenantOf(ch),
       channel_id: ch.channelId,
       root_id: rootId,
       org: ch.org,
@@ -748,7 +758,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       author: m.author,
       editedAt: m.editedAt,
       deletedAt: m.deletedAt,
-      raw: [`${entry.ch.source}/${TENANT}/${entry.ch.channelId}/fake-${m.id}.json`],
+      raw: [`${entry.ch.source}/${tenantOf(entry.ch)}/${entry.ch.channelId}/fake-${m.id}.json`],
       permalink: permalink(entry.ch, m.id),
       subject: m.subject,
     };
@@ -2038,6 +2048,16 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       kind: 'incident', next_actor: 'us', urgency: 2, resolved_p: 0.1, tech: { aemcs: 1 },
     },
     facts: [['aemcs_env', 'p4242-e1717'], ['url', 'https://github.com/umbrella-web/site/pull/42']],
+  });
+  // A thread of another Slack org (CHANNELS.edgeOther).
+  seed({
+    ch: CHANNELS.edgeOther,
+    messages: [
+      ['priya', 90, 'The escalation from the other Slack org: can Edge ops look at the stage purge delay?'],
+    ],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.9, resolved_p: 0.2, tech: { eds: 1 },
+    },
   });
   const hooliAuthor = seed({
     ch: CHANNELS.hooli,

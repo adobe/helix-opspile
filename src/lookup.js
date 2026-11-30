@@ -14,6 +14,7 @@ import { discordApi, discordAvatar, staffRolesOf } from './discord.js';
 import { cachedGraph } from './graph.js';
 import { gravatar } from './raw.js';
 import { mergeRule } from './rules.js';
+import { slackApps, slackToken } from './slackapps.js';
 
 /** The Slack Connect teams of a channel (a conversation object): every team but its own. */
 export const connectedTeams = (c) => [...new Set([
@@ -52,9 +53,13 @@ export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const fresh = (row, now) => row && Date.parse(row.fetched_at) > now - MAX_AGE_MS;
 
-export async function slackApi(env, method, params) {
+/**
+ * Calls a Slack Web API method with GET `params` as the app of `who` (a tenant, or an app of
+ * src/slackapps.js; none: the first app), with its bot token. Throws Slack's error.
+ */
+export async function slackApi(env, method, params, who) {
   const res = await fetch(`https://slack.com/api/${method}?${new URLSearchParams(params)}`, {
-    headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+    headers: { authorization: `Bearer ${slackToken(env, who)}` },
   });
   const data = await res.json();
   if (!data.ok) {
@@ -87,13 +92,13 @@ async function graphJson(env, path) {
  */
 const slackDomains = new Map();
 
-async function slackDomain(env, team, now) {
+async function slackDomain(env, tenant, team, now) {
   const hit = slackDomains.get(team);
   if (hit && hit.at > now - MAX_AGE_MS) {
     return hit.domain;
   }
   try {
-    const { team: t } = await slackApi(env, 'team.info', { team });
+    const { team: t } = await slackApi(env, 'team.info', { team }, tenant);
     const domain = (t && t.domain) || '';
     if (domain) {
       slackDomains.set(team, { domain, at: now });
@@ -145,7 +150,7 @@ export function resetSlackDomains() {
 }
 
 async function fetchSlackChannel(env, tenant, channelId, now) {
-  const { channel: c } = await slackApi(env, 'conversations.info', { channel: channelId });
+  const { channel: c } = await slackApi(env, 'conversations.info', { channel: channelId }, tenant);
   const connected = connectedTeams(c);
   const team = await linkTeam(env, tenant, c, now);
   return {
@@ -155,7 +160,7 @@ async function fetchSlackChannel(env, tenant, channelId, now) {
     shared: c.is_ext_shared || c.is_shared ? 1 : 0,
     connected: JSON.stringify(connected),
     topic: (c.purpose && c.purpose.value) || (c.topic && c.topic.value) || null,
-    domain: team ? await slackDomain(env, team, now) : '',
+    domain: team ? await slackDomain(env, tenant, team, now) : '',
     archived: Boolean(c.is_archived),
   };
 }
@@ -414,8 +419,8 @@ function aliasesOf(...names) {
   return out.length ? out : null;
 }
 
-async function fetchSlackUser(env, userId) {
-  const { user: u } = await slackApi(env, 'users.info', { user: userId });
+async function fetchSlackUser(env, tenant, userId) {
+  const { user: u } = await slackApi(env, 'users.info', { user: userId }, tenant);
   const p = u.profile || {};
   const image = p.is_custom_image === false ? null : (p.image_72 || p.image_48 || null);
   return {
@@ -435,19 +440,24 @@ async function fetchSlackUser(env, userId) {
 
 /**
  * A staff member's Slack profile picture by email, so Adobe people look the same on both
- * platforms. Null when Slack does not know them or has no custom picture.
+ * platforms: from the oldest Slack app whose org knows them. Null when none does or has a
+ * custom picture.
  */
 async function slackAvatarByEmail(env, email) {
-  if (!email || !env.SLACK_BOT_TOKEN || !isStaffDomain(env, email)) {
+  if (!email || !isStaffDomain(env, email)) {
     return null;
   }
-  try {
-    const { user } = await slackApi(env, 'users.lookupByEmail', { email });
-    const p = (user && user.profile) || {};
-    return p.is_custom_image === false ? null : (p.image_72 || p.image_48 || null);
-  } catch {
-    return null;
+  for (const app of slackApps(env).filter((a) => a.botToken)) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const { user } = await slackApi(env, 'users.lookupByEmail', { email }, app);
+      const p = (user && user.profile) || {};
+      return p.is_custom_image === false ? null : (p.image_72 || p.image_48 || null);
+    } catch {
+      // Not in this org: the next one may know them.
+    }
   }
+  return null;
 }
 
 /**
@@ -633,7 +643,7 @@ export async function getIdentity(env, ref, now = Date.now()) {
         merge_at: (ref.mergeEmail && ref.mergeAt) || (row && row.merge_at) || null,
       };
     } else if (ref.source === 'slack') {
-      f = await fetchSlackUser(env, ref.userId);
+      f = await fetchSlackUser(env, ref.tenant, ref.userId);
     } else if (ref.source === 'discord') {
       f = await fetchDiscordUser(env, ref.tenant, ref.userId, ref.name);
     } else {

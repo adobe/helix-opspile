@@ -123,6 +123,7 @@ on:
       - 'src/shares.js'
       - 'src/shortcodes.js'
       - 'src/sidebar.js'
+      - 'src/slackapps.js'
       - 'src/slackurl.js'
       - 'src/sources.js'
       - 'src/stack.js'

@@ -13,6 +13,7 @@
 import { joinOnEvent } from './autojoin.js';
 import { text } from './http.js';
 import { dayPath, putRaw, segment } from './raw.js';
+import { slackApp, slackAppNamed } from './slackapps.js';
 
 /** Slack rejects requests older than this; so do we (replay window). */
 export const MAX_SKEW_SECONDS = 5 * 60;
@@ -67,7 +68,7 @@ export async function verifySlackSignature({
 }
 
 /** The channel an event belongs to, for the event types opspile subscribes to. */
-function channelOf(event) {
+export function channelOf(event) {
   if (typeof event.channel === 'string') {
     return event.channel;
   }
@@ -132,17 +133,24 @@ function describe(payload, request) {
  * callbacks are stored in pile 1 as delivered, minus the deprecated verification `token`
  * (a credential), before they are acknowledged; if storing fails, the 500 makes Slack
  * retry with the same `event_id`, which rewrites the same key.
+ *
+ * Each Slack app (src/slackapps.js) has an endpoint of its own: the first `/slack/events`, the
+ * others `/slack/events/<name>`, `name` here; each request is verified with its app's secret.
  */
-export async function slackEvents(request, env, ctx) {
+export async function slackEvents(request, env, ctx, name = '') {
+  const app = slackAppNamed(env, name);
+  if (!app) {
+    return text('not found\n', 404);
+  }
   const body = await request.text();
   const reason = await verifySlackSignature({
-    secret: env.SLACK_SIGNING_SECRET,
+    secret: app.signingSecret,
     timestamp: request.headers.get('x-slack-request-timestamp'),
     signature: request.headers.get('x-slack-signature'),
     body,
   });
   if (reason) {
-    console.warn(JSON.stringify({ route: 'slack', rejected: reason }));
+    console.warn(JSON.stringify({ route: 'slack', app: app.name || undefined, rejected: reason }));
     return text('unauthorized\n', 401);
   }
 
@@ -155,22 +163,28 @@ export async function slackEvents(request, env, ctx) {
   if (payload.type === 'url_verification' && typeof payload.challenge === 'string') {
     return text(payload.challenge);
   }
-  const info = describe(payload, request);
+  const info = { ...describe(payload, request), app: app.name || undefined };
   if (payload.type !== 'event_callback') {
     console.log(JSON.stringify(info)); // e.g. app_rate_limited: nothing to store
     return text('', 200);
   }
   try {
     info.key = await putRaw(env, slackKey(payload), withoutCredentials(payload), {
-      source: 'slack', via: 'events', retry: info.retry,
+      source: 'slack', via: 'events', retry: info.retry, ...(app.name ? { app: app.name } : {}),
     });
   } catch (e) {
     console.error(JSON.stringify({ ...info, error: e.message }));
     return text('storage error\n', 500);
   }
+  // The tenant is how the inbox picks the app to call Slack as: one another app's (or no app's,
+  // which goes to the first) would have this one's threads called with the wrong token.
+  const tenant = payload.enterprise_id || payload.team_id;
+  if (tenant && slackApp(env, tenant).key !== app.key) {
+    info.foreignTenant = tenant;
+  }
   console.log(JSON.stringify(info));
   // A new public channel: the app joins it (src/autojoin.js), after the event is stored.
-  const join = joinOnEvent(env, payload).catch((e) => console.warn(JSON.stringify({
+  const join = joinOnEvent(env, payload, { app }).catch((e) => console.warn(JSON.stringify({
     route: 'slack', join: 'error', error: e.message,
   })));
   if (ctx) {

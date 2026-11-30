@@ -234,6 +234,12 @@ code and docs, is the decision model that labels threads and channels.
   tool that reads threads asks it too. An embedded account's verified address is a merge key
   (`users.verified_email`, `identities.merge_email`), never its `email`: it makes nobody staff.
 
+- **Slack is one app per Slack org** (`src/slackapps.js`; README, "Slack orgs"): the first from the
+  `SLACK_*` bindings, the others from `SLACK_APPS`, oldest first. Call Slack as the app of the
+  thread's tenant (`slackApi(env, method, params, tenant)`, `slackToken(env, tenant)`), never with
+  `env.SLACK_BOT_TOKEN`, which is the first app's only; a person's own token is keyed by
+  `accountKey`. A channel shared between two orgs is the older one's (`src/slackowner.js`).
+
 - **Most lifecycles here are implicit:** a nullable timestamp, a watermark, whether a row exists.
   [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) lists them, with the rules they follow. Read the
   entry before changing one, and add one for anything new with a lifecycle.

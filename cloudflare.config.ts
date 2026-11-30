@@ -21,6 +21,7 @@ import { existsSync } from 'node:fs';
 import {
   bindings, defineConfig, exports as workerExports, triggers,
 } from 'cf/config';
+import { otherApps, secretNames } from './src/slackapps.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -65,7 +66,18 @@ const SIGNIN_VARS = ['SIGNIN_DOMAINS'] as const;
 // opened there are redirected, and Graph subscriptions still pointing there are removed.
 const MOVE_VARS = ['RETIRED_ORIGINS'] as const;
 
-const SLACK_VARS = ['SLACK_JOIN_TEAMS'] as const;
+// Other Slack orgs, optional (src/slackapps.js): SLACK_APPS, a JSON array of their apps, oldest
+// first, `[{ "name", "tenants", "clientId", "joinTeams", "admin" }]`, each with the secrets
+// SLACK_<NAME>_BOT_TOKEN, SLACK_<NAME>_SIGNING_SECRET and SLACK_<NAME>_CLIENT_SECRET (and
+// SLACK_<NAME>_ADMIN_TOKEN, which `cf` checks for where `admin` is true). SLACK_TENANTS:
+// the first app's tenants, which it is the app of anyway, unless another app names them.
+const SLACK_VARS = ['SLACK_JOIN_TEAMS', 'SLACK_APPS', 'SLACK_TENANTS'] as const;
+
+// The secrets of the other Slack orgs' apps; a SLACK_APPS that is no such list fails the deploy.
+const slackAppSecrets = () => otherApps(process.env.SLACK_APPS).flatMap(({ name, admin }) => {
+  const s = secretNames(name);
+  return [s.botToken, s.signingSecret, s.clientSecret, ...(admin ? [s.adminToken] : [])];
+});
 
 // Stats, optional: KLICKHAUS_URL (klickhaus' origin; the header links its opspile.html) and
 // KLICKHAUS_TEAMS (comma-separated ops team slugs whose members have klickhaus users). The
@@ -166,6 +178,8 @@ const SECRETS = [
   // when they are not in it (src/invite.js). Optional; SLACK_ADMIN_TOKEN_REQUIRED=1 at deploy
   // has `cf` check it exists.
   ...(process.env.SLACK_ADMIN_TOKEN_REQUIRED ? ['SLACK_ADMIN_TOKEN'] : []),
+  // The other Slack orgs' apps (SLACK_APPS, above).
+  ...slackAppSecrets(),
   // The agents' web_search on Microsoft Web IQ (src/agent/websearch.js). Optional: a repository
   // secret, which the deploy uploads with the version (.github/workflows/ci.yml); declared
   // where it is set at deploy, or WEB_SEARCH_PROVIDER=webiq has `cf` check it exists.

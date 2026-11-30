@@ -12,6 +12,7 @@
 
 import { slackApi } from './lookup.js';
 import { segment } from './raw.js';
+import { slackToken } from './slackapps.js';
 
 /**
  * Files shared in Slack Connect channels. Slack's events (and history) carry only a stub of a
@@ -52,11 +53,11 @@ async function fileInfo(env, tenant, channel, id) {
   if (kept) {
     return JSON.parse(await kept.text()).file || null;
   }
-  if (!env.SLACK_BOT_TOKEN) {
+  if (!slackToken(env, tenant)) {
     return null;
   }
   try {
-    const { file } = await slackApi(env, 'files.info', { file: id });
+    const { file } = await slackApi(env, 'files.info', { file: id }, tenant);
     if (!file || file.file_access === STUB) {
       return null;
     }
