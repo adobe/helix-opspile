@@ -243,7 +243,12 @@ describe('admin: duplicate customers', () => {
 
   it('counts what waits in the Review row from what is kept, for whoever sees the orgs', async () => {
     const e = env();
-    const waits = async (me) => (await call(e, me, 'GET', '/api/admin/orgs')).body.review.duplicates;
+    const waits = async (me) => {
+      const page = (await call(e, me, 'GET', '/api/admin/orgs')).body.review;
+      const { body } = await call(e, me, 'GET', '/api/admin/org-duplicates?count=1');
+      assert.deepEqual(body, { duplicates: page.duplicates });
+      return body.duplicates;
+    };
     // Nothing kept yet: Clef has not been asked.
     assert.deepEqual([await waits(ADA), await waits(BO), await waits(CY)], [0, 0, 0]);
     await call(e, ADA, 'GET', '/api/admin/org-duplicates');

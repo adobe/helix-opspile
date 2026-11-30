@@ -2331,7 +2331,9 @@ async function adminRoute(request, env, url, me) {
     case 'GET org': return org(env, q('slug'), me);
     case 'PUT org-follows': return followOrg(env, me, body);
     case 'POST release': return releaseChannel(env, me, body);
-    case 'GET org-duplicates': return orgDuplicates(env, me, { pair: q('pair'), fresh: Boolean(q('fresh')) });
+    case 'GET org-duplicates': return q('count') === '1'
+      ? json({ duplicates: await likelyPairCount(env, me) })
+      : orgDuplicates(env, me, { pair: q('pair'), fresh: Boolean(q('fresh')) });
     case 'POST org-duplicates/dismiss': return dismissPair(env, me, body);
     // Which customers each partner works for (src/orgpartners.js).
     case 'GET org-partners': return orgPartners(env, me, { pair: q('pair'), fresh: Boolean(q('fresh')) });
