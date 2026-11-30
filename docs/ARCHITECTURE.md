@@ -1686,6 +1686,10 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   message). For Personal, D1 selects the viewer's visible member keys once per page, groups them
   for the cursor, then reads the root (if visible) and up to five latest visible members from the
   same selection. This saves a second database round trip without caching anyone's access.
+  A team's inbox pages its own channels' entries from `inbox_groups` (migration 0124: each
+  entry's thread count, messages and newest activity, kept by triggers as its threads change;
+  docs/STATE-MACHINES.md, "Team inbox entry totals"), not from its threads: an alert channel
+  files tens of thousands of them under its team.
   Personal keeps only the customer and platform cards (one customer is picked
   at a time); filters on the cards it does not show do not apply there, and are kept for the team
   views. Unless the expert view is on (the user menu, the `expert` setting), it is the simple

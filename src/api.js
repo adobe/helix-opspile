@@ -517,14 +517,14 @@ async function teamPage(db, team, params) {
       ${only ? `AND COALESCE(${t}.logical_thread, ${t}.thread) IN (SELECT value FROM json_each(?5))` : ''}`;
   const sums = `COALESCE(t.logical_thread, t.thread) AS g, COUNT(*) AS n, SUM(t.messages) AS total,
       MAX(COALESCE(t.last_at, t.any_at)) AS latest`;
-  // A team's inbox: the team's own channels' threads group by group from `threads_inbox`
-  // (migration 0069), which has all this needs, then those of the channels shared with it
-  // (migration 0024), then the other threads that show a technology it follows (migration
-  // 0072). An alert channel files tens of thousands of threads under its team: as one
-  // `team = ? OR <shared channel>`, every one of them was read from the table and sorted.
+  // A team's inbox: the team's own channels' threads group by group from `inbox_groups`
+  // (migration 0124), which keeps each entry's totals as its threads change, then those of the
+  // channels shared with it (migration 0024), then the other threads that show a technology it
+  // follows (migration 0072). An alert channel files tens of thousands of threads under its
+  // team: grouping them on every load read each of them (`threads_inbox`, migration 0069).
   const grouped = `SELECT g, SUM(n) AS n, SUM(total) AS total, MAX(latest) AS latest FROM (
-        SELECT ${sums} FROM threads t WHERE t.team = ?1 AND ${shown('t')}
-          GROUP BY COALESCE(t.logical_thread, t.thread)
+        SELECT i.g, i.n, i.total, i.latest FROM inbox_groups i WHERE i.team = ?1
+          ${only ? 'AND i.g IN (SELECT value FROM json_each(?5))' : ''}
         UNION ALL SELECT ${sums} FROM threads t
           WHERE t.team != ?1 AND ${sharedWith('t', '?1')} AND ${shown('t')} GROUP BY 1
         UNION ALL SELECT ${sums} FROM threads t

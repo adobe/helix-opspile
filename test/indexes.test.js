@@ -72,17 +72,17 @@ describe('inbox queries', () => {
     assert.deepEqual(threadScans, []);
   });
 
-  it('count a team inbox\'s entries from an index, in order, when loading the inbox', async () => {
-    // An alert channel files tens of thousands of threads under its team (migration 0069).
+  it('count a team inbox\'s entries from their kept totals, in order, when loading the inbox', async () => {
+    // An alert channel files tens of thousands of threads under its team (migration 0124).
     for (const asked of [
       await plans((env) => inbox(env, me, 'helix')),
       await plans((env) => inbox(env, me, 'helix', { groups: ['slack:E1:C1:1.1'] })),
     ]) {
       const [p] = asked.filter((q) => q.sql.startsWith('SELECT g, n, total, latest'));
-      assert.ok(p.plan.some((d) => /SEARCH t USING COVERING INDEX threads_inbox \(team=\?/.test(d)), p.plan.join('\n'));
-      // The team's own threads come grouped: no sort before the shared channels' (UNION ALL).
+      assert.ok(p.plan.some((d) => /SEARCH i USING PRIMARY KEY \(team=\?/.test(d)), p.plan.join('\n'));
+      // The team's own entries come from inbox_groups, not from its threads, and unsorted.
       const own = p.plan.slice(p.plan.indexOf('LEFT-MOST SUBQUERY'), p.plan.indexOf('UNION ALL'));
-      assert.ok(own.length && !own.some((d) => /TEMP B-TREE/.test(d)), p.plan.join('\n'));
+      assert.ok(own.length && !own.some((d) => /TEMP B-TREE|\bt USING/.test(d)), p.plan.join('\n'));
     }
   });
 

@@ -44,6 +44,19 @@ week. Migration 0123 seeds the counts; insert, update and delete triggers keep t
 The last contribution leaving removes the row. Logical groups and channel kinds are resolved
 when read, not stored in the counts.
 
+**Team inbox entry totals.** `inbox_groups` (migration 0124) holds, per team and inbox entry
+(`COALESCE(logical_thread, thread)`), how many of its threads count, their messages and their
+newest activity: what `teamPage` (src/api.js) grouped from every thread of the team on each load.
+A thread counts unless it is `ignore` or a channel thread with no message with an author
+(`hasPost`). Triggers on `threads` (insert, delete, and an update of `team`, `logical_thread`,
+`kind`, `last_at`, `any_at` or `messages`) add the new values to the entry the thread is in now and
+take the old ones from the one it was in, in the same transaction; the newest activity is looked
+up again only when the thread that had it leaves its entry, stops counting or gets older. Triggers
+on `messages` count a channel thread's entry again when a message with an author comes or goes and
+the thread has no person's message (`last_at` NULL), the one case where messages decide whether a
+thread counts. The row of an entry nothing counts in is removed. A migration that rebuilds
+`threads` or `messages` drops these triggers: it creates them again.
+
 **Read watermark.** One moving position per person and thread (`watermarks`, `advanceWatermark` in
 `src/threads.js`). The write is conditional on being newer, so it never moves back. Posting moves
 it: one's own message as it is indexed, a post as the opspile app as it is sent (`recordAppPost`).
