@@ -1078,7 +1078,11 @@ const MEDIA = /^https:\/\/(files\.slack\.com\/|graph\.microsoft\.com\/|[a-z0-9-]
 // which only its customers open. The inbox shows it through the Worker, for its thread.
 const PORTAL_FILE = /^https:\/\/[^/?#\s]+\/api\/file\/f[0-9a-z]{16}\/[^/?#\s]+$/;
 const portalFile = (u, thread) => /^portal:/.test(thread || '') && PORTAL_FILE.test(u);
-const proxied = (u, thread) => (MEDIA.test(u) || portalFile(u, thread) ? `/api/media?u=${encodeURIComponent(u)}${thread && /^(teams|portal|slack):/.test(thread) ? `&t=${encodeURIComponent(thread)}` : ''}` : u);
+// A Slack image says its thread only where there is more than one Slack org: the Worker reads it
+// as that org's app then (src/slackapps.js), and checks that the thread is the viewer's to see.
+const withThread = (thread) => /^(teams|portal):/.test(thread)
+  || (/^slack:/.test(thread) && Object.keys(state.me?.slack_accounts || {}).length > 0);
+const proxied = (u, thread) => (MEDIA.test(u) || portalFile(u, thread) ? `/api/media?u=${encodeURIComponent(u)}${thread && withThread(thread) ? `&t=${encodeURIComponent(thread)}` : ''}` : u);
 // Rendered once per text and set of known names: opening a thread again, or a live update,
 // renders only the messages that are new or changed.
 const rendered = new Map();
