@@ -85,6 +85,44 @@ describe('a job that used up its retries', () => {
     assert.deepEqual(kinds, [{ kind: 'label', n: 1 }]);
   });
 
+  it('sheds the rest of its batch when D1 is overloaded, but for a job on its last delivery', async () => {
+    const { DB } = env();
+    let asked = 0;
+    const overloaded = {
+      AI: {},
+      NORMALIZE: { send: async () => {} },
+      DB: {
+        prepare(sql) {
+          if (/dead_jobs/.test(sql)) {
+            return DB.prepare(sql);
+          }
+          asked += 1;
+          throw new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.');
+        },
+      },
+    };
+    const delays = [];
+    const at = (body, attempts) => ({
+      body,
+      attempts,
+      retry({ delaySeconds }) {
+        delays.push([body.label, delaySeconds]);
+      },
+    });
+    await quiet(() => consume({ messages: [at({ label: 'slack:E1:C1:4.1' }, 1)] }, overloaded));
+    const one = asked;
+    delays.length = 0;
+    const a = at({ label: 'slack:E1:C1:1.1' }, 1);
+    const b = at({ label: 'slack:E1:C1:2.1' }, 1);
+    const c = at({ label: 'slack:E1:C1:3.1' }, 6);
+    await quiet(() => consume({ messages: [a, b, c] }, overloaded));
+    // The first is tried and turned away, the second waits untried, the last is still tried.
+    assert.deepEqual(delays.map(([k]) => k), ['slack:E1:C1:1.1', 'slack:E1:C1:2.1', 'slack:E1:C1:3.1']);
+    assert.ok(delays.every(([, s]) => s >= 30 && s < 120), JSON.stringify(delays));
+    assert.equal(asked, 3 * one);
+    assert.deepEqual((await listDead({ DB })).jobs.map((j) => j.job), ['label:slack:E1:C1:3.1']);
+  });
+
   it('never fails for being recorded', async () => {
     await quiet(() => recordDead({
       DB: {

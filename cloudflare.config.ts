@@ -245,6 +245,9 @@ function consumers(mode: string | undefined) {
       name: `helix-opspile-normalize${suffix}`,
       maxBatchSize: 20,
       maxBatchTimeout: 5,
+      // A backlog (an alert storm, an import) is worked off a few batches at a time: every job
+      // writes to D1, and many at once overload it (docs/STATE-MACHINES.md, "Job pipeline").
+      maxConcurrency: 5,
       maxRetries: 5,
       deadLetterQueue: `helix-opspile-normalize-dlq${suffix}`,
     }),
