@@ -126,13 +126,15 @@ describe('weekly trend counts', () => {
     const check = () => assert.deepEqual(
       db.prepare('SELECT week, thread, n FROM trend_message_weeks ORDER BY 1, 2').all(),
       db.prepare(`SELECT date(at, '-6 days', 'weekday 1') AS week, thread, COUNT(*) AS n
-        FROM messages WHERE counted = 1 AND deleted = 0 GROUP BY 1, 2 ORDER BY 1, 2`).all(),
+        FROM messages WHERE counted = 1 AND deleted = 0 AND week IS NOT NULL
+        GROUP BY 1, 2 ORDER BY 1, 2`).all(),
     );
     db.exec(`INSERT INTO messages (source,tenant,channel_id,id,thread,at,counted) VALUES
       ('s','t','c','1','a','2026-01-11',1), ('s','t','c','2','a','2026-01-11',1),
-      ('s','t','c','3','b','2026-01-12',0)`);
+      ('s','t','c','3','b','2026-01-12',0), ('s','t','c','4','c','invalid',1)`);
     check();
     for (const change of [
+      "UPDATE messages SET at='invalid' WHERE id='1'",
       "UPDATE messages SET at='2026-01-12' WHERE id='1'",
       "UPDATE messages SET thread='b' WHERE id='1'",
       'UPDATE messages SET counted=1', 'UPDATE messages SET at=at',
