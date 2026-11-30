@@ -38,6 +38,10 @@ globalThis.KbChat = (() => {
   const ICON = '/icon-192.png';
   const KEEP = 'opspile.kbchat';
   const POLL_MS = 3000;
+  // D1 overloaded (a 503 that says `busy`): the conversation is asked for again this many times,
+  // 3 s, 6 s, 12 s… up to 30 s later, spread out, before the page says it failed.
+  const BUSY_TRIES = 5;
+  const busyDelay = (tries) => Math.min(30000, 3000 * 2 ** (tries - 1)) * (0.75 + Math.random() / 2);
   // Past this, the panel stops asking; a message or opening it asks again.
   const WAIT_MS = 15 * 60 * 1000;
   const MAX = 8000;
@@ -82,6 +86,7 @@ globalThis.KbChat = (() => {
   const state = {
     base: null, chat: null, fresh: false, messages: [], bash: [], chats: [], working: null, error: '',
     loading: false, sending: false, turn: 0, timer: 0, since: 0, draft: new Map(), write: false,
+    busyTries: 0,
     // The values typed into a command's fields, by request and name, kept across redraws.
     values: new Map(), deciding: new Set(),
     // Whether a knowledge base was shown before on this page.
@@ -451,10 +456,22 @@ globalThis.KbChat = (() => {
     }
     if (turn !== state.turn || state.base !== b) return;
     state.loading = false;
+    // D1 is overloaded for a moment (src/api.js): asked again later, longer each time, and said so.
+    if (!res.ok && res.body.busy && state.busyTries < BUSY_TRIES) {
+      state.busyTries += 1;
+      state.error = 'The inbox is busy: trying again in a moment…';
+      render();
+      clearTimeout(state.timer);
+      state.timer = setTimeout(() => load({ chat, quiet: true }), busyDelay(state.busyTries));
+      return;
+    }
+    // Busy every time it asked: it stops asking, until the next message or the panel opened.
+    const gaveUp = !res.ok && Boolean(res.body.busy);
+    state.busyTries = 0;
     if (!res.ok) {
       state.error = res.body.error || 'Could not read the conversation.';
       render();
-      if (quiet) state.timer = setTimeout(() => load({ chat: state.chat, quiet: true }), POLL_MS * 2);
+      if (quiet && !gaveUp) state.timer = setTimeout(() => load({ chat: state.chat, quiet: true }), POLL_MS * 2);
       return;
     }
     const before = state.messages.filter((m) => m.role === 'agent').length;

@@ -1430,7 +1430,12 @@ shown from before a change made here. A failed read is not kept. What the agent 
 counts (its channels, tools, servers, extraction rules: `loadMeta` in `ui/agent.js`) is read once
 for its sections, and again after `META_MAX_AGE`, when it is picked again, or after a change
 (`Agent.stale`). It is kept only when all four reads succeeded, and the knowledge base's listing
-(`loadFiles`) only when it did: after a failure, the next section shown reads again.
+(`loadFiles`) only when it did: after a failure, the next section shown reads again. While D1 is
+overloaded (a 503 that says `busy`, src/api.js), nothing is read ahead for `BUSY_MS` after it, and
+a read turned away so is asked again once only, 3–6 s later, on top of ui/app.js's one try after
+`Retry-After`: every further try adds to what overloads it. The knowledge base's sidebar
+(`ui/kbchat.js`) asks for its conversation again so too, up to `BUSY_TRIES` times, longer each
+time, saying the inbox is busy meanwhile, then stops until the next message or the panel opened.
 
 **Code highlighter.** not loaded → loading → loaded, or failed → loading again (`highlighter` in
 `ui/inbox.js`). The first code block rendered starts the import; until it has loaded, code is plain
