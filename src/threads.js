@@ -353,20 +353,24 @@ export function readState(threads, marks, mentions, me, yours = new Map(), own =
  * entry's key, `COALESCE(logical_thread, thread)`), in any of its threads, those not asked for
  * too: as themselves, or as the opspile app (`app_posts`, at its message's time once the message
  * is in). `own(g, at)`. Everything of the entry up to then is read by them.
+ *
+ * From the person's own posts (`messages_person`; `app_posts` is small), not from the entries'
+ * members: an alert group has thousands of members, and reading each one's messages to find the
+ * few that are the viewer's read hundreds of thousands of rows a page. A person has posted a few
+ * thousand messages at most, and each is matched to its entry by the thread's primary key.
  */
 const OWN_POSTS = `entries AS (SELECT DISTINCT g FROM g),
-    members AS (SELECT thread, g FROM g
-      UNION SELECT t.thread, t.logical_thread FROM threads t
-        WHERE t.logical_thread IN (SELECT g FROM entries)
-      UNION SELECT e.g, e.g FROM entries e),
     own AS (SELECT g, MAX(at) AS at FROM (
-        SELECT p.g, m.at FROM members p JOIN messages m ON m.thread = p.thread
+        SELECT COALESCE(t.logical_thread, t.thread) AS g, m.at FROM messages m
+          JOIN threads t ON t.thread = m.thread
         WHERE m.person = ?2 AND m.deleted = 0
-        UNION ALL SELECT p.g, COALESCE(m.at, a.at) FROM members p
-          JOIN app_posts a ON a.thread = p.thread AND a.person = ?2
+          AND COALESCE(t.logical_thread, t.thread) IN (SELECT g FROM entries)
+        UNION ALL SELECT COALESCE(t.logical_thread, t.thread), COALESCE(m.at, a.at) FROM app_posts a
+          JOIN threads t ON t.thread = a.thread
           LEFT JOIN messages m ON m.source = a.source AND m.tenant = a.tenant
             AND m.channel_id = a.channel_id AND m.id = a.id
-        WHERE COALESCE(m.deleted, 0) = 0)
+        WHERE a.person = ?2 AND COALESCE(m.deleted, 0) = 0
+          AND COALESCE(t.logical_thread, t.thread) IN (SELECT g FROM entries))
       GROUP BY g)`;
 
 /**

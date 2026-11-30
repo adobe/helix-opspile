@@ -286,6 +286,23 @@ describe('the red badge and your own posts', () => {
     assert.deepEqual(await count(D, [T, U]), { [U]: 1 });
   });
 
+  it('finds your reply in a member of the conversation that was not asked for', async () => {
+    const D = db();
+    await indexMessage(D, msg('1.1', '2026-10-21T10:00:00Z'));
+    await indexMessage(D, msg('1.2', '2026-10-21T10:01:00Z'));
+    await indexMessage(D, other(msg('2.1', '2026-10-21T10:02:00Z')));
+    D.sqlite.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?').run(T, U);
+    // Your reply as the app, in the folded thread: the root, asked alone, is read up to it.
+    await indexMessage(D, other(msg('2.2', '2026-10-21T10:03:00Z', app)));
+    appPost(D, '2.2', U, '2026-10-21T10:03:01Z');
+    const { own } = await inboxReadFacts(D, [T], 1);
+    assert.deepEqual(Object.fromEntries(own), { [T]: { at: '2026-10-21T10:03:00Z', staff: true } });
+    // And as yourself, later, in the same thread.
+    await indexMessage(D, other(msg('2.3', '2026-10-21T10:04:00Z', me)));
+    const later = await inboxReadFacts(D, [T], 1);
+    assert.deepEqual(Object.fromEntries(later.own), { [T]: { at: '2026-10-21T10:04:00Z', staff: true } });
+  });
+
   it('leaves the read state as it was where you never posted', () => {
     const at = '2026-10-21T10:05:00Z';
     const t = {
