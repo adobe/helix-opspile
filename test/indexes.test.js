@@ -101,17 +101,24 @@ describe('inbox queries', () => {
     assert.deepEqual(ps.filter((p) => p.plan.some((d) => /^SCAN (threads|t)\b/.test(d))), []);
   });
 
-  it('read the latest members of each entry by index when loading the inbox', async () => {
-    // Not every thread of the inbox ranked to find them (migration 0068): an alert channel
-    // folds thousands of posts into one entry.
-    for (const asked of [
-      await plans((env) => inbox(env, me, 'helix')),
-      await plans((env) => inbox(env, me, null, { personal: true })),
-    ]) {
-      const [p] = asked.filter((q) => q.sql.startsWith('WITH g(k) AS'));
-      assert.ok(p, 'the members query');
-      assert.ok(p.plan.some((d) => /SEARCH y USING INDEX threads_group_latest \(logical_thread=\?\)/.test(d)), p.plan.join('\n'));
-    }
+  it('materializes Personal visibility once for its page and the members on it', async () => {
+    const ps = await plans((env) => inbox(env, me, null, { personal: true }));
+    const p = ps.find((q) => q.sql.startsWith('WITH visible AS MATERIALIZED'));
+    assert.ok(p);
+    assert.equal(p.plan.filter((d) => d === 'MATERIALIZE visible').length, 1);
+    assert.ok(p.plan.some((d) => /SEARCH r USING INDEX .*thread/.test(d)), p.plan.join('\n'));
+    assert.ok(!ps.some((q) => q.sql.startsWith('WITH g(k) AS')));
+    const targeted = await plans((env) => inbox(env, me, null, { personal: true, groups: ['g'] }));
+    const keys = targeted.find((q) => q.sql.startsWith('WITH visible AS MATERIALIZED')).plan;
+    assert.ok(keys.some((d) => /SEARCH c USING .*\(logical_thread=\?\)/.test(d)), keys.join('\n'));
+  });
+
+  it('read the latest members of each team entry by index', async () => {
+    // An alert channel can fold thousands of posts into one entry.
+    const asked = await plans((env) => inbox(env, me, 'helix'));
+    const [p] = asked.filter((q) => q.sql.startsWith('WITH g(k) AS'));
+    assert.ok(p, 'the members query');
+    assert.ok(p.plan.some((d) => d.includes('SEARCH y USING INDEX threads_group_latest (logical_thread=?)')), p.plan.join('\n'));
   });
 
   it('search identities and messages by index when opening a thread', async () => {

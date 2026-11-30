@@ -1683,7 +1683,10 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   were mentioned in, whichever team they are filed under (all of their threads, not only the ones you are in; no alerts),
   and the ones that show a technology you follow (see "Following technologies"), puts the
   latest activity first (a person's last post, or for a thread only bots posted in its last
-  message) and keeps only the customer and platform cards (one customer is picked
+  message). For Personal, D1 selects the viewer's visible member keys once per page, groups them
+  for the cursor, then reads the root (if visible) and up to five latest visible members from the
+  same selection. This saves a second database round trip without caching anyone's access.
+  Personal keeps only the customer and platform cards (one customer is picked
   at a time); filters on the cards it does not show do not apply there, and are kept for the team
   views. Unless the expert view is on (the user menu, the `expert` setting), it is the simple
   one: a column of customers by logo and name instead of the cards, and the list by customer
