@@ -17,7 +17,7 @@ import {
 import { api } from '../src/api.js';
 import {
   customerDomains, customerMail, customerOf, DERIVED_MS, derive, derivedDomains, domainOf,
-  forgetPartnerDomains, iconDomain, namesOrg, partnerDomains,
+  forgetPartnerDomains, iconDomain, namesOrg, partnerDomains, refreshDomainCounts,
 } from '../src/partners.js';
 import { Meter } from '../src/cogs/meter.js';
 import { UNDERLYING } from '../src/d1batch.js';
@@ -240,6 +240,68 @@ async function call(e, me, method, path, body) {
 
 describe('partnerDomains', () => {
   beforeEach(() => forgetPartnerDomains());
+
+  it('reads shared counts on a cold isolate, without giving them another hour', async (t) => {
+    const e = world();
+    const start = Date.now() + 1000;
+    let now = start;
+    t.mock.method(Date, 'now', () => now);
+    assert.equal(await refreshDomainCounts(e), true);
+    assert.equal(await refreshDomainCounts(e), false);
+    const prepare = e.DB.prepare.bind(e.DB);
+    let scans = 0;
+    e.DB.prepare = (sql) => {
+      if (sql.includes('COUNT(DISTINCT m.thread)')) {
+        scans += 1;
+      }
+      return prepare(sql);
+    };
+    now += DERIVED_MS - 1;
+    const snapshot = await derivedDomains(e);
+    assert.equal(snapshot.at, new Date(start).toISOString());
+    assert.equal(scans, 0);
+    now += 1;
+    const { at, ...live } = await derivedDomains(e);
+    assert.equal(at, new Date(now).toISOString());
+    assert.deepEqual({ ...live, at: snapshot.at }, snapshot);
+    assert.equal(scans, 1);
+  });
+
+  it('bypasses shared counts after a local edit or an explicit refresh', async (t) => {
+    const e = world();
+    let now = Date.now() + 1000;
+    t.mock.method(Date, 'now', () => now);
+    await refreshDomainCounts(e);
+    e.DB.sqlite.exec('DELETE FROM messages');
+    assert.equal((await derivedDomains(e)).found.length, 1);
+    assert.deepEqual((await derivedDomains(e, { fresh: true })).found, []);
+    now += 1;
+    forgetPartnerDomains();
+    assert.deepEqual((await derivedDomains(e)).found, []);
+    // A successful empty refresh replaces all of the old groups and is not a cache miss.
+    now += DERIVED_MS;
+    await refreshDomainCounts(e);
+    const built = now;
+    now += 1;
+    const empty = await derivedDomains({ ...e, DB: { ...e.DB } });
+    assert.deepEqual(empty.found, []);
+    assert.equal(empty.at, new Date(built).toISOString());
+    assert.equal(e.DB.rows('SELECT * FROM domain_counts').length, 0);
+  });
+
+  it('keeps both the last counts and their age when a cron refresh fails', async () => {
+    const e = world();
+    const now = Date.now();
+    await refreshDomainCounts(e, now);
+    const counts = () => e.DB.rows('SELECT * FROM domain_counts ORDER BY org, domain');
+    const before = counts();
+    e.DB.sqlite.exec(`DELETE FROM messages;
+      CREATE TRIGGER stop BEFORE INSERT ON domain_counts_snapshot
+        BEGIN SELECT RAISE(ABORT, 'no stamp'); END`);
+    await assert.rejects(refreshDomainCounts(e, now + DERIVED_MS), /no stamp/);
+    assert.deepEqual(counts(), before);
+    assert.deepEqual(e.DB.rows('SELECT at FROM domain_counts_snapshot'), [{ at: now }]);
+  });
 
   it('finds the partners\' domains in the threads, with nobody listing them', async () => {
     const e = world();

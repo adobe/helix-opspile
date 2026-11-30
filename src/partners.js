@@ -44,8 +44,8 @@ import {
  * very name (`acme.com` of `acme`) is that partner's wherever its people post, though they posted
  * in none of its own threads. Each is named by its org's display name.
  *
- * They are found from every message there is (a few hundred thousand rows), so an isolate keeps
- * what it found for an hour (`DERIVED_MS`), and the first request after that finds them again.
+ * The cron groups the message index for every isolate (refreshDomainCounts); a cold isolate
+ * usually reads only these counts. They and anything derived from them expire at the same hour.
  * What changes them forgets them in its isolate (`forgetPartnerDomains`: an org's name, type or
  * icon, a merge, an edit of `partner_domains`); the other isolates find them again within the hour.
  * The rows of `partner_domains` (migration 0013, `org` and `excluded` in 0109) are the admin
@@ -278,8 +278,7 @@ export function customerMail(env, rows, icons = []) {
 }
 
 /** Every org's people's mail domains, partners' and customers', as `derive` reads them. */
-async function loadRows(env) {
-  const { results } = await env.DB.prepare(`SELECT t.org, COALESCE(o.type, 'customer') AS type,
+const DOMAIN_ROWS = `SELECT t.org, COALESCE(o.type, 'customer') AS type,
       o.name, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
       COUNT(DISTINCT LOWER(i.email)) AS people, COUNT(DISTINCT m.thread) AS threads
     FROM messages m JOIN threads t ON t.thread = m.thread
@@ -289,8 +288,39 @@ async function loadRows(env) {
       AND COALESCE(i.kind, 'person') = 'person' AND COALESCE(i.staff, 0) = 0
       AND COALESCE(o.type, 'customer') IN ('customer', 'partner')
       AND t.org != ?1 AND t.org NOT IN (SELECT slug FROM org_merges)
-    GROUP BY t.org, domain`).bind(UNASSIGNED).all();
-  return results || [];
+    GROUP BY t.org, domain`;
+
+/** The regular cron publishes the counts and their age together; a failed batch changes neither. */
+export async function refreshDomainCounts(env, now = Date.now()) {
+  const stamp = await env.DB.prepare('SELECT at FROM domain_counts_snapshot').first();
+  if (stamp && now - stamp.at < DERIVED_MS / 2) {
+    return false;
+  }
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM domain_counts'),
+    env.DB.prepare(`INSERT INTO domain_counts (org, type, name, domain, people, threads)
+      ${DOMAIN_ROWS}`).bind(UNASSIGNED),
+    env.DB.prepare('INSERT OR REPLACE INTO domain_counts_snapshot (id, at) VALUES (1, ?)')
+      .bind(now),
+  ]);
+  return true;
+}
+
+let forgottenAt = 0;
+/** Use the cron's counts on a cold isolate, never past their original hour or a local edit. */
+async function loadRows(env, fresh) {
+  const now = Date.now();
+  if (!fresh) {
+    const { results } = await env.DB.prepare(`SELECT s.at, c.* FROM domain_counts_snapshot s
+      LEFT JOIN domain_counts c ON 1 WHERE s.at > ? ORDER BY c.org, c.domain`)
+      .bind(Math.max(now - DERIVED_MS, forgottenAt)).all();
+    // One NULL org means a successful, empty snapshot, not a reason to scan all messages.
+    if (results?.length) {
+      return { rows: results[0].org == null ? [] : results, at: results[0].at };
+    }
+  }
+  const { results } = await env.DB.prepare(DOMAIN_ROWS).bind(UNASSIGNED).all();
+  return { rows: results || [], at: now };
 }
 
 /** The customers' icons, as `derive` reads them. */
@@ -356,16 +386,16 @@ export async function derivedDomains(env, { fresh = false } = {}) {
   }
   if (fresh || !shared || Date.now() - k.look.started >= LOOK_MS) {
     const next = { started: Date.now(), owner: env.DB };
-    next.value = Promise.all([loadRows(env), loadIcons(env), loadPartners(env)]).then(([rows,
-      icons, partners]) => {
+    const inputs = Promise.all([loadRows(env, fresh), loadIcons(env), loadPartners(env)]);
+    next.value = inputs.then(([{ rows, at }, icons, partners]) => {
       const derived = derive(env, rows, icons, partners);
       const done = {
         ...derived,
         customers: customerMail(env, rows, icons),
-        at: new Date().toISOString(),
+        at: new Date(at).toISOString(),
       };
       k.done = done;
-      k.at = Date.now();
+      k.at = at;
       k.retry = 0;
       return done;
     }, (e) => {
@@ -405,6 +435,7 @@ export async function derivedDomains(env, { fresh = false } = {}) {
  * `forgetFacts` for the duplicate search.
  */
 export function forgetPartnerDomains() {
+  forgottenAt = Date.now();
   kept = null;
 }
 
@@ -475,9 +506,9 @@ export function partnerOf(domain, partners) {
  * a domain two customers have is the one's with more of its people there, and a customer's own
  * is no other's icon's. The people of a public channel are told apart by them.
  */
-export async function customerDomains(env) {
+export async function customerDomains(env, lookup = partnerDomains(env)) {
   const [{ customers = [] }, partners] = await Promise.all([
-    derivedDomains(env), partnerDomains(env),
+    derivedDomains(env), lookup,
   ]);
   const own = new Map();
   for (const c of customers) {
