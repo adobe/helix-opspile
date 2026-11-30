@@ -2353,6 +2353,11 @@ agent; a topic or a person keeps the one before.
 
 ### Trends
 
+Migration 0123 keeps a count of live, counted messages per platform thread and UTC Monday
+(`trend_message_weeks`). Message changes update just their old and new buckets in the same
+transaction. Trends groups these small rows under the thread’s *current* entry at read time:
+rethreading, splitting, or reclassifying a channel takes effect without rebuilding history.
+
 The Topics page also shows how much the channels talk about each part of the map week by week, as
 Google Trends shows a search term, and what is **trending**, **declining** or **peaked**. It is one
 page: the chart over the bottom of the map (the camera keeps the bubbles' middle above it), and
