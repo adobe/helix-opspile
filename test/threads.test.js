@@ -13,8 +13,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  advanceWatermark, indexMessage, latestMember, mentionedByName, ownPosts, PREVIEW_MAX, previewOf,
-  readState, titleOf, unreadInYours, waitingOn,
+  advanceWatermark, inboxReadFacts, indexMessage, latestMember, mentionedByName, PREVIEW_MAX,
+  previewOf, readState, titleOf, unreadInYours, waitingOn,
 } from '../src/threads.js';
 import { d1 } from './d1.js';
 
@@ -267,7 +267,8 @@ describe('the red badge and your own posts', () => {
     // Asked of the folded thread alone, too: the reply is in another thread of its entry.
     assert.deepEqual(await count(D, [U]), {});
     assert.deepEqual(await count(D, [T, U]), {});
-    const own = await ownPosts(D, [T, U], 1);
+    const { yours, own } = await inboxReadFacts(D, [T, U], 1);
+    assert.deepEqual(yours, await unreadInYours(D, [T, U], 1));
     assert.deepEqual(Object.fromEntries(own), {
       [T]: { at: '2026-10-21T10:04:00Z', staff: true },
       [U]: { at: '2026-10-21T10:04:00Z', staff: true },

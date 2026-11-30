@@ -257,7 +257,7 @@ function group(rows) {
 
 /**
  * `marks` (one thread's watermarks) with mine at `own` at least, the time I last posted in the
- * thread's entry (`{ at, staff }`, ownPosts): posting is having read up to there, in every
+ * thread's entry (`{ at, staff }`, inboxReadFacts): posting is having read up to there, in every
  * thread of the entry, as myself or as the opspile app.
  */
 function withOwnPost(marks, thread, me, own) {
@@ -297,7 +297,7 @@ function withOwnPost(marks, thread, me, own) {
  *     mention me or are in a thread of mine (`yours`, see unreadInYours), at least the mentions
  *   - `attention`: the most pressing of ATTENTION that applies, or null
  *
- * `own` is when I last posted in each thread's entry (ownPosts): what came before it is read by
+ * `own` is my last post in each entry (inboxReadFacts): what came before it is read by
  * me, whatever my watermark says, as it is for the red badge (unreadInYours).
  *
  * An imported thread (src/history.js) is read by everyone: it was over before the inbox began.
@@ -370,23 +370,6 @@ const OWN_POSTS = `entries AS (SELECT DISTINCT g FROM g),
       GROUP BY g)`;
 
 /**
- * When person `me` last posted in the inbox entry of each of `threads` (see OWN_POSTS), for
- * readState: `Map<thread, { at, staff }>`, without the threads of entries they never posted in.
- */
-export async function ownPosts(db, threads, me) {
-  if (!threads.length || !me) {
-    return new Map();
-  }
-  const { results } = await db.prepare(`WITH k AS (SELECT value AS thread FROM json_each(?1)),
-    g AS (SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g FROM threads t
-      WHERE t.thread IN (SELECT thread FROM k)),
-    ${OWN_POSTS}
-    SELECT g.thread, o.at, (SELECT staff FROM people WHERE id = ?2) AS staff
-    FROM g JOIN own o ON o.g = g.g`).bind(JSON.stringify(threads), me).all();
-  return new Map((results || []).map((r) => [r.thread, { at: r.at, staff: Boolean(r.staff) }]));
-}
-
-/**
  * SQL: whether bot message `m` answers person `?2`: the latest message before it in its platform
  * thread that is a person's or theirs as the opspile app is theirs. A bot's answer to someone else
  * (admin-bot's to a customer's `@admin-bot add`, a monitor's notice) is not for everyone who
@@ -405,8 +388,10 @@ const ANSWERS_ME = `COALESCE((SELECT p.person IS ?2 OR EXISTS (SELECT 1 FROM app
  * SQL: mentions in messages, not deleted posts or system notices that happen to name someone.
  * For attention only: the raw mentions still say whose channels these are. Use the message's
  * indexed (thread, at) from recordMentions, then its key (timestamps need not be unique).
+ * Keep the mentions first: starting with every message of the thread to find its mentions is
+ * most of the read cost on a page of long conversations.
  */
-export const MESSAGE_MENTIONS = `mentions n JOIN messages m ON m.thread = n.thread AND m.at = n.at
+export const MESSAGE_MENTIONS = `mentions n CROSS JOIN messages m ON m.thread = n.thread AND m.at = n.at
   AND m.source || ':' || m.tenant || ':' || m.channel_id || ':' || m.id = +n.message
   AND m.deleted = 0 AND m.author_kind IS NOT 'system'`;
 
@@ -425,16 +410,19 @@ export const MESSAGE_MENTIONS = `mentions n JOIN messages m ON m.thread = n.thre
  * read the conversation up to there, wherever it was replied from and in whichever of the
  * entry's threads, and a thread folded into the entry later brings nothing from before it.
  *
- * @returns {Promise<Map<string, number>>} thread to count, without the threads of none
+ * The inbox also needs the last own post (readState). Return both maps from one statement;
+ * waiting counts alone need not return read rows or look up the viewer's staff status.
  */
-export async function unreadInYours(db, threads, me) {
+export async function inboxReadFacts(db, threads, me, { countsOnly = false } = {}) {
+  const yours = new Map();
+  const own = new Map();
   if (!threads.length) {
-    return new Map();
+    return { yours, own };
   }
   const { results } = await db.prepare(`WITH k AS (SELECT value AS thread FROM json_each(?1)),
-    -- An imported thread (src/history.js) has nothing unread.
-    g AS (SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g FROM threads t
-      WHERE t.thread IN (SELECT thread FROM k) AND t.imported = 0),
+    g AS MATERIALIZED (SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g, t.imported FROM threads t
+      WHERE t.thread IN (SELECT thread FROM k)),
+    readable AS (SELECT * FROM g WHERE imported = 0),
     ${OWN_POSTS},
     -- When the viewer was first in each group: posted in it or mentioned ('~' sorts last: never).
     since AS (SELECT g.g, MIN(MIN(
@@ -442,9 +430,9 @@ export async function unreadInYours(db, threads, me) {
           AND a.deleted = 0), '~'),
         COALESCE((SELECT MIN(n.at) FROM ${MESSAGE_MENTIONS} WHERE n.thread = g.thread
           AND +n.person = ?2), '~'))) AS at
-      FROM g GROUP BY g.g HAVING at < '~')
-    SELECT m.thread, COUNT(*) AS n
-    FROM g JOIN since s ON s.g = g.g
+      FROM readable g GROUP BY g.g HAVING at < '~'),
+    unread AS (SELECT m.thread, COUNT(*) AS n
+    FROM readable g JOIN since s ON s.g = g.g
       JOIN messages m ON m.thread = g.thread AND m.at >= s.at
       LEFT JOIN watermarks w ON w.thread = g.thread AND w.person = ?2
       LEFT JOIN own o ON o.g = g.g
@@ -460,8 +448,25 @@ export async function unreadInYours(db, threads, me) {
         OR EXISTS (SELECT 1 FROM mentions n
         WHERE n.thread = m.thread AND n.person = ?2
           AND n.message = m.source || ':' || m.tenant || ':' || m.channel_id || ':' || m.id))
-    GROUP BY m.thread`).bind(JSON.stringify(threads), me).all();
-  return new Map((results || []).map((r) => [r.thread, r.n]));
+    GROUP BY m.thread)
+    ${countsOnly ? 'SELECT thread, n FROM unread' : `SELECT g.thread, u.n, o.at,
+      (SELECT staff FROM people WHERE id = ?2) AS staff FROM g
+      LEFT JOIN unread u ON u.thread = g.thread LEFT JOIN own o ON o.g = g.g
+      WHERE u.n IS NOT NULL OR o.at IS NOT NULL`}`).bind(JSON.stringify(threads), me).all();
+  for (const r of results || []) {
+    if (r.n) {
+      yours.set(r.thread, r.n);
+    }
+    if (r.at) {
+      own.set(r.thread, { at: r.at, staff: Boolean(r.staff) });
+    }
+  }
+  return { yours, own };
+}
+
+/** Unread counts only, for the header on pages other than the inbox. */
+export async function unreadInYours(db, threads, me) {
+  return (await inboxReadFacts(db, threads, me, { countsOnly: true })).yours;
 }
 
 /**

@@ -1741,7 +1741,7 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   as the app, `app_posts`) and system notices never count. A notice naming you does not make
   later messages in that conversation replies to you. The badge counts each message once (`unreadForYou`, `unreadInYours` in `src/threads.js`). Nothing you have read
   counts, and you have read a conversation up to your last post in it, in any of its threads and
-  from wherever you posted (`ownPosts`, the read state too): a reply never adds to the badge, and
+  from wherever you posted (`inboxReadFacts` computes the badge and read state together): a reply never adds to the badge, and
   a thread folded into the conversation later brings nothing from before it. A bot's reply moves no `last_at`,
   which is people's, so it makes the thread unread by itself, the row previews it (`bot_reply`),
   and opening a thread reads it up to its latest message (`any_at`). An open request that waits

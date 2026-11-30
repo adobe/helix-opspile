@@ -43,7 +43,7 @@ on the platform afterwards stays a tombstone.
 `src/threads.js`). The write is conditional on being newer, so it never moves back. Posting moves
 it: one's own message as it is indexed, a post as the opspile app as it is sent (`recordAppPost`).
 What the viewer sees as read is the later of it and their last post anywhere in the thread's inbox
-entry (`ownPosts`): a group's other threads, and a thread folded in after the post, are read up to
+entry (`inboxReadFacts`, computed with the unread counts in one query): a group's other threads, and a thread folded in after the post, are read up to
 there too. Nothing read (before either) counts toward the red badge, or makes a thread unread.
 Before a bot's answer to you counted (migration 0121), the inbox read a thread up to its last
 person's message (`last_at`) only: that migration moved every watermark that had read that far past
