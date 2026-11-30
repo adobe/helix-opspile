@@ -119,6 +119,23 @@ if (window.visualViewport && matchMedia('(hover: none) and (pointer: coarse)').m
   const reads = (input, init) => String(init.method || (input instanceof Request ? input.method : 'GET'))
     .toUpperCase() === 'GET';
   const busy = (res) => res.status === 503 && res.headers.has('retry-after');
+  // Each such answer is also an error of the page's, at its top level, where RUM hears errors
+  // (src/ui-rum.js): the caller still gets its answer, and RUM counts how often D1 turns the
+  // pages away, and how often the read asked again is turned away too. The error names the
+  // request's method and path only, never its query.
+  const report = (error) => {
+    if (typeof window.reportError === 'function') window.reportError(error);
+    else setTimeout(() => { throw error; });
+  };
+  const reportBusy = (input, init, again) => {
+    try {
+      const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+      const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+      const error = new Error(`The inbox is busy${again ? ' again' : ''}: ${method} ${pathname}`);
+      error.name = 'InboxBusy';
+      report(error);
+    } catch { /* never in the caller's way */ }
+  };
   const later = (res) => new Promise((resolve) => {
     const s = Math.min(Number(res.headers.get('retry-after')) || 1, 10);
     setTimeout(resolve, s * 1000 + Math.random() * 1000);
@@ -158,9 +175,13 @@ if (window.visualViewport && matchMedia('(hover: none) and (pointer: coarse)').m
   window.fetch = async (input, init = {}) => {
     if (!api(input) || init.redirect) return native(input, init);
     let res = await ask(input, init);
-    if (busy(res) && reads(input, init)) {
-      await later(res);
-      res = await ask(input, init);
+    if (busy(res)) {
+      reportBusy(input, init, false);
+      if (reads(input, init)) {
+        await later(res);
+        res = await ask(input, init);
+        if (busy(res)) reportBusy(input, init, true);
+      }
     }
     if (res.type !== 'opaqueredirect') return res;
     signedOut();

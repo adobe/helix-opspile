@@ -19,6 +19,7 @@ import { SCRIPTS } from './ui.js';
 function page(answer, { opened = null, timers = null, storage = null } = {}) {
   const calls = [];
   const body = [];
+  const reported = [];
   const listeners = {};
   const element = () => ({
     setAttribute() {},
@@ -38,6 +39,7 @@ function page(answer, { opened = null, timers = null, storage = null } = {}) {
     addEventListener: (type, fn) => { listeners[type] = fn; },
     dispatchEvent: (e) => listeners[e.type]?.(e),
     open: () => opened?.(),
+    reportError: (e) => reported.push(e),
   };
   const context = {
     window,
@@ -59,7 +61,7 @@ function page(answer, { opened = null, timers = null, storage = null } = {}) {
   };
   vm.runInNewContext(SCRIPTS['app.js'], context);
   return {
-    calls, body, listeners, fetch: window.fetch, window,
+    calls, body, listeners, fetch: window.fetch, window, reported,
   };
 }
 
@@ -181,6 +183,40 @@ describe('D1 busy', () => {
     const p = page(async () => ({ status: 503, ok: false, headers: new Headers() }));
     assert.equal((await p.fetch('/api/inbox')).status, 503);
     assert.equal(p.calls.length, 1);
+    assert.deepEqual(p.reported, []);
+  });
+
+  it('reports every busy answer as an error of the page, for RUM, by method and path', async () => {
+    const { p } = once();
+    assert.equal((await p.fetch('/api/thread?thread=x')).status, 200);
+    assert.deepEqual(p.reported.map(String), ['InboxBusy: The inbox is busy: GET /api/thread']);
+    const twice = page(async () => busy, { timers: { timeout: (fn) => fn() } });
+    await twice.fetch('https://pile.example/api/inbox?team=t');
+    assert.deepEqual(twice.reported.map(String), [
+      'InboxBusy: The inbox is busy: GET /api/inbox',
+      'InboxBusy: The inbox is busy again: GET /api/inbox',
+    ]);
+    const w = once();
+    await w.p.fetch('/api/post?x=1', { method: 'post', body: '{}' });
+    assert.deepEqual(w.p.reported.map(String), ['InboxBusy: The inbox is busy: POST /api/post']);
+    const ok = page(async () => fine);
+    await ok.fetch('/api/me');
+    assert.deepEqual(ok.reported, []);
+  });
+
+  it('throws a busy answer\'s error from a timer where the browser has no reportError', async () => {
+    let timer = null;
+    const p = page(async () => busy, {
+      timers: {
+        timeout: (fn) => {
+          timer = fn;
+        },
+      },
+    });
+    p.window.reportError = undefined;
+    const answer = p.fetch('/api/post', { method: 'POST' });
+    assert.equal((await answer).status, 503);
+    assert.throws(timer, (e) => e.name === 'InboxBusy' && /POST \/api\/post$/.test(e.message));
   });
 });
 
