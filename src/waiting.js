@@ -24,7 +24,7 @@
 
 import { openQuestions } from './questions.js';
 import { mutedOrgs } from './standing.js';
-import { unreadInYours } from './threads.js';
+import { MESSAGE_MENTIONS, unreadInYours } from './threads.js';
 
 export const WAITING_DAYS = 30;
 export const WAITING_MAX = 300;
@@ -38,7 +38,7 @@ export async function waitingThreads(db, me, now = new Date()) {
   const since = new Date(now.getTime() - WAITING_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const { results } = await db.prepare(`WITH mine AS (
       SELECT thread FROM messages WHERE person = ?1 AND deleted = 0 AND at > ?2
-      UNION SELECT thread FROM mentions WHERE person = ?1 AND at > ?2),
+      UNION SELECT n.thread FROM ${MESSAGE_MENTIONS} WHERE n.person = ?1 AND n.at > ?2),
     groups AS (SELECT COALESCE(t.logical_thread, t.thread) AS g FROM threads t
       WHERE t.thread IN (SELECT thread FROM mine))
     SELECT t.thread, t.team, t.org, COALESCE(t.logical_thread, t.thread) AS entry,

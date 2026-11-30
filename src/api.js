@@ -74,7 +74,8 @@ import { DEFAULTS, readSettings, saveSettings } from './settings.js';
 import { claimPost, logPost, settlePost } from './postkeys.js';
 import { postingOffer } from './postoffer.js';
 import {
-  ATTENTION, botReplies, latestMember, ownPosts, readState, unreadInYours, waitingOn,
+  ATTENTION, botReplies, latestMember, MESSAGE_MENTIONS, ownPosts, readState, unreadInYours,
+  waitingOn,
 } from './threads.js';
 import {
   cleanQuery, find, MAX_RESULTS, queryVector, terms, withSnippets,
@@ -626,11 +627,7 @@ export async function inbox(env, me, team, {
       .bind(me.id, scope.value, keys, me.id, scope.value).all(),
     // Mentions of the team (the personal view: of the viewer's teams) and of the viewer.
     env.DB.prepare(`SELECT DISTINCT n.thread, n.message, n.person, n.at
-      FROM mentions n
-      -- A mention's message is in the mention's thread: the thread narrows the search.
-      JOIN messages x ON x.thread = n.thread
-        AND x.source || ':' || x.tenant || ':' || x.channel_id || ':' || x.id = +n.message
-      WHERE n.thread IN (SELECT value FROM json_each(?)) AND x.deleted = 0
+      FROM ${MESSAGE_MENTIONS} WHERE n.thread IN (SELECT value FROM json_each(?))
         AND (n.person = ? OR n.person IN (
           SELECT m.person FROM team_members m WHERE ${scope.in('m.team')}))`)
       .bind(keys, me.id, scope.value).all(),
@@ -644,7 +641,7 @@ export async function inbox(env, me, team, {
       WHERE thread IN (SELECT value FROM json_each(?)) AND person IS NOT NULL AND deleted = 0`)
       .bind(keys).all(),
     env.DB.prepare(`SELECT DISTINCT n.thread, n.person, p.staff
-      FROM mentions n JOIN people p ON p.id = n.person
+      FROM ${MESSAGE_MENTIONS} JOIN people p ON p.id = n.person
       WHERE n.thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
     resolutionFacts(env, threadKeys),
     signalFacts(env, threadKeys),

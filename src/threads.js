@@ -402,6 +402,15 @@ const ANSWERS_ME = `COALESCE((SELECT p.person IS ?2 OR EXISTS (SELECT 1 FROM app
     ORDER BY p.at DESC LIMIT 1), 0)`;
 
 /**
+ * SQL: mentions in messages, not deleted posts or system notices that happen to name someone.
+ * For attention only: the raw mentions still say whose channels these are. Use the message's
+ * indexed (thread, at) from recordMentions, then its key (timestamps need not be unique).
+ */
+export const MESSAGE_MENTIONS = `mentions n JOIN messages m ON m.thread = n.thread AND m.at = n.at
+  AND m.source || ':' || m.tenant || ':' || m.channel_id || ':' || m.id = +n.message
+  AND m.deleted = 0 AND m.author_kind IS NOT 'system'`;
+
+/**
  * What the red badge counts of `threads` for person `me`, as Slack counts its badge: the
  * messages they have not read (after their watermark on the message's thread) that mention them,
  * and in a thread of theirs (one they posted or were mentioned in; a re-threaded group's members
@@ -431,15 +440,16 @@ export async function unreadInYours(db, threads, me) {
     since AS (SELECT g.g, MIN(MIN(
         COALESCE((SELECT MIN(a.at) FROM messages a WHERE a.thread = g.thread AND a.person = ?2
           AND a.deleted = 0), '~'),
-        COALESCE((SELECT MIN(b.at) FROM mentions b WHERE b.thread = g.thread
-          AND +b.person = ?2), '~'))) AS at
+        COALESCE((SELECT MIN(n.at) FROM ${MESSAGE_MENTIONS} WHERE n.thread = g.thread
+          AND +n.person = ?2), '~'))) AS at
       FROM g GROUP BY g.g HAVING at < '~')
     SELECT m.thread, COUNT(*) AS n
     FROM g JOIN since s ON s.g = g.g
       JOIN messages m ON m.thread = g.thread AND m.at >= s.at
       LEFT JOIN watermarks w ON w.thread = g.thread AND w.person = ?2
       LEFT JOIN own o ON o.g = g.g
-    WHERE m.deleted = 0 AND (w.read_at IS NULL OR m.at > w.read_at)
+    WHERE m.deleted = 0 AND m.author_kind IS NOT 'system'
+      AND (w.read_at IS NULL OR m.at > w.read_at)
       AND (o.at IS NULL OR m.at > o.at)
       -- Never their own, not even one that mentions them.
       AND m.person IS NOT ?2

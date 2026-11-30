@@ -1734,9 +1734,9 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   were mentioned in (any member of a re-threaded group), the messages of others since you first
   were in it, and a bot's that answers you (the latest person's message before it, or your post
   as the app, is yours: an agent's `post_message` answers you as a colleague would, admin-bot
-  your `@admin-bot add`; its answer to someone else is not for you); never your own posts, as
-  you or as the app, `app_posts`, nor Teams' system notices),
-  each message once (`unreadForYou`, `unreadInYours` in `src/threads.js`). Nothing you have read
+  your `@admin-bot add`; its answer to someone else is not for you). Your own posts (as you or
+  as the app, `app_posts`) and system notices never count. A notice naming you does not make
+  later messages in that conversation replies to you. The badge counts each message once (`unreadForYou`, `unreadInYours` in `src/threads.js`). Nothing you have read
   counts, and you have read a conversation up to your last post in it, in any of its threads and
   from wherever you posted (`ownPosts`, the read state too): a reply never adds to the badge, and
   a thread folded into the conversation later brings nothing from before it. A bot's reply moves no `last_at`,
