@@ -167,10 +167,20 @@ function serial(fn) {
 }
 
 /**
+ * Until when D1 was last found overloaded (a 503 that says `busy`, src/api.js): meanwhile nothing
+ * is read ahead (`warm`), and what was turned away is not asked again here.
+ */
+let busyUntil = 0;
+const BUSY_MS = 30000;
+const isBusy = () => Date.now() < busyUntil;
+
+/**
  * An API call. GETs go out at once, changes through the queue (`parallel` skips it). A
  * request that was not served is sent again: a 429 always, a 503 or a lost connection when
  * sending it twice cannot do a thing twice (`idempotent`). Answers `ok: false` on failure,
- * never throws.
+ * never throws. A 503 for an overloaded D1 (`busy`) is asked again once only, 3–6 s later:
+ * ui/app.js asked a read again after its Retry-After already, and every further try adds to what
+ * overloads it.
  */
 // eslint-disable-next-line default-param-last -- call(path) reads, call(path, 'POST', body) writes
 async function call(path, method = 'GET', body, { parallel = false, idempotent = method !== 'POST' } = {}) {
@@ -185,6 +195,14 @@ async function call(path, method = 'GET', body, { parallel = false, idempotent =
         r = await send(path, method, body);
       } catch (e) {
         r = { ok: false, status: 0, body: { error: `no answer (${e.message}), it may not have been saved` } };
+      }
+      if (r.status === 503 && r.body?.busy) {
+        busyUntil = Date.now() + BUSY_MS;
+        if (i >= 1) return r;
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(3000 + Math.random() * 3000);
+        // eslint-disable-next-line no-continue
+        continue;
       }
       const again = r.status === 429 || (idempotent && (r.status === 0 || r.status === 503));
       if (!again || i >= 3) return r;
@@ -992,7 +1010,8 @@ const stackPath = (tab, sel) => `/api/kb/stack?${tab === 'teams' ? 'team' : 'org
  * only (ui/agent.js keeps one knowledge base's).
  */
 function warm(tab, sel, section, { agent = false } = {}) {
-  if (!sel || !agented(tab, sel)) return;
+  // D1 is overloaded: what is shown is asked for when it is shown, nothing ahead of it.
+  if (!sel || !agented(tab, sel) || isBusy()) return;
   const shown = sectionsOf(tab, sel);
   const s = shown.includes(section) ? section : shown[0];
   if (s === 'overview') {

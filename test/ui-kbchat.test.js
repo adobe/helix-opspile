@@ -57,7 +57,7 @@ function element(tag = 'div') {
  * ui/kbchat.js in Node: `KbChat` on a window `width` wide, with `stored` as what the browser
  * kept, and the motion at once (as where motion is reduced).
  */
-function load({ width = 1600, stored = null } = {}) {
+function load({ width = 1600, stored = null, fetch = () => new Promise(() => {}) } = {}) {
   const main = element('main');
   const made = {};
   const store = new Map(stored ? [['opspile.kbchat', stored]] : []);
@@ -87,7 +87,7 @@ function load({ width = 1600, stored = null } = {}) {
     requestAnimationFrame: () => 0,
     cancelAnimationFrame: () => {},
     performance: { now: () => 0 },
-    fetch: () => new Promise(() => {}),
+    fetch,
     // At once: what the tab does after a pull, before the next click.
     setTimeout: (fn) => fn(),
     clearTimeout: () => {},
@@ -124,7 +124,47 @@ function pull(tab, dx) {
   tab.onpointerup(at(1000 + dx, 500));
 }
 
+/** An answer of /api/kb/chat: busy (D1 overloaded, src/api.js), or a conversation. */
+const answer = (busy) => Promise.resolve({
+  ok: !busy,
+  json: async () => (busy ? { error: 'The inbox is busy: try again in a moment.', busy: true }
+    : { chat: null, messages: [] }),
+});
+const settle = async (times) => {
+  for (let i = 0; i < times; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+};
+
 describe('the knowledge base\'s sidebar (ui/kbchat.js)', () => {
+  it('asks for the conversation again while the inbox is busy, and says so meanwhile', async () => {
+    let asked = 0;
+    const fetch = () => {
+      asked += 1;
+      return answer(asked <= 2);
+    };
+    const { panel } = load({ fetch });
+    await settle(10);
+    assert.equal(asked, 3);
+    assert.doesNotMatch(panel.innerHTML, /kbc-err/);
+  });
+
+  it('says the inbox is busy once it has asked enough times', async () => {
+    let asked = 0;
+    const fetch = () => {
+      asked += 1;
+      return answer(true);
+    };
+    const { panel } = load({ fetch });
+    await settle(20);
+    // Once, and five times again.
+    assert.equal(asked, 6);
+    assert.match(panel.innerHTML, /kbc-err[^>]*>The inbox is busy: try again in a moment\./);
+  });
+
   it('shows by itself where the page is wide enough, unless you closed it there', () => {
     assert.equal(load({ width: 1600 }).open(), true);
     assert.equal(load({ width: 1600, stored: 'closed' }).open(), false);
