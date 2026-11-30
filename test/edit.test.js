@@ -260,6 +260,15 @@ describe('editing sent messages', () => {
     assert.equal(reply.init.headers.authorization, 'Bearer ms-ada');
     assert.equal(reply.body.body.content, 'a &lt; b, <at id="0">Bob Builder</at>');
     assert.equal(reply.body.mentions[0].mentioned.user.id, 'u-bob');
+    // A bot of the team typed into the edit is mentioned, as in a reply (withTypedBots).
+    e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, handle,
+      fetched_at) VALUES ('teams', 'T', 'b-help', 'bot', 'helper-agent', 'helper', ?)`).run(AT);
+    e.DB.sqlite.prepare(`INSERT INTO bot_teams (source, tenant, bot_id, group_id, at)
+      VALUES ('teams', 'T', 'b-help', 'G1', ?)`).run(AT);
+    await editing(e, ADA, { thread: TEAMS, id: '6', text: '@helper add x@example.com' });
+    const fixed = calls.filter((c) => c.init.method === 'PATCH').pop();
+    assert.equal(fixed.body.body.content, '<at id="0">helper</at> add x@example.com');
+    assert.equal(fixed.body.mentions[0].mentioned.application.id, 'b-help');
     // The thread's first message is the channel message itself.
     await editing(e, ADA, { thread: TEAMS, id: '5', text: 'root' });
     assert.match(calls.filter((c) => c.init.method === 'PATCH').pop().u, /\/messages\/5$/);

@@ -17,7 +17,8 @@ import {
 import {
   channelPlace, checkState, connections, finishAuth, knownMentions, learnMembers, makeState,
   keepTeamsPost, mentionable, post,
-  postableChannels, seal, slackText, splitMentions, teamsMessage, unseal, writtenMentions,
+  postableChannels, seal, slackText, splitMentions, teamsMessage, unseal, withTypedBots,
+  writtenMentions,
 } from '../src/post.js';
 import { htmlToMarkdown } from '../src/html.js';
 import { suggestMentions } from '../src/mention-match.js';
@@ -789,6 +790,29 @@ describe('connecting and posting', () => {
       mentionText: 'helper',
       mentioned: { application: { id: 'b-help', displayName: 'helper', applicationIdentityType: 'bot' } },
     }]);
+
+    // A bot of the team typed, not picked, is mentioned all the same: it acts only on a mention.
+    // A person typed stays text, and so does a bot of another team.
+    await post(e, ME, {
+      thread: 'teams:T:G:19:c:5', text: '@helper add x@example.com, cc @Bob Builder @bob-bot',
+    }, inTeam);
+    const typed = JSON.parse(calls.filter((c) => c.u.includes('/replies')).pop().init.body);
+    assert.equal(typed.body.content, '<at id="0">helper</at> add x@example.com, cc @Bob Builder @bob-bot');
+    assert.deepEqual(typed.mentions.map((m) => m.mentioned.application?.id), ['b-help']);
+  });
+
+  it('mentions a typed bot of the Teams team once, and not one whose name two bots share', async () => {
+    const e = withAccounts(env());
+    const t = { source: 'teams', tenant: 'T', group_id: 'G1' };
+    const helper = { id: 'b-help', name: 'helper', kind: 'bot' };
+    assert.deepEqual(await withTypedBots(e, t, [], '@helper add a@x.example @helper'), [helper]);
+    assert.deepEqual(await withTypedBots(e, t, [helper], '@helper add a@x.example'), [helper]);
+    assert.deepEqual(await withTypedBots(e, { ...t, source: 'slack' }, [], '@helper'), []);
+    e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, handle,
+      fetched_at) VALUES ('teams', 'T', 'b-two', 'bot', 'helper', 'helper', '2026-10-21T10:00:00Z')`).run();
+    e.DB.sqlite.prepare(`INSERT INTO bot_teams (source, tenant, bot_id, group_id, at)
+      VALUES ('teams', 'T', 'b-two', 'G1', '2026-10-21T10:00:00Z')`).run();
+    assert.deepEqual(await withTypedBots(e, t, [], '@helper add a@x.example'), []);
   });
 
   it('says whom a Teams reply mentions who is not in its Teams team, listed again first', async () => {

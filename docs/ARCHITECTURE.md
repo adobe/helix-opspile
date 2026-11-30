@@ -2625,8 +2625,12 @@ reply box, reactions or ✅; Discord's own ✅ by staff still resolves them.
 on Teams also the bots of the thread's Teams team (`bot_teams` in D1): the bots installed there,
 which the cron lists from Graph (`installedApps`) for every Teams team with a channel in D1, and
 any bot that posted, or was mentioned, in one of its channels. Bots people used come first. A
-bot nobody has mentioned in a team yet can be mentioned from the inbox all the same; an `@name`
-typed without picking it goes out as plain text, which the bot never receives. A picked bot is sent as an `application` mention,
+bot nobody has mentioned in a team yet can be mentioned from the inbox all the same. A bot of
+the thread's Teams team is mentioned when its `@name` is typed without picking it, too
+(`withTypedBots` in src/post.js, for a reply or an edit as the person): a bot acts only on a
+mention, so as plain text it would never receive it, and nobody would be told. A name two bots
+of the team share stays text, and a person's typed name is never made a mention. A bot is sent
+as an `application` mention,
 which the bot receives exactly like a mention typed in Teams, from the person who wrote the
 reply. That is how a team member is added from the inbox: `@<admin bot> add someone@example.com`
 asks the bot that manages the Teams team, which answers in the thread (and in turn comes back
