@@ -1007,6 +1007,26 @@ session cookie into `.dev-ui-session.json` (gitignored, never printed), and the 
 to the production API, read-only: writes are refused and the page's banner says so. Delete the
 file, or run `npm run ui:session -- --clear`, to go back to fake data.
 
+### Real user monitoring
+
+Every page, the inbox's and the portal's, reports to Adobe's real user monitoring
+([RUM](https://github.com/adobe/helix-rum-js), the one Edge Delivery sites use): `rum.js`, the
+last script of each page, is `src/ui-rum.js` with `@adobe/helix-rum-js`, which picks one page
+view in ten and loads the RUM enhancer for it from `rum.hlx.page`. The enhancer reports the
+page's load, its web vitals (LCP, INP, CLS), errors, clicks, the media it shows and the `/api`
+calls it makes, without cookies, and is pinned to the version of the
+`@adobe/helix-rum-enhancer` devDependency with its subresource integrity (`rumEnhancer` in
+`scripts/ui-markdown.mjs`): a new enhancer comes with a bump of it.
+
+What it sends is cleaned in the browser first (`clean` in `src/ui-rum.js`), because the pages
+show customers: a URL of the page's own origin keeps its path only (no one is named in a path of
+the inbox, the portal or `/api`; who and what is in the query), a link elsewhere is reduced to
+its platform's origin (`https://slack.com`, `https://github.com`, … `PLATFORMS`) or to
+`external`, and a click on an element with nothing to name it by is `text`, not the ten
+characters of it the enhancer would send. `npm run ui:dev` and `npm run portal:dev` report
+nothing unless asked with `?rum=on`, which also reports every page view on a deployed page; the
+pings show in the console (debug level) and the network tab, `POST` to `rum.hlx.page`.
+
 ### Train the team order
 
 Within a status, a team's inbox is ordered by the model in `ui/rank.js`: boosted trees (150

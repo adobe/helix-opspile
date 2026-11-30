@@ -13,6 +13,7 @@
 import { EMOJI_ALIASES, SKIN_TONES, SLACK_EMOJI } from '../emoji.js';
 import { assemble } from '../pagecore.js';
 import MARKDOWN from '../ui-markdown.bundle.js';
+import RUM from '../ui-rum.bundle.js';
 
 /** Where ui/portal.js has its emoji names filled in, as the inbox's page has (src/page.js). */
 const PLACEHOLDER = '/* PORTAL_EMOJI */ { names: {}, skin: [], aliases: {} }';
@@ -25,14 +26,15 @@ export const PORTAL_FILES = [
 
 /**
  * ui/portal.html as served: its scripts and stylesheets inlined (src/pagecore.js), the markdown
- * renderer as the global `Markdown`, and the emoji names its composer suggests and its
- * messages show (`:tada:`), as Slack, GitHub, Discord and Teams call them.
+ * renderer as the global `Markdown`, real user monitoring as `rum.js` (src/ui-rum.js), and the
+ * emoji names its composer suggests and its messages show (`:tada:`), as Slack, GitHub, Discord
+ * and Teams call them.
  *
  * @param {string} html ui/portal.html
  * @param {Record<string, string>} files `PORTAL_FILES`, by file name
  */
 export function portalPage(html, files) {
-  const served = assemble(html, { ...files, 'markdown.js': MARKDOWN });
+  const served = assemble(html, { ...files, 'markdown.js': MARKDOWN, 'rum.js': RUM });
   if (!served.includes(PLACEHOLDER)) {
     throw new Error('ui/portal.js has no PORTAL_EMOJI placeholder');
   }

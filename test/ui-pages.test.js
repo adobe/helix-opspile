@@ -59,8 +59,8 @@ const read = (file) => readFileSync(new URL(file, UI), 'utf8');
 const pagesOf = (module) => imported[fileURLToPath(new URL(module, import.meta.url))]
   .filter((file) => file.endsWith('.html'));
 
-// markdown.js, editor.js and spectrum-tokens.css are built, not files of ui/.
-const BUILT = ['markdown.js', 'editor.js', 'spectrum-tokens.css'];
+// markdown.js, editor.js, rum.js and spectrum-tokens.css are built, not files of ui/.
+const BUILT = ['markdown.js', 'editor.js', 'rum.js', 'spectrum-tokens.css'];
 const NAMES = /<script[^>]* src="([\w.-]+)"|<link rel="stylesheet" href="([\w.-]+)"/g;
 const named = (html) => [...html.matchAll(NAMES)].map((m) => m[1] || m[2])
   .filter((file) => !BUILT.includes(file));

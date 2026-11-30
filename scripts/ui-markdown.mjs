@@ -20,7 +20,9 @@
  * with the first code block it shows; src/ui-fmc.bundle.js, src/ui-fmc.js and Graphviz
  * (@viz-js/viz) the same way, served at /inbox/fmc.js, which draws a customer's stack;
  * src/ui-three.bundle.js, src/ui-three.js and three.js, served at /inbox/three.js, which draws
- * the Topics page's map; and
+ * the Topics page's map; src/ui-rum.bundle.js, src/ui-rum.js and @adobe/helix-rum-js, the pages'
+ * real user monitoring, with the RUM enhancer it loads pinned to the version and hash of
+ * @adobe/helix-rum-enhancer (`rumEnhancer`); and
  * src/ui-spectrum.bundle.js, Spectrum 2's design
  * tokens (@spectrum-css/tokens) by name, of which src/page.js puts those ui/spectrum*.css use
  * into the pages under /spectrum.
@@ -38,6 +40,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * The RUM enhancer the pages load (src/ui-rum.js): the version of the
+ * @adobe/helix-rum-enhancer devDependency, and the subresource integrity of its
+ * `src/index.js`, which rum.hlx.page serves as npm has it. A new enhancer comes with a bump of
+ * the devDependency.
+ */
+export async function rumEnhancer() {
+  const dir = join(root, 'node_modules', '@adobe', 'helix-rum-enhancer');
+  const { version } = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+  const code = await readFile(join(dir, 'src', 'index.js'));
+  return { version, integrity: `sha384-${createHash('sha384').update(code).digest('base64')}` };
+}
 
 /**
  * What is bundled: the source in src/, its global in the page (none for a module the Worker
@@ -66,10 +81,18 @@ export const BUNDLES = [{
   name: 'ui-three',
   credits: `Includes three.js, (c) the three.js authors, MIT License:
  * https://threejs.org`,
+}, {
+  name: 'ui-rum',
+  global: 'RUM',
+  credits: `Includes @adobe/helix-rum-js, (c) Adobe, Apache License 2.0:
+ * https://github.com/adobe/helix-rum-js`,
+  define: async () => ({ RUM_ENHANCER: JSON.stringify(await rumEnhancer()) }),
 }];
 
 /** A bundle, as the module that src/page.js imports (the markdown renderer by default). */
-export async function bundle({ name, global, credits } = BUNDLES[0]) {
+export async function bundle({
+  name, global, credits, define,
+} = BUNDLES[0]) {
   const result = await build({
     entryPoints: [join(root, 'src', `${name}.js`)],
     bundle: true,
@@ -78,6 +101,7 @@ export async function bundle({ name, global, credits } = BUNDLES[0]) {
     minify: true,
     target: 'es2022',
     legalComments: 'none',
+    define: define ? await define() : undefined,
     write: false,
     logLevel: 'silent',
   });
