@@ -754,6 +754,32 @@ export async function knownMentions(env, t, ids) {
   return [...people, ...(bots || []).map((r) => ({ ...r, kind: 'bot' }))];
 }
 
+/**
+ * `mentions` (picked in the inbox, from `knownMentions`) and the Teams bots of the thread's Teams
+ * team that `text` names by `@Name` without them being picked. A bot acts only on a mention, so
+ * a typed `@admin-bot add …` that went out as text did nothing, and nobody was told. A name that
+ * stands for several bots of the team stays text. People stay as picked: a typed name of a
+ * person is not made a mention of one.
+ */
+export async function withTypedBots(env, t, mentions, text) {
+  const names = t.source === 'teams' && t.group_id ? mentionCandidates([text]) : [];
+  if (!names.length) {
+    return mentions;
+  }
+  const { results } = await env.DB.prepare(`SELECT i.user_id AS id, ${BOT_NAME} AS name ${BOTS}
+    AND ${BOT_NAME} IN (SELECT value FROM json_each(?))`)
+    .bind(t.tenant, t.group_id, JSON.stringify(names.slice(0, 400))).all();
+  const byName = new Map();
+  for (const r of results || []) {
+    byName.set(r.name, [...(byName.get(r.name) || []).filter((b) => b.id !== r.id), r]);
+  }
+  const seen = new Set(mentions.map((m) => m.id));
+  const typed = [...byName.values()].filter((list) => list.length === 1)
+    .map(([b]) => ({ id: b.id, name: b.name, kind: 'bot' }))
+    .filter((b) => !seen.has(b.id) && seen.add(b.id));
+  return [...mentions, ...typed];
+}
+
 // Channel members are listed again when that is a week old (as for the channel suggestions),
 // and up to this many members opspile has never seen are looked up each time. A name that
 // matches nobody lists them again once this old: someone may have just been added (by the admin
@@ -1244,7 +1270,7 @@ export async function post(env, me, request, inTeam, files = [], {
       error: refused, ...(again ? { reconnect: t.source, files: true } : {}),
     }, again ? 409 : 400);
   }
-  const mentions = await knownMentions(env, t, ids);
+  const mentions = await withTypedBots(env, t, await knownMentions(env, t, ids), body);
   const started = (id) => (t === place && !key ? { thread: threadOf(t, id) } : {});
   // Emoji names as the platform knows them (`:facepalm:` is Slack's `:face_palm:`).
   const { text: sent } = await resolveShortcodes(env, body, { source: t.source, tenant: t.tenant });

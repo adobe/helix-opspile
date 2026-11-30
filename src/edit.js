@@ -17,7 +17,7 @@ import { json } from './http.js';
 import { isStaffDomain } from './lookup.js';
 import {
   knownMentions, mentionsByName, personalToken, slackBlocks, slackText, slackWithBlocks,
-  TEAMS_EDIT_SCOPE, teamsMessage,
+  TEAMS_EDIT_SCOPE, teamsMessage, withTypedBots,
 } from './post.js';
 import { portalAccount, portalAuthor, portalCall } from './portalsource.js';
 import { mentionCandidates } from './profiles.js';
@@ -100,7 +100,7 @@ async function editAsUser(env, me, t, msg, body, ids) {
   if (msg.author_key !== `${t.source}:${t.tenant}:${tok.userId}`) {
     return { error: `this message was posted from another ${name} account`, status: 403 };
   }
-  const mentions = await mentionsFor(env, t, msg.id, ids);
+  const mentions = await withTypedBots(env, t, await mentionsFor(env, t, msg.id, ids), body);
   if (t.source === 'slack') {
     // As a reply goes: a table as a `markdown` block. Without blocks, the `text` replaces the
     // ones the message had.
