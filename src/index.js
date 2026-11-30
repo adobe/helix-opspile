@@ -55,6 +55,7 @@ import { ensureSubscription } from './subscription.js';
 import { moved } from './moved.js';
 import { classifyChannels } from './suggest.js';
 import { refreshPartners } from './orgpartners.js';
+import { refreshDomainCounts } from './partners.js';
 import { syncGithubRequests } from './githubrequests.js';
 import { teamsNotify } from './teams.js';
 import { teamsBot } from './teamsbot.js';
@@ -340,6 +341,14 @@ const handlers = {
     ctx.waitUntil(classifyChannels(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', suggest: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', suggest: 'error', error: e.message }))));
+    // The org/domain counts cold inboxes read instead of grouping the entire message index.
+    ctx.waitUntil(refreshDomainCounts(env)
+      .then((built) => {
+        if (built) {
+          console.log(JSON.stringify({ route: 'cron', domainCounts: 'refreshed' }));
+        }
+      })
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', domainCounts: 'error', error: e.message }))));
     // Which customers each partner works for: candidates, Clef on a few (src/orgpartners.js).
     ctx.waitUntil(refreshPartners(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', partners: r })))

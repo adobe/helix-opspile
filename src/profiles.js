@@ -58,36 +58,31 @@ const splitKey = (key) => {
  * Cards for the given identity keys: `{ [key]: { name, avatar, platform, kind, title,
  * company, domain, relation, partner, customer, teams } }`. Unknown keys are left out.
  */
-export async function profiles(env, keys) {
+export async function profiles(env, keys, lookup = null) {
   const wanted = [...new Set((keys || []).filter(Boolean))];
   if (!wanted.length) {
     return {};
   }
   // The partner domains do not depend on who is asked about: ask D1 for both at once.
+  const domains = lookup || partnerDomains(env);
   const [{ results: rows }, partners, customers] = await Promise.all([
     env.DB.prepare(`WITH k AS (
       SELECT json_extract(value, '$[0]') AS s, json_extract(value, '$[1]') AS t,
-        json_extract(value, '$[2]') AS u FROM json_each(?))
+        json_extract(value, '$[2]') AS u FROM json_each(?)),
+      memberships AS (SELECT m.person, json_group_array(t.name ORDER BY t.name) AS teams
+        FROM team_members m JOIN teams t ON t.slug = m.team GROUP BY m.person)
     SELECT i.source, i.tenant, i.user_id, i.kind, COALESCE(i.display_name, p.name, i.name) AS name,
       COALESCE(i.display_avatar, i.avatar) AS avatar,
-      i.email, i.title, i.company, i.person,
+      i.email, i.title, i.company, COALESCE(m.teams, '[]') AS teams,
       MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff
     FROM k JOIN identities i ON i.source = k.s AND i.tenant = k.t AND i.user_id = k.u
-    LEFT JOIN people p ON p.id = i.person`).bind(JSON.stringify(wanted.map(splitKey))).all(),
-    partnerDomains(env),
-    customerDomains(env),
+    LEFT JOIN people p ON p.id = i.person LEFT JOIN memberships m ON m.person = i.person`)
+      .bind(JSON.stringify(wanted.map(splitKey))).all(),
+    domains,
+    customerDomains(env, domains),
   ]);
   if (!rows || !rows.length) {
     return {};
-  }
-  const persons = [...new Set(rows.map((r) => r.person).filter(Boolean))];
-  const { results: memberships } = persons.length ? await env.DB.prepare(`SELECT m.person,
-      t.name FROM team_members m JOIN teams t ON t.slug = m.team
-    WHERE m.person IN (SELECT value FROM json_each(?)) ORDER BY t.name`)
-    .bind(JSON.stringify(persons)).all() : { results: [] };
-  const teamsOf = new Map();
-  for (const m of memberships || []) {
-    teamsOf.set(m.person, [...(teamsOf.get(m.person) || []), m.name]);
   }
   return Object.fromEntries(rows.map((r) => {
     const domain = domainOf(r.email);
@@ -105,7 +100,7 @@ export async function profiles(env, keys) {
       relation,
       partner: partner ? partner.name : null,
       customer: customer ? { org: customer.org, name: customer.name } : null,
-      teams: (r.person && teamsOf.get(r.person)) || [],
+      teams: JSON.parse(r.teams),
     }];
   }));
 }

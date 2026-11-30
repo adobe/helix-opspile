@@ -222,9 +222,13 @@ merge.
 
 **Partner domain.** found ⇄ not found, and over either the admin team's row: set by hand
 (a name, a partner org) or excluded, ⇄ none (`partner_domains`, migrations 0013 and 0109;
-src/partners.js). Found is no row: an isolate derives the domains from every message and keeps
-them an hour (`DERIVED_MS`), and with them each customer's mail domains (`customerMail`, whose
-own domain `customerDomains` picks with the partner domains of the moment); the first request after the hour derives them again and waits for it
+src/partners.js). Migration 0122 keeps the *counts*, not the verdict, in D1: on the regular cron,
+when at least half an hour old, `refreshDomainCounts` replaces the counts by org and domain and
+their timestamp in one batch. No timestamp means never built; a timestamp with no counts means
+successfully empty. A cold isolate uses counts less than an hour old, unless forgotten locally
+since they were made or explicitly asked for fresh. Otherwise it reads the live messages.
+It derives the domains and each customer's mail domains (`customerMail`) and keeps them only
+until the inputs are an hour old (`DERIVED_MS`); the first request after expiry waits for new ones
 (a refresh nobody awaits could be cancelled with the response, and the old domains trusted for
 another hour). A request shares only its own derivation (src/isolatecache.js: in Workers, one
 request may not await another's I/O); while another's is on its way, it answers what was found

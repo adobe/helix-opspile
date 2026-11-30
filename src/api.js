@@ -710,7 +710,7 @@ export async function inbox(env, me, team, {
   }
   // Profile cards of everyone in the avatar stacks, once per person.
   const cards = await profiles(env, [...people.values()]
-    .flatMap((t) => t.participants.map((p) => p.key)));
+    .flatMap((t) => t.participants.map((p) => p.key)), partners);
   const states = readState(threads, marks || [], mentions || [], me.id, yours, own);
   const linkedBy = await linkedP;
   const botBy = await botRepliesP;

@@ -75,6 +75,8 @@ describe('profiles', () => {
 
   it('builds a card per identity without emails', async () => {
     const DB = fresh();
+    DB.sqlite.exec(`INSERT INTO teams (slug, name) VALUES ('ops', 'A team');
+      INSERT INTO team_members (person, team) VALUES (1, 'ops')`);
     const cards = await profiles({ ...env, DB }, [
       'slack:E1:U1', 'slack:E1:U2', 'teams:T1:g-3', 'slack:E1:B1', 'slack:E1:U9', null, 'slack:E1:U1',
     ]);
@@ -90,8 +92,9 @@ describe('profiles', () => {
       relation: 'adobe',
       partner: null,
       customer: null,
-      teams: ['Helix'],
+      teams: ['A team', 'Helix'],
     });
+    assert.deepEqual(cards['slack:E1:U2'].teams, []);
     assert.equal(cards['slack:E1:U2'].relation, 'partner');
     assert.equal(cards['slack:E1:U2'].partner, 'Agency');
     assert.equal(cards['teams:T1:g-3'].relation, 'customer');

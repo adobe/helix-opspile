@@ -4419,7 +4419,10 @@ post in the threads of each org of type `partner` (`derive`):
 
 Guessing from "not staff and not the customer's domain" would call a customer's second domain a
 partner; this starts from the orgs said to be partners instead, and leaves out what names a
-customer. It reads every message, so an isolate keeps it an hour; what changes it (an org's
+customer. The regular cron groups the messages into counts per org and domain in D1 (migration
+0122). Cold inboxes read those counts rather than grouping every message again. Before the
+first refresh, after an hour without one, or on an explicit refresh, the same query runs live.
+An isolate keeps what it derived only for the remaining hour of its inputs; what changes it (an org's
 name, type or icon, a merge, an edit of `partner_domains`) forgets it in its own isolate, and the
 others find it again within the hour (docs/STATE-MACHINES.md, "Partner domain"). The rows of `partner_domains` (migration 0109) are the admin team's over it,
 under **Partner domains**, a tab of Customers' review (`GET`, `PUT`, `DELETE
