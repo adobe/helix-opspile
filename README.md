@@ -1016,7 +1016,11 @@ view in ten and loads the RUM enhancer for it from `rum.hlx.page`. The enhancer 
 page's load, its web vitals (LCP, INP, CLS), errors, clicks, the media it shows and the `/api`
 calls it makes, without cookies, and is pinned to the version of the
 `@adobe/helix-rum-enhancer` devDependency with its subresource integrity (`rumEnhancer` in
-`scripts/ui-markdown.mjs`): a new enhancer comes with a bump of it.
+`scripts/ui-markdown.mjs`): a new enhancer comes with a bump of it. Every "the inbox is busy"
+(a 503 with `Retry-After`, D1 overloaded) is an error of the page too, `InboxBusy` with the
+request's method and path (`… is busy again: …` for a read turned away a second time), raised
+at the top level where RUM hears errors (`reportBusy` in `ui/app.js`), so RUM counts how often
+it happens.
 
 What it sends is cleaned in the browser first (`clean` in `src/ui-rum.js`), because the pages
 show customers: a URL of the page's own origin keeps its path only (no one is named in a path of
