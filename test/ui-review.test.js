@@ -170,10 +170,11 @@ describe('the Review row of Teams and Customers', () => {
     const ctx = load();
     const has = ctx.Review.shown('orgs', MEMBER, { duplicates: 2 });
     assert.equal(has, true);
-    const state = orgs(MEMBER, { reviewHas: { orgs: has, teams: false } });
+    const state = orgs(MEMBER, { dupCount: 2, reviewHas: { orgs: has, teams: false } });
     const draw = sidebar(state);
     const first = above(draw());
     assert.match(first, /data-sel="review:"/);
+    assert.match(first, /navbadge">2</, 'uses the saved count without loading candidates');
     state.dups = PAIRS;
     const loaded = above(draw());
     assert.equal(shape(loaded), shape(first));

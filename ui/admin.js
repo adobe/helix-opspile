@@ -67,7 +67,7 @@ const state = {
   groups: [], dismissedGroups: [], groupCoverage: null,
   // The pairs of orgs that may be one (GET /api/admin/org-duplicates), whether the list shows the
   // less likely ones too, and the merges asked for (the admin team's, threads of its inbox).
-  dups: null, orgMerges: [],
+  dups: null, dupCount: null, orgMerges: [],
   // The pairs of a customer and a partner that may work together (GET /api/admin/org-partners),
   // for the admin team.
   links: null,
@@ -492,8 +492,8 @@ async function load() {
     orgs: Review.shown('orgs', state.me, onTeam ? orgs.body.review || {} : {}),
   };
   if (state.me.admin) loadGroups();
-  // The duplicate customers are for the ops teams, who ask for a merge.
-  if (onTeam) loadDups();
+  // The saved verdicts and open requests already supplied Review's count. Do not start Clef.
+  state.dupCount = orgs.body.review?.duplicates ?? null;
   // Which customers each partner works for: the admin team's review.
   if (state.me.admin) loadLinks();
   return true;
@@ -3065,6 +3065,9 @@ async function showOrg(slug) {
   renderChannels();
   wireChannelPicker();
   wireOrgMerge(slug);
+  if (!state.dups) loadDups().then(() => {
+    if (state.view === v && $('oPairs')) $('oPairs').innerHTML = orgPairList(slug);
+  });
   const pressed = () => $('oType').querySelector('[aria-pressed="true"]')?.dataset.type || 'customer';
   /** Shows an org's fields as saved, without touching the field being typed in. */
   const show = (o) => {
@@ -3348,7 +3351,7 @@ function reviewCounts(tab = state.tab) {
   };
   return {
     unassigned: state.orgsUnassigned?.channels || 0,
-    duplicates: counted(state.dups, likelyPair),
+    duplicates: counted(state.dups, likelyPair) ?? state.dupCount ?? null,
     partners: counted(state.links, reviewLink),
   };
 }
@@ -3400,6 +3403,7 @@ function showQueue(id) {
   loadingPage();
   state.view = { target: 'queue', value: id, drawn: null };
   drawQueue(state.view);
+  if (id === 'duplicates') loadDups();
 }
 
 /** What a queue is drawn from: the pairs or the groups as they were read (null before). */
@@ -3849,8 +3853,24 @@ const likelyPair = (p) => openAsks(p).length > 0 || (!p.dismissed && p.p !== nul
  * The pairs, from the Worker. Clef is asked about some of them at a time, so while it has not
  * answered for all, the list asks again, as long as it gets further.
  */
-async function loadDups({ fresh = false, round = 0 } = {}) {
+let dupVersion = 0;
+let dupRead = null;
+const inDups = () => state.tab === 'orgs' && state.sel === Review.sel('duplicates');
+function loadDups({ fresh = false } = {}) {
+  if (!fresh && dupRead) return dupRead;
+  const version = ++dupVersion;
+  dupRead = readDups(fresh, version).finally(() => { if (version === dupVersion) dupRead = null; });
+  return dupRead;
+}
+async function readDups(fresh, version, round = 0) {
+  if (fresh && !inDups() && state.view?.target !== 'org') {
+    state.dups = null;
+    const saved = await call('/api/admin/org-duplicates?count=1');
+    if (version === dupVersion && saved.ok) { state.dupCount = saved.body.duplicates; renderList(); }
+    return;
+  }
   const r = await call(`/api/admin/org-duplicates${fresh ? '?fresh=1' : ''}`);
+  if (version !== dupVersion) return;
   if (!r.ok) {
     // A later round that fails leaves the pairs as they were.
     if (!round || !state.dups || state.dups.error) {
@@ -3864,8 +3884,8 @@ async function loadDups({ fresh = false, round = 0 } = {}) {
   const was = state.dups && !state.dups.error ? state.dups.unchecked : null;
   state.dups = r.body;
   if (state.tab === 'orgs') { renderList(); redrawQueue('duplicates'); }
-  if (r.body.unchecked && round < 10 && (was === null || round === 0 || r.body.unchecked < was)) {
-    loadDups({ round: round + 1 });
+  if (inDups() && r.body.unchecked && round < 10 && (was === null || round === 0 || r.body.unchecked < was)) {
+    await readDups(false, version, round + 1);
   }
 }
 
@@ -3881,7 +3901,7 @@ function keptOf(pair, orgs) {
 
 /** The pair as it is now, in the review's queue too. */
 function updatePair(pair, orgs) {
-  if (!state.dups || state.dups.error) return;
+  if (!state.dups || state.dups.error) { loadDups({ fresh: true }); return; }
   const i = state.dups.pairs.findIndex((x) => x.a === pair.a && x.b === pair.b);
   if (i >= 0) state.dups.pairs[i] = pair;
   else if (likelyPair(pair)) state.dups.pairs.unshift(pair);
@@ -4143,16 +4163,19 @@ async function unmerge(slug) {
  * An org's page: the orgs merged into it, each undone here, its likely duplicates, and any
  * other org to compare it with.
  */
-function orgMergeCard(slug, merged) {
+function orgPairList(slug) {
   const pairs = (state.dups && !state.dups.error ? state.dups.pairs : []).filter((p) => p.a === slug || p.b === slug);
+  return pairs.length ? `<ul class="dups">${pairs.map((p) => {
+    const other = p.a === slug ? p.b : p.a;
+    return `<li><a href="${esc(address({ tab: 'orgs', sel: pairSel(p.a, p.b) }))}">${esc(dupName(other))}</a> <span class="sub">${p.p === null ? 'not checked yet' : `${pct(p.p)} likely the same`}${p.dismissed ? ', not the same' : ''}</span></li>`;
+  }).join('')}</ul>` : '';
+}
+function orgMergeCard(slug, merged) {
   const others = state.orgs.filter((o) => o.slug !== slug);
   return `<div class="card"><h2>Duplicates</h2>
     ${merged.length ? `<table id="mergedTable"><tr><th>Merged in</th><th>By</th><th></th></tr>${merged.map((m) => `<tr><td>${esc(m.name || m.slug)} <span class="sub mono">${esc(m.slug)}</span></td>
       <td class="sub">${who({ email: m.merged_by })}, ${esc(ago(m.merged_at))}</td><td class="n"><button class="quiet" data-unmerge="${esc(m.slug)}"${off(`unmerge:${m.slug}`)}>Undo</button></td></tr>`).join('')}</table>` : ''}
-    ${pairs.length ? `<ul class="dups">${pairs.map((p) => {
-    const other = p.a === slug ? p.b : p.a;
-    return `<li><a href="${esc(address({ tab: 'orgs', sel: pairSel(p.a, p.b) }))}">${esc(dupName(other))}</a> <span class="sub">${p.p === null ? 'not checked yet' : `${pct(p.p)} likely the same`}${p.dismissed ? ', not the same' : ''}</span></li>`;
-  }).join('')}</ul>` : ''}
+    <div id="oPairs">${orgPairList(slug)}</div>
     <form class="form" id="oCompare"><label class="fld grow"><span>Compare with another org</span><input id="oOther" list="oOthers" autocomplete="off"></label>
       <datalist id="oOthers">${others.map((o) => `<option value="${esc(o.slug)}">${esc(o.name || '')}</option>`).join('')}</datalist><button>Compare</button></form></div>`;
 }

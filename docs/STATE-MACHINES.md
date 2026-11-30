@@ -1392,7 +1392,9 @@ first paint, and holds until the page loads again: the admin team's always, an o
 Customers when `review.duplicates` of `GET /api/admin/orgs` (what `org_pairs` and
 `org_merge_requests` keep) is above 0, nobody else's. Its count is the sum of its queues', shown
 once none of them is still unread (`total` null until then): the unassigned channels are read with
-the list, the duplicates, the partners and the suggested teams after it. A queue that fails to load
+the list, as is the saved duplicate count; partners and suggested teams are read after it.
+Only opening Duplicates (or its card in Manage) reads the candidates. Subsequent rounds run
+only while the Duplicates queue stays open. A queue that fails to load
 counts 0. A later round of Clef's (`loadDups`, `loadLinks`) changes the count, and the open queue's
 note offers to show what it said; its rows stay where they are until then.
 
