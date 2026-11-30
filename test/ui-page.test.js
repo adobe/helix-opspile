@@ -42,6 +42,43 @@ describe('inbox page', () => {
     assert.match(asked[0], /^\/api\/experts\?thread=.*&suggested=1$/);
   });
 
+  it('backs off failed room handshakes and stops retrying a room no longer listed', async () => {
+    const state = {
+      sockets: [], live: 1, rooms: ['r'], team: 'r',
+    };
+    const retries = [];
+    let checks = 0;
+    const globals = {
+      state,
+      personal: () => false,
+      notifyTeams: () => [],
+      location: {},
+      $: () => ({}),
+      WebSocket: function Socket() {},
+      clearTimeout() {},
+      setTimeout(fn, ms) {
+        retries.push({ fn, ms });
+        return retries.length;
+      },
+      get: async () => {
+        checks += 1;
+        return { rooms: [] };
+      },
+    };
+    const { listen } = piece('const roomsOf =', '// ---------------------------------------------------------------- notifications', 'listen', globals);
+    listen('r', 1);
+    state.sockets[0].onclose();
+    assert.equal(state.sockets.length, 1, 'reserves room until retry');
+    assert.ok(retries[0].ms >= 2250 && retries[0].ms <= 3750);
+    await retries[0].fn();
+    assert.equal(checks, 0);
+    state.sockets[0].onclose();
+    assert.ok(retries[2].ms >= 4500 && retries[2].ms <= 7500);
+    await retries[2].fn();
+    assert.equal(checks, 1);
+    assert.equal(state.sockets.length, 0);
+  });
+
   describe('the channel of a new thread', () => {
     const CHANNELS = [
       {
@@ -619,6 +656,8 @@ describe('inbox page', () => {
       clearTimeout: () => {},
       noteEvent: () => {},
       screenTeams: () => ['helix'],
+      wantedTeams: () => ['helix', 'notifications'],
+      socketDelay: () => 3000,
       loadExperts: (k) => experts.push(k),
       fetch: async () => {},
     });

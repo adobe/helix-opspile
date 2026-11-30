@@ -10030,7 +10030,7 @@ async function loadInbox(early = null, { fresh = false } = {}) {
   settleFolds();
   keepReads(first.threads);
   // Personal's rooms grow once you are in a channel of another team: listen there too.
-  if (first.rooms && !first.rooms.every((r) => state.rooms?.includes(r))) {
+  if (first.rooms && (first.rooms.length !== state.rooms?.length || !first.rooms.every((r) => state.rooms?.includes(r)))) {
     state.rooms = first.rooms;
     syncSockets();
   }
@@ -10156,7 +10156,21 @@ const roomsOf = (who) => who.rooms || (who.teams || []).map((t) => t.slug);
 /** The rooms of the inbox on screen: its team's, or for Personal its rooms. */
 const screenTeams = () => (personal() ? state.rooms || [] : [state.team]).filter(Boolean);
 /** One socket per team: the ones on screen, and the ones the notifications need (notifyTeams). */
-const wantedTeams = () => [...new Set([...screenTeams(), ...notifyTeams()])];
+const wantedTeams = () => [...new Set([...screenTeams(), ...notifyTeams()])]
+  .filter((team) => !state.rooms || state.rooms.includes(team));
+// Chrome doesn't expose the HTTP status of a failed handshake. After two misses, ask which
+// rooms are still ours. Share the read across failed rooms; never apply an old view's reply.
+let roomCheck = null;
+function checkRooms(live) {
+  if (roomCheck?.live === live && Date.now() < roomCheck.until) return roomCheck.promise;
+  const as = state.as;
+  const promise = get('/api/me').then((who) => {
+    if (state.live === live && state.as === as) state.rooms = roomsOf(who);
+  }).catch(() => {});
+  roomCheck = { live, until: Date.now() + 60000, promise };
+  return promise;
+}
+const socketDelay = (misses) => Math.round(Math.min(60000, 3000 * 2 ** Math.min(misses - 1, 5)) * (0.75 + Math.random() / 2));
 /**
  * Live updates: the room of the team on screen, or for the personal view the rooms of all the
  * viewer's teams (every thread in it is in one of their inboxes, and announced there), and the
@@ -10212,12 +10226,14 @@ function replaceSocket(ws) {
   ws.close();
   listen(ws.team, state.live, { again: true });
 }
-function listen(team, live, { again = false } = {}) {
+function listen(team, live, { again = false, misses = 0 } = {}) {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live?team=${encodeURIComponent(team)}${state.as ? `&as=${state.as}` : ''}`);
   ws.team = team;
   state.sockets.push(ws);
   // Reconnecting is only shown when it takes a while (not for a view switch or a blip).
+  let opened = false;
   ws.onopen = () => {
+    opened = true;
     // A room only the notifications listen to says nothing about the inbox on screen.
     if (again && screenTeams().includes(team)) caughtUp();
     if (state.sockets.some((x) => x.readyState !== 1)) return;
@@ -10227,8 +10243,18 @@ function listen(team, live, { again = false } = {}) {
     clearTimeout(ws.probe);
     const i = state.sockets.indexOf(ws);
     if (i < 0) return;
-    state.sockets.splice(i, 1);
-    setTimeout(() => { if (state.live === live) listen(team, live, { again: true }); }, 3000);
+    // The closed socket reserves this room while waiting (syncSockets must not bypass backoff).
+    const failed = opened ? 1 : misses + 1;
+    setTimeout(async () => {
+      if (state.live !== live || !state.sockets.includes(ws)) return;
+      if (failed >= 2) await checkRooms(live);
+      if (state.live !== live || !state.sockets.includes(ws)) return;
+      state.sockets.splice(state.sockets.indexOf(ws), 1);
+      if (wantedTeams().includes(team)) listen(team, live, { again: true, misses: failed });
+      else if (state.sockets.every((x) => x.readyState === 1)) {
+        clearTimeout(state.offline); state.offline = null; $('offline').hidden = true;
+      }
+    }, socketDelay(failed));
     state.offline ??= setTimeout(() => {
       $('offline').hidden = false;
       // Signed out (Access answers with a redirect, which app.js shows), or offline?

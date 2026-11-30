@@ -49,6 +49,12 @@ Before a bot's answer to you counted (migration 0121), the inbox read a thread u
 person's message (`last_at`) only: that migration moved every watermark that had read that far past
 the bots' replies after it (`any_at`), so old threads did not come back unread.
 
+**Room reconnect.** A closed socket reserves its room until its retry. Failed handshakes back off
+from three seconds to about a minute, with jitter. From the second failure on, the tab refreshes
+its allowed rooms at most once per minute for this view and drops rooms no longer listed. A
+successful connection resets the delay; changing view cancels old retries. The server checks
+access on every connection.
+
 **Room read flush.** idle → pending → flushed (`read:*` and the alarm, `src/room.js`). The flush
 deletes a key only if it still holds what was written: D1 lets other events in, and a newer read may
 have arrived. The room announces a read twice: `read` when it is pending, `reads` once it is
