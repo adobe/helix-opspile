@@ -16,6 +16,7 @@ import FMC, { etag as FMC_ETAG } from './ui-fmc.bundle.js';
 import HIGHLIGHT, { etag as HIGHLIGHT_ETAG } from './ui-highlight.bundle.js';
 import THREE, { etag as THREE_ETAG } from './ui-three.bundle.js';
 import MARKDOWN from './ui-markdown.bundle.js';
+import RUM from './ui-rum.bundle.js';
 import { assemble, spectrumColor, spectrumTokens } from './pagecore.js';
 
 export { spectrumColor, spectrumTokens };
@@ -25,7 +26,8 @@ const PLACEHOLDER = '/* SLACK_EMOJI */ { names: {}, skin: [] }';
 /**
  * A page of ui/ as served: its scripts, ui/*.js, `markdown.js` (the markdown renderer,
  * src/ui-markdown.js, as the global `Markdown`) and `editor.js` (the knowledge-base editor's
- * text field, src/ui-editor.js, as the global `Editor`), and its stylesheets, ui/*.css,
+ * text field, src/ui-editor.js, as the global `Editor`), `rum.js` (real user monitoring,
+ * src/ui-rum.js, as the global `RUM`), and its stylesheets, ui/*.css,
  * inlined where the page names them. `spectrum-tokens.css` is none of those: it is the
  * Spectrum 2 tokens the page's other stylesheets use (`spectrumTokens`). The scripts and
  * styles live in their own files, which lint and test/ui-spectrum.test.js check, and what
@@ -36,7 +38,9 @@ const PLACEHOLDER = '/* SLACK_EMOJI */ { names: {}, skin: [] }';
  * @param {Record<string, string>} scripts ui/*.js and ui/*.css by file name
  */
 export function page(html, scripts) {
-  return assemble(html, { ...scripts, 'markdown.js': MARKDOWN, 'editor.js': EDITOR });
+  return assemble(html, {
+    ...scripts, 'markdown.js': MARKDOWN, 'editor.js': EDITOR, 'rum.js': RUM,
+  });
 }
 
 /**
