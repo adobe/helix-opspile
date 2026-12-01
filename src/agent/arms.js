@@ -10,7 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
-import { armOf, MODEL } from '../experiments.js';
+import { armModel, armOf, MODEL } from '../experiments.js';
 
 /** Where an agent keeps its pin: `{ arm, at, recorded }` (`arm` null: in no arm). */
 export const ARM_KEY = 'arm:model';
@@ -44,4 +44,23 @@ export async function pinnedArm({
     }
   }
   return pin.arm;
+}
+
+/**
+ * The Bedrock model a thread runs: its model experiment `arm`'s, else its session's (`agent()`,
+ * pi's resolved agent of the thread's conversation), which keeps the model it was started with
+ * when AGENT_MODEL changes (src/agent/model.js offeredModels), else AGENT_MODEL, also when the
+ * session cannot be read.
+ */
+export async function threadModel({ env, arm, agent }) {
+  const own = armModel(env, arm);
+  if (own) {
+    return own;
+  }
+  try {
+    const { model } = await agent();
+    return (model && model.modelId) || env.AGENT_MODEL;
+  } catch {
+    return env.AGENT_MODEL;
+  }
 }

@@ -32,7 +32,7 @@ import { agentEnv } from './agentenv.js';
 import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armModel, armTags, cacheRetention } from '../experiments.js';
-import { pinnedArm } from './arms.js';
+import { pinnedArm, threadModel } from './arms.js';
 import { toolsFor } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
@@ -296,6 +296,15 @@ export class ThreadAgent extends Agent {
     } catch (e) {
       console.log(JSON.stringify({ route: 'agent', mcp: 'sync failed', error: e.message }));
     }
+  }
+
+  /** The Bedrock model this thread runs (src/agent/arms.js threadModel). */
+  async threadModel() {
+    return threadModel({
+      env: this.env,
+      arm: await this.currentArm(),
+      agent: async () => (await this.harness.conversation(ROOT_SESSION)).agent(BACKGROUND_CONTEXT),
+    });
   }
 
   /** The model experiment's arm this thread is pinned to, or null (src/agent/arms.js). */
@@ -922,7 +931,7 @@ export class ThreadAgent extends Agent {
     const { now, adds } = modelUsage(
       await this.ctx.storage.get('cogs:usage'),
       ledger,
-      armModel(this.env, await this.currentArm()) || this.env.AGENT_MODEL,
+      await this.threadModel(),
       armTags(this.name, Date.now(), this.env, { model: await this.currentArm() }, org),
     );
     for (const [metric, model, q] of adds) {
@@ -1068,7 +1077,7 @@ export class ThreadAgent extends Agent {
     this.keepTurn(turn, at, { cut }).catch((e) => console.log(JSON.stringify({ route: 'agent', keep: 'turn failed', error: e.message })));
     return {
       name: this.name,
-      model: armModel(this.env, await this.currentArm()) || this.env.AGENT_MODEL || null,
+      model: (await this.threadModel()) || null,
       problem: modelProblem(this.env),
       mark: (await this.ctx.storage.get('mark')) || null,
       pending,

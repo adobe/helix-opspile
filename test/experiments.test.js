@@ -16,7 +16,7 @@ import {
   armModel, armOf, armTags, assignedArm, CACHE, cacheRetention, MODEL, running, tagOf, tagsOf,
   untagged,
 } from '../src/experiments.js';
-import { ARM_KEY, pinnedArm } from '../src/agent/arms.js';
+import { ARM_KEY, pinnedArm, threadModel } from '../src/agent/arms.js';
 import { d1 } from './d1.js';
 import { armApi, fallbackStream, resetUnusable } from '../src/agent/model.js';
 
@@ -287,5 +287,28 @@ describe('experiments', () => {
     }), 'sonnet');
     assert.equal(storage.m.get(ARM_KEY).recorded, true);
     assert.equal(DB.sqlite.prepare('SELECT arm FROM agent_arms').get().arm, 'sonnet');
+  });
+
+  it('names the model a thread runs: its arm\'s, else its session\'s, else the default', async () => {
+    const SONNET = { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' };
+    const opusSession = async () => ({
+      model: { provider: 'opspile-bedrock', modelId: 'us.anthropic.claude-opus-5-5' },
+    });
+    // Started under Opus, the default Sonnet now: Opus, for its tools' use and its status.
+    assert.equal(await threadModel({ env: SONNET, arm: null, agent: opusSession }), 'us.anthropic.claude-opus-5-5');
+    assert.equal(await threadModel({ env: SONNET, arm: 'opus', agent: opusSession }), 'us.anthropic.claude-opus-5-5');
+    // Pinned to Sonnet, its session naming Opus: Sonnet.
+    assert.equal(await threadModel({ env: SONNET, arm: 'sonnet', agent: opusSession }), 'us.anthropic.claude-sonnet-5-5');
+    // No model in the session, or none to read: the default.
+    assert.equal(await threadModel({
+      env: SONNET, arm: null, agent: async () => ({}),
+    }), SONNET.AGENT_MODEL);
+    assert.equal(await threadModel({
+      env: SONNET,
+      arm: null,
+      agent: async () => {
+        throw new Error('no conversation');
+      },
+    }), SONNET.AGENT_MODEL);
   });
 });
