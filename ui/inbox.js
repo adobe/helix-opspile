@@ -1071,6 +1071,63 @@ function openInbox(href) {
   history.pushState(null, '', href);
   window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
 }
+/** A pasted Opspile, Teams or Slack message URL, or null for anything else. */
+function pastedThreadLink(text) {
+  let url;
+  try {
+    url = new URL(String(text || '').trim());
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  if (/\/inbox\/?$/.test(url.pathname)) {
+    const thread = url.searchParams.get('t');
+    return thread ? { thread, message: url.searchParams.get('m') } : null;
+  }
+  const teams = url.hostname === 'teams.microsoft.com'
+    && /^\/l\/message\/[^/]+\/\d+/.test(url.pathname);
+  const slack = url.hostname.endsWith('.slack.com')
+    && /^\/archives\/[^/]+\/p\d{16}/.test(url.pathname);
+  return teams || slack ? { ref: url.href } : null;
+}
+let pastedLinkSequence = 0;
+/** Pasting a link opens its thread, except in another text box (including the composer). */
+function wirePastedLinks() {
+  document.addEventListener('paste', async (e) => {
+    const target = e.target;
+    const search = target === $('q');
+    if (!search && target.closest?.('input, textarea, [contenteditable="true"], [role="textbox"]')) return;
+    const text = e.clipboardData?.getData('text/plain')?.trim();
+    const link = pastedThreadLink(text);
+    if (!link) return;
+    e.preventDefault();
+    const sequence = ++pastedLinkSequence;
+    if (link.thread) {
+      clearSearch();
+      if (link.message) openMessage(link.thread, link.message, { linked: true });
+      else openThread(link.thread);
+      return;
+    }
+    if (search) {
+      target.value = text;
+      runSearch(text);
+    }
+    let res;
+    try {
+      res = await request('POST', '/api/thread/resolve', { ref: text });
+    } catch (error) {
+      if (sequence === pastedLinkSequence) toast(`Could not open that link: ${error.message}.`);
+      return;
+    }
+    if (sequence !== pastedLinkSequence) return;
+    if (res.ok) {
+      clearSearch();
+      openThread(res.data.thread);
+    } else if (res.status !== 404) {
+      toast(res.data.error || `Could not open that link (${res.status}).`);
+    }
+  });
+}
 // Slack, Teams and Discord images come through the Worker, with the app's credentials; a Teams
 // image with its thread, so the Worker serves its copy from pile 1 (SharePoint files only so).
 const MEDIA = /^https:\/\/(files\.slack\.com\/|graph\.microsoft\.com\/|[a-z0-9-]+\.sharepoint\.com\/|(cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\/)/i;
@@ -12396,6 +12453,7 @@ async function start() {
   document.addEventListener('pointerdown', (e) => { if ($('hold') && !e.target.closest('.sendwrap')) $('hold').hidden = true; });
   wireLightbox();
   wireFormatting();
+  wirePastedLinks();
   wireFiles();
   wireDrop();
   window.addEventListener('popstate', async (e) => {

@@ -112,6 +112,7 @@ import {
   addNote, readRoom, requestEntries, requestThread, resolveRequest,
 } from './requestthreads.js';
 import { targetOf, translateMessages } from './translate.js';
+import { resolveAnyThread } from './agent/history.js';
 
 /**
  * The inbox API behind Cloudflare Access. Every request is tied to a person in D1 by the
@@ -1776,6 +1777,12 @@ async function route(request, env, url, {
     return json(await searchInbox(env, me, null, url.searchParams.get('q'), {
       personal: true, limit: url.searchParams.get('limit'), org: url.searchParams.get('org'),
     }));
+  }
+  if (url.pathname === '/api/thread/resolve' && request.method === 'POST') {
+    const { ref } = await request.json().catch(() => ({}));
+    const found = ref && await resolveAnyThread(env, ref);
+    return found?.key && await canSee(env, me, found.key)
+      ? json({ thread: found.key }) : json({ error: 'not found' }, 404);
   }
   if (url.pathname === '/api/search') {
     if (!inTeam(me, team)) {

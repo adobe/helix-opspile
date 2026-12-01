@@ -285,6 +285,27 @@ describe('search: the inbox', () => {
     assert.equal(r.body.hits.length, 2);
   });
 
+  it('resolves Teams and Slack message links only to threads the viewer may see', async () => {
+    const { env } = setup();
+    const call = async (ref) => {
+      const url = new URL('https://opspile.example/api/thread/resolve');
+      const req = new Request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ref }),
+      });
+      const res = await api(req, env, url, { viewer: me });
+      return { status: res.status, body: await res.json() };
+    };
+    assert.deepEqual(await call('https://teams.microsoft.com/l/message/C2/4?parentMessageId=4'), {
+      status: 200, body: { thread: 'teams:T1:G1:C2:4' },
+    });
+    assert.deepEqual(await call('https://acme.slack.com/archives/C1/p1234567890123456?thread_ts=1.1'), {
+      status: 200, body: { thread: 'slack:E1:C1:1.1' },
+    });
+    assert.equal((await call('https://acme.slack.com/archives/C4/p1234567890123456?thread_ts=6.1')).status, 404);
+  });
+
   it('searches the personal view: the channels of my teams I posted in', async () => {
     const { env } = setup();
     env.DB.sqlite.exec(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, author,
