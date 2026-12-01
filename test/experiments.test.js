@@ -83,13 +83,14 @@ describe('experiments', () => {
     assert.ok(Math.abs(counts.opus - counts.sonnet) < 200, JSON.stringify(counts));
   });
 
-  it('runs Sonnet at the deployed model\'s inference profile, global or geo, only instead of Opus', () => {
+  it('runs Sonnet at the deployed model\'s inference profile, global or geo, whatever the default is', () => {
     assert.equal(armModel(ENV, 'sonnet'), 'us.anthropic.claude-sonnet-5-5');
     assert.equal(armModel({ AGENT_MODEL: 'global.anthropic.claude-opus-5-5' }, 'sonnet'), 'global.anthropic.claude-sonnet-5-5');
     assert.equal(armModel({ AGENT_MODEL: 'eu.anthropic.claude-opus-5-5' }, 'sonnet'), 'eu.anthropic.claude-sonnet-5-5');
     assert.equal(armModel(ENV, 'opus'), null);
     assert.equal(armModel(ENV, null), null);
-    assert.equal(armModel({ AGENT_MODEL: 'us.anthropic.claude-haiku-5-5' }, 'sonnet'), null);
+    // A Sonnet thread stays on Sonnet once the default is Sonnet too.
+    assert.equal(armModel({ AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, 'sonnet'), 'us.anthropic.claude-sonnet-5-5');
   });
 
   it('tags a pinned thread\'s model use by its pin, whenever it is', () => {
@@ -101,7 +102,9 @@ describe('experiments', () => {
     assert.equal(modelTags('t', after, ENV, { model: 'sonnet' }), '#model=sonnet');
     assert.equal(modelTags('t', MODEL_DURING, ENV, { model: null }), '');
     assert.equal(modelTags('t', MODEL_DURING, ENV), '');
-    assert.equal(modelTags('t', MODEL_DURING, { AGENT_MODEL: 'us.anthropic.claude-haiku-5-5' }, { model: 'sonnet' }), '');
+    // And after the default changed: the pin was made when it applied.
+    assert.equal(modelTags('t', after, { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, { model: 'sonnet' }), '#model=sonnet');
+    assert.equal(modelTags('t', after, { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, { model: 'opus' }), '#model=opus');
   });
 
   it('asks for the retention the agent is in at each request, but none where none was asked', () => {

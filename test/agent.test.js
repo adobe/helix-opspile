@@ -26,7 +26,7 @@ import {
   DISCARD_SECONDS, discarded, discardNote, discardText,
 } from '../src/agent/discard.js';
 import {
-  agentModel, agentProvider, catalogEntry, gatewayBaseUrl, modelProblem,
+  agentModel, agentProvider, catalogEntry, gatewayBaseUrl, modelProblem, modelRef,
 } from '../src/agent/model.js';
 import {
   accessibleRepos, githubSlug, listFiles, mirrorName, refreshMirrors,
@@ -751,6 +751,15 @@ describe('thread agents', () => {
     assert.equal(catalogEntry('anthropic.claude-sonnet-4-5-20250929-v1:0').id, 'claude-sonnet-4-5-20250929');
     assert.equal(catalogEntry('anthropic.made-up'), null);
     assert.equal(agentModel({ ...e, AGENT_MODEL: 'anthropic.made-up' }).contextWindow, 200000);
+
+    // When AGENT_MODEL changes, the sessions started before it still name the old model, and
+    // go on with it: the provider offers the Claude models at the same inference profile.
+    const switched = createModels();
+    switched.setProvider(agentProvider({ ...e, AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }));
+    assert.equal(switched.getModel('opspile-bedrock', 'us.anthropic.claude-sonnet-5-5').cost.input, 2);
+    assert.equal(switched.getModel('opspile-bedrock', 'us.anthropic.claude-opus-5-5').cost.input, 4);
+    assert.equal(switched.getModel('opspile-bedrock', 'us.anthropic.claude-opus-5-5').baseUrl, gatewayBaseUrl(e));
+    assert.deepEqual(modelRef({ ...e, AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }).id, 'us.anthropic.claude-sonnet-5-5');
 
     const models = createModels();
     models.setProvider(agentProvider({ ...e, AI_GATEWAY_TOKEN: 'cf-token' }));

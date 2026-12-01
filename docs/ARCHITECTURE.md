@@ -3107,7 +3107,16 @@ thinking from the history, which Bedrock would refuse. A model the account canno
 404, a 400 about the model) falls back to AGENT_MODEL for ten minutes, logged
 (`experiment: 'model unusable'`), and shows on the dashboard as the arm's second model. Outside
 the windows every thread is on `long` and AGENT_MODEL. What an agent in an arm uses is counted
-for COGS with the arm in the detail (below).
+for COGS with the arm in the detail (below). Sonnet won (cost per accepted draft −55%, the
+acceptance the same), and AGENT_MODEL became Sonnet on 2026-12-01.
+
+**Changing AGENT_MODEL.** A session keeps the model it was started with: new threads get the new
+AGENT_MODEL, and the threads started before go on with theirs, so no thread changes model. For
+that the provider offers every Claude model pi-ai knows at AGENT_MODEL's inference profile
+(`offeredModels`, `src/agent/model.js`), not only AGENT_MODEL; a session naming a model it does not
+offer fails every request (no model). A change of inference profile (`us.` to `global.`) leaves
+the older sessions without their model. A thread pinned to an arm keeps the arm's model whatever
+AGENT_MODEL is later, and its tokens keep the arm's tag.
 
 **Compaction.** pi compacts a transcript on its own only near the model's context window, which
 pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole history, and every turn
