@@ -216,8 +216,30 @@ export function armApi(api, { env = {}, retention, model } = {}) {
 export const resetUnusable = () => unusable.clear();
 
 /**
- * A pi-ai provider with one model, authenticated from the Worker's secrets. `cacheRetention` and
- * `model`, functions, pick each request's prompt cache retention and model (`armApi`).
+ * The models the provider offers: AGENT_MODEL, and every Claude model pi-ai knows at the same
+ * inference profile (`us.anthropic.claude-opus-5-5` beside `us.anthropic.claude-sonnet-5-5`). A
+ * session keeps the model it was started with, so the threads started before AGENT_MODEL changed
+ * still name the old one and go on with it; a model the provider did not offer would fail every
+ * request of theirs (no model).
+ */
+export function offeredModels(env) {
+  if (!env.AGENT_MODEL) {
+    return [];
+  }
+  const profile = /^((?:[a-z]{2,6}\.)?anthropic\.)/.exec(String(env.AGENT_MODEL));
+  const ids = new Set([env.AGENT_MODEL]);
+  if (profile) {
+    for (const id of Object.keys(ANTHROPIC_MODELS).filter((k) => k.startsWith('claude-'))) {
+      ids.add(`${profile[1]}${id}`);
+    }
+  }
+  return [...ids].map((id) => agentModel(env, id));
+}
+
+/**
+ * A pi-ai provider of the agents' models (`offeredModels`), authenticated from the Worker's
+ * secrets. `cacheRetention` and `model`, functions, pick each request's prompt cache retention
+ * and model (`armApi`).
  */
 export function agentProvider(env, { cacheRetention, model } = {}) {
   return createProvider({
@@ -231,7 +253,7 @@ export function agentProvider(env, { cacheRetention, model } = {}) {
           : undefined),
       },
     },
-    models: env.AGENT_MODEL ? [agentModel(env)] : [],
+    models: offeredModels(env),
     api: armApi(fittingApi(anthropicMessagesApi()), { env, retention: cacheRetention, model }),
   });
 }

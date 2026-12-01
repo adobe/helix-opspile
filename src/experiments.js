@@ -180,12 +180,13 @@ export function cacheRetention(name, now = Date.now()) {
  * The Bedrock model a thread pinned to the model experiment's `arm` (src/agent/arms.js) runs
  * instead of AGENT_MODEL, or null: the arm's, at AGENT_MODEL's inference profile, global or geo
  * (`global.anthropic.claude-opus-5-5` runs `global.anthropic.claude-sonnet-5-5`, `us.…` runs
- * `us.…`). None where AGENT_MODEL is not an Opus model.
+ * `us.…`). A pin is only made where AGENT_MODEL was an Opus model (`applies`), and it holds
+ * whatever AGENT_MODEL is later, so the Sonnet threads stay on Sonnet after the default changed.
  */
 export function armModel(env, arm) {
   const def = MODEL.arms.find((a) => a.id === arm);
   const geo = /^((?:[a-z]{2,6}\.)?anthropic\.)/.exec(String(env?.AGENT_MODEL || ''));
-  return def && def.model && geo && MODEL.applies(env) ? `${geo[1]}${def.model}` : null;
+  return def && def.model && geo ? `${geo[1]}${def.model}` : null;
 }
 
 /** Who is in an experiment's arms: the agent `name`, or for one by customer its `org`. */
@@ -203,7 +204,7 @@ export function armTags(name, now = Date.now(), env = undefined, pins = {}, org 
       const unit = unitOf(x, { name, org });
       return [x, unit ? armOf(x, unit, now, env)?.id : null];
     }
-    return [x, pins[x.id] && (!x.applies || x.applies(env)) ? pins[x.id] : null];
+    return [x, pins[x.id] || null];
   }).filter(([, arm]) => arm).map(([x, arm]) => `#${x.id}=${arm}`).join('');
 }
 
