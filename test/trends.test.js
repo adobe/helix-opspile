@@ -391,5 +391,8 @@ describe('trends: the topics, the threads and the matches (src/trends.js)', () =
     assert.ok(listed.length > 0 && listed.every((x) => x.org !== 'us'));
     assert.equal((await call(member, 'POST', '/api/topics/trends')).status, 405);
     assert.equal((await call(member, 'GET', '/api/topics/trends/match?term=~')).status, 503);
+    assert.equal((await call({ ...member, teams: [] }, 'GET', '/api/topics/trends/preview?url=https://localhost')).status, 403);
+    assert.equal((await call(member, 'GET', '/api/topics/trends/preview?url=https://localhost')).status, 400);
+    assert.equal((await call(member, 'POST', '/api/topics/trends/preview')).status, 405);
   });
 });

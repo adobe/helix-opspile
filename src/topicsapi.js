@@ -34,6 +34,7 @@ import { areaFile, AREAS } from './areas.js';
 import { scalar, splitFrontmatter } from './agent/okf.js';
 import { json } from './http.js';
 import { underlying } from './d1batch.js';
+import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
 import {
@@ -116,6 +117,9 @@ export async function rebuildTopics(env, me) {
 /** /api/topics/trends…, for every internal user (src/api.js checks). */
 export async function trendsApi(env, me, request, url) {
   const { pathname } = url;
+  if (pathname === '/api/topics/trends/preview' && request.method === 'GET') {
+    return linkPreview(url.searchParams.get('url'));
+  }
   if (pathname === '/api/topics/trends' && request.method === 'GET') {
     const hit = trendsCache.get(underlying(env.DB));
     if (hit && Date.now() - hit.at < TRENDS_TTL_MS && url.searchParams.get('fresh') !== '1') {

@@ -41,6 +41,7 @@ import topicSpaceJs from '../ui/topicspace.js' with { type: 'text' };
 import topicViewJs from '../ui/topicview.js' with { type: 'text' };
 import trendsJs from '../ui/trends.js' with { type: 'text' };
 import trendViewJs from '../ui/trendview.js' with { type: 'text' };
+import linkPreviewJs from '../ui/linkpreview.js' with { type: 'text' };
 import overviewJs from '../ui/overview.js' with { type: 'text' };
 import teamJs from '../ui/team.js' with { type: 'text' };
 import customerJs from '../ui/customer.js' with { type: 'text' };
@@ -82,6 +83,7 @@ export const SCRIPTS = {
   'topicview.js': topicViewJs,
   'trends.js': trendsJs,
   'trendview.js': trendViewJs,
+  'linkpreview.js': linkPreviewJs,
   'overview.js': overviewJs,
   'team.js': teamJs,
   'customer.js': customerJs,

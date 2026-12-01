@@ -323,12 +323,13 @@
   const fieldName = (f) => st.data?.fields?.[f.field] || f.field;
 
   /**
-   * A doc or a link (`f`: `{ label, href, field }`): a button that puts it on the chart, a link to
-   * its page, its line and what it is doing, and `sub` under it.
+   * A doc or a link: its page with a preview, a separate chart action, its trend and `sub`.
    */
   function factRow(f, { item = null, spike = null, sub = '' } = {}) {
-    return `<li><button class="link nm" data-term="${esc(f.label)}" title="Put it on the chart">${esc(f.label)}</button>
-      ${f.href ? `<a class="out" href="${esc(f.href)}" target="_blank" rel="noopener" title="Open" aria-label="Open ${esc(f.label)}">↗</a>` : '<span></span>'}
+    const chartAction = `data-term="${esc(f.label)}" title="Put it on the chart" aria-label="Put ${esc(f.label)} on the chart"`;
+    return `<li>${f.href ? `<a class="nm" data-link-preview href="${esc(f.href)}" target="_blank" rel="noopener noreferrer" title="${esc(f.href)}">${esc(f.label)}</a>`
+      : `<button class="link nm" ${chartAction}>${esc(f.label)}</button>`}
+      ${f.href ? `<button class="link out" ${chartAction}>+</button>` : '<span></span>'}
       ${item ? spark(item) : '<span></span>'}${(spike && item?.list !== 'trending' ? spikeBadge(spike) : badge(item)) || '<span></span>'}
       <span class="sub">${esc([fieldName(f), sub].filter(Boolean).join(' · '))}</span></li>`;
   }
