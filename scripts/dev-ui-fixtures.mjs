@@ -23,6 +23,20 @@ import { channelPath, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
 
+/** A deterministic preview: never fetch a real thread's link from the local UI. */
+export function linkPreviewFixture(url) {
+  const doc = url?.includes('/docs/');
+  return {
+    url,
+    title: doc ? 'Build and publish with confidence' : 'Fix cache invalidation after publishing',
+    description: doc
+      ? 'Explore publishing limits, practical guidance and troubleshooting for your project.'
+      : 'Ensure updated content reaches every edge after a publish. Includes regression cases and rollout notes.',
+    site: doc ? 'Project documentation' : 'GitHub',
+    image: '/apple-touch-icon.png',
+  };
+}
+
 const MIN = 60 * 1000;
 const TENANT = 'T-FAKE';
 // Another Slack org's tenant, which has an opspile app of its own (src/slackapps.js): the

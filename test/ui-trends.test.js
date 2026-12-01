@@ -205,6 +205,8 @@ describe('the trends chart (ui/trendview.js)', () => {
     const html = view.risingSection(ctx);
     assert.match(html, /data-term="github.com\/fake-org\/edge\/pull\/5"/);
     assert.match(html, /href="https:\/\/github.com\/fake-org\/edge\/pull\/5"/);
+    assert.match(html, /<a class="nm" data-link-preview href="https:\/\/github.com\/fake-org\/edge\/pull\/5"/);
+    assert.match(html, /<button class="link out" data-term="github.com\/fake-org\/edge\/pull\/5"/);
     assert.match(html, /8 customers/);
     assert.match(html, /URL · 8 threads, 8 customers/);
     // Its label, or the URL it is, is that fact on the chart, counted from the data.

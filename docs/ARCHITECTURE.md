@@ -2442,6 +2442,13 @@ there.
   or more had it, three times the customers of its usual week in the twelve before. One pull
   request or error endpoint in many customers' threads at once is news though it was never there
   before, which trending is not; the older the week, the lower it ranks (half at twelve weeks).
+  The URL opens its page; the separate **+** button puts it on the chart. Hovering or focusing
+  a URL shows its title, description, site and Open Graph image (`ui/linkpreview.js`).
+  `GET /api/topics/trends/preview?url=` reads public HTTPS HTML without credentials, checking
+  each redirect, with a five-second timeout and a 256 KiB read limit. `src/linkpreview.js`
+  extracts text metadata only, keeps at most 128 successful previews for an hour in the isolate,
+  and returns an explicit error when a page cannot be previewed; the URL still works.
+  Nothing is saved to a knowledge base, D1 or R2. Preview images send no browser referrer.
   On production (Nov 2026: 8,754 counted threads, 1,727 with one of the 441 facts counted), 5
   docs and links were trending across customers and 10 had spiked in the last six weeks.
 
