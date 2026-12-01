@@ -12,6 +12,7 @@
 
 import { discordEnabled } from '../discord.js';
 import { portalBound } from '../portalsource.js';
+import { slackOn } from '../slackapps.js';
 import { teamsBotEnabled } from '../teamsbot.js';
 import { grantsOf } from '../toolrequests.js';
 import { membershipOn } from './membership.js';
@@ -212,7 +213,8 @@ const BY_NAME = new Map(AGENT_TOOLS.map((t) => [t.tool, t]));
 
 /** Whether a platform's opspile bot is set up in this deployment. */
 const BOTS = {
-  slack: (env) => Boolean(env.SLACK_BOT_TOKEN),
+  // Any Slack org's app: a thread's own posts as its org's (src/slackapps.js).
+  slack: slackOn,
   teams: teamsBotEnabled,
   discord: discordEnabled,
   // The customer portal: the inbox posts there as its app once the portal's Worker is bound.

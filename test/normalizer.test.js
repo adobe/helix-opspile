@@ -28,6 +28,7 @@ import {
 import { d1 } from './d1.js';
 import { questionKeys } from '../src/techid.js';
 import { forgetWatched } from '../src/agent/watches.js';
+import { forgetMembers } from '../src/slackowner.js';
 import { fakeArtifacts, fakeBucket, quiet } from './fakes.js';
 
 // Made-up ids, names and domains only.
@@ -164,6 +165,35 @@ describe('processKey', () => {
     const without = env(raw);
     await processKey(without, key);
     assert.ok(!without.queued.some((q) => q.body.files));
+  });
+
+  it('files a shared channel under the older Slack org whose app is in it', async () => {
+    forgetMembers();
+    const key = 'slack/E2/C1/2026/10/21/1792584000.000100-Ev1.json';
+    const theirs = {
+      ...event({
+        type: 'message', channel: 'C1', user: 'U2', ts: '1792584000.000100', text: 'hello',
+      }),
+      enterprise_id: 'E2',
+      is_ext_shared_channel: true,
+    };
+    const apps = {
+      SLACK_APPS: JSON.stringify([{ name: 'corp', tenants: ['E2'], clientId: 'c' }]),
+      SLACK_CORP_BOT_TOKEN: 'xoxb-corp',
+    };
+    // The first app is in the channel: the younger org's copy of it is not filed.
+    channelInfo = { ...channelInfo, is_member: true };
+    const e = env({ [key]: theirs }, apps);
+    assert.deepEqual(await processKey(e, key), {
+      key, result: 'skip', reason: 'an older Slack org has this channel',
+    });
+    assert.equal(e.CHANNELS.objects.size, 0);
+    // Not in it: the younger org files it under its own tenant.
+    forgetMembers();
+    channelInfo = { ...channelInfo, is_member: false };
+    const f = env({ [key]: theirs }, apps);
+    assert.equal((await processKey(f, key)).result, 'upsert');
+    assert.ok(f.DB.rows('SELECT thread FROM threads').some((t) => t.thread.startsWith('slack:E2:C1:')));
   });
 
   it('writes a Slack message as markdown with a normalized author', async () => {

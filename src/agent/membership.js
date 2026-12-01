@@ -11,6 +11,7 @@
  */
 
 import { target as replyTarget } from '../post.js';
+import { firstApp } from '../slackapps.js';
 
 /**
  * A thread agent's `request_membership` tool: it asks the admins to add people to the thread's
@@ -38,7 +39,10 @@ const EMAIL = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const plain = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/@/g, ' at ');
 
-/** Whether requests can be made on a platform in this deployment. */
+/**
+ * Whether requests can be made on a platform in this deployment. On Slack, through the first
+ * app's bot (`SLACK_BOT_TOKEN`): the relay and its channel are that org's.
+ */
 export const membershipOn = {
   teams: (env) => Boolean(env.TEAMS_ADMIN),
   slack: (env) => Boolean(env.SLACK_AUTOMATION && env.SLACK_BOT_TOKEN
@@ -224,6 +228,10 @@ export async function requestMembership(env, target, args) {
   }
   if (!membershipOn[t.source] || !membershipOn[t.source](env)) {
     return { error: `membership requests are not set up for ${t.source} here` };
+  }
+  if (t.source === 'slack' && !firstApp(env, t.tenant)) {
+    // AEM Ops Automation manages the first Slack org's workspaces only (src/slackapps.js).
+    return { error: 'membership requests are not set up for this Slack org here: AEM Ops Automation manages another one' };
   }
   const threads = target.threads && target.threads.length ? target.threads : [target.key];
   const id = messageIdOf(args.message);

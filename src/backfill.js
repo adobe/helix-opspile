@@ -15,6 +15,7 @@ import {
 } from './discord.js';
 import { cachedGraph } from './graph.js';
 import { portalCall } from './portalsource.js';
+import { slackToken } from './slackapps.js';
 import {
   dayPath, messageKey, putRaw, segment,
 } from './raw.js';
@@ -54,8 +55,11 @@ export async function requestBackfill(env, request) {
   return created;
 }
 
-/** A Slack thread's messages, its root first (`conversations.replies`). */
-export async function slackReplies(env, channel, ts) {
+/**
+ * A Slack thread's messages, its root first (`conversations.replies`), as the app of `tenant`'s
+ * Slack org (src/slackapps.js).
+ */
+export async function slackReplies(env, channel, ts, tenant) {
   const messages = [];
   let cursor = '';
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -64,7 +68,7 @@ export async function slackReplies(env, channel, ts) {
     });
     // eslint-disable-next-line no-await-in-loop
     const res = await fetch(`https://slack.com/api/conversations.replies?${params}`, {
-      headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+      headers: { authorization: `Bearer ${slackToken(env, tenant)}` },
     });
     // eslint-disable-next-line no-await-in-loop
     const data = await res.json();
@@ -87,7 +91,7 @@ export function slackBackfillKey(tenant, channel, message) {
 }
 
 async function backfillSlack(env, { tenant, channelId, rootId }) {
-  const messages = await slackReplies(env, channelId, rootId);
+  const messages = await slackReplies(env, channelId, rootId, tenant);
   for (const message of messages) {
     const body = JSON.stringify({
       type: 'backfill', method: 'conversations.replies', tenant, channel: channelId, message,

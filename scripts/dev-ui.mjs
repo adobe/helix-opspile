@@ -125,7 +125,7 @@ import { trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
-  AGENT, createStore, kbChats, TRANSLATIONS,
+  AGENT, createStore, kbChats, OTHER_SLACK_TENANT, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
@@ -2008,9 +2008,18 @@ async function api(req, res, url) {
       rooms: [...new Set([...teams.map((t) => t.slug), ...[...store.threads.values()]
         .filter((e) => myChannels().has(`${e.ch.source}:${e.ch.channelId}`))
         .map((e) => e.row.team)])].sort(),
-      connected: { slack: true, teams: true, portal: true },
-      react: { slack: true, teams: true, portal: true },
-      edit: { slack: true, teams: true, portal: true },
+      // Not in the other Slack org (OTHER_SLACK_TENANT, with an app of its own), whose
+      // threads ask for that account.
+      connected: {
+        slack: true, 'slack:other': false, teams: true, portal: true,
+      },
+      slack_accounts: { [OTHER_SLACK_TENANT]: 'slack:other' },
+      react: {
+        slack: true, 'slack:other': false, teams: true, portal: true,
+      },
+      edit: {
+        slack: true, 'slack:other': false, teams: true, portal: true,
+      },
       // Slack takes any file; Teams only images, as before the Microsoft account is connected
       // again with access to the channel files, so the explanation can be seen too.
       attach: {

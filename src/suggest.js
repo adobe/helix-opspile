@@ -19,6 +19,7 @@ import {
 import { followChange } from './refile.js';
 import { ADMIN_TEAM } from './roles.js';
 import { sharedWith } from './shares.js';
+import { slackToken } from './slackapps.js';
 
 /**
  * Channel suggestions for the admin pages. The admin team holds every channel no rule files
@@ -119,10 +120,11 @@ export async function refreshMembers(env, ch, deps = {}, now = Date.now()) {
   let list;
   try {
     if (ch.source === 'slack') {
-      if (!deps.slack && !env.SLACK_BOT_TOKEN) {
+      if (!deps.slack && !slackToken(env, ch.tenant)) {
         throw new Error('no Slack token');
       }
-      list = await slackMembers(env, ch.channel_id, deps.slack || ((m, p) => slackApi(env, m, p)));
+      list = await slackMembers(env, ch.channel_id, deps.slack
+        || ((m, p) => slackApi(env, m, p, ch.tenant)));
       const known = new Map((await rows(env, `SELECT user_id, name, email FROM identities
         WHERE source = 'slack' AND tenant = ?`, ch.tenant)).map((i) => [i.user_id, i]));
       list = list.map((m) => {

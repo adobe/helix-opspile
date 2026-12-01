@@ -17,6 +17,7 @@ import {
   dayPath, messageKey, segment, writeRaw,
 } from './raw.js';
 import { classify } from './rules.js';
+import { slackToken } from './slackapps.js';
 
 /**
  * History import: the threads a channel had before the inbox did, read from the platforms'
@@ -66,7 +67,7 @@ async function slackHistory(env, job) {
     ...(job.cursor ? { cursor: job.cursor } : {}),
   });
   const res = await fetch(`https://slack.com/api/conversations.history?${params}`, {
-    headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+    headers: { authorization: `Bearer ${slackToken(env, job.tenant)}` },
   });
   if (res.status === 429) {
     throw new Error('slack conversations.history: 429 ratelimited');
@@ -88,7 +89,7 @@ async function slackPage(env, job) {
     next: (data.response_metadata && data.response_metadata.next_cursor) || null,
     roots: roots.map((root) => ({
       thread: `slack:${tenant}:${channelId}:${root.ts}`,
-      read: async () => (root.reply_count ? slackReplies(env, channelId, root.ts) : [root]),
+      read: async () => (root.reply_count ? slackReplies(env, channelId, root.ts, tenant) : [root]),
       objects: (messages) => messages.map((message) => ({
         key: slackImportKey(tenant, channelId, message),
         source: 'slack',

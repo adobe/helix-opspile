@@ -13,6 +13,7 @@
 import {
   approved, currentApp, installationsWithApprovals, installationToken,
 } from '../github.js';
+import { firstApp } from '../slackapps.js';
 import { grantsOf } from '../toolrequests.js';
 import { fluffyConnection, fluffyInstances } from './fluffyjaws.js';
 import {
@@ -85,6 +86,8 @@ export const GLOBAL_SERVERS = [
     instructions: SLACK_INSTRUCTIONS,
     guide: slackGuide,
     platforms: ['slack'],
+    // The relay manages the first Slack org's workspaces only (src/slackapps.js).
+    firstSlackOrg: true,
     admins: true,
     newTeams: false,
   },
@@ -180,8 +183,13 @@ export async function setGlobalSwitch(env, {
 /** Whether a global server is on: the channel's switch if it has one, else the team's. */
 export const effective = ({ team, channel }) => Boolean((channel || team || {}).enabled);
 
-/** Whether a global server is for a thread on `source` (one without `platforms` is for all). */
-export const forSource = (g, source) => !g.platforms || g.platforms.includes(source);
+/**
+ * Whether a global server is for a thread on `source` (one without `platforms` is for all); one
+ * of the first Slack org's (`firstSlackOrg`) only for that org's Slack threads, by `tenant`.
+ */
+export const forSource = (g, source, env = {}, tenant = '') => (!g.platforms
+  || g.platforms.includes(source))
+  && (!g.firstSlackOrg || source !== 'slack' || firstApp(env, tenant));
 
 /**
  * The global servers on for an agent's target (its team, channel and platform: `source`; a
@@ -198,7 +206,7 @@ export async function globalServersFor(env, target) {
   // Granted to the thread in its sidebar (src/toolrequests.js): all but the admin team's own.
   const grant = (g) => (!g.admins && granted.get(`global:${g.server}`)) || null;
   const on = GLOBAL_SERVERS.filter((g) => (effective(switches.get(g.server)) || grant(g))
-    && forSource(g, target.source));
+    && forSource(g, target.source, env, target.tenant));
   if (!on.length) {
     return [];
   }

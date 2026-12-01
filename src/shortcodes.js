@@ -15,6 +15,7 @@ import {
 } from './emoji.js';
 import { emojiLookup, squash } from './emojinames.js';
 import { CLEF } from './label.js';
+import { appFor, slackApps } from './slackapps.js';
 
 /**
  * `:shortcodes:` in a reply, as the platform it goes to wants them, before it is posted:
@@ -271,15 +272,16 @@ const answers = new Map();
 const rankings = new Map();
 // Custom emoji by workspace (`<source>:<tenant>`): `{ names, at }`.
 const customs = new Map();
-// Slack's `emoji.list`: `{ list, at }`, `list` null while Slack does not say.
-let slackList = null;
+// Slack's `emoji.list` by app (its `key`, src/slackapps.js): `{ list, at }`, `list` null
+// while Slack does not say.
+const slackLists = new Map();
 
 /** Forgets what Clef said and which custom emoji there are (for tests). */
 export function forget() {
   answers.clear();
   rankings.clear();
   customs.clear();
-  slackList = null;
+  slackLists.clear();
 }
 
 function remember(code, name, cache = answers) {
@@ -458,23 +460,26 @@ function readList(emoji) {
 }
 
 /**
- * The custom emoji of the Slack workspace of the bot token (`emoji.list`, bot scope
- * `emoji:read`; `readList`), or null when Slack does not say; remembered, a failure for less
- * long. Every Slack thread opspile has is in that workspace (or org), but a Slack Connect
- * channel's other side has emoji of its own that this does not list.
+ * The custom emoji of the Slack org of a tenant's app (`emoji.list` with its bot token, bot
+ * scope `emoji:read`; `readList`; `who` a tenant or an app, none: the first), or null when
+ * Slack does not say; remembered, a failure for less long. Every Slack thread opspile has of
+ * that app is in that workspace (or org), but a Slack Connect channel's other side has emoji
+ * of its own that this does not list.
  */
-async function slackEmoji(env) {
-  if (!env.SLACK_BOT_TOKEN) {
+async function slackEmoji(env, who) {
+  const app = appFor(env, who);
+  if (!app.botToken) {
     return null;
   }
-  if (slackList && Date.now() - slackList.at < (slackList.list ? CUSTOM_TTL_MS : LIST_RETRY_MS)) {
-    return slackList.list;
+  const kept = slackLists.get(app.key);
+  if (kept && Date.now() - kept.at < (kept.list ? CUSTOM_TTL_MS : LIST_RETRY_MS)) {
+    return kept.list;
   }
   let list = null;
   try {
     const data = await inTime(async () => {
       const res = await fetch('https://slack.com/api/emoji.list', {
-        headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+        headers: { authorization: `Bearer ${app.botToken}` },
       });
       return res.json();
     }, LIST_TIMEOUT_MS);
@@ -485,16 +490,36 @@ async function slackEmoji(env) {
   } catch (e) {
     console.log(JSON.stringify({ route: 'shortcodes', error: String(e && e.message) }));
   }
-  slackList = { list, at: Date.now() };
+  slackLists.set(app.key, { list, at: Date.now() });
   return list;
 }
 
 /**
- * For the inbox, Slack's custom emoji: `images` (name → address), `aliases` (name → the Slack
- * name of the standard emoji it stands for), and `complete`, whether Slack said.
+ * The custom emoji of every Slack org, as one list (`readList`'s): a name two orgs have is the
+ * oldest app's. Null when no org's list came; a list that did not come is left out.
+ */
+async function allSlackEmoji(env) {
+  const lists = (await Promise.all(slackApps(env).filter((a) => a.botToken)
+    .map((a) => slackEmoji(env, a)))).filter(Boolean);
+  if (lists.length < 2) {
+    return lists[0] || null;
+  }
+  const out = { names: [], images: {}, aliases: {} };
+  for (const l of [...lists].reverse()) {
+    Object.assign(out.images, l.images);
+    Object.assign(out.aliases, l.aliases);
+  }
+  out.names = [...new Set(lists.flatMap((l) => l.names))];
+  return out;
+}
+
+/**
+ * For the inbox, Slack's custom emoji, every org's (`allSlackEmoji`): `images` (name →
+ * address), `aliases` (name → the Slack name of the standard emoji it stands for), and
+ * `complete`, whether Slack said.
  */
 export async function workspaceEmoji(env) {
-  const list = await slackEmoji(env);
+  const list = await allSlackEmoji(env);
   return {
     images: list ? list.images : {}, aliases: list ? list.aliases : {}, complete: Boolean(list),
   };
@@ -506,7 +531,7 @@ export async function workspaceEmoji(env) {
  * list is known, since a name may be on it.
  */
 export async function closestEmoji(env, names) {
-  const list = await slackEmoji(env);
+  const list = await allSlackEmoji(env);
   if (!env.AI || !list) {
     return {};
   }
@@ -531,7 +556,7 @@ async function customEmoji(env, source, tenant) {
   }
   const names = new Set();
   const [listed] = await Promise.all([
-    source === 'slack' ? slackEmoji(env) : null,
+    source === 'slack' ? slackEmoji(env, tenant) : null,
     (async () => {
       try {
         const { results } = await env.DB.prepare(`SELECT DISTINCT emoji FROM reactions

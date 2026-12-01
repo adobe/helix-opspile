@@ -37,7 +37,7 @@ import { experts } from './experts.js';
 import { cachedGraph } from './graph.js';
 import {
   attachable, connections, disconnect, editable, finishAuth, mentionable, post,
-  postableChannels, reactable, startAuth, typing,
+  postableChannels, reactable, slackAccounts, startAuth, typing,
 } from './post.js';
 import { appPostCheck, postApp } from './postapp.js';
 import { closestEmoji, rankEmoji, workspaceEmoji } from './shortcodes.js';
@@ -47,6 +47,9 @@ import {
   isSignInDomain, isStaffDomain, personAvatar, toAuthor,
 } from './lookup.js';
 import { appRule, readPost } from './attach.js';
+import {
+  slackApp, slackAppNamed, slackApps, tenantOfKey,
+} from './slackapps.js';
 import { openPortalFile, portalFetch, portalFileOf } from './portalsource.js';
 import { agentLabelsFor, applyAgentLabels } from './agentlabels.js';
 import { react, resolve } from './react.js';
@@ -1277,7 +1280,22 @@ export async function media(env, target, threadKey = null) {
     return json({ error: 'the inbox has no copy of this file' }, 404);
   }
   if (u.protocol === 'https:' && u.hostname === 'files.slack.com') {
-    res = await fetch(u, { headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` } });
+    // As the app of the thread's org first; a file of another org (a link without its thread)
+    // is the next app's to read. Slack answers a token it does not take with its sign-in page.
+    const own = slackApp(env, tenantOfKey(threadKey));
+    const apps = [own, ...slackApps(env).filter((a) => a.key !== own.key)]
+      .filter((a) => a.botToken);
+    for (const app of apps.length ? apps : [own]) {
+      if (res) {
+        // eslint-disable-next-line no-await-in-loop
+        await res.body?.cancel();
+      }
+      // eslint-disable-next-line no-await-in-loop
+      res = await fetch(u, { headers: { authorization: `Bearer ${app.botToken}` } });
+      if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) {
+        break;
+      }
+    }
   } else if (u.protocol === 'https:' && DISCORD_MEDIA.test(u.hostname)
     && u.pathname.startsWith('/attachments/') && env.DISCORD_BOT_TOKEN) {
     // Discord signs attachment links for a day (`ex` is when, in hex seconds): an older
@@ -1337,6 +1355,9 @@ async function route(request, env, url, {
       // Their face in the header.
       avatar: await personAvatar(env, me),
       connected: me.readonly ? {} : await connections(env, me.id),
+      // The Slack tenants whose accounts are another org's app's (src/slackapps.js): those
+      // four are keyed by its key (`slack:<name>`) for their threads, by `slack` for the rest.
+      slack_accounts: slackAccounts(env),
       react: me.readonly ? {} : await reactable(env, me.id),
       // Whose tokens may edit their own messages (src/edit.js).
       edit: me.readonly ? {} : await editable(env, me.id),
@@ -1512,14 +1533,20 @@ async function route(request, env, url, {
   const auth = /^\/api\/auth\/(slack|teams|discord)(\/start|\/callback)?$/.exec(url.pathname);
   if (auth) {
     const [, platform, step] = auth;
+    // On Slack, `app` names the Slack org's app (src/slackapps.js); none is the first.
+    const app = url.searchParams.get('app') || '';
     if (step === '/start') {
-      return startAuth(env, me, platform, { files: url.searchParams.get('files') === '1' });
+      return startAuth(env, me, platform, { files: url.searchParams.get('files') === '1', app });
     }
     if (step === '/callback') {
       return finishAuth(env, me, platform, url);
     }
     if (request.method === 'DELETE') {
-      return disconnect(env, me, platform);
+      const account = platform === 'slack' && app ? slackAppNamed(env, app) : null;
+      if (platform === 'slack' && app && !account) {
+        return json({ error: 'no such Slack app here' }, 404);
+      }
+      return disconnect(env, me, account ? account.key : platform);
     }
   }
   if ((url.pathname === '/api/post' || url.pathname === '/api/post/app')

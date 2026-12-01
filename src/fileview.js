@@ -17,6 +17,7 @@ import { refreshAttachment } from './discord.js';
 import { folderFiles } from './filecache.js';
 import { json } from './http.js';
 import { slackApi } from './lookup.js';
+import { slackToken, tenantOfKey } from './slackapps.js';
 import { openPortalFile } from './portalsource.js';
 import { keptTeamsFile } from './teamsfiles.js';
 
@@ -133,17 +134,22 @@ async function fileOf(env, key, wanted, load) {
   return f;
 }
 
-/** What Slack says about a file (`files.info`), or null when it does not let the app see it. */
-async function slackInfo(env, id) {
+/**
+ * What Slack says about file `f` (`files.info`, as the app of the org of its thread), or null
+ * when it does not let the app see it.
+ */
+async function slackInfo(env, f) {
+  const { id } = f;
   const kept = fresh(infos, id, 10 * MINUTE);
   if (kept) {
     return kept.info;
   }
-  if (!env.SLACK_BOT_TOKEN) {
+  const tenant = tenantOfKey(f.thread);
+  if (!slackToken(env, tenant)) {
     return null;
   }
   try {
-    const { file } = await slackApi(env, 'files.info', { file: id });
+    const { file } = await slackApi(env, 'files.info', { file: id }, tenant);
     const info = file && file.file_access !== 'check_file_info' ? file : null;
     remember(infos, id, { info });
     return info;
@@ -251,7 +257,7 @@ export async function streamFile(env, key, wanted, request, { load = cachedMessa
   let type;
   const headers = {};
   if (f.source === 'slack') {
-    const info = await slackInfo(env, f.id);
+    const info = await slackInfo(env, f);
     if (!info) {
       return json({ error: 'Slack does not let the inbox read this file' }, 502);
     }
@@ -261,7 +267,7 @@ export async function streamFile(env, key, wanted, request, { load = cachedMessa
     if (url && url === info.mp4) {
       type = 'video/mp4';
     }
-    headers.authorization = `Bearer ${env.SLACK_BOT_TOKEN}`;
+    headers.authorization = `Bearer ${slackToken(env, tenantOfKey(f.thread))}`;
   } else {
     type = mediaType('', f.name || f.url.split('?')[0]);
     url = await refreshAttachment(env, f.url).catch(() => f.url);
@@ -324,13 +330,14 @@ export async function openThreadFile(env, key, wanted, { load = cachedMessages }
 /** The response to `GET /api/file/poster`: the still Slack made of video `wanted`, or 404. */
 export async function filePoster(env, key, wanted, { load = cachedMessages } = {}) {
   const f = await fileOf(env, key, wanted, load);
-  const info = f && f.source === 'slack' ? await slackInfo(env, f.id) : null;
+  const info = f && f.source === 'slack' ? await slackInfo(env, f) : null;
   const url = info
     && [info.thumb_video, info.thumb_720, info.thumb_480, info.thumb_360].find(onSlackHost);
   if (!url) {
     return json({ error: 'no still of this file' }, 404);
   }
-  const res = await fetch(url, { headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` } });
+  const token = slackToken(env, tenantOfKey(f.thread));
+  const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
   const type = baseType(res.headers.get('content-type'));
   if (!res.ok || !/^image\/(jpeg|png|gif|webp)$/.test(type)) {
     return json({ error: `could not load it (${res.status})` }, 502);

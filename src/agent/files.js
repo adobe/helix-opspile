@@ -12,6 +12,7 @@
 
 import { discordEnabled, refreshAttachment } from '../discord.js';
 import { slackApi } from '../lookup.js';
+import { slackApp, tenantOfKey } from '../slackapps.js';
 import { portalFileRef } from '../portal/ids.js';
 import { openPortalFile } from '../portalsource.js';
 import { canonicalUrl, isTeamsFileUrl, keptTeamsFile } from '../teamsfiles.js';
@@ -152,12 +153,14 @@ export async function openFile(env, f, max = MAX_FILE_BYTES) {
   let size;
   const headers = {};
   if (f.source === 'slack') {
-    if (!env.SLACK_BOT_TOKEN) {
+    // As the app of the org of the thread the file is in.
+    const app = slackApp(env, tenantOfKey(f.thread));
+    if (!app.botToken) {
       return { error: 'the opspile Slack app is not set up here' };
     }
     let file;
     try {
-      ({ file } = await slackApi(env, 'files.info', { file: f.id }));
+      ({ file } = await slackApi(env, 'files.info', { file: f.id }, app));
     } catch (e) {
       return { error: `Slack does not let opspile read this file (${e.message.replace(/^slack files\.info: /, '')})` };
     }
@@ -175,7 +178,7 @@ export async function openFile(env, f, max = MAX_FILE_BYTES) {
     name = file.name || name;
     type = file.mimetype || '';
     ({ size } = file);
-    headers.authorization = `Bearer ${env.SLACK_BOT_TOKEN}`;
+    headers.authorization = `Bearer ${app.botToken}`;
   } else if (f.source === 'discord') {
     if (!discordEnabled(env)) {
       return { error: 'the opspile Discord bot is not set up here' };

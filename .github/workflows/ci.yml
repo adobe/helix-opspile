@@ -51,6 +51,10 @@ jobs:
       SLACK_CLIENT_ID: ${{ secrets.SLACK_CLIENT_ID }}
       # The app joins every public channel of these workspaces (optional; off while empty).
       SLACK_JOIN_TEAMS: ${{ secrets.SLACK_JOIN_TEAMS }}
+      # Other Slack orgs' apps, oldest first (optional; src/slackapps.js), and the first app's
+      # tenants (optional).
+      SLACK_APPS: ${{ secrets.SLACK_APPS }}
+      SLACK_TENANTS: ${{ secrets.SLACK_TENANTS }}
       # Thread agents (optional; off while AGENT_MODEL is empty).
       AGENT_MODEL: ${{ secrets.AGENT_MODEL }}
       AGENT_CHANNELS: ${{ secrets.AGENT_CHANNELS }}

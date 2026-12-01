@@ -19,6 +19,7 @@ import { portalAccount, portalAuthor, portalCall } from './portalsource.js';
 import { personalToken } from './post.js';
 import { isResolvedEmoji, RESOLVED_EMOJI } from './resolve.js';
 import { teamsOf } from './shares.js';
+import { accountKey } from './slackapps.js';
 
 /**
  * Reacting from the inbox, as the person (their own Slack or Microsoft token, see post.js; in
@@ -92,12 +93,12 @@ async function platformReact(env, t, groupId, tok, messageId, emoji, removed) {
       return { ok: true };
     }
     if (data.error === 'missing_scope') {
-      return { error: 'connect Slack again to react (the inbox now asks for reactions:write)', status: 409, reconnect: 'slack' };
+      return { error: 'connect Slack again to react (the inbox now asks for reactions:write)', status: 409, reconnect: tok.account };
     }
     return {
       error: `Slack: ${data.error}`,
       status: 502,
-      connect: SLACK_RECONNECT.includes(data.error) ? 'slack' : undefined,
+      connect: SLACK_RECONNECT.includes(data.error) ? tok.account : undefined,
     };
   }
   if (!groupId) {
@@ -141,19 +142,21 @@ async function tokenFor(env, me, t) {
       tok: { portal: await portalAuthor(env, me), userId: await portalAccount(me.email) },
     };
   }
-  const tok = await personalToken(env, me.id, t.source);
+  // On Slack, the account of the thread's org (src/slackapps.js).
+  const account = accountKey(env, t.source, t.tenant);
+  const tok = await personalToken(env, me.id, account);
   if (!tok) {
     const name = t.source === 'slack' ? 'Slack' : 'Microsoft';
-    return { response: json({ error: `connect your ${name} account first`, connect: t.source }, 409) };
+    return { response: json({ error: `connect your ${name} account first`, connect: account }, 409) };
   }
   if (t.source === 'slack' && !tok.scope.split(/[\s,]+/).includes('reactions:write')) {
     return {
       response: json({
-        error: 'connect Slack again to react (the inbox now asks for reactions:write)', reconnect: 'slack',
+        error: 'connect Slack again to react (the inbox now asks for reactions:write)', reconnect: account,
       }, 409),
     };
   }
-  return { tok };
+  return { tok: { ...tok, account } };
 }
 
 /**

@@ -134,7 +134,24 @@ const PLATFORM = {
 };
 const platform = (t) => PLATFORM[t.source] || 'Teams';
 // The account a person connects for a platform.
-const accountOf = (p) => (p === 'teams' ? 'Microsoft' : PLATFORM[p] || p);
+const accountOf = (p) => {
+  const on = String(p).split(':')[0];
+  return on === 'teams' ? 'Microsoft' : PLATFORM[on] || on;
+};
+// The account one replies with as oneself in a thread, a channel or a message: its platform's,
+// and on Slack its org's, since each Slack org has an app of its own (`slack:<name>`, which
+// `/api/me` keys `connected`, `react`, `edit` and `attach` by for the tenants of
+// `slack_accounts`; src/slackapps.js). `x` has `source`, and `tenant` or a key that says it.
+const tenantOf = (x) => x?.tenant || String(x?.ref || x?.thread || '').split(':')[1] || '';
+const accountFor = (x) => (x?.source === 'slack' && state.me?.slack_accounts?.[tenantOf(x)]) || x?.source;
+// Which account to connect: in another Slack org than the first, that org's.
+const accountName = (account) => `${accountOf(account)} account${String(account).includes(':') ? ' in this Slack org' : ''}`;
+// Where an account is connected: `/api/auth/<platform>/start`, with the Slack app's name.
+const authStart = (account, files = false) => {
+  const [on, app] = String(account).split(':');
+  const q = new URLSearchParams({ ...(app ? { app } : {}), ...(files ? { files: '1' } : {}) });
+  return `/api/auth/${on}/start${q.size ? `?${q}` : ''}`;
+};
 const lastOf = (t) => (t.kind === 'alert' ? t.any_at : t.last_at);
 // When the list places a thread and says it was active: its last post by a person, else (only
 // bots or apps posted) its last message at all, as the inbox API orders it. Never null: a
@@ -1061,7 +1078,11 @@ const MEDIA = /^https:\/\/(files\.slack\.com\/|graph\.microsoft\.com\/|[a-z0-9-]
 // which only its customers open. The inbox shows it through the Worker, for its thread.
 const PORTAL_FILE = /^https:\/\/[^/?#\s]+\/api\/file\/f[0-9a-z]{16}\/[^/?#\s]+$/;
 const portalFile = (u, thread) => /^portal:/.test(thread || '') && PORTAL_FILE.test(u);
-const proxied = (u, thread) => (MEDIA.test(u) || portalFile(u, thread) ? `/api/media?u=${encodeURIComponent(u)}${thread && /^(teams|portal):/.test(thread) ? `&t=${encodeURIComponent(thread)}` : ''}` : u);
+// A Slack image says its thread only where there is more than one Slack org: the Worker reads it
+// as that org's app then (src/slackapps.js), and checks that the thread is the viewer's to see.
+const withThread = (thread) => /^(teams|portal):/.test(thread)
+  || (/^slack:/.test(thread) && Object.keys(state.me?.slack_accounts || {}).length > 0);
+const proxied = (u, thread) => (MEDIA.test(u) || portalFile(u, thread) ? `/api/media?u=${encodeURIComponent(u)}${thread && withThread(thread) ? `&t=${encodeURIComponent(thread)}` : ''}` : u);
 // Rendered once per text and set of known names: opening a thread again, or a live update,
 // renders only the messages that are new or changed.
 const rendered = new Map();
@@ -3481,7 +3502,7 @@ const canReact = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt 
  * as the opspile app, which posted it for them.
  */
 const canEdit = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt
-  && (m.editable === 'app' || (m.editable === 'user' && Boolean(state.me?.edit?.[m.source])));
+  && (m.editable === 'app' || (m.editable === 'user' && Boolean(state.me?.edit?.[accountFor(m)])));
 
 /** Whether the open thread's ✅ button takes a resolution back: yours, or only its agent's. */
 const undoable = (r) => r?.state === 'resolved' && (r.mine || r.agent);
@@ -5329,7 +5350,6 @@ const TOUCH_ONLY = matchMedia('(any-hover: none)');
 function composer(thread, resolve = '', key = thread.thread) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span>${LINES}</div>`;
   const p = thread.source;
-  const name = accountOf(p);
   // The agent's icon: the sidebar, where you talk to it instead of the channel.
   const agent = sideButton(key);
   // Seen, not worked (an admin's, or a sidebar you talked in before it moved): the sidebar only.
@@ -5342,10 +5362,10 @@ function composer(thread, resolve = '', key = thread.thread) {
       ? ' <a href="/api/auth/discord/start">Connect your Discord account</a> so the inbox knows which posts are yours.' : '';
     return `<div class="composer">${agent}<span class="connect">Replies to Discord are written in Discord: ${backlink(thread, 'reply in Discord ↗')}.${link}</span>${LINES}</div>`;
   }
-  if (!state.me.connected?.[p]) {
+  if (!state.me.connected?.[accountFor(thread)]) {
     // Nobody connects an account for the customer portal: its Worker is bound to the inbox, or not.
     const how = p === 'portal' ? 'The customer portal is not connected.'
-      : `To reply as yourself, <a href="/api/auth/${p}/start">connect your ${name} account</a>.`;
+      : `To reply as yourself, <a href="${esc(authStart(accountFor(thread)))}">connect your ${accountName(accountFor(thread))}</a>.`;
     return `<div class="composer">${agent}<span class="connect">${how}</span>${LINES}</div>`;
   }
   return `<div class="composer"><ul class="mentions s2-float s2-up" id="mention-list" role="listbox" hidden></ul>
@@ -7749,7 +7769,7 @@ async function deliver(p) {
     if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
     // The account may upload once it is connected again with file access.
     const again = data.files && (data.reconnect || data.connect);
-    if (again) toast(p.error, { label: 'Connect again', href: `/api/auth/${again}/start?files=1` });
+    if (again) toast(p.error, { label: 'Connect again', href: authStart(again, true) });
     // Somewhere else by now: say so there.
     const here = state.open === p.thread || (startedShown() && started.key === p.thread);
     if (!here) toast(`A reply was not sent: ${p.error}`, { label: 'Show', run: () => openThread(p.thread) });
@@ -8133,8 +8153,8 @@ function composeBox({ channel, posting, unsure }) {
   if (channel && channel.source === 'portal' && !state.me.connected?.portal) {
     return '<div class="composer"><span class="connect">The customer portal is not connected.</span></div>';
   }
-  if (channel && !state.me.connected?.[channel.source]) {
-    return `<div class="composer"><span class="connect">To post as yourself, <a href="/api/auth/${channel.source}/start">connect your ${accountOf(channel.source)} account</a>.</span></div>`;
+  if (channel && !state.me.connected?.[accountFor(channel)]) {
+    return `<div class="composer"><span class="connect">To post as yourself, <a href="${esc(authStart(accountFor(channel)))}">connect your ${accountName(accountFor(channel))}</a>.</span></div>`;
   }
   return `<div class="composer"><ul class="mentions s2-float s2-up" id="mention-list" role="listbox" hidden></ul>
     <div class="tray" id="tray" hidden></div>${channel ? attachButton(channel) : ''}
@@ -8490,7 +8510,7 @@ async function postNew() {
     c.error = data.error || (res.status ? `could not post (${res.status})` : 'could not reach the inbox');
     if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
     const again = data.files && (data.reconnect || data.connect);
-    if (again) toast(c.error, { label: 'Connect again', href: `/api/auth/${again}/start?files=1` });
+    if (again) toast(c.error, { label: 'Connect again', href: authStart(again, true) });
     // What was written in its thread meanwhile comes back after the text.
     takeBackReplies(s, NEW);
     ready(null);
@@ -8632,7 +8652,7 @@ let attachSeq = 0;
 const fileSize = (n) => (n >= MB ? `${(n / MB).toFixed(1).replace(/\.0$/, '')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const NO_RULE = { count: 0, why: 'replies here cannot carry files' };
 /** The rule for replying as yourself in `thread`. */
-const attachRule = (thread) => (thread && state.me.attach?.[thread.source]) || NO_RULE;
+const attachRule = (thread) => (thread && state.me.attach?.[accountFor(thread)]) || NO_RULE;
 const imageUnder = (rule, f) => (rule.types ? rule.types.includes(f.type) : /^image\//.test(f.type || ''));
 /** Why `files` cannot go together under `rule`, or null (as src/attach.js checks them). */
 function attachProblem(rule, files) {
@@ -8675,7 +8695,7 @@ function named(f) {
 
 /** Explains why nothing can be attached, with a way to connect again where that helps. */
 function attachRefused(rule, text) {
-  toast(text, rule.reconnect ? { label: 'Connect again', href: `/api/auth/${rule.reconnect}/start?files=1` } : null);
+  toast(text, rule.reconnect ? { label: 'Connect again', href: authStart(rule.reconnect, true) } : null);
 }
 
 function showAttachError(key, text) {
@@ -9395,7 +9415,7 @@ async function write(path, body) {
   if (res.ok) return data;
   const p = data.connect || data.reconnect;
   if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
-  toast(data.error || `failed (${res.status})`, p ? { label: data.reconnect ? 'Connect again' : 'Connect', href: `/api/auth/${p}/start` } : null);
+  toast(data.error || `failed (${res.status})`, p ? { label: data.reconnect ? 'Connect again' : 'Connect', href: authStart(p) } : null);
   if (data.connect && state.open) openThread(state.open, { live: true });
   return { error: data.error || `failed (${res.status})`, failed: true };
 }
@@ -12584,7 +12604,7 @@ function replyBlocked(data) {
   const p = data.thread.source;
   if (p === 'discord') return 'opspile cannot reply on Discord (only bots can post through its API). The user replies in Discord itself; the thread has a link to it.';
   if (p === 'portal' && !state.me.connected?.portal) return 'The customer portal is not connected to this inbox, so opspile cannot post there.';
-  if (!state.me.connected?.[p]) return `The user has not connected their ${accountOf(p)} account, so opspile cannot post as them. Ask them to use the connect link in the reply box.`;
+  if (!state.me.connected?.[accountFor(data.thread)]) return `The user has not connected their ${accountOf(p)} account, so opspile cannot post as them. Ask them to use the connect link in the reply box.`;
   if (!$('reply')) return 'The reply box is not available for this thread.';
   return null;
 }

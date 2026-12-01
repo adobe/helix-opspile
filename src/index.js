@@ -25,7 +25,7 @@ import { syncInstalledBots } from './bots.js';
 import { listDead, pruneDead, redrive } from './deadjobs.js';
 import { sweepLabels } from './label.js';
 import { sweepRethreads } from './rethread.js';
-import { diagTeams } from './diag.js';
+import { diagSlack, diagTeams } from './diag.js';
 import { discordEnabled } from './discord.js';
 import { runDreams } from './dreams.js';
 import { json, text } from './http.js';
@@ -108,6 +108,10 @@ const handlers = {
     if (request.method === 'POST' && pathname === '/slack/events') {
       return slackEvents(request, env, ctx);
     }
+    if (request.method === 'POST' && pathname.startsWith('/slack/events/')) {
+      // Another Slack org's app (src/slackapps.js): its events, verified with its own secret.
+      return slackEvents(request, env, ctx, pathname.slice('/slack/events/'.length));
+    }
     if (request.method === 'POST' && (pathname === '/teams/notify' || pathname === '/teams/lifecycle')) {
       return teamsNotify(request, url, env, ctx);
     }
@@ -124,6 +128,13 @@ const handlers = {
       } catch (e) {
         return json({ error: e.message }, 500);
       }
+    }
+    if (pathname === '/diag/slack') {
+      // The Slack apps, one per Slack org (src/slackapps.js): what each is set up with.
+      if (!authorizedDiag(request, env)) {
+        return text('forbidden\n', 403);
+      }
+      return json(await diagSlack(env));
     }
     if (pathname === '/diag/dead') {
       // The queue jobs that used up their retries: GET lists them; POST `{ ids? }` sends them

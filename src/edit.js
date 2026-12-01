@@ -24,6 +24,7 @@ import { mentionCandidates } from './profiles.js';
 import { segment } from './raw.js';
 import { teamsOf } from './shares.js';
 import { resolveShortcodes } from './shortcodes.js';
+import { accountKey } from './slackapps.js';
 
 /**
  * Editing a sent message from the inbox, the way it was sent (src/post.js, src/postapp.js):
@@ -91,10 +92,12 @@ async function editAsUser(env, me, t, msg, body, ids) {
     });
     return res.ok ? { ok: true } : { error: `Portal: ${res.error}`, status: res.status === 409 ? 409 : 502 };
   }
-  const tok = await personalToken(env, me.id, t.source);
+  // On Slack, the account of the thread's org (src/slackapps.js).
+  const account = accountKey(env, t.source, t.tenant);
+  const tok = await personalToken(env, me.id, account);
   const name = t.source === 'slack' ? 'Slack' : 'Microsoft';
   if (!tok) {
-    return { error: `connect your ${name} account first`, status: 409, connect: t.source };
+    return { error: `connect your ${name} account first`, status: 409, connect: account };
   }
   // Posted from the account connected now (a person may have connected another one since).
   if (msg.author_key !== `${t.source}:${t.tenant}:${tok.userId}`) {
@@ -111,7 +114,7 @@ async function editAsUser(env, me, t, msg, body, ids) {
       return {
         error: SLACK_SAYS[data.error] || `Slack: ${data.error || data.status}`,
         status: SLACK_SAYS[data.error] ? 409 : 502,
-        connect: SLACK_RECONNECT.includes(data.error) ? 'slack' : undefined,
+        connect: SLACK_RECONNECT.includes(data.error) ? account : undefined,
       };
     }
     return { ok: true };

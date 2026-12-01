@@ -20,6 +20,7 @@ import {
 } from '../post.js';
 import { isResolvedEmoji, signalOf } from '../resolve.js';
 import { emojiChar, slackEmojiName } from '../shortcodes.js';
+import { slackToken } from '../slackapps.js';
 import { editInTeams, postToTeams } from '../teamsbot.js';
 
 /**
@@ -76,14 +77,16 @@ export async function postAsApp(env, key, text, options = {}) {
   // A group's reply in a folded root's platform thread keeps that root in the group.
   await routeReply(env, key, t);
   if (t.source === 'slack') {
-    if (!env.SLACK_BOT_TOKEN) {
+    // As the app of the thread's Slack org (src/slackapps.js).
+    const token = slackToken(env, t.tenant);
+    if (!token) {
       return { error: 'the opspile Slack app is not set up here' };
     }
     // Colleagues mentioned who are not in the channel are added first (src/invite.js).
     const invited = invitedFields(await inviteMentioned(env, t, mentions));
     if (files.length) {
       // The text as the files' message, in mrkdwn: files.completeUploadExternal takes no blocks.
-      const up = await slackUpload(env.SLACK_BOT_TOKEN, {
+      const up = await slackUpload(token, {
         channel: t.channel_id, threadTs: t.root_id, comment: body && slackText(body, mentions),
       }, files);
       if (up.error) {
@@ -100,7 +103,7 @@ export async function postAsApp(env, key, text, options = {}) {
     const res = await fetch('https://slack.com/api/chat.postMessage', {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
+        authorization: `Bearer ${token}`,
         'content-type': 'application/json; charset=utf-8',
       },
       // The Markdown as a `markdown` block, which Slack renders itself (lists, headings, tables);
@@ -200,13 +203,14 @@ export async function editAsApp(env, t, message, text, mentions = []) {
     return { error: `too long: ${t.source} takes up to ${MAX_POST[t.source]} characters` };
   }
   if (t.source === 'slack') {
-    if (!env.SLACK_BOT_TOKEN) {
+    const token = slackToken(env, t.tenant);
+    if (!token) {
       return { error: 'the opspile Slack app is not set up here' };
     }
     const res = await fetch('https://slack.com/api/chat.update', {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
+        authorization: `Bearer ${token}`,
         'content-type': 'application/json; charset=utf-8',
       },
       // As it was posted: the Markdown as a `markdown` block, `text` in mrkdwn.
@@ -312,13 +316,14 @@ export async function reactAsApp(env, key, messageId, emoji) {
     return r;
   }
   if (m.source === 'slack') {
-    if (!env.SLACK_BOT_TOKEN) {
+    const token = slackToken(env, m.tenant);
+    if (!token) {
       return { error: 'the opspile Slack app is not set up here' };
     }
     const res = await fetch('https://slack.com/api/reactions.add', {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${env.SLACK_BOT_TOKEN}`,
+        authorization: `Bearer ${token}`,
         'content-type': 'application/json; charset=utf-8',
       },
       body: JSON.stringify({ channel: m.channel_id, timestamp: m.id, name: r.emoji }),

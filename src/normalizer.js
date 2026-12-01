@@ -36,6 +36,8 @@ import {
   isChannelNotice, normalize, slackLinkIn, teamsEventText, teamsEventUsers,
 } from './normalize.js';
 import { withSlackFiles } from './slackfiles.js';
+import { slackToken } from './slackapps.js';
+import { olderOwner } from './slackowner.js';
 import { copyThreadFiles } from './threadfiles.js';
 import { isTeamsFileKey, withTeamsFiles } from './teamsfiles.js';
 import { followChange, refile } from './refile.js';
@@ -103,7 +105,7 @@ async function botName(env, ref) {
       bot: ref.botId, ...(ref.teamId ? { team_id: ref.teamId } : {}),
     });
     const res = await fetch(`https://slack.com/api/bots.info?${params}`, {
-      headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+      headers: { authorization: `Bearer ${slackToken(env, ref.tenant)}` },
     });
     const data = await res.json();
     const name = data.ok && data.bot ? data.bot.name : null;
@@ -415,9 +417,16 @@ export async function processKey(env, key, cache = {}) {
   // filed and indexed like any, but wakes nobody: no agent, label, vectors, full-text items,
   // file copies, export job (the cron's sweep exports it) or announcement.
   const imported = Boolean(obj.customMetadata && obj.customMetadata.via === IMPORT_VIA);
+  const delivered = JSON.parse(await obj.text());
+  // A channel shared between two Slack orgs is the older org's (src/slackowner.js): a younger
+  // app's events of one an older app is in are not filed again under the younger tenant.
+  const owner = key.startsWith('slack/') ? await olderOwner(env, delivered) : null;
+  if (owner) {
+    return { key, result: 'skip', reason: 'an older Slack org has this channel' };
+  }
   // Slack Connect files arrive as stubs: what files.info says about them, kept in pile 1.
   // Teams files are copied into pile 1, and the images among them shown inline.
-  const payload = await withSlackFiles(env, key, JSON.parse(await obj.text()));
+  const payload = await withSlackFiles(env, key, delivered);
   const op = normalize(key, await withTeamsFiles(env, key, payload), obj.customMetadata || {});
   if (op.op === 'skip') {
     return { key, result: 'skip', reason: op.reason };

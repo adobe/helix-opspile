@@ -34,6 +34,9 @@ import {
   portalAuthor, portalBound, portalCall, portalUpload,
 } from './portalsource.js';
 import { resolveShortcodes } from './shortcodes.js';
+import {
+  accountKey, slackAppNamed, slackApps,
+} from './slackapps.js';
 import { messageHtml } from './ui-markdown.js';
 
 /**
@@ -161,6 +164,21 @@ async function saveToken(env, person, platform, t) {
 const portalOn = (env) => (portalBound(env) ? { portal: true } : {});
 
 /**
+ * What `has` says of the person's account in the org of each Slack app but the first, by its
+ * key (`slack:<name>`, src/slackapps.js); the first's is `slack`, as before there were others.
+ */
+const otherSlack = (env, has) => Object.fromEntries(slackApps(env).slice(1)
+  .map((a) => [a.key, has(a.key)]));
+
+/**
+ * For the inbox: the tenants of the Slack apps but the first, each with its app's key, which
+ * `connected`, `react`, `edit` and `attach` of `/api/me` are keyed by for its threads (every
+ * other tenant's are `slack`).
+ */
+export const slackAccounts = (env) => Object.fromEntries(slackApps(env).slice(1)
+  .flatMap((a) => a.tenants.map((t) => [t, a.key])));
+
+/**
  * Whether the person's tokens may react: Slack tokens from before `reactions:write` was
  * asked for may not (they need to connect again); `ChannelMessage.Send` already may.
  */
@@ -168,8 +186,10 @@ export async function reactable(env, person) {
   const { results } = await env.DB.prepare('SELECT platform, scope FROM user_tokens WHERE person = ?')
     .bind(person).all();
   const by = new Map((results || []).map((r) => [r.platform, String(r.scope || '')]));
+  const slack = (k) => by.has(k) && by.get(k).split(/[\s,]+/).includes('reactions:write');
   return {
-    slack: by.has('slack') && by.get('slack').split(/[\s,]+/).includes('reactions:write'),
+    slack: slack('slack'),
+    ...otherSlack(env, slack),
     teams: by.has('teams'),
     discord: false,
     ...portalOn(env),
@@ -197,7 +217,11 @@ export async function editable(env, person) {
     }
   }
   return {
-    slack: by.has('slack'), teams, discord: false, ...portalOn(env),
+    slack: by.has('slack'),
+    ...otherSlack(env, (k) => by.has(k)),
+    teams,
+    discord: false,
+    ...portalOn(env),
   };
 }
 
@@ -222,6 +246,7 @@ export async function connections(env, person) {
   const set = new Set((results || []).map((r) => r.platform));
   return {
     slack: set.has('slack'),
+    ...otherSlack(env, (k) => set.has(k)),
     teams: set.has('teams'),
     discord: set.has('discord'),
     ...portalOn(env),
@@ -230,15 +255,22 @@ export async function connections(env, person) {
 
 /**
  * GET /api/auth/<platform>/start: off to the platform's consent screen; `files` asks for file
- * uploads as well.
+ * uploads as well. On Slack, `app` names the Slack app (src/slackapps.js; none: the first) whose
+ * org the account is of; every app returns to the same callback, which the state tells which.
  */
-export async function startAuth(env, me, platform, { files = false } = {}) {
-  const state = await makeState(env, me.id, platform, Date.now(), files ? { f: 1 } : {});
+export async function startAuth(env, me, platform, { files = false, app: name = '' } = {}) {
+  const app = platform === 'slack' ? slackAppNamed(env, name) : null;
+  if (platform === 'slack' && (!app || !app.clientId)) {
+    return json({ error: 'no such Slack app here' }, 404);
+  }
+  const state = await makeState(env, me.id, platform, Date.now(), {
+    ...(files ? { f: 1 } : {}), ...(app && app.name ? { a: app.name } : {}),
+  });
   let url;
   if (platform === 'slack') {
     url = new URL('https://slack.com/oauth/v2/authorize');
     url.search = new URLSearchParams({
-      client_id: env.SLACK_CLIENT_ID,
+      client_id: app.clientId,
       user_scope: slackScope(files),
       redirect_uri: redirectUri(env, 'slack'),
       state,
@@ -270,13 +302,18 @@ export async function startAuth(env, me, platform, { files = false } = {}) {
 
 const sameEmail = (a, b) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
-async function slackCallback(env, me, code) {
+async function slackCallback(env, me, code, claims) {
+  // The app the sign-in began with (the state says), whose org the account is of.
+  const app = slackAppNamed(env, (claims && claims.a) || '');
+  if (!app) {
+    throw new Error('that Slack app is not set up here any more');
+  }
   const res = await fetch('https://slack.com/api/oauth.v2.access', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      client_id: env.SLACK_CLIENT_ID,
-      client_secret: env.SLACK_CLIENT_SECRET,
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
       code,
       redirect_uri: redirectUri(env, 'slack'),
     }),
@@ -292,7 +329,7 @@ async function slackCallback(env, me, code) {
   if (identity.person !== me.id && !sameEmail(identity.email, me.email)) {
     throw new Error('that Slack account belongs to someone else');
   }
-  await saveToken(env, me.id, 'slack', {
+  await saveToken(env, me.id, app.key, {
     userId: user.id,
     access: user.access_token,
     refresh: user.refresh_token,
@@ -1255,19 +1292,21 @@ export async function post(env, me, request, inTeam, files = [], {
       ...(t === place && !key ? { thread: threadOf(t, res.id) } : {}),
     });
   }
-  const { token, scope, userId } = await personalToken(env, me.id, t.source) || {};
+  // On Slack, the account of the thread's org (src/slackapps.js): `slack`, `slack:<name>`.
+  const account = accountKey(env, t.source, t.tenant);
+  const { token, scope, userId } = await personalToken(env, me.id, account) || {};
   if (!token) {
     const name = t.source === 'slack' ? 'Slack' : 'Microsoft';
-    return json({ error: `connect your ${name} account first`, connect: t.source }, 409);
+    return json({ error: `connect your ${name} account first`, connect: account }, 409);
   }
-  const rule = personRule(t.source, scope);
+  const rule = personRule(account, scope);
   const refused = checkFiles(rule, files);
   if (refused) {
     // Connecting again with file access would let it through: say so.
     const again = Boolean(rule.reconnect)
-      && !checkFiles(personRule(t.source, FILES_SCOPE[t.source]), files);
+      && !checkFiles(personRule(account, FILES_SCOPE[t.source]), files);
     return json({
-      error: refused, ...(again ? { reconnect: t.source, files: true } : {}),
+      error: refused, ...(again ? { reconnect: account, files: true } : {}),
     }, again ? 409 : 400);
   }
   const mentions = await withTypedBots(env, t, await knownMentions(env, t, ids), body);
@@ -1309,7 +1348,7 @@ export async function post(env, me, request, inTeam, files = [], {
       // A token from before files:write, or one it was taken from.
       return json({
         error: 'Slack: the inbox needs your permission to upload files: connect your Slack account again',
-        reconnect: 'slack',
+        reconnect: account,
         files: true,
       }, 409);
     }
@@ -1322,7 +1361,7 @@ export async function post(env, me, request, inTeam, files = [], {
     }
     if (files.length) {
       if (data.error) {
-        const connect = SLACK_RECONNECT.includes(data.error) ? 'slack' : undefined;
+        const connect = SLACK_RECONNECT.includes(data.error) ? account : undefined;
         return json({ error: `Slack: ${data.error}`, connect }, 502);
       }
       // Slack names the files, not the message, which arrives through the events.
@@ -1333,7 +1372,7 @@ export async function post(env, me, request, inTeam, files = [], {
     if (!data.ok) {
       const reconnect = SLACK_RECONNECT.includes(data.error);
       return json({
-        error: `Slack: ${data.error || data.status}`, connect: reconnect ? 'slack' : undefined,
+        error: `Slack: ${data.error || data.status}`, connect: reconnect ? account : undefined,
       }, 502);
     }
     return json({
@@ -1415,6 +1454,7 @@ export async function typing(env, me, request, inTeam) {
   return new Response(null, { status: 204 });
 }
 
+/** DELETE /api/auth/<platform>: `platform` an account key (`slack:<name>`, src/slackapps.js). */
 export async function disconnect(env, me, platform) {
   if (platform === 'discord') {
     // The link was the point of connecting; it goes with the token. One the admin team made

@@ -63,13 +63,17 @@ const PORTAL = {
   count: MAX_FILES, file: 10 * MB, total: 25 * MB, types: null, other: true,
 };
 
-/** The rule for posting as the person on `platform`, with a token granted `scope` (or none). */
+/**
+ * The rule for posting as the person on `platform`, with a token granted `scope` (or none).
+ * On Slack, `platform` may be the account of another org's app (`slack:<name>`,
+ * src/slackapps.js), which `reconnect` names then.
+ */
 export function personRule(platform, scope) {
-  if (platform === 'slack') {
+  if (String(platform).split(':')[0] === 'slack') {
     return hasScope(scope, FILES_SCOPE.slack) ? { ...SLACK } : {
       count: 0,
       why: 'the inbox needs your permission to upload files to Slack as you: connect your Slack account again',
-      reconnect: 'slack',
+      reconnect: platform,
     };
   }
   if (platform === 'teams') {

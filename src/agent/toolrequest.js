@@ -70,7 +70,7 @@ export async function requestableFor(env, t) {
       whose: s.scope === 'team' ? `the ops team ${s.slug}'s` : `the customer ${s.slug}'s`,
     });
   }
-  const globals = GLOBAL_SERVERS.filter((g) => !g.admins && forSource(g, t.source)
+  const globals = GLOBAL_SERVERS.filter((g) => !g.admins && forSource(g, t.source, env, t.tenant)
     && !have.has(`global:${g.server}`));
   // One without an instance (no token, no GitHub App) would give the agent nothing.
   const usable = await Promise.all(globals.map((g) => instancesOf(env, g.server)

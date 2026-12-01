@@ -75,6 +75,7 @@ beforeEach(() => {
     resolvedOf: () => 'open',
     draftBy: () => 'someone',
     accountOf: () => 'Slack',
+    accountFor: (x) => x.source,
     $: () => ({}),
   });
   tools = page.WEBMCP_TOOLS;

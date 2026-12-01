@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { slackApp, slackToken } from './slackapps.js';
+
 /**
  * A colleague mentioned in a Slack channel they are not in is added to it before the message
  * goes out, so the mention reaches them: Slack notifies no one of a mention in a channel they
@@ -24,7 +26,8 @@
  * On an Enterprise Grid org, a colleague may be in the org but not in the workspace the channel
  * belongs to (`org_user_not_in_team`), and no bot can add them to the channel then. With the
  * optional `SLACK_ADMIN_TOKEN` (a user token of an org admin, from an org-wide install, with
- * `admin.users:write`), the colleague is first added to that workspace (`admin.users.assign`)
+ * `admin.users:write`; another Slack org's app has `SLACK_<NAME>_ADMIN_TOKEN`,
+ * src/slackapps.js), the colleague is first added to that workspace (`admin.users.assign`)
  * and then to the channel; `invited` marks them `workspace: true`. Without it, Slack's refusal is
  * told as before.
  *
@@ -101,7 +104,9 @@ async function staffMentioned(env, t, mentions, except) {
  * opspile app: `{ invited, refused }` as `inviteMentioned` says them, or null for nobody.
  */
 async function invitePeople(env, t, people, fetcher) {
-  const invite = (p) => call(fetcher, env.SLACK_BOT_TOKEN, 'conversations.invite', {
+  // The app of the channel's org, and its org admin's token.
+  const app = slackApp(env, t.tenant);
+  const invite = (p) => call(fetcher, app.botToken, 'conversations.invite', {
     channel: t.channel_id, users: p.id,
   });
   // One person a call: Slack then says of each whether they were added, are in already, or
@@ -109,7 +114,7 @@ async function invitePeople(env, t, people, fetcher) {
   const answers = await Promise.all(people.map(invite));
   // Those in the org but not in the channel's workspace, with the admin token: into the
   // workspace first, then into the channel.
-  const team = env.SLACK_ADMIN_TOKEN && answers.includes(NOT_IN_WORKSPACE)
+  const team = app.adminToken && answers.includes(NOT_IN_WORKSPACE)
     ? await workspaceOf(env, t) : null;
   const joined = new Set();
   if (team) {
@@ -117,7 +122,7 @@ async function invitePeople(env, t, people, fetcher) {
       if (answers[i] !== NOT_IN_WORKSPACE) {
         return;
       }
-      const assigned = await call(fetcher, env.SLACK_ADMIN_TOKEN, 'admin.users.assign', {
+      const assigned = await call(fetcher, app.adminToken, 'admin.users.assign', {
         team_id: team, user_id: p.id,
       });
       if (assigned && assigned !== 'user_already_team_member') {
@@ -170,7 +175,7 @@ async function invitePeople(env, t, people, fetcher) {
  * @param {{ except?: string, fetch?: typeof fetch }} [options]
  */
 export async function inviteMentioned(env, t, mentions, options = {}) {
-  if (!t || t.source !== 'slack' || !env.SLACK_BOT_TOKEN || !mentions || !mentions.length) {
+  if (!t || t.source !== 'slack' || !slackToken(env, t.tenant) || !mentions || !mentions.length) {
     return null;
   }
   const { except, fetch: fetcher = fetch } = options;
@@ -192,7 +197,7 @@ export async function inviteMentioned(env, t, mentions, options = {}) {
  * @param {{ fetch?: typeof fetch }} [options]
  */
 export async function inviteAuthor(env, t, me, options = {}) {
-  if (!t || t.source !== 'slack' || !env.SLACK_BOT_TOKEN || !me || !me.id) {
+  if (!t || t.source !== 'slack' || !slackToken(env, t.tenant) || !me || !me.id) {
     return null;
   }
   const { fetch: fetcher = fetch } = options;
