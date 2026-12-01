@@ -300,7 +300,9 @@ describe('experiments', () => {
     // Pinned to Sonnet, its session naming Opus: Sonnet.
     assert.equal(await threadModel({ env: SONNET, arm: 'sonnet', agent: opusSession }), 'us.anthropic.claude-sonnet-5-5');
     // No model in the session, or none to read: the default.
-    assert.equal(await threadModel({ env: SONNET, arm: null, agent: async () => ({}) }), SONNET.AGENT_MODEL);
+    assert.equal(await threadModel({
+      env: SONNET, arm: null, agent: async () => ({}),
+    }), SONNET.AGENT_MODEL);
     assert.equal(await threadModel({
       env: SONNET,
       arm: null,
