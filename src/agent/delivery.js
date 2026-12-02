@@ -15,6 +15,7 @@ import {
 } from './deliver.js';
 import { mentionedOutside } from './members.js';
 import { modelProblem } from './model.js';
+import { playbookPick } from './playbooks.js';
 import { relatedNote } from './related.js';
 import { rearmIdle } from './wakeups.js';
 
@@ -153,20 +154,26 @@ async function tell(agent, { retry }) {
   if (retry && failed) {
     throw new Error(`the injection check failed: ${failed.error}`);
   }
-  const outside = await mentionedOutside(
-    env,
-    entry,
-    fresh.filter((m) => !(verdicts.get(m.id) && verdicts.get(m.id).flagged)),
-  ).catch((e) => {
-    console.log(JSON.stringify({ route: 'agent', members: 'failed', error: e.message }));
-    return null;
+  const [outside, related, playbooks] = await Promise.all([
+    mentionedOutside(
+      env,
+      entry,
+      fresh.filter((m) => !(verdicts.get(m.id) && verdicts.get(m.id).flagged)),
+    ).catch((e) => {
+      console.log(JSON.stringify({ route: 'agent', members: 'failed', error: e.message }));
+      return null;
+    }),
+    // On first contact, what its thread is linked with across a partner and its customers.
+    mark ? '' : relatedNote(env, t).catch((e) => {
+      console.log(JSON.stringify({ route: 'agent', related: 'failed', error: e.message }));
+      return '';
+    }),
+    // In the playbooks experiment's arm, the playbooks Clef finds it calls for (never fails).
+    playbookPick(agent, t, entry, verdicts),
+  ]);
+  const input = deliveryText(entry, fresh, verdicts, {
+    first: !mark, outside, related, playbooks: playbooks.text,
   });
-  // On first contact, what its thread is linked with across a partner and its customers.
-  const related = mark ? '' : await relatedNote(env, t).catch((e) => {
-    console.log(JSON.stringify({ route: 'agent', related: 'failed', error: e.message }));
-    return '';
-  });
-  const input = deliveryText(entry, fresh, verdicts, { first: !mark, outside, related });
   await agent.syncTools();
   await agent.syncMcp();
   await agent.syncUploads(entry);
@@ -174,6 +181,7 @@ async function tell(agent, { retry }) {
     operationId: `messages:${last}`,
     whenBusy: await whenBusy(agent),
   });
+  await playbooks.keep();
   await armIdle(agent, last);
   await storage.put('mark', last);
   const flagged = [...verdicts.values()].filter((v) => v.flagged).length;

@@ -354,7 +354,7 @@ function experimentsCard(d) {
     let who = x.pinned ? 'half the threads started in it each' : 'half the threads each';
     if (x.unit === 'org') who = 'half the customers each';
     const head = `<h2>${esc(x.title)} <span class="sub">${esc(window)}${window ? ', ' : ''}${who}</span></h2>`;
-    if (x.measure === 'drafts') return `<div class="card experiment">${head}${draftArms(x, vs)}</div>`;
+    if (x.measure === 'drafts' || x.measure === 'replies') return `<div class="card experiment">${head}${draftArms(x, vs)}</div>`;
     const writes = (a) => (a.metrics.cache_write_tokens?.quantity || 0)
       + (a.metrics.cache_write_1h_tokens?.quantity || 0);
     const writesUsd = (a) => (a.metrics.cache_write_tokens?.usd || 0)
@@ -376,28 +376,35 @@ function experimentsCard(d) {
 }
 
 /**
- * An experiment judged by the cost per accepted draft: per arm, what became of the drafts its
- * threads' agents started, the models it ran (more than one: the arm's fell back), what they cost,
- * and per accepted draft, with the interval a count of so many accepted drafts leaves.
+ * An experiment judged by the cost per accepted draft, or per reply (an accepted draft or an
+ * agent's own post): per arm, what became of the drafts its threads' agents started, the models it
+ * ran (more than one: the arm's fell back), what they cost, and per accepted draft or reply, with
+ * the interval a count of so many leaves.
  */
 function draftArms(x, vs) {
+  const replies = x.measure === 'replies';
+  const per = replies
+    ? { name: 'Per reply', title: 'Bedrock per reply (an accepted draft or an agent\'s post), and the 95% interval of so few replies', of: (a) => a.perReply }
+    : { name: 'Per accepted draft', title: 'Bedrock per accepted draft, and the 95% interval of so few accepted drafts', of: (a) => a.perAccepted };
   const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)}%`);
   const rows = x.arms.map((a) => {
     const r = a.drafts;
     const models = Object.entries(a.models || {}).sort((p, q) => q[1] - p[1]);
-    const ran = models.length > 1
-      ? `<div class="sub worse">${models.map(([m, v]) => `${esc(m)} ${usd(v)}`).join(', ')}</div>`
-      : `<div class="sub">${esc(models[0]?.[0] || '')}</div>`;
+    // An arm of the model experiment that ran another model fell back; any other ran the models
+    // its threads were pinned to.
+    const all = models.map(([m, v]) => `${esc(m)} ${usd(v)}`).join(', ');
+    let ran = `<div class="sub">${esc(models[0]?.[0] || '')}</div>`;
+    if (models.length > 1) ran = `<div class="sub${x.models ? ' worse' : ''}">${all}</div>`;
     const margin = a.margin === null ? '' : `<div class="sub">± ${Math.round(a.margin * 100)}%</div>`;
     return `<tr><td>${esc(a.label)}${ran}</td>
       <td class="n">${num(r.started)}</td>
       <td class="n">${num(a.accepted)}<div class="sub">${num(r.sent)} as they were, ${num(r.edited)} edited</div></td>
       <td class="n">${num(r.discarded)}<div class="sub">${num(r.withdrawn)} withdrawn</div></td>
       <td class="n">${pct(a.acceptance)}</td><td class="n">${num(r.posts)}</td>
-      <td class="n">${usd(a.usd)}</td><td class="n">${usd(a.perAccepted)}${margin}</td><td class="n">${vs(a)}</td></tr>`;
+      <td class="n">${usd(a.usd)}</td><td class="n">${usd(per.of(a))}${margin}</td><td class="n">${vs(a)}</td></tr>`;
   }).join('');
   return `<div class="scroll"><table>
-    <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="Bedrock per accepted draft, and the 95% interval of so few accepted drafts">Per accepted draft</th><th class="n" title="Per accepted draft against the baseline">Change</th></tr></thead>
+    <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="${esc(per.title)}">${per.name}</th><th class="n" title="${per.name} against the baseline">Change</th></tr></thead>
     <tbody>${rows}</tbody></table></div>
     <p class="hint">Differences inside the intervals are not significant.</p>`;
 }

@@ -3140,6 +3140,24 @@ cost per accepted draft. The trace shows the transcript from the summary on (`ag
 the entries before it stay in the object's SQLite. A turn whose input the summary took in is not a
 reset: the turn kept for the thread stays.
 
+**Playbooks.** The agents' prompt lists only each knowledge base's top-level `index.md`, so a
+playbook (`playbooks/`, "Layout") is found only by an agent that opens the directory's index. The
+**playbooks experiment** (from 2026-12-03 to 2026-12-17 UTC, by thread, not pinned) has half the
+threads told theirs (`src/agent/playbooks.js`): with every delivery of new messages, Clef is asked,
+one yes/no question per playbook (its title and description, from `kb_concepts`), which playbooks
+of the knowledge bases the agent writes (kb-team, kb-org or kb-person, a shared team's; the team's
+first, at most 48) the thread calls for, reading the thread without the messages withheld as
+possible injections. Those at 0.7 or above, at most three, likeliest first, follow the messages in
+the same input, whole (or the first 8 KB the index keeps, with where to read the rest). Each is
+told once per version: the agent keeps the hash it was told (`playbooks:told`), written once the
+delivery is submitted, and a playbook that changed since is asked about again. They go into the
+conversation, not the system prompt (as the Agents SDK's `skills` catalog would), so that the
+prompt cache's prefix stays. A Clef call that fails tells none and fails nothing. The arms are
+judged by the Bedrock cost per reply: per draft a person sent, as it was or edited, or post of the
+agent's own, so an arm that drafts or answers better for its tokens wins; Clef's calls are Workers
+AI's, not in it. The log has each delivery's ask (`playbooks: 'asked'`: how many asked about, and
+the paths told with Clef's probability).
+
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
 a root folded into a group pokes the group's agent, not one of its own); it reads the
@@ -4343,7 +4361,9 @@ so a draft written by Sonnet and sent the day after the period still counts for 
 thread's tokens carry its arm whenever they are used. The cost is
 all of the arm's model use, drafts or not, so a model that drafts less or worse pays for it. With
 a few dozen accepted drafts a week, each arm's count carries its 95% interval (`margin`,
-1.96/√n).
+1.96/√n). The playbooks experiment by the arm's Bedrock cost per reply (`perReply`: per accepted
+draft or post of the agent's own, `measure: 'replies'`), the drafts and posts counted by their
+thread's arm as the model experiment's, its interval of the replies' count.
 
 ## People
 

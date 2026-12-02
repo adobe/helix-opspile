@@ -15,7 +15,7 @@ import {
 } from './prices.js';
 import { dayOf, HOUR_DAYS } from './rollup.js';
 import {
-  assignedArm, EXPERIMENTS, tagsOf, unitOf,
+  assignedArm, BY_DRAFTS, EXPERIMENTS, tagsOf, unitOf,
 } from '../experiments.js';
 import { draftCounts, draftsSince, openDrafts } from '../draftevents.js';
 
@@ -354,18 +354,18 @@ const noDrafts = () => ({
 });
 
 /**
- * The drafts of the experiments measured by them (`measure: 'drafts'`), by arm: the agents'
- * drafts started in the period, by the arm their thread is pinned to (`agent_arms`, for a pinned
- * experiment; else by its thread's arm, or its customer's for one by customer, started in the
- * window), and what became of them, whenever
- * it did (a draft sent after the period still counts); the agents' own posts by when they were
- * posted. Of what `pick` selects (customer and team). `{ [experiment]: { [arm]: counts } }`.
+ * The drafts of the experiments measured by them (`measure: 'drafts'` or `'replies'`), by arm:
+ * the agents' drafts started in the period, by the arm their thread is pinned to (`agent_arms`,
+ * for a pinned experiment; else by its thread's arm, or its customer's for one by customer,
+ * started in the window), and what became of them, whenever it did (a draft sent after the
+ * period still counts); the agents' own posts by when they were posted. Of what `pick` selects
+ * (customer and team). `{ [experiment]: { [arm]: counts } }`.
  */
 export async function experimentDrafts(env, { from, to }, pick = () => true) {
   const out = {};
   const start = `${from}T00:00:00.000Z`;
   const end = new Date(ms(to) + DAY_MS).toISOString();
-  for (const x of EXPERIMENTS.filter((e) => e.measure === 'drafts')) {
+  for (const x of EXPERIMENTS.filter((e) => BY_DRAFTS.has(e.measure))) {
     const iso = (t) => new Date(Date.parse(t)).toISOString();
     const since = x.pinned || iso(x.from) < start ? start : iso(x.from);
     const until = x.pinned || iso(x.until) > end ? end : iso(x.until);
@@ -416,7 +416,9 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
  * - `prompt`: what the prompt (input, cache reads and writes, which a cache policy does not change)
  *   cost per million tokens, which compares the arms however the threads fell;
  * - `drafts`: what the model cost per accepted draft (sent by a person, as it was or edited), with
- *   the acceptance rate, and `margin`, the relative 95% interval of a count of so many accepted.
+ *   the acceptance rate, and `margin`, the relative 95% interval of a count of so many accepted;
+ * - `replies`: what it cost per reply (`perReply`: an accepted draft, or a post of the agent's
+ *   own), `margin` the interval of so many replies.
  * `vs`: how much more (or less, below 0) that is than in the experiment's default arm.
  */
 export function experimentsOf(rows, drafts = {}) {
@@ -456,16 +458,25 @@ export function experimentsOf(rows, drafts = {}) {
       const d = drafts[id]?.[a.id] || noDrafts();
       const accepted = d.sent + d.edited;
       const decided = accepted + d.discarded + d.withdrawn;
+      const replies = accepted + d.posts;
+      const counted = measure === 'replies' ? replies : accepted;
       return {
         ...a,
         drafts: d,
         accepted,
+        replies,
         acceptance: decided ? accepted / decided : null,
         perAccepted: accepted ? a.usd / accepted : null,
-        margin: accepted ? 1.96 / Math.sqrt(accepted) : null,
+        perReply: replies ? a.usd / replies : null,
+        margin: counted ? 1.96 / Math.sqrt(counted) : null,
       };
     };
-    const score = (a) => (measure === 'drafts' ? a.perAccepted : a.perMPrompt);
+    const score = (a) => {
+      if (measure === 'replies') {
+        return a.perReply;
+      }
+      return measure === 'drafts' ? a.perAccepted : a.perMPrompt;
+    };
     const order = def ? def.arms.map((x) => x.id) : [];
     const rank = (x) => (order.includes(x) ? order.indexOf(x) : order.length);
     const sorted = [...arms.values()]
@@ -473,7 +484,7 @@ export function experimentsOf(rows, drafts = {}) {
     const list = sorted.map((a) => {
       const read = a.metrics.cache_read_tokens?.quantity || 0;
       return {
-        ...(measure === 'drafts' ? withDrafts(a) : a),
+        ...(BY_DRAFTS.has(measure) ? withDrafts(a) : a),
         label: def?.arms.find((x) => x.id === a.id)?.label || a.id,
         output: a.metrics.output_tokens?.quantity || 0,
         hitRate: a.prompt > 0 ? read / a.prompt : null,
@@ -491,6 +502,8 @@ export function experimentsOf(rows, drafts = {}) {
       measure,
       pinned: Boolean(def?.pinned),
       unit: def?.unit || 'thread',
+      // Whether its arms run models of their own: more than one in an arm is then a fallback.
+      models: Boolean(def?.arms.some((a) => a.model)),
       arms: list.map((a) => {
         const v = score(a);
         return { ...a, vs: a !== base && v !== null && b ? v / b - 1 : null };
