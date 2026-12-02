@@ -277,6 +277,59 @@ describe('normalize (teams)', () => {
     assert.match(htmlToMarkdown(link.message.text), /^look\n\nAttachments:\n\n- \[Screenshot/);
   });
 
+  it('reads an Adaptive Card a bot posted where Teams shows it, and its links', () => {
+    const card = {
+      type: 'AdaptiveCard',
+      version: '1.5',
+      body: [
+        {
+          type: 'TextBlock', text: 'Publishing degraded', weight: 'Bolder', size: 'Large',
+        },
+        { type: 'TextBlock', text: 'Hi <at>Ada</at>, it fails for **some sites**.', wrap: true },
+        { type: 'FactSet', facts: [{ title: 'Status', value: 'Investigating' }, { title: 'Next update', value: '10:30 UTC' }] },
+        {
+          type: 'Table',
+          columns: [{ width: 1 }, { width: 1, horizontalCellContentAlignment: 'Right' }],
+          rows: [['region', 'p99'], ['eu', '310ms'], ['us', '2.4s']].map((r) => ({
+            type: 'TableRow',
+            cells: r.map((c) => ({ type: 'TableCell', items: [{ type: 'TextBlock', text: c }] })),
+          })),
+        },
+        {
+          type: 'ColumnSet',
+          columns: [{ type: 'Column', items: [{ type: 'Image', url: 'https://example.com/a.png', altText: 'chart' }] }],
+        },
+        { type: 'Input.Text', id: 'why', label: 'Why?' },
+        { type: 'TextBlock', text: 'hidden', isVisible: false },
+      ],
+      actions: [
+        { type: 'Action.Execute', title: 'Acknowledge' },
+        { type: 'Action.OpenUrl', title: 'Open in the inbox', url: 'https://example.com/t/1' },
+      ],
+    };
+    const shown = '**Publishing degraded**\n\nHi @Ada, it fails for **some sites**.\n\n'
+      + '**Status** Investigating\n**Next update** 10:30 UTC\n\n'
+      + '| region | p99 |\n| --- | ---: |\n| eu | 310ms |\n| us | 2.4s |\n\n'
+      + '[chart](https://example.com/a.png)\n\n[Open in the inbox](https://example.com/t/1)';
+    const attachments = [{
+      id: 'c-1', contentType: 'application/vnd.microsoft.card.adaptive', content: JSON.stringify(card),
+    }];
+    const from = { application: { id: 'bot-1', displayName: 'Status', applicationIdentityType: 'bot' } };
+    const body = { contentType: 'html', content: '<p>Update</p><attachment id="c-1"></attachment>' };
+    const { message } = normalize(TKEY, msg({ from, attachments, body }));
+    assert.equal(htmlToMarkdown(message.text), `Update\n\n${shown}`);
+    // Without its tag, after the text; in a plain-text body, as markdown.
+    const loose = normalize(TKEY, msg({ from, attachments }));
+    assert.equal(htmlToMarkdown(loose.message.text), `hi\n\n${shown}`);
+    const plain = normalize(TKEY, msg({ from, attachments, body: { contentType: 'text', content: 'Update' } }));
+    assert.equal(plain.message.text, `Update\n\n${shown}`);
+    // A card that shows nothing is its fallback text; what is not a card, nothing.
+    const empty = [{ ...attachments[0], content: JSON.stringify({ type: 'AdaptiveCard', body: [], fallbackText: 'See Teams' }) }];
+    assert.equal(htmlToMarkdown(normalize(TKEY, msg({ from, attachments: empty })).message.text), 'hi\n\nSee Teams');
+    const broken = [{ ...attachments[0], content: '{not json' }];
+    assert.equal(htmlToMarkdown(normalize(TKEY, msg({ from, attachments: broken })).message.text), 'hi');
+  });
+
   it('turns a soft-deleted message into a tombstone', () => {
     assert.equal(normalize(TKEY, msg({ deletedDateTime: '2026-10-21T12:05:00Z' })).op, 'delete');
   });

@@ -176,6 +176,28 @@ describe('slackBlocksToMarkdown', () => {
     );
   });
 
+  it('writes data tables, a button cell as its fallback or its label', () => {
+    assert.equal(
+      slackBlocksToMarkdown([{
+        type: 'data_table',
+        caption: 'Open threads',
+        rows: [
+          [{ type: 'raw_text', text: 'Thread' }, { type: 'raw_text', text: 'Waiting' }, { type: 'raw_text', text: 'Do' }],
+          [{ type: 'rich_text', elements: [section(t('Publish fails', { bold: true }))] }, { type: 'raw_number', value: 3, text: '3 h' }, {
+            type: 'action_cell',
+            element: { type: 'button', text: { type: 'plain_text', text: 'Take it' }, action_id: 'take' },
+            fallback: { type: 'raw_text', text: 'Open' },
+          }],
+          [{ type: 'raw_text', text: 'Cache' }, { type: 'raw_number', value: 12 }, {
+            type: 'action_cell',
+            element: { type: 'button', text: { type: 'plain_text', text: 'Take it' }, action_id: 'take' },
+          }],
+        ],
+      }]),
+      '| Thread | Waiting | Do |\n| --- | --- | --- |\n| **Publish fails** | 3 h | Open |\n| Cache | 12 | Take it |',
+    );
+  });
+
   it('finds the users the mrkdwn of apps\' blocks mentions, for their names', () => {
     const blocks = [
       { type: 'section', text: { type: 'mrkdwn', text: 'Assigned to <@U1>' }, fields: [{ type: 'mrkdwn', text: 'cc <@U2|bo>' }] },

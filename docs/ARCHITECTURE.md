@@ -1043,16 +1043,20 @@ is left out.
 
 **One markdown file per message**, in a folder per platform thread (the root message's id; the
 root message is `<rootId>/<rootId>.md`). Message bodies are markdown themselves, converted
-through a syntax tree: each platform's body is read into mdast (Teams HTML in `src/html.js`;
-Slack's blocks, `rich_text` first, and its mrkdwn where there are none in `src/slackmd.js`;
-Discord's flavor of markdown in `src/discordmd.js`; the portal's is markdown as its author
-typed it, which stays as it is but for images, which become links, `src/portalsource.js`) and
-written by `src/mdast.js`, so markers
-and escapes are where markdown wants them and the inbox shows what the platform shows (a
-Teams system notice, whose body is an empty
-`<systemEventMessage/>`, is written from its `eventDetail`: "Meeting ended after 50 s. Only Ada
-joined.", with the names looked up where Graph leaves them out), so keeping each message in its own file avoids nesting one
-document inside another, and makes every file a natural retrieval chunk. There is no
+through a syntax tree: each platform's body is read into mdast (Teams HTML in `src/html.js`,
+and the Adaptive Cards bots post there, where their `<attachment>` tag is, in
+`src/adaptivecard.js`; Slack's blocks, `rich_text` first, tables and data tables too, and its
+mrkdwn where there are none in `src/slackmd.js`; Discord's flavor of markdown in
+`src/discordmd.js`, a Components V2 message's from its text displays, its pictures and link
+buttons after them, `discordComponents` in `src/normalize.js`; the portal's is markdown as its
+author typed it, which stays as it is but for images, which become links,
+`src/portalsource.js`) and written by `src/mdast.js`, so markers and escapes are where
+markdown wants them and the inbox shows what the platform shows (a Teams system notice, whose
+body is an empty `<systemEventMessage/>`, is written from its `eventDetail`: "Meeting ended
+after 50 s. Only Ada joined.", with the names looked up where Graph leaves them out). What
+waits for a click in a card or a message (inputs, menus, buttons that open no page) is left
+out. Keeping each message in its own file avoids nesting one document inside another, and
+makes every file a natural retrieval chunk. There is no
 per-thread rollup file; reading a thread means listing its folder.
 
 **Folder snapshots** are a read cache beside the folders, not part of pile 2's record:
