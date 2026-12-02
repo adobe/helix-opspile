@@ -8,6 +8,7 @@ wrong. A pass covers the model at its bounds, not the code: what keeps the two t
 
 | Model | What it checks | Code |
 | --- | --- | --- |
+| [OrgIcon.tla](OrgIcon.tla) | A customer's `orgs.icon` follows its knowledge base's icon file whatever order writes of it push and keep the column in, and an icon the admin team set meanwhile stays | `orgIconBefore`, `headIcon`, `writeOrgIcon`, `syncOrgIcon` (src/orgicon.js) |
 | [Watch.tla](Watch.tla) | A watched thread's agent is told of every message, also when a tell fails while a later job runs | `notifyWatched` (src/watches.js), `watchUpdate` (src/agent/watches.js) |
 
 ```sh

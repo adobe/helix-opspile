@@ -10,8 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
-import { readBlobBytes } from './agent/repos.js';
-import { ICON_FILES } from './agent/okf.js';
+import { listFiles, readBlobBytes } from './agent/repos.js';
+import { ICON_FILES, isIcon } from './agent/okf.js';
 import {
   DOMAIN, googleFavicon, sniff, UA,
 } from './favicons.js';
@@ -26,7 +26,7 @@ import { forgetPartnerDomains } from './partners.js';
  * kb-org (`ICON_FILES`), written as every change of it is (src/agent/kbwrite.js: a commit, a
  * `log.md` entry), from a favicon, an image URL or a picture on the agent's computer.
  *
- * The write keeps `orgs.icon` with it (`storeOrgIcon`): the address this Worker serves the
+ * The write keeps `orgs.icon` with it (`syncOrgIcon`): the address this Worker serves the
  * picture at (`iconUrl`, `/api/org-icon/<slug>/<blob hash>`), so every page that shows an org's
  * icon shows it as any image URL; deleting the file takes it away again where it is still the
  * knowledge base's, and the inbox shows its usual mail domain's favicon. An icon the admin team
@@ -196,38 +196,84 @@ export function isKbIcon(env, slug, icon) {
   return Boolean(origin) && String(icon || '').startsWith(`${origin}${PATH}${slug}/`);
 }
 
+/** How many times `syncOrgIcon` reads the head again while other writes of the icon move it. */
+const SYNC_TRIES = 5;
+
+/** The start of every address of a knowledge base's icon of `slug` (`iconUrl`'s). */
+const prefixOf = (env, slug) => `${originOf(env)}${PATH}${slug}/`;
+
 /**
- * Keeps `orgs.icon` with the icon file of the customer's knowledge base `artifact`, after a write
- * of it pushed (src/agent/kbwrite.js): `hash`, its blob's, makes it the org's icon (`iconUrl`, a
- * row made for an org that had none); none (the file deleted) takes the icon away where it is
- * still the knowledge base's, which leaves one the admin team set since. The org's icon tells the
- * partner domains (src/partners.js), which are forgotten here. Resolves to the icon, or null.
+ * ReadWas, before a write of the icon file (src/agent/kbwrite.js): the org the customer's
+ * knowledge base `artifact` is of, and its `orgs.icon` then, `{ slug, was }`; null for no
+ * customer's knowledge base. `syncOrgIcon` sets the icon over that one only, so an icon the admin
+ * team sets meanwhile stays theirs.
  */
-export async function storeOrgIcon(env, artifact, hash, at = new Date().toISOString()) {
-  const row = env.DB && await env.DB.prepare(`SELECT slug FROM knowledge_bases
-    WHERE kind = 'org' AND repo = ?`).bind(artifact).first();
-  if (!row) {
-    return null;
+export async function orgIconBefore(env, artifact) {
+  const row = env.DB && await env.DB.prepare(`SELECT k.slug, o.icon FROM knowledge_bases k
+      LEFT JOIN orgs o ON o.slug = k.slug
+    WHERE k.kind = 'org' AND k.repo = ?`).bind(artifact).first();
+  return row ? { slug: row.slug, was: row.icon ?? null } : null;
+}
+
+/** ReadHead: the blob hash of the icon file at the head of `artifact` (`ICON_FILES`), or null. */
+export async function headIcon(env, artifact) {
+  const res = await listFiles(env, artifact, '');
+  if (res.error) {
+    throw new Error(res.error);
   }
-  const icon = hash ? iconUrl(env, row.slug, hash) : null;
-  if (hash && !icon) {
-    return null;
+  const file = (res.entries || []).find((e) => e.type !== 'tree' && isIcon(e.path));
+  return file ? file.hash : null;
+}
+
+/**
+ * Write: `orgs.icon` of `slug` from the icon file `hash` (`iconUrl`, a row made for an org that
+ * has none) over no icon, the one there was before the write (`was`) or any of the knowledge
+ * base's (an earlier write's); without a file, none, only where it is the knowledge base's. An
+ * icon the admin team set since the write began is never replaced or cleared.
+ */
+export async function writeOrgIcon(env, slug, hash, was, at) {
+  const prefix = prefixOf(env, slug);
+  if (hash) {
+    const icon = iconUrl(env, slug, hash);
+    if (icon) {
+      await env.DB.prepare(`INSERT INTO orgs (slug, type, icon, updated_at)
+          VALUES (?1, 'customer', ?2, ?3)
+        ON CONFLICT (slug) DO UPDATE SET icon = excluded.icon, updated_at = excluded.updated_at
+        WHERE orgs.icon IS NULL OR orgs.icon IS ?4 OR SUBSTR(orgs.icon, 1, ?5) = ?6`)
+        .bind(slug, icon, at, was, prefix.length, prefix).run();
+    }
+    return icon;
   }
-  if (icon) {
-    await env.DB.prepare(`INSERT INTO orgs (slug, type, icon, updated_at) VALUES (?, 'customer', ?, ?)
-      ON CONFLICT (slug) DO UPDATE SET icon = excluded.icon, updated_at = excluded.updated_at`)
-      .bind(row.slug, icon, at).run();
-  } else {
-    await env.DB.prepare(`UPDATE orgs SET icon = NULL, updated_at = ?
-      WHERE slug = ? AND SUBSTR(icon, 1, ?) = ?`)
-      .bind(at, row.slug, `${originOf(env)}${PATH}${row.slug}/`.length, `${originOf(env)}${PATH}${row.slug}/`)
-      .run();
+  await env.DB.prepare(`UPDATE orgs SET icon = NULL, updated_at = ?1
+    WHERE slug = ?2 AND SUBSTR(icon, 1, ?3) = ?4`).bind(at, slug, prefix.length, prefix).run();
+  return null;
+}
+
+/**
+ * Keeps `orgs.icon` with the customer's icon file once a write of it pushed
+ * (src/agent/kbwrite.js, `before` its `orgIconBefore`): reads the file at the head (not the
+ * write's own tree: another write of it may have pushed after it), writes the column from it,
+ * and reads the head again, until it stayed (docs/models/OrgIcon.tla). The org's icon tells the
+ * partner domains (src/partners.js), which are forgotten here. Resolves to the file's hash, or
+ * null for none.
+ */
+export async function syncOrgIcon(env, artifact, before, at = new Date().toISOString()) {
+  for (let i = 0; i < SYNC_TRIES; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const hash = await headIcon(env, artifact);
+    // eslint-disable-next-line no-await-in-loop
+    await writeOrgIcon(env, before.slug, hash, before.was, at);
+    // eslint-disable-next-line no-await-in-loop
+    if (await headIcon(env, artifact) === hash) {
+      forgetPartnerDomains();
+      console.log(JSON.stringify({
+        route: 'kb', action: 'icon', org: before.slug, icon: hash ? 'set' : 'removed',
+      }));
+      return hash;
+    }
   }
   forgetPartnerDomains();
-  console.log(JSON.stringify({
-    route: 'kb', action: 'icon', org: row.slug, icon: icon ? 'set' : 'removed',
-  }));
-  return icon;
+  throw new Error(`the icon of ${artifact} kept changing while it was kept`);
 }
 
 /** A 404 for an icon that is not there, for a few minutes. */

@@ -12,13 +12,15 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { checkChanges } from '../src/agent/kbwrite.js';
+import { checkChanges, writeKnowledge } from '../src/agent/kbwrite.js';
 import { isEntry } from '../src/agent/okf.js';
 import { kbChatExtension } from '../src/agent/tools.js';
 import { forgetIcons } from '../src/favicons.js';
 import { encodePng } from '../src/ico.js';
+import { mergeIcon } from '../src/orgmerge.js';
 import {
-  blobHash, checkIcon, fetchIcon, iconImage, iconUrl, isKbIcon, orgIconResponse,
+  blobHash, checkIcon, fetchIcon, iconImage, iconUrl, isKbIcon, orgIconBefore, orgIconResponse,
+  syncOrgIcon,
 } from '../src/orgicon.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
@@ -320,5 +322,81 @@ describe('the customer\'s icon: its knowledge-base agent', { skip: !hasGit() && 
     } finally {
       f.restore();
     }
+  });
+
+  /** A write of the icon file as the agent's set or remove makes it, `orgs.icon` kept after it. */
+  const writeIcon = (env, change) => writeKnowledge(env, 'kb-org-acme', [change], {
+    message: 'icon', by: 'opspile-agent/test', logEntry: '**Update**: icon',
+  });
+
+  it('keeps the icon of the head, also for a write whose sync runs after a later one\'s (docs/models/OrgIcon.tla)', async () => {
+    const { env, db, icon } = await setup();
+    const bytes = await png();
+    const hash = await blobHash(bytes);
+    db.prepare(`INSERT INTO orgs (slug, icon, updated_at)
+      VALUES ('acme', 'acme.example', '2026-10-22T00:00:00Z')`).run();
+    // A sets the picture: its write reads the icon before it, and pushes.
+    const a = await orgIconBefore(env, 'kb-org-acme');
+    assert.deepEqual(a, { slug: 'acme', was: 'acme.example' });
+    await writeIcon(env, { path: 'icon.png', bytes });
+    assert.equal(icon(), `${ORIGIN}/api/org-icon/acme/${hash}`);
+    // B removes it, pushed and kept after A's push; then A's sync runs, late: it keeps the head's.
+    await writeIcon(env, { path: 'icon.png', delete: true });
+    assert.equal(icon(), null);
+    assert.equal(await quiet(() => syncOrgIcon(env, 'kb-org-acme', a)), null);
+    assert.equal(icon(), null);
+    // An icon the admin team set since A began stays theirs: A's sync neither replaces nor clears
+    // it.
+    await writeIcon(env, { path: 'icon.png', bytes });
+    db.prepare('UPDATE orgs SET icon = \'agency.example\' WHERE slug = \'acme\'').run();
+    assert.equal(await quiet(() => syncOrgIcon(env, 'kb-org-acme', a)), hash);
+    assert.equal(icon(), 'agency.example');
+    await writeIcon(env, { path: 'icon.png', delete: true });
+    assert.equal(icon(), 'agency.example');
+  });
+
+  it('reads the head again while another write of the icon moves it', async () => {
+    const { env, icon } = await setup();
+    await writeIcon(env, { path: 'icon.png', bytes: await png() });
+    const other = await encodePng({ width: 3, height: 3, rgba: new Uint8Array(36).fill(90) });
+    // Another write pushes its picture between the sync's two reads of the head.
+    const { get } = env.ARTIFACTS;
+    let reads = 0;
+    const moving = {
+      ...env,
+      ARTIFACTS: {
+        get: async (name) => {
+          reads += 1;
+          if (reads === 2) {
+            srv.commitElsewhere('kb-org-acme', 'icon.png', Buffer.from(other));
+          }
+          return get(name);
+        },
+      },
+    };
+    assert.equal(await quiet(() => syncOrgIcon(moving, 'kb-org-acme', { slug: 'acme', was: null })), await blobHash(other));
+    assert.equal(icon(), `${ORIGIN}/api/org-icon/acme/${await blobHash(other)}`);
+    assert.ok(reads >= 4);
+  });
+
+  it('moves with a merge where the org kept shows the merged one\'s', async () => {
+    const { env, db, icon } = await setup();
+    srv.create('kb-org-acme-old');
+    db.prepare(`INSERT INTO knowledge_bases (repo, kind, slug, created_at)
+      VALUES ('kb-org-acme-old', 'org', 'acme-old', '2026-10-22T00:00:00Z')`).run();
+    const bytes = await png();
+    const hash = await blobHash(bytes);
+    await writeKnowledge(env, 'kb-org-acme-old', [{ path: 'icon.png', bytes }], {
+      message: 'icon', by: 'opspile-agent/test', logEntry: '**Update**: icon',
+    });
+    // The merge filled ACME's icon in with the merged org's, an address of its knowledge base.
+    db.prepare('INSERT INTO orgs (slug, icon, updated_at) VALUES (\'acme\', ?, \'2026-10-22T00:00:00Z\')')
+      .run(`${ORIGIN}/api/org-icon/acme-old/${hash}`);
+    assert.deepEqual(await quiet(() => mergeIcon(env, ADA, 'acme-old', 'acme')), { icon: true });
+    assert.ok(srv.files('kb-org-acme').includes('icon.png'));
+    assert.match(srv.show('kb-org-acme', 'log.md'), /\*\*Merge\*\*: the customer's icon of kb-org-acme-old/);
+    assert.equal(icon(), `${ORIGIN}/api/org-icon/acme/${hash}`);
+    // Once there, or where ACME shows another icon, nothing more is copied.
+    assert.deepEqual(await quiet(() => mergeIcon(env, ADA, 'acme-old', 'acme')), { icon: false });
   });
 });

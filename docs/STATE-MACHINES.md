@@ -720,16 +720,21 @@ answer of `GET /api/kb/stack` for a minute (`stackOf`, `ui/inbox.js`).
 
 **Customer's icon.** none → the knowledge base's → replaced (by another of its own, or by the admin
 team's) or removed (`icon.png` and its kin at the root of a customer's knowledge base, and
-`orgs.icon`; `src/orgicon.js`). The file is the picture, `orgs.icon` what the inbox shows: the
-file's address on the Worker, with its blob hash in it. Every write that touches the file keeps the
-column after the push (`storeOrgIcon`, from `writeKnowledge`): the file there is (one at most:
-`customer_icon` deletes another kind's in the same commit) sets it, none clears it only while it
-is still the knowledge base's address (`WHERE` the icon starts with it), so a delete never takes
-away an icon the admin team set since. The admin team's picker writes the column alone, which
-leaves the file behind (`customer_icon`'s `show` says so); setting it again from the agent
-makes it the icon again. A failure after the push leaves the file written and the column as it
-was, logged: the next write of the file keeps it. The picture is served by its hash, so a new one
-is a new address, and nothing is kept stale.
+`orgs.icon`; `src/orgicon.js`, docs/models/OrgIcon.tla). The file is the picture, `orgs.icon` what
+the inbox shows: the file's address on the Worker, with its blob hash in it. Every write that
+touches the file reads the column before it (`orgIconBefore`) and keeps it after its push
+(`syncOrgIcon`, from `writeKnowledge`): it reads the file at the head, not its own tree (another
+write of the file may have pushed after it), writes the column from that, and reads the head again,
+until the head stayed. A file sets the column only over no icon, the one read before the write or
+a knowledge base's address, and no file clears only a knowledge base's address, so an icon the
+admin team set since the write began is never replaced or cleared. `customer_icon` deletes another
+kind's file in the same commit, so there is one at most. The admin team's picker writes the column
+alone, which leaves the file behind (`customer_icon`'s `show` says so); setting it again from the
+agent makes it the icon again. A failure after the push leaves the file written and the column as
+it was, logged: the next write of the file keeps it. A merge copies the merged org's file into the
+knowledge base of the org it went into where that shows it now (`mergeIcon` in src/orgmerge.js),
+which makes it the other's own. The picture is served by its hash, so a new one is a new address,
+and nothing is kept stale.
 
 **Agent polling.** idle → polling → due while hidden (`loadAgent`, `ui/inbox.js`). A failed request
 asks again; after five in a row the spinner goes. It polls also where the agent's note is hidden

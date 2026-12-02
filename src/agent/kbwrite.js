@@ -18,7 +18,7 @@ import {
   addLogEntry, asSystemPrompt, checkConcept, checkLayout, dotInfo, ICON_FILES, isDiagram, isEntry,
   isIcon, renderIndex, RESERVED, splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
 } from './okf.js';
-import { checkIcon, storeOrgIcon } from '../orgicon.js';
+import { checkIcon, orgIconBefore, syncOrgIcon } from '../orgicon.js';
 import { checkStackTech } from '../stacktech.js';
 import {
   AREAS, checkArea, compileAreas, isArea,
@@ -402,23 +402,13 @@ const rejected = (e) => /PushRejected|not a simple fast-forward|non-fast-forward
   .test(`${e && e.code} ${e && e.message}`);
 
 /**
- * `orgs.icon` from the customer's icon file in the work tree that was pushed (`ICON_FILES`, the
- * first there is), or none (src/orgicon.js `storeOrgIcon`). A failure is logged: the file is
- * written, and its next write keeps the icon again.
+ * `orgs.icon` with the customer's icon file after a write of it pushed (src/orgicon.js
+ * `syncOrgIcon`; `before`, `orgIconBefore`'s). A failure is logged: the file is written, and its
+ * next write keeps the icon again.
  */
-async function storeIcon(env, artifact, fs, at) {
+async function storeIcon(env, artifact, before, at) {
   try {
-    let hash = null;
-    for (const path of Object.values(ICON_FILES)) {
-      // eslint-disable-next-line no-await-in-loop
-      const bytes = await fs.promises.readFile(`${DIR}/${path}`).catch(() => null);
-      if (bytes) {
-        // eslint-disable-next-line no-await-in-loop
-        hash = (await git.hashBlob({ object: bytes })).oid;
-        break;
-      }
-    }
-    await storeOrgIcon(env, artifact, hash, at);
+    await syncOrgIcon(env, artifact, before, at);
   } catch (e) {
     console.error(JSON.stringify({
       route: 'kb', action: 'icon', artifact, error: e.message,
@@ -453,6 +443,9 @@ export async function writeKnowledge(env, artifact, changes, {
     // eslint-disable-next-line no-param-reassign
     changes = fixed.changes;
   }
+  // A write of the customer's icon: its org's icon before it, which the write may replace.
+  const icon = kindOf(artifact) === 'org' && changes.some((c) => isIcon(c.path))
+    ? await orgIconBefore(env, artifact) : null;
   const repo = await env.ARTIFACTS.get(artifact);
   try {
     const { remote } = await repo.info();
@@ -506,10 +499,10 @@ export async function writeKnowledge(env, artifact, changes, {
           // eslint-disable-next-line no-await-in-loop
           await compileTree(env, artifact, fs, result.commit);
         }
-        if (kindOf(artifact) === 'org' && changes.some((c) => isIcon(c.path))) {
+        if (icon) {
           // The customer's icon as the inbox shows it (src/orgicon.js): the file's, or none.
           // eslint-disable-next-line no-await-in-loop
-          await storeIcon(env, artifact, fs, at);
+          await storeIcon(env, artifact, icon, at);
         }
         const files = changes.map((c) => c.path);
         return { commit: result.commit, files, ...(filled.length ? { filled } : {}) };

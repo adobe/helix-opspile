@@ -206,7 +206,7 @@ code and docs, is the decision model that labels threads and channels.
   kb-org, `ICON_FILES` in src/agent/okf.js; src/orgicon.js): the one picture a knowledge base has,
   written only as `bytes` through `writeKnowledge` (its customer's agent's `customer_icon`), never
   an entry, and served from `/api/org-icon/<slug>/<hash>` as what its bytes are, never an SVG.
-  Every write of it keeps `orgs.icon` with it (`storeOrgIcon`): read the icon from `orgs.icon` as
+  Every write of it keeps `orgs.icon` with it (`syncOrgIcon`, docs/models/OrgIcon.tla): read the icon from `orgs.icon` as
   before. Without one, an org's usual mail domain is never a confirmed partner's
   (`orgMailDomains` in src/orgpartners.js, `withoutPartners` in src/partners.js).
 

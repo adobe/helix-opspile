@@ -246,12 +246,15 @@ away (`remove`). The picture lives in the customer's knowledge base, `icon.png` 
 `.webp`, `.gif`) at the root of kb-org, written as every change of it is (src/agent/kbwrite.js:
 a commit, a `log.md` line that says who asked), and only as a PNG, JPEG, WebP or GIF by its bytes,
 at most 256 KB (an `.ico` as the PNG of its largest bitmap; an SVG or a page is refused: a browser
-could run it). The write keeps `orgs.icon` with it (src/orgicon.js `storeOrgIcon`): the picture's
+could run it). The write keeps `orgs.icon` with it (src/orgicon.js `syncOrgIcon`, from the file at
+the repository's head, over no icon or the one there was, docs/models/OrgIcon.tla): the picture's
 address on the Worker, `<PUBLIC_ORIGIN>/api/org-icon/<slug>/<blob hash>`, an https image URL as
 any page takes one, which `GET /api/org-icon/…` answers for anyone signed in with the blob, by
 what its bytes are, under `nosniff` and `default-src 'none'`, kept a year (a new picture is a
 new hash). Deleting the file, with the agent or in the editor (which shows it as a picture),
-takes the icon away where it is still the knowledge base's; one the admin team set since stays.
+takes the icon away where it is still the knowledge base's; one the admin team set since stays. A
+merge that gives the org kept the merged one's icon copies the file too (`mergeIcon`, "Duplicate
+customers").
 
 **Review.** What waits in Customers and in Teams is one row at the top of the sidebar, **Review**
 (`ui/review.js`), with one count: in Customers the unassigned channels, the likely duplicates and
@@ -313,7 +316,9 @@ where it has none; the merged org's `orgs` row goes (the merge keeps it), its ag
 secrets and repositories, the people who follow it, its stack drawing and its portal lobbies go to
 the org kept (one of the same name there stays the kept org's), and the entries of its knowledge base
 that the kept org's has not are copied over as the person merging (a path both have stays in the
-merged org's, for a dream or a person to reconcile). The merged org leaves the lists (orgs, knowledge
+merged org's, for a dream or a person to reconcile). An icon of its knowledge base that the kept
+org now shows is copied into the kept org's knowledge base too, which makes it the kept org's own
+(`mergeIcon`; "A customer's own icon"). The merged org leaves the lists (orgs, knowledge
 bases); its knowledge base stays in Artifacts. Undoing a merge (on the kept org's page) moves its
 channels back and gives it its row again; what moved with it stays. Anyone on a team who sees one of
 the two (the customers its teams own) sees the pair too and asks the admin team for the merge (`POST
