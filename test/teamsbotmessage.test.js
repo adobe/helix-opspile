@@ -40,6 +40,11 @@ describe('the Teams bot\'s extended markdown', () => {
       'Run `echo $HOME` or\n```sh\necho $PATH\n```',
     );
     assert.equal(commonMarkText('[$5 plan](https://example.com/?p=$5)'), '[\\$5 plan](https://example.com/?p=$5)');
+    // A web address written as it is keeps its dollar signs: a backslash would be part of it.
+    assert.equal(commonMarkText('see https://example.com/a$b for $5'), 'see https://example.com/a$b for \\$5');
+    assert.equal(commonMarkText('<https://example.com/$z> and $1'), '<https://example.com/$z> and \\$1');
+    // An escaped backslash before a dollar leaves the dollar to be escaped.
+    assert.equal(commonMarkText('a \\\\$5'), 'a \\\\\\$5');
   });
 
   it('leaves paragraphs, hard breaks, headings, code and tables as they are', () => {
