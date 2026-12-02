@@ -173,8 +173,8 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
  }
 .find:focus-within kbd { display: none; }
 @media (hover: none) { .find kbd { display: none; } }
-/* The search box's names (ui/searchnames.js): a list under the box, as wide as it, each a name, where
-   it is, and what it is. */
+/* The search box's names (ui/searchnames.js): a list under the box, as wide as it, each a name and
+   where it is; its icon says what it is (a platform's logo, a customer's square, a person's circle). */
 .find { position: relative; }
 .qnames { position: absolute; left: 0; right: 0; top: calc(100% + var(--spectrum-spacing-75)); z-index: 6; max-height: min(60vh, calc(var(--spectrum-spacing-100) * 48)); overflow-y: auto; margin: 0; list-style: none; cursor: default; }
 .qnames li { display: flex; align-items: center; cursor: pointer; }
@@ -183,8 +183,6 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .qnames .ico.av:not(.round) { border-radius: var(--spectrum-corner-radius-75); }
 .qnames .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qnames .hint { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qnames .tag { flex: none; }
-.qnames .nm + .tag { margin-left: auto; }
 #threads .count .found { color: var(--mute); }
 #threads .count .clearq { height: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)); margin-left: var(--spectrum-spacing-100); padding: 0 calc(var(--spectrum-spacing-100) + var(--spectrum-border-width-100)); border-radius: var(--spectrum-corner-radius-400); font-size: var(--spectrum-font-size-50); color: var(--mute); flex: none; }
 #threads .count .found { flex: none; }

@@ -2728,7 +2728,10 @@ function nameHint(n) {
   if (n.k === 'channel') return [org?.name, n.group, n.archived ? 'archived' : ''].filter(Boolean).join(', ');
   return n.k === 'account' ? org?.name || '' : '';
 }
-/** What a name is: a customer (or partner, vendor…), a channel, one of Adobe's or a customer's person. */
+/**
+ * What a name is, for a screen reader only: its icon's shape says it on screen (a platform's logo
+ * for a channel, a rounded square for a customer, a circle for a person).
+ */
 const nameKind = (n) => (n.k === 'org' ? ORG_TYPE[n.type] || NAME_KIND.org : NAME_KIND[n.k]);
 function nameIcon(n) {
   if (n.k === 'org') return favImg(n.icon, { fallback: tile(n.name) }) || tile(n.name);
@@ -2744,7 +2747,7 @@ function renderNames() {
   input.setAttribute('aria-expanded', String(open));
   if (!open) { input.removeAttribute('aria-activedescendant'); return; }
   const words = qnames.for.split(/\s+/).filter((w) => w.length > 1);
-  setHtml(ul, qnames.list.map((n, i) => `<li role="option" id="qn-${i}" data-i="${i}" class="${i === qnames.i ? 'on' : ''}" aria-selected="${i === qnames.i}">${nameIcon(n)}<span class="nm">${marked(n.name, words)}</span>${nameHint(n) ? `<span class="hint">${esc(nameHint(n))}</span>` : ''}<span class="tag">${esc(nameKind(n))}</span></li>`).join(''));
+  setHtml(ul, qnames.list.map((n, i) => `<li role="option" id="qn-${i}" data-i="${i}" class="${i === qnames.i ? 'on' : ''}" aria-selected="${i === qnames.i}" aria-label="${esc([n.name, nameHint(n), nameKind(n)].filter(Boolean).join(', '))}">${nameIcon(n)}<span class="nm">${marked(n.name, words)}</span>${nameHint(n) ? `<span class="hint">${esc(nameHint(n))}</span>` : ''}</li>`).join(''));
   if (qnames.i >= 0) input.setAttribute('aria-activedescendant', `qn-${qnames.i}`);
   else input.removeAttribute('aria-activedescendant');
 }
