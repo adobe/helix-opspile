@@ -272,6 +272,22 @@ describe('ui markdown', () => {
     );
   });
 
+  it('reads no emoji code in the profile key of a mention', () => {
+    // A workspace's own emoji named "person" broke the attribute of every local key.
+    const out = render('@Ada Lovelace @Someone :person:', {
+      ...opts,
+      mentions: mentionPattern(['Ada Lovelace']),
+      emoji: (name) => `<img alt=":${name}:">`,
+      person: (name) => `local:person:0::${name}`,
+    });
+    assert.equal(
+      out,
+      '<p><span class="mention" data-p="local:person:0::Ada Lovelace" role="button" tabindex="0">@Ada Lovelace</span> '
+        + '<span class="mention" data-p="local:person:0::Someone" role="button" tabindex="0">@Someone</span> '
+        + '<img alt=":person:"></p>',
+    );
+  });
+
   it('renders tables and task lists', () => {
     assert.equal(
       md('| a | b |\n|---|---|\n| 1 | 2 |'),

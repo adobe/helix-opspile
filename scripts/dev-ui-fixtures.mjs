@@ -1422,6 +1422,9 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       messages: [
         ['sam', 130, 'Could someone approve the redirect change? urn:aem:sites stays as it is.'],
         ['dana', 125, 'LGTM :approved: and :completed:'],
+        // Mentions of people who did not post here show cards of local keys
+        // (`local:person:…`), which the workspace's `:person:` emoji must leave alone.
+        ['sam', 120, '@Noor Haddad @Mateo Ruiz can you check the rest? :person:'],
       ],
       reads: { dana: 'latest' },
       label: {
