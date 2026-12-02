@@ -25,6 +25,9 @@ against these.
 3. **"Refused" and "do not know" are different states.** A lost answer says nothing about what
    happened. See the reply send.
 
+Those whose steps interleave have a TLA+ model in [docs/models](models/README.md), which `npm test`
+checks; an entry says where it has one. A change to such a lifecycle changes its model too.
+
 And one for writes: **a write to shared state names what it started from**, as a version
 (`drafts.updated_at`), a sealed value (`mcp_servers.oauth`) or a status (`WHERE status = 'open'`), so
 that whoever comes second finds out instead of overwriting.
