@@ -263,7 +263,8 @@ export function stacked(rows, weeks, nameOf, { fixed = null, rest = 'Other', mos
 
 /**
  * What people change on org `slug`, read live on every view (src/profilesnapshots.js): its row,
- * its merge, whether it has any thread or knowledge base, the teams that follow it, the teams its
+ * its merge, the threads filed under it (`any`: how many, their rowids added up) and whether it
+ * has a knowledge base, the teams that follow it, the teams its
  * channels are shared with, its stack drawing, and the admin team's decisions on its partners.
  */
 export async function orgInputs(env, slug) {
@@ -272,7 +273,10 @@ export async function orgInputs(env, slug) {
   const [row, merged, any, follows, shares, stackRow, decided] = await Promise.all([
     db.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(slug).first(),
     db.prepare('SELECT into_slug FROM org_merges WHERE slug = ?').bind(slug).first(),
-    db.prepare(`SELECT EXISTS (SELECT 1 FROM threads WHERE org = ?1) AS threads,
+    // Which threads are filed under it (their number and rowids, from the index): a thread refiled
+    // into it or out of it (src/refile.js, a merge, a channel assigned) counts it again.
+    db.prepare(`SELECT (SELECT COUNT(*) FROM threads WHERE org = ?1) AS threads,
+        (SELECT TOTAL(rowid) FROM threads WHERE org = ?1) AS ids,
         EXISTS (SELECT 1 FROM knowledge_bases WHERE kind = 'org' AND slug = ?1) AS kb`).bind(slug).first(),
     // The teams that follow it (a follow rule, src/rules.js `followedOrg`).
     all(`SELECT DISTINCT value AS team FROM rules WHERE target = 'follow' AND field = 'org'

@@ -293,6 +293,17 @@ describe('a customer\'s overview', () => {
     assert.equal((await call(e, staff, '/api/customers/profile?org=_unassigned')).status, 404);
   });
 
+  it('is counted again at once when a thread is refiled into it or out of it', async () => {
+    const e = seed();
+    const later = (h) => new Date(NOW.getTime() + h * 3600000);
+    assert.equal((await orgProfile(e, as(ADA), 'acme', { now: NOW })).org.channels, 2);
+    const globex = (await orgProfile(e, as(ADA), 'globex', { now: NOW })).org.channels;
+    // Refiled (src/refile.js), its last_at as it was: nothing tells the cron the org moved.
+    e.DB.sqlite.exec('UPDATE threads SET org = \'acme\' WHERE thread = \'t:g1\'');
+    assert.equal((await orgProfile(e, as(ADA), 'acme', { now: later(2) })).org.channels, 3);
+    assert.equal((await orgProfile(e, as(ADA), 'globex', { now: later(2) })).org.channels, globex - 1);
+  });
+
   it('is stored, counted again once the customer changed', async () => {
     const e = seed();
     const first = await orgProfile(e, as(ADA), 'acme', { now: NOW });
