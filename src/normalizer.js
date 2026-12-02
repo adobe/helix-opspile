@@ -29,7 +29,7 @@ import { discordApi } from './discord.js';
 import { quoteMarkdown, withoutQuotes } from './markdown.js';
 import { discordToMarkdown, discordTokens } from './discordmd.js';
 import {
-  blockUsers, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
+  blockUsers, slackAttachmentsToMarkdown, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
 } from './slackmd.js';
 import { htmlDropped, htmlToMarkdown } from './html.js';
 import {
@@ -281,6 +281,7 @@ async function toMarkdown(env, message) {
   const ids = [...new Set([
     ...[...mentioned.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g)].map((m) => m[1]),
     ...blockUsers(message.blocks),
+    ...blockUsers(message.legacyAttachments),
     ...quotes.map((q) => q.authorId).filter(Boolean),
   ])].slice(0, MAX_MENTIONS);
   const names = new Map();
@@ -290,10 +291,14 @@ async function toMarkdown(env, message) {
     names.set(id, identity.person_name || identity.name);
   }
   const name = (id) => names.get(id);
-  // A quoted message goes below the text, as Slack shows it, and above the files.
+  // A quoted message goes below the text, as Slack shows it, and above the files; a bot's legacy
+  // attachments right below the text.
+  const labels = slackLabels([message.text, ...(message.legacyAttachments || [])
+    .map((a) => [a.pretext, a.text].join('\n'))].join('\n'));
   return [
     slackBlocksToMarkdown(message.blocks, { user: name, ...slackLabels(message.text) })
       || slackToMarkdown(message.text, name),
+    slackAttachmentsToMarkdown(message.legacyAttachments, { user: name, ...labels }),
     ...quotes.map((q) => quoteMarkdown({
       author: (q.authorId && name(q.authorId)) || q.author,
       url: q.url,

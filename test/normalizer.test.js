@@ -375,6 +375,33 @@ describe('processKey', () => {
     assert.equal(parse(e.CHANNELS.objects.get(path).body).body, '**Status:** down @Ada Staff\n\n- one\n\n---');
   });
 
+  it('reads a bot\'s legacy attachments, for a message that has nothing else', async () => {
+    const key = 'slack/E1/C1/2026/10/21/1792584000.000300-Ev1.json';
+    const e = env({
+      [key]: event({
+        type: 'message',
+        subtype: 'bot_message',
+        channel: 'C1',
+        bot_id: 'B1',
+        bot_profile: { id: 'B1', name: 'Status' },
+        ts: '1792584000.000300',
+        text: '',
+        attachments: [{
+          color: 'daa038',
+          fallback: 'Automation updated Webhooks to Operational.',
+          pretext: 'Status page',
+          text: '*Automation* updated *Webhooks* to *Operational* for <@U1>.',
+        }],
+      }),
+    });
+    await processKey(e, key);
+    const path = 'channels/acme/helix/slack-C1/1792584000.000300/1792584000.000300.md';
+    assert.equal(
+      parse(e.CHANNELS.objects.get(path).body).body,
+      'Status page\n\n> **Automation** updated **Webhooks** to **Operational** for @Ada Staff.',
+    );
+  });
+
   it('puts a message the Slack message quotes below its text, as a quote of its author', async () => {
     const key = 'slack/E1/C1/2026/10/21/1792584000.000100-Ev1.json';
     const from = 'https://example.slack.com/archives/C1/p1792583000000100?thread_ts=1792582000.000100&cid=C1';

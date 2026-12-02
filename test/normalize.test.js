@@ -195,6 +195,30 @@ describe('normalize (slack)', () => {
     assert.deepEqual(message.mentionIds, []);
   });
 
+  it('keeps a bot\'s legacy attachments, but not the link previews and quotes among them', () => {
+    const status = {
+      color: 'daa038', fallback: 'Updated', pretext: 'Status page', text: '*Updated*',
+    };
+    const { message } = normalize(SKEY, slack({
+      type: 'message',
+      subtype: 'bot_message',
+      channel: 'C1',
+      bot_id: 'B1',
+      ts: '1.6',
+      text: '',
+      attachments: [
+        status,
+        { from_url: 'https://docs.example/a', original_url: 'https://docs.example/a', title: 'Docs' },
+        { is_app_unfurl: true, title: 'An app\'s preview' },
+        { is_share: true, from_url: 'https://example.slack.com/archives/C1/p1', text: 'hi' },
+      ],
+    }));
+    assert.deepEqual(message.legacyAttachments, [status]);
+    assert.equal(normalize(SKEY, slack({
+      type: 'message', channel: 'C1', user: 'U1', ts: '1.7', text: 'x',
+    })).message.legacyAttachments, undefined);
+  });
+
   it('gives Slack images their size, so the inbox can reserve the space', () => {
     const { message } = normalize(SKEY, slack({
       type: 'message',

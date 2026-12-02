@@ -1100,6 +1100,11 @@ thread key   slack:<enterpriseId>:<channelId>:<thread_ts>
   `"Quoted message, <ISO time>"` (`quoteMarkdown` in [src/markdown.js](../src/markdown.js)). The
   inbox shows it as a card. Its words are not its author's: they count for no mentions, nor for
   the vectors of what people talk about, and editing the message leaves the quote alone.
+- A Slack message's legacy attachments (what bots and integrations post without blocks: a status
+  page's updates, alerts) are below its text, each its pretext, then the rest of it (author,
+  title, text, fields, image, footer; its fallback where it has none) as a plain markdown quote,
+  where Slack shows a colored bar (`slackAttachmentsToMarkdown` in
+  [src/slackmd.js](../src/slackmd.js)). The attachments that preview a link are not read.
 - New messages are new objects, so concurrent replies never contend for the same file.
 - What markdown cannot say stays in pile 1 only, and `dropped` names it: a Teams message whose
   text is in more than one colour (`color`) or partly highlighted (`highlight`), as a table

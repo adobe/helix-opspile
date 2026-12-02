@@ -20,7 +20,8 @@
  * read (old messages, some bots, the messages a message quotes): code first, then Slack's `<…>`
  * tokens, then `*bold*`, `_italics_` and `~strike-through~` where Slack takes them (after white
  * space or punctuation, around something that is not space). What Slack shows as text stays
- * text, and is escaped where markdown would read it as markup.
+ * text, and is escaped where markdown would read it as markup. A bot's legacy attachments are
+ * read after the message (slackAttachmentsToMarkdown).
  */
 
 import { readMarkdown, writeMarkdown } from './mdast.js';
@@ -441,6 +442,88 @@ export function slackBlocksToMarkdown(blocks, names = {}) {
     return null;
   }
   const md = writeMarkdown({ type: 'root', children: blocks.flatMap((b) => block(b, names)) });
+  return md || null;
+}
+
+// Legacy attachments
+
+const linked = (url, children) => (url ? [{
+  type: 'link', url: decode(url), title: null, children,
+}] : children);
+
+/** One legacy attachment as block nodes: its pretext, then the rest in a quote. */
+function attachment(a, names) {
+  const body = [];
+  if (a.author_name) {
+    body.push({
+      type: 'paragraph',
+      children: linked(a.author_link, [text(decode(a.author_name))]),
+    });
+  }
+  if (a.title) {
+    body.push({
+      type: 'paragraph',
+      children: [{ type: 'strong', children: linked(a.title_link, [text(decode(a.title))]) }],
+    });
+  }
+  body.push(...mrkdwnNodes(a.text, names));
+  if (Array.isArray(a.blocks)) {
+    body.push(...a.blocks.flatMap((b) => block(b, names)));
+  }
+  // Each field a "**Title** value" line, as a section's fields.
+  const fields = (Array.isArray(a.fields) ? a.fields : [])
+    .filter((f) => f && (f.title || f.value))
+    .map((f) => [
+      ...(f.title ? [{ type: 'strong', children: [text(decode(f.title))] }] : []),
+      ...(f.title && f.value ? [text(' ')] : []),
+      ...inline(mrkdwnNodes(String(f.value ?? ''), names), () => [{ type: 'break' }]),
+    ]);
+  if (fields.length) {
+    body.push({
+      type: 'paragraph',
+      children: fields.flatMap((f, i) => [...(i ? [{ type: 'break' }] : []), ...f]),
+    });
+  }
+  if (a.image_url) {
+    body.push({ type: 'paragraph', children: linked(a.image_url, [text('image')]) });
+  }
+  const footer = [
+    ...(a.footer ? [inline(mrkdwnNodes(a.footer, names), () => [text(' ')])] : []),
+    ...(a.ts && dateText({ timestamp: a.ts }) ? [[text(dateText({ timestamp: a.ts }))]] : []),
+  ];
+  if (footer.length) {
+    body.push({
+      type: 'paragraph',
+      children: footer.flatMap((f, i) => [...(i ? [text(' · ')] : []), ...f]),
+    });
+  }
+  const pre = mrkdwnNodes(a.pretext, names);
+  // The fallback is what shows where nothing else does.
+  if (!body.length && !pre.length) {
+    body.push(...mrkdwnNodes(a.fallback, names));
+  }
+  return [...pre, ...(body.length ? [{ type: 'blockquote', children: body }] : [])];
+}
+
+/**
+ * A Slack message's legacy attachments as markdown, or null when they show nothing: what bots
+ * and integrations post without blocks (a status page's updates, alerts). Each is its pretext,
+ * then, in a quote (Slack shows it beside a colored bar), its author, title, text, blocks, fields,
+ * image and footer; its fallback where it has none of them. src/normalize.js leaves out the
+ * attachments that preview a link or quote a message.
+ *
+ * @param {object[]} attachments
+ * @param {Names} [names]
+ */
+export function slackAttachmentsToMarkdown(attachments, names = {}) {
+  if (!Array.isArray(attachments) || !attachments.length) {
+    return null;
+  }
+  const md = writeMarkdown({
+    type: 'root',
+    children: attachments.filter((a) => a && typeof a === 'object')
+      .flatMap((a) => attachment(a, names)),
+  });
   return md || null;
 }
 
