@@ -31,6 +31,7 @@ import { agentToolsExtension, opspileExtension, replyGuide } from '../src/agent/
 import { kbAdmin } from '../src/kbadmin.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
+import { render } from '../src/channels.js';
 
 // Made-up people, teams, channels, ids and tokens only.
 const ADA = {
@@ -883,6 +884,36 @@ describe('requesting channel members', () => {
     }]);
   });
 
+  it('names a guest the message that asked mentions by their user id, and nobody it does not', async () => {
+    const { e, calls, run } = setup({ CHANNELS: fakeBucket(), RAW: fakeBucket() });
+    // The message as Slack sent it (pile 1) and as the inbox keeps it (pile 2).
+    const raw = 'slack/E1/C1/2026/10/21/1792584000.000100-Ev1.json';
+    await e.RAW.put(raw, JSON.stringify({
+      type: 'event_callback',
+      enterprise_id: 'E1',
+      team_id: 'T1',
+      event_id: 'Ev1',
+      event: {
+        type: 'message', channel: 'C1', user: 'UBO1', ts: '1792584000.000100', text: 'also can someone add <@UG3> to this channel?',
+      },
+    }));
+    await e.CHANNELS.put('channels/x/1792584000.000100.md', render({
+      source: 'slack', thread: SLACK, id: '1792584000.000100', at: '2026-10-21T10:00:00Z', author: { kind: 'person', name: 'Bo' }, raw: [raw],
+    }, 'also can someone add @Dee Guest to this channel?'));
+    e.DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, fetched_at)
+      VALUES ('slack', 'E1', 'UG3', 'person', 'Dee Guest', '2026-10-21T10:00:00Z')`);
+    const slack = target(SLACK, 'slack', 'C1');
+    let r = await run(slack, { action: 'add', users: ['UX9'], message: '1792584000.000100' });
+    assert.equal(r.error, true);
+    assert.match(r.text, /message 1792584000\.000100 does not mention UX9; it mentions Dee Guest \(user id UG3\)/);
+    assert.equal(calls.posts.length, 0);
+    r = await run(slack, { action: 'add', users: ['UG3'], message: '1792584000.000100' });
+    assert.equal(r.error, false, r.text);
+    assert.equal(calls.posts[0].body.text, '<@UOPS1> please add <@UG3> to <#C1>, for Bo'
+      + ' (<https://acme.slack.example/archives/C1/p1792584000000100|asked here>). Posted by the opspile agent.');
+    assert.equal(calls.slack.length, 1);
+  });
+
   it('tells the agent of the guest invitations the relay offers for addresses with no account', async () => {
     const { run } = setup({
       SLACK_AUTOMATION: {
@@ -951,7 +982,7 @@ describe('requesting channel members', () => {
     r = await run(teams, { action: 'add', emails: ['not an address'], message: '1792584000000' });
     assert.match(r.text, /not an email address: not an address/);
     r = await run(teams, { action: 'add', emails: [], message: '1792584000000' });
-    assert.match(r.text, /give the email address/);
+    assert.match(r.text, /give the email address of each person, or the user id/);
     e.DB.sqlite.exec('UPDATE agent_tool_switches SET enabled = 0');
     r = await run(teams, { action: 'add', emails: ['a@client.example'], message: '1792584000000' });
     assert.match(r.text, /not available in this channel/);

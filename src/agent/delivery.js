@@ -32,8 +32,10 @@ export const IDLE_PROMPT = 'Nothing has been posted in the thread for a day. Loo
   + ' if something worth remembering came out of it, put it into the knowledge bases, and if it'
   + ' showed anything about the customer\'s stack that their stack drawing lacks or has wrong,'
   + ' draw it again; if the'
-  + ' team owes the customer an answer or a follow-up, make sure the draft has it; otherwise'
-  + ' change nothing.';
+  + ' team owes the customer an answer or a follow-up, make sure the draft has it; if someone'
+  + ' said they would do something (add a person, send a fix, answer a question) and nothing'
+  + ' shows it done, check (find_member, the thread) and follow up: do it yourself where your'
+  + ' tools can, or ask them with ask_teammate; otherwise change nothing.';
 
 /**
  * Clef verdicts for the untrusted ones among `messages`, by message id. A verdict is kept, so a
