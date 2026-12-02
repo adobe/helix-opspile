@@ -15,10 +15,10 @@ import http from 'isomorphic-git/http/web';
 import { memfs } from './memfs.js';
 import { checkDiagrams } from '../diagrams.js';
 import {
-  addLogEntry, asSystemPrompt, checkConcept, checkLayout, dotInfo, isDiagram, isEntry, renderIndex,
-  RESERVED,
-  splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
+  addLogEntry, asSystemPrompt, checkConcept, checkLayout, dotInfo, ICON_FILES, isDiagram, isEntry,
+  isIcon, renderIndex, RESERVED, splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
 } from './okf.js';
+import { checkIcon, storeOrgIcon } from '../orgicon.js';
 import { checkStackTech } from '../stacktech.js';
 import {
   AREAS, checkArea, compileAreas, isArea,
@@ -75,7 +75,9 @@ export const pathOwner = (path) => (path === SYSTEM_PROMPT || String(path).start
  * Checks a change set before anything is cloned; returns an error message or null. Only
  * `staff` writes (the admin team, in the knowledge-base editor) may touch `systemprompt.md`.
  * The agents' concepts (not `staff`) of a knowledge base of `kind` go where their type goes
- * (`checkLayout`); people file as they like.
+ * (`checkLayout`); people file as they like. The one picture is a customer's icon (`ICON_FILES`,
+ * kb-org only), its `bytes` the picture its name says (src/orgicon.js `checkIcon`); it is deleted
+ * as any file.
  */
 export function checkChanges(changes, { staff = false, kind = null } = {}) {
   if (!Array.isArray(changes) || !changes.length) {
@@ -93,6 +95,17 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
       return `${c.path} appears twice`;
     }
     seen.add(c.path);
+    if (isIcon(c.path)) {
+      const why = kind === 'org' || c.delete ? null : 'only a customer\'s knowledge base has an icon';
+      if (why || (!c.delete && checkIcon(c.path, c.bytes))) {
+        return `${c.path}: ${why || checkIcon(c.path, c.bytes)}`;
+      }
+      // eslint-disable-next-line no-continue
+      continue;
+    }
+    if (c.bytes !== undefined) {
+      return `${c.path}: a knowledge base's files are text; its one picture is the customer's icon (${Object.values(ICON_FILES).join(', ')})`;
+    }
     if (c.path === SYSTEM_PROMPT) {
       if (!staff) {
         return `${SYSTEM_PROMPT} is maintained by the admin team; you cannot change it`;
@@ -224,6 +237,13 @@ async function apply(fs, changes, { by, at }) {
     } else {
       // eslint-disable-next-line no-await-in-loop
       await fs.mkdirp(dirOf(abs));
+      if (c.bytes instanceof Uint8Array) {
+        // The customer's icon (checkChanges): its bytes as they are, with nothing to stamp.
+        // eslint-disable-next-line no-await-in-loop
+        await fs.promises.writeFile(abs, c.bytes);
+        // eslint-disable-next-line no-continue
+        continue;
+      }
       const content = c.path === SYSTEM_PROMPT ? asSystemPrompt(c.content) : String(c.content);
       // A diagram has no frontmatter to stamp: its commit says who wrote it and when.
       const text = isDiagram(c.path) ? content : stampGenerated(content, by, at);
@@ -382,6 +402,31 @@ const rejected = (e) => /PushRejected|not a simple fast-forward|non-fast-forward
   .test(`${e && e.code} ${e && e.message}`);
 
 /**
+ * `orgs.icon` from the customer's icon file in the work tree that was pushed (`ICON_FILES`, the
+ * first there is), or none (src/orgicon.js `storeOrgIcon`). A failure is logged: the file is
+ * written, and its next write keeps the icon again.
+ */
+async function storeIcon(env, artifact, fs, at) {
+  try {
+    let hash = null;
+    for (const path of Object.values(ICON_FILES)) {
+      // eslint-disable-next-line no-await-in-loop
+      const bytes = await fs.promises.readFile(`${DIR}/${path}`).catch(() => null);
+      if (bytes) {
+        // eslint-disable-next-line no-await-in-loop
+        hash = (await git.hashBlob({ object: bytes })).oid;
+        break;
+      }
+    }
+    await storeOrgIcon(env, artifact, hash, at);
+  } catch (e) {
+    console.error(JSON.stringify({
+      route: 'kb', action: 'icon', artifact, error: e.message,
+    }));
+  }
+}
+
+/**
  * Writes `changes` (`{ path, content }`, `{ path, delete: true }`, each with an optional
  * `base` blob hash) to the Artifacts repo `artifact`. `by` is the OKF actor stamped into
  * `generated`, `author` the commit author (default: the agent), and `staff` allows changes
@@ -460,6 +505,11 @@ export async function writeKnowledge(env, artifact, changes, {
         if (kindOf(artifact) === 'team' && changes.some((c) => inCatalog(c.path) || isArea(c.path))) {
           // eslint-disable-next-line no-await-in-loop
           await compileTree(env, artifact, fs, result.commit);
+        }
+        if (kindOf(artifact) === 'org' && changes.some((c) => isIcon(c.path))) {
+          // The customer's icon as the inbox shows it (src/orgicon.js): the file's, or none.
+          // eslint-disable-next-line no-await-in-loop
+          await storeIcon(env, artifact, fs, at);
         }
         const files = changes.map((c) => c.path);
         return { commit: result.commit, files, ...(filled.length ? { filled } : {}) };

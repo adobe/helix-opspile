@@ -718,6 +718,19 @@ in the editor goes back to none; the inbox then draws nothing. `org_stacks` foll
 of the file (its parts, or `[]`); one missing is filled in by the cron. The inbox keeps an
 answer of `GET /api/kb/stack` for a minute (`stackOf`, `ui/inbox.js`).
 
+**Customer's icon.** none → the knowledge base's → replaced (by another of its own, or by the admin
+team's) or removed (`icon.png` and its kin at the root of a customer's knowledge base, and
+`orgs.icon`; `src/orgicon.js`). The file is the picture, `orgs.icon` what the inbox shows: the
+file's address on the Worker, with its blob hash in it. Every write that touches the file keeps the
+column after the push (`storeOrgIcon`, from `writeKnowledge`): the file there is (one at most:
+`customer_icon` deletes another kind's in the same commit) sets it, none clears it only while it
+is still the knowledge base's address (`WHERE` the icon starts with it), so a delete never takes
+away an icon the admin team set since. The admin team's picker writes the column alone, which
+leaves the file behind (`customer_icon`'s `show` says so); setting it again from the agent
+makes it the icon again. A failure after the push leaves the file written and the column as it
+was, logged: the next write of the file keeps it. The picture is served by its hash, so a new one
+is a new address, and nothing is kept stale.
+
 **Agent polling.** idle → polling → due while hidden (`loadAgent`, `ui/inbox.js`). A failed request
 asks again; after five in a row the spinner goes. It polls also where the agent's note is hidden
 (`traces` off): only drawing the note depends on that setting.

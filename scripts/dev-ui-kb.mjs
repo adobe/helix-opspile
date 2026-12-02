@@ -14,6 +14,7 @@ import git from 'isomorphic-git';
 import { checkChanges, commitChanges } from '../src/agent/kbwrite.js';
 import { memfs } from '../src/agent/memfs.js';
 import { isEntry, SYSTEM_PROMPT } from '../src/agent/okf.js';
+import { encodePng } from '../src/ico.js';
 import { inCatalog } from '../src/catalog.js';
 import { areaFile, isArea } from '../src/areas.js';
 import { BUILT_IN_AREAS } from '../src/label.js';
@@ -310,6 +311,8 @@ const SEED = {
   'kb-org-acme': {
     name: 'acme',
     kind: 'org',
+    // Its icon (src/orgicon.js), as its agent sets it with customer_icon: the editor shows it.
+    icon: true,
     files: {
       'sites/www.md': '---\ntype: Site\ntitle: www\ndescription: The main website, on Fastly.\n---\n\nGoes live in March.\n',
       'stack.md': stackFile(ACME_STACK, { title: 'Tech stack of ACME', keep: 'status: stable' }),
@@ -348,6 +351,28 @@ const SEED = {
   },
 };
 
+/**
+ * A made-up customer's icon, drawn here: a white chevron on a teal disc, 64 pixels a side, as
+ * the PNG a knowledge base keeps (`icon.png`, src/orgicon.js).
+ */
+export function fakeIcon() {
+  const n = 64;
+  const rgba = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) {
+      const i = (y * n + x) * 4;
+      const dx = x - n / 2 + 0.5;
+      const dy = y - n / 2 + 0.5;
+      const disc = dx * dx + dy * dy <= (n / 2 - 1) ** 2;
+      // The chevron: two strokes, from the bottom corners up to the middle.
+      const chevron = y > 14 && y < 50 && Math.abs(Math.abs(dx) - (y - 14) * 0.55) < 4.5;
+      const [r, g, b] = chevron ? [255, 255, 255] : [0, 128, 128];
+      rgba.set(disc ? [r, g, b, 255] : [0, 0, 0, 0], i);
+    }
+  }
+  return encodePng({ width: n, height: n, rgba });
+}
+
 export async function createKnowledgeBases() {
   const repos = new Map();
   for (const [repo, seed] of Object.entries(SEED)) {
@@ -357,6 +382,10 @@ export async function createKnowledgeBases() {
     // eslint-disable-next-line no-await-in-loop
     await git.init({ fs, dir: DIR, defaultBranch: 'main' });
     const changes = Object.entries(seed.files).map(([path, content]) => ({ path, content }));
+    if (seed.icon) {
+      // eslint-disable-next-line no-await-in-loop
+      changes.push({ path: 'icon.png', bytes: await fakeIcon() });
+    }
     if (changes.length) {
       // eslint-disable-next-line no-await-in-loop
       await commitChanges(fs, changes, {
@@ -398,6 +427,17 @@ export async function createKnowledgeBases() {
         return { error: `no such file: ${path}` };
       }
       return { path, hash: await blobHash(r.fs, path), text: await r.fs.promises.readFile(`${DIR}/${path}`, 'utf8') };
+    },
+    /** The bytes of the tracked file whose blob hash is `hash` (the customer's icon), or null. */
+    async bytes(repo, hash) {
+      const r = repos.get(repo);
+      for (const path of r ? await tracked(r) : []) {
+        // eslint-disable-next-line no-await-in-loop
+        if (await blobHash(r.fs, path) === hash) {
+          return r.fs.promises.readFile(`${DIR}/${path}`);
+        }
+      }
+      return null;
     },
     /** `{ [hash]: text }` of the tracked files whose blob hash is one of `hashes`. */
     async blobs(repo, hashes) {

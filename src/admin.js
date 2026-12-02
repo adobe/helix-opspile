@@ -41,7 +41,7 @@ import {
   mergeOrgs, openMergeCount, orgDuplicates, requestMerge, unmergeOrg,
 } from './orgmerge.js';
 import {
-  decidePartner, endPartner, orgPartners, pairThreads,
+  decidePartner, endPartner, orgMailDomains, orgPartners, pairThreads,
 } from './orgpartners.js';
 import { closePartnerRequest, openPartnerCount, requestPartner } from './partnerrequests.js';
 import { openGithubCount } from './githubrequests.js';
@@ -1895,7 +1895,8 @@ async function dismissSuggestedMember(env, me, body, dismiss) {
 
 /**
  * Every org: the ones with a row, and every slug the rules filed threads or a base under.
- * `domain` is its usual mail domain, whose favicon it is shown with when it has no icon. `review`
+ * `domain` is its usual mail domain, whose favicon it is shown with when it has no icon, never one
+ * of its confirmed partners' (src/orgpartners.js `orgMailDomains`). `review`
  * is what waits for `me` in the sidebar's Review entry, as far as it is known without asking Clef
  * (`duplicates`, `likelyPairCount`): whether there is one from the first paint (ui/review.js).
  */
@@ -1911,7 +1912,7 @@ async function listOrgs(env, me) {
     LEFT JOIN orgs o ON o.slug = s.slug
     WHERE s.slug != ?1 AND s.slug NOT IN (SELECT slug FROM org_merges)
     ORDER BY COALESCE(o.name, s.slug)`, UNASSIGNED, activeSince());
-  const domains = await mailDomains(env);
+  const domains = await orgMailDomains(env);
   for (const o of list) {
     o.domain = (domains.get(o.slug) || [])[0] || null;
   }
@@ -1992,7 +1993,8 @@ async function org(env, slug, me) {
     env.DB.prepare('SELECT into_slug FROM org_merges WHERE slug = ?').bind(slug).first(),
     env.DB.prepare('SELECT slug, name, type, icon, updated_at FROM orgs WHERE slug = ?').bind(slug).first(),
     loadRules(env),
-    mailDomains(env, slug),
+    // Its usual mail domain first, whose favicon it has without an icon (not a partner's).
+    orgMailDomains(env, slug),
     rows(env, 'SELECT slug, name FROM teams'),
     // The orgs merged into this one, which an admin may take out again.
     rows(env, `SELECT slug, name, merged_by, merged_at FROM org_merges

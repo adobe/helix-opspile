@@ -60,9 +60,9 @@ import { weeksTo } from './trends.js';
 import { LAYERS, STACK_PATH } from './stack.js';
 import { partnerOf } from './profiles.js';
 import {
-  partnerDomains, partnerForViewer, partnerNumbers, UNLINKED_MIN,
+  partnerDomains, partnerForViewer, partnerNumbers, UNLINKED_MIN, withoutPartners,
 } from './partners.js';
-import { customersOf, partnersOf } from './orgpartners.js';
+import { customersOf, orgMailDomains, partnersOf } from './orgpartners.js';
 import { ABOUT_MIN } from './threadlinks.js';
 import { PUBLIC_NOW } from './follows.js';
 import { personSlug } from './agent/okf.js';
@@ -321,7 +321,7 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
   const all = (sql, ...args) => db.prepare(sql).bind(...args).all().then((r) => r.results || []);
   // Everything at once, in one round: an org that is none, or merged, wastes it, and is rare.
   const [{
-    row, merged, any, follows, shares, stackRow,
+    row, merged, any, follows, shares, stackRow, decided,
   }, threadWeeks, threadTech, threadAreas, authors, tags, firsts, channelRows, partners, domains,
   threadsBy, links, publicRows] = await Promise.all([
     inputs || orgInputs(env, slug),
@@ -767,8 +767,12 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
       name: (row && row.name) || null,
       type: (row && row.type) || 'customer',
       icon: (row && row.icon) || null,
-      // Its usual mail domain, whose favicon it is shown with when it has no icon.
-      domain: (domains.get(slug) || [])[0] || null,
+      // Its usual mail domain, whose favicon it is shown with when it has no icon: not one of
+      // the partners the admin team confirmed for it (`decided`, of its inputs), whose people
+      // may post most in its channels.
+      domain: withoutPartners(domains.get(slug), partners, new Set((decided || [])
+        .filter((d) => d.customer === slug && d.confirmed_at && !d.dismissed_at)
+        .map((d) => d.partner)))[0] || null,
       channels: channelsAll.length,
     },
     weeks,
@@ -916,7 +920,8 @@ export async function orgDirectory(env) {
     LEFT JOIN orgs o ON o.slug = s.slug
     WHERE s.slug != ?1 AND s.slug NOT IN (SELECT slug FROM org_merges)
     ORDER BY COALESCE(o.name, s.slug)`).bind(UNASSIGNED, activeSince()).all();
-  // Its usual mail domain, whose favicon it is shown with when it has no icon (as Customers').
-  const domains = await mailDomains(env);
+  // Its usual mail domain, whose favicon it is shown with when it has no icon (as Customers'):
+  // never one of its confirmed partners'.
+  const domains = await orgMailDomains(env);
   return (results || []).map((o) => ({ ...o, domain: (domains.get(o.slug) || [])[0] || null }));
 }

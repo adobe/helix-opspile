@@ -18,8 +18,8 @@ import {
 import { orgDomain } from './favicons.js';
 import { json } from './http.js';
 import { CLEF, threadMessages } from './label.js';
-import { facts as orgFacts } from './orgmerge.js';
-import { partnerDomainLookup } from './partners.js';
+import { facts as orgFacts, mailDomains } from './orgmerge.js';
+import { partnerDomainLookup, partnerDomains, withoutPartners } from './partners.js';
 import {
   clefRequests, dateOf, latestActive, openRequestsByPair, pairRequests, requestFor, SETTLES,
   settleRequests,
@@ -2158,6 +2158,52 @@ export async function partnersOf(env, customer) {
 /** The customers `partner` works for, confirmed or likely (see `linked`). */
 export async function customersOf(env, partner) {
   return linked(env, partner, 'partner');
+}
+
+/**
+ * The partners the admin team confirmed for each customer, of now and former ones (a former
+ * partner's people are no more the customer's): `Map<customer, Set<partner>>`, of `customers`
+ * (slugs) only when given; merged orgs left out. Their people's mail domains are not the
+ * customer's usual one (`orgMailDomains`).
+ */
+export async function confirmedPairs(env, customers = null) {
+  const only = customers ? [...new Set(customers.filter(Boolean))] : null;
+  const out = new Map();
+  if (only && !only.length) {
+    return out;
+  }
+  const where = only ? 'AND customer IN (SELECT value FROM json_each(?1))' : '';
+  const list = await rows(env, `SELECT customer, partner FROM org_partners
+    WHERE confirmed_at IS NOT NULL AND dismissed_at IS NULL
+      AND partner NOT IN (SELECT slug FROM org_merges) ${where}`, ...(only ? [JSON.stringify(only)] : []));
+  for (const r of list) {
+    if (!out.has(r.customer)) {
+      out.set(r.customer, new Set());
+    }
+    out.get(r.customer).add(r.partner);
+  }
+  return out;
+}
+
+/**
+ * The mail domains of the people outside Adobe who post in each org's threads (all orgs', or
+ * `slug`'s), most people first, as src/orgmerge.js `mailDomains`, without those of the org's
+ * confirmed partners (src/partners.js `withoutPartners`): `Map<org, [domain]>`, whose first is the
+ * org's usual mail domain, the favicon it is shown with when it has no icon.
+ */
+export async function orgMailDomains(env, slug = null) {
+  const [domains, confirmed] = await Promise.all([
+    mailDomains(env, slug),
+    confirmedPairs(env, slug ? [slug] : null),
+  ]);
+  if (!confirmed.size) {
+    return domains;
+  }
+  const partners = await partnerDomains(env);
+  for (const [org, list] of domains) {
+    domains.set(org, withoutPartners(list, partners, confirmed.get(org)));
+  }
+  return domains;
 }
 
 /**

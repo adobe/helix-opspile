@@ -499,6 +499,24 @@ export function partnerOf(domain, partners) {
 }
 
 /**
+ * An org's people's mail domains (`domains`, most people first, as src/orgmerge.js `mailDomains`
+ * has them) without those of its confirmed partners (`confirmed`, their slugs, src/orgpartners.js
+ * `confirmedPairs`), by the partner domains (`partners`, `partnerDomains`): the first is its
+ * usual mail domain, whose favicon it is shown with when it has no icon. Where a partner's people
+ * post most in a customer's channels, its domain came first, and the customer had its logo.
+ */
+export function withoutPartners(domains, partners, confirmed) {
+  const list = domains || [];
+  if (!confirmed || !confirmed.size || !partners) {
+    return list;
+  }
+  return list.filter((d) => {
+    const p = partnerOf(d, partners);
+    return !(p && p.org && confirmed.has(p.org));
+  });
+}
+
+/**
  * The customers' own mail domains: `Map<domain, { org, name }>`, from `customerMail` (found with
  * the partner domains, and kept as long) and the partner domains as they are now. A customer's is
  * the domain most of its people write from that is no partner's (`partnerOf`: a partner's people

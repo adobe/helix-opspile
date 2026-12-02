@@ -109,10 +109,24 @@ export const SYSTEM_PROMPT = 'systemprompt.md';
 export const SYSTEM_PROMPT_TYPE = 'System Prompt';
 
 /**
- * Whether a file of a knowledge base is one of its entries: what the agents and people filed,
- * not the index, the log or the system prompt. The editor ranks knowledge bases by them.
+ * The customer's icon in a customer's knowledge base (kb-org only): a picture at the root, named
+ * by its kind, at most one of them, which the inbox shows as the customer's icon (src/orgicon.js).
+ * It is no concept: the agent sets it with `customer_icon`, never with `kb_write`, and the editor
+ * shows it as a picture.
  */
-export const isEntry = (path) => path !== SYSTEM_PROMPT && !RESERVED.has(String(path).split('/').pop());
+export const ICON_FILES = {
+  png: 'icon.png', jpeg: 'icon.jpg', webp: 'icon.webp', gif: 'icon.gif',
+};
+/** Whether `path` is the customer's icon (`ICON_FILES`). */
+export const isIcon = (path) => Object.values(ICON_FILES).includes(String(path));
+
+/**
+ * Whether a file of a knowledge base is one of its entries: what the agents and people filed,
+ * not the index, the log, the system prompt or the customer's icon. The editor ranks knowledge
+ * bases by them, and a merge copies them (src/orgmerge.js).
+ */
+export const isEntry = (path) => path !== SYSTEM_PROMPT && !isIcon(path)
+  && !RESERVED.has(String(path).split('/').pop());
 
 /** A system prompt with frontmatter, as a concept; text without frontmatter gets some. */
 export function asSystemPrompt(content, title = 'Agent instructions') {

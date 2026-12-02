@@ -62,7 +62,7 @@ import {
 } from './fileview.js';
 import { isSharePointUrl, keptTeamsFile } from './teamsfiles.js';
 import { mentionedPeople, profiles, relationOf } from './profiles.js';
-import { partnerDomains } from './partners.js';
+import { partnerDomains, withoutPartners } from './partners.js';
 import { channelLinks, channelRefs, nameChannelIds } from './channelrefs.js';
 import { slackMessageLinks } from './slacklinks.js';
 import { json, text } from './http.js';
@@ -103,7 +103,8 @@ import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
 import { teamVendors } from './vendors.js';
 import { orgDirectory, orgProfile } from './orgprofile.js';
-import { orgPartnerLinks } from './orgpartners.js';
+import { confirmedPairs, orgPartnerLinks } from './orgpartners.js';
+import { orgIconResponse } from './orgicon.js';
 import { notifyRoom } from './notify.js';
 import {
   aboutThreads, dismissAbout, dismissLink, entryLinks, linkedOrgsOf,
@@ -183,8 +184,9 @@ export function accountAuthor(env, author, account) {
 }
 
 /**
- * People in each thread, in order of first post (up to five), and the customer's mail
- * domain (the most common domain among non-staff authors). Emails stay on the server.
+ * People in each thread, in order of first post (up to five), and the mail domains of those not
+ * at Adobe, the most common first (`domains`), whose first that is no partner's of the thread's
+ * customer is its customer's mail domain (`threadPeople`). Emails stay on the server.
  */
 async function participants(env, keys) {
   const { results } = await env.DB.prepare(`SELECT m.thread, m.author, MAX(m.staff) AS staff,
@@ -218,8 +220,22 @@ async function participants(env, keys) {
   return new Map([...by].map(([key, t]) => [key, {
     participants: t.people,
     staffPosted: t.staff,
-    customerDomain: [...t.domains].sort((a, b) => b[1] - a[1])[0]?.[0] || null,
+    domains: [...t.domains].sort((a, b) => b[1] - a[1]).map(([d]) => d),
   }]));
+}
+
+/**
+ * A thread's people as its row has them (`participants`'s), with its customer's mail domain,
+ * whose favicon the customer has without an icon: the most common one of its people not at Adobe
+ * that is no domain of the customer's confirmed partners (`confirmed`, src/orgpartners.js), whose
+ * people may be most of who posts in its channels (src/partners.js `withoutPartners`).
+ */
+function threadPeople(people, partners, confirmed) {
+  if (!people) {
+    return { participants: [], staffPosted: false, customerDomain: null };
+  }
+  const { domains, ...rest } = people;
+  return { ...rest, customerDomain: withoutPartners(domains, partners, confirmed)[0] || null };
 }
 
 /**
@@ -676,7 +692,7 @@ export async function inbox(env, me, team, {
   const [
     { results: marks }, { results: mentions }, { results: labels }, people, { results: rx },
     { results: posted }, { results: named }, resolved, signals, { results: names },
-    drafts, { results: teamRows }, teamMembers, orgs, partners,
+    drafts, { results: teamRows }, teamMembers, orgs, partners, confirmed,
     { results: techRows }, stacks, techVocab, elsewhere, { yours, own },
     unseen, agentLabels, standing,
   ] = await Promise.all([
@@ -724,6 +740,8 @@ export async function inbox(env, me, team, {
     membersP,
     orgsOf(env, threads.map((t) => t.org)),
     partnerDomains(env),
+    // The partners confirmed for the threads' customers: their domains are no customer's.
+    confirmedPairs(env, threads.map((t) => t.org)),
     // What each thread shows (thread_tech, its own label), for the tech facet.
     env.DB.prepare(`SELECT thread, tech, p FROM thread_tech
       WHERE thread IN (SELECT value FROM json_each(?)) AND p >= ? ORDER BY p DESC`)
@@ -804,8 +822,7 @@ export async function inbox(env, me, team, {
           ...orgFields(orgs, t.org),
           title: (label && label.title) || t.title,
           label,
-          ...(people.get(t.thread)
-            || { participants: [], staffPosted: false, customerDomain: null }),
+          ...threadPeople(people.get(t.thread), partners, confirmed.get(t.org)),
           reactions: rxBy.get(t.thread) || [],
           tech: techBy.get(t.thread) || [],
           posters: postersBy.get(t.thread) || [],
@@ -1887,6 +1904,12 @@ async function route(request, env, url, {
       console.warn(JSON.stringify({ route: 'bots', icon: 'failed', error: e.message }));
       return json({ error: 'no icon' }, 404);
     });
+  }
+  // A customer's icon, as its knowledge base keeps it (src/orgicon.js): its `orgs.icon` is this
+  // address. For anyone signed in to the inbox, as every page shows the customer's icon.
+  const icon = /^\/api\/org-icon\/([a-z0-9-]{1,63})\/([0-9a-f]{40})$/.exec(url.pathname);
+  if (icon && request.method === 'GET') {
+    return orgIconResponse(env, icon[1], icon[2], { request, waitUntil });
   }
   // What the customer portal keeps and the inbox shows: a picture someone uploaded there, a
   // customer's logo (src/portalsource.js). For anyone signed in to the inbox.

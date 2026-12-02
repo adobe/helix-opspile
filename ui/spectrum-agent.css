@@ -48,6 +48,9 @@
 :where(.agent) .note.ok { color: var(--green); }
 /* The text field, CodeMirror (src/ui-editor.js), fills what the bar and the note leave. */
 :where(.agent) .text { flex: 1; min-height: 0; display: flex; }
+/* The customer's icon (icon.png and its kin): the picture, at a tile's size, in place of the text. */
+:where(.agent) .picture { display: flex; align-items: flex-start; }
+:where(.agent) .kbicon { width: var(--spectrum-spacing-1000); height: var(--spectrum-spacing-1000); object-fit: contain; }
 :where(.agent) .foot { display: flex; gap: var(--spectrum-spacing-100); align-items: center; padding: var(--spectrum-spacing-100) var(--spectrum-spacing-200); border-top: var(--spectrum-border-width-100) solid var(--line); }
 :where(.agent) .foot input { flex: 1; }
 :where(.agent) .log { padding: var(--spectrum-spacing-75) var(--spectrum-spacing-200) var(--spectrum-spacing-200); }
@@ -459,6 +462,15 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 
 /* The foot: Delete, a negative Button (ui/spectrum.css), at the end. */
 .spectrum .agent #editor .foot { padding: var(--spectrum-spacing-200) var(--spectrum-spacing-300); border-top: 0; }
+
+/* The customer's icon: on layer 1, rounded, as read-only text is, the picture's corners too. */
+.spectrum .agent #editor .picture {
+  margin: 0 var(--spectrum-spacing-300);
+  padding: var(--spectrum-spacing-300);
+  background: var(--spectrum-background-layer-1-color);
+  border-radius: var(--s2-radius);
+}
+.spectrum .agent #editor .kbicon { border-radius: var(--spectrum-corner-radius-75); }
 
 /* The history: a list of commits, divided, the hash and who in the code font's detail. */
 .spectrum .agent #editor .log { padding: 0 var(--spectrum-spacing-300) var(--spectrum-spacing-300); }
