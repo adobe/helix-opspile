@@ -259,3 +259,58 @@ export function readMarkdown(src, { tables = true, tasks = true, disable = [] } 
     ],
   });
 }
+
+/**
+ * The text nodes of a tree, where its soft line breaks and dollar signs are, each with whether
+ * it is a web address written as it is (`https://…` or `<https://…>`, a link whose source does
+ * not start with `[`): its text is the address, in which a backslash would be part of it.
+ */
+const textNodes = (node, src, address = false) => {
+  if (node.type === 'text') {
+    return [{ node, address }];
+  }
+  const own = node.type === 'link' && node.position
+    && src[node.position.start.offset] !== '[';
+  return (node.children || []).flatMap((c) => textNodes(c, src, address || own));
+};
+
+/** Whether the character at `i` is escaped: an odd number of backslashes before it. */
+const escaped = (text, i) => {
+  let n = 0;
+  while (text[i - 1 - n] === '\\') {
+    n += 1;
+  }
+  return n % 2 === 1;
+};
+
+/**
+ * `src` for a renderer that follows CommonMark and reads `$…$` as math, as Teams' extended
+ * markdown does (src/teamsbot.js), so that it shows what the inbox shows: each line break inside
+ * a paragraph (a soft break, which CommonMark joins into a space) is made a hard one, `\` at
+ * the end of the line, and each `$` of the text is escaped, so `$5 and $10` stays money. Code,
+ * HTML, web addresses and everything else stay as they are; all of it is found in the tree,
+ * not by looking at lines.
+ */
+export function commonMarkText(src) {
+  const text = String(src || '');
+  const at = [];
+  for (const { node, address } of textNodes(readMarkdown(text), text)) {
+    const { start, end } = node.position || {};
+    if (start && end && /[\n$]/.test(node.value)) {
+      for (let i = start.offset; i < end.offset; i += 1) {
+        if (text[i] === '\n') {
+          at.push(text[i - 1] === '\r' ? i - 1 : i);
+        } else if (text[i] === '$' && !address && !escaped(text, i)) {
+          at.push(i);
+        }
+      }
+    }
+  }
+  let out = '';
+  let last = 0;
+  for (const i of at.sort((a, b) => a - b)) {
+    out += `${text.slice(last, i)}\\`;
+    last = i;
+  }
+  return out + text.slice(last);
+}

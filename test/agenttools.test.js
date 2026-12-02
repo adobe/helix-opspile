@@ -428,7 +428,7 @@ describe('posting as the opspile app', () => {
       'POST graph.microsoft.com/v1.0/teams/G1/installedApps',
       'POST smba.trafficmanager.net/teams/v3/conversations/19:abc@thread.tacv2;messageid=1792584000000/activities',
     ]);
-    assert.deepEqual(sent[0].body, { type: 'message', text: 'Purges take **5 minutes**.', textFormat: 'markdown' });
+    assert.deepEqual(sent[0].body, { type: 'message', text: 'Purges take **5 minutes**.', textFormat: 'extendedmarkdown' });
   });
 
   it('cannot post to Teams without the bot, nor too much', async () => {

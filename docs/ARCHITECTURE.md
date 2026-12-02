@@ -3773,7 +3773,12 @@ Bot with the Teams channel, and packaged as a notification-only Teams app in the
 (`TEAMS_APP_ID`). A post replies in the channel thread (`<channel id>;messageid=<root id>`)
 with a Bot Framework token of the app; when the bot is not in the team yet, opspile installs
 the app there through Graph (`TeamsAppInstallation.ReadWriteSelfForTeam.All`, which lets the
-app install only itself) and posts again. Its messaging endpoint (`/teams/bot`) answers every
+app install only itself) and posts again. Its text goes as Teams' extended markdown
+(`textFormat: extendedmarkdown`), which shows tables, code fences, task lists and headings, where
+the default shows their pipes and backticks; its only HTML is `<at>`, the mentions. It follows
+CommonMark, which joins the lines of a paragraph, and reads `$…$` as math, so each new line is
+sent as a line break and each `$` escaped (`commonMarkText`, src/mdast.js), as the inbox shows
+them. Its messaging endpoint (`/teams/bot`) answers every
 activity and keeps nothing: opspile reads Teams through Graph. A platform whose bot is not set
 up does not get the tool. The prompt asks the agent
 to post only what the team would send as it is, and to keep anything uncertain or sensitive in
