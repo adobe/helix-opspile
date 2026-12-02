@@ -21,7 +21,7 @@ import {
 import { api, personById } from '../src/api.js';
 import { mcp } from '../src/mcp.js';
 import { oauth } from '../src/oauth.js';
-import { d1 } from './d1.js';
+import { d1, overloadOnce } from './d1.js';
 import { quiet } from './fakes.js';
 
 // The MCP server here is opspile's own `/mcp`, with its own OAuth: opspile connecting to itself.
@@ -313,6 +313,83 @@ describe('MCP servers that sign in with OAuth', () => {
     };
     await freshToken(current, server.id, { fetch: during(steal) });
     assert.equal(row(server.id).oauth_lock, theirs);
+  });
+
+  // docs/models/OAuthGrant.tla: the traces of OAuthGrantBrokenRetry, OAuthGrantBrokenForget and
+  // OAuthGrantBrokenTimeout, against the code.
+  const expire = (id) => current.DB.sqlite.prepare(`UPDATE mcp_servers
+    SET oauth_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`).run(id);
+  const tokens = () => current.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM oauth_tokens').get().n;
+
+  it('keeps the refresh token the server rotated when D1 turns its write away once', async () => {
+    const { server } = await connected();
+    expire(server.id);
+    const undo = overloadOnce(current.DB, /SET oauth = \?,\s+oauth_expires_at = \?/);
+    const got = await freshToken(current, server.id).finally(() => assert.ok(undo(), 'turned away'));
+    assert.ok(got.token);
+    // The refresh token the server rotated to is the one kept: the next refresh works.
+    expire(server.id);
+    seen = [];
+    assert.ok((await freshToken(current, server.id)).token);
+    assert.deepEqual(seen, ['refresh_token']);
+    assert.equal(row(server.id).oauth_error, null);
+  });
+
+  it('revokes what a refresh stored while the grant was being disconnected', async () => {
+    const { server } = await connected();
+    expire(server.id);
+    // The refresh lands while disconnect revokes, before it forgets.
+    let refreshed = null;
+    globalThis.fetch = async (input, init) => {
+      if (!refreshed && new URL(String(input.url || input)).pathname === '/oauth/revoke') {
+        refreshed = await freshToken(current, server.id, { fetch: worker }).catch((e) => e);
+      }
+      return worker(input, init);
+    };
+    try {
+      const gone = await call(admin, 'POST', '/api/kb/mcp/oauth/disconnect', { id: server.id });
+      assert.equal(gone.body.server.oauth.connected, false);
+    } finally {
+      globalThis.fetch = worker;
+    }
+    assert.ok(refreshed);
+    assert.equal(tokens(), 0, 'nothing outlives the grant');
+  });
+
+  it('revokes what a refresh stored while the grant was being reset', async () => {
+    const { server } = await connected();
+    expire(server.id);
+    let refreshed = null;
+    globalThis.fetch = async (input, init) => {
+      if (!refreshed && new URL(String(input.url || input)).pathname === '/oauth/revoke') {
+        refreshed = await freshToken(current, server.id, { fetch: worker }).catch((e) => e);
+      }
+      return worker(input, init);
+    };
+    try {
+      const scoped = await call(admin, 'PUT', '/api/kb/mcp', { id: server.id, oauth: { scope: 'other' } });
+      assert.equal(scoped.body.server.oauth.connected, false);
+    } finally {
+      globalThis.fetch = worker;
+    }
+    assert.ok(refreshed);
+    assert.equal(tokens(), 0, 'nothing outlives the grant');
+  });
+
+  it('gives a refresh up before its lease runs out', async () => {
+    const { server } = await connected();
+    expire(server.id);
+    const signals = [];
+    await freshToken(current, server.id, {
+      fetch: (input, init) => {
+        if (new URL(String(input.url || input)).pathname === '/oauth/token') {
+          signals.push(init && init.signal);
+        }
+        return worker(input, init);
+      },
+    });
+    assert.equal(signals.length, 1);
+    assert.ok(signals[0] instanceof AbortSignal, 'the token request times out');
   });
 
   it('says in one word where a grant stands', () => {

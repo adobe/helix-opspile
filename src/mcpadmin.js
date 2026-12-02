@@ -291,11 +291,22 @@ async function fieldsFrom(env, body, current) {
   return { fields: f };
 }
 
-/** Forgets the grant of server `id` (its configuration stays in `oauth`, sealed). */
+/**
+ * Forgets the grant of server `id` (its configuration stays in `oauth`, sealed), and revokes it
+ * where the server can: the grant the write replaced, read in the same batch, since a refresh
+ * may have stored another refresh token meanwhile.
+ */
 async function resetOauth(env, id, sealed) {
-  await env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
+  const [before] = await env.DB.batch([
+    env.DB.prepare('SELECT oauth, oauth_by FROM mcp_servers WHERE id = ?').bind(Number(id)),
+    env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
       oauth_expires_at = NULL, oauth_refreshed_at = NULL, oauth_error = NULL, oauth_lock = NULL,
-      oauth_pending = NULL, oauth_state = NULL WHERE id = ?`).bind(sealed, Number(id)).run();
+      oauth_pending = NULL, oauth_state = NULL WHERE id = ?`).bind(sealed, Number(id)),
+  ]);
+  const was = before.results && before.results[0];
+  if (was && was.oauth_by) {
+    await revokeGrant(env, was);
+  }
 }
 
 const connected = (row) => row.auth !== 'oauth' || grantState(row) === 'connected';
@@ -827,10 +838,7 @@ async function update(env, me, body) {
     current.id,
   ).run();
   if (fields.oauthReset) {
-    // The grant is of no use any more: revoked where the server can, then forgotten.
-    if (current.auth === 'oauth' && current.oauth_by) {
-      await revokeGrant(env, current);
-    }
+    // The grant is of no use any more: forgotten, then revoked where the server can.
     await resetOauth(env, current.id, fields.oauth);
   }
   // Turning a server on or off, or a new URL or credentials, is worth checking again.

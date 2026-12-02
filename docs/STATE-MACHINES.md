@@ -958,15 +958,23 @@ switches.
 
 **MCP OAuth grant.** none → signing in → connected → rejected (`grantState` in
 `src/agent/mcpoauth.js`, from the `oauth_*` columns). One refresh at a time, under the `oauth_lock`
-lease, which gives back only its own lease. Disconnecting and signing in do not wait for it, so a
-refresh writes only over the sealed grant it started from. One that lost revokes what it got, unless
-the grant is still the same one.
+lease, which gives back only its own lease, and gives the server up within it (10 s). Disconnecting
+and signing in do not wait for it, so a refresh writes only over the sealed grant it started from.
+One that lost revokes what it got, unless the grant is still the same one. What the server gave a
+refresh is all there is of the grant once it rotates refresh tokens, so a write D1 fails is asked
+again (`insist`), twice. Disconnecting, or a change that forgets the grant (`resetOauth` in
+src/mcpadmin.js), forgets first and then revokes what its write replaced, read in the same batch:
+a refresh may have stored another refresh token since. The model is
+[OAuthGrant.tla](models/OAuthGrant.tla), for both grants.
 
 **FluffyJaws grant.** none → signing in → connected → rejected → signing in → connected
 (`grantState` in `src/agent/fluffyjaws.js`, from the row of `mcp_global_grants`). The same rules as
 the MCP OAuth grant: one refresh at a time under `refresh_lock`, a refresh writes only over the
 sealed tokens it started from, and one that lost revokes what it got unless the grant is the same.
-Connecting again revokes the grant before once the new one is kept; disconnecting deletes the row.
+Connecting again revokes the grant before once the new one is kept (the one its write replaced, read
+in the same batch), and revokes the new one when the row is gone; disconnecting deletes the row and
+revokes what it deleted (`RETURNING`). Modelled with the MCP OAuth grant in
+[OAuthGrant.tla](models/OAuthGrant.tla) (`OAuthGrantFluffy.cfg`).
 
 **Computer secret.** none → set → changed → deleted (a row in `agent_secrets`,
 `src/secretadmin.js`). Not stored anywhere else: the shell has only a placeholder, and the gateway

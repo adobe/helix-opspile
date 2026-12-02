@@ -20,7 +20,7 @@ import { refreshGlobalTools } from '../src/mcpadmin.js';
 import { AgentMcp } from '../src/agent/mcp.js';
 import { serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
 import { FLUFFYJAWS_MCP_URL, forgetFluffyjaws, freshGrantToken } from '../src/agent/fluffyjaws.js';
-import { d1 } from './d1.js';
+import { d1, overloadOnce } from './d1.js';
 import { fakeMcpServers } from './mcp-server.js';
 
 // FluffyJaws' MCP server and its Okta authorization server, in memory. Made-up people, teams,
@@ -414,6 +414,84 @@ describe('the global FluffyJaws server in thread agents', () => {
     assert.equal(off.body.global.fluffyjaws.connected, false);
     assert.equal(off.body.global.fluffyjaws.actsAs, null);
     assert.equal(await serverWithHeaders(e, 'global:fluffyjaws'), null);
+  });
+
+  // docs/models/OAuthGrant.tla: the traces of OAuthGrantBrokenRetry, OAuthGrantBrokenForgetFluffy
+  // and OAuthGrantBrokenNoRow, against the code.
+  const soon = (e) => e.DB.sqlite.prepare('UPDATE mcp_global_grants SET expires_at = ?')
+    .run(new Date(Date.now() + 60_000).toISOString());
+
+  /** Runs `meanwhile` once, just before the first request to Okta that `when` picks. */
+  async function interleaved(when, meanwhile, run) {
+    const fetching = globalThis.fetch;
+    let done = null;
+    globalThis.fetch = async (input, init) => {
+      if (!done && await when(new Request(input, init))) {
+        done = await meanwhile().catch((e) => e);
+      }
+      return fetching(input, init);
+    };
+    try {
+      await run();
+    } finally {
+      globalThis.fetch = fetching;
+    }
+    assert.ok(done, 'it ran meanwhile');
+  }
+
+  it('keeps the refresh token Okta rotated when D1 turns its write away once', async () => {
+    const e = env();
+    await connect(e);
+    soon(e);
+    const undo = overloadOnce(e.DB, /SET tokens = \?,\s+expires_at = \?/);
+    const got = await freshGrantToken(e).finally(() => assert.ok(undo(), 'turned away'));
+    assert.equal(got.token, 'made-up-access-2');
+    soon(e);
+    assert.equal((await freshGrantToken(e)).token, 'made-up-access-3', 'the rotated one was kept');
+    assert.deepEqual(OKTA.grants, ['authorization_code', 'refresh_token', 'refresh_token']);
+  });
+
+  it('revokes what a refresh stored while it was being disconnected', async () => {
+    const e = env();
+    await connect(e);
+    soon(e);
+    await interleaved((r) => r.url.endsWith('/v1/revoke'), () => freshGrantToken(e), async () => {
+      const off = await call(e, admin, 'POST', '/api/kb/mcp/global/disconnect', { server: 'fluffyjaws' });
+      assert.equal(off.status, 200);
+    });
+    assert.deepEqual([...OKTA.refresh], [], 'nothing outlives the grant');
+  });
+
+  it('revokes what a refresh stored while someone connected again', async () => {
+    const e = env();
+    await connect(e);
+    soon(e);
+    const code = async (r) => r.url.endsWith('/v1/token')
+      && new URLSearchParams(await r.clone().text()).get('grant_type') === 'authorization_code';
+    await interleaved(code, () => freshGrantToken(e), async () => {
+      const again = await connect(e, otherAdmin);
+      assert.equal(again.status, 302);
+    });
+    // Okta issued the first grant (1), its refresh (2), the new grant (3): only 3 is left.
+    assert.deepEqual([...OKTA.refresh], ['made-up-refresh-3'], 'nothing outlives the grant');
+  });
+
+  it('revokes a grant made while it was being disconnected', async () => {
+    const e = env();
+    await connect(e);
+    const code = async (r) => r.url.endsWith('/v1/token')
+      && new URLSearchParams(await r.clone().text()).get('grant_type') === 'authorization_code';
+    let back;
+    await interleaved(code, async () => {
+      const off = await call(e, admin, 'POST', '/api/kb/mcp/global/disconnect', { server: 'fluffyjaws' });
+      assert.equal(off.status, 200);
+      return off;
+    }, async () => {
+      back = await connect(e, otherAdmin);
+    });
+    assert.match(new URL(back.location, ORIGIN).searchParams.get('mcp_error'), /disconnected meanwhile/);
+    assert.deepEqual([...OKTA.refresh], [], 'nothing outlives the grant');
+    assert.equal((await fluffyOf(e)).fluffyjaws.connected, false);
   });
 
   it('is checked by the cron once a day, which keeps the refresh token in use', async () => {
