@@ -45,7 +45,6 @@ import {
 } from './orgpartners.js';
 import { closePartnerRequest, openPartnerCount, requestPartner } from './partnerrequests.js';
 import { openGithubCount } from './githubrequests.js';
-import { forgetOrgProfiles } from './orgprofile.js';
 import {
   claimRequest, closeRequest, createRequest, getRequest, listRequests, openCount, outcomeOf,
   recordOutcome,
@@ -2336,20 +2335,15 @@ async function adminRoute(request, env, url, me) {
       : orgDuplicates(env, me, { pair: q('pair'), fresh: Boolean(q('fresh')) });
     case 'POST org-duplicates/dismiss': return dismissPair(env, me, body);
     // Which customers each partner works for (src/orgpartners.js).
-    case 'GET org-partners': return orgPartners(env, me, { pair: q('pair'), fresh: Boolean(q('fresh')) });
+    case 'GET org-partners': return orgPartners(env, me, {
+      pair: q('pair'), fresh: Boolean(q('fresh')), live: Boolean(q('live')),
+    });
     case 'GET org-partners/evidence': return pairThreads(env, me, { pair: q('pair') });
-    // Both orgs' pages say so at once, in this isolate (src/orgprofile.js).
+    // Both orgs' pages count again: a decision is in their inputs (src/orgprofile.js `orgInputs`).
     case 'POST org-partners/confirm':
-    case 'POST org-partners/dismiss': {
-      const res = await decidePartner(env, me, body, route.endsWith('confirm') ? 'confirm' : 'dismiss');
-      forgetOrgProfiles(String(body.customer || ''), String(body.partner || ''));
-      return res;
-    }
-    case 'POST org-partners/end': {
-      const res = await endPartner(env, me, body);
-      forgetOrgProfiles(String(body.customer || ''), String(body.partner || ''));
-      return res;
-    }
+    case 'POST org-partners/dismiss':
+      return decidePartner(env, me, body, route.endsWith('confirm') ? 'confirm' : 'dismiss');
+    case 'POST org-partners/end': return endPartner(env, me, body);
     // Asking the admin team to decide a pair, in its inbox (src/partnerrequests.js).
     case 'POST org-partner-requests': return requestPartner(env, me, body);
     case 'DELETE org-partner-requests': return closePartnerRequest(env, me, body, 'withdrawn');
