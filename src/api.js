@@ -83,7 +83,9 @@ import {
   cleanQuery, find, MAX_RESULTS, queryVector, terms, withSnippets,
 } from './search.js';
 import { entityHits, findEntity, parseEntity } from './searchentity.js';
-import { MAX_AGE as NAMES_MAX_AGE, searchNames } from './searchnames.js';
+import {
+  EMPTY_MAX_AGE as NAMES_EMPTY_MAX_AGE, MAX_AGE as NAMES_MAX_AGE, searchNames,
+} from './searchnames.js';
 import { findKnowledge } from './kbsearch.js';
 import { Timing, withTiming } from './timing.js';
 import {
@@ -1791,10 +1793,10 @@ async function route(request, env, url, {
     if (!internal(env, me)) {
       return json({ error: 'the names are for Adobe\'s people' }, 403);
     }
-    const { body, etag } = await searchNames(env, { waitUntil });
+    const { body, etag, empty } = await searchNames(env);
     const headers = {
       etag,
-      'cache-control': `private, max-age=${NAMES_MAX_AGE}`,
+      'cache-control': `private, max-age=${empty ? NAMES_EMPTY_MAX_AGE : NAMES_MAX_AGE}`,
     };
     if (request.headers.get('if-none-match') === etag) {
       return new Response(null, { status: 304, headers });

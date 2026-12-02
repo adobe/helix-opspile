@@ -1010,13 +1010,15 @@ it; two cron runs at once both write a row, and the newer is
 used.
 
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
-`CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The cron builds
-them once they are STALE_MS old or missing; a failed build writes nothing and the last ones stay.
-`GET /api/search/names` reads them from R2, never D1, and an isolate keeps what it read KEEP_MS, so
-a new build reaches the page within KEEP_MS and the browser's MAX_AGE; only a request that finds
-no object builds them, and writes them behind its answer (two such at once both write the same).
-Its ETag is the build's `at`. The page (`ui/searchnames.js`) keeps the ones it got, and asks again
-ten minutes on, answering with the last ones meanwhile. Nothing forgets them early: a new customer,
+`CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
+cron builds them, in the runs that are not also a twenty-minute one's (`offPeak`), once they are
+STALE_MS old or missing; a failed build (D1 overloaded) writes nothing, the last ones stay, and the
+next such run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
+and an isolate keeps what it read KEEP_MS, so a new build reaches the page within KEEP_MS and the
+browser's MAX_AGE. No request builds them: before the first build it answers none, for
+EMPTY_MAX_AGE, and keeps nothing. Its ETag is the build's `at`. The page (`ui/searchnames.js`) keeps
+the ones it got, and asks again ten minutes on (a minute while it got none), answering with the
+last ones meanwhile. Nothing forgets them early: a new customer,
 channel or person is suggested within the hour.
 
 **Trend topics.** none → assigned → stale → assigned again (`trend_threads`, `src/trends.js`).

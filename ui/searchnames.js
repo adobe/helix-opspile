@@ -18,7 +18,7 @@
  * for its threads (GET /api/search `in=`), from D1's indexes alone.
  *
  * - `load(get)`: the names, prepared to be matched, or null when they cannot be had (asked again
- *   once they are AGAIN_MS old, the last ones answered meanwhile);
+ *   once they are AGAIN_MS old, EMPTY_MS while there are none, the last ones answered meanwhile);
  * - `match(names, q, { scope })`: those that what is typed names, best first, at most MAX: each
  *   word typed is the start of a word of the name ("acm co" finds "ACME Corp"), or the name has
  *   it, spaces and punctuation aside ("acmecorp"), the names of the inboxes of `scope` (team
@@ -29,6 +29,8 @@ globalThis.SearchNames = (() => {
   const MAX = 8;
   /** The names are asked for again after this long (the Worker's own are an hour old at most). */
   const AGAIN_MS = 10 * 60 * 1000;
+  /** Or after this long while there are none (before the Worker's first build). */
+  const EMPTY_MS = 60 * 1000;
   /** What a kind adds, all else being equal: a customer before its channel, people last. */
   const KIND = {
     org: 6, channel: 3, person: 4, account: 0,
@@ -63,7 +65,8 @@ globalThis.SearchNames = (() => {
   let asked = null; // { at, promise, last }
   /** The names (`prepare`d), asked for once and again after AGAIN_MS; null when they fail. */
   function load(get, now = Date.now()) {
-    if (asked && now - asked.at < AGAIN_MS) return asked.promise;
+    const wait = asked?.last && !asked.last.names.length ? EMPTY_MS : AGAIN_MS;
+    if (asked && now - asked.at < wait) return asked.promise;
     const was = asked;
     const promise = get('/api/search/names').then(prepare).catch(() => was?.last || null);
     asked = { at: now, promise, last: was?.last || null };

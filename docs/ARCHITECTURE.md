@@ -1678,11 +1678,12 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   start of each word typed (or the name without its spaces), without case or accents, those of
   the inboxes on screen first, then the busiest. The page asks for them once
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
-  type. The Worker never reads D1 for them either: the cron builds them at most once an hour
-  ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages, about a
-  second of D1) and writes them to pile 2's read cache (`snapshots/search-names.json`, beside the
-  folder snapshots), which an isolate keeps five minutes; a deployment's first request before the
-  cron's first build builds them itself. Names, numbers and team slugs only: no mail address, for
+  type. The Worker never reads D1 for them in a request either: the cron builds them at most once
+  an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,
+  about a second of D1), in a five-minute run between the twenty-minute ones (whose many jobs at
+  once can overload D1), and writes them to pile 2's read cache (`snapshots/search-names.json`,
+  beside the folder snapshots), which an isolate keeps five minutes. Before the first build the
+  answer is no names, which the page asks for again a minute on. Names, numbers and team slugs only: no mail address, for
   every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
   searches for its threads instead of the words (`in=org:<slug>`, `channel:<key>`,
   `person:<id>`, `account:<author key>`, kept in the address beside `q`): the threads of the

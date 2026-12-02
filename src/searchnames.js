@@ -20,11 +20,11 @@ import { sharesByChannel } from './shares.js';
  * customer, partner and vendor, channel and person the inbox has threads of, so that what is
  * typed in the search box finds them in the page, at once, without asking the Worker.
  *
- * The cron builds them at most once every STALE_MS (`sweepSearchNames`) and writes them to pile
- * 2's read cache, beside the folder snapshots (`NAMES_KEY`). `GET /api/search/names` answers
- * from there, kept KEEP_MS in the isolate, and the browser keeps the answer for a while
- * (`MAX_AGE`): a page that asks reads no D1, and typing asks nothing at all. Only a new
- * deployment's first request before the cron built them builds them itself.
+ * The cron builds them at most once every STALE_MS (`sweepSearchNames`), in a five-minute run that
+ * does little else, and writes them to pile 2's read cache, beside the folder snapshots
+ * (`NAMES_KEY`). `GET /api/search/names` answers from there, kept KEEP_MS in the isolate, and the
+ * browser keeps the answer for a while (`MAX_AGE`): a page that asks reads no D1, and typing asks
+ * nothing at all. Before the first build it answers no names, for a minute (`EMPTY_MAX_AGE`).
  *
  * Names, numbers and team slugs only: no mail address, no message text. Every internal user may
  * read them, as they may read the Customers and Teams pages, which show the same names.
@@ -46,6 +46,8 @@ export const STALE_MS = 60 * 60 * 1000;
 export const KEEP_MS = 5 * 60 * 1000;
 /** And the browser asks again after this long (seconds). */
 export const MAX_AGE = 10 * 60;
+/** Or, while there are none yet, after this long (seconds). */
+export const EMPTY_MAX_AGE = 60;
 export const VERSION = 1;
 
 const day = (at) => (at ? String(at).slice(0, 10) : null);
@@ -275,7 +277,17 @@ async function writeNames(env, names) {
   return body;
 }
 
-/** The cron: the names again once they are STALE_MS old (or missing). */
+/**
+ * Whether a five-minute cron run is not also a twenty-minute one's (both fire at :00, :20, :40),
+ * by its scheduled time.
+ */
+export const offPeak = (controller) => new Date(controller?.scheduledTime || Date.now())
+  .getUTCMinutes() % 20 !== 0;
+
+/**
+ * The cron: the names again once they are STALE_MS old (or missing). The five-minute one runs it
+ * between the twenty-minute runs, whose many jobs at once can overload D1 (src/index.js).
+ */
 export async function sweepSearchNames(env, now = Date.now()) {
   if (!env.CHANNELS) {
     return { skipped: 'no bucket' };
@@ -293,34 +305,28 @@ export async function sweepSearchNames(env, now = Date.now()) {
 // What the isolate read: one bucket per Worker, whose binding each request wraps anew (COGS).
 let kept = null; // { read, body, etag }
 
+/** What the page gets before the cron's first build: no names, asked for again soon. */
+const NONE = JSON.stringify({
+  v: VERSION, at: null, teams: [], names: [],
+});
+
 /**
- * The names as `GET /api/search/names` sends them: `{ body, etag }`, the JSON as R2 has it, kept
- * KEEP_MS by the isolate. Before the cron's first build, built here, and written for the rest.
+ * The names as `GET /api/search/names` sends them: `{ body, etag, empty }`, the JSON as R2 has
+ * it, kept KEEP_MS by the isolate. Never built here, in a request: before the cron's first build
+ * there are none (`empty`), and every isolate that asked would otherwise scan D1 at once.
  */
-export async function searchNames(env, { now = Date.now(), waitUntil } = {}) {
+export async function searchNames(env, { now = Date.now() } = {}) {
   if (kept && now - kept.read < KEEP_MS) {
     return kept;
   }
   const obj = await env.CHANNELS.get(NAMES_KEY);
-  let body;
-  let at;
-  if (obj) {
-    body = await obj.text();
-    at = obj.customMetadata?.at || '';
-  } else {
-    const names = await buildNames(env, now);
-    body = JSON.stringify(names);
-    at = names.at;
-    const put = writeNames(env, names).catch((e) => console.log(JSON.stringify({
-      route: 'search-names', error: `write failed: ${e.message}`,
-    })));
-    if (waitUntil) {
-      waitUntil(put);
-    } else {
-      await put;
-    }
+  if (!obj) {
+    return { body: NONE, etag: '"names-none"', empty: true };
   }
-  kept = { read: now, body, etag: `"names-${Date.parse(at) || now}"` };
+  const at = obj.customMetadata?.at || '';
+  kept = {
+    read: now, body: await obj.text(), etag: `"names-${Date.parse(at) || now}"`, empty: false,
+  };
   return kept;
 }
 

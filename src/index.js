@@ -62,7 +62,7 @@ import { teamsBot } from './teamsbot.js';
 import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
 import { sweepTopicMap } from './topicmap.js';
-import { sweepSearchNames } from './searchnames.js';
+import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepTrends } from './trends.js';
 import { sweepPreviews } from './previews.js';
 import { sweepExports } from './clickhouse.js';
@@ -287,17 +287,27 @@ const handlers = {
  * picks older than RANK_EVENTS_DAYS (src/rankevents.js) and the proposals kept for an Undo of a
  * discarded draft past its time (src/draftevents.js), and enqueue the threads whose klickhaus rows
  * are behind; file the agents' feedback GitHub did not take yet (src/agent/feedback.js); fit the
- * expert finder's mention model once a day, the search box's names once an hour
- * (src/searchnames.js) and the Topics page's map once a week; and roll up what the days used,
- * for COGS.
+ * expert finder's mention model once a day and the Topics page's map once a week; and roll up
+ * what the days used, for COGS. The five-minute runs between them build the search box's names
+ * once an hour (src/searchnames.js).
  */
-  // The five-minute cron (`WATCH_CRON`) polls only what thread agents watch on GitHub.
+  // The five-minute cron (`WATCH_CRON`) polls what thread agents watch on GitHub, and between the
+  // twenty-minute runs builds the search box's names.
   async scheduled(controller, env, ctx) {
-    // Every five minutes: the GitHub items thread agents watch (src/agent/watches.js), alone.
+    // Every five minutes: the GitHub items thread agents watch (src/agent/watches.js).
     if (controller.cron === WATCH_CRON) {
       ctx.waitUntil(pollWatches(env)
         .then((r) => console.log(JSON.stringify({ route: 'cron', watches: r })))
         .catch((e) => console.error(JSON.stringify({ route: 'cron', watches: 'error', error: e.message }))));
+      // The search box's names (src/searchnames.js), once they are an hour old: two scans of D1,
+      // in the runs between the twenty-minute ones, whose many jobs at once can overload it. The
+      // page reads them from R2, so that typing a name in the search asks D1 nothing.
+      if (!offPeak(controller)) {
+        return;
+      }
+      ctx.waitUntil(sweepSearchNames(env)
+        .then((r) => console.log(JSON.stringify({ route: 'cron', searchNames: r })))
+        .catch((e) => console.error(JSON.stringify({ route: 'cron', searchNames: 'error', error: e.message }))));
       return;
     }
     // What the days cost so far, for the COGS dashboard (src/cogs/rollup.js).
@@ -401,11 +411,6 @@ const handlers = {
     ctx.waitUntil(sweepMentionModel(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', mentionModel: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', mentionModel: 'error', error: e.message }))));
-    // The search box's names (src/searchnames.js), once they are an hour old: the page reads
-    // them from R2, so that typing a name in the search asks D1 nothing.
-    ctx.waitUntil(sweepSearchNames(env)
-      .then((r) => console.log(JSON.stringify({ route: 'cron', searchNames: r })))
-      .catch((e) => console.error(JSON.stringify({ route: 'cron', searchNames: 'error', error: e.message }))));
     // The Topics page's map (src/topicmap.js), once it is a week old.
     ctx.waitUntil(sweepTopicMap(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
