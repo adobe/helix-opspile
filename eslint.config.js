@@ -88,6 +88,8 @@ export default [
         FollowSuggest: 'readonly',
         // Following and muting, every page's Follow button and your menu's Following, ui/follow.js.
         Follow: 'readonly',
+        // The search box's names, matched as you type, ui/searchnames.js (the inbox).
+        SearchNames: 'readonly',
         // The Topics page's graph, ui/topicgraph.js, its space, ui/topicspace.js, and its
         // drawing, ui/topicview.js.
         TopicGraph: 'readonly',

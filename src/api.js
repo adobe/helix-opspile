@@ -82,6 +82,8 @@ import {
 import {
   cleanQuery, find, MAX_RESULTS, queryVector, terms, withSnippets,
 } from './search.js';
+import { entityHits, findEntity, parseEntity } from './searchentity.js';
+import { MAX_AGE as NAMES_MAX_AGE, searchNames } from './searchnames.js';
 import { findKnowledge } from './kbsearch.js';
 import { Timing, withTiming } from './timing.js';
 import {
@@ -838,28 +840,36 @@ export async function inbox(env, me, team, {
  * best first, saying why each matched and which message did; and `kb`, the concepts about it
  * in the knowledge bases of the team (the personal view: of the viewer's teams) and of the
  * customers it owns, that the viewer may read (src/kbsearch.js). Nobody on a team sees none.
+ * With `entity` (`in=`, a name the search box suggests, src/searchentity.js), the threads of that
+ * customer, channel or person instead, latest first, from D1's indexes alone: `q` is the name it
+ * shows, and there are no words and no knowledge-base entries.
  */
-export async function searchInbox(env, me, team, q, { limit, personal = false, org = null } = {}) {
+export async function searchInbox(env, me, team, q, {
+  limit, personal = false, org = null, entity = null,
+} = {}) {
   const n = Math.max(1, Math.min(MAX_RESULTS, Number(limit) || 30));
+  const named = parseEntity(entity);
   // One customer's (`org`): its own threads and its partners' threads about it
   // (src/threadlinks.js `aboutThreads`); more are asked for, as the filter leaves some out.
-  const customer = org ? String(org).trim().toLowerCase() : null;
+  const customer = org && !named ? String(org).trim().toLowerCase() : null;
   // One vector of the query for the threads and the knowledge bases.
   const query = cleanQuery(q);
-  const vector = terms(query).length ? queryVector(env, query) : Promise.resolve(null);
+  const vector = !named && terms(query).length ? queryVector(env, query) : Promise.resolve(null);
   // The personal view's channels are filed under the teams of its rooms; its knowledge bases
   // are those of the viewer's own teams.
   const kbTeams = personal ? (me.teams || []).map((t) => t.slug) : [team];
-  const kbP = findKnowledge(env, me, kbTeams, query, { vector }).catch((e) => {
-    console.log(JSON.stringify({ route: 'search', error: `knowledge search failed: ${e.message}` }));
-    return [];
-  });
+  const kbP = named ? Promise.resolve([]) : findKnowledge(env, me, kbTeams, query, { vector })
+    .catch((e) => {
+      console.log(JSON.stringify({ route: 'search', error: `knowledge search failed: ${e.message}` }));
+      return [];
+    });
   const teams = personal ? await roomsOf(env, me) : [team];
-  const [found, kb] = await Promise.all([
-    teams.length ? find(env, teams, query, { limit: customer ? MAX_RESULTS : n, vector })
-      : { q: query, words: [], hits: [] },
-    kbP,
-  ]);
+  let threadsP = Promise.resolve({ q: query, words: [], hits: [] });
+  if (teams.length) {
+    threadsP = named ? findEntity(env, teams, named, { limit: n }).then((f) => ({ ...f, q: query }))
+      : find(env, teams, query, { limit: customer ? MAX_RESULTS : n, vector });
+  }
+  const [found, kb] = await Promise.all([threadsP, kbP]);
   if (customer && found.hits.length) {
     const theirs = await aboutThreads(env, customer, found.hits.map((h) => h.thread));
     found.hits = found.hits.filter((h) => theirs.has(h.thread));
@@ -869,7 +879,8 @@ export async function searchInbox(env, me, team, q, { limit, personal = false, o
       team: personal ? null : team,
       personal,
       q: found.q,
-      words: terms(query),
+      words: named ? [] : terms(query),
+      ...(named ? { entity: String(entity) } : {}),
       hits: [],
       threads: [],
       kb,
@@ -886,8 +897,9 @@ export async function searchInbox(env, me, team, q, { limit, personal = false, o
     ...data,
     q: found.q,
     words: found.words,
+    ...(named ? { entity: String(entity) } : {}),
     threads: data.threads.filter((t) => kept.has(t.thread)),
-    hits: await withSnippets(env, hits, found.words),
+    hits: named ? entityHits(hits) : await withSnippets(env, hits, found.words),
     kb,
   };
 }
@@ -1773,9 +1785,30 @@ async function route(request, env, url, {
       before: url.searchParams.get('before'), limit: url.searchParams.get('limit'),
     }));
   }
+  // The search box's names (src/searchnames.js): every customer, channel and person, for every
+  // internal user, as Customers and Teams show them. From R2, never D1; the browser keeps them.
+  if (url.pathname === '/api/search/names') {
+    if (!internal(env, me)) {
+      return json({ error: 'the names are for Adobe\'s people' }, 403);
+    }
+    const { body, etag } = await searchNames(env, { waitUntil });
+    const headers = {
+      etag,
+      'cache-control': `private, max-age=${NAMES_MAX_AGE}`,
+    };
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(body, {
+      headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
+    });
+  }
   if (url.pathname === '/api/search' && url.searchParams.get('view') === 'personal') {
     return json(await searchInbox(env, me, null, url.searchParams.get('q'), {
-      personal: true, limit: url.searchParams.get('limit'), org: url.searchParams.get('org'),
+      personal: true,
+      limit: url.searchParams.get('limit'),
+      org: url.searchParams.get('org'),
+      entity: url.searchParams.get('in'),
     }));
   }
   if (url.pathname === '/api/thread/resolve' && request.method === 'POST') {
@@ -1789,7 +1822,9 @@ async function route(request, env, url, {
       return json({ error: 'not a member of this team' }, 403);
     }
     return json(await searchInbox(env, me, team, url.searchParams.get('q'), {
-      limit: url.searchParams.get('limit'), org: url.searchParams.get('org'),
+      limit: url.searchParams.get('limit'),
+      org: url.searchParams.get('org'),
+      entity: url.searchParams.get('in'),
     }));
   }
   // The admin team's requests, threads of its inbox (src/requestthreads.js), and the questions

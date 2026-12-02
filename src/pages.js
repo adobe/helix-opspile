@@ -36,6 +36,7 @@ import notifyHelpJs from '../ui/notifyhelp.js' with { type: 'text' };
 import tourJs from '../ui/tour.js' with { type: 'text' };
 import followJs from '../ui/follow.js' with { type: 'text' };
 import followSuggestJs from '../ui/followsuggest.js' with { type: 'text' };
+import searchNamesJs from '../ui/searchnames.js' with { type: 'text' };
 import topicGraphJs from '../ui/topicgraph.js' with { type: 'text' };
 import topicSpaceJs from '../ui/topicspace.js' with { type: 'text' };
 import topicViewJs from '../ui/topicview.js' with { type: 'text' };
@@ -78,6 +79,7 @@ export const SCRIPTS = {
   'tour.js': tourJs,
   'follow.js': followJs,
   'followsuggest.js': followSuggestJs,
+  'searchnames.js': searchNamesJs,
   'topicgraph.js': topicGraphJs,
   'topicspace.js': topicSpaceJs,
   'topicview.js': topicViewJs,

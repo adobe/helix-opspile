@@ -109,6 +109,7 @@ function load() {
     ago: () => '1h',
     draftBy: () => 'you',
     hitLine: () => '',
+    plainHit: () => false,
     marked: (s) => esc(s),
     EMOJI_CODE: /:([a-z0-9_+-]+):/g,
     emojiHtml: () => '',

@@ -108,7 +108,7 @@ export function snippet(body, words = []) {
  * SQL: thread row `alias` is filed under one of the teams (`?1`, a JSON list), in a channel
  * shared with one of them, or shows a technology one of them follows (src/follows.js).
  */
-const ofTeams = (alias) => `(${alias}.team IN (SELECT value FROM json_each(?1))
+export const ofTeams = (alias) => `(${alias}.team IN (SELECT value FROM json_each(?1))
   OR (${alias}.source, ${alias}.channel_id) IN (SELECT source, channel_id FROM channel_teams
     WHERE team IN (SELECT value FROM json_each(?1)))
   OR ${followedByTeams(alias, '?1')})`;

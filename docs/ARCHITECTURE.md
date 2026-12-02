@@ -1672,6 +1672,25 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   [Knowledge bases](#3-knowledge-bases)), the first three and then **N more**, each a link to it in
   the editor of its team's or customer's page, with the markdown around the words (else its
   description) rendered by the messages' renderer, four lines at most; the filters are the threads' and leave them be.
+- **Search names** suggest themselves under the search box as you type
+  ([ui/searchnames.js](../ui/searchnames.js)): every customer, partner and vendor, channel, and
+  person (Adobe's, and customers' by account) the inbox has threads of, matched in the page by the
+  start of each word typed (or the name without its spaces), without case or accents, those of
+  the inboxes on screen first, then the busiest. The page asks for them once
+  (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
+  type. The Worker never reads D1 for them either: the cron builds them at most once an hour
+  ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages, about a
+  second of D1) and writes them to pile 2's read cache (`snapshots/search-names.json`, beside the
+  folder snapshots), which an isolate keeps five minutes; a deployment's first request before the
+  cron's first build builds them itself. Names, numbers and team slugs only: no mail address, for
+  every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
+  searches for its threads instead of the words (`in=org:<slug>`, `channel:<key>`,
+  `person:<id>`, `account:<author key>`, kept in the address beside `q`): the threads of the
+  customer (and those about it, as `org=`), of the channel, or that the person posted in, with
+  their latest message there, latest first, in the view on screen, from D1's indexes alone
+  ([src/searchentity.js](../src/searchentity.js); no vectors, no full text, no `LIKE` over every
+  thread). While names are suggested the words wait a second's pause, not a quarter's, so typing
+  a name does not search for each of its beginnings; Enter with none picked searches for them.
 - A click on a facet value picks it; Shift-click, or the ≠ beside it, excludes it (negative
   filters, as in klickhaus): picked values of a card are OR'd, excluded ones AND'd, and the
   cards AND'd with each other. The URL keeps both, `f.<facet>=a|b` and `not.<facet>=c`; a
