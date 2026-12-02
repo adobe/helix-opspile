@@ -509,12 +509,34 @@ async function load() {
     teams: Review.shown('teams', state.me),
     orgs: Review.shown('orgs', state.me, onTeam ? orgs.body.review || {} : {}),
   };
-  if (state.me.admin) loadGroups();
+  // The team wizard's groups and which customers each partner works for (the admin team's
+  // review) take seconds of D1: they wait for what the page opens at (see "first").
+  if (state.me.admin) afterFirst(loadGroups);
   // The saved verdicts and open requests already supplied Review's count. Do not start Clef.
   state.dupCount = orgs.body.review?.duplicates ?? null;
-  // Which customers each partner works for: the admin team's review.
-  if (state.me.admin) loadLinks();
+  if (state.me.admin) afterFirst(loadLinks);
   return true;
+}
+
+// ---- first ----------------------------------------------------------------------------
+//
+// D1 answers a page's reads one after the other, so whatever is asked beside the section the
+// page opens at makes it wait: what only the list's counts, the review's queues, the agent's
+// badges or the other sections need is asked once that section is drawn (`afterFirst`), or
+// FIRST_MS after the page started at the latest. A page that opens at anything else (the list,
+// the review) asks it at once.
+
+const FIRST_MS = 10000;
+const opening = { done: false, waiting: [], shown: null };
+/** Runs `fn` once the section the page opened at is drawn (see "first"). */
+function afterFirst(fn) {
+  if (opening.done) fn();
+  else opening.waiting.push(fn);
+}
+function firstDone() {
+  if (opening.done) return;
+  opening.done = true;
+  for (const fn of opening.waiting.splice(0)) fn();
 }
 
 /**
@@ -975,8 +997,13 @@ function showPicked({ channel = null, flash = null, fresh = false } = {}) {
     else if (section === 'overview') shown = showOrgOverview(sel);
     else if (tab === 'teams') shown = showTeam(sel);
     else shown = showOrg(sel);
-    // The agent's badges, on its tabs.
-    if (b) Agent.load(b.repo, { fresh });
+    // The agent's badges, on its tabs, once the section is drawn: four reads of D1 it would wait
+    // behind (see "first").
+    if (b) {
+      Promise.resolve(shown).catch(() => {}).then(() => {
+        if (state.tab === tab && state.sel === sel) Agent.load(b.repo, { fresh });
+      });
+    }
     readAhead(shown);
     return;
   }
@@ -1035,6 +1062,8 @@ function warm(tab, sel, section, { agent = false } = {}) {
  */
 function readAhead(shown) {
   const { tab, sel } = state;
+  // The first section shown: what waits for it (see "first").
+  if (!opening.shown) opening.shown = Promise.resolve(shown).catch(() => {});
   Promise.resolve(shown).catch(() => {}).then(() => setTimeout(() => {
     if (state.tab !== tab || state.sel !== sel) return;
     for (const s of sectionsOf(tab, sel)) warm(tab, sel, s, { agent: true });
@@ -4616,6 +4645,8 @@ function drawLink(v) {
   });
   // Back or Forward that the browser has already animated (the iPhone's edge swipe) does not slide again.
   window.addEventListener('popstate', (e) => openUrl(location.href, { push: false, instant: Boolean(e.hasUAVisualTransition) }));
-  // A link to a team lands on it.
-  openUrl(location.href, { push: false, instant: true });
+  // A link to a team lands on it; what waits for it then goes (see "first").
+  setTimeout(firstDone, FIRST_MS);
+  await openUrl(location.href, { push: false, instant: true });
+  (opening.shown || Promise.resolve()).then(firstDone);
 })();

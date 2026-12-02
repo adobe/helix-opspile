@@ -37,7 +37,7 @@ import { ADMIN_TEAM, managesTeam } from './roles.js';
 import { underlying } from './d1batch.js';
 import { activeSince } from './listactivity.js';
 import { mayRead } from './kbaccess.js';
-import { weeksTo } from './trends.js';
+import { mondayOf, weeksTo } from './trends.js';
 import { LAYERS, STACK_PATH } from './stack.js';
 import { AVATAR, NAME, TITLE } from './personsql.js';
 import { CONTACTS, personSlug } from './agent/okf.js';
@@ -88,6 +88,55 @@ const MINE = `mine AS (SELECT keys.person, g.thread, COUNT(*) AS n FROM keys
 
 /** SQL: the Monday of the week of `col`, as YYYY-MM-DD (src/trends.js `mondayOf`). */
 export const WEEK = (col) => `date(${col}, '-6 days', 'weekday 1')`;
+
+/**
+ * The team's threads' messages, from rows of `{ id, org, day, key, n, staff, last }` (by thread,
+ * day and Adobe's account, `key` null for the rest): `threadWeeks`, `{ id, org, week, n, staff,
+ * last }` by thread and week; `threadDays`, `{ day, n }` the threads active each day; and
+ * `staffKeys`, `{ key, week, n, threads, last }` by Adobe's account and week.
+ */
+export function fromDays(rows) {
+  const mondays = new Map();
+  const weekOf = (day) => {
+    if (!mondays.has(day)) {
+      mondays.set(day, mondayOf(day));
+    }
+    return mondays.get(day);
+  };
+  const weeks = new Map();
+  const days = new Map();
+  const staff = new Map();
+  const later = (a, b) => (!a || (b && b > a) ? b : a);
+  for (const r of rows) {
+    if (r.day) {
+      const week = weekOf(r.day);
+      const k = `${r.id} ${week}`;
+      const w = weeks.get(k) || {
+        id: r.id, org: r.org, week, n: 0, staff: 0, last: null,
+      };
+      w.n += r.n;
+      w.staff += r.staff || 0;
+      w.last = later(w.last, r.last);
+      weeks.set(k, w);
+      days.set(r.day, (days.get(r.day) || new Set()).add(r.id));
+      if (r.key) {
+        const sk = `${r.key} ${week}`;
+        const s = staff.get(sk) || {
+          key: r.key, week, n: 0, ids: new Set(), last: null,
+        };
+        s.n += r.n;
+        s.ids.add(r.id);
+        s.last = later(s.last, r.last);
+        staff.set(sk, s);
+      }
+    }
+  }
+  return {
+    threadWeeks: [...weeks.values()],
+    threadDays: [...days].map(([day, ids]) => ({ day, n: ids.size })),
+    staffKeys: [...staff.values()].map(({ ids, ...s }) => ({ ...s, threads: ids.size })),
+  };
+}
 
 /** A list of `n` zeros, one a week. */
 export const zeros = (n) => Array.from({ length: n }, () => 0);
@@ -177,16 +226,13 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
   const db = env.DB;
   const q = (sql, ...args) => db.prepare(sql).bind(slug, since, ...args).all()
     .then((r) => r.results || []);
-  const team = await db.prepare(`SELECT t.slug, t.name, t.self_managed,
-      (SELECT COUNT(DISTINCT th.channel_id) FROM threads th WHERE th.team = t.slug
-        AND th.kind = 'channel') AS channels,
-      (SELECT COUNT(*) FROM channel_teams s WHERE s.team = t.slug) AS shared
-    FROM teams t WHERE t.slug = ?`).bind(slug).first();
-  if (!team) {
-    return null;
-  }
-  const [members, posts, tags, threadWeeks, threadTech, staffWeeks, follows, catalog,
-    concepts, base, threadDays] = await Promise.all([
+  const [team, members, posts, tags, days, threadTech, follows, catalog, concepts,
+    base] = await Promise.all([
+    db.prepare(`SELECT t.slug, t.name, t.self_managed,
+        (SELECT COUNT(DISTINCT th.channel_id) FROM threads th WHERE th.team = t.slug
+          AND th.kind = 'channel') AS channels,
+        (SELECT COUNT(*) FROM channel_teams s WHERE s.team = t.slug) AS shared
+      FROM teams t WHERE t.slug = ?`).bind(slug).first(),
     db.prepare(`SELECT p.id, ${NAME('p.id')} AS name, m.role, ${AVATAR('p.id')} AS avatar,
         ${TITLE('p.id')} AS title
       FROM team_members m JOIN people p ON p.id = m.person WHERE m.team = ?`).bind(slug).all()
@@ -207,26 +253,20 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
         JOIN threads h ON h.thread = mine.thread LEFT JOIN orgs o ON o.slug = h.org
         WHERE h.kind = 'channel' AND h.org != '${UNASSIGNED}'
           AND COALESCE(o.type, 'customer') NOT IN ('internal', 'public') GROUP BY 1, 3`),
-    // The team's threads, week by week: what was said in each, and how much of it by Adobe.
-    // The chart, the customers and the technologies are all counted from these (a thread by
-    // its rowid, which is shorter than its key).
-    q(`WITH ${SCOPE} SELECT h.rowid AS id, h.org, ${WEEK('g.at')} AS week, COUNT(*) AS n,
+    // The team's threads, day by day: what was said in each, how much of it by Adobe, and by
+    // which of Adobe's accounts (`key`, null for the rest). The chart, the days, the customers,
+    // the technologies and the collaborators are all counted from these, read once: each read of
+    // the threads' messages is most of what the overview costs (a thread by its rowid, which is
+    // shorter than its key).
+    q(`WITH ${SCOPE} SELECT h.rowid AS id, h.org, date(g.at) AS day,
+        CASE WHEN g.staff = 1 THEN g.author_key END AS key, COUNT(*) AS n,
         SUM(g.staff) AS staff, MAX(g.at) AS last
       FROM scope JOIN threads h ON h.thread = scope.thread
         JOIN messages g ON g.thread = scope.thread AND g.at >= ?2
-      WHERE g.deleted = 0 AND g.counted = 1 GROUP BY 1, 3`),
+      WHERE g.deleted = 0 AND g.counted = 1 GROUP BY 1, 3, 4`),
     // And what Clef sees in them.
     q(`WITH ${SCOPE} SELECT h.rowid AS id, x.tech FROM scope JOIN threads h ON h.thread = scope.thread
         JOIN thread_tech x ON x.thread = scope.thread`),
-    // Adobe's people in them, by account: aggregated before their identities are looked up.
-    q(`WITH ${SCOPE}, a AS (SELECT g.author_key AS key, ${WEEK('g.at')} AS week, COUNT(*) AS n,
-        COUNT(DISTINCT g.thread) AS threads, MAX(g.at) AS last
-      FROM scope JOIN messages g ON g.thread = scope.thread AND g.at >= ?2
-      WHERE g.staff = 1 AND g.deleted = 0 AND g.counted = 1 AND g.author_key IS NOT NULL
-      GROUP BY 1, 2)
-      SELECT a.key, a.week, a.n, a.threads, a.last, i.person, i.kind,
-        COALESCE(i.display_name, i.name) AS name
-      FROM a LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +a.key`),
     db.prepare('SELECT tech, added_at FROM team_follows WHERE team = ?').bind(slug).all()
       .then((r) => r.results || []),
     db.prepare('SELECT tech FROM tech_stack WHERE team = ? AND enabled = 1').bind(slug).all()
@@ -235,11 +275,11 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
       .bind(`kb-team-${slug}`).all().then((r) => r.results || []),
     db.prepare('SELECT repo, entries FROM knowledge_bases WHERE kind = \'team\' AND slug = ?')
       .bind(slug).first(),
-    // How many of the team's threads were active each day (UTC): the overview's days.
-    q(`WITH ${SCOPE} SELECT date(g.at) AS day, COUNT(DISTINCT g.thread) AS n
-      FROM scope JOIN messages g ON g.thread = scope.thread AND g.at >= ?2
-      WHERE g.deleted = 0 AND g.counted = 1 GROUP BY 1`),
   ]);
+  if (!team) {
+    return null;
+  }
+  const { threadWeeks, threadDays, staffKeys } = fromDays(days);
   const at = new Map(weeks.map((w, i) => [w, i]));
 
   // The members: what they posted, and what sets them apart.
@@ -256,15 +296,55 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
     }]);
   }
 
-  // The customers, with the members who work each most.
+  // What the rest is looked up by, all at once below: the customers' orgs, Adobe's accounts in
+  // the threads, the technologies' and the areas' names.
   const orgs = byWeek(threadWeeks, 'org', weeks, (r, e) => {
     e.staff = (e.staff || 0) + (r.staff || 0);
     e.ids = (e.ids || new Set()).add(r.id);
   });
   const orgSlugs = [...orgs.keys()].filter((o) => o !== UNASSIGNED);
-  const orgRows = orgSlugs.length ? await db.prepare(`SELECT slug, name, type, icon FROM orgs
-      WHERE slug IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(orgSlugs)).all()
-    .then((r) => r.results || []) : [];
+  const weeksOf = new Map();
+  for (const r of threadWeeks) {
+    weeksOf.set(r.id, [...(weeksOf.get(r.id) || []), r]);
+  }
+  const seenBy = new Map();
+  for (const { id, tech: t } of threadTech) {
+    if (!seenBy.has(t)) {
+      seenBy.set(t, { n: 0, weekly: zeros(weeks.length) });
+    }
+    const e = seenBy.get(t);
+    e.n += 1;
+    for (const r of weeksOf.get(id) || []) {
+      if (at.has(r.week)) {
+        e.weekly[at.get(r.week)] += r.n;
+      }
+    }
+  }
+  const followed = new Map(follows.map((f) => [f.tech, f.added_at]));
+  const mine = new Set(catalog.map((c) => c.tech));
+  const seenTop = [...seenBy].filter(([id]) => !followed.has(id) && !mine.has(id))
+    .sort((a, b) => b[1].n - a[1].n).slice(0, MAX_SEEN).map(([id]) => id);
+  const memberTech = [...tech.values()].flat().map((t) => t.id);
+  const wantedTech = [...new Set([...followed.keys(), ...mine, ...seenTop, ...memberTech])];
+  const areaIds = [...new Set([...areas.values()].flat().map((a) => a.id))];
+  const keys = [...new Set(staffKeys.map((r) => r.key))];
+  const lookUp = (ids, sql, ...args) => (ids.length ? db.prepare(sql)
+    .bind(JSON.stringify(ids), ...args).all().then((r) => r.results || []) : []);
+  const [orgRows, accounts, nameRows, areaRows] = await Promise.all([
+    lookUp(orgSlugs, `SELECT slug, name, type, icon FROM orgs
+      WHERE slug IN (SELECT value FROM json_each(?))`),
+    lookUp(keys, `SELECT i.source || ':' || i.tenant || ':' || i.user_id AS key, i.person, i.kind,
+        COALESCE(i.display_name, i.name) AS name
+      FROM identities i WHERE i.source || ':' || i.tenant || ':' || i.user_id
+        IN (SELECT value FROM json_each(?))`),
+    lookUp(wantedTech, `SELECT team, tech, name, vendor, product, kind, layer, path FROM tech_stack
+      WHERE tech IN (SELECT value FROM json_each(?))`),
+    // The areas' names, the team's own words first.
+    lookUp(areaIds, `SELECT id, name FROM areas
+      WHERE id IN (SELECT value FROM json_each(?)) ORDER BY team = ? DESC, team = ? DESC`, slug, ADMIN_TEAM),
+  ]);
+
+  // The customers, with the members who work each most.
   const orgInfo = new Map(orgRows.map((o) => [o.slug, o]));
   const workers = new Map();
   for (const [person, list] of orgsOf) {
@@ -290,6 +370,13 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
 
   // The collaborators: Adobe's people in the team's threads who are not on it. A person's
   // accounts count as one; an account without a person as its own.
+  const accountOf = new Map(accounts.map((r) => [r.key, r]));
+  const staffWeeks = staffKeys.map((r) => {
+    const i = accountOf.get(r.key);
+    return {
+      ...r, person: i ? i.person : null, kind: i ? i.kind : null, name: i ? i.name : null,
+    };
+  });
   const onTeam = new Set(members.map((m) => m.id));
   const collab = [...byWeek(
     staffWeeks.filter((r) => !(r.person && onTeam.has(r.person)) && (r.kind || 'person') === 'person')
@@ -304,15 +391,13 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
   )].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
   const top = collab.slice(0, MAX_COLLABORATORS);
   const ids = top.map(([, c]) => c.person).filter(Boolean);
-  const [whoRows, teamRows] = ids.length ? await Promise.all([
-    db.prepare(`SELECT p.id, ${NAME('p.id')} AS name, ${AVATAR('p.id')} AS avatar,
+  const [whoRows, teamRows] = await Promise.all([
+    lookUp(ids, `SELECT p.id, ${NAME('p.id')} AS name, ${AVATAR('p.id')} AS avatar,
         ${TITLE('p.id')} AS title, p.staff FROM people p
-      WHERE p.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all()
-      .then((r) => r.results || []),
-    db.prepare(`SELECT m.person, t.slug, t.name FROM team_members m JOIN teams t ON t.slug = m.team
-      WHERE m.person IN (SELECT value FROM json_each(?)) ORDER BY t.name`).bind(JSON.stringify(ids)).all()
-      .then((r) => r.results || []),
-  ]) : [[], []];
+      WHERE p.id IN (SELECT value FROM json_each(?))`),
+    lookUp(ids, `SELECT m.person, t.slug, t.name FROM team_members m JOIN teams t ON t.slug = m.team
+      WHERE m.person IN (SELECT value FROM json_each(?)) ORDER BY t.name`),
+  ]);
   const who = new Map(whoRows.map((r) => [r.id, r]));
   const teamsOf = new Map();
   for (const r of teamRows) {
@@ -336,32 +421,6 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
 
   // The technologies: followed, of the catalog, and seen in the threads; what was said in the
   // threads that show one, week by week.
-  const weeksOf = new Map();
-  for (const r of threadWeeks) {
-    weeksOf.set(r.id, [...(weeksOf.get(r.id) || []), r]);
-  }
-  const seenBy = new Map();
-  for (const { id, tech: t } of threadTech) {
-    if (!seenBy.has(t)) {
-      seenBy.set(t, { n: 0, weekly: zeros(weeks.length) });
-    }
-    const e = seenBy.get(t);
-    e.n += 1;
-    for (const r of weeksOf.get(id) || []) {
-      if (at.has(r.week)) {
-        e.weekly[at.get(r.week)] += r.n;
-      }
-    }
-  }
-  const followed = new Map(follows.map((f) => [f.tech, f.added_at]));
-  const mine = new Set(catalog.map((c) => c.tech));
-  const seenTop = [...seenBy].filter(([id]) => !followed.has(id) && !mine.has(id))
-    .sort((a, b) => b[1].n - a[1].n).slice(0, MAX_SEEN).map(([id]) => id);
-  const memberTech = [...tech.values()].flat().map((t) => t.id);
-  const wantedTech = [...new Set([...followed.keys(), ...mine, ...seenTop, ...memberTech])];
-  const nameRows = wantedTech.length ? await db.prepare(`SELECT team, tech, name, vendor, product,
-      kind, layer, path FROM tech_stack WHERE tech IN (SELECT value FROM json_each(?))`)
-    .bind(JSON.stringify(wantedTech)).all().then((r) => r.results || []) : [];
   const names = techNames(nameRows, slug);
   const techOut = [...new Set([...followed.keys(), ...mine, ...seenTop])].map((id) => {
     const n = names.get(id);
@@ -381,12 +440,6 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
       weekly: s ? s.weekly : zeros(weeks.length),
     };
   }).sort((a, b) => b.threads - a.threads || a.name.localeCompare(b.name));
-
-  // The areas' names, the team's own words first.
-  const areaIds = [...new Set([...areas.values()].flat().map((a) => a.id))];
-  const areaRows = areaIds.length ? await db.prepare(`SELECT id, name FROM areas
-      WHERE id IN (SELECT value FROM json_each(?)) ORDER BY team = ? DESC, team = ? DESC`)
-    .bind(JSON.stringify(areaIds), slug, ADMIN_TEAM).all().then((r) => r.results || []) : [];
   const areaName = new Map();
   for (const a of areaRows) {
     if (!areaName.has(a.id)) {
