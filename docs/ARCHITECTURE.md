@@ -3161,7 +3161,10 @@ written, the people, ids and URLs exactly). The agent reads the messages again w
 when it needs them. The summary's tokens are metered with the arm, and the arms are judged by the
 cost per accepted draft. The trace shows the transcript from the summary on (`agent_compaction`);
 the entries before it stay in the object's SQLite. A turn whose input the summary took in is not a
-reset: the turn kept for the thread stays.
+reset: the turn kept for the thread stays. It came out −41% per accepted draft (95% −70% to
++23%), −49% on Opus threads and −5% on Sonnet ones, with 36% fewer prompt tokens and the same
+acceptance, so since it ended every thread agent compacts when idle (`compacting`); knowledge-base
+agents never do.
 
 **Playbooks.** The agents' prompt lists only each knowledge base's top-level `index.md`, so a
 playbook (`playbooks/`, "Layout") is found only by an agent that opens the directory's index. The
@@ -3705,8 +3708,9 @@ knowledge base again and shows the open file as it is now, unless you are editin
 
 **Dreams.** Agents write the knowledge bases a thread at a time, so over time a customer's
 kb-org gathers the same site, issue or person under two names, facts repeated across concepts, and
-claims a later thread contradicted. The **dream experiment** (from 2026-11-18 15:00 to 2026-12-02
-15:00 UTC) consolidates it while nobody is talking: for half the customers (by a hash of the org
+claims a later thread contradicted. The **dream experiment** (from 2026-11-18 15:00 to 2027-01-13
+15:00 UTC; it was to end on 2026-12-02, and two weeks were too few customers to tell, so it was
+extended, off for everyone in the hours between) consolidates it while nobody is talking: for half the customers (by a hash of the org
 slug, `unit: 'org'`, since a dream changes what every thread of the customer reads), once their
 channels have had no message for eight hours and there has been no dream since their latest one,
 the cron (`src/dreams.js`) hands kb-org to the customer's knowledge-base agent
