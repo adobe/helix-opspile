@@ -40,7 +40,7 @@ import { slackToken } from './slackapps.js';
 import { olderOwner } from './slackowner.js';
 import { copyThreadFiles } from './threadfiles.js';
 import { isTeamsFileKey, withTeamsFiles } from './teamsfiles.js';
-import { followChange, refile } from './refile.js';
+import { followChange, followMessage, refile } from './refile.js';
 import { runCatchUp } from './catchup.js';
 import { IMPORT_VIA, runImport } from './history.js';
 import { notifyRoom } from './notify.js';
@@ -545,7 +545,8 @@ export async function processKey(env, key, cache = {}) {
     meta, body, version: message.version, deleted,
   });
 
-  await indexMessage(env.DB, {
+  const folder = path.slice(0, path.lastIndexOf('/') + 1);
+  const indexed = await indexMessage(env.DB, {
     ...message,
     authorKey,
     author: author.name,
@@ -559,13 +560,19 @@ export async function processKey(env, key, cache = {}) {
     team: cls.team,
     kind,
     channelName: channel.name,
-    path: path.slice(0, path.lastIndexOf('/') + 1),
+    path: folder,
     // For the klickhaus export (src/clickhouse.js), which reads D1 only.
     authorKind: author.kind,
     edited: Boolean(message.editedAt),
     attachments: deleted ? 0 : attachmentsOf(body),
     imported,
   });
+  // Filed elsewhere than its thread's row said, or with rules (or a channel row) from before a
+  // change: its thread moves as a re-filing moves it (src/refile.js). The rest of the batch reads
+  // the rules as they are now (or as they were, when the check failed and queued the thread).
+  // eslint-disable-next-line no-param-reassign
+  cache.rules = (await followMessage(env, message, { cls, folder, before: indexed.path }))
+    || cache.rules;
   if (message.reactions) {
     await replaceReactions(
       env.DB,

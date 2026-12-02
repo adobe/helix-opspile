@@ -209,6 +209,23 @@ queues the threads it did not get to. A job that finds it taken goes back to the
 seconds and reads the rules then, so the last rule change files the channel; one that dies keeps
 it until it runs out. Two at once, each with the rules as they were when it started, once left
 rows pointing at folders whose files the other had moved elsewhere.
+A rule change plans its moves once it is saved (`applyRules`), and a job reads the channel's row and
+the rules again once through: when they changed meanwhile (an assignment undone while its job moved
+the channel, whose plan found the rows not moved yet), every thread it filed goes again. A retry is
+the job as it was queued, which names where the threads were, not where it put them: what it moved
+and has not written in a row yet (a thread left half moved when the budget ran out, or the thread it
+was moving when it threw) goes to the job of what it left, with its new folder, so rules changed by
+then move it from there too. A message is filed with the rules its batch read (`cache.rules`), which
+may be from before a change whose job has moved the thread since; so once filed, it reads its
+thread's row as it was (in the batch that writes it: `indexMessage`), the channel's row and the rules
+again, and queues its thread's move from both folders when the row said another folder or the rules
+file the channel elsewhere now (`followMessage`). When that check fails (D1 overloaded, or anything
+else), the thread is queued from both folders all the same and the message goes on: delivered again,
+it would find its own row and no longer know where the thread was. [Refile.tla](models/Refile.tla)
+models all of this. What is left: a message whose isolate goes away between its row and the check,
+or whose `refile` send the queue refuses (then the message is delivered again, and its earlier
+folder is forgotten), and a job's isolate that goes away while it moves a thread or before it
+queued what it left (the job delivered again does not know where it put the files).
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the
@@ -1022,7 +1039,8 @@ the signal. The watch holds on to its own window, since another tab can sign in 
 
 **Job pipeline.** delayed → retried → dead (`consume` in `src/normalizer.js`). Five retries, then a
 record in `dead_jobs`, which `/diag/dead` lists and sends out again. A dead `refile` does not heal by
-itself: a sweep would apply today's rules to every channel. A job D1 turns away as overloaded
+itself (each of its threads does with its next message, `followMessage`): a sweep would apply
+today's rules to every channel. A job D1 turns away as overloaded
 (`overloaded`, src/d1batch.js) waits 30 s to 2 min, spread out, and so does the rest of its batch,
 untried, but a job on its last delivery is tried anyway; at most five batches run at once
 (`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.

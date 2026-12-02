@@ -42,6 +42,8 @@ const LEASE_MS = 15 * 60 * 1000;
 const LEASE_WAIT_SECONDS = 30;
 
 const channelKey = (c) => `${c.source}:${c.tenant}:${c.channel_id}`;
+/** Whether two classifications file a channel alike: org, team and kind. */
+const sameFiling = (a, b) => a.org === b.org && a.team === b.team && a.kind === b.kind;
 
 /** The folder of a thread under another org and team: the first two segments change. */
 export function movedFolder(folder, org, team) {
@@ -187,6 +189,58 @@ export async function followChange(env, { tenant }, { before, after }, rules) {
 }
 
 /**
+ * After a message was filed (`processKey`, src/normalizer.js) under `cls` in `folder`, its thread's
+ * row said `before` (read in the same batch as it was written, src/threads.js): the thread is
+ * queued to move, from both folders, as a `refile` job moves it, when
+ *  - the row said another folder: the thread's earlier files are still there, and a message filed
+ *    with rules from before a change that a job has carried out since points the row back where
+ *    they were (a change undone since leaves nothing else to find them), or
+ *  - the rules, or the channel's row, file the channel elsewhere now: the message was classified
+ *    with rules its batch read before a change, and filed after the change's plan or job read the
+ *    thread's row (or before it had one).
+ * When that check fails (D1 overloaded during its reads, or anything else), the thread is queued
+ * all the same, from both folders: a retry of the message would find its own row and no longer
+ * know where the thread was. The job reads the rules itself and moves only what differs. Only when
+ * that send fails too is the check's error thrown, and the message delivered again.
+ * Returns the rules as they are now, for the rest of the batch, or null when the check failed.
+ * docs/models/Refile.tla.
+ */
+export async function followMessage(env, {
+  source, tenant, channelId, thread,
+}, { cls, folder, before }) {
+  const threads = [...new Set([before, folder])].filter(Boolean).map((f) => [thread, f]);
+  const queue = async () => {
+    if (env.NORMALIZE) {
+      await env.NORMALIZE.send({
+        refile: {
+          source, tenant, channelId, threads,
+        },
+      });
+    }
+  };
+  let rules;
+  let now;
+  try {
+    rules = await loadRules(env);
+    const row = await env.DB.prepare('SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?')
+      .bind(source, tenant, channelId).first();
+    now = row ? classify(rules, toChannel(row, source, channelId)) : cls;
+  } catch (e) {
+    await queue().catch(() => {
+      throw e;
+    });
+    console.warn(JSON.stringify({
+      route: 'normalize', refile: 'check failed, thread queued', thread, error: e.message,
+    }));
+    return null;
+  }
+  if ((Boolean(before) && before !== folder) || !sameFiling(now, cls)) {
+    await queue();
+  }
+  return rules;
+}
+
+/**
  * Moves every object below `from` to the same name below `to`; at most `budget`. Each page
  * is listed from the start again: the objects of the previous page are gone by then.
  */
@@ -275,14 +329,26 @@ async function reexport(env, threads) {
   }
 }
 
-/** `refile`, holding the channel's lease; `left` are the threads it did not get to. */
-async function refileLeased(env, job) {
+/** How the rules file the channel of `job` now, by its row. Null for one D1 does not know. */
+async function classified(env, job) {
   const row = await env.DB.prepare('SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?')
     .bind(job.source, job.tenant, job.channelId).first();
-  if (!row) {
+  return row && classify(await loadRules(env), toChannel(row, job.source, job.channelId));
+}
+
+/**
+ * `refile`, holding the channel's lease; `left` are the threads it did not get to, and those to
+ * move again. A retry is the job as it was queued, which knows where the threads were, not where
+ * this one put them: rules changed by then file them elsewhere, from the folders the job names.
+ * So what it moved and has not written in a row yet goes into `left`, or, when it throws, into a
+ * job of its own: a thread it left half moved with its new folder too, and the thread it was
+ * moving when it threw. docs/models/Refile.tla.
+ */
+async function refileLeased(env, job) {
+  const cls = await classified(env, job);
+  if (!cls) {
     return { result: 'skip', reason: 'unknown channel' };
   }
-  const cls = classify(await loadRules(env), toChannel(row, job.source, job.channelId));
   await ensureChannelKnowledgeBases(env, cls);
   // Each thread's kind: the channel's, or an alert where an alert bot started it.
   const bots = [...await alertBots(env)];
@@ -301,84 +367,105 @@ async function refileLeased(env, job) {
   let threads = 0;
   let objects = 0;
   const left = [];
-  for (const [thread, queued] of job.threads || []) {
-    const folder = pathOf.get(thread) || queued;
-    if (budget <= 0) {
-      left.push([thread, queued || folder]);
-      // eslint-disable-next-line no-continue
-      continue;
-    }
-    const to = movedFolder(folder, cls.org, cls.team);
-    // A message filed after the job was queued, already where the rules say now, points the
-    // row there (src/threads.js), but the thread's earlier files are still where the job found
-    // them: both folders are moved.
-    const from = [...new Set([queued, folder])].filter((f) => f && to && f !== to);
-    let done = true;
-    let stuck = null;
-    let filedElsewhere = false;
-    for (const f of from) {
+  // The threads whose rows it wrote, and where.
+  const done = [];
+  // The thread it is moving, and where to, until its row says so.
+  let moving = null;
+  try {
+    for (const [thread, queued] of job.threads || []) {
+      const folder = pathOf.get(thread) || queued;
       if (budget <= 0) {
-        done = false;
-        stuck = f;
-        break;
+        left.push([thread, queued || folder]);
+        // eslint-disable-next-line no-continue
+        continue;
       }
-      // eslint-disable-next-line no-await-in-loop
-      const r = await moveFolder(env.CHANNELS, f, to, budget);
-      budget -= r.moved;
-      objects += r.moved;
-      if (r.moved) {
-        filedElsewhere = true;
-        fromTeams.add(String(f).split('/')[2]);
-      }
-      if (!r.done) {
-        done = false;
-        stuck = f;
-        break;
-      }
-    }
-    if (done) {
-      const was = rowOf.get(thread);
-      const kind = kindOf(cls.kind, was && was.alert);
-      const differs = (w, k = w.kind) => w.team !== cls.team || w.org !== cls.org || k !== kind;
-      const moved = was && (filedElsewhere || differs(was)
-        || (job.was && differs(job.was, kindOf(job.was.kind, was.alert))));
-      if (moved) {
+      const to = movedFolder(folder, cls.org, cls.team);
+      // A message filed after the job was queued, already where the rules say now, points the
+      // row there (src/threads.js), but the thread's earlier files are still where the job found
+      // them: both folders are moved.
+      const from = [...new Set([queued, folder])].filter((f) => f && to && f !== to);
+      moving = to ? [thread, to] : null;
+      let stuck = null;
+      let filedElsewhere = false;
+      for (const f of from) {
+        if (budget <= 0) {
+          stuck = f;
+          break;
+        }
         // eslint-disable-next-line no-await-in-loop
-        await clearDerived(env, thread, kind);
-      }
-      // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare('UPDATE threads SET org = ?, team = ?, kind = ?, path = ? WHERE thread = ?')
-        .bind(cls.org, cls.team, kind, to || folder, thread).run();
-      threads += 1;
-      if (moved) {
-        refiled.push(thread);
-        fromTeams.add(was.team);
-        if (job.was) {
-          fromTeams.add(job.was.team);
+        const r = await moveFolder(env.CHANNELS, f, to, budget);
+        budget -= r.moved;
+        objects += r.moved;
+        if (r.moved) {
+          filedElsewhere = true;
+          fromTeams.add(String(f).split('/')[2]);
+        }
+        if (!r.done) {
+          stuck = f;
+          break;
         }
       }
-    } else {
-      left.push([thread, stuck]);
+      if (!stuck) {
+        const was = rowOf.get(thread);
+        const kind = kindOf(cls.kind, was && was.alert);
+        const differs = (w, k = w.kind) => w.team !== cls.team || w.org !== cls.org || k !== kind;
+        const moved = was && (filedElsewhere || differs(was)
+          || (job.was && differs(job.was, kindOf(job.was.kind, was.alert))));
+        if (moved) {
+          // eslint-disable-next-line no-await-in-loop
+          await clearDerived(env, thread, kind);
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await env.DB.prepare('UPDATE threads SET org = ?, team = ?, kind = ?, path = ? WHERE thread = ?')
+          .bind(cls.org, cls.team, kind, to || folder, thread).run();
+        done.push([thread, to || folder]);
+        threads += 1;
+        if (moved) {
+          refiled.push(thread);
+          fromTeams.add(was.team);
+          if (job.was) {
+            fromTeams.add(job.was.team);
+          }
+        }
+      } else {
+        // Some of its files may be at `to` already, with its row still saying where they were.
+        left.push([thread, stuck], ...(to ? [[thread, to]] : []));
+      }
+      moving = null;
     }
-  }
-  // Not the history import's threads (src/history.js), which get vectors once someone asks, unless
-  // they had some (asked for, by replay.mjs): those are moved, or taken away, as any thread's. The
-  // row was read before `clearDerived`, and the cron's sweep leaves imported threads out.
-  await revectorize(env, refiled.filter((t) => {
-    const was = rowOf.get(t);
-    return !was || !Number(was.imported) || Number(was.derived);
-  }));
-  await reexport(env, refiled);
-  // Open inboxes of the teams it left and the teams it is in now show it where it is now: an
-  // inbox loaded before the move keeps the old org (or team) otherwise, until something else
-  // reloads it.
-  if (refiled.length && env.ROOMS) {
-    const rooms = await teamsOf(env, {
-      source: job.source, channel_id: job.channelId, team: cls.team,
-    });
-    await notifyRoom(env, [...fromTeams, ...rooms], {
-      type: 'thread', thread: refiled[0], moved: refiled,
-    });
+    // Not the history import's threads (src/history.js), which get vectors once someone asks,
+    // unless they had some (asked for, by replay.mjs): those are moved, or taken away, as any
+    // thread's. The row was read before `clearDerived`, and the cron's sweep leaves imported
+    // threads out.
+    await revectorize(env, refiled.filter((t) => {
+      const was = rowOf.get(t);
+      return !was || !Number(was.imported) || Number(was.derived);
+    }));
+    await reexport(env, refiled);
+    // Open inboxes of the teams it left and the teams it is in now show it where it is now: an
+    // inbox loaded before the move keeps the old org (or team) otherwise, until something else
+    // reloads it.
+    if (refiled.length && env.ROOMS) {
+      const rooms = await teamsOf(env, {
+        source: job.source, channel_id: job.channelId, team: cls.team,
+      });
+      await notifyRoom(env, [...fromTeams, ...rooms], {
+        type: 'thread', thread: refiled[0], moved: refiled,
+      });
+    }
+    // The rules (or the row) changed while it moved the channel: a change saved after it read
+    // them, and planned before it wrote the rows, found nothing to move (a change undone at
+    // once). Every thread it filed goes again, from where it is now.
+    const now = await classified(env, job);
+    if (now && !sameFiling(now, cls)) {
+      left.push(...done);
+    }
+  } catch (e) {
+    const unwritten = [...left, ...(moving ? [moving] : [])];
+    if (unwritten.length && env.NORMALIZE) {
+      await env.NORMALIZE.send({ refile: { ...job, threads: unwritten } }).catch(() => {});
+    }
+    throw e;
   }
   return {
     result: 'refiled', org: cls.org, team: cls.team, kind: cls.kind, threads, objects, left,
@@ -420,17 +507,24 @@ export async function refile(env, job) {
     await env.NORMALIZE.send({ refile: job }, { delaySeconds: LEASE_WAIT_SECONDS });
     return { result: 'waiting', reason: 'another job is moving the channel' };
   }
+  const release = () => env.DB.prepare(`UPDATE channels SET refile_by = NULL, refile_until = NULL
+    WHERE ${where} AND refile_by = ?`).bind(...at, token).run();
   let r;
   try {
     r = await refileLeased(env, job);
-  } finally {
-    await env.DB.prepare(`UPDATE channels SET refile_by = NULL, refile_until = NULL
-      WHERE ${where} AND refile_by = ?`).bind(...at, token).run();
+  } catch (e) {
+    await release();
+    throw e;
   }
-  // The rest after the lease is given back: it may start at once.
   const { left = [], ...result } = r;
-  if (left.length) {
-    await env.NORMALIZE.send({ refile: { ...job, threads: left } });
+  try {
+    await release();
+  } finally {
+    // The rest after the lease is given back: it may start at once. Queued also when giving it
+    // back failed: the retry is the job as it was queued, which does not know what it left where.
+    if (left.length) {
+      await env.NORMALIZE.send({ refile: { ...job, threads: left } });
+    }
   }
   return { ...result, left: left.length };
 }

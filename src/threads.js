@@ -81,7 +81,10 @@ export async function advanceWatermark(db, person, thread, at, via, now = new Da
 }
 
 /**
- * Records one pile-2 message and recomputes its thread.
+ * Records one pile-2 message and recomputes its thread. Returns `{ path }`: the folder the thread's
+ * row named before (null for a new thread), read in the same batch as the row is written, so that
+ * a message that files its thread elsewhere knows where its earlier files are (`followMessage`,
+ * src/refile.js).
  *
  * @param {object} db D1
  * @param {object} m `{ source, tenant, channelId, rootId, id, thread, at, author, person,
@@ -130,7 +133,7 @@ export async function indexMessage(db, m, now = new Date()) {
 
   const isRoot = m.id === m.rootId;
   // The thread row is derived from its messages, so it is the same in any order.
-  await db.prepare(`INSERT INTO threads
+  const upsert = db.prepare(`INSERT INTO threads
     (thread, source, tenant, channel_id, root_id, org, team, kind, channel_name, title, path,
      root_at, last_at, last_id, last_author, last_staff, last_text, any_at, messages, updated_at,
      imported)
@@ -180,13 +183,18 @@ export async function indexMessage(db, m, now = new Date()) {
       isRoot ? m.at : null,
       now.toISOString(),
       isRoot ? 1 : 0,
-    )
-    .run();
+    );
+  const [before] = await db.batch([
+    db.prepare('SELECT path FROM threads WHERE thread = ?').bind(m.thread),
+    upsert,
+  ]);
 
   // Posting in a thread means having read it up to there.
   if (m.person && !m.deleted) {
     await advanceWatermark(db, m.person, m.thread, m.at, 'post', now);
   }
+  const was = before && before.results && before.results[0];
+  return { path: (was && was.path) || null };
 }
 
 /** The thread and time of a message, for reactions. */
