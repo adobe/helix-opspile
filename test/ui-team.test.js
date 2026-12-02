@@ -108,17 +108,49 @@ describe('a team\'s numbers, drawn', () => {
     assert.match(tiles, /aria-label="Who wrote them: Customers 43%, Adobe 57%"/);
   });
 
-  it('draws its threads day by day, two columns of seven, and its busiest weekday', () => {
+  it('draws its threads day by day, a column a week from Sunday, and its busiest weekday', () => {
+    // These weeks are past: the last ends on a Sunday, which starts a column of its own, and the
+    // first week's Monday to Saturday fall off.
     const rects = [...tiles.matchAll(/<rect class="(l\d)" x="(\d+)" y="(\d+)"/g)];
-    assert.equal(rects.length, 14);
-    assert.deepEqual(rects.slice(7, 9).map((m) => [m[1], m[2], m[3]]), [['l2', '10', '0'], ['l4', '10', '10']]);
-    assert.match(tiles, /<title>Tue, Nov 18: 2 active threads<\/title>/);
+    assert.equal(rects.length, 8);
+    assert.deepEqual(rects.map((m) => [m[1], m[2], m[3]]), [
+      ['l0', '0', '0'], ['l2', '0', '10'], ['l4', '0', '20'], ['l0', '0', '30'],
+      ['l0', '0', '40'], ['l0', '0', '50'], ['l0', '0', '60'], ['l0', '10', '0'],
+    ]);
+    assert.match(tiles, /<title>Sun, Nov 23: 0 active threads<\/title>/);
+    assert.match(tiles, /<title>Tue, Nov 25: 3 active threads<\/title>/);
+    assert.doesNotMatch(tiles, /Nov 18/);
     assert.match(tiles, /<div class="tv-stat wide">/);
     assert.match(tiles, /<small>2 active in a week, the most on Tuesdays<\/small>/);
   });
 
   it('puts its collaborators by team, those on none last', () => {
     assert.match(tiles, /<ul class="tv-crews"><li data-hue="\d"><span class="tv-pile"><span [^>]*title="Cy Forms">CF<\/span><\/span><a href="\/team\/forms"[^>]*>Forms ops<\/a><\/li><li><span class="tv-pile"><span [^>]*title="Dee">D<\/span><\/span><span class="sub">on no team<\/span><\/li><\/ul><small>from Adobe, not on the team<\/small>/);
+  });
+});
+
+describe('days as a contribution graph', () => {
+  // eslint-disable-next-line no-new-func
+  const Overview = new Function('globalThis', `${SCRIPTS['person.js']}\nconst { Person } = globalThis;\n${SCRIPTS['overview.js']}\nreturn globalThis.Overview;`)({});
+  const values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+  const cells = (now) => [...Overview.days(values, weeks, { now: Date.parse(now) })
+    .matchAll(/<rect class="l\d" x="(\d+)" y="(\d+)"[^>]*><title>([^<]*)<\/title>/g)]
+    .map((m) => [m[1], m[2], m[3]]);
+
+  it('puts a week from Sunday to Saturday in a column, the Sunday before the first week empty', () => {
+    const got = cells('2026-11-25T12:00:00Z');
+    assert.equal(got.length, 10);
+    assert.deepEqual(got[0], ['0', '10', 'Mon, Nov 16: 1 active thread']);
+    assert.deepEqual(got[5], ['0', '60', 'Sat, Nov 21: 6 active threads']);
+    assert.deepEqual(got[6], ['10', '0', 'Sun, Nov 22: 7 active threads']);
+    assert.deepEqual(got[9], ['10', '30', 'Wed, Nov 25: 10 active threads']);
+  });
+
+  it('starts a column on a Sunday, and lets the first week\'s Monday to Saturday go', () => {
+    const got = cells('2026-11-29T12:00:00Z');
+    assert.equal(got.length, 8);
+    assert.deepEqual(got[0], ['0', '0', 'Sun, Nov 22: 7 active threads']);
+    assert.deepEqual(got[7], ['10', '0', 'Sun, Nov 29: 14 active threads']);
   });
 });
 
