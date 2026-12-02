@@ -96,6 +96,7 @@ on:
       - 'src/messagelinks.js'
       - 'src/normalize.js'
       - 'src/notify.js'
+      - 'src/orgicon.js'
       - 'src/orgmerge.js'
       - 'src/orgpartners.js'
       - 'src/orgstacks.js'

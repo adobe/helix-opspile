@@ -349,6 +349,17 @@ export async function readBlobs(env, artifact, hashes) {
   });
 }
 
+/**
+ * A blob by its hash, as bytes (a picture: the customer's icon, src/orgicon.js), or null when the
+ * repo does not have it. As `readBlobs`, neither the head nor a tree is read.
+ */
+export async function readBlobBytes(env, artifact, hash) {
+  return withRepo(env, artifact, async (repo) => {
+    const blob = await repo.readBlob(hash).catch(() => null);
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  });
+}
+
 /** Lines matching a regular expression (case-insensitive) in the text files below `path`. */
 export async function grepFiles(env, artifact, pattern, path = '') {
   let re;

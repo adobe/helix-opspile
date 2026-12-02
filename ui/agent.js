@@ -121,7 +121,8 @@ function blobText(repo, hash) {
 
 /** Fetches the files of the listing not here yet, BLOB_PARALLEL batches at a time. */
 function prefetchFiles(repo) {
-  const queue = [...new Set((state.files || []).map((f) => f.hash).filter((h) => h && !blobs.has(h)))];
+  const queue = [...new Set((state.files || []).filter((f) => !isIcon(f.path)).map((f) => f.hash)
+    .filter((h) => h && !blobs.has(h)))];
   const next = async () => {
     while (queue.length && state.repo === repo) {
       const batch = queue.splice(0, BLOB_BATCH).filter((h) => !blobs.has(h));
@@ -162,6 +163,9 @@ function diagramTemplate(path) {
     + '  site -> content [dir=back];\n}\n';
 }
 const isDiagram = (path) => /\.dot$/.test(String(path || ''));
+// The customer's icon in its knowledge base (src/agent/okf.js `ICON_FILES`): a picture, shown as
+// one, never read or edited as text. Its agent sets it (`customer_icon`, src/agent/tools.js).
+const isIcon = (path) => /^icon\.(png|jpg|webp|gif)$/.test(String(path || ''));
 
 function conceptTemplate(path) {
   if (isDiagram(path)) return diagramTemplate(path);
@@ -390,7 +394,7 @@ function renderFiles() {
     lastDir = dir;
     const name = f.path.slice(dir ? dir.length + 1 : 0);
     rows.push(`<div class="row${dir ? ' nested' : ''}${state.file?.path === f.path ? ' on' : ''}" data-path="${esc(f.path)}">
-      <span>${esc(name)}</span>${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}</div>`);
+      <span>${esc(name)}</span>${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${!dir && isIcon(name) ? '<span class="tag">customer\'s icon</span>' : ''}</div>`);
   }
   $('files').innerHTML = `<div class="row${state.file?.path === SYSTEM_PROMPT ? ' on' : ''}" data-path="${SYSTEM_PROMPT}">
       <span>${SYSTEM_PROMPT}</span><span class="tag${state.hasSystemPrompt ? '' : ' missing'}">${state.hasSystemPrompt ? 'agent instructions' : 'not written yet'}</span></div>
@@ -404,7 +408,7 @@ function renderFiles() {
     // Pointing at a file not fetched yet reads it now, ahead of the prefetch's turn.
     el.onpointerenter = () => {
       const f = state.files.find((x) => x.path === el.dataset.path);
-      if (f?.hash && !blobs.has(f.hash)) blobText(state.repo, f.hash);
+      if (f?.hash && !isIcon(f.path) && !blobs.has(f.hash)) blobText(state.repo, f.hash);
     };
   }
   if ($('new')) $('new').onclick = newFile;
@@ -1930,6 +1934,16 @@ async function openFile(path, { force = false, nav = 'push' } = {}) {
     toUrl(nav);
     return true;
   }
+  if (exists && isIcon(path)) {
+    // A picture: shown as the inbox shows it, from its blob (src/orgicon.js), never as text.
+    state.file = {
+      path, hash: listed.hash, picture: true, readonly: !mayWrite(path),
+    };
+    renderFiles();
+    renderEditor();
+    toUrl(nav);
+    return true;
+  }
   if (!exists) {
     // Only the system prompt is offered before it exists.
     const draft = path === SYSTEM_PROMPT ? systemPromptTemplate(b) : conceptTemplate(path);
@@ -1980,8 +1994,24 @@ async function newFile() {
 const PATH = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*\.(md|dot)$/;
 const AUTOSAVE_MS = 1200;
 
+/** The customer's icon, open: the picture, what it is, and Delete for who may write it. */
+function renderPicture(f) {
+  const b = base();
+  state.editor = null;
+  const what = f.readonly ? `Read-only. Only ${esc(whoWrites(f.path))} can change it.`
+    : 'Delete it, and the inbox shows the favicon of the customer\'s usual mail domain again.';
+  $('editor').innerHTML = `
+    <div class="bar">${up('files', 'Files')}<span class="path">${esc(f.path)}</span><span class="hash" id="hash"></span></div>
+    <div class="note" id="note">The customer's icon, which the inbox shows beside its name. Its knowledge base's agent sets it: ask it in its sidebar. ${what}</div>
+    <div class="picture"><img class="kbicon" src="/api/org-icon/${encodeURIComponent(b?.slug || '')}/${esc(f.hash)}" alt="${esc(`The customer's icon, ${f.path}`)}"></div>
+    ${f.readonly ? '' : '<div class="foot"><span class="fill"></span><button id="delete" class="danger">Delete</button></div>'}`;
+  showHash();
+  if ($('delete')) $('delete').onclick = remove;
+}
+
 function renderEditor(note) {
   const f = state.file;
+  if (f.picture) { renderPicture(f); return; }
   const dot = isDiagram(f.choosePath ? f.dotPath : f.path);
   const isPrompt = f.path === SYSTEM_PROMPT;
   let explain = f.readonly ? 'Generated. Read-only.' : '';

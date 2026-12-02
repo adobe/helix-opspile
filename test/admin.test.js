@@ -984,6 +984,47 @@ describe('admin: orgs', () => {
     assert.deepEqual(one.body.domains, ['runner.example', 'acme.example']);
     assert.equal((await call(e, ADA, 'GET', '/api/admin/org-icons?slug=Not%20a%20slug')).status, 400);
   });
+
+  it('never takes a confirmed partner\'s domain for an org\'s usual one, though its people post most', async () => {
+    const e = { ...env(), STAFF_DOMAINS: 'staff.example' };
+    const db = e.DB.sqlite;
+    const person = (id, email, threads) => {
+      db.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, email, fetched_at)
+        VALUES ('slack', 'E1', ?, 'person', ?, ?, '2026-10-22T00:00:00Z')`).run(id, id, email);
+      threads.forEach((root, i) => db.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at,
+          staff, counted, deleted, author_key) VALUES ('slack', 'E1', 'C1', ?, ?, '2026-10-22T00:00:00Z', 0, 1, 0, ?)`)
+        .run(`${id}-${i}`, `slack:E1:C1:${root}`, `slack:E1:${id}`));
+    };
+    // The agency's people are most of who posts in ACME's channel; one of ACME's own does too.
+    person('U1', 'wile@acme.example', ['1.1']);
+    person('U2', 'road@agency.example', ['1.1', '2.1']);
+    person('U3', 'bugs@agency.example', ['1.1', '2.1']);
+    db.prepare(`INSERT INTO orgs (slug, name, type, updated_at)
+      VALUES ('agency', 'Agency', 'partner', '2026-10-22T00:00:00Z')`).run();
+    db.prepare(`INSERT INTO partner_domains (domain, name, org, updated_by, updated_at)
+      VALUES ('agency.example', 'Agency', 'agency', 'ada@staff.example', '2026-10-22T00:00:00Z')`).run();
+    const shown = async () => {
+      const list = await call(e, ADA, 'GET', '/api/admin/orgs');
+      const page = await call(e, ADA, 'GET', '/api/admin/org?slug=acme');
+      const customers = await call(e, ADA, 'GET', '/api/customers');
+      const inbox = await call(e, ADA, 'GET', '/api/inbox?team=helix');
+      const overview = await call(e, ADA, 'GET', '/api/customers/profile?org=acme');
+      return [
+        list.body.orgs.find((o) => o.slug === 'acme').domain,
+        page.body.domains[0],
+        customers.body.orgs.find((o) => o.slug === 'acme').domain,
+        overview.body.org.domain,
+        // A thread's customer domain, which the inbox shows its customer with without an icon.
+        ...inbox.body.threads.filter((t) => t.org === 'acme').map((t) => t.customerDomain),
+      ];
+    };
+    // Nobody decided the pair: its people may be the customer's, as before.
+    assert.deepEqual(await shown(), Array(6).fill('agency.example'));
+    // Confirmed, the agency's domain is no ACME's: its own is its usual one, everywhere.
+    db.prepare(`INSERT INTO org_partners (customer, partner, confirmed_by, confirmed_at)
+      VALUES ('acme', 'agency', 'ada@staff.example', '2026-10-22T00:00:00Z')`).run();
+    assert.deepEqual(await shown(), [...Array(5).fill('acme.example'), null]);
+  });
 });
 
 describe('admin: channel search', () => {

@@ -10,9 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
-import { listFiles, readBlobs } from './agent/repos.js';
+import { listFiles, readBlobBytes, readBlobs } from './agent/repos.js';
 import { MAX_CHANGES, writeKnowledge } from './agent/kbwrite.js';
-import { isEntry } from './agent/okf.js';
+import { isEntry, isIcon } from './agent/okf.js';
 import { orgDomain } from './favicons.js';
 import { json } from './http.js';
 import { isolateCache } from './isolatecache.js';
@@ -29,6 +29,7 @@ import { isAdmin } from './roles.js';
 import { mergeRule, UNASSIGNED } from './rules.js';
 import { ownedCustomers } from './shares.js';
 import { forgetPartnerDomains } from './partners.js';
+import { iconImage, isKbIcon } from './orgicon.js';
 
 /**
  * Duplicate customers, and merging them (migration 0091). An org is a slug the rules give a
@@ -982,6 +983,47 @@ export async function mergeKnowledge(env, me, from, into, { write = writeKnowled
   };
 }
 
+/**
+ * The merged org's icon file (src/orgicon.js), copied into the knowledge base of the org it went
+ * into where that org shows it now (the merge filled its icon in with the merged one's) and its
+ * knowledge base has none: a knowledge base's icon is an address of that knowledge base, so it
+ * moves with the merge, and the copy makes it the other's own (`syncOrgIcon`, which the write
+ * runs). `{ icon: true }` when it was copied. `write` is `writeKnowledge`, but for tests.
+ */
+export async function mergeIcon(env, me, from, into, { write = writeKnowledge } = {}) {
+  const row = await env.DB.prepare('SELECT icon FROM orgs WHERE slug = ?').bind(into).first();
+  if (!env.ARTIFACTS || !row || !isKbIcon(env, from, row.icon)) {
+    return { icon: false };
+  }
+  const dst = repoName('org', into);
+  await ensureKnowledgeBase(env, 'org', into);
+  const there = await listFiles(env, dst, '').catch(() => ({ entries: [] }));
+  if ((there.entries || []).some((e) => isIcon(e.path))) {
+    return { icon: false };
+  }
+  const bytes = await readBlobBytes(env, repoName('org', from), row.icon.split('/').pop())
+    .catch(() => null);
+  const img = bytes ? await iconImage(bytes) : { error: 'gone' };
+  if (img.error) {
+    return { icon: false };
+  }
+  const who = me.name || me.email;
+  const res = await write(env, dst, [{ path: img.path, bytes: img.bytes, create: true }], {
+    message: `Merge the icon of ${from} into ${into}\n\nOpspile-Editor: ${who}`,
+    by: `human:${me.email}`,
+    author: { name: who, email: me.email },
+    logEntry: `**Merge**: the customer's icon of ${repoName('org', from)}, merged into this customer (${who})`,
+    staff: true,
+  }).catch((e) => ({ error: e.message }));
+  if (res.error || res.conflict) {
+    console.error(JSON.stringify({
+      route: 'orgmerge', kb: 'icon not copied', error: res.error || res.conflict,
+    }));
+    return { icon: false };
+  }
+  return { icon: true };
+}
+
 /** Whether `slug` was merged into another org: the merge's row, or null. */
 async function mergeOf(env, slug) {
   return env.DB.prepare('SELECT slug, into_slug AS "into", name, type, icon, merged_by, merged_at FROM org_merges WHERE slug = ?')
@@ -1096,7 +1138,12 @@ export async function mergeOrgs(env, me, body, { applyRules }) {
     console.error(JSON.stringify({ route: 'orgmerge', kb: 'failed', error: e.message }));
     return { copied: 0, kept: [], error: e.message };
   });
-  return json({ ...done, kb: { ...done.kb, ...copied } });
+  // Its icon from its knowledge base, where the merge gave the org kept its icon.
+  const icon = await mergeIcon(env, me, from, into).catch((e) => {
+    console.error(JSON.stringify({ route: 'orgmerge', kb: 'icon failed', error: e.message }));
+    return { icon: false };
+  });
+  return json({ ...done, kb: { ...done.kb, ...copied, ...icon } });
 }
 
 /**

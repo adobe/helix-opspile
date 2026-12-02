@@ -325,7 +325,9 @@ export function readScope(tools, target) {
  * conversations of its knowledge base's sidebar (src/kbchat.js), which are a person's, not a
  * channel's, so no switch decides them. The computer and the web search; a team's extraction
  * rules and tech stack too. The tools themselves refuse outside those conversations
- * (src/agent/tools.js), and their changes for who may not write the knowledge base.
+ * (src/agent/tools.js), and their changes for who may not write the knowledge base. What only
+ * those conversations have, and no switch, is `kbChatExtension`'s there: a customer's agent's
+ * `customer_icon` among it.
  */
 export const KB_AGENT_TOOLS = ['computer', 'web_search', 'extraction_rules'];
 

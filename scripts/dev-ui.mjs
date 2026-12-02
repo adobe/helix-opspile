@@ -109,6 +109,7 @@ import { createAdmin, devFavicon } from './dev-ui-admin.mjs';
 import { isRequestKey } from '../src/requestkeys.js';
 import { openQuestions } from '../src/questions.js';
 import { faviconProxy } from '../src/favicons.js';
+import { orgIconResponse } from '../src/orgicon.js';
 import { createKnowledgeBases } from './dev-ui-kb.mjs';
 import { compileCatalog, inCatalog, storeCatalog } from '../src/catalog.js';
 import { areaFile, compileAreas, isArea } from '../src/areas.js';
@@ -2031,6 +2032,18 @@ async function api(req, res, url) {
   }
   if (url.pathname === '/api/kb' || url.pathname.startsWith('/api/kb/')) {
     return kbApi(req, res, url);
+  }
+  const icon = /^\/api\/org-icon\/([a-z0-9-]+)\/([0-9a-f]{40})$/.exec(url.pathname);
+  if (icon) {
+    // A customer's icon from its fake knowledge base (dev-ui-kb.mjs), as the Worker serves it
+    // (src/orgicon.js): the same answer, from the same code.
+    const bytes = await kb.bytes(`kb-org-${icon[1]}`, icon[2]);
+    const readBlob = async () => (bytes ? new Blob([bytes]) : null);
+    const fake = { ARTIFACTS: { get: async () => ({ readBlob }) } };
+    const r = await orgIconResponse(fake, icon[1], icon[2], { cache: null });
+    res.writeHead(r.status, Object.fromEntries(r.headers))
+      .end(Buffer.from(await r.arrayBuffer()));
+    return true;
   }
   if (url.pathname === '/api/favicon') {
     // The fake customers' favicons (dev-ui-admin.mjs), and the platforms' from Google through
