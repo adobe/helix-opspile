@@ -49,6 +49,10 @@ const EXPIRY_MARGIN_MS = 2 * 60_000;
 const LOCK_MS = 30_000;
 const WAITS_MS = [150, 300, 600, 900, 1200, 1500, 2000, 2500];
 const REVOKE_TIMEOUT_MS = 5000;
+// A refresh gives up well within its lease, so that nobody takes the lease over while it is out.
+const REFRESH_TIMEOUT_MS = 10_000;
+// How long a refresh waits before it asks D1 again to keep what the server gave it.
+const STORE_WAITS_MS = [500, 1000];
 const CLIENT_NAME = 'opspile agents';
 // What the authorization server says when a grant or a client is gone for good.
 const GONE = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
@@ -408,6 +412,24 @@ async function drop(env, id, cur, why) {
 }
 
 /**
+ * Runs `write`, a D1 write that is safe twice (it names the value it replaces), and asks it again
+ * when it fails: twice more, after 0.5-1.5 s and 1-2 s. For what a refresh got, which nothing
+ * else holds: the server may have rotated the refresh token, so the one stored works no more.
+ */
+export async function insist(write, waits = STORE_WAITS_MS) {
+  for (const wait of waits) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await write();
+    } catch {
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(wait + Math.floor(Math.random() * 1000));
+    }
+  }
+  return write();
+}
+
+/**
  * Refreshes grant `cur`: the new token, or null when the grant changed meanwhile (a disconnect,
  * or someone connecting again). Those writes do not wait for the lease, and a refresh that comes
  * back after them must not bring the old grant back: the row stays as it is, and the tokens just
@@ -419,13 +441,14 @@ async function refresh(env, id, cur, fetchFn) {
     return drop(env, id, cur, 'the sign-in expired, and the server gave no refresh token: connect it again');
   }
   let tokens;
+  const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
   try {
     tokens = await refreshAuthorization(o.server.authorizationServerUrl, {
       metadata: o.server.metadata,
       clientInformation: o.client,
       refreshToken: o.tokens.refresh_token,
       resource: o.server.resource,
-      fetchFn,
+      fetchFn: (url, init) => fetchFn(url, { ...init, signal }),
     });
   } catch (e) {
     if (GONE.has(e.code)) {
@@ -436,9 +459,11 @@ async function refresh(env, id, cur, fetchFn) {
   const now = Date.now();
   const next = { ...o, tokens: kept(tokens) };
   const expiresAt = expiry(tokens, now);
-  const { meta } = await env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_expires_at = ?,
-      oauth_refreshed_at = ?, oauth_error = NULL WHERE id = ? AND oauth = ?`)
-    .bind(await sealOauth(env, next), expiresAt, iso(now), id, cur.sealed).run();
+  const sealed = await sealOauth(env, next);
+  // Asked again if D1 fails it: if it ran after all, the grant is the same one, and kept.
+  const { meta } = await insist(() => env.DB.prepare(`UPDATE mcp_servers SET oauth = ?,
+      oauth_expires_at = ?, oauth_refreshed_at = ?, oauth_error = NULL WHERE id = ? AND oauth = ?`)
+    .bind(sealed, expiresAt, iso(now), id, cur.sealed).run());
   if (!meta.changes) {
     // Unless it is the same grant, refreshed by whoever took over a lease that ran out: a server
     // that hands out the same refresh token twice would lose the one now stored.
@@ -532,22 +557,30 @@ export async function revokeGrant(env, row, { fetch: fetchFn = globalThis.fetch 
   await revoke(o, fetchFn);
 }
 
-/** Disconnects server `row`: revokes its grant where the server can, and forgets it. */
+/**
+ * Disconnects server `row`: forgets its grant, and revokes it where the server can. What is
+ * revoked is what the write replaced, read in the same batch: a refresh may have stored another
+ * refresh token since `row` was read.
+ */
 export async function disconnect(env, row, by, { fetch: fetchFn = globalThis.fetch } = {}) {
   const o = await openOauth(env, row.oauth).catch(() => ({}));
-  await revoke(o, fetchFn);
-  await env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
+  const [before] = await env.DB.batch([
+    env.DB.prepare('SELECT oauth FROM mcp_servers WHERE id = ?').bind(row.id),
+    env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
       oauth_expires_at = NULL, oauth_refreshed_at = NULL, oauth_error = NULL, oauth_lock = NULL,
       oauth_pending = NULL, oauth_state = NULL, tools = NULL, checked_at = NULL,
       check_error = NULL, updated_by = ?, updated_at = ? WHERE id = ?`)
-    .bind(
-      await sealOauth(env, {
-        config: o.config || {}, client: o.client, clientIssuer: o.clientIssuer,
-      }),
-      by,
-      iso(Date.now()),
-      row.id,
-    ).run();
+      .bind(
+        await sealOauth(env, {
+          config: o.config || {}, client: o.client, clientIssuer: o.clientIssuer,
+        }),
+        by,
+        iso(Date.now()),
+        row.id,
+      ),
+  ]);
+  const was = before.results && before.results[0];
+  await revokeGrant(env, was || {}, { fetch: fetchFn });
 }
 
 /**

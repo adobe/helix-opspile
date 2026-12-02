@@ -11,7 +11,7 @@
  */
 
 import { seal, unseal } from '../post.js';
-import { CALLBACK_PATH, NotConnectedError } from './mcpoauth.js';
+import { CALLBACK_PATH, insist, NotConnectedError } from './mcpoauth.js';
 
 /**
  * The credential of the global `fluffyjaws` server (src/agent/globals.js): FluffyJaws' MCP
@@ -234,7 +234,9 @@ const opened = async (env, sealed) => (sealed ? JSON.parse(await unseal(env, sea
  * Finishes the sign-in that came back with `params` (`code`, or `error`): redeems the code and
  * keeps the tokens, for `person` (`{ id, label }`). Resolves to the knowledge base to go back to;
  * throws with what to tell the person when it cannot. The sign-in under way is used up either way,
- * and a grant from before is revoked once the new one is kept.
+ * and a grant from before is revoked once the new one is kept: the one the write replaced, read in
+ * the same batch, since a refresh may have stored another refresh token since `row` was read. One
+ * that finds the row gone (disconnected meanwhile) revokes what it got, and throws.
  */
 export async function finishConnect(env, row, person, params, options = {}) {
   const { fetch: fetchFn = globalThis.fetch, now = Date.now() } = options;
@@ -262,29 +264,40 @@ export async function finishConnect(env, row, person, params, options = {}) {
   } catch (e) {
     throw Object.assign(e, { repo: p.repo });
   }
-  const before = await opened(env, row.tokens).catch(() => null);
   const who = identityOf(t);
-  await env.DB.prepare(`UPDATE mcp_global_grants SET tokens = ?, acts_as = ?, acts_as_name = ?,
+  const [was, wrote] = await env.DB.batch([
+    env.DB.prepare('SELECT tokens FROM mcp_global_grants WHERE server = ?').bind(SERVER),
+    env.DB.prepare(`UPDATE mcp_global_grants SET tokens = ?, acts_as = ?, acts_as_name = ?,
       connected_by = ?, connected_at = ?, expires_at = ?, refreshed_at = ?, refresh_lock = NULL,
       error = NULL WHERE server = ?`).bind(
-    await seal(env, JSON.stringify(kept(t))),
-    who.actsAs,
-    who.name,
-    person.label,
-    iso(now),
-    expiry(t, now),
-    iso(now),
-    SERVER,
-  ).run();
-  await revoke(env, before, fetchFn);
+      await seal(env, JSON.stringify(kept(t))),
+      who.actsAs,
+      who.name,
+      person.label,
+      iso(now),
+      expiry(t, now),
+      iso(now),
+      SERVER,
+    ),
+  ]);
+  if (!wrote.meta.changes) {
+    // Disconnected meanwhile, which deletes the row: nothing keeps this grant, so it goes too.
+    await revoke(env, kept(t), fetchFn);
+    throw Object.assign(new Error('FluffyJaws was disconnected meanwhile: connect again'), { repo: p.repo });
+  }
+  const before = was.results && was.results[0];
+  await revoke(env, before && await opened(env, before.tokens).catch(() => null), fetchFn);
   return p.repo;
 }
 
-/** Disconnects FluffyJaws: revokes the grant at Okta, and forgets it. */
+/**
+ * Disconnects FluffyJaws: forgets the grant, and revokes at Okta what was forgotten (a refresh
+ * may store another refresh token up to the moment it is).
+ */
 export async function disconnectGrant(env, { fetch: fetchFn = globalThis.fetch } = {}) {
-  const row = await grantRow(env);
+  const row = await env.DB.prepare('DELETE FROM mcp_global_grants WHERE server = ? RETURNING tokens')
+    .bind(SERVER).first();
   await revoke(env, row && await opened(env, row.tokens).catch(() => null), fetchFn);
-  await env.DB.prepare('DELETE FROM mcp_global_grants WHERE server = ?').bind(SERVER).run();
 }
 
 async function load(env) {
@@ -339,9 +352,11 @@ async function refresh(env, cur, fetchFn) {
   const now = Date.now();
   const next = { ...cur.tokens, ...kept(t) };
   const expiresAt = expiry(t, now);
-  const { meta } = await env.DB.prepare(`UPDATE mcp_global_grants SET tokens = ?, expires_at = ?,
-      refreshed_at = ?, error = NULL WHERE server = ? AND tokens = ?`)
-    .bind(await seal(env, JSON.stringify(next)), expiresAt, iso(now), SERVER, cur.sealed).run();
+  const sealed = await seal(env, JSON.stringify(next));
+  // Asked again if D1 fails it: if it ran after all, the grant is the same one, and kept.
+  const { meta } = await insist(() => env.DB.prepare(`UPDATE mcp_global_grants SET tokens = ?,
+      expires_at = ?, refreshed_at = ?, error = NULL WHERE server = ? AND tokens = ?`)
+    .bind(sealed, expiresAt, iso(now), SERVER, cur.sealed).run());
   if (!meta.changes) {
     const row = await grantRow(env);
     if (!row || row.connected_at !== cur.at) {
