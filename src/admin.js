@@ -388,15 +388,20 @@ async function ruleFrom(env, body) {
  * there is left to the cron, since the rules are saved. `only` keeps the moves a change is about
  * (a merge: the merged org's channels), and leaves the channels filed otherwise than the rules
  * say for some other reason where they are.
+ *
+ * Applied, the moves are planned once the change is saved: a plan from before misses a thread
+ * started meanwhile, and the rows a `refile` job that read the rules before writes after it (an
+ * undone change looks like nothing to move then). docs/models/Refile.tla.
  */
 async function applyRules(env, me, {
   next, dryRun, write, extra = {}, only = null,
 }) {
-  const moves = (await plan(env, next)).filter(only || (() => true));
+  const planned = async () => (await plan(env, next)).filter(only || (() => true));
   if (dryRun) {
-    return json({ dryRun: true, moves, ...extra });
+    return json({ dryRun: true, moves: await planned(), ...extra });
   }
   const saved = await write();
+  const moves = await planned();
   const jobs = await enqueueMoves(env, moves);
   const follows = await syncFollowRules(env).catch((e) => {
     console.error(JSON.stringify({ route: 'admin', rules: 'follows not synced', error: e.message }));
