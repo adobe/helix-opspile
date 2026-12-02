@@ -1,0 +1,240 @@
+---- MODULE ReadFlush ----
+(* The read watermark and the room's read flush: a read from the inbox to the room, D1 and back.
+   A person's read goes to the room's storage, then to D1, then is announced to the other
+   pages: `TeamRoom.read` and `TeamRoom.alarm` in src/room.js (the `read:*` keys, the alarm, the
+   conditional delete), `advanceWatermark` in src/threads.js, which every other writer of a
+   watermark uses too (`recordAppPost` in src/postapp.js, `indexMessage`, reactions, another
+   room's flush). docs/STATE-MACHINES.md, "Read watermark" and "Room read flush";
+   docs/models/README.md runs it.
+
+   One person, threads `Keys`, read positions `Ats` (0 is "nothing": no key, no watermark).
+   The room is a Durable Object: one event at a time between `await`s, and a storage call
+   (get, put, delete, list, getAlarm, setAlarm) lets no other event in (the input gate), so the
+   storage calls that follow one another with no other await are one action. What lets other
+   events in is D1 (`recipients` asks it when a scoped socket is connected, `advanceWatermark`
+   writes it). Only one `alarm()` runs at a time, and while it runs `getAlarm()` is null unless
+   someone called `setAlarm` since it started (Cloudflare's Alarms API).
+
+   A read, `TeamRoom.read` (from `webSocketMessage` or `/read`; the page's `sendRead`):
+     Put        storage.get(key), then storage.put(key) if newer than what is pending
+     SetAlarm   storage.getAlarm(), then setAlarm(now + FLUSH_MS) if none
+     Bcast      broadcast({ type: 'read' }): `recipients` reads D1 for a scoped socket
+     BcastFail  D1 overloaded there, or the request died on its way: read() throws
+   FixOrder: SetAlarm comes before Bcast, as in the code (else after it, as it was).
+
+   The flush, `TeamRoom.alarm`:
+     AlarmStart  the alarm fires: storage.list('read:')                      (alarmSet is null now)
+     Write(k)    advanceWatermark(k): the conditional upsert of `watermarks`
+     WriteFail   D1 overloaded (nothing written), or timed out after writing: alarm() throws
+     Check       storage.get(key); delete it unless it holds another `at` (FixDelete)
+     End         if a newer read was kept and getAlarm() is null, setAlarm
+     Announce    flushed(): `{ type: 'reads' }` to the sockets, with the bookmark of the D1
+                 session that wrote (FixBookmark, as in the code; else none, as it was)
+     AnnounceFail  `recipients` failed in flushed(): alarm() throws, nothing is announced
+   A throw is retried by the runtime (alarmSet again): MaxFail is below its six retries.
+
+   Elsewhere:
+     Post        another writer's advanceWatermark (a post, a reaction, recordAppPost, another
+                 room's flush of the same read)
+     Replicate   a read replica of D1 catches up with the primary (when Replicas)
+     Reload      a page heard `reads` and reloads (reloadSoon, heardRead in ui/inbox.js): it reads
+                 a copy at least as new as the bookmark, else whatever copy is nearest
+
+   Timing: none is modelled; every order is allowed. What breaks the promises without the fixes
+   needs none: an overloaded D1 (a few seconds at a time) and a replica that is behind the
+   primary by more than the page's half-second reload. A request is assumed to die only at its
+   D1 awaits, not between two storage calls with nothing between them.
+
+   Left out: a read the page sent that never reached `read()` (`webSocketMessage` asks D1 first
+   for a scoped reader: the page holds it 30 s, then sends it again on the next open); the
+   alarm's retries running out (six, two seconds up to a minute apart: its keys then wait for
+   the next read's alarm); the `reads` of an alarm that threw, which are not announced again.
+
+   Found (the broken configurations are the code as it was):
+     ReadFlushBroken          a read is kept, its broadcast throws (D1 overloaded, a scoped socket
+                              connected) before setAlarm, no alarm is set: nothing writes it
+     ReadFlushBrokenBookmark  `reads` carried no bookmark: with read replication on, the page's
+                              reload read a copy without the write, the thread still unread
+   And what removing a guard of the code breaks:
+     ReadFlushBrokenDelete    the flush deletes a key that a newer read put during its write
+     ReadFlushBrokenMax       advanceWatermark without `WHERE excluded.read_at > read_at`
+   ReadFlushNoReplicas: without read replication, the bookmark is not needed.
+
+   Promises:
+     WatermarkNeverBack  no write moves a watermark back
+     ReadKept            once nothing is running or set to run, every read the room took is in D1
+     AnnouncedInD1       what `reads` announces is in D1 (the primary) when it is announced
+     ReloadSeesIt        and a page that reloads on it reads it there (any copy it reads)
+
+   Code (compared with this model; `npm run models -- --stamp ReadFlush` after comparing again):
+     src/room.js TeamRoom.read ee09ea39
+     src/room.js TeamRoom.alarm bfc5b5ad
+     src/room.js TeamRoom.flushed d0edefd7
+     src/room.js TeamRoom.webSocketMessage 6e1a8672
+     src/threads.js advanceWatermark eb33e0f8
+     src/postapp.js recordAppPost 89bad234
+     ui/inbox.js sendRead 2e0c6c5d
+     ui/inbox.js heardRead 246fbee0
+*)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS Keys,        \* threads
+          MaxAt,       \* read positions 1..MaxAt
+          NR,          \* reads sent to the room
+          MaxFail,     \* D1 failures, in all
+          Replicas,    \* D1 read replication is on
+          FixOrder,    \* read() sets the alarm before it broadcasts
+          FixDelete,   \* the flush deletes a key only if it still holds what it wrote
+          FixMax,      \* advanceWatermark writes only a newer read_at
+          FixBookmark  \* `reads` carries the bookmark of the session that wrote
+
+Ats == 1..MaxAt
+Reads == 1..NR
+Max(a, b) == IF a > b THEN a ELSE b
+Written(old, new) == IF FixMax THEN Max(old, new) ELSE new
+None == [k \in Keys |-> 0]
+First == CHOOSE k \in Keys : TRUE
+
+VARIABLES store,    \* read:<key> in the room's storage (0: none)
+          alarmSet, \* getAlarm() is not null
+          apc,      \* where alarm() is
+          listed,   \* what its list() returned
+          todo,     \* the keys of it not done yet
+          cur,      \* the key it is at
+          newer,    \* a newer read was kept
+          written,  \* <<key, at, bookmark>> written by this run of alarm()
+          wm,       \* watermarks.read_at at the primary
+          rep,      \* at the replica the pages read
+          rpc,      \* where each read() is
+          got,      \* the newest read of each key the room took
+          ann,      \* `reads` announced, not reloaded yet
+          stale,    \* a page reloaded on `reads` and read the thread unread
+          fails
+vars == <<store, alarmSet, apc, listed, todo, cur, newer, written, wm, rep, rpc, got, ann,
+          stale, fails>>
+alarm == <<listed, todo, cur, newer, written>>
+
+Init == /\ store = None /\ alarmSet = FALSE /\ apc = "idle"
+        /\ listed = None /\ todo = {} /\ cur = First
+        /\ newer = FALSE /\ written = {}
+        /\ wm = None /\ rep = None
+        /\ rpc = [r \in Reads |-> "none"] /\ got = None
+        /\ ann = {} /\ stale = FALSE /\ fails = 0
+
+\* ---- TeamRoom.read
+
+Put(r) == /\ rpc[r] = "none"
+          /\ \E k \in Keys, a \in Ats :
+               /\ store' = IF a > store[k] THEN [store EXCEPT ![k] = a] ELSE store
+               /\ got' = [got EXCEPT ![k] = Max(got[k], a)]
+          /\ rpc' = [rpc EXCEPT ![r] = IF FixOrder THEN "alarm" ELSE "bcast"]
+          /\ UNCHANGED <<alarmSet, apc, alarm, wm, rep, ann, stale, fails>>
+
+SetAlarm(r) == /\ rpc[r] = "alarm"
+               /\ alarmSet' = TRUE
+               /\ rpc' = [rpc EXCEPT ![r] = IF FixOrder THEN "bcast" ELSE "done"]
+               /\ UNCHANGED <<store, apc, alarm, wm, rep, got, ann, stale, fails>>
+
+Bcast(r) == /\ rpc[r] = "bcast"
+            /\ rpc' = [rpc EXCEPT ![r] = IF FixOrder THEN "done" ELSE "alarm"]
+            /\ UNCHANGED <<store, alarmSet, apc, alarm, wm, rep, got, ann, stale, fails>>
+
+BcastFail(r) == /\ rpc[r] = "bcast" /\ fails < MaxFail
+                /\ fails' = fails + 1
+                /\ rpc' = [rpc EXCEPT ![r] = "done"]
+                /\ UNCHANGED <<store, alarmSet, apc, alarm, wm, rep, got, ann, stale>>
+
+\* ---- TeamRoom.alarm
+
+\* alarm() threw: the runtime runs it again. (Its locals are cleared, in all the steps that end
+\* it, so that runs that end alike are one state.)
+Throw == /\ apc' = "idle" /\ alarmSet' = TRUE
+         /\ listed' = None /\ todo' = {} /\ cur' = First /\ written' = {} /\ newer' = FALSE
+         /\ fails' = fails + 1
+
+AlarmStart == /\ apc = "idle" /\ alarmSet
+              /\ alarmSet' = FALSE
+              /\ listed' = store
+              /\ todo' = {k \in Keys : store[k] # 0}
+              /\ newer' = FALSE /\ written' = {}
+              /\ apc' = "loop"
+              /\ UNCHANGED <<store, cur, wm, rep, rpc, got, ann, stale, fails>>
+
+Write(k) == /\ apc = "loop" /\ k \in todo
+            /\ wm' = [wm EXCEPT ![k] = Written(wm[k], listed[k])]
+            /\ written' = written \cup {<<k, listed[k], IF FixBookmark THEN wm'[k] ELSE 0>>}
+            /\ cur' = k /\ apc' = "check"
+            /\ UNCHANGED <<store, alarmSet, listed, todo, newer, rep, rpc, got, ann, stale, fails>>
+
+WriteFail(k) == /\ apc = "loop" /\ k \in todo /\ fails < MaxFail
+                /\ \E took \in BOOLEAN :
+                     wm' = IF took THEN [wm EXCEPT ![k] = Written(wm[k], listed[k])] ELSE wm
+                /\ Throw
+                /\ UNCHANGED <<store, rep, rpc, got, ann, stale>>
+
+Check == /\ apc = "check"
+         /\ IF FixDelete /\ store[cur] # 0 /\ store[cur] # listed[cur]
+              THEN /\ newer' = TRUE /\ UNCHANGED store
+              ELSE /\ store' = [store EXCEPT ![cur] = 0] /\ UNCHANGED newer
+         /\ todo' = todo \ {cur} /\ cur' = First
+         /\ apc' = "loop"
+         /\ UNCHANGED <<alarmSet, listed, written, wm, rep, rpc, got, ann, stale, fails>>
+
+End == /\ apc = "loop" /\ todo = {}
+       /\ alarmSet' = (alarmSet \/ newer)
+       /\ apc' = IF written = {} THEN "idle" ELSE "announce"
+       /\ listed' = None /\ newer' = FALSE
+       /\ UNCHANGED <<store, todo, cur, written, wm, rep, rpc, got, ann, stale, fails>>
+
+Announce == /\ apc = "announce"
+            /\ ann' = ann \cup written
+            /\ written' = {} /\ apc' = "idle"
+            /\ UNCHANGED <<store, alarmSet, listed, todo, cur, newer, wm, rep, rpc, got, stale,
+                           fails>>
+
+AnnounceFail == /\ apc = "announce" /\ fails < MaxFail
+                /\ Throw
+                /\ UNCHANGED <<store, wm, rep, rpc, got, ann, stale>>
+
+\* ---- elsewhere
+
+Post == /\ \E k \in Keys, a \in Ats : wm' = [wm EXCEPT ![k] = Written(wm[k], a)]
+        /\ UNCHANGED <<store, alarmSet, apc, alarm, rep, rpc, got, ann, stale, fails>>
+
+Replicate == /\ Replicas /\ rep # wm
+             /\ rep' = wm
+             /\ UNCHANGED <<store, alarmSet, apc, alarm, wm, rpc, got, ann, stale, fails>>
+
+\* The copy a page reads: the replica, but at least as new as the bookmark it was given.
+Copy(k, b) == IF Replicas THEN Max(rep[k], b) ELSE wm[k]
+
+Reload == /\ \E e \in ann :
+               /\ stale' = (stale \/ Copy(e[1], e[3]) < e[2])
+               /\ ann' = ann \ {e}
+          /\ UNCHANGED <<store, alarmSet, apc, alarm, wm, rep, rpc, got, fails>>
+
+Next == \/ \E r \in Reads : Put(r) \/ SetAlarm(r) \/ Bcast(r) \/ BcastFail(r)
+        \/ AlarmStart \/ Check \/ End \/ Announce \/ AnnounceFail
+        \/ \E k \in Keys : Write(k) \/ WriteFail(k)
+        \/ Post \/ Replicate \/ Reload
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK == /\ store \in [Keys -> 0..MaxAt] /\ wm \in [Keys -> 0..MaxAt]
+          /\ rep \in [Keys -> 0..MaxAt] /\ got \in [Keys -> 0..MaxAt]
+          /\ apc \in {"idle", "loop", "check", "announce"}
+          /\ rpc \in [Reads -> {"none", "alarm", "bcast", "done"}]
+          /\ written \subseteq Keys \X Ats \X (0..MaxAt)
+          /\ ann \subseteq Keys \X Ats \X (0..MaxAt)
+          /\ fails \in 0..MaxFail
+
+Quiet == apc = "idle" /\ ~alarmSet /\ \A r \in Reads : rpc[r] \in {"none", "done"}
+
+ReadKept == Quiet => \A k \in Keys : wm[k] >= got[k]
+
+AnnouncedInD1 == \A e \in ann : wm[e[1]] >= e[2]
+
+ReloadSeesIt == ~stale
+
+WatermarkNeverBack == [][\A k \in Keys : wm'[k] >= wm[k]]_wm
+====

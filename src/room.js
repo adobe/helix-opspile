@@ -12,6 +12,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { objectMeter } from './cogs/meter.js';
+import { bookmarkOf, sessionDatabase } from './d1session.js';
 import { recipients } from './shares.js';
 import { advanceWatermark } from './threads.js';
 
@@ -71,11 +72,13 @@ export class TeamRoom extends DurableObject {
   }
 
   /**
-   * Announces reads that are in D1 now, `{ type: 'reads', reads: [{ person, thread, at }] }`:
-   * the inboxes reload on it, since one reloaded on the `read` itself would still have the
-   * thread unread. A scoped socket hears only of the threads it hears about.
+   * Announces reads that are in D1 now, `{ type: 'reads', reads: [{ person, thread, at }],
+   * bookmark }`: the inboxes reload on it, since one reloaded on the `read` itself would still
+   * have the thread unread. `bookmark` is the D1 session's that wrote them (src/d1session.js):
+   * with read replication on, a reload from it reads a copy that has them. A scoped socket hears
+   * only of the threads it hears about.
    */
-  async flushed(reads) {
+  async flushed(reads, bookmark = null) {
     const all = this.sockets();
     const heard = new Map();
     for (const r of reads) {
@@ -86,7 +89,7 @@ export class TeamRoom extends DurableObject {
     }
     for (const [ws, theirs] of heard) {
       try {
-        ws.send(JSON.stringify({ type: 'reads', reads: theirs }));
+        ws.send(JSON.stringify({ type: 'reads', reads: theirs, ...(bookmark ? { bookmark } : {}) }));
       } catch {
         // closed sockets are dropped by the runtime
       }
@@ -102,21 +105,25 @@ export class TeamRoom extends DurableObject {
     if (!pending || at > pending.at) {
       await this.ctx.storage.put(key, { person, thread, at });
     }
-    await this.broadcast({
-      type: 'read', person, thread, at,
-    });
+    // Before the broadcast, which reads D1 for a scoped socket and may fail: a read kept without
+    // an alarm would wait for the next read to be written (docs/models/ReadFlush.tla).
     if (!(await this.ctx.storage.getAlarm())) {
       await this.ctx.storage.setAlarm(Date.now() + FLUSH_MS);
     }
+    await this.broadcast({
+      type: 'read', person, thread, at,
+    });
   }
 
   async alarm() {
     const pending = await this.ctx.storage.list({ prefix: 'read:' });
+    // One D1 session writes them, and its bookmark goes with their announcement.
+    const db = sessionDatabase(this.env.DB, 'first-primary') || this.env.DB;
     const written = [];
     let newer = false;
     for (const [key, r] of pending) {
       // eslint-disable-next-line no-await-in-loop
-      await advanceWatermark(this.env.DB, r.person, r.thread, r.at, 'open');
+      await advanceWatermark(db, r.person, r.thread, r.at, 'open');
       written.push({ person: r.person, thread: r.thread, at: r.at });
       // D1 lets other events in: a newer read of the same thread may be waiting by now.
       // eslint-disable-next-line no-await-in-loop
@@ -133,7 +140,7 @@ export class TeamRoom extends DurableObject {
     }
     try {
       if (written.length) {
-        await this.flushed(written);
+        await this.flushed(written, bookmarkOf(db));
       }
     } finally {
       await this.cogs.meter.flush();

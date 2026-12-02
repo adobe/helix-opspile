@@ -68,7 +68,8 @@ entry (`inboxReadFacts`, computed with the unread counts in one query): a group'
 there too. Nothing read (before either) counts toward the red badge, or makes a thread unread.
 Before a bot's answer to you counted (migration 0121), the inbox read a thread up to its last
 person's message (`last_at`) only: that migration moved every watermark that had read that far past
-the bots' replies after it (`any_at`), so old threads did not come back unread.
+the bots' replies after it (`any_at`), so old threads did not come back unread. Its model is
+[ReadFlush.tla](models/ReadFlush.tla), with the room's read flush.
 
 **Room reconnect.** A closed socket reserves its room until its retry. Failed handshakes back off
 from three seconds to about a minute, with jitter. From the second failure on, the tab refreshes
@@ -76,15 +77,18 @@ its allowed rooms at most once per minute for this view and drops rooms no longe
 successful connection resets the delay; changing view cancels old retries. The server checks
 access on every connection.
 
-**Room read flush.** idle → pending → flushed (`read:*` and the alarm, `src/room.js`). The flush
-deletes a key only if it still holds what was written: D1 lets other events in, and a newer read may
-have arrived. The room announces a read twice: `read` when it is pending, `reads` once it is
-flushed. Until then the inbox has the thread unread, so the other pages reload on `reads`, not on
-`read` (`heardRead` in `ui/inbox.js`), and the page that sent a read holds it for 30 seconds
-(`readsSent`, `keepReads`): a reload meanwhile shows the thread read unless something came in after
-the read. An open conversation advances each platform thread through the messages the pane
-actually showed, including bot replies. A live arrival advances it when the reader is following
-the conversation or reaches the bottom. An HTTP receipt that fails transiently is retried once.
+**Room read flush.** idle → pending → flushed (`read:*` and the alarm, `src/room.js`). A read sets
+the alarm before it is broadcast, which reads D1 and may fail: a pending read always has an alarm.
+The flush deletes a key only if it still holds what was written: D1 lets other events in, and a
+newer read may have arrived. The room announces a read twice: `read` when it is pending, `reads`
+once it is flushed, with the bookmark of the D1 session that wrote it, so that with read
+replication on a reload reads a copy that has it. Until then the inbox has the thread unread, so
+the other pages reload on `reads`, not on `read` (`heardRead` in `ui/inbox.js`), and the page that
+sent a read holds it for 30 seconds (`readsSent`, `keepReads`): a reload meanwhile shows the thread
+read unless something came in after the read. An open conversation advances each platform thread
+through the messages the pane actually showed, including bot replies. A live arrival advances it
+when the reader is following the conversation or reaches the bottom. An HTTP receipt that fails
+transiently is retried once. [ReadFlush.tla](models/ReadFlush.tla) models it.
 
 **Thread grouping.** undecided → new topic, or folded by burst, reply, Clef, vector or skeleton → (a
 conversation's root folded by Clef that gets a person's reply in its own platform thread, or a burst
