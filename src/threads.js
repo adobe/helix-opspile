@@ -88,6 +88,13 @@ export const withFolder = (column, folder) => `CASE
   WHEN EXISTS (SELECT 1 FROM json_each(${column}) WHERE value = ${folder}) THEN ${column}
   ELSE json_insert(COALESCE(${column}, '[]'), '$[#]', ${folder}) END`;
 
+/**
+ * `threads.refile_from` (`column`) without the folders of the JSON array `list` (SQL expressions
+ * both), NULL for none left: a conditional write, which keeps a folder added since it was read.
+ */
+export const withoutFolders = (column, list) => `NULLIF((SELECT json_group_array(value)
+  FROM json_each(${column}) WHERE value NOT IN (SELECT value FROM json_each(${list}))), '[]')`;
+
 /** The folders of a `threads.refile_from`: none for NULL, or for one that is no JSON array. */
 export function folders(value) {
   try {

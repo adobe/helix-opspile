@@ -22,7 +22,9 @@ import {
 import { api } from '../src/api.js';
 import { loadRules, resetSlackDomains } from '../src/lookup.js';
 import { consume } from '../src/normalizer.js';
-import { enqueueMoves, plan, refile } from '../src/refile.js';
+import {
+  enqueueMoves, followMessage, plan, refile,
+} from '../src/refile.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
 
@@ -282,6 +284,35 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
     filedUnder(e, 'helix');
     assert.equal(files(e).length, 301);
     settled(e);
+  });
+
+  it('forgets the folders on record of a channel D1 does not know, so its next message queues nothing', async () => {
+    const e = env();
+    thread(e, '1.1', 1);
+    const id = 'slack:E1:C0TEST1:1.1';
+    // A move on record that no job will make: the channel's row is gone.
+    e.DB.sqlite.prepare('UPDATE threads SET refile_from = ? WHERE thread = ?')
+      .run(JSON.stringify([`${EDGE}1.1/`]), id);
+    e.DB.sqlite.prepare('DELETE FROM channels').run();
+    const at = {
+      source: 'slack', tenant: 'E1', channelId: 'C0TEST1', thread: id,
+    };
+    const message = async () => {
+      const { refile_from: listed } = e.DB.rows('SELECT refile_from FROM threads WHERE thread = ?', id)[0];
+      await quiet(() => followMessage(e, at, {
+        cls: { org: 'acme', team: 'helix', kind: 'channel' },
+        folder: `${HELIX}1.1/`,
+        before: `${HELIX}1.1/`,
+        strays: listed ? JSON.parse(listed) : [],
+      }));
+    };
+    await message();
+    assert.equal(e.queued.filter((b) => b.refile).length, 1);
+    const r = await quiet(() => refile(e, e.queued.pop().refile));
+    assert.equal(r.reason, 'unknown channel');
+    settled(e);
+    await message();
+    assert.deepEqual(e.queued.filter((b) => b.refile), []);
   });
 
   describe('a message its batch filed with the rules from before a change', () => {

@@ -227,8 +227,9 @@ JSON array of folders), written before anything could lose it: the upsert that p
 another folder adds the one it named (no statement of its own), and a job adds the folder it moves
 a thread's files to before it moves the first (one statement per thread it moves). A message's
 check, and a job, move the thread from those folders too, and the job's row update takes away what
-it moved and the folder it moved it to; nothing else clears it, so a message that reads one queues
-the thread's move again until a job has. So a message whose isolate goes away between its row and
+it moved and the folder it moved it to, and every other it read (a folder no channel's, with
+nothing it could move); a job of a channel D1 does not know takes away the folders it names. Nothing
+else clears it, so a message that reads one queues the thread's move again until a job has. So a message whose isolate goes away between its row and
 the check, or whose `refile` send the queue refuses, is delivered again and finds the earlier
 folder there; a job whose isolate goes away while it moves a thread, or before it queued what it
 left, is delivered again and finds the folder it moved the files to there. A message the queue

@@ -81,9 +81,11 @@
    files were, not where it put them (RefileBrokenRecordJob). With FixRecord, FixSpare, FixThrown
    and (for a thread that had a row) FixStale are kept by refile_from too, at these bounds: the code
    keeps all three, and their Broken configurations leave FixRecord out, as before it.
-   Left out: a file put in the new folder and not yet deleted from the old one when the isolate
-   goes away (in both: it hides nothing), a message or job the queue gives up on (`dead_jobs`),
-   and the cron, which reads no refile_from.
+   Left out: a channel D1 does not know (the model's is always known), whose job moves nothing and
+   takes the folders it names out of refile_from (`forget`; test/refile.test.js); a file put in
+   the new folder and not yet deleted from the old one when the isolate goes away (in both: it
+   hides nothing); a message or job the queue gives up on (`dead_jobs`); and the cron, which reads
+   no refile_from.
 
    Bounds: two threads, three folders, two changes, one message, one failure (thrown, gone or the
    check's) or one budget cut, in Refile.cfg, RefileFail.cfg, RefileNew.cfg and RefileCheck.cfg (a
@@ -96,6 +98,7 @@
      Readable  every file is in the folder its thread's row names (the inbox reads a thread's
                messages from there: `folderFiles`, src/api.js). Copies left elsewhere by a message
                delivered again are not looked at.
+     Cleared   no thread's refile_from names a folder (else each of its messages queues a job)
    and at every moment:
      OneMover  one job at a time moves the channel
 
@@ -106,11 +109,12 @@
      src/refile.js followMessage 24dc5d0b
      src/refile.js moveFolder b91e79c2
      src/refile.js classified c62b7726
-     src/refile.js refileLeased b643f0bb
-     src/refile.js refile 9bbdf38a
+     src/refile.js refileLeased 8c6c486a
+     src/refile.js refile b817cfbf
      src/admin.js applyRules a89b20b0
      src/lookup.js getChannel 4fd8ccdf
      src/threads.js indexMessage 8791ae17
+     src/threads.js withoutFolders 414ab57c
      src/threads.js withFolder 04a58c38
      src/normalizer.js processKey 4642a7a0
 *)
@@ -526,4 +530,7 @@ OneMover == Cardinality({j \in Jobs : jpc[j] \in Running}) <= 1
 Filed == Quiet => \A t \in Threads : row[t] # NONE => row[t] = want
 
 Readable == Quiet => \A i \in Items : loc[i] # {} => row[ItemThread(i)] \in loc[i]
+
+\* Nothing is left on record: else every message of the thread queues a job again, for good.
+Cleared == Quiet => rec = NoThreads
 ====

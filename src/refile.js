@@ -19,7 +19,7 @@ import { segment } from './raw.js';
 import { classify } from './rules.js';
 import { notifyRoom } from './notify.js';
 import { teamsOf } from './shares.js';
-import { folders, withFolder } from './threads.js';
+import { folders, withFolder, withoutFolders } from './threads.js';
 
 /**
  * Re-filing channels after a rule change, or a change of what the rules read of a channel (a
@@ -335,6 +335,19 @@ async function reexport(env, threads) {
   }
 }
 
+/**
+ * A job of a channel D1 does not know moves nothing, and nor will the next: its threads'
+ * `refile_from` loses the folders it names, or every message of theirs queues it again.
+ */
+async function forget(env, job) {
+  const listed = [...new Set((job.threads || []).map(([, f]) => f).filter(Boolean))];
+  if (listed.length) {
+    await env.DB.prepare(`UPDATE threads SET refile_from = ${withoutFolders('refile_from', '?4')}
+      WHERE source = ?1 AND tenant = ?2 AND channel_id = ?3 AND refile_from IS NOT NULL`)
+      .bind(job.source, job.tenant, job.channelId, JSON.stringify(listed)).run();
+  }
+}
+
 /** How the rules file the channel of `job` now, by its row. Null for one D1 does not know. */
 async function classified(env, job) {
   const row = await env.DB.prepare('SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?')
@@ -355,6 +368,7 @@ async function classified(env, job) {
 async function refileLeased(env, job) {
   const cls = await classified(env, job);
   if (!cls) {
+    await forget(env, job);
     return { result: 'skip', reason: 'unknown channel' };
   }
   await ensureChannelKnowledgeBases(env, cls);
@@ -434,14 +448,13 @@ async function refileLeased(env, job) {
           // eslint-disable-next-line no-await-in-loop
           await clearDerived(env, thread, kind);
         }
-        // Its row names where the files are now: `refile_from` loses the folders they were moved
-        // from, and that one.
-        const moves = JSON.stringify(to ? [...from, to] : []);
+        // Its row names where the files are now: `refile_from` loses every folder it read, moved
+        // from or with nothing to move (a folder no channel's, where `to` is null), and `to`.
+        const moves = JSON.stringify([...new Set([queued, folder, ...(straysOf.get(thread) || []),
+          to])].filter(Boolean));
         // eslint-disable-next-line no-await-in-loop
         await env.DB.prepare(`UPDATE threads SET org = ?1, team = ?2, kind = ?3, path = ?4,
-          refile_from = NULLIF((SELECT json_group_array(value) FROM json_each(threads.refile_from)
-            WHERE value NOT IN (SELECT value FROM json_each(?5))), '[]')
-          WHERE thread = ?6`)
+          refile_from = ${withoutFolders('threads.refile_from', '?5')} WHERE thread = ?6`)
           .bind(cls.org, cls.team, kind, to || folder, moves, thread).run();
         done.push([thread, to || folder]);
         threads += 1;
@@ -527,6 +540,7 @@ export async function refile(env, job) {
   if (!took.meta || !took.meta.changes) {
     const known = await env.DB.prepare(`SELECT 1 FROM channels WHERE ${where}`).bind(...at).first();
     if (!known) {
+      await forget(env, job);
       return { result: 'skip', reason: 'unknown channel' };
     }
     await env.NORMALIZE.send({ refile: job }, { delaySeconds: LEASE_WAIT_SECONDS });
