@@ -16,7 +16,8 @@ import {
   armOf, armTags, assignedArm, COMPACT, MODEL, PLAYBOOKS,
 } from '../src/experiments.js';
 import {
-  MAX_TOLD, PLAYBOOK_MIN, PLAYBOOKS_LEAD, playbookPick, playbookText, TOLD_KEY, tellsPlaybooks,
+  MAX_ASKED, MAX_TOLD, PLAYBOOK_MIN, PLAYBOOKS_LEAD, playbookPick, playbookText, TOLD_KEY,
+  tellsPlaybooks,
 } from '../src/agent/playbooks.js';
 import { deliveryText } from '../src/agent/deliver.js';
 import { MAX_BODY } from '../src/kbindex.js';
@@ -205,6 +206,32 @@ describe('playbookPick', () => {
     assert.equal(text.match(/<playbook /g).length, MAX_TOLD);
     assert.match(text, /p4\.md/);
     assert.doesNotMatch(text, /p0\.md|p1\.md/);
+  });
+
+  it(`asks about at most ${MAX_ASKED} at once, of those not told yet`, async () => {
+    const { DB, AI, agent } = setup({});
+    for (let i = 0; i < MAX_ASKED; i += 1) {
+      playbook(DB, 'kb-team-helix', `playbooks/a${String(i).padStart(2, '0')}.md`);
+    }
+    // The three of setup and these: more than MAX_ASKED in all.
+    const all = DB.rows("SELECT repo, path, hash FROM kb_concepts WHERE type = 'Playbook' AND repo != 'kb-org-globex'");
+    assert.ok(all.length > MAX_ASKED);
+    // The questions of one pick, of all its Clef calls (at most 24 each).
+    const pick = async () => {
+      const from = AI.asked.length;
+      await playbookPick(agent, T, ENTRY, new Map(), DURING);
+      return AI.asked.slice(from).flatMap((c) => Object.values(c.questions))
+        .map((q) => q.instructions);
+    };
+    assert.equal((await pick()).length, MAX_ASKED);
+    // Once the first MAX_ASKED were told, the rest are asked about.
+    const first = all.filter((r) => r.repo === 'kb-team-helix')
+      .sort((a, b) => a.path.localeCompare(b.path)).slice(0, MAX_ASKED);
+    await agent.ctx.storage.put(TOLD_KEY, Object.fromEntries(first
+      .map((r) => [`${r.repo}:${r.path}`, r.hash])));
+    const later = await pick();
+    assert.equal(later.length, all.length - MAX_ASKED);
+    assert.match(later.join('\n'), /acme-launch/);
   });
 
   it('tells none when Clef fails, and keeps nothing', async () => {

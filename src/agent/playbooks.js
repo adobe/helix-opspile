@@ -31,7 +31,10 @@ import { accessibleRepos } from './repos.js';
 export const PLAYBOOK_MIN = 0.7;
 /** Playbooks told with one delivery at most, likeliest first. */
 export const MAX_TOLD = 3;
-/** Playbooks asked about with one delivery at most (two Clef calls), the team's first. */
+/**
+ * Playbooks asked about with one delivery at most (two Clef calls), the team's first, of those
+ * not told yet: a cap on the questions of a delivery, not on the playbooks a thread can get.
+ */
 export const MAX_ASKED = 48;
 /** Where the agent keeps the playbooks it was told: `{ "<repo>:<path>": hash }`. */
 export const TOLD_KEY = 'playbooks:told';
@@ -46,7 +49,7 @@ export const tellsPlaybooks = (name, env, now = Date.now()) => armOf(PLAYBOOKS, 
 
 /**
  * The playbooks the agent of `t` may be told: those of the knowledge bases it writes, as the
- * agent names them (`kb`: kb-team, kb-org…), its team's first, at most MAX_ASKED.
+ * agent names them (`kb`: kb-team, kb-org…), its team's first.
  */
 export async function playbookCandidates(env, t) {
   const kbs = (await accessibleRepos(env, t)).filter((r) => r.kind === 'kb' && r.writable && r.artifact);
@@ -59,8 +62,7 @@ export async function playbookCandidates(env, t) {
   const rank = new Map(kbs.map((r, i) => [r.artifact, i]));
   return (results || [])
     .map((r) => ({ ...r, kb: kbs[rank.get(r.repo)].id }))
-    .sort((a, b) => rank.get(a.repo) - rank.get(b.repo) || a.path.localeCompare(b.path))
-    .slice(0, MAX_ASKED);
+    .sort((a, b) => rank.get(a.repo) - rank.get(b.repo) || a.path.localeCompare(b.path));
 }
 
 /** The Clef questions about `playbooks`, one each, by index. */
@@ -92,7 +94,8 @@ export async function playbookPick(agent, t, entry, verdicts, now = Date.now()) 
   try {
     const told = (await agent.ctx.storage.get(TOLD_KEY)) || {};
     const open = (await playbookCandidates(env, t))
-      .filter((p) => told[`${p.repo}:${p.path}`] !== p.hash);
+      .filter((p) => told[`${p.repo}:${p.path}`] !== p.hash)
+      .slice(0, MAX_ASKED);
     if (!open.length) {
       return none;
     }
