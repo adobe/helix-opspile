@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { api, searchInbox } from '../src/api.js';
 import {
-  buildNames, forgetSearchNames, NAMES_KEY, personName, STALE_MS, sweepSearchNames,
+  buildNames, forgetSearchNames, NAMES_KEY, offPeak, personName, STALE_MS, sweepSearchNames,
 } from '../src/searchnames.js';
 import { findEntity, parseEntity } from '../src/searchentity.js';
 import { d1 } from './d1.js';
@@ -200,15 +200,25 @@ describe('search names', () => {
     })).status, 403);
   });
 
-  it('is built by the first request before the cron wrote it', async () => {
+  it('answers none, for a minute, before the cron built them: never builds them in a request', async () => {
     const env = setup();
-    const waits = [];
     const url = new URL('https://opspile.example/api/search/names');
-    const waitUntil = (p) => waits.push(p);
-    const res = await api(new Request(url), env, url, { viewer: me, waitUntil });
+    const call = () => api(new Request(url), { ...env, DB: null }, url, { viewer: me });
+    const res = await call();
     assert.equal(res.status, 200);
-    await Promise.all(waits);
-    assert.ok(env.CHANNELS.objects.has(NAMES_KEY));
+    assert.equal(res.headers.get('cache-control'), 'private, max-age=60');
+    assert.deepEqual((await res.json()).names, []);
+    assert.equal(env.CHANNELS.objects.has(NAMES_KEY), false);
+    // Once the cron wrote them, the next request has them: none was kept.
+    await sweepSearchNames(env, NOW);
+    assert.ok((await (await call()).json()).names.length > 0);
+  });
+
+  it('is built by the five-minute runs between the twenty-minute ones', () => {
+    const at = (m) => ({ scheduledTime: Date.parse(`2026-10-22T10:${m}:00.000Z`) });
+    assert.deepEqual(['00', '05', '15', '20', '25', '40', '55'].map((m) => offPeak(at(m))), [
+      false, true, true, false, true, false, true,
+    ]);
   });
 });
 

@@ -93,6 +93,18 @@ describe('search names: matching', () => {
     // Ten minutes on: the last ones at once, and asked again behind them.
     assert.equal(await S.load(get, 11 * 60 * 1000), first);
     assert.equal(asked, 2);
+    // None (before the Worker's first build): asked again a minute on, not ten.
+    const S3 = load();
+    let n = 0;
+    const empty = async () => {
+      n += 1;
+      return n === 1 ? { teams: [], names: [] } : DATA;
+    };
+    assert.equal((await S3.load(empty, 0)).names.length, 0);
+    await S3.load(empty, 30 * 1000);
+    assert.equal(n, 1);
+    await S3.load(empty, 61 * 1000);
+    assert.equal(n, 2);
     // A failure is no names, not an error.
     const S2 = load();
     const offline = async () => {
