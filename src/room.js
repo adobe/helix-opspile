@@ -18,6 +18,10 @@ import { advanceWatermark } from './threads.js';
 
 /** Read events are written to D1 at most this long after they happen. */
 export const FLUSH_MS = 2000;
+/** The retries of a failed alarm the runtime makes (Cloudflare's Alarms API). */
+const ALARM_RETRIES = 6;
+/** After those, a flush that failed is tried again this long after. */
+const RETRY_MS = 5 * 60 * 1000;
 
 /**
  * One room per ops team. Inboxes of the team's members connect over WebSocket (with
@@ -115,32 +119,49 @@ export class TeamRoom extends DurableObject {
     });
   }
 
-  async alarm() {
-    const pending = await this.ctx.storage.list({ prefix: 'read:' });
-    // One D1 session writes them, and its bookmark goes with their announcement.
-    const db = sessionDatabase(this.env.DB, 'first-primary') || this.env.DB;
-    const written = [];
-    let newer = false;
-    for (const [key, r] of pending) {
-      // eslint-disable-next-line no-await-in-loop
-      await advanceWatermark(db, r.person, r.thread, r.at, 'open');
-      written.push({ person: r.person, thread: r.thread, at: r.at });
-      // D1 lets other events in: a newer read of the same thread may be waiting by now.
-      // eslint-disable-next-line no-await-in-loop
-      const now = await this.ctx.storage.get(key);
-      if (now && now.at !== r.at) {
-        newer = true;
-      } else {
-        // eslint-disable-next-line no-await-in-loop
-        await this.ctx.storage.delete(key);
-      }
-    }
-    if (newer && !(await this.ctx.storage.getAlarm())) {
-      await this.ctx.storage.setAlarm(Date.now() + FLUSH_MS);
-    }
+  /**
+   * Writes the kept reads to D1, announces them, and only then forgets them: a throw on the way
+   * (D1 overloaded, in a write or in `recipients`) leaves them for the retry, which writes them
+   * again (a no-op) and announces them (docs/models/ReadFlush.tla).
+   */
+  async alarm(info) {
     try {
+      const pending = await this.ctx.storage.list({ prefix: 'read:' });
+      // One D1 session writes them, and its bookmark goes with their announcement.
+      const db = sessionDatabase(this.env.DB, 'first-primary') || this.env.DB;
+      const written = [];
+      for (const r of pending.values()) {
+        // eslint-disable-next-line no-await-in-loop
+        await advanceWatermark(db, r.person, r.thread, r.at, 'open');
+        written.push({ person: r.person, thread: r.thread, at: r.at });
+      }
       if (written.length) {
         await this.flushed(written, bookmarkOf(db));
+      }
+      // D1 let other events in: a newer read of the same thread may be waiting by now.
+      let newer = false;
+      for (const [key, r] of pending) {
+        // eslint-disable-next-line no-await-in-loop
+        const now = await this.ctx.storage.get(key);
+        if (now && now.at !== r.at) {
+          newer = true;
+        } else {
+          // eslint-disable-next-line no-await-in-loop
+          await this.ctx.storage.delete(key);
+        }
+      }
+      if (newer && !(await this.ctx.storage.getAlarm())) {
+        await this.ctx.storage.setAlarm(Date.now() + FLUSH_MS);
+      }
+    } catch (e) {
+      // The runtime retries a throw six times, up to about a minute apart, then sets no alarm:
+      // the reads kept would wait for the next read's. The last one sets its own instead.
+      if ((info?.retryCount || 0) < ALARM_RETRIES) {
+        throw e;
+      }
+      console.error(JSON.stringify({ route: 'room', flush: 'retried', error: e.message }));
+      if (!(await this.ctx.storage.getAlarm())) {
+        await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
       }
     } finally {
       await this.cogs.meter.flush();

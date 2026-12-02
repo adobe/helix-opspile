@@ -207,6 +207,80 @@ describe('the room\'s read flush', () => {
       bookmark: '00000000-00000001',
     });
   });
+
+  // ReadFlushBrokenAnnounce.cfg: the flush deleted each key once it was written, so a throw
+  // after that (D1 overloaded in `recipients`, or in the next key's write) left the read in D1,
+  // never announced: the retry had nothing left to announce.
+  it('announces a read that is written when its announcement fails, on the retry', async () => {
+    const team = fakeSocket(2);
+    const ctx = fakeCtx([team, fakeSocket(3, 'scoped')]);
+    const base = fakeDb();
+    let overloaded = false;
+    const DB = {
+      ...base,
+      prepare: (sql) => (overloaded && sql.includes('FROM threads')
+        ? { bind: () => ({ first: async () => { throw new Error('D1 DB is overloaded'); } }) }
+        : base.prepare(sql)),
+    };
+    const room = new TeamRoom(ctx, { DB });
+    await room.read(1, 't', '2026-10-21T10:00:00Z');
+    team.heard.length = 0;
+    overloaded = true;
+    ctx.clearAlarm();
+    await assert.rejects(room.alarm({ retryCount: 0, isRetry: false }), /overloaded/);
+    assert.deepEqual(base.writes, ['2026-10-21T10:00:00Z']);
+    assert.deepEqual(team.heard, []);
+    overloaded = false;
+    await room.alarm({ retryCount: 1, isRetry: true });
+    assert.deepEqual(team.heard, [{
+      type: 'reads', reads: [{ person: 1, thread: 't', at: '2026-10-21T10:00:00Z' }],
+    }]);
+    assert.equal(ctx.kept.size, 0);
+  });
+
+  it('announces the reads written before a write that failed, on the retry', async () => {
+    const ws = fakeSocket(2);
+    const ctx = fakeCtx([ws]);
+    const base = fakeDb();
+    let overloaded = true;
+    const DB = {
+      ...base,
+      prepare: (sql) => ({
+        bind: (...args) => (overloaded && args[1] === 'u'
+          ? { run: async () => { throw new Error('D1 DB is overloaded'); } }
+          : base.prepare(sql).bind(...args)),
+      }),
+    };
+    const room = new TeamRoom(ctx, { DB });
+    await room.read(1, 't', '2026-10-21T10:00:00Z');
+    await room.read(1, 'u', '2026-10-21T10:01:00Z');
+    ws.heard.length = 0;
+    ctx.clearAlarm();
+    await assert.rejects(room.alarm({ retryCount: 0, isRetry: false }), /overloaded/);
+    assert.deepEqual(base.writes, ['2026-10-21T10:00:00Z']);
+    overloaded = false;
+    await room.alarm({ retryCount: 1, isRetry: true });
+    const reads = ws.heard.filter((e) => e.type === 'reads').flatMap((e) => e.reads);
+    assert.deepEqual(reads.map((r) => r.thread).sort(), ['t', 'u']);
+    assert.equal(ctx.kept.size, 0);
+  });
+
+  // ReadFlushBrokenRetry.cfg: after its last retry the runtime sets no alarm, and the kept reads
+  // waited for the next read's.
+  it('sets an alarm of its own when its last retry fails', async () => {
+    const ctx = fakeCtx([fakeSocket(2)]);
+    const DB = {
+      prepare: () => ({ bind: () => ({ run: async () => { throw new Error('D1 DB is overloaded'); } }) }),
+    };
+    const room = new TeamRoom(ctx, { DB });
+    await room.read(1, 't', '2026-10-21T10:00:00Z');
+    ctx.clearAlarm();
+    await assert.rejects(room.alarm({ retryCount: 1, isRetry: true }), /overloaded/);
+    assert.equal(await ctx.storage.getAlarm(), null, 'the runtime retries it');
+    await room.alarm({ retryCount: 6, isRetry: true });
+    assert.ok(await ctx.storage.getAlarm(), 'the kept read has an alarm to write it');
+    assert.equal(ctx.kept.size, 1);
+  });
 });
 
 describe('the room\'s ping', () => {
