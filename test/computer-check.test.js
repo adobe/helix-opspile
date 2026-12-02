@@ -16,7 +16,7 @@ import { afterEach, describe, it } from 'node:test';
 import { build, objectsOf } from '../scripts/computer-images.mjs';
 import {
   cachesOf, CHECKS, commandsCheck, GITHUB_SESSION, measure, measuredOf, rangeChecks, request,
-  runCheck, summaryOf, syncImages, waitForReady,
+  runCheck, runOf, summaryOf, syncImages, waitForReady,
 } from '../scripts/dev-computer/check.mjs';
 
 const ORIGIN = 'https://computer.example';
@@ -221,6 +221,26 @@ describe('the checks of the stage computer', () => {
     const seen = fakeWorker(new Map(), { exec: () => ({ exitCode: 0, stdout: '3\n1\n' }) });
     assert.equal((await runCheck(ORIGIN, check, { run: 'r1' })).ok, true);
     assert.equal(seen[0].thread, 'check-r1-first-read');
+  });
+
+  it('run each attempt of a run on computers of its own, so that a rerun starts clean', async () => {
+    // The first-read check clones into /tmp/c without removing it: on the computer of the
+    // attempt before, the clone of a rerun found it there, and failed.
+    const check = CHECKS.find((c) => c.thread === 'first-read');
+    const first = runOf({ GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' });
+    const rerun = runOf({ GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2' });
+    assert.deepEqual([first, rerun], ['123-1', '123-2']);
+    assert.equal(runOf({ GITHUB_RUN_ID: '7' }), '7-1');
+    // Not on GitHub: the time.
+    assert.equal(runOf({}, () => 36 ** 3), '1000');
+    const seen = fakeWorker(new Map(), { exec: () => ({ exitCode: 0, stdout: '3\n1\n' }) });
+    for (const run of [first, rerun]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await runCheck(ORIGIN, check, { run })).ok, true);
+    }
+    assert.deepEqual(seen.map((r) => r.thread), [
+      'check-123-1-first-read', 'check-123-2-first-read',
+    ]);
   });
 
   it('look for every command of an image, and say where the computer is nowhere', async () => {
