@@ -996,8 +996,10 @@ sizes) into its summary. It needs the repository's `CLOUDFLARE_API_TOKEN` and
 answer (two minutes at most), and tries a request again, with a bounded backoff, when the
 network fails it or it answers 403 (the old token, while the deploy spreads), 429, or a 5xx of
 Cloudflare's own (502–504, 520–530); never the Worker's 500, nor a command that ran and failed,
-so a broken program still fails the job. What changes the computer is the workflow's `paths`:
-itself, `package.json` and its lock (the kernel, the images' programs),
+so a broken program still fails the job. Each attempt of a run checks on computers of its own,
+named by the run and its attempt (`runOf` in check.mjs), so a rerun of a failed attempt starts
+from computers where nothing has run yet, as the first did. What changes the computer is the
+workflow's `paths`: itself, `package.json` and its lock (the kernel, the images' programs),
 `scripts/computer-images.mjs`, `scripts/dev-computer/`, and every file of `src/` the Worker
 imports; `test/computer-stage-paths.test.js` fails when an import is missing from them, or a
 file is there that the Worker does not import, and names it.

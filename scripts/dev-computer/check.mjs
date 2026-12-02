@@ -31,7 +31,9 @@
  * `--images` first puts into the Worker's bucket the objects of the images it lacks
  * (`syncImages`, as `npm run computer:images` does for a deployment). `COMPUTER_TOKEN` is sent
  * in `x-opspile-computer-token`, which the deployed Worker requires. Each run's agents are new
- * (`thread=check-<run>-…`), so a computer boots from nothing, as an agent's first command does.
+ * (`thread=check-<run>-…`, `runOf`: on GitHub the run and its attempt), so a computer boots from
+ * nothing, as an agent's first command does, and a rerun of a failed attempt does not land on
+ * the computers it left behind.
  * First it waits for the computer to answer (`waitForReady`, two minutes at most: on stage it has
  * just been deployed). A request the network fails, or Cloudflare answers for a Worker not there
  * yet, is tried again a few times (`request`); a check fails only on what its command did, or
@@ -126,16 +128,21 @@ export const CHECKS = [
     match: /^200\n$/,
   },
   {
+    // jq's memory is 64 MiB from its start (imported, shared): two of them in one Dynamic
+    // Worker exceed its 128 MB, and all of them fail with "Worker exceeded memory limit". The
+    // kernel puts them into one when it places them before the first said how large it is,
+    // which it guesses below 1 MiB (#776).
     name: 'jq, four at once',
     command: 'echo \'{"a":[1,2]}\' | jq -c . | jq -c .a | jq -c add | jq .',
     match: /^3\n$/,
   },
   { name: 'qjs', command: "qjs -e 'console.log(6 * 7)'", match: /^42\n$/ },
   {
-    // On a computer of its own, where grep has not run yet: a clone makes the kernel wait with
-    // a timeout many times in one request, which once raised the request's subrequest depth
-    // each time (the kernel's clock, a call into this object), until reading grep from the
-    // images bucket failed (EIO).
+    // On a computer of its own, where nothing has run yet, so neither has grep (nor is there a
+    // /tmp/c: each attempt of a run has computers of its own, `runOf`): a clone makes the kernel
+    // wait with a timeout many times in one request, which once raised the request's subrequest
+    // depth each time (the kernel's clock, a call into this object), until reading grep from
+    // the images bucket failed (EIO).
     name: 'a program read for the first time after git, in a pipeline',
     thread: 'first-read',
     command: 'cd /tmp && git clone -q --depth 3 https://github.com/adobe/helix-opspile c'
@@ -313,6 +320,18 @@ export const commandsCheck = (image) => ({
 });
 
 const headersOf = (token) => (token ? { 'x-opspile-computer-token': token } : {});
+
+/**
+ * What names this run's computers (`check-<run>-…`, `measure-<run>-…`): on GitHub its run and
+ * attempt (`GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`), so that a rerun of a failed attempt boots
+ * computers of its own, where nothing has run yet, instead of the ones the attempt before left
+ * files on (the first-read check's clone into /tmp/c); elsewhere the time, in base 36.
+ */
+export function runOf(env = process.env, now = Date.now) {
+  return env.GITHUB_RUN_ID
+    ? `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT || 1}`
+    : now().toString(36);
+}
 
 /**
  * What a request to the computer is tried again on: Cloudflare's own answers while a Worker is
@@ -655,11 +674,11 @@ async function checkAll(origin, argv) {
   if (argv.includes('--images')) {
     await syncImages(origin, built, { token });
   }
-  const run = process.env.GITHUB_RUN_ID || Date.now().toString(36);
+  const run = runOf();
   if (argv.includes('--measure')) {
     const spec = argv[argv.indexOf('--measure') + 1];
     const results = await measure(origin, cachesOf(/^https?:/.test(spec || '') ? undefined : spec), {
-      token, run: `${run}-${process.env.GITHUB_RUN_ATTEMPT || 1}`,
+      token, run,
     });
     if (process.env.GITHUB_STEP_SUMMARY) {
       await appendFile(process.env.GITHUB_STEP_SUMMARY, measuredOf(results));
