@@ -299,17 +299,19 @@ describe('the room\'s read flush', () => {
     assert.equal(await ctx.storage.getAlarm(), null);
   });
 
-  it('keeps a read whose write failed on the way, for the retry', async () => {
-    const ctx = fakeCtx([fakeSocket(2)]);
-    const DB = {
-      prepare: () => ({ bind: () => ({ run: async () => { throw new Error('D1_ERROR: Network connection lost.'); } }) }),
-    };
-    const room = new TeamRoom(ctx, { DB });
-    await room.read(1, 't', '2026-10-21T10:00:00Z');
-    ctx.clearAlarm();
-    await assert.rejects(room.alarm({ retryCount: 0, isRetry: false }), /connection lost/);
-    assert.equal(ctx.kept.size, 1);
-  });
+  for (const error of ['D1_ERROR: Network connection lost.', 'D1_ERROR: something not seen before']) {
+    it(`keeps a read whose write failed with "${error}", for the retry`, async () => {
+      const ctx = fakeCtx([fakeSocket(2)]);
+      const DB = {
+        prepare: () => ({ bind: () => ({ run: async () => { throw new Error(error); } }) }),
+      };
+      const room = new TeamRoom(ctx, { DB });
+      await room.read(1, 't', '2026-10-21T10:00:00Z');
+      ctx.clearAlarm();
+      await assert.rejects(room.alarm({ retryCount: 0, isRetry: false }), /D1_ERROR/);
+      assert.equal(ctx.kept.size, 1);
+    });
+  }
 
   // ReadFlushBrokenRetry.cfg: after its last retry the runtime sets no alarm, and the kept reads
   // waited for the next read's.

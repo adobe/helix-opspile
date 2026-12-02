@@ -61,9 +61,10 @@
    WrittenAnnounced reads "to the sockets that hear of its thread"; a room with none announces
    nothing, and needs not. A D1 that fails for good: the flush is then tried every RETRY_MS.
    A key that becomes poison later (its person deleted during the run) is one of `Poison` from
-   the start: what matters is that its writes fail. An error `lasting` takes for a passing one
-   is a WriteFail of the model, and one it takes for lasting that passes is a Drop: that read
-   is lost, as it would be in the code.
+   the start: what matters is that its writes fail. `lasting` drops only SQLite's constraint
+   failures, which asking again never changes: every other error is a WriteFail of the model,
+   retried. A lasting error it does not know is a Stuck of the model, as it was: logged on every
+   run until it is added to the list.
 
    Found (the broken configurations are the code as it was):
      ReadFlushBroken          a read is kept, its broadcast throws (D1 overloaded, a scoped socket
@@ -96,7 +97,7 @@
    Code (compared with this model; `npm run models -- --stamp ReadFlush` after comparing again):
      src/room.js TeamRoom.read ee09ea39
      src/room.js TeamRoom.alarm 4ea0913b
-     src/room.js lasting 720c8d41
+     src/room.js lasting a5b43662
      src/room.js TeamRoom.flushed d0edefd7
      src/room.js TeamRoom.webSocketMessage 6e1a8672
      src/threads.js advanceWatermark eb33e0f8

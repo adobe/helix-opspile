@@ -12,7 +12,6 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { objectMeter } from './cogs/meter.js';
-import { overloaded } from './d1batch.js';
 import { bookmarkOf, sessionDatabase } from './d1session.js';
 import { recipients } from './shares.js';
 import { advanceWatermark } from './threads.js';
@@ -24,16 +23,16 @@ const ALARM_RETRIES = 6;
 /** After those, a flush that failed is tried again this long after. */
 const RETRY_MS = 5 * 60 * 1000;
 
-/** D1 errors that pass: the write may work when asked again. */
-const PASSING = /network connection lost|timed? ?out|internal error|reset|unavailable|too many|exceeded|try again/i;
+/** SQLite's errors that asking again never changes: a constraint the row fails. */
+const LASTING = /constraint failed|SQLITE_CONSTRAINT|FOREIGN KEY|NOT NULL|CHECK constraint/i;
 
 /**
  * Whether a watermark's write failed for good (its person was deleted: a FOREIGN KEY
- * constraint), not because D1 was overloaded or its request failed on the way.
+ * constraint). Anything else may pass (D1 overloaded, a request failed on the way, an error not
+ * known here), and is asked again.
  */
 export function lasting(e) {
-  const said = `${e?.message || e || ''} ${e?.cause?.message || ''}`;
-  return !overloaded(e) && !PASSING.test(said);
+  return LASTING.test(`${e?.message || e || ''} ${e?.cause?.message || ''}`);
 }
 
 /**
