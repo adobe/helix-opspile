@@ -13,6 +13,7 @@
 import { armOf, PLAYBOOKS } from '../experiments.js';
 import { MAX_BODY } from '../kbindex.js';
 import { askClef, stateOf } from '../label.js';
+import { untrusted } from './deliver.js';
 import { accessibleRepos } from './repos.js';
 
 /**
@@ -82,8 +83,11 @@ export function playbookText(p) {
 /**
  * The playbooks to tell with a delivery of the messages of `entry` (src/agent/deliver.js
  * entryMessages): `{ text, keep }`, `text` '' when there are none, and `keep()` to remember them
- * as told once the delivery was submitted. Clef reads the thread without the messages withheld
- * as possible prompt injections (`verdicts`). Never fails the delivery: a failure tells none.
+ * as told once the delivery was submitted. Clef reads the whole thread without the messages
+ * withheld as possible prompt injections: `verdicts` are the fresh messages', and the earlier
+ * ones' are the agent's (`agent.verdicts`, kept from their delivery, src/agent/delivery.js); a
+ * message from outside Adobe without one is left out too. Never fails the delivery: a failure
+ * tells none.
  */
 export async function playbookPick(agent, t, entry, verdicts, now = Date.now()) {
   const none = { text: '', keep: async () => {} };
@@ -99,7 +103,13 @@ export async function playbookPick(agent, t, entry, verdicts, now = Date.now()) 
     if (!open.length) {
       return none;
     }
-    const withheld = (m) => verdicts.get(m.id) && verdicts.get(m.id).flagged;
+    // The earlier messages' verdicts, kept when they were delivered (or asked for again).
+    const earlier = entry.messages.filter((m) => !verdicts.has(m.id));
+    const kept = agent.verdicts && earlier.length ? await agent.verdicts(earlier) : new Map();
+    const withheld = (m) => {
+      const v = verdicts.get(m.id) || kept.get(m.id);
+      return v ? v.flagged : untrusted(m);
+    };
     const messages = entry.messages.filter((m) => !withheld(m));
     const state = stateOf({
       channel_name: entry.channelName,
@@ -129,11 +139,11 @@ export async function playbookPick(agent, t, entry, verdicts, now = Date.now()) 
       text: `${PLAYBOOKS_LEAD}\n\n${picked.map(playbookText).join('\n\n')}`,
       keep: async () => {
         try {
-          const kept = (await agent.ctx.storage.get(TOLD_KEY)) || {};
+          const toldNow = (await agent.ctx.storage.get(TOLD_KEY)) || {};
           for (const p of picked) {
-            kept[`${p.repo}:${p.path}`] = p.hash;
+            toldNow[`${p.repo}:${p.path}`] = p.hash;
           }
-          await agent.ctx.storage.put(TOLD_KEY, kept);
+          await agent.ctx.storage.put(TOLD_KEY, toldNow);
         } catch (e) {
           console.log(JSON.stringify({ route: 'agent', playbooks: 'not kept', error: e.message }));
         }

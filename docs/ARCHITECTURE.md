@@ -3146,8 +3146,9 @@ playbook (`playbooks/`, "Layout") is found only by an agent that opens the direc
 threads told theirs (`src/agent/playbooks.js`): with every delivery of new messages, Clef is asked,
 one yes/no question per playbook (its title and description, from `kb_concepts`), which playbooks
 of the knowledge bases the agent writes (kb-team, kb-org or kb-person, a shared team's; the team's
-first, at most 48) the thread calls for, reading the thread without the messages withheld as
-possible injections. Those at 0.7 or above, at most three, likeliest first, follow the messages in
+first, at most 48 of those not told yet) the thread calls for, reading the whole thread without
+the messages withheld as possible injections (the earlier ones' verdicts are those kept when they
+were delivered; a message from outside Adobe without one is left out too). Those at 0.7 or above, at most three, likeliest first, follow the messages in
 the same input, whole (or the first 8 KB the index keeps, with where to read the rest). Each is
 told once per version: the agent keeps the hash it was told (`playbooks:told`), written once the
 delivery is submitted, and a playbook that changed since is asked about again. They go into the

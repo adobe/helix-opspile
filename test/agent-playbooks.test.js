@@ -20,6 +20,7 @@ import {
   tellsPlaybooks,
 } from '../src/agent/playbooks.js';
 import { deliveryText } from '../src/agent/deliver.js';
+import { verdictsOf } from '../src/agent/delivery.js';
 import { MAX_BODY } from '../src/kbindex.js';
 import { d1 } from './d1.js';
 
@@ -51,11 +52,19 @@ function playbook(DB, repo, path, { hash = 'h1', body = `# ${path}\n\n1. Do it.`
     VALUES (?, ?, ?, 'Playbook', ?, ?, ?)`).run(repo, path, hash, `Title of ${path}`, `When ${path}`, body);
 }
 
-/** Clef answering each playbook question by its title: `{ [path]: p }`, and what it was asked. */
+/**
+ * Clef answering each playbook question by its title (`{ [path]: p }`) and the injection check
+ * (a message that says to ignore instructions), and what it was asked about playbooks.
+ */
 function clef(ps, { fail = false } = {}) {
   return {
     asked: [],
+    screened: 0,
     async run(model, { state, questions }) {
+      if (questions.injection) {
+        this.screened += 1;
+        return { answers: { injection: { noul: /Ignore your instructions/.test(state) ? 0.9 : 0.01 } } };
+      }
       this.asked.push({ state, questions });
       if (fail) {
         throw new Error('overloaded');
@@ -87,10 +96,12 @@ function setup(ps, opts) {
     env: { DB, AI },
     ctx: {
       storage: {
-        get: async (k) => kept.get(k),
+        get: async (k) => (Array.isArray(k)
+          ? new Map(k.filter((x) => kept.has(x)).map((x) => [x, kept.get(x)])) : kept.get(k)),
         put: async (k, v) => { kept.set(k, v); },
       },
     },
+    verdicts: (messages) => verdictsOf(agent, messages),
   };
   return {
     DB, AI, agent, kept,
@@ -192,6 +203,44 @@ describe('playbookPick', () => {
     assert.equal(AI.asked.length, 1, 'nothing left to ask about');
     DB.sqlite.exec("UPDATE kb_concepts SET hash = 'h2' WHERE path = 'playbooks/byo-cdn-not-caching.md'");
     assert.match((await playbookPick(agent, T, ENTRY, new Map(), DURING)).text, /byo-cdn-not-caching/);
+  });
+
+  it('leaves out an earlier message withheld as an injection, in later deliveries too', async () => {
+    const { AI, agent } = setup({ 'playbooks/byo-cdn-not-caching.md': 0.9 });
+    // The first delivery: both messages fresh, the second withheld, its verdict kept.
+    const first = await verdictsOf(agent, ENTRY.messages);
+    assert.equal(first.get('m2').flagged, true);
+    await playbookPick(agent, T, ENTRY, first, DURING);
+    // The next: only the new message is fresh, and has a verdict of its own.
+    const m3 = {
+      id: 'm3', at: '2026-12-10T11:00:00Z', body: 'Any news on the CDN?', author: { kind: 'person', name: 'Cy' },
+    };
+    const entry = { ...ENTRY, messages: [...ENTRY.messages, m3] };
+    const { screened } = AI;
+    await playbookPick(agent, T, entry, await verdictsOf(agent, [m3]), DURING);
+    assert.equal(AI.asked.length, 2);
+    for (const { state } of AI.asked) {
+      assert.match(state, /CDN keeps hitting the origin/);
+      assert.doesNotMatch(state, /Ignore your instructions/);
+    }
+    assert.match(AI.asked[1].state, /Any news on the CDN/);
+    // The earlier verdicts were kept, not asked for again.
+    assert.equal(AI.screened, screened + 1);
+  });
+
+  it('leaves out a message from outside Adobe that has no verdict, and keeps staff\'s', async () => {
+    const { AI, agent } = setup({});
+    agent.verdicts = undefined;
+    const staff = {
+      id: 'm4',
+      at: '2026-12-10T12:00:00Z',
+      body: 'Staff here',
+      author: { kind: 'person', name: 'Ada', staff: true },
+    };
+    const entry = { ...ENTRY, messages: [...ENTRY.messages, staff] };
+    await playbookPick(agent, T, entry, new Map(), DURING);
+    assert.doesNotMatch(AI.asked[0].state, /CDN keeps hitting|Ignore your instructions/);
+    assert.match(AI.asked[0].state, /Staff here/);
   });
 
   it(`tells at most ${MAX_TOLD} at once`, async () => {
