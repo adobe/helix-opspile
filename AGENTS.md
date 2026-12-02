@@ -144,7 +144,9 @@ code and docs, is the decision model that labels threads and channels.
   its own, so only it fails; `Server-Timing` counts a batch as one call. When D1 is overloaded
   ("D1 DB is overloaded", a few seconds at a time), a read is instead asked again once, in its
   batch, 0.5–1.5 s later, and `/api/*` answers what still fails with 503 and `Retry-After`,
-  which `ui/app.js` waits out once for a `GET`. The thread agents' D1 asks a read again once so
+  which `ui/app.js` waits out once for a `GET`. A write is asked again only where it names what it
+  started from, so that a second time changes nothing (a conditional write), as `insist` in
+  src/agent/mcpoauth.js asks a refresh's. The thread agents' D1 asks a read again once so
   too, but batches nothing (`patientDatabase` in src/d1batch.js, `agentEnv` in
   src/agent/agentenv.js): a query goes when it is asked. Each `/api/*` request is one D1 session
   (src/d1session.js): with read replication on, a `GET` reads at the nearest copy, as new as the

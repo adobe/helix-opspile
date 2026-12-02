@@ -1,8 +1,8 @@
 ---- MODULE OAuthGrant ----
-(* An OAuth grant that many agents share, and its refresh: the MCP OAuth grant of an agents' MCP
-   server (src/agent/mcpoauth.js, the `oauth*` columns of `mcp_servers`) and the FluffyJaws grant
-   (src/agent/fluffyjaws.js, the row of `mcp_global_grants`), which follow the same steps and
-   differ where the constants say. docs/STATE-MACHINES.md, "MCP OAuth grant" and "FluffyJaws
+(* The MCP OAuth grant and the FluffyJaws grant: their refresh, sign-in and disconnect.
+   The MCP OAuth grant of an agents' MCP server (src/agent/mcpoauth.js, the `oauth*` columns of
+   `mcp_servers`) and the FluffyJaws grant (src/agent/fluffyjaws.js, the row of
+   `mcp_global_grants`) follow the same steps, and differ where the constants say. docs/STATE-MACHINES.md, "MCP OAuth grant" and "FluffyJaws
    grant"; docs/models/README.md runs it.
 
    The row holds the grant sealed (`ver`: a seal is new every time, so two writes never leave
