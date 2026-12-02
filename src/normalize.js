@@ -101,6 +101,18 @@ export function slackQuotes(attachments) {
     }));
 }
 
+/**
+ * A Slack message's legacy attachments, what bots and integrations post without blocks (a status
+ * page's updates, alerts): every attachment but those that quote a message (slackQuotes) or
+ * preview a link (`from_url`, `original_url`, an app's unfurl). src/normalizer.js puts them below
+ * the message's text (slackAttachmentsToMarkdown in src/slackmd.js).
+ */
+export function slackLegacyAttachments(attachments) {
+  return (Array.isArray(attachments) ? attachments : [])
+    .filter((a) => a && typeof a === 'object' && !a.is_share && !a.is_msg_unfurl
+      && !a.is_app_unfurl && !a.from_url && !a.original_url);
+}
+
 /** Slack's reactions on a message (present on backfilled messages), one row per user. */
 function slackReactions(msg) {
   if (!Array.isArray(msg.reactions)) {
@@ -134,6 +146,7 @@ function slackMessage(payload, key, msg, channel, extra = {}) {
   }
   const files = slackFiles(msg.files);
   const quotes = slackQuotes(msg.attachments);
+  const legacy = slackLegacyAttachments(msg.attachments);
   return {
     source: 'slack',
     tenant,
@@ -148,10 +161,12 @@ function slackMessage(payload, key, msg, channel, extra = {}) {
     subtype: msg.subtype,
     format: 'mrkdwn',
     // The text, the messages it quotes, then its files (markdown already): src/normalizer.js.
-    // The blocks are read before the text (src/slackmd.js), which is mrkdwn.
+    // The blocks are read before the text (src/slackmd.js), which is mrkdwn; a bot's legacy
+    // attachments after it.
     text: msg.text || '',
     blocks: Array.isArray(msg.blocks) && msg.blocks.length ? msg.blocks : undefined,
     quotes: quotes.length ? quotes : undefined,
+    legacyAttachments: legacy.length ? legacy : undefined,
     files: files ? `Attachments:\n${files}` : undefined,
     reactions: slackReactions(msg),
     mentionIds: [...new Set([...String(msg.text || '').matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g)]
