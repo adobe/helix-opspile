@@ -45,3 +45,7 @@ jobs:
         helix-opspile is a Cloudflare Worker. `npm run lint` lints it and
         `npx cf deploy --dry-run` builds it without deploying. Check changes
         to ui/ or the API it calls in the running inbox, on the head and on the base.
+        A change that adds a lifecycle whose steps can interleave (queue jobs, retries,
+        leases, conditional writes, cron runs) or changes one of docs/STATE-MACHINES.md
+        must add or change its TLA+ model in docs/models (docs/models/README.md): say so
+        when it does not, and check that the model's actions match the changed code.

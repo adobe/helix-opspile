@@ -13,7 +13,12 @@
      TellFail   the agent's object did not answer                  (at most MaxFail in all)
      Restore    UPDATE seen back, then throw: the queue delivers the job again
 
-   Promise: once no job is queued or running, the agent was told of every message. *)
+   Promise: once no job is queued or running, the agent was told of every message.
+
+   Code (compared with this model; `npm run models -- --stamp Watch` after comparing again):
+     src/watches.js notifyWatched 04976534
+     src/agent/watches.js watchUpdate f8867fc7
+*)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS N,          \* messages

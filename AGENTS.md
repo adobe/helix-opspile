@@ -254,6 +254,14 @@ code and docs, is the decision model that labels threads and channels.
 - **Most lifecycles here are implicit:** a nullable timestamp, a watermark, whether a row exists.
   [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) lists them, with the rules they follow. Read the
   entry before changing one, and add one for anything new with a lifecycle.
+- **A lifecycle that interleaves has a model** ([docs/models](docs/models/README.md), TLA+, checked
+  by everystate in `npm test`): one whose steps can run in another order than written (queue jobs
+  delivered again or at once, retries, leases, conditional writes, cron runs, Durable Objects that
+  do not answer). A change that adds one, or changes the steps of one, adds or changes its model in
+  the same pull request, with a `Broken` configuration that fails. A model names the functions it
+  stands for, and `npm test` fails once one of them changes: compare the model with the code before
+  `npm run models -- --stamp <Model>`, never instead. A model that fails on the code as it is, is a
+  bug: fix it with a test that drives its trace.
 
 ## Debugging
 
