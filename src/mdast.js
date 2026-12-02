@@ -260,26 +260,30 @@ export function readMarkdown(src, { tables = true, tasks = true, disable = [] } 
   });
 }
 
-/** The text nodes of a tree, where its soft line breaks are. */
+/** The text nodes of a tree, where its soft line breaks and dollar signs are. */
 const textNodes = (node) => (node.type === 'text' ? [node]
   : (node.children || []).flatMap(textNodes));
 
 /**
- * `src` with each line break inside a paragraph (a soft break, which CommonMark joins into a
- * space) made a hard one, `\` at the end of the line: a new line, as the inbox shows one and
- * as the markdown pile 2 keeps writes it. For a renderer that follows CommonMark there, as
- * Teams' extended markdown does (src/teamsbot.js). Code, HTML and everything else stay as
- * they are; the breaks are found in the tree, not by looking at lines.
+ * `src` for a renderer that follows CommonMark and reads `$…$` as math, as Teams' extended
+ * markdown does (src/teamsbot.js), so that it shows what the inbox shows: each line break inside
+ * a paragraph (a soft break, which CommonMark joins into a space) is made a hard one, `\` at
+ * the end of the line, and each `$` of the text is escaped, so `$5 and $10` stays money. Code,
+ * HTML and everything else stay as they are; both are found in the tree, not by looking at
+ * lines.
  */
-export function hardBreaks(src) {
+export function commonMarkText(src) {
   const text = String(src || '');
   const at = [];
   for (const node of textNodes(readMarkdown(text))) {
     const { start, end } = node.position || {};
-    if (start && end && node.value.includes('\n')) {
-      for (let i = text.indexOf('\n', start.offset); i >= 0 && i < end.offset;
-        i = text.indexOf('\n', i + 1)) {
-        at.push(text[i - 1] === '\r' ? i - 1 : i);
+    if (start && end && /[\n$]/.test(node.value)) {
+      for (let i = start.offset; i < end.offset; i += 1) {
+        if (text[i] === '\n') {
+          at.push(text[i - 1] === '\r' ? i - 1 : i);
+        } else if (text[i] === '$' && text[i - 1] !== '\\') {
+          at.push(i);
+        }
       }
     }
   }

@@ -41,7 +41,7 @@ const INSTALL_SETTLE_MS = 4000;
  * How Teams reads the bot's text: extended markdown, which has tables, code fences, task lists
  * and headings, where the default (`markdown`) shows those as their pipes and backticks. Its
  * only HTML is `<at>`, the mentions (src/post.js `teamsBotMessage`, which also keeps each new
- * line a line break, as CommonMark would join them).
+ * line a line break, as CommonMark would join them, and a `$` a dollar, not math).
  */
 export const TEXT_FORMAT = 'extendedmarkdown';
 

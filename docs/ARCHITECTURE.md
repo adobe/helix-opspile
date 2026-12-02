@@ -3768,8 +3768,9 @@ the app there through Graph (`TeamsAppInstallation.ReadWriteSelfForTeam.All`, wh
 app install only itself) and posts again. Its text goes as Teams' extended markdown
 (`textFormat: extendedmarkdown`), which shows tables, code fences, task lists and headings, where
 the default shows their pipes and backticks; its only HTML is `<at>`, the mentions. It follows
-CommonMark, which joins the lines of a paragraph, so each new line is sent as a line break
-(`hardBreaks`, src/mdast.js), as the inbox shows it. Its messaging endpoint (`/teams/bot`) answers every
+CommonMark, which joins the lines of a paragraph, and reads `$…$` as math, so each new line is
+sent as a line break and each `$` escaped (`commonMarkText`, src/mdast.js), as the inbox shows
+them. Its messaging endpoint (`/teams/bot`) answers every
 activity and keeps nothing: opspile reads Teams through Graph. A platform whose bot is not set
 up does not get the tool. The prompt asks the agent
 to post only what the team would send as it is, and to keep anything uncertain or sensitive in

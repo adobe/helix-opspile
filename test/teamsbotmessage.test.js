@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { hardBreaks } from '../src/mdast.js';
+import { commonMarkText } from '../src/mdast.js';
 import { teamsBotMessage } from '../src/post.js';
 import { TEXT_FORMAT } from '../src/teamsbot.js';
 
@@ -22,14 +22,24 @@ describe('the Teams bot\'s extended markdown', () => {
   });
 
   it('keeps a new line in a paragraph a line break, as the inbox shows it', () => {
-    assert.equal(hardBreaks('Thanks.\nWe are on it.'), 'Thanks.\\\nWe are on it.');
-    assert.equal(hardBreaks('a\r\nb'), 'a\\\r\nb');
-    assert.equal(hardBreaks('- one\n  two\n- three'), '- one\\\n  two\n- three');
-    assert.equal(hardBreaks('> q1\n> q2'), '> q1\\\n> q2');
+    assert.equal(commonMarkText('Thanks.\nWe are on it.'), 'Thanks.\\\nWe are on it.');
+    assert.equal(commonMarkText('a\r\nb'), 'a\\\r\nb');
+    assert.equal(commonMarkText('- one\n  two\n- three'), '- one\\\n  two\n- three');
+    assert.equal(commonMarkText('> q1\n> q2'), '> q1\\\n> q2');
     assert.equal(
-      hardBreaks('**bold\nmore** then\n[a link](https://example.com)\nend'),
+      commonMarkText('**bold\nmore** then\n[a link](https://example.com)\nend'),
       '**bold\\\nmore** then\\\n[a link](https://example.com)\\\nend',
     );
+  });
+
+  it('escapes the dollar signs of the text, which extended markdown reads as math', () => {
+    assert.equal(commonMarkText('It costs $5 and $10.'), 'It costs \\$5 and \\$10.');
+    assert.equal(commonMarkText('Already \\$5'), 'Already \\$5');
+    assert.equal(
+      commonMarkText('Run `echo $HOME` or\n```sh\necho $PATH\n```'),
+      'Run `echo $HOME` or\n```sh\necho $PATH\n```',
+    );
+    assert.equal(commonMarkText('[$5 plan](https://example.com/?p=$5)'), '[\\$5 plan](https://example.com/?p=$5)');
   });
 
   it('leaves paragraphs, hard breaks, headings, code and tables as they are', () => {
@@ -38,9 +48,9 @@ describe('the Teams bot\'s extended markdown', () => {
       '| a | b |\n|---|---|\n| 1 | 2 |', '- [ ] open\n- [x] done', '', 'one line',
     ];
     for (const s of same) {
-      assert.equal(hardBreaks(s), s);
+      assert.equal(commonMarkText(s), s);
     }
-    assert.equal(hardBreaks('# Title\ntext\nmore'), '# Title\ntext\\\nmore');
+    assert.equal(commonMarkText('# Title\ntext\nmore'), '# Title\ntext\\\nmore');
   });
 
   it('marks mentions after the breaks, each with its entity', () => {
