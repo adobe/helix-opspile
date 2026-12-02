@@ -271,6 +271,28 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
         type: 'message', channel: 'C0TEST1', user, ts, text: `message ${ts}`, ...extra,
       },
     });
+    /** As `ingest`, but a job that fails is delivered again, as the queue does. */
+    async function ingestAgain(e, objects) {
+      let messages = Object.entries(objects).map(([key, body]) => {
+        e.RAW.objects.set(key, { body: JSON.stringify(body), options: {} });
+        return key;
+      });
+      for (let n = 0; messages.length; n += 1) {
+        assert.ok(n < 5, 'the jobs come to an end');
+        const again = [];
+        const batch = messages.map((key) => ({
+          body: { key },
+          ack() {},
+          retry() {
+            again.push(key);
+          },
+        }));
+        // eslint-disable-next-line no-await-in-loop
+        await quiet(() => consume({ messages: batch }, e));
+        messages = again;
+      }
+    }
+
     async function ingest(e, objects) {
       const messages = Object.entries(objects).map(([key, body]) => {
         e.RAW.objects.set(key, { body: JSON.stringify(body), options: {} });
@@ -289,7 +311,7 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
      * A batch whose second message, a reply in 1.1, is filed once the channel moved to edge (and,
      * with `undone`, the assignment was taken back again, its moves not planned yet).
      */
-    async function staleBatch(e, undone = false) {
+    async function staleBatch(e, undone = false, overloaded = false) {
       await ingest(e, { [KEY('1.1')]: message('1.1', 'U1') });
       assert.deepEqual(rows(e).map((t) => t.team), ['helix']);
       during = async () => {
@@ -301,8 +323,26 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
         if (undone) {
           undo(e);
         }
+        if (overloaded) {
+          // The reply's check after it is filed: D1 turns its first read away.
+          const { prepare } = e.DB;
+          e.DB.prepare = (sql) => {
+            if (sql !== 'SELECT * FROM rules') {
+              return prepare(sql);
+            }
+            e.DB.prepare = prepare;
+            return {
+              bind() {
+                return this;
+              },
+              all: async () => {
+                throw new Error('D1 DB is overloaded');
+              },
+            };
+          };
+        }
       };
-      await ingest(e, {
+      await (overloaded ? ingestAgain : ingest)(e, {
         [KEY('2.1')]: message('2.1', 'U1'),
         [KEY('1.2')]: message('1.2', 'U2', { thread_ts: '1.1' }),
       });
@@ -322,6 +362,18 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
       const e = env();
       await staleBatch(e, true);
       // The undo's plan: the reply's row says helix again, the other thread's still edge.
+      await change(e);
+      await drain(e);
+      filedUnder(e, 'helix');
+      assert.deepEqual(files(e), [
+        `${HELIX}1.1/1.1.md`, `${HELIX}1.1/1.2.md`, `${HELIX}2.1/2.1.md`,
+      ]);
+    });
+
+    it('queues its thread all the same when the check after it fails', async () => {
+      const e = env();
+      await staleBatch(e, true, true);
+      // Delivered again, the reply would find its own row: only the spare job knows the folder.
       await change(e);
       await drain(e);
       filedUnder(e, 'helix');

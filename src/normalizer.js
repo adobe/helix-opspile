@@ -569,9 +569,10 @@ export async function processKey(env, key, cache = {}) {
   });
   // Filed elsewhere than its thread's row said, or with rules (or a channel row) from before a
   // change: its thread moves as a re-filing moves it (src/refile.js). The rest of the batch reads
-  // the rules as they are now.
+  // the rules as they are now (or as they were, when the check failed and queued the thread).
   // eslint-disable-next-line no-param-reassign
-  cache.rules = await followMessage(env, message, { cls, folder, before: indexed.path });
+  cache.rules = (await followMessage(env, message, { cls, folder, before: indexed.path }))
+    || cache.rules;
   if (message.reactions) {
     await replaceReactions(
       env.DB,

@@ -27,7 +27,8 @@
               what the row said before
      Check    (FixMoved, FixStale) the channel's row and the rules again, and a `refile` job of
               the thread, from the folder its row said before and its own, where the row was
-              elsewhere (FixMoved) or they file the channel elsewhere now (FixStale)
+              elsewhere (FixMoved) or they file the channel elsewhere now (FixStale); when those
+              reads fail, the same job all the same (FixSpare)
    A message that fails after File is delivered again, and classified again.
 
    A `refile` job (`refile`, `refileLeased`) is:
@@ -61,16 +62,18 @@
    that loaded the rules before the change was saved files its messages with them for as long as
    the batch runs: seconds, longer than a job.
 
+   A check that fails (CheckFail) is modelled: with FixSpare it queues the thread from both folders.
    Left out, as the code does not keep the promise there (each needs a failure inside a few
    milliseconds, and the rules or the row changed since):
-   - a message that fails between Index and Check: its retry finds its own row and cannot tell
+   - a message whose isolate goes away between Index and Check, or whose check's send of the
+     `refile` (or the spare one) the queue refuses: its retry finds its own row and cannot tell
      where the thread was filed before; where that was elsewhere, those files stay there;
    - a job's isolate gone (not thrown) while it moves a thread, or before it queued what it left,
      or the queue refusing that send: the job delivered again names where the files were, not
      where it put them.
 
    Bounds: two threads, three folders, two changes, one message, one failure or one budget cut, in
-   Refile.cfg, RefileFail.cfg and RefileNew.cfg (a few seconds each). Run by hand
+   Refile.cfg, RefileFail.cfg, RefileNew.cfg and RefileCheck.cfg (a few seconds each). Run by hand
    (`npx everystate -workers auto -config …`), every Scenario passes with Messages "old" or "new"
    and MaxFail = MaxCuts = 1 (1 to 9 million states), and with Messages = "both" and one failure
    or one cut (9 to 121 million).
@@ -87,7 +90,7 @@
      src/refile.js plan cb6e394e
      src/refile.js enqueueMoves 4861dd1a
      src/refile.js followChange 4c6107bd
-     src/refile.js followMessage b56487bf
+     src/refile.js followMessage a90784dc
      src/refile.js moveFolder b91e79c2
      src/refile.js classified c62b7726
      src/refile.js refileLeased e6a52f5a
@@ -95,7 +98,7 @@
      src/admin.js applyRules a89b20b0
      src/lookup.js getChannel 4fd8ccdf
      src/threads.js indexMessage ea604b4a
-     src/normalizer.js processKey f17db855
+     src/normalizer.js processKey d956d8da
 *)
 EXTENDS Integers, FiniteSets
 
@@ -111,7 +114,8 @@ CONSTANTS Scenario,    \* which changes, below
           FixThrown,   \* a job that throws while it moves a thread queues its new folder
           FixRecheck,  \* a job reads the rules again once through, and goes again where they changed
           FixMoved,    \* a message that moved its thread's row queues the move of its old folder
-          FixStale     \* a message reads the rules again once filed, and queues its thread's move
+          FixStale,    \* a message reads the rules again once filed, and queues its thread's move
+          FixSpare     \* a check that fails queues its thread's move all the same
 
 NONE == -1
 Threads == {1, 2}
@@ -252,8 +256,28 @@ Check(m) == /\ mpc[m] = "check"
             /\ UNCHANGED <<want, row, loc, chg, jcls, jpath, jt, jfrom, jleft, jblock, lease,
                            leaseLive, fails, cuts>>
 
-\* Failed after its file was written, or delivered again once done (not between Index and Check:
-\* left out, see the header).
+\* The check's reads failed (D1 overloaded, or anything else). With FixSpare its thread is queued
+\* all the same, from both folders, and the message is done (logged); without, the error is thrown
+\* and the message delivered again, whose Index finds its own row.
+CheckFail(m) == /\ mpc[m] = "check" /\ fails < MaxFail
+                /\ fails' = fails + 1
+                /\ IF FixSpare
+                     THEN /\ jpc[K + m] \in {"none", "done"}
+                          /\ jpc' = [jpc EXCEPT ![K + m] = "queued"]
+                          /\ jq' = [jq EXCEPT ![K + m] = [u \in Threads |->
+                                     IF u = MsgThread[m]
+                                       THEN {mcls[m]} \cup (IF mold[m] = NONE THEN {} ELSE {mold[m]})
+                                       ELSE {}]]
+                          /\ mpc' = [mpc EXCEPT ![m] = "done"]
+                     ELSE /\ mpc' = [mpc EXCEPT ![m] = "idle"]
+                          /\ UNCHANGED <<jpc, jq>>
+                /\ mcls' = [mcls EXCEPT ![m] = NONE] /\ mold' = [mold EXCEPT ![m] = NONE]
+                /\ mwait' = [mwait EXCEPT ![m] = {}]
+                /\ UNCHANGED <<want, row, loc, chg, jcls, jpath, jt, jfrom, jleft, jblock, lease,
+                               leaseLive, cuts>>
+
+\* Failed after its file was written, or delivered again once done (the isolate gone between
+\* Index and Check is left out, see the header).
 MsgFail(m) == /\ mpc[m] \in {"index", "done"} /\ fails < MaxFail
               /\ fails' = fails + 1
               /\ mpc' = [mpc EXCEPT ![m] = "idle"]
@@ -406,7 +430,7 @@ Expire == /\ lease # 0
           /\ UNCHANGED <<want, row, loc, chg, job, msg, fails, cuts>>
 
 Next == \/ \E k \in 1..K : Plan(k) \/ Write(k) \/ Read(k) \/ Send(k)
-        \/ \E m \in Msgs : Classify(m) \/ File(m) \/ Index(m) \/ Check(m) \/ MsgFail(m)
+        \/ \E m \in Msgs : Classify(m) \/ File(m) \/ Index(m) \/ Check(m) \/ CheckFail(m) \/ MsgFail(m)
         \/ \E j \in Jobs : Lease(j) \/ Rules(j) \/ Rows(j) \/ Begin(j) \/ RowUpdate(j)
                            \/ Move(j) \/ Recheck(j) \/ Release(j) \/ Left(j) \/ JobFail(j)
         \/ Expire

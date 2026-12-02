@@ -198,23 +198,44 @@ export async function followChange(env, { tenant }, { before, after }, rules) {
  *  - the rules, or the channel's row, file the channel elsewhere now: the message was classified
  *    with rules its batch read before a change, and filed after the change's plan or job read the
  *    thread's row (or before it had one).
- * Returns the rules as they are now, for the rest of the batch. docs/models/Refile.tla.
+ * When that check fails (D1 overloaded during its reads, or anything else), the thread is queued
+ * all the same, from both folders: a retry of the message would find its own row and no longer
+ * know where the thread was. The job reads the rules itself and moves only what differs. Only when
+ * that send fails too is the check's error thrown, and the message delivered again.
+ * Returns the rules as they are now, for the rest of the batch, or null when the check failed.
+ * docs/models/Refile.tla.
  */
 export async function followMessage(env, {
   source, tenant, channelId, thread,
 }, { cls, folder, before }) {
-  const rules = await loadRules(env);
-  const row = await env.DB.prepare('SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?')
-    .bind(source, tenant, channelId).first();
-  const now = row ? classify(rules, toChannel(row, source, channelId)) : cls;
-  const moved = Boolean(before) && before !== folder;
-  if ((moved || !sameFiling(now, cls)) && env.NORMALIZE) {
-    const threads = [...new Set([before, folder])].filter(Boolean).map((f) => [thread, f]);
-    await env.NORMALIZE.send({
-      refile: {
-        source, tenant, channelId, threads,
-      },
+  const threads = [...new Set([before, folder])].filter(Boolean).map((f) => [thread, f]);
+  const queue = async () => {
+    if (env.NORMALIZE) {
+      await env.NORMALIZE.send({
+        refile: {
+          source, tenant, channelId, threads,
+        },
+      });
+    }
+  };
+  let rules;
+  let now;
+  try {
+    rules = await loadRules(env);
+    const row = await env.DB.prepare('SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?')
+      .bind(source, tenant, channelId).first();
+    now = row ? classify(rules, toChannel(row, source, channelId)) : cls;
+  } catch (e) {
+    await queue().catch(() => {
+      throw e;
     });
+    console.warn(JSON.stringify({
+      route: 'normalize', refile: 'check failed, thread queued', thread, error: e.message,
+    }));
+    return null;
+  }
+  if ((Boolean(before) && before !== folder) || !sameFiling(now, cls)) {
+    await queue();
   }
   return rules;
 }

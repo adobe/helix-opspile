@@ -210,10 +210,13 @@ then move it from there too. A message is filed with the rules its batch read (`
 may be from before a change whose job has moved the thread since; so once filed, it reads its
 thread's row as it was (in the batch that writes it: `indexMessage`), the channel's row and the rules
 again, and queues its thread's move from both folders when the row said another folder or the rules
-file the channel elsewhere now (`followMessage`). [Refile.tla](models/Refile.tla) models all of this;
-it leaves out a message that fails between its row and that check, and a job's isolate that goes
-away while it moves a thread or before it queued what it left (the job delivered again does not know
-where it put the files).
+file the channel elsewhere now (`followMessage`). When that check fails (D1 overloaded, or anything
+else), the thread is queued from both folders all the same and the message goes on: delivered again,
+it would find its own row and no longer know where the thread was. [Refile.tla](models/Refile.tla)
+models all of this. What is left: a message whose isolate goes away between its row and the check,
+or whose `refile` send the queue refuses (then the message is delivered again, and its earlier
+folder is forgotten), and a job's isolate that goes away while it moves a thread or before it
+queued what it left (the job delivered again does not know where it put the files).
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the
