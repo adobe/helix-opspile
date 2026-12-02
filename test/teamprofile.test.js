@@ -11,10 +11,10 @@
  */
 
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  distinctive, fromDays, resetTeamProfiles, teamNumbers, teamProfile, WEEKS,
+  distinctive, fromDays, teamNumbers, teamProfile, WEEKS,
 } from '../src/teamprofile.js';
 import { d1 } from './d1.js';
 
@@ -135,8 +135,6 @@ async function call(e, me, path) {
 }
 
 describe('a team\'s overview', () => {
-  beforeEach(() => resetTeamProfiles());
-
   it('has its members, their weeks and what sets them apart', async () => {
     const p = await teamNumbers(seed(), 'edge', { now: NOW });
     assert.equal(p.weeks.length, WEEKS);
@@ -250,14 +248,45 @@ describe('a team\'s overview', () => {
     assert.equal((await call(e, staff, '/api/teams/profile?team=_unassigned')).status, 404);
   });
 
-  it('keeps a team\'s numbers a while', async () => {
+  it('is counted again at once when a thread or a channel moves to it, or a follow does', async () => {
+    const e = seed();
+    const later = (h) => new Date(NOW.getTime() + h * 3600000);
+    const first = await teamProfile(e, as(ADA), 'edge', { now: NOW });
+    e.DB.sqlite.exec('UPDATE threads SET team = \'edge\' WHERE thread = \'t:other\'');
+    const moved = await teamProfile(e, as(ADA), 'edge', { now: later(0.5) });
+    assert.equal(moved.threadCount, first.threadCount + 1);
+    e.DB.sqlite.exec(`INSERT INTO team_follows_by (team, kind, target, added_by, added_at)
+      VALUES ('edge', 'area', 'cdn', 'ada', '${NOW.toISOString()}')`);
+    const stored = () => e.DB.sqlite.prepare('SELECT inputs FROM profile_snapshots WHERE kind = \'team\' AND slug = \'edge\'').get().inputs;
+    const was = stored();
+    await teamProfile(e, as(ADA), 'edge', { now: later(0.6) });
+    assert.notEqual(stored(), was);
+  });
+
+  it('is stored, counted again once the team changed or the week moved on', async () => {
     const e = seed();
     const first = await teamProfile(e, as(ADA), 'edge', { now: NOW });
+    assert.equal(e.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM profile_snapshots WHERE kind = \'team\'').get().n, 1);
     e.DB.sqlite.exec('DELETE FROM messages');
-    const kept = await teamProfile(e, as(ADA), 'edge', { now: new Date(NOW.getTime() + 60000) });
+    const later = (h) => new Date(NOW.getTime() + h * 3600000);
+    // What was said is as it was counted, a day later too (the cron counts it again).
+    const kept = await teamProfile(e, as(ADA), 'edge', { now: later(1) });
     assert.equal(kept.members[0].messages, first.members[0].messages);
-    const later = await teamProfile(e, as(ADA), 'edge', { now: new Date(NOW.getTime() + 3600000) });
-    assert.equal(later.members[0].messages, 0);
+    // The knowledge base is read on every view: a new Contact is there at once.
+    e.DB.sqlite.exec(`INSERT INTO kb_concepts (repo, path, type, title, description, hash)
+      VALUES ('kb-team-edge', 'contacts/bo-builder.md', 'Contact', 'Bo Builder', 'Knows the edge.', 'h')`);
+    const withBo = await teamProfile(e, as(ADA), 'edge', { now: later(2) });
+    assert.equal(withBo.members.find((m) => m.id === 2).profile.description, 'Knows the edge.');
+    assert.equal(withBo.members[0].messages, first.members[0].messages);
+    // A change to the team (a member's role) counts it again.
+    e.DB.sqlite.exec(`UPDATE team_members SET role = 'manager' WHERE person = ${BO.id}`);
+    const changed = await teamProfile(e, as(ADA), 'edge', { now: later(3) });
+    assert.equal(changed.members[0].messages, 0);
+    assert.equal(changed.members.find((m) => m.id === 2).role, 'manager');
+    // So does a new week, or a stored one too old.
+    e.DB.sqlite.exec('UPDATE profile_snapshots SET week = \'2026-11-16\'');
+    assert.ok(await teamProfile(e, as(ADA), 'edge', { now: later(4) }));
+    assert.equal(e.DB.sqlite.prepare('SELECT week FROM profile_snapshots').get().week, '2026-11-23');
   });
 });
 

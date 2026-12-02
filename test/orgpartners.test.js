@@ -668,6 +668,31 @@ describe('admin: partners', () => {
     assert.deepEqual((await partnersOf(e, 'globex')).map((x) => x.slug), ['agency']);
   });
 
+  it('shows the admin team the list the cron kept, each pair as its row says now', async () => {
+    const e = env();
+    await refreshPartners(e);
+    assert.equal(e.DB.rows('SELECT COUNT(*) AS n FROM profile_snapshots WHERE kind = \'partners\'')[0].n, 1);
+    // Worked out again, the list would have no pair: the kept one still does, until the next run.
+    e.DB.sqlite.exec("DELETE FROM messages WHERE author_key IN ('slack:E1:U1', 'slack:E1:U2') AND channel_id = 'C1'");
+    e.DB.sqlite.exec("DELETE FROM facts WHERE value = 'globex-web/www'");
+    const kept = (await call(e, ADA, 'GET', '/api/admin/org-partners')).body;
+    assert.deepEqual(kept.pairs.map((x) => [x.customer, x.partner, x.confirmed]), [['globex', 'agency', null]]);
+    assert.equal(kept.orgs.globex.slug, 'globex');
+    // A decision is there at once.
+    await call(e, ADA, 'POST', '/api/admin/org-partners/confirm', { customer: 'globex', partner: 'agency' });
+    const decided = (await call(e, ADA, 'GET', '/api/admin/org-partners')).body;
+    assert.equal(decided.pairs[0].confirmed.by, 'ada@staff.example');
+    // Asked for anew, or too old: worked out now, and kept.
+    await call(e, ADA, 'POST', '/api/admin/org-partners/confirm', { customer: 'globex', partner: 'agency', undo: true });
+    assert.deepEqual((await call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1')).body.pairs, []);
+    assert.deepEqual((await call(e, ADA, 'GET', '/api/admin/org-partners')).body.pairs, []);
+    const at = () => e.DB.rows('SELECT at FROM profile_snapshots WHERE kind = \'partners\'')[0].at;
+    e.DB.sqlite.exec('UPDATE profile_snapshots SET at = at - 3 * 3600000');
+    const old = at();
+    await call(e, ADA, 'GET', '/api/admin/org-partners');
+    assert.ok(at() > old);
+  });
+
   it('keeps a candidate until it is none, and a decided pair after', async () => {
     const e = env();
     assert.deepEqual(await refreshPartners(e), { pairs: 1, likely: 1, unchecked: 0 });

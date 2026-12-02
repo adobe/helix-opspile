@@ -510,10 +510,9 @@ are the evidence the review works from. For anyone on an ops team each links to 
 them too, in Likely partners: to review, then those Clef is sure of, the less likely and the
 decided ones, folded), which shows the evidence of any
 two orgs (`?pair=`), and where the admin team dismisses them or undoes its last decision, making
-their row where `org_partners` has none. The overviews are kept five minutes per isolate; a decision on a pair
-(`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`) forgets both orgs' in the isolate that made it
-(`forgetOrgProfiles`, src/orgprofile.js), and the other isolates show it within those five minutes,
-as they do any change of a kept overview.
+their row where `org_partners` has none. The overviews are stored ("Stored overviews"); a decision on
+a pair (`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`) is in both orgs' inputs
+(`orgInputs`, src/orgprofile.js), so the next view of either counts it again and shows it.
 
 **Thread links.** A partner's people report in the partner's own channel what the customer's
 channels are working on too (a repository moved, a site serving stale code), and nothing tied the
@@ -4571,8 +4570,8 @@ the admin team; its agent's sections follow. The overview is the team's last 26 
 Names, numbers, pictures and titles only: no message text and no mail address. The team's threads'
 messages are read once, by thread, day and Adobe's account (`fromDays`): the chart, the days, the
 customers, the technologies and the collaborators are all counted from that. A team's numbers cost
-the biggest team about two thirds of a second of D1, in three rounds, and are kept five minutes
-per isolate.
+the biggest team about two thirds of a second of D1, in three rounds: they are stored, and counted
+again every hour ("Stored overviews").
 `GET /api/teams` lists every team, for the list beside it.
 
 ### Customer overview
@@ -4625,9 +4624,40 @@ wherever they post and what waits on Adobe first ("Partners").
 
 Names, numbers, pictures and titles only: no message text and no mail address. The biggest
 customer's numbers cost under a tenth of a second of D1, in three or four rounds (what its type adds
-beside the lookups of names), and are kept five minutes per isolate.
+beside the lookups of names): they are stored, and counted again every hour while its threads move,
+else every day ("Stored overviews").
 `GET /api/customers` lists every customer for Adobe's people on no team, who do not get
 `/api/admin/orgs`.
+
+### Stored overviews
+
+What was said in a team's or a customer's threads, and by whom, is most of what its overview
+costs, and changes by the message: it is counted by the cron and stored (`profile_snapshots`,
+src/profilesnapshots.js, src/profilerefresh.js), and a page reads one row. An overview has three
+parts:
+
+- **counted** (`teamCore`, `orgCore`): the chart, the people, the customers, the collaborators, the
+  teams, the channels, the technologies, the answers, what a vendor's, a partner's or a customer's
+  partners add. Stored, with the week its window ends in and a digest of the inputs it was counted
+  with. The cron's run every 20 minutes counts again what is due, up to 40 a run, one after the
+  other: one never counted (every team, every org with a thread in the window), one of an earlier
+  week, a team's an hour old, an org's an hour old whose threads moved since (the busiest first),
+  any other org's a day old;
+- **inputs** (`teamInputs`, `orgInputs`): what people change on it, read on every view: a team's
+  row, members and roles, followed technologies and areas, catalog and shared channels; an org's
+  row, merge, follow rules, shared channels, stack drawing and the admin team's decisions on its
+  partners; and for both the threads filed under it (how many, their rowids added up, from the
+  index), so a thread refiled, a channel assigned or a merge counts both sides again. A stored overview counted with
+  other inputs, of an earlier week, or older than `MAX_AGE_MS` (26 hours) is counted again by the
+  view that finds it so, and stored for the next;
+- **its knowledge base** (`teamKb`, `orgKb`): its entries and Contacts, read on every view and drawn
+  over the counted part (`withTeamKb`, `withOrgKb`): its agents write it all day.
+
+So what was said shows within the hour (a quiet customer's within the day), what people change at
+once, and names of others (an area's, a technology's, someone's title) with the next count. The
+admin team's partner pairs (`kind` 'partners', src/orgpartners.js `keepPairs`) are the cron's
+`sync` too, kept every 20 minutes and shown with each pair's row as it is now (`storedPairs`): the
+review's partners queue asks Clef for more (`live`) only while it is open.
 
 ### Vendors
 

@@ -350,14 +350,10 @@ rest, a lapsed partner posting again and the like, say "Clef no longer finds it 
 `sync` files and withdraws nothing. Filing one announces it to the admin team's room (Clef's, once
 a sync).
 
-**Org overview kept.** not kept → kept → stale or forgotten (`cache`, `forgotten` in
-src/orgprofile.js). A customer's, vendor's or partner's overview (`orgNumbers`) is kept per isolate
-by the D1 binding for `CACHE_MS` (five minutes). A decision on a pair of a customer and a partner
-(`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`, with `undo` too) forgets both orgs' once it is
-written (`forgetOrgProfiles`): each counts its forgets, and numbers read before the last forget of
-their org are not used, so one read while the decision was written is not kept as fresh. The other
-isolates keep theirs up to `CACHE_MS` (five minutes), as they do for a new thread, and show the
-decision after that; nothing else forgets them.
+**Org overview kept.** Stored, not kept per isolate (see "Stored overviews"): a decision on a pair
+of a customer and a partner (`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`, with `undo`
+too) changes both orgs' inputs (`orgInputs`: the decided rows of `org_partners`), so the next view
+of either counts it again, in every isolate.
 
 **Thread org.** found → found again (its `p` and `via` move) or gone; dismissed ⇄ shown
 (`thread_orgs`, migration 0111, src/threadlinks.js). A row per inbox entry (its key at the time),
@@ -1436,9 +1432,22 @@ Customers when `review.duplicates` of `GET /api/admin/orgs` (what `org_pairs` an
 once none of them is still unread (`total` null until then): the unassigned channels are read with
 the list, as is the saved duplicate count; partners and suggested teams are read after it.
 Only opening Duplicates (or its card in Manage) reads the candidates. Subsequent rounds run
-only while the Duplicates queue stays open. A queue that fails to load
+only while the Duplicates queue stays open, and so do Clef's rounds on the partner pairs
+(`loadLinks` with `live`; the first read is the list the cron kept). A queue that fails to load
 counts 0. A later round of Clef's (`loadDups`, `loadLinks`) changes the count, and the open queue's
 note offers to show what it said; its rows stay where they are until then.
+
+**Stored overviews.** none → stored → due → stored again, or dropped (`profile_snapshots`,
+src/profilesnapshots.js, src/profilerefresh.js; docs/ARCHITECTURE.md, "Stored overviews"). A
+row is written by the cron (`refreshProfiles`) or by a view that found none it could use (`storedOr`),
+always whole: the counted numbers, `at`, the `week` of its window and the digest of its `inputs`.
+A view uses it while all three hold: the same week, the same inputs, younger than `MAX_AGE_MS`.
+The cron counts again, most due first: never counted, an earlier week, an hour old (a team, or an
+org whose threads' `last_at` is later than `at`), a day old (`QUIET_MS`, under `MAX_AGE_MS`);
+at most `MOST` a run and for `BUDGET_MS`, the rest left for the next. A team no longer in `teams`,
+or an org merged, loses its row. The admin team's partner pairs are one row too (`kind`
+'partners'), written by every `sync` of the list (the cron's, `fresh`, `live`, or a view that found
+it older than `PAIRS_MAX_MS`), and shown under each pair's row as it is now.
 
 **Teams and Customers read ahead.** not read → in flight → kept → forgotten (`ahead`, `cached`,
 `forget` in `ui/admin.js`). The section a page opens at is asked for first: the team wizard's
