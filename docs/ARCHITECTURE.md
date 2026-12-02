@@ -4568,8 +4568,11 @@ the admin team; its agent's sections follow. The overview is the team's last 26 
   whoever may read it (src/kbaccess.js) and counted for everyone else, and its stack drawing
   where someone drew one at `stack.md` of the team's knowledge base (`GET /api/kb/stack?team=`).
 
-Names, numbers, pictures and titles only: no message text and no mail address. A team's numbers
-cost the biggest team under a second of D1, and are kept five minutes per isolate.
+Names, numbers, pictures and titles only: no message text and no mail address. The team's threads'
+messages are read once, by thread, day and Adobe's account (`fromDays`): the chart, the days, the
+customers, the technologies and the collaborators are all counted from that. A team's numbers cost
+the biggest team about two thirds of a second of D1, in three rounds, and are kept five minutes
+per isolate.
 `GET /api/teams` lists every team, for the list beside it.
 
 ### Customer overview
@@ -4621,7 +4624,8 @@ A vendor's page is the other way round ("Vendors"), and a partner's has its cust
 wherever they post and what waits on Adobe first ("Partners").
 
 Names, numbers, pictures and titles only: no message text and no mail address. The biggest
-customer's numbers cost under a tenth of a second of D1, and are kept five minutes per isolate.
+customer's numbers cost under a tenth of a second of D1, in three or four rounds (what its type adds
+beside the lookups of names), and are kept five minutes per isolate.
 `GET /api/customers` lists every customer for Adobe's people on no team, who do not get
 `/api/admin/orgs`.
 

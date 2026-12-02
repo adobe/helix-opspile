@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  distinctive, resetTeamProfiles, teamNumbers, teamProfile, WEEKS,
+  distinctive, fromDays, resetTeamProfiles, teamNumbers, teamProfile, WEEKS,
 } from '../src/teamprofile.js';
 import { d1 } from './d1.js';
 
@@ -287,5 +287,47 @@ describe('what sets a member apart', () => {
     assert.deepEqual(distinctive([{
       person: 3, what: 'once', n: 2, threads: 1,
     }], new Map([[3, 2]])).get(3).map((t) => t.id), ['once']);
+  });
+});
+
+describe('the team\'s threads, day by day', () => {
+  it('are counted by thread and week, by day, and by Adobe\'s account and week', () => {
+    // Thread 1 on a Tuesday and the Thursday after, by Ada (A) and a customer; thread 2 on the
+    // Thursday by Ada; thread 1 again the next Monday.
+    const { threadWeeks, threadDays, staffKeys } = fromDays([
+      {
+        id: 1, org: 'acme', day: '2026-11-17', key: 'A', n: 2, staff: 2, last: '2026-11-17T10:00:00Z',
+      },
+      {
+        id: 1, org: 'acme', day: '2026-11-17', key: null, n: 3, staff: 0, last: '2026-11-17T11:00:00Z',
+      },
+      {
+        id: 1, org: 'acme', day: '2026-11-19', key: 'A', n: 1, staff: 1, last: '2026-11-19T09:00:00Z',
+      },
+      {
+        id: 2, org: 'globex', day: '2026-11-19', key: 'A', n: 4, staff: 4, last: '2026-11-19T12:00:00Z',
+      },
+      {
+        id: 1, org: 'acme', day: '2026-11-23', key: null, n: 1, staff: 0, last: '2026-11-23T08:00:00Z',
+      },
+    ]);
+    assert.deepEqual(threadWeeks, [
+      {
+        id: 1, org: 'acme', week: '2026-11-16', n: 6, staff: 3, last: '2026-11-19T09:00:00Z',
+      },
+      {
+        id: 2, org: 'globex', week: '2026-11-16', n: 4, staff: 4, last: '2026-11-19T12:00:00Z',
+      },
+      {
+        id: 1, org: 'acme', week: '2026-11-23', n: 1, staff: 0, last: '2026-11-23T08:00:00Z',
+      },
+    ]);
+    assert.deepEqual(threadDays, [
+      { day: '2026-11-17', n: 1 }, { day: '2026-11-19', n: 2 }, { day: '2026-11-23', n: 1 },
+    ]);
+    // Ada's two threads of the week, once each, though she posted in thread 1 on two days.
+    assert.deepEqual(staffKeys, [{
+      key: 'A', week: '2026-11-16', n: 7, last: '2026-11-19T12:00:00Z', threads: 2,
+    }]);
   });
 });

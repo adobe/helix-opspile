@@ -272,20 +272,14 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
   const q = (sql, ...args) => db.prepare(sql).bind(slug, since, ...args).all()
     .then((r) => r.results || []);
   const all = (sql, ...args) => db.prepare(sql).bind(...args).all().then((r) => r.results || []);
-  const [row, merged, any] = await Promise.all([
+  // Everything at once, in one round: an org that is none, or merged, wastes it, and is rare.
+  const [row, merged, any, threadWeeks, threadTech, threadAreas, authors, tags, firsts, channelRows,
+    shares, follows, concepts, base, stackRow, partners, domains, threadsBy, links,
+    publicRows] = await Promise.all([
     db.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(slug).first(),
     db.prepare('SELECT into_slug FROM org_merges WHERE slug = ?').bind(slug).first(),
     db.prepare(`SELECT (SELECT COUNT(*) FROM threads WHERE org = ?1) AS threads,
         (SELECT COUNT(*) FROM knowledge_bases WHERE kind = 'org' AND slug = ?1) AS kb`).bind(slug).first(),
-  ]);
-  if (merged) {
-    return { mergedInto: merged.into_slug };
-  }
-  if (!row && !(any && (any.threads || any.kb))) {
-    return null;
-  }
-  const [threadWeeks, threadTech, threadAreas, authors, tags, firsts, channelRows, shares, follows,
-    concepts, base, stackRow, partners, domains, threadsBy, links] = await Promise.all([
     // Its threads, week by week: what was said in each, how much of it by Adobe; the chart, the
     // channels, the areas and the technologies are counted from these (a thread by its rowid).
     q(`WITH ${SCOPE} SELECT h.rowid AS id, h.team, h.source || ':' || h.tenant || ':' || h.channel_id AS channel,
@@ -352,7 +346,32 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
       FROM scope JOIN messages g ON g.thread = scope.thread AND g.at >= ?2
       WHERE g.staff = 0 AND g.deleted = 0 AND g.counted = 1 AND g.author_key IS NOT NULL`),
     sameLinks(env),
+    // The public channels its people posted in (a community's, an event's): a customer's only.
+    publicHere(env, slug, since),
   ]);
+  if (merged) {
+    return { mergedInto: merged.into_slug };
+  }
+  if (!row && !(any && (any.threads || any.kb))) {
+    return null;
+  }
+  const orgType = (row && row.type) || 'customer';
+  const vendor = orgType === VENDOR;
+  // A partner's own people are its, not a partner's: on its page they are "their people".
+  const partnerFor = (domain) => {
+    const x = partnerOf(domain, partners);
+    return x && x.org !== slug ? x : null;
+  };
+  // What its type adds, asked for now, while the rest is looked up: a vendor's cases, status
+  // posts and the customers' threads of its products (src/vendors.js), a partner's customers,
+  // people and what waits (src/partners.js), a customer's partners.
+  const extra = Promise.all([
+    vendor ? vendorNumbers(env, slug, weeks) : null,
+    orgType === PARTNER ? partnerHere(env, slug, weeks) : null,
+    orgType === 'customer' ? partnersHere(env, slug, authors, threadsBy, partnerFor) : null,
+  ]);
+  // Awaited at the end; a failure before then is the overview's, not an unhandled one.
+  extra.catch(() => {});
   const at = new Map(weeks.map((w, i) => [w, i]));
 
   // Everything said in its threads, week by week: by Adobe's people, and in how many.
@@ -407,17 +426,13 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
   const topTheirs = theirs.slice(0, MAX_PEOPLE);
   const topOurs = ours.slice(0, MAX_STAFF);
   const ids = [...new Set([...topTheirs, ...ours].map(([, e]) => e.person).filter(Boolean))];
-  const [whoRows, memberRows] = ids.length ? await Promise.all([
+  // Looked up together with the areas' and the technologies' names, below.
+  const whoP = ids.length ? Promise.all([
     all(`SELECT p.id, ${NAME('p.id')} AS name, ${AVATAR('p.id')} AS avatar, ${TITLE('p.id')} AS title
       FROM people p WHERE p.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)),
     all(`SELECT m.person, t.slug, t.name FROM team_members m JOIN teams t ON t.slug = m.team
       WHERE m.person IN (SELECT value FROM json_each(?)) ORDER BY t.name`, JSON.stringify(ids)),
   ]) : [[], []];
-  const who = new Map(whoRows.map((r) => [r.id, r]));
-  const teamsOf = new Map();
-  for (const r of memberRows) {
-    teamsOf.set(r.person, [...(teamsOf.get(r.person) || []), { slug: r.slug, name: r.name }]);
-  }
 
   // What sets each of its people apart, among its people: by `who`, as a team's members.
   const keyWho = new Map();
@@ -474,14 +489,8 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
     || a[0].localeCompare(b[0])).slice(0, MAX_AREAS);
   const areaIds = [...new Set([...topAreas.map(([id]) => id), ...areaFirst.values(),
     ...[...areasOf.values()].flat().map((a) => a.id)])];
-  const areaRows = areaIds.length ? await all(`SELECT id, name FROM areas
+  const areaP = areaIds.length ? all(`SELECT id, name FROM areas
       WHERE id IN (SELECT value FROM json_each(?)) ORDER BY team = ? DESC`, JSON.stringify(areaIds), ADMIN_TEAM) : [];
-  const areaName = new Map();
-  for (const a of areaRows) {
-    if (!areaName.has(a.id)) {
-      areaName.set(a.id, a.name);
-    }
-  }
 
   // The technologies: those Clef sees in its threads, and the parts of its stack drawing.
   let parts = [];
@@ -501,8 +510,20 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
     .slice(0, MAX_SEEN).map(([id]) => id);
   const wantedTech = [...new Set([...drawn.keys(), ...seenTop, ...techFirst.values(),
     ...[...techOf.values()].flat().map((t) => t.id)])];
-  const nameRows = wantedTech.length ? await all(`SELECT team, tech, name, vendor, product, kind, layer,
+  const nameP = wantedTech.length ? all(`SELECT team, tech, name, vendor, product, kind, layer,
       path FROM tech_stack WHERE tech IN (SELECT value FROM json_each(?))`, JSON.stringify(wantedTech)) : [];
+  const [[whoRows, memberRows], areaRows, nameRows] = await Promise.all([whoP, areaP, nameP]);
+  const who = new Map(whoRows.map((r) => [r.id, r]));
+  const teamsOf = new Map();
+  for (const r of memberRows) {
+    teamsOf.set(r.person, [...(teamsOf.get(r.person) || []), { slug: r.slug, name: r.name }]);
+  }
+  const areaName = new Map();
+  for (const a of areaRows) {
+    if (!areaName.has(a.id)) {
+      areaName.set(a.id, a.name);
+    }
+  }
   const names = techNames(nameRows, ADMIN_TEAM);
   const techRow = (id, part = null) => {
     const n = names.get(id);
@@ -620,11 +641,6 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
 
   // Its people, a card each: their Contact in its knowledge base, where it has one.
   const contacts = concepts.filter((c) => String(c.type || '').toLowerCase() === 'contact');
-  // A partner's own people are its, not a partner's: on its page they are "their people".
-  const partnerFor = (domain) => {
-    const x = partnerOf(domain, partners);
-    return x && x.org !== slug ? x : null;
-  };
   const personOut = ([w, e]) => {
     const p = e.person ? who.get(e.person) : null;
     const name = (p && p.name) || e.name || null;
@@ -709,8 +725,6 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
 
   // How soon Adobe answers what its people start: the wait for Adobe's first post, in minutes.
   // A vendor is the other way round: how soon it answers what Adobe starts.
-  const orgType = (row && row.type) || 'customer';
-  const vendor = orgType === VENDOR;
   const asked = firsts.filter((f) => Boolean(Number(f.staff)) === vendor);
   const waits = asked.filter((f) => f.answered)
     .map((f) => (Date.parse(f.answered) - Date.parse(f.first)) / 60000);
@@ -724,6 +738,7 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
       }]);
     }
   }
+  const [vendorPart, partnerPart, partnersPart] = await extra;
   return {
     org: {
       slug,
@@ -748,12 +763,11 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
       waits: waits.map((m) => Math.max(0, Math.round(m))).sort((a, b) => a - b),
     },
     // A vendor's cases, status posts and the customers' threads of its products (src/vendors.js).
-    ...(vendor ? { vendor: await vendorNumbers(env, slug, weeks) } : {}),
-    // A partner's customers, people and what waits (src/partners.js), a customer's partners.
-    ...(orgType === PARTNER ? { partner: await partnerHere(env, slug, weeks) } : {}),
-    ...(orgType === 'customer' ? { partners: await partnersHere(env, slug, authors, threadsBy, partnerFor) } : {}),
+    ...(vendorPart ? { vendor: vendorPart } : {}),
+    ...(partnerPart ? { partner: partnerPart } : {}),
+    ...(partnersPart ? { partners: partnersPart } : {}),
     // The public channels its people posted in (a community's, an event's).
-    ...(orgType === 'customer' ? { public: await publicHere(env, slug, since) } : {}),
+    ...(orgType === 'customer' ? { public: publicRows } : {}),
     people: topTheirs.map(personOut),
     peopleCount: theirs.length,
     partnerCount: theirs.filter(([, e]) => partnerFor(e.domain)).length,

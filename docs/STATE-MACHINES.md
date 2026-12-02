@@ -1441,7 +1441,10 @@ counts 0. A later round of Clef's (`loadDups`, `loadLinks`) changes the count, a
 note offers to show what it said; its rows stay where they are until then.
 
 **Teams and Customers read ahead.** not read → in flight → kept → forgotten (`ahead`, `cached`,
-`forget` in `ui/admin.js`). What a team's or a customer's overview and Manage section read (their
+`forget` in `ui/admin.js`). The section a page opens at is asked for first: the team wizard's
+groups, the partners' pairs (`loadGroups`, `loadLinks`) and what the agent counts wait until it is
+drawn (`afterFirst`, "first" in `ui/admin.js`; `FIRST_MS` at the latest), since D1 answers them
+one after the other; a page that opens at the list or the review asks for them at once. What a team's or a customer's overview and Manage section read (their
 profile, `/api/admin/team` or `/org`, the member suggestions, the stack drawing) is asked for once
 what is picked is shown (`readAhead`), or when the pointer rests on, or the focus is on, a section's
 tab, a row of the list or a link to one (`warm`), and kept for `KEEP_MS`. Every change the page
