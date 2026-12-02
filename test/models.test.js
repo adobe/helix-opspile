@@ -11,28 +11,36 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { before, describe, it } from 'node:test';
 import {
-  DIR, fingerprint, models, run,
+  AT_ONCE, fingerprint, LIMIT_MS, models, pool, run,
 } from '../scripts/models.mjs';
 
 /** What a broken configuration may end in: a property it breaks, not a model that does not run. */
 const VIOLATIONS = ['invariant', 'invariant-init', 'action-property', 'implied-init', 'liveness', 'deadlock'];
-const readme = readFileSync(join(DIR, 'README.md'), 'utf8');
+const all = models();
+
+// Every configuration is checked at once, AT_ONCE worker threads at a time, before the tests
+// that read the results: in a test of its own each, they would run one after another.
+const results = new Map();
+before(async () => {
+  const jobs = all.flatMap((m) => m.configs.map((c) => async () => {
+    const t = Date.now();
+    const r = await run(m, c).catch((e) => ({ status: 'error', message: e.message }));
+    results.set(`${m.name}/${c.file}`, { ...r, ms: Date.now() - t });
+  }));
+  await pool(jobs, AT_ONCE);
+});
 
 describe('the models of docs/models', () => {
-  const all = models();
-
   it('are there', () => {
     assert.ok(all.length, 'docs/models has no model');
   });
 
   for (const m of all) {
     describe(m.name, () => {
-      it('is listed in docs/models/README.md', () => {
-        assert.ok(readme.includes(`(${m.file})`), `add ${m.file} to the table of docs/models/README.md`);
+      it('says in its header what it is of', () => {
+        assert.ok(m.summary, `${m.file} starts with no (* … *) header saying what it models`);
       });
 
       it('names the functions it stands for, as they were when it was compared with them', () => {
@@ -52,8 +60,10 @@ describe('the models of docs/models', () => {
       });
 
       for (const c of m.configs) {
-        it(c.broken ? `fails with ${c.file}` : `holds with ${c.file}`, async () => {
-          const r = await run(m, c);
+        it(c.broken ? `fails with ${c.file}` : `holds with ${c.file}`, () => {
+          const r = results.get(`${m.name}/${c.file}`);
+          assert.notEqual(r.status, 'timeout', `${c.file} took more than ${LIMIT_MS / 1000} s: bound it `
+            + 'tighter for npm test, and check bigger bounds by hand (docs/models/README.md)');
           if (c.broken) {
             assert.ok(VIOLATIONS.includes(r.status), `${c.file} must break a property, and ended ${r.status}${r.message ? `: ${r.message}` : ''}`);
           } else {
