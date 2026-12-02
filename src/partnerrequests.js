@@ -387,9 +387,20 @@ export async function createPartnerRequest(env, by, body, {
   if (!who) {
     return { error: 'nobody asked', status: 400 };
   }
+  // Clef's goes in only where no decision of the pair settles it and no person turned down one of
+  // its own on the same fingerprint (`turnedDown`), as the INSERT finds them: its sync read the
+  // pair and its requests seconds before, and a decision or another sync may have come since
+  // (docs/models/PartnerPairs.tla).
   const r = await env.DB.prepare(`INSERT INTO org_partner_requests (customer, partner, action, since,
       until, note, thread, fingerprint, requested_by, requested_name, requested_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+    WHERE ?9 <> ?12 OR (NOT EXISTS (SELECT 1 FROM org_partners x WHERE x.customer = ?1
+        AND x.partner = ?2 AND (x.dismissed_at IS NOT NULL OR (x.confirmed_at IS NOT NULL
+          AND (?3 = 'review' OR (x.until IS NULL) = (?3 = 'link')))))
+      AND NOT EXISTS (SELECT 1 FROM org_partner_requests q WHERE q.requested_by = ?12
+        AND q.customer = ?1 AND q.partner = ?2 AND q.action = ?3 AND q.fingerprint IS ?8
+        AND (q.status = 'declined' OR (q.status = 'withdrawn' AND q.decided_by NOT IN (?12, ?13)))))
+    ON CONFLICT DO NOTHING RETURNING id`)
     .bind(
       customer,
       partner,
@@ -402,9 +413,11 @@ export async function createPartnerRequest(env, by, body, {
       who,
       by.clef ? null : clean(by.name) || null,
       new Date().toISOString(),
+      CLEF_BY,
+      AGENT_BY,
     ).first();
   if (!r) {
-    // Asked at the same time by someone else.
+    // Asked at the same time by someone else; or, Clef's, decided or turned down since.
     return { error: 'the same was asked for already', status: 409 };
   }
   if (evidence.length) {
@@ -538,21 +551,17 @@ export async function closePartnerRequest(env, me, body, status) {
 
 /**
  * Closes the open requests of a pair that a decision settles: `actions` (`link`, `end`) with
- * `status`, by `by` (an address, or Clef's). Their ids.
+ * `status`, by `by` (an address, or Clef's), in one batch with `decision`, the statement that
+ * writes it: both or neither (docs/models/PartnerPairs.tla). Their ids.
  */
-export async function settleRequests(env, by, customer, partner, actions, status) {
-  const list = await rows(
-    env,
-    `UPDATE org_partner_requests SET status = ?1, decided_by = ?2, decided_at = ?3
-      WHERE status = 'open' AND customer = ?4 AND partner = ?5
-        AND action IN (SELECT value FROM json_each(?6)) RETURNING id`,
-    status,
-    by,
-    new Date().toISOString(),
-    customer,
-    partner,
-    JSON.stringify(actions),
-  );
+export async function settleRequests(env, by, customer, partner, actions, status, decision) {
+  const settle = env.DB.prepare(`UPDATE org_partner_requests SET status = ?1, decided_by = ?2,
+      decided_at = ?3
+    WHERE status = 'open' AND customer = ?4 AND partner = ?5
+      AND action IN (SELECT value FROM json_each(?6)) RETURNING id`)
+    .bind(status, by, new Date().toISOString(), customer, partner, JSON.stringify(actions));
+  const out = await env.DB.batch([decision, settle]);
+  const list = out[1].results || [];
   for (const { id } of list) {
     // eslint-disable-next-line no-await-in-loop
     await announceRequest(env, 'partner', id);
@@ -561,23 +570,32 @@ export async function settleRequests(env, by, customer, partner, actions, status
 }
 
 /**
+ * Whether a request of Clef's was turned down by a person: declined, or withdrawn by someone
+ * (one an agent withdrew for the person in its sidebar is theirs). Clef does not file the same
+ * again on its fingerprint; one Clef withdrew itself (a sync on other facts did not want it) or
+ * an agent did, it files again where a sync wants it.
+ */
+const turnedDown = (r) => r.status === 'declined'
+  || (r.status === 'withdrawn' && ![CLEF_BY, AGENT_BY].includes(r.decided_by));
+
+/**
  * Clef's requests now (`wants`, `[{ customer, partner, action, since?, until?, note,
- * fingerprint }]`, from the pairs' sync): each filed unless the same waits, or the admin team
- * declined one of Clef's on the same `fingerprint` (or Clef took it back); and Clef's open ones of
+ * fingerprint }]`, from the pairs' sync): each filed unless the same waits, or a person turned
+ * down one of Clef's on the same `fingerprint` (`turnedDown`); and Clef's open ones of
  * the pairs it wants no more taken back (`withdrawn`, with why: `why`, `Map<customer\npartner\n
  * action, reason>`, else Clef no longer finds it so). How many it filed and took back.
  * One announcement for all.
  */
 export async function clefRequests(env, wants, { why = new Map() } = {}) {
-  const mine = await rows(env, `SELECT id, customer, partner, action, status, fingerprint
-    FROM org_partner_requests WHERE requested_by = ?1`, CLEF_BY);
+  const mine = await rows(env, `SELECT id, customer, partner, action, status, fingerprint,
+      decided_by FROM org_partner_requests WHERE requested_by = ?1`, CLEF_BY);
   const keyOf = (x) => `${x.customer}\n${x.partner}\n${x.action}`;
   const open = new Map();
   const declined = new Set();
   for (const r of mine) {
     if (r.status === 'open') {
       open.set(keyOf(r), r);
-    } else if (['declined', 'withdrawn'].includes(r.status) && r.fingerprint) {
+    } else if (turnedDown(r) && r.fingerprint) {
       declined.add(`${keyOf(r)}\n${r.fingerprint}`);
     }
   }

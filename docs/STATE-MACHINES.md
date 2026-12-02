@@ -301,7 +301,7 @@ is one of three bands: sure (`p` above `UNSURE_HIGH`, 0.65), unsure (`UNSURE_LOW
 decided pair is not asked about and stays whatever its signals; one nobody decided is deleted by the
 first `sync` that does not find it a candidate (its signals fell under `CANDIDATE` or to one
 `kb`, `place` or `facts` signal alone, a partner's mail domains changed, an org was retyped or
-merged). A **hint** (`hintOnly`: nothing but a `facts` signal of values no other customer's or
+merged), where the DELETE still finds nobody decided it: the sync read the pair long before. A **hint** (`hintOnly`: nothing but a `facts` signal of values no other customer's or
 partner's threads name) is a candidate Clef is never asked about: each `sync` clears a verdict it
 has (`p`, `fingerprint` and `checked_at` null, given on what pairs them no more), so it is not
 linked, and files a `link` request on `facts:<digest of the values>` instead; a second signal makes
@@ -345,13 +345,17 @@ the one that waits, and an agent's evidence (`org_partner_evidence`) is added to
 (`askOrAdd`; a `review`'s to any of the pair's that waits), which announces it again. A `review`
 is settled by any decision on the pair. A
 decision on the pair, from the thread or the pair's page, closes the requests it settles
-(`settleRequests`): a confirmation the `link` ones (`confirmed`), an end the `end` ones (`ended`), a
-dismissal both (`dismissed`); an `end` that waits stays open over a confirmation, and a `link` over
-an end. Whoever asked takes theirs back, the admin team any; a merge withdraws the merged org's
+(`settleRequests`, in one batch with the decision: both or neither): a confirmation the `link` ones
+(`confirmed`), an end the `end` ones (`ended`), a dismissal both (`dismissed`); an `end` that waits
+stays open over a confirmation, and a `link` over an end. Whoever asked takes theirs back, the admin team any; a merge withdraws the merged org's
 that wait, saying into which org (an undo does not bring them back). An undo of a decision on the
 pair's page opens no request again. Clef's (`requested_by` `clef`, filed by each `sync` from
 `partnerWants`) carry the `fingerprint` of what they were found on: one waits per pair and action as
-any; one declined or withdrawn is not filed again on the same fingerprint; and Clef withdraws its
+any; one a person turned down (declined, or withdrawn by a person: `turnedDown`) is not filed
+again on the same fingerprint, while one Clef withdrew itself, or an agent did, is filed again by
+the next sync that wants it (a sync on older facts may have taken back what a newer one filed);
+none is filed that the pair's decision settles (the INSERT checks both: a sync read the pair and
+Clef's requests long before, and a decision or another sync may have come between); and Clef withdraws its
 own that wait once the sync does not want them, with why in `reason`; an agent's `active` on the pair
 withdraws Clef's open `end` too (`decided_by` `agent`), its evidence going to it. A sync wants an
 `end` of a quiet confirmed pair only where Clef judged it ended (`ENDED_P`, on the day it is quiet
@@ -365,7 +369,10 @@ sure of it, …: it counts as a partner without a decision"), the ones the first
 likely pairs among them, and one it finds unlikely too ("Clef finds it unlikely now, …"); the
 rest, a lapsed partner posting again and the like, say "Clef no longer finds it so". Without the partner domains, a
 `sync` files and withdraws nothing. Filing one announces it to the admin team's room (Clef's, once
-a sync).
+a sync). [docs/models/PartnerPairs.tla](models/PartnerPairs.tla) models the pairs' sync, the
+decisions and the requests, with syncs at once: one open per pair and action, Clef never asking
+again what a person turned down nor asking what was decided, what Clef wants on the facts of now
+asked by the next sync, a decided pair kept.
 
 **Org overview kept.** Stored, not kept per isolate (see "Stored overviews"): a decision on a pair
 of a customer and a partner (`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`, with `undo`
