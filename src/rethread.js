@@ -624,9 +624,15 @@ async function splitOut(env, thread, group) {
     if (!continues(last, lastBody, next, nextBody)) {
       break;
     }
+    // Only while it is still as read: the inbox may have replied for the group in its platform
+    // thread meanwhile (`routed_at`, src/post.js routeReply), which keeps it in the group.
     // eslint-disable-next-line no-await-in-loop
-    await env.DB.prepare('UPDATE threads SET logical_thread = ?, rethreaded_at = ? WHERE thread = ?')
-      .bind(key, now, next.thread).run();
+    const { meta: moved } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?, rethreaded_at = ?
+      WHERE thread = ? AND logical_thread IN (?, ?) AND logical_via = 'burst' AND routed_at IS NULL`)
+      .bind(key, now, next.thread, group, key).run();
+    if (!moved || !moved.changes) {
+      break;
+    }
     // eslint-disable-next-line no-await-in-loop
     await markRootFile(env, next, key);
     split.push(next.thread);
@@ -779,9 +785,11 @@ export async function dethread(env, key) {
     return { result: 'unchanged' };
   }
   const group = split.logical_thread;
-  // Only from the group it is in now: a job that decided otherwise meanwhile wins.
+  // Only from the group it is in now: a job that decided otherwise meanwhile wins, and so does
+  // the inbox's reply for the group in its platform thread (`routed_at`, src/post.js routeReply).
   const { meta } = await env.DB.prepare(`UPDATE threads SET logical_thread = NULL, logical_via = ?,
-      logical_p = NULL, rethreaded_at = ?, split_from = ? WHERE thread = ? AND logical_thread = ?`)
+      logical_p = NULL, rethreaded_at = ?, split_from = ? WHERE thread = ? AND logical_thread = ?
+      AND routed_at IS NULL`)
     .bind(SPLIT, new Date().toISOString(), group, split.thread, group).run();
   if (!meta || !meta.changes) {
     return { result: 'unchanged' };
@@ -993,10 +1001,16 @@ export async function rethread(env, key, { force = false } = {}) {
       .bind(match.thread).first();
     logical = (target && target.logical_thread) || match.thread;
   }
-  await env.DB.prepare(`UPDATE threads SET logical_thread = ?, logical_via = ?, logical_p = ?
-    WHERE thread = ?`)
-    .bind(logical, match ? match.via : null, match ? match.p : null, key)
+  // Unless it was split or routed while Clef was asked (dethread, src/post.js routeReply): what
+  // the checks at the top would have left alone stays so.
+  const { meta: decided } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?,
+      logical_via = ?, logical_p = ?
+    WHERE thread = ? AND logical_via IS NOT ? AND (routed_at IS NULL OR logical_thread IS NULL)`)
+    .bind(logical, match ? match.via : null, match ? match.p : null, key, SPLIT)
     .run();
+  if (!decided || !decided.changes) {
+    return { result: 'unchanged', reason: 'split or routed meanwhile' };
+  }
   await markRootFile(env, thread, logical);
 
   // Replays arrive in any order: near-identical later alerts that found nothing earlier

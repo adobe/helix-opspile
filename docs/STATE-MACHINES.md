@@ -113,6 +113,11 @@ kept in its group is no harm, and a lost answer may have been posted. Neither `d
 forced re-threading moves it, nor does a split take it along in a burst. A deleted root takes no
 one in (no burst joins it), but a group whose first root is deleted later keeps its key: the inbox
 reads its entry from the members that are still there (`latestMember`, `fold` in `src/api.js`).
+Since a reply in the inbox and a re-threading can come between any two steps, every write of the
+split, of the burst it takes along and of a re-threading's decision is conditional: on the group it
+read, on `routed_at IS NULL`, and (a re-threading's) on the root being neither split nor routed
+meanwhile. [docs/models/Split.tla](models/Split.tla) checks it, with the retries, dead jobs and the
+sweep.
 
 **Thread label.** unlabeled → current → stale (`labels.labeled_through`, `src/label.js`). Labeling
 what was labeled already is a no-op. `sweepLabels` picks up recent threads with a person's message
