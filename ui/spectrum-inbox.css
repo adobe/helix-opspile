@@ -113,8 +113,10 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 
 /* Threads: fixed-height rows, two lines, as in Apple Mail. */
 #threads { background: var(--col); border-left: var(--spectrum-border-width-100) solid var(--line); border-right: var(--spectrum-border-width-100) solid var(--line); }
+/* The list's heading stays over everything the list sticks under it (the customers' headings, the
+   "new above" note): the search box's names open from it, over the list. */
 #threads .count { padding: var(--spectrum-spacing-100) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); border-bottom: var(--spectrum-border-width-100) solid var(--line);
-  position: sticky; top: 0; z-index: 1; }
+  position: sticky; top: 0; z-index: 3; }
 .t { height: var(--row-h, var(--spectrum-spacing-800)); padding: calc(var(--spectrum-spacing-100) + var(--spectrum-border-width-100)) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)) 0 var(--spectrum-spacing-200); border-bottom: var(--spectrum-border-width-100) solid var(--line); cursor: pointer;
   display: grid; grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400); row-gap: var(--spectrum-spacing-50);
   /* Rows out of view skip layout and paint: a filter, a sort or a live update re-lays the

@@ -105,5 +105,8 @@ describe('search names: matching', () => {
     assert.match(PAGES['inbox.html'], /<script src="searchnames.js"><\/script>\n<script type="module" src="inbox.js">/);
     assert.match(SCRIPTS['inbox.js'], /<input id="q" type="search" role="combobox" aria-autocomplete="list" aria-controls="q-names"/);
     assert.match(SCRIPTS['inbox.js'], /<ul class="qnames s2-float" id="q-names" role="listbox"/);
+    // Its heading stacks over the customers' sticky headings (z-index 1) and the note (2), so
+    // the names that open from it are over them.
+    assert.match(SCRIPTS['spectrum-inbox.css'], /#threads \.count \{[^}]*position: sticky; top: 0; z-index: 3; \}/);
   });
 });
