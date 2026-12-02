@@ -12,6 +12,7 @@
 
 import { domainList, isStaffDomain } from './lookup.js';
 import { announceRequest } from './requestkeys.js';
+import { CLAIM_MS } from './requests.js';
 
 /**
  * Team membership requests (migration 0096): someone asks for a person to be added to an ops
@@ -27,6 +28,7 @@ import { announceRequest } from './requestkeys.js';
 
 const MAX_NOTE = 500;
 const LIMIT = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);
@@ -182,7 +184,7 @@ export async function closeMemberRequest(env, me, id, { status, reason = null })
 /**
  * Claims open request `id` as confirmed: whether this call did, or someone decided it first. The
  * person is added after it; `recordMemberOutcome` says what came of it, `reopenMemberRequest`
- * that it failed.
+ * what did when it did not finish.
  */
 export async function claimMemberRequest(env, me, id) {
   const [by, name, at] = stamp(me);
@@ -200,16 +202,49 @@ export async function recordMemberOutcome(env, id, outcome) {
 }
 
 /**
- * Opens request `id` again, when adding the person failed. If someone asked again meanwhile,
- * that request stands, and this one is closed as withdrawn: it did nothing.
+ * Settles request `id`, claimed for an addition that did not finish (it failed, or its confirm
+ * died half way: `sweepMemberClaims`), by what happened, in one batch that looks the person up
+ * itself: on the team, the request is confirmed, `added`; else it is open again, or, if someone
+ * asked again meanwhile, that request stands and this one is withdrawn: it did nothing. Each
+ * statement is `WHERE status = 'confirmed' AND outcome IS NULL`: a request whose confirm said what
+ * came of it stays as it is. docs/models/ClaimThenAct.tla.
  */
 export async function reopenMemberRequest(env, id) {
-  await env.DB.prepare(`UPDATE OR IGNORE member_requests SET status = 'open', decided_by = NULL,
-      decided_name = NULL, decided_at = NULL WHERE id = ? AND status = 'confirmed'`)
-    .bind(Number(id)).run();
-  await env.DB.prepare(`UPDATE member_requests SET status = 'withdrawn', outcome = NULL
-    WHERE id = ? AND status = 'confirmed'`).bind(Number(id)).run();
+  const claimed = 'id = ? AND status = \'confirmed\' AND outcome IS NULL';
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE member_requests SET outcome = 'added' WHERE ${claimed}
+      AND EXISTS (SELECT 1 FROM team_members m JOIN people p ON p.id = m.person
+        WHERE m.team = member_requests.team AND p.email = member_requests.email)`).bind(Number(id)),
+    env.DB.prepare(`UPDATE OR IGNORE member_requests SET status = 'open', decided_by = NULL,
+        decided_name = NULL, decided_at = NULL WHERE ${claimed}`).bind(Number(id)),
+    env.DB.prepare(`UPDATE member_requests SET status = 'withdrawn' WHERE ${claimed}`)
+      .bind(Number(id)),
+  ]);
   return getMemberRequest(env, id);
+}
+
+/**
+ * The cron's: the requests claimed over CLAIM_MS ago whose confirm never said what came of it (the
+ * isolate went half way, or D1 failed it and its reopening too), settled as the confirm would have
+ * (`reopenMemberRequest`). Claims of over a day ago are left as they are: the sweep runs every
+ * twenty minutes.
+ */
+export async function sweepMemberClaims(env, now = Date.now()) {
+  const { results } = await env.DB.prepare(`SELECT id FROM member_requests
+    WHERE status = 'confirmed' AND outcome IS NULL AND decided_at < ? AND decided_at > ?
+    ORDER BY id LIMIT ?`)
+    .bind(new Date(now - CLAIM_MS).toISOString(), new Date(now - DAY_MS).toISOString(), LIMIT)
+    .all();
+  for (const r of results || []) {
+    // eslint-disable-next-line no-await-in-loop
+    const request = await reopenMemberRequest(env, r.id);
+    // eslint-disable-next-line no-await-in-loop
+    await announceRequest(env, 'member', r.id);
+    console.log(JSON.stringify({
+      route: 'cron', memberRequest: 'claim settled', id: r.id, status: request && request.status,
+    }));
+  }
+  return { settled: (results || []).length };
 }
 
 /** After `email` was added to `team` directly (not from a request), its open requests are too. */

@@ -232,7 +232,12 @@ fingerprint the page showed, or 409.
 **Channel request.** open → confirmed, declined or withdrawn (`src/requests.js`). The one real status
 column, and `CHECK` keeps it to those four; a partial unique index allows one open request per channel
 and team. Every close is `WHERE status = 'open'`. Confirming claims the request first, then assigns;
-a failed assignment opens it again, unless the rule was saved by then. `move` (migration 0071) is fixed when the
+a failed assignment settles it by what happened, in one batch that looks the assignment up itself
+(`reopenRequest`): confirmed (`assigned`) if the channel is assigned to or shared with the team by
+then, else open again, else (a newer one is open) withdrawn. A claim whose confirm died half way
+(`status = 'confirmed'`, `outcome` NULL) is settled the same way by the cron once it is fifteen
+minutes old (`sweepClaims`). [ClaimThenAct.tla](models/ClaimThenAct.tla) models it with
+membership requests. `move` (migration 0071) is fixed when the
 request is made: a move request confirms as a move whoever holds the channel, the others move it
 only out of the admin team and share it otherwise.
 
@@ -468,15 +473,20 @@ person) makes room. `told_at` is written after the agent took the answer (`Threa
 one it could not be told stays closed, untold, and its thread says so. An admin asks the same way
 from a request of the admin team's inbox ("Ask a colleague", src/requestthreads.js; `asked_by`,
 migration 0117): its `thread` is the request's key, and closing it writes how it ended into that
-request's `request_log`, as a note of whoever answered, then `told_at`; an expired one writes
-nothing there.
+request's `request_log`, as a note of whoever answered, and `told_at`, in one batch with the close
+(`tellRequest`), so an answered one always has its note there, once; an expired one writes nothing
+there. [Question.tla](models/Question.tla) models both.
 
 **Membership request.** open → confirmed (added, or member: on the team already), declined or
 withdrawn (`member_requests`, migration 0096; `src/memberrequests.js`). One open request per team and
 address (a partial unique index). Confirming claims it first (`WHERE status = 'open'`), then adds the
-person: a failure opens it again, unless they are on the team by then, and if someone asked again
-meanwhile the reopened one is closed as withdrawn instead, so the newer stands (`UPDATE OR IGNORE`).
-Adding the person on the team's page confirms their open requests (`member`).
+person: a failure settles it by what happened, in one batch that looks the person up itself
+(`reopenMemberRequest`): confirmed (`added`) if they are on the team by then, else open again, and if
+someone asked again meanwhile the reopened one is closed as withdrawn instead, so the newer stands
+(`UPDATE OR IGNORE`). A claim whose confirm died half way is settled the same way by the cron once it
+is fifteen minutes old (`sweepMemberClaims`). Adding the person on the team's page confirms their
+open requests (`member`). [ClaimThenAct.tla](models/ClaimThenAct.tla) models it with channel
+requests.
 
 **Adobe's bot.** undecided → Adobe's ⇄ external (`identities.ours`: NULL, 1, 0; `src/ourbots.js`).
 While undecided, a bot that posted is an open request, a thread of the admin team's inbox

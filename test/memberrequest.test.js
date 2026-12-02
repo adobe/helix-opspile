@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { opspileExtension } from '../src/agent/tools.js';
+import { sweepMemberClaims } from '../src/memberrequests.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
 
@@ -157,5 +158,83 @@ describe('membership requests: deciding them', () => {
     assert.equal(added.status, 200);
     const [row] = e.DB.rows('SELECT status, outcome, decided_by FROM member_requests');
     assert.deepEqual({ ...row }, { status: 'confirmed', outcome: 'member', decided_by: 'cy@staff.example' });
+  });
+});
+
+describe('membership requests: a confirm that does not finish', () => {
+  /** After the first query that matches `from`, every query that matches `fail` throws. */
+  function overload(e, from, fail) {
+    const { prepare } = e.DB;
+    let on = false;
+    e.DB.prepare = function hooked(query) {
+      if (on && fail.test(query)) {
+        throw new Error('D1 DB is overloaded');
+      }
+      on = on || from.test(query);
+      return prepare.call(this, query);
+    };
+    return () => {
+      e.DB.prepare = prepare;
+    };
+  }
+  const row = (e) => ({ ...e.DB.rows('SELECT status, outcome, decided_by FROM member_requests WHERE id = 1')[0] });
+  const MINUTE = 60 * 1000;
+
+  it('is opened again by the cron when it died after its claim, the person not added', async () => {
+    const e = env();
+    await quiet(() => agentTools(e, 'sb_1')('request_team_membership', { team: 'edge', note: 'x' }));
+    // D1 fails what comes after the claim, and the reopening too: the request dies half way.
+    const over = overload(e, /SET status = 'confirmed'/, /INSERT INTO people|team_members|UPDATE (OR IGNORE )?member_requests/);
+    // D1 overloaded: the inbox answers 503, and the page asks again later.
+    assert.equal((await quiet(() => as(CY, e, 'POST', '/api/admin/member-requests/confirm', { id: 1 }))).status, 503);
+    over();
+    assert.deepEqual(row(e), { status: 'confirmed', outcome: null, decided_by: 'cy@staff.example' });
+    assert.deepEqual(members(e, 'edge'), ['cy@staff.example']);
+    // A claim a confirm may still be working on is left alone; one over CLAIM_MS old is settled.
+    assert.deepEqual(await sweepMemberClaims(e, Date.now() + MINUTE), { settled: 0 });
+    const later = Date.now() + 16 * MINUTE;
+    assert.deepEqual(await quiet(() => sweepMemberClaims(e, later)), { settled: 1 });
+    assert.deepEqual(row(e), { status: 'open', outcome: null, decided_by: null });
+    // Open again, it may be confirmed.
+    const done = await quiet(() => as(CY, e, 'POST', '/api/admin/member-requests/confirm', { id: 1 }));
+    assert.deepEqual([done.status, done.body.request.outcome], [200, 'added']);
+  });
+
+  it('is confirmed by the cron when it died after the person was added', async () => {
+    const e = env();
+    await quiet(() => agentTools(e, 'sb_1')('request_team_membership', { team: 'edge', note: 'x' }));
+    const over = overload(e, /INSERT INTO team_members/, /UPDATE identities|member_requests|team_members m JOIN/);
+    // D1 overloaded: the inbox answers 503, and the page asks again later.
+    assert.equal((await quiet(() => as(CY, e, 'POST', '/api/admin/member-requests/confirm', { id: 1 }))).status, 503);
+    over();
+    assert.deepEqual(members(e, 'edge'), ['cy@staff.example', 'dee@staff.example']);
+    assert.deepEqual(row(e), { status: 'confirmed', outcome: null, decided_by: 'cy@staff.example' });
+    await quiet(() => sweepMemberClaims(e, Date.now() + 16 * MINUTE));
+    assert.deepEqual(row(e), { status: 'confirmed', outcome: 'added', decided_by: 'cy@staff.example' });
+  });
+
+  it('is not opened again for a person added on the team\'s page as it failed', async () => {
+    const e = env();
+    await quiet(() => agentTools(e, 'sb_1')('request_team_membership', { team: 'edge', note: 'x' }));
+    const { prepare } = e.DB;
+    let failed = false;
+    let added = false;
+    e.DB.prepare = function hooked(query) {
+      if (!failed && /INSERT INTO people/.test(query)) {
+        failed = true;
+        throw new Error('D1 DB is overloaded');
+      }
+      // After the confirm found them not on the team, and before it opens the request again, a
+      // manager adds them on the team's page: that finds no open request to answer.
+      if (failed && !added && /UPDATE OR IGNORE member_requests/.test(query)) {
+        added = true;
+        e.DB.sqlite.exec("INSERT INTO team_members (team, person, role) VALUES ('edge', 4, 'member')");
+      }
+      return prepare.call(this, query);
+    };
+    // D1 overloaded: the inbox answers 503, and the page asks again later.
+    assert.equal((await quiet(() => as(CY, e, 'POST', '/api/admin/member-requests/confirm', { id: 1 }))).status, 503);
+    assert.equal(added, true);
+    assert.deepEqual(row(e), { status: 'confirmed', outcome: 'added', decided_by: 'cy@staff.example' });
   });
 });

@@ -190,25 +190,32 @@ export async function createQuestion(env, id, {
   return { question: await getQuestion(env, id, now) };
 }
 
+/** How a question closes as the person closed it: `status`, `answers`, `note`, `passedTo`. */
+export function closing({
+  status, answers = [], note = '', passedTo = '',
+}) {
+  return {
+    status, answers, note: clean(note, MAX_NOTE) || null, passedTo: clean(passedTo, 200) || null,
+  };
+}
+
+/**
+ * The statement that closes question `id` as `shut` (`closing`) at `at` (ISO), if it still waits;
+ * `told` says in it that whoever asked was told, when the telling goes in one batch with it.
+ */
+export function closeStatement(env, id, shut, at, { told = false } = {}) {
+  const c = closing(shut);
+  return env.DB.prepare(`UPDATE questions SET status = ?, answers = ?, note = ?,
+      passed_to = ?, decided_at = ?, told_at = ? WHERE id = ? AND status = 'open' AND deadline > ?`)
+    .bind(c.status, JSON.stringify(c.answers), c.note, c.passedTo, at, told ? at : null, id, at);
+}
+
 /**
  * Closes question `id` as `status` (answered, passed or unknown), if it still waits: `answers`,
  * `note` and `passedTo` as the person gave them. Whether it closed it: of two answers, one wins.
  */
-export async function closeQuestion(env, id, {
-  status, answers = [], note = '', passedTo = '',
-}, now = new Date()) {
-  const at = now.toISOString();
-  const res = await env.DB.prepare(`UPDATE questions SET status = ?, answers = ?, note = ?,
-      passed_to = ?, decided_at = ? WHERE id = ? AND status = 'open' AND deadline > ?`)
-    .bind(
-      status,
-      JSON.stringify(answers),
-      clean(note, MAX_NOTE) || null,
-      clean(passedTo, 200) || null,
-      at,
-      id,
-      at,
-    ).run();
+export async function closeQuestion(env, id, shut, now = new Date()) {
+  const res = await closeStatement(env, id, shut, now.toISOString()).run();
   return Boolean(res && res.meta && res.meta.changes);
 }
 

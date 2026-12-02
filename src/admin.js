@@ -46,9 +46,8 @@ import {
 import { closePartnerRequest, openPartnerCount, requestPartner } from './partnerrequests.js';
 import { openGithubCount } from './githubrequests.js';
 import {
-  claimRequest, closeRequest, createRequest, getRequest, listRequests, openCount, outcomeOf,
-  recordOutcome,
-  reopenRequest, settleMoved, settleRequests,
+  claimRequest, closeRequest, createRequest, getRequest, listRequests, manualPattern, openCount,
+  outcomeOf, recordOutcome, reopenRequest, settleMoved, settleRequests,
 } from './requests.js';
 import { announceRequest } from './requestkeys.js';
 import {
@@ -160,8 +159,6 @@ const MAX_TEXT = 200;
 
 const clean = (v, n = MAX_TEXT) => String(v ?? '').trim().slice(0, n);
 const bad = (error) => json({ error }, 400);
-const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const manualPattern = (channelId) => `^${escapeRe(channelId)}$`;
 const isManual = (r) => r.field === 'channel_id' && r.priority === MANUAL_PRIORITY && r.note === MANUAL_NOTE;
 
 /** The teams that follow customer `slug` (follow rules of field `org`): `[{ team, rule }]`. */
@@ -923,14 +920,6 @@ async function openRequest(env, id) {
   return { request: r };
 }
 
-/** Whether a channel is assigned to or shared with a team, by hand. */
-async function assigned(env, { source, channelId }, slug) {
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM rules WHERE target = 'team'
-      AND field = 'channel_id' AND pattern = ?1 AND value = ?2
-    UNION SELECT 1 FROM channel_teams WHERE source = ?3 AND channel_id = ?4 AND team = ?2 LIMIT 1`)
-    .bind(manualPattern(channelId), slug, source, channelId).first());
-}
-
 /**
  * POST /api/admin/requests/confirm `{ id, dryRun?, move? }`: the admin team grants a request.
  * It is the manual assignment of `assign`, as if made on the team's page (with `move` when the
@@ -968,17 +957,16 @@ async function confirmRequest(env, me, body) {
   try {
     res = await assignment();
   } catch (e) {
-    // The rule may be saved and the channel on its way, whatever failed after that.
-    if (await assigned(env, channel, request.team)) {
-      await recordOutcome(env, request.id, 'assigned');
-    } else {
-      await reopenRequest(env, request.id);
-    }
+    // The rule may be saved and the channel on its way, whatever failed after that: the request
+    // is settled by what happened. If this request dies too, the cron's `sweepClaims` settles it.
+    await reopenRequest(env, request.id, channel.channelId);
     throw e;
   }
   const answer = await res.json();
   if (!res.ok) {
-    return json({ ...answer, request: await reopenRequest(env, request.id) }, res.status);
+    return json({
+      ...answer, request: await reopenRequest(env, request.id, channel.channelId),
+    }, res.status);
   }
   const outcome = outcomeOf(answer);
   console.log(JSON.stringify({
@@ -2151,12 +2139,6 @@ async function openMemberRequest(env, me, id) {
   return { request: r };
 }
 
-/** Whether the person of a request is on its team. */
-async function onTeam(env, { team: slug, person }) {
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM team_members m JOIN people p ON p.id = m.person
-    WHERE m.team = ? AND p.email = ?`).bind(slug, person.email).first());
-}
-
 /**
  * POST /api/admin/member-requests/confirm `{ id }`: an admin or one of the team's managers grants
  * a membership request (src/memberrequests.js). The person is added as on the team's page (a
@@ -2181,11 +2163,9 @@ async function confirmMemberRequest(env, me, body) {
       team: request.team, email: request.person.email, name: request.person.name,
     }));
   } catch (e) {
-    if (await onTeam(env, request)) {
-      await recordMemberOutcome(env, request.id, 'added');
-    } else {
-      await reopenMemberRequest(env, request.id);
-    }
+    // Settled by what happened: on the team by now, or not. If this request dies too, the cron's
+    // `sweepMemberClaims` settles it.
+    await reopenMemberRequest(env, request.id);
     throw e;
   }
   const answer = await res.json();

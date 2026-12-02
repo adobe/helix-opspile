@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { consume } from '../src/normalizer.js';
 import { movedFolder } from '../src/refile.js';
+import { sweepClaims } from '../src/requests.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
 
@@ -464,6 +465,58 @@ describe('admin: channel assignment requests', () => {
       e.DB.rows('SELECT status FROM channel_requests ORDER BY id').map((x) => x.status),
       ['confirmed', 'confirmed'],
     );
+  });
+
+  it('are opened again by the cron when the confirm died after its claim', async () => {
+    const e = withManagers();
+    const { id } = (await ask(e, cy, 'C3', 'edge')).body.request;
+    // D1 fails the assignment after the claim, and the reopening too: the confirm dies half way.
+    const { prepare } = e.DB;
+    let claimed = false;
+    e.DB.prepare = function hooked(query) {
+      if (claimed && /INSERT INTO rules|SELECT 1 FROM rules|UPDATE (OR IGNORE )?channel_requests/.test(query)) {
+        throw new Error('D1 DB is overloaded');
+      }
+      claimed = claimed || /SET status = 'confirmed'/.test(query);
+      return prepare.call(this, query);
+    };
+    const r = await quiet(() => call(e, ADA, 'POST', '/api/admin/requests/confirm', { id }));
+    e.DB.prepare = prepare;
+    assert.equal(r.status, 503);
+    const row = () => ({ ...e.DB.rows('SELECT status, outcome, decided_by FROM channel_requests WHERE id = ?', id)[0] });
+    assert.deepEqual(row(), { status: 'confirmed', outcome: null, decided_by: 'ada@staff.example' });
+    // Left alone while a confirm may still be at it; settled once it is CLAIM_MS old.
+    assert.deepEqual(await sweepClaims(e, Date.now() + 60 * 1000), { settled: 0 });
+    const later = Date.now() + 16 * 60 * 1000;
+    assert.deepEqual(await quiet(() => sweepClaims(e, later)), { settled: 1 });
+    assert.deepEqual(row(), { status: 'open', outcome: null, decided_by: null });
+    assert.equal(e.DB.rows("SELECT * FROM rules WHERE field = 'channel_id'").length, 0);
+  });
+
+  it('are not opened again for a channel shared with the team as the assignment failed', async () => {
+    const e = withManagers();
+    const { id } = (await ask(e, cy, 'C3', 'edge')).body.request;
+    const { prepare } = e.DB;
+    let failed = false;
+    let shared = false;
+    e.DB.prepare = function hooked(query) {
+      if (!failed && /INSERT INTO rules/.test(query)) {
+        failed = true;
+        throw new Error('D1 is down');
+      }
+      // After the confirm found the channel not in the team's inbox, and before it opens the
+      // request again, someone shares it with the team: that finds no open request to answer.
+      if (failed && !shared && /UPDATE OR IGNORE channel_requests/.test(query)) {
+        shared = true;
+        e.DB.sqlite.exec(`INSERT INTO channel_teams (source, channel_id, team, added_by, added_at)
+          VALUES ('slack', 'C3', 'edge', 'bo@staff.example', 'x')`);
+      }
+      return prepare.call(this, query);
+    };
+    await assert.rejects(quiet(() => call(e, ADA, 'POST', '/api/admin/requests/confirm', { id })), /D1 is down/);
+    assert.equal(shared, true);
+    const [row] = e.DB.rows('SELECT status, outcome FROM channel_requests');
+    assert.deepEqual({ ...row }, { status: 'confirmed', outcome: 'assigned' });
   });
 
   it('do not fail a rule that was saved', async () => {
