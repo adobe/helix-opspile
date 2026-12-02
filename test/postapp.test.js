@@ -217,7 +217,7 @@ describe('posting as the opspile app, with mentions', () => {
     assert.deepEqual(body, {
       type: 'message',
       text: 'Thanks <at>Bob Builder</at>, and @Helper',
-      textFormat: 'markdown',
+      textFormat: 'extendedmarkdown',
       entities: [{
         type: 'mention', text: '<at>Bob Builder</at>', mentioned: { id: 'u-bob', name: 'Bob Builder' },
       }],
@@ -275,7 +275,7 @@ describe('posting as the opspile app, with mentions', () => {
       type: 'message',
       id: '7',
       text: 'hi <at>Bob Builder</at>',
-      textFormat: 'markdown',
+      textFormat: 'extendedmarkdown',
       entities: [{
         type: 'mention', text: '<at>Bob Builder</at>', mentioned: { id: 'u-bob', name: 'Bob Builder' },
       }],
