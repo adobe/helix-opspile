@@ -586,4 +586,73 @@ describe('partner requests', () => {
     assert.match(ended.error, /former partner/);
     assert.equal(rows(e, "SELECT until FROM org_partners WHERE partner = 'agency'")[0].until, '2026-10');
   });
+
+  // docs/models/PartnerPairs.tla, DecisionSettles (PartnerPairsBroken.cfg).
+  it('are not Clef\'s for a pair dismissed while its sync asked Clef', async () => {
+    const e = env({ p: 0.6 });
+    const clef = e.AI;
+    let dismissed = false;
+    e.AI = {
+      // The admin team dismisses the pair while Clef is asked about it: the sync read it before.
+      async run(model, input) {
+        if (!dismissed) {
+          dismissed = true;
+          await call(e, ADA, 'POST', '/api/admin/org-partners/dismiss', { customer: 'globex', partner: 'agency' });
+        }
+        return clef.run(model, input);
+      },
+    };
+    await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
+    assert.ok(dismissed);
+    assert.ok(rows(e, "SELECT dismissed_at FROM org_partners WHERE partner = 'agency'")[0].dismissed_at);
+    assert.deepEqual(rows(e, "SELECT action FROM org_partner_requests WHERE status = 'open'"), []);
+  });
+
+  // docs/models/PartnerPairs.tla, NoRefile (PartnerPairsBrokenRefile.cfg).
+  it('are not Clef\'s again where one was declined while its sync filed it', async () => {
+    const e = env({ p: 0.6 });
+    await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
+    const [q] = rows(e, 'SELECT id, fingerprint FROM org_partner_requests');
+    // Another sync read Clef's requests before this one was filed, and files it once it was
+    // declined: its createPartnerRequest finds none open.
+    await quiet(() => call(e, ADA, 'POST', '/api/admin/org-partner-requests/decline', { id: q.id }));
+    const prepare = e.DB.prepare.bind(e.DB);
+    e.DB.prepare = (sql) => (/^SELECT id, customer, partner, action, status, fingerprint/.test(sql.trim())
+      ? prepare('SELECT * FROM org_partner_requests WHERE 0 AND requested_by = ?1') : prepare(sql));
+    await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
+    assert.deepEqual(rows(e, "SELECT id FROM org_partner_requests WHERE status = 'open'"), []);
+  });
+
+  // docs/models/PartnerPairs.tla, DecisionSettles (PartnerPairsBrokenSettle.cfg).
+  it('are closed with the decision that settles them, or the decision is not made', async () => {
+    const e = env({ p: 0.6 });
+    await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
+    assert.equal(rows(e, "SELECT * FROM org_partner_requests WHERE status = 'open'").length, 1);
+    // D1 is overloaded as the requests are settled: a write is not asked again.
+    const prepare = e.DB.prepare.bind(e.DB);
+    const overloaded = () => {
+      throw new Error('D1 DB is overloaded. Requests queued for too long.');
+    };
+    e.DB.prepare = (sql) => {
+      const stmt = prepare(sql);
+      if (!/^UPDATE org_partner_requests SET status = \?1/.test(sql.trim())) {
+        return stmt;
+      }
+      const failing = (st) => ({
+        ...st,
+        bind: (...a) => failing(st.bind(...a)),
+        all: overloaded,
+        run: overloaded,
+        execute: overloaded,
+      });
+      return failing(stmt);
+    };
+    for (const [path, body] of [['confirm', {}], ['dismiss', {}], ['end', { until: '2026-10' }]]) {
+      // eslint-disable-next-line no-await-in-loop
+      await quiet(() => call(e, ADA, 'POST', `/api/admin/org-partners/${path}`, { customer: 'globex', partner: 'agency', ...body })).catch(() => null);
+      const [pair] = rows(e, "SELECT confirmed_at, dismissed_at, until FROM org_partners WHERE partner = 'agency'");
+      const open = rows(e, "SELECT action FROM org_partner_requests WHERE status = 'open'");
+      assert.deepEqual([pair, open], [{ confirmed_at: null, dismissed_at: null, until: null }, [{ action: 'link' }]], path);
+    }
+  });
 });

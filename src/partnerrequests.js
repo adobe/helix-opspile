@@ -387,9 +387,20 @@ export async function createPartnerRequest(env, by, body, {
   if (!who) {
     return { error: 'nobody asked', status: 400 };
   }
+  // Clef's goes in only where no decision of the pair settles it and none of its own on the same
+  // fingerprint was declined or withdrawn, as the INSERT finds them: its sync read the pair and
+  // its requests seconds before, and a decision or another sync may have come since
+  // (docs/models/PartnerPairs.tla).
   const r = await env.DB.prepare(`INSERT INTO org_partner_requests (customer, partner, action, since,
       until, note, thread, fingerprint, requested_by, requested_name, requested_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+    WHERE ?9 <> ?12 OR (NOT EXISTS (SELECT 1 FROM org_partners x WHERE x.customer = ?1
+        AND x.partner = ?2 AND (x.dismissed_at IS NOT NULL OR (x.confirmed_at IS NOT NULL
+          AND (?3 = 'review' OR (x.until IS NULL) = (?3 = 'link')))))
+      AND NOT EXISTS (SELECT 1 FROM org_partner_requests q WHERE q.requested_by = ?12
+        AND q.customer = ?1 AND q.partner = ?2 AND q.action = ?3 AND q.fingerprint IS ?8
+        AND q.status IN ('declined', 'withdrawn')))
+    ON CONFLICT DO NOTHING RETURNING id`)
     .bind(
       customer,
       partner,
@@ -402,9 +413,10 @@ export async function createPartnerRequest(env, by, body, {
       who,
       by.clef ? null : clean(by.name) || null,
       new Date().toISOString(),
+      CLEF_BY,
     ).first();
   if (!r) {
-    // Asked at the same time by someone else.
+    // Asked at the same time by someone else; or, Clef's, decided or turned down since.
     return { error: 'the same was asked for already', status: 409 };
   }
   if (evidence.length) {
@@ -538,21 +550,17 @@ export async function closePartnerRequest(env, me, body, status) {
 
 /**
  * Closes the open requests of a pair that a decision settles: `actions` (`link`, `end`) with
- * `status`, by `by` (an address, or Clef's). Their ids.
+ * `status`, by `by` (an address, or Clef's), in one batch with `decision`, the statement that
+ * writes it: both or neither (docs/models/PartnerPairs.tla). Their ids.
  */
-export async function settleRequests(env, by, customer, partner, actions, status) {
-  const list = await rows(
-    env,
-    `UPDATE org_partner_requests SET status = ?1, decided_by = ?2, decided_at = ?3
-      WHERE status = 'open' AND customer = ?4 AND partner = ?5
-        AND action IN (SELECT value FROM json_each(?6)) RETURNING id`,
-    status,
-    by,
-    new Date().toISOString(),
-    customer,
-    partner,
-    JSON.stringify(actions),
-  );
+export async function settleRequests(env, by, customer, partner, actions, status, decision) {
+  const settle = env.DB.prepare(`UPDATE org_partner_requests SET status = ?1, decided_by = ?2,
+      decided_at = ?3
+    WHERE status = 'open' AND customer = ?4 AND partner = ?5
+      AND action IN (SELECT value FROM json_each(?6)) RETURNING id`)
+    .bind(status, by, new Date().toISOString(), customer, partner, JSON.stringify(actions));
+  const out = await env.DB.batch([decision, settle]);
+  const list = out[1].results || [];
   for (const { id } of list) {
     // eslint-disable-next-line no-await-in-loop
     await announceRequest(env, 'partner', id);

@@ -2041,12 +2041,15 @@ export async function decidePartner(env, me, body, what) {
       ? ', since = COALESCE(excluded.since, org_partners.since), until = NULL, ended_by = NULL, ended_at = NULL'
       : ', since = NULL, until = NULL, ended_by = NULL, ended_at = NULL';
   }
-  await env.DB.prepare(`INSERT INTO org_partners (customer, partner, ${set}_by, ${set}_at, since)
+  const decision = env.DB.prepare(`INSERT INTO org_partners (customer, partner, ${set}_by, ${set}_at, since)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT (customer, partner) DO UPDATE SET ${set}_by = excluded.${set}_by,
       ${set}_at = excluded.${set}_at${clear}, merged_from = NULL, merged_new = NULL`)
-    .bind(customer, partner, by, at, since).run();
-  if (!body.undo) {
-    await settleRequests(env, by, customer, partner, SETTLES[what], what === 'confirm' ? 'confirmed' : 'dismissed');
+    .bind(customer, partner, by, at, since);
+  if (body.undo) {
+    await decision.run();
+  } else {
+    // With the requests it settles, in one batch.
+    await settleRequests(env, by, customer, partner, SETTLES[what], what === 'confirm' ? 'confirmed' : 'dismissed', decision);
   }
   const row = await env.DB.prepare('SELECT * FROM org_partners WHERE customer = ? AND partner = ?')
     .bind(customer, partner).first();
@@ -2085,15 +2088,15 @@ export async function endPartner(env, me, body) {
     await env.DB.prepare(`UPDATE org_partners SET until = NULL, ended_by = NULL, ended_at = NULL
       WHERE customer = ? AND partner = ?`).bind(customer, partner).run();
   } else {
-    await env.DB.prepare(`INSERT INTO org_partners (customer, partner, confirmed_by, confirmed_at,
+    const decision = env.DB.prepare(`INSERT INTO org_partners (customer, partner, confirmed_by, confirmed_at,
         until, ended_by, ended_at) VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?4)
       ON CONFLICT (customer, partner) DO UPDATE SET
         confirmed_by = COALESCE(org_partners.confirmed_by, excluded.confirmed_by),
         confirmed_at = COALESCE(org_partners.confirmed_at, excluded.confirmed_at),
         dismissed_by = NULL, dismissed_at = NULL, until = excluded.until,
         ended_by = excluded.ended_by, ended_at = excluded.ended_at, merged_from = NULL, merged_new = NULL`)
-      .bind(customer, partner, by, at, until).run();
-    await settleRequests(env, by, customer, partner, SETTLES.end, 'ended');
+      .bind(customer, partner, by, at, until);
+    await settleRequests(env, by, customer, partner, SETTLES.end, 'ended', decision);
   }
   const row = await env.DB.prepare('SELECT * FROM org_partners WHERE customer = ? AND partner = ?')
     .bind(customer, partner).first();
