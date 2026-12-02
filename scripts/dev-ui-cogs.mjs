@@ -14,7 +14,7 @@ import { DIMENSIONS, DO_GB, isStock } from '../src/cogs/prices.js';
 import { HOUR_DAYS } from '../src/cogs/rollup.js';
 import { AGENT_EMAIL } from '../src/draftevents.js';
 import {
-  assignedArm, CACHE, MODEL, running,
+  assignedArm, CACHE, MODEL, PLAYBOOKS, running,
 } from '../src/experiments.js';
 
 /**
@@ -28,7 +28,8 @@ import {
  * src/draftevents.js records them): most sent, some edited first, some discarded or withdrawn,
  * a few posts of the agents' own, and a few drafts open. The agents' model use is split between
  * the arms of the cache experiment (CACHE_DAYS) and of the model experiment (the last
- * MODEL_DAYS), whose windows are moved there (src/experiments.js); every other agent thread is
+ * MODEL_DAYS, crossed with the playbooks experiment's), whose windows are moved there
+ * (src/experiments.js); every other agent thread is
  * new in the model window and pinned to its arm, and Sonnet's drafts are accepted a little less
  * often.
  * Seeded, so every start shows the same numbers. Made-up data only.
@@ -49,6 +50,7 @@ function placeExperiments(today) {
   const at = (days) => new Date(today + days * DAY_MS).toISOString().replace('.000', '');
   Object.assign(CACHE, { from: at(-CACHE_DAYS[1]), until: at(1 - CACHE_DAYS[0]) });
   Object.assign(MODEL, { from: at(1 - MODEL_DAYS), until: at(10) });
+  Object.assign(PLAYBOOKS, { from: at(1 - MODEL_DAYS), until: at(10) });
 }
 /** How long the agents' drafts have been counted, for the preview. */
 const DRAFT_DAYS = 40;
@@ -213,13 +215,16 @@ export function seedCogs(DB, now = Date.now()) {
       if (AGENTS.has(org) && i < MODEL_DAYS) {
         // The model experiment (src/experiments.js): half the work in each arm. Sonnet takes a
         // few more rounds for the same work, at half the price per token.
+        // Crossed with the playbooks experiment's arms, whose told playbooks save a few rounds.
         for (const [arm, model, part] of [['opus', opus, 0.5], ['sonnet', sonnet, 0.58]]) {
-          const m = messages * part;
-          const tag = `${model}#model=${arm}`;
-          put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
-          put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
-          put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * 52000);
-          put('meter', 'bedrock', 'cache_write_1h_tokens', tag, org, team, m * 6100);
+          for (const [told, share] of [['off', 0.5], ['clef', 0.46]]) {
+            const m = messages * part * share;
+            const tag = `${model}#model=${arm}#playbooks=${told}`;
+            put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
+            put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
+            put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * 52000);
+            put('meter', 'bedrock', 'cache_write_1h_tokens', tag, org, team, m * 6100);
+          }
         }
       } else if (AGENTS.has(org) && i >= CACHE_DAYS[0] && i <= CACHE_DAYS[1]) {
         // The cache experiment: half the work in each arm. The five-minute cache misses between

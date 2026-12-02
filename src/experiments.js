@@ -22,8 +22,9 @@
  * (`us.anthropic.claude-sonnet-5-5#model=sonnet`, `armTags`), so the dashboard can set the arms
  * side by side (src/cogs/report.js) and the prices still find the model (`untagged`). What an
  * experiment is judged by is its `measure`: `prompt`, the cost per million prompt tokens (which
- * the arms do not change), or `drafts`, the model's cost per accepted draft (src/draftevents.js),
- * the drafts counted by the arm their thread is pinned to. A `pinned` experiment keeps each
+ * the arms do not change), `drafts`, the model's cost per accepted draft (src/draftevents.js),
+ * or `replies`, its cost per reply (an accepted draft or a post of the agent's own), the drafts
+ * and posts counted by the arm their thread is pinned to. A `pinned` experiment keeps each
  * thread in its arm for good, from when its agent first starts in the window (src/agent/arms.js);
  * the others put every thread in its arm for the window only.
  */
@@ -113,7 +114,32 @@ export const COMPACT = {
   mixed: true,
 };
 
-export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT];
+/**
+ * Playbooks told: when new messages reach an agent, Clef is asked which playbooks of the
+ * knowledge bases it writes (kb-team, kb-org or kb-person, a shared team's) the thread calls for,
+ * and those it is sure of come with the messages, each once (src/agent/playbooks.js); against
+ * agents that find a playbook only through the knowledge base's index. By thread, not pinned:
+ * threads that started before the window take part. Judged by the cost per reply: per draft a
+ * person sent, or post of the agent's own.
+ */
+export const PLAYBOOKS = {
+  id: 'playbooks',
+  title: 'Playbooks Clef finds relevant, told to the agent',
+  from: '2026-12-03T00:00:00Z',
+  until: '2026-12-17T00:00:00Z',
+  measure: 'replies',
+  arms: [
+    { id: 'off', label: 'Playbooks from the index' },
+    { id: 'clef', label: 'Relevant playbooks told' },
+  ],
+  default: 'off',
+  mixed: true,
+};
+
+export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS];
+
+/** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
+export const BY_DRAFTS = new Set(['drafts', 'replies']);
 
 const TAG = /#([a-z0-9_-]+)=([a-z0-9_-]+)/g;
 

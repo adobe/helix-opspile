@@ -887,6 +887,14 @@ none. Kept in storage first, then written to D1 (`agent_arms`), then marked `rec
 write is tried again at the next open, and the pin is never decided twice, so a thread never
 changes model. A draft counts for the arm of its thread's pin.
 
+**Playbooks told.** not told → told at a version (`playbooks:told` in the agent's storage, by
+`<repo>:<path>`, the hash it was told; `src/agent/playbooks.js`, the playbooks experiment's `clef`
+arm only). With every delivery of new messages, the playbooks not told at their current hash are
+asked about; those Clef is sure of go with the messages, and are written as told only once the
+delivery was submitted, so one that failed tells them again. A playbook that changed (another hash)
+is asked about again; one deleted is never asked about, and its entry stays. A playbook Clef was
+not sure of is asked about again with the next delivery.
+
 **Idle compaction.** none → armed → compacted, or skipped (`compact-idle` in the agent's storage,
 `src/agent/idlecompact.js`; the compaction experiment's `idle` arm only). Every turn that ends
 cancels the wait and arms a new one 65 minutes out, the schedule's payload naming the token kept

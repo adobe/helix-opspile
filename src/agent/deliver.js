@@ -124,9 +124,12 @@ export async function entryMessages(env, key) {
  * latest ones) on first contact, the new messages after that. `verdicts` maps message ids to
  * Clef verdicts, `outside` who the messages mention that is not in the channel, if anyone
  * (src/agent/members.js), `related` what the thread is linked with across a partner and its
- * customers (src/agent/related.js `relatedNote`), if anything.
+ * customers (src/agent/related.js `relatedNote`), if anything, and `playbooks` those Clef found
+ * the thread calls for (src/agent/playbooks.js), if any.
  */
-export function deliveryText(entry, fresh, verdicts, { first, outside, related = '' }) {
+export function deliveryText(entry, fresh, verdicts, {
+  first, outside, related = '', playbooks = '',
+}) {
   const shown = first && fresh.length > MAX_HISTORY
     ? [fresh[0], ...fresh.slice(-(MAX_HISTORY - 1))]
     : fresh;
@@ -142,5 +145,6 @@ export function deliveryText(entry, fresh, verdicts, { first, outside, related =
     ? `\n\nMentioned above but not a member of this ${outside.place} (members listed ${outside.at}): ${who.join(', ')}.`
     : '';
   const linked = related ? `\n\n${related}` : '';
-  return `${lead}\n\n${blocks.join('\n\n')}${out}${linked}`;
+  const steps = playbooks ? `\n\n${playbooks}` : '';
+  return `${lead}\n\n${blocks.join('\n\n')}${out}${linked}${steps}`;
 }

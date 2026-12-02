@@ -27,7 +27,7 @@ import {
 } from '../src/cogs/rollup.js';
 import { underlying } from '../src/d1batch.js';
 import { AGENT_EMAIL } from '../src/drafts.js';
-import { assignedArm, MODEL } from '../src/experiments.js';
+import { assignedArm, MODEL, PLAYBOOKS } from '../src/experiments.js';
 import { jobSubject } from '../src/normalizer.js';
 import { d1 } from './d1.js';
 
@@ -931,6 +931,53 @@ describe('cogs: report', () => {
     // A period before the window has none of its drafts.
     r = await cogsReport(env, url('from=2026-11-01&to=2026-11-02'), { now: NOW });
     assert.equal(r.experiments.find((e) => e.id === 'model'), undefined);
+  });
+
+  it('sets the playbooks experiment\'s arms side by side, per reply', async () => {
+    const env = seeded();
+    const LATER = Date.parse('2026-12-10T12:00:00Z');
+    const keys = Array.from({ length: 40 }, (_, i) => `slack:T0:C0:17000000${i}.000100`);
+    const off = keys.filter((k) => assignedArm(PLAYBOOKS, k).id === 'off').slice(0, 2);
+    const told = keys.filter((k) => assignedArm(PLAYBOOKS, k).id === 'clef').slice(0, 2);
+    const AGENT = 91;
+    env.DB.sqlite.prepare("INSERT INTO people (id, email, name, staff) VALUES (?, ?, 'opspile agent', 0)")
+      .run(AGENT, AGENT_EMAIL);
+    const ev = (key, draft, action, {
+      by = 2, changed = null, version = draft, at = draft,
+    } = {}) => env.DB.sqlite.prepare(`INSERT INTO draft_events (thread, draft, version, action,
+        person, by_agent, origin, origin_agent, changed, org, team, at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'acme', 'helix', ?)`)
+      .run(key, draft, version, action, by, Number(by === AGENT), AGENT, changed, at);
+    const d1t = '2026-12-04T10:00:00.000Z';
+    const d2 = '2026-12-04T11:00:00.000Z';
+    // Off: one accepted draft, one discarded. Told: one accepted, and two posts of its own.
+    ev(off[0], d1t, 'saved', { by: AGENT });
+    ev(off[0], d1t, 'sent', { changed: 0 });
+    ev(off[1], d1t, 'saved', { by: AGENT });
+    ev(off[1], d1t, 'discarded');
+    ev(told[0], d1t, 'saved', { by: AGENT });
+    ev(told[0], d1t, 'sent', { changed: 0.1 });
+    ev(told[1], '', 'posted', { by: AGENT, version: null, at: d1t });
+    ev(told[1], '', 'posted', { by: AGENT, version: null, at: d2 });
+    // Before the window: no arm's.
+    ev(told[0], '2026-12-02T10:00:00.000Z', 'saved', { by: AGENT });
+    ev(told[0], '2026-12-02T10:00:00.000Z', 'sent', { changed: 0, at: d1t });
+    const row = (detail, quantity) => usageRow(env.DB, {
+      day: '2026-12-04', service: 'bedrock', metric: 'input_tokens', detail, org: 'acme', team: 'helix', quantity,
+    });
+    row('us.anthropic.claude-opus-5-5#playbooks=off', 5e5);
+    row('us.anthropic.claude-opus-5-5#playbooks=clef', 1.5e6);
+    const r = await cogsReport(env, url('from=2026-12-01&to=2026-12-05'), { now: LATER });
+    const x = r.experiments.find((e) => e.id === 'playbooks');
+    assert.equal(x.measure, 'replies');
+    const [o, c] = x.arms;
+    assert.deepEqual([o.id, c.id], ['off', 'clef']);
+    assert.deepEqual([o.accepted, o.replies, c.accepted, c.replies], [1, 1, 1, 3]);
+    close(o.perReply, 2);
+    close(c.perReply, 2);
+    close(c.perAccepted, 6);
+    close(c.vs, 0);
+    close(c.margin, 1.96 / Math.sqrt(3));
   });
 
   it('filters by customer, team and service, after sharing out', async () => {
