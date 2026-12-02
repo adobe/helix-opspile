@@ -572,7 +572,8 @@ takes theirs with it. Unlinking the account later brings no proposal back.
 from. A save from a draft that is gone is a conflict too. The agent hears of a discard after 30
 seconds, past the inbox's 8-second Undo, and not at all if the draft came back; a note whose D1
 failed is armed again a minute later and longer each time (`orLater`, `src/agent/later.js`, an hour
-in all), and told once (`discard:<version>`). Each step is an
+in all), and told once (`discard:<version>`); [LateCallback.tla](models/LateCallback.tla) models
+it, with the Undo. Each step is an
 event in `draft_events` (`src/draftevents.js`): saved, then sent (`how`: me, app, agent) or
 discarded (by a person, or by the agent: withdrawn). Undo is a save of the same text, with no
 draft, by the person who discarded it, within a minute (`UNDO_SECONDS`): it deletes the discard's
@@ -684,7 +685,9 @@ hour: `orLater`, `src/agent/later.js`), instead of being thrown to the Agents SD
 callback three times within a second or so and then drops it, while D1 turns queries away for
 minutes at times. Each reads what it acts on again when it runs, and tells the agent under an
 operation id the harness takes once (`idle:<mark>`), so running again changes nothing that was
-done.
+done. [LateCallback.tla](models/LateCallback.tla) models the wrap-up and the discard's note under it:
+told once, never for a mark a message moved past before the callback read it, and told in the
+end.
 
 **Agent wake-up.** set → due → told, or dropped (`wakeups` in the agent's storage,
 `src/agent/wakeups.js`). One the agent set with `wakeup_after` is due at its time; one set with
