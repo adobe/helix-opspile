@@ -82,7 +82,9 @@ the alarm before it is broadcast, which reads D1 and may fail: a pending read al
 The flush deletes a key only if it still holds what was written: D1 lets other events in, and a
 newer read may have arrived. It deletes them only after it announced them: a throw before then (D1
 overloaded, in a write or in `recipients`) leaves them for the retry, which writes them again (a
-no-op) and announces them. The runtime retries a throw six times, then sets no alarm: the last
+no-op) and announces them. A read whose write fails for good (its person was deleted: a FOREIGN
+KEY constraint, `lasting` in `src/room.js`) is logged and deleted with the others, unannounced,
+so that it does not hold up the room's other reads on every run. The runtime retries a throw six times, then sets no alarm: the last
 retry catches its throw and sets an alarm of its own, five minutes later, so no kept read waits for
 the room's next read. The room announces a read twice: `read` when it is pending, `reads`
 once it is flushed, with the bookmark of the D1 session that wrote it, so that with read

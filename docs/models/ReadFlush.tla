@@ -24,8 +24,12 @@
 
    The flush, `TeamRoom.alarm`, as in the code (FixAnnounce):
      AlarmStart  the alarm fires: storage.list('read:')                      (alarmSet is null now)
-     Write(k)    advanceWatermark(k): the conditional upsert of `watermarks`, for each key listed
+     Write(k)    advanceWatermark(k): the conditional upsert of `watermarks`, for each key listed,
+                 in the order listed
      WriteFail   D1 overloaded (nothing written), or timed out after writing: alarm() throws
+     Drop(k)     a key of `Poison` (its person deleted: the FOREIGN KEY of `watermarks.person`)
+                 fails for good (`lasting`): logged, nothing written, deleted with the others
+                 (FixPoison; else Stuck(k): alarm() throws, on every run)
      Wrote       the writes are done
      Announce    flushed(): `{ type: 'reads' }` to the sockets, with the bookmark of the D1
                  session that wrote (FixBookmark, as in the code; else none, as it was)
@@ -56,6 +60,10 @@
    sockets hear of a thread (`recipients`): the model's pages hear of every thread, so
    WrittenAnnounced reads "to the sockets that hear of its thread"; a room with none announces
    nothing, and needs not. A D1 that fails for good: the flush is then tried every RETRY_MS.
+   A key that becomes poison later (its person deleted during the run) is one of `Poison` from
+   the start: what matters is that its writes fail. An error `lasting` takes for a passing one
+   is a WriteFail of the model, and one it takes for lasting that passes is a Drop: that read
+   is lost, as it would be in the code.
 
    Found (the broken configurations are the code as it was):
      ReadFlushBroken          a read is kept, its broadcast throws (D1 overloaded, a scoped socket
@@ -68,6 +76,8 @@
                               in D1 but never announced; the other pages do not reload
      ReadFlushBrokenRetry     the last retry's write throws: no alarm, the read kept unwritten
                               until the room's next read
+     ReadFlushBrokenPoison    a read whose person was deleted is listed first: its write throws
+                              on every run, and the room's other reads are never written
    And what removing a guard of the code breaks:
      ReadFlushBrokenDelete    the flush deletes a key that a newer read put during its write
      ReadFlushBrokenMax       advanceWatermark without `WHERE excluded.read_at > read_at`
@@ -78,12 +88,15 @@
      ReadKept            once nothing is running or set to run, every read the room took is in D1
      WrittenAnnounced    and every read a flush wrote to D1 is announced as `reads` (or a newer
                          one of its thread is)
+     ReadWritten         every read the room took of a key not in Poison gets to D1 (liveness,
+                         under fairness of the steps that are not failures)
      AnnouncedInD1       what `reads` announces is in D1 (the primary) when it is announced
      ReloadSeesIt        and a page that reloads on it reads it there (any copy it reads)
 
    Code (compared with this model; `npm run models -- --stamp ReadFlush` after comparing again):
      src/room.js TeamRoom.read ee09ea39
-     src/room.js TeamRoom.alarm 33920efd
+     src/room.js TeamRoom.alarm 4ea0913b
+     src/room.js lasting 720c8d41
      src/room.js TeamRoom.flushed d0edefd7
      src/room.js TeamRoom.webSocketMessage 6e1a8672
      src/threads.js advanceWatermark eb33e0f8
@@ -103,7 +116,9 @@ CONSTANTS Keys,        \* threads
           FixMax,      \* advanceWatermark writes only a newer read_at
           FixBookmark, \* `reads` carries the bookmark of the session that wrote
           FixAnnounce, \* the flush deletes its keys after it announced them, not before
-          FixRetry     \* the alarm's last retry sets an alarm of its own (else it gives up)
+          FixRetry,    \* the alarm's last retry sets an alarm of its own (else it gives up)
+          Poison,      \* keys whose write can never succeed (their person was deleted)
+          FixPoison    \* the flush drops a key whose write fails for good (else it throws)
 
 Ats == 1..MaxAt
 Reads == 1..NR
@@ -111,6 +126,8 @@ Max(a, b) == IF a > b THEN a ELSE b
 Written(old, new) == IF FixMax THEN Max(old, new) ELSE new
 None == [k \in Keys |-> 0]
 First == CHOOSE k \in Keys : TRUE
+\* storage.list returns its keys in order, and the loop writes them so.
+Least(S) == CHOOSE k \in S : \A j \in S : k <= j
 
 VARIABLES store,    \* read:<key> in the room's storage (0: none)
           alarmSet, \* getAlarm() is not null
@@ -170,10 +187,10 @@ BcastFail(r) == /\ rpc[r] = "bcast" /\ fails < MaxFail
 \* FixRetry, alarm() set one of its own (`retryCount`, RETRIES), else none is set but what a
 \* read set during the run. (Its locals are cleared, in all the steps that end it, so that runs
 \* that end alike are one state.)
-Throw == /\ apc' = "idle"
-         /\ alarmSet' \in IF FixRetry THEN {TRUE} ELSE {TRUE, alarmSet}
-         /\ listed' = None /\ todo' = {} /\ cur' = First /\ written' = {} /\ newer' = FALSE
-         /\ fails' = fails + 1
+Thrown == /\ apc' = "idle"
+          /\ alarmSet' \in IF FixRetry THEN {TRUE} ELSE {TRUE, alarmSet}
+          /\ listed' = None /\ todo' = {} /\ cur' = First /\ written' = {} /\ newer' = FALSE
+Throw == Thrown /\ fails' = fails + 1
 
 AlarmStart == /\ apc = "idle" /\ alarmSet
               /\ alarmSet' = FALSE
@@ -185,7 +202,7 @@ AlarmStart == /\ apc = "idle" /\ alarmSet
 
 \* advanceWatermark(k). With FixAnnounce the loop only writes; else each write is followed by
 \* its key's Check.
-Write(k) == /\ apc = "loop" /\ k \in todo
+Write(k) == /\ apc = "loop" /\ todo # {} /\ k = Least(todo) /\ k \notin Poison
             /\ wm' = [wm EXCEPT ![k] = Written(wm[k], listed[k])]
             /\ wrote' = [wrote EXCEPT ![k] = Max(wrote[k], listed[k])]
             /\ written' = written \cup {<<k, listed[k], IF FixBookmark THEN wm'[k] ELSE 0>>}
@@ -194,13 +211,27 @@ Write(k) == /\ apc = "loop" /\ k \in todo
                  ELSE /\ cur' = k /\ apc' = "check" /\ UNCHANGED todo
             /\ UNCHANGED <<store, alarmSet, listed, newer, rep, rpc, got, heard, fails>>
 
-WriteFail(k) == /\ apc = "loop" /\ k \in todo /\ fails < MaxFail
-                /\ \E took \in BOOLEAN :
+WriteFail(k) == /\ apc = "loop" /\ todo # {} /\ k = Least(todo) /\ fails < MaxFail
+                /\ \E took \in IF k \in Poison THEN {FALSE} ELSE BOOLEAN :
                      /\ wm' = IF took THEN [wm EXCEPT ![k] = Written(wm[k], listed[k])] ELSE wm
                      /\ wrote' = IF took THEN [wrote EXCEPT ![k] = Max(wrote[k], listed[k])]
                                          ELSE wrote
                 /\ Throw
                 /\ UNCHANGED <<store, rep, rpc, got, heard>>
+
+\* A poison key's write fails for good (a FOREIGN KEY constraint: not D1 being overloaded).
+\* FixPoison: logged, and its key left to the delete as if written; nothing written, nothing
+\* announced. Else alarm() throws, on every run, and the keys after it are never written.
+Drop(k) == /\ FixPoison /\ apc = "loop" /\ todo # {} /\ k = Least(todo) /\ k \in Poison
+           /\ IF FixAnnounce
+                THEN /\ todo' = todo \ {k} /\ UNCHANGED <<cur, apc>>
+                ELSE /\ cur' = k /\ apc' = "check" /\ UNCHANGED todo
+           /\ UNCHANGED <<store, alarmSet, listed, newer, written, wm, rep, rpc, got, heard,
+                          wrote, fails>>
+
+Stuck(k) == /\ ~FixPoison /\ apc = "loop" /\ todo # {} /\ k = Least(todo) /\ k \in Poison
+            /\ Thrown
+            /\ UNCHANGED <<store, wm, rep, rpc, got, heard, wrote, fails>>
 
 \* Whether the key `k` holds a newer read than the one listed: kept then (FixDelete).
 Newer(k) == FixDelete /\ store[k] # 0 /\ store[k] # listed[k]
@@ -266,10 +297,18 @@ Reload == /\ \E e \in ann :
 
 Next == \/ \E r \in Reads : Put(r) \/ SetAlarm(r) \/ Bcast(r) \/ BcastFail(r)
         \/ AlarmStart \/ Check \/ End \/ Wrote \/ Announce \/ AnnounceFail \/ Settle
-        \/ \E k \in Keys : Write(k) \/ WriteFail(k)
+        \/ \E k \in Keys : Write(k) \/ WriteFail(k) \/ Drop(k) \/ Stuck(k)
         \/ Post \/ Replicate \/ Reload
 
-Spec == Init /\ [][Next]_vars
+\* The room runs what it was given to run: the steps of read() and of alarm() that are not
+\* failures, and the runtime fires a set alarm. (Failures are bounded by MaxFail; a poison key's
+\* throw is not, it is the code's.)
+Fairness == /\ \A r \in Reads : WF_vars(SetAlarm(r)) /\ WF_vars(Bcast(r))
+            /\ WF_vars(AlarmStart) /\ WF_vars(Check) /\ WF_vars(End) /\ WF_vars(Wrote)
+            /\ WF_vars(Announce) /\ WF_vars(Settle)
+            /\ \A k \in Keys : WF_vars(Write(k)) /\ WF_vars(Drop(k)) /\ WF_vars(Stuck(k))
+
+Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeOK == /\ store \in [Keys -> 0..MaxAt] /\ wm \in [Keys -> 0..MaxAt]
           /\ rep \in [Keys -> 0..MaxAt] /\ got \in [Keys -> 0..MaxAt]
@@ -282,7 +321,10 @@ TypeOK == /\ store \in [Keys -> 0..MaxAt] /\ wm \in [Keys -> 0..MaxAt]
 
 Quiet == apc = "idle" /\ ~alarmSet /\ \A r \in Reads : rpc[r] \in {"none", "done"}
 
-ReadKept == Quiet => \A k \in Keys : wm[k] >= got[k]
+ReadKept == Quiet => \A k \in Keys \ Poison : wm[k] >= got[k]
+
+\* Every read the room took of a key that can be written gets to D1, whatever key cannot.
+ReadWritten == \A k \in Keys \ Poison, a \in Ats : [](got[k] >= a => <>(wm[k] >= a))
 
 \* Every read a flush wrote is announced, once nothing is running or set to run: the sockets that
 \* hear of its thread reload on it (the model's pages hear of every thread).

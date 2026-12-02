@@ -12,6 +12,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { objectMeter } from './cogs/meter.js';
+import { overloaded } from './d1batch.js';
 import { bookmarkOf, sessionDatabase } from './d1session.js';
 import { recipients } from './shares.js';
 import { advanceWatermark } from './threads.js';
@@ -22,6 +23,18 @@ export const FLUSH_MS = 2000;
 const ALARM_RETRIES = 6;
 /** After those, a flush that failed is tried again this long after. */
 const RETRY_MS = 5 * 60 * 1000;
+
+/** D1 errors that pass: the write may work when asked again. */
+const PASSING = /network connection lost|timed? ?out|internal error|reset|unavailable|too many|exceeded|try again/i;
+
+/**
+ * Whether a watermark's write failed for good (its person was deleted: a FOREIGN KEY
+ * constraint), not because D1 was overloaded or its request failed on the way.
+ */
+export function lasting(e) {
+  const said = `${e?.message || e || ''} ${e?.cause?.message || ''}`;
+  return !overloaded(e) && !PASSING.test(said);
+}
 
 /**
  * One room per ops team. Inboxes of the team's members connect over WebSocket (with
@@ -131,9 +144,18 @@ export class TeamRoom extends DurableObject {
       const db = sessionDatabase(this.env.DB, 'first-primary') || this.env.DB;
       const written = [];
       for (const r of pending.values()) {
-        // eslint-disable-next-line no-await-in-loop
-        await advanceWatermark(db, r.person, r.thread, r.at, 'open');
-        written.push({ person: r.person, thread: r.thread, at: r.at });
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await advanceWatermark(db, r.person, r.thread, r.at, 'open');
+          written.push({ person: r.person, thread: r.thread, at: r.at });
+        } catch (e) {
+          // A read that can never be written would hold up every other read of the room on
+          // every run: it is dropped (deleted with the others, below), and not announced.
+          if (!lasting(e)) {
+            throw e;
+          }
+          console.error(JSON.stringify({ route: 'room', flush: 'dropped', error: e.message }));
+        }
       }
       if (written.length) {
         await this.flushed(written, bookmarkOf(db));

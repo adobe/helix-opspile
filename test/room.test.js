@@ -265,6 +265,52 @@ describe('the room\'s read flush', () => {
     assert.equal(ctx.kept.size, 0);
   });
 
+  // ReadFlushBrokenPoison.cfg: a read whose person was deleted fails its write on every run (a
+  // FOREIGN KEY constraint), and the room's other reads after it were never written.
+  it('drops a read that can never be written, and writes and announces the others', async () => {
+    const ws = fakeSocket(2);
+    const ctx = fakeCtx([ws]);
+    const base = fakeDb();
+    const DB = {
+      ...base,
+      prepare: (sql) => ({
+        bind: (...args) => (args[0] === 1
+          ? { run: async () => { throw new Error('D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT'); } }
+          : base.prepare(sql).bind(...args)),
+      }),
+    };
+    const room = new TeamRoom(ctx, { DB });
+    await room.read(1, 't', '2026-10-21T10:00:00Z');
+    await room.read(2, 't', '2026-10-21T10:01:00Z');
+    ws.heard.length = 0;
+    ctx.clearAlarm();
+    const logged = console.error;
+    console.error = () => {};
+    try {
+      await room.alarm({ retryCount: 0, isRetry: false });
+    } finally {
+      console.error = logged;
+    }
+    assert.deepEqual(base.writes, ['2026-10-21T10:01:00Z']);
+    assert.deepEqual(ws.heard, [{
+      type: 'reads', reads: [{ person: 2, thread: 't', at: '2026-10-21T10:01:00Z' }],
+    }]);
+    assert.equal(ctx.kept.size, 0);
+    assert.equal(await ctx.storage.getAlarm(), null);
+  });
+
+  it('keeps a read whose write failed on the way, for the retry', async () => {
+    const ctx = fakeCtx([fakeSocket(2)]);
+    const DB = {
+      prepare: () => ({ bind: () => ({ run: async () => { throw new Error('D1_ERROR: Network connection lost.'); } }) }),
+    };
+    const room = new TeamRoom(ctx, { DB });
+    await room.read(1, 't', '2026-10-21T10:00:00Z');
+    ctx.clearAlarm();
+    await assert.rejects(room.alarm({ retryCount: 0, isRetry: false }), /connection lost/);
+    assert.equal(ctx.kept.size, 1);
+  });
+
   // ReadFlushBrokenRetry.cfg: after its last retry the runtime sets no alarm, and the kept reads
   // waited for the next read's.
   it('sets an alarm of its own when its last retry fails', async () => {
