@@ -861,7 +861,12 @@ transition is `WHERE status = …` with its clock (`deadline` for a decision, `e
 end), so of two clicks one wins and the other is told who did. Two states are read off the clock
 and never written: a pending request past its `deadline` (24 hours) is `expired`, a grant past its
 `expires_at` (24 hours after it was granted) has `ended`; both let the agent ask again, and nothing
-wakes up for them. A grant is not installed by the decision: the agent reads its grants with its
+wakes up for them. One request of a tool is open (pending before its deadline, or granted before
+its `expires_at`) at a time: the agent is told of the open one instead, and the insert asks so in
+the same statement (`insertToolRequest`, `INSERT … SELECT … WHERE NOT EXISTS`), so two calls at
+once (a codemode script's, which run as they are made) store one, and a revoke leaves no other
+grant of the tool in force. The deadline is read off the clock, so no unique index can say it.
+A grant is not installed by the decision: the agent reads its grants with its
 switches (`toolsFor`, `serversFor`, `serverWithHeaders`) before each input, and the person's
 sidebar message that says it was granted is one, so the agent has it from the turn that answers
 it. An ending is noticed the same way, at the next input (`revoke` also asks the agent to read
@@ -871,8 +876,8 @@ deleted and the decision stands. When that read fails (D1 overloaded), the agent
 its switches as they were and goes without what only a grant gave it, for that input (`nextTools`,
 src/agent/agenttools.js; it keeps which of its tools are granted, `granted-tools`): a revoke holds,
 and a few seconds of D1 do not take the switches away. The next read that works gives a grant back
-while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the decisions and the agent's reading
-of its grants.
+while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the asking, the decisions and the
+agent's reading of its grants.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the

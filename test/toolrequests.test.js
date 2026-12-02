@@ -163,7 +163,7 @@ describe('what an agent may ask for', () => {
     assert.deepEqual([request.kind, request.name, request.title], ['server', '2', 'MCP server logs']);
     assert.deepEqual(e.notified.map((n) => n.type), ['sidebar']);
     const again = await ask(e, { tool: 'mcp:2' });
-    assert.match(again.error, new RegExp(`Request ${request.id} asks for MCP server logs already`));
+    assert.match(again.error, new RegExp(`Tool request ${request.id} for MCP server logs waits for a person already`));
     for (const tool of ['post_message', 'extraction_rules', 'mcp:global:fluffyjaws']) {
       // eslint-disable-next-line no-await-in-loop
       assert.ok((await ask(e, { tool })).request);
@@ -175,6 +175,30 @@ describe('what an agent may ask for', () => {
     e.DB.sqlite.exec(`INSERT INTO mcp_servers (id, scope, slug, name, url, enabled, updated_at)
       VALUES (5, 'org', 'acme', 'erp', 'https://erp.example/mcp', 0, 't')`);
     assert.match((await ask(e, { tool: 'mcp:5' })).error, new RegExp(`${MAX_OPEN} of your tool requests wait`));
+  });
+
+  // docs/models/ToolGrantBrokenDuplicate.cfg: two request_tool calls of one codemode script
+  // (nested calls run as they are made) both found none open, and both inserted.
+  it('asks once for a tool when two calls ask for it at once', async () => {
+    const { env: e } = bound(env());
+    const args = { tool: 'extraction_rules', reason: 'Ada asked for the rules of this channel.' };
+    const [one, two] = await quiet(() => Promise.all([
+      requestTool(ctxOf(e), args),
+      requestTool(ctxOf(e), args),
+    ]));
+    const rows = e.DB.sqlite.prepare('SELECT id FROM tool_requests').all();
+    assert.equal(rows.length, 1);
+    const [asked, told] = one.request && !one.error ? [one, two] : [two, one];
+    assert.equal(asked.request.id, rows[0].id);
+    assert.match(told.error, new RegExp(`Tool request ${rows[0].id} for Extraction rules waits for a person already`));
+    assert.equal(told.request.id, rows[0].id);
+
+    // So a person who ends the grant ends it: no second one keeps the tool.
+    const body = { thread: THREAD, id: rows[0].id };
+    await call(e, ADA, '/api/agent/tools/grant', body);
+    assert.deepEqual(await toolsFor(e, TARGET), ['extraction_rules']);
+    await call(e, ADA, '/api/agent/tools/revoke', body);
+    assert.deepEqual(await toolsFor(e, TARGET), []);
   });
 });
 
