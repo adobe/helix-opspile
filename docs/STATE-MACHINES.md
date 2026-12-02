@@ -638,8 +638,12 @@ drops it unsaid. At most five wait.
 of a watched thread, a GitHub item's `updated_at`. An update moves it first, and only from the value
 it read (`WHERE COALESCE(seen, '') = ?`), so two jobs of one burst, or two polls, tell the agent
 once. An update its agent did not take (its object did not answer, or could not check its access)
-puts `seen` back where it was, conditional on what it wrote: the queue delivers a thread's job again,
-and the next poll tells a GitHub item's. A GitHub watch is due at `poll_after`, which every poll
+puts `seen` back where it was, and the queue delivers a thread's job again, the next poll a
+GitHub item's. A thread's job puts it back wherever it is past what the job read: a later job may
+have moved it on meanwhile and told only its own messages, and the retry tells the job's again
+(some twice, none lost); a GitHub item's is conditional on what it wrote. A thread's change is
+submitted to the agent by where it starts and ends (`watch:<id>:<since>:<latest>`), so a retry
+that ends where a later job's change ended is not taken for it (docs/models/Watch.tla). A GitHub watch is due at `poll_after`, which every poll
 moves (later for a quiet item, a failing one by `failures`, and past GitHub's reset when it limits
 the installation); its `etag` makes the poll conditional. One whose channel surely no longer reads
 the account (`githubAccess` answers an error) is deleted before anything of the item is read; one

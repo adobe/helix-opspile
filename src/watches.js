@@ -100,10 +100,12 @@ export async function notifyWatched(env, thread, now = new Date()) {
         if (ok) {
           told += 1;
         } else {
-          // Not told: what it saw goes back, and the queue asks again.
+          // Not told: `seen` goes back to what this job read, also where a later job moved it on
+          // meanwhile (told of its own messages only), so the queue's retry tells these again.
+          // Some may be told twice; none is lost (docs/models/Watch.tla).
           // eslint-disable-next-line no-await-in-loop
-          await env.DB.prepare('UPDATE agent_watches SET seen = ? WHERE id = ? AND seen = ?')
-            .bind(w.seen, w.id, latest).run();
+          await env.DB.prepare(`UPDATE agent_watches SET seen = ? WHERE id = ?
+            AND COALESCE(seen, '') > COALESCE(?, '')`).bind(w.seen, w.id, w.seen).run();
           failed += 1;
         }
       }
