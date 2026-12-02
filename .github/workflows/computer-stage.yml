@@ -35,6 +35,7 @@ on:
       - '!src/agent/stub.js'
       - 'src/accountlinks.js'
       - 'src/accounts.js'
+      - 'src/adaptivecard.js'
       - 'src/agentlabels.js'
       - 'src/alertbots.js'
       - 'src/areas.js'

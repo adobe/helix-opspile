@@ -24,10 +24,12 @@
  * in the platform's format (`text` + `format`), converted later once mentions are known.
  */
 
+import { ADAPTIVE_CARD, adaptiveCardMarkdown } from './adaptivecard.js';
 import { snowflakeMs } from './discord.js';
 import { mdLink, sizeTitle } from './markdown.js';
 import { parseResource } from './raw.js';
 import { canonicalUrl } from './teamsfiles.js';
+import { messageHtml } from './ui-markdown.js';
 
 /** Slack subtypes that are ordinary messages from a person or a bot. */
 const SLACK_CONTENT = new Set([
@@ -286,6 +288,45 @@ export function discordEmbeds(embeds) {
   return out.filter(Boolean).join('\n\n---\n\n');
 }
 
+/** Discord's message flag for Components V2: the message is its components, without content. */
+const IS_COMPONENTS_V2 = 32768; // 1 << 15
+
+/**
+ * What a Components V2 message (what bots post: `flags` with IS_COMPONENTS_V2, no `content`)
+ * shows, top to bottom through its containers and sections: `text`, its text displays,
+ * Discord's markdown; `after`, its pictures and the buttons that open a page, as markdown
+ * links. What waits for a click (other buttons, menus) is left out, and so are its files: they
+ * are its attachments.
+ */
+export function discordComponents(components) {
+  const text = [];
+  const after = [];
+  const walk = (list) => {
+    for (const c of Array.isArray(list) ? list : []) {
+      if (!c || typeof c !== 'object') {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      if (c.type === 10 && c.content) {
+        text.push(String(c.content));
+      } else if (c.type === 11 && c.media && c.media.url) {
+        after.push(mdLink(c.description || 'image', c.media.url, true));
+      } else if (c.type === 12) {
+        after.push(...(c.items || []).filter((i) => i && i.media && i.media.url)
+          .map((i) => mdLink(i.description || 'image', i.media.url, true)));
+      } else if (c.type === 2 && c.style === 5 && c.url) {
+        after.push(mdLink(c.label || c.url, c.url));
+      }
+      walk(c.components);
+      if (c.accessory) {
+        walk([c.accessory]);
+      }
+    }
+  };
+  walk(components);
+  return { text: text.join('\n\n'), after: after.join('\n\n') };
+}
+
 /** The display name of a Discord author: server nickname, global name, user name. */
 export const discordName = (d) => (d.member && d.member.nick)
   || (d.author && (d.author.global_name || d.author.username)) || null;
@@ -349,6 +390,8 @@ export function normalizeDiscord(key, envelope) {
   }
   const files = discordAttachments(d.attachments);
   const embeds = discordEmbeds(d.embeds);
+  // eslint-disable-next-line no-bitwise
+  const shown = Number(d.flags || 0) & IS_COMPONENTS_V2 ? discordComponents(d.components) : {};
   // A forum post's title is its thread's name; a thread started from a message names it too.
   const subject = (thread && thread.id === d.id && thread.name) || (d.thread && d.thread.name);
   const reactions = Array.isArray(envelope.reactions)
@@ -365,9 +408,10 @@ export function normalizeDiscord(key, envelope) {
       authorRef,
       subject: subject || undefined,
       format: 'discord',
-      // What was written (Discord's markdown), then its embeds and files, markdown already.
-      text: d.content || '',
-      after: [embeds, files && `Attachments:\n\n${files}`].filter(Boolean).join('\n\n') || undefined,
+      // What was written (Discord's markdown, or its components'), then its components'
+      // pictures and links, its embeds and its files, markdown already.
+      text: [d.content, shown.text].filter(Boolean).join('\n\n'),
+      after: [shown.after, embeds, files && `Attachments:\n\n${files}`].filter(Boolean).join('\n\n') || undefined,
       reactions,
       // Whoever reacted has read the thread up to here.
       reactors: reactions ? [...new Set(reactions.map((r) => r.userId))] : undefined,
@@ -580,6 +624,10 @@ function teamsNotification(key, item, { receivedAt } = {}) {
   };
 }
 
+/** The `<attachment id>` tag of a Teams message's body, where Teams shows the attachment. */
+const attachmentTag = (id) => new RegExp(`<attachment\\s+id="${String(id || '')
+  .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*>\\s*</attachment>`, 'i');
+
 export function normalizeTeams(key, msg, meta = {}) {
   const [, tenant] = key.split('/');
   if (key.split('/').pop().startsWith('notification-')) {
@@ -624,8 +672,7 @@ export function normalizeTeams(key, msg, meta = {}) {
     const { width: w, height: h } = a.opspile;
     if (html) {
       const img = `<img src="${attr(url)}" alt="${attr(a.name || 'image')}"${sizeTitle(w, h) ? ` width="${Math.round(w)}" height="${Math.round(h)}"` : ''}>`;
-      const id = String(a.id || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const tag = new RegExp(`<attachment\\s+id="${id}"\\s*>\\s*</attachment>`, 'i');
+      const tag = attachmentTag(a.id);
       if (a.id && tag.test(body)) {
         body = body.replace(tag, `<p>${img}</p>`);
       } else {
@@ -633,6 +680,23 @@ export function normalizeTeams(key, msg, meta = {}) {
       }
     } else {
       after.push(mdLink(a.name || 'image', url, true, sizeTitle(w, h)));
+    }
+  }
+  // A card (what bots and Workflows post) shows where its `<attachment>` tag is, as markdown
+  // (src/adaptivecard.js); in an HTML body as the HTML that markdown is, which htmlToMarkdown
+  // reads back the same.
+  for (const a of (msg.attachments || []).filter((x) => x && x.contentType === ADAPTIVE_CARD)) {
+    const md = adaptiveCardMarkdown(a.content);
+    if (md && html) {
+      const tag = attachmentTag(a.id);
+      const card = `<div>${messageHtml(md)}</div>`;
+      if (a.id && tag.test(body)) {
+        body = body.replace(tag, () => card);
+      } else {
+        after.push(card);
+      }
+    } else if (md) {
+      after.push(`\n${md}`);
     }
   }
   const files = refs.filter((a) => !inline.has(a));

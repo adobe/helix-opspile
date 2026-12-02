@@ -164,6 +164,51 @@ describe('normalizeDiscord', () => {
     assert.equal(op.message.authorRef.bot, true);
   });
 
+  it('reads a Components V2 message: its text displays, pictures and link buttons', () => {
+    const components = [{
+      type: 17,
+      accent_color: 5763719,
+      components: [
+        { type: 10, content: '## Publishing degraded' },
+        {
+          type: 9,
+          components: [{ type: 10, content: '**Status** Investigating <@400000000000000001>' }],
+          accessory: { type: 11, media: { url: 'https://example.com/status.png' }, description: 'status' },
+        },
+        { type: 14, divider: true },
+        { type: 12, items: [{ media: { url: 'https://example.com/chart.png' } }] },
+        { type: 13, file: { url: 'attachment://log.txt' } },
+        {
+          type: 1,
+          components: [
+            {
+              type: 2, style: 1, label: 'Acknowledge', custom_id: 'ack',
+            },
+            {
+              type: 2, style: 5, label: 'Open in the inbox', url: 'https://example.com/t/1',
+            },
+            { type: 3, custom_id: 'pick', options: [{ label: 'a', value: 'a' }] },
+          ],
+        },
+      ],
+    }];
+    const op = normalizeDiscord('k', {
+      t: 'MESSAGE_CREATE',
+      guild: G,
+      d: msg(ROOT, {
+        content: '', flags: 32768, components, author: { id: ADA, username: 'status', bot: true },
+      }),
+    });
+    assert.equal(op.message.text, '## Publishing degraded\n\n**Status** Investigating <@400000000000000001>');
+    assert.equal(op.message.after, '![status](https://example.com/status.png)\n\n'
+      + '![image](https://example.com/chart.png)\n\n[Open in the inbox](https://example.com/t/1)');
+    assert.equal(discordToMarkdown(op.message.text, { user: () => 'Ada' }), '## Publishing degraded\n\n**Status** Investigating @Ada');
+    // Without the flag, components are buttons under the content, which is the message.
+    const v1 = normalizeDiscord('k', { t: 'MESSAGE_CREATE', guild: G, d: msg(ROOT, { components }) });
+    assert.equal(v1.message.text, 'hello');
+    assert.equal(v1.message.after, undefined);
+  });
+
   it('reads deletions, and reactions with the time they were first seen', () => {
     const del = normalizeDiscord('k', {
       t: 'MESSAGE_DELETE', guild: G, d: { id: REPLY, channel_id: CH }, root: ROOT, at: '2026-10-22T00:00:00.000Z',

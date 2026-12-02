@@ -15,12 +15,12 @@
  *
  * A message's blocks are read first: `rich_text` (what Slack's composer sends) is a tree
  * already, with the styles, lists, quotes and code Slack shows; the other Block Kit blocks
- * (headers, sections, context, dividers, images) are what apps send, and `markdown` blocks
- * are markdown. The mrkdwn `text` is read where there are no blocks to read (old messages,
- * some bots, the messages a message quotes): code first, then Slack's `<…>` tokens, then
- * `*bold*`, `_italics_` and `~strike-through~` where Slack takes them (after white space or
- * punctuation, around something that is not space). What Slack shows as text stays text, and
- * is escaped where markdown would read it as markup.
+ * (headers, sections, context, dividers, images, tables and data tables) are what apps send,
+ * and `markdown` blocks are markdown. The mrkdwn `text` is read where there are no blocks to
+ * read (old messages, some bots, the messages a message quotes): code first, then Slack's `<…>`
+ * tokens, then `*bold*`, `_italics_` and `~strike-through~` where Slack takes them (after white
+ * space or punctuation, around something that is not space). What Slack shows as text stays
+ * text, and is escaped where markdown would read it as markup.
  */
 
 import { readMarkdown, writeMarkdown } from './mdast.js';
@@ -396,19 +396,25 @@ function block(b, names) {
     }
     case 'divider':
       return [{ type: 'thematicBreak' }];
-    case 'table': {
+    case 'table':
+    case 'data_table': {
+      // A data table's button cell (`action_cell`) shows its fallback where buttons are not.
+      const shown = (c) => (c && c.type === 'action_cell' ? c.fallback || {
+        text: c.element && c.element.text && c.element.text.text,
+      } : c);
       const cell = (c) => ({
         type: 'tableCell',
         children: c && c.type === 'rich_text'
           ? inline(richText(c, names), () => [{ type: 'break' }])
-          : lines(String((c && c.text) || '')),
+          // A `raw_number` may have no text, only its value.
+          : lines(String((c && (c.text ?? c.value)) ?? '')),
       });
       const rows = (Array.isArray(b.rows) ? b.rows : [])
         .filter((r) => Array.isArray(r) && r.length);
       return rows.length ? [{
         type: 'table',
         align: (b.column_settings || []).map((s) => (s && s.align) || null),
-        children: rows.map((r) => ({ type: 'tableRow', children: r.map(cell) })),
+        children: rows.map((r) => ({ type: 'tableRow', children: r.map((c) => cell(shown(c))) })),
       }] : [];
     }
     case 'image':
