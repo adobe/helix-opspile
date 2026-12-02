@@ -33,9 +33,16 @@ import { announceRequest } from './requestkeys.js';
 export const OUTCOMES = ['moved', 'shared', 'assigned'];
 const MAX_NOTE = 500;
 const LIMIT = 100;
+/** How long a claim waits for its confirm to say what came of it, before the cron settles it. */
+export const CLAIM_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 const stamp = (me) => [me.email || String(me.id), me.name || null, new Date().toISOString()];
+
+/** The pattern of a channel's manual assignment (src/admin.js `assign`): its id, whole. */
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const manualPattern = (channelId) => `^${escapeRe(channelId)}$`;
 
 const SELECT = `SELECT r.*, c.tenant, c.name, c.group_name, c.shared,
     (SELECT th.team FROM threads th WHERE th.source = r.source AND th.channel_id = r.channel_id
@@ -208,7 +215,8 @@ export async function recordOutcome(env, id, outcome) {
 
 /**
  * Claims open request `id` as confirmed: whether this call did, or someone decided it first. The
- * assignment follows; `recordOutcome` says what came of it, and `reopenRequest` that it failed.
+ * assignment follows; `recordOutcome` says what came of it, and `reopenRequest` what did when it
+ * did not finish.
  */
 export async function claimRequest(env, me, id) {
   const [by, name, at] = stamp(me);
@@ -219,16 +227,53 @@ export async function claimRequest(env, me, id) {
 }
 
 /**
- * Opens request `id` again, when the assignment it was confirmed for failed. If a manager asked
- * again meanwhile, that request stands, and this one is closed as withdrawn: it did nothing.
+ * Settles request `id` (of channel `channelId`), claimed for an assignment that did not finish
+ * (it failed, or its confirm died half way: `sweepClaims`), by what happened, in one batch that
+ * looks the assignment up itself: the channel is assigned to the team or shared with it by hand,
+ * so the request is confirmed, `assigned`; else it is open again, or, if a manager asked again
+ * meanwhile, that request stands and this one is withdrawn: it did nothing. Each statement is
+ * `WHERE status = 'confirmed' AND outcome IS NULL`: a request whose confirm said what came of it
+ * stays as it is. docs/models/ClaimThenAct.tla.
  */
-export async function reopenRequest(env, id) {
-  await env.DB.prepare(`UPDATE OR IGNORE channel_requests SET status = 'open', decided_by = NULL,
-      decided_name = NULL, decided_at = NULL WHERE id = ? AND status = 'confirmed'`)
-    .bind(Number(id)).run();
-  await env.DB.prepare(`UPDATE channel_requests SET status = 'withdrawn', outcome = NULL
-    WHERE id = ? AND status = 'confirmed'`).bind(Number(id)).run();
+export async function reopenRequest(env, id, channelId) {
+  const claimed = 'id = ?1 AND status = \'confirmed\' AND outcome IS NULL';
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE channel_requests SET outcome = 'assigned' WHERE ${claimed}
+      AND (EXISTS (SELECT 1 FROM rules WHERE target = 'team' AND field = 'channel_id'
+          AND pattern = ?2 AND value = channel_requests.team)
+        OR EXISTS (SELECT 1 FROM channel_teams t WHERE t.source = channel_requests.source
+          AND t.channel_id = channel_requests.channel_id AND t.team = channel_requests.team))`)
+      .bind(Number(id), manualPattern(channelId)),
+    env.DB.prepare(`UPDATE OR IGNORE channel_requests SET status = 'open', decided_by = NULL,
+        decided_name = NULL, decided_at = NULL WHERE ${claimed}`).bind(Number(id)),
+    env.DB.prepare(`UPDATE channel_requests SET status = 'withdrawn' WHERE ${claimed}`)
+      .bind(Number(id)),
+  ]);
   return getRequest(env, id);
+}
+
+/**
+ * The cron's: the requests claimed over CLAIM_MS ago whose confirm never said what came of it (the
+ * isolate went half way, or D1 failed it and its reopening too), settled as the confirm would have
+ * (`reopenRequest`). A confirm takes seconds, so none of these is still running. Claims of over a
+ * day ago are left as they are: the sweep runs every twenty minutes.
+ */
+export async function sweepClaims(env, now = Date.now()) {
+  const { results } = await env.DB.prepare(`SELECT id, channel_id FROM channel_requests
+    WHERE status = 'confirmed' AND outcome IS NULL AND decided_at < ? AND decided_at > ?
+    ORDER BY id LIMIT ?`)
+    .bind(new Date(now - CLAIM_MS).toISOString(), new Date(now - DAY_MS).toISOString(), LIMIT)
+    .all();
+  for (const r of results || []) {
+    // eslint-disable-next-line no-await-in-loop
+    const request = await reopenRequest(env, r.id, r.channel_id);
+    // eslint-disable-next-line no-await-in-loop
+    await announceRequest(env, 'channel', r.id);
+    console.log(JSON.stringify({
+      route: 'cron', request: 'claim settled', id: r.id, status: request && request.status,
+    }));
+  }
+  return { settled: (results || []).length };
 }
 
 /**

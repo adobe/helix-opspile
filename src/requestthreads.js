@@ -39,7 +39,7 @@ import {
 } from './githubrequests.js';
 import { getRequest, listRequests } from './requests.js';
 import {
-  closeQuestion, createQuestion, getQuestion, listQuestions, markTold,
+  closeQuestion, closeStatement, closing, createQuestion, getQuestion, listQuestions, markTold,
 } from './questions.js';
 import { answerNote } from './agent/question.js';
 import { agentStub } from './agent/stub.js';
@@ -1516,18 +1516,39 @@ function answerLog(q) {
 }
 
 /**
- * An admin's question from a request (`q.thread` the request's key, "Ask a colleague"): how it
- * ended goes into the request's decision log, as a note of whoever answered (`me`), and the admin
- * team's inboxes hear of it.
+ * Closes an admin's question from a request (`q.thread` the request's key, "Ask a colleague") as
+ * `shut`, if it still waits: how it ended goes into the request's decision log, as a note of
+ * whoever answered (`me`), in one batch with the close and its `told_at`, so that an answered
+ * question has its note there, once (docs/models/Question.tla); then the admin team's inboxes
+ * hear of it. Whether it closed it.
  */
-async function tellRequest(env, q, me) {
-  const at = await logEntry(env, me, q.thread, 'note', answerLog(q));
-  await markTold(env, q.id, new Date(at));
+async function tellRequest(env, q, shut, me) {
+  const at = now();
+  const [, closed] = await env.DB.batch([
+    // Written when the close after it closes the question: the same condition, in one transaction.
+    env.DB.prepare(`INSERT INTO request_log (request, type, body, person, author_name,
+        author_email, at) SELECT ?, 'note', ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM questions WHERE id = ? AND status = 'open' AND deadline > ?)`)
+      .bind(
+        q.thread,
+        answerLog({ ...q, ...closing(shut) }),
+        me.id || null,
+        me.name || null,
+        me.email || null,
+        at,
+        q.id,
+        at,
+      ),
+    closeStatement(env, q.id, shut, at, { told: true }),
+  ]);
+  if (!(closed && closed.meta && closed.meta.changes)) {
+    return false;
+  }
   const parsed = parseRequestKey(q.thread);
   if (parsed) {
     await announceRequest(env, parsed.kind, parsed.id);
   }
-  return { ok: true };
+  return true;
 }
 
 /**
@@ -1599,13 +1620,15 @@ const questionKind = {
       if (status === 'answered' && !shut.answers.some((a) => a.pick || a.text)) {
         return { error: 'answer at least one of the questions', status: 400 };
       }
+      const gone = { error: 'it is not waiting any more: answered meanwhile, or expired', status: 409 };
+      if (fromRequest) {
+        return await tellRequest(env, q, shut, me) ? { ok: true, told: { ok: true } } : gone;
+      }
       if (!await closeQuestion(env, q.id, shut)) {
-        return { error: 'it is not waiting any more: answered meanwhile, or expired', status: 409 };
+        return gone;
       }
       const closed = await getQuestion(env, q.id);
-      const told = fromRequest ? await tellRequest(env, closed, me)
-        : await tellAgent(env, closed, me.name || me.email);
-      return { ok: true, told };
+      return { ok: true, told: await tellAgent(env, closed, me.name || me.email) };
     };
     const told = (a) => {
       if (fromRequest) {

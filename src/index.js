@@ -58,6 +58,8 @@ import { refreshPartners } from './orgpartners.js';
 import { refreshDomainCounts } from './partners.js';
 import { refreshProfiles } from './profilerefresh.js';
 import { syncGithubRequests } from './githubrequests.js';
+import { sweepClaims } from './requests.js';
+import { sweepMemberClaims } from './memberrequests.js';
 import { teamsNotify } from './teams.js';
 import { teamsBot } from './teamsbot.js';
 import { sweepVectors } from './vectors.js';
@@ -281,7 +283,8 @@ const handlers = {
  * agents' MCP OAuth grants alive, classify a batch of the admin team's channels for the channel
  * suggestions, write the follow rules' shares (src/followrules.js), count again the teams' and
  * customers' overviews that are due (src/profilerefresh.js), ask the admin team to install
- * the GitHub App on Adobe's organizations that threads name (src/githubrequests.js), join the
+ * the GitHub App on Adobe's organizations that threads name (src/githubrequests.js), settle the
+ * channel and membership requests whose confirm died half way (src/requests.js), join the
  * public Slack channels the app is not in (SLACK_JOIN_TEAMS), look up again the channels not
  * looked up for a week (to learn which are archived), enqueue the threads whose message and
  * thread vectors are behind, fill in the latest message's text of threads indexed before it was
@@ -388,6 +391,11 @@ const handlers = {
     ctx.waitUntil(syncGithubRequests(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', githubRequests: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', githubRequests: 'error', error: e.message }))));
+    // Channel and membership requests claimed by a confirm that died half way, settled by what
+    // happened (docs/models/ClaimThenAct.tla).
+    ctx.waitUntil(Promise.all([sweepClaims(env), sweepMemberClaims(env)])
+      .then(([channels, members]) => console.log(JSON.stringify({ route: 'cron', claims: { channels, members } })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', claims: 'error', error: e.message }))));
     ctx.waitUntil(pruneOauth(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', oauth: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', oauth: 'error', error: e.message }))));

@@ -158,6 +158,44 @@ describe('the evidence of a request', () => {
     assert.ok(rows(e, 'SELECT told_at FROM questions')[0].told_at);
   });
 
+  it('keeps a colleague\'s answer that could not go into the request\'s log waiting', async () => {
+    const e = env();
+    const r = await quiet(() => call(e, BO, 'POST', '/api/admin/org-partner-requests', {
+      customer: 'globex', partner: 'agency', action: 'link', note: 'Do they work for Globex?',
+    }));
+    const key = requestKey('partner', r.body.request.id);
+    await quiet(() => call(e, ADA, 'POST', '/api/requests/resolve', {
+      key, action: 'ask', values: { who: 'cy@staff.example', question: 'Does the agency run Globex\'s site?' },
+    }));
+    const [q] = rows(e, 'SELECT id FROM questions');
+    const thread = requestKey('question', q.id);
+    const notes = () => rows(e, "SELECT body FROM request_log WHERE type = 'note'").filter((x) => /^Answered/.test(x.body));
+    // D1 fails the note for the request's log: the answer is not lost with it.
+    const { prepare } = e.DB;
+    let failed = false;
+    e.DB.prepare = function hooked(query) {
+      if (!failed && /INSERT INTO request_log/.test(query)) {
+        failed = true;
+        throw new Error('D1 DB is overloaded');
+      }
+      return prepare.call(this, query);
+    };
+    const answer = () => quiet(() => call(e, CY, 'POST', '/api/requests/resolve', {
+      key: thread, action: 'answer', values: { text0: 'Yes, since the spring' },
+    }));
+    assert.equal((await answer()).status, 503);
+    e.DB.prepare = prepare;
+    assert.deepEqual(rows(e, 'SELECT status, told_at FROM questions'), [{ status: 'open', told_at: null }]);
+    assert.equal(notes().length, 0);
+    // Answered again, it is in the log, once, and told.
+    assert.equal((await answer()).status, 200);
+    assert.equal(notes().length, 1);
+    assert.equal(rows(e, 'SELECT status FROM questions')[0].status, 'answered');
+    assert.ok(rows(e, 'SELECT told_at FROM questions')[0].told_at);
+    assert.equal((await answer()).status, 409);
+    assert.equal(notes().length, 1);
+  });
+
   it('shows Clef the deciding messages, and asks again on no new thread', async () => {
     const e = env();
     const load = () => quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
