@@ -11,9 +11,15 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import {
-  AT_ONCE, fingerprint, LIMIT_MS, models, pool, run,
+  AT_ONCE, fingerprint, LIMIT_MS, models, pool, ROOT, run,
 } from '../scripts/models.mjs';
 
 /** What a broken configuration may end in: a property it breaks, not a model that does not run. */
@@ -79,4 +85,28 @@ describe('the models of docs/models', () => {
       }
     });
   }
+});
+
+describe('npm run models -- --stamp', () => {
+  it('passes once it stamped a function that changed', () => {
+    // A copy of Watch and the code it names, with notifyWatched changed, stamped there.
+    const dir = mkdtempSync(join(tmpdir(), 'models-stamp-'));
+    try {
+      for (const p of ['src/watches.js', 'src/agent/watches.js', 'docs/models/Watch.tla',
+        'docs/models/Watch.cfg', 'docs/models/WatchBroken.cfg', 'docs/models/WatchBrokenMark.cfg']) {
+        mkdirSync(dirname(join(dir, p)), { recursive: true });
+        copyFileSync(join(ROOT, p), join(dir, p));
+      }
+      const code = join(dir, 'src/watches.js');
+      writeFileSync(code, readFileSync(code, 'utf8').replace('failed += 1;', 'failed += 1 + 0;'));
+      const out = execFileSync(process.execPath, [join(ROOT, 'scripts/models.mjs'), '--stamp', 'Watch'], {
+        encoding: 'utf8', env: { ...process.env, OPSPILE_MODELS_ROOT: dir },
+      });
+      assert.match(out, /stamped notifyWatched/);
+      assert.doesNotMatch(out, /FAIL/);
+      assert.notEqual(readFileSync(join(dir, 'docs/models/Watch.tla'), 'utf8'), readFileSync(join(ROOT, 'docs/models/Watch.tla'), 'utf8'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

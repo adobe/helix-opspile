@@ -30,7 +30,8 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
 
-export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+/** The repository; OPSPILE_MODELS_ROOT for another (test/models.test.js stamps a copy). */
+export const ROOT = process.env.OPSPILE_MODELS_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
 export const DIR = join(ROOT, 'docs/models');
 /**
  * How long one configuration may take in `npm test` (the WebAssembly build, on a CI runner, about
@@ -175,14 +176,17 @@ export async function pool(jobs, n = AT_ONCE) {
 /** Writes the fingerprints of the functions `model` names, as they are now. */
 export function stamp(model) {
   let { source } = model;
+  const stamped = [];
   for (const c of model.code) {
     const now = fingerprint(c.file, c.fn);
     if (!now) {
       throw new Error(`${c.fn} is no top-level function of ${c.file}`);
     }
     source = source.replace(new RegExp(`^([ \\t]*${c.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]+${c.fn.replace('.', '\\.')}[ \\t]+)(?:[0-9a-f]{8}|-{8})`, 'm'), `$1${now}`);
+    stamped.push({ ...c, hash: now });
   }
   writeFileSync(join(DIR, model.file), source);
+  return stamped;
 }
 
 async function main(args) {
@@ -201,7 +205,8 @@ async function main(args) {
   const jobs = [];
   for (const m of all) {
     if (stamping) {
-      stamp(m);
+      // The fingerprints as written now: the check below compares against them.
+      m.code = stamp(m);
       console.log(`${m.file}: stamped ${m.code.map((c) => c.fn).join(', ')}`);
     }
     for (const c of m.configs) {
