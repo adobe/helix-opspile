@@ -23,7 +23,7 @@ import { getIdentity, isStaffDomain } from './lookup.js';
 import { threadExperts } from './expertise.js';
 import { suggestMentions } from './mention-match.js';
 import { markdownToMrkdwn } from './markdown.js';
-import { readMarkdown } from './mdast.js';
+import { hardBreaks, readMarkdown } from './mdast.js';
 import { mentionCandidates } from './profiles.js';
 import {
   inPersonalView, personalChannels, sharesByChannel, teamsOf,
@@ -622,11 +622,13 @@ export function discordMessage(body, mentions = []) {
 /**
  * The opspile Teams bot's message `text` (Markdown) and `entities`: each mention an
  * `<at>Name</at>` with its `mention` entity, by the person's Entra object id, which the Bot
- * Framework takes. A bot stays its `@Name`: Teams gives no bot what another bot writes.
+ * Framework takes. A bot stays its `@Name`: Teams gives no bot what another bot writes. It goes
+ * as extended markdown (src/teamsbot.js), which follows CommonMark, so each new line in a
+ * paragraph is made a line break there, as the inbox shows it (src/mdast.js `hardBreaks`).
  */
 export function teamsBotMessage(body, mentions = []) {
   const entities = new Map();
-  const text = markMentions(body, mentions.filter((m) => m.kind !== 'bot'), (p) => {
+  const text = markMentions(hardBreaks(body), mentions.filter((m) => m.kind !== 'bot'), (p) => {
     const at = `<at>${p.name}</at>`;
     entities.set(p.id, { type: 'mention', text: at, mentioned: { id: p.id, name: p.name } });
     return at;

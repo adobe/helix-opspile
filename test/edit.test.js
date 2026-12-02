@@ -332,7 +332,7 @@ describe('editing sent messages', () => {
     const put = calls.find((c) => c.init.method === 'PUT');
     assert.match(put.u, /\/v3\/conversations\/19%3Ac%3Bmessageid%3D5\/activities\/7$/);
     assert.deepEqual(put.body, {
-      type: 'message', id: '7', text: 'fixed', textFormat: 'markdown',
+      type: 'message', id: '7', text: 'fixed', textFormat: 'extendedmarkdown',
     });
 
     // Discord: in the channel the message's link names (here the conversation's thread).

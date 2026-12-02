@@ -259,3 +259,35 @@ export function readMarkdown(src, { tables = true, tasks = true, disable = [] } 
     ],
   });
 }
+
+/** The text nodes of a tree, where its soft line breaks are. */
+const textNodes = (node) => (node.type === 'text' ? [node]
+  : (node.children || []).flatMap(textNodes));
+
+/**
+ * `src` with each line break inside a paragraph (a soft break, which CommonMark joins into a
+ * space) made a hard one, `\` at the end of the line: a new line, as the inbox shows one and
+ * as the markdown pile 2 keeps writes it. For a renderer that follows CommonMark there, as
+ * Teams' extended markdown does (src/teamsbot.js). Code, HTML and everything else stay as
+ * they are; the breaks are found in the tree, not by looking at lines.
+ */
+export function hardBreaks(src) {
+  const text = String(src || '');
+  const at = [];
+  for (const node of textNodes(readMarkdown(text))) {
+    const { start, end } = node.position || {};
+    if (start && end && node.value.includes('\n')) {
+      for (let i = text.indexOf('\n', start.offset); i >= 0 && i < end.offset;
+        i = text.indexOf('\n', i + 1)) {
+        at.push(text[i - 1] === '\r' ? i - 1 : i);
+      }
+    }
+  }
+  let out = '';
+  let last = 0;
+  for (const i of at.sort((a, b) => a - b)) {
+    out += `${text.slice(last, i)}\\`;
+    last = i;
+  }
+  return out + text.slice(last);
+}
