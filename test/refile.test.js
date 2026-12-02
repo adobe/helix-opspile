@@ -119,6 +119,11 @@ function filedUnder(e, team) {
   }
 }
 
+/** No thread's row has folders on record still: the jobs moved them, and took them away. */
+function settled(e) {
+  assert.deepEqual(e.DB.rows('SELECT thread, refile_from FROM threads WHERE refile_from IS NOT NULL'), []);
+}
+
 /** Holds the bucket's next listing (a job's move) until `release` is called. */
 function hold(e) {
   const { list } = e.CHANNELS;
@@ -230,6 +235,55 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
     filedUnder(e, 'helix');
   });
 
+  it('moves back what a job moved before its isolate went away, when the rules change before its retry', async () => {
+    const e = env();
+    thread(e, '1.1', 2);
+    assignEdge(e);
+    // The isolate goes away while it moves the folder: the first file moved, the second not yet.
+    const { head } = e.CHANNELS;
+    let seen = 0;
+    e.CHANNELS.head = (key) => {
+      seen += 1;
+      return seen === 2 ? new Promise(() => {}) : head.call(e.CHANNELS, key);
+    };
+    const queued = job(e);
+    refile(e, queued);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+    e.CHANNELS.head = head;
+    assert.deepEqual(files(e), [`${EDGE}1.1/1.1.000.md`, `${HELIX}1.1/1.1.001.md`]);
+    undo(e);
+    // Its lease runs out, and the queue delivers the job again, as it was queued.
+    e.DB.sqlite.prepare("UPDATE channels SET refile_until = '2000-01-01T00:00:00Z'").run();
+    e.queued.push({ refile: queued });
+    await drain(e);
+    filedUnder(e, 'helix');
+    assert.equal(files(e).length, 2);
+    settled(e);
+  });
+
+  it('moves back what a job left half moved, when the queue refused what it left', async () => {
+    const e = env();
+    thread(e, '1.1', 301);
+    assignEdge(e);
+    const { send } = e.NORMALIZE;
+    e.NORMALIZE.send = async () => {
+      e.NORMALIZE.send = send;
+      throw new Error('queue refused');
+    };
+    const queued = job(e);
+    await assert.rejects(quiet(() => refile(e, queued)), /refused/);
+    assert.equal(files(e).filter((f) => f.startsWith(EDGE)).length, 300);
+    undo(e);
+    // Delivered again as it was queued: it names the folder the files were in, not where they are.
+    e.queued.push({ refile: queued });
+    await drain(e);
+    filedUnder(e, 'helix');
+    assert.equal(files(e).length, 301);
+    settled(e);
+  });
+
   describe('a message its batch filed with the rules from before a change', () => {
     const realFetch = globalThis.fetch;
     let during = async () => {};
@@ -311,7 +365,7 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
      * A batch whose second message, a reply in 1.1, is filed once the channel moved to edge (and,
      * with `undone`, the assignment was taken back again, its moves not planned yet).
      */
-    async function staleBatch(e, undone = false, overloaded = false) {
+    async function staleBatch(e, undone = false, overloaded = false, refused = false) {
       await ingest(e, { [KEY('1.1')]: message('1.1', 'U1') });
       assert.deepEqual(rows(e).map((t) => t.team), ['helix']);
       during = async () => {
@@ -322,6 +376,17 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
         filedUnder(e, 'edge');
         if (undone) {
           undo(e);
+        }
+        if (refused) {
+          // The queue refuses the reply's check its job (or its isolate goes away before it).
+          const { send } = e.NORMALIZE;
+          e.NORMALIZE.send = async (body) => {
+            if (!body.refile) {
+              return send(body);
+            }
+            e.NORMALIZE.send = send;
+            throw new Error('queue refused');
+          };
         }
         if (overloaded) {
           // The reply's check after it is filed: D1 turns its first read away.
@@ -342,7 +407,7 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
           };
         }
       };
-      await (overloaded ? ingestAgain : ingest)(e, {
+      await (overloaded || refused ? ingestAgain : ingest)(e, {
         [KEY('2.1')]: message('2.1', 'U1'),
         [KEY('1.2')]: message('1.2', 'U2', { thread_ts: '1.1' }),
       });
@@ -380,6 +445,19 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
       assert.deepEqual(files(e), [
         `${HELIX}1.1/1.1.md`, `${HELIX}1.1/1.2.md`, `${HELIX}2.1/2.1.md`,
       ]);
+    });
+
+    it('queues its thread from the folder its row named, when the queue refused its check the job', async () => {
+      const e = env();
+      await staleBatch(e, true, false, true);
+      // Delivered again, the reply finds its own row: only threads.refile_from knows the folder.
+      await change(e);
+      await drain(e);
+      filedUnder(e, 'helix');
+      assert.deepEqual(files(e), [
+        `${HELIX}1.1/1.1.md`, `${HELIX}1.1/1.2.md`, `${HELIX}2.1/2.1.md`,
+      ]);
+      settled(e);
     });
   });
 });

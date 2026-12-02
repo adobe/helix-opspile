@@ -221,11 +221,19 @@ thread's row as it was (in the batch that writes it: `indexMessage`), the channe
 again, and queues its thread's move from both folders when the row said another folder or the rules
 file the channel elsewhere now (`followMessage`). When that check fails (D1 overloaded, or anything
 else), the thread is queued from both folders all the same and the message goes on: delivered again,
-it would find its own row and no longer know where the thread was. [Refile.tla](models/Refile.tla)
-models all of this. What is left: a message whose isolate goes away between its row and the check,
-or whose `refile` send the queue refuses (then the message is delivered again, and its earlier
-folder is forgotten), and a job's isolate that goes away while it moves a thread or before it
-queued what it left (the job delivered again does not know where it put the files).
+it would find its own row and no longer know where the thread was. Where a thread's files may be
+besides its row's folder is on record in the row itself (`threads.refile_from`, migration 0127: a
+JSON array of folders), written before anything could lose it: the upsert that points the row at
+another folder adds the one it named (no statement of its own), and a job adds the folder it moves
+a thread's files to before it moves the first (one statement per thread it moves). A message's
+check, and a job, move the thread from those folders too, and the job's row update takes away what
+it moved and the folder it moved it to; nothing else clears it, so a message that reads one queues
+the thread's move again until a job has. So a message whose isolate goes away between its row and
+the check, or whose `refile` send the queue refuses, is delivered again and finds the earlier
+folder there; a job whose isolate goes away while it moves a thread, or before it queued what it
+left, is delivered again and finds the folder it moved the files to there. A message the queue
+gives up on leaves it for the thread's next message or job. [Refile.tla](models/Refile.tla) models
+all of this (`Die`, `FixRecord`).
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the

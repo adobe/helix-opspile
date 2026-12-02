@@ -81,10 +81,30 @@ export async function advanceWatermark(db, person, thread, at, via, now = new Da
 }
 
 /**
- * Records one pile-2 message and recomputes its thread. Returns `{ path }`: the folder the thread's
- * row named before (null for a new thread), read in the same batch as the row is written, so that
- * a message that files its thread elsewhere knows where its earlier files are (`followMessage`,
- * src/refile.js).
+ * `threads.refile_from` (a JSON array of folders, or NULL) with `folder` (SQL expressions both), as
+ * SQL: once, in the order they came.
+ */
+export const withFolder = (column, folder) => `CASE
+  WHEN EXISTS (SELECT 1 FROM json_each(${column}) WHERE value = ${folder}) THEN ${column}
+  ELSE json_insert(COALESCE(${column}, '[]'), '$[#]', ${folder}) END`;
+
+/** The folders of a `threads.refile_from`: none for NULL, or for one that is no JSON array. */
+export function folders(value) {
+  try {
+    const list = value ? JSON.parse(value) : [];
+    return Array.isArray(list) ? list.filter((f) => typeof f === 'string' && f) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Records one pile-2 message and recomputes its thread. Returns `{ path, strays }`: the folder the
+ * thread's row named before (null for a new thread) and the folders its `refile_from` named, read
+ * in the same batch as the row is written, so that a message that files its thread elsewhere knows
+ * where its earlier files are (`followMessage`, src/refile.js). Where it names another folder than
+ * the row did, the row's `refile_from` keeps the one it named: a retry of a message whose isolate
+ * went away before it queued the move finds its own row, and that.
  *
  * @param {object} db D1
  * @param {object} m `{ source, tenant, channelId, rootId, id, thread, at, author, person,
@@ -167,7 +187,9 @@ export async function indexMessage(db, m, now = new Date()) {
       last_author = excluded.last_author, last_staff = excluded.last_staff,
       last_text = excluded.last_text,
       any_at = excluded.any_at, messages = excluded.messages, updated_at = excluded.updated_at,
-      imported = excluded.imported`)
+      imported = excluded.imported,
+      refile_from = CASE WHEN threads.path IS excluded.path OR threads.path IS NULL
+        THEN threads.refile_from ELSE ${withFolder('threads.refile_from', 'threads.path')} END`)
     .bind(
       m.thread,
       m.source,
@@ -185,7 +207,7 @@ export async function indexMessage(db, m, now = new Date()) {
       isRoot ? 1 : 0,
     );
   const [before] = await db.batch([
-    db.prepare('SELECT path FROM threads WHERE thread = ?').bind(m.thread),
+    db.prepare('SELECT path, refile_from FROM threads WHERE thread = ?').bind(m.thread),
     upsert,
   ]);
 
@@ -194,7 +216,7 @@ export async function indexMessage(db, m, now = new Date()) {
     await advanceWatermark(db, m.person, m.thread, m.at, 'post', now);
   }
   const was = before && before.results && before.results[0];
-  return { path: (was && was.path) || null };
+  return { path: (was && was.path) || null, strays: folders(was && was.refile_from) };
 }
 
 /** The thread and time of a message, for reactions. */
