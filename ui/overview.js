@@ -253,18 +253,27 @@ globalThis.Overview = (() => {
   }
 
   /**
-   * The days as a grid, a column a week from Monday to Sunday, a cell a day, the fuller the more
-   * threads were active then (`days`, from the Monday of `weeks[0]`), as a contribution graph.
+   * The days as a grid, a column a week from Sunday to Saturday (the weekend at its top and
+   * bottom), a cell a day, the fuller the more threads were active then (`days`, from the Monday
+   * of `weeks[0]`), as a contribution graph: as many columns as `weeks`, the last the one today
+   * is in. Mondays to Saturdays, the first column's Sunday is before `weeks[0]` and has no cell;
+   * on a Sunday, the first week's Monday to Saturday fall off.
    */
-  function days(values, weeks) {
+  function days(values, weeks, { now = Date.now() } = {}) {
+    const first = Date.parse(`${weeks[0]}T00:00:00Z`);
     const max = Math.max(...values, 1);
-    const day = (i) => new Date(Date.parse(`${weeks[0]}T00:00:00Z`) + i * 86400000)
+    const day = (i) => new Date(first + i * 86400000)
       .toLocaleString('en', {
         weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
       });
     // The days still to come this week have no cell.
-    const today = Math.floor((Date.now() - Date.parse(`${weeks[0]}T00:00:00Z`)) / 86400000);
-    const cells = values.slice(0, Math.max(0, today + 1)).map((v, i) => `<rect class="l${level(v, max)}" x="${Math.floor(i / 7) * 10}" y="${(i % 7) * 10}" width="8" height="8" rx="1.5"><title>${esc(`${day(i)}: ${plural(v, 'active thread')}`)}</title></rect>`).join('');
+    const last = Math.min(values.length - 1, Math.floor((now - first) / 86400000));
+    // Where day `i` goes, counted from the first column's Sunday: a day later than from the
+    // Monday, and a week earlier once today's Sunday starts a column of its own.
+    const at = (i) => i + 1 - 7 * Math.max(0, Math.floor((last + 1) / 7) - (weeks.length - 1));
+    const cells = values.slice(0, Math.max(0, last + 1)).map((v, i) => [v, i, at(i)])
+      .filter(([, , j]) => j >= 0)
+      .map(([v, i, j]) => `<rect class="l${level(v, max)}" x="${Math.floor(j / 7) * 10}" y="${(j % 7) * 10}" width="8" height="8" rx="1.5"><title>${esc(`${day(i)}: ${plural(v, 'active thread')}`)}</title></rect>`).join('');
     return `<svg class="tv-days" viewBox="0 0 ${weeks.length * 10 - 2} 68" role="img" aria-label="${esc(`Active threads, day by day, the last ${weeks.length} weeks`)}">${cells}</svg>`;
   }
 
