@@ -337,9 +337,11 @@ stays open over a confirmation, and a `link` over an end. Whoever asked takes th
 that wait, saying into which org (an undo does not bring them back). An undo of a decision on the
 pair's page opens no request again. Clef's (`requested_by` `clef`, filed by each `sync` from
 `partnerWants`) carry the `fingerprint` of what they were found on: one waits per pair and action as
-any; one declined or withdrawn is not filed again on the same fingerprint; none is filed that the
-pair's decision settles (the INSERT checks both: a sync read the pair and Clef's requests long
-before, and a decision or another sync may have come between); and Clef withdraws its
+any; one a person turned down (declined, or withdrawn by a person: `turnedDown`) is not filed
+again on the same fingerprint, while one Clef withdrew itself, or an agent did, is filed again by
+the next sync that wants it (a sync on older facts may have taken back what a newer one filed);
+none is filed that the pair's decision settles (the INSERT checks both: a sync read the pair and
+Clef's requests long before, and a decision or another sync may have come between); and Clef withdraws its
 own that wait once the sync does not want them, with why in `reason`; an agent's `active` on the pair
 withdraws Clef's open `end` too (`decided_by` `agent`), its evidence going to it. A sync wants an
 `end` of a quiet confirmed pair only where Clef judged it ended (`ENDED_P`, on the day it is quiet
@@ -355,7 +357,8 @@ rest, a lapsed partner posting again and the like, say "Clef no longer finds it 
 `sync` files and withdraws nothing. Filing one announces it to the admin team's room (Clef's, once
 a sync). [docs/models/PartnerPairs.tla](models/PartnerPairs.tla) models the pairs' sync, the
 decisions and the requests, with syncs at once: one open per pair and action, Clef never asking
-again what was turned down or asking what was decided, a decided pair kept.
+again what a person turned down nor asking what was decided, what Clef wants on the facts of now
+asked by the next sync, a decided pair kept.
 
 **Org overview kept.** Stored, not kept per isolate (see "Stored overviews"): a decision on a pair
 of a customer and a partner (`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`, with `undo`

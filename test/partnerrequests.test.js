@@ -17,7 +17,8 @@ import { evidenceItem, requestPartnerLink } from '../src/agent/partnerrequest.js
 import { forgetFacts } from '../src/orgmerge.js';
 import {
   AGAIN_DAYS, conflictOf, customersOf, ENDED_P, forgetEvidence, GOING_ON_DAYS, LAPSED_DAYS,
-  partnersOf, partnerWants, quietOf, standingOf, standingWords, UNSURE_HIGH, UNSURE_LOW,
+  partnersOf, partnerWants, quietOf, refreshPartners, standingOf, standingWords, UNSURE_HIGH,
+  UNSURE_LOW,
 } from '../src/orgpartners.js';
 import { dateOf } from '../src/partnerrequests.js';
 import { forgetPartnerDomains } from '../src/partners.js';
@@ -654,5 +655,57 @@ describe('partner requests', () => {
       const open = rows(e, "SELECT action FROM org_partner_requests WHERE status = 'open'");
       assert.deepEqual([pair, open], [{ confirmed_at: null, dismissed_at: null, until: null }, [{ action: 'link' }]], path);
     }
+  });
+
+  // docs/models/PartnerPairs.tla, Asked (PartnerPairsBrokenBlocks.cfg).
+  it('are Clef\'s again where a sync on older facts took one back that a newer sync filed', async () => {
+    const e = env({ p: 0.6 });
+    // The agency's people have not posted in Globex's threads yet: no candidate.
+    const theirs = "channel_id = 'C1' AND author_key <> 'slack:E1:U3'";
+    const posts = rows(e, `SELECT * FROM messages WHERE ${theirs}`);
+    e.DB.sqlite.exec(`DELETE FROM messages WHERE ${theirs}`);
+    const prepare = e.DB.prepare.bind(e.DB);
+    let newer = null;
+    e.DB.prepare = (sql) => {
+      const stmt = prepare(sql);
+      if (newer || !/^SELECT id, customer, partner, action, status, fingerprint/.test(sql.trim())) {
+        return stmt;
+      }
+      // The cron's sync read its facts before they posted; as it reads Clef's requests, a list
+      // load on the facts of now has filed one.
+      return {
+        ...stmt,
+        bind: (...a) => ({
+          ...stmt.bind(...a),
+          async all() {
+            newer = (async () => {
+              for (const m of posts) {
+                const cols = Object.keys(m);
+                e.DB.sqlite.prepare(`INSERT INTO messages (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+                  .run(...cols.map((c) => m[c]));
+              }
+              await call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1');
+            })();
+            await newer;
+            return stmt.bind(...a).all();
+          },
+        }),
+      };
+    };
+    await quiet(() => refreshPartners(e));
+    assert.ok(newer);
+    assert.deepEqual(rows(e, 'SELECT action, status, decided_by FROM org_partner_requests'), [
+      { action: 'link', status: 'withdrawn', decided_by: 'clef' },
+    ]);
+    // The next sync, on the facts of now, asks it again: nobody turned it down.
+    await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
+    assert.deepEqual(rows(e, "SELECT action, requested_by FROM org_partner_requests WHERE status = 'open'"), [
+      { action: 'link', requested_by: 'clef' },
+    ]);
+    // Declined, it is not asked again on the same evidence.
+    const [{ id }] = rows(e, "SELECT id FROM org_partner_requests WHERE status = 'open'");
+    await quiet(() => call(e, ADA, 'POST', '/api/admin/org-partner-requests/decline', { id }));
+    await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
+    assert.equal(rows(e, "SELECT * FROM org_partner_requests WHERE status = 'open'").length, 0);
   });
 });
