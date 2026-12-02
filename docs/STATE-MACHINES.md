@@ -801,9 +801,12 @@ sidebar message that says it was granted is one, so the agent has it from the tu
 it. An ending is noticed the same way, at the next input (`revoke` also asks the agent to read
 them at once); a turn running across an ending keeps the tool until it ends. Granted or denied
 says so as a sidebar message of the person's; when the agent cannot be told, the message is
-deleted and the decision stands. [ToolGrant.tla](models/ToolGrant.tla) models the decisions and the
-agent's reading of its grants; a read that fails keeps the tools the agent had, an ended or revoked
-grant with them, for that input's turn.
+deleted and the decision stands. When that read fails (D1 overloaded), the agent keeps
+its switches as they were and goes without what only a grant gave it, for that input (`nextTools`,
+src/agent/agenttools.js; it keeps which of its tools are granted, `granted-tools`): a revoke holds,
+and a few seconds of D1 do not take the switches away. The next read that works gives a grant back
+while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the decisions and the agent's reading
+of its grants.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the

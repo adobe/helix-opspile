@@ -1,9 +1,9 @@
 ---- MODULE CommandRequest ----
-(* A command or script request (`bash_requests`): src/bashrequests.js, src/agent/bashrequest.js,
-   src/agent/scriptrequest.js, `decideBash` in src/agent/stub.js. docs/STATE-MACHINES.md,
-   "Command request"; docs/models/README.md runs it. A script (`kind: 'codemode'`) has the same
-   steps: `runScript` runs it inside the person's call rather than after it, which changes no
-   step here.
+(* A command or script a person runs for the agent (`bash_requests`), until the agent is told.
+   src/bashrequests.js, src/agent/bashrequest.js, src/agent/scriptrequest.js, `decideBash` in
+   src/agent/stub.js. docs/STATE-MACHINES.md, "Command request"; `npm run models` checks it. A
+   script (`kind: 'codemode'`) has the same steps: `runScript` runs it inside the person's call
+   rather than after it, which changes no step here.
 
    One request, pending, its deadline schedule armed (requestBash arms it before the insert).
    Each action is one D1 statement, one call or one step of the agent's object between awaits:

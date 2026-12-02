@@ -33,7 +33,7 @@ import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armModel, armTags, cacheRetention } from '../experiments.js';
 import { pinnedArm, threadModel } from './arms.js';
-import { toolsFor } from './agenttools.js';
+import { nextTools } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
 } from './bashrequest.js';
@@ -323,6 +323,12 @@ export class ThreadAgent extends Agent {
     return this.tools;
   }
 
+  /** Those of the tools last installed that only a grant gave (src/toolrequests.js). */
+  async currentGrants() {
+    this.granted ??= (await this.ctx.storage.get('granted-tools')) || [];
+    return this.granted;
+  }
+
   /** The image of the computer's kernel last installed (src/agent/image.js), stored at first. */
   async currentImage() {
     this.image ??= (await this.ctx.storage.get('image')) || DEFAULT_IMAGE;
@@ -330,27 +336,37 @@ export class ThreadAgent extends Agent {
   }
 
   /**
-   * Before the agent is told something: are its switchable tools still the ones turned on, and
-   * its computer's image the one its team chose? A change is installed at once when Pi is open,
-   * else when it opens. A failure keeps them.
+   * Before the agent is told something: are its switchable tools still the ones turned on or
+   * granted, and its computer's image the one its team chose? A change is installed at once when
+   * Pi is open, else when it opens. A failed read keeps the switches and the image, but not what
+   * only a grant gave (`nextTools`): a revoked or ended grant does not outlive it.
    */
   async syncTools() {
     try {
       const before = await this.currentTools();
+      const granted = await this.currentGrants();
       const current = await this.currentImage();
-      const target = await this.target();
-      const now = await toolsFor(this.env, target);
+      const next = await nextTools(this.env, () => this.target(), { tools: before, granted });
+      if (next.error) {
+        console.log(JSON.stringify({
+          route: 'agent', tools: 'sync failed', error: next.error.message, dropped: granted,
+        }));
+      }
+      const now = next.tools;
       // Asked only where there is a computer: its image is nothing to an agent without one.
-      const image = now.includes('computer') ? await imageFor(this.env, target) : current;
+      const image = !next.error && now.includes('computer')
+        ? await imageFor(this.env, next.target).catch(() => current) : current;
       const same = image === current;
-      if (now.join(',') === before.join(',') && same) {
+      if (now.join(',') === before.join(',') && next.granted.join(',') === granted.join(',')
+        && same) {
         return;
       }
       if (!same) {
         await this.changeImage(image);
       }
       this.tools = now;
-      await this.ctx.storage.put('tools', now);
+      this.granted = next.granted;
+      await this.ctx.storage.put({ tools: now, 'granted-tools': next.granted });
       if (this.agentContext) {
         this.registry.install(agentToolsExtension(this.agentContext, now));
       }

@@ -1,8 +1,8 @@
 ---- MODULE ToolGrant ----
-(* A tool request and its grant (`tool_requests`): src/toolrequests.js, `decideTool` in
-   src/agent/stub.js, and the agent reading its grants before each input (`syncTools` of the
-   ThreadAgent, `toolsFor`; `serversFor` reads a granted MCP server the same way).
-   docs/STATE-MACHINES.md, "Tool request"; docs/models/README.md runs it.
+(* A tool an agent asked for in its sidebar (`tool_requests`): its decision, and its grant.
+   src/toolrequests.js, `decideTool` in src/agent/stub.js, and the agent reading its grants
+   before each input (ThreadAgent.syncTools, `nextTools` and `toolGrantsFor` in
+   src/agent/agenttools.js). docs/STATE-MACHINES.md, "Tool request"; `npm run models` checks it.
 
    One request, pending. Each action is one D1 statement or one step of the agent's object:
      Click    decideTool: a person grants, denies or revokes; the change takes its `now`
@@ -12,25 +12,26 @@
      Late     the clock passes the deadline (24 hours after it was asked)
      End      the clock passes a grant's expires_at (24 hours after it was granted)
      Read     an input (a message; the sidebar message saying it was granted): syncTools takes
-              the tools it has (`before`) and reads them (toolsFor: grantsOf, which with Clock
+              the tools it has (`before`) and reads them (toolGrantsFor: grantsOf, which with Clock
               counts a grant only before its expires_at)
      Install  it installs what it read when that differs from `before`
-     ReadFail the read failed: "a failure keeps them" (SyncFails)
+     ReadFail the read failed (SyncFails): nextTools keeps the switches as they were and drops
+              the tools only a grant gave (DropGrants); the tool here is a granted one
      Turn     the turn starts with the tools installed now
    Timing: a sync takes milliseconds, so no decision lands and no expires_at passes while one
    is half way. Without it, two syncs in one object can install out of order: one that read a
    grant just before it ended installs it after one that read it ended found nothing to change.
    Left out: the revoke's own syncTools (an input syncs anyway), the sidebar message of a
    decision (deleted when the agent cannot be told; the decision stands), the agent's
-   `request_tool` and its check for one already open, MCP servers (the same steps).
+   `request_tool` and its check for one already open, MCP servers (`syncMcp` keeps the catalog
+   on a failed read; `serverWithHeaders` asks for the grant again as it connects).
 
    Promises: of two decisions, or a decision at the deadline, one wins; a turn whose tools were
    read after its grant was revoked or ended does not have the tool (a turn running across the
    ending keeps it until it ends: docs/STATE-MACHINES.md).
 
-   ToolGrantBrokenSyncFails.cfg is not a guard taken away but a failure the code does not guard
-   against: a read that fails keeps the tools the agent had, the revoked or ended grant with
-   them, for that input's turn.
+   ToolGrantBrokenSyncFails.cfg is the code before nextTools: a failed read kept every tool the
+   agent had, a revoked or ended grant with them, for that input's turn.
 
    Code (compared with this model; `npm run models -- --stamp ToolGrant` after comparing):
      src/toolrequests.js statusAt d8440ef9
@@ -39,17 +40,19 @@
      src/toolrequests.js revokeToolRequest 3171140e
      src/toolrequests.js grantsOf 1b22f85e
      src/agent/stub.js decideTool f5e4c193
-     src/agent/agenttools.js toolsFor ba8fbff4
-     src/agent/agent.js ThreadAgent.syncTools 233b1874
+     src/agent/agenttools.js toolGrantsFor 6d800847
+     src/agent/agenttools.js nextTools 220aa181
+     src/agent/agent.js ThreadAgent.syncTools 0279869f
 *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Clicks,    \* people who grant, deny or revoke
-          Inputs,    \* inputs to the agent, each a sync and a turn
-          Guarded,   \* every decision is WHERE status = …
-          Clock,     \* grantsOf counts a grant only before its expires_at
-          SyncFails, \* a sync's read may fail (once)
-          Timing     \* see above
+CONSTANTS Clicks,     \* people who grant, deny or revoke
+          Inputs,     \* inputs to the agent, each a sync and a turn
+          Guarded,    \* every decision is WHERE status = …
+          Clock,      \* grantsOf counts a grant only before its expires_at
+          SyncFails,  \* a sync's read may fail (once)
+          DropGrants, \* a failed read drops what only a grant gave (nextTools)
+          Timing      \* see above
 
 Actions == {"grant", "deny", "revoke"}
 
@@ -109,7 +112,7 @@ Land(c) ==
   /\ UNCHANGED <<late, ended, kind, lateAt, endedAt, agent>>
 
 \* An input to the agent (a message; the sidebar message that says it was granted):
-\* syncTools takes the tools it has (`before`) and reads them again (toolsFor, grantsOf).
+\* syncTools takes the tools it has (`before`) and reads them again (nextTools: toolGrantsFor, grantsOf).
 Read(i) == /\ ipc[i] = "idle"
            /\ before' = [before EXCEPT ![i] = installed]
            /\ inForce' = [inForce EXCEPT ![i] = Granted]
@@ -124,11 +127,12 @@ Install(i) == /\ ipc[i] = "install"
               /\ UNCHANGED <<status, late, ended, decisions, clicks, before, inForce, over, bad,
                              failed>>
 
-\* The read failed (D1 overloaded past its one patient retry): "a failure keeps them".
+\* The read failed (D1 overloaded past its one patient retry): nextTools keeps the switches
+\* and drops what only a grant gave (DropGrants), which is all the tool here is.
 ReadFail(i) == /\ ipc[i] = "install" /\ SyncFails /\ ~failed /\ failed' = TRUE
+               /\ installed' = (installed /\ ~DropGrants)
                /\ ipc' = [ipc EXCEPT ![i] = "turn"]
-               /\ UNCHANGED <<status, late, ended, decisions, clicks, installed, before, inForce,
-                              over, bad>>
+               /\ UNCHANGED <<status, late, ended, decisions, clicks, before, inForce, over, bad>>
 
 \* The turn starts with the tools installed now.
 Turn(i) == /\ ipc[i] = "turn"
