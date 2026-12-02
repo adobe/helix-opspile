@@ -173,6 +173,18 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
  }
 .find:focus-within kbd { display: none; }
 @media (hover: none) { .find kbd { display: none; } }
+/* The search box's names (ui/searchnames.js): a list under the box, as wide as it, each a name, where
+   it is, and what it is. */
+.find { position: relative; }
+.qnames { position: absolute; left: 0; right: 0; top: calc(100% + var(--spectrum-spacing-75)); z-index: 6; max-height: min(60vh, calc(var(--spectrum-spacing-100) * 48)); overflow-y: auto; margin: 0; list-style: none; cursor: default; }
+.qnames li { display: flex; align-items: center; cursor: pointer; }
+.qnames img, .qnames .av { flex: none; width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
+.qnames .av { font-size: calc(var(--spectrum-spacing-100) - var(--spectrum-border-width-100)); line-height: 1; border-radius: 50%; }
+.qnames .ico.av:not(.round) { border-radius: var(--spectrum-corner-radius-75); }
+.qnames .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qnames .hint { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qnames .tag { flex: none; }
+.qnames .nm + .tag { margin-left: auto; }
 #threads .count .found { color: var(--mute); }
 #threads .count .clearq { height: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)); margin-left: var(--spectrum-spacing-100); padding: 0 calc(var(--spectrum-spacing-100) + var(--spectrum-border-width-100)); border-radius: var(--spectrum-corner-radius-400); font-size: var(--spectrum-font-size-50); color: var(--mute); flex: none; }
 #threads .count .found { flex: none; }
@@ -2661,15 +2673,15 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 /* Every floating list the inbox opens (mentions, channels, the agent's suggestions, a quote's links, a
    source, a profile): S2's Popover (layer 2, a hairline, the large radius, elevated), and
    their options Menu items (the gray overlay under the pointer or the keyboard). */
-.spectrum :is(.mentions, .chans, .expertlist, .linkpick, .srcpop, .pcard, .ph .hmpop) {
+.spectrum :is(.mentions, .chans, .qnames, .expertlist, .linkpick, .srcpop, .pcard, .ph .hmpop) {
   color: var(--spectrum-neutral-content-color-default);
   background: var(--s2-popover);
   border: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
   border-radius: var(--spectrum-corner-radius-large-default);
   box-shadow: var(--s2-elevated);
 }
-.spectrum :is(.mentions, .chans, .expertlist, .linkpick) { padding: var(--spectrum-spacing-75); }
-.spectrum :is(.mentions li, .chans li, .expertlist button, .linkpick a, .linkpick button) {
+.spectrum :is(.mentions, .chans, .qnames, .expertlist, .linkpick) { padding: var(--spectrum-spacing-75); }
+.spectrum :is(.mentions li, .chans li, .qnames li, .expertlist button, .linkpick a, .linkpick button) {
   min-height: var(--s2-ctl);
   gap: var(--spectrum-text-to-visual-100);
   padding: var(--spectrum-spacing-75) var(--spectrum-component-edge-to-text-100);
@@ -2678,13 +2690,15 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
   background: none;
   font-size: var(--spectrum-font-size-100);
 }
-.spectrum :is(.mentions li.on, .chans li.on, .chans li[data-i]:hover, .expertlist button:hover, .expertlist button:focus-visible, .linkpick :is(a, button):hover, .linkpick :is(a, button):focus-visible) {
+.spectrum :is(.mentions li.on, .chans li.on, .chans li[data-i]:hover, .qnames li.on, .qnames li:hover, .expertlist button:hover, .expertlist button:focus-visible, .linkpick :is(a, button):hover, .linkpick :is(a, button):focus-visible) {
   color: var(--spectrum-neutral-content-color-hover);
   background: var(--s2-down);
 }
 .spectrum :is(.expertlist button, .linkpick a, .linkpick button):focus-visible { outline: var(--s2-focus); outline-offset: calc(var(--spectrum-focus-indicator-thickness) * -1); }
 .spectrum .chans li.none { color: var(--spectrum-neutral-subdued-content-color-default); }
-.spectrum :is(.mentions, .chans) .hint { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .qnames .nm mark { color: inherit; background: none; font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .find .qnames { cursor: default; }
+.spectrum :is(.mentions, .chans, .qnames) .hint { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .expertlist b { font-weight: var(--spectrum-medium-font-weight); color: var(--spectrum-neutral-content-color-default); }
 .spectrum .expertlist small { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
 /* The channel search of a new thread: a TextField over its list. */

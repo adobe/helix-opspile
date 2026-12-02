@@ -185,6 +185,12 @@ code and docs, is the decision model that labels threads and channels.
   `src/discordmd.js` build mdast, and `src/mdast.js` writes it. A platform's quirk goes into its
   module's tree; what every platform needs (spacing around bold, link form) into `src/mdast.js`.
 
+- **The search box's suggestions ask neither the Worker nor D1 as you type** (src/searchnames.js,
+  ui/searchnames.js; docs/ARCHITECTURE.md, "Search names"): every customer, channel and person is
+  in one JSON the cron writes to R2 hourly, which `GET /api/search/names` serves from there and
+  the page matches. A picked one searches with `in=` (src/searchentity.js), from indexes alone.
+  Keep both so: a new kind of name goes into the build, not into a query per keystroke.
+
 - **The search finds knowledge-base entries in D1, not in Artifacts:** `kb_concepts`
   (src/kbindex.js) has a row per concept and `CONTENT` a vector (`type: kb`), kept by every
   write (src/agent/kbwrite.js) and the cron; src/kbsearch.js answers `/api/search`'s `kb` from

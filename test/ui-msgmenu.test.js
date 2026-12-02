@@ -228,7 +228,7 @@ describe('a message\'s menu', () => {
 
   it('looks as the other floating menus do, its items as theirs', () => {
     assert.match(js, /el\.className = 'linkpick msgacts s2-float';/);
-    assert.match(css, /\.spectrum :is\(\.mentions li, \.chans li, \.expertlist button, \.linkpick a, \.linkpick button\) \{/);
+    assert.match(css, /\.spectrum :is\(\.mentions li, \.chans li, \.qnames li, \.expertlist button, \.linkpick a, \.linkpick button\) \{/);
     assert.match(css, /\.linkpick button \{ display: flex;[^}]*border: 0; background: none;/);
   });
 });

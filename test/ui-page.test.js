@@ -297,7 +297,7 @@ describe('inbox page', () => {
     // The popstate handler asks for the entry's search without writing the address, which still
     // has the thread gone back from (a second Back would reopen it instead of the list).
     const pop = html.slice(html.indexOf("window.addEventListener('popstate'"));
-    assert.match(pop.slice(0, pop.indexOf('\n  });')), /runSearch\(query, \{ asked: true \}\)/);
+    assert.match(pop.slice(0, pop.indexOf('\n  });')), /runSearch\(query, \{ asked: true, entity \}\)/);
     const run = html.slice(html.indexOf('async function runSearch'));
     assert.match(run.slice(0, run.indexOf('\n}')), /if \(!asked\) toUrl\(false\);/);
   });
@@ -549,6 +549,7 @@ describe('inbox page', () => {
       kbSection: () => '',
       preload: { observe() {}, unobserve() {} },
       cardGone: () => {},
+      searchedKind: () => null,
     });
     searchRows({
       querySelector(sel) { return sel === '.rows' ? list : head; },

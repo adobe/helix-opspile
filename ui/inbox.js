@@ -25,8 +25,12 @@ const state = {
   cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, composers: new Map(), attachments: new Map(), filtering: false,
   // The thread agents' latest turns, by inbox entry: { turn, latest, timer }.
   agents: new Map(),
-  // Search (GET /api/search): the query, its words, the answer, and which request is current.
-  search: { q: '', words: [], data: null, loading: false, error: null, seq: 0, kbAll: false },
+  // Search (GET /api/search): the query, its words, the answer, and which request is current;
+  // `entity`, the name picked among the search box's suggestions (`in=`, ui/searchnames.js), whose
+  // threads it is, `q` then being the name it shows.
+  search: {
+    q: '', words: [], data: null, loading: false, error: null, seq: 0, kbAll: false, entity: null,
+  },
   // The message a search hit opens the thread at: { key, id }.
   jump: null,
   // The message being edited in place: { id: '<thread>|<message id>', key, text, as }.
@@ -2245,7 +2249,7 @@ function statusMark(t, status) {
   const chips = behind.map((x) => `<span class="mi ${x.cls}" title="${esc(x.hint || x.say)}">${wf(x.icon)}</span>`).join('');
   return `<span class="mks"><span class="mk" role="img" aria-label="${esc(say)}"><span class="mi k s-${status}${t.unread ? ' ring' : ''}" title="${esc(front)}">${wf(KIND_ICON[k] || KIND_ICON.other, t.unread)}</span>${chips}</span></span>`;
 }
-const rowOpen = (t, hit, cls) => `<div class="t ${t.unread ? 'unread' : ''} ${state.open === t.thread ? 'sel' : ''} ${!hit && state.prevKeys && !state.prevKeys.has(t.thread) ? 'enter' : ''}${hit ? ' hit' : ''}${flags(t)}${cls}" data-thread="${esc(t.thread)}"${hit ? ` data-hit="1"${hit.snippet ? ` data-msg="${esc(hit.snippet.message)}"` : ''}` : ''}>`;
+const rowOpen = (t, hit, cls) => `<div class="t ${t.unread ? 'unread' : ''} ${state.open === t.thread ? 'sel' : ''} ${!hit && state.prevKeys && !state.prevKeys.has(t.thread) ? 'enter' : ''}${hit && !plainHit(hit) ? ' hit' : ''}${flags(t)}${cls}" data-thread="${esc(t.thread)}"${hit ? ` data-hit="1"${hit.snippet ? ` data-msg="${esc(hit.snippet.message)}"` : ''}` : ''}>`;
 
 /** One customer picked in the filters: every row is theirs, so the rows leave it out. */
 const oneCustomer = () => state.sel.customer?.size === 1;
@@ -2328,7 +2332,7 @@ function row(t, hit = null) {
   const mentions = m ? `<b class="men" title="${esc(isRequestKey(t.thread) ? youTitle(m, t) : only ? 'Unread mentions of you' : youTitle(m))}">${count ? ', ' : ''}${what}</b>` : '';
   // The latest reply: the inbox sends it (see `preview`). Not for a thread without replies (its
   // latest message is its title) or a search result (it shows the message that matched).
-  const p = replies && !hit ? preview(t) : null;
+  const p = replies && (!hit || plainHit(hit)) ? preview(t) : null;
   const said = p?.text ? `<span class="snip" title="${esc(`${p.who}: ${p.text}`)}">${p.who ? `${esc(p.who.split(' ')[0])}: ` : ''}${emojify(p.text)}</span>` : '';
   const cust = oneCustomer() ? '' : custChip(t, `${custIcon(t)}${esc(orgName(t))}`);
   return `${rowOpen(t, hit, oneCustomer() ? ' nocust' : '')}
@@ -2355,7 +2359,7 @@ const grouped = () => simple() && !searching();
  */
 function simpleRow(t, hit = null) {
   const n = youCount(t);
-  const p = !hit && Math.max(0, (t.messages || 1) - 1) ? preview(t) : null;
+  const p = (!hit || plainHit(hit)) && Math.max(0, (t.messages || 1) - 1) ? preview(t) : null;
   const said = p?.text ? `<span class="snip" title="${esc(`${p.who}: ${p.text}`)}">${p.who ? `${esc(p.who.split(' ')[0])}: ` : ''}${emojify(p.text)}</span>` : '<span class="snip"></span>';
   const cust = hit && !oneCustomer() ? custChip(t, esc(orgName(t))) : '';
   const dot = GROUPS.mark === 'dot' ? `<span class="you"${n ? ` title="${esc(youTitle(n))}"` : ''}></span>` : '';
@@ -2593,9 +2597,12 @@ function marked(text, words) {
   return String(text).split(new RegExp(`(${ws.join('|')})`, 'gi'))
     .map((part, i) => (i % 2 ? `<mark>${emojify(part)}</mark>` : emojify(part))).join('');
 }
+/** A picked name's result without a message of its own: drawn as the inbox draws its row. */
+const plainHit = (hit) => Boolean(hit && !hit.snippet && !hit.fact && ['org', 'channel', 'person', 'account'].includes(hit.matched?.[0]));
 const MATCHED = { title: 'Title', place: 'Channel or customer', fact: 'Facts', text: 'Words in a message', topic: 'About this' };
 /** A result's third line: the message that matched, else the fact, else why it matched. */
 function hitLine(hit) {
+  if (plainHit(hit)) return '';
   const words = state.search.words;
   if (hit.snippet) {
     const s = hit.snippet;
@@ -2664,14 +2671,16 @@ function searchSoon(q, wait = 250) {
  * Forward), which is then left as it is: the rest of the page is not yet what that entry says,
  * and writing it would put the thread you went back from into the entry you went back to.
  */
-async function runSearch(q, { asked = false } = {}) {
+async function runSearch(q, { asked = false, entity = null } = {}) {
   clearTimeout(searchTimer);
   const query = String(q || '').replace(/\s+/g, ' ').trim();
+  const picked = query ? entity || null : null;
   // The same question as the one on screen, or on its way, is not asked again.
-  if (query === state.search.q && (state.search.loading || (state.search.data?.scope === scopeKey() && !state.search.error))) return;
+  if (query === state.search.q && picked === state.search.entity && (state.search.loading || (state.search.data?.scope === scopeKey() && !state.search.error))) return;
   const seq = ++state.search.seq;
   if (query !== state.search.q) state.search.kbAll = false;
   state.search.q = query;
+  state.search.entity = picked;
   if ($('q') && $('q').value.trim() !== query) $('q').value = query;
   if (!asked) toUrl(false);
   if (!query) { Object.assign(state.search, { words: [], data: null, loading: false, error: null }); render(); return; }
@@ -2680,7 +2689,7 @@ async function runSearch(q, { asked = false } = {}) {
   render();
   try {
     const scope = scopeKey();
-    const data = await get(`/api/search?${personal() ? 'view=personal' : `team=${encodeURIComponent(state.team)}`}&q=${encodeURIComponent(query)}`);
+    const data = await get(`/api/search?${personal() ? 'view=personal' : `team=${encodeURIComponent(state.team)}`}&q=${encodeURIComponent(query)}${picked ? `&in=${encodeURIComponent(picked)}` : ''}`);
     if (seq !== state.search.seq) return;
     data.scope = scope;
     mergeProfiles(data.profiles);
@@ -2693,9 +2702,78 @@ async function runSearch(q, { asked = false } = {}) {
   render();
 }
 function clearSearch() {
+  closeNames();
   if ($('q')) $('q').value = '';
   runSearch('');
 }
+
+/*
+ * The search box's names (ui/searchnames.js): the customers, channels and people what is typed
+ * names, under the box at once, from the names the page asked for once. One picked (Enter, a
+ * click) searches for its threads (`in=`), from D1's indexes alone; Enter on nothing picked
+ * searches for the words, as before. While names are suggested the words wait for a longer pause
+ * (NAMED_WAIT), so that typing a name does not search for each of its beginnings.
+ */
+const NAMED_WAIT = 1000;
+const qnames = { data: null, list: [], i: -1, for: '' };
+const NAME_KIND = { org: 'Customer', channel: 'Channel', person: 'Adobe', account: 'Person' };
+/** What a picked name searches for, as the count of its results says it: "of ACME", "in #x". */
+const NAME_SAID = { org: 'of', channel: 'in', person: 'with', account: 'with' };
+function loadNames() {
+  return SearchNames.load(get).then((d) => { qnames.data = d; return d; });
+}
+/** Where a channel or a customer's person is, after its name: its customer (and Teams team). */
+function nameHint(n) {
+  const org = n.org && qnames.data?.orgs.get(n.org);
+  if (n.k === 'channel') return [org?.name, n.group, n.archived ? 'archived' : ''].filter(Boolean).join(', ');
+  return n.k === 'account' ? org?.name || '' : '';
+}
+/** What a name is: a customer (or partner, vendor…), a channel, one of Adobe's or a customer's person. */
+const nameKind = (n) => (n.k === 'org' ? ORG_TYPE[n.type] || NAME_KIND.org : NAME_KIND[n.k]);
+function nameIcon(n) {
+  if (n.k === 'org') return favImg(n.icon, { fallback: tile(n.name) }) || tile(n.name);
+  if (n.k === 'channel') return channelIcon({ source: n.src });
+  return avatar(n.name, null, 'ico round').replace(/ title="[^"]*"/, ' aria-hidden="true"');
+}
+function renderNames() {
+  const input = $('q');
+  const ul = $('q-names');
+  if (!input || !ul) return;
+  const open = qnames.list.length > 0;
+  ul.hidden = !open;
+  input.setAttribute('aria-expanded', String(open));
+  if (!open) { input.removeAttribute('aria-activedescendant'); return; }
+  const words = qnames.for.split(/\s+/).filter((w) => w.length > 1);
+  setHtml(ul, qnames.list.map((n, i) => `<li role="option" id="qn-${i}" data-i="${i}" class="${i === qnames.i ? 'on' : ''}" aria-selected="${i === qnames.i}">${nameIcon(n)}<span class="nm">${marked(n.name, words)}</span>${nameHint(n) ? `<span class="hint">${esc(nameHint(n))}</span>` : ''}<span class="tag">${esc(nameKind(n))}</span></li>`).join(''));
+  if (qnames.i >= 0) input.setAttribute('aria-activedescendant', `qn-${qnames.i}`);
+  else input.removeAttribute('aria-activedescendant');
+}
+/** Suggests the names `text` names; whether there are any (yet: they may still be on their way). */
+function suggestNames(text) {
+  qnames.for = text;
+  if (!qnames.data) {
+    loadNames().then(() => { if (qnames.data && qnames.for === text && document.activeElement === $('q')) suggestNames(text); });
+    return false;
+  }
+  qnames.list = text.trim() ? SearchNames.match(qnames.data, text, { scope: screenTeams() }) : [];
+  qnames.i = -1;
+  renderNames();
+  return qnames.list.length > 0;
+}
+function closeNames() {
+  if (!qnames.list.length) return;
+  qnames.list = [];
+  qnames.i = -1;
+  renderNames();
+}
+/** Searches for the threads of name `n`, its name in the box. */
+function pickName(n) {
+  closeNames();
+  if ($('q')) $('q').value = n.name;
+  runSearch(n.name, { entity: SearchNames.ref(n) });
+}
+/** The kind of name the search on screen is for, as NAME_KIND has them; null for words. */
+const searchedKind = () => (state.search.entity ? state.search.entity.slice(0, state.search.entity.indexOf(':')) : null);
 /** The results, as rows: built anew when they change, the rest kept. */
 function searchRows(box) {
   const { data, loading, error, q } = state.search;
@@ -2706,6 +2784,9 @@ function searchRows(box) {
   let said = 'Searching…';
   if (!loading && error) said = 'Search failed';
   else if (!loading && data) said = `${hits.length}${hits.length < all.length ? ` of ${all.length}` : ''} ${all.length === 1 ? 'result' : 'results'}`;
+  // A name's: "12 threads of ACME".
+  const kind = searchedKind();
+  if (kind && !loading && !error && data) said = `${hits.length}${hits.length < all.length ? ` of ${all.length}` : ''} ${all.length === 1 ? 'thread' : 'threads'} ${NAME_SAID[kind] || 'of'} ${q}`;
   const kb = data?.kb || [];
   // And the knowledge bases' entries (kbSection), above them.
   if (!loading && kb.length) said += `, ${kb.length} ${kb.length === 1 ? 'entry' : 'entries'}`;
@@ -2734,6 +2815,10 @@ function searchRows(box) {
     if (loading && !data) return '<div class="empty">Searching…</div>';
     if (error) return `<div class="empty">${esc(error)}</div>`;
     if (all.length) return `<div class="empty">${all.length} ${all.length === 1 ? 'result is' : 'results are'} hidden by the filters. <button class="linkish" data-unfilter>Show all</button></div>`;
+    if (data && kind) {
+      const org = kind === 'org' ? state.search.entity.slice(4) : null;
+      return `<div class="empty">No threads ${NAME_SAID[kind] || 'of'} ${esc(q)} in this inbox.${org ? ` <a class="linkish" href="/inbox/admin?tab=orgs&amp;org=${encodeURIComponent(org)}">Open ${esc(q)} in Customers</a>` : ''}</div>`;
+    }
     return data ? `<div class="empty">${kb.length ? 'No threads' : 'Nothing'} found for “${esc(q)}”.</div>` : '';
   };
   const empty = nodes.length ? '' : emptyHtml();
@@ -3104,17 +3189,49 @@ const LOUPE = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="c
 /** The list's heading, made once: the search box (kept, as you type in it), then the controls. */
 function listHead(box) {
   if (box.querySelector('.rows')) return;
-  box.innerHTML = `<div class="count"><label class="find">${LOUPE}<input id="q" type="search" aria-label="Search threads on Slack, Teams and Discord" aria-keyshortcuts="/" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd>/</kbd></label><div class="ctl"></div></div><div class="rows"></div>`;
+  box.innerHTML = `<div class="count"><label class="find">${LOUPE}<input id="q" type="search" role="combobox" aria-autocomplete="list" aria-controls="q-names" aria-expanded="false" aria-label="Search threads on Slack, Teams and Discord" aria-keyshortcuts="/" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd>/</kbd><ul class="qnames s2-float" id="q-names" role="listbox" aria-label="Customers, channels and people" hidden></ul></label><div class="ctl"></div></div><div class="rows"></div>`;
   // How tall the heading is, for what sticks under it (the customers' headings, GROUPS.sticky).
   const head = box.querySelector('.count');
   new ResizeObserver(() => box.style.setProperty('--list-head', `${head.offsetHeight}px`)).observe(head);
   const input = $('q');
   input.value = state.search.q;
-  input.addEventListener('input', () => searchSoon(input.value));
+  input.addEventListener('input', () => searchSoon(input.value, suggestNames(input.value) ? NAMED_WAIT : 250));
+  // The names are asked for when the box is first used; its text, unless a name's, suggests them.
+  input.addEventListener('focus', () => { if (state.search.entity || !input.value.trim()) loadNames(); else suggestNames(input.value); });
+  input.addEventListener('blur', closeNames);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); runSearch(input.value); }
-    if (e.key === 'Escape') { e.preventDefault(); if (input.value || searching()) clearSearch(); else input.blur(); }
+    const n = qnames.list.length;
+    if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey) {
+      // Through the names, and back to what is typed past either end.
+      e.preventDefault();
+      if (e.key === 'ArrowDown') qnames.i = qnames.i + 1 < n ? qnames.i + 1 : -1;
+      else qnames.i = qnames.i < 0 ? n - 1 : qnames.i - 1;
+      renderNames();
+      $(`qn-${qnames.i}`)?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      if (n && qnames.i >= 0) pickName(qnames.list[qnames.i]);
+      else {
+        closeNames();
+        runSearch(input.value, { entity: input.value.trim() === state.search.q ? state.search.entity : null });
+      }
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (n) closeNames();
+      else if (input.value || searching()) clearSearch();
+      else input.blur();
+    }
     if (e.key === 'ArrowDown' && !e.altKey && state.order.length) { e.preventDefault(); input.blur(); (searching() ? openHit : openThread)(state.order[0]); }
+  });
+  const list = $('q-names');
+  // A press keeps the focus in the box, so the list is still there for the click.
+  list.addEventListener('mousedown', (e) => e.preventDefault());
+  list.addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (li) { e.preventDefault(); pickName(qnames.list[Number(li.dataset.i)]); }
   });
 }
 /** Teams that still have unread threads: fewest members first, the admin team last. */
@@ -11247,6 +11364,7 @@ function toUrl(push = true, entry = null) {
   if (mentionsOn()) q.set('mentions', '1');
   if (state.as) q.set('as', String(state.as));
   if (state.search.q) q.set('q', state.search.q);
+  if (state.search.q && state.search.entity) q.set('in', state.search.entity);
   const url = `${location.pathname}?${q}`;
   if (url !== `${location.pathname}${location.search}`) history[push ? 'pushState' : 'replaceState'](entry, '', url);
 }
@@ -11287,7 +11405,7 @@ function fromUrl() {
   setUnread(q.get('unread') === '1');
   state.as = Number(q.get('as')) || null;
   return {
-    open: q.get('t'), msg: q.get('m'), compose: q.get('compose') === '1' && !state.as, q: q.get('q') || '',
+    open: q.get('t'), msg: q.get('m'), compose: q.get('compose') === '1' && !state.as, q: q.get('q') || '', entity: (q.get('q') && q.get('in')) || null,
   };
 }
 
@@ -12223,7 +12341,7 @@ async function switchView(slug, { allKinds: every = false } = {}) {
   emptyPane();
   toUrl(); await loadInbox(); connect();
   // The search goes on in the other view.
-  if (searching()) { state.search.data = null; const q = state.search.q; state.search.q = ''; runSearch(q); }
+  if (searching()) { state.search.data = null; const { q, entity } = state.search; state.search.q = ''; runSearch(q, { entity }); }
 }
 
 async function start() {
@@ -12245,6 +12363,7 @@ async function start() {
   if (q.get('connect_error')) toast(`Could not connect: ${q.get('connect_error')}`);
   const initial = fromUrl();
   state.search.q = initial.q;
+  state.search.entity = initial.entity;
   // The thread the URL opens is open from the start: settling the URL keeps it, and opening it
   // adds no history entry (Back from here leaves the inbox, to where it came from).
   state.open = initial.open || null;
@@ -12464,12 +12583,12 @@ async function start() {
     // The filters of the view on screen are its own, whichever view the address goes to.
     keepFilters(scope);
     const {
-      open, msg, compose, q: query,
+      open, msg, compose, q: query, entity,
     } = fromUrl();
     if (!compose) Object.assign(state, { compose: null, awaiting: null });
     renderUser();
     if (scope !== scopeKey()) { state.prevKeys = null; state.cache.clear(); state.search.data = null; await loadInbox(); connect(); }
-    if (query !== state.search.q || !state.search.data) runSearch(query, { asked: true });
+    if (query !== state.search.q || entity !== state.search.entity || !state.search.data) runSearch(query, { asked: true, entity });
     render();
     if (compose) { if (!state.compose) openCompose({ push: false }); } else if (open && msg) openMessage(open, msg, { linked: true }); else if (open && open !== state.open) openThread(open); else if (!open) { state.expertsOpen = null; state.open = null; }
     syncReading();
@@ -12534,7 +12653,7 @@ async function start() {
   });
   Follow.on(followChanged);
   // A search in the address is asked for alongside the inbox.
-  if (initial.q) runSearch(initial.q);
+  if (initial.q) runSearch(initial.q, { entity: initial.entity });
   await loadInbox(early);
   loadOwnEmoji();
   if (initial.compose) openCompose({ push: false });

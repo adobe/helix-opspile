@@ -1155,6 +1155,120 @@ function search(team, q, personal = false) {
 }
 
 /**
+ * GET /api/search/names, made up from the fake threads as src/searchnames.js builds them from D1:
+ * their customers, channels, Adobe's people and the customers' people, with their inboxes.
+ */
+function searchNamesOf() {
+  const teams = store.teams.map((t) => t.slug).sort();
+  const names = new Map();
+  const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const add = (key, base, r) => {
+    const n = names.get(key) || {
+      ...base, n: 0, at: null, teams: new Set(),
+    };
+    n.teams.add(teams.indexOf(r.team));
+    n.n += r.kind === 'channel' && r.last_at >= since ? 1 : 0;
+    n.at = !n.at || r.last_at > n.at ? r.last_at : n.at;
+    names.set(key, n);
+  };
+  const everyone = [...store.people.values()];
+  const posters = (e, r) => {
+    for (const m of e.messages) {
+      const p = m.author?.kind === 'person' && everyone.find((x) => x.name === m.author.name);
+      const account = p && `${r.source}:${r.tenant}:${p.key}`;
+      if (p && p.staff) {
+        add(`person:${p.id}`, { k: 'person', id: String(p.id), name: p.name }, r);
+      } else if (p) {
+        add(`account:${account}`, {
+          k: 'account', id: account, name: p.name, src: r.source, ...(p.org ? { org: p.org } : {}),
+        }, r);
+      }
+    }
+  };
+  for (const e of store.threads.values()) {
+    const r = e.row;
+    if (r.kind !== 'ignore') {
+      if (r.org && r.org !== '_unassigned') {
+        add(`org:${r.org}`, {
+          k: 'org', id: r.org, name: ORG_NAMES[r.org] || r.org, type: ORG_TYPES[r.org] || 'customer',
+        }, r);
+      }
+      const channel = `${r.source}:${r.tenant}:${r.channel_id}`;
+      add(`channel:${channel}`, {
+        k: 'channel',
+        id: channel,
+        name: r.channel_name || r.channel_id,
+        src: r.source,
+        ...(r.org ? { org: r.org } : {}),
+      }, r);
+      posters(e, r);
+    }
+  }
+  return {
+    v: 1,
+    at: new Date().toISOString(),
+    teams,
+    names: [...names.values()].map((n) => ({
+      ...n, at: n.at && n.at.slice(0, 10), teams: [...n.teams].filter((i) => i >= 0).sort(),
+    })),
+  };
+}
+
+/**
+ * GET /api/search with `in=`, made up as src/searchentity.js finds them: the threads of a
+ * customer, a channel, or a person's (by the name of their posts), latest first.
+ */
+function searchEntity(team, q, entity, personal = false) {
+  const at = String(entity).indexOf(':');
+  const kind = String(entity).slice(0, at);
+  const id = String(entity).slice(at + 1);
+  const person = kind === 'person' ? store.people.get(Number(id))
+    : kind === 'account' && [...store.people.values()].find((p) => id.endsWith(`:${p.key}`));
+  const channels = myChannels();
+  const said = new Map();
+  const inView = (r) => r.kind !== 'ignore'
+    && (personal ? channels.has(`${r.source}:${r.channel_id}`) : r.team === team);
+  const has = (e) => {
+    const r = e.row;
+    if (kind === 'org') {
+      return r.org === id;
+    }
+    if (kind === 'channel') {
+      return `${r.source}:${r.tenant}:${r.channel_id}` === id;
+    }
+    const theirs = e.messages.filter((m) => person && m.author?.name === person.name);
+    said.set(r.thread, theirs[theirs.length - 1]);
+    return theirs.length > 0;
+  };
+  const rows = [...store.threads.values()].filter((e) => inView(e.row) && has(e))
+    .map((e) => e.row).sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
+  const hits = [...new Map(rows.map((r) => [r.logical_thread || r.thread, r])).entries()]
+    .map(([key, r], i) => {
+      const m = said.get(r.thread);
+      return {
+        thread: key,
+        score: 1 - i / (rows.length + 1),
+        matched: [kind],
+        ...(m && m.body ? {
+          snippet: {
+            message: `${r.thread}|${m.id}`, author: null, at: m.at, text: snippet(m.body, []),
+          },
+        } : {}),
+      };
+    });
+  const view = inbox(team, null, personal, new Set(hits.map((h) => h.thread)));
+  const shown = new Set(view.threads.map((t) => t.thread));
+  return {
+    ...view,
+    q,
+    words: [],
+    entity,
+    hits: hits.filter((h) => shown.has(h.thread)).slice(0, 30),
+    kb: [],
+  };
+}
+
+/**
  * GET /api/search's `kb`, made up: the concepts of the fake knowledge bases of `teams` and of
  * the customers of their threads with every word somewhere, as src/kbsearch.js finds them by
  * their words (the preview has no vectors).
@@ -2180,6 +2294,16 @@ async function api(req, res, url) {
       return json(res, { error: 'not a member of this team' }, 403);
     }
     return json(res, inbox(team, url.searchParams.get('before'), false, null, url.searchParams.get('limit')));
+  }
+  if (url.pathname === '/api/search/names') {
+    return json(res, searchNamesOf());
+  }
+  if (url.pathname === '/api/search' && url.searchParams.get('in')) {
+    const personal = url.searchParams.get('view') === 'personal';
+    if (!personal && !inTeam(team)) {
+      return json(res, { error: 'not a member of this team' }, 403);
+    }
+    return json(res, searchEntity(team, url.searchParams.get('q'), url.searchParams.get('in'), personal));
   }
   if (url.pathname === '/api/search' && url.searchParams.get('view') === 'personal') {
     const mine = store.teams.filter((t) => t.members.includes(ME)).map((t) => t.slug);
