@@ -288,6 +288,22 @@ describe('posting with files', () => {
   const allowBot = (e) => e.DB.sqlite.prepare(`INSERT INTO agent_tool_switches (tool, scope, target,
     enabled, changed_at) VALUES ('post_message', 'team', 'helix', 1, '2026-10-21T10:00:00Z')`).run();
 
+  it('says nobody knows when Slack fails on its side as it shares the files, and keeps the key', async () => {
+    const e = env();
+    await connect(e, 'slack', 'xoxp-ada', 'chat:write,reactions:write,files:write');
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).endsWith('/files.completeUploadExternal')
+      ? (calls.push({ url: String(url), init }), new Response('<html>gateway</html>', { status: 504 }))
+      : inner(url, init));
+    const body = { thread: SLACK, text: 'See this', key: 'k1' };
+    const res = await send(e, '/api/post', body, [file('shot.png', 'image/png')]);
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: 'Slack: http_504', unknown: true });
+    const again = await send(e, '/api/post', body, [file('shot.png', 'image/png')]);
+    assert.equal(again.status, 409);
+    assert.equal(calls.filter((c) => c.url.endsWith('/files.completeUploadExternal')).length, 1);
+  });
+
   it('uploads to Slack as the person and shares the files in the thread with the text', async () => {
     const e = env();
     await connect(e, 'slack', 'xoxp-ada', 'chat:write,reactions:write,files:write');

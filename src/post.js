@@ -11,7 +11,7 @@
  */
 
 import {
-  FILES_SCOPE, checkFiles, hasScope, personRule, slackUpload, teamsAttachments,
+  FILES_SCOPE, checkFiles, hasScope, personRule, slackUnsure, slackUpload, teamsAttachments,
 } from './attach.js';
 import {
   CHANNEL_PEOPLE, kept, keptAccounts, placeArgs,
@@ -1365,7 +1365,8 @@ export async function post(env, me, request, inTeam, files = [], {
     if (files.length) {
       if (data.error) {
         const connect = SLACK_RECONNECT.includes(data.error) ? account : undefined;
-        return json({ error: `Slack: ${data.error}`, connect }, 502);
+        // An answer that says nothing: the files may be in the thread (src/postkeys.js).
+        return json({ error: `Slack: ${data.error}`, connect, unknown: data.unknown }, 502);
       }
       // Slack names the files, not the message, which arrives through the events.
       return json({
@@ -1375,7 +1376,10 @@ export async function post(env, me, request, inTeam, files = [], {
     if (!data.ok) {
       const reconnect = SLACK_RECONNECT.includes(data.error);
       return json({
-        error: `Slack: ${data.error || data.status}`, connect: reconnect ? account : undefined,
+        error: `Slack: ${data.error || data.status}`,
+        connect: reconnect ? account : undefined,
+        // Slack failing on its side: nobody can say whether it took the post (`slackUnsure`).
+        unknown: slackUnsure(data) || undefined,
       }, 502);
     }
     return json({

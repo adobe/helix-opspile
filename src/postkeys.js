@@ -85,6 +85,22 @@ export async function settlePost(env, me, key, res) {
   }
 }
 
+/**
+ * Posts under `key` (POST /api/post and /api/post/app): claims it, posts with `send` (`post` or
+ * `postApp`, src/post.js and src/postapp.js) if the claim is new, and records how it ended.
+ * Resolves to `{ res, again }`: the answer, and whether it is a retry's (the first answer again,
+ * or 409 nobody knows), which posted nothing. docs/models/ReplySend.tla is its model.
+ */
+export async function sendKeyed(env, me, key, send) {
+  const again = await claimPost(env, me, key);
+  if (again) {
+    return { res: again, again: true };
+  }
+  const res = await send();
+  await settlePost(env, me, key, res);
+  return { res, again: false };
+}
+
 /** Cron: a retry comes within minutes, and these are of no use after a day. */
 export async function prunePostKeys(env, now = new Date()) {
   const before = new Date(now.getTime() - POST_KEY_HOURS * 3600 * 1000).toISOString();
