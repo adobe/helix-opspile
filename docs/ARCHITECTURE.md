@@ -4172,7 +4172,20 @@ Cloudflare account; a named entrypoint answers no HTTP, so no secret is shared:
   confirmations under it; the asker confirms if they are a member of the workspace, an admin
   otherwise.
 
-Nobody is added until it is approved, and the prompt says not to tell anyone otherwise.
+People to add are named by the mail address the thread writes, or, as customers mostly do, by
+mentioning them (`@Name` picked on the platform), often a guest of the workspace who is nobody of
+opspile's: `users` gives their user ids, and the request goes only if the message that asked
+mentions each, as it was sent (`mentionIds` in `src/agent/rawmessage.js` reads pile 1 with the
+normalizer: pile 2 keeps names, and D1's `mentions` the accounts of people only). On Slack they go
+to the relay as `<@…>`, which it handles as it does a member's request; on Teams as the address the
+platform has for the account. The agent learns those ids where it is told that a message mentions
+someone who is not in the channel (`mentionedOutside` in `src/agent/members.js`, which reads the
+same mentions): "D Fieuw (user id U…)".
+
+Nobody is added until it is approved, and the prompt says not to tell anyone otherwise. A
+colleague who says they will add someone has not: the prompt has the agent look again with
+`find_member` and file it once nothing shows it done, and the day-later wrap-up asks it to check
+what anyone said they would do.
 
 **`web_search`.** The agent has a computer, with a browser in an image that has one, but
 nothing that finds a page it has no address for. With this tool it searches the public web

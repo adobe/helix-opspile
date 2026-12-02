@@ -82,10 +82,10 @@ describe('who is in a channel, for the agent', () => {
     const out = await mentionedOutside(e, ENTRY, [{ id: '100' }], { now: NOW, graph: g });
     assert.equal(g.calls, 1);
     assert.deepEqual(out, {
-      names: ['Bo Diddley'], at: new Date(NOW).toISOString(), place: 'Teams team',
+      names: ['Bo Diddley'], people: [{ name: 'Bo Diddley', userId: 'U-BO' }], at: new Date(NOW).toISOString(), place: 'Teams team',
     });
     const text = deliveryText({}, [{ id: '100', at: RECENT, body: 'hi' }], new Map(), { first: false, outside: out });
-    assert.match(text, /Mentioned above but not a member of this Teams team \(members listed [^)]+\): Bo Diddley\.$/);
+    assert.match(text, /Mentioned above but not a member of this Teams team \(members listed [^)]+\): Bo Diddley \(user id U-BO\)\.$/);
   });
 
   it('does not call out someone added since the list was made', async () => {

@@ -12,6 +12,8 @@
 
 import { target as replyTarget } from '../post.js';
 import { firstApp } from '../slackapps.js';
+import { entryMessages } from './deliver.js';
+import { mentionIds } from './rawmessage.js';
 
 /**
  * A thread agent's `request_membership` tool: it asks the admins to add people to the thread's
@@ -112,21 +114,67 @@ async function latestIds(env, t, key, threads) {
   return (results || []).map((r) => r.id);
 }
 
-/** The addresses given, lower case and once each, or `{ error }`. */
-function addresses(emails) {
+/**
+ * The addresses given, lower case and once each, or `{ error }`. None is an error unless the
+ * people are named otherwise too (`others`, by user id).
+ */
+function addresses(emails, others = 0) {
   const list = [...new Set([].concat(emails || []).map((e) => String(e).trim().toLowerCase())
     .filter(Boolean))];
-  if (!list.length) {
-    return { error: 'give the email address of each person' };
+  if (!list.length && !others) {
+    return { error: 'give the email address of each person, or the user id of each one the message that asked mentions' };
   }
   const bad = list.filter((e) => !EMAIL.test(e));
   if (bad.length) {
     return { error: `not an email address: ${bad.join(', ')}` };
   }
-  if (list.length > MAX_PEOPLE) {
+  if (list.length + others > MAX_PEOPLE) {
     return { error: `at most ${MAX_PEOPLE} people at a time` };
   }
   return { list };
+}
+
+/**
+ * The accounts message `id` of the agent's entry `key` mentions (`@Name` picked on the
+ * platform), as it was sent: `[{ userId, name, email }]`, people only. A customer's guest is
+ * in none of opspile's people, and mentioned only so, often.
+ */
+async function mentionedIn(env, t, key, id) {
+  const entry = await entryMessages(env, key);
+  const m = entry && entry.messages.find((x) => String(x.id) === String(id));
+  const ids = m ? await mentionIds(env, m) : [];
+  if (!ids.length) {
+    return [];
+  }
+  const { results } = await env.DB.prepare(`SELECT i.user_id, i.kind, COALESCE(p.name, i.name) AS name,
+      COALESCE(i.email, p.email) AS email
+    FROM identities i LEFT JOIN people p ON p.id = i.person
+    WHERE i.source = ? AND i.tenant = ? AND i.user_id IN (SELECT value FROM json_each(?))`)
+    .bind(t.source, t.tenant, JSON.stringify(ids)).all();
+  // People only: a bot (a Slack bot user's `U…` id is a row of kind `bot`), or an account the
+  // normalizer could not look up, is nobody to add.
+  return (results || []).filter((r) => r.kind === 'person').map((r) => ({
+    userId: r.user_id, name: r.name || null, email: r.email || null,
+  }));
+}
+
+/**
+ * The people of `users` (user ids) whom message `id` mentions, or `{ error }`: a request names
+ * only who the message that asked names.
+ */
+async function mentionedPeople(env, t, key, id, users) {
+  const mentioned = await mentionedIn(env, t, key, id);
+  const by = new Map(mentioned.map((a) => [a.userId, a]));
+  const bad = users.filter((u) => !by.has(u));
+  if (bad.length) {
+    const people = [...by.values()].map((a) => `${a.name || 'someone'} (user id ${a.userId})`);
+    return {
+      error: `message ${id} does not mention ${bad.join(', ')}${people.length
+        ? `; it mentions ${people.join(', ')}`
+        : ': it mentions nobody, so give each person\'s email address as the thread writes it'}`,
+    };
+  }
+  return { people: users.map((u) => by.get(u)) };
 }
 
 /** On Teams: admin-bot files it, through teams-admin-agent's entrypoint. */
@@ -160,12 +208,14 @@ async function onTeams(env, t, {
 
 /** On Slack: a post in #general for AEM Ops Automation, which the relay then handles. */
 async function onSlack(env, t, {
-  action, emails, asker, permalink,
+  action, emails, users = [], asker, permalink,
 }) {
   const verb = action === 'remove' ? 'remove' : 'add';
   const where = action === 'remove' ? 'from' : 'to';
-  // Only the relay's bot is mentioned: the relay reads every other <@…> as a person to add.
-  const text = `<@${env.MEMBERSHIP_SLACK_BOT}> please ${verb} ${emails.join(', ')} ${where} <#${t.channel_id}>,`
+  // Only the relay's bot and the people to add are mentioned: the relay reads every other <@…>
+  // as a person to add too.
+  const people = [...users.map((u) => `<@${u}>`), ...emails].join(', ');
+  const text = `<@${env.MEMBERSHIP_SLACK_BOT}> please ${verb} ${people} ${where} <#${t.channel_id}>,`
     + ` for ${plain(asker.name || 'someone in the thread')}`
     + `${permalink ? ` (<${permalink}|asked here>)` : ''}. Posted by the opspile agent.`;
   const res = await fetch('https://slack.com/api/chat.postMessage', {
@@ -213,12 +263,15 @@ async function onSlack(env, t, {
 
 /**
  * Asks for people to be added to the channel of inbox entry `target` (the agent's), or removed:
- * `args` is `{ action, emails, message }`, `message` the id of the message of the thread that
- * asked. Resolves to what the platform's admin bot made of it, or `{ error }`.
+ * `args` is `{ action, emails, users, message }`, `message` the id of the message of the thread
+ * that asked, `users` the user ids of people it mentions (on the platform: a customer's guest is
+ * often only named so). Resolves to what the platform's admin bot made of it, or `{ error }`.
  */
 export async function requestMembership(env, target, args) {
   const action = args.action === 'remove' ? 'remove' : 'add';
-  const people = addresses(args.emails);
+  const users = [...new Set([].concat(args.users || []).map((u) => String(u).trim())
+    .filter(Boolean))];
+  const people = addresses(args.emails, users.length);
   if (people.error) {
     return people;
   }
@@ -242,14 +295,32 @@ export async function requestMembership(env, target, args) {
       error: `${id ? `no message ${id} is in your thread` : 'no message was given'}: give the id of the message in your thread that asked for it, as read_thread shows it after "message"${latest.length ? ` (its latest: ${latest.join(', ')})` : ''}`,
     };
   }
-  const message = `${asker.name || 'Someone'} asked in the thread: ${action} ${people.list.join(', ')}`;
+  const named = users.length
+    ? await mentionedPeople(env, t, target.key, id, users) : { people: [] };
+  if (named.error) {
+    return named;
+  }
+  let emails = people.list;
+  if (t.source !== 'slack') {
+    // admin-bot takes addresses only: a mentioned account's, as the platform has it.
+    const none = named.people.filter((p) => !p.email);
+    if (none.length) {
+      return { error: `the inbox has no email address of ${none.map((p) => p.name || p.userId).join(', ')}: give it as the thread writes it` };
+    }
+    emails = [...new Set([...emails, ...named.people.map((p) => p.email.toLowerCase())])];
+  }
+  const message = `${asker.name || 'Someone'} asked in the thread: ${action} ${emails.join(', ')}`;
   try {
     return t.source === 'teams'
       ? await onTeams(env, t, {
-        action, emails: people.list, asker, message,
+        action, emails, asker, message,
       })
       : await onSlack(env, t, {
-        action, emails: people.list, asker, permalink: target.permalink,
+        action,
+        emails,
+        users: named.people.map((p) => p.userId),
+        asker,
+        permalink: target.permalink,
       });
   } catch (e) {
     return { error: e.message, unknown: true };

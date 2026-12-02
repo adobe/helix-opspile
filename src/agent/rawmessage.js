@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { normalize } from '../normalize.js';
+
 /**
  * A message as its platform sent it, for an agent's `raw_message` tool: what the markdown of
  * pile 2 cannot show (colours, highlights, cards, embeds) is in pile 1. Only what the message
@@ -83,11 +85,8 @@ export function rawText(parts) {
 const received = (obj) => String((obj.customMetadata && obj.customMetadata.receivedAt)
   || (obj.uploaded && new Date(obj.uploaded).toISOString()) || '');
 
-/**
- * The newest stored version of message `m` (a pile-2 message, its `raw` the pile-1 keys), as
- * its platform sent it: `{ text, versions }`, or `{ error }`.
- */
-export async function readRawMessage(env, m) {
+/** The newest stored version of message `m`: `{ key, payload, meta, versions }`, or `{ error }`. */
+async function newest(env, m) {
   const keys = [].concat(m.raw || []).filter(Boolean).slice(-MAX_VERSIONS);
   if (!keys.length || !env.RAW) {
     return { error: 'opspile kept no copy of it as it was sent' };
@@ -108,5 +107,38 @@ export async function readRawMessage(env, m) {
   } catch {
     return { error: 'its copy as it was sent cannot be read' };
   }
-  return { text: rawText(rawParts(key, payload)), versions: objects.length };
+  return {
+    key, payload, meta: obj.customMetadata || {}, versions: objects.length,
+  };
+}
+
+/**
+ * The newest stored version of message `m` (a pile-2 message, its `raw` the pile-1 keys), as
+ * its platform sent it: `{ text, versions }`, or `{ error }`.
+ */
+export async function readRawMessage(env, m) {
+  const r = await newest(env, m);
+  if (r.error) {
+    return r;
+  }
+  return { text: rawText(rawParts(r.key, r.payload)), versions: r.versions };
+}
+
+/**
+ * The platform accounts message `m` mentions (`@Name` picked there), by user id, as the
+ * normalizer reads them from its newest version as sent: a quote's are not its own. Pile 2 keeps
+ * the names only, and D1's `mentions` only the accounts of people opspile knows, so a customer's
+ * guest is found here only. `[]` when it mentions nobody, or its copy cannot be read.
+ */
+export async function mentionIds(env, m) {
+  const r = await newest(env, m);
+  if (r.error) {
+    return [];
+  }
+  try {
+    const n = normalize(r.key, r.payload, r.meta);
+    return [...new Set((n && n.message && n.message.mentionIds) || [])].map(String);
+  } catch {
+    return [];
+  }
 }

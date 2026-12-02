@@ -78,6 +78,12 @@ const USERS = {
   U2: {
     id: 'U2', real_name: 'Cy', profile: { email: 'cy@customer.example' }, team_id: 'T9',
   },
+  U3: {
+    id: 'U3', real_name: 'Dee Guest', profile: { email: 'dee@customer.example' }, team_id: 'T1', is_restricted: true,
+  },
+  UBOT: {
+    id: 'UBOT', real_name: 'Some App', is_bot: true, profile: {}, team_id: 'T1',
+  },
 };
 const THREAD = 'slack:E1:C1:1792584000.000100';
 
@@ -275,9 +281,39 @@ describe('thread agents', () => {
     e.DB.sqlite.prepare('UPDATE channels SET members_at = ?').run(listed);
     member('U2');
     assert.deepEqual(await mentionedOutside(e, entry, entry.messages), {
-      names: ['Ada Staff'], at: listed, place: 'channel',
+      names: ['Ada Staff'], people: [{ name: 'Ada Staff', userId: 'U1' }], at: listed, place: 'channel',
     });
     member('U1');
+    assert.equal(await mentionedOutside(e, entry, entry.messages), null);
+  });
+
+  it('are told about a mention of an account that is nobody of the inbox\'s, with its user id', async () => {
+    const e = env({ AI: clef });
+    await quiet(() => ingest(e, [
+      MESSAGES[0],
+      {
+        user: 'U2', ts: '1792584060.000200', thread_ts: '1792584000.000100', text: 'also can someone add <@U3> to this channel? cc <@UBOT>',
+      },
+    ]));
+    // A customer's guest: no person of the inbox's, so D1 has no mention of them. The bot user
+    // mentioned is nobody to call out.
+    assert.deepEqual(e.DB.rows('SELECT * FROM mentions'), []);
+    const entry = await entryMessages(e, THREAD);
+    const listed = new Date().toISOString();
+    e.DB.sqlite.prepare('UPDATE channels SET members_at = ?').run(listed);
+    const member = (id) => e.DB.sqlite.prepare(`INSERT INTO channel_members
+      (source, tenant, channel_id, user_id) VALUES ('slack', 'E1', 'C1', ?)`).run(id);
+    member('U1');
+    member('U2');
+    const outside = await mentionedOutside(e, entry, entry.messages);
+    assert.deepEqual(outside, {
+      names: ['Dee Guest'], people: [{ name: 'Dee Guest', userId: 'U3' }], at: listed, place: 'channel',
+    });
+    assert.match(
+      deliveryText(entry, entry.messages.slice(1), new Map(), { first: false, outside }),
+      /Mentioned above but not a member of this channel \(members listed [^)]+\): Dee Guest \(user id U3\)\.$/,
+    );
+    member('U3');
     assert.equal(await mentionedOutside(e, entry, entry.messages), null);
   });
 

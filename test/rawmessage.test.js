@@ -12,7 +12,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { rawParts, rawText, readRawMessage } from '../src/agent/rawmessage.js';
+import {
+  mentionIds, rawParts, rawText, readRawMessage,
+} from '../src/agent/rawmessage.js';
 import { formatMessage } from '../src/agent/deliver.js';
 import { fakeBucket } from './fakes.js';
 
@@ -66,6 +68,30 @@ describe('raw_message', () => {
     assert.deepEqual(res, { text: 'body (text):\nnew', versions: 2 });
     assert.match((await readRawMessage({ RAW }, { raw: [] })).error, /no copy/);
     assert.match((await readRawMessage({ RAW }, { raw: ['teams/gone.json'] })).error, /gone/);
+  });
+
+  it('reads who a message mentions as sent: on Slack, on Teams, and none of a copy that is gone', async () => {
+    const RAW = fakeBucket();
+    const slack = 'slack/E/C/2026/11/16/1.1-Ev.json';
+    await RAW.put(slack, JSON.stringify({
+      enterprise_id: 'E',
+      event: {
+        type: 'message', channel: 'C', user: 'U1', ts: '1.1', text: 'add <@U3> and <@U3|dee>, not <!here>',
+      },
+    }));
+    const teams = `${TEAMS}/1-1.json`;
+    await RAW.put(teams, JSON.stringify({
+      id: '1',
+      createdDateTime: '2026-11-16T10:00:00Z',
+      from: { user: { id: 'u-1', displayName: 'Cy' } },
+      body: { contentType: 'html', content: '<at id="0">Dee</at> please' },
+      mentions: [{ id: 0, mentionText: 'Dee', mentioned: { user: { id: 'aad-dee', displayName: 'Dee' } } }],
+      channelIdentity: { teamId: 'G', channelId: '19:c@thread.tacv2' },
+    }));
+    assert.deepEqual(await mentionIds({ RAW }, { raw: [slack] }), ['U3']);
+    assert.deepEqual(await mentionIds({ RAW }, { raw: [teams] }), ['aad-dee']);
+    assert.deepEqual(await mentionIds({ RAW }, { raw: ['slack/gone.json'] }), []);
+    assert.deepEqual(await mentionIds({}, { raw: [slack] }), []);
   });
 
   it('is named under a message whose markdown dropped what Teams showed', () => {

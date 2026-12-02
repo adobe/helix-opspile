@@ -135,8 +135,11 @@ export function deliveryText(entry, fresh, verdicts, { first, outside, related =
   const lead = first
     ? `You have been assigned this thread. Here it is so far (${fresh.length} message${fresh.length === 1 ? '' : 's'}${skipped ? `, ${skipped} in the middle left out; use read_thread for all` : ''}):`
     : `New message${fresh.length === 1 ? '' : 's'} in the thread:`;
+  const who = outside && (outside.people
+    ? outside.people.map((p) => (p.userId ? `${p.name} (user id ${p.userId})` : p.name))
+    : outside.names);
   const out = outside
-    ? `\n\nMentioned above but not a member of this ${outside.place} (members listed ${outside.at}): ${outside.names.join(', ')}.`
+    ? `\n\nMentioned above but not a member of this ${outside.place} (members listed ${outside.at}): ${who.join(', ')}.`
     : '';
   const linked = related ? `\n\n${related}` : '';
   return `${lead}\n\n${blocks.join('\n\n')}${out}${linked}`;

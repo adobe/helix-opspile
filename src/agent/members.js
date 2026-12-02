@@ -12,6 +12,7 @@
 
 import { rankMentions } from '../mention-match.js';
 import { MAX_MEMBERS_LISTED, refreshMembers } from '../suggest.js';
+import { mentionIds } from './rawmessage.js';
 
 /**
  * Who is in a thread's channel (on Teams, in its Teams team), for the agent: `findMember`
@@ -108,39 +109,71 @@ export async function findMember(env, where, query, opts = {}) {
 const isMember = (person, members) => members.some((m) => person.accounts.includes(m.user_id)
   || (person.email && m.email && person.email.toLowerCase() === m.email.toLowerCase()));
 
+/** How many messages of one delivery are read as sent for their mentions. */
+const MAX_READ = 20;
+
+/**
+ * The accounts `messages` mention that are nobody of opspile's (a customer's guest, say): D1's
+ * `mentions` has people only, so they are read from the messages as sent (`mentionIds`), those
+ * whose markdown shows an @ at all. `known` are the accounts of the people already found.
+ */
+async function accountsMentioned(env, entry, messages, known, read = mentionIds) {
+  const shown = messages.filter((m) => String(m.body || '').includes('@')).slice(-MAX_READ);
+  const ids = [...new Set((await Promise.all(shown.map((m) => read(env, m).catch(() => []))))
+    .flat())].filter((id) => !known.has(id));
+  if (!ids.length) {
+    return [];
+  }
+  const { results } = await env.DB.prepare(`SELECT user_id, kind, name, email FROM identities
+    WHERE source = ? AND tenant = ? AND user_id IN (SELECT value FROM json_each(?))`)
+    .bind(entry.source, entry.tenant, JSON.stringify(ids)).all();
+  // People only: the normalizer looked up each account it mentions (a Slack bot user's `U…` id
+  // is a row of kind `bot`), and one it could not look up is not said to be anybody.
+  return (results || []).filter((r) => r.kind === 'person').map((r) => ({
+    name: r.name || null, email: r.email || null, accounts: [r.user_id], userId: r.user_id,
+  }));
+}
+
 /**
  * Who `messages` of the inbox entry `entry` mention on the platform (`@Name` picked or typed
- * there; a name in the text is no mention) and is not in the channel: `{ names, at, place }`,
- * or null when everyone is, or nobody can tell. A list that says someone is out is listed again
- * first, so a person added since is not called out.
+ * there; a name in the text is no mention) and is not in the channel: `{ names, people, at,
+ * place }` (`people` each `{ name, userId }`, the account mentioned), or null when everyone is,
+ * or nobody can tell. A list that says someone is out is listed again first, so a person added
+ * since is not called out. Accounts that are nobody of opspile's count too (`mentionIds`, in
+ * `opts.mentionIds` for a test).
  */
 export async function mentionedOutside(env, entry, messages, opts = {}) {
+  const { mentionIds: read, ...rest } = opts;
   const keys = messages.map((m) => `${entry.source}:${entry.tenant}:${entry.channelId}:${m.id}`);
   if (!keys.length) {
     return null;
   }
   const { results } = await env.DB.prepare(`SELECT DISTINCT m.person, p.name, p.email,
       (SELECT json_group_array(i.user_id) FROM identities i
-        WHERE i.person = m.person AND i.source = ?) AS accounts
+        WHERE i.person = m.person AND i.source = ? AND i.tenant = ?) AS accounts
     FROM mentions m JOIN people p ON p.id = m.person
     WHERE m.via = 'id' AND m.message IN (SELECT value FROM json_each(?))`)
-    .bind(entry.source, JSON.stringify(keys)).all();
-  const people = (results || []).map((r) => ({ ...r, accounts: JSON.parse(r.accounts) }));
+    .bind(entry.source, entry.tenant, JSON.stringify(keys)).all();
+  const found = (results || []).map((r) => ({ ...r, accounts: JSON.parse(r.accounts) }));
+  const accounts = new Set(found.flatMap((p) => p.accounts));
+  const people = [...found, ...await accountsMentioned(env, entry, messages, accounts, read)];
   if (!people.length) {
     return null;
   }
   const where = { source: entry.source, tenant: entry.tenant, channelId: entry.channelId };
-  const known = await roster(env, where, opts);
+  const known = await roster(env, where, rest);
   if (known.members && people.every((p) => isMember(p, known.members))) {
     return null;
   }
-  const listed = await roster(env, where, { ...opts, fresh: true });
+  const listed = await roster(env, where, { ...rest, fresh: true });
   const outside = listed.members ? people.filter((p) => !isMember(p, listed.members)) : [];
   if (!outside.length) {
     return null;
   }
+  const nameOf = (p) => String(p.name || p.email || 'someone').replace(/\s+/g, ' ').slice(0, MAX_NAME);
   return {
-    names: outside.map((p) => String(p.name || p.email || 'someone').replace(/\s+/g, ' ').slice(0, MAX_NAME)),
+    names: outside.map(nameOf),
+    people: outside.map((p) => ({ name: nameOf(p), userId: p.userId || p.accounts[0] || null })),
     at: listed.at,
     place: listed.place,
   };
