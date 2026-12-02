@@ -74,7 +74,7 @@ import {
 import { followable, followedByTeam } from './follows.js';
 import { suggestFollows } from './followsuggest.js';
 import { DEFAULTS, readSettings, saveSettings } from './settings.js';
-import { claimPost, logPost, settlePost } from './postkeys.js';
+import { logPost, sendKeyed } from './postkeys.js';
 import { postingOffer } from './postoffer.js';
 import {
   ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, readState, waitingOn,
@@ -1579,20 +1579,12 @@ async function route(request, env, url, {
     // A retry of a reply that may have gone out does not post it again (src/postkeys.js).
     const how = url.pathname === '/api/post' ? 'me' : 'app';
     const started = Date.now();
-    const again = await claimPost(env, me, body.key);
-    if (again && !again.ok) {
-      await logPost(me, body, files, again, { how, ms: Date.now() - started, again: true });
-      return again;
-    }
     // As the person, or as the opspile app (where it may post in the channel).
-    let res = again;
-    if (!res) {
-      res = how === 'me'
-        ? await post(env, me, body, inMine, files, { waitUntil })
-        : await postApp(env, me, body, asApp, files);
-      await settlePost(env, me, body.key, res);
-    }
-    await logPost(me, body, files, res, { how, ms: Date.now() - started, again: Boolean(again) });
+    const keyed = await sendKeyed(env, me, body.key, () => (how === 'me'
+      ? post(env, me, body, inMine, files, { waitUntil })
+      : postApp(env, me, body, asApp, files)));
+    let { res } = keyed;
+    await logPost(me, body, files, res, { how, ms: Date.now() - started, again: keyed.again });
     // Whom it mentions who may never see it: the page suggests a personal reminder, with the
     // post's links (src/reminders.js). The post went out: a failure here says nothing.
     if (res.ok && Array.isArray(body.mentions) && body.mentions.length) {

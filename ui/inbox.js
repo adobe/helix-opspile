@@ -7797,9 +7797,10 @@ function sendBar(p, now) {
 /**
  * How a post that did not go well ended. `failed`: the platform or the Worker refused it, so it
  * did not go out. `unknown`: nobody can say. The answer was lost (no status, or an error page
- * instead of an answer), or the Worker says the first try did not finish.
+ * instead of an answer), the Worker says the first try did not finish, or D1 was busy (503
+ * `busy`, src/api.js), which may have been after the platform took it.
  */
-const sendOutcome = (res) => (!res?.status || res.data?.unknown || (res.status >= 500 && !res.data?.error) ? 'unknown' : 'failed');
+const sendOutcome = (res) => (!res?.status || res.data?.unknown || res.data?.busy || (res.status >= 500 && !res.data?.error) ? 'unknown' : 'failed');
 
 /** Whether only the person can decide to send reply `p` again: its key can no longer tell. */
 const sendDecides = (p, now) => Boolean(p.asked) || now - Date.parse(p.at) >= SEND_KEY_MS;
@@ -8151,9 +8152,12 @@ function restoreSending() {
   saveSending();
 }
 
-// Another tab changed the store: a reply gone there (it arrived, or was discarded) goes here
-// too, and one that went on there (it was retried and went out) shows so here.
-window.addEventListener('storage', (e) => {
+/**
+ * Another tab changed the store (its `storage` event `e`): a reply gone there (it arrived, or was
+ * discarded) goes here too, and one that went on there (it was retried and went out) shows so
+ * here. One that went out here stays so: another tab's own try of it may have failed since.
+ */
+function followSending(e) {
   if (!e.key || e.key !== sendingStoreKey()) return;
   let stored = {};
   try { stored = JSON.parse(e.newValue || '{}') || {}; } catch { return; }
@@ -8167,13 +8171,15 @@ window.addEventListener('storage', (e) => {
   for (const p of state.sending) {
     const o = stored[p.id];
     if (!o || p.status === 'sending' || o.status === 'sending' || (o.status === p.status && o.postedId === p.postedId)) continue;
+    if ((p.status === 'sent' || p.status === 'delivered') && o.status !== 'sent' && o.status !== 'delivered') continue;
     const r = restoredReply(o);
     if (!r) continue;
     for (const k of ['status', 'postedId', 'sentAt', 'doneAt', 'error', 'asked', 'key', 'body']) p[k] = r[k];
     changed.add(p.thread);
   }
   for (const key of changed) if (state.open === key && state.cache.get(key)) openThread(key, { live: true, cached: true });
-});
+}
+window.addEventListener('storage', followSending);
 
 // Leaving the page (a reload, closing the tab, the browser's Back out of the inbox) while a
 // reply is still on its way cuts the post off. A reply kept in localStorage comes back on the
@@ -8201,8 +8207,8 @@ const appKeys = new Map();
  * `unsure` when nobody knows whether it went out.
  */
 async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), files = [], again = false } = {}) {
-  // Sending the same thing again after a lost answer is a retry. A key stays until the post is
-  // settled, so that nothing goes out twice without the person saying so (`again`).
+  // Sending the same thing again after a lost or refused answer is a retry. A key stays until
+  // the post went out, so that nothing goes out twice without the person saying so (`again`).
   const once = JSON.stringify([key, text, files.map((f) => [f.name, f.size])]);
   if (again) appKeys.delete(once);
   if (!appKeys.has(once)) appKeys.set(once, crypto.randomUUID());
@@ -8219,7 +8225,8 @@ async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), fi
   const res = await postWith('/api/post/app', {
     thread: key, text, key: appKeys.get(once), ...(mentions.length ? { mentions } : {}), ...(base ? { draft: base } : {}),
   }, files).catch((e) => ({ ok: false, status: 0, data: { error: `could not send: ${e.message}` } }));
-  if (res.ok || sendOutcome(res) === 'failed') appKeys.delete(once);
+  // Kept when it did not go too: another tab may be retrying it under the key (`restoredReply`).
+  if (res.ok) appKeys.delete(once);
   if (!res.ok) {
     // Not sent, or nobody knows: the caller says so, and the bubble goes.
     state.sending = state.sending.filter((x) => x !== p);

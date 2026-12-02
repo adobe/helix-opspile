@@ -215,9 +215,23 @@ const escape = (s) => String(s).replace(/[&<>"]/g, (c) => ({
 }[c]));
 
 /**
+ * Whether Slack's answer `data` to a post (the JSON, or `{ status }` when it sent none) says
+ * nothing of whether the post went out: an error page of its own (5xx), or the errors with which
+ * "it's possible some aspect of the operation succeeded" (Slack's docs). A retry of such a post
+ * under its key must not post it again (src/postkeys.js): it is not a refusal.
+ */
+export function slackUnsure(data, status = data && data.status) {
+  if (!data || data.ok) {
+    return false;
+  }
+  return ['internal_error', 'fatal_error'].includes(data.error) || (!data.error && status >= 500);
+}
+
+/**
  * Uploads `files` to Slack with `token` and shares them in the thread (no `threadTs`: in the
  * channel, where they start one), `comment` (mrkdwn) as the message: `{ ok, files }` (the
- * file ids), or `{ error }` (Slack's error code).
+ * file ids), or `{ error, unknown? }` (Slack's error code; `unknown` when the share's answer
+ * says nothing, `slackUnsure`: the files may be in the thread).
  */
 export async function slackUpload(token, { channel, threadTs, comment }, files) {
   const api = async (method, params) => {
@@ -226,12 +240,12 @@ export async function slackUpload(token, { channel, threadTs, comment }, files) 
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(params),
     });
-    return res.json().catch(() => ({ ok: false, error: `http_${res.status}` }));
+    return res.json().catch(() => ({ ok: false, status: res.status }));
   };
   const uploaded = await Promise.all(files.map(async (f) => {
     const got = await api('files.getUploadURLExternal', { filename: f.name, length: String(f.size) });
     if (!got.ok) {
-      return { error: got.error || 'upload_url_failed' };
+      return { error: got.error || (got.status ? `http_${got.status}` : 'upload_url_failed') };
     }
     const up = await fetch(got.upload_url, {
       method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f.bytes,
@@ -249,7 +263,10 @@ export async function slackUpload(token, { channel, threadTs, comment }, files) 
     ...(comment ? { initial_comment: comment } : {}),
   });
   if (!done.ok) {
-    return { error: done.error || 'complete_failed' };
+    return {
+      error: done.error || (done.status ? `http_${done.status}` : 'complete_failed'),
+      ...(slackUnsure(done) ? { unknown: true } : {}),
+    };
   }
   return { ok: true, files: uploaded.map((u) => u.id) };
 }

@@ -1239,6 +1239,8 @@ describe('inbox page', () => {
     assert.equal(sendOutcome(null), 'unknown');
     assert.equal(sendOutcome({ status: 500, data: {} }), 'unknown');
     assert.equal(sendOutcome({ status: 409, data: { unknown: true, error: 'may have' } }), 'unknown');
+    // D1 busy (src/api.js) may have been after the platform took it.
+    assert.equal(sendOutcome({ status: 503, data: { error: 'The inbox is busy', busy: true } }), 'unknown');
     assert.match(sendState({ id: 'x', status: 'unknown', error: 'e' }), /Not sure it was sent.*data-retry="x">Retry/s);
     assert.match(sendState({
       id: 'x', status: 'unknown', error: 'e', asked: true,

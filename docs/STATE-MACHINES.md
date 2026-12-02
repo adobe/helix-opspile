@@ -579,6 +579,11 @@ takes its state. ↑ (⌘↑) in the empty reply box while your last reply is se
 back is that reply, not the one before: it is asked for (`state.editArriving`) and opens to edit
 when it settles, unless the thread changed, an edit or typing started, or a minute passed (three
 as the bot). One that did not go out (failed, unknown) is put in focus instead, not the one before.
+"Not sent" means the platform refused: an answer that says nothing (Slack's error page or
+`internal_error`, Graph's 5xx, D1 busy after the platform may have taken it) is unknown, and keeps
+the claim. A reply as the bot keeps its key until it went out, and a tab where a reply went out
+takes no other tab's "not sent" of it (`followSending`). Its model is
+[ReplySend.tla](models/ReplySend.tla).
 
 **Reaction made here.** asked → taken → settled, or refused (`state.reacting`, `ui/inbox.js`). It
 shows on the message at once. It goes once the thread's reactions agree after the platform took it,
