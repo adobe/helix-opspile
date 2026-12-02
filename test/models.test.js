@@ -11,16 +11,13 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import {
-  AT_ONCE, DIR, fingerprint, LIMIT_MS, models, pool, run,
+  AT_ONCE, fingerprint, LIMIT_MS, models, pool, run,
 } from '../scripts/models.mjs';
 
 /** What a broken configuration may end in: a property it breaks, not a model that does not run. */
 const VIOLATIONS = ['invariant', 'invariant-init', 'action-property', 'implied-init', 'liveness', 'deadlock'];
-const readme = readFileSync(join(DIR, 'README.md'), 'utf8');
 const all = models();
 
 // Every configuration is checked at once, AT_ONCE worker threads at a time, before the tests
@@ -42,8 +39,8 @@ describe('the models of docs/models', () => {
 
   for (const m of all) {
     describe(m.name, () => {
-      it('is listed in docs/models/README.md', () => {
-        assert.ok(readme.includes(`(${m.file})`), `add ${m.file} to the table of docs/models/README.md`);
+      it('says in its header what it is of', () => {
+        assert.ok(m.summary, `${m.file} starts with no (* … *) header saying what it models`);
       });
 
       it('names the functions it stands for, as they were when it was compared with them', () => {

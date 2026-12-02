@@ -6,13 +6,13 @@ orders of steps someone thought to write; a model checks every order of the step
 bounded case, which is where retries, leases, conditional writes and redelivered queue jobs go
 wrong. A pass covers the model at its bounds, not the code: what keeps the two together is below.
 
-| Model | What it checks | Code |
-| --- | --- | --- |
-| [Watch.tla](Watch.tla) | A watched thread's agent is told of every message, also when a tell fails while a later job runs | `notifyWatched` (src/watches.js), `watchUpdate` (src/agent/watches.js) |
+Each model's header says what it checks and which code it stands for; `npm run models -- --list`
+lists them, with the first line of each header.
 
 ```sh
 npm run models                    # every model; npm test runs them too (test/models.test.js)
 npm run models -- Watch           # one
+npm run models -- --list          # what there is
 npx everystate -config docs/models/WatchBroken.cfg docs/models/Watch.tla   # a trace, in TLC's form
 ```
 
@@ -31,7 +31,7 @@ npx everystate -config docs/models/WatchBroken.cfg docs/models/Watch.tla   # a t
 - **`FooBroken.cfg`** (and other `FooBroken*.cfg`), at least one: the model with a guard of the
   code taken away (a constant that switches it off), which must break the promise. A model that
   never failed proves nothing.
-- **A row in the table above**, and a mention in the lifecycle's entry of STATE-MACHINES.md.
+- **A mention in the lifecycle's entry** of STATE-MACHINES.md, naming the model.
 
 ## How to write one
 

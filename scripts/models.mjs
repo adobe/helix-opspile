@@ -16,6 +16,7 @@
  *
  *   npm run models                 checks every model, as `npm test` does (test/models.test.js)
  *   npm run models -- Watch        checks one
+ *   npm run models -- --list       lists them, with the first line of each one's header
  *   npm run models -- --stamp Watch
  *                                  writes the fingerprints of the functions Watch names as they
  *                                  are now: only once the model was compared with them again
@@ -102,8 +103,10 @@ export function models() {
         broken: c.slice(name.length).startsWith('Broken'),
         text: readFileSync(join(DIR, c), 'utf8'),
       }));
+    // The header's first line, without the comment's opening: what the model is of.
+    const summary = (head.match(/\(\*\s*([^\n]*)/) || [])[1] || '';
     return {
-      name, file: f, source, code, configs,
+      name, file: f, source, code, configs, summary: summary.trim(),
     };
   });
 }
@@ -183,6 +186,12 @@ export function stamp(model) {
 }
 
 async function main(args) {
+  if (args.includes('--list')) {
+    for (const m of models()) {
+      console.log(`${m.name.padEnd(16)} ${m.summary}`);
+    }
+    return;
+  }
   const stamping = args.includes('--stamp');
   const names = args.filter((a) => !a.startsWith('--'));
   const all = models().filter((m) => !names.length || names.includes(m.name));
