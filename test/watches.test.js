@@ -265,6 +265,50 @@ describe('watching a thread', () => {
     assert.equal(e.told.length, 1);
   });
 
+  it('tells again what a failed job saw, also after a later job told its own', async () => {
+    // docs/models/Watch.tla: a burst's first job moves `seen`, its agent does not answer, and
+    // the job of a message that came meanwhile moves `seen` on and tells only that one.
+    const e = env();
+    post(e, B, hour(8));
+    await quiet(() => setWatch(watcher(e), { url: B, why: 'x' }, NOW));
+    post(e, B, hour(3), { author: 'Vic' });
+    let release;
+    const gate = new Promise((r) => {
+      release = r;
+    });
+    const slow = e.AGENTS.get;
+    e.AGENTS.get = (name) => ({
+      ...slow(name),
+      watchUpdate: async () => {
+        await gate;
+        throw new Error('the agent did not answer');
+      },
+    });
+    const first = quiet(() => notifyWatched(e, B, NOW));
+    await new Promise((r) => {
+      setTimeout(r, 20);
+    });
+    e.AGENTS.get = slow;
+    post(e, B, hour(2), { author: 'Ada', staff: 1 });
+    assert.equal((await quiet(() => notifyWatched(e, B, NOW))).told, 1);
+    release();
+    await assert.rejects(first, /not told/);
+    // The queue delivers the first job again: it tells Vic's message too, as a change of its own.
+    assert.equal((await quiet(() => notifyWatched(e, B, NOW))).told, 1);
+    const changes = e.told.map(([, u]) => u.change);
+    assert.deepEqual(changes.map((c) => [c.since, c.latest, c.otherNames]), [
+      [hour(3), hour(2), []],
+      [hour(8), hour(2), ['Vic']],
+    ]);
+    const t = thinker(e);
+    const watch = {
+      id: 'w1', kind: 'thread', target: B, url: B, why: 'x', set_at: hour(9),
+    };
+    await quiet(() => watchUpdate(t, { watch, change: changes[0] }));
+    await quiet(() => watchUpdate(t, { watch, change: changes[1] }));
+    assert.notEqual(t.submitted[0][1].operationId, t.submitted[1][1].operationId);
+  });
+
   it('names the authors and the read tool only where the agent may read the thread', () => {
     const watch = {
       id: 'w1', url: 'u', why: 'CDN Co fixes the <purge>', set_at: hour(9),
@@ -298,7 +342,7 @@ describe('watching a thread', () => {
     assert.deepEqual(await quiet(() => watchUpdate(a, update)), { result: 'told' });
     const [[input, options]] = a.submitted;
     assert.match(input, /read_thread \(`thread`: slack:E1:C1:1792000100/);
-    assert.deepEqual(options, { operationId: `watch:w1:${hour(1)}`, whenBusy: 'followUp' });
+    assert.deepEqual(options, { operationId: `watch:w1::${hour(1)}`, whenBusy: 'followUp' });
     const off = thinker({ ...e, AGENT_CHANNELS: '' });
     assert.equal((await watchUpdate(off, update)).result, 'skip');
   });

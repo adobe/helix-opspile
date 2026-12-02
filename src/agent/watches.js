@@ -464,8 +464,12 @@ export async function watchUpdate(agent, { watch, change }) {
   await agent.syncTools();
   await agent.syncMcp();
   const mark = told.type === 'revoked' ? 'revoked' : (change.latest || change.type);
+  // A thread's change is named by where it starts too: a retry that tells more than the change
+  // before it (its first try failed and a later job's went first, src/watches.js) ends at the
+  // same message, and would be taken for that one and dropped (docs/models/Watch.tla).
+  const span = change.type === 'thread' ? `${change.since || ''}:` : '';
   await agent.harness.submit(watchText(watch, told, may), {
-    operationId: `watch:${watch.id}:${mark}`, whenBusy: 'followUp',
+    operationId: `watch:${watch.id}:${told.type === 'revoked' ? '' : span}${mark}`, whenBusy: 'followUp',
   });
   console.log(JSON.stringify({
     route: 'agent', watch: 'told', kind: watch.kind, change: told.type, team: t.team,
