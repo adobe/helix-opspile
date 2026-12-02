@@ -294,4 +294,24 @@ describe('telling a thread agent', () => {
     assert.equal(agent.submitted[1][0], IDLE_PROMPT);
     assert.equal(agent.submitted[1][1].whenBusy, 'followUp');
   });
+
+  it('wraps up a minute later when D1 turns the wrap-up away', async () => {
+    const e = env(clef(fine));
+    await quiet(() => ingest(e, [{ ts: ROOT, user: 'U2', text: 'Please help' }]));
+    const agent = fakeAgent(e);
+    await quiet(() => deliver(agent));
+    const [armed] = agent.schedules;
+    const { target } = agent;
+    agent.target = async () => {
+      throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+    };
+    assert.equal((await quiet(() => idle(agent, armed.payload))).result, 'later');
+    const later = agent.schedules.at(-1);
+    assert.deepEqual([later.seconds, later.name, later.payload], [
+      60, 'idle', { ...armed.payload, late: 1 },
+    ]);
+    agent.target = target;
+    await idle(agent, later.payload);
+    assert.equal(agent.submitted.at(-1)[0], IDLE_PROMPT);
+  });
 });

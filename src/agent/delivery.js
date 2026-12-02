@@ -13,6 +13,7 @@
 import {
   agentEnabled, deliveryText, entryMessages, markOf, screen, untrusted,
 } from './deliver.js';
+import { orLater } from './later.js';
 import { mentionedOutside } from './members.js';
 import { modelProblem } from './model.js';
 import { playbookPick } from './playbooks.js';
@@ -84,8 +85,8 @@ export async function armIdle(agent, mark) {
   await agent.ctx.storage.put('idle', s.id);
 }
 
-/** Schedule callback: a day without messages. */
-export async function idle(agent, payload) {
+/** idle, once: it may throw. */
+async function wrapUp(agent, payload) {
   const mark = await agent.ctx.storage.get('mark');
   if (!payload || payload.mark !== mark || modelProblem(agent.env)) {
     return;
@@ -99,6 +100,14 @@ export async function idle(agent, payload) {
   await agent.syncTools();
   await agent.syncMcp();
   await agent.harness.submit(IDLE_PROMPT, { operationId: `idle:${mark}`, whenBusy: 'followUp' });
+}
+
+/**
+ * Schedule callback: a day without messages. One whose D1 failed is armed again a while later
+ * (`orLater`, src/agent/later.js), with its `mark`; the harness takes `idle:<mark>` once.
+ */
+export function idle(agent, payload) {
+  return orLater(agent, 'idle', payload, () => wrapUp(agent, payload));
 }
 
 /**

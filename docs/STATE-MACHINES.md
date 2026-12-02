@@ -570,7 +570,9 @@ takes theirs with it. Unlinking the account later brings no proposal back.
 **Shared draft.** none → version N → used or discarded → undo window → agent told (`src/drafts.js`,
 `src/agent/discard.js`). `updated_at` is the version, and a save or discard names the one it started
 from. A save from a draft that is gone is a conflict too. The agent hears of a discard after 30
-seconds, past the inbox's 8-second Undo, and not at all if the draft came back. Each step is an
+seconds, past the inbox's 8-second Undo, and not at all if the draft came back; a note whose D1
+failed is armed again a minute later and longer each time (`orLater`, `src/agent/later.js`, an hour
+in all), and told once (`discard:<version>`). Each step is an
 event in `draft_events` (`src/draftevents.js`): saved, then sent (`how`: me, app, agent) or
 discarded (by a person, or by the agent: withdrawn). Undo is a save of the same text, with no
 draft, by the person who discarded it, within a minute (`UNDO_SECONDS`): it deletes the discard's
@@ -675,14 +677,24 @@ comes back, or after a minute.
 
 **Thread agent.** first contact → delivered → idle armed → wrapped up; off at any point (`mark` and
 `idle` in storage, `src/agent/delivery.js`). The schedule is armed before the mark moves, because a
-retry finds nothing unseen afterwards. Deliveries run one at a time.
+retry finds nothing unseen afterwards. Deliveries run one at a time. **Every schedule callback of the
+agent that reads D1** (the wrap-up, a wake-up, a discard's note, a command request's deadline and
+watchdog) is armed again when it throws, a minute later and twice as long each time, six times (an
+hour: `orLater`, `src/agent/later.js`), instead of being thrown to the Agents SDK, which tries a
+callback three times within a second or so and then drops it, while D1 turns queries away for
+minutes at times. Each reads what it acts on again when it runs, and tells the agent under an
+operation id the harness takes once (`idle:<mark>`), so running again changes nothing that was
+done.
 
 **Agent wake-up.** set → due → told, or dropped (`wakeups` in the agent's storage,
 `src/agent/wakeups.js`). One the agent set with `wakeup_after` is due at its time; one set with
 `wakeup_after_idle` is armed again from every later message, by `armIdle` when the wrap-up is,
 before the mark moves, and a schedule whose `mark` is not the wake-up's is stale and does nothing.
-Due, it leaves the list before the agent is told, so it wakes it once; an agent turned off since
-drops it unsaid. At most five wait.
+Due, it leaves the list once the agent was told (`wakeup:<id>`, which the harness takes once, so it
+wakes it once), as the list is then (one set meanwhile stays): one whose D1 or harness failed before
+is still there when `orLater` runs it again. It left the list first, as it was, and was lost to
+any failure after. An agent turned off since drops it unsaid. At most five wait.
+[Wakeup.tla](models/Wakeup.tla) models it: told once, and gone from the list only then.
 
 **Agent watch.** set → told (again and again) → unwatched or ran out (`agent_watches`, migration
 0104, `src/agent/watches.js`, `src/watches.js`). `seen` is the watermark: the latest message's time
@@ -844,7 +856,10 @@ deadline, without what the command printed, which is kept nowhere. The deadline 
 again when its expire changed nothing (a click at the deadline lands between the two), and asks
 again later, up to five times, for one still running then or one it could not tell either (once the
 watchdog has had its last word: the timeout and 330 seconds). The agent is told once whatever asks
-again: each tell is the operation `bash:<id>`, which the harness takes once. A script runs as the person
+again: each tell is the operation `bash:<id>`, which the harness takes once. The deadline or the
+watchdog whose D1 failed is armed again, a minute later and longer each time, for an hour
+(`orLater`): thrown to the Agents SDK, which tries three times in a second or so, an overload of a
+few minutes dropped it, a deadline then never told and a lost run left `running`. A script runs as the person
 who clicked only while that click's request lasts: each of its tool calls goes back to the Worker
 that serves it, so the object claims it, runs it and tells the agent before it answers; one whose
 object or click went away under it is lost, as a command whose object restarted, and the watchdog
