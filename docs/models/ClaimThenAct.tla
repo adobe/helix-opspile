@@ -1,10 +1,10 @@
 ---- MODULE ClaimThenAct ----
-(* Confirming a channel request or a membership request: claim it, then act, then say what came
-   of it. `confirmRequest` in src/admin.js (the channel is assigned or shared, `assign`) and
+(* Channel and membership requests: a confirm claims, acts, then says what came of it.
+   `confirmRequest` in src/admin.js (the channel is assigned or shared, `assign`) and
    `confirmMemberRequest` (the person is added, `addMember`) take the same steps on their own
    tables, `channel_requests` and `member_requests`; one model stands for both. The requests here
    are those of one key (a channel and a team, a team and an address), in the order they were made.
-   docs/STATE-MACHINES.md, "Channel request" and "Membership request"; docs/models/README.md.
+   docs/STATE-MACHINES.md, "Channel request" and "Membership request"; docs/models.
 
    A confirm (two at once: two people, or one clicking twice) is these steps, each one D1
    statement, one batch or one call. Guard = "sql" is the code as it is; Guard = "read" and no

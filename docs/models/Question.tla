@@ -1,11 +1,11 @@
 ---- MODULE Question ----
-(* A question and how its answer is told: `createQuestion`, `closeQuestion` and `markTold` in
-   src/questions.js, the agent's `ask_teammate` (`askTeammate`, src/agent/question.js) that asks
-   again, and the question's actions in src/requestthreads.js (`questionKind`), which close it and
-   tell the thread's agent (`tellAgent`, `ThreadAgent.answered`: `harness.submit` with the
-   operation id `question:<id>`, which drops one it knows) or, for a question an admin asked from a
-   request, write how it ended into that request's log (`tellRequest`). docs/STATE-MACHINES.md,
-   "Question"; docs/models/README.md.
+(* A question of the agent or an admin, and how its answer is told to the agent or the request.
+   `createQuestion`, `closeQuestion` and `markTold` in src/questions.js, the agent's
+   `ask_teammate` (`askTeammate`, src/agent/question.js) that asks again, and the question's
+   actions in src/requestthreads.js (`questionKind`), which close it and tell the thread's agent
+   (`tellAgent`, `ThreadAgent.answered`: `harness.submit` with the operation id `question:<id>`,
+   which drops one it knows) or, for a question an admin asked from a request, write how it ended
+   into that request's log (`tellRequest`). docs/STATE-MACHINES.md, "Question"; docs/models.
 
    The questions here are those of one thread and person, in the order they were asked. Two
    answers may come at once (two tabs, or two people at one address), each these steps:
