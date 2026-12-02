@@ -783,11 +783,16 @@ took its whole timeout: the shell says it stopped a run no other way, and a comm
 124 by itself. The kernel's shell says it with the signal that ended bash (143, or 137), under the
 same condition. `told_at` is written last, after the agent was
 told how the request ended; one that ended untold (the agent's storage failed) is told at its
-deadline, without what the command printed, which is kept nowhere. A script runs as the person
+deadline, without what the command printed, which is kept nowhere. The deadline reads the request
+again when its expire changed nothing (a click at the deadline lands between the two), and asks
+again later, up to five times, for one still running then or one it could not tell either (once the
+watchdog has had its last word: the timeout and 330 seconds). The agent is told once whatever asks
+again: each tell is the operation `bash:<id>`, which the harness takes once. A script runs as the person
 who clicked only while that click's request lasts: each of its tool calls goes back to the Worker
 that serves it, so the object claims it, runs it and tells the agent before it answers; one whose
 object or click went away under it is lost, as a command whose object restarted, and the watchdog
-settles it as failed. A script that threw is `done`, with its `error`, as a nonzero exit is.
+settles it as failed. A script that threw is `done`, with its `error`, as a nonzero exit is. [CommandRequest.tla](models/CommandRequest.tla) models
+it: runs once, one click wins, told once and truly, and every request ends told.
 `sidebar`, the sidebar message a request was asked in answer to, is written with it and never
 changes: where the inbox shows it follows from whether that conversation shows, not from state.
 
@@ -805,7 +810,12 @@ sidebar message that says it was granted is one, so the agent has it from the tu
 it. An ending is noticed the same way, at the next input (`revoke` also asks the agent to read
 them at once); a turn running across an ending keeps the tool until it ends. Granted or denied
 says so as a sidebar message of the person's; when the agent cannot be told, the message is
-deleted and the decision stands.
+deleted and the decision stands. When that read fails (D1 overloaded), the agent keeps
+its switches as they were and goes without what only a grant gave it, for that input (`nextTools`,
+src/agent/agenttools.js; it keeps which of its tools are granted, `granted-tools`): a revoke holds,
+and a few seconds of D1 do not take the switches away. The next read that works gives a grant back
+while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the decisions and the agent's reading
+of its grants.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the

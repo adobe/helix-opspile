@@ -597,6 +597,77 @@ describe('a command request', () => {
     assert.ok((await requestOf(e, request.id)).told_at);
   });
 
+  // docs/models/CommandRequest.tla: what the deadline tells, and when it asks again.
+  it('asks again at its deadline when the agent could not be told that it expired', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const { request } = await ask(agent, { deadline: '30m' }, new Date(Date.now() - 31 * 60 * 1000));
+    const { submit } = agent.harness;
+    agent.harness.submit = async () => {
+      throw new Error('storage reset');
+    };
+    assert.deepEqual(await quiet(() => bashDeadline(agent, { id: request.id })), { result: 'failed' });
+    assert.equal((await requestOf(e, request.id)).status, 'expired');
+    const later = agent.schedules.at(-1);
+    assert.deepEqual([later.callback, later.payload], ['bashDeadline', { id: request.id, tries: 1 }]);
+
+    agent.harness.submit = submit;
+    assert.deepEqual(await quiet(() => bashDeadline(agent, later.payload)), { result: 'told' });
+    assert.match(told(agent)[0], /^Nobody ran the command you asked for with request_bash/);
+    assert.deepEqual(await bashDeadline(agent, later.payload), { result: 'skip', reason: 'told' });
+  });
+
+  it('tells a run claimed as its deadline fires when the run ends, not as lost', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const { request } = await ask(agent, { command: 'echo ran', env: [], deadline: '30m' }, new Date());
+    // The schedule fires a moment early: it reads the request pending, and a person's Run is
+    // claimed before its expire is.
+    const { prepare } = e.DB;
+    let clicked = false;
+    e.DB.prepare = (sql) => {
+      const stmt = prepare.call(e.DB, sql);
+      if (clicked || !/SET status = 'expired'/.test(sql)) {
+        return stmt;
+      }
+      clicked = true;
+      return {
+        bind: (...args) => ({
+          run: async () => {
+            const run = await quiet(() => runBash(agent, { id: request.id, values: {}, by: ada }));
+            assert.equal(run.ok, true);
+            return stmt.bind(...args).run();
+          },
+        }),
+      };
+    };
+    const res = await quiet(() => bashDeadline(agent, { id: request.id }));
+    assert.deepEqual(res, { result: 'skip', reason: 'running' });
+    await quiet(() => settled(agent));
+    assert.equal(agent.submitted.length, 1);
+    assert.match(told(agent)[0], /^Ada \(Adobe staff\) ran the command .* It exited with code 0 after .*<stdout>\nran\n<\/stdout>/s);
+  });
+
+  it('asks again after its deadline for a run that ended untold after it', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const { request } = await ask(agent, { env: [] }, new Date());
+    e.DB.sqlite.prepare(`UPDATE bash_requests SET status = 'running', decided_by = 1,
+      decided_at = ? WHERE id = ?`).run(new Date().toISOString(), request.id);
+    // Running at its deadline: asked again once the run and its watchdog have had their time.
+    assert.deepEqual(await bashDeadline(agent, { id: request.id }), { result: 'skip', reason: 'running' });
+    const later = agent.schedules.at(-1);
+    assert.deepEqual([later.when, later.callback, later.payload], [
+      request.timeout + 11 * WATCHDOG_SECONDS, 'bashDeadline', { id: request.id, tries: 1 },
+    ]);
+    // It ended, and the object restarted before the agent was told (the watchdog finds it done).
+    e.DB.sqlite.prepare(`UPDATE bash_requests SET status = 'done', exit_code = 0,
+      finished_at = ? WHERE id = ?`).run(new Date().toISOString(), request.id);
+    assert.deepEqual(await bashWatchdog(agent, { id: request.id }), { result: 'skip', reason: 'not running' });
+    assert.deepEqual(await quiet(() => bashDeadline(agent, later.payload)), { result: 'told' });
+    assert.match(told(agent)[0], /^Ada \(Adobe staff\) ran the command .* It exited with code 0\. What it printed was lost/);
+  });
+
   it('counts a run as failed when the agent\'s object restarted under it', async () => {
     const e = env();
     const agent = fakeAgent(e);

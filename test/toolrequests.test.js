@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
-import { toolsFor } from '../src/agent/agenttools.js';
+import { nextTools, toolGrantsFor, toolsFor } from '../src/agent/agenttools.js';
 import { serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
 import { requestableFor, requestableText, requestTool } from '../src/agent/toolrequest.js';
 import { MAX_OPEN, toolRequestOf } from '../src/toolrequests.js';
@@ -267,5 +267,37 @@ describe('a person decides on a tool request', () => {
       shown.map((x) => [x.id, x.status]).sort(),
       [[a.id, 'denied'], [b.id, 'revoked']].sort(),
     );
+  });
+
+  // docs/models/ToolGrant.tla: the agent's read of its tools before an input.
+  it('is not kept by an agent whose read of its tools failed, as its switches are', async () => {
+    const { env: e } = bound(env());
+    e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by,
+      changed_at) VALUES ('label', 'team', 'helix', 1, 'Ada', '2026-10-21T10:00:00Z')`);
+    const { request } = await ask(e, { tool: 'extraction_rules' });
+    await call(e, ADA, '/api/agent/tools/grant', { thread: THREAD, id: request.id });
+    const before = await toolGrantsFor(e, TARGET);
+    assert.deepEqual(before, { tools: ['extraction_rules', 'label'], granted: ['extraction_rules'] });
+
+    // Revoked, and D1 is overloaded as the next input reads them: the switch stays, the grant
+    // does not.
+    await call(e, ADA, '/api/agent/tools/revoke', { thread: THREAD, id: request.id });
+    const overloaded = {
+      ...e,
+      DB: {
+        prepare: () => {
+          throw new Error('D1 DB is overloaded');
+        },
+      },
+    };
+    const failed = await nextTools(overloaded, async () => TARGET, before);
+    assert.deepEqual([failed.tools, failed.granted, failed.error.message], [['label'], [], 'D1 DB is overloaded']);
+    const lost = await nextTools(e, async () => {
+      throw new Error('D1 DB is overloaded');
+    }, before);
+    assert.deepEqual([lost.tools, lost.target], [['label'], null]);
+    // Read as it should be, it is what toolGrantsFor answers.
+    const read = await nextTools(e, async () => TARGET, failed);
+    assert.deepEqual([read.tools, read.granted, read.error, read.target], [['label'], [], null, TARGET]);
   });
 });
