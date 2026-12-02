@@ -136,8 +136,8 @@ function addresses(emails, others = 0) {
 
 /**
  * The accounts message `id` of the agent's entry `key` mentions (`@Name` picked on the
- * platform), as it was sent: `[{ userId, name, email, bot }]`. A customer's guest is in none of
- * opspile's people, and mentioned only so, often.
+ * platform), as it was sent: `[{ userId, name, email }]`, people only. A customer's guest is
+ * in none of opspile's people, and mentioned only so, often.
  */
 async function mentionedIn(env, t, key, id) {
   const entry = await entryMessages(env, key);
@@ -151,13 +151,11 @@ async function mentionedIn(env, t, key, id) {
     FROM identities i LEFT JOIN people p ON p.id = i.person
     WHERE i.source = ? AND i.tenant = ? AND i.user_id IN (SELECT value FROM json_each(?))`)
     .bind(t.source, t.tenant, JSON.stringify(ids)).all();
-  const rows = new Map((results || []).map((r) => [r.user_id, r]));
-  return ids.map((userId) => {
-    const r = rows.get(userId) || {};
-    return {
-      userId, name: r.name || null, email: r.email || null, bot: r.kind === 'bot',
-    };
-  });
+  // People only: a bot (a Slack bot user's `U…` id is a row of kind `bot`), or an account the
+  // normalizer could not look up, is nobody to add.
+  return (results || []).filter((r) => r.kind === 'person').map((r) => ({
+    userId: r.user_id, name: r.name || null, email: r.email || null,
+  }));
 }
 
 /**
@@ -166,7 +164,7 @@ async function mentionedIn(env, t, key, id) {
  */
 async function mentionedPeople(env, t, key, id, users) {
   const mentioned = await mentionedIn(env, t, key, id);
-  const by = new Map(mentioned.filter((a) => !a.bot).map((a) => [a.userId, a]));
+  const by = new Map(mentioned.map((a) => [a.userId, a]));
   const bad = users.filter((u) => !by.has(u));
   if (bad.length) {
     const people = [...by.values()].map((a) => `${a.name || 'someone'} (user id ${a.userId})`);

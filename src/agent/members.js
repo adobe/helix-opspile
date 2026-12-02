@@ -127,12 +127,10 @@ async function accountsMentioned(env, entry, messages, known, read = mentionIds)
   const { results } = await env.DB.prepare(`SELECT user_id, kind, name, email FROM identities
     WHERE source = ? AND tenant = ? AND user_id IN (SELECT value FROM json_each(?))`)
     .bind(entry.source, entry.tenant, JSON.stringify(ids)).all();
-  const rows = new Map((results || []).map((r) => [r.user_id, r]));
-  return ids.filter((id) => !rows.has(id) || rows.get(id).kind !== 'bot').map((id) => ({
-    name: (rows.get(id) || {}).name || null,
-    email: (rows.get(id) || {}).email || null,
-    accounts: [id],
-    userId: id,
+  // People only: the normalizer looked up each account it mentions (a Slack bot user's `U…` id
+  // is a row of kind `bot`), and one it could not look up is not said to be anybody.
+  return (results || []).filter((r) => r.kind === 'person').map((r) => ({
+    name: r.name || null, email: r.email || null, accounts: [r.user_id], userId: r.user_id,
   }));
 }
 

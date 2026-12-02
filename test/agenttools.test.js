@@ -894,18 +894,23 @@ describe('requesting channel members', () => {
       team_id: 'T1',
       event_id: 'Ev1',
       event: {
-        type: 'message', channel: 'C1', user: 'UBO1', ts: '1792584000.000100', text: 'also can someone add <@UG3> to this channel?',
+        type: 'message', channel: 'C1', user: 'UBO1', ts: '1792584000.000100', text: 'also can someone add <@UG3> to this channel? cc <@UAPP1>',
       },
     }));
     await e.CHANNELS.put('channels/x/1792584000.000100.md', render({
       source: 'slack', thread: SLACK, id: '1792584000.000100', at: '2026-10-21T10:00:00Z', author: { kind: 'person', name: 'Bo' }, raw: [raw],
     }, 'also can someone add @Dee Guest to this channel?'));
     e.DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, fetched_at)
-      VALUES ('slack', 'E1', 'UG3', 'person', 'Dee Guest', '2026-10-21T10:00:00Z')`);
+      VALUES ('slack', 'E1', 'UG3', 'person', 'Dee Guest', '2026-10-21T10:00:00Z'),
+        ('slack', 'E1', 'UAPP1', 'bot', 'Some App', '2026-10-21T10:00:00Z')`);
     const slack = target(SLACK, 'slack', 'C1');
     let r = await run(slack, { action: 'add', users: ['UX9'], message: '1792584000.000100' });
     assert.equal(r.error, true);
-    assert.match(r.text, /message 1792584000\.000100 does not mention UX9; it mentions Dee Guest \(user id UG3\)/);
+    assert.match(r.text, /message 1792584000\.000100 does not mention UX9; it mentions Dee Guest \(user id UG3\)$/);
+    // A bot it mentions is nobody to add.
+    r = await run(slack, { action: 'add', users: ['UAPP1'], message: '1792584000.000100' });
+    assert.equal(r.error, true);
+    assert.match(r.text, /does not mention UAPP1/);
     assert.equal(calls.posts.length, 0);
     r = await run(slack, { action: 'add', users: ['UG3'], message: '1792584000.000100' });
     assert.equal(r.error, false, r.text);

@@ -81,6 +81,9 @@ const USERS = {
   U3: {
     id: 'U3', real_name: 'Dee Guest', profile: { email: 'dee@customer.example' }, team_id: 'T1', is_restricted: true,
   },
+  UBOT: {
+    id: 'UBOT', real_name: 'Some App', is_bot: true, profile: {}, team_id: 'T1',
+  },
 };
 const THREAD = 'slack:E1:C1:1792584000.000100';
 
@@ -289,10 +292,11 @@ describe('thread agents', () => {
     await quiet(() => ingest(e, [
       MESSAGES[0],
       {
-        user: 'U2', ts: '1792584060.000200', thread_ts: '1792584000.000100', text: 'also can someone add <@U3> to this channel?',
+        user: 'U2', ts: '1792584060.000200', thread_ts: '1792584000.000100', text: 'also can someone add <@U3> to this channel? cc <@UBOT>',
       },
     ]));
-    // A customer's guest: no person of the inbox's, so D1 has no mention of them.
+    // A customer's guest: no person of the inbox's, so D1 has no mention of them. The bot user
+    // mentioned is nobody to call out.
     assert.deepEqual(e.DB.rows('SELECT * FROM mentions'), []);
     const entry = await entryMessages(e, THREAD);
     const listed = new Date().toISOString();
