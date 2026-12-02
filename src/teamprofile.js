@@ -29,12 +29,14 @@
  * "The team's threads" are its inbox's conversations: the threads filed under it, those of the
  * channels shared with it (src/shares.js) and those that show a technology it follows
  * (src/follows.js), active in the window. Names, numbers, pictures and titles only: no message
- * text, and no mail address, leaves the Worker. A team's numbers are kept CACHE_MS per isolate
- * (they cost a few hundred milliseconds of D1 for the biggest team).
+ * text, and no mail address, leaves the Worker. What was said in them, and by whom, is stored
+ * (`teamCore`, src/profilesnapshots.js: the cron counts it every hour, src/profilerefresh.js); the
+ * team, its members and follows (`teamInputs`) and its knowledge base (`teamKb`) are read on every
+ * view, and a team changed since it was counted is counted again then.
  */
 
 import { ADMIN_TEAM, managesTeam } from './roles.js';
-import { underlying } from './d1batch.js';
+import { readStored, storedOr } from './profilesnapshots.js';
 import { activeSince } from './listactivity.js';
 import { mayRead } from './kbaccess.js';
 import { mondayOf, weeksTo } from './trends.js';
@@ -44,7 +46,7 @@ import { CONTACTS, personSlug } from './agent/okf.js';
 
 /** The weeks an overview counts, up to this one. */
 export const WEEKS = 26;
-/** How long a team's numbers are kept, per database. */
+/** How long a team's vendors are kept, per isolate (src/vendors.js). */
 export const CACHE_MS = 5 * 60000;
 /** At most this many of each list. */
 export const MAX_CUSTOMERS = 15;
@@ -58,8 +60,6 @@ export const MAX_ENTRIES = 8;
 /** The types of the catalog (shown as technologies) and the files that are no entries. */
 export const CATALOG_TYPES = new Set(['Vendor', 'Product', 'Feature', 'Category', 'Area', 'System Prompt']);
 export const UNASSIGNED = '_unassigned';
-
-let cache = new WeakMap();
 
 /**
  * SQL: the team's threads (`thread`), `?1` the team, `?2` the first day counted: the
@@ -219,24 +219,58 @@ export function techNames(rows, team) {
   return by;
 }
 
-/** The overview of team `slug`, as everyone sees it (`viewer` adds the rest): null for none. */
-export async function teamNumbers(env, slug, { now = new Date() } = {}) {
+/**
+ * What people change on team `slug`, read live on every view (src/profilesnapshots.js): the team
+ * (null for none), its members, the technologies it follows and those of its catalog.
+ */
+export async function teamInputs(env, slug) {
+  const db = env.DB;
+  const [team, members, follows, catalog] = await Promise.all([
+    db.prepare(`SELECT t.slug, t.name, t.self_managed,
+        (SELECT COUNT(*) FROM channel_teams s WHERE s.team = t.slug) AS shared
+      FROM teams t WHERE t.slug = ?`).bind(slug).first(),
+    db.prepare(`SELECT p.id, ${NAME('p.id')} AS name, m.role, ${AVATAR('p.id')} AS avatar,
+        ${TITLE('p.id')} AS title
+      FROM team_members m JOIN people p ON p.id = m.person WHERE m.team = ? ORDER BY p.id`)
+      .bind(slug).all().then((r) => r.results || []),
+    db.prepare('SELECT tech, added_at FROM team_follows WHERE team = ? ORDER BY tech').bind(slug).all()
+      .then((r) => r.results || []),
+    db.prepare('SELECT tech FROM tech_stack WHERE team = ? AND enabled = 1 ORDER BY tech').bind(slug)
+      .all().then((r) => r.results || []),
+  ]);
+  return {
+    team, members, follows, catalog,
+  };
+}
+
+/** The team's knowledge base, read live on every view: its concepts and its row. */
+export async function teamKb(env, slug) {
+  const db = env.DB;
+  const [concepts, base] = await Promise.all([
+    db.prepare('SELECT type, path, title, description FROM kb_concepts WHERE repo = ? ORDER BY title')
+      .bind(`kb-team-${slug}`).all().then((r) => r.results || []),
+    db.prepare('SELECT repo, entries FROM knowledge_bases WHERE kind = \'team\' AND slug = ?')
+      .bind(slug).first(),
+  ]);
+  return { concepts, base };
+}
+
+/**
+ * The overview of team `slug` without its knowledge base (`withTeamKb` draws it over them), as
+ * src/profilesnapshots.js keeps it: null for none. `inputs` are `teamInputs`, read already.
+ */
+export async function teamCore(env, slug, { now = new Date(), inputs = null } = {}) {
   const weeks = weeksTo(now, WEEKS);
   const since = `${weeks[0]}T00:00:00.000Z`;
   const db = env.DB;
   const q = (sql, ...args) => db.prepare(sql).bind(slug, since, ...args).all()
     .then((r) => r.results || []);
-  const [team, members, posts, tags, days, threadTech, follows, catalog, concepts,
-    base] = await Promise.all([
-    db.prepare(`SELECT t.slug, t.name, t.self_managed,
-        (SELECT COUNT(DISTINCT th.channel_id) FROM threads th WHERE th.team = t.slug
-          AND th.kind = 'channel') AS channels,
-        (SELECT COUNT(*) FROM channel_teams s WHERE s.team = t.slug) AS shared
-      FROM teams t WHERE t.slug = ?`).bind(slug).first(),
-    db.prepare(`SELECT p.id, ${NAME('p.id')} AS name, m.role, ${AVATAR('p.id')} AS avatar,
-        ${TITLE('p.id')} AS title
-      FROM team_members m JOIN people p ON p.id = m.person WHERE m.team = ?`).bind(slug).all()
-      .then((r) => r.results || []),
+  const [{
+    team, members, follows, catalog,
+  }, channelRow, posts, tags, days, threadTech] = await Promise.all([
+    inputs || teamInputs(env, slug),
+    db.prepare(`SELECT COUNT(DISTINCT channel_id) AS channels FROM threads WHERE team = ?
+        AND kind = 'channel'`).bind(slug).first(),
     // What each member posted, anywhere, week by week.
     q(`WITH ${KEYS} SELECT keys.person, ${WEEK('g.at')} AS week, COUNT(*) AS n, MAX(g.at) AS last
       FROM keys JOIN messages g ON g.author_key = keys.key AND g.at >= ?2
@@ -267,14 +301,6 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
     // And what Clef sees in them.
     q(`WITH ${SCOPE} SELECT h.rowid AS id, x.tech FROM scope JOIN threads h ON h.thread = scope.thread
         JOIN thread_tech x ON x.thread = scope.thread`),
-    db.prepare('SELECT tech, added_at FROM team_follows WHERE team = ?').bind(slug).all()
-      .then((r) => r.results || []),
-    db.prepare('SELECT tech FROM tech_stack WHERE team = ? AND enabled = 1').bind(slug).all()
-      .then((r) => r.results || []),
-    db.prepare('SELECT type, path, title, description FROM kb_concepts WHERE repo = ? ORDER BY title')
-      .bind(`kb-team-${slug}`).all().then((r) => r.results || []),
-    db.prepare('SELECT repo, entries FROM knowledge_bases WHERE kind = \'team\' AND slug = ?')
-      .bind(slug).first(),
   ]);
   if (!team) {
     return null;
@@ -448,13 +474,9 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
   }
 
   const orgName = new Map(customers.map((c) => [c.slug, c]));
-  // Each member's profile on the team: their Contact in its knowledge base (src/person.js).
-  const contacts = new Map(concepts.filter((c) => c.type === 'Contact').map((c) => [c.path, c]));
   const memberOut = members.map((m) => {
     const p = posted.get(m.id);
     const a = all.get(m.id);
-    const slugOf = personSlug(m.name);
-    const contact = slugOf ? contacts.get(`${CONTACTS}/${slugOf}.md`) : null;
     return {
       id: m.id,
       name: m.name || null,
@@ -472,20 +494,9 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
         name: orgName.get(o.slug)?.name || null,
         icon: orgName.get(o.slug)?.icon || null,
       })),
-      profile: contact && contact.description
-        ? { path: contact.path, description: contact.description } : null,
     };
   }).sort((a, b) => b.messages - a.messages || String(a.name).localeCompare(String(b.name)));
 
-  // The knowledge base: its entries by type, the catalog left out (it is the technologies).
-  const types = new Map();
-  for (const c of concepts) {
-    if (c.type && !CATALOG_TYPES.has(c.type) && c.path !== STACK_PATH) {
-      types.set(c.type, [...(types.get(c.type) || []), {
-        path: c.path, title: c.title || c.path, description: c.description || null,
-      }]);
-    }
-  }
   // Everything said in the team's threads, week by week: by Adobe's people, and in how many;
   // and how many were active each day, from the first week's Monday on.
   const activity = {
@@ -515,7 +526,7 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
       slug: team.slug,
       name: team.name,
       self_managed: Boolean(team.self_managed),
-      channels: team.channels || 0,
+      channels: (channelRow && channelRow.channels) || 0,
       shared: team.shared || 0,
     },
     weeks,
@@ -529,6 +540,35 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
     collaborators,
     collaboratorCount: collab.length,
     tech: techOut,
+  };
+}
+
+/**
+ * `teamCore`'s numbers with the team's knowledge base (`teamKb`): each member's profile on the
+ * team, their Contact there (src/person.js), and its entries by type, the catalog left out (it is
+ * the technologies).
+ */
+export function withTeamKb(core, { concepts, base }) {
+  const contacts = new Map(concepts.filter((c) => c.type === 'Contact').map((c) => [c.path, c]));
+  const types = new Map();
+  for (const c of concepts) {
+    if (c.type && !CATALOG_TYPES.has(c.type) && c.path !== STACK_PATH) {
+      types.set(c.type, [...(types.get(c.type) || []), {
+        path: c.path, title: c.title || c.path, description: c.description || null,
+      }]);
+    }
+  }
+  return {
+    ...core,
+    members: core.members.map((m) => {
+      const slugOf = personSlug(m.name);
+      const contact = slugOf ? contacts.get(`${CONTACTS}/${slugOf}.md`) : null;
+      return {
+        ...m,
+        profile: contact && contact.description
+          ? { path: contact.path, description: contact.description } : null,
+      };
+    }),
     kb: base ? {
       repo: base.repo,
       entries: base.entries ?? null,
@@ -539,28 +579,41 @@ export async function teamNumbers(env, slug, { now = new Date() } = {}) {
   };
 }
 
-/** GET /api/teams/profile?team=: `teamNumbers`, kept a while, and what `me` may do and read. */
+/** The overview of team `slug`, as everyone sees it (`viewer` adds the rest): null for none. */
+export async function teamNumbers(env, slug, { now = new Date() } = {}) {
+  const [core, kb] = await Promise.all([teamCore(env, slug, { now }), teamKb(env, slug)]);
+  return core && withTeamKb(core, kb);
+}
+
+/** The Monday of the last week of the window of `now`, which a stored overview is counted for. */
+export const windowWeek = (now) => weeksTo(now, WEEKS).at(-1);
+
+/**
+ * GET /api/teams/profile?team=: `teamCore` as stored (src/profilesnapshots.js) unless the team
+ * changed since, its knowledge base as it is now, and what `me` may do and read.
+ */
 export async function teamProfile(env, me, slug, { now = new Date() } = {}) {
   const key = String(slug || '');
   if (!key || key === UNASSIGNED) {
     return { error: 'no such team', status: 404 };
   }
-  const db = underlying(env.DB);
-  if (!cache.has(db)) {
-    cache.set(db, new Map());
-  }
-  const kept = cache.get(db);
-  const hit = kept.get(key);
-  let numbers = hit && now.getTime() - hit.at < CACHE_MS ? hit.numbers : null;
-  if (!numbers) {
-    numbers = await teamNumbers(env, key, { now });
-    if (numbers) {
-      kept.set(key, { at: now.getTime(), numbers });
-    }
-  }
-  if (!numbers) {
+  const [stored, inputs, kb] = await Promise.all([
+    readStored(env, 'team', key), teamInputs(env, key), teamKb(env, key),
+  ]);
+  if (!inputs.team) {
     return { error: 'no such team', status: 404 };
   }
+  const core = await storedOr(env, 'team', key, {
+    now,
+    week: windowWeek(now),
+    stored,
+    inputs,
+    count: () => teamCore(env, key, { now, inputs }),
+  });
+  if (!core) {
+    return { error: 'no such team', status: 404 };
+  }
+  const numbers = withTeamKb(core, kb);
   const readable = numbers.kb ? await mayRead(env, me, { kind: 'team', slug: key }) : false;
   return {
     ...numbers,
@@ -587,9 +640,4 @@ export async function teamDirectory(env) {
       (SELECT MAX(th.last_at) FROM threads th WHERE th.team = t.slug) AS latest
     FROM teams t ORDER BY t.name`).bind(activeSince()).all();
   return (results || []).map((t) => ({ ...t, self_managed: Boolean(t.self_managed) }));
-}
-
-/** Clears the kept numbers (tests). */
-export function resetTeamProfiles() {
-  cache = new WeakMap();
 }

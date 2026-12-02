@@ -107,6 +107,7 @@ on:
       - 'src/post.js'
       - 'src/products.js'
       - 'src/profiles.js'
+      - 'src/profilesnapshots.js'
       - 'src/questions.js'
       - 'src/raw.js'
       - 'src/refile.js'

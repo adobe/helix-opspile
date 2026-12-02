@@ -56,6 +56,7 @@ import { moved } from './moved.js';
 import { classifyChannels } from './suggest.js';
 import { refreshPartners } from './orgpartners.js';
 import { refreshDomainCounts } from './partners.js';
+import { refreshProfiles } from './profilerefresh.js';
 import { syncGithubRequests } from './githubrequests.js';
 import { teamsNotify } from './teams.js';
 import { teamsBot } from './teamsbot.js';
@@ -277,7 +278,8 @@ const handlers = {
  * (src/kbindex.js), keep the agents' GitHub mirrors fresh, learn the
  * bots installed in each Teams team, check the global MCP servers' tools once a day, keep the
  * agents' MCP OAuth grants alive, classify a batch of the admin team's channels for the channel
- * suggestions, write the follow rules' shares (src/followrules.js), ask the admin team to install
+ * suggestions, write the follow rules' shares (src/followrules.js), count again the teams' and
+ * customers' overviews that are due (src/profilerefresh.js), ask the admin team to install
  * the GitHub App on Adobe's organizations that threads name (src/githubrequests.js), join the
  * public Slack channels the app is not in (SLACK_JOIN_TEAMS), look up again the channels not
  * looked up for a week (to learn which are archived), enqueue the threads whose message and
@@ -364,6 +366,11 @@ const handlers = {
     ctx.waitUntil(refreshPartners(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', partners: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', partners: 'error', error: e.message }))));
+    // The teams' and customers' overviews that are due, counted again and stored for their pages
+    // (src/profilerefresh.js); the partner pairs' run above keeps the admin team's list itself.
+    ctx.waitUntil(refreshProfiles(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', profiles: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', profiles: 'error', error: e.message }))));
     // Adobe's GitHub organizations that threads name and the GitHub App does not read: a request
     // to the admin team each, closed once an installation there is allowed (src/githubrequests.js).
     ctx.waitUntil(syncGithubRequests(env)

@@ -42,15 +42,19 @@
  * in the customers' threads its people are in, and how soon Adobe answers them (src/partners.js
  * `partnerNumbers`); its own people are its, not "partners'". A customer's adds `partners`: the
  * partners that work for it (src/orgpartners.js `partnersOf`) and those whose people posted in
- * its threads, with what links them. A decision on a pair forgets both pages (`forgetOrgProfiles`).
+ * its threads, with what links them. A decision on a pair is in both orgs' `orgInputs`: both
+ * pages are counted again.
  *
  * "Its threads" are the channel conversations filed under it, active in the window. Names,
- * numbers, pictures and titles only: no message text, and no mail address, leaves the Worker. A
- * customer's numbers are kept CACHE_MS per isolate.
+ * numbers, pictures and titles only: no message text, and no mail address, leaves the Worker. What
+ * was said in them, and by whom, is stored (`orgCore`, src/profilesnapshots.js: the cron counts an
+ * active customer's every hour, the others' every day, src/profilerefresh.js); what people change
+ * on it (`orgInputs`) and its knowledge base (`orgKb`) are read on every view, and an org changed
+ * since it was counted is counted again then.
  */
 
 import { ADMIN_TEAM } from './roles.js';
-import { underlying } from './d1batch.js';
+import { readStored, storedOr } from './profilesnapshots.js';
 import { mayRead } from './kbaccess.js';
 import { weeksTo } from './trends.js';
 import { LAYERS, STACK_PATH } from './stack.js';
@@ -68,7 +72,7 @@ import { AVATAR, NAME, TITLE } from './personsql.js';
 import { sameAccounts, sameLinks } from './accountpairs.js';
 import { VENDOR, vendorForViewer, vendorNumbers } from './vendors.js';
 import {
-  byWeek, CACHE_MS, CATALOG_TYPES, distinctive, MAX_ENTRIES, techNames, UNASSIGNED, WEEK, WEEKS,
+  byWeek, CATALOG_TYPES, distinctive, MAX_ENTRIES, techNames, UNASSIGNED, WEEK, WEEKS, windowWeek,
   zeros,
 } from './teamprofile.js';
 
@@ -83,13 +87,6 @@ export const MAX_SEEN = 15;
 /** The parts a breakdown of the chart has at most, the rest as one. */
 export const MAX_PARTS = 7;
 
-let cache = new WeakMap();
-/**
- * Each org's numbers forgotten (`forgetOrgProfiles`): the count of forgets when they last were.
- * Numbers read before that are not used.
- */
-let forgotten = new Map();
-let forgets = 0;
 const PARTNER = 'partner';
 
 /** SQL: the customer's threads (`thread`), `?1` the org, `?2` the first day counted. */
@@ -264,8 +261,54 @@ export function stacked(rows, weeks, nameOf, { fixed = null, rest = 'Other', mos
   return parts;
 }
 
-/** The overview of org `slug`, as everyone sees it (`viewer` adds the rest): null for none. */
-export async function orgNumbers(env, slug, { now = new Date() } = {}) {
+/**
+ * What people change on org `slug`, read live on every view (src/profilesnapshots.js): its row,
+ * its merge, whether it has any thread or knowledge base, the teams that follow it, the teams its
+ * channels are shared with, its stack drawing, and the admin team's decisions on its partners.
+ */
+export async function orgInputs(env, slug) {
+  const db = env.DB;
+  const all = (sql, ...args) => db.prepare(sql).bind(...args).all().then((r) => r.results || []);
+  const [row, merged, any, follows, shares, stackRow, decided] = await Promise.all([
+    db.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(slug).first(),
+    db.prepare('SELECT into_slug FROM org_merges WHERE slug = ?').bind(slug).first(),
+    db.prepare(`SELECT EXISTS (SELECT 1 FROM threads WHERE org = ?1) AS threads,
+        EXISTS (SELECT 1 FROM knowledge_bases WHERE kind = 'org' AND slug = ?1) AS kb`).bind(slug).first(),
+    // The teams that follow it (a follow rule, src/rules.js `followedOrg`).
+    all(`SELECT DISTINCT value AS team FROM rules WHERE target = 'follow' AND field = 'org'
+      AND pattern = ? ORDER BY 1`, `^${slug}$`),
+    all(`SELECT DISTINCT s.team, s.source, s.channel_id FROM channel_teams s
+      JOIN threads h ON h.source = s.source AND h.channel_id = s.channel_id
+      WHERE h.org = ? AND h.kind = 'channel' ORDER BY 1, 2, 3`, slug),
+    db.prepare('SELECT parts FROM org_stacks WHERE org = ?').bind(slug).first(),
+    // What the admin team decided of its partners, or of the customers it works for.
+    all(`SELECT customer, partner, confirmed_at, dismissed_at, since, until FROM org_partners
+      WHERE (customer = ?1 OR partner = ?1) AND (confirmed_at IS NOT NULL OR dismissed_at IS NOT NULL)
+      ORDER BY 1, 2`, slug),
+  ]);
+  return {
+    row, merged, any, follows, shares, stackRow, decided,
+  };
+}
+
+/** The org's knowledge base, read live on every view: its concepts and its row. */
+export async function orgKb(env, slug) {
+  const db = env.DB;
+  const [concepts, base] = await Promise.all([
+    db.prepare(`SELECT type, path, title, description, aliases FROM kb_concepts WHERE repo = ?
+      ORDER BY title`).bind(`kb-org-${slug}`).all().then((r) => r.results || []),
+    db.prepare('SELECT repo, entries FROM knowledge_bases WHERE kind = \'org\' AND slug = ?')
+      .bind(slug).first(),
+  ]);
+  return { concepts, base };
+}
+
+/**
+ * The overview of org `slug` without its knowledge base (`withOrgKb` draws it over them), as
+ * src/profilesnapshots.js keeps it: null for none, `{ mergedInto }` for a merged one. `inputs`
+ * are `orgInputs`, read already.
+ */
+export async function orgCore(env, slug, { now = new Date(), inputs = null } = {}) {
   const weeks = weeksTo(now, WEEKS);
   const since = `${weeks[0]}T00:00:00.000Z`;
   const db = env.DB;
@@ -273,13 +316,11 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
     .then((r) => r.results || []);
   const all = (sql, ...args) => db.prepare(sql).bind(...args).all().then((r) => r.results || []);
   // Everything at once, in one round: an org that is none, or merged, wastes it, and is rare.
-  const [row, merged, any, threadWeeks, threadTech, threadAreas, authors, tags, firsts, channelRows,
-    shares, follows, concepts, base, stackRow, partners, domains, threadsBy, links,
-    publicRows] = await Promise.all([
-    db.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(slug).first(),
-    db.prepare('SELECT into_slug FROM org_merges WHERE slug = ?').bind(slug).first(),
-    db.prepare(`SELECT (SELECT COUNT(*) FROM threads WHERE org = ?1) AS threads,
-        (SELECT COUNT(*) FROM knowledge_bases WHERE kind = 'org' AND slug = ?1) AS kb`).bind(slug).first(),
+  const [{
+    row, merged, any, follows, shares, stackRow,
+  }, threadWeeks, threadTech, threadAreas, authors, tags, firsts, channelRows, partners, domains,
+  threadsBy, links, publicRows] = await Promise.all([
+    inputs || orgInputs(env, slug),
     // Its threads, week by week: what was said in each, how much of it by Adobe; the chart, the
     // channels, the areas and the technologies are counted from these (a thread by its rowid).
     q(`WITH ${SCOPE} SELECT h.rowid AS id, h.team, h.source || ':' || h.tenant || ':' || h.channel_id AS channel,
@@ -328,17 +369,6 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
       FROM threads h LEFT JOIN channels c ON c.source = h.source AND c.tenant = h.tenant
         AND c.channel_id = h.channel_id
       WHERE h.org = ? AND h.kind = 'channel' GROUP BY 1, 2, 3, 5`, slug),
-    all(`SELECT DISTINCT s.team, s.source, s.channel_id FROM channel_teams s
-      JOIN threads h ON h.source = s.source AND h.channel_id = s.channel_id
-      WHERE h.org = ? AND h.kind = 'channel'`, slug),
-    // The teams that follow it (a follow rule, src/rules.js `followedOrg`).
-    all(`SELECT DISTINCT value AS team FROM rules WHERE target = 'follow' AND field = 'org'
-      AND pattern = ?`, `^${slug}$`),
-    all(`SELECT type, path, title, description, aliases FROM kb_concepts WHERE repo = ?
-      ORDER BY title`, `kb-org-${slug}`),
-    db.prepare('SELECT repo, entries FROM knowledge_bases WHERE kind = \'org\' AND slug = ?')
-      .bind(slug).first(),
-    db.prepare('SELECT parts FROM org_stacks WHERE org = ?').bind(slug).first(),
     partnerDomains(env),
     mailDomains(env, slug),
     // The threads each of its people's accounts posted in, to count a person's threads once.
@@ -639,8 +669,7 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
     }))
     .sort((a, b) => b.messages - a.messages || b.filed - a.filed || a.name.localeCompare(b.name));
 
-  // Its people, a card each: their Contact in its knowledge base, where it has one.
-  const contacts = concepts.filter((c) => String(c.type || '').toLowerCase() === 'contact');
+  // Its people, a card each (their Contact in its knowledge base is `withOrgKb`'s).
   const personOut = ([w, e]) => {
     const p = e.person ? who.get(e.person) : null;
     const name = (p && p.name) || e.name || null;
@@ -661,8 +690,6 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
         .map((x) => ({ ...x, name: areaName.get(x.id) || x.id })),
       tech: (techOf.get(w) || [])
         .map((x) => ({ ...x, name: names.get(x.id)?.name || x.id })),
-      // Their profile in its knowledge base: their Contact there (ui/person.js draws it).
-      profile: name ? contactOf(contacts, name) : null,
     };
   };
   const staffOut = ([, e]) => {
@@ -729,15 +756,6 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
   const waits = asked.filter((f) => f.answered)
     .map((f) => (Date.parse(f.answered) - Date.parse(f.first)) / 60000);
 
-  // The knowledge base: its entries by type, the catalog and its people's Contacts apart.
-  const types = new Map();
-  for (const c of concepts) {
-    if (c.type && !CATALOG_TYPES.has(c.type) && c.path !== STACK_PATH) {
-      types.set(c.type, [...(types.get(c.type) || []), {
-        path: c.path, title: c.title || c.path, description: c.description || null,
-      }]);
-    }
-  }
   const [vendorPart, partnerPart, partnersPart] = await extra;
   return {
     org: {
@@ -782,6 +800,28 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
     channelCount: channelsAll.length,
     tech,
     stack: parts.length > 0,
+  };
+}
+
+/**
+ * `orgCore`'s numbers with the org's knowledge base (`orgKb`): its people's profiles there, their
+ * Contacts (ui/person.js draws them), and its entries by type, the catalog apart.
+ */
+export function withOrgKb(core, { concepts, base }) {
+  const contacts = concepts.filter((c) => String(c.type || '').toLowerCase() === 'contact');
+  const types = new Map();
+  for (const c of concepts) {
+    if (c.type && !CATALOG_TYPES.has(c.type) && c.path !== STACK_PATH) {
+      types.set(c.type, [...(types.get(c.type) || []), {
+        path: c.path, title: c.title || c.path, description: c.description || null,
+      }]);
+    }
+  }
+  return {
+    ...core,
+    people: core.people.map((p) => ({
+      ...p, profile: p.name ? contactOf(contacts, p.name) : null,
+    })),
     kb: base ? {
       repo: base.repo,
       entries: base.entries ?? null,
@@ -792,37 +832,44 @@ export async function orgNumbers(env, slug, { now = new Date() } = {}) {
   };
 }
 
+/** The overview of org `slug`, as everyone sees it (`viewer` adds the rest): null for none. */
+export async function orgNumbers(env, slug, { now = new Date() } = {}) {
+  const [core, kb] = await Promise.all([orgCore(env, slug, { now }), orgKb(env, slug)]);
+  return core && !core.mergedInto ? withOrgKb(core, kb) : core;
+}
+
 /**
- * GET /api/customers/profile?org=: `orgNumbers`, kept a while, and what `me` may read: the
- * knowledge base's entries, its people's Contacts and the parts of its stack drawing are for
- * whoever may read its knowledge base (src/kbaccess.js); their numbers are everyone's.
+ * GET /api/customers/profile?org=: `orgCore` as stored (src/profilesnapshots.js) unless the org
+ * changed since, its knowledge base as it is now, and what `me` may read: the knowledge base's
+ * entries, its people's Contacts and the parts of its stack drawing are for whoever may read its
+ * knowledge base (src/kbaccess.js); their numbers are everyone's.
  */
 export async function orgProfile(env, me, slug, { now = new Date() } = {}) {
   const key = String(slug || '');
   if (!key || key === UNASSIGNED) {
     return { error: 'no such customer', status: 404 };
   }
-  const db = underlying(env.DB);
-  if (!cache.has(db)) {
-    cache.set(db, new Map());
+  const [stored, inputs, kb] = await Promise.all([
+    readStored(env, 'org', key), orgInputs(env, key), orgKb(env, key),
+  ]);
+  if (inputs.merged) {
+    return { error: `${key} was merged into ${inputs.merged.into_slug}`, mergedInto: inputs.merged.into_slug, status: 404 };
   }
-  const kept = cache.get(db);
-  const hit = kept.get(key);
-  const fresh = hit && now.getTime() - hit.at < CACHE_MS && hit.seen >= (forgotten.get(key) ?? 0);
-  let numbers = fresh ? hit.numbers : null;
-  if (!numbers) {
-    const seen = forgets;
-    numbers = await orgNumbers(env, key, { now });
-    if (numbers) {
-      kept.set(key, { at: now.getTime(), numbers, seen });
-    }
-  }
-  if (!numbers) {
+  if (!inputs.row && !(inputs.any && (inputs.any.threads || inputs.any.kb))) {
     return { error: 'no such customer', status: 404 };
   }
-  if (numbers.mergedInto) {
-    return { error: `${key} was merged into ${numbers.mergedInto}`, mergedInto: numbers.mergedInto, status: 404 };
+  const core = await storedOr(env, 'org', key, {
+    now,
+    week: windowWeek(now),
+    stored,
+    inputs,
+    count: () => orgCore(env, key, { now, inputs }),
+    keep: (n) => Boolean(n && !n.mergedInto),
+  });
+  if (!core || core.mergedInto) {
+    return { error: 'no such customer', status: 404 };
   }
+  const numbers = withOrgKb(core, kb);
   const readable = await mayRead(env, me, { kind: 'org', slug: key });
   return {
     ...numbers,
@@ -868,22 +915,4 @@ export async function orgDirectory(env) {
   // Its usual mail domain, whose favicon it is shown with when it has no icon (as Customers').
   const domains = await mailDomains(env);
   return (results || []).map((o) => ({ ...o, domain: (domains.get(o.slug) || [])[0] || null }));
-}
-
-/**
- * Forgets the kept numbers of the orgs `slugs` in this isolate: a pair of a customer and a partner
- * was confirmed or dismissed (src/orgpartners.js `decidePartner`), so both pages say so at once
- * here; the other isolates' within CACHE_MS.
- */
-export function forgetOrgProfiles(...slugs) {
-  forgets += 1;
-  for (const s of slugs.filter(Boolean)) {
-    forgotten.set(String(s), forgets);
-  }
-}
-
-/** Clears the kept numbers (tests). */
-export function resetOrgProfiles() {
-  cache = new WeakMap();
-  forgotten = new Map();
 }

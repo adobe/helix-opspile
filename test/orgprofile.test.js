@@ -11,10 +11,10 @@
  */
 
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  contactOf, median, orgNumbers, orgProfile, resetOrgProfiles, stacked, WEEKS,
+  contactOf, median, orgNumbers, orgProfile, stacked, WEEKS,
 } from '../src/orgprofile.js';
 import { d1 } from './d1.js';
 
@@ -139,8 +139,6 @@ async function call(e, me, path) {
 const sum = (list) => list.reduce((a, v) => a + v, 0);
 
 describe('a customer\'s overview', () => {
-  beforeEach(() => resetOrgProfiles());
-
   it('has its threads week by week, and how soon Adobe answers them', async () => {
     const p = await orgNumbers(seed(), 'acme', { now: NOW });
     assert.equal(p.weeks.length, WEEKS);
@@ -295,14 +293,25 @@ describe('a customer\'s overview', () => {
     assert.equal((await call(e, staff, '/api/customers/profile?org=_unassigned')).status, 404);
   });
 
-  it('keeps a customer\'s numbers a while', async () => {
+  it('is stored, counted again once the customer changed', async () => {
     const e = seed();
     const first = await orgProfile(e, as(ADA), 'acme', { now: NOW });
+    assert.ok(first.people.length > 0);
     e.DB.sqlite.exec('DELETE FROM messages');
-    const kept = await orgProfile(e, as(ADA), 'acme', { now: new Date(NOW.getTime() + 60000) });
+    const later = (h) => new Date(NOW.getTime() + h * 3600000);
+    const kept = await orgProfile(e, as(ADA), 'acme', { now: later(1) });
     assert.equal(kept.people[0].messages, first.people[0].messages);
-    const later = await orgProfile(e, as(ADA), 'acme', { now: new Date(NOW.getTime() + 3600000) });
-    assert.equal(later.people.length, 0);
+    // Renamed: counted again.
+    e.DB.sqlite.exec('UPDATE orgs SET name = \'ACME Renamed\' WHERE slug = \'acme\'');
+    const renamed = await orgProfile(e, as(ADA), 'acme', { now: later(2) });
+    assert.equal(renamed.org.name, 'ACME Renamed');
+    assert.equal(renamed.people.length, 0);
+    // Too old to be shown (the cron counts every one at least daily): counted again.
+    e.DB.sqlite.exec(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, person, staff,
+      counted, deleted, author_key) SELECT source, tenant, channel_id, 'again', thread, last_at, NULL, 0,
+      1, 0, 'slack:T:U9' FROM threads WHERE org = 'acme' LIMIT 1`);
+    assert.equal((await orgProfile(e, as(ADA), 'acme', { now: later(3) })).people.length, 0);
+    assert.equal((await orgProfile(e, as(ADA), 'acme', { now: later(30) })).peopleCount, 1);
   });
 });
 

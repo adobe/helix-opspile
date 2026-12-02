@@ -22,7 +22,7 @@
  *   knowledge base (`kb_concepts`, `contacts/<first-last>.md`), for whoever may read it;
  * - their work: how often they post, and what sets them apart, Clef's areas and technologies of
  *   their threads and the customers they post for the most, as their busiest team's overview
- *   counts them (kept a while there, `teamProfile`).
+ *   counts them (stored, `teamProfile`; docs/ARCHITECTURE.md, "Stored overviews").
  *
  * Names, numbers, pictures and titles only: no message text and no mail address.
  */

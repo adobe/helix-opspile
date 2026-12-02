@@ -11,12 +11,12 @@
  */
 
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
   listAccountPairs, nameKey, pairId, sameAccounts, undecidedPairCount,
 } from '../src/accountpairs.js';
-import { orgNumbers, resetOrgProfiles } from '../src/orgprofile.js';
+import { orgNumbers } from '../src/orgprofile.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
 
@@ -106,8 +106,6 @@ const LU = pairId('slack:T:A1', 'slack:T:A2');
 const KAI = pairId('slack:T:K2', 'teams:T:K1');
 
 describe('a customer\'s two accounts that may be one person', () => {
-  beforeEach(() => resetOrgProfiles());
-
   it('writes names alike, and counts the accounts of one address or said to be one as one', () => {
     assert.equal(nameKey('  Lu  Wén, Jr. '), 'lu wen jr');
     assert.equal(nameKey(null), '');

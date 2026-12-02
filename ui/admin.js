@@ -3452,6 +3452,8 @@ function showQueue(id) {
   state.view = { target: 'queue', value: id, drawn: null };
   drawQueue(state.view);
   if (id === 'duplicates') loadDups();
+  // Clef's next verdicts on the pairs, while the queue is open.
+  if (id === 'partners' && state.links && !state.links.error && state.links.unchecked) loadLinks({ round: 1 });
 }
 
 /** What a queue is drawn from: the pairs or the groups as they were read (null before). */
@@ -4271,9 +4273,22 @@ const linkName = (slug, orgs = state.links?.orgs) => (orgs && orgs[slug] && orgs
 const reviewLink = (x) => !x.confirmed && !x.dismissed
   && (['unsure', 'likely'].includes(x.standing?.status) || (x.open || []).length > 0);
 
-/** The pairs, from the Worker; while Clef has not answered for all, asked again as it gets further. */
+const inLinks = () => state.tab === 'orgs' && state.sel === Review.sel('partners');
+/** A round of Clef's on the pairs on its way (`loadLinks`): one at a time. */
+let linking = false;
+/**
+ * The pairs, from the Worker: first the list the cron kept, then, while the partners' queue is
+ * open and Clef has not answered for all, asked again (`live`) as it gets further.
+ */
 async function loadLinks({ fresh = false, round = 0 } = {}) {
-  const r = await call(`/api/admin/org-partners${fresh ? '?fresh=1' : ''}`);
+  if (round > 0 && linking) return;
+  if (round > 0) linking = true;
+  let r;
+  try {
+    r = await call(`/api/admin/org-partners${fresh ? '?fresh=1' : ''}${!fresh && round > 0 ? '?live=1' : ''}`);
+  } finally {
+    if (round > 0) linking = false;
+  }
   if (!r.ok) {
     // A later round that fails leaves the pairs as they were.
     if (!round || !state.links || state.links.error) {
@@ -4287,7 +4302,7 @@ async function loadLinks({ fresh = false, round = 0 } = {}) {
   const was = state.links && !state.links.error ? state.links.unchecked : null;
   state.links = r.body;
   if (state.tab === 'orgs') { renderList(); redrawQueue('partners'); }
-  if (r.body.unchecked && round < 10 && (was === null || round === 0 || r.body.unchecked < was)) {
+  if (r.body.unchecked && round < 10 && inLinks() && (was === null || round === 0 || r.body.unchecked < was)) {
     loadLinks({ round: round + 1 });
   }
 }

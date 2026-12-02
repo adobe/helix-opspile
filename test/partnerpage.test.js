@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { api } from '../src/api.js';
-import { orgProfile, resetOrgProfiles } from '../src/orgprofile.js';
+import { orgProfile } from '../src/orgprofile.js';
 import { forgetPartnerDomains, partnerForViewer, partnerNumbers } from '../src/partners.js';
 import { customersOf } from '../src/orgpartners.js';
 import { weeksTo } from '../src/trends.js';
@@ -115,7 +115,6 @@ async function call(e, me, path, init) {
 
 describe('a partner\'s page', () => {
   beforeEach(() => {
-    resetOrgProfiles();
     forgetPartnerDomains();
   });
 
@@ -199,7 +198,6 @@ describe('a partner\'s page', () => {
 
 describe('a customer\'s partners', () => {
   beforeEach(() => {
-    resetOrgProfiles();
     forgetPartnerDomains();
   });
 

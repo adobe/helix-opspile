@@ -11,6 +11,7 @@
  */
 
 import { isolateCache } from './isolatecache.js';
+import { readStored, writeStored } from './profilesnapshots.js';
 import {
   combined, factIndex, keyWeight, SPECIFIC, spreadOf,
 } from './factweights.js';
@@ -1645,22 +1646,6 @@ async function sync(env, {
   };
 }
 
-/**
- * The cron's: the pairs brought up to date, and Clef asked about a few (see `sync`); `{ skipped:
- * true }` and nothing written without the partner domains. `wait` as `sync`'s.
- */
-export async function refreshPartners(env, { wait } = {}) {
-  const { pairs, unchecked, skipped } = await sync(env, { fresh: true, wait });
-  if (skipped) {
-    return { skipped: true };
-  }
-  return {
-    pairs: pairs.length,
-    likely: pairs.filter((x) => !x.dismissed && (x.confirmed || (x.p ?? 0) >= LIKELY)).length,
-    unchecked,
-  };
-}
-
 // ---- the admin team's list -------------------------------------------------------------------
 
 /**
@@ -1686,6 +1671,103 @@ const shownOrg = (o, ctx) => {
     })),
   };
 };
+
+/** How old the cron's list may be for the admin team's page: it keeps one every 20 minutes. */
+const PAIRS_MAX_MS = 2 * 3600000;
+/** What a pair's row says of it now, over what the kept list says (`storedPairs`). */
+const ROW_KEYS = ['p', 'checked', 'confirmed', 'dismissed', 'since', 'until', 'ended', 'quiet',
+  'seen', 'endedP', 'endedFor', 'endedChecked'];
+
+/**
+ * Keeps the list `sync` found (`s`) for the admin team's page (src/profilesnapshots.js, kind
+ * 'partners'): the pairs, the orgs as the review shows them, how many Clef has not looked at.
+ */
+async function keepPairs(env, s, now = Date.now()) {
+  const shown = {};
+  for (const x of s.pairs) {
+    for (const slug of [x.customer, x.partner]) {
+      const o = s.orgs.get(slug);
+      if (o && !shown[slug]) {
+        shown[slug] = shownOrg(o, s.ctx);
+      }
+    }
+  }
+  await writeStored(env, 'partners', 'all', {
+    at: now,
+    week: '',
+    inputs: '',
+    numbers: {
+      pairs: s.pairs, shown, unchecked: s.unchecked, skipped: Boolean(s.skipped),
+    },
+  });
+}
+
+/**
+ * The list the cron kept (`keepPairs`), younger than PAIRS_MAX_MS, with what each pair's row says
+ * now (the admin team's decisions, Clef's verdicts since) and the pairs decided since that it did
+ * not have; merged orgs left out. Null without one: the list is worked out (`sync`).
+ */
+async function storedPairs(env, now = Date.now()) {
+  const [stored, kept, merges] = await Promise.all([
+    readStored(env, 'partners', 'all'),
+    rows(env, 'SELECT * FROM org_partners'),
+    rows(env, 'SELECT slug FROM org_merges'),
+  ]);
+  if (!stored || now - stored.at >= PAIRS_MAX_MS || !Array.isArray(stored.numbers.pairs)) {
+    return null;
+  }
+  const merged = new Set(merges.map((r) => r.slug));
+  const keptBy = new Map(kept.map((r) => [keyOf(r.customer, r.partner), r]));
+  const inList = new Set();
+  const pairs = stored.numbers.pairs
+    .filter((x) => !merged.has(x.customer) && !merged.has(x.partner))
+    .map((x) => {
+      inList.add(keyOf(x.customer, x.partner));
+      const r = keptBy.get(keyOf(x.customer, x.partner));
+      if (!r) {
+        return x;
+      }
+      const row = pairOf(r, x.candidate ? x : null);
+      const out = { ...x };
+      for (const k of ROW_KEYS) {
+        out[k] = row[k];
+      }
+      // Clef looked again since: its verdict is of now.
+      out.stale = Boolean(x.stale && row.checked === x.checked);
+      return out;
+    });
+  for (const r of kept.filter((x) => decided(x) && !inList.has(keyOf(x.customer, x.partner))
+    && !merged.has(x.customer) && !merged.has(x.partner))) {
+    pairs.push(pairOf(r));
+  }
+  const unchecked = pairs.filter((x) => x.candidate && !x.hint && !x.confirmed && !x.dismissed
+    && (x.p === null || x.stale)).length;
+  return {
+    pairs, shown: stored.numbers.shown || {}, unchecked, skipped: Boolean(stored.numbers.skipped),
+  };
+}
+
+/**
+ * The cron's: the pairs brought up to date, and Clef asked about a few (see `sync`); `{ skipped:
+ * true }` and nothing written without the partner domains. `wait` as `sync`'s. The list is kept
+ * for the admin team's page (`keepPairs`).
+ */
+export async function refreshPartners(env, { wait } = {}) {
+  const s = await sync(env, { fresh: true, wait });
+  const { pairs, unchecked, skipped } = s;
+  // The admin team's list shows what was found here until the next run (`storedPairs`).
+  await keepPairs(env, s).catch((e) => console.error(JSON.stringify({
+    route: 'orgpartners', kept: 'failed', error: e.message,
+  })));
+  if (skipped) {
+    return { skipped: true };
+  }
+  return {
+    pairs: pairs.length,
+    likely: pairs.filter((x) => !x.dismissed && (x.confirmed || (x.p ?? 0) >= LIKELY)).length,
+    unchecked,
+  };
+}
 
 /** Whether a pair is a likely one: confirmed, or Clef says so and nobody dismissed it. */
 const likely = (x) => Boolean(x.confirmed) || (!x.dismissed && x.p !== null && x.p >= LIKELY);
@@ -1816,24 +1898,26 @@ const countsOf = (g) => ({
 });
 
 /**
- * GET /api/admin/org-partners[?pair=<customer>:<partner>][&fresh=1]: the pairs of a customer and
- * a partner that may work together, each `{ customer, partner, signals, score, p, standing,
- * checked, stale, candidate, confirmed, dismissed, since, until, ended, first, last, open }`
- * (`standing`: `standingOf`'s; `open`: its requests that wait, `[{ id, action }]`), with the orgs
- * in `orgs`; the undecided likely ones first, then the rest by Clef's probability and the signals,
- * the decided last. `unchecked` counts the pairs Clef was not asked about yet. `pair` answers that
- * one pair, whatever its signals, and its requests (`requests`, src/partnerrequests.js
- * `pairRequests`). `skipped`: the partner domains could not be read, so these are the pairs as
- * they were kept (`sync`).
+ * GET /api/admin/org-partners[?pair=<customer>:<partner>][&fresh=1][&live=1]: the pairs of a
+ * customer and a partner that may work together, each `{ customer, partner, signals, score, p,
+ * standing, checked, stale, candidate, confirmed, dismissed, since, until, ended, first, last, open
+ * }` (`standing`: `standingOf`'s; `open`: its requests that wait, `[{ id, action }]`), with the
+ * orgs in `orgs`; the undecided likely ones first, then the rest by Clef's probability and the
+ * signals, the decided last. `unchecked` counts the pairs Clef was not asked about yet. `pair`
+ * answers that one pair, whatever its signals, and its requests (`requests`, src/partnerrequests.js
+ * `pairRequests`). `skipped`: the partner domains could not be read, so these are the pairs as they
+ * were kept (`sync`).
  *
- * The list is the admin team's, a `sync` (which files Clef's requests); one pair's page (`pair`,
+ * The list is the admin team's: the one the cron kept (`storedPairs`, each pair as its row says
+ * now), else, with `fresh` or `live` (the review's queue open, for Clef's next verdicts), a `sync`
+ * (which files Clef's requests), kept for the next; one pair's page (`pair`,
  * `onePair`: read, Clef asked of that pair at most, no request filed or withdrawn) anyone's on an
  * ops team too (STAFF_ROUTES in src/admin.js), who read the evidence as counts only (`countsOf`),
  * the orgs without their mail domains, and the requests as `requestFor` gives them (no
  * fingerprint, no note but their own).
  * Only the admin team decides (`decidePartner`, `endPartner`).
  */
-export async function orgPartners(env, me, { pair = '', fresh = false } = {}) {
+export async function orgPartners(env, me, { pair = '', fresh = false, live = false } = {}) {
   const admin = isAdmin(me);
   if (!admin && !(pair && me && (me.teams || []).length)) {
     return json({ error: pair ? 'for the people on an ops team' : 'for the admin team: open one pair with ?pair=' }, 403);
@@ -1846,7 +1930,15 @@ export async function orgPartners(env, me, { pair = '', fresh = false } = {}) {
       return json({ error: 'no such pair of orgs (one may be merged)' }, 404);
     }
   } else {
-    s = await sync(env, { fresh });
+    // The list the cron kept, unless asked for a new one (`fresh`) or for Clef's next verdicts
+    // (`live`, while the admin team has the review's queue open).
+    s = fresh || live ? null : await storedPairs(env);
+    if (!s) {
+      s = await sync(env, { fresh });
+      await keepPairs(env, s).catch((e) => console.error(JSON.stringify({
+        route: 'orgpartners', kept: 'failed', error: e.message,
+      })));
+    }
   }
   let list = s.pairs;
   const rank = (x) => {
@@ -1878,8 +1970,8 @@ export async function orgPartners(env, me, { pair = '', fresh = false } = {}) {
   const orgs = {};
   for (const x of list) {
     for (const slug of [x.customer, x.partner]) {
-      const o = s.orgs.get(slug);
-      const shown = o && shownOrg(o, s.ctx);
+      const o = s.shown ? null : s.orgs.get(slug);
+      const shown = s.shown ? s.shown[slug] : o && shownOrg(o, s.ctx);
       orgs[slug] = shown ? { ...shown, ...(admin ? {} : { domain: null, domains: [] }) } : {
         slug,
         name: null,
