@@ -23,13 +23,22 @@
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
-import { check, init } from 'everystate';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const DIR = join(ROOT, 'docs/models');
+/**
+ * How long one configuration may take in `npm test` (the WebAssembly build, on a CI runner, about
+ * half as fast as a laptop): a model that needs more is bounded too loosely for every push. Bigger
+ * bounds are for `npx everystate -workers auto` by hand.
+ */
+export const LIMIT_MS = 15_000;
+/** Configurations checked at once, each in a worker thread of its own. */
+export const AT_ONCE = Math.max(1, Math.min(8, availableParallelism() - 1));
 
 /** A line of a model's `Code:` block: a file, a function in it, its fingerprint (8 hex). */
 const CODE_LINE = /^[ \t]*((?:src|ui|scripts|portal)\/\S+\.m?js)[ \t]+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)[ \t]+([0-9a-f]{8}|-{8})[ \t]*$/gm;
@@ -99,16 +108,65 @@ export function models() {
   });
 }
 
-let ready;
-/** Checks configuration `config` of `model`: everystate's result. */
-export async function run(model, config) {
-  ready = ready || init();
-  await ready;
-  const modules = {};
+/** The modules a check reads: every model of docs/models, by its module name. */
+function modules() {
+  const out = {};
   for (const f of readdirSync(DIR).filter((x) => x.endsWith('.tla'))) {
-    modules[f.slice(0, -4)] = readFileSync(join(DIR, f), 'utf8');
+    out[f.slice(0, -4)] = readFileSync(join(DIR, f), 'utf8');
   }
-  return check({ root: model.name, modules, config: config.text }).result;
+  return out;
+}
+
+const WORKER = `
+  import { parentPort, workerData } from 'node:worker_threads';
+  const { check, init } = await import(workerData.url);
+  await init();
+  parentPort.postMessage(check(workerData.input).result);`;
+
+/**
+ * Checks configuration `config` of `model` in a worker thread: everystate's result, or
+ * `{ status: 'timeout' }` once it took `limit` ms (the worker is ended then).
+ */
+export function run(model, config, { limit = LIMIT_MS } = {}) {
+  const input = { root: model.name, modules: modules(), config: config.text };
+  return new Promise((resolve, reject) => {
+    const w = new Worker(WORKER, {
+      eval: true,
+      type: 'module',
+      workerData: { url: import.meta.resolve('everystate'), input },
+      // WebAssembly recursion runs on the engine's stack (everystate's checkAsync does the same).
+      resourceLimits: { stackSizeMb: 256 },
+    });
+    const timer = setTimeout(() => {
+      w.terminate();
+      resolve({ status: 'timeout', distinct: null });
+    }, limit);
+    w.once('message', (r) => {
+      clearTimeout(timer);
+      w.terminate();
+      resolve(r);
+    });
+    w.once('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+  });
+}
+
+/** Runs `jobs` (functions returning promises), `n` at a time, in order of their results. */
+export async function pool(jobs, n = AT_ONCE) {
+  const out = new Array(jobs.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < jobs.length) {
+      const i = next;
+      next += 1;
+      // eslint-disable-next-line no-await-in-loop
+      out[i] = await jobs[i]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, jobs.length) }, lane));
+  return out;
 }
 
 /** Writes the fingerprints of the functions `model` names, as they are now. */
@@ -131,21 +189,23 @@ async function main(args) {
   if (names.length && all.length !== names.length) {
     throw new Error(`no such model: ${names.filter((n) => !all.some((m) => m.name === n)).join(', ')}`);
   }
-  let bad = 0;
+  const jobs = [];
   for (const m of all) {
     if (stamping) {
       stamp(m);
       console.log(`${m.file}: stamped ${m.code.map((c) => c.fn).join(', ')}`);
     }
     for (const c of m.configs) {
-      const t = Date.now();
-      // eslint-disable-next-line no-await-in-loop
-      const r = await run(m, c);
-      const ok = c.broken ? !['ok', 'error', 'init-error', 'assumption', 'incomplete'].includes(r.status) : r.status === 'ok';
-      bad += ok ? 0 : 1;
-      console.log(`${ok ? 'ok  ' : 'FAIL'} ${relative(ROOT, join(DIR, c.file))}: ${r.status}${r.name ? ` ${r.name}` : ''}, ${r.distinct} states, ${Date.now() - t} ms${c.broken ? ' (must fail)' : ''}`);
+      jobs.push(async () => {
+        const t = Date.now();
+        const r = await run(m, c);
+        const ok = c.broken ? !['ok', 'timeout', 'error', 'init-error', 'assumption', 'incomplete'].includes(r.status) : r.status === 'ok';
+        console.log(`${ok ? 'ok  ' : 'FAIL'} ${relative(ROOT, join(DIR, c.file))}: ${r.status}${r.name ? ` ${r.name}` : ''}, ${r.distinct} states, ${Date.now() - t} ms${c.broken ? ' (must fail)' : ''}`);
+        return ok;
+      });
     }
   }
+  const bad = (await pool(jobs)).filter((ok) => !ok).length;
   process.exitCode = bad ? 1 : 0;
 }
 
