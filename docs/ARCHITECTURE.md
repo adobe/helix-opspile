@@ -3971,7 +3971,10 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
   the kernel's 64 MiB: git's clone is three processes deep (git, git remote-https,
   git-remote-https) and forks a fourth to read the pack, and with 64 MiB the fork waits for a
   Dynamic Worker that never comes free (`EAGAIN`). A Durable Object may run at most 10 Dynamic
-  Workers at once; the kernel runs at most 8.
+  Workers at once; the kernel runs at most 8. Until a process says how large it is, the kernel
+  counts the memory its module declares; up to slicc-kernel 1.196.33 it read that wrongly,
+  below 1 MiB for most programs, and could put the four jq of one pipeline into one Dynamic
+  Worker, which they then made exceed its memory (test/kernel-memory.test.js).
 - **DNS**: the kernel answers DNS itself on 127.0.0.53, for local names, and forwards every
   other question over DNS over HTTPS to `cloudflare-dns.com` (`network.doh`, through the
   transport and so the gateway), handing back the answer as it came: CNAME chains, TTLs,
