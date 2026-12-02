@@ -5121,6 +5121,10 @@ then `SLACK_APPS` (events at `/slack/events/<name>`, each verified with its own 
   tenants of the apps but the first, so the page asks for the right account in a thread
   (`accountFor` in `ui/inbox.js`). Every app returns to the one OAuth callback, the signed state
   says which app the sign-in began with.
+- **Shared is Slack Connect.** A channel is `shared` (`channels.shared`: a Slack Connect channel,
+  never internal, `internalChannel` in `src/agent/agenttools.js`) when Slack says it is shared
+  outside the org (`slackShared` in `src/lookup.js`). One shared between the Enterprise Grid
+  org's own workspaces (`is_org_shared`) is not, though Slack marks it `is_shared` too.
 - **What belongs to one org stays there.** AEM Ops Automation (membership requests, the
   `slack_channels` MCP server) manages the first org's workspaces, and is offered in its threads
   only (`firstSlackOrg` in `src/agent/globals.js`). Each app has its own admin token and

@@ -149,6 +149,15 @@ export function resetSlackDomains() {
   homeTeams.clear();
 }
 
+/**
+ * Whether a Slack channel is shared outside its org (Slack Connect), what `channels.shared` means
+ * wherever it is read. `is_shared` alone is no: an Enterprise Grid channel shared between the
+ * org's own workspaces has it too (`is_org_shared`), and nobody outside is in that one. A
+ * channel shared both ways, or on its way to Slack Connect, is shared.
+ */
+export const slackShared = (c) => Boolean(c.is_ext_shared || c.is_pending_ext_shared
+  || (c.is_shared && !c.is_org_shared));
+
 async function fetchSlackChannel(env, tenant, channelId, now) {
   const { channel: c } = await slackApi(env, 'conversations.info', { channel: channelId }, tenant);
   const connected = connectedTeams(c);
@@ -157,7 +166,7 @@ async function fetchSlackChannel(env, tenant, channelId, now) {
     name: c.name,
     group_id: c.context_team_id || null,
     group_name: null,
-    shared: c.is_ext_shared || c.is_shared ? 1 : 0,
+    shared: slackShared(c) ? 1 : 0,
     connected: JSON.stringify(connected),
     topic: (c.purpose && c.purpose.value) || (c.topic && c.topic.value) || null,
     domain: team ? await slackDomain(env, tenant, team, now) : '',
