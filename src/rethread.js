@@ -1082,10 +1082,17 @@ export async function rethread(env, key, { force = false } = {}) {
   const nextOwn = nextBurst && (quotes(nextBody) || announcesThread(nextBody)
     || (!next.logical_thread
       && await separate(env, thread, root.parsed.body, next, nextBody) !== null));
+  // This one's later writes, unless the root they move, or this one, was split meanwhile
+  // (dethread): a split takes its burst along, and what it took stays with it.
+  const unsplit = `logical_via IS NOT ? AND NOT EXISTS (SELECT 1 FROM threads s
+    WHERE s.thread = ? AND s.logical_via = ?)`;
   if (nextBurst && !nextOwn) {
-    await env.DB.prepare(`UPDATE threads SET logical_thread = ?, logical_via = 'burst', logical_p = 1,
-        rethreaded_at = ? WHERE thread = ?`).bind(group, new Date().toISOString(), next.thread).run();
-    joined.push(next.thread);
+    const { meta: took } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?, logical_via = 'burst', logical_p = 1,
+        rethreaded_at = ? WHERE thread = ? AND ${unsplit}`)
+      .bind(group, new Date().toISOString(), next.thread, SPLIT, key, SPLIT).run();
+    if (took && took.changes) {
+      joined.push(next.thread);
+    }
   }
   const { results: moved } = await env.DB.prepare(`SELECT * FROM threads
     WHERE logical_thread IN (SELECT value FROM json_each(?)) OR thread IN (SELECT value FROM json_each(?))`)
@@ -1094,14 +1101,28 @@ export async function rethread(env, key, { force = false } = {}) {
   joined.slice(1).forEach((t) => folded.add(t));
   for (const t of moved || []) {
     if (t.thread !== group) {
-      if (t.logical_thread !== group) {
-        folded.add(t.thread);
+      // eslint-disable-next-line no-await-in-loop
+      const { meta: went } = await env.DB.prepare(`UPDATE threads SET logical_thread = ? WHERE thread = ?
+        AND ${unsplit}`).bind(group, t.thread, SPLIT, key, SPLIT).run();
+      if (went && went.changes) {
+        if (t.logical_thread !== group) {
+          folded.add(t.thread);
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await markRootFile(env, t, group);
       }
-      // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?').bind(group, t.thread).run();
-      // eslint-disable-next-line no-await-in-loop
-      await markRootFile(env, t, group);
     }
+  }
+  // A split of this root (dethread) between its decision and here may have written the root
+  // files before this job did: it is finished again, after them (docs/models/Split.tla). Only a
+  // conversation's root is ever split.
+  const now = conversation && await env.DB.prepare(`SELECT logical_via, split_from FROM threads
+    WHERE thread = ?`).bind(key).first();
+  if (now && now.logical_via === SPLIT && (now.split_from || logical)) {
+    const { group: from, split } = await splitOut(env, thread, now.split_from || logical);
+    return {
+      result: 'unchanged', logical: null, reason: 'split meanwhile', group: from, split,
+    };
   }
   // Open inboxes show the group now, and a folded thread that is open there becomes its group.
   if (folded.size || (thread.logical_thread && thread.logical_thread !== logical)) {

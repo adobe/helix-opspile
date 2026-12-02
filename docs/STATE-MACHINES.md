@@ -127,8 +127,13 @@ reads its entry from the members that are still there (`latestMember`, `fold` in
 Since a reply in the inbox and a re-threading can come between any two steps, every write of the
 split, of the burst it takes along and of a re-threading's decision is conditional: on the group it
 read, on `routed_at IS NULL`, and (a re-threading's) on the root being neither split nor routed
-meanwhile. [docs/models/Split.tla](models/Split.tla) checks it, with the retries, dead jobs and the
-sweep.
+meanwhile. So are the re-threading's writes after its decision, the burst root after it and the
+roots that move with it: on neither that root nor the re-threaded one being split meanwhile. A split
+can still land between its decision and its last root file, and write its files before the
+re-threading does: so it reads the root again at its end, and finishes a split it finds once more
+(`splitOut`), after its own writes. Only a re-threading that dies in that gap leaves a root file
+naming the group (nothing reads it back; the rows are right). [docs/models/Split.tla](models/Split.tla)
+checks it, with the retries, dead jobs and the sweep.
 
 **Thread label.** unlabeled → current → stale (`labels.labeled_through`, `src/label.js`). Labeling
 what was labeled already is a no-op. `sweepLabels` picks up recent threads with a person's message
