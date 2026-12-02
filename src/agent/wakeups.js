@@ -11,6 +11,7 @@
  */
 
 import { agentEnabled } from './enabled.js';
+import { orLater } from './later.js';
 import { modelProblem } from './model.js';
 
 /**
@@ -166,28 +167,38 @@ export function wakeupText(w) {
     + ' say so in your note.';
 }
 
-/**
- * ThreadAgent.wakeupDue, the schedule callback: tells the agent its message, once, unless the
- * wake-up is gone, an idle one was counted again from a later message, or the agent was turned
- * off since (then it is dropped).
- */
-export async function wakeupDue(agent, payload) {
+/** wakeupDue, once: it may throw. */
+async function tellDue(agent, payload) {
   const list = await listOf(agent);
   const w = payload && list.find((x) => x.id === payload.id);
   if (!w || (w.kind === 'idle' && payload.mark !== w.mark)) {
     return { result: 'skip', reason: 'not this one' };
   }
-  await save(agent, list.filter((x) => x.id !== w.id));
+  // The list as it is then: another may have been set, or this one counted again, meanwhile.
+  const drop = async () => save(agent, (await listOf(agent)).filter((x) => x.id !== w.id));
   const { env } = agent;
   const t = await agent.target();
   if (!t.key || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
+    await drop();
     return { result: 'skip', reason: 'no agent' };
   }
   await agent.syncTools();
   await agent.syncMcp();
   await agent.harness.submit(wakeupText(w), { operationId: `wakeup:${w.id}`, whenBusy: 'followUp' });
+  await drop();
   console.log(JSON.stringify({
     route: 'agent', wakeup: 'due', kind: w.kind, team: t.team,
   }));
   return { result: 'told' };
+}
+
+/**
+ * ThreadAgent.wakeupDue, the schedule callback: tells the agent its message, once, unless the
+ * wake-up is gone, an idle one was counted again from a later message, or the agent was turned
+ * off since (then it is dropped). It leaves the list once the agent was told: a failure before
+ * finds it there when the callback is armed again (`orLater`, src/agent/later.js), and the harness
+ * takes the operation `wakeup:<id>` once.
+ */
+export function wakeupDue(agent, payload) {
+  return orLater(agent, 'wakeupDue', payload, () => tellDue(agent, payload));
 }

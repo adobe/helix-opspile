@@ -12,6 +12,7 @@
 
 import { AGENT_EMAIL, draftOf, draftsFor } from '../drafts.js';
 import { agentEnabled } from './enabled.js';
+import { orLater } from './later.js';
 import { modelProblem } from './model.js';
 
 /**
@@ -54,12 +55,8 @@ export async function discarded(agent, { by, body, version }) {
   return { ok: true };
 }
 
-/**
- * ThreadAgent.discardNote, the schedule callback: submits the feedback, unless the agent was
- * turned off since or the draft came back. Undo saves the same text again as the person who
- * discarded it; the same text saved by the agent itself is not an Undo, and is told.
- */
-export async function discardNote(agent, payload) {
+/** discardNote, once: it may throw. */
+async function note(agent, payload) {
   const { env } = agent;
   const t = await agent.target();
   if (!payload || !t.key || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
@@ -80,4 +77,15 @@ export async function discardNote(agent, payload) {
     whenBusy: 'followUp',
   });
   return { result: 'told' };
+}
+
+/**
+ * ThreadAgent.discardNote, the schedule callback: submits the feedback, unless the agent was
+ * turned off since or the draft came back. Undo saves the same text again as the person who
+ * discarded it; the same text saved by the agent itself is not an Undo, and is told. One whose
+ * D1 failed is armed again a while later (`orLater`, src/agent/later.js); the harness takes
+ * `discard:<version>` once.
+ */
+export function discardNote(agent, payload) {
+  return orLater(agent, 'discardNote', payload, () => note(agent, payload));
 }
