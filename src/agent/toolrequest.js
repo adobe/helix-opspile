@@ -107,6 +107,11 @@ async function announce(env, thread) {
   }
 }
 
+/** What the agent is told when request `r` of the tool it asks for is open already. */
+const askedAlready = (r) => (r.status === 'granted'
+  ? `Tool request ${r.id} for ${r.title} is granted already, until ${r.expires_at}: you have it from the next message. Nothing was requested.`
+  : `Tool request ${r.id} for ${r.title} waits for a person already, until ${r.deadline}. Nothing was requested: say in your answer that it waits.`);
+
 /**
  * The agent's `request_tool` with a `tool`: stores the request, for the sidebar message it
  * answers, and tells the team's inboxes. `ctx` is the tools' context (`env`, `target`,
@@ -132,7 +137,7 @@ export async function requestTool(ctx, args, now = new Date()) {
   }
   const open = await openRequestFor(env, t.key, item, now);
   if (open) {
-    return { error: `Request ${open.id} asks for ${item.title} already. Nothing was requested.`, request: open };
+    return { error: askedAlready(open), request: open };
   }
   if (await pendingCount(env, t.key, now) >= MAX_OPEN) {
     return { error: `${MAX_OPEN} of your tool requests wait for a person already. Nothing was requested.` };
@@ -146,6 +151,12 @@ export async function requestTool(ctx, args, now = new Date()) {
     about: item.about,
     reason: reason.reason,
   }, now);
+  if (!request) {
+    // Another call asked for it as this one did.
+    const other = await openRequestFor(env, t.key, item, now);
+    return other ? { error: askedAlready(other), request: other }
+      : { error: `Another request for ${item.title} was asked at the same time. Nothing was requested.` };
+  }
   console.log(JSON.stringify({
     route: 'agent', action: 'tool_request', id, kind: item.kind, name: item.name, team: t.team,
   }));
