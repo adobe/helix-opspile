@@ -14,10 +14,11 @@ import { armOf, COMPACT } from '../experiments.js';
 import { modelProblem } from './model.js';
 
 /*
- * Compacting an idle thread (the compaction experiment, src/experiments.js): a thread agent in
- * the `idle` arm whose turn ended 65 minutes ago, with nothing since, has pi summarize its
- * transcript (pi-durable's manual compaction: the older entries become one summary, the latest
- * ~20k tokens stay as they are), so its next turn starts from a short context. 65 minutes,
+ * Compacting an idle thread (on for every thread agent since the compaction experiment,
+ * src/experiments.js, ended): a thread agent whose turn ended 65 minutes ago, with nothing
+ * since, has pi summarize its transcript (pi-durable's manual compaction: the older entries
+ * become one summary, the latest ~20k tokens stay as they are), so its next turn starts from a
+ * short context. 65 minutes,
  * because the agents ask for the one-hour prompt cache: before that, the next turn would read the
  * whole transcript from the cache for a tenth of the input price, and a summary would only cost.
  *
@@ -43,8 +44,18 @@ export const COMPACT_INSTRUCTIONS = 'This is a support thread between a customer
   + ' given. What read_thread shows again in full (the messages themselves) needs no more than a'
   + ' line each.';
 
-/** Whether the agent `name` is in the experiment's `idle` arm now. */
-export const compacting = (name, env, now = Date.now()) => armOf(COMPACT, name, now, env)?.id === 'idle';
+/**
+ * Whether the agent `name` compacts when idle now: every thread agent, since the experiment
+ * (2026-11-18 to 2026-12-02) found it cheaper at the same acceptance; inside its window, only
+ * its `idle` arm, as it ran. Knowledge-base agents never.
+ */
+export function compacting(name, env, now = Date.now()) {
+  if (!name || String(name).startsWith('kb:')) {
+    return false;
+  }
+  const arm = armOf(COMPACT, name, now, env);
+  return arm ? arm.id === 'idle' : now >= Date.parse(COMPACT.until);
+}
 
 const timeOf = (entry) => {
   const m = entry && (entry.model || [])[0];
@@ -70,7 +81,7 @@ export function contextTokens(entries) {
 
 /**
  * A turn of the agent ended: compact in COMPACT_IDLE_SECONDS, unless another turn ends first
- * (which waits again from its own end). Only in the `idle` arm.
+ * (which waits again from its own end). Only where `compacting`.
  */
 export async function armCompact(agent, now = Date.now()) {
   if (!compacting(agent.name, agent.env, now)) {
@@ -88,8 +99,8 @@ export async function armCompact(agent, now = Date.now()) {
 
 /**
  * Schedule callback: the thread's turn ended COMPACT_IDLE_SECONDS ago. Compacts once, when the
- * agent is still in the arm, nothing waits for it, and its context holds COMPACT_MIN_TOKENS;
- * `{ compacted, tokens }` or `{ skipped }`.
+ * agent still compacts (`compacting`), nothing waits for it, and its context holds
+ * COMPACT_MIN_TOKENS; `{ compacted, tokens }` or `{ skipped }`.
  */
 export async function compactIdle(agent, payload, now = Date.now()) {
   const { storage } = agent.ctx;

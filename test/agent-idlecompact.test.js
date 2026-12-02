@@ -90,9 +90,14 @@ describe('the compaction experiment', () => {
     }
     assert.ok(Math.abs(counts.idle - counts.off) < 60, JSON.stringify(counts));
     assert.equal(armOf(COMPACT, 'kb:helix:acme', DURING), null);
-    assert.equal(compacting(IDLE, ENV, Date.parse(COMPACT.until)), false);
     assert.equal(compacting(IDLE, ENV, DURING), true);
     assert.equal(compacting(OFF, ENV, DURING), false);
+    // After the experiment: on for every thread agent, never for a knowledge base's.
+    const after = Date.parse(COMPACT.until);
+    assert.equal(compacting(IDLE, ENV, after), true);
+    assert.equal(compacting(OFF, ENV, after), true);
+    assert.equal(compacting('kb:helix:acme', ENV, after), false);
+    assert.equal(compacting('kb:helix:acme', ENV, DURING), false);
   });
 
   it('crosses the model experiment: each of its arms half in each', () => {
@@ -169,7 +174,16 @@ describe('compacting an idle thread', () => {
     await armCompact(again, DURING);
     await armCompact(again, DURING + 1000);
     assert.deepEqual(await compactIdle(again, again.schedules[0].payload, DURING), { skipped: 'superseded' });
-    assert.deepEqual(await compactIdle(again, again.schedules[1].payload, Date.parse(COMPACT.until)), { skipped: 'off' });
     assert.deepEqual([small, busy, again].flatMap((a) => a.compacted), []);
+  });
+
+  it('compacts every idle thread since the experiment, knowledge bases left alone', async () => {
+    const after = Date.parse(COMPACT.until) + 86400000;
+    const off = fakeAgent(OFF, { entries: [answer('2026-12-03T10:01:00Z', 300000)] });
+    await armCompact(off, after);
+    assert.deepEqual(await compactIdle(off, off.schedules[0].payload, after), { compacted: 'completed', tokens: 300000 });
+    const kb = fakeAgent('kb:helix:acme', { entries: [answer('2026-12-03T10:01:00Z', 300000)] });
+    await armCompact(kb, after);
+    assert.deepEqual(kb.schedules, []);
   });
 });

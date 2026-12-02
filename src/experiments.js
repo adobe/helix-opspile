@@ -80,7 +80,9 @@ export const DREAM = {
   id: 'dream',
   title: 'Dreaming: consolidating a customer\'s knowledge base when it is quiet',
   from: '2026-11-18T15:00:00Z',
-  until: '2026-12-02T15:00:00Z',
+  // Extended from 2026-12-02 15:00: two weeks were too few customers to tell (−14%, 95% −62% to
+  // +103%). Eight weeks halve the interval. The hours between the two were off for everyone.
+  until: '2027-01-13T15:00:00Z',
   measure: 'drafts',
   unit: 'org',
   arms: [
@@ -91,7 +93,9 @@ export const DREAM = {
 };
 
 /**
- * Compacting an idle thread: an agent whose thread has been quiet for 65 minutes, past the
+ * Compacting an idle thread (ended; on for every thread agent since, src/agent/idlecompact.js:
+ * −41% per accepted draft, −49% on Opus and −5% on Sonnet, the acceptance the same): an agent
+ * whose thread has been quiet for 65 minutes, past the
  * one-hour prompt cache, summarizes what it has done so far (src/agent/idlecompact.js), so that
  * its next turn reads a short context instead of writing the whole transcript to the cache
  * again; against agents that keep their whole transcript (pi compacts only near the model's
