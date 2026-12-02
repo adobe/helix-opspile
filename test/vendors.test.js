@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { api } from '../src/api.js';
-import { orgProfile, resetOrgProfiles } from '../src/orgprofile.js';
+import { orgProfile } from '../src/orgprofile.js';
 import {
   forViewer, resetTeamVendors, teamVendorNumbers, vendorNumbers,
 } from '../src/vendors.js';
@@ -110,8 +110,6 @@ async function call(e, me, path) {
 }
 
 describe('a vendor\'s page', () => {
-  beforeEach(() => resetOrgProfiles());
-
   it('has its open cases, its status posts and the customers\' threads of its products', async () => {
     const v = await vendorNumbers(seed(), 'cdnco', weeksTo(NOW, 26));
     // v1 waits on the vendor (an old label's `customer`), v2 on Adobe; v3 is resolved.
@@ -179,7 +177,6 @@ function resolvedAhead(e, n) {
 
 describe('a vendor\'s open cases behind many resolved ones', () => {
   beforeEach(() => {
-    resetOrgProfiles();
     resetTeamVendors();
   });
 

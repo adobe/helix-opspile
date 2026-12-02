@@ -86,6 +86,11 @@ code and docs, is the decision model that labels threads and channels.
   from the same person (`src/person.js`, `src/personsql.js`): change what both show there. What
   changes them is their second section, Manage (`own` in `ui/admin.js`, `view=manage`): a team's
   managers' and the admin team's, a customer's the ops teams'.
+- **The overviews are stored** (`profile_snapshots`; docs/ARCHITECTURE.md, "Stored overviews"):
+  what was said is counted by the cron (`teamCore`, `orgCore`, src/profilerefresh.js), what people
+  change is read on every view (`teamInputs`, `orgInputs`: a change there counts it again), and the
+  knowledge base is drawn over them (`withTeamKb`, `withOrgKb`). A new number that people change
+  goes into the inputs; one from the knowledge base into its `with…Kb`, never the stored part.
 - **Teams and Customers read their sections ahead** (`cached` in `ui/admin.js`): the overview's
   and Manage's GETs go through it, are kept for a minute, and every change the page or the agent
   makes forgets them (docs/STATE-MACHINES.md, "Teams and Customers read ahead"). A new section's
