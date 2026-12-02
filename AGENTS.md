@@ -281,14 +281,22 @@ code and docs, is the decision model that labels threads and channels.
   (`![alt](./shot.png)`) gets its `user-attachments` URL there; one it does not name is added at
   the end. A motion is caught half-way by making its duration long in the page first
   (`--side-motion` on `main`, for one).
-- **The Worker: `cf`**, the Cloudflare CLI (reads `cloudflare.config.ts`; `--mode prod` or
-  `--mode stage`). Find a command with `cf cli search "<task>"`, then `<command> --help`, and
-  keep the search anonymous. `cf o11y telemetry query` searches the Worker's logs,
-  `cf o11y telemetry live-tail` follows them, and `cf d1 query <database id>` reads D1.
-- **`npx wrangler`** where `cf` cannot do something yet: `wrangler tail helix-opspile-prod`
-  streams live logs, `wrangler secret put` sets one secret, and
-  `wrangler d1 execute helix-opspile --remote --command "SELECT …"` queries D1
-  (`helix-opspile-stage` for stage).
+- **Cloudflare: `cf`**, the Cloudflare CLI (reads `cloudflare.config.ts`; `--mode prod` or
+  `--mode stage`), for everything: the Worker, D1, R2, logs and secrets. Find a command with
+  `cf cli search "<task>"`, then `<command> --help`, and keep the search anonymous.
+  - **D1:** `cf d1 list --name helix-opspile` gives the database's id (`helix-opspile-stage` for
+    stage), and `cf d1 query <database id> --sql "SELECT …"` reads it (`--body` for params).
+  - **R2:** `cf r2 objects list --bucket-name helix-opspile-raw --prefix <key prefix>` and
+    `cf r2 objects get --bucket-name … <key>`: pile 1 (`RAW`, keys in src/raw.js and
+    src/discord.js), pile 2 (`CHANNELS`), the files.
+  - **Logs:** `cf o11y telemetry query` searches the Worker's logs, `cf o11y telemetry live-tail`
+    follows them. **Secrets:** `cf workers secrets update`.
+  - **The account:** `cf auth list` names the auth profiles (`--profile`). When one can reach
+    more than one account, `cf` refuses to guess and lists them: set `CLOUDFLARE_ACCOUNT_ID` to
+    the one that `cf d1 list --name helix-opspile` finds the database in. Never commit it.
+- **Not `npx wrangler`:** it has its own login, which is not there in a non-interactive shell,
+  and it does nothing here that `cf` does not. Its commands in the README (`wrangler secret put`,
+  `wrangler r2 bucket lifecycle`) are for people setting a deployment up.
 - Production is live. Read from it freely, but get the user's go-ahead before anything that
   writes: D1 changes, secrets, deploys, posts.
 - `/diag/*` (the `DIAG_TOKEN` secret in the `x-opspile-diag` header; see the README) shows
