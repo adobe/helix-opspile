@@ -33,9 +33,9 @@
               the row was elsewhere (FixMoved), they file the channel elsewhere now (FixStale) or
               refile_from named a folder; when those reads fail, the same job all the same
               (FixSpare). Nothing clears refile_from here: the job does, once it moved them.
-   A message that fails after File is delivered again, and classified again; with "message" in
-   Die, also one whose isolate goes away between Index and Check, or whose check's send the queue
-   refuses (the check's or the spare one: thrown, and delivered again).
+   A message that fails after File, or once done, is delivered again, and classified again; with
+   "message" in Die, also one whose isolate goes away between Index and Check, or whose check's
+   send the queue refuses (the check's or the spare one: thrown, and delivered again).
 
    A `refile` job (`refile`, `refileLeased`) is:
      Lease    UPDATE channels SET refile_by … WHERE the lease is free or ran out; else the job
@@ -87,11 +87,27 @@
    hides nothing); a message or job the queue gives up on (`dead_jobs`); and the cron, which reads
    no refile_from.
 
-   Bounds: two threads, three folders, two changes, one message, one failure (thrown, gone or the
-   check's) or one budget cut, in Refile.cfg, RefileFail.cfg, RefileNew.cfg and RefileCheck.cfg (a
-   few seconds each). Run by hand (`npx everystate -workers auto -config …`), every Scenario passes
-   with Messages "old" or "new" and MaxFail = MaxCuts = 1, and with Messages = "both" and one
-   failure or one cut (the PR that added Die and FixRecord lists the state counts).
+   Bounds: two threads, three folders, two changes, one message, and one failure or one budget
+   cut. `Failing` says which failures a configuration has: the check's reads ("check"), a message
+   that fails after File or dies before its check ("message"), a message delivered again once done
+   ("again"), or a job that throws or dies ("job"). npm test has each kind in a configuration of
+   its own (under 4 s each alone, with everything on: Die = both, FixRecord), so the cap of 15 s
+   holds on CI:
+     Refile.cfg        undo, a budget cut                                     97,679 states
+     RefileNew.cfg     undo, a new thread, a cut                             123,992
+     RefileCheck.cfg   undo, "check", "message" (and its death)               56,046
+     RefileDie.cfg     undo, "job" (and its death)                           146,721
+     RefileFail.cfg    rename, "check", "message", "job" (and their deaths)  134,749
+     RefileAgain.cfg   rename, "again"                                       215,987
+   RefileBrokenRecord and RefileBrokenRecordJob are RefileCheck and RefileDie without FixRecord.
+   Every failure at once, and bigger bounds, are checked by hand: from a copy of RefileCheck.cfg
+   with Failing = {"check", "message", "again", "job"} and Die = {"message", "job"}, for each
+   Scenario ("undo", "rules", "rename"),
+     Messages "old" or "new", MaxFail = 1, MaxCuts = 1      1.6 to 10.5 million states
+     Messages "both", MaxFail = 1, MaxCuts = 0              35.7 to 133.7 million
+     Messages "both", MaxFail = 0, MaxCuts = 1              7.7 to 28.7 million
+   each with `npx everystate -workers auto -config <that copy> docs/models/Refile.tla` (seconds
+   to a few minutes each), all of them ok.
 
    Promises, once no change, message or job is running or queued:
      Filed     every thread's row is where the channel is filed now (`want`)
@@ -134,6 +150,7 @@ CONSTANTS Scenario,    \* which changes, below
           FixMoved,    \* a message that moved its thread's row queues the move of its old folder
           FixStale,    \* a message reads the rules again once filed, and queues its thread's move
           FixSpare,    \* a check that fails queues its thread's move all the same
+          Failing,     \* who may fail: "message", "job" (a config each keeps npm test quick)
           Die,         \* who may die (not throw) at any step: "message", "job"
           FixRecord    \* threads.refile_from: the folders a thread's files may be in but its row's
 
@@ -295,7 +312,7 @@ Check(m) == /\ mpc[m] = "check"
 \* The check's reads failed (D1 overloaded, or anything else). With FixSpare its thread is queued
 \* all the same, from both folders (and refile_from's), and the message is done (logged); without,
 \* the error is thrown and the message delivered again, whose Index finds its own row.
-CheckFail(m) == /\ mpc[m] = "check" /\ fails < MaxFail
+CheckFail(m) == /\ mpc[m] = "check" /\ fails < MaxFail /\ "check" \in Failing
                 /\ fails' = fails + 1
                 /\ IF FixSpare
                      THEN /\ jpc[K + m] \in {"none", "done"}
@@ -312,11 +329,12 @@ CheckFail(m) == /\ mpc[m] = "check" /\ fails < MaxFail
                 /\ UNCHANGED <<want, row, loc, chg, jcls, jpath, jt, jfrom, jleft, jblock, jrec,
                                lease, leaseLive, cuts, rec>>
 
-\* Failed after its file was written, or delivered again once done; with "message" in Die, its
-\* isolate gone before its check queued the job, or the queue refusing that send (the check's, or
-\* the spare one: thrown).
-MsgFail(m) == /\ mpc[m] \in {"index", "done"}
-                            \cup (IF "message" \in Die THEN {"check"} ELSE {})
+\* Failed after its file was written ("message" in Failing), or delivered again once done
+\* ("again"); with "message" in Die, its isolate gone before its check queued the job, or the queue
+\* refusing that send (the check's, or the spare one: thrown).
+MsgFail(m) == /\ \/ /\ "message" \in Failing
+                    /\ mpc[m] \in {"index"} \cup (IF "message" \in Die THEN {"check"} ELSE {})
+                 \/ "again" \in Failing /\ mpc[m] = "done"
               /\ fails < MaxFail
               /\ fails' = fails + 1
               /\ mpc' = [mpc EXCEPT ![m] = "idle"]
@@ -461,7 +479,7 @@ Left(j) == /\ jpc[j] = "left"
 \* failed. With FixThrown, what it left and the new folder of the thread it was moving went to a
 \* job of their own first (here: merged into the job delivered again). The queue delivers the same
 \* job again.
-JobThrow(j) == /\ jpc[j] \in Running /\ fails < MaxFail
+JobThrow(j) == /\ jpc[j] \in Running /\ fails < MaxFail /\ "job" \in Failing
                /\ fails' = fails + 1
                /\ lease' = IF jpc[j] # "release" /\ lease = j THEN 0 ELSE lease
                /\ leaseLive' = IF lease = j THEN FALSE ELSE leaseLive
@@ -479,7 +497,7 @@ JobThrow(j) == /\ jpc[j] \in Running /\ fails < MaxFail
 \* that folder moved (`moveFolder` puts each, then deletes it: one put but not deleted yet is in
 \* both folders, which never hides a file, and is left out), or with what it left not queued yet:
 \* that send refused, or the isolate gone before it (Left).
-JobDie(j) == /\ fails < MaxFail
+JobDie(j) == /\ fails < MaxFail /\ "job" \in Failing
              /\ \/ /\ jpc[j] \in Running \ {"move", "row"} /\ jleft[j] = NoThreads
                    /\ UNCHANGED loc
                 \/ /\ "job" \in Die
