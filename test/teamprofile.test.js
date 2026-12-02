@@ -248,6 +248,21 @@ describe('a team\'s overview', () => {
     assert.equal((await call(e, staff, '/api/teams/profile?team=_unassigned')).status, 404);
   });
 
+  it('is counted again at once when a thread or a channel moves to it, or a follow does', async () => {
+    const e = seed();
+    const later = (h) => new Date(NOW.getTime() + h * 3600000);
+    const first = await teamProfile(e, as(ADA), 'edge', { now: NOW });
+    e.DB.sqlite.exec('UPDATE threads SET team = \'edge\' WHERE thread = \'t:other\'');
+    const moved = await teamProfile(e, as(ADA), 'edge', { now: later(0.5) });
+    assert.equal(moved.threadCount, first.threadCount + 1);
+    e.DB.sqlite.exec(`INSERT INTO team_follows_by (team, kind, target, added_by, added_at)
+      VALUES ('edge', 'area', 'cdn', 'ada', '${NOW.toISOString()}')`);
+    const stored = () => e.DB.sqlite.prepare('SELECT inputs FROM profile_snapshots WHERE kind = \'team\' AND slug = \'edge\'').get().inputs;
+    const was = stored();
+    await teamProfile(e, as(ADA), 'edge', { now: later(0.6) });
+    assert.notEqual(stored(), was);
+  });
+
   it('is stored, counted again once the team changed or the week moved on', async () => {
     const e = seed();
     const first = await teamProfile(e, as(ADA), 'edge', { now: NOW });

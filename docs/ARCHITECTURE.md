@@ -4644,8 +4644,10 @@ parts:
   week, a team's an hour old, an org's an hour old whose threads moved since (the busiest first),
   any other org's a day old;
 - **inputs** (`teamInputs`, `orgInputs`): what people change on it, read on every view: a team's
-  row, members and roles, follows and catalog; an org's row, merge, follow rules, shared channels,
-  stack drawing and the admin team's decisions on its partners. A stored overview counted with
+  row, members and roles, followed technologies and areas, catalog and shared channels; an org's
+  row, merge, follow rules, shared channels, stack drawing and the admin team's decisions on its
+  partners; and for both the threads filed under it (how many, their rowids added up, from the
+  index), so a thread refiled, a channel assigned or a merge counts both sides again. A stored overview counted with
   other inputs, of an earlier week, or older than `MAX_AGE_MS` (26 hours) is counted again by the
   view that finds it so, and stored for the next;
 - **its knowledge base** (`teamKb`, `orgKb`): its entries and Contacts, read on every view and drawn

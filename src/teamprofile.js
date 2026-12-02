@@ -221,25 +221,34 @@ export function techNames(rows, team) {
 
 /**
  * What people change on team `slug`, read live on every view (src/profilesnapshots.js): the team
- * (null for none), its members, the technologies it follows and those of its catalog.
+ * (null for none), the threads filed under it and the channels shared with it, its members, the
+ * technologies and areas it follows and the technologies of its catalog.
  */
 export async function teamInputs(env, slug) {
   const db = env.DB;
-  const [team, members, follows, catalog] = await Promise.all([
+  const [team, filed, shares, members, follows, areaFollows, catalog] = await Promise.all([
     db.prepare(`SELECT t.slug, t.name, t.self_managed,
         (SELECT COUNT(*) FROM channel_teams s WHERE s.team = t.slug) AS shared
       FROM teams t WHERE t.slug = ?`).bind(slug).first(),
+    // Which threads are filed under it (their number and rowids, from the index): a thread refiled
+    // or a channel moved to or from it counts it again.
+    db.prepare('SELECT COUNT(*) AS n, TOTAL(rowid) AS ids FROM threads WHERE team = ?').bind(slug).first(),
+    db.prepare('SELECT source, channel_id FROM channel_teams WHERE team = ? ORDER BY 1, 2').bind(slug)
+      .all().then((r) => r.results || []),
     db.prepare(`SELECT p.id, ${NAME('p.id')} AS name, m.role, ${AVATAR('p.id')} AS avatar,
         ${TITLE('p.id')} AS title
       FROM team_members m JOIN people p ON p.id = m.person WHERE m.team = ? ORDER BY p.id`)
       .bind(slug).all().then((r) => r.results || []),
     db.prepare('SELECT tech, added_at FROM team_follows WHERE team = ? ORDER BY tech').bind(slug).all()
       .then((r) => r.results || []),
+    // The areas it follows, which put threads in its scope as its technologies do.
+    db.prepare('SELECT target FROM team_follows_by WHERE team = ? AND kind = \'area\' ORDER BY 1')
+      .bind(slug).all().then((r) => r.results || []),
     db.prepare('SELECT tech FROM tech_stack WHERE team = ? AND enabled = 1 ORDER BY tech').bind(slug)
       .all().then((r) => r.results || []),
   ]);
   return {
-    team, members, follows, catalog,
+    team, filed, shares, members, follows, areaFollows, catalog,
   };
 }
 
