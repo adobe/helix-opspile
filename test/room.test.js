@@ -152,6 +152,61 @@ describe('the room\'s read flush', () => {
     assert.deepEqual(reads(team), [['t', 'u']]);
     assert.deepEqual(reads(guest), [['t']]);
   });
+
+  // docs/models/ReadFlush.tla, ReadFlushBroken.cfg: the read is kept, its broadcast fails, and
+  // nothing was left to write it.
+  it('writes a read whose broadcast failed', async () => {
+    const ctx = fakeCtx([fakeSocket(1), fakeSocket(3, 'scoped')]);
+    const base = fakeDb();
+    let overloaded = true;
+    const DB = {
+      ...base,
+      // A scoped socket is told after D1 says where the thread is: overloaded, for now.
+      prepare: (sql) => (overloaded && sql.includes('FROM threads')
+        ? { bind: () => ({ first: async () => { throw new Error('D1 DB is overloaded'); } }) }
+        : base.prepare(sql)),
+    };
+    const room = new TeamRoom(ctx, { DB });
+    const [mine] = ctx.getWebSockets();
+    await assert.rejects(room.webSocketMessage(mine, JSON.stringify({ type: 'read', thread: 't', at: '2026-10-21T10:00:00Z' })));
+    assert.ok(await ctx.storage.getAlarm(), 'the kept read has an alarm to write it');
+    overloaded = false;
+    ctx.clearAlarm();
+    await room.alarm();
+    assert.deepEqual(base.writes, ['2026-10-21T10:00:00Z']);
+    assert.equal(ctx.kept.size, 0);
+  });
+
+  // ReadFlushBrokenBookmark.cfg: with read replication on, a page reloading on `reads` read a
+  // copy of D1 that did not have the write yet, and showed the thread unread.
+  it('announces the reads with the bookmark of the session that wrote them', async () => {
+    const ws = fakeSocket(2);
+    const ctx = fakeCtx([ws]);
+    const primary = fakeDb();
+    const sessions = [];
+    const DB = {
+      ...primary,
+      withSession(constraint) {
+        const session = {
+          constraint,
+          prepare: primary.prepare,
+          getBookmark: () => `00000000-${String(primary.writes.length).padStart(8, '0')}`,
+        };
+        sessions.push(session);
+        return session;
+      },
+    };
+    const room = new TeamRoom(ctx, { DB });
+    await room.read(1, 't', '2026-10-21T10:00:00Z');
+    ctx.clearAlarm();
+    await room.alarm();
+    assert.deepEqual(sessions.map((s) => s.constraint), ['first-primary']);
+    assert.deepEqual(ws.heard.at(-1), {
+      type: 'reads',
+      reads: [{ person: 1, thread: 't', at: '2026-10-21T10:00:00Z' }],
+      bookmark: '00000000-00000001',
+    });
+  });
 });
 
 describe('the room\'s ping', () => {
