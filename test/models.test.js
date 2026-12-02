@@ -22,8 +22,14 @@ const all = models();
 
 // Every configuration is checked at once, AT_ONCE worker threads at a time, before the tests
 // that read the results: in a test of its own each, they would run one after another.
+// OPSPILE_MODELS=quick (CI's test job) leaves the configurations to CI's models job, which runs
+// `npm run models`: the rest of these tests are quick.
+const QUICK = process.env.OPSPILE_MODELS === 'quick';
 const results = new Map();
 before(async () => {
+  if (QUICK) {
+    return;
+  }
   const jobs = all.flatMap((m) => m.configs.map((c) => async () => {
     const t = Date.now();
     const r = await run(m, c).catch((e) => ({ status: 'error', message: e.message }));
@@ -60,7 +66,7 @@ describe('the models of docs/models', () => {
       });
 
       for (const c of m.configs) {
-        it(c.broken ? `fails with ${c.file}` : `holds with ${c.file}`, () => {
+        it(c.broken ? `fails with ${c.file}` : `holds with ${c.file}`, { skip: QUICK && 'checked by CI\'s models job' }, () => {
           const r = results.get(`${m.name}/${c.file}`);
           assert.notEqual(r.status, 'timeout', `${c.file} took more than ${LIMIT_MS / 1000} s: bound it `
             + 'tighter for npm test, and check bigger bounds by hand (docs/models/README.md)');

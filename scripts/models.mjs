@@ -214,7 +214,18 @@ async function main(args) {
       });
     }
   }
-  const bad = (await pool(jobs)).filter((ok) => !ok).length;
+  let bad = (await pool(jobs)).filter((ok) => !ok).length;
+  // What `npm test` checks besides (test/models.test.js): each model's code as it was compared
+  // with it, and its configurations. CI's models job runs this alone.
+  for (const m of all) {
+    for (const c of m.code) {
+      const now = fingerprint(c.file, c.fn);
+      if (now !== c.hash) {
+        console.log(`FAIL ${m.file}: ${c.fn} (${c.file}) changed since it was compared with the model; compare, then npm run models -- --stamp ${m.name}`);
+        bad += 1;
+      }
+    }
+  }
   process.exitCode = bad ? 1 : 0;
 }
 
