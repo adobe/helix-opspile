@@ -708,8 +708,13 @@ before the mark moves, and a schedule whose `mark` is not the wake-up's is stale
 Due, it leaves the list once the agent was told (`wakeup:<id>`, which the harness takes once, so it
 wakes it once), as the list is then (one set meanwhile stays): one whose D1 or harness failed before
 is still there when `orLater` runs it again. It left the list first, as it was, and was lost to
-any failure after. An agent turned off since drops it unsaid. At most five wait.
-[Wakeup.tla](models/Wakeup.tla) models it: told once, and gone from the list only then.
+any failure after. A message that rearms an idle one while the agent is told of it (`rearmIdle`
+during the submit) does not wake it again: the wake-up promises one wake, the delivery removes it
+by id, and the rearmed schedule finds nothing; the message itself reaches the agent by delivery. One
+whose submit failed after the rearm is told by the rearmed schedule, the one `orLater` armed with
+the old mark skipping. An agent turned off since drops it unsaid. At most five wait.
+[Wakeup.tla](models/Wakeup.tla) models it, a rearm during delivery too: told once, and gone from
+the list only then.
 
 **Agent watch.** set → told (again and again) → unwatched or ran out (`agent_watches`, migration
 0104, `src/agent/watches.js`, `src/watches.js`). `seen` is the watermark: the latest message's time
