@@ -168,7 +168,7 @@ export async function authorize(request, env, scope, options = {}) {
   // channel when its tenant is the channel's or one it lists, or, for a member a caught domain
   // placed, with its verified address (checked below). An assertion's subject is the tenant's.
   const find = () => env.DB.prepare(`SELECT c.channel, c.name AS channelName,
-      m.actor, m.cursor_key, a.verified_email, u.name, u.verified_email AS seen_email, u.verified_at AS seen_at,
+      m.actor, m.cursor_key, COALESCE(m.bound_email, a.verified_email) AS verified_email, u.name, u.verified_email AS seen_email, u.verified_at AS seen_at,
       COALESCE((SELECT audience
         FROM channel_audiences WHERE channel = c.channel), 'shared') AS audience,
       c.tenant AS channelTenant, c.org_name AS orgName, c.audience_name AS audienceNameSet
@@ -180,7 +180,7 @@ export async function authorize(request, env, scope, options = {}) {
       AND u.kind = 'customer' AND u.email IS NULL AND (c.tenant = ?2 ${identity ? `
         OR m.via = 'org:' || ?2 OR EXISTS (SELECT 1 FROM integration_catches k WHERE k.host = ?1
           AND k.channel = c.channel AND k.kind = 'tenant' AND k.value = ?2)
-        OR (m.via LIKE 'domain:%' AND a.verified_email IS NOT NULL)` : ''})
+        OR (m.via LIKE 'domain:%' AND COALESCE(m.bound_email, a.verified_email) IS NOT NULL)` : ''})
     LIMIT 1`).bind(host.id, c.tenant || '', c.sub).first();
   const admitted = (m) => m && (m.verified_email === null || (c.email_verified === true
     && id(c.email) && c.email.trim().toLowerCase() === m.verified_email));

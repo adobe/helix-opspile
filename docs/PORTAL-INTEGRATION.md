@@ -325,7 +325,11 @@ domains.
   matched (`via`: none for the channel's tenant, `org:<id>` or `domain:<domain>`) and the admin
   who set that rule (`approved_by`).
 - A member caught by a domain is bound to that verified address, as an alias enrollment is
-  (step 5). Every later call must present it, verified.
+  (step 5). Every later call must present it, verified. The binding is the member's
+  (`integration_members.bound_email`, portal migration 0011), not the actor's alias, so another
+  profile of the same person with the same verified address
+  ([One person, several profiles](#one-person-several-profiles)) is enrolled as a member of its
+  own, bound to it too.
 - A pending request of theirs, if any, is marked approved.
 - The admin team sees every auto-approval on the channel's thread, as an entry at its time, with
   the member counts.
