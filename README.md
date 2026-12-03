@@ -830,6 +830,16 @@ To set one up:
    `PORTAL_OPSPILE_WORKER=helix-opspile-prod`, then deploy the inbox with
    `PORTAL_WORKER=helix-opspile-portal-test` (for CI, the repository secret `PORTAL_WORKER`).
    The portal's next cron run delivers what waited.
+5. **Deploy it from CI.** A push to `main` deploys the portal before the inbox
+   ([scripts/deploy-portal.mjs](scripts/deploy-portal.mjs)): the Worker the repository secret
+   `PORTAL_WORKER` names, its `portal/migrations` first, then the Worker, with the vars above
+   from repository secrets of the names they are exported as: `PORTAL_DOMAINS`,
+   `PORTAL_ACCESS_AUD`, `PORTAL_INTEGRATION_AUD`, `PORTAL_ORIGIN`, `PORTAL_OPSPILE_WORKER`, and
+   where set `PORTAL_ACCESS_TEAM_DOMAIN` (else the inbox's `ACCESS_TEAM_DOMAIN`), `PORTAL_NAME`
+   and `PORTAL_WORKER_DOMAINS`. It is skipped while `PORTAL_DOMAINS` is empty. `cf` has no
+   `keep_vars`, so it refuses a deploy that would drop a var or service the deployed Worker has,
+   and names the secret to set; `node scripts/deploy-portal.mjs --dry-run` (with `CF_PROFILE`
+   and those variables) checks the same from a laptop.
 
 `npm run portal:dev` serves the portal at <http://localhost:8790> with made-up data: the real
 page, API and schema over an in-memory database, signed in as Dana, with Adobe's side played by
