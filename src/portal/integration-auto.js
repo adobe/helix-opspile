@@ -95,16 +95,18 @@ export async function autoEnroll(env, host, c, { now = Date.now(), notify = () =
   let results;
   try {
     results = await db.batch([
-      db.prepare(`INSERT INTO integration_actors(channel, actor, name, verified_email)
-        SELECT ?1, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM integration_customers WHERE channel = ?1
+      db.prepare(`INSERT INTO integration_actors(channel, actor, name)
+        SELECT ?1, ?3, ?4 WHERE EXISTS (SELECT 1 FROM integration_customers WHERE channel = ?1
           AND enabled = 1 AND auto_approve = 1)
         AND (SELECT COUNT(*) FROM integration_members WHERE channel = ?1 AND auto = 1
           AND approved_at > ?2 - 3600) < ${AUTO_HOURLY}`)
-        .bind(m.channel, sec, actor, name, bound),
+        .bind(m.channel, sec, actor, name),
+      // The binding is the member's (portal migration 0011): another profile of the same verified
+      // address is a member of its own, as a person with several profiles is.
       db.prepare(`INSERT INTO integration_members(channel, subject, actor, approved_by, approved_at,
-          via, auto) SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1
+          via, auto, bound_email) SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7
         WHERE EXISTS (SELECT 1 FROM integration_actors WHERE channel = ?1 AND actor = ?3)`)
-        .bind(m.channel, c.sub, actor, m.ruleBy, sec, m.via),
+        .bind(m.channel, c.sub, actor, m.ruleBy, sec, m.via, bound),
       db.prepare(`UPDATE integration_requests SET status = 'approved', decided_at = ?4,
           decided_by = ?5, decided_name = 'auto-approved', reason = NULL, channel = ?6, actor = ?7
         WHERE host = ?1 AND tenant = ?2 AND subject = ?3 AND status != 'approved'
@@ -112,8 +114,7 @@ export async function autoEnroll(env, host, c, { now = Date.now(), notify = () =
         .bind(host.id, c.tenant || '', c.sub, sec, m.ruleBy, m.channel, actor),
     ]);
   } catch {
-    // Their verified address is another actor's in the channel, or the subject was enrolled
-    // meanwhile: for a human, as a pending request.
+    // The subject was enrolled meanwhile: for a human, as a pending request.
     return false;
   }
   if (!results[1].meta.changes) {
@@ -186,7 +187,8 @@ export async function listChannels(env, args = {}, now = Date.now()) {
     db.prepare(`SELECT * FROM integration_catches WHERE ?1 IS NULL OR channel = ?1
       ORDER BY kind, value`).bind(one).all(),
     db.prepare(`SELECT m.channel, m.via, m.approved_by, m.approved_at, m.active, u.name,
-        a.verified_email FROM integration_members m JOIN users u ON u.id = m.actor
+        COALESCE(m.bound_email, a.verified_email) AS verified_email
+      FROM integration_members m JOIN users u ON u.id = m.actor
       JOIN integration_actors a ON a.channel = m.channel AND a.actor = m.actor
       WHERE m.auto = 1 AND (?1 IS NULL OR m.channel = ?1) ORDER BY m.approved_at DESC LIMIT 500`)
       .bind(one).all(),

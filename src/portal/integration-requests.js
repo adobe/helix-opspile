@@ -352,12 +352,13 @@ function enrollBatch(db, {
     db.prepare(`UPDATE integration_requests SET status = 'approved', decided_at = ?, decided_by = ?,
         decided_name = ?, reason = NULL, channel = ?, actor = ? WHERE id = ? AND status = 'pending'`)
       .bind(sec, by.email, by.name, m.channel, actor, r.id),
-    db.prepare(`INSERT INTO integration_actors(channel, actor, name, verified_email)
-        SELECT ?3, ?2, ?4, ?5 WHERE ${mine}`)
-      .bind(r.id, actor, m.channel, name, bound),
+    db.prepare(`INSERT INTO integration_actors(channel, actor, name)
+        SELECT ?3, ?2, ?4 WHERE ${mine}`)
+      .bind(r.id, actor, m.channel, name),
+    // Bound on the member (portal migration 0011), so another profile of the address enrolls too.
     db.prepare(`INSERT INTO integration_members(channel, subject, actor, approved_by, approved_at,
-        via) SELECT ?3, ?4, ?2, ?5, ?6, ?7 WHERE ${mine}`)
-      .bind(r.id, actor, m.channel, r.subject, by.email, sec, m.via),
+        via, bound_email) SELECT ?3, ?4, ?2, ?5, ?6, ?7, ?8 WHERE ${mine}`)
+      .bind(r.id, actor, m.channel, r.subject, by.email, sec, m.via, bound),
     ...(enable ? [db.prepare(`UPDATE integration_customers SET enabled = 1 WHERE channel = ?3
         AND enabled = 0 AND enabled_at IS NULL AND approved_by IS NOT NULL AND ${mine}`)
       .bind(r.id, actor, m.channel)] : []),
@@ -412,8 +413,8 @@ export async function enrollAccess(env, args = {}, now = Date.now()) {
     if (!/UNIQUE|enrolled on this host/i.test(String(e.message || e))) {
       throw e;
     }
-    // Enrolled meanwhile, or their address is another actor's in the channel.
-    return fail('this person, or their address, is in a channel of this host already: an operator decides', 409);
+    // Enrolled meanwhile, in this channel or another of the host.
+    return fail('this person is in a channel of this host already: an operator decides', 409);
   }
   if (!results[0].meta.changes) {
     return { ...fail('decided meanwhile', 409), request: await requestById(db, r.id) };

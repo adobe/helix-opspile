@@ -11,6 +11,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { AUTO_HOURLY } from '../src/portal/integration-auto.js';
 import { quiet } from './fakes.js';
@@ -27,7 +28,8 @@ const pending = { error: { code: 'not_enrolled', request: 'pending' } };
 const plain = { error: { code: 'not_enrolled' } };
 
 const auto = (w, body, me = w.admin) => quiet(() => w.staff(me, 'PUT', '/api/admin/portal/integration/auto', body));
-const members = (w, channel) => w.db.rows(`SELECT m.subject, m.via, m.auto, m.approved_by, a.verified_email, u.name
+const members = (w, channel) => w.db.rows(`SELECT m.subject, m.via, m.auto, m.approved_by,
+  COALESCE(m.bound_email, a.verified_email) AS verified_email, u.name
   FROM integration_members m JOIN integration_actors a ON a.channel = m.channel AND a.actor = m.actor
   JOIN users u ON u.id = m.actor WHERE m.channel = ? ORDER BY m.rowid`, channel);
 
@@ -229,6 +231,52 @@ describe('auto-approval of an onboarded organization', () => {
     const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', { id: r.id }));
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(members(w, channel).map((m) => [m.via, m.auto, m.verified_email]), [['domain:mill.example', 0, 'ada@mill.example']]);
+    assert.equal((await w.list({ bearer })).status, 200);
+  });
+
+  it('enrolls each profile a domain places with one verified address, bound to it', async () => {
+    const w = world();
+    const channel = w.handMade('panel', ORG, 'agents-mill', null);
+    await auto(w, { channel, on: true, domains: ['mill.example'] });
+    // A personal profile, auto-approved; then another organization's, with the same address.
+    const ada = await w.token({ user: ADA, profile: { ownerOrg: null, email: 'ada@mill.example' } });
+    assert.equal((await w.list({ bearer: ada })).status, 200);
+    const cy = await w.token({ user: CY, profile: { ownerOrg: THIRD_ORG, email: 'ada@mill.example' } });
+    assert.equal((await w.list({ bearer: cy })).status, 200);
+    assert.deepEqual(members(w, channel).map((m) => [m.subject, m.auto, m.verified_email]), [
+      [ADA, 1, 'ada@mill.example'],
+      [CY, 1, 'ada@mill.example'],
+    ]);
+    // Each is bound to it: another address is neither of them.
+    const moved = await w.token({ user: CY, profile: { ownerOrg: THIRD_ORG, email: 'cy@elsewhere.example' } });
+    assert.deepEqual((await w.list({ bearer: moved })).body, plain);
+
+    // With auto-approval off, the admin team approves a third profile of that address.
+    await auto(w, { channel, on: false });
+    const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG, email: 'ada@mill.example' } });
+    assert.deepEqual((await w.list({ bearer: bo })).body, pending);
+    const [r] = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
+    const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', { id: r.id }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(members(w, channel).map((m) => [m.subject, m.auto, m.verified_email]).at(-1), [BO, 0, 'ada@mill.example']);
+    assert.equal((await w.list({ bearer: bo })).status, 200);
+  });
+
+  it('keeps a member placed before the binding was the member\'s bound to its actor\'s address', async () => {
+    const w = world();
+    const channel = w.handMade('panel', ORG, 'agents-mill', null);
+    await auto(w, { channel, on: true, domains: ['mill.example'] });
+    const bearer = await w.token({ profile: { ownerOrg: null, email: 'ada@mill.example' } });
+    assert.equal((await w.list({ bearer })).status, 200);
+    // As portal migration 0011 found them: the address on the actor only.
+    w.db.sqlite.exec(`UPDATE integration_actors SET verified_email = (SELECT bound_email
+      FROM integration_members m WHERE m.actor = integration_actors.actor)`);
+    w.db.sqlite.exec('UPDATE integration_members SET bound_email = NULL');
+    w.db.sqlite.exec(readFileSync(new URL('../portal/migrations/0011_member_bound_email.sql', import.meta.url), 'utf8')
+      .split('\n').filter((l) => !/^(ALTER| {2}CHECK)/.test(l)).join('\n'));
+    assert.deepEqual(w.db.rows('SELECT bound_email FROM integration_members'), [{ bound_email: 'ada@mill.example' }]);
+    const other = await w.token({ profile: { ownerOrg: null, email: 'ada@elsewhere.example' } });
+    assert.deepEqual((await w.list({ bearer: other })).body, plain);
     assert.equal((await w.list({ bearer })).status, 200);
   });
 
