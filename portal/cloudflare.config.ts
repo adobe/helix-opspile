@@ -23,6 +23,9 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindings, defineConfig, triggers } from 'cf/config';
+import {
+  NAMES, portalDomains, portalServices, portalVars,
+} from '../scripts/portal-settings.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The portal's own values first: a variable set stays as it is.
@@ -36,57 +39,32 @@ execFileSync(process.execPath, ['scripts/ui-markdown.mjs'], {
   cwd: join(here, '..'), stdio: ['ignore', 'ignore', 'inherit'],
 });
 
-const NAMES: Record<string, string> = {
-  prod: 'helix-opspile-portal',
-  test: 'helix-opspile-portal-test',
-};
-
-// PORTAL_DOMAINS: comma-separated mail domains whose people may use the portal. Nobody else
-// gets past its API, whatever Access lets in.
-// PORTAL_ACCESS_AUD: the audience tag of the Cloudflare Access application in front of the
-// portal (one-time codes by mail), in the Zero Trust organization PORTAL_ACCESS_TEAM_DOMAIN
-// (default: ACCESS_TEAM_DOMAIN, the inbox's).
-// PORTAL_ORIGIN (optional): the portal's own https origin, for the links to its messages.
-// PORTAL_NAME (optional): what its events are keyed under in the inbox's pile 1 (default: the
-// mode), so that two portals feeding one inbox stay apart.
+// The vars, services and domains, from the environment (scripts/portal-settings.mjs, which
+// CI's deploy checks against the deployed Worker's).
 function vars(deployed: boolean, mode: string | undefined) {
-  const values: Record<string, string | undefined> = {
-    PORTAL_DOMAINS: process.env.PORTAL_DOMAINS,
-    ACCESS_TEAM_DOMAIN: process.env.PORTAL_ACCESS_TEAM_DOMAIN || process.env.ACCESS_TEAM_DOMAIN,
-    ACCESS_AUD: process.env.PORTAL_ACCESS_AUD,
-    PORTAL_INTEGRATION_AUD: process.env.PORTAL_INTEGRATION_AUD,
-    PUBLIC_ORIGIN: process.env.PORTAL_ORIGIN,
-    PORTAL_NAME: process.env.PORTAL_NAME || (deployed ? mode : undefined),
-  };
-  const missing = [
-    ['PORTAL_DOMAINS', 'PORTAL_DOMAINS'], ['ACCESS_TEAM_DOMAIN', 'PORTAL_ACCESS_TEAM_DOMAIN'],
-    ['ACCESS_AUD', 'PORTAL_ACCESS_AUD'],
-  ].filter(([name]) => !values[name]).map(([, exported]) => exported);
+  const values = portalVars(process.env, mode);
+  const missing = values.filter((v) => v.required && !v.value).map((v) => v.from);
   if (deployed && missing.length) {
     throw new Error(`export ${missing.join(', ')} before deploying (see README "Customer portal")`);
   }
-  return Object.fromEntries(Object.entries(values).filter(([, v]) => v)
-    .map(([k, v]) => [k, bindings.text(v as string)]));
+  return Object.fromEntries(values.filter((v) => v.value)
+    .map((v) => [v.name, bindings.text(v.value as string)]));
 }
 
-// PORTAL_OPSPILE_WORKER (optional): the inbox's Worker (helix-opspile-prod), of the same
-// account. With it the portal is bound to the inbox's `PortalSource` entrypoint
-// (src/portalentry.js): its events reach the inbox, and it lists the inbox's technologies.
-// Without it the portal stands alone and its events wait in its outbox: deploy it so before the
-// inbox has the entrypoint.
+// Without the inbox's Worker the portal stands alone and its events wait in its outbox: deploy
+// it so before the inbox has the entrypoint.
 function inbox() {
-  const worker = process.env.PORTAL_OPSPILE_WORKER;
+  const [{ value: worker }] = portalServices(process.env);
   return worker ? { OPSPILE: bindings.worker({ worker, exportName: 'PortalSource' }) } : {};
 }
 
-// PORTAL_WORKER_DOMAINS (optional): comma-separated custom domains (their zone must be in the
-// account). The workers.dev address stays on beside them.
-const domains = () => String(process.env.PORTAL_WORKER_DOMAINS || '').split(',')
-  .map((d) => d.trim()).filter(Boolean);
+// Custom domains (their zone must be in the account). The workers.dev address stays on beside
+// them.
+const domains = () => portalDomains(process.env);
 
 export default defineConfig(({ mode }) => {
-  const deployed = Boolean(mode && NAMES[mode]);
-  const name = deployed ? NAMES[mode as string] : 'helix-opspile-portal-dev';
+  const deployed = Boolean(mode && NAMES[mode as keyof typeof NAMES]);
+  const name = deployed ? NAMES[mode as keyof typeof NAMES] : 'helix-opspile-portal-dev';
   return {
     worker: {
       name,

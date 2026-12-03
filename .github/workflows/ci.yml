@@ -100,6 +100,16 @@ jobs:
       # The customer portal's Worker (src/portalsource.js), bound where named: the inbox posts
       # and opens channels there (optional; off while empty).
       PORTAL_WORKER: ${{ secrets.PORTAL_WORKER }}
+      # The portal's own deploy (scripts/deploy-portal.mjs; skipped while PORTAL_DOMAINS is empty):
+      # the Worker PORTAL_WORKER names, with these vars (scripts/portal-settings.mjs).
+      PORTAL_DOMAINS: ${{ secrets.PORTAL_DOMAINS }}
+      PORTAL_ACCESS_AUD: ${{ secrets.PORTAL_ACCESS_AUD }}
+      PORTAL_ACCESS_TEAM_DOMAIN: ${{ secrets.PORTAL_ACCESS_TEAM_DOMAIN }}
+      PORTAL_INTEGRATION_AUD: ${{ secrets.PORTAL_INTEGRATION_AUD }}
+      PORTAL_ORIGIN: ${{ secrets.PORTAL_ORIGIN }}
+      PORTAL_NAME: ${{ secrets.PORTAL_NAME }}
+      PORTAL_OPSPILE_WORKER: ${{ secrets.PORTAL_OPSPILE_WORKER }}
+      PORTAL_WORKER_DOMAINS: ${{ secrets.PORTAL_WORKER_DOMAINS }}
       # Discord (optional; off while DISCORD_GUILDS is empty).
       DISCORD_GUILDS: ${{ secrets.DISCORD_GUILDS }}
       DISCORD_STAFF_ROLES: ${{ secrets.DISCORD_STAFF_ROLES }}
@@ -144,6 +154,11 @@ jobs:
             if (!db) { console.error("database helix-opspile not found"); process.exit(1); }
             console.log(db.uuid);')
           npx cf d1 migrations apply "$id"
+      # The customer portal (portal/cloudflare.config.ts): its migrations, then its Worker, before
+      # the inbox's, which calls it as the admin team acts; what the portal tells the inbox waits
+      # in its outbox meanwhile. It refuses to drop a var the deployed Worker has.
+      - name: Deploy the portal
+        run: node scripts/deploy-portal.mjs --message "ci ${GITHUB_SHA::7}"
       # The renderer Worker first (graphviz/cloudflare.config.ts): the inbox Worker binds it.
       - name: Deploy the renderer
         run: npm run deploy:graphviz:prod -- --message "ci ${GITHUB_SHA::7}"
