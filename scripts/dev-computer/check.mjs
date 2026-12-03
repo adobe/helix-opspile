@@ -128,10 +128,6 @@ export const CHECKS = [
     match: /^200\n$/,
   },
   {
-    // jq's memory is 64 MiB from its start (imported, shared): two of them in one Dynamic
-    // Worker exceed its 128 MB, and all of them fail with "Worker exceeded memory limit". The
-    // kernel puts them into one when it places them before the first said how large it is,
-    // which it guesses below 1 MiB (#776).
     name: 'jq, four at once',
     command: 'echo \'{"a":[1,2]}\' | jq -c . | jq -c .a | jq -c add | jq .',
     match: /^3\n$/,
