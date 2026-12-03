@@ -12,7 +12,9 @@
 
 import { target as replyTarget } from '../post.js';
 import { firstApp } from '../slackapps.js';
+import { resolveChannel } from './channelfind.js';
 import { entryMessages } from './deliver.js';
+import { resolveAnyThread } from './history.js';
 import { mentionIds } from './rawmessage.js';
 
 /**
@@ -30,6 +32,11 @@ import { mentionIds } from './rawmessage.js';
  *   (`MEMBERSHIP_SLACK_CHANNEL`, #general), mentioning the relay's bot user
  *   (`MEMBERSHIP_SLACK_BOT`), so people see it, and hands that message to the relay, which
  *   threads its confirmations under it.
+ *
+ * The channel is the agent's own, or, with `channel`, another one it may read (`any_thread`,
+ * `org_threads`) whose team turned `membership` on too, for someone at Adobe only. A sidebar
+ * message's author may ask too (without a message of the thread): the bot answers in the channel
+ * the people go to, never in the sidebar.
  */
 
 export const MAX_PEOPLE = 10;
@@ -62,7 +69,7 @@ export const membershipOn = {
  * approve want to see who asked, by address, as when a person asks the admins' bot.
  */
 async function askedBy(env, t, key, threads, id) {
-  const m = await env.DB.prepare(`SELECT m.author, m.person, p.name, p.email,
+  const m = await env.DB.prepare(`SELECT m.author, m.person, m.staff, p.name, p.email,
       i.user_id AS author_id, i.kind AS author_kind, i.name AS author_name,
       i.email AS author_email
     FROM messages m
@@ -83,6 +90,64 @@ async function askedBy(env, t, key, threads, id) {
     name: m.name || m.author || m.author_name || null,
     email: m.email || (account && m.author_email) || null,
     userId: account || (who ? who.user_id : null),
+    person: m.person || null,
+    staff: Boolean(m.staff),
+  };
+}
+
+/**
+ * The account of person `person` on the platform and tenant of `place`, other than a bot's, or
+ * null: the requester as the bot of that platform knows them, when they asked on another.
+ */
+async function accountOn(env, place, person) {
+  if (!person) {
+    return null;
+  }
+  const row = await env.DB.prepare(`SELECT user_id FROM identities
+    WHERE source = ? AND tenant = ? AND person = ? AND kind != 'bot' LIMIT 1`)
+    .bind(place.source, place.tenant, person).first();
+  return row ? row.user_id : null;
+}
+
+/** Whether two places (`source`, `tenant`, `channel_id`) are the same channel. */
+const sameChannel = (a, b) => a.source === b.source && String(a.tenant) === String(b.tenant)
+  && String(a.channel_id) === String(b.channel_id);
+
+/**
+ * The channel `ref` names, where the agent may read (`reach`: `{ org }`, null anywhere):
+ * a thread's key or a link to one of its messages (the bot answers in that thread), or a
+ * channel's id from find_channels or a link to it (the bot answers in the channel). `{ place }`
+ * as src/post.js `target` gives one (`source`, `tenant`, `channel_id`, `root_id`, `group_id`,
+ * `team`, `org`; no `root_id` for a channel), or `{ error }`. Another customer's, where the agent
+ * reads its own customer's only, is none, and the error says no more than for one not there.
+ */
+async function placeOf(env, ref, reach) {
+  const thread = await resolveAnyThread(env, ref, { org: reach.org });
+  const t = !thread.error && await replyTarget(env, thread.key);
+  if (t) {
+    return { place: t };
+  }
+  const found = await resolveChannel(env, ref);
+  if (found.error || (reach.org && found.channel.org !== reach.org)) {
+    return {
+      error: `no channel ${reach.org ? 'of your customer ' : ''}has that id or link; find_channels finds them`,
+    };
+  }
+  const c = found.channel;
+  const group = c.source === 'teams' ? await env.DB.prepare(`SELECT group_id FROM channels
+    WHERE source = ? AND tenant = ? AND channel_id = ?`).bind(c.source, c.tenant, c.channel_id)
+    .first() : null;
+  return {
+    place: {
+      source: c.source,
+      tenant: c.tenant,
+      channel_id: c.channel_id,
+      root_id: null,
+      group_id: group ? group.group_id : null,
+      team: c.team,
+      org: c.org,
+      name: c.group_name || c.name,
+    },
   };
 }
 
@@ -179,7 +244,7 @@ async function mentionedPeople(env, t, key, id, users) {
 
 /** On Teams: admin-bot files it, through teams-admin-agent's entrypoint. */
 async function onTeams(env, t, {
-  action, emails, asker, message,
+  action, emails, asker, account, message,
 }) {
   if (!t.group_id) {
     return { error: 'the Teams team of this channel is not known yet' };
@@ -188,8 +253,9 @@ async function onTeams(env, t, {
     action,
     emails,
     teamId: t.group_id,
-    conversationId: `${t.channel_id};messageid=${t.root_id}`,
-    requester: { name: asker.name, email: asker.email, aadObjectId: asker.userId },
+    // In the thread, or, for a channel named without one, in the channel.
+    conversationId: t.root_id ? `${t.channel_id};messageid=${t.root_id}` : t.channel_id,
+    requester: { name: asker.name, email: asker.email, aadObjectId: account },
     via: 'opspile',
     message,
   });
@@ -208,7 +274,7 @@ async function onTeams(env, t, {
 
 /** On Slack: a post in #general for AEM Ops Automation, which the relay then handles. */
 async function onSlack(env, t, {
-  action, emails, users = [], asker, permalink,
+  action, emails, users = [], asker, account, permalink, sidebar,
 }) {
   const verb = action === 'remove' ? 'remove' : 'add';
   const where = action === 'remove' ? 'from' : 'to';
@@ -217,7 +283,8 @@ async function onSlack(env, t, {
   const people = [...users.map((u) => `<@${u}>`), ...emails].join(', ');
   const text = `<@${env.MEMBERSHIP_SLACK_BOT}> please ${verb} ${people} ${where} <#${t.channel_id}>,`
     + ` for ${plain(asker.name || 'someone in the thread')}`
-    + `${permalink ? ` (<${permalink}|asked here>)` : ''}. Posted by the opspile agent.`;
+    + `${permalink ? ` (<${permalink}|${sidebar ? 'about this thread' : 'asked here'}>)` : ''}.`
+    + ' Posted by the opspile agent.';
   const res = await fetch('https://slack.com/api/chat.postMessage', {
     method: 'POST',
     headers: {
@@ -237,7 +304,7 @@ async function onSlack(env, t, {
     channel: env.MEMBERSHIP_SLACK_CHANNEL,
     ts: posted.ts,
     text,
-    requester: asker.userId && /^[UW][A-Z0-9]+$/.test(asker.userId) ? asker.userId : null,
+    requester: account && /^[UW][A-Z0-9]+$/.test(account) ? account : null,
     via: 'opspile',
   }).catch((e) => ({ ok: false, error: e.message }));
   if (!out || !out.ok) {
@@ -263,72 +330,140 @@ async function onSlack(env, t, {
 
 /**
  * Asks for people to be added to the channel of inbox entry `target` (the agent's), or removed:
- * `args` is `{ action, emails, users, message }`, `message` the id of the message of the thread
- * that asked, `users` the user ids of people it mentions (on the platform: a customer's guest is
- * often only named so). Resolves to what the platform's admin bot made of it, or `{ error }`.
+ * `args` is `{ action, emails, users, message, channel }`, `message` the id of the message of the
+ * thread that asked, `users` the user ids of people it mentions (on the platform: a customer's
+ * guest is often only named so), `channel` another channel to ask for instead (`placeOf`).
+ * `opts`:
+ *
+ * - `sidebar`: the author of the sidebar message that asked (`sidebarAuthor`: `{ id, email,
+ *   name }`), instead of a message of the thread; then nobody is named by mention.
+ * - `reach`: where the agent may read (`readScope`: `{ org }`, null nowhere else), which bounds
+ *   `channel`.
+ * - `open(place)`: whether `membership` is on in that channel (its own switch or its team's).
+ *
+ * Only someone at Adobe asks for another channel: a customer of one channel names nobody for
+ * another's. Resolves to what the platform's admin bot made of it, or `{ error }`.
  */
-export async function requestMembership(env, target, args) {
+export async function requestMembership(env, target, args, {
+  sidebar = null, reach = null, open = async () => false,
+} = {}) {
   const action = args.action === 'remove' ? 'remove' : 'add';
   const users = [...new Set([].concat(args.users || []).map((u) => String(u).trim())
     .filter(Boolean))];
+  if (sidebar && users.length) {
+    return { error: 'in the sidebar, give each person\'s email address: `users` are for people a message of the thread mentions' };
+  }
   const people = addresses(args.emails, users.length);
   if (people.error) {
     return people;
   }
-  const t = target.key && await replyTarget(env, target.key);
-  if (!t) {
+  const here = target.key && await replyTarget(env, target.key);
+  if (!here) {
     return { error: 'the thread is not known' };
   }
-  if (!membershipOn[t.source] || !membershipOn[t.source](env)) {
-    return { error: `membership requests are not set up for ${t.source} here` };
+  let place = here;
+  if (args.channel) {
+    if (!reach) {
+      return { error: 'you may ask for your own channel only here: leave `channel` out' };
+    }
+    const found = await placeOf(env, args.channel, reach);
+    if (found.error) {
+      return found;
+    }
+    place = found.place;
   }
-  if (t.source === 'slack' && !firstApp(env, t.tenant)) {
+  const elsewhere = !sameChannel(place, here);
+  if (!membershipOn[place.source] || !membershipOn[place.source](env)) {
+    return { error: `membership requests are not set up for ${place.source} here` };
+  }
+  if (place.source === 'slack' && !firstApp(env, place.tenant)) {
     // AEM Ops Automation manages the first Slack org's workspaces only (src/slackapps.js).
     return { error: 'membership requests are not set up for this Slack org here: AEM Ops Automation manages another one' };
   }
+  if (elsewhere && !(await open(place))) {
+    return { error: `request_membership is not turned on in that channel: its team${place.team ? ` (${place.team})` : ''} has to turn it on there first` };
+  }
   const threads = target.threads && target.threads.length ? target.threads : [target.key];
-  const id = messageIdOf(args.message);
-  const asker = await askedBy(env, t, target.key, threads, id);
+  const id = sidebar ? null : messageIdOf(args.message);
+  const asker = sidebar
+    ? {
+      name: sidebar.name || null,
+      email: sidebar.email,
+      userId: null,
+      person: sidebar.id,
+      staff: true,
+    }
+    : await askedBy(env, here, target.key, threads, id);
   if (!asker) {
-    const latest = await latestIds(env, t, target.key, threads).catch(() => []);
+    const latest = await latestIds(env, here, target.key, threads).catch(() => []);
     return {
       error: `${id ? `no message ${id} is in your thread` : 'no message was given'}: give the id of the message in your thread that asked for it, as read_thread shows it after "message"${latest.length ? ` (its latest: ${latest.join(', ')})` : ''}`,
     };
   }
+  if (elsewhere && !asker.staff) {
+    return { error: 'only someone at Adobe may ask for people to be added to another channel, or removed: this message\'s author is not' };
+  }
   const named = users.length
-    ? await mentionedPeople(env, t, target.key, id, users) : { people: [] };
+    ? await mentionedPeople(env, here, target.key, id, users) : { people: [] };
   if (named.error) {
     return named;
   }
+  // A mentioned account's user id names them to the relay in the same Slack org only; elsewhere,
+  // and to admin-bot, which takes addresses only, they go as the address the platform has.
+  const byId = place.source === 'slack' && here.source === 'slack'
+    && String(here.tenant) === String(place.tenant);
   let emails = people.list;
-  if (t.source !== 'slack') {
-    // admin-bot takes addresses only: a mentioned account's, as the platform has it.
+  if (!byId) {
     const none = named.people.filter((p) => !p.email);
     if (none.length) {
       return { error: `the inbox has no email address of ${none.map((p) => p.name || p.userId).join(', ')}: give it as the thread writes it` };
     }
     emails = [...new Set([...emails, ...named.people.map((p) => p.email.toLowerCase())])];
   }
-  const message = `${asker.name || 'Someone'} asked in the thread: ${action} ${emails.join(', ')}`;
+  // The requester as the bot's platform knows them: their account where they asked, or, on
+  // another platform or org, the account of the same person there.
+  const account = here.source === place.source && String(here.tenant) === String(place.tenant)
+    && asker.userId ? asker.userId : await accountOn(env, place, asker.person);
+  const message = `${asker.name || 'Someone'} asked ${sidebar ? 'in the inbox' : 'in the thread'}: ${action} ${emails.join(', ')}`;
+  let out;
   try {
-    return t.source === 'teams'
-      ? await onTeams(env, t, {
-        action, emails, asker, message,
+    out = place.source === 'teams'
+      ? await onTeams(env, place, {
+        action, emails, asker, account, message,
       })
-      : await onSlack(env, t, {
+      : await onSlack(env, place, {
         action,
         emails,
-        users: named.people.map((p) => p.userId),
+        users: byId ? named.people.map((p) => p.userId) : [],
         asker,
+        account,
         permalink: target.permalink,
+        sidebar: Boolean(sidebar),
       });
   } catch (e) {
     return { error: e.message, unknown: true };
   }
+  if (out.error) {
+    return out;
+  }
+  return {
+    ...out,
+    sidebar: Boolean(sidebar),
+    // Where the bot answers, for the agent: its thread, another thread, or another channel.
+    where: (!elsewhere && 'thread') || (place.root_id ? 'other-thread' : 'other-channel'),
+  };
 }
+
+/** Where the bot answered, for `requestedNote`. */
+const ANSWERED = {
+  thread: 'in the thread',
+  'other-thread': 'in the thread you named, in the other channel',
+  'other-channel': 'in the other channel, as a new post',
+};
 
 /** What the agent is told about a request it made. */
 export function requestedNote(r) {
+  const where = ANSWERED[r.where] || ANSWERED.thread;
   if (r.platform === 'teams') {
     const parts = [];
     if (r.requested.length) {
@@ -340,13 +475,17 @@ export function requestedNote(r) {
     if (r.failed.length) {
       parts.push(`failed for ${r.failed.map((f) => `${f.email} (${f.error})`).join(', ')}`);
     }
-    return `${parts.join('; ') || 'nothing to request'}.${r.answered ? ' admin-bot answered in the thread.' : ' admin-bot could not answer in the thread (it may not be installed in this team): say so in your note.'}`;
+    const tell = r.sidebar ? ' Tell the person who asked, in your answer, what was requested and that it waits for the admins\' approval.' : '';
+    return `${parts.join('; ') || 'nothing to request'}.${r.answered ? ` admin-bot answered ${where}.` : ` admin-bot could not answer ${where} (it may not be installed in that team): say so in your note.`}${tell}`;
   }
+  const channel = r.where === 'thread' ? 'this channel' : 'that channel';
   const notes = r.notes.length ? ` Its notes: ${r.notes.join(' ')}` : '';
   const invites = (r.invites || []).map((i) => (i.adminOnly
     ? ` AEM Ops Automation offered to send guest invitations to ${i.emails.join(', ')}, which no invite rule approves on its own, so an admin has to click it.`
-    : ` AEM Ops Automation offered to send guest invitations to ${i.emails.join(', ')}, which ${r.requesterConfirms ? 'the person who asked, ' : ''}an admin or any full member (not a guest) of this channel can click.`)).join('');
-  const tell = ' The people in your thread do not see #general: tell them in your reply what was asked, what it waits for, and what its notes say they have to do.';
+    : ` AEM Ops Automation offered to send guest invitations to ${i.emails.join(', ')}, which ${r.requesterConfirms ? 'the person who asked, ' : ''}an admin or any full member (not a guest) of ${channel} can click.`)).join('');
+  const tell = r.sidebar
+    ? ' The person who asked may not see #general: tell them in your answer what was asked, what it waits for, and what its notes say they have to do.'
+    : ' The people in your thread do not see #general: tell them in your reply what was asked, what it waits for, and what its notes say they have to do.';
   if (r.skipped && !r.confirmations && !invites) {
     return `Posted in #general (message ${r.ts}); AEM Ops Automation did nothing with it (${r.skipped}).${notes}${tell}`;
   }

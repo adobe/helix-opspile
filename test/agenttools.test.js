@@ -794,11 +794,14 @@ describe('requesting channel members', () => {
       calls.posts.push({ url: String(url), body: JSON.parse(init.body) });
       return Response.json({ ok: true, ts: '1792600000.000200' });
     };
-    const tool = (t) => agentToolsExtension({
-      env: e, hasThread: true, target: async () => ({ ...t, permalink: 'https://acme.slack.example/archives/C1/p1792584000000100' }),
+    const tool = (t, more = {}) => agentToolsExtension({
+      env: e,
+      hasThread: true,
+      target: async () => ({ ...t, permalink: 'https://acme.slack.example/archives/C1/p1792584000000100' }),
+      ...more,
     }, ['membership']).tools[0];
-    const run = async (t, args) => {
-      const res = await quiet(() => tool(t).execute(args, {}));
+    const run = async (t, args, more) => {
+      const res = await quiet(() => tool(t, more).execute(args, {}));
       return { text: res.output.map((o) => o.text).join(''), error: Boolean(res.isError) };
     };
     return {
@@ -992,6 +995,106 @@ describe('requesting channel members', () => {
     r = await run(teams, { action: 'add', emails: ['a@client.example'], message: '1792584000000' });
     assert.match(r.text, /not available in this channel/);
     assert.equal(calls.teams.length + calls.slack.length + calls.posts.length, 0);
+  });
+
+  /** Another channel: the agent may read the customer's, and Bo asked in Slack, as staff. */
+  function elsewhere(extra) {
+    const s = setup(extra);
+    s.e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_at)
+        VALUES ('org_threads', 'team', 'helix', 1, '2026-10-21T10:00:00Z');
+      UPDATE messages SET staff = 1 WHERE person = 2;
+      UPDATE threads SET last_at = any_at`);
+    return s;
+  }
+  const TEAMS_LINK = 'https://teams.microsoft.com/l/message/19:abc@thread.tacv2/1792584000000?tenantId=TN1';
+
+  it('files a request for another channel of the customer, as admin-bot knows the person who asked', async () => {
+    const { calls, run } = elsewhere();
+    const r = await run(target(SLACK, 'slack', 'C1'), {
+      action: 'add', emails: ['Colleague@Staff.example'], message: '1792584000.000100', channel: TEAMS,
+    });
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /admin-bot answered in the thread you named, in the other channel\./);
+    assert.deepEqual(calls.teams, [{
+      action: 'add',
+      emails: ['colleague@staff.example'],
+      teamId: 'G1',
+      conversationId: '19:abc@thread.tacv2;messageid=1792584000000',
+      // Bo's Teams account, not the Slack one he asked with.
+      requester: { name: 'Bo', email: 'bo@staff.example', aadObjectId: 'aad-bo' },
+      via: 'opspile',
+      message: 'Bo asked in the thread: add colleague@staff.example',
+    }]);
+    assert.equal(calls.posts.length, 0);
+    // By a link to a message of the thread, or by the channel: then admin-bot answers in it.
+    await run(target(SLACK, 'slack', 'C1'), {
+      action: 'add', emails: ['colleague@staff.example'], message: '1792584000.000100', channel: TEAMS_LINK,
+    });
+    assert.equal(calls.teams[1].conversationId, '19:abc@thread.tacv2;messageid=1792584000000');
+    const c = await run(target(SLACK, 'slack', 'C1'), {
+      action: 'add', emails: ['colleague@staff.example'], message: '1792584000.000100', channel: 'teams:TN1:19:abc@thread.tacv2',
+    });
+    assert.equal(c.error, false, c.text);
+    assert.equal(calls.teams[2].conversationId, '19:abc@thread.tacv2');
+    assert.equal(calls.teams[2].teamId, 'G1');
+    assert.match(c.text, /admin-bot answered in the other channel, as a new post\./);
+  });
+
+  it('asks for another channel only for staff, where the agent reads it and its team turned it on', async () => {
+    const { e, calls, run } = elsewhere();
+    const slack = target(SLACK, 'slack', 'C1');
+    const ask = {
+      action: 'add', emails: ['colleague@staff.example'], message: '1792584000.000100', channel: TEAMS,
+    };
+    // A customer who asked names nobody for another channel.
+    e.DB.sqlite.exec('UPDATE messages SET staff = 0');
+    let r = await run(slack, ask);
+    assert.match(r.text, /only someone at Adobe may ask for people to be added to another channel/);
+    e.DB.sqlite.exec('UPDATE messages SET staff = 1');
+    // Another customer's channel, where the agent reads its own customer's only, is none.
+    e.DB.sqlite.prepare('UPDATE threads SET org = ? WHERE thread = ?').run('other', TEAMS);
+    r = await run(slack, ask);
+    assert.match(r.text, /no channel of your customer has that id or link/);
+    e.DB.sqlite.prepare('UPDATE threads SET org = ? WHERE thread = ?').run('acme', TEAMS);
+    // Its own channel switch off.
+    e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_at)
+      VALUES ('membership', 'channel', '19:abc@thread.tacv2', 0, '2026-10-21T10:00:00Z')`);
+    r = await run(slack, ask);
+    assert.match(r.text, /not turned on in that channel: its team \(helix\) has to turn it on there first/);
+    e.DB.sqlite.exec("DELETE FROM agent_tool_switches WHERE scope = 'channel'");
+    // Without reading other channels, its own only.
+    e.DB.sqlite.exec("DELETE FROM agent_tool_switches WHERE tool = 'org_threads'");
+    r = await run(slack, ask);
+    assert.match(r.text, /you may ask for your own channel only here/);
+    assert.equal(calls.teams.length + calls.slack.length + calls.posts.length, 0);
+  });
+
+  it('files what the author of a sidebar message asks, for them, in the channel and not the sidebar', async () => {
+    const { e, calls, run } = elsewhere();
+    e.DB.sqlite.prepare(`INSERT INTO sidebar_messages (id, thread, role, person, body, at)
+      VALUES ('sb1', ?, 'person', 2, 'can you add Cy directly?', ?)`).run(SLACK, '2026-10-21T11:00:00Z');
+    const sidebar = { inSidebar: async () => true, sidebarMessage: async () => 'sb1' };
+    const slack = target(SLACK, 'slack', 'C1');
+    let r = await run(slack, { action: 'add', emails: ['cy@staff.example'], channel: TEAMS }, sidebar);
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /Tell the person who asked, in your answer/);
+    assert.deepEqual(calls.teams[0].requester, { name: 'Bo', email: 'bo@staff.example', aadObjectId: 'aad-bo' });
+    assert.equal(calls.teams[0].message, 'Bo asked in the inbox: add cy@staff.example');
+    // In its own channel: on Slack, the post in #general links the thread it is about.
+    r = await run(slack, { action: 'add', emails: ['cy@staff.example'] }, sidebar);
+    assert.equal(r.error, false, r.text);
+    assert.equal(calls.posts[0].body.text, '<@UOPS1> please add cy@staff.example to <#C1>, for Bo'
+      + ' (<https://acme.slack.example/archives/C1/p1792584000000100|about this thread>). Posted by the opspile agent.');
+    assert.equal(calls.slack[0].requester, 'UBO1');
+    assert.match(r.text, /may not see #general: tell them in your answer/);
+    // Mentions are a message's: none in the sidebar. And only a person's sidebar message counts.
+    r = await run(slack, { action: 'add', users: ['UG3'] }, sidebar);
+    assert.match(r.text, /in the sidebar, give each person's email address/);
+    r = await run(slack, { action: 'add', emails: ['cy@staff.example'] }, {
+      inSidebar: async () => true, sidebarMessage: async () => 'nope',
+    });
+    assert.match(r.text, /Only a person on the team can ask for this in the sidebar/);
+    assert.equal(calls.teams.length + calls.slack.length, 2);
   });
 
   it('says what the bot refused', async () => {

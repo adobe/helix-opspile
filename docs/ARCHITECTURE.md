@@ -3316,9 +3316,10 @@ turn ends (the turn's closing text, up to 8000 characters, kept by `keepTurn` in
 thread's note, which stays the turn before). Every finished sidebar turn in the transcript is
 kept, not only the latest: an input queued behind one starts at the boundary its answer is
 committed at.
-Nothing of it is posted: while the agent's latest input is a sidebar message, `post_message`,
-`add_reaction` and `request_membership` refuse (the admin bots answer in the channel), and so do
-they when the transcript cannot be read. The input starts with a line that names the message,
+Nothing of it is posted: while the agent's latest input is a sidebar message, `post_message` and
+`add_reaction` refuse, and so do they when the transcript cannot be read. `request_membership`
+files for the sidebar message's author (and for nobody without one); the admin bot answers in the
+channel the request is for, as it would if they had asked it there, never with the sidebar's text. The input starts with a line that names the message,
 and only an input that starts with it is one: a customer quoting it is told inside a delivery.
 The inboxes of the thread's teams hear of each message and answer through the team's room
 (`{ type: 'sidebar' }`).
@@ -3461,7 +3462,7 @@ written by people outside its control.
 | `find_member` | whether someone is in the agent's channel (on Teams, its Teams team), by name or mail address (`src/mention-match.js`), from the platform's list of members in `channel_members`, listed again when over an hour old; two accounts of one mail address are one match. With no complete list to go by (a failed listing, a Teams shared channel, over 2000 members) it says it cannot tell |
 | `get_draft`, `update_draft`, `discard_draft` | the entry's shared draft and its sources, saved as the person `opspile agent` with the same version check as a person's save. `update_draft` holds a draft's length against the replies staff write (`src/agent/draftlength.js`, log-normal over characters): beyond one standard deviation (42 to 480 characters) it saves with a warning, beyond two (12 to 1625) it saves nothing and says why. `discard_draft` removes a draft the agent saved last when it is out of date (staff answered themselves); a colleague's draft it leaves alone. With the `computer`, `update_draft`'s `files` attaches pictures from it (a screenshot `playwright-cli` took): PNG, JPEG, GIF or WebP by their bytes, up to 5 MB and four a draft, kept in `FILES` under `drafts/<id>` for 30 days and named in `drafts.files` (migration 0103, `src/draftfiles.js`). Given, they replace the draft's; left out, they stay, as when a person edits the text. The draft line shows them ("Sent with it", `GET /api/draft/file`, served inline under `default-src 'none'`), and they go with it as the reply's files, as a person's own, whether it is sent from the line (as you or as the bot) or taken into the reply box (into its tray), under the channel's rule (src/attach.js). Unless `post_message` is on, this and `suggest_expert` are its only writes outside the knowledge bases: it cannot post, react or resolve. A person reads the draft and sends it. |
 | `post_message` | only where it is turned on (see "Agent tools"): posts a reply in the thread as the opspile app. As no person reads it first, it refuses a reply longer than one standard deviation of staff replies (480 characters, `src/agent/draftlength.js`), which goes into the draft instead, and takes a short one. With the `computer`, `files` posts pictures from it with the reply, where the channel takes them (`appRule`) |
-| `request_membership` | only where it is turned on (see "Agent tools"): asks the platform's admin bot to add people to the channel, or remove them, for the author of a message of the thread that asked; the bot's admins approve |
+| `request_membership` | only where it is turned on (see "Agent tools"): asks the platform's admin bot to add people to the channel, or remove them, for the author of a message of the thread that asked, or of the sidebar message; with `channel`, to another channel the agent reads, for staff, where that channel's team turned it on too; the bot's admins approve |
 | `add_reaction` | with `post_message`: reacts to a message of the thread with an emoji, as the opspile app, on Slack and Discord |
 | `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own |
 | `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
@@ -4274,6 +4275,23 @@ to the relay as `<@…>`, which it handles as it does a member's request; on Tea
 platform has for the account. The agent learns those ids where it is told that a message mentions
 someone who is not in the channel (`mentionedOutside` in `src/agent/members.js`, which reads the
 same mentions): "D Fieuw (user id U…)".
+
+**Another channel, and the sidebar.** A colleague in an internal thread often needs to get into
+the customer's own channel (a Teams team they are not in yet), which is not the thread's. With
+`channel` (a thread key or a link to one of its messages, or a channel id from `find_channels` or a
+link to it), the request is for that channel instead (`placeOf`): admin-bot answers in the thread
+named, or in the channel as a new post; on Slack the post in #general names that channel. It is
+bounded three ways: only a channel the agent may read (`readScope`: the whole inbox with
+`any_thread`, its customer's channels with `org_threads`, and none in an individual channel);
+only where that channel's own switch, or its team's, has `membership` on too, so the team that owns
+it decides; and only for someone at Adobe (`messages.staff` of the message that asked, or the
+sidebar's author), so that a customer of one channel names nobody for another. The requester goes
+to the bot as that platform knows them: their account there if it is where they asked, else the
+same person's account on that platform (`accountOn`), else their address only; a mentioned
+account's user id goes to the relay within one Slack org only, and as its address otherwise.
+While the agent answers a sidebar message, the request is its author's (`sidebarAuthor`), with no
+message of the thread and no mentions; the bot answers in the channel, as it would if they had
+asked it there, and nothing of the sidebar's text goes with it.
 
 Nobody is added until it is approved, and the prompt says not to tell anyone otherwise. A
 colleague who says they will add someone has not: the prompt has the agent look again with
