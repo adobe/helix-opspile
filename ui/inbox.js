@@ -808,7 +808,8 @@ const emoji = (name) => {
   return emojiByName(bare) || (/^\p{Extended_Pictographic}/u.test(bare) ? bare : `:${bare}:`);
 };
 // `:name:` in text, with an optional `::skin-tone-N`.
-const EMOJI_CODE = /:([a-z0-9_+-]+(?:::skin-tone-[2-6])?):/g;
+// A `:name:` on its own, not in a word, a time or an address (`EMOJI_CODE`, src/ui-markdown.js).
+const EMOJI_CODE = /(?<![\p{L}\p{N}]):([a-z0-9_+-]+(?:::skin-tone-[2-6])?):(?![\p{L}\p{N}])/gu;
 // Slack's custom emoji (GET /api/emoji/custom, src/shortcodes.js): `images` by name, `aliases`
 // of a standard emoji, `complete` once Slack said. `closest`: names with neither, the emoji
 // Clef picks (GET /api/emoji/closest). `names` and `alike`: the composer's tables, with them.
@@ -876,11 +877,11 @@ async function loadOwnEmoji() {
 
 /**
  * An emoji name as HTML: its image, its character, or the emoji Clef finds closest, marked as
- * such; undefined for a name there is none of, which only asks Clef if it is `alone`, not part
- * of a word or address (`Markdown.emojiAlone`). `slack: false` for a reaction of another
+ * such; undefined for a name there is none of, which asks Clef for its closest (only names on
+ * their own come here, `EMOJI_CODE`). `slack: false` for a reaction of another
  * platform: Teams stores `like`, which a Slack workspace may have an emoji of its own for.
  */
-function emojiHtml(name, { slack = true, alone = true } = {}) {
+function emojiHtml(name, { slack = true } = {}) {
   const bare = emojiBare(name);
   const [base] = bare.split('::skin-tone-');
   const src = slack && ownEmoji.images.get(base);
@@ -890,7 +891,7 @@ function emojiHtml(name, { slack = true, alone = true } = {}) {
   if (/^\p{Extended_Pictographic}/u.test(bare)) return esc(bare);
   const near = ownEmoji.closest.get(base);
   if (near) return `<span class="emoji-near" title=":${esc(base)}: (closest match)">${esc(emojiByName(near))}</span>`;
-  if (alone) wantClosest(base);
+  wantClosest(base);
   return undefined;
 }
 /** A reaction, or a suggestion, as HTML: as `emojiHtml`, or its name. */
@@ -1178,7 +1179,7 @@ function md(src, thread = '') {
     // A message's video and audio files play in the page, through the Worker (src/fileview.js).
     const fileUrl = (u, what) => (thread ? `/api/file/${what}?t=${encodeURIComponent(thread)}&u=${encodeURIComponent(u)}` : undefined);
     html = Markdown.render(src, {
-      mentions: mentionNames, emoji: (name, alone) => emojiHtml(name, { alone }), proxy, kindOf: mentionKindOf, person: mentionKeyOf, channel: channelOf, channelUrl: channelUrlOf, fileUrl, slack: slackOf, highlight: highlightCode,
+      mentions: mentionNames, emoji: (name) => emojiHtml(name), proxy, kindOf: mentionKindOf, person: mentionKeyOf, channel: channelOf, channelUrl: channelUrlOf, fileUrl, slack: slackOf, highlight: highlightCode,
     }).replace(/data-quote-author="([^"]*)"/g, (_, name) => {
       const key = profileKey(null, { name: attrText(name), platform: 'slack' });
       return `data-p="${esc(key)}"`;
@@ -2189,7 +2190,7 @@ function wireOffView() {
 }
 // ---------------------------------------------------------------- thread list
 // `:name:` to the emoji, for titles (the body renderer does the same).
-const emojify = (text) => esc(text).replace(EMOJI_CODE, (m, n, at, s) => emojiHtml(n, { alone: Markdown.emojiAlone(s, at, m.length) }) || m);
+const emojify = (text) => esc(text).replace(EMOJI_CODE, (m, n) => emojiHtml(n) || m);
 /** Text without what platforms rewrite: emoji (characters or :codes:), markup, spacing. */
 // eslint-disable-next-line no-misleading-character-class -- the joiner on its own, too
 const looseText = (text) => String(text || '').replace(EMOJI_CODE, '').replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]/gu, '')
@@ -2632,7 +2633,7 @@ const kbRendered = new Map();
 function kbMd(src) {
   let html = kbRendered.get(src);
   if (html === undefined) {
-    html = Markdown.render(src, { emoji: (name, alone) => emojiHtml(name, { alone }) })
+    html = Markdown.render(src, { emoji: (name) => emojiHtml(name) })
       .replace(/<a\b[^>]*>/g, '<span class="ln">').replace(/<\/a>/g, '</span>')
       .replace(/<img\b[^>]*>/g, '');
     if (kbRendered.size >= 200) kbRendered.delete(kbRendered.keys().next().value);

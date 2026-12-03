@@ -209,7 +209,7 @@ describe('inbox page', () => {
       assert.equal(ownEmoji.alike.glasses, 'eyes');
     });
 
-    it('asks Clef only for names on their own, once, after Slack\'s list', async () => {
+    it('asks Clef for names with a letter, once, after Slack\'s list', async () => {
       const {
         emojiHtml, loadOwnEmoji, askClosest, asked, timers,
       } = load({
@@ -219,7 +219,6 @@ describe('inbox page', () => {
       emojiHtml('completed');
       assert.equal(timers.length, 0, 'it may be on the list');
       await loadOwnEmoji();
-      emojiHtml('aem', { alone: false });
       emojiHtml('1234');
       emojiHtml('completed');
       emojiHtml('completed');

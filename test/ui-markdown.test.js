@@ -225,17 +225,18 @@ describe('ui markdown', () => {
     assert.equal(mentionPattern([]), null);
   });
 
-  it('gives the emoji callback whether a name stands alone, and takes HTML from it', () => {
+  it('asks the emoji callback only for names on their own, and takes HTML from it', () => {
     const seen = [];
-    const emoji = (name, alone) => {
-      seen.push([name, alone]);
-      return name === 'approved' ? '<img class="emoji" src="https://emoji.example/a.png">' : undefined;
+    const img = '<img class="emoji" src="https://emoji.example/a.png">';
+    const emoji = (name) => {
+      seen.push(name);
+      return ['approved', 'aem', '53', 'x'].includes(name) ? img : undefined;
     };
     assert.equal(
-      render('LGTM :approved: urn:aem:sites 10:30:45 (:done:)', { emoji }),
-      '<p>LGTM <img class="emoji" src="https://emoji.example/a.png"> urn:aem:sites 10:30:45 (:done:)</p>',
+      render('LGTM :approved: urn:aem:sites 09:53:22 a:x:b (:done:) :approved::approved:', { emoji }),
+      `<p>LGTM ${img} urn:aem:sites 09:53:22 a:x:b (:done:) ${img}${img}</p>`,
     );
-    assert.deepEqual(seen, [['approved', true], ['aem', false], ['30', false], ['done', true]]);
+    assert.deepEqual(seen, ['approved', 'done', 'approved', 'approved']);
   });
 
   it('leaves a message that is one custom emoji out of the galleries', () => {

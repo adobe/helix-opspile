@@ -142,14 +142,12 @@ const decode = (s) => s.replace(/&(amp|lt|gt|quot|#x27|#39);/g, (_, e) => ({
 
 /** `@Name` of someone the thread does not know: one to three words. */
 const MENTION = /(^|\s)(@[\p{L}][\p{L}.' -]{0,40}?[\p{L}])(?=[\s,.:;!?]|$)/gu;
-/** `:name:` with an optional `::skin-tone-N`. */
-const EMOJI_CODE = /:([a-z0-9_+-]+(?:::skin-tone-[2-6])?):/g;
 /**
- * Whether the `:name:` of `length` at `at` in `text` stands on its own, not in a word or an
- * address (`urn:aem:sites`, `10:30:45`), as src/shortcodes.js takes names in a reply.
+ * `:name:` with an optional `::skin-tone-N`, on its own: not in a word, a time or an address
+ * (`urn:aem:sites`, `09:53:22`, where a workspace may have an emoji named `53`), as
+ * src/shortcodes.js takes names in a reply. ui/inbox.js and ui/portal.js have the same.
  */
-export const emojiAlone = (text, at, length) => !/[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at))
-  && !/^[\p{L}\p{N}]/u.test(text.slice(at + length, at + length + 2));
+export const EMOJI_CODE = /(?<![\p{L}\p{N}]):([a-z0-9_+-]+(?:::skin-tone-[2-6])?):(?![\p{L}\p{N}])/gu;
 /** Where a marked line ending ends a block, rather than breaking a line. */
 const BLOCK_END = /(<\/(?:p|li|ul|ol|blockquote|h[1-6]|table|thead|tbody|tr|pre)>|<hr \/>)\uE000/g;
 
@@ -532,8 +530,8 @@ const highlighted = (html, highlight) => (typeof highlight !== 'function' ? html
  * @param {string} src
  * @param {object} [options]
  * @param {RegExp|null} [options.mentions] from mentionPattern()
- * @param {(name: string, alone: boolean) => string|undefined} [options.emoji] the HTML for an
- *   emoji name (its character, or an image); `alone`: see `emojiAlone`
+ * @param {(name: string) => string|undefined} [options.emoji] the HTML for an emoji name (its
+ *   character, or an image), of a `:name:` on its own (`EMOJI_CODE`)
  * @param {(url: string) => string} [options.proxy] the address to load an image from
  * @param {(name: string) => string|undefined} [options.kindOf] who a mentioned name is
  *   (`adobe`, `partner`, `customer`, `bot`): a class on the mention, and a hint
@@ -633,7 +631,7 @@ export function render(src, {
     }
     return text
       .replace(MENTION, aside)
-      .replace(EMOJI_CODE, (m, name, at, s) => emoji(name, emojiAlone(s, at, m.length)) || m)
+      .replace(EMOJI_CODE, (m, name) => emoji(name) || m)
       .split('\u0000')
       .map((piece, n) => (n % 2 ? set[piece] : piece))
       .join('');

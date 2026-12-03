@@ -65,6 +65,25 @@ const section = (...elements) => ({ type: 'rich_text_section', elements });
 const t = (text, style) => ({ type: 'text', text, ...(style ? { style } : {}) });
 
 describe('slackBlocksToMarkdown', () => {
+  it('writes an emoji next to a word as its character, which no page takes for a time', () => {
+    const blocks = [{
+      type: 'rich_text',
+      elements: [section(
+        t('done'),
+        { type: 'emoji', name: 'white_check_mark', unicode: '2705' },
+        {
+          type: 'emoji', name: '+1', unicode: '1f44d-1f3fc', skin_tone: 3,
+        },
+        t(' then '),
+        { type: 'emoji', name: 'tada', unicode: '1f389' },
+        t(' and v2'),
+        { type: 'emoji', name: 'shipit' },
+        t(' at 09:53:22'),
+      )],
+    }];
+    assert.equal(slackBlocksToMarkdown(blocks), 'done✅:+1::skin-tone-3: then :tada: and v2:shipit: at 09:53:22');
+  });
+
   it('writes rich text as Slack shows it: styles, mentions, lists, code and quotes', () => {
     const blocks = [{
       type: 'rich_text',

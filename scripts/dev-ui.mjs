@@ -528,8 +528,9 @@ const DEV_CLEF = {
   },
 };
 // The workspace's own emoji, as `emoji.list` gives it (GET /api/emoji/custom). `person` is one
-// Slack has too, and in a local profile key (`local:person:…`).
+// Slack has too, and in a local profile key (`local:person:…`); `53` is in a time (`09:53:22`).
 const DEV_EMOJI = {
+  53: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#7c3aed"/><text x="16" y="22" font-size="14" text-anchor="middle" fill="#fff">53</text></svg>')}`,
   person: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#e8a33d"/><circle cx="16" cy="12" r="5" fill="#fff"/><path d="M7 26a9 9 0 0 1 18 0z" fill="#fff"/></svg>')}`,
   approved: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#2eb67d"/><path d="M9 17l5 5 10-12" fill="none" stroke="#fff" stroke-width="4"/></svg>')}`,
 };
