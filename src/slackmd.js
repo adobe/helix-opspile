@@ -243,7 +243,9 @@ function plain(e, names) {
     case 'usergroup': return (names.groups && names.groups.get(e.usergroup_id)) || '@group';
     case 'channel': return `#${(names.channels && names.channels.get(e.channel_id)) || e.channel_id}`;
     case 'broadcast': return `@${e.range}`;
-    case 'emoji': return `:${e.name}:${e.skin_tone ? `:skin-tone-${e.skin_tone}:` : ''}`;
+    case 'emoji': return e.glued && /^[0-9a-f]{2,6}(?:-[0-9a-f]{2,6})*$/i.test(e.unicode || '')
+      ? String.fromCodePoint(...e.unicode.split('-').map((h) => parseInt(h, 16)))
+      : `:${e.name}:${e.skin_tone ? `:skin-tone-${e.skin_tone}:` : ''}`;
     case 'date': return dateText(e);
     case 'color': return e.value || '';
     default: return e.text || '';
@@ -298,7 +300,20 @@ function toParagraphs(nodes) {
   }).filter((c) => c.length).map((children) => ({ type: 'paragraph', children }));
 }
 
-const phrasing = (elements, names) => (elements || []).flatMap((e) => element(e, names));
+/**
+ * An emoji next to a letter or a digit (`done:white_check_mark:`, from the picker) as its
+ * character where Slack gives it: as `:name:` there, the page would take it for no emoji
+ * (`EMOJI_CODE` in src/ui-markdown.js, which leaves `09:53:22` a time).
+ */
+function glue(elements, names) {
+  const WORD = /[\p{L}\p{N}]/u;
+  const said = (e) => (e && e.type !== 'emoji' ? plain(e, names) : '');
+  return elements.map((e, i) => (e.type === 'emoji'
+    && (WORD.test(said(elements[i - 1]).slice(-1)) || WORD.test(said(elements[i + 1]).slice(0, 1)))
+    ? { ...e, glued: true } : e));
+}
+
+const phrasing = (elements, names) => glue(elements || [], names).flatMap((e) => element(e, names));
 
 /** A `rich_text` block as block nodes, its lists nested by their indent. */
 function richText(rich, names) {

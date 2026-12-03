@@ -113,7 +113,6 @@ function load() {
     marked: (s) => esc(s),
     EMOJI_CODE: /:([a-z0-9_+-]+):/g,
     emojiHtml: () => '',
-    Markdown: { emojiAlone: () => false },
     statusOf: (t) => t.status || 'quiet',
     checked: (t) => t.resolution?.verdict === 'resolved',
     resolvedOf: (t) => t.resolution?.verdict || 'open',

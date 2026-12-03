@@ -1415,13 +1415,15 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
   });
 
   // The workspace's own emoji: an image, in a message and a reaction; a name Slack has no
-  // emoji for, the closest Clef finds, marked as such; another in an address, left alone.
+  // emoji for, the closest Clef finds, marked as such; others in an address, a time and a word,
+  // left alone.
   {
     const key = seed({
       ch: CHANNELS.aemAcme,
       messages: [
         ['sam', 130, 'Could someone approve the redirect change? urn:aem:sites stays as it is.'],
         ['dana', 125, 'LGTM :approved: and :completed:'],
+        ['sam', 124, 'Deployed at 09:53:22 UTC, logged as deploy:approved:stage.'],
         // Mentions of people who did not post here show cards of local keys
         // (`local:person:…`), which the workspace's `:person:` emoji must leave alone.
         ['sam', 120, '@Noor Haddad @Mateo Ruiz can you check the rest? :person:'],

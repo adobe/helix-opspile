@@ -149,8 +149,10 @@ function emojiChar(name) {
   if (rest[0] === '\uFE0F') rest.shift();
   return [first, String.fromCodePoint(0x1f3fb + Number(tone) - 2), ...rest].join('');
 }
+/** A `:name:` on its own, not in a word, a time or an address (`EMOJI_CODE`, src/ui-markdown.js). */
+const EMOJI_CODE = /(?<![\p{L}\p{N}]):([a-z0-9_+-]+(?:::skin-tone-[2-6])?):(?![\p{L}\p{N}])/gu;
 /** Plain text with its `:names:` as emoji (a thread's title). */
-const emojify = (text) => String(text || '').replace(/:([a-z0-9_+-]+(?:::skin-tone-[2-6])?):/g, (m, n) => emojiChar(n) || m);
+const emojify = (text) => String(text || '').replace(EMOJI_CODE, (m, n) => emojiChar(n) || m);
 
 /** The people of the channel by name, and the pattern that finds their `@Name` in a message. */
 let mentionNames = null;

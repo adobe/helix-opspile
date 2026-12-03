@@ -72,6 +72,10 @@ describe('emoji names', () => {
     assert.equal(text('ha :laughing: :wave::skin-tone-5: :nope:'), 'ha 😆 👋🏾 :nope:');
   });
 
+  it('leaves codes in a word, a time or an address', () => {
+    assert.equal(text('at 09:100:22, ha:laughing:ha, urn:tada:x (:tada:)'), 'at 09:100:22, ha:laughing:ha, urn:tada:x (🎉)');
+  });
+
   it('knows every platform\'s name and spelling', () => {
     assert.equal(emoji('face_palm'), '🤦');
     assert.equal(emoji('face-palm'), '🤦');
