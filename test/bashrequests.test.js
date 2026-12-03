@@ -597,6 +597,77 @@ describe('a command request', () => {
     assert.ok((await requestOf(e, request.id)).told_at);
   });
 
+  // docs/models/CommandRequest.tla: what the deadline tells, and when it asks again.
+  it('asks again at its deadline when the agent could not be told that it expired', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const { request } = await ask(agent, { deadline: '30m' }, new Date(Date.now() - 31 * 60 * 1000));
+    const { submit } = agent.harness;
+    agent.harness.submit = async () => {
+      throw new Error('storage reset');
+    };
+    assert.deepEqual(await quiet(() => bashDeadline(agent, { id: request.id })), { result: 'failed' });
+    assert.equal((await requestOf(e, request.id)).status, 'expired');
+    const later = agent.schedules.at(-1);
+    assert.deepEqual([later.callback, later.payload], ['bashDeadline', { id: request.id, tries: 1 }]);
+
+    agent.harness.submit = submit;
+    assert.deepEqual(await quiet(() => bashDeadline(agent, later.payload)), { result: 'told' });
+    assert.match(told(agent)[0], /^Nobody ran the command you asked for with request_bash/);
+    assert.deepEqual(await bashDeadline(agent, later.payload), { result: 'skip', reason: 'told' });
+  });
+
+  it('tells a run claimed as its deadline fires when the run ends, not as lost', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const { request } = await ask(agent, { command: 'echo ran', env: [], deadline: '30m' }, new Date());
+    // The schedule fires a moment early: it reads the request pending, and a person's Run is
+    // claimed before its expire is.
+    const { prepare } = e.DB;
+    let clicked = false;
+    e.DB.prepare = (sql) => {
+      const stmt = prepare.call(e.DB, sql);
+      if (clicked || !/SET status = 'expired'/.test(sql)) {
+        return stmt;
+      }
+      clicked = true;
+      return {
+        bind: (...args) => ({
+          run: async () => {
+            const run = await quiet(() => runBash(agent, { id: request.id, values: {}, by: ada }));
+            assert.equal(run.ok, true);
+            return stmt.bind(...args).run();
+          },
+        }),
+      };
+    };
+    const res = await quiet(() => bashDeadline(agent, { id: request.id }));
+    assert.deepEqual(res, { result: 'skip', reason: 'running' });
+    await quiet(() => settled(agent));
+    assert.equal(agent.submitted.length, 1);
+    assert.match(told(agent)[0], /^Ada \(Adobe staff\) ran the command .* It exited with code 0 after .*<stdout>\nran\n<\/stdout>/s);
+  });
+
+  it('asks again after its deadline for a run that ended untold after it', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const { request } = await ask(agent, { env: [] }, new Date());
+    e.DB.sqlite.prepare(`UPDATE bash_requests SET status = 'running', decided_by = 1,
+      decided_at = ? WHERE id = ?`).run(new Date().toISOString(), request.id);
+    // Running at its deadline: asked again once the run and its watchdog have had their time.
+    assert.deepEqual(await bashDeadline(agent, { id: request.id }), { result: 'skip', reason: 'running' });
+    const later = agent.schedules.at(-1);
+    assert.deepEqual([later.when, later.callback, later.payload], [
+      request.timeout + 11 * WATCHDOG_SECONDS, 'bashDeadline', { id: request.id, tries: 1 },
+    ]);
+    // It ended, and the object restarted before the agent was told (the watchdog finds it done).
+    e.DB.sqlite.prepare(`UPDATE bash_requests SET status = 'done', exit_code = 0,
+      finished_at = ? WHERE id = ?`).run(new Date().toISOString(), request.id);
+    assert.deepEqual(await bashWatchdog(agent, { id: request.id }), { result: 'skip', reason: 'not running' });
+    assert.deepEqual(await quiet(() => bashDeadline(agent, later.payload)), { result: 'told' });
+    assert.match(told(agent)[0], /^Ada \(Adobe staff\) ran the command .* It exited with code 0\. What it printed was lost/);
+  });
+
   it('counts a run as failed when the agent\'s object restarted under it', async () => {
     const e = env();
     const agent = fakeAgent(e);
@@ -621,6 +692,95 @@ describe('a command request', () => {
     assert.deepEqual(e.notified, [{ team: 'helix', type: 'bash', thread: THREAD }]);
     assert.match(told(agent)[0], /^Ada \(Adobe staff\) approved the command .*, but it did not run to its end: the computer restarted while it ran\./);
     assert.deepEqual(await bashWatchdog(agent, { id: request.id }), { result: 'skip', reason: 'not running' });
+  });
+
+  // docs/models/CommandRequest.tla, CommandRequestBrokenLate.cfg: D1 turns the deadline's and the
+  // watchdog's statements away for longer than the schedule's quick attempts (minutes, at times).
+  describe('when D1 is overloaded for longer than a schedule\'s attempts', () => {
+    const callbacks = { bashDeadline, bashWatchdog };
+    /** The Agents SDK's run of a schedule callback: three attempts, then it drops it. */
+    const fire = async (agent, { callback, payload }) => {
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          return await quiet(() => callbacks[callback](agent, payload));
+        } catch {
+          // asked again at once
+        }
+      }
+      return { result: 'dropped' };
+    };
+    /** D1 turns every statement away until the function it answers is called. */
+    const overload = (e) => {
+      const { prepare } = e.DB;
+      e.DB.prepare = () => {
+        throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+      };
+      return () => {
+        e.DB.prepare = prepare;
+      };
+    };
+    const since = (agent, n) => agent.schedules.slice(n);
+
+    it('tells the agent that a request expired once D1 answers again', async () => {
+      const e = env();
+      const agent = fakeAgent(e);
+      const { request } = await ask(agent, { deadline: '30m' }, new Date(Date.now() - 31 * 60 * 1000));
+      let n = agent.schedules.length;
+      const recover = overload(e);
+      assert.deepEqual(await fire(agent, { callback: 'bashDeadline', payload: { id: request.id } }), {
+        result: 'later', error: 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+      });
+      const [first] = since(agent, n);
+      assert.deepEqual(first, {
+        when: 60, callback: 'bashDeadline', payload: { id: request.id, late: 1 },
+      });
+      // Still overloaded a minute later: twice as long, each time.
+      n = agent.schedules.length;
+      assert.equal((await fire(agent, first)).result, 'later');
+      const [second] = since(agent, n);
+      assert.deepEqual(second, {
+        when: 120, callback: 'bashDeadline', payload: { id: request.id, late: 2 },
+      });
+      recover();
+      assert.deepEqual(await fire(agent, second), { result: 'told' });
+      const row = await requestOf(e, request.id);
+      assert.equal(row.status, 'expired');
+      assert.ok(row.told_at);
+      assert.match(told(agent)[0], /^Nobody ran the command you asked for with request_bash/);
+    });
+
+    it('settles a run nobody runs once D1 answers again', async () => {
+      const e = env();
+      const agent = fakeAgent(e);
+      const { request } = await ask(agent, {}, new Date());
+      // Claimed, and then the object lost the run (and the values with it).
+      e.DB.sqlite.prepare(`UPDATE bash_requests SET status = 'running', decided_by = 1,
+        decided_at = ? WHERE id = ?`).run(new Date().toISOString(), request.id);
+      const n = agent.schedules.length;
+      const recover = overload(e);
+      assert.equal((await fire(agent, { callback: 'bashWatchdog', payload: { id: request.id, tries: 3 } })).result, 'later');
+      const [later] = since(agent, n);
+      assert.deepEqual(later, {
+        when: 60, callback: 'bashWatchdog', payload: { id: request.id, tries: 3, late: 1 },
+      });
+      recover();
+      assert.deepEqual(await fire(agent, later), { result: 'told' });
+      const row = await requestOf(e, request.id);
+      assert.deepEqual([row.status, row.error], ['failed', 'the computer restarted while it ran']);
+      assert.ok(row.told_at);
+    });
+
+    it('is dropped after its last time, an hour on', async () => {
+      const e = env();
+      const agent = fakeAgent(e);
+      const { request } = await ask(agent, { deadline: '30m' }, new Date(Date.now() - 31 * 60 * 1000));
+      const n = agent.schedules.length;
+      overload(e);
+      const payload = { id: request.id, late: 6 };
+      assert.deepEqual(await fire(agent, { callback: 'bashDeadline', payload }), { result: 'dropped' });
+      assert.deepEqual(since(agent, n), []);
+    });
   });
 
   it('is not told to an agent that was turned off since', async () => {

@@ -10,7 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
-import { botImages, discordForm, slackUpload } from '../attach.js';
+import {
+  botImages, discordForm, slackUnsure, slackUpload,
+} from '../attach.js';
 import { discordApi, discordEnabled } from '../discord.js';
 import { PORTAL_BOT, portalCall, portalUpload } from '../portalsource.js';
 import { entryOf } from '../drafts.js';
@@ -94,6 +96,7 @@ export async function postAsApp(env, key, text, options = {}) {
           error: up.error === 'missing_scope'
             ? 'Slack: the opspile Slack app cannot upload files yet (it needs the bot scope files:write)'
             : `Slack: ${up.error}`,
+          ...(up.unknown ? { unknown: true } : {}),
         };
       }
       return {
@@ -117,8 +120,8 @@ export async function postAsApp(env, key, text, options = {}) {
     });
     const data = await res.json().catch(() => ({}));
     if (!data.ok) {
-      // No answer from Slack itself: nobody can say whether it took the post.
-      return { error: `Slack: ${data.error || res.status}`, unknown: !data.error && res.status >= 500 };
+      // Slack failing on its side: nobody can say whether it took the post.
+      return { error: `Slack: ${data.error || res.status}`, unknown: slackUnsure(data, res.status) };
     }
     return {
       ok: true, platform: 'slack', id: data.ts, ...invited,

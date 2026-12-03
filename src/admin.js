@@ -41,14 +41,13 @@ import {
   mergeOrgs, openMergeCount, orgDuplicates, requestMerge, unmergeOrg,
 } from './orgmerge.js';
 import {
-  decidePartner, endPartner, orgPartners, pairThreads,
+  decidePartner, endPartner, orgMailDomains, orgPartners, pairThreads,
 } from './orgpartners.js';
 import { closePartnerRequest, openPartnerCount, requestPartner } from './partnerrequests.js';
 import { openGithubCount } from './githubrequests.js';
 import {
-  claimRequest, closeRequest, createRequest, getRequest, listRequests, openCount, outcomeOf,
-  recordOutcome,
-  reopenRequest, settleMoved, settleRequests,
+  claimRequest, closeRequest, createRequest, getRequest, listRequests, manualPattern, openCount,
+  outcomeOf, recordOutcome, reopenRequest, settleMoved, settleRequests,
 } from './requests.js';
 import { announceRequest } from './requestkeys.js';
 import {
@@ -160,8 +159,6 @@ const MAX_TEXT = 200;
 
 const clean = (v, n = MAX_TEXT) => String(v ?? '').trim().slice(0, n);
 const bad = (error) => json({ error }, 400);
-const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const manualPattern = (channelId) => `^${escapeRe(channelId)}$`;
 const isManual = (r) => r.field === 'channel_id' && r.priority === MANUAL_PRIORITY && r.note === MANUAL_NOTE;
 
 /** The teams that follow customer `slug` (follow rules of field `org`): `[{ team, rule }]`. */
@@ -388,15 +385,20 @@ async function ruleFrom(env, body) {
  * there is left to the cron, since the rules are saved. `only` keeps the moves a change is about
  * (a merge: the merged org's channels), and leaves the channels filed otherwise than the rules
  * say for some other reason where they are.
+ *
+ * Applied, the moves are planned once the change is saved: a plan from before misses a thread
+ * started meanwhile, and the rows a `refile` job that read the rules before writes after it (an
+ * undone change looks like nothing to move then). docs/models/Refile.tla.
  */
 async function applyRules(env, me, {
   next, dryRun, write, extra = {}, only = null,
 }) {
-  const moves = (await plan(env, next)).filter(only || (() => true));
+  const planned = async () => (await plan(env, next)).filter(only || (() => true));
   if (dryRun) {
-    return json({ dryRun: true, moves, ...extra });
+    return json({ dryRun: true, moves: await planned(), ...extra });
   }
   const saved = await write();
+  const moves = await planned();
   const jobs = await enqueueMoves(env, moves);
   const follows = await syncFollowRules(env).catch((e) => {
     console.error(JSON.stringify({ route: 'admin', rules: 'follows not synced', error: e.message }));
@@ -923,14 +925,6 @@ async function openRequest(env, id) {
   return { request: r };
 }
 
-/** Whether a channel is assigned to or shared with a team, by hand. */
-async function assigned(env, { source, channelId }, slug) {
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM rules WHERE target = 'team'
-      AND field = 'channel_id' AND pattern = ?1 AND value = ?2
-    UNION SELECT 1 FROM channel_teams WHERE source = ?3 AND channel_id = ?4 AND team = ?2 LIMIT 1`)
-    .bind(manualPattern(channelId), slug, source, channelId).first());
-}
-
 /**
  * POST /api/admin/requests/confirm `{ id, dryRun?, move? }`: the admin team grants a request.
  * It is the manual assignment of `assign`, as if made on the team's page (with `move` when the
@@ -968,17 +962,16 @@ async function confirmRequest(env, me, body) {
   try {
     res = await assignment();
   } catch (e) {
-    // The rule may be saved and the channel on its way, whatever failed after that.
-    if (await assigned(env, channel, request.team)) {
-      await recordOutcome(env, request.id, 'assigned');
-    } else {
-      await reopenRequest(env, request.id);
-    }
+    // The rule may be saved and the channel on its way, whatever failed after that: the request
+    // is settled by what happened. If this request dies too, the cron's `sweepClaims` settles it.
+    await reopenRequest(env, request.id, channel.channelId);
     throw e;
   }
   const answer = await res.json();
   if (!res.ok) {
-    return json({ ...answer, request: await reopenRequest(env, request.id) }, res.status);
+    return json({
+      ...answer, request: await reopenRequest(env, request.id, channel.channelId),
+    }, res.status);
   }
   const outcome = outcomeOf(answer);
   console.log(JSON.stringify({
@@ -1895,7 +1888,8 @@ async function dismissSuggestedMember(env, me, body, dismiss) {
 
 /**
  * Every org: the ones with a row, and every slug the rules filed threads or a base under.
- * `domain` is its usual mail domain, whose favicon it is shown with when it has no icon. `review`
+ * `domain` is its usual mail domain, whose favicon it is shown with when it has no icon, never one
+ * of its confirmed partners' (src/orgpartners.js `orgMailDomains`). `review`
  * is what waits for `me` in the sidebar's Review entry, as far as it is known without asking Clef
  * (`duplicates`, `likelyPairCount`): whether there is one from the first paint (ui/review.js).
  */
@@ -1911,7 +1905,7 @@ async function listOrgs(env, me) {
     LEFT JOIN orgs o ON o.slug = s.slug
     WHERE s.slug != ?1 AND s.slug NOT IN (SELECT slug FROM org_merges)
     ORDER BY COALESCE(o.name, s.slug)`, UNASSIGNED, activeSince());
-  const domains = await mailDomains(env);
+  const domains = await orgMailDomains(env);
   for (const o of list) {
     o.domain = (domains.get(o.slug) || [])[0] || null;
   }
@@ -1992,7 +1986,8 @@ async function org(env, slug, me) {
     env.DB.prepare('SELECT into_slug FROM org_merges WHERE slug = ?').bind(slug).first(),
     env.DB.prepare('SELECT slug, name, type, icon, updated_at FROM orgs WHERE slug = ?').bind(slug).first(),
     loadRules(env),
-    mailDomains(env, slug),
+    // Its usual mail domain first, whose favicon it has without an icon (not a partner's).
+    orgMailDomains(env, slug),
     rows(env, 'SELECT slug, name FROM teams'),
     // The orgs merged into this one, which an admin may take out again.
     rows(env, `SELECT slug, name, merged_by, merged_at FROM org_merges
@@ -2151,12 +2146,6 @@ async function openMemberRequest(env, me, id) {
   return { request: r };
 }
 
-/** Whether the person of a request is on its team. */
-async function onTeam(env, { team: slug, person }) {
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM team_members m JOIN people p ON p.id = m.person
-    WHERE m.team = ? AND p.email = ?`).bind(slug, person.email).first());
-}
-
 /**
  * POST /api/admin/member-requests/confirm `{ id }`: an admin or one of the team's managers grants
  * a membership request (src/memberrequests.js). The person is added as on the team's page (a
@@ -2181,11 +2170,9 @@ async function confirmMemberRequest(env, me, body) {
       team: request.team, email: request.person.email, name: request.person.name,
     }));
   } catch (e) {
-    if (await onTeam(env, request)) {
-      await recordMemberOutcome(env, request.id, 'added');
-    } else {
-      await reopenMemberRequest(env, request.id);
-    }
+    // Settled by what happened: on the team by now, or not. If this request dies too, the cron's
+    // `sweepMemberClaims` settles it.
+    await reopenMemberRequest(env, request.id);
     throw e;
   }
   const answer = await res.json();

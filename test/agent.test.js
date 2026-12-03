@@ -769,6 +769,16 @@ describe('thread agents', () => {
     assert.deepEqual(await discardNote(off, note), { result: 'skip', reason: 'no agent' });
     assert.deepEqual(await discardNote(agent, null), { result: 'skip', reason: 'no agent' });
     assert.equal(submitted.length, 3);
+
+    // D1 turns the callback away: armed again a minute later, not dropped.
+    const down = {
+      ...agent,
+      target: async () => {
+        throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+      },
+    };
+    assert.equal((await quiet(() => discardNote(down, note))).result, 'later');
+    assert.deepEqual(scheduled.at(-1), [60, 'discardNote', { ...note, late: 1 }]);
   });
 
   it('call Claude on Bedrock through AI Gateway with the Bedrock key as a bearer token', async () => {

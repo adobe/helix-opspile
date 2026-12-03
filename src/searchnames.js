@@ -13,6 +13,8 @@
 import { activeSince } from './listactivity.js';
 import { UNASSIGNED } from './rules.js';
 import { orgDomain } from './favicons.js';
+import { confirmedPairs } from './orgpartners.js';
+import { partnerDomains, withoutPartners } from './partners.js';
 import { sharesByChannel } from './shares.js';
 
 /**
@@ -99,6 +101,9 @@ export async function buildNames(env, now = Date.now()) {
     WHERE slug != ?1 AND slug NOT IN (SELECT slug FROM org_merges)`, UNASSIGNED);
   const merged = new Set((await all('SELECT slug FROM org_merges')).map((r) => r.slug));
   const domains = await all('SELECT org, domain FROM domain_counts ORDER BY org, threads DESC');
+  // An org's icon without one is its usual mail domain's, never one of its confirmed partners'.
+  const confirmed = await confirmedPairs(env);
+  const partners = confirmed.size ? await partnerDomains(env) : null;
   // Threads by channel, team and org: one scan, which the orgs' numbers are summed from.
   const byChannel = await all(`SELECT source, tenant, channel_id, team, org,
       MAX(channel_name) AS channel_name, MAX(COALESCE(last_at, any_at)) AS at,
@@ -135,7 +140,8 @@ export async function buildNames(env, now = Date.now()) {
   }
   const domainOf = new Map();
   for (const r of domains) {
-    if (!domainOf.has(r.org) && orgDomain(env, r.domain)) {
+    if (!domainOf.has(r.org) && orgDomain(env, r.domain)
+      && withoutPartners([r.domain], partners, confirmed.get(r.org)).length) {
       domainOf.set(r.org, r.domain);
     }
   }

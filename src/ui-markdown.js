@@ -620,12 +620,23 @@ export function render(src, {
     if (!link) {
       text = text.replace(CHANNEL_REF, channelLink);
     }
+    // A mention's HTML is set aside while the passes after it run, so that none of them reads
+    // its tag: its profile key (`local:person:0::…`) holds an emoji code to them. NUL cannot
+    // be in micromark's output (it writes U+FFFD for it), so the marks are no text of the page.
+    const set = [];
+    const aside = (...args) => {
+      set.push(mark(...args).slice(args[1].length));
+      return `${args[1]}\u0000${set.length - 1}\u0000`;
+    };
     if (mentions) {
-      text = text.replace(mentions, mark);
+      text = text.replace(mentions, aside);
     }
     return text
-      .replace(MENTION, mark)
-      .replace(EMOJI_CODE, (m, name, at, s) => emoji(name, emojiAlone(s, at, m.length)) || m);
+      .replace(MENTION, aside)
+      .replace(EMOJI_CODE, (m, name, at, s) => emoji(name, emojiAlone(s, at, m.length)) || m)
+      .split('\u0000')
+      .map((piece, n) => (n % 2 ? set[piece] : piece))
+      .join('');
   }).join('')).trim();
   return embedSlack(built, lookup, quoted) + (files ? fileCards(files, fileUrl) : '');
 }

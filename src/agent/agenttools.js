@@ -325,41 +325,76 @@ export function readScope(tools, target) {
  * conversations of its knowledge base's sidebar (src/kbchat.js), which are a person's, not a
  * channel's, so no switch decides them. The computer and the web search; a team's extraction
  * rules and tech stack too. The tools themselves refuse outside those conversations
- * (src/agent/tools.js), and their changes for who may not write the knowledge base.
+ * (src/agent/tools.js), and their changes for who may not write the knowledge base. What only
+ * those conversations have, and no switch, is `kbChatExtension`'s there: a customer's agent's
+ * `customer_icon` among it.
  */
 export const KB_AGENT_TOOLS = ['computer', 'web_search', 'extraction_rules'];
 
 /**
- * The switchable tools an agent's target (its team, channel and platform) has, as a sorted
- * list of their keys: on, or granted to its thread (src/toolrequests.js), working in this
- * deployment and on the thread's platform. A knowledge-base agent's (no `key`): KB_AGENT_TOOLS,
- * those that work here, the extraction rules only for a team's.
+ * The switchable tools an agent's target (its team, channel and platform) has, as `{ tools,
+ * granted }`: `tools` a sorted list of their keys, on, or granted to its thread
+ * (src/toolrequests.js), working in this deployment and on the thread's platform; `granted`
+ * those of them that only a grant gives it. A knowledge-base agent's (no `key`):
+ * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's.
  */
-export async function toolsFor(env, target) {
+export async function toolGrantsFor(env, target) {
   if (target && !target.key && (target.team || target.org)) {
-    return KB_AGENT_TOOLS.filter((t) => !toolProblem(env, t)
-      && (t !== 'extraction_rules' || Boolean(target.team))).sort();
+    return {
+      tools: KB_AGENT_TOOLS.filter((t) => !toolProblem(env, t)
+        && (t !== 'extraction_rules' || Boolean(target.team))).sort(),
+      granted: [],
+    };
   }
   if (!target || !target.key || !env.DB) {
-    return [];
+    return { tools: [], granted: [] };
   }
   const [switches, granted] = await Promise.all([
     toolSwitches(env, target),
     grantsOf(env, target.key, 'tool'),
   ]);
-  const on = AGENT_TOOLS.filter((t) => {
+  const switched = (t) => {
     const { team, channel } = switches.get(t.tool);
-    return (switchedOn(t.internal ? { channel } : { team, channel })
-      || (!t.internal && granted.has(t.tool)))
-      && !toolProblem(env, t.tool) && onPlatform(env, t.tool, target.source);
-  });
+    return switchedOn(t.internal ? { channel } : { team, channel });
+  };
+  const on = AGENT_TOOLS.filter((t) => (switched(t) || (!t.internal && granted.has(t.tool)))
+    && !toolProblem(env, t.tool) && onPlatform(env, t.tool, target.source));
   const [internal, org] = await Promise.all([
     on.some((t) => t.internal) && internalChannel(env, target.channelId),
     on.some((t) => t.org) && orgReadable(env, target.org),
   ]);
   // An individual channel's agent reads no other channel: its end user's threads are here.
-  return on.filter((t) => (!t.internal || internal) && (!t.org || org)
-    && !(target.individual && (t.internal || t.org))).map((t) => t.tool).sort();
+  const has = on.filter((t) => (!t.internal || internal) && (!t.org || org)
+    && !(target.individual && (t.internal || t.org)));
+  return {
+    tools: has.map((t) => t.tool).sort(),
+    granted: has.filter((t) => !switched(t)).map((t) => t.tool).sort(),
+  };
+}
+
+/** The switchable tools an agent's target has: `toolGrantsFor`'s `tools`. */
+export async function toolsFor(env, target) {
+  return (await toolGrantsFor(env, target)).tools;
+}
+
+/**
+ * The tools an agent is to have before an input, from those it had (`before`: `{ tools,
+ * granted }`): what `toolGrantsFor` answers for its target (`target()`), or, when that read
+ * fails, the tools it had without those only a grant gave it. A revoked or ended grant is not
+ * kept by a failed read; the switches are, so that a few seconds of D1 do not take them away.
+ * Resolves to `{ tools, granted, target, error }`, `target` and `error` as far as known.
+ */
+export async function nextTools(env, target, before) {
+  let t = null;
+  try {
+    t = await target();
+    return { ...await toolGrantsFor(env, t), target: t, error: null };
+  } catch (error) {
+    const granted = new Set(before.granted || []);
+    return {
+      tools: (before.tools || []).filter((x) => !granted.has(x)), granted: [], target: t, error,
+    };
+  }
 }
 
 /**

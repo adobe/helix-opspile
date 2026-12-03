@@ -18,7 +18,13 @@
  */
 
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import {
+  afterEach, beforeEach, describe, it,
+} from 'node:test';
+import { api } from '../src/api.js';
+import { seal } from '../src/post.js';
+import { d1 } from './d1.js';
+import { quiet } from './fakes.js';
 import { SCRIPTS } from './ui.js';
 
 const js = SCRIPTS['inbox.js'];
@@ -128,7 +134,7 @@ const reply = (more = {}) => ({
   ...more,
 });
 const fresh = () => ({
-  me: { id: 7 }, as: null, sending: [], open: null, cache: new Map(),
+  me: { id: 7 }, as: null, sending: [], open: null, cache: new Map(), composers: new Map(),
 });
 
 beforeEach(() => {
@@ -318,5 +324,187 @@ describe('a reply as the bot that a page left behind', () => {
     await retry();
     assert.equal(posts[0].path, '/api/post');
     assert.equal(posts[0].payload.key, 'k-1');
+  });
+});
+
+/*
+ * The traces docs/models/ReplySend.tla found, run through the page's code and the Worker's real
+ * /api/post and /api/post/app, on D1's fake, with Slack answering as each trace has it.
+ */
+describe('a reply under its key, from the page to Slack and back', () => {
+  const THREAD = 'slack:E1:C1:1.1';
+  const ADA = {
+    id: 7, email: 'ada@staff.example', name: 'Ada', teams: [{ slug: 'helix' }],
+  };
+  const real = globalThis.fetch;
+  // What Slack answers each chat.postMessage, in turn, and whether it took the post.
+  let slack;
+  let took;
+  beforeEach(() => {
+    slack = [];
+    took = 0;
+    globalThis.fetch = async (url) => {
+      if (!String(url).endsWith('/chat.postMessage')) {
+        throw new Error(`unexpected ${url}`);
+      }
+      const [answer, taken] = slack.shift() || [{ ok: true, ts: '1.9' }, true];
+      took += taken ? 1 : 0;
+      return answer instanceof Response ? answer : Response.json(answer);
+    };
+  });
+  afterEach(() => {
+    globalThis.fetch = real;
+  });
+
+  async function worker() {
+    const DB = d1({
+      teams: [{ slug: 'helix', name: 'Helix' }],
+      people: [{
+        id: 7, email: 'ada@staff.example', name: 'Ada', staff: 1, teams: ['helix'],
+      }],
+    });
+    const at = '2026-10-21T10:00:00Z';
+    DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+      path, root_at, last_at, any_at, messages, updated_at) VALUES (?, 'slack', 'E1', 'C1', '1.1',
+      'acme', 'helix', 'p/1.1/', ?, ?, ?, 1, ?)`).run(THREAD, at, at, at, at);
+    DB.sqlite.prepare(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by,
+      changed_at) VALUES ('post_message', 'team', 'helix', 1, 'Ada', ?)`).run(at);
+    const e = {
+      DB,
+      STAFF_DOMAINS: 'staff.example',
+      SLACK_BOT_TOKEN: 'xoxb-made-up',
+      TOKEN_KEY: Buffer.alloc(32, 7).toString('base64url'),
+    };
+    DB.sqlite.prepare(`INSERT INTO user_tokens (person, platform, user_id, access_token, updated_at)
+      VALUES (7, 'slack', 'U1', ?, ?)`).run(await seal(e, 'xoxp-made-up'), at);
+    return e;
+  }
+
+  /** What `postWith` gives the page, from the Worker's /api; its error page when it throws. */
+  const through = (e) => async (path, payload) => {
+    const url = new URL(`https://opspile.test${path}`);
+    try {
+      const res = await quiet(() => api(new Request(url, { method: 'POST', body: JSON.stringify(payload) }), e, url, { viewer: ADA }));
+      return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
+    } catch {
+      return { ok: false, status: 500, data: {} };
+    }
+  };
+  const gate = () => {
+    let open;
+    const shut = new Promise((r) => {
+      open = r;
+    });
+    return { shut, open };
+  };
+  const restored = (more) => storage.set('opspile.sending.7', JSON.stringify({
+    'pending-1': reply({ at: new Date().toISOString(), ...more }),
+  }));
+
+  it('says nobody knows when Slack answers internal_error, and keeps the key', async () => {
+    const e = await worker();
+    restored();
+    const state = fresh();
+    const tab1 = sender(state, through(e));
+    tab1.restoreSending();
+    const [p] = state.sending;
+    // Slack failed on its side after it took the post (it says that may happen).
+    slack.push([{ ok: false, error: 'internal_error' }, true]);
+    tab1.retrySend(p.id);
+    await Promise.all(tab1.sendQueue.values());
+    assert.equal(p.status, 'unknown', 'not "Not sent"');
+    // A retry under its key (the page's Retry, had it said "Not sent") does not post it again.
+    const again = await through(e)('/api/post', { thread: THREAD, text: 'On it.', key: 'k-1' });
+    assert.equal(again.status, 409);
+    assert.equal(took, 1);
+  });
+
+  it('says nobody knows when Slack answers with an error page, and keeps the key', async () => {
+    const e = await worker();
+    slack.push([new Response('<html>bad gateway</html>', { status: 504 }), true]);
+    const first = await through(e)('/api/post', { thread: THREAD, text: 'On it.', key: 'k-2' });
+    assert.equal(first.data.unknown, true);
+    assert.equal((await through(e)('/api/post', { thread: THREAD, text: 'On it.', key: 'k-2' })).status, 409);
+    assert.equal(took, 1);
+  });
+
+  it('does not post a reply as the bot twice when D1 was busy after Slack took it', async () => {
+    const e = await worker();
+    const { prepare } = e.DB;
+    e.DB.prepare = function busy(sql) {
+      if (/INSERT INTO app_posts/.test(sql)) {
+        throw new Error('D1 DB is overloaded. Requests queued for too long.');
+      }
+      return prepare.call(this, sql);
+    };
+    const tab1 = sender(fresh(), through(e));
+    const first = await tab1.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    assert.equal(first.unsure, true, 'it may have gone out');
+    e.DB.prepare = prepare;
+    // The person sends the same again, as the toast and the box let them.
+    const second = await tab1.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    assert.equal(second.unsure, true);
+    assert.equal(took, 1);
+  });
+
+  it('does not post a reply as the bot twice when a second tab retried it as it went', async () => {
+    const e = await worker();
+    const one = fresh();
+    const two = fresh();
+    const wait = gate();
+    const tab1 = sender(one, through(e));
+    const tab2 = sender(two, async (path, payload) => {
+      await wait.shut;
+      return through(e)(path, payload);
+    });
+    // Tab 1 sends as the bot; tab 2, opened meanwhile, shows it unsure and Retry is pressed.
+    slack.push([{ ok: false, error: 'ratelimited' }, false]);
+    const sending = tab1.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    tab2.restoreSending();
+    tab2.retrySend(two.sending[0].id);
+    // Slack refused tab 1's; tab 2's then goes, under the same key, and Slack takes it.
+    assert.equal((await sending).unsure, false);
+    wait.open();
+    await Promise.all(tab2.sendQueue.values());
+    assert.equal(took, 1);
+    // Tab 1 sends the same again.
+    await tab1.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    assert.equal(took, 1);
+  });
+
+  it('keeps a reply sent here sent when another tab\'s try of it failed', async () => {
+    const e = await worker();
+    const one = fresh();
+    const two = fresh();
+    const start = gate();
+    const tried = gate();
+    const answered = gate();
+    const tab1 = sender(one, async (path, payload) => {
+      await start.shut;
+      return through(e)(path, payload);
+    });
+    const tab2 = sender(two, async (path, payload) => {
+      const res = await through(e)(path, payload);
+      tried.open();
+      await answered.shut;
+      return res;
+    });
+    // Tab 1 sends as the bot; tab 2, opened meanwhile, retries it first, and Slack refuses.
+    slack.push([{ ok: false, error: 'ratelimited' }, false]);
+    const sending = tab1.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    tab2.restoreSending();
+    tab2.retrySend(two.sending[0].id);
+    await tried.shut;
+    // Tab 1's goes, under the same key, and Slack takes it.
+    start.open();
+    await sending;
+    assert.equal(took, 1);
+    assert.equal(one.sending[0].postedId, '1.9');
+    // Tab 2 hears that its own try failed, and says so; tab 1 still shows it sent.
+    answered.open();
+    await Promise.all(tab2.sendQueue.values());
+    assert.equal(two.sending[0].status, 'failed');
+    assert.equal(one.sending[0].status, 'delivered');
+    assert.equal(one.sending[0].postedId, '1.9');
   });
 });

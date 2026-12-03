@@ -69,8 +69,9 @@ const union = (a = [], b = []) => [...new Set([...a, ...b])].sort();
  * rewrites files of the same version, which it otherwise leaves alone. Files from before it
  * have format 1. 4: Teams system notices say what happened (meetings, members), not nothing.
  * 5: `dropped` says what a Teams message showed that its markdown cannot (colours, highlights).
+ * 6: a Slack bot's legacy attachments are read (src/slackmd.js), not left out.
  */
-export const FORMAT = 5;
+export const FORMAT = 6;
 
 /**
  * Merges an incoming operation with the file that is already there.

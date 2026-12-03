@@ -1002,6 +1002,187 @@ describe('de-threading', () => {
     });
   });
 
+  /**
+   * `db.prepare`, running `step` once, just before the first statement whose SQL matches `sql`
+   * is executed: what another request did between this one's read and its write
+   * (docs/models/Split.tla).
+   */
+  const between = (db, sql, step) => {
+    const { prepare } = db;
+    let pending = true;
+    return (text) => {
+      const stmt = prepare(text);
+      if (!sql.test(text)) {
+        return stmt;
+      }
+      const hook = (bound) => ({
+        ...bound,
+        bind: (...args) => hook(bound.bind(...args)),
+        async run() {
+          if (pending) {
+            pending = false;
+            await step();
+          }
+          return bound.run();
+        },
+      });
+      return hook(stmt);
+    };
+  };
+
+  it('keeps a root in its group when the inbox replies there while its split is decided', async () => {
+    const { env, a, b } = await folded();
+    post(env, b, '20.6', at(70), 'U3');
+    // The customer's reply is being dethreaded when the inbox's reply for the group goes to its
+    // platform thread, the latest one of the group.
+    env.DB.prepare = between(env.DB, /SET logical_thread = NULL, logical_via/, async () => {
+      assert.equal((await target(env, a)).thread, b);
+      await routeReply(env, a, await target(env, a));
+    });
+    assert.deepEqual(await dethread(env, b), { result: 'unchanged' });
+    assert.deepEqual(row(env, b), { logical_thread: a, logical_via: 'clef', logical_p: 0.995 });
+    assert.equal((await target(env, a)).thread, b);
+  });
+
+  it('leaves a burst root in the group when the inbox replies there while its root is split', async () => {
+    const { env, a, b } = await folded();
+    const c = await seed(env, '20.7', 'it says the site is not configured', at(61));
+    env.DB.sqlite.prepare("UPDATE threads SET kind = 'channel' WHERE thread = ?").run(c);
+    post(env, c, '20.7', at(61), 'U2');
+    assert.equal((await rethread(env, c)).via, 'burst');
+    post(env, b, '20.8', at(70), 'U3');
+    // The split took the root out; the inbox's reply for the group goes to the burst root's
+    // platform thread, the latest of the group now, before the split takes that one along.
+    env.DB.prepare = between(env.DB, /SET logical_thread = \?, rethreaded_at = \?/, async () => {
+      assert.equal((await target(env, a)).thread, c);
+      await routeReply(env, a, await target(env, a));
+    });
+    assert.deepEqual(await dethread(env, b), { result: 'split', group: a, split: [b] });
+    assert.deepEqual(row(env, c), { logical_thread: a, logical_via: 'burst', logical_p: 1 });
+    assert.equal(await fileOf(env, '20.7'), a);
+    assert.equal((await target(env, a)).thread, c);
+  });
+
+  it('keeps a forced re-threading from moving a root the inbox replied in meanwhile', async () => {
+    const { env, a, b } = await folded();
+    // A reply of its own: re-threaded now, it is a topic of its own.
+    post(env, b, '20.6', at(70), 'U3');
+    // While Clef is asked, the inbox replies for the group in its platform thread.
+    env.DB.prepare = between(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+      await routeReply(env, a, await target(env, a));
+    });
+    assert.equal((await rethread(env, b, { force: true })).result, 'unchanged');
+    assert.deepEqual(row(env, b), { logical_thread: a, logical_via: 'clef', logical_p: 0.995 });
+  });
+
+  it('keeps a forced re-threading from undoing a split made meanwhile', async () => {
+    const { env, a, b } = await folded();
+    // While Clef is asked, somebody answers the root in its platform thread, which splits it.
+    env.DB.prepare = between(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+      post(env, b, '20.6', at(70), 'U3');
+      assert.equal((await dethread(env, b)).result, 'split');
+    });
+    assert.equal((await rethread(env, b, { force: true })).result, 'unchanged');
+    assert.deepEqual(row(env, b), { logical_thread: null, logical_via: SPLIT, logical_p: null });
+    assert.notEqual((await target(env, a)).thread, b);
+  });
+
+  /** `db.prepare`, running `step` once, just after the first statement whose SQL matches `sql`. */
+  const after = (db, sql, step) => {
+    const { prepare } = db;
+    let pending = true;
+    return (text) => {
+      const stmt = prepare(text);
+      if (!sql.test(text)) {
+        return stmt;
+      }
+      const hook = (bound) => ({
+        ...bound,
+        bind: (...args) => hook(bound.bind(...args)),
+        async run() {
+          const res = await bound.run();
+          if (pending) {
+            pending = false;
+            await step();
+          }
+          return res;
+        },
+      });
+      return hook(stmt);
+    };
+  };
+
+  /** A root of its author's right after the folded one, a burst of it (docs/models/Split.tla). */
+  async function burst(env) {
+    const c = await seed(env, '20.7', 'it says the site is not configured', at(61));
+    env.DB.sqlite.prepare("UPDATE threads SET kind = 'channel' WHERE thread = ?").run(c);
+    post(env, c, '20.7', at(61), 'U2');
+    assert.equal((await rethread(env, c)).via, 'burst');
+    return c;
+  }
+
+  it('keeps a forced re-threading\'s later writes from undoing a split made meanwhile', async () => {
+    const { env, a, b } = await folded();
+    const c = await burst(env);
+    // Its decision is written; then somebody answers the root in its platform thread, which
+    // splits it out with its burst, all before the re-threading's next step.
+    env.DB.prepare = after(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+      post(env, b, '20.8', at(70), 'U3');
+      assert.deepEqual((await dethread(env, b)).split, [b, c]);
+    });
+    const r = await rethread(env, b, { force: true });
+    assert.deepEqual(row(env, b), { logical_thread: null, logical_via: SPLIT, logical_p: null });
+    assert.deepEqual(row(env, c), { logical_thread: b, logical_via: 'burst', logical_p: 1 });
+    assert.equal((await target(env, a)).thread, a);
+    assert.equal(await fileOf(env, '20.5'), undefined);
+    assert.equal(await fileOf(env, '20.7'), b);
+    assert.deepEqual(r, {
+      result: 'unchanged', logical: null, reason: 'split meanwhile', group: a, split: [b, c],
+    });
+  });
+
+  it('keeps the burst of a split made meanwhile with it when a re-threading dies after', async () => {
+    const { env, a, b } = await folded();
+    const c = await burst(env);
+    env.DB.prepare = after(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+      post(env, b, '20.8', at(70), 'U3');
+      assert.deepEqual((await dethread(env, b)).split, [b, c]);
+    });
+    // D1 is overloaded once the burst root is looked at: the job dies, and its retry finds the
+    // root split (and finished), which it leaves.
+    const { prepare } = env.DB;
+    env.DB.prepare = (text) => (/WHERE logical_thread IN \(SELECT value FROM json_each/.test(text) ? {
+      bind: () => ({ all: async () => { throw new Error('D1 DB is overloaded'); } }),
+    } : prepare(text));
+    await assert.rejects(rethread(env, b, { force: true }), /overloaded/);
+    env.DB.prepare = prepare;
+    assert.equal((await rethread(env, b, { force: true })).reason, 'split');
+    assert.deepEqual(row(env, c), { logical_thread: b, logical_via: 'burst', logical_p: 1 });
+    assert.equal((await target(env, a)).thread, a);
+  });
+
+  it('finishes again a split made while a re-threading moved the roots that go with it', async () => {
+    const { env, a, b } = await folded();
+    const c = await burst(env);
+    // The root was a topic of its own, the next one its burst, when a forced re-threading folds
+    // it (and so its burst) into the conversation before it. The burst root is moved, and its
+    // split comes before its file is written.
+    env.DB.sqlite.prepare(`UPDATE threads SET logical_thread = NULL, logical_via = NULL,
+      logical_p = NULL WHERE thread = ?`).run(b);
+    env.DB.sqlite.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?').run(b, c);
+    env.DB.prepare = after(env.DB, /^UPDATE threads SET logical_thread = \? WHERE thread = \?/, async () => {
+      assert.equal(row(env, c).logical_thread, a);
+      post(env, b, '20.8', at(70), 'U3');
+      assert.deepEqual((await dethread(env, b)).split, [b, c]);
+    });
+    const r = await rethread(env, b, { force: true });
+    assert.deepEqual(row(env, b), { logical_thread: null, logical_via: SPLIT, logical_p: null });
+    assert.deepEqual(row(env, c), { logical_thread: b, logical_via: 'burst', logical_p: 1 });
+    assert.equal(await fileOf(env, '20.5'), undefined);
+    assert.equal(await fileOf(env, '20.7'), b);
+    assert.equal(r.reason, 'split meanwhile');
+  });
+
   it('leaves a burst member and alerts in their group', async () => {
     const { env, a, b } = await folded();
     env.DB.sqlite.prepare("UPDATE threads SET logical_via = 'burst' WHERE thread = ?").run(b);

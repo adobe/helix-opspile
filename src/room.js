@@ -12,11 +12,28 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { objectMeter } from './cogs/meter.js';
+import { bookmarkOf, sessionDatabase } from './d1session.js';
 import { recipients } from './shares.js';
 import { advanceWatermark } from './threads.js';
 
 /** Read events are written to D1 at most this long after they happen. */
 export const FLUSH_MS = 2000;
+/** The retries of a failed alarm the runtime makes (Cloudflare's Alarms API). */
+const ALARM_RETRIES = 6;
+/** After those, a flush that failed is tried again this long after. */
+const RETRY_MS = 5 * 60 * 1000;
+
+/** SQLite's errors that asking again never changes: a constraint the row fails. */
+const LASTING = /constraint failed|SQLITE_CONSTRAINT|FOREIGN KEY|NOT NULL|CHECK constraint/i;
+
+/**
+ * Whether a watermark's write failed for good (its person was deleted: a FOREIGN KEY
+ * constraint). Anything else may pass (D1 overloaded, a request failed on the way, an error not
+ * known here), and is asked again.
+ */
+export function lasting(e) {
+  return LASTING.test(`${e?.message || e || ''} ${e?.cause?.message || ''}`);
+}
 
 /**
  * One room per ops team. Inboxes of the team's members connect over WebSocket (with
@@ -71,11 +88,13 @@ export class TeamRoom extends DurableObject {
   }
 
   /**
-   * Announces reads that are in D1 now, `{ type: 'reads', reads: [{ person, thread, at }] }`:
-   * the inboxes reload on it, since one reloaded on the `read` itself would still have the
-   * thread unread. A scoped socket hears only of the threads it hears about.
+   * Announces reads that are in D1 now, `{ type: 'reads', reads: [{ person, thread, at }],
+   * bookmark }`: the inboxes reload on it, since one reloaded on the `read` itself would still
+   * have the thread unread. `bookmark` is the D1 session's that wrote them (src/d1session.js):
+   * with read replication on, a reload from it reads a copy that has them. A scoped socket hears
+   * only of the threads it hears about.
    */
-  async flushed(reads) {
+  async flushed(reads, bookmark = null) {
     const all = this.sockets();
     const heard = new Map();
     for (const r of reads) {
@@ -86,7 +105,7 @@ export class TeamRoom extends DurableObject {
     }
     for (const [ws, theirs] of heard) {
       try {
-        ws.send(JSON.stringify({ type: 'reads', reads: theirs }));
+        ws.send(JSON.stringify({ type: 'reads', reads: theirs, ...(bookmark ? { bookmark } : {}) }));
       } catch {
         // closed sockets are dropped by the runtime
       }
@@ -102,38 +121,68 @@ export class TeamRoom extends DurableObject {
     if (!pending || at > pending.at) {
       await this.ctx.storage.put(key, { person, thread, at });
     }
-    await this.broadcast({
-      type: 'read', person, thread, at,
-    });
+    // Before the broadcast, which reads D1 for a scoped socket and may fail: a read kept without
+    // an alarm would wait for the next read to be written (docs/models/ReadFlush.tla).
     if (!(await this.ctx.storage.getAlarm())) {
       await this.ctx.storage.setAlarm(Date.now() + FLUSH_MS);
     }
+    await this.broadcast({
+      type: 'read', person, thread, at,
+    });
   }
 
-  async alarm() {
-    const pending = await this.ctx.storage.list({ prefix: 'read:' });
-    const written = [];
-    let newer = false;
-    for (const [key, r] of pending) {
-      // eslint-disable-next-line no-await-in-loop
-      await advanceWatermark(this.env.DB, r.person, r.thread, r.at, 'open');
-      written.push({ person: r.person, thread: r.thread, at: r.at });
-      // D1 lets other events in: a newer read of the same thread may be waiting by now.
-      // eslint-disable-next-line no-await-in-loop
-      const now = await this.ctx.storage.get(key);
-      if (now && now.at !== r.at) {
-        newer = true;
-      } else {
-        // eslint-disable-next-line no-await-in-loop
-        await this.ctx.storage.delete(key);
-      }
-    }
-    if (newer && !(await this.ctx.storage.getAlarm())) {
-      await this.ctx.storage.setAlarm(Date.now() + FLUSH_MS);
-    }
+  /**
+   * Writes the kept reads to D1, announces them, and only then forgets them: a throw on the way
+   * (D1 overloaded, in a write or in `recipients`) leaves them for the retry, which writes them
+   * again (a no-op) and announces them (docs/models/ReadFlush.tla).
+   */
+  async alarm(info) {
     try {
+      const pending = await this.ctx.storage.list({ prefix: 'read:' });
+      // One D1 session writes them, and its bookmark goes with their announcement.
+      const db = sessionDatabase(this.env.DB, 'first-primary') || this.env.DB;
+      const written = [];
+      for (const r of pending.values()) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await advanceWatermark(db, r.person, r.thread, r.at, 'open');
+          written.push({ person: r.person, thread: r.thread, at: r.at });
+        } catch (e) {
+          // A read that can never be written would hold up every other read of the room on
+          // every run: it is dropped (deleted with the others, below), and not announced.
+          if (!lasting(e)) {
+            throw e;
+          }
+          console.error(JSON.stringify({ route: 'room', flush: 'dropped', error: e.message }));
+        }
+      }
       if (written.length) {
-        await this.flushed(written);
+        await this.flushed(written, bookmarkOf(db));
+      }
+      // D1 let other events in: a newer read of the same thread may be waiting by now.
+      let newer = false;
+      for (const [key, r] of pending) {
+        // eslint-disable-next-line no-await-in-loop
+        const now = await this.ctx.storage.get(key);
+        if (now && now.at !== r.at) {
+          newer = true;
+        } else {
+          // eslint-disable-next-line no-await-in-loop
+          await this.ctx.storage.delete(key);
+        }
+      }
+      if (newer && !(await this.ctx.storage.getAlarm())) {
+        await this.ctx.storage.setAlarm(Date.now() + FLUSH_MS);
+      }
+    } catch (e) {
+      // The runtime retries a throw six times, up to about a minute apart, then sets no alarm:
+      // the reads kept would wait for the next read's. The last one sets its own instead.
+      if ((info?.retryCount || 0) < ALARM_RETRIES) {
+        throw e;
+      }
+      console.error(JSON.stringify({ route: 'room', flush: 'retried', error: e.message }));
+      if (!(await this.ctx.storage.getAlarm())) {
+        await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
       }
     } finally {
       await this.cogs.meter.flush();

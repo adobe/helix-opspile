@@ -214,7 +214,12 @@ type.
 
 The org list in the admin pages shows each org with the icon the inbox resolves for it (its
 own, else the favicon of its usual mail domain: the most common one among the people outside
-Adobe who post in its threads, free mail and tenant domains left out), and an empty square
+Adobe who post in its threads, free mail and tenant domains left out, and the domains of the
+partners the admin team confirmed for it too, `orgMailDomains` in src/orgpartners.js: a partner's
+people may be most of who posts in a customer's channels, and its logo is no customer's; the
+search box's names and the inbox's rows, whose customer domain is their own thread's people's,
+leave those out the same way),
+and an empty square
 where there is none, so the orgs without an icon stand out (and can be listed alone). Favicons,
 in the admin pages and the inbox, come through `/api/favicon` (`faviconProxy`), at one address per
 domain on the inbox's origin: Google's favicon service answers with a redirect to one of several
@@ -230,6 +235,26 @@ rather than a stock icon. Picking one makes it the org's icon. Sites are asked w
 user agent (many answer a bot's with an error page); an `.ico` of bitmaps, which Clef cannot
 read, is decoded into a PNG for it (`src/ico.js`), and an SVG icon is offered without Clef's
 verdict.
+
+**A customer's own icon.** Where the icon is wrong (a partner's logo, a namesake's), a customer's
+knowledge-base agent corrects it in a conversation of its page ("The knowledge base's sidebar"),
+for those who may write its knowledge base (`mayWrite`): `customer_icon` (src/agent/tools.js) says
+what the icon is and where it comes from (`show`), finds icons as the picker does (`find`:
+`findIcons`, ranked by Clef, on the usual mail domains above), and makes a picture the icon
+(`set`: a domain's favicon, an https image URL, or a picture on the agent's computer) or takes it
+away (`remove`). The picture lives in the customer's knowledge base, `icon.png` (or `.jpg`,
+`.webp`, `.gif`) at the root of kb-org, written as every change of it is (src/agent/kbwrite.js:
+a commit, a `log.md` line that says who asked), and only as a PNG, JPEG, WebP or GIF by its bytes,
+at most 256 KB (an `.ico` as the PNG of its largest bitmap; an SVG or a page is refused: a browser
+could run it). The write keeps `orgs.icon` with it (src/orgicon.js `syncOrgIcon`, from the file at
+the repository's head, over no icon or the one there was, docs/models/OrgIcon.tla): the picture's
+address on the Worker, `<PUBLIC_ORIGIN>/api/org-icon/<slug>/<blob hash>`, an https image URL as
+any page takes one, which `GET /api/org-icon/…` answers for anyone signed in with the blob, by
+what its bytes are, under `nosniff` and `default-src 'none'`, kept a year (a new picture is a
+new hash). Deleting the file, with the agent or in the editor (which shows it as a picture),
+takes the icon away where it is still the knowledge base's; one the admin team set since stays. A
+merge that gives the org kept the merged one's icon copies the file too (`mergeIcon`, "Duplicate
+customers").
 
 **Review.** What waits in Customers and in Teams is one row at the top of the sidebar, **Review**
 (`ui/review.js`), with one count: in Customers the unassigned channels, the likely duplicates and
@@ -291,7 +316,9 @@ where it has none; the merged org's `orgs` row goes (the merge keeps it), its ag
 secrets and repositories, the people who follow it, its stack drawing and its portal lobbies go to
 the org kept (one of the same name there stays the kept org's), and the entries of its knowledge base
 that the kept org's has not are copied over as the person merging (a path both have stays in the
-merged org's, for a dream or a person to reconcile). The merged org leaves the lists (orgs, knowledge
+merged org's, for a dream or a person to reconcile). An icon of its knowledge base that the kept
+org now shows is copied into the kept org's knowledge base too, which makes it the kept org's own
+(`mergeIcon`; "A customer's own icon"). The merged org leaves the lists (orgs, knowledge
 bases); its knowledge base stays in Artifacts. Undoing a merge (on the kept org's page) moves its
 channels back and gives it its row again; what moved with it stays. Anyone on a team who sees one of
 the two (the customers its teams own) sees the pair too and asks the admin team for the merge (`POST
@@ -1100,6 +1127,11 @@ thread key   slack:<enterpriseId>:<channelId>:<thread_ts>
   `"Quoted message, <ISO time>"` (`quoteMarkdown` in [src/markdown.js](../src/markdown.js)). The
   inbox shows it as a card. Its words are not its author's: they count for no mentions, nor for
   the vectors of what people talk about, and editing the message leaves the quote alone.
+- A Slack message's legacy attachments (what bots and integrations post without blocks: a status
+  page's updates, alerts) are below its text, each its pretext, then the rest of it (author,
+  title, text, fields, image, footer; its fallback where it has none) as a plain markdown quote,
+  where Slack shows a colored bar (`slackAttachmentsToMarkdown` in
+  [src/slackmd.js](../src/slackmd.js)). The attachments that preview a link are not read.
 - New messages are new objects, so concurrent replies never contend for the same file.
 - What markdown cannot say stays in pile 1 only, and `dropped` names it: a Teams message whose
   text is in more than one colour (`color`) or partly highlighted (`highlight`), as a table
@@ -1364,6 +1396,7 @@ directories are the ones the agents had settled on most:
 | Reference | `reference/` | anything else worth looking up |
 | Vendor, Product, Feature, Category | `products/` | kb-team only: the team's catalog of products (see "Labels and facts") |
 | Stack Drawing | `stack.md` at the root | kb-org only, one per customer, written with `draw_stack` (below) |
+| the customer's icon | `icon.png` (`.jpg`, `.webp`, `.gif`) at the root | kb-org only, a picture and no concept, set with `customer_icon` ("A customer's own icon") |
 
 A type of its own goes in a directory named after it. The agents' prompt lists the table, and
 `kb_write` refuses an agent's concept of one of these types anywhere but its directory, a type
@@ -3161,7 +3194,10 @@ written, the people, ids and URLs exactly). The agent reads the messages again w
 when it needs them. The summary's tokens are metered with the arm, and the arms are judged by the
 cost per accepted draft. The trace shows the transcript from the summary on (`agent_compaction`);
 the entries before it stay in the object's SQLite. A turn whose input the summary took in is not a
-reset: the turn kept for the thread stays.
+reset: the turn kept for the thread stays. It came out −41% per accepted draft (95% −70% to
++23%), −49% on Opus threads and −5% on Sonnet ones, with 36% fewer prompt tokens and the same
+acceptance, so since it ended every thread agent compacts when idle (`compacting`); knowledge-base
+agents never do.
 
 **Playbooks.** The agents' prompt lists only each knowledge base's top-level `index.md`, so a
 playbook (`playbooks/`, "Layout") is found only by an agent that opens the directory's index. The
@@ -3436,6 +3472,7 @@ written by people outside its control.
 | `wakeup_after`, `wakeup_after_idle` | a thread's agent only: wakes it up once with a message it writes to itself, at a time (a duration or an ISO time) or once the thread has been quiet for a while (see "When it runs") |
 | `watch_related`, `unwatch_related` | a thread's agent only, always: watches another thread of the inbox or a GitHub issue or pull request its thread waits on, and is woken with an update whenever it changes; without `url`, lists its watches (see "Watching what the thread waits on") |
 | `draw_stack` | the customer's stack drawing, `stack.md` of kb-org (see "Stack drawing"), whole: a summary, parts by layer and the flows between them. One that exists is drawn again only from its `base` |
+| `customer_icon` | a customer's knowledge-base agent's, in the conversations of its page only: the customer's icon, what it is and where it comes from, icons found for it, and, for who may write kb-org, setting or removing its picture there (see "A customer's own icon") |
 | `send_feedback` | only where `FEEDBACK_REPO` and `FEEDBACK_GITHUB_TOKEN` are set: feedback to the people who build opspile, about opspile itself (a tool that failed or misled, something the agent needed, instructions that did not fit, or what a person asked it in the sidebar to pass on), as a GitHub issue labelled `agent-feedback` in that repository, or a comment on an open one about the same thing (`issue`); without `title`, the open ones (`src/agent/feedback.js`). The repository may be public, so the text is refused when it names the case: the customer, the channel, a person of the thread or who asked (by their whole name, or a word of it as it is written: a first name), an email address, a link, a host name on any ending (but files', `stack.md`, and the platforms' and tools' own, `api.github.com`), or a Slack, Teams, Discord or thread id; the thread, the team and who asked stay in `agent_feedback` (migration 0101), and only a private repository's issue links to the thread. Kept before it is filed; the cron files what GitHub did not take. Three a thread and forty in all a day |
 | `codemode` | a JavaScript script that calls the tools above, and the team's and the customer's MCP servers, as `await tools.<name>(args)`; only what the script outputs reaches the model |
 
@@ -3666,8 +3703,9 @@ waits (`GET /api/kb/chat`, which also says what the agent is doing, `POST /api/k
 for a customer's, and the admin team) has the agent change the knowledge base and run commands;
 for anyone else (another team's members, on a team's page or on a customer's their teams do not
 own, and Adobe's people on no team), the agent answers but refuses to: each message tells it which (`write`, kept with
-the session as of the latest message, `chat-of:<session>`), and `kb_write`, `draw_stack`, `bash`,
-`request_bash` and the extraction rules' and tech stack's saves and deletes check it at every call.
+the session as of the latest message, `chat-of:<session>`), and `kb_write`, `draw_stack`,
+`customer_icon`'s set and remove, `bash`, `request_bash` and the extraction rules' and tech
+stack's saves and deletes check it at every call.
 
 **Who reads through it.** What the agent reads there (below: every thread of the inbox, every
 knowledge base) it reads for whoever talks to it, whatever they see in the inbox themselves:
@@ -3686,6 +3724,7 @@ a dream's, and are not in their prompt):
   is on; `read_file`, a file of a message of any thread (`thread` and `file`);
 - who knows what: `list_topics` (with `topic`, the colleagues who worked its threads lately,
   `topicPeople` in src/experts.js) and `list_experts` for a thread (`thread`, `about`);
+- a customer's agent, the customer's icon (`customer_icon`, "A customer's own icon");
 - its switchable tools, whatever the switches say, as they are for a person's conversation and not
   a channel (`KB_AGENT_TOOLS`, src/agent/agenttools.js): the `computer` (`bash`, and `request_bash`,
   which asks the conversation's person: a card in the conversation with Run and Deny, `POST
@@ -3698,15 +3737,19 @@ A customer's agent reads every team's knowledge base, those of the teams that wo
 customer (`customerTeams` in src/shares.js) first and named so (`via: 'owner'`), read only. Its
 prompt (`kb-chat`) asks it to do what the person asks, read before it writes, back what it writes
 with the threads that say it (or the person, as `human:<name>`), keep one customer's details out of
-kb-team, and ask before it removes or rewrites much nobody asked for. Its commits say who asked
+kb-team, and ask before it removes or rewrites much nobody asked for; a customer's, to correct the
+record where the person says something is wrong (the knowledge base, the stack drawing, the icon,
+a partner, which the admin team decides), and the page offers that among what to ask ("Something
+here is wrong… correct the record", ui/kbchat.js). Its commits say who asked
 (`log.md`: "asked by … on the knowledge base's page"). When it answers, the page lists the
 knowledge base again and shows the open file as it is now, unless you are editing it
 (`Agent.changed`). The agent's model use is metered under its team or customer, as a seed's.
 
 **Dreams.** Agents write the knowledge bases a thread at a time, so over time a customer's
 kb-org gathers the same site, issue or person under two names, facts repeated across concepts, and
-claims a later thread contradicted. The **dream experiment** (from 2026-11-18 15:00 to 2026-12-02
-15:00 UTC) consolidates it while nobody is talking: for half the customers (by a hash of the org
+claims a later thread contradicted. The **dream experiment** (from 2026-11-18 15:00 to 2027-01-13
+15:00 UTC; it was to end on 2026-12-02, and two weeks were too few customers to tell, so it was
+extended, off for everyone in the hours between) consolidates it while nobody is talking: for half the customers (by a hash of the org
 slug, `unit: 'org'`, since a dream changes what every thread of the customer reads), once their
 channels have had no message for eight hours and there has been no dream since their latest one,
 the cron (`src/dreams.js`) hands kb-org to the customer's knowledge-base agent
@@ -3769,7 +3812,12 @@ Bot with the Teams channel, and packaged as a notification-only Teams app in the
 (`TEAMS_APP_ID`). A post replies in the channel thread (`<channel id>;messageid=<root id>`)
 with a Bot Framework token of the app; when the bot is not in the team yet, opspile installs
 the app there through Graph (`TeamsAppInstallation.ReadWriteSelfForTeam.All`, which lets the
-app install only itself) and posts again. Its messaging endpoint (`/teams/bot`) answers every
+app install only itself) and posts again. Its text goes as Teams' extended markdown
+(`textFormat: extendedmarkdown`), which shows tables, code fences, task lists and headings, where
+the default shows their pipes and backticks; its only HTML is `<at>`, the mentions. It follows
+CommonMark, which joins the lines of a paragraph, and reads `$…$` as math, so each new line is
+sent as a line break and each `$` escaped (`commonMarkText`, src/mdast.js), as the inbox shows
+them. Its messaging endpoint (`/teams/bot`) answers every
 activity and keeps nothing: opspile reads Teams through Graph. A platform whose bot is not set
 up does not get the tool. The prompt asks the agent
 to post only what the team would send as it is, and to keep anything uncertain or sensitive in

@@ -624,9 +624,15 @@ async function splitOut(env, thread, group) {
     if (!continues(last, lastBody, next, nextBody)) {
       break;
     }
+    // Only while it is still as read: the inbox may have replied for the group in its platform
+    // thread meanwhile (`routed_at`, src/post.js routeReply), which keeps it in the group.
     // eslint-disable-next-line no-await-in-loop
-    await env.DB.prepare('UPDATE threads SET logical_thread = ?, rethreaded_at = ? WHERE thread = ?')
-      .bind(key, now, next.thread).run();
+    const { meta: moved } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?, rethreaded_at = ?
+      WHERE thread = ? AND logical_thread IN (?, ?) AND logical_via = 'burst' AND routed_at IS NULL`)
+      .bind(key, now, next.thread, group, key).run();
+    if (!moved || !moved.changes) {
+      break;
+    }
     // eslint-disable-next-line no-await-in-loop
     await markRootFile(env, next, key);
     split.push(next.thread);
@@ -779,9 +785,11 @@ export async function dethread(env, key) {
     return { result: 'unchanged' };
   }
   const group = split.logical_thread;
-  // Only from the group it is in now: a job that decided otherwise meanwhile wins.
+  // Only from the group it is in now: a job that decided otherwise meanwhile wins, and so does
+  // the inbox's reply for the group in its platform thread (`routed_at`, src/post.js routeReply).
   const { meta } = await env.DB.prepare(`UPDATE threads SET logical_thread = NULL, logical_via = ?,
-      logical_p = NULL, rethreaded_at = ?, split_from = ? WHERE thread = ? AND logical_thread = ?`)
+      logical_p = NULL, rethreaded_at = ?, split_from = ? WHERE thread = ? AND logical_thread = ?
+      AND routed_at IS NULL`)
     .bind(SPLIT, new Date().toISOString(), group, split.thread, group).run();
   if (!meta || !meta.changes) {
     return { result: 'unchanged' };
@@ -993,10 +1001,16 @@ export async function rethread(env, key, { force = false } = {}) {
       .bind(match.thread).first();
     logical = (target && target.logical_thread) || match.thread;
   }
-  await env.DB.prepare(`UPDATE threads SET logical_thread = ?, logical_via = ?, logical_p = ?
-    WHERE thread = ?`)
-    .bind(logical, match ? match.via : null, match ? match.p : null, key)
+  // Unless it was split or routed while Clef was asked (dethread, src/post.js routeReply): what
+  // the checks at the top would have left alone stays so.
+  const { meta: decided } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?,
+      logical_via = ?, logical_p = ?
+    WHERE thread = ? AND logical_via IS NOT ? AND (routed_at IS NULL OR logical_thread IS NULL)`)
+    .bind(logical, match ? match.via : null, match ? match.p : null, key, SPLIT)
     .run();
+  if (!decided || !decided.changes) {
+    return { result: 'unchanged', reason: 'split or routed meanwhile' };
+  }
   await markRootFile(env, thread, logical);
 
   // Replays arrive in any order: near-identical later alerts that found nothing earlier
@@ -1068,10 +1082,17 @@ export async function rethread(env, key, { force = false } = {}) {
   const nextOwn = nextBurst && (quotes(nextBody) || announcesThread(nextBody)
     || (!next.logical_thread
       && await separate(env, thread, root.parsed.body, next, nextBody) !== null));
+  // This one's later writes, unless the root they move, or this one, was split meanwhile
+  // (dethread): a split takes its burst along, and what it took stays with it.
+  const unsplit = `logical_via IS NOT ? AND NOT EXISTS (SELECT 1 FROM threads s
+    WHERE s.thread = ? AND s.logical_via = ?)`;
   if (nextBurst && !nextOwn) {
-    await env.DB.prepare(`UPDATE threads SET logical_thread = ?, logical_via = 'burst', logical_p = 1,
-        rethreaded_at = ? WHERE thread = ?`).bind(group, new Date().toISOString(), next.thread).run();
-    joined.push(next.thread);
+    const { meta: took } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?, logical_via = 'burst', logical_p = 1,
+        rethreaded_at = ? WHERE thread = ? AND ${unsplit}`)
+      .bind(group, new Date().toISOString(), next.thread, SPLIT, key, SPLIT).run();
+    if (took && took.changes) {
+      joined.push(next.thread);
+    }
   }
   const { results: moved } = await env.DB.prepare(`SELECT * FROM threads
     WHERE logical_thread IN (SELECT value FROM json_each(?)) OR thread IN (SELECT value FROM json_each(?))`)
@@ -1080,14 +1101,28 @@ export async function rethread(env, key, { force = false } = {}) {
   joined.slice(1).forEach((t) => folded.add(t));
   for (const t of moved || []) {
     if (t.thread !== group) {
-      if (t.logical_thread !== group) {
-        folded.add(t.thread);
+      // eslint-disable-next-line no-await-in-loop
+      const { meta: went } = await env.DB.prepare(`UPDATE threads SET logical_thread = ? WHERE thread = ?
+        AND ${unsplit}`).bind(group, t.thread, SPLIT, key, SPLIT).run();
+      if (went && went.changes) {
+        if (t.logical_thread !== group) {
+          folded.add(t.thread);
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await markRootFile(env, t, group);
       }
-      // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?').bind(group, t.thread).run();
-      // eslint-disable-next-line no-await-in-loop
-      await markRootFile(env, t, group);
     }
+  }
+  // A split of this root (dethread) between its decision and here may have written the root
+  // files before this job did: it is finished again, after them (docs/models/Split.tla). Only a
+  // conversation's root is ever split.
+  const now = conversation && await env.DB.prepare(`SELECT logical_via, split_from FROM threads
+    WHERE thread = ?`).bind(key).first();
+  if (now && now.logical_via === SPLIT && (now.split_from || logical)) {
+    const { group: from, split } = await splitOut(env, thread, now.split_from || logical);
+    return {
+      result: 'unchanged', logical: null, reason: 'split meanwhile', group: from, split,
+    };
   }
   // Open inboxes show the group now, and a folded thread that is open there becomes its group.
   if (folded.size || (thread.logical_thread && thread.logical_thread !== logical)) {

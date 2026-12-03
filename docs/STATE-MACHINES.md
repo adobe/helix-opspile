@@ -68,7 +68,8 @@ entry (`inboxReadFacts`, computed with the unread counts in one query): a group'
 there too. Nothing read (before either) counts toward the red badge, or makes a thread unread.
 Before a bot's answer to you counted (migration 0121), the inbox read a thread up to its last
 person's message (`last_at`) only: that migration moved every watermark that had read that far past
-the bots' replies after it (`any_at`), so old threads did not come back unread.
+the bots' replies after it (`any_at`), so old threads did not come back unread. Its model is
+[ReadFlush.tla](models/ReadFlush.tla), with the room's read flush.
 
 **Room reconnect.** A closed socket reserves its room until its retry. Failed handshakes back off
 from three seconds to about a minute, with jitter. From the second failure on, the tab refreshes
@@ -76,15 +77,25 @@ its allowed rooms at most once per minute for this view and drops rooms no longe
 successful connection resets the delay; changing view cancels old retries. The server checks
 access on every connection.
 
-**Room read flush.** idle → pending → flushed (`read:*` and the alarm, `src/room.js`). The flush
-deletes a key only if it still holds what was written: D1 lets other events in, and a newer read may
-have arrived. The room announces a read twice: `read` when it is pending, `reads` once it is
-flushed. Until then the inbox has the thread unread, so the other pages reload on `reads`, not on
-`read` (`heardRead` in `ui/inbox.js`), and the page that sent a read holds it for 30 seconds
-(`readsSent`, `keepReads`): a reload meanwhile shows the thread read unless something came in after
-the read. An open conversation advances each platform thread through the messages the pane
-actually showed, including bot replies. A live arrival advances it when the reader is following
-the conversation or reaches the bottom. An HTTP receipt that fails transiently is retried once.
+**Room read flush.** idle → pending → flushed (`read:*` and the alarm, `src/room.js`). A read sets
+the alarm before it is broadcast, which reads D1 and may fail: a pending read always has an alarm.
+The flush deletes a key only if it still holds what was written: D1 lets other events in, and a
+newer read may have arrived. It deletes them only after it announced them: a throw before then (D1
+overloaded, in a write or in `recipients`) leaves them for the retry, which writes them again (a
+no-op) and announces them. A read whose write fails for good (its person was deleted: a FOREIGN
+KEY constraint; only SQLite's constraint failures, `lasting` in `src/room.js`: any other error
+may pass, and is retried) is logged and deleted with the others, unannounced,
+so that it does not hold up the room's other reads on every run. The runtime retries a throw six times, then sets no alarm: the last
+retry catches its throw and sets an alarm of its own, five minutes later, so no kept read waits for
+the room's next read. The room announces a read twice: `read` when it is pending, `reads`
+once it is flushed, with the bookmark of the D1 session that wrote it, so that with read
+replication on a reload reads a copy that has it. Until then the inbox has the thread unread, so
+the other pages reload on `reads`, not on `read` (`heardRead` in `ui/inbox.js`), and the page that
+sent a read holds it for 30 seconds (`readsSent`, `keepReads`): a reload meanwhile shows the thread
+read unless something came in after the read. An open conversation advances each platform thread
+through the messages the pane actually showed, including bot replies. A live arrival advances it
+when the reader is following the conversation or reaches the bottom. An HTTP receipt that fails
+transiently is retried once. [ReadFlush.tla](models/ReadFlush.tla) models it.
 
 **Thread grouping.** undecided → new topic, or folded by burst, reply, Clef, vector or skeleton → (a
 conversation's root folded by Clef that gets a person's reply in its own platform thread, or a burst
@@ -113,6 +124,16 @@ kept in its group is no harm, and a lost answer may have been posted. Neither `d
 forced re-threading moves it, nor does a split take it along in a burst. A deleted root takes no
 one in (no burst joins it), but a group whose first root is deleted later keeps its key: the inbox
 reads its entry from the members that are still there (`latestMember`, `fold` in `src/api.js`).
+Since a reply in the inbox and a re-threading can come between any two steps, every write of the
+split, of the burst it takes along and of a re-threading's decision is conditional: on the group it
+read, on `routed_at IS NULL`, and (a re-threading's) on the root being neither split nor routed
+meanwhile. So are the re-threading's writes after its decision, the burst root after it and the
+roots that move with it: on neither that root nor the re-threaded one being split meanwhile. A split
+can still land between its decision and its last root file, and write its files before the
+re-threading does: so it reads the root again at its end, and finishes a split it finds once more
+(`splitOut`), after its own writes. Only a re-threading that dies in that gap leaves a root file
+naming the group (nothing reads it back; the rows are right). [docs/models/Split.tla](models/Split.tla)
+checks it, with the retries, dead jobs and the sweep.
 
 **Thread label.** unlabeled → current → stale (`labels.labeled_through`, `src/label.js`). Labeling
 what was labeled already is a no-op. `sweepLabels` picks up recent threads with a person's message
@@ -200,6 +221,32 @@ queues the threads it did not get to. A job that finds it taken goes back to the
 seconds and reads the rules then, so the last rule change files the channel; one that dies keeps
 it until it runs out. Two at once, each with the rules as they were when it started, once left
 rows pointing at folders whose files the other had moved elsewhere.
+A rule change plans its moves once it is saved (`applyRules`), and a job reads the channel's row and
+the rules again once through: when they changed meanwhile (an assignment undone while its job moved
+the channel, whose plan found the rows not moved yet), every thread it filed goes again. A retry is
+the job as it was queued, which names where the threads were, not where it put them: what it moved
+and has not written in a row yet (a thread left half moved when the budget ran out, or the thread it
+was moving when it threw) goes to the job of what it left, with its new folder, so rules changed by
+then move it from there too. A message is filed with the rules its batch read (`cache.rules`), which
+may be from before a change whose job has moved the thread since; so once filed, it reads its
+thread's row as it was (in the batch that writes it: `indexMessage`), the channel's row and the rules
+again, and queues its thread's move from both folders when the row said another folder or the rules
+file the channel elsewhere now (`followMessage`). When that check fails (D1 overloaded, or anything
+else), the thread is queued from both folders all the same and the message goes on: delivered again,
+it would find its own row and no longer know where the thread was. Where a thread's files may be
+besides its row's folder is on record in the row itself (`threads.refile_from`, migration 0127: a
+JSON array of folders), written before anything could lose it: the upsert that points the row at
+another folder adds the one it named (no statement of its own), and a job adds the folder it moves
+a thread's files to before it moves the first (one statement per thread it moves). A message's
+check, and a job, move the thread from those folders too, and the job's row update takes away what
+it moved and the folder it moved it to, and every other it read (a folder no channel's, with
+nothing it could move); a job of a channel D1 does not know takes away the folders it names. Nothing
+else clears it, so a message that reads one queues the thread's move again until a job has. So a message whose isolate goes away between its row and
+the check, or whose `refile` send the queue refuses, is delivered again and finds the earlier
+folder there; a job whose isolate goes away while it moves a thread, or before it queued what it
+left, is delivered again and finds the folder it moved the files to there. A message the queue
+gives up on leaves it for the thread's next message or job. [Refile.tla](models/Refile.tla) models
+all of this (`Die`, `FixRecord`).
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the
@@ -223,7 +270,12 @@ fingerprint the page showed, or 409.
 **Channel request.** open → confirmed, declined or withdrawn (`src/requests.js`). The one real status
 column, and `CHECK` keeps it to those four; a partial unique index allows one open request per channel
 and team. Every close is `WHERE status = 'open'`. Confirming claims the request first, then assigns;
-a failed assignment opens it again, unless the rule was saved by then. `move` (migration 0071) is fixed when the
+a failed assignment settles it by what happened, in one batch that looks the assignment up itself
+(`reopenRequest`): confirmed (`assigned`) if the channel is assigned to or shared with the team by
+then, else open again, else (a newer one is open) withdrawn. A claim whose confirm died half way
+(`status = 'confirmed'`, `outcome` NULL) is settled the same way by the cron once it is fifteen
+minutes old (`sweepClaims`). [ClaimThenAct.tla](models/ClaimThenAct.tla) models it with
+membership requests. `move` (migration 0071) is fixed when the
 request is made: a move request confirms as a move whoever holds the channel, the others move it
 only out of the admin team and share it otherwise.
 
@@ -287,7 +339,7 @@ is one of three bands: sure (`p` above `UNSURE_HIGH`, 0.65), unsure (`UNSURE_LOW
 decided pair is not asked about and stays whatever its signals; one nobody decided is deleted by the
 first `sync` that does not find it a candidate (its signals fell under `CANDIDATE` or to one
 `kb`, `place` or `facts` signal alone, a partner's mail domains changed, an org was retyped or
-merged). A **hint** (`hintOnly`: nothing but a `facts` signal of values no other customer's or
+merged), where the DELETE still finds nobody decided it: the sync read the pair long before. A **hint** (`hintOnly`: nothing but a `facts` signal of values no other customer's or
 partner's threads name) is a candidate Clef is never asked about: each `sync` clears a verdict it
 has (`p`, `fingerprint` and `checked_at` null, given on what pairs them no more), so it is not
 linked, and files a `link` request on `facts:<digest of the values>` instead; a second signal makes
@@ -331,13 +383,17 @@ the one that waits, and an agent's evidence (`org_partner_evidence`) is added to
 (`askOrAdd`; a `review`'s to any of the pair's that waits), which announces it again. A `review`
 is settled by any decision on the pair. A
 decision on the pair, from the thread or the pair's page, closes the requests it settles
-(`settleRequests`): a confirmation the `link` ones (`confirmed`), an end the `end` ones (`ended`), a
-dismissal both (`dismissed`); an `end` that waits stays open over a confirmation, and a `link` over
-an end. Whoever asked takes theirs back, the admin team any; a merge withdraws the merged org's
+(`settleRequests`, in one batch with the decision: both or neither): a confirmation the `link` ones
+(`confirmed`), an end the `end` ones (`ended`), a dismissal both (`dismissed`); an `end` that waits
+stays open over a confirmation, and a `link` over an end. Whoever asked takes theirs back, the admin team any; a merge withdraws the merged org's
 that wait, saying into which org (an undo does not bring them back). An undo of a decision on the
 pair's page opens no request again. Clef's (`requested_by` `clef`, filed by each `sync` from
 `partnerWants`) carry the `fingerprint` of what they were found on: one waits per pair and action as
-any; one declined or withdrawn is not filed again on the same fingerprint; and Clef withdraws its
+any; one a person turned down (declined, or withdrawn by a person: `turnedDown`) is not filed
+again on the same fingerprint, while one Clef withdrew itself, or an agent did, is filed again by
+the next sync that wants it (a sync on older facts may have taken back what a newer one filed);
+none is filed that the pair's decision settles (the INSERT checks both: a sync read the pair and
+Clef's requests long before, and a decision or another sync may have come between); and Clef withdraws its
 own that wait once the sync does not want them, with why in `reason`; an agent's `active` on the pair
 withdraws Clef's open `end` too (`decided_by` `agent`), its evidence going to it. A sync wants an
 `end` of a quiet confirmed pair only where Clef judged it ended (`ENDED_P`, on the day it is quiet
@@ -351,7 +407,10 @@ sure of it, …: it counts as a partner without a decision"), the ones the first
 likely pairs among them, and one it finds unlikely too ("Clef finds it unlikely now, …"); the
 rest, a lapsed partner posting again and the like, say "Clef no longer finds it so". Without the partner domains, a
 `sync` files and withdraws nothing. Filing one announces it to the admin team's room (Clef's, once
-a sync).
+a sync). [docs/models/PartnerPairs.tla](models/PartnerPairs.tla) models the pairs' sync, the
+decisions and the requests, with syncs at once: one open per pair and action, Clef never asking
+again what a person turned down nor asking what was decided, what Clef wants on the facts of now
+asked by the next sync, a decided pair kept.
 
 **Org overview kept.** Stored, not kept per isolate (see "Stored overviews"): a decision on a pair
 of a customer and a partner (`POST /api/admin/org-partners/confirm`, `/dismiss`, `/end`, with `undo`
@@ -459,15 +518,20 @@ person) makes room. `told_at` is written after the agent took the answer (`Threa
 one it could not be told stays closed, untold, and its thread says so. An admin asks the same way
 from a request of the admin team's inbox ("Ask a colleague", src/requestthreads.js; `asked_by`,
 migration 0117): its `thread` is the request's key, and closing it writes how it ended into that
-request's `request_log`, as a note of whoever answered, then `told_at`; an expired one writes
-nothing there.
+request's `request_log`, as a note of whoever answered, and `told_at`, in one batch with the close
+(`tellRequest`), so an answered one always has its note there, once; an expired one writes nothing
+there. [Question.tla](models/Question.tla) models both.
 
 **Membership request.** open → confirmed (added, or member: on the team already), declined or
 withdrawn (`member_requests`, migration 0096; `src/memberrequests.js`). One open request per team and
 address (a partial unique index). Confirming claims it first (`WHERE status = 'open'`), then adds the
-person: a failure opens it again, unless they are on the team by then, and if someone asked again
-meanwhile the reopened one is closed as withdrawn instead, so the newer stands (`UPDATE OR IGNORE`).
-Adding the person on the team's page confirms their open requests (`member`).
+person: a failure settles it by what happened, in one batch that looks the person up itself
+(`reopenMemberRequest`): confirmed (`added`) if they are on the team by then, else open again, and if
+someone asked again meanwhile the reopened one is closed as withdrawn instead, so the newer stands
+(`UPDATE OR IGNORE`). A claim whose confirm died half way is settled the same way by the cron once it
+is fifteen minutes old (`sweepMemberClaims`). Adding the person on the team's page confirms their
+open requests (`member`). [ClaimThenAct.tla](models/ClaimThenAct.tla) models it with channel
+requests.
 
 **Adobe's bot.** undecided → Adobe's ⇄ external (`identities.ours`: NULL, 1, 0; `src/ourbots.js`).
 While undecided, a bot that posted is an open request, a thread of the admin team's inbox
@@ -527,7 +591,10 @@ takes theirs with it. Unlinking the account later brings no proposal back.
 **Shared draft.** none → version N → used or discarded → undo window → agent told (`src/drafts.js`,
 `src/agent/discard.js`). `updated_at` is the version, and a save or discard names the one it started
 from. A save from a draft that is gone is a conflict too. The agent hears of a discard after 30
-seconds, past the inbox's 8-second Undo, and not at all if the draft came back. Each step is an
+seconds, past the inbox's 8-second Undo, and not at all if the draft came back; a note whose D1
+failed is armed again a minute later and longer each time (`orLater`, `src/agent/later.js`, an hour
+in all), and told once (`discard:<version>`); [LateCallback.tla](models/LateCallback.tla) models
+it, with the Undo. Each step is an
 event in `draft_events` (`src/draftevents.js`): saved, then sent (`how`: me, app, agent) or
 discarded (by a person, or by the agent: withdrawn). Undo is a save of the same text, with no
 draft, by the person who discarded it, within a minute (`UNDO_SECONDS`): it deletes the discard's
@@ -579,6 +646,11 @@ takes its state. ↑ (⌘↑) in the empty reply box while your last reply is se
 back is that reply, not the one before: it is asked for (`state.editArriving`) and opens to edit
 when it settles, unless the thread changed, an edit or typing started, or a minute passed (three
 as the bot). One that did not go out (failed, unknown) is put in focus instead, not the one before.
+"Not sent" means the platform refused: an answer that says nothing (Slack's error page or
+`internal_error`, Graph's 5xx, D1 busy after the platform may have taken it) is unknown, and keeps
+the claim. A reply as the bot keeps its key until it went out, and a tab where a reply went out
+takes no other tab's "not sent" of it (`followSending`). Its model is
+[ReplySend.tla](models/ReplySend.tla).
 
 **Reaction made here.** asked → taken → settled, or refused (`state.reacting`, `ui/inbox.js`). It
 shows on the message at once. It goes once the thread's reactions agree after the platform took it,
@@ -627,14 +699,31 @@ comes back, or after a minute.
 
 **Thread agent.** first contact → delivered → idle armed → wrapped up; off at any point (`mark` and
 `idle` in storage, `src/agent/delivery.js`). The schedule is armed before the mark moves, because a
-retry finds nothing unseen afterwards. Deliveries run one at a time.
+retry finds nothing unseen afterwards. Deliveries run one at a time. **Every schedule callback of the
+agent that reads D1** (the wrap-up, a wake-up, a discard's note, a command request's deadline and
+watchdog) is armed again when it throws, a minute later and twice as long each time, six times (an
+hour: `orLater`, `src/agent/later.js`), instead of being thrown to the Agents SDK, which tries a
+callback three times within a second or so and then drops it, while D1 turns queries away for
+minutes at times. Each reads what it acts on again when it runs, and tells the agent under an
+operation id the harness takes once (`idle:<mark>`), so running again changes nothing that was
+done. [LateCallback.tla](models/LateCallback.tla) models the wrap-up and the discard's note under it:
+told once, never for a mark a message moved past before the callback read it, and told in the
+end.
 
 **Agent wake-up.** set → due → told, or dropped (`wakeups` in the agent's storage,
 `src/agent/wakeups.js`). One the agent set with `wakeup_after` is due at its time; one set with
 `wakeup_after_idle` is armed again from every later message, by `armIdle` when the wrap-up is,
 before the mark moves, and a schedule whose `mark` is not the wake-up's is stale and does nothing.
-Due, it leaves the list before the agent is told, so it wakes it once; an agent turned off since
-drops it unsaid. At most five wait.
+Due, it leaves the list once the agent was told (`wakeup:<id>`, which the harness takes once, so it
+wakes it once), as the list is then (one set meanwhile stays): one whose D1 or harness failed before
+is still there when `orLater` runs it again. It left the list first, as it was, and was lost to
+any failure after. A message that rearms an idle one while the agent is told of it (`rearmIdle`
+during the submit) does not wake it again: the wake-up promises one wake, the delivery removes it
+by id, and the rearmed schedule finds nothing; the message itself reaches the agent by delivery. One
+whose submit failed after the rearm is told by the rearmed schedule, the one `orLater` armed with
+the old mark skipping. An agent turned off since drops it unsaid. At most five wait.
+[Wakeup.tla](models/Wakeup.tla) models it, a rearm during delivery too: told once, and gone from
+the list only then.
 
 **Agent watch.** set → told (again and again) → unwatched or ran out (`agent_watches`, migration
 0104, `src/agent/watches.js`, `src/watches.js`). `seen` is the watermark: the latest message's time
@@ -718,6 +807,24 @@ in the editor goes back to none; the inbox then draws nothing. `org_stacks` foll
 of the file (its parts, or `[]`); one missing is filled in by the cron. The inbox keeps an
 answer of `GET /api/kb/stack` for a minute (`stackOf`, `ui/inbox.js`).
 
+**Customer's icon.** none → the knowledge base's → replaced (by another of its own, or by the admin
+team's) or removed (`icon.png` and its kin at the root of a customer's knowledge base, and
+`orgs.icon`; `src/orgicon.js`, docs/models/OrgIcon.tla). The file is the picture, `orgs.icon` what
+the inbox shows: the file's address on the Worker, with its blob hash in it. Every write that
+touches the file reads the column before it (`orgIconBefore`) and keeps it after its push
+(`syncOrgIcon`, from `writeKnowledge`): it reads the file at the head, not its own tree (another
+write of the file may have pushed after it), writes the column from that, and reads the head again,
+until the head stayed. A file sets the column only over no icon, the one read before the write or
+a knowledge base's address, and no file clears only a knowledge base's address, so an icon the
+admin team set since the write began is never replaced or cleared. `customer_icon` deletes another
+kind's file in the same commit, so there is one at most. The admin team's picker writes the column
+alone, which leaves the file behind (`customer_icon`'s `show` says so); setting it again from the
+agent makes it the icon again. A failure after the push leaves the file written and the column as
+it was, logged: the next write of the file keeps it. A merge copies the merged org's file into the
+knowledge base of the org it went into where that shows it now (`mergeIcon` in src/orgmerge.js),
+which makes it the other's own. The picture is served by its hash, so a new one is a new address,
+and nothing is kept stale.
+
 **Agent polling.** idle → polling → due while hidden (`loadAgent`, `ui/inbox.js`). A failed request
 asks again; after five in a row the spinner goes. It polls also where the agent's note is hidden
 (`traces` off): only drawing the note depends on that setting.
@@ -774,11 +881,19 @@ took its whole timeout: the shell says it stopped a run no other way, and a comm
 124 by itself. The kernel's shell says it with the signal that ended bash (143, or 137), under the
 same condition. `told_at` is written last, after the agent was
 told how the request ended; one that ended untold (the agent's storage failed) is told at its
-deadline, without what the command printed, which is kept nowhere. A script runs as the person
+deadline, without what the command printed, which is kept nowhere. The deadline reads the request
+again when its expire changed nothing (a click at the deadline lands between the two), and asks
+again later, up to five times, for one still running then or one it could not tell either (once the
+watchdog has had its last word: the timeout and 330 seconds). The agent is told once whatever asks
+again: each tell is the operation `bash:<id>`, which the harness takes once. The deadline or the
+watchdog whose D1 failed is armed again, a minute later and longer each time, for an hour
+(`orLater`): thrown to the Agents SDK, which tries three times in a second or so, an overload of a
+few minutes dropped it, a deadline then never told and a lost run left `running`. A script runs as the person
 who clicked only while that click's request lasts: each of its tool calls goes back to the Worker
 that serves it, so the object claims it, runs it and tells the agent before it answers; one whose
 object or click went away under it is lost, as a command whose object restarted, and the watchdog
-settles it as failed. A script that threw is `done`, with its `error`, as a nonzero exit is.
+settles it as failed. A script that threw is `done`, with its `error`, as a nonzero exit is. [CommandRequest.tla](models/CommandRequest.tla) models
+it: runs once, one click wins, told once and truly, and every request ends told.
 `sidebar`, the sidebar message a request was asked in answer to, is written with it and never
 changes: where the inbox shows it follows from whether that conversation shows, not from state.
 
@@ -790,13 +905,23 @@ transition is `WHERE status = …` with its clock (`deadline` for a decision, `e
 end), so of two clicks one wins and the other is told who did. Two states are read off the clock
 and never written: a pending request past its `deadline` (24 hours) is `expired`, a grant past its
 `expires_at` (24 hours after it was granted) has `ended`; both let the agent ask again, and nothing
-wakes up for them. A grant is not installed by the decision: the agent reads its grants with its
+wakes up for them. One request of a tool is open (pending before its deadline, or granted before
+its `expires_at`) at a time: the agent is told of the open one instead, and the insert asks so in
+the same statement (`insertToolRequest`, `INSERT … SELECT … WHERE NOT EXISTS`), so two calls at
+once (a codemode script's, which run as they are made) store one, and a revoke leaves no other
+grant of the tool in force. The deadline is read off the clock, so no unique index can say it.
+A grant is not installed by the decision: the agent reads its grants with its
 switches (`toolsFor`, `serversFor`, `serverWithHeaders`) before each input, and the person's
 sidebar message that says it was granted is one, so the agent has it from the turn that answers
 it. An ending is noticed the same way, at the next input (`revoke` also asks the agent to read
 them at once); a turn running across an ending keeps the tool until it ends. Granted or denied
 says so as a sidebar message of the person's; when the agent cannot be told, the message is
-deleted and the decision stands.
+deleted and the decision stands. When that read fails (D1 overloaded), the agent keeps
+its switches as they were and goes without what only a grant gave it, for that input (`nextTools`,
+src/agent/agenttools.js; it keeps which of its tools are granted, `granted-tools`): a revoke holds,
+and a few seconds of D1 do not take the switches away. The next read that works gives a grant back
+while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the asking, the decisions and the
+agent's reading of its grants.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
@@ -929,15 +1054,23 @@ switches.
 
 **MCP OAuth grant.** none → signing in → connected → rejected (`grantState` in
 `src/agent/mcpoauth.js`, from the `oauth_*` columns). One refresh at a time, under the `oauth_lock`
-lease, which gives back only its own lease. Disconnecting and signing in do not wait for it, so a
-refresh writes only over the sealed grant it started from. One that lost revokes what it got, unless
-the grant is still the same one.
+lease, which gives back only its own lease, and gives the server up within it (10 s). Disconnecting
+and signing in do not wait for it, so a refresh writes only over the sealed grant it started from.
+One that lost revokes what it got, unless the grant is still the same one. What the server gave a
+refresh is all there is of the grant once it rotates refresh tokens, so a write D1 fails is asked
+again (`insist`), twice. Disconnecting, or a change that forgets the grant (`resetOauth` in
+src/mcpadmin.js), forgets first and then revokes what its write replaced, read in the same batch:
+a refresh may have stored another refresh token since. The model is
+[OAuthGrant.tla](models/OAuthGrant.tla), for both grants.
 
 **FluffyJaws grant.** none → signing in → connected → rejected → signing in → connected
 (`grantState` in `src/agent/fluffyjaws.js`, from the row of `mcp_global_grants`). The same rules as
 the MCP OAuth grant: one refresh at a time under `refresh_lock`, a refresh writes only over the
 sealed tokens it started from, and one that lost revokes what it got unless the grant is the same.
-Connecting again revokes the grant before once the new one is kept; disconnecting deletes the row.
+Connecting again revokes the grant before once the new one is kept (the one its write replaced, read
+in the same batch), and revokes the new one when the row is gone; disconnecting deletes the row and
+revokes what it deleted (`RETURNING`). Modelled with the MCP OAuth grant in
+[OAuthGrant.tla](models/OAuthGrant.tla) (`OAuthGrantFluffy.cfg`).
 
 **Computer secret.** none → set → changed → deleted (a row in `agent_secrets`,
 `src/secretadmin.js`). Not stored anywhere else: the shell has only a placeholder, and the gateway
@@ -973,7 +1106,8 @@ the signal. The watch holds on to its own window, since another tab can sign in 
 
 **Job pipeline.** delayed → retried → dead (`consume` in `src/normalizer.js`). Five retries, then a
 record in `dead_jobs`, which `/diag/dead` lists and sends out again. A dead `refile` does not heal by
-itself: a sweep would apply today's rules to every channel. A job D1 turns away as overloaded
+itself (each of its threads does with its next message, `followMessage`): a sweep would apply
+today's rules to every channel. A job D1 turns away as overloaded
 (`overloaded`, src/d1batch.js) waits 30 s to 2 min, spread out, and so does the rest of its batch,
 untried, but a job on its last delivery is tried anyway; at most five batches run at once
 (`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.

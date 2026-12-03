@@ -67,6 +67,8 @@ globalThis.KbChat = (() => {
       'What do we know about this customer\'s sites and setup? What is out of date?',
       'Read the customer\'s recent threads and add what the knowledge base is missing.',
       'Check the contacts: who is who, and is anyone missing?',
+      // What its agent corrects (src/agent/tools.js `kbChatGuide`): the icon, what it says, partners.
+      'Something here is wrong, like the customer\'s icon: find what, and correct the record.',
     ],
   };
   // For who may ask but not have it changed.
@@ -80,6 +82,7 @@ globalThis.KbChat = (() => {
       'What do we know about this customer\'s sites and setup?',
       'Who is who on this customer\'s side?',
       'Which of this customer\'s open questions came up recently?',
+      'Where does this customer\'s icon come from, and is it right?',
     ],
   };
 

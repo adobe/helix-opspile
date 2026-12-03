@@ -151,7 +151,7 @@ Nothing below is committed; set it on the Worker.
 | `SLACK_<NAME>_ADMIN_TOKEN` | secret | Optional: that org's admin token, as `SLACK_ADMIN_TOKEN` is the first's |
 | `SLACK_TENANTS` | var | Optional, comma-separated: the first Slack app's tenants. It is the app of every tenant no app of `SLACK_APPS` names anyway; with them, `/diag/slack` lists them |
 | `MS_TENANT_ID` | var | Directory (tenant) id |
-| `PUBLIC_ORIGIN` | var | This Worker's `https://` origin; Graph sends notifications there |
+| `PUBLIC_ORIGIN` | var | This Worker's `https://` origin; Graph sends notifications there, and a customer's icon kept in its knowledge base is shown from there (`/api/org-icon/…`, src/orgicon.js) |
 | `RETIRED_ORIGINS` | var | Optional, comma-separated origins the Worker answered on before `PUBLIC_ORIGIN`: pages opened there (`/`, `/inbox…`, the OAuth consent and connect pages) get a 301 to `PUBLIC_ORIGIN`; Slack events, Graph notifications, `/mcp` and the API still answer; the cron deletes Graph subscriptions that still point there |
 | `WORKER_DOMAINS` | deploy | Optional, comma-separated custom domains of the deployed Worker (`cf deploy` adds the DNS record and certificate in the domain's zone, which must be in the account); `workers.dev` stays on |
 | `STAFF_DOMAINS` | var | Comma-separated mail domains whose people count as staff (so do the Teams host tenant's own `owner_…` admin accounts, whatever their domain: `isHostAdmin` in `src/lookup.js`) |

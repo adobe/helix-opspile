@@ -148,6 +148,81 @@ describe('wake-ups an agent sets itself', () => {
     assert.equal(agent.kept.get('wakeups').length, MAX_WAKEUPS);
   });
 
+  it('keeps a wake-up whose D1 failed for the time it is armed again, and wakes it once', async () => {
+    const agent = fakeAgent();
+    await quiet(() => setWakeup(agent, 'after', { after: '1h', message: 'check' }, NOW));
+    const [armed] = agent.schedules;
+    const { target } = agent;
+    agent.target = async () => {
+      throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+    };
+    // The Agents SDK's three attempts, every one turned away.
+    let res;
+    for (let attempt = 1; attempt <= 3 && !res; attempt += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      res = await quiet(() => wakeupDue(agent, armed.payload)).catch(() => null);
+    }
+    assert.equal(res && res.result, 'later');
+    const later = agent.schedules.at(-1);
+    assert.deepEqual([later.when, later.name, later.payload], [
+      60, 'wakeupDue', { ...armed.payload, late: 1 },
+    ]);
+    assert.equal(agent.kept.get('wakeups').length, 1);
+
+    // D1 answers again; another wake-up is set while the agent is told of this one.
+    agent.target = target;
+    const { submit } = agent.harness;
+    agent.harness.submit = async (input, options) => {
+      await quiet(() => setWakeup(agent, 'after', { after: '2h', message: 'other' }, NOW));
+      return submit(input, options);
+    };
+    assert.equal((await quiet(() => wakeupDue(agent, later.payload))).result, 'told');
+    assert.equal(agent.submitted.length, 1);
+    assert.deepEqual(agent.kept.get('wakeups').map((w) => w.message), ['other']);
+    assert.equal((await wakeupDue(agent, later.payload)).result, 'skip');
+  });
+
+  // docs/models/Wakeup.tla: a message rearms an idle wake-up while the agent is told of it (#810).
+  it('wakes it once when a message rearms it during its delivery, failed or not', async () => {
+    for (const fails of [false, true]) {
+      const agent = fakeAgent();
+      agent.kept.set('mark', 'm1');
+      // eslint-disable-next-line no-await-in-loop
+      const { wakeup } = await quiet(() => setWakeup(agent, 'idle', {
+        after: '4h', message: 'Ask the customer whether the purge worked.',
+      }, NOW));
+      const first = agent.schedules.find((s) => s.name === 'wakeupDue');
+      const { submit } = agent.harness;
+      agent.harness.submit = async (input, options) => {
+        agent.harness.submit = submit;
+        // A message is delivered meanwhile: the wrap-up and the wake-up are armed from it.
+        await armIdle(agent, 'm2');
+        agent.kept.set('mark', 'm2');
+        if (fails) {
+          throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+        }
+        return submit(input, options);
+      };
+      // eslint-disable-next-line no-await-in-loop
+      const res = await quiet(() => wakeupDue(agent, first.payload));
+      assert.equal(res.result, fails ? 'later' : 'told');
+      const due = agent.schedules.filter((s) => s.name === 'wakeupDue');
+      const rearmed = due.find((s) => s.payload.mark === 'm2');
+      assert.ok(rearmed);
+      assert.deepEqual(agent.cancelled.slice(0, 1), [first.id]);
+      // Failed: the one armed again by `orLater` has the old mark, and skips.
+      for (const s of due.filter((x) => x !== first && x !== rearmed)) {
+        // eslint-disable-next-line no-await-in-loop
+        assert.equal((await wakeupDue(agent, s.payload)).result, 'skip');
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const second = await quiet(() => wakeupDue(agent, rearmed.payload));
+      assert.equal(second.result, fails ? 'told' : 'skip');
+      assert.deepEqual(agent.submitted.map(([, o]) => o.operationId), [`wakeup:${wakeup.id}`]);
+      assert.equal(agent.kept.has('wakeups'), false);
+    }
+  });
+
   it('drops a wake-up that is due once the agent is turned off', async () => {
     const agent = fakeAgent({ enabled: false });
     await quiet(() => setWakeup(agent, 'after', { after: '1h', message: 'check' }, NOW));

@@ -99,3 +99,37 @@ export function d1({
     rows: (sql, ...args) => db.prepare(sql).all(...args).map((r) => ({ ...r })),
   };
 }
+
+/**
+ * Makes D1 turn away, as overloaded, the first write of `db` whose SQL matches `pattern`. Returns
+ * what undoes it, which says whether D1 did.
+ */
+export function overloadOnce(db, pattern) {
+  const { prepare } = db;
+  let left = 1;
+  Object.assign(db, {
+    prepare: (sql) => {
+      const s = prepare(sql);
+      return !pattern.test(sql) ? s : {
+        ...s,
+        bind: (...args) => {
+          const b = s.bind(...args);
+          return {
+            ...b,
+            async run() {
+              if (left > 0) {
+                left -= 1;
+                throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+              }
+              return b.run();
+            },
+          };
+        },
+      };
+    },
+  });
+  return () => {
+    Object.assign(db, { prepare });
+    return left === 0;
+  };
+}

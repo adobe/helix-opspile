@@ -37,6 +37,14 @@ const GRAPH = 'https://graph.microsoft.com/v1.0';
 // How long Teams takes, after an install, before the bot can post in the team.
 const INSTALL_SETTLE_MS = 4000;
 
+/**
+ * How Teams reads the bot's text: extended markdown, which has tables, code fences, task lists
+ * and headings, where the default (`markdown`) shows those as their pipes and backticks. Its
+ * only HTML is `<at>`, the mentions (src/post.js `teamsBotMessage`, which also keeps each new
+ * line a line break, as CommonMark would join them, and a `$` a dollar, not math).
+ */
+export const TEXT_FORMAT = 'extendedmarkdown';
+
 export const teamsBotEnabled = (env) => Boolean(env.TEAMS_APP_ID && env.MS_CLIENT_ID
   && env.MS_CLIENT_SECRET && env.MS_TENANT_ID);
 
@@ -93,7 +101,7 @@ async function send(env, conversation, text, attachments = [], entities = []) {
     body: JSON.stringify({
       type: 'message',
       text,
-      textFormat: 'markdown',
+      textFormat: TEXT_FORMAT,
       ...(attachments.length ? { attachments } : {}),
       ...(entities.length ? { entities } : {}),
     }),
@@ -170,7 +178,7 @@ export async function editInTeams(env, t, id, text, entities = []) {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        type: 'message', id, text, textFormat: 'markdown', ...(entities.length ? { entities } : {}),
+        type: 'message', id, text, textFormat: TEXT_FORMAT, ...(entities.length ? { entities } : {}),
       }),
     });
     if (!res.ok) {

@@ -125,13 +125,21 @@ export async function pendingCount(env, thread, now = new Date()) {
   return row ? row.n : 0;
 }
 
+const changed = (res) => Boolean(res && res.meta && res.meta.changes);
+
 /**
  * Stores a new request of `thread` under `id`: pending until DEADLINE_MS from `now`.
- * `request`: `{ sidebar, kind, name, title, about, reason }`.
+ * `request`: `{ sidebar, kind, name, title, about, reason }`. Null when one of its tool is open
+ * (`openRequestFor`) as it is stored: the insert asks in the same statement, so that of two calls
+ * at once one stores it (docs/models/ToolGrant.tla).
  */
 export async function insertToolRequest(env, id, thread, request, now = new Date()) {
-  await env.DB.prepare(`INSERT INTO tool_requests (id, thread, sidebar, kind, name, title, about,
-      reason, status, created_at, deadline) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`)
+  const at = now.toISOString();
+  const res = await env.DB.prepare(`INSERT INTO tool_requests (id, thread, sidebar, kind, name,
+      title, about, reason, status, created_at, deadline)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM tool_requests WHERE thread = ? AND kind = ? AND name = ?
+      AND ((status = 'pending' AND deadline > ?) OR (status = 'granted' AND expires_at > ?)))`)
     .bind(
       id,
       thread,
@@ -141,13 +149,16 @@ export async function insertToolRequest(env, id, thread, request, now = new Date
       request.title,
       request.about || null,
       request.reason,
-      now.toISOString(),
+      at,
       new Date(now.getTime() + DEADLINE_MS).toISOString(),
+      thread,
+      request.kind,
+      String(request.name),
+      at,
+      at,
     ).run();
-  return toolRequestOf(env, id, now);
+  return changed(res) ? toolRequestOf(env, id, now) : null;
 }
-
-const changed = (res) => Boolean(res && res.meta && res.meta.changes);
 
 /** pending -> granted, by `person`, for GRANT_MS from `now`, by the deadline: whether it did. */
 export async function grantToolRequest(env, id, person, now = new Date()) {

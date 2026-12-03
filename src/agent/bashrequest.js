@@ -21,6 +21,7 @@ import { agentEnabled } from './enabled.js';
 import { timedOut } from './kernel.js';
 import { modelProblem } from './model.js';
 import { tellChat } from './kbchat.js';
+import { orLater } from './later.js';
 import { executeScript, scriptOutcomeText } from './scriptrequest.js';
 import {
   agentScope, escapes, secretsFor, shellEnv,
@@ -61,6 +62,8 @@ const MAX_REWRITE = 4 * 1024 * 1024;
 /** After a run's timeout, how long until it counts as lost; and how often that is asked. */
 export const WATCHDOG_SECONDS = 30;
 const WATCHDOG_TRIES = 10;
+/** How often the deadline is asked again for a request it could not tell the agent about. */
+export const DEADLINE_TRIES = 5;
 
 const log = (fields) => console.log(JSON.stringify({ route: 'agent', bash: 'request', ...fields }));
 
@@ -441,37 +444,49 @@ export async function denyBash(agent, { id, by }) {
 }
 
 /**
- * ThreadAgent.bashDeadline, the schedule callback at a request's deadline: a request nobody
- * decided expires, and the agent is told. One that ended before, which the agent could not be
- * told about then, is told now, without what it printed.
+ * The deadline once more, later, for request `request` that it could not tell the agent about
+ * yet (`res`): one still running (told when its run, or its watchdog, ends it, which may fail
+ * after the deadline), or one whose telling failed. Late enough for the watchdog to have had its
+ * last word; a few times at most.
  */
-export async function bashDeadline(agent, payload) {
+async function again(agent, request, payload, res) {
+  const tries = payload.tries || 0;
+  if ((res.result === 'failed' || res.reason === 'running') && tries < DEADLINE_TRIES) {
+    const later = request.timeout + WATCHDOG_SECONDS * (WATCHDOG_TRIES + 1);
+    await agent.schedule(later, 'bashDeadline', { id: request.id, tries: tries + 1 });
+  }
+  return res;
+}
+
+/** bashDeadline, once: it may throw. */
+async function deadline(agent, payload) {
   const { env } = agent;
-  const request = payload && await requestOf(env, payload.id);
-  if (!request) {
+  const read = payload && await requestOf(env, payload.id);
+  if (!read) {
     return { result: 'skip', reason: 'no request' };
   }
   // A schedule may fire a moment early: the deadline has passed as far as this goes.
-  const now = new Date(Math.max(Date.now(), Date.parse(request.deadline)));
-  if (await expireRequest(env, request.id, now)) {
-    log({ action: 'expired', id: request.id });
-    await announce(env, request.thread);
-    return telling(agent, request, { status: 'expired' });
+  const now = new Date(Math.max(Date.now(), Date.parse(read.deadline)));
+  if (await expireRequest(env, read.id, now)) {
+    log({ action: 'expired', id: read.id });
+    await announce(env, read.thread);
+    return again(agent, read, payload, await telling(agent, read, { status: 'expired' }));
   }
-  if (request.status === 'running' || request.told_at) {
-    return { result: 'skip', reason: request.told_at ? 'told' : 'running' };
+  // Decided or claimed since it was read (a click at the deadline): as it is now.
+  const request = await requestOf(env, read.id);
+  if (request.told_at) {
+    return { result: 'skip', reason: 'told' };
   }
-  return telling(agent, request, {
+  if (request.status === 'running') {
+    return again(agent, request, payload, { result: 'skip', reason: 'running' });
+  }
+  return again(agent, request, payload, await telling(agent, request, {
     status: request.status, exitCode: request.exit_code, error: request.error, lost: true,
-  });
+  }));
 }
 
-/**
- * ThreadAgent.bashWatchdog, the schedule callback a while after a run's timeout: a request
- * still running that this object is not running (it restarted, and the values went with it)
- * has failed, and the agent is told. One it is still running is asked about again.
- */
-export async function bashWatchdog(agent, payload) {
+/** bashWatchdog, once: it may throw. */
+async function watchdog(agent, payload) {
   const { env } = agent;
   const request = payload && await requestOf(env, payload.id);
   if (!request || request.status !== 'running') {
@@ -493,4 +508,25 @@ export async function bashWatchdog(agent, payload) {
   log({ action: 'lost', id: request.id });
   await announce(env, request.thread);
   return telling(agent, request, outcome);
+}
+
+/**
+ * ThreadAgent.bashDeadline, the schedule callback at a request's deadline: a request nobody
+ * decided expires, and the agent is told. One that ended before, which the agent could not be
+ * told about then, is told now, without what it printed; one still running, or one the agent
+ * could not be told about now, is asked about again later (`again`). One whose D1 failed is
+ * armed again a while later (`orLater`, src/agent/later.js): it reads the request again then.
+ */
+export function bashDeadline(agent, payload) {
+  return orLater(agent, 'bashDeadline', payload, () => deadline(agent, payload));
+}
+
+/**
+ * ThreadAgent.bashWatchdog, the schedule callback a while after a run's timeout: a request
+ * still running that this object is not running (it restarted, and the values went with it)
+ * has failed, and the agent is told. One it is still running is asked about again; one whose D1
+ * failed is armed again a while later (`orLater`).
+ */
+export function bashWatchdog(agent, payload) {
+  return orLater(agent, 'bashWatchdog', payload, () => watchdog(agent, payload));
 }

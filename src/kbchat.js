@@ -61,7 +61,7 @@ const PLACE = {
 /** Who `by` is to the knowledge base: whether they may have it changed (`write`). */
 const standing = (by, kb, repo, write) => (write
   ? `${by} is on its team: they may change ${PLACE[kb] || repo}, and have commands run on your computer.`
-  : `${by} is not on its team: they may read ${PLACE[kb] || repo} and ask about it, but not have it changed, nor commands run, so kb_write, draw_stack, bash, request_bash and the extraction rules' and tech stack's changes are refused in their turns. Answer what they ask, and say what you would change, for someone on the team.`);
+  : `${by} is not on its team: they may read ${PLACE[kb] || repo} and ask about it, but not have it changed, nor commands run, so kb_write, draw_stack, ${kb === 'org' ? 'customer_icon\'s set and remove, ' : ''}bash, request_bash and the extraction rules' and tech stack's changes are refused in their turns. Answer what they ask, and say what you would change, for someone on the team.`);
 
 /**
  * What the agent is told. The first line names the message as a thread's sidebar message does

@@ -29,7 +29,7 @@ import { discordApi } from './discord.js';
 import { quoteMarkdown, withoutQuotes } from './markdown.js';
 import { discordToMarkdown, discordTokens } from './discordmd.js';
 import {
-  blockUsers, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
+  blockUsers, slackAttachmentsToMarkdown, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
 } from './slackmd.js';
 import { htmlDropped, htmlToMarkdown } from './html.js';
 import {
@@ -40,7 +40,7 @@ import { slackToken } from './slackapps.js';
 import { olderOwner } from './slackowner.js';
 import { copyThreadFiles } from './threadfiles.js';
 import { isTeamsFileKey, withTeamsFiles } from './teamsfiles.js';
-import { followChange, refile } from './refile.js';
+import { followChange, followMessage, refile } from './refile.js';
 import { runCatchUp } from './catchup.js';
 import { IMPORT_VIA, runImport } from './history.js';
 import { notifyRoom } from './notify.js';
@@ -281,6 +281,7 @@ async function toMarkdown(env, message) {
   const ids = [...new Set([
     ...[...mentioned.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g)].map((m) => m[1]),
     ...blockUsers(message.blocks),
+    ...blockUsers(message.legacyAttachments),
     ...quotes.map((q) => q.authorId).filter(Boolean),
   ])].slice(0, MAX_MENTIONS);
   const names = new Map();
@@ -290,10 +291,14 @@ async function toMarkdown(env, message) {
     names.set(id, identity.person_name || identity.name);
   }
   const name = (id) => names.get(id);
-  // A quoted message goes below the text, as Slack shows it, and above the files.
+  // A quoted message goes below the text, as Slack shows it, and above the files; a bot's legacy
+  // attachments right below the text.
+  const labels = slackLabels([message.text, ...(message.legacyAttachments || [])
+    .map((a) => [a.pretext, a.text].join('\n'))].join('\n'));
   return [
     slackBlocksToMarkdown(message.blocks, { user: name, ...slackLabels(message.text) })
       || slackToMarkdown(message.text, name),
+    slackAttachmentsToMarkdown(message.legacyAttachments, { user: name, ...labels }),
     ...quotes.map((q) => quoteMarkdown({
       author: (q.authorId && name(q.authorId)) || q.author,
       url: q.url,
@@ -545,7 +550,8 @@ export async function processKey(env, key, cache = {}) {
     meta, body, version: message.version, deleted,
   });
 
-  await indexMessage(env.DB, {
+  const folder = path.slice(0, path.lastIndexOf('/') + 1);
+  const indexed = await indexMessage(env.DB, {
     ...message,
     authorKey,
     author: author.name,
@@ -559,13 +565,20 @@ export async function processKey(env, key, cache = {}) {
     team: cls.team,
     kind,
     channelName: channel.name,
-    path: path.slice(0, path.lastIndexOf('/') + 1),
+    path: folder,
     // For the klickhaus export (src/clickhouse.js), which reads D1 only.
     authorKind: author.kind,
     edited: Boolean(message.editedAt),
     attachments: deleted ? 0 : attachmentsOf(body),
     imported,
   });
+  // Filed elsewhere than its thread's row said, or with rules (or a channel row) from before a
+  // change: its thread moves as a re-filing moves it (src/refile.js). The rest of the batch reads
+  // the rules as they are now (or as they were, when the check failed and queued the thread).
+  // eslint-disable-next-line no-param-reassign
+  cache.rules = (await followMessage(env, message, {
+    cls, folder, before: indexed.path, strays: indexed.strays,
+  })) || cache.rules;
   if (message.reactions) {
     await replaceReactions(
       env.DB,

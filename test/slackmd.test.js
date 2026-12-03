@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  blockUsers, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
+  blockUsers, slackAttachmentsToMarkdown, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
 } from '../src/slackmd.js';
 
 const names = { U1: 'Ada' };
@@ -212,5 +212,60 @@ describe('slackBlocksToMarkdown', () => {
     assert.equal(slackBlocksToMarkdown([{ type: 'actions', elements: [] }]), null);
     assert.equal(slackBlocksToMarkdown([]), null);
     assert.equal(slackBlocksToMarkdown(undefined), null);
+  });
+});
+
+describe('slackAttachmentsToMarkdown', () => {
+  it('writes a bot\'s legacy attachment: its pretext, then the rest in a quote', () => {
+    // As a status page posts an update: no text, no blocks, only the attachment.
+    assert.equal(slackAttachmentsToMarkdown([{
+      color: 'daa038',
+      fallback: 'Automation updated component Webhooks from Degraded to Operational.',
+      pretext: 'Example (3rd Party Services) page',
+      text: '*Automation* updated component *Webhooks* from *Degraded* to *Operational*.\n<https://status.example/c?a=1&amp;b=2|Manage your Components>',
+    }]), [
+      'Example (3rd Party Services) page',
+      '',
+      '> **Automation** updated component **Webhooks** from **Degraded** to **Operational**.',
+      '> [Manage your Components](https://status.example/c?a=1&b=2)',
+    ].join('\n'));
+  });
+
+  it('writes its author, title, fields, blocks, image and footer, and mentions by name', () => {
+    const md = slackAttachmentsToMarkdown([{
+      author_name: 'Monitor',
+      author_link: 'https://monitor.example/',
+      title: 'Errors & latency',
+      title_link: 'https://monitor.example/i/1',
+      text: 'paged <@U1>',
+      fields: [{ title: 'Region', value: 'eu', short: true }, { title: 'Priority', value: '*P1*' }],
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'from a block' } }],
+      image_url: 'https://monitor.example/graph.png',
+      footer: 'Monitor',
+      ts: 1792584000,
+    }], { user });
+    assert.equal(md, [
+      '> [Monitor](https://monitor.example/)',
+      '>',
+      '> **[Errors & latency](https://monitor.example/i/1)**',
+      '>',
+      '> paged @Ada',
+      '>',
+      '> from a block',
+      '>',
+      '> **Region** eu',
+      '> **Priority** **P1**',
+      '>',
+      '> [image](https://monitor.example/graph.png)',
+      '>',
+      '> Monitor · 2026-10-21',
+    ].join('\n'));
+  });
+
+  it('reads the fallback where an attachment shows nothing else, and nothing as null', () => {
+    assert.equal(slackAttachmentsToMarkdown([{ fallback: 'Build #12 passed', color: 'good' }]), '> Build #12 passed');
+    assert.equal(slackAttachmentsToMarkdown([{ color: 'good' }]), null);
+    assert.equal(slackAttachmentsToMarkdown([]), null);
+    assert.equal(slackAttachmentsToMarkdown(undefined), null);
   });
 });

@@ -11,7 +11,7 @@
  */
 
 import {
-  FILES_SCOPE, checkFiles, hasScope, personRule, slackUpload, teamsAttachments,
+  FILES_SCOPE, checkFiles, hasScope, personRule, slackUnsure, slackUpload, teamsAttachments,
 } from './attach.js';
 import {
   CHANNEL_PEOPLE, kept, keptAccounts, placeArgs,
@@ -23,7 +23,7 @@ import { getIdentity, isStaffDomain } from './lookup.js';
 import { threadExperts } from './expertise.js';
 import { suggestMentions } from './mention-match.js';
 import { markdownToMrkdwn } from './markdown.js';
-import { readMarkdown } from './mdast.js';
+import { commonMarkText, readMarkdown } from './mdast.js';
 import { mentionCandidates } from './profiles.js';
 import {
   inPersonalView, personalChannels, sharesByChannel, teamsOf,
@@ -622,11 +622,14 @@ export function discordMessage(body, mentions = []) {
 /**
  * The opspile Teams bot's message `text` (Markdown) and `entities`: each mention an
  * `<at>Name</at>` with its `mention` entity, by the person's Entra object id, which the Bot
- * Framework takes. A bot stays its `@Name`: Teams gives no bot what another bot writes.
+ * Framework takes. A bot stays its `@Name`: Teams gives no bot what another bot writes. It goes
+ * as extended markdown (src/teamsbot.js), which follows CommonMark and reads `$…$` as math, so
+ * each new line in a paragraph is made a line break and each `$` is escaped, to show what the
+ * inbox shows (src/mdast.js `commonMarkText`).
  */
 export function teamsBotMessage(body, mentions = []) {
   const entities = new Map();
-  const text = markMentions(body, mentions.filter((m) => m.kind !== 'bot'), (p) => {
+  const text = markMentions(commonMarkText(body), mentions.filter((m) => m.kind !== 'bot'), (p) => {
     const at = `<at>${p.name}</at>`;
     entities.set(p.id, { type: 'mention', text: at, mentioned: { id: p.id, name: p.name } });
     return at;
@@ -1362,7 +1365,8 @@ export async function post(env, me, request, inTeam, files = [], {
     if (files.length) {
       if (data.error) {
         const connect = SLACK_RECONNECT.includes(data.error) ? account : undefined;
-        return json({ error: `Slack: ${data.error}`, connect }, 502);
+        // An answer that says nothing: the files may be in the thread (src/postkeys.js).
+        return json({ error: `Slack: ${data.error}`, connect, unknown: data.unknown }, 502);
       }
       // Slack names the files, not the message, which arrives through the events.
       return json({
@@ -1372,7 +1376,10 @@ export async function post(env, me, request, inTeam, files = [], {
     if (!data.ok) {
       const reconnect = SLACK_RECONNECT.includes(data.error);
       return json({
-        error: `Slack: ${data.error || data.status}`, connect: reconnect ? account : undefined,
+        error: `Slack: ${data.error || data.status}`,
+        connect: reconnect ? account : undefined,
+        // Slack failing on its side: nobody can say whether it took the post (`slackUnsure`).
+        unknown: slackUnsure(data) || undefined,
       }, 502);
     }
     return json({

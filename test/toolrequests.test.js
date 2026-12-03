@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
-import { toolsFor } from '../src/agent/agenttools.js';
+import { nextTools, toolGrantsFor, toolsFor } from '../src/agent/agenttools.js';
 import { serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
 import { requestableFor, requestableText, requestTool } from '../src/agent/toolrequest.js';
 import { MAX_OPEN, toolRequestOf } from '../src/toolrequests.js';
@@ -163,7 +163,7 @@ describe('what an agent may ask for', () => {
     assert.deepEqual([request.kind, request.name, request.title], ['server', '2', 'MCP server logs']);
     assert.deepEqual(e.notified.map((n) => n.type), ['sidebar']);
     const again = await ask(e, { tool: 'mcp:2' });
-    assert.match(again.error, new RegExp(`Request ${request.id} asks for MCP server logs already`));
+    assert.match(again.error, new RegExp(`Tool request ${request.id} for MCP server logs waits for a person already`));
     for (const tool of ['post_message', 'extraction_rules', 'mcp:global:fluffyjaws']) {
       // eslint-disable-next-line no-await-in-loop
       assert.ok((await ask(e, { tool })).request);
@@ -175,6 +175,30 @@ describe('what an agent may ask for', () => {
     e.DB.sqlite.exec(`INSERT INTO mcp_servers (id, scope, slug, name, url, enabled, updated_at)
       VALUES (5, 'org', 'acme', 'erp', 'https://erp.example/mcp', 0, 't')`);
     assert.match((await ask(e, { tool: 'mcp:5' })).error, new RegExp(`${MAX_OPEN} of your tool requests wait`));
+  });
+
+  // docs/models/ToolGrantBrokenDuplicate.cfg: two request_tool calls of one codemode script
+  // (nested calls run as they are made) both found none open, and both inserted.
+  it('asks once for a tool when two calls ask for it at once', async () => {
+    const { env: e } = bound(env());
+    const args = { tool: 'extraction_rules', reason: 'Ada asked for the rules of this channel.' };
+    const [one, two] = await quiet(() => Promise.all([
+      requestTool(ctxOf(e), args),
+      requestTool(ctxOf(e), args),
+    ]));
+    const rows = e.DB.sqlite.prepare('SELECT id FROM tool_requests').all();
+    assert.equal(rows.length, 1);
+    const [asked, told] = one.request && !one.error ? [one, two] : [two, one];
+    assert.equal(asked.request.id, rows[0].id);
+    assert.match(told.error, new RegExp(`Tool request ${rows[0].id} for Extraction rules waits for a person already`));
+    assert.equal(told.request.id, rows[0].id);
+
+    // So a person who ends the grant ends it: no second one keeps the tool.
+    const body = { thread: THREAD, id: rows[0].id };
+    await call(e, ADA, '/api/agent/tools/grant', body);
+    assert.deepEqual(await toolsFor(e, TARGET), ['extraction_rules']);
+    await call(e, ADA, '/api/agent/tools/revoke', body);
+    assert.deepEqual(await toolsFor(e, TARGET), []);
   });
 });
 
@@ -267,5 +291,37 @@ describe('a person decides on a tool request', () => {
       shown.map((x) => [x.id, x.status]).sort(),
       [[a.id, 'denied'], [b.id, 'revoked']].sort(),
     );
+  });
+
+  // docs/models/ToolGrant.tla: the agent's read of its tools before an input.
+  it('is not kept by an agent whose read of its tools failed, as its switches are', async () => {
+    const { env: e } = bound(env());
+    e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by,
+      changed_at) VALUES ('label', 'team', 'helix', 1, 'Ada', '2026-10-21T10:00:00Z')`);
+    const { request } = await ask(e, { tool: 'extraction_rules' });
+    await call(e, ADA, '/api/agent/tools/grant', { thread: THREAD, id: request.id });
+    const before = await toolGrantsFor(e, TARGET);
+    assert.deepEqual(before, { tools: ['extraction_rules', 'label'], granted: ['extraction_rules'] });
+
+    // Revoked, and D1 is overloaded as the next input reads them: the switch stays, the grant
+    // does not.
+    await call(e, ADA, '/api/agent/tools/revoke', { thread: THREAD, id: request.id });
+    const overloaded = {
+      ...e,
+      DB: {
+        prepare: () => {
+          throw new Error('D1 DB is overloaded');
+        },
+      },
+    };
+    const failed = await nextTools(overloaded, async () => TARGET, before);
+    assert.deepEqual([failed.tools, failed.granted, failed.error.message], [['label'], [], 'D1 DB is overloaded']);
+    const lost = await nextTools(e, async () => {
+      throw new Error('D1 DB is overloaded');
+    }, before);
+    assert.deepEqual([lost.tools, lost.target], [['label'], null]);
+    // Read as it should be, it is what toolGrantsFor answers.
+    const read = await nextTools(e, async () => TARGET, failed);
+    assert.deepEqual([read.tools, read.granted, read.error, read.target], [['label'], [], null, TARGET]);
   });
 });

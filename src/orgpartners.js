@@ -18,8 +18,8 @@ import {
 import { orgDomain } from './favicons.js';
 import { json } from './http.js';
 import { CLEF, threadMessages } from './label.js';
-import { facts as orgFacts } from './orgmerge.js';
-import { partnerDomainLookup } from './partners.js';
+import { facts as orgFacts, mailDomains } from './orgmerge.js';
+import { partnerDomainLookup, partnerDomains, withoutPartners } from './partners.js';
 import {
   clefRequests, dateOf, latestActive, openRequestsByPair, pairRequests, requestFor, SETTLES,
   settleRequests,
@@ -2041,12 +2041,15 @@ export async function decidePartner(env, me, body, what) {
       ? ', since = COALESCE(excluded.since, org_partners.since), until = NULL, ended_by = NULL, ended_at = NULL'
       : ', since = NULL, until = NULL, ended_by = NULL, ended_at = NULL';
   }
-  await env.DB.prepare(`INSERT INTO org_partners (customer, partner, ${set}_by, ${set}_at, since)
+  const decision = env.DB.prepare(`INSERT INTO org_partners (customer, partner, ${set}_by, ${set}_at, since)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT (customer, partner) DO UPDATE SET ${set}_by = excluded.${set}_by,
       ${set}_at = excluded.${set}_at${clear}, merged_from = NULL, merged_new = NULL`)
-    .bind(customer, partner, by, at, since).run();
-  if (!body.undo) {
-    await settleRequests(env, by, customer, partner, SETTLES[what], what === 'confirm' ? 'confirmed' : 'dismissed');
+    .bind(customer, partner, by, at, since);
+  if (body.undo) {
+    await decision.run();
+  } else {
+    // With the requests it settles, in one batch.
+    await settleRequests(env, by, customer, partner, SETTLES[what], what === 'confirm' ? 'confirmed' : 'dismissed', decision);
   }
   const row = await env.DB.prepare('SELECT * FROM org_partners WHERE customer = ? AND partner = ?')
     .bind(customer, partner).first();
@@ -2085,15 +2088,15 @@ export async function endPartner(env, me, body) {
     await env.DB.prepare(`UPDATE org_partners SET until = NULL, ended_by = NULL, ended_at = NULL
       WHERE customer = ? AND partner = ?`).bind(customer, partner).run();
   } else {
-    await env.DB.prepare(`INSERT INTO org_partners (customer, partner, confirmed_by, confirmed_at,
+    const decision = env.DB.prepare(`INSERT INTO org_partners (customer, partner, confirmed_by, confirmed_at,
         until, ended_by, ended_at) VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?4)
       ON CONFLICT (customer, partner) DO UPDATE SET
         confirmed_by = COALESCE(org_partners.confirmed_by, excluded.confirmed_by),
         confirmed_at = COALESCE(org_partners.confirmed_at, excluded.confirmed_at),
         dismissed_by = NULL, dismissed_at = NULL, until = excluded.until,
         ended_by = excluded.ended_by, ended_at = excluded.ended_at, merged_from = NULL, merged_new = NULL`)
-      .bind(customer, partner, by, at, until).run();
-    await settleRequests(env, by, customer, partner, SETTLES.end, 'ended');
+      .bind(customer, partner, by, at, until);
+    await settleRequests(env, by, customer, partner, SETTLES.end, 'ended', decision);
   }
   const row = await env.DB.prepare('SELECT * FROM org_partners WHERE customer = ? AND partner = ?')
     .bind(customer, partner).first();
@@ -2158,6 +2161,52 @@ export async function partnersOf(env, customer) {
 /** The customers `partner` works for, confirmed or likely (see `linked`). */
 export async function customersOf(env, partner) {
   return linked(env, partner, 'partner');
+}
+
+/**
+ * The partners the admin team confirmed for each customer, of now and former ones (a former
+ * partner's people are no more the customer's): `Map<customer, Set<partner>>`, of `customers`
+ * (slugs) only when given; merged orgs left out. Their people's mail domains are not the
+ * customer's usual one (`orgMailDomains`).
+ */
+export async function confirmedPairs(env, customers = null) {
+  const only = customers ? [...new Set(customers.filter(Boolean))] : null;
+  const out = new Map();
+  if (only && !only.length) {
+    return out;
+  }
+  const where = only ? 'AND customer IN (SELECT value FROM json_each(?1))' : '';
+  const list = await rows(env, `SELECT customer, partner FROM org_partners
+    WHERE confirmed_at IS NOT NULL AND dismissed_at IS NULL
+      AND partner NOT IN (SELECT slug FROM org_merges) ${where}`, ...(only ? [JSON.stringify(only)] : []));
+  for (const r of list) {
+    if (!out.has(r.customer)) {
+      out.set(r.customer, new Set());
+    }
+    out.get(r.customer).add(r.partner);
+  }
+  return out;
+}
+
+/**
+ * The mail domains of the people outside Adobe who post in each org's threads (all orgs', or
+ * `slug`'s), most people first, as src/orgmerge.js `mailDomains`, without those of the org's
+ * confirmed partners (src/partners.js `withoutPartners`): `Map<org, [domain]>`, whose first is the
+ * org's usual mail domain, the favicon it is shown with when it has no icon.
+ */
+export async function orgMailDomains(env, slug = null) {
+  const [domains, confirmed] = await Promise.all([
+    mailDomains(env, slug),
+    confirmedPairs(env, slug ? [slug] : null),
+  ]);
+  if (!confirmed.size) {
+    return domains;
+  }
+  const partners = await partnerDomains(env);
+  for (const [org, list] of domains) {
+    domains.set(org, withoutPartners(list, partners, confirmed.get(org)));
+  }
+  return domains;
 }
 
 /**

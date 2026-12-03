@@ -159,7 +159,10 @@ export const AGENT = { id: 900, name: 'opspile agent' };
 
 /**
  * The knowledge base's sidebar (ui/kbchat.js) of kb-team-platform, as GET /api/kb/chat answers:
- * a conversation of yours, the agent's answer with what it changed, and an earlier one.
+ * a conversation of yours, the agent's answer with what it changed, and an earlier one; and of
+ * kb-org-acme, a customer's icon that showed a partner's logo, which its agent set right
+ * (`customer_icon`, src/agent/tools.js; the icon file is in dev-ui-kb.mjs). New there shows what
+ * a customer's agent offers, "correct the record" among it.
  */
 export function kbChats(now = Date.now()) {
   const at = (minutes) => new Date(now - minutes * 60 * 1000).toISOString();
@@ -218,6 +221,29 @@ export function kbChats(now = Date.now()) {
             reply_to: 'sb_00000000-0000-4000-8000-000000000002',
             at: at(60 * 26 - 2),
             body: 'Lena Berg: her profile (`contacts/lena-berg.md`) lists forms, and she answered 9 of the 12 forms threads this quarter.',
+          },
+        ],
+      },
+    ],
+    'kb-org-acme': [
+      {
+        chat: 'kc_00000000-0000-4000-8000-000000000003',
+        messages: [
+          {
+            id: 'sb_00000000-0000-4000-8000-000000000003',
+            role: 'person',
+            state: 'done',
+            reply_to: null,
+            at: at(30),
+            body: 'ACME shows up with the wrong logo: that is their agency\'s, not theirs. Can you fix it?',
+          },
+          {
+            id: 'sb_00000000-0000-4000-8000-000000000003:answer',
+            role: 'agent',
+            state: 'done',
+            reply_to: 'sb_00000000-0000-4000-8000-000000000003',
+            at: at(27),
+            body: 'It had no icon of its own, so the inbox showed the favicon of **agency.example**, the domain most of the people in its channels write from: the agency\'s, whose people post there most.\n\nI looked for ACME\'s own: the favicon of `acme.example`, which Clef says is theirs (94%), and set it as their icon. It is `icon.png` in this knowledge base now, and the inbox shows it wherever it shows ACME.',
           },
         ],
       },
@@ -1396,6 +1422,9 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       messages: [
         ['sam', 130, 'Could someone approve the redirect change? urn:aem:sites stays as it is.'],
         ['dana', 125, 'LGTM :approved: and :completed:'],
+        // Mentions of people who did not post here show cards of local keys
+        // (`local:person:…`), which the workspace's `:person:` emoji must leave alone.
+        ['sam', 120, '@Noor Haddad @Mateo Ruiz can you check the rest? :person:'],
       ],
       reads: { dana: 'latest' },
       label: {
