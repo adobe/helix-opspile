@@ -929,8 +929,9 @@ agent did not take it, so an answer is only ever kept for a message the thread h
 selects it). The answer's id is the message's with `:answer`: a turn kept twice writes one answer, a
 failed one is replaced by the next attempt's, and a finished one by nothing. It is never dated
 before its message. Whether a turn is the sidebar's is not stored: it is read from the turn's input
-(`turnSidebar`), at every `post_message`, `add_reaction` and `request_membership`, which refuse
-while it is, and when the transcript cannot be read. A delivery follows a pending sidebar message
+(`turnSidebar`), at every `post_message` and `add_reaction`, which refuse while it is, and when the
+transcript cannot be read, and at `request_membership`, which then files for the sidebar message's
+author only, and for nobody when it cannot say which message that is. A delivery follows a pending sidebar message
 instead of steering into it (`whenBusy`), so no other input becomes its turn's; one that did anyway
 ends it as failed (`sidebarTurns`). Answers are kept from every sidebar turn of the transcript, each
 once per state and text (`sidebar-kept` in the agent's storage, written after them, and only when it changed), so a turn

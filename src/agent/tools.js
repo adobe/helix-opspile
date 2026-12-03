@@ -33,7 +33,9 @@ import { QUESTIONS, TECH_MIN, threadMessages } from '../label.js';
 import { entryMessages, formatMessage, screen } from './deliver.js';
 import { MAX_IMAGE_BYTES, readThreadFile } from './files.js';
 import { MAX_RAW, readRawMessage } from './rawmessage.js';
-import { platformsOf, readScope, toolsFor } from './agenttools.js';
+import {
+  platformsOf, readScope, switchedOn, toolsFor, toolSwitches,
+} from './agenttools.js';
 import { requestBash } from './bashrequest.js';
 import { requestScript, SCRIPT_GUIDE } from './scriptrequest.js';
 import { SCRIPT_TOOL_NAMES } from '../scripttools.js';
@@ -1806,12 +1808,14 @@ const MEMBERSHIP = {
   slack: 'On Slack it is posted in #general for AEM Ops Automation, which threads a confirmation per person under it: the person who asked confirms it if they are a member of the workspace, an admin otherwise. It handles guests of the workspace. For addresses with no Slack account yet, it offers to send them guest invitations to this channel, for an admin or a full member of the channel to click, when its invite rules allow it, and says why not otherwise. The people in your thread do not see #general: what the bot answered reaches them only through you.',
 };
 
-const MEMBERSHIP_GUIDE = `The team turned on request_membership for this channel: you may ask the admins to add people to this channel (on Teams: its team), or remove them, when someone in your thread asks for it. Nobody is added until it is approved.
-- Only for a request someone wrote in the thread, for this channel, naming each person: by the email address written there (\`emails\`), or by mentioning them (@) on the platform, whose user id you are told below the message when they are not in the channel (\`users\`; the request checks that the message mentions them). Ask for an address only when neither is there. Never guess an address, and never add or remove someone nobody asked for.
+const MEMBERSHIP_GUIDE = `The team turned on request_membership for this channel: you may ask the admins to add people to this channel (on Teams: its team), or remove them, when someone in your thread asks for it, or to another channel as below. Nobody is added until it is approved.
+- Only for a request someone wrote in the thread (or the sidebar), naming each person: by the email address written there (\`emails\`), or by mentioning them (@) on the platform, whose user id you are told below the message when they are not in the channel (\`users\`; the request checks that the message mentions them). Ask for an address only when neither is there. Never guess an address, and never add or remove someone nobody asked for.
 - Give the message that asked (\`message\`, its id as your thread shows it): the request names its author.
+- While you answer a sidebar message, its author may ask too, for themselves or someone they name by address: leave \`message\` out, and the request names them. The bot still answers in the channel (on Slack: the post in #general), never in the sidebar.
+- Another channel: when someone at Adobe asks to be added to another channel (or someone else to be), such as the customer's own channel a colleague links, give it as \`channel\`: a link to the thread there they want to answer in (admin-bot answers in it), or its id from find_channels (admin-bot answers in the channel, as a new post). Only a channel you can read (find_channels, read_any_thread), and only where its own team turned request_membership on; a customer never asks for another channel.
 - First check that it has not been asked already: admin-bot's "Invitation request submitted" (Teams), an AEM Ops Automation thread in #general (Slack), or a colleague handling it. Do not ask twice. A colleague who says they will add someone has not yet: once nothing shows it done (find_member) by the next working day, file the request yourself and say so in your note.
 - The request waits for approval: never tell anyone that the person was added before the bot says so.
-- In your reply in the thread, tell the person who asked what you requested and what it waits for now (an admin's approval, a colleague's click, an invitation email to accept), in plain words.
+- In your reply in the thread (in the sidebar: your answer), tell the person who asked what you requested and what it waits for now (an admin's approval, a colleague's click, an invitation email to accept), in plain words.
 - Say in your note for the team what you requested, for whom, and what the bot answered.`;
 
 const RESOLVING = `The team turned on resolve_thread for this channel: you may mark your thread resolved in the inbox, which the team sorts and filters by. Resolve it when its issue or request is settled: the customer confirmed that the fix works or the answer helped, or said nothing more is needed; or when someone asks you to in the sidebar.
@@ -2240,25 +2244,39 @@ export function agentToolsExtension(ctx, tools) {
     }));
     list.push(defineTool({
       name: 'request_membership',
-      description: `Ask the admins, through the platform's admin bot, to add people to your thread's channel (Teams: its team) or remove them, because someone in the thread asked for it. At most ${MAX_PEOPLE} people; it waits for approval.`,
+      description: `Ask the admins, through the platform's admin bot, to add people to your thread's channel (Teams: its team) or remove them, because someone in the thread asked for it, or the author of the sidebar message you answer. With \`channel\`, to another channel you can read instead (from find_channels, or a link to one of its threads), for someone at Adobe. At most ${MAX_PEOPLE} people; it waits for approval.`,
       parameters: Type.Object({
         action: Type.Union([Type.Literal('add'), Type.Literal('remove')]),
-        emails: Type.Optional(Type.Array(Type.String(), { description: 'Each person\'s email address, as the thread gives it' })),
-        users: Type.Optional(Type.Array(Type.String(), { description: 'The user id of each person the message that asked mentions (@) on the platform, as you were told it ("user id …"), for those whose address it does not give' })),
-        message: Type.String({ description: 'The id of the message that asked for it, as read_thread shows it after the word "message" (a link to it works too)' }),
+        emails: Type.Optional(Type.Array(Type.String(), { description: 'Each person\'s email address, as the thread or the sidebar gives it' })),
+        users: Type.Optional(Type.Array(Type.String(), { description: 'The user id of each person the message that asked mentions (@) on the platform, as you were told it ("user id …"), for those whose address it does not give. Not in the sidebar' })),
+        message: Type.Optional(Type.String({ description: 'The id of the message that asked for it, as read_thread shows it after the word "message" (a link to it works too). Leave it out while you answer a sidebar message: its author asked' })),
+        channel: Type.Optional(Type.String({ description: 'Another channel to ask for, instead of yours: a thread key or a link to one of its messages (admin-bot answers there), or a channel id from find_channels or a link to the channel. Only one you can read, whose team turned request_membership on too' })),
       }),
       executionMode: 'sequential',
       async execute(args) {
-        // The admin bots answer in the channel, and on Slack the request is posted in #general.
-        if (await inSidebar(ctx)) {
-          return fail(SIDEBAR_REFUSED);
-        }
         const t = await ctx.target();
         // Asked again each time: the tools an agent has are only as new as its latest message.
-        if (!(await toolsFor(env, t)).includes('membership')) {
+        const has = await toolsFor(env, t);
+        if (!has.includes('membership')) {
           return fail('request_membership is not available in this channel (any more).');
         }
-        const r = await requestMembership(env, t, args);
+        // In the sidebar, its author asks: the bot answers in the channel the people go to (on
+        // Slack in #general), as it would if they had asked it themselves.
+        let sidebar = null;
+        if (await inSidebar(ctx)) {
+          const id = ctx.sidebarMessage ? await ctx.sidebarMessage() : null;
+          sidebar = await sidebarAuthor(env, t.key, id);
+          if (!sidebar) {
+            return fail('Only a person on the team can ask for this in the sidebar: nothing was requested.');
+          }
+        }
+        const r = await requestMembership(env, t, args, {
+          sidebar,
+          reach: readScope(has, t),
+          open: async (p) => switchedOn((await toolSwitches(env, {
+            team: p.team, channelId: p.channel_id,
+          })).get('membership')),
+        });
         if (r.error && r.ts) {
           return fail(`The request was posted in #general (message ${r.ts}), but ${r.error}. Do not post it again: say so in your note, for a person to handle.`);
         }
@@ -2266,7 +2284,7 @@ export function agentToolsExtension(ctx, tools) {
           return fail(`Nothing was requested${r.unknown ? ', as far as is known' : ''}: ${r.error}`);
         }
         console.log(JSON.stringify({
-          route: 'agent', action: 'membership', platform: r.platform, team: t.team,
+          route: 'agent', action: 'membership', platform: r.platform, team: t.team, where: r.where, sidebar: r.sidebar,
         }));
         return text(requestedNote(r));
       },

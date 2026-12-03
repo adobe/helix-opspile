@@ -49,9 +49,11 @@ import { searchProblem } from './websearch.js';
  *   customer (src/agent/history.js), finds a customer's channels and lists their threads
  *   (src/agent/channelfind.js). Where it is on, it stands for `org_threads`.
  * - `membership`: the agent asks the platform's admin bot to add people to the thread's channel,
- *   or remove them, where someone asked for it in the thread (src/agent/membership.js): on Teams
- *   admin-bot (teams-admin-agent), on Slack AEM Ops Automation (the slack-automation relay), each
- *   through a service binding. The admins approve, as when a person asks the bot.
+ *   or remove them, where someone asked for it in the thread or the sidebar
+ *   (src/agent/membership.js): on Teams admin-bot (teams-admin-agent), on Slack AEM Ops
+ *   Automation (the slack-automation relay), each through a service binding. The admins
+ *   approve, as when a person asks the bot. Someone at Adobe may ask for another channel the
+ *   agent reads, where it is on there too.
  * - `web_search`: the agent searches the public web, through Microsoft Web IQ, or Cloudflare's
  *   Web Search API and AI Gateway (src/agent/websearch.js), for pages it has no address for;
  *   it reads them on its computer (playwright-cli, curl). On for every team
@@ -162,7 +164,9 @@ export const AGENT_TOOLS = [
       + ' Automation in #general on Slack',
     note: 'Nobody is added until it is approved: on Teams by the admins, in their Slack channel;'
       + ' on Slack by the person who asked, if they are a member there, or an admin. Each request'
-      + ' names the person who asked, and says the opspile agent sent it.',
+      + ' names the person who asked, and says the opspile agent sent it. Where it is on, an agent'
+      + ' that reads this channel from another (org_threads, any_thread) may ask for it too, for'
+      + ' someone at Adobe.',
     platforms: ['slack', 'teams'],
     needs: membershipOn,
   },

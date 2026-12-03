@@ -558,9 +558,11 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   anyone itself nor lets the agent: on Teams admin-bot (teams-admin-agent), whose admins approve
   in their Slack channel; on Slack AEM Ops Automation (the slack-automation relay), which the
   agent's post in #general mentions, and whose confirmations the person who asked (a member) or
-  an admin clicks. Each bot ignores what other bots post, so opspile reaches both through
-  service bindings (`TEAMS_ADMIN_WORKER`, `SLACK_AUTOMATION_WORKER`); deploy those Workers with
-  their `MembershipRequests` entrypoint first. A platform whose bot is not bound does not get it.
+  an admin clicks. Someone at Adobe may ask, in the thread or in the sidebar, for another channel
+  the agent can read (`org_threads`, `any_thread`), such as the customer's own Teams team, when
+  that channel's team turned `membership` on too. Each bot ignores what other bots post, so
+  opspile reaches both through service bindings (`TEAMS_ADMIN_WORKER`, `SLACK_AUTOMATION_WORKER`);
+  deploy those Workers with their `MembershipRequests` entrypoint first. A platform whose bot is not bound does not get it.
 - **`web_search`**: the agent searches the public web (`web_search`): titles, addresses and
   descriptions (on Web IQ, the passages that answer the query) of up to 10 pages, which it
   reads on its computer (`playwright-cli` in an image with the browser, or curl). On for every team (migration 0077) and
