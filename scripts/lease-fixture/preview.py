@@ -57,6 +57,14 @@ with tempfile.TemporaryDirectory() as profile:
 
         call(element("[data-lease-thread]") + "/click", {})
         element('dialog [data-act="enroll"]')
+        # The controls can be ready while the entering dialog is still transparent.
+        call(session + "/execute/async", {"args": [], "script": """
+            const done = arguments[0];
+            requestAnimationFrame(async () => {
+              const dialog = document.querySelector('dialog[aria-labelledby="lease-title"]');
+              await Promise.allSettled(dialog.getAnimations().map(a => a.finished));
+              requestAnimationFrame(() => done(true));
+            });"""})
         image = call(element('dialog[aria-labelledby="lease-title"]') + "/screenshot")["value"]
         Path(sys.argv[1]).write_bytes(base64.b64decode(image))
     finally:
