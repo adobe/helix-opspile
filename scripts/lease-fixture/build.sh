@@ -19,7 +19,7 @@ done
 npm install --prefix "$work" --no-save --ignore-scripts --omit=optional --no-audit --no-fund \
   "$native" "$platform"
 slicc="$work/node_modules/.bin/slicc"
-"$slicc" lease listen --help | grep -F 'slicc lease listen --endpoint'
+"$slicc" lease listen --help 2>&1 | grep -F 'slicc lease listen --endpoint'
 # 1.82.1 requires the operator's terminal before connecting or processing trust decisions.
 if "$slicc" lease listen --endpoint https://inbox.example/fixture --thread fixture \
     </dev/null >"$work/noninteractive" 2>&1; then
