@@ -130,16 +130,18 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
     native.send('connect');
     return native;
   };
-  const ready = async (thread) => {
+  const waitPhase = async (thread, phase) => {
     const end = Date.now() + 5000;
+    let last;
     while (Date.now() < end) {
-      // Real RPC round trips; the native grant and host ready record cross in flight.
+      // Native ready/close and the Worker's notification cross in flight.
       // eslint-disable-next-line no-await-in-loop
-      if ((await session(thread, 'status')).phase === 'active') {
+      last = (await session(thread, 'status')).phase;
+      if (last === phase) {
         return;
       }
     }
-    assert.fail('grant did not arrive');
+    assert.fail(`expected ${phase}, last phase ${last}`);
   };
   for (const thread of ['a', 'b']) {
     // eslint-disable-next-line no-await-in-loop
@@ -155,7 +157,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   refused(await act('a', a.handle, 'snapshot'), /E_PENDING/);
   native.send('issue fixture');
   const grant = await native.see('grant'); // native asserts exactly 600s from issuance
-  await ready('a');
+  await waitPhase('a', 'active');
   assert.equal((await session('b', 'status')).phase, 'none');
   refused(await act('b', a.handle, 'snapshot'));
   const b = await start('b');
@@ -173,6 +175,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   assert.deepEqual(await native.see('registry'), [grant]);
   native.send('revoke');
   await native.see('ended');
+  await waitPhase('a', 'none');
   refused(await act('a', a.handle, 'snapshot'));
   // Independent enrollments, with the same target workerd and real signed requester. No PTY.
   /* eslint-disable no-await-in-loop */

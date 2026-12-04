@@ -45,7 +45,8 @@ export class ThreadLease {
 
   live(s) {
     return !!s && this.current === s && this.image() === 'slicc'
-      && this.clock() < Math.min(s.deadline, s.policy.expires);
+      && this.clock() < Math.min(s.deadline, s.policy.expires)
+      && s.requester?.job()?.phase !== 'ended';
   }
 
   /** Revalidate on ingress, on every complete guest operation and before releasing page text.
@@ -138,6 +139,9 @@ export class ThreadLease {
   async control(operator, {
     action, session, jkt, fingerprint,
   }) {
+    if (this.current && !this.live(this.current)) {
+      this.retire();
+    }
     const s = this.current;
     if (action === 'status' && !session && (!s?.requester || s.operator !== operator)) {
       return { phase: 'none' };
