@@ -89,6 +89,7 @@ import {
 } from '../src/shortcodes.js';
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
 import { resolution } from '../src/resolve.js';
+import { isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
 import { vocab } from '../src/label.js';
 import { snippet, terms } from '../src/search.js';
@@ -483,10 +484,13 @@ const mayPost = (entry) => inTeam(entry.row.team)
 /** As src/shares.js `mayWork`: and what she follows. */
 const mayWork = (entry) => mayPost(entry) || followedByMe(entry);
 /**
- * As src/shares.js `maySee`: who may work the entry (`mayWork`), admins, and whoever talked in
- * its sidebar before see it and talk to its agent; only the first work it.
+ * As src/shares.js `maySee`: every internal user (`isInternal`), whichever team the entry is filed
+ * under, so Dana (staff, on a team or, with `--no-team`, on none) opens a thread of any team from
+ * a link; who may work it (`mayWork`); and whoever talked in its sidebar before. They see it and
+ * talk to its agent, no more: a thread she may not work opens read-only (`can_work: false`), and
+ * replying, drafting and deciding on what its agent asks for are not hers there.
  */
-const maySee = (entry) => mayWork(entry) || ADMIN
+const maySee = (entry) => isInternal(adminApi.env, store.me) || mayWork(entry)
   || (store.sidebars.get(entry.row.logical_thread || entry.row.thread) || [])
     .some((m) => m.role === 'person' && m.by?.id === ME);
 /** As src/agent/stub.js `notTheirs`: a 403 that names the team the thread is filed under. */
@@ -2337,9 +2341,10 @@ async function api(req, res, url) {
   }
   if (url.pathname === '/api/thread') {
     const result = thread(url.searchParams.get('thread'));
-    // As src/api.js: where "Post messages" is on (the fixtures' `appPosting` channels).
+    // As src/api.js: where "Post messages" is on (the fixtures' `appPosting` channels), and
+    // where she may post (`mayPost`): not in a thread she may only see.
     const entry = result && store.threads.get(result.thread.thread);
-    return result ? json(res, { ...result, can_post_as_bot: Boolean(entry?.ch.appPosting) }) : json(res, { error: 'not found' }, 404);
+    return result ? json(res, { ...result, can_post_as_bot: Boolean(entry?.ch.appPosting && mayPost(entry)) }) : json(res, { error: 'not found' }, 404);
   }
   if (url.pathname === '/api/translate') {
     // As src/api.js `translation`, with a made-up model (the fixtures' TRANSLATIONS): a message
