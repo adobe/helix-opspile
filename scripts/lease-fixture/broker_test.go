@@ -1,13 +1,15 @@
 // Copyright 2026 Adobe. Licensed under the Apache License, Version 2.0.
-// Compiled ONLY as a Go test, over document.go. The real browser backend refuses the literal
-// "synthetic-document". No PTY, native installation, browser or operator decision is simulated.
+// Compiled ONLY as a Go test with document.go. No native installation, PTY or real browser.
 package main
 
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -16,35 +18,114 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/lease"
 )
 
-// Host TLS, pinned holder, request verification, grant signing, action and revoke logic are
-// native slicc's. Only its document and the decision input to this private registry are fixtures.
+func send(kind string, v any) { data, _ := json.Marshal(v); fmt.Printf("fixture:%s %s\n", kind, data) }
+
+// Native verifies the parent identity and every signed notice. Only the outer connection goes
+// to plain loopback; the identity challenge still binds the canonical HTTPS URL from staff.
 func TestSyntheticDocument(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	u, err := workerEndpoint(os.Getenv("FIXTURE_ENDPOINT"))
-	if err != nil || u.Scheme != "http" || u.Host != "127.0.0.1:18381" || !strings.HasPrefix(u.Path, "/lease/") {
+	endpoint := os.Getenv("FIXTURE_ENDPOINT")
+	u, err := workerEndpoint(endpoint)
+	if err != nil || u.Scheme != "https" || u.Host != "127.0.0.1:18381" || !strings.HasPrefix(u.Path, "/lease/") {
 		t.Fatal("not the loopback test Worker")
 	}
-	expected := os.Getenv("FIXTURE_JKT")
-	b, err := lease.New(ctx, "synthetic-document", "fixture", []string{"http://127.0.0.1:18381"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
+	u.Scheme = "http"
 	cert, pin, err := workerCertificate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	send := func(kind string, v any) { data, _ := json.Marshal(v); fmt.Printf("fixture:%s %s\n", kind, data) }
 	lines := bufio.NewScanner(os.Stdin)
 	send("pin", pin)
 	if !lines.Scan() || lines.Text() != "connect" {
 		t.Fatal("missing fixture connection")
 	}
-	conn, err := dialWorker(ctx, u, cert)
+	route := *u // dialWorker changes the scheme; keep u for later child connections.
+	conn, err := dialWorker(ctx, &route, cert)
 	if err != nil {
 		send("refused", true)
 		return
+	}
+	ch, fp, err := lease.AuthenticateRequester(ctx, conn, endpoint, pin, os.Getenv("FIXTURE_THREAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	send("identity", fp)
+	// Compare the verified identity, not just the thread ID or a certificate from the network.
+	if fp != os.Getenv("FIXTURE_FINGERPRINT") {
+		t.Fatal("different from the trusted staff view")
+	}
+	// Exercise native's saved-pin path without simulating a PTY trust decision. The first
+	// remembered public pin is seeded explicitly in this test's empty config directory.
+	r := requesterPin{"https://" + u.Host, os.Getenv("FIXTURE_THREAD"), fp, "Fixture"}
+	dir, err := trustDir()
+	if err != nil || os.MkdirAll(dir, 0700) != nil {
+		t.Fatal("fixture config unavailable")
+	}
+	mode := os.Getenv("FIXTURE_MODE")
+	if mode == "once" {
+		if _, err := readPin(r.path(dir)); !os.IsNotExist(err) {
+			t.Fatal("another thread inherited a remembered identity")
+		}
+	}
+	if mode == "seed" {
+		if err := savePin(r.path(dir), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mode == "seed" || mode == "known" || mode == "changed" {
+		if _, err := readPin(r.path(dir)); err != nil {
+			t.Fatal("expected a remembered public identity")
+		}
+		release, err := trustDecision(ctx, io.Discard, r)
+		if mode == "changed" {
+			if err == nil || !strings.Contains(err.Error(), "fingerprint CHANGED") {
+				t.Fatal("changed key not rejected")
+			}
+			if err := manageRequesterPins([]string{"forget", r.Origin, r.Thread}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readPin(r.path(dir)); !os.IsNotExist(err) {
+				t.Fatal("pin not forgotten")
+			}
+			send("forgotten", true)
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+	}
+	for {
+		id, holder, err := ch.Next()
+		if err != nil {
+			return
+		}
+		child := *u
+		child.Path += "/job/" + id
+		if os.Getenv("FIXTURE_MODE") == "wrong holder" {
+			holder = strings.Repeat("A", 43)
+		}
+		fixtureJob(t, ch.Context(), &child, cert, holder, lines)
+		if err := ch.Finished(); err != nil {
+			return
+		}
+	}
+}
+
+// The public upstream requester and native registry own TLS, scope, grant signing and expiry.
+// Only the document and the explicit decision input to this synthetic registry are fixtures.
+func fixtureJob(t *testing.T, ctx context.Context, u *url.URL, cert tls.Certificate, expected string, lines *bufio.Scanner) {
+	t.Helper()
+	b, err := lease.New(ctx, "synthetic-document", "fixture", []string{"http://127.0.0.1:18381"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	conn, err := dialWorker(ctx, u, cert)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer conn.Close()
 	pending := make(chan lease.Pending, 1)
@@ -65,6 +146,7 @@ func TestSyntheticDocument(t *testing.T) {
 			t.Fatal("missing test input")
 		}
 		switch lines.Text() {
+		case "stop in guest": // no native decision; the guest's stop ends the pending job
 		case "deny":
 			if err := b.Deny(p.Request); err != nil {
 				t.Fatal(err)

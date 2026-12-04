@@ -3903,28 +3903,30 @@ This is independent of Browser Run. A team turns on the computer and `local_brow
 these tools to one thread), and chooses the `slicc` image. That only makes a thread eligible to
 ask. Shared knowledge-base computers are never eligible. Configure `PUBLIC_ORIGIN` and the
 optional `LEASE_LIMIT` binding (README). Keep Access on all staff routes; native connects only
-to the separate `/lease/<object>/<session>` WebSocket path, outside Access. It follows no login
-redirect. Do **not** exempt any part of `/api`, or enable the dev computer shell, for this.
+to the separate `/lease/<object>/<enrollment>` WebSocket or its `/job/<id>` child. It follows no
+login redirect. Do **not** exempt any part of `/api` or enable the dev computer shell for this.
 
-1. In the thread, choose **Browser session → Enroll this thread**. The Access-authenticated
-   operator must be staff, not impersonating, and able to work (not just see) the anchor thread.
-   The operator, policy version and fresh session are held only in that one live ThreadAgent.
-2. In the sidebar, ask the agent to start its request on its computer (e.g. `slicc lease start
-   --allow https://acme.example --for 10m`). **Check session** in the dialog. Take the native
-   terminal command from this trusted view, never from a model, customer message or tool output.
-3. Run it in your own native terminal, choose the intended browser, and copy its public broker
-   fingerprint into the dialog. Pair, then CONNECT in the native terminal. Review the verified
-   holder, scope and duration there; accept only the specific request you intend. Pairing does
-   not approve a read. The five-minute enrollment window is not the approved lease duration.
-4. The agent can now navigate and read visible text in that one scope using its handle. Native
-   checks the document and expiry on each action. Opspile checks both the current thread policy
-   and whether the enrolling operator may still work the thread, both before an operation and before returning any page text. There is no access to native
-   shell, filesystem, cookies or general CDP. A different thread cannot adopt the handle.
-5. Revoke with native slicc, interrupt the native command, end it in the dialog or wait for its
-   fixed expiry. A connection or DO lost cannot resume. Fresh session, longer time or a broader
-   scope needs another enrollment and native review. Ending access cannot erase what was
-   already read: page text is ordinary tool output sent to the model, retained in transcript
-   and possibly Workspace output files; consider those readers before approving.
+1. In the thread, choose **Browser session → Enroll this thread**. Staff who may work the
+   anchor thread, not impersonating, can enroll. Only that operator can inspect, link or end
+   the enrollment. Copy the listen command from this dialog, never from chat or a tool result.
+2. Run the command with native slicc 1.82.1 in an interactive terminal (TTY); a headless
+   listener with redirected stdin cannot connect. Enter the terminal's **broker fingerprint** in the
+   dialog and choose **Link terminal**. CONNECT in the terminal. Compare its verified **requester
+   fingerprint** with the dialog. Reject, trust once, or remember it for this origin and immutable
+   thread ID. A changed fingerprint stops the connection. Investigate it; to forget an old pin
+   deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
+3. Leave the terminal waiting. Ask the agent to request the smallest necessary HTTPS scope and
+   time (e.g. `slicc lease start --allow https://acme.example --for 10m`). For **each request**,
+   review its scope and duration in the terminal before approving. Trust never approves a lease.
+4. During the grant only that job's handle may navigate and read visible text in scope. The
+   native deadline runs from approval, not the last read. Denial, expiry, stop or revoke ends
+   that job. The terminal stays linked; even an identical second request needs fresh approval.
+5. End enrollment in the dialog or disconnect the terminal to withdraw the connection and job.
+   A new enrollment after disconnect or eviction can authenticate the same thread identity,
+   but cannot restore a grant. The signing identity alone lives in private DO KV, not the
+   Workspace. Reassignment rotates it on the next enrollment. No native shell, filesystem,
+   cookies or general CDP are exposed. Revocation does not recall text already delivered to the
+   model, transcript or saved tool output.
 
 **The computer's shell** is GNU bash and real programs on the
 [SLICC kernel](https://github.com/ai-ecoverse/slicc-kernel) (`src/agent/kernel.js`). It

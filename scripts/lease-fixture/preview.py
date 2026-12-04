@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory() as profile:
             return session + "/element/" + next(iter(found.values()))
 
         call(element("[data-lease-thread]") + "/click", {})
-        element('dialog [data-act="enroll"]')
+        call(element('dialog [data-act="enroll"]') + "/click", {})
+        element('dialog [data-act="link"]')
         # The controls can be ready while the entering dialog is still transparent.
         call(session + "/execute/async", {"args": [], "script": """
             const done = arguments[0];

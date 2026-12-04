@@ -412,6 +412,7 @@ dialog.confirm { max-width: min(calc(var(--spectrum-spacing-100) * 70), 92vw); b
   border-radius: var(--spectrum-corner-radius-800); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); box-shadow: 0 var(--spectrum-spacing-200) var(--spectrum-spacing-600) var(--spectrum-transparent-black-500); }
 dialog.confirm::backdrop { background: rgb(var(--spectrum-black-rgb), var(--spectrum-overlay-opacity)); }
 dialog.confirm p { margin: 0 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-100)); }
+dialog.confirm .lease-review code { overflow-wrap: anywhere; }
 dialog.confirm .bubble { max-height: 40vh; overflow: auto; }
 dialog.confirm .apply { display: flex; justify-content: flex-end; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-200); }
 dialog.confirm .send { border-radius: var(--spectrum-corner-radius-100); padding: var(--spectrum-spacing-75) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); background: var(--me); color: var(--spectrum-white); border: 0; }

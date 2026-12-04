@@ -60,9 +60,9 @@ export async function staffLease(env, me, body, working) {
     return json({ error: 'Staff only.' }, 403);
   }
   const {
-    thread, action, session, jkt, fingerprint,
+    thread, action, session, fingerprint,
   } = body || {};
-  if (!['enroll', 'status', 'pair', 'end'].includes(action) || typeof thread !== 'string'
+  if (!['enroll', 'status', 'link', 'end'].includes(action) || typeof thread !== 'string'
     || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
     return json({ error: 'Expected a thread and a browser session action.' }, 400);
   }
@@ -85,7 +85,7 @@ export async function staffLease(env, me, body, working) {
   }
   const agent = await agentStub(env, thread);
   const { status, ...result } = await agent.staffLease(me.id, {
-    action, session, jkt, fingerprint, version: policy.version,
+    action, session, fingerprint, version: policy.version,
   });
   const res = json(result, status || 200);
   res.headers.set('cache-control', 'no-store');

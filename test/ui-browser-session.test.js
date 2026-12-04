@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { SCRIPTS } from './ui.js';
 
-it('the operator dialog enrolls, pairs the displayed holder, ends, and refuses incomplete review', async () => {
+it('the operator links before any request and compares the host identity, not a guest command', async () => {
   const code = SCRIPTS['inbox.js'];
   const start = code.indexOf('async function browserSession(thread)');
   const end = code.indexOf('const nearBottom', start);
@@ -39,31 +39,31 @@ it('the operator dialog enrolls, pairs the displayed holder, ends, and refuses i
   await open('thread A');
   assert.match(box.innerHTML, /Enroll this thread/);
   const click = (act) => box.onclick({ target: { dataset: { act } } });
-  data = { session: 'one', phase: 'enrolled' };
-  await click('enroll');
-  assert.match(box.innerHTML, /End session/);
   data = {
-    session: 'one',
-    phase: 'pending',
-    jkt: 'holder',
-    command: 'fixture review',
-    scope: { url: 'https://acme.example' },
-    ttlSeconds: 600,
+    session: 'one', phase: 'enrolled', command: 'fixture listen', fingerprint: 'fixture identity',
   };
-  await click('status');
-  assert.match(box.innerHTML, /fixture review/);
-  await click('pair');
+  await click('enroll');
+  assert.match(box.innerHTML, /fixture listen/);
+  assert.match(box.innerHTML, /fixture identity/);
+  data = { ...data, pinned: true, phase: 'connecting' };
+  await click('link');
   assert.deepEqual(sent.at(-1), {
-    thread: 'thread A',
-    action: 'pair',
-    session: 'one',
-    fingerprint: 'public pin',
-    jkt: 'holder',
+    thread: 'thread A', action: 'link', session: 'one', fingerprint: 'public pin',
   });
-  delete data.scope;
+  assert.match(box.innerHTML, /reject it/);
+  assert.doesNotMatch(box.innerHTML, /data-act="link"/);
+  data.phase = 'waiting';
   await click('status');
-  assert.match(label.textContent, /Incomplete/);
-  assert.doesNotMatch(box.innerHTML, /data-act="pair"/);
+  assert.match(label.textContent, /Every request/);
+  data.phase = 'pending';
+  data.scope = { url: 'https://acme.example' };
+  data.ttlSeconds = 600;
+  await click('status');
+  assert.ok(box.innerHTML.includes('https://acme.example for 600'));
+  delete data.fingerprint;
+  await click('status');
+  assert.match(label.textContent, /identity unavailable/);
+  assert.doesNotMatch(box.innerHTML, /data-act="link"/);
   data = { phase: 'ended' };
   await click('end');
   assert.equal(sent.at(-1).session, 'one');
