@@ -11,6 +11,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { leasePolicy } from '../src/agent/leasepolicy.js';
 import { staffLease } from '../src/agent/stub.js';
@@ -33,21 +34,20 @@ const req = (url, init) => new Request(url, {
   ...init,
 });
 
-/** Adapter at the requester's public host API, not a second wire protocol or native approval.
- * The broker fixture supplies synthetic decisions, time and text. Exercise both host gates.
+/** Emit host notifications only. No synthetic authorization, handle checks, scope checks
+ * or page text: those assertions run against the published requester in the workerd test.
  */
 function fixture(t) {
   let now = 1000000;
-  let policy = { version: 'initial', expires: Infinity };
-  let job;
   let opts;
-  const { signal } = new AbortController();
+  let job;
+  const policy = { assignment: 'assigned', version: 'initial', expires: Infinity };
   const lease = new ThreadLease({
     origin,
     id,
     clock: () => now,
     image: () => 'slicc',
-    policy: async () => policy,
+    policy: async (op) => (op === operator ? policy : null),
     create: (options) => {
       opts = options;
       job = null;
@@ -55,174 +55,93 @@ function fixture(t) {
       assert.equal(opts.once, true);
       return {
         job: () => job,
-        pair: (fingerprint, jkt) => ({ ok: fingerprint === pin && jkt === job.jkt }),
-        facades: { link: { hook: () => 'connected' } },
-        fetchBroker: () => Response.json({ fixture: true }),
+        pair: () => ({ ok: true }),
+        facades: { link: { hook: () => 'fixture link' } },
+        fetchBroker: () => new Response(),
         close: () => { job = null; },
       };
     },
   });
   t.after(() => lease.retire());
-  let session;
-  const f = {
+  return {
     lease,
     get opts() { return opts; },
-    get job() { return job; },
-    get now() { return now; },
-    get session() { return session; },
-    tick: (ms) => { now += ms; },
-    setPolicy: (p) => { policy = p; },
-    check: (stage = 'request') => opts.check(stamp, { stage, op: 'snapshot', signal }),
-    async enroll() {
-      ({ session } = await lease.enroll(operator, policy?.version));
-      assert.ok(session);
-    },
-    async start(seconds = 600) {
-      if (job) {
-        return 'E_BUSY';
-      }
-      if (!await f.check()) {
-        return 'E_DENIED';
-      }
+    tick(ms) { now += ms; },
+    enroll: () => lease.enroll(operator, policy.version),
+    status: () => lease.control(operator, { action: 'status' }),
+    check: () => opts.check(stamp, { stage: 'result', signal: AbortSignal.timeout(5000) }),
+    notify(phase) {
       job = {
-        phase: 'pending',
-        ttlSeconds: seconds,
-        jkt: crypto.randomUUID(),
-        handle: crypto.randomUUID(),
-        scope: { kind: 'origin', url: site },
-      };
-      opts.onJob(job);
-      return job.handle;
-    },
-    pair: () => lease.control(operator, {
-      session, action: 'pair', jkt: job.jkt, fingerprint: pin,
-    }),
-    approve() {
-      job = {
-        ...job, phase: 'active', grant: crypto.randomUUID(), expires: now + job.ttlSeconds * 1000,
+        phase, jkt: 'holder', scope: { url: site }, expires: now + 600000,
       };
       opts.onJob(job);
     },
-    async read(handle, url = site) {
-      if (!await f.check() || !job || job.handle !== handle) {
-        return 'E_DENIED';
-      }
-      if (job.phase !== 'active') {
-        return 'E_PENDING';
-      }
-      if (new URL(url).origin !== job.scope.url) {
-        return 'E_SCOPE';
-      }
-      return await f.check('result') ? 'Fixture page text' : 'E_DENIED';
-    },
-    end: (reason) => opts.onJob({ phase: 'ended', reason }),
   };
-  return f;
 }
 
 describe('one native browser session per eligible thread', () => {
-  it('keeps A pending until approval, fixed at ten minutes even across B stopping and two reads', async (t) => {
+  it('pairs only its own operator, session and pending holder and routes only its endpoint', async (t) => {
     const a = fixture(t);
     const b = fixture(t);
-    await a.enroll();
-    const handle = await a.start();
-    assert.equal(await a.read(handle), 'E_PENDING');
-    const review = await a.pair();
-    assert.deepEqual(review.scope, { kind: 'origin', url: site });
-    assert.equal(review.ttlSeconds, 600);
-    assert.equal(review.handle, undefined);
-    a.tick(30000);
-    a.approve();
-    const { grant, expires } = a.job;
-    assert.equal(expires, a.now + 600000);
-    await b.enroll();
-    assert.deepEqual(
-      await b.lease.control(operator, { session: b.session, action: 'status' }),
-      { session: b.session, phase: 'enrolled' },
-    );
-    assert.equal(await b.read(handle), 'E_DENIED');
-    const other = await b.start();
-    assert.notEqual(other, handle);
-    assert.notEqual(a.job.jkt, b.job.jkt);
-    assert.equal(await b.read(other), 'E_PENDING');
-    b.end('E_REVOKED');
-    assert.equal(await a.read(handle), 'Fixture page text');
-    a.tick(90000);
-    assert.equal(await a.read(handle), 'Fixture page text');
-    assert.equal(await a.start(1200), 'E_BUSY');
-    assert.equal(a.job.expires, expires);
-    assert.equal(a.job.grant, grant);
-    assert.equal(await a.read(handle, 'https://elsewhere.example'), 'E_SCOPE');
-    a.end('E_REVOKED');
-    assert.equal(await a.read(handle), 'E_DENIED');
-    await a.enroll();
-    assert.equal(await a.read(await a.start()), 'E_PENDING');
-    assert.equal(await a.read(handle), 'E_DENIED');
-  });
-
-  it('rejects wrong operator/session/holder/pin; never accepts guest pairing or restores after denial', async (t) => {
-    const a = fixture(t);
-    await a.enroll();
-    const h = await a.start();
-    const args = {
-      action: 'pair', session: a.session, jkt: a.job.jkt, fingerprint: pin,
+    const { session } = await a.enroll();
+    const other = await b.enroll();
+    assert.notEqual(session, other.session);
+    a.notify('pending');
+    const pair = {
+      action: 'pair', session, jkt: 'holder', fingerprint: pin,
     };
-    assert.equal((await a.lease.control(2, args)).status, 404);
-    assert.equal((await a.lease.control(operator, { ...args, session: 'old' })).status, 404);
-    assert.equal((await a.lease.control(operator, { ...args, jkt: 'wrong' })).status, 409);
-    assert.equal((await a.lease.control(operator, { ...args, fingerprint: 'ba'.repeat(32) })).status, 409);
+    assert.equal((await a.lease.control(2, pair)).status, 404);
+    assert.equal((await b.lease.control(operator, pair)).status, 404);
+    assert.equal((await a.lease.control(operator, { ...pair, jkt: 'wrong' })).status, 409);
+    assert.equal((await a.lease.control(operator, { ...pair, fingerprint: 'bad' })).status, 409);
     assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 403);
+    assert.ok((await a.lease.control(operator, pair)).paired);
+    assert.equal((await a.lease.upgrade(req(b.opts.endpoint))).status, 403);
+    assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 200);
+    b.lease.retire();
+    assert.equal((await a.status()).session, session);
     assert.throws(() => a.lease.open({ ...stamp, uid: 7 }), /EACCES/);
     assert.equal(a.opts.authorize({ ...stamp, users: 'report' }), false);
-    await a.pair();
-    assert.equal((await a.lease.upgrade(req(`${a.opts.endpoint}/other`))).status, 403);
-    assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 200);
-    a.end('E_DENIED');
-    assert.equal(await a.read(h), 'E_DENIED');
-    assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 403);
   });
 
-  it('checks expiry on access, not only in a timer; never slides the deadline', async (t) => {
+  it('keeps the supplied native deadline fixed and never trusts a second active notification', async (t) => {
     const a = fixture(t);
-    await a.enroll();
-    const handle = await a.start(4);
-    await a.pair();
-    a.approve();
-    a.tick(3999);
-    assert.equal(await a.read(handle), 'Fixture page text');
+    const { session } = await a.enroll();
+    assert.deepEqual(await a.status(), { phase: 'enrolled', session });
+    a.notify('pending');
+    assert.equal((await a.status()).session, session);
+    a.notify('active');
+    a.tick(599999);
+    assert.equal((await a.status()).session, session);
+    assert.equal(await a.check(), true);
     a.tick(1);
-    assert.equal(await a.read(handle), 'E_DENIED');
-    assert.equal(a.lease.current, undefined);
+    assert.equal(await a.check(), false);
+    assert.deepEqual(await a.status(), { phase: 'none' });
+    assert.notEqual((await a.enroll()).session, session);
+    a.notify('active');
+    a.notify('active');
+    assert.equal(await a.check(), false);
   });
 
-  it('returns the actual session to its operator reopening the dialog, in each phase', async (t) => {
+  it('does not release text, retire a successor, or complete a stale enrollment across an await', async (t) => {
     const a = fixture(t);
     await a.enroll();
-    const status = () => a.lease.control(operator, { action: 'status' });
-    assert.deepEqual(await status(), { session: a.session, phase: 'enrolled' });
-    await a.start();
-    assert.equal((await status()).session, a.session);
-    await a.pair();
-    a.approve();
-    assert.equal((await status()).session, a.session);
-    assert.deepEqual(await a.lease.control(2, { action: 'status' }), { phase: 'none' });
-  });
-
-  it('does not let a late policy read release text, or retire the next enrollment', async (t) => {
-    const a = fixture(t);
-    await a.enroll();
+    a.notify('active');
     const { policy } = a.lease;
-    const pending = Promise.withResolvers();
-    a.lease.policy = () => pending.promise;
-    const result = a.check('result');
+    const delay = Promise.withResolvers();
+    a.lease.policy = () => delay.promise;
+    const result = a.check();
+    a.lease.retire();
+    const stale = a.enroll();
     a.lease.retire();
     a.lease.policy = policy;
-    await a.enroll();
-    pending.resolve({ version: 'initial' });
+    const next = await a.enroll();
+    delay.resolve(await policy(operator));
     assert.equal(await result, false);
-    assert.equal(a.lease.current.session, a.session);
-    a.setPolicy(null);
-    assert.equal(await a.check('result'), false);
+    assert.equal((await stale).status, 403);
+    assert.equal((await a.status()).session, next.session);
+    a.lease.policy = async () => null;
+    assert.equal(await a.check(), false);
     assert.equal(a.lease.current, undefined);
   });
 });
@@ -262,7 +181,7 @@ describe('browser session policy and ingress', () => {
     assert.equal((await call({ ...me, readonly: true }, true)).status, 403);
     assert.equal((await call({ ...me, staff: false }, true)).status, 403);
     assert.equal((await call(me, false)).status, 404);
-    assert.equal((await policy()).tracked, false);
+    assert.equal((await policy()).assignment, null);
     env.AGENTS = {
       idFromName: (k) => k,
       get: (k) => ({
@@ -272,7 +191,7 @@ describe('browser session policy and ingress', () => {
     };
     const res = await call(me, true);
     assert.deepEqual(await res.json(), { k: 'a', op: 1, version: (await policy()).version });
-    assert.equal((await policy()).tracked, true);
+    assert.ok((await policy()).assignment);
     // Each mutation and re-read is ordered: off, back on, still a new generation.
     /* eslint-disable no-await-in-loop */
     for (const [off, on] of [
@@ -292,9 +211,28 @@ describe('browser session policy and ingress', () => {
       assert.notEqual((await policy()).version, before.version, on);
     }
     /* eslint-enable no-await-in-loop */
-    // Deleting the thread cannot leave a reusable assignment token or an orphan record.
-    sqlite.exec("DELETE FROM threads WHERE thread='a'");
-    assert.deepEqual(env.DB.rows("SELECT target FROM lease_policy_versions WHERE scope='thread'"), []);
+    // Recreating the very same anchor cannot resurrect the tracked assignment or its version.
+    const old = await policy();
+    sqlite.exec(`DELETE FROM threads WHERE thread='a';
+      INSERT INTO threads (thread, root_id, tenant, org, team, source, channel_id, path, updated_at)
+      VALUES ('a','root','tenant','acme','support','portal','one','fixture','now')`);
+    assert.equal((await policy()).assignment, null);
+    assert.equal((await call(me, true)).status, 200);
+    assert.notEqual((await policy()).assignment, old.assignment);
+    assert.notEqual((await policy()).version, old.version);
+  });
+
+  it('rechecks the enrolling operator’s current staff and work rights', async () => {
+    const env = { ...setup(), DB: d1() };
+    const { sqlite } = env.DB;
+    sqlite.exec(await readFile('scripts/lease-fixture/seed.sql', 'utf8'));
+    assert.ok(await leasePolicy(env, 'dev:a', 1));
+    assert.ok(await leasePolicy(env, 'dev:b', 1));
+    sqlite.exec('UPDATE people SET staff=0 WHERE id=1');
+    assert.equal(await leasePolicy(env, 'dev:a', 1), null);
+    sqlite.exec('UPDATE people SET staff=1 WHERE id=1; DELETE FROM team_members WHERE person=1');
+    assert.equal(await leasePolicy(env, 'dev:a', 1), null);
+    assert.ok(await leasePolicy(env, 'dev:a')); // still eligible for another operator
   });
 
   it('routes only the exact upgrade, without cookies or SDK headers; limits before dispatch', async () => {

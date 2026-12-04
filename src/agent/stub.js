@@ -73,14 +73,14 @@ export async function staffLease(env, me, body, working) {
       ? policy : null;
   };
   let policy = await allowed();
-  if (policy && !policy.tracked && action === 'enroll') {
+  if (policy && !policy.assignment && action === 'enroll') {
     // Lazily version this assignment, not this session. No per-thread writes on a deployment
     // without leases. A recreated thread starts untracked and cannot inherit the old version.
     await env.DB.prepare(`UPDATE threads SET lease_assignment = lower(hex(randomblob(16)))
       WHERE thread = ? AND lease_assignment IS NULL`).bind(thread).run();
     policy = await allowed();
   }
-  if (!policy || (action === 'enroll' && !policy.tracked)) {
+  if (!policy || (action === 'enroll' && !policy.assignment)) {
     return json({ error: 'Not found.' }, 404);
   }
   const agent = await agentStub(env, thread);

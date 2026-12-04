@@ -10,6 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
+import { entryOf } from '../drafts.js';
+import { personById } from '../inboxperson.js';
+import { mayWork } from '../shares.js';
 import { switchedOn } from './enabled.js';
 import { modelProblem } from './model.js';
 
@@ -37,7 +40,7 @@ const toolFacts = (name) => `COALESCE(
 /** The live policy of the *anchor*, from one primary D1 read. Not the DO's cached target,
  * installed tools, or a team's cached image. The version detects changes away and back.
  */
-export async function leasePolicy(env, thread) {
+export async function leasePolicy(env, thread, operator) {
   if (!thread || thread.startsWith('kb:') || !env.DB || !env.LOADER || !env.IMAGES
     || !leaseOrigin(env) || modelProblem(env)) {
     return null;
@@ -62,7 +65,14 @@ export async function leasePolicy(env, thread) {
   if (!(expires > Date.now())) {
     return null;
   }
+  if (operator !== undefined) {
+    const [me, entry] = await Promise.all([personById(env, operator), entryOf(env, thread)]);
+    if (!me?.staff || entry?.key !== thread || entry.team !== r.team
+      || !await mayWork(env, me)(entry.teams, entry)) {
+      return null;
+    }
+  }
   return {
-    team: r.team, tracked: !!r.assignment, version: JSON.stringify(r), expires,
+    team: r.team, assignment: r.assignment, version: JSON.stringify(r), expires,
   };
 }

@@ -5,6 +5,9 @@ package lease
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"os"
 	"sync"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -50,6 +53,17 @@ func (*browserSession) action(_ context.Context, t *tab, _ claims, _ *protect.Or
 		return map[string]any{}, stamp{}, nil
 	}
 	if op == "snapshot" && t.at != "" {
+		if os.Getenv("FIXTURE_MODE") == "withdraw" {
+			// Test-only pipe to the Node driver: withhold the native result until it has
+			// removed the operator in D1. No delay, network, file or production test hook.
+			fmt.Println("fixture:reading true")
+			gate := os.NewFile(3, "snapshot-gate")
+			defer gate.Close()
+			var one [1]byte
+			if _, err := io.ReadFull(gate, one[:]); err != nil || one[0] != '1' {
+				return nil, stamp{}, denied
+			}
+		}
 		return map[string]any{"text": "Synthetic document"}, stamp{}, nil
 	}
 	return nil, stamp{}, denied

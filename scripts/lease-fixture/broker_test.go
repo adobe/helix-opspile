@@ -80,7 +80,7 @@ func TestSyntheticDocument(t *testing.T) {
 				t.Fatal("wrong grant deadline")
 			}
 			send("grant", grant[0])
-			if p.TTL == 600 {
+			if p.TTL == 600 && os.Getenv("FIXTURE_MODE") != "withdraw" {
 				if !lines.Scan() || lines.Text() != "inspect" {
 					t.Fatal("missing inspection")
 				}

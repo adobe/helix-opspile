@@ -11,18 +11,16 @@
  */
 
 /** Loopback-only integration adapter, never a deployment entrypoint. Real ThreadAgent,
- * Workspace, image, guest and host. Synthetic policy/identity substitutes for staff Access/D1;
- * Node tests cover that admission separately. The public upgrade is the production router's.
+ * Workspace, requester and primary D1 policy. Only sign-in is synthetic: the staff mutation,
+ * membership and assignment checks, public upgrade and guest/result gates are production's.
  */
 import dev, { ComputerAgent as Computer } from '../dev-computer/worker.mjs';
+import { personById } from '../../src/inboxperson.js';
+import { mayWork } from '../../src/shares.js';
+import { staffLease } from '../../src/agent/stub.js';
 import { leaseUpgrade } from '../../src/leaseroute.js';
 
 export class ComputerAgent extends Computer {
-  // eslint-disable-next-line class-methods-use-this
-  async leasePolicy() {
-    return { team: 'fixture', version: 'fixture', expires: Infinity };
-  }
-
   async syncTools() {
     this.tools = ['computer', 'local_browser'];
   }
@@ -43,10 +41,17 @@ export default {
     }
     if (u.pathname === '/fixture/session' && request.method === 'POST') {
       const data = await request.json();
-      const agent = env.AGENTS.get(env.AGENTS.idFromName(`dev:${u.searchParams.get('thread')}`));
-      // eslint-disable-next-line no-underscore-dangle
-      await agent.__unsafe_ensureInitialized();
-      return Response.json(await agent.staffLease(1, { ...data, version: 'fixture' }));
+      const thread = `dev:${u.searchParams.get('thread')}`;
+      if (data.action === 'withdraw') {
+        await env.DB.prepare('DELETE FROM team_members WHERE person=1').run();
+        return Response.json({ withdrawn: true });
+      }
+      if (data.action === 'restore') {
+        await env.DB.prepare("INSERT INTO team_members (team, person) VALUES ('support', 1)").run();
+        return Response.json({ restored: true });
+      }
+      const me = await personById(env, 1);
+      return staffLease(env, me, { ...data, thread }, mayWork(env, me));
     }
     return dev.fetch(request, env);
   },

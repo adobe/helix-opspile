@@ -15,6 +15,7 @@
  * Keep the synchronous identity check separate from the fresh, asynchronous policy check.
  */
 const REVIEW_MS = 5 * 60 * 1000;
+const RECHECK_MS = 60000;
 const stampOK = (s) => s?.users === 'enforce' && s.uid === 0;
 const forbidden = () => new Response(null, { status: 403 });
 const gone = { status: 404, error: 'No such browser session.' };
@@ -54,7 +55,7 @@ export class ThreadLease {
    */
   async check(s) {
     if (this.live(s)) {
-      const now = await this.policy().catch(() => null);
+      const now = await this.policy(s.operator).catch(() => null);
       if (this.live(s) && now?.version === s.policy.version) {
         return true;
       }
@@ -73,8 +74,8 @@ export class ThreadLease {
       this.retire();
     }
     const before = this.generation;
-    const policy = await this.policy().catch(() => null);
-    if (!operator || !this.origin || !policy || policy.version !== version
+    const policy = operator && await this.policy(operator).catch(() => null);
+    if (!operator || !this.origin || !policy?.assignment || policy.version !== version
       || this.image() !== 'slicc' || before !== this.generation) {
       return denied;
     }
@@ -90,10 +91,12 @@ export class ThreadLease {
     this.current = s;
     const arm = () => {
       clearTimeout(s.timer);
-      s.timer = setTimeout(() => this.retire(s), Math.max(
-        0,
-        Math.min(s.deadline, policy.expires) - this.clock(),
-      ));
+      const remaining = Math.min(s.deadline, policy.expires) - this.clock();
+      s.timer = setTimeout(async () => {
+        if (await this.check(s) && this.live(s)) {
+          arm();
+        }
+      }, Math.max(0, Math.min(RECHECK_MS, remaining)));
     };
     arm();
     try {
@@ -103,7 +106,7 @@ export class ThreadLease {
         once: true,
         authorize: (stamp) => stampOK(stamp) && this.live(s),
         check: async (stamp, { signal }) => stampOK(stamp) && !signal.aborted
-          && await this.check(s) && !signal.aborted,
+          && await this.check(s) && !signal.aborted && this.live(s),
         onJob: (job) => {
           if (this.current !== s) {
             return;
@@ -128,6 +131,9 @@ export class ThreadLease {
         throw new Error('unavailable');
       }
       s.requester = requester;
+      if (!await this.check(s) || !this.live(s)) {
+        return denied;
+      }
       return { session, phase: 'enrolled' };
     } catch {
       this.retire(s);
@@ -154,7 +160,7 @@ export class ThreadLease {
       this.retire(s);
       return { phase: 'ended' };
     }
-    if (!await this.check(s)) {
+    if (!await this.check(s) || !this.live(s)) {
       return gone;
     }
     if (action === 'pair') {
@@ -192,7 +198,7 @@ export class ThreadLease {
   /** Only an already paired session reaches the TLS requester; no (re)enrollment on ingress. */
   async upgrade(request) {
     const s = this.current;
-    if (!s?.paired || request.url !== s.endpoint || !await this.check(s)) {
+    if (!s?.paired || request.url !== s.endpoint || !await this.check(s) || !this.live(s)) {
       return forbidden();
     }
     return s.requester.fetchBroker(request);

@@ -13,12 +13,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
-  mkdtemp, readFile, rm, writeFile,
+  mkdtemp, readFile, rm,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { fixtureConfig } from '../scripts/lease-fixture/database.mjs';
 import { build } from '../scripts/computer-images.mjs';
 import { syncImages, waitForReady } from '../scripts/dev-computer/check.mjs';
 
@@ -35,9 +36,10 @@ function broker(t, view, mode) {
   const child = spawn(binary, ['-test.run=^TestSyntheticDocument$', '-test.v'], {
     env: {
       FIXTURE_ENDPOINT: endpoint.replace('https:', 'http:'),
+      FIXTURE_MODE: mode || '',
       FIXTURE_JKT: mode === 'wrong holder' ? 'A'.repeat(43) : view.jkt,
     },
-    stdio: ['pipe', 'pipe', 'inherit'],
+    stdio: ['pipe', 'pipe', 'inherit', 'pipe'],
   });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   t.after(() => {
@@ -45,6 +47,7 @@ function broker(t, view, mode) {
     child.kill();
   });
   return {
+    resumeSnapshot: () => child.stdio[3].end('1'),
     send: (value) => child.stdin.write(`${value}\n`),
     async see(event) {
       for (;;) {
@@ -73,8 +76,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   config.main = resolve('scripts/lease-fixture/worker.mjs');
   config.vars = { REQUIRE_TOKEN: '1', COMPUTER_TOKEN: token, PUBLIC_ORIGIN: origin.replace('http:', 'https:') };
   config.ratelimits = [{ name: 'LEASE_LIMIT', namespace_id: '1', simple: { limit: 12, period: 60 } }];
-  const cfg = join(dir, 'wrangler.json');
-  await writeFile(cfg, JSON.stringify(config));
+  const cfg = await fixtureConfig(dir, config);
   const dev = spawn(resolve('node_modules/.bin/wrangler'), ['dev', '-c', cfg, '--ip', '127.0.0.1',
     '--port', '18381', '--inspector-port', '18382', '--persist-to', dir], { stdio: 'ignore' });
   t.after(() => dev.kill());
@@ -199,4 +201,20 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
     }
   }
   /* eslint-enable no-await-in-loop */
+  const losing = await start('a');
+  const owner = await pair(losing, 'withdraw');
+  await owner.see('offer');
+  owner.send('issue fixture');
+  await owner.see('grant');
+  await waitPhase('a', 'active');
+  assert.equal((await act('a', losing.handle, `goto ${scope}/page`)).exitCode, 0);
+  const result = act('a', losing.handle, 'snapshot');
+  await owner.see('reading'); // request gate passed; the native document has the text
+  assert.ok((await session('a', 'withdraw')).withdrawn);
+  owner.resumeSnapshot(); // release the synthetic result, not permission to deliver it
+  refused(await result);
+  await owner.see('ended');
+  refused(await act('a', losing.handle, 'snapshot'));
+  await session('a', 'restore');
+  assert.equal((await session('a', 'status')).phase, 'none');
 });

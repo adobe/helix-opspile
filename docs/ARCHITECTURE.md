@@ -3917,8 +3917,8 @@ redirect. Do **not** exempt any part of `/api`, or enable the dev computer shell
    holder, scope and duration there; accept only the specific request you intend. Pairing does
    not approve a read. The five-minute enrollment window is not the approved lease duration.
 4. The agent can now navigate and read visible text in that one scope using its handle. Native
-   checks the document and expiry on each action. Opspile checks the current thread policy
-   both before an operation and before returning any page text. There is no access to native
+   checks the document and expiry on each action. Opspile checks both the current thread policy
+   and whether the enrolling operator may still work the thread, both before an operation and before returning any page text. There is no access to native
    shell, filesystem, cookies or general CDP. A different thread cannot adopt the handle.
 5. Revoke with native slicc, interrupt the native command, end it in the dialog or wait for its
    fixed expiry. A connection or DO lost cannot resume. Fresh session, longer time or a broader

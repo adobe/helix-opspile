@@ -177,7 +177,7 @@ export class ThreadAgent extends Agent {
     this.browserLease = new ThreadLease({
       id: String(ctx.id),
       origin: leaseOrigin(env),
-      policy: () => this.leasePolicy(),
+      policy: (operator) => this.leasePolicy(operator),
       image: () => this.image,
       create: (opts) => this.createLeaseRequester(opts),
     });
@@ -505,8 +505,8 @@ export class ThreadAgent extends Agent {
   }
 
   /** Fresh D1 policy; unlike the ordinary tools, never continue with a cached switch. */
-  leasePolicy() {
-    return leasePolicy(this.env, this.name);
+  leasePolicy(operator) {
+    return leasePolicy(this.env, this.name, operator);
   }
 
   /** The host-paired, one-job requester from the same release as the image's guest. */
