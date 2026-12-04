@@ -379,7 +379,10 @@ const CHANNELS = {
     source: 'slack', channelId: 'C0CYBER001', name: 'cyberdyne-cdn', org: 'cyberdyne', team: 'edge',
   },
   // A customer only Forms ops works, which Dana is not on: she sees its page in Customers, reads
-  // its knowledge base and talks to its agent there, which changes nothing for her.
+  // its knowledge base and talks to its agent there, which changes nothing for her. Its threads
+  // open for her from a link (src/shares.js `maySee`: she is internal): the one Priya answered
+  // she works, as she follows Priya; the other one only Lena posted in, she reads only
+  // (`can_work: false`).
   massive: {
     source: 'slack', channelId: 'C0MASSIVE1', name: 'massive-forms', org: 'massive', team: 'forms',
   },
@@ -1750,6 +1753,19 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     ],
     label: {
       kind: 'question', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.9,
+    },
+  });
+  // A thread of Forms ops that nothing makes Dana's: not her team's, a channel she never posted
+  // or was mentioned in, from no one she follows, showing nothing she follows, and no sidebar
+  // she talked in. She is internal, so a link to it opens it read-only (src/shares.js `maySee`,
+  // `can_work: false`): a colleague's thread of another team is not "not found".
+  seed({
+    ch: CHANNELS.massive,
+    messages: [
+      ['lena', 2 * DAY, 'Heads-up from Edge ops: Massive Dynamic\'s site moves to the new CDN origin on Friday, and their form posts will go through it. Can Forms ops check that the submit endpoint takes them from there?'],
+    ],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.6, resolved_p: 0.1,
     },
   });
   quiet(CHANNELS.cyberdyne, 40 * DAY, 'Cyberdyne sees mixed content warnings on the product pages.', 'Two images still had http URLs; fixed in the content.');
