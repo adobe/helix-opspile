@@ -44,14 +44,19 @@ export function titleOf(subject, body) {
 /** How much of a message the inbox's rows show of it (they cut it off sooner, with `…`). */
 export const PREVIEW_MAX = 200;
 
+/** A fenced code block, its text the group; a first line of one word alone names its language. */
+const CODE_BLOCK = /```(?:[\w+-]*\n)?([\s\S]*?)(?:```|$)/g;
+
 /**
- * A message's markdown body as one line of plain text, for the inbox's rows: code blocks and
- * images as `[code]` and `[image]`, links as their text, no list, quote or heading marks and no
- * emphasis. Emoji shortcodes (`:rotating_light:`) are kept: the inbox shows them as emoji.
+ * A message's markdown body as one line of plain text, for the inbox's rows and the cards of
+ * links to it: code blocks and images as `[code]` and `[image]` (a message that is only code
+ * shows its code's text), links as their text, no list, quote or heading marks and no emphasis.
+ * Emoji shortcodes (`:rotating_light:`) are kept: the inbox shows them as emoji.
  */
 export function previewOf(body) {
-  const text = quotesAsText(body)
-    .replace(/```[\s\S]*?(```|$)/g, ' [code] ')
+  const quoted = quotesAsText(body);
+  const text = quoted
+    .replace(CODE_BLOCK, quoted.replace(CODE_BLOCK, '').trim() ? ' [code] ' : ' $1 ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/<([^|>]+)\|([^>]+)>/g, '$2')

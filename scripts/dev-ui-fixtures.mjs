@@ -1654,6 +1654,10 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       // the right as on the left; a narrow window shows it.
       ['sam', 79, `What preview answered per path since the push:\n\n${WIDE_TABLE}\n\nAttachments:\n- [${LONG_NAME}.csv](${upload(`${LONG_NAME}.csv`, 'text/csv', new TextEncoder().encode(publishCsv()))})`],
       ['dana', 78, `And what the content host answered for the same requests:\n\n${WIDE_TABLE}\n\nAttachments:\n- [${LONG_NAME}.log](${upload(`${LONG_NAME}.log`, 'text/plain', new TextEncoder().encode('10:02:11 503 /en/index\n'))})`],
+      // A summary pasted as a code block, and a link to it: its row and its card show the code's
+      // text, not `[code]` alone.
+      ['dana', 77, '```\nThe rewrite drops /content/acme before preview asks the content host, so /en/index resolves under the wrong root.\n\n• Fix: keep the prefix, or end the source url at /content/acme.\n```'],
+      ['sam', 76, ({ ids, ch, rootId }) => `https://acme.slack.com/archives/${ch.channelId}/p${String(ids[5]).replace('.', '')}?thread_ts=${rootId}&cid=${ch.channelId}`],
     ],
     reads: { dana: 85 },
     label: {
