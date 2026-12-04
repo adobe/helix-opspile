@@ -271,6 +271,7 @@ const CHANNELS = {
   aemAcme: {
     source: 'slack',
     channelId: 'C0ACMEAEM',
+    leasePreview: true,
     name: 'aem-acme',
     org: 'acme',
     team: 'platform',

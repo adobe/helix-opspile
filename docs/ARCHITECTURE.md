@@ -3789,7 +3789,7 @@ pile 3 (git history); replaying pile 1 pokes them, but they find nothing past th
 
 ### Agent tools
 
-Nine tools are off until they are turned on (a new team starts with `computer`,
+Ten tools are off until they are turned on (a new team starts with `computer`,
 `extraction_rules`, `org_threads`, `web_search`, `resolve` and `label` on for the team; migration
 0077 turned `web_search` on for every team before it, migration 0091 `resolve` and `label`, and
 migration 0102 `org_threads`). All but `any_thread` by the admin team or a team's managers, as
@@ -3896,6 +3896,35 @@ where the deployment has `BROWSER_RUN_TOKEN` (*Browser Run Write*) and an accoun
 - **Kitesurf**, Browser Run's browser that runs on Workers without a container, is
   `playwright-cli --runtime kitesurf`: a browser for each connection, which keeps nothing.
   With the old playwright-cli 2.1.20 pin it refused its pages ("target is on seven's origin").
+
+#### Native browser sessions
+
+This is independent of Browser Run. A team turns on the computer and `local_browser` (or grants
+these tools to one thread), and chooses the `slicc` image. That only makes a thread eligible to
+ask. Shared knowledge-base computers are never eligible. Configure `PUBLIC_ORIGIN` and the
+optional `LEASE_LIMIT` binding (README). Keep Access on all staff routes; native connects only
+to the separate `/lease/<object>/<session>` WebSocket path, outside Access. It follows no login
+redirect. Do **not** exempt any part of `/api`, or enable the dev computer shell, for this.
+
+1. In the thread, choose **Browser session → Enroll this thread**. The Access-authenticated
+   operator must be staff, not impersonating, and able to work (not just see) the anchor thread.
+   The operator, policy version and fresh session are held only in that one live ThreadAgent.
+2. In the sidebar, ask the agent to start its request on its computer (e.g. `slicc lease start
+   --allow https://acme.example --for 10m`). **Check session** in the dialog. Take the native
+   terminal command from this trusted view, never from a model, customer message or tool output.
+3. Run it in your own native terminal, choose the intended browser, and copy its public broker
+   fingerprint into the dialog. Pair, then CONNECT in the native terminal. Review the verified
+   holder, scope and duration there; accept only the specific request you intend. Pairing does
+   not approve a read. The five-minute enrollment window is not the approved lease duration.
+4. The agent can now navigate and read visible text in that one scope using its handle. Native
+   checks the document and expiry on each action. Opspile checks both the current thread policy
+   and whether the enrolling operator may still work the thread, both before an operation and before returning any page text. There is no access to native
+   shell, filesystem, cookies or general CDP. A different thread cannot adopt the handle.
+5. Revoke with native slicc, interrupt the native command, end it in the dialog or wait for its
+   fixed expiry. A connection or DO lost cannot resume. Fresh session, longer time or a broader
+   scope needs another enrollment and native review. Ending access cannot erase what was
+   already read: page text is ordinary tool output sent to the model, retained in transcript
+   and possibly Workspace output files; consider those readers before approving.
 
 **The computer's shell** is GNU bash and real programs on the
 [SLICC kernel](https://github.com/ai-ecoverse/slicc-kernel) (`src/agent/kernel.js`). It

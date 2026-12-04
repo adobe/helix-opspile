@@ -1596,6 +1596,7 @@ function thread(asked) {
     })(),
     // As src/api.js: whether the thread has an agent, and what the sidebar said to it.
     agent: agentTurn(entry) !== undefined,
+    ...(ch?.leasePreview && mayWork(entry) ? { lease_thread: key } : {}),
     // As src/api.js: whether Dana may work it, or only see it and talk to its agent.
     can_work: mayWork(entry),
     // As src/api.js: whether she replies in it as herself (not in the portal by a follow alone).
@@ -2436,6 +2437,22 @@ async function api(req, res, url) {
       'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff', 'x-file-name': encodeURIComponent(f.name), 'x-file-type': f.type,
     });
     return res.end(Buffer.from(f.bytes));
+  }
+  if (url.pathname === '/api/agent/lease' && req.method === 'POST') {
+    // Preview only: no native command, pin, connection or session survives this page.
+    const { thread: key, action } = await readJson(req);
+    const entry = store.threads.get(key);
+    if (!entry?.ch?.leasePreview || !mayWork(entry)) {
+      return json(res, { error: 'Not found.' }, 404);
+    }
+    if (action === 'end') {
+      delete entry.previewLease;
+    }
+    if (action === 'enroll') {
+      entry.previewLease ||= crypto.randomUUID();
+    }
+    return json(res, entry.previewLease ? { phase: 'enrolled', session: entry.previewLease }
+      : { phase: 'none' });
   }
   if (url.pathname === '/api/agent' && req.method === 'GET') {
     const entry = store.threads.get(url.searchParams.get('thread'));

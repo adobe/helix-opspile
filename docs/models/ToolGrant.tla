@@ -68,7 +68,7 @@
      src/agent/stub.js decideTool f5e4c193
      src/agent/agenttools.js toolGrantsFor 6d800847
      src/agent/agenttools.js nextTools 220aa181
-     src/agent/agent.js ThreadAgent.syncTools 0279869f
+     src/agent/agent.js ThreadAgent.syncTools ce7097e5
 *)
 EXTENDS Naturals, FiniteSets
 

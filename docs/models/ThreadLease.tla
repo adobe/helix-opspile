@@ -1,0 +1,95 @@
+---- MODULE ThreadLease ----
+(* One ThreadAgent, up to two enrollments and two native jobs. The spec records cancellation
+   independently of the guards: retiring even an empty object cancels an outstanding setup;
+   ending a job or passing its fixed deadline invalidates any result in flight. Losing the
+   operator or assignment before the primary result-policy read invalidates that result too.
+   A later policy write linearizes after that read. An epoch represents changes of kernel or
+   enrollment, including change away and back. Finite clock units stand for review or grant
+   durations. Crypto, scope, D1 query internals and aborts on lost sockets are external inputs.
+
+   Code (compared with this model):
+     src/agent/threadlease.js ThreadLease.enroll 44db3c92
+     src/agent/threadlease.js ThreadLease.retire e97413ed
+     src/agent/threadlease.js ThreadLease.live a2dafba5
+     src/agent/threadlease.js ThreadLease.check 087232b4
+     src/agent/leasepolicy.js leasePolicy 90df303d
+*)
+EXTENDS Integers
+CONSTANTS FenceSetup, CheckOperator
+VARIABLES epoch, current, count, setup, cancelled, phase, holder, issued, deadline, clock,
+          version, admittedAt, staff, result, sampled, void, badSetup, leaked
+vars == <<epoch, current, count, setup, cancelled, phase, holder, issued, deadline, clock,
+          version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
+NoResult == <<0, 0, 0>>
+Init == /\ epoch = 0 /\ current = 0 /\ count = 0 /\ setup = -1 /\ cancelled = FALSE
+        /\ phase = "none" /\ holder = 0 /\ issued = 0 /\ deadline = 0 /\ clock = 0
+        /\ version = 0 /\ admittedAt = 0 /\ staff = TRUE /\ result = NoResult /\ sampled = "no"
+        /\ void = FALSE /\ badSetup = FALSE /\ leaked = FALSE
+
+\* Enrollment captures its generation, then awaits the primary operator and assignment check.
+BeginSetup == /\ current = 0 /\ setup = -1 /\ count < 2 /\ staff /\ setup' = epoch
+              /\ cancelled' = FALSE
+              /\ UNCHANGED <<epoch, current, count, phase, holder, issued, deadline, clock,
+                             version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
+Install == /\ setup >= 0 /\ current = 0 /\ count < 2 /\ epoch < 4 /\ staff
+           /\ (~FenceSetup \/ setup = epoch)
+           /\ current' = count + 1 /\ count' = current' /\ epoch' = epoch + 1
+           /\ setup' = -1 /\ badSetup' = (badSetup \/ cancelled) /\ cancelled' = FALSE
+           /\ phase' = "enrolled" /\ deadline' = clock + 1 /\ admittedAt' = version
+           /\ UNCHANGED <<holder, issued, clock, version, staff, result, sampled, void, leaked>>
+RejectSetup == /\ setup >= 0 /\ setup' = -1 /\ cancelled' = FALSE
+               /\ UNCHANGED <<epoch, current, count, phase, holder, issued, deadline, clock,
+                              version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
+Policy == staff /\ version = admittedAt
+Live == current # 0 /\ clock < deadline
+Start == /\ phase = "enrolled" /\ Live /\ Policy /\ issued < 2
+         /\ phase' = "pending" /\ holder' = issued + 1 /\ issued' = holder'
+         /\ UNCHANGED <<epoch, current, count, setup, cancelled, deadline, clock, version,
+                        admittedAt, staff, result, sampled, void, badSetup, leaked>>
+\* Native approval alone starts a fresh fixed deadline; subsequent reads never move it.
+Approve == /\ phase = "pending" /\ Live /\ Policy /\ phase' = "active" /\ deadline' = clock + 2
+           /\ UNCHANGED <<epoch, current, count, setup, cancelled, holder, issued, clock,
+                          version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
+\* Begin the return of successfully read page text, capturing the session, holder and deadline.
+BeginResult == /\ phase = "active" /\ Live /\ result = NoResult
+               /\ result' = <<current, holder, deadline>> /\ sampled' = "no" /\ void' = ~Policy
+               /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
+                              deadline, clock, version, admittedAt, staff, badSetup, leaked>>
+SamplePolicy == /\ result # NoResult /\ sampled = "no"
+                /\ sampled' = IF (staff \/ ~CheckOperator) /\ version = admittedAt THEN "allow" ELSE "deny"
+                /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
+                               deadline, clock, version, admittedAt, staff, result, void, badSetup, leaked>>
+\* The DO's local session check after the await, plus the requester's active holder and expiry.
+Release == /\ sampled = "allow" /\ Live /\ phase = "active" /\ current = result[1]
+           /\ holder = result[2] /\ deadline = result[3]
+           /\ leaked' = (leaked \/ void) /\ result' = NoResult /\ sampled' = "no" /\ void' = FALSE
+           /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued, deadline,
+                          clock, version, admittedAt, staff, badSetup>>
+Refuse == /\ result # NoResult /\ result' = NoResult /\ sampled' = "no" /\ void' = FALSE
+          /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
+                         deadline, clock, version, admittedAt, staff, badSetup, leaked>>
+\* Revoke/expiry of the sole job, disconnect, image replacement, object loss or failed check.
+Retire == /\ (current # 0 \/ setup >= 0) /\ epoch < 4 /\ epoch' = epoch + 1
+          /\ current' = 0 /\ phase' = "none" /\ holder' = 0 /\ deadline' = 0
+          /\ cancelled' = (setup >= 0) /\ void' = (result # NoResult)
+          /\ UNCHANGED <<count, setup, issued, clock, version, admittedAt, staff,
+                         result, sampled, badSetup, leaked>>
+LosePolicy == /\ (staff \/ version = 0)
+              /\ ((staff /\ staff' = FALSE /\ UNCHANGED version)
+                  \/ (version = 0 /\ version' = 1 /\ UNCHANGED staff))
+              /\ void' = (void \/ (result # NoResult /\ sampled = "no"))
+              /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
+                             deadline, clock, admittedAt, result, sampled, badSetup, leaked>>
+Tick == /\ clock < 2 /\ clock' = clock + 1
+        /\ void' = (void \/ (result # NoResult /\ clock' >= result[3]))
+        /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
+                       deadline, version, admittedAt, staff, result, sampled, badSetup, leaked>>
+Next == BeginSetup \/ Install \/ RejectSetup \/ Start \/ Approve \/ BeginResult \/ SamplePolicy
+        \/ Release \/ Refuse \/ Retire \/ LosePolicy \/ Tick
+Spec == Init /\ [][Next]_vars
+TypeOK == /\ current \in 0..2 /\ epoch \in 0..4 /\ count \in 0..2 /\ holder \in 0..2
+          /\ phase \in {"none", "enrolled", "pending", "active"} /\ deadline \in 0..4
+          /\ staff \in BOOLEAN /\ sampled \in {"no", "allow", "deny"}
+NoRevivedSetup == ~badSetup
+NoWithdrawnText == ~leaked
+====

@@ -204,6 +204,12 @@ const SECRETS = [
 function resources(mode: string | undefined) {
   const suffix = mode === 'prod' ? '' : `-${mode || 'dev'}`;
   return {
+    // Opt-in; keep the namespace id operator-configured, not in this public checkout.
+    ...(process.env.LEASE_RATE_NAMESPACE ? {
+      LEASE_LIMIT: bindings.rateLimit({
+        namespace: process.env.LEASE_RATE_NAMESPACE, simple: { limit: 12, period: 60 },
+      }),
+    } : {}),
     RAW: bindings.r2({ name: `helix-opspile-raw${suffix}` }),
     CHANNELS: bindings.r2({ name: `helix-opspile-channels${suffix}` }),
     // Copies of the files attached to messages, for agents' computers (src/threadfiles.js).

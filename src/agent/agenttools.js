@@ -110,6 +110,16 @@ export const AGENT_TOOLS = [
     newTeams: true,
   },
   {
+    tool: 'local_browser',
+    title: 'Request a native browser session',
+    names: ['slicc lease'],
+    description: 'On the slicc computer image only: the thread can ask to read visible page text'
+      + ' from an operator’s browser. Turning this on does not grant access.',
+    note: 'A staff operator enrolls one session and reviews its HTTPS scope and duration in'
+      + ' native slicc. The agent can use the page text as people in the thread instruct it.',
+    platforms: null,
+  },
+  {
     tool: 'extraction_rules',
     title: 'Extraction rules',
     names: ['list_extraction_rules', 'test_extraction_rule', 'save_extraction_rule',
@@ -253,6 +263,9 @@ export function toolProblem(env, tool) {
   }
   if (tool === 'computer' && !env.LOADER) {
     return 'The Worker Loader binding (LOADER) is missing in this deployment.';
+  }
+  if (tool === 'local_browser' && !(env.LEASE_LIMIT && env.PUBLIC_ORIGIN && env.LOADER)) {
+    return 'Native browser sessions are not configured in this deployment.';
   }
   if (tool === 'web_search') {
     return searchProblem(env);

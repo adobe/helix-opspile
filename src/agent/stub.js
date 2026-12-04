@@ -30,6 +30,7 @@ import {
   isChatOf, latestChat, MAX_CHAT, waiting,
 } from '../kbchat.js';
 import { switchedOn } from './enabled.js';
+import { leasePolicy } from './leasepolicy.js';
 import { liveTurn } from './kept.js';
 
 /**
@@ -48,6 +49,47 @@ export async function agentStub(env, name) {
   // eslint-disable-next-line no-underscore-dangle
   await stub.__unsafe_ensureInitialized();
   return stub;
+}
+
+/** POST /api/agent/lease: an authenticated staff decision for one anchor thread. Read policy
+ * before checking who may work that assignment: the DO compares the same generation before
+ * installing anything. Never accept staff, holder identity, endpoint or policy from the body.
+ */
+export async function staffLease(env, me, body, working) {
+  if (!me?.staff || me.readonly || !me.id) {
+    return json({ error: 'Staff only.' }, 403);
+  }
+  const {
+    thread, action, session, jkt, fingerprint,
+  } = body || {};
+  if (!['enroll', 'status', 'pair', 'end'].includes(action) || typeof thread !== 'string'
+    || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
+    return json({ error: 'Expected a thread and a browser session action.' }, 400);
+  }
+  const allowed = async () => {
+    const policy = await leasePolicy(env, thread);
+    const entry = policy && await entryOf(env, thread);
+    return entry?.key === thread && entry.team === policy.team && await working(entry.teams, entry)
+      ? policy : null;
+  };
+  let policy = await allowed();
+  if (policy && !policy.assignment && action === 'enroll') {
+    // Lazily version this assignment, not this session. No per-thread writes on a deployment
+    // without leases. A recreated thread starts untracked and cannot inherit the old version.
+    await env.DB.prepare(`UPDATE threads SET lease_assignment = lower(hex(randomblob(16)))
+      WHERE thread = ? AND lease_assignment IS NULL`).bind(thread).run();
+    policy = await allowed();
+  }
+  if (!policy || (action === 'enroll' && !policy.assignment)) {
+    return json({ error: 'Not found.' }, 404);
+  }
+  const agent = await agentStub(env, thread);
+  const { status, ...result } = await agent.staffLease(me.id, {
+    action, session, jkt, fingerprint, version: policy.version,
+  });
+  const res = json(result, status || 200);
+  res.headers.set('cache-control', 'no-store');
+  return res;
 }
 
 /**

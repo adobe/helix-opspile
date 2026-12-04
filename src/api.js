@@ -11,12 +11,15 @@
  */
 
 import { accessEmail } from './access.js';
+import { admitted, personWhere } from './inboxperson.js';
+import { leasePolicy } from './agent/leasepolicy.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
-  agentStatus, decideBash, decideTool, sawSidebar, seedAgent, talkToAgent, tellDiscarded,
+  agentStatus, decideBash, decideTool, sawSidebar, seedAgent, staffLease, talkToAgent,
+  tellDiscarded,
 } from './agent/stub.js';
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
@@ -237,45 +240,7 @@ function threadPeople(people, partners, confirmed) {
   return { ...rest, customerDomain: withoutPartners(domains, partners, confirmed)[0] || null };
 }
 
-/**
- * A person with their teams, by `id` or `email`, in one round trip (every API call asks this
- * first), or null.
- */
-async function personWhere(env, column, value) {
-  const { results } = await env.DB.prepare(`SELECT p.id, p.name, p.email, p.staff, t.slug,
-      t.name AS team, m.role
-    FROM people p LEFT JOIN team_members m ON m.person = p.id LEFT JOIN teams t ON t.slug = m.team
-    WHERE p.${column === 'id' ? 'id' : 'email'} = ? ORDER BY t.slug`).bind(value).all();
-  if (!results || !results.length) {
-    return null;
-  }
-  const { id, name, email } = results[0];
-  const teams = results.filter((r) => r.slug)
-    .map((r) => ({ slug: r.slug, name: r.team, role: r.role }));
-  return {
-    id,
-    name,
-    email,
-    // Adobe's (marked staff in D1, or a mail domain of STAFF_DOMAINS), on a team or not.
-    staff: Boolean(results[0].staff) || isStaffDomain(env, email),
-    teams,
-    admin: teams.some((t) => t.slug === 'admin'),
-    // Teams whose members and knowledge base this person manages (see migration 0018).
-    manages: teams.filter((t) => t.role === 'manager').map((t) => t.slug),
-  };
-}
-
-/**
- * Whether a person may use the inbox: a member of an ops team, or (no-team mode) someone
- * whose email is in one of SIGNIN_DOMAINS.
- */
-const admitted = (env, p) => Boolean(p) && (p.teams.length > 0 || isSignInDomain(env, p.email));
-
-/** A person by id, with their teams (an MCP client's token names the person), or null. */
-export async function personById(env, id) {
-  const p = await personWhere(env, 'id', id);
-  return admitted(env, p) ? p : null;
-}
+export { personById } from './inboxperson.js';
 
 /**
  * What the admin team says about orgs (display name, icon, type), by slug, for the threads
@@ -1218,6 +1183,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // Whether the viewer may work it (`mayWork`): reply, draft, and decide on the commands and
     // tools its agent asks for. Not so, they only see it, and talk to its agent (`maySee`).
     can_work: work,
+    ...(env.LEASE_LIMIT && me.staff && !me.readonly && work && await leasePolicy(env, key)
+      ? { lease_thread: key } : {}),
     // Whether they may reply in it as themselves (`mayReply`): not in the portal by a follow.
     can_post: posts,
     sidebar,
@@ -1667,6 +1634,14 @@ async function route(request, env, url, {
   }
   if (url.pathname === '/api/agent' && request.method === 'GET') {
     return agentStatus(env, url.searchParams.get('thread'), seeing);
+  }
+  if (url.pathname === '/api/agent/lease' && request.method === 'POST') {
+    // No ambient cross-origin form submissions. The viewer came through the normal Access path.
+    if (request.headers.get('origin') !== url.origin || url.origin !== env.PUBLIC_ORIGIN
+      || request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+      return json({ error: 'Use the signed-in inbox.' }, 403);
+    }
+    return staffLease(env, me, await request.json().catch(() => null), working);
   }
   if (url.pathname === '/api/agent/seed' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
