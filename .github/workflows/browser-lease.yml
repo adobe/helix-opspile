@@ -1,0 +1,39 @@
+name: Native browser lease fixture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/browser-lease.yml'
+      - 'scripts/lease-fixture/**'
+      - 'scripts/dev-computer/**'
+      - 'src/agent/**'
+      - 'src/leaseroute.js'
+      - 'test/lease-workerd.test.js'
+      - 'package*.json'
+permissions:
+  contents: read
+jobs:
+  workerd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci && npm run build --silent
+      # Unpublished candidate only in this secret-free local workerd test, never the stage or
+      # production artifact. Pin both packages normally when the matching releases exist.
+      - uses: actions/checkout@v6
+        with:
+          repository: ai-ecoverse/slicc-cli
+          ref: 04dc0a043e1380dfcbd6d5ebbedf3e7455ea678f
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: upstream/go.mod
+          cache-dependency-path: upstream/go.sum
+      - run: bash scripts/lease-fixture/build.sh upstream

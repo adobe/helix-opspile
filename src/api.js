@@ -11,12 +11,14 @@
  */
 
 import { accessEmail } from './access.js';
+import { leasePolicy } from './agent/leasepolicy.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
-  agentStatus, decideBash, decideTool, sawSidebar, seedAgent, talkToAgent, tellDiscarded,
+  agentStatus, decideBash, decideTool, sawSidebar, seedAgent, staffLease, talkToAgent,
+  tellDiscarded,
 } from './agent/stub.js';
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
@@ -1218,6 +1220,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // Whether the viewer may work it (`mayWork`): reply, draft, and decide on the commands and
     // tools its agent asks for. Not so, they only see it, and talk to its agent (`maySee`).
     can_work: work,
+    ...(env.LEASE_LIMIT && me.staff && !me.readonly && work && await leasePolicy(env, key)
+      ? { lease_thread: key } : {}),
     // Whether they may reply in it as themselves (`mayReply`): not in the portal by a follow.
     can_post: posts,
     sidebar,
@@ -1667,6 +1671,14 @@ async function route(request, env, url, {
   }
   if (url.pathname === '/api/agent' && request.method === 'GET') {
     return agentStatus(env, url.searchParams.get('thread'), seeing);
+  }
+  if (url.pathname === '/api/agent/lease' && request.method === 'POST') {
+    // No ambient cross-origin form submissions. The viewer came through the normal Access path.
+    if (request.headers.get('origin') !== url.origin || url.origin !== env.PUBLIC_ORIGIN
+      || request.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+      return json({ error: 'Use the signed-in inbox.' }, 403);
+    }
+    return staffLease(env, me, await request.json().catch(() => null), working);
   }
   if (url.pathname === '/api/agent/seed' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));

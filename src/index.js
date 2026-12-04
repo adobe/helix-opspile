@@ -11,6 +11,7 @@
  */
 
 import { accessEmail } from './access.js';
+import { leaseUpgrade } from './leaseroute.js';
 import { followed, Meter } from './cogs/meter.js';
 import { rollupCogs } from './cogs/rollup.js';
 import { syncAccessQuietly } from './accesssync.js';
@@ -104,6 +105,9 @@ const handlers = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
+    if (pathname.startsWith('/lease/')) {
+      return leaseUpgrade(request, env);
+    }
     const redirect = moved(request, env, url);
     if (redirect) {
       return redirect;

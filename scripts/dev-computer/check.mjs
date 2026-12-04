@@ -271,7 +271,7 @@ export const CHECKS = [
   {
     name: 'slicc: both CLIs start and requester help works offline',
     image: 'slicc',
-    command: 'slicc --version && slicc lease --help > /dev/null && playwright-cli --version',
+    command: 'slicc --version && slicc lease --help >/dev/null && slicc tray --help >/dev/null && playwright-cli --version',
     match: /^slicc \d+\.\d+\.\d+\nplaywright-cli \d+\.\d+\.\d+\n$/,
   },
   ...uploadChecks(),

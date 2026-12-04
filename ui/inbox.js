@@ -5534,7 +5534,9 @@ function composer(thread, resolve = '', key = thread.thread) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span>${LINES}</div>`;
   const p = thread.source;
   // The agent's icon: the sidebar, where you talk to it instead of the channel.
-  const agent = sideButton(key);
+  const leaseThread = state.cache.get(key)?.data?.lease_thread;
+  const agent = sideButton(key) + (leaseThread
+    ? `<button type="button" data-lease-thread="${esc(leaseThread)}">Browser session…</button>` : '');
   // Seen, not worked (an admin's, or a sidebar you talked in before it moved): the sidebar only.
   if (!canWork(key)) return `<div class="composer">${agent}<span class="connect">Only the thread's team can reply.${canSide(key) ? ` You can ask ${AGENT_NAME} in the sidebar.` : ''}</span>${LINES}</div>`;
   if (!canPost(key)) return `<div class="composer">${agent}<span class="connect">Only the thread's team can reply in the customer portal.${canSide(key) ? ` You can ask ${AGENT_NAME} in the sidebar.` : ''}</span>${LINES}</div>`;
@@ -5555,6 +5557,52 @@ function composer(thread, resolve = '', key = thread.thread) {
     <div class="tray" id="tray" hidden></div>${attachButton(thread)}${agent}
     <textarea id="reply" rows="1" role="combobox" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="mention-list" aria-expanded="false"></textarea>
     <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">✎ Save draft</button>${resolve}</span><button class="send" id="send">Send</button></span>${LINES}</div>`;
+}
+
+/** The live request is read from the enrolled thread, never from a conversation. Closing the
+ * dialog leaves native review running. No handle, fingerprint or command in browser storage.
+ */
+async function browserSession(thread) {
+  const dlg = toNode(`<dialog class="confirm" aria-labelledby="lease-title">
+    <h2 id="lease-title">Browser session</h2><p>Only this thread can request a session.
+    You approve the site and time limit in native slicc. Page text the agent reads can remain
+    in its transcript, model input and saved tool output after the session ends.</p>
+    <div data-review></div><p role="status"></p><div class="apply">
+    <button type="button" data-close>Close</button></div></dialog>`);
+  const box = dlg.querySelector('[data-review]');
+  const status = dlg.querySelector('[role="status"]');
+  let view = {};
+  async function act(action) {
+    const buttons = [...box.querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
+    const res = await request('POST', '/api/agent/lease', { thread, action, session: view.session,
+      ...(action === 'pair' ? { jkt: view.jkt, fingerprint: box.querySelector('input').value.trim() } : {}),
+    }).catch(() => null);
+    if (!dlg.open) return;
+    buttons.forEach((b) => { b.disabled = false; });
+    if (!res?.ok) {
+      status.textContent = res?.data?.error || 'Could not read the session.';
+      box.innerHTML = '<button data-act="status">Check session</button>';
+      view = {};
+      return;
+    }
+    view = res.data;
+    const enrolled = !!view.session;
+    status.textContent = ({ none: 'Not enrolled.', enrolled: 'Enrolled. Ask the agent to start its request, then check again.',
+      pending: view.paired ? 'Paired. Review the request in your native terminal.' : 'Waiting for you to pair. Pairing alone does not grant access.',
+      active: `Approved until ${new Date(view.expires).toLocaleTimeString()}.`, ended: 'Session ended.' })[view.phase];
+    box.innerHTML = enrolled ? `${view.phase === 'pending' && !view.paired ? `<p>Run in your terminal:</p>
+      <p><code>${esc(view.command)}</code></p><p>Requested: ${esc(view.scope.url)} for ${esc(String(view.ttlSeconds))} seconds.</p>
+      <label>Broker fingerprint <input autocomplete="off" maxlength="64"></label> <button data-act="pair">Pair</button>` : ''}
+      <button data-act="status">Check session</button> <button data-act="end">End session</button>`
+      : '<button data-act="enroll">Enroll this thread</button>';
+  }
+  box.onclick = (e) => { if (e.target.dataset.act) act(e.target.dataset.act); };
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  dlg.addEventListener('close', () => Dialog.remove(dlg));
+  document.body.append(dlg);
+  dlg.showModal();
+  await act('status');
 }
 
 const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -12472,6 +12520,8 @@ async function start() {
     if (tra) { translationAct(state.open, tra.dataset.tr); return; }
     // The sidebar: entered by the agent's icon, left by ✕ Exit; its conversations unfold. The
     // icon beside the reply box stays while the panel is open beside the thread: it closes it.
+    const lease = e.target.closest('[data-lease-thread]');
+    if (lease) { browserSession(lease.dataset.leaseThread); return; }
     const enter = e.target.closest('[data-side-enter]');
     if (enter) {
       if (enter.matches('.sidebtn') && side.key === state.open) exitSide(); else enterSide();

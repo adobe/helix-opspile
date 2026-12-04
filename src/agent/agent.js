@@ -55,6 +55,8 @@ import {
   CURL_HOME, CURLRC, gatewayFetch, imageFor, imageSpec, KERNEL_ENV,
 } from './kernel.js';
 import { computerBrowser } from './browser.js';
+import { leaseOrigin, leasePolicy } from './leasepolicy.js';
+import { ThreadLease } from './threadlease.js';
 import { AgentMcp, codemodeExtension, mcpExtension } from './mcp.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
 import { forward } from './secrets.js';
@@ -169,6 +171,13 @@ export class ThreadAgent extends Agent {
     self.agent = this;
     this.cogs = cogs;
     this.registry = createRegistry();
+    this.browserLease = new ThreadLease({
+      id: String(ctx.id),
+      origin: leaseOrigin(env),
+      policy: () => this.leasePolicy(),
+      image: () => this.image,
+      create: (opts) => this.createLeaseRequester(opts),
+    });
     // The commands a person started here that are still running (src/agent/bashrequest.js).
     this.bashRuns = new Map();
     // Not `this.mcp`: the Agents SDK's own MCP client manager lives there, and the SDK calls it
@@ -342,6 +351,9 @@ export class ThreadAgent extends Agent {
    * only a grant gave (`nextTools`): a revoked or ended grant does not outlive it.
    */
   async syncTools() {
+    if (this.browserLease.current) {
+      await this.browserLease.check(this.browserLease.current);
+    }
     try {
       const before = await this.currentTools();
       const granted = await this.currentGrants();
@@ -382,6 +394,9 @@ export class ThreadAgent extends Agent {
    * /tmp) stays in this object's SQLite, for the next one.
    */
   async changeImage(image = this.image) {
+    this.browserLease.retire();
+    // A hook captured by a previous boot cannot delegate to a later enrollment.
+    this.leaseBoot = undefined;
     const kernel = await (this.booting || Promise.resolve(null)).catch(() => null);
     if (this.ws && kernel) {
       await this.ws.close().catch(() => {});
@@ -394,6 +409,8 @@ export class ThreadAgent extends Agent {
     if (kernel) {
       kernel.terminate();
     }
+    this.browserLease.retire();
+    this.leaseBoot = undefined;
     this.image = image;
     await this.ctx.storage.put('image', image);
   }
@@ -484,6 +501,68 @@ export class ThreadAgent extends Agent {
     await this.computerCdp().end();
   }
 
+  /** Fresh D1 policy; unlike the ordinary tools, never continue with a cached switch. */
+  leasePolicy() {
+    return leasePolicy(this.env, this.name);
+  }
+
+  /** The first compatible release must provide the host-paired, one-job requester. Nothing
+   * falls back to the guest pin path, a different browser, or an emulated transport.
+   */
+  // eslint-disable-next-line class-methods-use-this
+  async createLeaseRequester(opts) {
+    // 1.79.0 has the guest only. Until the host release is pinned, enrollment fails closed.
+    // eslint-disable-next-line import/no-unresolved
+    const pkg = await import('@ai-ecoverse/wasi-slicc/cloudflare/browser-lease.mjs')
+      .catch(() => null);
+    if (!pkg) {
+      throw new Error('No native browser requester in this release.');
+    }
+    return pkg.createWorkerLeaseRequester({
+      ...opts, tlsEngine: compiledTlsEngine(createTlsEngine, tlsWasm),
+    });
+  }
+
+  /** Staff API only (src/agent/stub.js). The authenticated caller's policy version names
+   * the assignment it checked. Never initialize a requester from the public upgrade.
+   */
+  async staffLease(operator, options) {
+    if (options.action === 'enroll') {
+      await this.syncTools();
+      return this.browserLease.enroll(operator, options.version);
+    }
+    return this.browserLease.control(operator, options);
+  }
+
+  /** The Worker only forwards the lease path. Never dispatch it through the Agents SDK. */
+  fetch(request) {
+    return new URL(request.url).pathname.startsWith('/lease/')
+      ? this.browserLease.upgrade(request) : super.fetch(request);
+  }
+
+  /** The loopback facade of this boot. It cannot start a requester, or pair the broker. */
+  leaseFor(image) {
+    if (image.name !== 'slicc' || this.name.startsWith('kb:') || !this.browserLease.origin) {
+      return {};
+    }
+    const boot = {};
+    this.leaseBoot = boot;
+    return {
+      users: 'enforce',
+      facades: {
+        link: {
+          port: 7400,
+          hook: (stamp) => {
+            if (this.leaseBoot !== boot) {
+              throw new Error('EACCES');
+            }
+            return this.browserLease.open(stamp);
+          },
+        },
+      },
+    };
+  }
+
   /** The answer to a request of the kernel's programs: the gateway's (src/agent/secrets.js). */
   kernelFetch(request) {
     return forward(this.env, { agent: this.name }, request);
@@ -522,6 +601,7 @@ export class ThreadAgent extends Agent {
         commands: { append: [IMAGE_COMMANDS] },
         // The browser, for an image with playwright-cli (src/agent/browser.js).
         ...this.browserFor(image),
+        ...this.leaseFor(image),
         // curl's configuration (CURL_HOME), and tar's options.
         env: KERNEL_ENV,
         // How much of a Dynamic Worker's 128 MB the kernel fills with processes: by default
@@ -734,6 +814,7 @@ export class ThreadAgent extends Agent {
 
   /** The target is read again next time: its threads changed (a root was folded into it). */
   forgetTarget() {
+    this.browserLease.retire();
     this.cachedTarget = null;
   }
 
