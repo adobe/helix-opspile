@@ -983,6 +983,10 @@ curl localhost:8788 -d '{"image":"browser","timeout":60,"command":"playwright-cl
 curl localhost:8788 -d '{"image":"browser","command":"playwright-cli resize 390 844; playwright-cli screenshot --filename=m.png"}'
 ```
 
+The opt-in `slicc` image adds the in-kernel SLICC CLI to `browser`; its commands are
+`slicc` and `playwright-cli` in addition to Base's. Choosing this image does not connect
+to an owner's browser or grant a lease.
+
 Use it for a new version of `@ai-ecoverse/slicc-kernel`, or for a new image, layer or program
 (`scripts/computer-images.mjs`): Node's tests cannot run the kernel. `npm run computer:check`
 ([scripts/dev-computer/check.mjs](scripts/dev-computer/check.mjs)) starts it on a free port and
