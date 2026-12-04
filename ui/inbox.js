@@ -5564,9 +5564,9 @@ function composer(thread, resolve = '', key = thread.thread) {
  */
 async function browserSession(thread) {
   const dlg = toNode(`<dialog class="confirm" aria-labelledby="lease-title">
-    <h2 id="lease-title">Browser session</h2><p>Only this thread can request a session.
-    You approve the site and time limit in native slicc. The agent can use the page text as people
-    in this thread instruct it.</p>
+    <h2 id="lease-title">Browser session</h2><p>Link your terminal to this thread.
+    You approve the site and time limit of each request separately in native slicc.
+    The agent can use the page text as people in this thread instruct it.</p>
     <div data-review></div><p role="status"></p><div class="apply">
     <button type="button" data-close>Close</button></div></dialog>`);
   const box = dlg.querySelector('[data-review]');
@@ -5576,7 +5576,7 @@ async function browserSession(thread) {
     const buttons = [...box.querySelectorAll('button')];
     buttons.forEach((b) => { b.disabled = true; });
     const res = await request('POST', '/api/agent/lease', { thread, action, session: view.session,
-      ...(action === 'pair' ? { jkt: view.jkt, fingerprint: box.querySelector('input').value.trim() } : {}),
+      ...(action === 'link' ? { fingerprint: box.querySelector('input').value.trim() } : {}),
     }).catch(() => null);
     if (!dlg.open) return;
     buttons.forEach((b) => { b.disabled = false; });
@@ -5587,19 +5587,23 @@ async function browserSession(thread) {
       return;
     }
     view = res.data;
-    if (view.phase === 'pending' && (!view.scope?.url || !view.command || !view.jkt)) {
-      status.textContent = 'Incomplete browser request. End this session and request a new one.';
-      box.innerHTML = '<button data-act="end">End session</button>';
+    const enrolled = !!view.session;
+    if (enrolled && (!view.fingerprint || !view.command)) {
+      status.textContent = 'Requester identity unavailable. End enrollment and try again.';
+      box.innerHTML = '<button data-act="end">End enrollment</button>';
       return;
     }
-    const enrolled = !!view.session;
-    status.textContent = ({ none: 'Not enrolled.', enrolled: 'Enrolled. Ask the agent to start its request, then check again.',
-      pending: view.paired ? 'Paired. Review the request in your native terminal.' : 'Waiting for you to pair. Pairing alone does not grant access.',
-      active: `Approved until ${new Date(view.expires).toLocaleTimeString()}.`, ended: 'Session ended.' })[view.phase];
-    box.innerHTML = enrolled ? `${view.phase === 'pending' && !view.paired ? `<p>Run in your terminal:</p>
-      <p><code>${esc(view.command)}</code></p><p>Requested: ${esc(view.scope.url)} for ${esc(String(view.ttlSeconds))} seconds.</p>
-      <label>Broker fingerprint <input autocomplete="off" maxlength="64"></label> <button data-act="pair">Pair</button>` : ''}
-      <button data-act="status">Check session</button> <button data-act="end">End session</button>`
+    status.textContent = ({ none: 'Not enrolled.', enrolled: 'Start native slicc in your terminal using this command.',
+      connecting: 'Linked. Compare the requester fingerprint below before trusting it in your terminal.',
+      finishing: 'The request has ended. Your terminal is returning to waiting.',
+      waiting: 'Terminal waiting. Every request needs your approval.', pending: 'Review the site and time limit in your terminal.',
+      active: `Approved until ${new Date(view.expires).toLocaleTimeString()}.`, ended: 'Enrollment ended.' })[view.phase];
+    box.innerHTML = enrolled ? `<div class="lease-review">${!view.pinned ? `<p><code>${esc(view.command)}</code></p>` : ''}
+      <p>Requester fingerprint: <code>${esc(view.fingerprint)}</code></p>
+      ${!view.pinned ? '<label>Broker fingerprint from your terminal <input autocomplete="off" maxlength="64"></label> <button data-act="link">Link terminal</button>' : ''}
+      ${view.phase === 'connecting' ? '<p>Trust once, remember this thread on this machine, or reject it. Trust alone never grants a read.</p>' : ''}
+      ${view.scope?.url ? `<p>Requested: ${esc(view.scope.url)} for ${esc(String(view.ttlSeconds))} seconds.</p>` : ''}</div>
+      <button data-act="status">Check session</button> <button data-act="end">End enrollment</button>`
       : '<button data-act="enroll">Enroll this thread</button>';
   }
   box.onclick = async (e) => { if (e.target.dataset.act) await act(e.target.dataset.act); };

@@ -753,23 +753,22 @@ for a week; after that it stays kept, unfiled. A row given an `issue` that is no
 feedback issue when it is filed becomes a new issue instead. A crash between the issue and
 `filed_at` files it twice; the footer's `fb_…` says which.
 
-**Operator's native browser session.** Unenrolled → staff enrolled → pending → paired (still
-pending) → natively approved → ended. Only one job, in one ThreadAgent instance's memory
-(`ThreadLease`, src/agent/threadlease.js); no SQLite, R2 or team grant restores it. The guest
-cannot pair. The protected inbox pins the public fingerprint for the enrolled operator, session
-and pending holder only. The native broker's fixed expiry is counted from approval; a read never
-moves it. Denial, disconnect, stop/revoke, expiry, object loss or a policy change ends access.
-The generation captured before an await must still be current afterwards: a late check or
-callback can neither deliver to, nor close, a newer enrollment. Primary D1 reads check the
-canonical assignment, agent, computer, request tool and image at enrollment, on upgrades and
-operations, and before page text is returned. Each check also reloads the enrolling staff
-operator and their right to work the anchor; idle sessions recheck at least once a minute. Administrative changes and refiles bump a scoped
-configuration version (migration 0128): an assignment token on the thread itself, initialized
-only on first enrollment, never written for ordinary messages, and deleted with the thread.
-It is not a stored enrollment: switching away and back is
-still a change. Image teardown also invalidates the old kernel hook. [ThreadLease.tla](models/ThreadLease.tla)
-models the result check across retirement and replacement; native authentication and document
-policy are enforced by slicc, not modeled a second time in the inbox.
+**Operator's native browser session.** A live thread goes unenrolled → staff enrolled → broker
+pinned → waiting on a verified native terminal. It can cycle waiting → pending → individually
+approved → waiting (or pending → denied → waiting). Only the requester's long-lived signing
+identity, tagged with the current assignment, lives in private DO storage. No holder, terminal
+pin, grant or deadline is durable. Reassignment rotates the key; eviction or parent disconnect
+requires new staff enrollment. Trust remembered on the operator's machine permits requests
+only, never approval. The enrollment and each fresh job have separate lifetimes.
+
+`ThreadLease` (src/agent/threadlease.js) compares the generation across setup and policy reads;
+request/result gates also check the live enrollment and a result's particular active holder and
+fixed native deadline. Primary reads recheck the operator's right to work the anchor thread,
+current image, agent, switches and assignment. An idle listener also rechecks once a minute.
+Migration 0128 versions assignments lazily; switching away and back is still a change. The
+kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](models/ThreadLease.tla)
+checks a late result across job or enrollment replacement. Authentication and native read-only
+scope are slicc's, not implemented a second time in the inbox.
 
 **Computer's browser session.** none → made → ended (`browser-session` in the agent's storage,
 `browserHost` in `src/agent/browser.js`). The first CDP connection of a computer's program makes

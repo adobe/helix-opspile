@@ -24,9 +24,6 @@ import {
   sliccBackend,
 } from '@ai-ecoverse/slicc-kernel/cloudflare';
 import { connect } from 'cloudflare:sockets';
-// Image packages are pinned as devDependencies; this one's host is bundled into the Worker.
-// eslint-disable-next-line import/no-extraneous-dependencies
-import { createWorkerLeaseRequester } from '@ai-ecoverse/wasi-slicc/cloudflare/browser-lease.mjs';
 import createTlsEngine from '@ai-ecoverse/wasm-tls-engine';
 // wrangler compiles a `.wasm` import when it builds the Worker: a WebAssembly.Module.
 import tlsWasm from '@ai-ecoverse/wasm-tls-engine/slicc-tls-engine.wasm';
@@ -59,6 +56,7 @@ import {
 } from './kernel.js';
 import { computerBrowser } from './browser.js';
 import { leaseOrigin, leasePolicy } from './leasepolicy.js';
+import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
 import { AgentMcp, codemodeExtension, mcpExtension } from './mcp.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
@@ -179,7 +177,7 @@ export class ThreadAgent extends Agent {
       origin: leaseOrigin(env),
       policy: (operator) => this.leasePolicy(operator),
       image: () => this.image,
-      create: (opts) => this.createLeaseRequester(opts),
+      create: (...args) => this.createLeaseRequester(...args),
     });
     // The commands a person started here that are still running (src/agent/bashrequest.js).
     this.bashRuns = new Map();
@@ -509,11 +507,21 @@ export class ThreadAgent extends Agent {
     return leasePolicy(this.env, this.name, operator);
   }
 
-  /** The host-paired, one-job requester from the same release as the image's guest. */
-  // eslint-disable-next-line class-methods-use-this
-  createLeaseRequester(opts) {
-    return createWorkerLeaseRequester({
-      ...opts, tlsEngine: compiledTlsEngine(createTlsEngine, tlsWasm),
+  /** Only this object's private KV and runtime ID reach the identity loader. The guest gets
+   * the link facade, not the keys, storage or host controls. No one-shot or guest fallback.
+   */
+  async createLeaseRequester(opts, assignment, live) {
+    // The production pin has no waiting requester yet; fail closed until a published release.
+    // eslint-disable-next-line import/no-unresolved
+    const pkg = await import('@ai-ecoverse/wasi-slicc/cloudflare/thread-requester.mjs')
+      .catch(() => null);
+    if (!pkg) {
+      throw new Error('No waiting browser requester in this release.');
+    }
+    const kv = identityStorage(this.ctx.storage, assignment, live);
+    const identity = await pkg.loadThreadIdentity(kv, String(this.ctx.id));
+    return pkg.createWaitingWorkerRequester({
+      ...opts, identity, tlsEngine: compiledTlsEngine(createTlsEngine, tlsWasm),
     });
   }
 

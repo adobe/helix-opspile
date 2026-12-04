@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
+import { identityStorage } from '../src/agent/leaseidentity.js';
 import { leasePolicy } from '../src/agent/leasepolicy.js';
 import { staffLease } from '../src/agent/stub.js';
 import { ThreadLease } from '../src/agent/threadlease.js';
@@ -34,14 +35,17 @@ const req = (url, init) => new Request(url, {
   ...init,
 });
 
-/** Emit host notifications only. No synthetic authorization, handle checks, scope checks
- * or page text: those assertions run against the published requester in the workerd test.
+/** Test the host boundary at the waiting requester's public API; signing and native approval
+ * are exercised in the workerd fixture, not reimplemented here.
  */
 function fixture(t) {
-  let now = 1000000;
+  let now = 1000;
+  let policy = { version: 'initial', assignment: 'assigned', expires: Infinity };
   let opts;
+  let trusted;
+  let closed;
   let job;
-  const policy = { assignment: 'assigned', version: 'initial', expires: Infinity };
+  let forwarded;
   const lease = new ThreadLease({
     origin,
     id,
@@ -50,99 +54,176 @@ function fixture(t) {
     policy: async (op) => (op === operator ? policy : null),
     create: (options) => {
       opts = options;
+      trusted = false;
+      closed = false;
       job = null;
-      assert.equal(opts.guestPair, false);
-      assert.equal(opts.once, true);
       return {
+        connection: () => ({
+          command: 'fixture listen',
+          fingerprint: 'fixture identity',
+          waiting: trusted && (!job || job.phase === 'ended'),
+          closed,
+        }),
         job: () => job,
-        pair: () => ({ ok: true }),
-        facades: { link: { hook: () => 'fixture link' } },
-        fetchBroker: () => new Response(),
-        close: () => { job = null; },
+        enrollBroker: (v) => v === pin,
+        facades: { link: { hook: () => 'connected' } },
+        fetchBroker: (r) => {
+          forwarded = r.url;
+          return Response.json({ fixture: true });
+        },
+        close: () => {
+          closed = true;
+        },
       };
     },
   });
   t.after(() => lease.retire());
-  return {
+  const f = {
     lease,
-    get opts() { return opts; },
-    tick(ms) { now += ms; },
+    get opts() {
+      return opts;
+    },
+    get session() {
+      return lease.current?.session;
+    },
+    get forwarded() {
+      return forwarded;
+    },
+    tick(ms) {
+      now += ms;
+    },
+    setPolicy(p) {
+      policy = p;
+    },
+    disconnect() {
+      closed = true;
+    },
+    trust() {
+      trusted = true;
+    },
+    control: (action, extra) => lease.control(operator, { action, session: f.session, ...extra }),
     enroll: () => lease.enroll(operator, policy.version),
-    status: () => lease.control(operator, { action: 'status' }),
-    check: () => opts.check(stamp, { stage: 'result', signal: AbortSignal.timeout(5000) }),
-    notify(phase) {
+    result: () => opts.check(stamp, { stage: 'result', signal: AbortSignal.timeout(3000) }),
+    job(phase, jkt = 'holder', expires = now + 600000) {
       job = {
-        phase, jkt: 'holder', scope: { url: site }, expires: now + 600000,
+        phase, jkt, scope: { url: site }, ttlSeconds: 600, expires,
       };
       opts.onJob(job);
     },
   };
+  return f;
 }
 
-describe('one native browser session per eligible thread', () => {
-  it('pairs only its own operator, session and pending holder and routes only its endpoint', async (t) => {
+describe('a waiting native terminal serves independent read-only leases', () => {
+  it('pins only before a job, for the enrolling operator/session; neither pin nor trust grants a read', async (t) => {
     const a = fixture(t);
-    const b = fixture(t);
-    const { session } = await a.enroll();
-    const other = await b.enroll();
-    assert.notEqual(session, other.session);
-    a.notify('pending');
-    const pair = {
-      action: 'pair', session, jkt: 'holder', fingerprint: pin,
-    };
-    assert.equal((await a.lease.control(2, pair)).status, 404);
-    assert.equal((await b.lease.control(operator, pair)).status, 404);
-    assert.equal((await a.lease.control(operator, { ...pair, jkt: 'wrong' })).status, 409);
-    assert.equal((await a.lease.control(operator, { ...pair, fingerprint: 'bad' })).status, 409);
+    const view = await a.enroll();
+    assert.ok(view.session);
+    assert.equal(view.command, 'fixture listen');
+    assert.equal(view.fingerprint, 'fixture identity');
+    const args = { action: 'link', session: a.session, fingerprint: pin };
+    assert.equal((await a.lease.control(2, args)).status, 404);
+    assert.equal((await a.control('link', { ...args, session: 'old' })).status, 404);
+    assert.equal((await a.control('link', { fingerprint: 'bad' })).status, 409);
     assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 403);
-    assert.ok((await a.lease.control(operator, pair)).paired);
-    assert.equal((await a.lease.upgrade(req(b.opts.endpoint))).status, 403);
-    assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 200);
-    b.lease.retire();
-    assert.equal((await a.status()).session, session);
-    assert.throws(() => a.lease.open({ ...stamp, uid: 7 }), /EACCES/);
+    assert.throws(() => a.lease.open(stamp), /EACCES/);
+    assert.equal((await a.control('link', args)).phase, 'connecting');
+    assert.equal((await a.control('link', args)).status, 409);
     assert.equal(a.opts.authorize({ ...stamp, users: 'report' }), false);
+    assert.throws(() => a.lease.open({ ...stamp, uid: 1 }), /EACCES/);
+    a.trust();
+    assert.equal(await a.result(), false);
+    assert.equal((await a.control('status')).phase, 'waiting');
+    a.job('pending');
+    assert.equal(await a.result(), false);
+    assert.equal((await a.lease.control(operator, { action: 'status' })).session, a.session);
+    assert.deepEqual(await a.lease.control(2, { action: 'status' }), { phase: 'none' });
   });
 
-  it('keeps the supplied native deadline fixed and never trusts a second active notification', async (t) => {
-    const a = fixture(t);
-    const { session } = await a.enroll();
-    assert.deepEqual(await a.status(), { phase: 'enrolled', session });
-    a.notify('pending');
-    assert.equal((await a.status()).session, session);
-    a.notify('active');
-    a.tick(599999);
-    assert.equal((await a.status()).session, session);
-    assert.equal(await a.check(), true);
-    a.tick(1);
-    assert.equal(await a.check(), false);
-    assert.deepEqual(await a.status(), { phase: 'none' });
-    assert.notEqual((await a.enroll()).session, session);
-    a.notify('active');
-    a.notify('active');
-    assert.equal(await a.check(), false);
-  });
-
-  it('does not release text, retire a successor, or complete a stale enrollment across an await', async (t) => {
+  it('routes the original parent and child only for the pinned live enrollment', async (t) => {
     const a = fixture(t);
     await a.enroll();
-    a.notify('active');
+    await a.control('link', { fingerprint: pin });
+    const { endpoint } = a.opts;
+    const child = `${endpoint}/job/${'a'.repeat(24)}`;
+    for (const url of [endpoint, child]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await a.lease.upgrade(req(url))).status, 200);
+      assert.equal(a.forwarded, url);
+    }
+    for (const url of [`${child}?`, `${child}/`, `${child}X`, `${endpoint}/other`,
+      endpoint.replace(a.session, crypto.randomUUID())]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await a.lease.upgrade(req(url))).status, 403);
+    }
+    a.disconnect();
+    assert.equal((await a.lease.upgrade(req(child))).status, 403);
+    assert.equal((await a.control('status')).phase, 'none');
+    assert.notEqual((await a.enroll()).session, endpoint.split('/').pop());
+    assert.equal((await a.lease.upgrade(req(endpoint))).status, 403);
+  });
+
+  it('denial, expiry and revoke do not retire a healthy listener or approve its next request', async (t) => {
+    const a = fixture(t);
+    const { session } = await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    a.job('active', 'first', 5000);
+    assert.equal(await a.result(), true);
+    a.tick(4000);
+    assert.equal(await a.result(), false);
+    a.job('ended');
+    a.tick(600000);
+    assert.equal((await a.control('status')).phase, 'waiting');
+    a.job('pending', 'second');
+    assert.equal(await a.result(), false);
+    a.job('active', 'second');
+    assert.equal(await a.result(), true);
+    assert.equal(a.session, session);
+    a.disconnect();
+    assert.equal(await a.result(), false);
+    assert.equal(a.session, undefined);
+  });
+
+  it('rejects a result racing job or enrollment replacement without closing its successor', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    a.job('active', 'first');
     const { policy } = a.lease;
     const delay = Promise.withResolvers();
     a.lease.policy = () => delay.promise;
-    const result = a.check();
+    const result = a.result();
+    a.job('ended', 'first');
+    a.job('active', 'second');
+    delay.resolve({ version: 'initial' });
+    assert.equal(await result, false);
+    const later = Promise.withResolvers();
+    a.lease.policy = () => later.promise;
+    const end = a.result();
     a.lease.retire();
     const stale = a.enroll();
     a.lease.retire();
     a.lease.policy = policy;
-    const next = await a.enroll();
-    delay.resolve(await policy(operator));
-    assert.equal(await result, false);
+    const fresh = await a.enroll();
+    later.resolve(await policy(operator));
+    assert.equal(await end, false);
     assert.equal((await stale).status, 403);
-    assert.equal((await a.status()).session, next.session);
-    a.lease.policy = async () => null;
-    assert.equal(await a.check(), false);
-    assert.equal(a.lease.current, undefined);
+    assert.equal(a.session, fresh.session);
+    a.setPolicy(null);
+    assert.equal(await a.result(), false);
+    assert.equal(a.session, undefined);
+  });
+
+  it('enforces the setup deadline before trust, even without a timer callback', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    a.tick(299999);
+    await a.control('link', { fingerprint: pin });
+    a.tick(300000);
+    assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 403);
+    assert.equal(a.session, undefined);
   });
 });
 
@@ -235,6 +316,23 @@ describe('browser session policy and ingress', () => {
     assert.ok(await leasePolicy(env, 'dev:a')); // still eligible for another operator
   });
 
+  it('retains only the current assignment’s opaque identity and fences a stale loader', async () => {
+    const records = new Map();
+    const kv = { get: (k) => records.get(k), put: (k, v) => records.set(k, v) };
+    const host = { ...kv, transaction: (f) => f(kv) };
+    let live = true;
+    const old = identityStorage(host, 'first', () => live);
+    await old.transaction((tx) => tx.put('identity', 'first identity'));
+    assert.equal(await identityStorage(host, 'first', () => true).get('identity'), 'first identity');
+    live = false;
+    const next = identityStorage(host, 'new assignment', () => true);
+    assert.equal(await next.get('identity'), undefined);
+    await next.transaction((tx) => tx.put('identity', 'replacement'));
+    assert.throws(() => old.transaction((tx) => tx.put('identity', 'late')));
+    assert.equal(await next.get('identity'), 'replacement');
+    assert.equal(records.size, 1);
+  });
+
   it('routes only the exact upgrade, without cookies or SDK headers; limits before dispatch', async () => {
     let forwarded;
     const env = {
@@ -265,6 +363,9 @@ describe('browser session policy and ingress', () => {
     good.headers.set('x-agents-lifecycle-props', 'fixture');
     assert.equal((await leaseUpgrade(good, env)).status, 200);
     assert.equal(forwarded.url, url);
+    const child = `${url}/job/${'A'.repeat(24)}`;
+    assert.equal((await leaseUpgrade(req(child), env)).status, 200);
+    assert.equal(forwarded.url, child);
     assert.deepEqual([...forwarded.headers.keys()].sort(), ['sec-websocket-protocol', 'slicc-lease-certificate', 'upgrade']);
     env.LEASE_LIMIT.limit = () => ({ success: false });
     assert.equal((await leaseUpgrade(good, env)).status, 429);
