@@ -783,6 +783,35 @@ describe('the images this repository builds', () => {
     assert.deepEqual(Buffer.from(across), bash.subarray(PIECE_BYTES - 10, PIECE_BYTES + 10));
   });
 
+  it('have imports modules with the createAsyncImports the kernel\'s async host calls', async () => {
+    // The kernel loads a WASI command's imports module (`slicc.commands.<name>.imports`) and
+    // runs the command in its async process host, which calls `createAsyncImports` and refuses
+    // a module without it: every run exits 126 (wasi-slicc 1.78.2 had `createImports` only).
+    const built = await build();
+    const bytes = (f) => (f.data ? Buffer.from(f.data, 'base64') : built.blobs.get(f.sha256));
+    const modules = [];
+    for (const { layer: { files } } of built.layers.values()) {
+      for (const manifest of files.filter((f) => f.path.endsWith('/package.json'))) {
+        const dir = manifest.path.slice(0, -'package.json'.length);
+        const { slicc } = JSON.parse(bytes(manifest));
+        for (const { imports } of Object.values(slicc.commands).filter((c) => c.imports)) {
+          const file = files.find((f) => f.path === `${dir}${imports}`);
+          modules.push([file.path, bytes(file)]);
+        }
+      }
+    }
+    assert.deepEqual(modules.map(([path]) => path), [
+      'node_modules/@ai-ecoverse/wasi-gh/host/gh-host.mjs',
+      'node_modules/@ai-ecoverse/wasi-slicc/host/slicc-host.mjs',
+    ]);
+    for (const [path, body] of modules) {
+      // eslint-disable-next-line no-await-in-loop
+      const module = await import(`data:text/javascript;base64,${body.toString('base64')}`);
+      assert.equal(typeof module.createAsyncImports, 'function', path);
+      assert.equal(typeof module.createImports, 'function', path);
+    }
+  });
+
   it('are in one layer what they are in another: a layer\'s digest follows its files alone', async () => {
     const modules = new URL('../node_modules', import.meta.url).pathname;
     const one = await buildLayer('net', LAYERS.net, modules);
