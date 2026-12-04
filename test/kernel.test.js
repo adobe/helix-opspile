@@ -657,7 +657,7 @@ describe('the images this repository builds', () => {
       assert.match(devDependencies[name] || '', /^\d/, `${name} is pinned to one version`);
     }
     const built = await build();
-    assert.deepEqual(built.images.map((i) => i.name), ['base', 'data', 'github', 'browser', 'data-browser', 'github-browser', 'graphviz']);
+    assert.deepEqual(built.images.map((i) => i.name), ['base', 'data', 'github', 'browser', 'data-browser', 'github-browser', 'slicc', 'graphviz']);
     assert.ok(IMAGES.every((i) => isImageName(i.name) && i.title && i.description));
     const [base, data] = built.images;
     assert.equal(base.v, 2);
@@ -730,7 +730,7 @@ describe('the images this repository builds', () => {
       .every((c) => commandsOf(base).includes(c)));
     assert.ok(['sqlite3', 'strings'].every((c) => commandsOf(data).includes(c)
       && !commandsOf(base).includes(c)));
-    // playwright-cli, a WASI program, in the Browser image only, without its package's curlwright.
+    // The shared browser layer provides playwright-cli without its package's curlwright.
     const browser = built.images.find((i) => i.name === 'browser');
     assert.deepEqual(browser.layers.slice(0, base.layers.length), base.layers);
     assert.ok(commandsOf(browser).includes('playwright-cli') && !commandsOf(base).includes('playwright-cli'));
@@ -745,6 +745,15 @@ describe('the images this repository builds', () => {
     assert.deepEqual(
       built.layers.get('browser').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
       ['bin/playwright-cli.wasm', 'slicc-cdp/package.json'],
+    );
+    const slicc = built.images.find((i) => i.name === 'slicc');
+    assert.deepEqual(slicc.layers.slice(0, -1), browser.layers);
+    assert.equal(slicc.layers.at(-1).name, 'slicc');
+    assert.deepEqual(commandsOf(slicc), [...commandsOf(browser), 'slicc'].sort());
+    assert.deepEqual(built.images.filter((i) => commandsOf(i).includes('slicc')), [slicc]);
+    assert.deepEqual(
+      built.layers.get('slicc').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
+      ['bin/slicc.wasm', 'host/slicc-host.mjs', 'wasi-slicc/package.json'],
     );
     await assert.rejects(build({ images: [{ ...IMAGES[0], tools: 'cat, sqlite3' }] }), /tells the agent of sqlite3/);
     await assert.rejects(build({ images: [{ ...IMAGES[0], layers: ['gpu'] }] }), /has a layer gpu, which there is none of/);
@@ -761,9 +770,9 @@ describe('the images this repository builds', () => {
     const tree = await imageTree(bucket, await readImage(bucket, 'data'));
     const { handlers } = imageDriver(bucket, tree);
     const packages = await handlers.readdir('/node_modules/@ai-ecoverse');
-    // Every package but gh's and the browser's, which are in the GitHub and Browser images only.
+    // The data image does not include the GitHub, browser, or SLICC CLI layers.
     assert.equal(packages.length, Object.values(LAYERS).flat().length - LAYERS.github.length
-      - LAYERS.browser.length);
+      - LAYERS.browser.length - LAYERS.slicc.length);
     const fh = await handlers.open('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm', {});
     assert.deepEqual([...await handlers.read(fh, 0, 4)], [0, 0x61, 0x73, 0x6d]);
     const { size } = await handlers.getattr('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm');
@@ -772,6 +781,35 @@ describe('the images this repository builds', () => {
     const bash = built.blobs.get(tree.files.get('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm').sha256);
     const across = await handlers.read(fh, PIECE_BYTES - 10, 20);
     assert.deepEqual(Buffer.from(across), bash.subarray(PIECE_BYTES - 10, PIECE_BYTES + 10));
+  });
+
+  it('have imports modules with the createAsyncImports the kernel\'s async host calls', async () => {
+    // The kernel loads a WASI command's imports module (`slicc.commands.<name>.imports`) and
+    // runs the command in its async process host, which calls `createAsyncImports` and refuses
+    // a module without it: every run exits 126 (wasi-slicc 1.78.2 had `createImports` only).
+    const built = await build();
+    const bytes = (f) => (f.data ? Buffer.from(f.data, 'base64') : built.blobs.get(f.sha256));
+    const modules = [];
+    for (const { layer: { files } } of built.layers.values()) {
+      for (const manifest of files.filter((f) => f.path.endsWith('/package.json'))) {
+        const dir = manifest.path.slice(0, -'package.json'.length);
+        const { slicc } = JSON.parse(bytes(manifest));
+        for (const { imports } of Object.values(slicc.commands).filter((c) => c.imports)) {
+          const file = files.find((f) => f.path === `${dir}${imports}`);
+          modules.push([file.path, bytes(file)]);
+        }
+      }
+    }
+    assert.deepEqual(modules.map(([path]) => path), [
+      'node_modules/@ai-ecoverse/wasi-gh/host/gh-host.mjs',
+      'node_modules/@ai-ecoverse/wasi-slicc/host/slicc-host.mjs',
+    ]);
+    for (const [path, body] of modules) {
+      // eslint-disable-next-line no-await-in-loop
+      const module = await import(`data:text/javascript;base64,${body.toString('base64')}`);
+      assert.equal(typeof module.createAsyncImports, 'function', path);
+      assert.equal(typeof module.createImports, 'function', path);
+    }
   });
 
   it('are in one layer what they are in another: a layer\'s digest follows its files alone', async () => {
@@ -793,8 +831,8 @@ describe('the images this repository builds', () => {
     const kinds = keys.map((k) => k.split('/')[0]);
     assert.deepEqual([...new Set(kinds)], ['blobs', 'layers', 'images']);
     assert.equal(keys.at(-1), 'images/index.json');
-    assert.deepEqual(keys.slice(-8, -1), ['images/base.json', 'images/data.json', 'images/github.json', 'images/browser.json', 'images/data-browser.json', 'images/github-browser.json', 'images/graphviz.json']);
-    assert.equal(kinds.filter((k) => k === 'layers').length, 12);
+    assert.deepEqual(keys.slice(-9, -1), ['images/base.json', 'images/data.json', 'images/github.json', 'images/browser.json', 'images/data-browser.json', 'images/github-browser.json', 'images/slicc.json', 'images/graphviz.json']);
+    assert.equal(kinds.filter((k) => k === 'layers').length, 13);
     assert.deepEqual(JSON.parse(objects.at(-1).body), indexOf(built.images));
     // An empty bucket lacks them all, and one that fails to answer too.
     assert.equal((await missingFrom(objects, async () => null)).length, objects.length);

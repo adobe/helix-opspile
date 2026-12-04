@@ -268,6 +268,12 @@ export const CHECKS = [
     command: 'playwright-cli --help | head -1; dirname "$SLICC_CDP_URL"; curl -s -o /dev/null -w "%{http_code}\\n" http://127.0.0.1:9222/json/version',
     match: /^playwright-cli - run playwright mcp commands from terminal\nws:\/\/127\.0\.0\.1:9222\/devtools\/browser\n(200|503)\n$/,
   },
+  {
+    name: 'slicc: both CLIs start and requester help works offline',
+    image: 'slicc',
+    command: 'slicc --version && slicc lease --help > /dev/null && playwright-cli --version',
+    match: /^slicc \d+\.\d+\.\d+\nplaywright-cli \d+\.\d+\.\d+\n$/,
+  },
   ...uploadChecks(),
   // Graphviz's dot (the diagrams layer), in Base.
   {

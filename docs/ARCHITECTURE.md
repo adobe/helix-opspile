@@ -3895,7 +3895,7 @@ where the deployment has `BROWSER_RUN_TOKEN` (*Browser Run Write*) and an accoun
   command sets on its own CDP session (a viewport) ends with the command.
 - **Kitesurf**, Browser Run's browser that runs on Workers without a container, is
   `playwright-cli --runtime kitesurf`: a browser for each connection, which keeps nothing.
-  playwright-cli 2.1.20 refuses its pages yet ("target is on seven's origin").
+  With the old playwright-cli 2.1.20 pin it refused its pages ("target is on seven's origin").
 
 **The computer's shell** is GNU bash and real programs on the
 [SLICC kernel](https://github.com/ai-ecoverse/slicc-kernel) (`src/agent/kernel.js`). It
@@ -3940,7 +3940,10 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
     "The computer's browser"). `base` is the first eight, and
     `data` is `from: 'base'` with `data`, and `github` with `github`. Each of the three has an
     image with the browser too, its own layers and `browser` on top: `browser` (from `base`),
-    `data-browser` and `github-browser`. They replaced the global `browser` MCP server. A package's other files a program needs are named
+    `data-browser` and `github-browser`. They replaced the global `browser` MCP server. The opt-in
+    `slicc` image inherits `browser` and adds the WASI `slicc` command and its imports module.
+    The image contains the tools; it does not pair a machine or enable a local-browser lease.
+    A package's other files a program needs are named
     in its `files` (git's `libexec/git-core`, whose transports git runs by their paths; file's
     magic; openssl's `etc/ssl`, its configuration and Mozilla's roots).
     An image names what the agent is told it has (`tools`), and the build fails if that names

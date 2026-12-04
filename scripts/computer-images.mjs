@@ -121,6 +121,10 @@ export const LAYERS = {
   github: [
     { name: '@ai-ecoverse/wasi-gh' },
   ],
+  // The in-kernel slicc CLI and its host imports. Not the native owner's broker.
+  slicc: [
+    { name: '@ai-ecoverse/wasi-slicc' },
+  ],
   // Graphviz's dot, its layouts and its core renderers (svg, json, xdot): for the diagrams of the
   // knowledge bases (src/dot.js), in the agents' computers and in the renderer Worker
   // (src/graphviz/worker.js), whose image it is alone.
@@ -207,6 +211,15 @@ export const IMAGES = [
       + ' GH_TOKEN secret for github.com.',
     tools: `${BASE_TOOLS}, gh, playwright-cli`,
     layers: ['browser'],
+  },
+  {
+    name: 'slicc',
+    from: 'browser',
+    title: 'Browser + SLICC CLI',
+    description: 'Base with playwright-cli and the in-kernel slicc CLI.'
+      + ' Installing the commands does not pair or grant access to a local browser.',
+    tools: `${BASE_TOOLS}, playwright-cli, slicc`,
+    layers: ['slicc'],
   },
   // The renderer Worker's (src/graphviz/worker.js): dot alone, no shell. Not offered to teams
   // (`internal`: not in the index the knowledge-base editor lists).
