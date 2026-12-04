@@ -169,7 +169,7 @@ export class ThreadLease {
     const view = s.requester.job();
     // Only the requester's host view: never accept a review command from model or shell output.
     return view ? {
-      session,
+      session: s.session,
       phase: view.phase,
       jkt: view.jkt,
       command: view.command,
@@ -177,7 +177,7 @@ export class ThreadLease {
       ttlSeconds: view.ttlSeconds,
       expires: view.expires,
       paired: !!s.paired,
-    } : { session, phase: 'enrolled' };
+    } : { session: s.session, phase: 'enrolled' };
   }
 
   /** The ordinary kernel's link hook, not a CDP hook. The actual protocol belongs to slicc. */

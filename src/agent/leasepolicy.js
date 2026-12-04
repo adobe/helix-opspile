@@ -43,11 +43,11 @@ export async function leasePolicy(env, thread) {
     return null;
   }
   const r = await env.DB.prepare(`SELECT t.team, t.org, t.source, t.tenant, t.channel_id,
+    t.lease_assignment AS assignment,
     (SELECT enabled FROM agent_channels WHERE channel_id = t.channel_id) AS channel,
     (SELECT enabled FROM agent_teams WHERE team = t.team) AS on_team,
     (SELECT value FROM agent_tool_options WHERE team = t.team AND tool = 'computer'
       AND name = 'image') AS image, ${toolFacts('computer')}, ${toolFacts('local_browser')},
-    (SELECT version FROM lease_policy_versions WHERE scope = 'thread' AND target = t.thread) AS a,
     (SELECT version FROM lease_policy_versions WHERE scope = 'channel' AND target = t.channel_id)
       AS c,
     (SELECT version FROM lease_policy_versions WHERE scope = 'team' AND target = t.team) AS g
@@ -62,5 +62,7 @@ export async function leasePolicy(env, thread) {
   if (!(expires > Date.now())) {
     return null;
   }
-  return { team: r.team, version: JSON.stringify(r), expires };
+  return {
+    team: r.team, tracked: !!r.assignment, version: JSON.stringify(r), expires,
+  };
 }

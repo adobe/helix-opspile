@@ -8,19 +8,15 @@ CREATE TABLE lease_policy_versions (
   PRIMARY KEY (scope, target)
 ) WITHOUT ROWID;
 
+-- A thread's assignment is versioned lazily on first authorized enrollment. Untracked
+-- threads cost no additional writes on refile; deletion takes the version with the row.
+ALTER TABLE threads ADD COLUMN lease_assignment TEXT;
 CREATE TRIGGER lease_assignment_update AFTER UPDATE OF team, org, kind, source, tenant, channel_id, logical_thread ON threads
-WHEN NEW.team IS NOT OLD.team OR NEW.org IS NOT OLD.org OR NEW.kind IS NOT OLD.kind
-    OR NEW.source IS NOT OLD.source OR NEW.tenant IS NOT OLD.tenant
-    OR NEW.channel_id IS NOT OLD.channel_id OR NEW.logical_thread IS NOT OLD.logical_thread
+WHEN OLD.lease_assignment IS NOT NULL AND (NEW.team IS NOT OLD.team OR NEW.org IS NOT OLD.org
+    OR NEW.kind IS NOT OLD.kind OR NEW.source IS NOT OLD.source OR NEW.tenant IS NOT OLD.tenant
+    OR NEW.channel_id IS NOT OLD.channel_id OR NEW.logical_thread IS NOT OLD.logical_thread)
 BEGIN
-  INSERT INTO lease_policy_versions VALUES ('thread', NEW.thread, 1)
-    ON CONFLICT(scope, target) DO UPDATE SET version = version + 1;
-END;
-
-CREATE TRIGGER lease_assignment_delete AFTER DELETE ON threads
-BEGIN
-  INSERT INTO lease_policy_versions VALUES ('thread', OLD.thread, 1)
-    ON CONFLICT(scope, target) DO UPDATE SET version = version + 1;
+  UPDATE threads SET lease_assignment = lower(hex(randomblob(16))) WHERE thread = NEW.thread;
 END;
 
 CREATE TRIGGER lease_channel_insert AFTER INSERT ON agent_channels

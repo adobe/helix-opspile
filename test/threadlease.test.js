@@ -195,6 +195,19 @@ describe('one native browser session per eligible thread', () => {
     assert.equal(a.lease.current, undefined);
   });
 
+  it('returns the actual session to its operator reopening the dialog, in each phase', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    const status = () => a.lease.control(operator, { action: 'status' });
+    assert.deepEqual(await status(), { session: a.session, phase: 'enrolled' });
+    await a.start();
+    assert.equal((await status()).session, a.session);
+    await a.pair();
+    a.approve();
+    assert.equal((await status()).session, a.session);
+    assert.deepEqual(await a.lease.control(2, { action: 'status' }), { phase: 'none' });
+  });
+
   it('does not let a late policy read release text, or retire the next enrollment', async (t) => {
     const a = fixture(t);
     await a.enroll();
@@ -244,6 +257,22 @@ describe('browser session policy and ingress', () => {
     assert.ok(first);
     assert.equal(await leasePolicy(env, 'kb:support:'), null);
     assert.equal(await leasePolicy(env, 'missing'), null);
+    const me = { id: 1, staff: true };
+    const call = (who, may) => staffLease(env, who, { thread: 'a', action: 'enroll' }, () => may);
+    assert.equal((await call({ ...me, readonly: true }, true)).status, 403);
+    assert.equal((await call({ ...me, staff: false }, true)).status, 403);
+    assert.equal((await call(me, false)).status, 404);
+    assert.equal((await policy()).tracked, false);
+    env.AGENTS = {
+      idFromName: (k) => k,
+      get: (k) => ({
+        __unsafe_ensureInitialized() {},
+        staffLease: (op, { version }) => ({ k, op, version }),
+      }),
+    };
+    const res = await call(me, true);
+    assert.deepEqual(await res.json(), { k: 'a', op: 1, version: (await policy()).version });
+    assert.equal((await policy()).tracked, true);
     // Each mutation and re-read is ordered: off, back on, still a new generation.
     /* eslint-disable no-await-in-loop */
     for (const [off, on] of [
@@ -263,20 +292,9 @@ describe('browser session policy and ingress', () => {
       assert.notEqual((await policy()).version, before.version, on);
     }
     /* eslint-enable no-await-in-loop */
-    const me = { id: 1, staff: true };
-    const call = (who, may) => staffLease(env, who, { thread: 'a', action: 'enroll' }, () => may);
-    assert.equal((await call({ ...me, readonly: true }, true)).status, 403);
-    assert.equal((await call({ ...me, staff: false }, true)).status, 403);
-    assert.equal((await call(me, false)).status, 404);
-    env.AGENTS = {
-      idFromName: (k) => k,
-      get: (k) => ({
-        __unsafe_ensureInitialized() {},
-        staffLease: (op, { version }) => ({ k, op, version }),
-      }),
-    };
-    const res = await call(me, true);
-    assert.deepEqual(await res.json(), { k: 'a', op: 1, version: (await policy()).version });
+    // Deleting the thread cannot leave a reusable assignment token or an orphan record.
+    sqlite.exec("DELETE FROM threads WHERE thread='a'");
+    assert.deepEqual(env.DB.rows("SELECT target FROM lease_policy_versions WHERE scope='thread'"), []);
   });
 
   it('routes only the exact upgrade, without cookies or SDK headers; limits before dispatch', async () => {

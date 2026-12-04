@@ -271,6 +271,7 @@ const CHANNELS = {
   aemAcme: {
     source: 'slack',
     channelId: 'C0ACMEAEM',
+    leasePreview: true,
     name: 'aem-acme',
     org: 'acme',
     team: 'platform',
@@ -343,7 +344,7 @@ const CHANNELS = {
   // Moved to Forms ops, which Dana is not on, at her asking: she sees it and talks to its agent
   // (`agent`: it has one), and may not work it (src/shares.js, `maySee`).
   formsAcme: {
-    source: 'slack', channelId: 'C0FORMSAC1', name: 'aem-forms-acme', org: 'acme', team: 'forms', agent: true, leasePreview: true,
+    source: 'slack', channelId: 'C0FORMSAC1', name: 'aem-forms-acme', org: 'acme', team: 'forms', agent: true,
   },
   // Archived on Slack's side: a reply sent here fails (`rejects` is Slack's error), and shows
   // as not sent, with Retry.

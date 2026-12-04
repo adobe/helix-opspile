@@ -5587,6 +5587,11 @@ async function browserSession(thread) {
       return;
     }
     view = res.data;
+    if (view.phase === 'pending' && (!view.scope?.url || !view.command || !view.jkt)) {
+      status.textContent = 'Incomplete browser request. End this session and request a new one.';
+      box.innerHTML = '<button data-act="end">End session</button>';
+      return;
+    }
     const enrolled = !!view.session;
     status.textContent = ({ none: 'Not enrolled.', enrolled: 'Enrolled. Ask the agent to start its request, then check again.',
       pending: view.paired ? 'Paired. Review the request in your native terminal.' : 'Waiting for you to pair. Pairing alone does not grant access.',
@@ -5597,7 +5602,7 @@ async function browserSession(thread) {
       <button data-act="status">Check session</button> <button data-act="end">End session</button>`
       : '<button data-act="enroll">Enroll this thread</button>';
   }
-  box.onclick = (e) => { if (e.target.dataset.act) act(e.target.dataset.act); };
+  box.onclick = async (e) => { if (e.target.dataset.act) await act(e.target.dataset.act); };
   dlg.querySelector('[data-close]').onclick = () => dlg.close();
   dlg.addEventListener('close', () => Dialog.remove(dlg));
   document.body.append(dlg);

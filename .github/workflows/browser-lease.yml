@@ -37,3 +37,10 @@ jobs:
           go-version-file: upstream/go.mod
           cache-dependency-path: upstream/go.sum
       - run: bash scripts/lease-fixture/build.sh upstream
+      - name: Photograph the operator dialog (fake inbox, fresh runner profile)
+        run: python3 scripts/lease-fixture/preview.py "$RUNNER_TEMP/browser-session.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-session-preview
+          path: ${{ runner.temp }}/browser-session.png
+          retention-days: 3

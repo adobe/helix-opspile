@@ -763,7 +763,9 @@ The generation captured before an await must still be current afterwards: a late
 callback can neither deliver to, nor close, a newer enrollment. Primary D1 reads check the
 canonical assignment, agent, computer, request tool and image at enrollment, on upgrades and
 operations, and before page text is returned. Administrative changes and refiles bump a scoped
-configuration version (migration 0128), not a stored enrollment: switching away and back is
+configuration version (migration 0128): an assignment token on the thread itself, initialized
+only on first enrollment, never written for ordinary messages, and deleted with the thread.
+It is not a stored enrollment: switching away and back is
 still a change. Image teardown also invalidates the old kernel hook. [ThreadLease.tla](models/ThreadLease.tla)
 models the result check across retirement and replacement; native authentication and document
 policy are enforced by slicc, not modeled a second time in the inbox.

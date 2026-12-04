@@ -66,10 +66,21 @@ export async function staffLease(env, me, body, working) {
     || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
     return json({ error: 'Expected a thread and a browser session action.' }, 400);
   }
-  const policy = await leasePolicy(env, thread);
-  const entry = policy && await entryOf(env, thread);
-  if (!entry || entry.key !== thread || entry.team !== policy.team
-    || !await working(entry.teams, entry)) {
+  const allowed = async () => {
+    const policy = await leasePolicy(env, thread);
+    const entry = policy && await entryOf(env, thread);
+    return entry?.key === thread && entry.team === policy.team && await working(entry.teams, entry)
+      ? policy : null;
+  };
+  let policy = await allowed();
+  if (policy && !policy.tracked && action === 'enroll') {
+    // Lazily version this assignment, not this session. No per-thread writes on a deployment
+    // without leases. A recreated thread starts untracked and cannot inherit the old version.
+    await env.DB.prepare(`UPDATE threads SET lease_assignment = lower(hex(randomblob(16)))
+      WHERE thread = ? AND lease_assignment IS NULL`).bind(thread).run();
+    policy = await allowed();
+  }
+  if (!policy || (action === 'enroll' && !policy.tracked)) {
     return json({ error: 'Not found.' }, 404);
   }
   const agent = await agentStub(env, thread);
