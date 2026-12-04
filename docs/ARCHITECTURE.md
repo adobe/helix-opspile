@@ -5125,6 +5125,11 @@ Two new apps:
   and on the cron, at most 40 a run, every other public channel it is not in. Channels Slack
   refuses (`app_cannot_join_channel`, say) are tried again after a week (`slack_joins`).
   Private channels still need an invite; channels the rules mark `ignore` are not joined.
+  Being in a channel does not make the inbox know it: its `channels` row comes from the lookup
+  of a message's channel. So the same cron looks up every public channel the app is in whose
+  history was never imported (at most 30 a run), which writes its row, and starts its history
+  import (src/history.js), as far back as the first import went: a channel quiet since the app
+  joined, and what was said there before, is in the inbox all the same.
   Each **Slack org** has an app of its own, its internal app (see "Slack orgs", below).
 - A **Microsoft Entra app registration** in the support tenant with application permissions
   to read teams, channels and channel messages. One tenant-wide change-notification

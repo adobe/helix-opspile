@@ -1140,7 +1140,8 @@ for a week.
 started from (`WHERE cursor IS ? AND skip = ?`), so a duplicate does nothing and sends no next
 page; a newer `run` replaces the row and stops the older one's pages. An error that may pass is
 kept on the open row and thrown for the queue; one that outlives the retries is left open for
-`scripts/import.mjs --resume`, which nothing runs by itself.
+`scripts/import.mjs --resume`, which nothing runs by itself. Besides the script, the Slack auto-join
+cron starts the import of each channel the app is in that has none ("Slack auto-join").
 
 **Imported thread.** imported → live (`messages.imported`, `threads.imported`, src/threads.js).
 A message is imported while every pile-1 object of it is the import's (`MIN` on upsert), a thread
@@ -1235,7 +1236,16 @@ which makes it safe to run from the cron and the lifecycle endpoint at once.
 fails on its own.
 
 **Slack auto-join.** unjoined → refused, tried again after a week → joined (`slack_joins`,
-`src/autojoin.js`). Transient errors are not recorded, and a join removes the row.
+`src/autojoin.js`). Transient errors are not recorded, and a join removes the row. A public channel
+the app is in (joined so or invited) whose history was never imported (no `history_imports` row) is
+then looked up, which writes its `channels` row, and its import claimed and sent (`importJoined`,
+`startImport`), at most 30 a run: the row of the run's `run` is inserted only where there is none,
+so two runs at once or one before the queue delivered the last one's job start one import, and the
+job's first page goes on from that row (src/history.js `begin` replaces only an older one). A send
+that throws takes its claim back while no page moved it (not even part of the first, `skip`); a run
+that dies between the two leaves an open row for `scripts/import.mjs --resume`. A channel Slack would
+not describe gets an ended row (`lookup failed`), deleted a week later so that it is tried again.
+docs/models/JoinImport.tla.
 
 **Channel member list.** unknown → complete, stale or failed (`members_at`, `members_error`). What
 reads it says nothing when it cannot be sure: a failed listing is not an empty channel. Stale after
