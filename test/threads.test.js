@@ -383,6 +383,13 @@ describe('previewOf', () => {
     assert.equal(long.length, PREVIEW_MAX);
     assert.ok(long.endsWith('…'));
   });
+
+  it('shows the code of a message that is only code, not [code] alone', () => {
+    assert.equal(previewOf('```\nIt is a stale bundle.\n\n• Reload the tab.\n```'), 'It is a stale bundle. • Reload the tab.');
+    assert.equal(previewOf('```js\nreload();\n```\n\n```\nok\n```'), 'reload(); ok');
+    assert.equal(previewOf('```Slack puts the text after the fence```'), 'Slack puts the text after the fence');
+    assert.equal(previewOf('see:\n```\nreload();\n```'), 'see: [code]');
+  });
 });
 
 describe('latestMember', () => {

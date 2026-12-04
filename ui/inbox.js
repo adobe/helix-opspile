@@ -2553,15 +2553,20 @@ async function showStack(org, anchor) {
   el.querySelector('[data-stack-close]')?.focus({ preventScroll: true });
 }
 
-/** Markdown as one line of plain text, for a preview. */
-const plain = (text) => String(text || '').replace(EMOJI_CODE, (m, n) => emojiByName(n) || m)
-  .replace(/```[\s\S]*?(```|$)/g, ' [code] ')
-  .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/<([^|>]+)\|([^>]+)>/g, '$2')
-  .replace(/^\s*(?:[-*+]|\d+\.|>|#+|\|)\s*/gm, '')
-  .replace(/[*_~`|]/g, '')
-  .replace(/\s+/g, ' ')
-  .trim();
+/** A fenced code block, as src/threads.js `previewOf` reads one. */
+const CODE_BLOCK = /```(?:[\w+-]*\n)?([\s\S]*?)(?:```|$)/g;
+/** Markdown as one line of plain text, for a preview: a message that is only code, its code. */
+const plain = (text) => {
+  const s = String(text || '');
+  return s.replace(EMOJI_CODE, (m, n) => emojiByName(n) || m)
+    .replace(CODE_BLOCK, s.replace(CODE_BLOCK, '').trim() ? ' [code] ' : ' $1 ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' [image] ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<([^|>]+)\|([^>]+)>/g, '$2')
+    .replace(/^\s*(?:[-*+]|\d+\.|>|#+|\|)\s*/gm, '')
+    .replace(/[*_~`|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
 /**
  * A row's preview: the thread's latest message as the inbox sends it (`last_text`, from
  * `threads`), else from the thread cache (a thread the cron has not filled in yet, see
