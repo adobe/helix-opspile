@@ -24,6 +24,9 @@ import {
   sliccBackend,
 } from '@ai-ecoverse/slicc-kernel/cloudflare';
 import { connect } from 'cloudflare:sockets';
+// Image packages are pinned as devDependencies; this one's host is bundled into the Worker.
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { createWorkerLeaseRequester } from '@ai-ecoverse/wasi-slicc/cloudflare/browser-lease.mjs';
 import createTlsEngine from '@ai-ecoverse/wasm-tls-engine';
 // wrangler compiles a `.wasm` import when it builds the Worker: a WebAssembly.Module.
 import tlsWasm from '@ai-ecoverse/wasm-tls-engine/slicc-tls-engine.wasm';
@@ -506,19 +509,10 @@ export class ThreadAgent extends Agent {
     return leasePolicy(this.env, this.name);
   }
 
-  /** The first compatible release must provide the host-paired, one-job requester. Nothing
-   * falls back to the guest pin path, a different browser, or an emulated transport.
-   */
+  /** The host-paired, one-job requester from the same release as the image's guest. */
   // eslint-disable-next-line class-methods-use-this
-  async createLeaseRequester(opts) {
-    // 1.79.0 has the guest only. Until the host release is pinned, enrollment fails closed.
-    // eslint-disable-next-line import/no-unresolved
-    const pkg = await import('@ai-ecoverse/wasi-slicc/cloudflare/browser-lease.mjs')
-      .catch(() => null);
-    if (!pkg) {
-      throw new Error('No native browser requester in this release.');
-    }
-    return pkg.createWorkerLeaseRequester({
+  createLeaseRequester(opts) {
+    return createWorkerLeaseRequester({
       ...opts, tlsEngine: compiledTlsEngine(createTlsEngine, tlsWasm),
     });
   }

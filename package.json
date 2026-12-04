@@ -52,7 +52,7 @@
     "@ai-ecoverse/wasi-html-to-markdown": "2.5.2-1",
     "@ai-ecoverse/wasi-quickjs": "0.18.0-1",
     "@ai-ecoverse/wasi-ripgrep": "15.2.0-5",
-    "@ai-ecoverse/wasi-slicc": "1.79.0",
+    "@ai-ecoverse/wasi-slicc": "1.81.0",
     "@ai-ecoverse/wasi-yq": "4.54.2-1",
     "@ai-ecoverse/wasix-bind": "9.20.29-3",
     "@ai-ecoverse/wasix-openssl-cli": "3.5.9-1",

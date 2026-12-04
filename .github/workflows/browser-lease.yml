@@ -24,12 +24,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci && npm run build --silent
-      # Unpublished candidate only in this secret-free local workerd test, never the stage or
-      # production artifact. Pin both packages normally when the matching releases exist.
+      # npm ci supplies the actual released WASI guest and Worker host. Only the native test
+      # overlay needs Go source, from the same gitHead as both published 1.81.0 packages.
       - uses: actions/checkout@v6
         with:
           repository: ai-ecoverse/slicc-cli
-          ref: 04dc0a043e1380dfcbd6d5ebbedf3e7455ea678f
+          ref: b724806779c2a9600065a3f5e48a74ba25b7fa7b
           path: upstream
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -37,6 +37,20 @@ jobs:
           go-version-file: upstream/go.mod
           cache-dependency-path: upstream/go.sum
       - run: bash scripts/lease-fixture/build.sh upstream
+
+  # Keep the headless browser independent of the native adapter, workerd and the Go build.
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci && npm run build --silent
       - name: Photograph the operator dialog (fake inbox, fresh runner profile)
         run: python3 scripts/lease-fixture/preview.py "$RUNNER_TEMP/browser-session.png"
       - uses: actions/upload-artifact@v4

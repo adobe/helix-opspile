@@ -15,10 +15,10 @@ if not os.getenv("GITHUB_ACTIONS") or sys.platform != "linux":
     sys.exit("This preview runs only on a disposable Linux Actions runner")
 
 
-def call(url, data=None, method=None):
+def call(url, data=None, method=None, timeout=15):
     body = json.dumps(data).encode() if data is not None else None
     request = Request(url, body, {"Content-Type": "application/json"}, method=method)
-    with urlopen(request, timeout=15) as response:
+    with urlopen(request, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -46,7 +46,8 @@ with tempfile.TemporaryDirectory() as profile:
         caps = {"browserName": "chrome", "goog:chromeOptions": {"args": [
             "--headless", "--no-first-run", "--disable-background-networking",
             "--remote-debugging-pipe", "--user-data-dir=" + profile, "--window-size=1280,900"]}}
-        sid = call(driver + "/session", {"capabilities": {"alwaysMatch": caps}})["value"]["sessionId"]
+        # Starting Chromium on a cold Actions VM can outlast an ordinary WebDriver command.
+        sid = call(driver + "/session", {"capabilities": {"alwaysMatch": caps}}, timeout=60)["value"]["sessionId"]
         session = driver + "/session/" + sid
         call(session + "/timeouts", {"implicit": 10000})
         call(session + "/url", {"url": origin + "/inbox?" + urlencode({"team": "platform", "t": thread})})
