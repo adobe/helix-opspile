@@ -1242,8 +1242,10 @@ then looked up, which writes its `channels` row, and its import claimed and sent
 `startImport`), at most 30 a run: the row of the run's `run` is inserted only where there is none,
 so two runs at once or one before the queue delivered the last one's job start one import, and the
 job's first page goes on from that row (src/history.js `begin` replaces only an older one). A send
-that throws takes its claim back while no page moved it; a run that dies between the two leaves an
-open row for `scripts/import.mjs --resume`. docs/models/JoinImport.tla.
+that throws takes its claim back while no page moved it (not even part of the first, `skip`); a run
+that dies between the two leaves an open row for `scripts/import.mjs --resume`. A channel Slack would
+not describe gets an ended row (`lookup failed`), deleted a week later so that it is tried again.
+docs/models/JoinImport.tla.
 
 **Channel member list.** unknown → complete, stale or failed (`members_at`, `members_error`). What
 reads it says nothing when it cannot be sure: a failed listing is not an empty channel. Stale after

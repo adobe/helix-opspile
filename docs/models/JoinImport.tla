@@ -14,25 +14,30 @@
                before: a row written by what Read saw, INSERT OR REPLACE       [~FixClaim]
      Send      NORMALIZE.send of the job: sent (SendOk), not sent and thrown (SendFail), or sent
                and thrown all the same (SendLost: a timeout); at most MaxFail in all
-     Unclaim   the claim taken back after a throw: DELETE WHERE run AND pages = 0 AND cursor IS
-               NULL AND done_at IS NULL                                        [FixUnclaim]
-               before: DELETE WHERE run                                        [~FixUnclaim]
+     Unclaim   the claim taken back after a throw, DELETE WHERE run AND:
+                 pages = 0 AND cursor IS NULL AND skip = 0 AND done_at IS NULL [Guard = "all"]
+                 pages = 0 AND cursor IS NULL AND done_at IS NULL, before      [Guard = "pages"]
+                 nothing more                                                  [Guard = "none"]
      Die       the isolate goes, or D1 is overloaded, between Claim and the end (MaxDie)
    A job, at least once (Redeliver, MaxDup in all), as src/history.js's:
      Begin     begin: INSERT the row of the job's `run` ON CONFLICT DO UPDATE WHERE it is newer
-     Page      runImport: the page, WHERE run AND cursor IS NULL AND skip = 0 AND done_at IS NULL
-               moves the row to done. One page stands for the whole import: the next pages go
-               the same way (docs/STATE-MACHINES.md, "History import").
+     Page      runImport: a page of the job's `run`, from where the row says, moves it on: to
+               done, or part of the first page (`skip`, when it stored its budget: pages and
+               cursor are as they were), after which the job goes on from there. The first page
+               and the rest stand for the whole import: they go the same way
+               (docs/STATE-MACHINES.md, "History import").
 
    Promises:
      NoStuckClaim  once nothing runs, a row is done unless something died: a claim that no job
                    goes on from would keep every later run from importing the channel.
-     NoRepeat      no cron run claims a channel whose history was imported already.
+     NoRepeat      no cron run claims a channel whose import stored anything already.
    A claim left by a Die is that gap: `scripts/import.mjs --resume` sends it on.
+   Left out: the lookup before the claim, and the ended row (LOOKUP_FAILED) of a channel Slack
+   would not describe, which no job goes on from and the cron deletes a week later.
 
    Code (compared with this model; `npm run models -- --stamp JoinImport` after comparing again):
-     src/autojoin.js startImport 02791609
-     src/autojoin.js importJoined 46feb638
+     src/autojoin.js startImport 135b7e89
+     src/autojoin.js importJoined de000aaa
      src/history.js begin 34d3870b
      src/history.js runImport 2a5d9050
 *)
@@ -43,14 +48,20 @@ CONSTANTS R,          \* cron runs, 1..R in the order of their `run`
           MaxDie,     \* runs that die after their claim, in all
           MaxDup,     \* jobs the queue delivers again, in all
           FixClaim,   \* Claim inserts only where there is no row
-          FixUnclaim  \* Unclaim deletes only a row no page moved
+          Guard       \* what Unclaim asks of the row besides its run: "all", "pages" or "none"
 
 Runs == 1..R
-NoRow == [ex |-> FALSE, run |-> 0, pages |-> 0]
-Fresh(r) == [ex |-> TRUE, run |-> r, pages |-> 0]
+\* `at`: 0 no page moved it, 1 part of the first (skip), 2 done.
+NoRow == [ex |-> FALSE, run |-> 0, at |-> 0]
+Fresh(r) == [ex |-> TRUE, run |-> r, at |-> 0]
 
 VARIABLES row, pc, seen, job, fails, dies, dups, imported, repeat
 vars == <<row, pc, seen, job, fails, dies, dups, imported, repeat>>
+
+\* What Unclaim asks of the row, besides its run.
+Untouched == CASE Guard = "all" -> row.at = 0
+               [] Guard = "pages" -> row.at # 2
+               [] OTHER -> TRUE
 
 Init == /\ row = NoRow
         /\ pc = [r \in Runs |-> "read"] /\ seen = [r \in Runs |-> FALSE]
@@ -88,8 +99,7 @@ SendLost(r) == /\ pc[r] = "send" /\ fails < MaxFail
                /\ UNCHANGED <<row, seen, dies, dups, imported, repeat>>
 
 Unclaim(r) == /\ pc[r] = "unclaim"
-              /\ row' = IF row.ex /\ row.run = r /\ (~FixUnclaim \/ row.pages = 0)
-                          THEN NoRow ELSE row
+              /\ row' = IF row.ex /\ row.run = r /\ Untouched THEN NoRow ELSE row
               /\ pc' = [pc EXCEPT ![r] = "done"]
               /\ UNCHANGED <<seen, job, fails, dies, dups, imported, repeat>>
 
@@ -104,11 +114,13 @@ Begin(r) == /\ job[r] = "queued"
             /\ UNCHANGED <<pc, seen, fails, dies, dups, imported, repeat>>
 
 Page(r) == /\ job[r] = "page"
-           /\ IF row.ex /\ row.run = r /\ row.pages = 0
-                THEN /\ row' = [row EXCEPT !.pages = 1]
-                     /\ imported' = TRUE
-                ELSE UNCHANGED <<row, imported>>
-           /\ job' = [job EXCEPT ![r] = "over"]
+           /\ IF row.ex /\ row.run = r /\ row.at < 2
+                THEN \E to \in (row.at + 1)..2 :
+                       /\ row' = [row EXCEPT !.at = to]
+                       /\ imported' = TRUE
+                       /\ job' = [job EXCEPT ![r] = IF to = 2 THEN "over" ELSE "page"]
+                ELSE /\ job' = [job EXCEPT ![r] = "over"]
+                     /\ UNCHANGED <<row, imported>>
            /\ UNCHANGED <<pc, seen, fails, dies, dups, repeat>>
 
 Redeliver(r) == /\ job[r] \in {"page", "over"} /\ dups < MaxDup
@@ -121,14 +133,14 @@ Next == \E r \in Runs : \/ Read(r) \/ Claim(r) \/ SendOk(r) \/ SendFail(r) \/ Se
 
 Spec == Init /\ [][Next]_vars
 
-TypeOK == /\ row \in [ex : BOOLEAN, run : 0..R, pages : 0..1]
+TypeOK == /\ row \in [ex : BOOLEAN, run : 0..R, at : 0..2]
           /\ pc \in [Runs -> {"read", "claim", "send", "unclaim", "done"}]
           /\ job \in [Runs -> {"none", "queued", "page", "over"}]
           /\ fails \in 0..MaxFail /\ dies \in 0..MaxDie /\ dups \in 0..MaxDup
 
 Quiet == \A r \in Runs : pc[r] = "done" /\ job[r] \in {"none", "over"}
 
-NoStuckClaim == (Quiet /\ dies = 0) => (row.ex => row.pages = 1)
+NoStuckClaim == (Quiet /\ dies = 0) => (row.ex => row.at = 2)
 
 NoRepeat == ~repeat
 ====

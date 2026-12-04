@@ -13,7 +13,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  IMPORT_DAYS, IMPORT_EVERY_SECONDS, joinOnEvent, joinPublicChannels, joinTeams, RETRY_MS,
+  IMPORT_DAYS, IMPORT_EVERY_SECONDS, joinOnEvent, joinPublicChannels, joinTeams, LOOKUP_FAILED,
+  RETRY_MS,
 } from '../src/autojoin.js';
 import { runImport } from '../src/history.js';
 import { slackApps } from '../src/slackapps.js';
@@ -257,7 +258,7 @@ describe('joinPublicChannels: the history of the channels the app is in', () => 
     assert.equal(importRows(e).length, 1);
   });
 
-  it('takes the claim back when the job is not sent, and leaves a channel it cannot look up', async () => {
+  it('takes the claim back when the job is not sent', async () => {
     let fail = true;
     const e = env({
       SLACK_JOIN_TEAMS: 'T1',
@@ -271,14 +272,55 @@ describe('joinPublicChannels: the history of the channels the app is in', () => 
       },
     });
     const two = { T1: [ch('C1', 'a', { is_member: true }), ch('C2', 'b', { is_member: true })] };
-    const r = await joinPublicChannels(e, { slack: fakeSlack(two).slack, now: NOW, lookup: fakeLookup(e, ['C2']) });
+    const r = await join(e, { slack: fakeSlack(two).slack, now: NOW });
     assert.equal(r.imports, 0);
-    assert.deepEqual(r.importFailed, { unavailable: 1, 'no channel': 1 });
+    assert.deepEqual(r.importFailed, { unavailable: 2 });
     assert.deepEqual(importRows(e), []);
     fail = false;
     const again = await join(e, { slack: fakeSlack(two).slack, now: NOW + 1000 });
     assert.equal(again.imports, 2);
     assert.deepEqual(imports(e), ['C1', 'C2']);
+  });
+
+  it('keeps the claim of a job sent all the same, once its first page moved, even part of it', async () => {
+    for (const moved of ['skip = 1', 'pages = 1', "cursor = 'c2'"]) {
+      const e = env({
+        SLACK_JOIN_TEAMS: 'T1',
+        NORMALIZE: {
+          // The job went out, and its page ran, before the send said it failed (a timeout).
+          send: async () => {
+            e.DB.sqlite.exec(`UPDATE history_imports SET ${moved}`);
+            throw new Error('queue: timeout');
+          },
+        },
+      });
+      // eslint-disable-next-line no-await-in-loop
+      await join(e, { slack: fakeSlack({ T1: [ch('C1', 'a', { is_member: true })] }).slack, now: NOW });
+      assert.equal(importRows(e).length, 1, moved);
+    }
+  });
+
+  it('tries a channel Slack would not describe again a week later, not on every run', async () => {
+    const e = env({ SLACK_JOIN_TEAMS: 'T1' });
+    const two = () => fakeSlack({
+      T1: [ch('C1', 'a', { is_member: true }), ch('C2', 'b', { is_member: true })],
+    }).slack;
+    const r = await joinPublicChannels(e, {
+      slack: two(), now: NOW, importLimit: 1, lookup: fakeLookup(e, ['C1']),
+    });
+    assert.deepEqual(r.importFailed, { 'no channel': 1 });
+    const failed = e.DB.sqlite.prepare("SELECT error, done_at FROM history_imports WHERE channel_id = 'C1'").get();
+    assert.equal(failed.error, LOOKUP_FAILED);
+    assert.ok(failed.done_at);
+    // The next run goes on to C2, not to C1 again.
+    const next = await joinPublicChannels(e, {
+      slack: two(), now: NOW + 1000, importLimit: 1, lookup: fakeLookup(e, ['C1']),
+    });
+    assert.equal(next.imports, 1);
+    assert.deepEqual(imports(e), ['C2']);
+    const later = await join(e, { slack: two(), now: NOW + RETRY_MS + 1000 });
+    assert.equal(later.imports, 1);
+    assert.deepEqual(imports(e), ['C2', 'C1']);
   });
 
   it('counts a failed auth.test and keeps the joins', async () => {

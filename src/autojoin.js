@@ -44,6 +44,12 @@ export const IMPORT_DAYS = 90;
 /** Seconds between the imports one run starts, so that a queue batch rarely holds two. */
 export const IMPORT_EVERY_SECONDS = 20;
 
+/**
+ * The error of the ended `history_imports` row of a channel Slack would not describe: it keeps the
+ * channel from the head of every run (they go oldest first) until it is RETRY_MS old.
+ */
+export const LOOKUP_FAILED = 'lookup failed';
+
 /** A channel Slack refused is tried again after this long. */
 export const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -106,8 +112,9 @@ async function importSince(env, now) {
  * The import of a channel the app is in, claimed and sent: its `history_imports` row is written
  * first, only where there is none (so two runs at once, or a run before the queue delivered the
  * last one's job, start one import), then the job is sent. A send that fails takes its claim back
- * (only while no page moved it), so the next run tries again. The job's first page finds the row
- * of its own `run` (src/history.js `begin` replaces only an older one) and goes on from there.
+ * (only while no page moved it, not even part of the first), so the next run tries again. The
+ * job's first page finds the row of its own `run` (src/history.js `begin` replaces only an older
+ * one) and goes on from there.
  */
 export async function startImport(env, job, delaySeconds) {
   const claimed = await env.DB.prepare(`INSERT INTO history_imports
@@ -121,7 +128,8 @@ export async function startImport(env, job, delaySeconds) {
     await env.NORMALIZE.send({ import: { source: 'slack', ...job } }, { delaySeconds });
   } catch (e) {
     await env.DB.prepare(`DELETE FROM history_imports WHERE source = 'slack' AND tenant = ?
-        AND channel_id = ? AND run = ? AND pages = 0 AND cursor IS NULL AND done_at IS NULL`)
+        AND channel_id = ? AND run = ? AND pages = 0 AND cursor IS NULL AND skip = 0
+        AND done_at IS NULL`)
       .bind(job.tenant, job.channelId, job.run).run();
     throw e;
   }
@@ -132,12 +140,15 @@ export async function startImport(env, job, delaySeconds) {
  * The public channels `app` is in whose history the inbox never imported: each looked up (which
  * writes its `channels` row, where it has none) and its import started, oldest first, up to
  * `limit`. The tenant is what `auth.test` says the app's token is for (`enterprise_id ||
- * team_id`, as an event's).
+ * team_id`, as an event's). A channel Slack would not describe gets an ended row (LOOKUP_FAILED),
+ * taken away again once it is RETRY_MS old, so that it is tried again then, not on every run.
  */
 async function importJoined(env, as, channels, {
   limit, now, since, lookup,
 }) {
   const out = { unimported: 0, imports: 0, failed: {} };
+  await env.DB.prepare(`DELETE FROM history_imports WHERE source = 'slack' AND error = ?
+    AND done_at < ?`).bind(LOOKUP_FAILED, new Date(now - RETRY_MS).toISOString()).run();
   const ids = channels.map((c) => c.id);
   const imported = await withRow(env, 'history_imports', ids);
   const todo = channels.filter((c) => !imported.has(c.id));
@@ -158,6 +169,11 @@ async function importJoined(env, as, channels, {
         // eslint-disable-next-line no-await-in-loop
         const looked = await lookup(tenant, c.id);
         if (!looked.name) {
+          // eslint-disable-next-line no-await-in-loop
+          await env.DB.prepare(`INSERT INTO history_imports
+              (source, tenant, channel_id, since, run, updated_at, done_at, error)
+            VALUES ('slack', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source, tenant, channel_id) DO NOTHING`)
+            .bind(tenant, c.id, s, run, run, run, LOOKUP_FAILED).run();
           throw new Error('lookup: no channel');
         }
       }
