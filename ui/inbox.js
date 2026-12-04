@@ -5565,8 +5565,8 @@ function composer(thread, resolve = '', key = thread.thread) {
 async function browserSession(thread) {
   const dlg = toNode(`<dialog class="confirm" aria-labelledby="lease-title">
     <h2 id="lease-title">Browser session</h2><p>Only this thread can request a session.
-    You approve the site and time limit in native slicc. Page text the agent reads can remain
-    in its transcript, model input and saved tool output after the session ends.</p>
+    You approve the site and time limit in native slicc. The agent can use the page text as people
+    in this thread instruct it.</p>
     <div data-review></div><p role="status"></p><div class="apply">
     <button type="button" data-close>Close</button></div></dialog>`);
   const box = dlg.querySelector('[data-review]');

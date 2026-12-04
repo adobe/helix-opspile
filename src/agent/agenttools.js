@@ -116,7 +116,7 @@ export const AGENT_TOOLS = [
     description: 'On the slicc computer image only: the thread can ask to read visible page text'
       + ' from an operator’s browser. Turning this on does not grant access.',
     note: 'A staff operator enrolls one session and reviews its HTTPS scope and duration in'
-      + ' native slicc. Text returned to the agent can reach the model and the transcript.',
+      + ' native slicc. The agent can use the page text as people in the thread instruct it.',
     platforms: null,
   },
   {
