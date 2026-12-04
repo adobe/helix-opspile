@@ -448,6 +448,10 @@ describe('cogs: rollup', () => {
         {
           log: 'cf-worker-event', type: 'fetch', events: 10, cpu: 250,
         },
+        // A Durable Object's fetch is billed as its duration, not as the Worker's CPU time.
+        {
+          log: 'cf-worker-event', type: 'fetch', model: 'durableObject', events: 2, cpu: 7000,
+        },
         {
           log: 'cf-worker-event', type: 'alarm', events: 5, cpu: 900,
         },
@@ -477,7 +481,7 @@ describe('cogs: rollup', () => {
     assert.equal(q('account', 'durable_objects', 'requests', '', 'helix'), 6);
     close(q('account', 'durable_objects', 'gb_s', '', 'helix'), 1 * 0.128);
     assert.equal(q('account', 'workers', 'cpu_ms'), 250);
-    assert.equal(q('account', 'workers_logs', 'events'), 35);
+    assert.equal(q('account', 'workers_logs', 'events'), 37);
     assert.equal(q('account', 'artifacts', 'operations', 'acme'), 12);
     assert.equal(q('account', 'artifacts', 'operations', 'acme', 'helix'), 5);
     assert.equal(q('account', 'artifacts', 'operations'), 3 + 2);
