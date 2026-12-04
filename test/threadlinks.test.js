@@ -606,10 +606,10 @@ describe('what the inbox shows of the links', () => {
     const open = await call(ADA, `/api/thread?thread=${encodeURIComponent(P1)}`);
     assert.equal(open.status, 200);
     assert.deepEqual(open.body.linked.about.map((o) => o.slug), ['globex']);
-    // Ada is on Helix: Globex's thread is Edge's, so she sees that there is one, not its words.
+    // Ada is on Helix: Globex's thread is Edge's, which she may read as every colleague may.
     assert.equal(open.body.related[0].thread, G1);
-    assert.equal(open.body.related[0].can_see, false);
-    assert.equal(open.body.related[0].title, undefined);
+    assert.equal(open.body.related[0].can_see, true);
+    assert.ok(open.body.related[0].title);
     const list = await call(ADA, '/api/inbox?team=helix');
     assert.deepEqual(list.body.threads.find((t) => t.thread === P1).linked.about.map((o) => o.slug), ['globex']);
     const edge = await call(BO, '/api/inbox?team=edge');

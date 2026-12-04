@@ -212,9 +212,14 @@ describe('a person decides on a tool request', () => {
     assert.deepEqual((await serversFor(e, TARGET)).map((s) => s.id), [1]);
     assert.equal(await serverWithHeaders(e, 2, { channelId: 'C1', thread: THREAD }), null);
 
-    // Not on the thread's team, or only looking as someone: nothing.
+    // Not on the thread's team, or only looking as someone: nothing. Someone who may not see
+    // the thread finds no such request.
     const body = { thread: THREAD, id: tool.id };
-    assert.equal((await call(e, EVE, '/api/agent/tools/grant', body)).status, 404);
+    assert.equal((await call(e, EVE, '/api/agent/tools/grant', body)).status, 403);
+    const out = {
+      id: 9, email: 'out@partner.example', name: 'Out', teams: [],
+    };
+    assert.equal((await call(e, out, '/api/agent/tools/grant', body)).status, 404);
     assert.equal((await call(e, { ...ADA, readonly: true }, '/api/agent/tools/grant', body)).status, 403);
     assert.equal((await call(e, ADA, '/api/agent/tools/grant', { ...body, id: 'nope' })).status, 404);
 

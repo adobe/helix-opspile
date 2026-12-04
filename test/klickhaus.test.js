@@ -118,6 +118,11 @@ describe('Stats', () => {
     assert.equal(res.status, 200);
     assert.equal((await res.json()).thread.thread, 'slack:E1:C1:1.1');
     assert.equal((await call(env, `/api/thread?thread=${key}`, ADMIN)).status, 200);
-    assert.equal((await call(env, `/api/thread?thread=${key}`, B)).status, 404);
+    // Another team's: opened, as every colleague may, and not theirs to work.
+    assert.equal((await (await call(env, `/api/thread?thread=${key}`, B)).json()).can_work, false);
+    const out = {
+      id: 9, email: 'x@partner.example', name: 'X', teams: [],
+    };
+    assert.equal((await call(env, `/api/thread?thread=${key}`, out)).status, 404);
   });
 });

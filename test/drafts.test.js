@@ -36,6 +36,10 @@ const BO = {
 const EVE = {
   id: 3, email: 'eve@staff.example', name: 'Eve', teams: [{ slug: 'other' }],
 };
+// Not Adobe's, and on no team.
+const OUT = {
+  id: 4, email: 'out@partner.example', name: 'Out', teams: [],
+};
 const ROOT = 'slack:E1:C1:1.1';
 const FOLLOW = 'slack:E1:C1:2.1';
 
@@ -283,7 +287,7 @@ describe('shared drafts', () => {
         return new Response('<h1>x</h1>', { headers: { 'content-type': 'text/html' } });
       });
       await save(e, ADA, { text: 'one', base: null, sources: SOURCES });
-      assert.equal((await look(e, EVE)).status, 404);
+      assert.equal((await look(e, OUT)).status, 404);
       assert.equal((await look(e, BO, 'https://elsewhere.example.org/')).status, 404);
       assert.deepEqual(fetched, []);
       assert.deepEqual(await (await look(e, BO)).json(), { view: 'frame', url: PAGE });
@@ -332,13 +336,14 @@ describe('shared drafts', () => {
     });
   });
 
-  it('is only for the team that owns the channel', async () => {
+  it('is only for the team that owns the channel to write', async () => {
     const e = env();
     await call(e, ADA, 'PUT', '/api/draft', { thread: ROOT, text: 'one', base: null });
-    assert.equal((await call(e, EVE, 'GET', `/api/draft?thread=${ROOT}`)).status, 404);
+    assert.equal((await call(e, OUT, 'GET', `/api/draft?thread=${ROOT}`)).status, 404);
+    // Everyone on a team sees every thread, so its draft, but writes only in their own teams'.
+    assert.equal((await draftOf(e, EVE)).body, 'one');
     assert.equal((await call(e, EVE, 'PUT', '/api/draft', { thread: ROOT, text: 'x', base: null })).status, 404);
     assert.equal((await call(e, EVE, 'DELETE', '/api/draft', { thread: ROOT })).status, 404);
-    // Admins look at every thread, so they see its draft, but write only in their own teams.
     const admin = { ...EVE, teams: [{ slug: 'admin' }] };
     assert.equal((await draftOf(e, admin)).body, 'one');
     assert.equal((await call(e, admin, 'PUT', '/api/draft', { thread: ROOT, text: 'x', base: null })).status, 404);

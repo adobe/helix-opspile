@@ -189,7 +189,8 @@ describe('following technologies', () => {
     const t = {
       thread: key('C2', '4.1'), team: 'helix', source: 'slack', channel_id: 'C2',
     };
-    assert.equal(await thread(e, ew, key('C2', '3.1')), null);
+    // Seen, as every internal user sees any thread, but not theirs to work until they follow it.
+    assert.equal((await thread(e, ew, key('C2', '3.1'))).can_work, false);
     followTeam(e, 'ew', 'da');
     // The group's first post, which shows nothing, too: what the entry shows counts.
     assert.deepEqual(await followingTeams(e, key('C2', '3.1')), ['ew']);
@@ -197,7 +198,7 @@ describe('following technologies', () => {
     assert.deepEqual(await teamsOf(e, { ...t, thread: undefined }), ['helix']);
     assert.ok(await mayWork(e, ew)(await teamsOf(e, t), t));
     const open = await thread(e, ew, key('C2', '3.1'));
-    assert.ok(open);
+    assert.equal(open.can_work, true);
     assert.deepEqual(open.thread.teams, ['helix', 'ew']);
     assert.deepEqual((await entryOf(e, key('C2', '3.1'))).teams, ['helix', 'ew']);
     assert.deepEqual((await entryOf(e, key('C2', '3.1'))).follows, ['ew']);
@@ -216,8 +217,8 @@ describe('following technologies', () => {
     };
     assert.ok(await mayWork(e, ew)(['helix'], t));
     assert.ok(!await mayWork(e, ew)(['helix'], { ...t, thread: key('C1', '2.1') }));
-    assert.ok(await thread(e, ew, key('C1', '1.1')));
-    assert.equal(await thread(e, ew, key('C1', '2.1')), null);
+    assert.equal((await thread(e, ew, key('C1', '1.1'))).can_work, true);
+    assert.equal((await thread(e, ew, key('C1', '2.1'))).can_work, false);
     // Their inbox listens in the room of the team that holds it, and hears only of that thread.
     assert.deepEqual(await roomsOf(e, ew), ['ew', 'helix']);
     assert.deepEqual([...await followersOf(e, [EW.id, ADA.id], key('C1', '1.1'))], [EW.id]);

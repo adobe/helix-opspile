@@ -185,7 +185,8 @@ describe('Teams files', () => {
       return api(new Request(url), { DB, RAW }, url, { viewer: { id: 1, name: 'A', teams: teams.map((slug) => ({ slug, name: slug })) } });
     };
     assert.equal((await get(['private-ops'])).status, 200);
-    assert.equal((await get(['other-ops'])).status, 404, 'another team');
+    assert.equal((await get(['other-ops'])).status, 200, 'another team');
+    assert.equal((await get([])).status, 404, 'on no team, and not Adobe\'s');
     assert.equal((await get(['other-ops'], 'teams:tenant-1:team-1:19:c@thread.tacv2:9')).status, 404, 'an unknown thread');
     assert.equal((await get(['other-ops'], null)).status, 404, 'no thread');
   });

@@ -13,7 +13,6 @@
 import { accessEmail } from './access.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
-import { isInternal } from './kbaccess.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
@@ -68,8 +67,8 @@ import { slackMessageLinks } from './slacklinks.js';
 import { json, text } from './http.js';
 import { isAdmin, isManager } from './roles.js';
 import {
-  inPersonalInbox, mayPost, mayReply, maySee, mayWork, memberOf, roomsOf, sharedWith, teamsOf,
-  viewTeam,
+  inPersonalInbox, isInternal, mayPost, mayReply, maySee, mayWork, memberOf, roomsOf, sharedWith,
+  teamsOf, viewTeam,
 } from './shares.js';
 import { followable, followedByTeam } from './follows.js';
 import { suggestFollows } from './followsuggest.js';
@@ -358,15 +357,16 @@ export async function viewer(request, env, options) {
 /** What `me` follows and mutes, and what their teams follow (src/following.js). */
 const followsOf = (env, me) => followState(env, me);
 
-/** Whether the viewer is internal (src/kbaccess.js `isInternal`): who sees every page. */
+/** Whether the viewer is internal (src/shares.js `isInternal`): who sees every page. */
 const internal = isInternal;
 
 /** Whether the viewer is in a team, or in one of a list of them (a shared channel's). */
 const inTeam = (me, teams) => memberOf(me)(teams);
 
 /**
- * Whether the viewer may see thread `key`, as `/api/thread` decides: a team whose inbox has it,
- * or for someone on no team a channel of their personal view.
+ * Whether the viewer may see thread `key`, as `/api/thread` decides (src/shares.js `maySee`):
+ * every internal user, whichever team it is filed under; else (someone signed in from
+ * SIGNIN_DOMAINS who is not Adobe's) a channel of their personal view.
  */
 async function canSee(env, me, key) {
   const row = await env.DB.prepare('SELECT thread, team, source, channel_id FROM threads WHERE thread = ?')
@@ -1011,8 +1011,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   // Every team whose inbox has it: the one it is filed under, and those its channel is shared
   // with. Read state is the team's the viewer looks at it from (`wanted`, if it is one).
   const teams = row ? await teamsOf(env, row) : [];
-  // Who may work it may see it, and so may admins and whoever talked in its sidebar (maySee),
-  // who only read it and talk to its agent.
+  // Who may work it may see it, and so may every internal user, on its teams or not, and whoever
+  // talked in its sidebar (maySee), who only read it and talk to its agent.
   const work = Boolean(row) && await mayWork(env, me)(teams, row);
   if (!row || !(work || await maySee(env, me)(teams, row))) {
     return null;
@@ -1374,7 +1374,7 @@ async function route(request, env, url, {
   }
   const team = url.searchParams.get('team');
   // Who may work a thread (src/shares.js): reply, react, resolve, draft; and who may see it and
-  // talk to its agent in its sidebar: admins too, and whoever talked in its sidebar before.
+  // talk to its agent in its sidebar: every internal user too, and whoever talked there before.
   const working = mayWork(env, me);
   const seeing = maySee(env, me);
 

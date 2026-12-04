@@ -650,7 +650,7 @@ and in the open thread a dropdown of its
 header with both and the threads possibly about the same issue (`linked` and `related` on `GET
 /api/thread`), each with how sure the inbox is, and what specific facts both name (`shared`: "both
 name p1-e2", "2 specific facts in common"). A related thread the viewer may not see (`canSee`:
-not their teams', nor their personal view's) is named by its customer, team and channel only,
+someone not Adobe's, and not their personal view's) is named by its customer, team and channel only,
 never its title or link, and of the facts both name only their fields. Whoever may work the thread says a link is wrong there (`POST
 /api/thread/about/dismiss`, `/related/dismiss`, with `undo`): a dismissed row stays, and the job
 leaves it so. The MCP server's `get_thread` has them (`about_customers`, `with_partners`, each with
@@ -3299,11 +3299,12 @@ the sidebar shows the agent working on its answer, and the sidebar's tab wiggles
 to work or is done (below).
 
 **The sidebar.** Anyone who may see a thread can talk to its agent in the inbox, about the
-thread, without the channel seeing any of it (`POST /api/agent/sidebar`, `src/sidebar.js`): who
-may work it, the admin team, and whoever talked in its sidebar before (`maySee`,
-`src/shares.js`). The last is for a channel that moves: someone who asks the agent to move it to
-another team (`request_channel_reassignment`) keeps the thread to read and the conversation to go
-on with once the admin team confirms the move, though they no longer work it. Working it stays
+thread, without the channel seeing any of it (`POST /api/agent/sidebar`, `src/sidebar.js`): every
+internal user, on its teams or not (a team decides which threads its inbox lists, not who may read
+one, so a link to a thread opens for a colleague on another team), who may work it, and whoever
+talked in its sidebar before (`maySee`, `src/shares.js`). The last is for someone not Adobe's (no
+team, signed in from `SIGNIN_DOMAINS`) whose way into the thread goes away: they keep the
+conversation to go on with, though they no longer work it. Working it stays
 `mayWork`'s: the reply box, the draft, and deciding on the tools and commands its agent asks for,
 which answer `403` with the team it is filed under to who only sees it; the thread says which
 (`can_work`), and the page says so instead of the reply box and the cards' buttons. Each

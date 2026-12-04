@@ -287,14 +287,14 @@ describe('search: the inbox', () => {
 
   it('resolves Teams and Slack message links only to threads the viewer may see', async () => {
     const { env } = setup();
-    const call = async (ref) => {
+    const call = async (ref, viewer = me) => {
       const url = new URL('https://opspile.example/api/thread/resolve');
       const req = new Request(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ref }),
       });
-      const res = await api(req, env, url, { viewer: me });
+      const res = await api(req, env, url, { viewer });
       return { status: res.status, body: await res.json() };
     };
     assert.deepEqual(await call('https://teams.microsoft.com/l/message/C2/4?parentMessageId=4'), {
@@ -303,7 +303,13 @@ describe('search: the inbox', () => {
     assert.deepEqual(await call('https://acme.slack.com/archives/C1/p1234567890123456?thread_ts=1.1'), {
       status: 200, body: { thread: 'slack:E1:C1:1.1' },
     });
-    assert.equal((await call('https://acme.slack.com/archives/C4/p1234567890123456?thread_ts=6.1')).status, 404);
+    // Another team's, as every colleague may open it; not for someone not Adobe's, on no team.
+    const other = 'https://acme.slack.com/archives/C4/p1234567890123456?thread_ts=6.1';
+    assert.deepEqual(await call(other), { status: 200, body: { thread: 'slack:E1:C4:6.1' } });
+    const out = {
+      id: 9, email: 'out@partner.example', name: 'Out', teams: [],
+    };
+    assert.equal((await call(other, out)).status, 404);
   });
 
   it('searches the personal view: the channels of my teams I posted in', async () => {

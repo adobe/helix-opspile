@@ -450,7 +450,7 @@ describe('thread agents', () => {
     assert.equal((await inboxThread(e, me, THREAD)).sidebar[1].unseen, false);
   });
 
-  it('let who talked in a sidebar go on talking there once the channel is another team\'s', async () => {
+  it('let every colleague see a thread of another team\'s, and who talked in its sidebar go on', async () => {
     const e = env({ AI: clef });
     await quiet(() => ingest(e, MESSAGES.slice(0, 1)));
     e.AGENTS = {
@@ -464,37 +464,47 @@ describe('thread agents', () => {
         },
       }),
     };
-    const person = (id, teams) => ({
-      id, name: `Staff ${id}`, email: `s${id}@staff.example`, teams: teams.map((slug) => ({ slug, name: slug })),
+    const person = (id, teams, domain = 'staff.example') => ({
+      id, name: `Staff ${id}`, email: `s${id}@${domain}`, teams: teams.map((slug) => ({ slug, name: slug })),
     });
     const ada = person(7, ['helix']);
-    const bob = person(8, ['helix']);
+    const bob = person(8, ['edge']);
     const root = person(9, ['admin']);
+    // Not Adobe's, on no team: one talked in its sidebar while they followed it, one never did.
+    const zed = person(11, [], 'partner.example');
+    const kim = person(12, [], 'partner.example');
     const talk = (who, text) => talkToAgent(e, who, { thread: THREAD, text }, maySee(e, who));
     assert.equal((await talk(ada, 'Should this channel be with Forms?')).status, 202);
+    e.DB.sqlite.prepare(`INSERT INTO sidebar_messages (id, thread, role, person, body, at)
+      VALUES ('sb_zed', ?, 'person', ?, 'Is this ours?', '2026-10-21T10:00:00Z')`).run(THREAD, zed.id);
     // Moved, as the admin team confirmed her request: filed under Forms, which neither is on.
     e.DB.sqlite.exec(`INSERT INTO teams (slug, name) VALUES ('forms', 'Forms ops');
       UPDATE threads SET team = 'forms';`);
     const seen = await inboxThread(e, ada, THREAD);
     assert.equal(seen.can_work, false);
-    assert.equal(seen.sidebar.length, 1);
+    assert.equal(seen.sidebar.length, 2);
     assert.equal((await talk(ada, 'Thanks. Anything left for us?')).status, 202);
-    // Bob never talked in it: the thread is not his to see, so it is not found.
-    assert.equal(await inboxThread(e, bob, THREAD), null);
-    assert.equal((await talk(bob, 'Hello?')).status, 404);
-    // An admin sees it and talks to its agent, and works it no more than Ada.
+    // A colleague on another team opens it too, by a link: their team decides what their inbox
+    // lists, not what they may read. They talk to its agent, and work it no more than Ada.
+    assert.equal((await inboxThread(e, bob, THREAD)).can_work, false);
+    assert.equal((await talk(bob, 'Hello?')).status, 202);
     assert.equal((await inboxThread(e, root, THREAD)).can_work, false);
     assert.equal((await talk(root, 'Why is it with Forms now?')).status, 202);
     assert.equal((await inboxThread(e, person(10, ['forms']), THREAD)).can_work, true);
-    // What its agent asks for is its team's to decide: Ada is told whose, Bob that it is not found.
+    assert.equal((await inboxThread(e, zed, THREAD)).can_work, false);
+    assert.equal((await talk(zed, 'Still there?')).status, 202);
+    assert.equal(await inboxThread(e, kim, THREAD), null);
+    assert.equal((await talk(kim, 'Hello?')).status, 404);
+    // What its agent asks for is its team's to decide: who sees it is told whose, others that it
+    // is not found.
     const decide = (who) => decideTool(e, who, { thread: THREAD, id: 'x' }, mayWork(e, who), 'grant', { seeing: maySee(e, who) });
-    const told = await decide(ada);
+    const told = await decide(bob);
     assert.equal(told.status, 403);
     assert.match((await told.json()).error, /filed under Forms ops, and only its team may decide/);
-    assert.equal((await decide(bob)).status, 404);
+    assert.equal((await decide(kim)).status, 404);
     const run = (who) => decideBash(e, who, { thread: THREAD, id: 'x' }, mayWork(e, who), { run: true, seeing: maySee(e, who) });
     assert.equal((await run(root)).status, 403);
-    assert.equal((await run(bob)).status, 404);
+    assert.equal((await run(kim)).status, 404);
   });
 
   it('keep their latest finished turn, which comes with the thread', async () => {

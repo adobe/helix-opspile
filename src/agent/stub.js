@@ -193,8 +193,8 @@ export async function seedAgent(env, me, body, inTeam) {
  * the inbox's sidebar (src/sidebar.js). The message goes into the thread's sidebar and into the
  * agent's conversation, and nowhere else: never to the platform. The agent answers it when it is
  * done with what it is doing; the inboxes of the thread's teams hear of both. Only who may see
- * the thread (`maySee`, src/shares.js: who may work it, admins, and who talked in its sidebar
- * before), `canSee`. Answers 202 with the message.
+ * the thread (`maySee`, src/shares.js: every internal user, who may work it, and who talked in
+ * its sidebar before), `canSee`. Answers 202 with the message.
  */
 export async function talkToAgent(env, me, body, canSee) {
   const text = String((body && body.text) || '').trim();

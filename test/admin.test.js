@@ -801,7 +801,8 @@ describe('admin: shared channels', () => {
     });
     assert.deepEqual(r.body.moves.map((m) => m.to.team), ['edge']);
     await drain(e);
-    assert.equal((await call(e, BO, 'GET', `/api/thread?thread=${C3}`)).status, 404);
+    // Not helix's: Bo opens it, and works it not.
+    assert.equal((await call(e, BO, 'GET', `/api/thread?thread=${C3}`)).body.can_work, false);
 
     // Edge holds it: adding helix shares it, and nothing moves.
     r = await call(e, ADA, 'POST', '/api/admin/assign', {
@@ -842,6 +843,7 @@ describe('admin: shared channels', () => {
     assert.deepEqual(r.body.threads.map((t) => t.thread), [C3]);
     r = await call(e, BO, 'GET', `/api/thread?thread=${C3}&team=helix`);
     assert.deepEqual([r.status, r.body.thread.team, r.body.thread.teams], [200, 'edge', ['edge', 'helix']]);
+    assert.equal(r.body.can_work, true);
 
     // Its draft is shared by both teams.
     r = await call(e, BO, 'PUT', '/api/draft', { thread: C3, text: 'On it', base: null });
@@ -859,7 +861,7 @@ describe('admin: shared channels', () => {
     r = await call(e, ADA, 'DELETE', '/api/admin/share', { source: 'slack', channelId: 'C3', team: 'helix' });
     assert.equal(r.status, 200);
     assert.equal((await call(e, ADA, 'DELETE', '/api/admin/share', { source: 'slack', channelId: 'C3', team: 'helix' })).status, 404);
-    assert.equal((await call(e, BO, 'GET', `/api/thread?thread=${C3}`)).status, 404);
+    assert.equal((await call(e, BO, 'GET', `/api/thread?thread=${C3}`)).body.can_work, false);
     assert.equal((await call(e, BO, 'PUT', '/api/draft', { thread: C3, text: 'x', base: null })).status, 404);
     assert.equal((await call(e, CY, 'GET', `/api/thread?thread=${C3}`)).status, 200);
   });
