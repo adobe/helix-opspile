@@ -393,7 +393,7 @@ describe('mcp tools', () => {
     assert.deepEqual([after.rules.length, after.tech.map((t) => t.tech)], [1, ['sitecore']]);
   });
 
-  it('get_thread returns messages with ids, and nothing for other teams', async () => {
+  it('get_thread returns messages with ids, for other teams to read only, and nothing for outsiders', async () => {
     const e = env();
     assert.equal(structured(await callTool(e, 'get_thread', { thread: SLACK })).kind, 'other');
     e.DB.sqlite.prepare(`INSERT INTO labels (thread, kind, kind_p, labeled_through, model,
@@ -402,12 +402,24 @@ describe('mcp tools', () => {
     const t = structured(await callTool(e, 'get_thread', { thread: SLACK }));
     assert.equal(t.kind, 'incident');
     assert.equal(t.customer, 'acme');
+    assert.equal(t.can_work, true);
     assert.deepEqual(t.messages.map((m) => [m.message, m.text]), [
       [`${SLACK}|1.1`, 'Our site is down'], [`${SLACK}|1.2`, 'Still down, @Ada?'],
     ]);
+    // Someone on another team reads it, as the inbox opens it for them, and works it not.
     const other = { ...ME, teams: [{ slug: 'edge', name: 'Edge' }] };
-    const res = await send(env(), req('tools/call', { name: 'get_thread', arguments: { thread: SLACK } }), other);
-    assert.equal(res.body.result.isError, true);
+    const call = (name, args, who) => send(env(), req('tools/call', { name, arguments: args }), who);
+    const seen = structured(await call('get_thread', { thread: SLACK }, other));
+    assert.equal(seen.messages.length, 2);
+    assert.equal(seen.can_work, false);
+    assert.equal(seen.can_post_as_bot, false);
+    const draft = await call('post_draft', { thread: SLACK, text: 'On it' }, other);
+    assert.equal(draft.body.result.isError, true);
+    // Someone not Adobe's, on no team, does not.
+    const outsider = {
+      id: 99, email: 'zed@partner.example', name: 'Zed', teams: [],
+    };
+    assert.equal((await call('get_thread', { thread: SLACK }, outsider)).body.result.isError, true);
   });
 
   /** The test thread, with these texts as its two messages. */
@@ -450,12 +462,16 @@ describe('mcp tools', () => {
     });
   });
 
-  it('get_message explains a bad id, and finds nothing for other teams', async () => {
+  it('get_message explains a bad id, and finds nothing for outsiders', async () => {
     const text = (r) => r.body.result.content[0].text;
     assert.match(text(await callTool(env(), 'get_message', { message: 'nope' })), /looks like <thread>\|<id>/);
     assert.match(text(await callTool(env(), 'get_message', { message: `${SLACK}|9.9` })), /No such message/);
+    const message = (who) => send(env(), req('tools/call', { name: 'get_message', arguments: { message: `${SLACK}|1.1` } }), who);
     const other = { ...ME, teams: [{ slug: 'edge', name: 'Edge' }] };
-    const res = await send(env(), req('tools/call', { name: 'get_message', arguments: { message: `${SLACK}|1.1` } }), other);
+    assert.equal(structured(await message(other)).text, 'Our site is down');
+    const res = await message({
+      id: 99, email: 'zed@partner.example', name: 'Zed', teams: [],
+    });
     assert.equal(res.body.result.isError, true);
     assert.match(text(res), /Not found/);
   });

@@ -679,7 +679,10 @@ describe('files, mentions and pictures between the portal and the inbox', () => 
     assert.equal(media.status, 200);
     assert.equal(media.headers.get('content-type'), 'image/png');
     assert.equal((await media.arrayBuffer()).byteLength, 40);
-    assert.equal((await w.staffRaw(viewer(OTHER), `/api/media?t=${t}&u=${encodeURIComponent(image)}`)).status, 404);
+    const out = {
+      id: 9, email: 'zed@partner.example', name: 'Zed', staff: 0, teams: [],
+    };
+    assert.equal((await w.staffRaw(viewer(out), `/api/media?t=${t}&u=${encodeURIComponent(image)}`)).status, 404);
     // Without its thread, a portal address is nobody's attachment.
     assert.equal((await w.staffRaw(viewer(MANAGER), `/api/media?u=${encodeURIComponent(image)}`)).status, 400);
     // The other file is a download, and its text can be previewed.

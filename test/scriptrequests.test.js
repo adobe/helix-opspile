@@ -159,8 +159,13 @@ describe('the tools a script may call', () => {
     const asAda = inboxCall(e, ADA);
     assert.deepEqual((await asAda('whoami', {})).data.teams, [{ slug: 'helix', name: 'Helix' }]);
     assert.equal((await asAda('get_thread', { thread: OTHER })).data.thread, OTHER);
-    // Not Eve's: she is not on the thread's team.
-    assert.match((await inboxCall(e, EVE)('get_thread', { thread: OTHER })).error, /^Not found, or not in one of your teams/);
+    // Eve, on another team, reads it as she would in the inbox, to read only.
+    assert.equal((await inboxCall(e, EVE)('get_thread', { thread: OTHER })).data.can_work, false);
+    // Not someone's who is not Adobe's, on no team.
+    const out = {
+      id: 9, email: 'out@partner.example', name: 'Out', teams: [],
+    };
+    assert.match((await inboxCall(e, out)('get_thread', { thread: OTHER })).error, /^Not found, or not yours to read/);
     // Tools that write, and the admin team's, are none a script has.
     assert.equal((await asAda('post_as_user', { thread: OTHER, text: 'hi' })).error, 'post_as_user is not a tool a script can call');
     assert.equal((await asAda('get_thread_trace', { thread: OTHER })).error, 'get_thread_trace is not a tool a script can call');
@@ -386,8 +391,8 @@ return { channel: t.channel, me };`,
       tools: ['get_thread'],
     });
     const body = { thread: THREAD, id: request.id };
-    // Not on the thread's team: there is no such request.
-    assert.equal((await call(e, EVE, '/api/bash/run', body)).status, 404);
+    // Not on the thread's team: they see it, and may not run what it asks.
+    assert.equal((await call(e, EVE, '/api/bash/run', body)).status, 403);
     // A Worker that does not pass the inbox's tools runs no script.
     assert.equal((await call(e, ADA, '/api/bash/run', body, {})).status, 503);
 

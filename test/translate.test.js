@@ -223,7 +223,10 @@ describe('translation', () => {
     // Not the platform's notices, nor what was deleted.
     assert.deepEqual(calls.map((c) => c.input), [{ 1: 'こんにちは', 2: 'Thanks' }]);
     assert.deepEqual(calls[0].from, ['Cy', 'Cy']);
-    assert.equal((await get(eve, `/api/translate?thread=${encodeURIComponent(KEY)}&to=en`)).status, 404);
+    // Eve, on another team, may read it too; someone not Adobe's, on no team, may not.
+    assert.equal((await get(eve, `/api/translate?thread=${encodeURIComponent(KEY)}&to=en`)).status, 200);
+    const out = { id: 9, email: 'out@partner.example', teams: [] };
+    assert.equal((await get(out, `/api/translate?thread=${encodeURIComponent(KEY)}&to=en`)).status, 404);
     assert.equal((await get(ada, `/api/translate?thread=${encodeURIComponent(KEY)}&to=x y`)).status, 400);
   });
 });

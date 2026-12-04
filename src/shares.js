@@ -17,7 +17,8 @@
  * their inboxes, and their members read, reply, react, resolve and draft there.
  */
 
-import { ADMIN_TEAM, isAdmin } from './roles.js';
+import { isStaffDomain } from './lookup.js';
+import { ADMIN_TEAM } from './roles.js';
 import { UNASSIGNED } from './rules.js';
 import { mutedOrgs } from './standing.js';
 import {
@@ -88,6 +89,15 @@ export const memberOf = (me) => (teams) => [].concat(teams || [])
  * `personByEmail` in src/api.js). They have the personal view only.
  */
 export const teamless = (me) => Boolean(me) && !(me.teams || []).length;
+
+/**
+ * Whether `me` is internal: a member of an ops team, or Adobe's staff signed in on none (from
+ * SIGNIN_DOMAINS). Not someone signed in from a SIGNIN_DOMAINS domain that is not Adobe's. Who
+ * sees every thread (`maySee`), every team's and every customer's page, and looks at every
+ * knowledge base (src/kbaccess.js).
+ */
+export const isInternal = (env, me) => Boolean(me) && ((me.teams || []).length > 0
+  || Boolean(me.staff) || isStaffDomain(env, me.email));
 
 /**
  * SQL: thread row `alias` is in a channel that one of the teams in `param` (an SQL parameter, a
@@ -239,12 +249,14 @@ export async function inSidebar(env, person, thread) {
 
 /**
  * Who may see a thread, and talk to its agent in its sidebar: `(teams, place) => Promise<bool>`,
- * as `mayWork`. Who may work it may, and so may the admin team, and whoever talked in its sidebar
- * before: a channel that moves to another team (often because they asked its agent to move it)
- * does not take away the conversation they had about it. Only to see and talk: replying,
- * drafting, and deciding on what its agent asks for stay `mayWork`'s.
+ * as `mayWork`. Every internal user may (`isInternal`), whichever team the thread is filed under:
+ * a team decides which threads its inbox lists, not who may read one, so a link to a thread
+ * opens for a colleague on another team. Who may work it may too, and so may whoever talked in
+ * its sidebar before (someone not Adobe's whose way into it went away keeps that conversation).
+ * Only to see and talk: replying, drafting, and deciding on what its agent asks for stay
+ * `mayWork`'s.
  */
-export const maySee = (env, me) => async (teams, place) => isAdmin(me)
+export const maySee = (env, me) => async (teams, place) => isInternal(env, me)
   || await mayWork(env, me)(teams, place)
   || (Boolean(me) && Boolean(place && place.thread) && inSidebar(env, me.id, place.thread));
 

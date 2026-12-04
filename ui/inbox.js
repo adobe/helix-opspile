@@ -4574,8 +4574,8 @@ const canSide = (key) => Boolean(state.cache.get(key)?.data?.agent) && !state.da
 
 /**
  * Whether you may work thread `key` (`can_work`, src/api.js): reply, draft, and decide on what its
- * agent asks for. Not so, you only see it (an admin, or someone who talked in its sidebar before it
- * moved to another team), and talk to its agent.
+ * agent asks for. Not so, you only see it (a thread of a team you are not on), and talk to its
+ * agent.
  */
 const canWork = (key) => state.cache.get(key)?.data?.can_work !== false;
 
@@ -12787,7 +12787,7 @@ async function showThread(key) {
 
 function replyBlocked(data) {
   if (state.data?.me?.readonly) return READONLY;
-  // Seen, not worked (`can_work`): an admin's, or a sidebar you talked in before it moved.
+  // Seen, not worked (`can_work`): a thread of a team you are not on.
   if (data.can_work === false) return `This thread is filed under a team you are not on. You can read it and ask ${AGENT_NAME} in the sidebar, and only its team can reply.`;
   const p = data.thread.source;
   if (p === 'discord') return 'opspile cannot reply on Discord (only bots can post through its API). The user replies in Discord itself; the thread has a link to it.';

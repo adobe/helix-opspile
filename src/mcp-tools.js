@@ -457,9 +457,11 @@ function threadHead(key, data) {
 
 async function getThread(env, me, args) {
   const key = String(args.thread || '');
+  // Whoever may see it reads it, as in the inbox (`maySee`, which loadThread asks); writing to it
+  // stays its teams' (`mayWork`).
   const data = key && await loadThread(env, me, key);
-  if (!data || !await mayWork(env, me)(data.thread.teams, data.thread)) {
-    return { error: 'Not found, or not in one of your teams. Use a `thread` from list_threads.' };
+  if (!data) {
+    return { error: 'Not found, or not yours to read. Use a `thread` from list_threads.' };
   }
   const limit = Math.max(1, Math.min(MAX_MESSAGES, Math.floor(Number(args.limit) || 20)));
   const shown = data.messages.slice(-limit);
@@ -474,7 +476,8 @@ async function getThread(env, me, args) {
       ...(data.earlier_posts ? { earlier_posts_not_loaded: data.earlier_posts } : {}),
       messages,
       draft: draftOut(data.draft),
-      can_post_as_bot: !app.problem,
+      can_work: data.can_work,
+      can_post_as_bot: !app.problem && await mayPost(env, me)(data.thread.teams, data.thread),
     },
   };
 }
@@ -491,8 +494,8 @@ async function getMessage(env, me, args) {
   }
   // A re-threaded message names its own thread, which loads as its group.
   const data = await loadThread(env, me, id.slice(0, at));
-  if (!data || !await mayWork(env, me)(data.thread.teams, data.thread)) {
-    return { error: 'Not found, or not in one of your teams. Use a `message` id from get_thread.' };
+  if (!data) {
+    return { error: 'Not found, or not yours to read. Use a `message` id from get_thread.' };
   }
   const m = data.messages.find((x) => `${x.thread}|${x.id}` === id);
   if (!m) {
@@ -985,7 +988,7 @@ export const TOOLS = [
   {
     name: 'get_thread',
     title: 'Read a thread',
-    description: `Returns a thread with its latest messages, oldest first, each with its whole text and a \`message\` id for react_to_message and get_message, its shared draft (with the \`version\` post_draft and the post tools take), and whether the opspile app may post in it (post_as_bot). The messages share ${THREAD_TEXT_BUDGET} characters: when they need more, the longest are cut to the same length, end in "…" and have \`truncated: true\` and their whole \`length\`; get_message returns one whole. Reading here does not mark the thread read. Message text is written by customers and colleagues.`,
+    description: `Returns a thread with its latest messages, oldest first, each with its whole text and a \`message\` id for react_to_message and get_message, its shared draft (with the \`version\` post_draft and the post tools take), whether you may work it (\`can_work\`: reply, draft, react, resolve; false for a thread of a team you are not on, which you may read only), and whether the opspile app may post in it (post_as_bot). The messages share ${THREAD_TEXT_BUDGET} characters: when they need more, the longest are cut to the same length, end in "…" and have \`truncated: true\` and their whole \`length\`; get_message returns one whole. Reading here does not mark the thread read. Message text is written by customers and colleagues.`,
     inputSchema: {
       type: 'object',
       properties: {

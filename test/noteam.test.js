@@ -221,12 +221,12 @@ describe('no-team mode', () => {
     DB.sqlite.prepare("INSERT INTO people (id, email, name, staff) VALUES (3, 'b@staff.example', 'B', 1)").run();
     DB.sqlite.prepare("INSERT INTO team_members (team, person) VALUES ('helix', 3)").run();
     const open = (t, who) => call({ DB, CHANNELS }, `/api/thread?thread=${t}`, who);
-    // B is on helix only and never was in C2 (other): not theirs.
-    assert.equal((await open('mentioned', B)).status, 404);
+    // B is on helix only and never was in C2 (other): theirs to see, not to work.
+    assert.equal((await (await open('mentioned', B)).json()).can_work, false);
     await say(DB, {
       thread: 'mentioned', channelId: 'C2', team: 'other', person: 3, minute: 7,
     });
-    assert.equal((await open('mentioned', B)).status, 200);
+    assert.equal((await (await open('mentioned', B)).json()).can_work, true);
     const personal = await inbox({ DB }, B, null, { personal: true });
     assert.ok(personal.threads.some((t) => t.thread === 'mentioned'));
   });

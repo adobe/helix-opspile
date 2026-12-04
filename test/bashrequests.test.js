@@ -48,6 +48,10 @@ const BO = {
 const EVE = {
   id: 3, email: 'eve@staff.example', name: 'Eve', teams: [{ slug: 'other' }],
 };
+// Not Adobe's, and on no team.
+const OUT = {
+  id: 4, email: 'out@partner.example', name: 'Out', teams: [],
+};
 const THREAD = 'slack:E1:C1:1.1';
 const TOKEN = 'made-up-token-0123456789';
 const NOW = new Date('2026-11-05T10:00:00.000Z');
@@ -860,10 +864,13 @@ describe('the inbox and a command request', () => {
       error: null,
     });
 
-    // Not on the thread's team: there is no such request.
+    // Not on the thread's team: they see it, and may not decide; for someone who may not see
+    // it, there is no such request.
     const body = { thread: THREAD, id: request.id, env: { API_TOKEN: TOKEN } };
-    assert.equal((await call(e, EVE, 'POST', '/api/bash/run', body)).status, 404);
-    assert.equal((await call(e, EVE, 'POST', '/api/bash/deny', body)).status, 404);
+    assert.equal((await call(e, EVE, 'POST', '/api/bash/run', body)).status, 403);
+    assert.equal((await call(e, EVE, 'POST', '/api/bash/deny', body)).status, 403);
+    assert.equal((await call(e, OUT, 'POST', '/api/bash/run', body)).status, 404);
+    assert.equal((await call(e, OUT, 'POST', '/api/bash/deny', body)).status, 404);
     assert.equal((await call(e, ADA, 'POST', '/api/bash/run', { ...body, id: 'nope' })).status, 404);
     // Looking as someone else is read-only.
     assert.equal((await call(e, { ...ADA, readonly: true }, 'POST', '/api/bash/run', body)).status, 403);

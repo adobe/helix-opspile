@@ -31,19 +31,10 @@
  * (docs/ARCHITECTURE.md, "Who reads through it").
  */
 
-import { isStaffDomain } from './lookup.js';
 import { isAdmin, managedTeams, managesTeam } from './roles.js';
-import { ownedCustomers, ownsCustomer } from './shares.js';
+import { isInternal, ownedCustomers, ownsCustomer } from './shares.js';
 
 const teamsOf = (me) => ((me && me.teams) || []).map((t) => t.slug);
-
-/**
- * Whether `me` is internal: a member of an ops team, or Adobe's staff signed in on none (from
- * SIGNIN_DOMAINS). Not someone signed in from a SIGNIN_DOMAINS domain that is not Adobe's. Who
- * sees every team's and every customer's page, and looks at every knowledge base.
- */
-export const isInternal = (env, me) => Boolean(me) && (teamsOf(me).length > 0
-  || Boolean(me.staff) || isStaffDomain(env, me.email));
 
 /** Whether `me` may change the knowledge base (or the servers) of `kind`/`slug`. */
 export async function mayEdit(env, me, { kind, slug }) {

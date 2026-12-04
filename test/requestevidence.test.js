@@ -246,7 +246,7 @@ describe('the evidence of a request', () => {
     assert.match(e.AI.asked.at(-1), /- In a thread of B \(#aem-globexcorp\), Adobe staff wrote: "This is the same contract as the one of Globex, the parent company"/);
   });
 
-  it('lists the threads behind a pair on its page, and what a viewer may not read by where only', async () => {
+  it('lists the threads behind a pair on its page, for anyone on an ops team', async () => {
     const e = env();
     const get = (who) => quiet(() => call(e, who, 'GET', '/api/admin/org-partners/evidence?pair=globex:agency'));
     // The admin team: the heads with the mail domains, each thread linked at its message.
@@ -269,14 +269,11 @@ describe('the evidence of a request', () => {
     assert.ok(!JSON.stringify(b.body).includes('agency.example'));
     assert.ok(b.body.sections.flatMap((s) => s.items).every((x) => x.seen && x.href));
     assert.deepEqual(b.body.people.map((p) => p.email), ['cy@staff.example']);
-    // Someone on another team: where and when only, and nobody who could know.
+    // Someone on another team: them too, as they may open any thread, and who could know.
     const z = await get({ id: 9, email: 'zed@staff.example', teams: ['edge'] });
     assert.equal(z.status, 200);
-    const items = z.body.sections.flatMap((s) => s.items);
-    assert.ok(items.length);
-    assert.deepEqual(Object.keys(items[0]).sort(), ['at', 'channel', 'n', 'org', 'seen', 'source', 'team']);
-    assert.ok(!/Site migration|We migrated/.test(JSON.stringify(z.body)));
-    assert.deepEqual(z.body.people, []);
+    assert.ok(z.body.sections.flatMap((s) => s.items).every((x) => x.seen && x.href));
+    assert.deepEqual(z.body.people.map((p) => p.email), ['bo@staff.example', 'cy@staff.example']);
     // Nobody off an ops team, and no such pair.
     assert.equal((await get({ id: 10, email: 'x@staff.example', teams: [] })).status, 403);
     const none = await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners/evidence?pair=globex:nobody'));
@@ -298,8 +295,8 @@ describe('the evidence of a request', () => {
       people: [],
     };
     const n = { org: (slug) => ({ globex: 'Globex' }[slug] || slug), team: (slug) => ({ helix: 'Helix ops' }[slug] || slug) };
-    // Nobody on Helix ops sees it; Ada, of the admin team, does.
-    const someone = { id: 9, email: 'zed@staff.example', teams: [{ slug: 'edge' }] };
+    // Someone not Adobe's, on no team, does not see it; Ada, of the admin team, does.
+    const someone = { id: 9, email: 'zed@partner.example', teams: [] };
     const hidden = evidenceText(await markSeen(e, someone, structuredClone(ev)), n);
     assert.equal(hidden, '**Threads**\n- A thread of **Globex** in Helix ops\'s #aem-globex (Slack), 2026-10-12');
     const shown = evidenceText(await markSeen(e, viewer(ADA), structuredClone(ev)), n);
