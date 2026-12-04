@@ -289,7 +289,8 @@ const handlers = {
  * customers' overviews that are due (src/profilerefresh.js), ask the admin team to install
  * the GitHub App on Adobe's organizations that threads name (src/githubrequests.js), settle the
  * channel and membership requests whose confirm died half way (src/requests.js), join the
- * public Slack channels the app is not in (SLACK_JOIN_TEAMS), look up again the channels not
+ * public Slack channels the app is not in (SLACK_JOIN_TEAMS) and import the history of those it is
+ * in that never had one, look up again the channels not
  * looked up for a week (to learn which are archived), enqueue the threads whose message and
  * thread vectors are behind, fill in the latest message's text of threads indexed before it was
  * kept, delete the thread list's
