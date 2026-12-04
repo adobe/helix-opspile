@@ -24,12 +24,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci && npm run build --silent
-      # Released 1.81.0 supports only one-shot. Stage both sides of the waiting requester
-      # from this immutable candidate in the secret-free test; never in a deploy or stage image.
+      # npm ci supplies the released WASI guest and waiting requester. Only the native
+      # synthetic-document adapter needs Go source, at the published packages' gitHead.
       - uses: actions/checkout@v6
         with:
           repository: ai-ecoverse/slicc-cli
-          ref: eea1f4ae75d30d6c9e2f70418abac31734097568
+          ref: 845c9687ba6035b7241970fa0eef688c50f6b1ee
           path: upstream
           persist-credentials: false
       - uses: actions/setup-go@v6

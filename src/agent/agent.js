@@ -24,6 +24,9 @@ import {
   sliccBackend,
 } from '@ai-ecoverse/slicc-kernel/cloudflare';
 import { connect } from 'cloudflare:sockets';
+// The image package is a devDependency; its trusted requester is bundled into the Worker.
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { createWaitingWorkerRequester, loadThreadIdentity } from '@ai-ecoverse/wasi-slicc/cloudflare/thread-requester.mjs';
 import createTlsEngine from '@ai-ecoverse/wasm-tls-engine';
 // wrangler compiles a `.wasm` import when it builds the Worker: a WebAssembly.Module.
 import tlsWasm from '@ai-ecoverse/wasm-tls-engine/slicc-tls-engine.wasm';
@@ -511,16 +514,9 @@ export class ThreadAgent extends Agent {
    * the link facade, not the keys, storage or host controls. No one-shot or guest fallback.
    */
   async createLeaseRequester(opts, assignment, live) {
-    // The production pin has no waiting requester yet; fail closed until a published release.
-    // eslint-disable-next-line import/no-unresolved
-    const pkg = await import('@ai-ecoverse/wasi-slicc/cloudflare/thread-requester.mjs')
-      .catch(() => null);
-    if (!pkg) {
-      throw new Error('No waiting browser requester in this release.');
-    }
     const kv = identityStorage(this.ctx.storage, assignment, live);
-    const identity = await pkg.loadThreadIdentity(kv, String(this.ctx.id));
-    return pkg.createWaitingWorkerRequester({
+    const identity = await loadThreadIdentity(kv, String(this.ctx.id));
+    return createWaitingWorkerRequester({
       ...opts, identity, tlsEngine: compiledTlsEngine(createTlsEngine, tlsWasm),
     });
   }

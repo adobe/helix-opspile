@@ -3909,7 +3909,8 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
 1. In the thread, choose **Browser session → Enroll this thread**. Staff who may work the
    anchor thread, not impersonating, can enroll. Only that operator can inspect, link or end
    the enrollment. Copy the listen command from this dialog, never from chat or a tool result.
-2. Run the command in your native terminal. Enter the terminal's **broker fingerprint** in the
+2. Run the command with native slicc 1.82.1 in an interactive terminal (TTY); a headless
+   listener with redirected stdin cannot connect. Enter the terminal's **broker fingerprint** in the
    dialog and choose **Link terminal**. CONNECT in the terminal. Compare its verified **requester
    fingerprint** with the dialog. Reject, trust once, or remember it for this origin and immutable
    thread ID. A changed fingerprint stops the connection. Investigate it; to forget an old pin
