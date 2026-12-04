@@ -43,6 +43,12 @@ export const BACKFILL_DAYS = 30;
 export const BACKFILL_PER_RUN = 3;
 /** How many days back `cogs_hours` is kept, today not counted. */
 export const HOUR_DAYS = 8;
+/**
+ * The most CPU time one invocation can have: an hourly cron's 15 minutes. Workers Logs keep it
+ * unsigned (`cpuTimeMs`, UInt32), so a negative one Cloudflare logged reads as hundreds of millions
+ * of ms; an event above this is no measurement, and its CPU time is not counted.
+ */
+export const MAX_CPU_MS = 15 * 60 * 1000;
 const BATCH = 50;
 const LIMIT = 10000;
 /** An upload to AI Search when there were none to measure. */
@@ -197,15 +203,18 @@ export async function accountRows(env, day, { hourly = false } = {}) {
     })()]);
     tries.push([['workers', 'workers_logs'], (async () => {
       const data = await sql(env, `SELECT ${h.col}logType AS log, invocationType AS type,
-          COUNT(*) AS events, SUM(cpuTimeMs) AS cpu
+          attributes['$workers.executionModel'] AS model, COUNT(*) AS events,
+          SUM(IF(cpuTimeMs <= ${MAX_CPU_MS}, cpuTimeMs, 0)) AS cpu
         FROM logs.workersLogs
         WHERE timestamp >= '${since}' AND timestamp < '${until}' AND scriptName = '${res.worker}'
-        GROUP BY ${h.by}log, type
+        GROUP BY ${h.by}log, type, model
         LIMIT ${LIMIT}`);
       for (const r of data) {
         add('workers_logs', 'events', '', Number(r.events), {}, r.hour);
-        // An invocation's own event has its CPU time; a Durable Object's is billed as duration.
-        if (r.log === 'cf-worker-event' && ['fetch', 'queue', 'scheduled'].includes(r.type)) {
+        // An invocation's own event has its CPU time; a Durable Object's is billed as duration,
+        // its `fetch` too.
+        if (r.log === 'cf-worker-event' && r.model !== 'durableObject'
+          && ['fetch', 'queue', 'scheduled'].includes(r.type)) {
           add('workers', 'cpu_ms', '', Number(r.cpu), {}, r.hour);
         }
       }

@@ -4389,7 +4389,9 @@ token) for what the Worker cannot see, about opspile's own resources only, by na
   invocations (the connections) count as requests and not as duration. Invocations that overlap
   are billed once; the wall times are added up, so this is an upper bound.
 - The Worker's CPU time and log events (`logs.workersLogs`): CPU from the invocations' own
-  events (fetch, queue, scheduled), shared.
+  events (fetch, queue, scheduled), not a Durable Object's (its `fetch` too is duration), shared.
+  An event above an invocation's most CPU time (15 minutes, `MAX_CPU_MS`) counts none: Cloudflare
+  has logged negative CPU times, which the unsigned column reads as hundreds of millions of ms.
 - Artifacts operations per repository (`events.artifactsEventsByNamespaceAccount`, without token
   minting): a knowledge base's are its customer's or team's (`knowledge_bases`), an end user's
   (kind `person`) those of the channel's customer and owning team it was last worked from
