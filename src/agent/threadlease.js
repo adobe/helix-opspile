@@ -10,17 +10,18 @@
  * governing permissions and limitations under the License.
  */
 
-/** One enrollment in one ThreadAgent's memory. This is not a grant store. The requester
- * implements the signed protocol and the native broker alone authorizes documents and time.
- * Keep the synchronous identity check separate from the fresh, asynchronous policy check.
- */
-const REVIEW_MS = 5 * 60 * 1000;
+import { leaseAddress } from './leaseaddress.js';
+
+const SETUP_MS = 5 * 60 * 1000;
 const RECHECK_MS = 60000;
 const stampOK = (s) => s?.users === 'enforce' && s.uid === 0;
 const forbidden = () => new Response(null, { status: 403 });
 const gone = { status: 404, error: 'No such browser session.' };
 const denied = { status: 403, error: 'This thread is not eligible for a browser session.' };
 
+/** One waiting connection in one ThreadAgent. Trust permits notices, never reads. Only the
+ * native broker approves a holder, scope and time. Only the thread identity is durable.
+ */
 export class ThreadLease {
   constructor({
     origin, id, policy, create, image, clock = Date.now,
@@ -45,14 +46,19 @@ export class ThreadLease {
   }
 
   live(s) {
-    return !!s && this.current === s && this.image() === 'slicc'
-      && this.clock() < Math.min(s.deadline, s.policy.expires)
-      && s.requester?.job()?.phase !== 'ended';
+    if (!s || this.current !== s || this.image() !== 'slicc') {
+      return false;
+    }
+    const conn = s.requester?.connection();
+    // waiting is false during a job. Once trusted, only the setup deadline goes away.
+    if (conn?.waiting) {
+      this.current.linked = true;
+    }
+    return !conn?.closed && this.clock() < s.policy.expires
+      && (s.linked || this.clock() < s.setupBy);
   }
 
-  /** Revalidate on ingress, on every complete guest operation and before releasing page text.
-   * A check that started on A can neither authorize nor retire its replacement B.
-   */
+  /** A late policy read must neither authorize nor close a replacement connection. */
   async check(s) {
     if (this.live(s)) {
       const now = await this.policy(s.operator).catch(() => null);
@@ -66,67 +72,73 @@ export class ThreadLease {
     return false;
   }
 
-  /** An authenticated operator has requested one job. The generation check is the commit point:
-   * simultaneous enrollments, image replacement and eviction cannot transfer its authority.
+  /** Notice policy loss while the terminal is idle too. Reads, results and upgrades never
+   * depend on this timer: they recheck at the point of use.
    */
+  arm() {
+    const s = this.current;
+    clearTimeout(s.timer);
+    const until = Math.min(s.policy.expires, s.linked ? Infinity : s.setupBy);
+    s.timer = setTimeout(async () => {
+      if (await this.check(s) && this.current === s) {
+        this.arm();
+      }
+    }, Math.max(0, Math.min(RECHECK_MS, until - this.clock())));
+  }
+
+  /** Check both enrollment and holder across the result-stage await. A new request in the
+   * same waiting terminal is not the request whose page was read. Expiry is native's fixed
+   * approval deadline, never a timestamp touched by a read.
+   */
+  async operation(s, stamp, { stage, signal }) {
+    const job = s.requester?.job();
+    if (!stampOK(stamp) || signal.aborted || !await this.check(s) || signal.aborted
+      || !this.live(s)) {
+      return false;
+    }
+    if (stage !== 'result') {
+      return stage === 'request';
+    }
+    const now = s.requester.job();
+    return !!job?.jkt && job.phase === 'active' && now?.phase === 'active'
+      && now.jkt === job.jkt && now.expires === job.expires && this.clock() < now.expires;
+  }
+
   async enroll(operator, version) {
     if (this.current && !this.live(this.current)) {
       this.retire();
     }
     const before = this.generation;
     const policy = operator && await this.policy(operator).catch(() => null);
-    if (!operator || !this.origin || !policy?.assignment || policy.version !== version
+    if (!this.origin || !policy?.assignment || policy.version !== version
       || this.image() !== 'slicc' || before !== this.generation) {
       return denied;
     }
     if (this.current) {
-      return { status: 409, error: 'A session is already enrolled.' };
+      return { status: 409, error: 'A terminal is already enrolled.' };
     }
     const session = crypto.randomUUID();
     const endpoint = `${this.origin}/lease/${this.id}/${session}`;
     const s = {
-      operator, policy, session, endpoint, deadline: this.clock() + REVIEW_MS,
+      operator, policy, session, endpoint, setupBy: this.clock() + SETUP_MS,
     };
     this.generation += 1;
     this.current = s;
-    const arm = () => {
-      clearTimeout(s.timer);
-      const remaining = Math.min(s.deadline, policy.expires) - this.clock();
-      s.timer = setTimeout(async () => {
-        if (await this.check(s) && this.live(s)) {
-          arm();
-        }
-      }, Math.max(0, Math.min(RECHECK_MS, remaining)));
-    };
-    arm();
+    this.arm();
     try {
       const requester = await this.create({
         endpoint,
-        guestPair: false,
-        once: true,
         authorize: (stamp) => stampOK(stamp) && this.live(s),
-        check: async (stamp, { signal }) => stampOK(stamp) && !signal.aborted
-          && await this.check(s) && !signal.aborted && this.live(s),
+        check: (stamp, info) => this.operation(s, stamp, info),
         onJob: (job) => {
-          if (this.current !== s) {
-            return;
-          }
-          if (job.phase === 'ended') {
-            this.retire(s);
-          }
-          if (job.phase === 'active') {
-            // Native approval is the only transition that supplies the absolute deadline.
-            if (s.approved || !this.live(s) || !Number.isSafeInteger(job.expires)) {
-              this.retire(s);
-            } else {
-              s.approved = true;
-              s.deadline = job.expires;
-              arm();
-            }
+          // Only a trusted connection receives a pending notice. Ending *one job* must not
+          // close that listener. The requester closes both when its parent socket disconnects.
+          if (this.current === s && job.phase === 'pending') {
+            s.linked = true;
           }
         },
-      });
-      if (!this.live(s) || !requester?.job || !requester.pair) {
+      }, policy.assignment, () => this.live(s));
+      if (!this.live(s) || !requester?.connection || !requester.enrollBroker) {
         requester?.close();
         throw new Error('unavailable');
       }
@@ -134,17 +146,35 @@ export class ThreadLease {
       if (!await this.check(s) || !this.live(s)) {
         return denied;
       }
-      return { session, phase: 'enrolled' };
+      return this.view(s);
     } catch {
       this.retire(s);
       return { status: 503, error: 'The native browser requester is unavailable.' };
     }
   }
 
-  /** Staff RPC. No degree of membership lets another operator take over a pending pairing. */
-  async control(operator, {
-    action, session, jkt, fingerprint,
-  }) {
+  /** Only the host requester's public view; no model-supplied command or guest holder key. */
+  // eslint-disable-next-line class-methods-use-this
+  view(s) {
+    const { command, fingerprint, waiting } = s.requester.connection();
+    const job = s.requester.job();
+    const phase = job?.phase;
+    const idle = s.pinned ? 'connecting' : 'enrolled';
+    const linkPhase = s.linked ? 'finishing' : idle;
+    const listener = waiting ? 'waiting' : linkPhase;
+    const reviewing = phase === 'pending' || phase === 'active';
+    return {
+      session: s.session,
+      command,
+      fingerprint,
+      pinned: !!s.pinned,
+      // An ended child is not an ended enrollment; finished may still be crossing the wire.
+      phase: reviewing ? phase : listener,
+      ...(reviewing ? { scope: job.scope, ttlSeconds: job.ttlSeconds, expires: job.expires } : {}),
+    };
+  }
+
+  async control(operator, { action, session, fingerprint }) {
     if (this.current && !this.live(this.current)) {
       this.retire();
     }
@@ -161,44 +191,36 @@ export class ThreadLease {
       return { phase: 'ended' };
     }
     if (!await this.check(s) || !this.live(s)) {
-      return gone;
+      return action === 'status' && !session ? { phase: 'none' } : gone;
     }
-    if (action === 'pair') {
-      const job = s.requester.job();
-      if (!job || job.phase !== 'pending' || !jkt || jkt !== job.jkt
-        || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint)
-        || !s.requester.pair(fingerprint, jkt).ok) {
-        return { status: 409, error: 'Cannot pair this broker to this pending request.' };
+    if (action === 'link') {
+      if (s.pinned || s.requester.job() || typeof fingerprint !== 'string'
+        || !/^[a-f0-9]{64}$/.test(fingerprint) || !s.requester.enrollBroker(fingerprint)) {
+        return { status: 409, error: 'Cannot link this terminal. End enrollment and try again.' };
       }
-      s.paired = true;
+      s.pinned = true;
+      s.setupBy = this.clock() + SETUP_MS;
+      this.arm();
     }
-    const view = s.requester.job();
-    // Only the requester's host view: never accept a review command from model or shell output.
-    return view ? {
-      session: s.session,
-      phase: view.phase,
-      jkt: view.jkt,
-      command: view.command,
-      scope: view.scope,
-      ttlSeconds: view.ttlSeconds,
-      expires: view.expires,
-      paired: !!s.paired,
-    } : { session: s.session, phase: 'enrolled' };
+    return this.view(s);
   }
 
-  /** The ordinary kernel's link hook, not a CDP hook. The actual protocol belongs to slicc. */
+  /** Only the requester's scoped link facade reaches the kernel. */
   open(stamp) {
     const s = this.current;
-    if (!stampOK(stamp) || !this.live(s) || !s.requester) {
+    if (!stampOK(stamp) || !this.live(s) || !s.pinned) {
       throw new Error('EACCES');
     }
     return s.requester.facades.link.hook(stamp);
   }
 
-  /** Only an already paired session reaches the TLS requester; no (re)enrollment on ingress. */
+  /** Both paths go through the same live object and policy gate. Only fetchBroker knows the
+   * pinned certificate and exact child id. Never rewrite the child to the parent here.
+   */
   async upgrade(request) {
     const s = this.current;
-    if (!s?.paired || request.url !== s.endpoint || !await this.check(s) || !this.live(s)) {
+    if (!s?.pinned || leaseAddress(request.url)?.endpoint !== s.endpoint
+      || !await this.check(s) || !this.live(s)) {
       return forbidden();
     }
     return s.requester.fetchBroker(request);

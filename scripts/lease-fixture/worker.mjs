@@ -21,6 +21,10 @@ import { staffLease } from '../../src/agent/stub.js';
 import { leaseUpgrade } from '../../src/leaseroute.js';
 
 export class ComputerAgent extends Computer {
+  evictFixture() {
+    this.ctx.abort('fixture object reset');
+  }
+
   async syncTools() {
     this.tools = ['computer', 'local_browser'];
   }
@@ -42,6 +46,19 @@ export default {
     if (u.pathname === '/fixture/session' && request.method === 'POST') {
       const data = await request.json();
       const thread = `dev:${u.searchParams.get('thread')}`;
+      if (data.action === 'evict') {
+        const agent = env.AGENTS.get(env.AGENTS.idFromName(thread));
+        try {
+          await agent.evictFixture();
+        } catch {
+          return Response.json({ interrupted: true }); // the test checks the new instance
+        }
+        return Response.json({ interrupted: false });
+      }
+      if (data.action === 'refile') {
+        await env.DB.prepare("UPDATE threads SET org='another' WHERE thread=?").bind(thread).run();
+        return Response.json({ refiled: true });
+      }
       if (data.action === 'withdraw') {
         await env.DB.prepare('DELETE FROM team_members WHERE person=1').run();
         return Response.json({ withdrawn: true });

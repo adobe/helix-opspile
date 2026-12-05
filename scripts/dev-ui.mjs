@@ -2439,7 +2439,7 @@ async function api(req, res, url) {
     return res.end(Buffer.from(f.bytes));
   }
   if (url.pathname === '/api/agent/lease' && req.method === 'POST') {
-    // Preview only: no native command, pin, connection or session survives this page.
+    // Fixture only: the example command has no live endpoint; never store the submitted pin.
     const { thread: key, action } = await readJson(req);
     const entry = store.threads.get(key);
     if (!entry?.ch?.leasePreview || !mayWork(entry)) {
@@ -2449,10 +2449,19 @@ async function api(req, res, url) {
       delete entry.previewLease;
     }
     if (action === 'enroll') {
-      entry.previewLease ||= crypto.randomUUID();
+      const session = crypto.randomUUID();
+      const id = 'a'.repeat(64);
+      entry.previewLease ||= {
+        phase: 'enrolled',
+        session,
+        fingerprint: 'a'.repeat(43),
+        command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+      };
     }
-    return json(res, entry.previewLease ? { phase: 'enrolled', session: entry.previewLease }
-      : { phase: 'none' });
+    if (action === 'link' && entry.previewLease) {
+      Object.assign(entry.previewLease, { phase: 'connecting', pinned: true });
+    }
+    return json(res, entry.previewLease || { phase: 'none' });
   }
   if (url.pathname === '/api/agent' && req.method === 'GET') {
     const entry = store.threads.get(url.searchParams.get('thread'));
