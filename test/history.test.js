@@ -280,6 +280,9 @@ describe('history import, Slack', () => {
     assert.deepEqual(next(e), [{ ...slackJob(), cursor: null, skip: 30 }]);
     assert.deepEqual([row(e).cursor, row(e).skip, row(e).pages], [null, 30, 0]);
     e.queued.length = 0;
+    // The first page delivered again begins nothing again: part of it is done.
+    assert.equal((await runImport(e, slackJob(), { now: NOW })).reason, 'moved on');
+    assert.deepEqual([row(e).skip, row(e).threads, next(e)], [30, 30, []]);
     const r2 = await runImport(e, { ...slackJob(), cursor: null, skip: 30 }, { now: NOW });
     assert.deepEqual([r2.threads, row(e).pages], [20, 1]);
     assert.deepEqual(next(e), [{ ...slackJob(), cursor: 'c2', skip: 0 }]);

@@ -1137,8 +1137,9 @@ for a week.
 **History import.** requested → page by page → done, or ended by an error that stays
 (`history_imports`, `src/history.js`). A page moves the row on only from the cursor and skip it
 started from (`WHERE cursor IS ? AND skip = ?`), so a duplicate does nothing and sends no next
-page; a newer `run` replaces the row and stops the older one's pages. An error that may pass is
-kept on the open row and thrown for the queue; one that outlives the retries is left open for
+page; a newer `run` replaces the row and stops the older one's pages, and a first page begins a row
+of its own `run` that no page moved again (`updated_at`, its error cleared). An error that may pass
+is kept on the open row and thrown for the queue; one that outlives the retries is left open for
 `scripts/import.mjs --resume`, which nothing runs by itself. Besides the script, the Slack auto-join
 cron starts the import of each channel the app is in that has none ("Slack auto-join").
 
@@ -1241,8 +1242,11 @@ then looked up, which writes its `channels` row, and its import claimed and sent
 `startImport`), at most 30 a run: the row of the run's `run` is inserted only where there is none,
 so two runs at once or one before the queue delivered the last one's job start one import, and the
 job's first page goes on from that row (src/history.js `begin` replaces only an older one). A send
-that throws takes its claim back while no page moved it (not even part of the first, `skip`); a run
-that dies between the two leaves an open row for `scripts/import.mjs --resume`. A channel Slack would
+that throws takes its claim back only while nothing happened to it yet, since a send can throw after
+the job went out: while nothing but the claim wrote the row (`updated_at = run`; `begin` writes it
+again as the first page begins, so a page under way keeps it) and no page moved it (not even part
+of the first, `skip`); a claim taken back before its job began is written again by it. A run that
+dies between the two leaves an open row for `scripts/import.mjs --resume`. A channel Slack would
 not describe gets an ended row (`lookup failed`), deleted a week later so that it is tried again.
 docs/models/JoinImport.tla.
 

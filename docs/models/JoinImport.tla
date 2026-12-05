@@ -12,20 +12,30 @@
      Claim     startImport: INSERT the row of its `run` ON CONFLICT DO NOTHING, and only when it
                inserted one, on                                                [FixClaim]
                before: a row written by what Read saw, INSERT OR REPLACE       [~FixClaim]
+               Its `updated_at` is its `run`: nothing else wrote it (~touched).
      Send      NORMALIZE.send of the job: sent (SendOk), not sent and thrown (SendFail), or sent
                and thrown all the same (SendLost: a timeout); at most MaxFail in all
      Unclaim   the claim taken back after a throw, DELETE WHERE run AND:
-                 pages = 0 AND cursor IS NULL AND skip = 0 AND done_at IS NULL [Guard = "all"]
-                 pages = 0 AND cursor IS NULL AND done_at IS NULL, before      [Guard = "pages"]
-                 nothing more                                                  [Guard = "none"]
+                 updated_at = run AND pages = 0 AND cursor IS NULL AND skip = 0
+                 AND done_at IS NULL                                     [Guard = "untouched"]
+                 pages = 0 AND cursor IS NULL AND skip = 0 AND done_at IS NULL, before
+                                                                           [Guard = "unmoved"]
+                 pages = 0 AND cursor IS NULL AND done_at IS NULL, before  [Guard = "pages"]
+                 nothing more                                              [Guard = "none"]
      Die       the isolate goes, or D1 is overloaded, between Claim and the end (MaxDie)
    A job, at least once (Redeliver, MaxDup in all), as src/history.js's:
-     Begin     begin: INSERT the row of the job's `run` ON CONFLICT DO UPDATE WHERE it is newer
-     Page      runImport: a page of the job's `run`, from where the row says, moves it on: to
-               done, or part of the first page (`skip`, when it stored its budget: pages and
-               cursor are as they were), after which the job goes on from there. The first page
-               and the rest stand for the whole import: they go the same way
-               (docs/STATE-MACHINES.md, "History import").
+     Begin     begin: INSERT the row of the job's `run` ON CONFLICT DO UPDATE WHERE it is newer,
+               which writes `updated_at` (touched); and WHERE it is the job's own run that no page
+               moved yet, the same as it was but `updated_at` (and its error)        [FixBegin]
+     Page      runImport: SELECT the row, and when it is the job's run and not done, read a page
+               of the channel and store its threads in pile 1 (imported: the store does not read
+               the row, so the SELECT and it are one step here)
+     Move      runImport: UPDATE the row on from where the page started, while it is still the
+               job's run there: to done, or part of the first page (`skip`, when it stored its
+               budget: pages and cursor are as they were), after which the job goes on from there;
+               a row gone or replaced moves nothing, and no next page goes. The first page and the
+               rest stand for the whole import: they go the same way (docs/STATE-MACHINES.md,
+               "History import"). A delivery that dies after its store is delivered again.
 
    Promises:
      NoStuckClaim  once nothing runs, a row is done unless something died: a claim that no job
@@ -33,12 +43,14 @@
      NoRepeat      no cron run claims a channel whose import stored anything already.
    A claim left by a Die is that gap: `scripts/import.mjs --resume` sends it on.
    Left out: the lookup before the claim, and the ended row (LOOKUP_FAILED) of a channel Slack
-   would not describe, which no job goes on from and the cron deletes a week later.
+   would not describe, which no job goes on from and the cron deletes a week later; a page's error
+   kept on the row (it writes `updated_at`, and the queue retries the page) and the job's retries
+   running out. Timestamps are taken as distinct: a job's `now` is not its claim's `run`.
 
    Code (compared with this model; `npm run models -- --stamp JoinImport` after comparing again):
-     src/autojoin.js startImport 135b7e89
+     src/autojoin.js startImport eb5d191b
      src/autojoin.js importJoined de000aaa
-     src/history.js begin 34d3870b
+     src/history.js begin 97acdb35
      src/history.js runImport 2a5d9050
 *)
 EXTENDS Naturals
@@ -48,18 +60,23 @@ CONSTANTS R,          \* cron runs, 1..R in the order of their `run`
           MaxDie,     \* runs that die after their claim, in all
           MaxDup,     \* jobs the queue delivers again, in all
           FixClaim,   \* Claim inserts only where there is no row
-          Guard       \* what Unclaim asks of the row besides its run: "all", "pages" or "none"
+          FixBegin,   \* Begin writes the row of its own run that no page moved yet
+          Guard       \* what Unclaim asks of the row besides its run:
+                      \* "untouched", "unmoved", "pages" or "none"
 
 Runs == 1..R
-\* `at`: 0 no page moved it, 1 part of the first (skip), 2 done.
-NoRow == [ex |-> FALSE, run |-> 0, at |-> 0]
-Fresh(r) == [ex |-> TRUE, run |-> r, at |-> 0]
+\* `at`: 0 no page moved it, 1 part of the first (skip), 2 done. `touched`: `updated_at` is not
+\* the claim's `run`, since something but the claim wrote the row.
+NoRow == [ex |-> FALSE, run |-> 0, at |-> 0, touched |-> FALSE]
+Claimed(r) == [ex |-> TRUE, run |-> r, at |-> 0, touched |-> FALSE]
+Begun(r) == [ex |-> TRUE, run |-> r, at |-> 0, touched |-> TRUE]
 
 VARIABLES row, pc, seen, job, fails, dies, dups, imported, repeat
 vars == <<row, pc, seen, job, fails, dies, dups, imported, repeat>>
 
 \* What Unclaim asks of the row, besides its run.
-Untouched == CASE Guard = "all" -> row.at = 0
+Untouched == CASE Guard = "untouched" -> row.at = 0 /\ ~row.touched
+               [] Guard = "unmoved" -> row.at = 0
                [] Guard = "pages" -> row.at # 2
                [] OTHER -> TRUE
 
@@ -75,7 +92,7 @@ Read(r) == /\ pc[r] = "read"
 
 Claim(r) == /\ pc[r] = "claim"
             /\ IF (FixClaim /\ ~row.ex) \/ (~FixClaim /\ ~seen[r])
-                 THEN /\ row' = Fresh(r)
+                 THEN /\ row' = Claimed(r)
                       /\ repeat' = (repeat \/ imported)
                       /\ pc' = [pc EXCEPT ![r] = "send"]
                  ELSE /\ pc' = [pc EXCEPT ![r] = "done"]
@@ -109,33 +126,43 @@ Die(r) == /\ pc[r] \in {"send", "unclaim"} /\ dies < MaxDie
           /\ UNCHANGED <<row, seen, job, fails, dups, imported, repeat>>
 
 Begin(r) == /\ job[r] = "queued"
-            /\ row' = IF ~row.ex \/ r > row.run THEN Fresh(r) ELSE row
+            /\ row' = CASE ~row.ex \/ r > row.run -> Begun(r)
+                        [] FixBegin /\ r = row.run /\ row.at = 0 -> [row EXCEPT !.touched = TRUE]
+                        [] OTHER -> row
             /\ job' = [job EXCEPT ![r] = "page"]
             /\ UNCHANGED <<pc, seen, fails, dies, dups, imported, repeat>>
 
 Page(r) == /\ job[r] = "page"
            /\ IF row.ex /\ row.run = r /\ row.at < 2
+                THEN /\ imported' = TRUE
+                     /\ job' = [job EXCEPT ![r] = "move"]
+                ELSE /\ job' = [job EXCEPT ![r] = "over"]
+                     /\ UNCHANGED imported
+           /\ UNCHANGED <<row, pc, seen, fails, dies, dups, repeat>>
+
+Move(r) == /\ job[r] = "move"
+           /\ IF row.ex /\ row.run = r /\ row.at < 2
                 THEN \E to \in (row.at + 1)..2 :
-                       /\ row' = [row EXCEPT !.at = to]
-                       /\ imported' = TRUE
+                       /\ row' = [row EXCEPT !.at = to, !.touched = TRUE]
                        /\ job' = [job EXCEPT ![r] = IF to = 2 THEN "over" ELSE "page"]
                 ELSE /\ job' = [job EXCEPT ![r] = "over"]
-                     /\ UNCHANGED <<row, imported>>
-           /\ UNCHANGED <<pc, seen, fails, dies, dups, repeat>>
+                     /\ UNCHANGED row
+           /\ UNCHANGED <<pc, seen, fails, dies, dups, imported, repeat>>
 
-Redeliver(r) == /\ job[r] \in {"page", "over"} /\ dups < MaxDup
+Redeliver(r) == /\ job[r] \in {"page", "move", "over"} /\ dups < MaxDup
                 /\ dups' = dups + 1
                 /\ job' = [job EXCEPT ![r] = "queued"]
                 /\ UNCHANGED <<row, pc, seen, fails, dies, imported, repeat>>
 
 Next == \E r \in Runs : \/ Read(r) \/ Claim(r) \/ SendOk(r) \/ SendFail(r) \/ SendLost(r)
-                        \/ Unclaim(r) \/ Die(r) \/ Begin(r) \/ Page(r) \/ Redeliver(r)
+                        \/ Unclaim(r) \/ Die(r) \/ Begin(r) \/ Page(r) \/ Move(r)
+                        \/ Redeliver(r)
 
 Spec == Init /\ [][Next]_vars
 
-TypeOK == /\ row \in [ex : BOOLEAN, run : 0..R, at : 0..2]
+TypeOK == /\ row \in [ex : BOOLEAN, run : 0..R, at : 0..2, touched : BOOLEAN]
           /\ pc \in [Runs -> {"read", "claim", "send", "unclaim", "done"}]
-          /\ job \in [Runs -> {"none", "queued", "page", "over"}]
+          /\ job \in [Runs -> {"none", "queued", "page", "move", "over"}]
           /\ fails \in 0..MaxFail /\ dies \in 0..MaxDie /\ dups \in 0..MaxDup
 
 Quiet == \A r \in Runs : pc[r] = "done" /\ job[r] \in {"none", "over"}
