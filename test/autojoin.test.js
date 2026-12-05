@@ -11,7 +11,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import {
   IMPORT_DAYS, IMPORT_EVERY_SECONDS, joinOnEvent, joinPublicChannels, joinTeams, LOOKUP_FAILED,
   RETRY_MS,
@@ -19,6 +19,7 @@ import {
 import { runImport } from '../src/history.js';
 import { slackApps } from '../src/slackapps.js';
 import { d1 } from './d1.js';
+import { fakeBucket } from './fakes.js';
 
 // Made-up ids and names only.
 const NOW = Date.UTC(2026, 9, 28, 12, 0, 0);
@@ -298,6 +299,124 @@ describe('joinPublicChannels: the history of the channels the app is in', () => 
       await join(e, { slack: fakeSlack({ T1: [ch('C1', 'a', { is_member: true })] }).slack, now: NOW });
       assert.equal(importRows(e).length, 1, moved);
     }
+  });
+
+  describe('a send that throws after the job went out, and its first page ran', () => {
+    const realFetch = globalThis.fetch;
+    const LATER = new Date(NOW + 1000);
+    const one = () => fakeSlack({ T1: [ch('C1', 'a', { is_member: true })] }).slack;
+    const row = (e) => e.DB.sqlite.prepare('SELECT * FROM history_imports').get();
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+
+    /**
+     * Slack's history of the channel, for its import: `roots` threads of ten messages each, on one
+     * page, so that a first page stops at its budget (300 objects) after thirty of them.
+     */
+    const history = (roots) => async (url) => {
+      const u = new URL(url);
+      const base = Date.parse('2026-10-01T00:00:00Z') / 1000;
+      if (u.pathname === '/api/conversations.history') {
+        return Response.json({
+          ok: true,
+          messages: Array.from({ length: roots }, (_, i) => ({
+            user: 'U2', ts: `${base - i * 60}.000000`, text: `q${i}`, reply_count: 9,
+          })),
+        });
+      }
+      assert.equal(u.pathname, '/api/conversations.replies');
+      const root = u.searchParams.get('ts').split('.')[0];
+      return Response.json({
+        ok: true,
+        messages: Array.from({ length: 10 }, (_, i) => ({ user: 'U2', ts: `${root}.00000${i}`, thread_ts: `${root}.000000` })),
+      });
+    };
+
+    /**
+     * An env whose queue hands the import's job, the first one sent, to `send` (which throws), and
+     * keeps the next pages' jobs; `sendBatch` is the normalizer's, which a page stores through.
+     */
+    function importEnv(send, sendBatch = async () => {}) {
+      let first = true;
+      const e = env({
+        SLACK_JOIN_TEAMS: 'T1',
+        RAW: fakeBucket(),
+        NORMALIZE: {
+          send: async (body, options) => {
+            if (first) {
+              first = false;
+              return send(e, body);
+            }
+            return e.queued.push({ body, options });
+          },
+          sendBatch,
+        },
+      });
+      return e;
+    }
+
+    it('keeps the claim once that page stopped part of the way, at its budget', async () => {
+      globalThis.fetch = history(40);
+      const e = importEnv(async (x, body) => {
+        await runImport(x, body.import, { now: LATER });
+        throw new Error('queue: timeout');
+      });
+      const r = await join(e, { slack: one(), now: NOW });
+      assert.deepEqual(r.importFailed, { timeout: 1 });
+      // As the page left it: no page done yet, no cursor, thirty roots of it.
+      const left = row(e);
+      assert.deepEqual([left.pages, left.cursor, left.skip, left.done_at], [0, null, 30, null]);
+      const [next] = e.queued.map((q) => q.body.import);
+      assert.equal(next.skip, 30);
+      const rest = await runImport(e, next, { now: LATER });
+      assert.deepEqual([rest.result, rest.threads, rest.done], ['imported', 10, true]);
+      assert.ok(row(e).done_at);
+    });
+
+    it('keeps the claim while that page is still under way', async () => {
+      globalThis.fetch = history(3);
+      let storing;
+      const stored = new Promise((resolve) => {
+        storing = resolve;
+      });
+      let release;
+      const held = new Promise((resolve) => {
+        release = resolve;
+      });
+      let page;
+      const e = importEnv(async (x, body) => {
+        page = runImport(x, body.import, { now: LATER });
+        // The page read the channel and stores its threads; it has not moved the row yet.
+        await Promise.race([stored, page]);
+        throw new Error('queue: timeout');
+      }, async () => {
+        storing();
+        await held;
+      });
+      const r = await join(e, { slack: one(), now: NOW });
+      assert.deepEqual(r.importFailed, { timeout: 1 });
+      release();
+      assert.equal((await page).done, true);
+      const done = row(e);
+      assert.ok(done, 'the row of the import whose threads were stored');
+      assert.deepEqual([done.run, done.pages, done.threads], [new Date(NOW).toISOString(), 1, 3]);
+      assert.ok(done.done_at);
+    });
+
+    it('takes the claim back while the job has not begun, and the job writes it again', async () => {
+      globalThis.fetch = history(3);
+      const e = importEnv(async (x, body) => {
+        x.queued.push({ body });
+        throw new Error('queue: timeout');
+      });
+      await join(e, { slack: one(), now: NOW });
+      assert.deepEqual(importRows(e), []);
+      const r = await runImport(e, e.queued[0].body.import, { now: LATER });
+      assert.deepEqual([r.result, r.threads, r.done], ['imported', 3, true]);
+      assert.equal(row(e).run, new Date(NOW).toISOString());
+      assert.ok(row(e).done_at);
+    });
   });
 
   it('tries a channel Slack would not describe again a week later, not on every run', async () => {

@@ -111,10 +111,13 @@ async function importSince(env, now) {
 /**
  * The import of a channel the app is in, claimed and sent: its `history_imports` row is written
  * first, only where there is none (so two runs at once, or a run before the queue delivered the
- * last one's job, start one import), then the job is sent. A send that fails takes its claim back
- * (only while no page moved it, not even part of the first), so the next run tries again. The
- * job's first page finds the row of its own `run` (src/history.js `begin` replaces only an older
- * one) and goes on from there.
+ * last one's job, start one import), then the job is sent. A send that fails takes its claim back,
+ * so that the next run tries again, but only while nothing happened to it yet: a send can throw
+ * after the job went out, and its first page be under way or done by then. So only while nothing
+ * but the claim wrote the row (`updated_at = run`: src/history.js `begin` writes it as the first
+ * page begins) and no page moved it, not even part of the first (`skip`). The job's first page
+ * finds the row of its own `run` (`begin` replaces only an older one) and goes on from there, or,
+ * where the claim was taken back before it began, writes it again.
  */
 export async function startImport(env, job, delaySeconds) {
   const claimed = await env.DB.prepare(`INSERT INTO history_imports
@@ -128,8 +131,8 @@ export async function startImport(env, job, delaySeconds) {
     await env.NORMALIZE.send({ import: { source: 'slack', ...job } }, { delaySeconds });
   } catch (e) {
     await env.DB.prepare(`DELETE FROM history_imports WHERE source = 'slack' AND tenant = ?
-        AND channel_id = ? AND run = ? AND pages = 0 AND cursor IS NULL AND skip = 0
-        AND done_at IS NULL`)
+        AND channel_id = ? AND run = ? AND updated_at = run AND pages = 0 AND cursor IS NULL
+        AND skip = 0 AND done_at IS NULL`)
       .bind(job.tenant, job.channelId, job.run).run();
     throw e;
   }

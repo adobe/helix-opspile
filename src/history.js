@@ -196,8 +196,10 @@ async function end(env, job, now, error = null) {
 }
 
 /**
- * The channel's first page: its row (a newer import replaces an older one), and whether its
- * channel is one to import. Alert channels only with `alerts`.
+ * The channel's first page: its row (a newer import replaces an older one; one of its own `run`
+ * that no page moved yet is begun again, its error cleared and `updated_at` now, which tells
+ * src/autojoin.js `startImport` that a job began), and whether its channel is one to import.
+ * Alert channels only with `alerts`.
  */
 async function begin(env, job, now) {
   await env.DB.prepare(`INSERT INTO history_imports
@@ -205,7 +207,9 @@ async function begin(env, job, now) {
     ON CONFLICT (source, tenant, channel_id) DO UPDATE SET since = excluded.since,
       run = excluded.run, cursor = NULL, skip = 0, pages = 0, threads = 0, messages = 0,
       updated_at = excluded.updated_at, done_at = NULL, error = NULL
-    WHERE excluded.run > history_imports.run`)
+    WHERE excluded.run > history_imports.run OR (excluded.run = history_imports.run
+      AND history_imports.pages = 0 AND history_imports.cursor IS NULL
+      AND history_imports.skip = 0 AND history_imports.done_at IS NULL)`)
     .bind(job.source, job.tenant, job.channelId, job.since, job.run, now.toISOString()).run();
   const row = await env.DB.prepare('SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?')
     .bind(job.source, job.tenant, job.channelId).first();
