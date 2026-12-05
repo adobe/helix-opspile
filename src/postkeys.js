@@ -21,7 +21,8 @@ import { json } from './http.js';
  * A retry that finds the answer gets it, without posting. One that finds the row claimed cannot
  * know: the first request may still be running, or may have died after the platform took the
  * post. It is told so (`unknown`), and only the person can decide to send it again. A post
- * without a key (the MCP tools) is as it was.
+ * without a key is as it was. The MCP tool `post_as_user` keys each post anew, never retried:
+ * its answer here is what lets the person delete it before it is back (src/edit.js).
  */
 
 const MAX_KEY = 100;

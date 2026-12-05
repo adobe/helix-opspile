@@ -22,6 +22,8 @@ import { MAX_SOURCES } from './sources.js';
 import {
   connections, mentionable, post, reactable, writtenMentions,
 } from './post.js';
+import { remove } from './edit.js';
+import { sendKeyed } from './postkeys.js';
 import { appPostCheck, postApp } from './postapp.js';
 import { invitedNote } from './invite.js';
 import { PICKER, react, resolve } from './react.js';
@@ -603,6 +605,9 @@ async function postDraft(env, me, args) {
   };
 }
 
+/** The id of the message posted in entry `key`, as get_thread names one: for delete_message. */
+const posted = (key, data) => (data.id ? { message: `${key}|${data.id}` } : {});
+
 /** post_as_user: replies in the thread as the signed-in person. */
 async function postAsUser(env, me, args) {
   const w = await writeTarget(env, me, args);
@@ -614,14 +619,21 @@ async function postAsUser(env, me, args) {
     return m;
   }
   const body = { thread: w.key, text: w.text, mentions: m.mentions };
-  const res = await fromResponse(await post(env, me, body, mayReply(env, me)));
+  // Under a key of its own, which says it is theirs to delete before it is back (src/edit.js).
+  const send = () => post(env, me, body, mayReply(env, me));
+  const { res: sent } = await sendKeyed(env, me, crypto.randomUUID(), send);
+  const res = await fromResponse(sent);
   if (res.error) {
     return res;
   }
   const used = await useDraft(env, me, w.key, args.draft, { how: 'me', text: w.text });
   return {
     data: {
-      ok: true, thread: w.key, platform: res.data.platform, note: `Posted as you. It appears in get_thread once the platform delivers it.${invitedNote(res.data)}${used}`,
+      ok: true,
+      thread: w.key,
+      platform: res.data.platform,
+      ...posted(w.key, res.data),
+      note: `Posted as you. It appears in get_thread once the platform delivers it.${invitedNote(res.data)}${used}`,
     },
   };
 }
@@ -648,7 +660,11 @@ async function postAsBot(env, me, args) {
   const used = await useDraft(env, me, w.key, args.draft, { how: 'app', text: w.text });
   return {
     data: {
-      ok: true, thread: w.key, platform: res.data.platform, note: `Posted as the opspile app. It appears in get_thread once the platform delivers it.${invitedNote(res.data)}${used}`,
+      ok: true,
+      thread: w.key,
+      platform: res.data.platform,
+      ...posted(w.key, res.data),
+      note: `Posted as the opspile app. It appears in get_thread once the platform delivers it.${invitedNote(res.data)}${used}`,
     },
   };
 }
@@ -671,6 +687,29 @@ async function reactTool(env, me, args) {
   return res.error ? res : {
     data: {
       ok: true, message: id, emoji: args.emoji, removed: Boolean(args.remove),
+    },
+  };
+}
+
+/** delete_message: takes back a message the signed-in person sent, as they sent it. */
+async function deleteTool(env, me, args) {
+  if (me.readonly) {
+    return { error: 'Read-only while viewing as someone else.' };
+  }
+  const id = String(args.message || '');
+  const at = id.lastIndexOf('|');
+  if (at < 1) {
+    return { error: 'Use a `message` id from get_thread, post_as_user or post_as_bot (it looks like <thread>|<id>).' };
+  }
+  const res = await fromResponse(await remove(env, me, {
+    thread: id.slice(0, at), id: id.slice(at + 1),
+  }, mayWork(env, me)));
+  return res.error ? res : {
+    data: {
+      ok: true,
+      message: id,
+      as: res.data.as === 'app' ? 'the opspile app' : 'you',
+      note: 'Deleted on the platform, for everyone in the channel. get_thread shows it deleted once the platform says so.',
     },
   };
 }
@@ -1097,6 +1136,23 @@ export const TOOLS = [
       readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true,
     },
     run: reactTool,
+  },
+  {
+    name: 'delete_message',
+    title: 'Delete a message you sent',
+    description: 'Deletes a message the signed-in person sent, for everyone in the channel: one they posted as themselves on Slack, Teams or the customer portal (with their connected account, whoami), or as the opspile app. The undo of post_as_user and post_as_bot (their answer names the `message`), also before the platform has delivered it. Not on Discord as yourself, nor anyone else\'s message. It cannot be undone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Message id from get_thread, post_as_user or post_as_bot' },
+      },
+      required: ['message'],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true,
+    },
+    run: deleteTool,
   },
   {
     name: 'resolve_thread',

@@ -127,9 +127,9 @@ export async function portalTechnologies(env) {
 }
 
 /**
- * One call of the portal's platform API (src/portal/platform.js): `post`, `edit`, `react`,
- * `open`, `decline` or `resend`. `{ ok, … }`, or `{ error, status?, unknown? }`: `unknown` when the
- * call itself failed, and nobody can say whether the portal did it.
+ * One call of the portal's platform API (src/portal/platform.js): `post`, `edit`, `remove`,
+ * `react`, `open`, `decline` or `resend`. `{ ok, … }`, or `{ error, status?, unknown? }`: `unknown`
+ * when the call itself failed, and nobody can say whether the portal did it.
  */
 export async function portalCall(env, method, args) {
   if (!portalBound(env)) {

@@ -2680,6 +2680,19 @@ account for the thread, picked as for a thread agent's post: src/post.js `mentio
 edit made on the platform, and the inbox shows the new text and "(edited)" meanwhile. A Slack
 change without `edited` (a bot's `chat.update`) that changes the text counts as an edit too.
 
+**Deleting.** The same messages can be deleted, the same way (`POST /api/delete`, `remove` in
+`src/edit.js`): your own as you (Slack `chat.delete`, Teams `softDelete` with the same
+`ChannelMessage.ReadWrite`, the portal's `remove`; not on Discord), one you posted as the app as
+the app (Slack `chat.delete` with the bot token, the Teams bot's delete activity, Discord
+`DELETE`, the portal's `remove` as its bot). It is for a send by accident: the "Sent." toast of a
+reply, as you or as the bot, and of a new thread has Undo for ten seconds, which deletes it and
+puts its text back in the reply box (the composer, for a new thread), and your message's ⋮ has
+Delete message, after a confirmation, as long as it is there. Before the message is back from the
+platform, the inbox does not have it yet: the post's answer in `post_keys` says it was yours (a
+reply posted from the MCP server, `post_as_user`, is keyed too, and names the message it posted,
+which its `delete_message` takes). The inbox shows the message deleted at once; nothing is written to
+the piles, and the platform's deletion comes back through ingestion as one made there.
+
 Discord threads are read-only in the inbox: Discord lets only bots post and react through its
 API, and opspile acts as the person or not at all. They have a link to reply in Discord, no
 reply box, reactions or ✅; Discord's own ✅ by staff still resolves them.

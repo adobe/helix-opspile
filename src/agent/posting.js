@@ -23,7 +23,7 @@ import {
 import { isResolvedEmoji, signalOf } from '../resolve.js';
 import { emojiChar, slackEmojiName } from '../shortcodes.js';
 import { slackToken } from '../slackapps.js';
-import { editInTeams, postToTeams } from '../teamsbot.js';
+import { deleteInTeams, editInTeams, postToTeams } from '../teamsbot.js';
 
 /**
  * Posting by a thread agent (its `post_message` tool, when it is on): a reply in the latest
@@ -191,6 +191,13 @@ const discordChannelOf = (permalink) => {
 };
 
 /**
+ * Where a Discord message of the app's may be: in the Discord thread of the conversation, or (an
+ * inline reply, the first message) in the channel. Its link says which, once it is back.
+ */
+const discordChannels = (t, message) => [...new Set([discordChannelOf(message.permalink),
+  ...(message.id === t.root_id ? [] : [t.root_id]), t.channel_id].filter(Boolean))];
+
+/**
  * Replaces the text of a message the opspile app posted, as the app: `{ ok, platform, id }`, or
  * `{ error }`. `t` is the message's platform thread row (with its Teams team's `group_id`),
  * `message` its `{ id, permalink }`, `mentions` the accounts it mentions, as for `postAsApp`.
@@ -238,12 +245,8 @@ export async function editAsApp(env, t, message, text, mentions = []) {
     if (patch.content.length > MAX_POST.discord) {
       return { error: `too long: discord takes up to ${MAX_POST.discord} characters` };
     }
-    // In the Discord thread of the conversation, or (an inline reply, the first message) in
-    // the channel; the message's link says which.
-    const channels = [...new Set([discordChannelOf(message.permalink),
-      ...(id === t.root_id ? [] : [t.root_id]), t.channel_id].filter(Boolean))];
     try {
-      for (const channel of channels) {
+      for (const channel of discordChannels(t, message)) {
         // eslint-disable-next-line no-await-in-loop
         const done = await discordApi(env, `/channels/${channel}/messages/${id}`, {
           method: 'PATCH', body: patch, allow: [404],
@@ -268,6 +271,65 @@ export async function editAsApp(env, t, message, text, mentions = []) {
     return res.ok ? { ok: true, platform: 'portal', id } : { error: `Portal: ${res.error}` };
   }
   return { error: `opspile cannot edit on ${t.source}` };
+}
+
+/**
+ * Deletes a message the opspile app posted, as the app: `{ ok, platform, id }`, or `{ error }`.
+ * `t` and `message` as for `editAsApp`; the message may not be back yet (`{ id }` alone). The
+ * deletion then arrives like any other, through the platform's events.
+ */
+export async function deleteAsApp(env, t, message) {
+  const { id } = message;
+  if (t.source === 'slack') {
+    const token = slackToken(env, t.tenant);
+    if (!token) {
+      return { error: 'the opspile Slack app is not set up here' };
+    }
+    const res = await fetch('https://slack.com/api/chat.delete', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json; charset=utf-8',
+      },
+      body: JSON.stringify({ channel: t.channel_id, ts: id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    // Gone already is what was asked for.
+    if (!data.ok && data.error !== 'message_not_found') {
+      return { error: `Slack: ${data.error || res.status}` };
+    }
+    return { ok: true, platform: 'slack', id };
+  }
+  if (t.source === 'discord') {
+    if (!discordEnabled(env)) {
+      return { error: 'the opspile Discord bot is not set up here' };
+    }
+    // Its channel first, as Discord answers a deletion the same whether it found the message.
+    try {
+      for (const channel of discordChannels(t, message)) {
+        const path = `/channels/${channel}/messages/${id}`;
+        // eslint-disable-next-line no-await-in-loop
+        if (await discordApi(env, path, { allow: [403, 404] })) {
+          // eslint-disable-next-line no-await-in-loop
+          await discordApi(env, path, { method: 'DELETE', allow: [404] });
+          return { ok: true, platform: 'discord', id };
+        }
+      }
+      return { error: 'Discord: the message is not there any more' };
+    } catch (e) {
+      return { error: `Discord: ${e.message}` };
+    }
+  }
+  if (t.source === 'teams') {
+    return deleteInTeams(env, t, id);
+  }
+  if (t.source === 'portal') {
+    const res = await portalCall(env, 'remove', {
+      domain: t.tenant, channel: t.channel_id, id, author: PORTAL_BOT,
+    });
+    return res.ok ? { ok: true, platform: 'portal', id } : { error: `Portal: ${res.error}` };
+  }
+  return { error: `opspile cannot delete on ${t.source}` };
 }
 
 /**

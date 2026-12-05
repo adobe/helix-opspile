@@ -3029,6 +3029,9 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
   font-weight: var(--spectrum-bold-font-weight);
 }
 .spectrum dialog.confirm .apply .send:hover:not(:disabled) { background: var(--spectrum-accent-background-color-hover); }
+/* A dialog that deletes: S2's negative Button. */
+.spectrum dialog.confirm .apply .send.danger { background: var(--spectrum-negative-background-color-default); }
+.spectrum dialog.confirm .apply .send.danger:hover:not(:disabled) { background: var(--spectrum-negative-background-color-hover); }
 .spectrum dialog.confirm .apply .send:disabled { opacity: 1; color: var(--spectrum-disabled-content-color); background: var(--spectrum-disabled-background-color); }
 .spectrum dialog.confirm .apply button:not(.send) {
   min-height: var(--s2-ctl);

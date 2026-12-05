@@ -2981,6 +2981,37 @@ async function api(req, res, url) {
       ok: true, platform: entry.row.source, id, as: how,
     });
   }
+  if (url.pathname === '/api/delete' && req.method === 'POST') {
+    // As src/edit.js `remove`: the platform deletes it, and its event says so a moment later;
+    // one not back yet is known by its post's answer (here: the threads it may be in, mine).
+    const asked = await readJson(req);
+    const { id } = asked;
+    const ch = asked.channel && postable().get(asked.channel);
+    // A thread started here: its first message's (`id`), or the one a reply went into (`root`).
+    const key = asked.thread || (ch && store.replyIn(ch, String(asked.root || id), 0).key);
+    const entry = key && store.threads.get(key);
+    const m = entry?.messages.find((x) => x.id === id);
+    if (entry && !inTeam(entry.row.team)) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    const how = m ? editableOf({ ...m, thread: key }, entry.row.source) : 'user';
+    if (!how && !m?.deletedAt) {
+      return json(res, { error: 'you can only delete messages you sent' }, 403);
+    }
+    await new Promise((r) => {
+      setTimeout(r, SEND_MS);
+    });
+    console.log(`delete ${key}|${id} as ${how || 'gone already'}`);
+    setTimeout(() => {
+      store.remove(key, id);
+      if (entry) {
+        broadcast(entry.row.team, { type: 'thread', thread: key });
+      }
+    }, 1200);
+    return json(res, {
+      ok: true, platform: (entry?.ch || ch).source, thread: key, id, as: how || 'user',
+    });
+  }
   if (url.pathname === '/api/react' && req.method === 'POST') {
     const {
       thread: key, id, emoji, remove,

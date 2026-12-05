@@ -415,6 +415,14 @@ describe('the customer portal: a channel', () => {
     assert.equal((await platform.edit(env, {
       domain: 'customer.example', channel, id: reply.body.id, text: 'x', author: STAFF,
     })).status, 403);
+    // And deletes what they wrote (the inbox's undo), and nothing of anybody else's.
+    assert.equal((await platform.remove(env, {
+      domain: 'customer.example', channel, id: reply.body.id, author: STAFF,
+    })).status, 403);
+    const anything = thread.messages.at(-1).id;
+    assert.equal((await platform.remove(env, {
+      domain: 'customer.example', channel, id: anything, author: STAFF,
+    })).ok, true);
 
     // What the inbox heard: each as it is now, with its channel and author.
     await deliver(env);
@@ -430,6 +438,7 @@ describe('the customer portal: a channel', () => {
       ['Thanks a lot.', 'customer', true, false],
       ['', 'customer', false, true],
       ['Welcome, all!', 'staff', true, false],
+      ['', 'staff', false, true],
     ]);
     assert.deepEqual(messages[1].channel, {
       id: channel, name: 'customer', topic: null, company: 'Customer',
