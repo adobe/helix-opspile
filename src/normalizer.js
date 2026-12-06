@@ -320,6 +320,25 @@ async function teamPeople(env, cache) {
   return cache.people;
 }
 
+/**
+ * Whom a Teams system notice names only by an account the admin team linked to them (the host
+ * tenant's admin accounts, src/accountlinks.js): the notice shows their name, but those accounts
+ * are added to every new team, which is no mention of anybody, and a mention would put the channel
+ * in their personal view. Their own account named in the notice is one still.
+ */
+async function linkedOnly(env, message) {
+  const ids = message.format === 'teams-event'
+    ? teamsEventUsers(message.event).slice(0, MAX_MENTIONS).map((u) => u.id) : [];
+  if (!ids.length) {
+    return [];
+  }
+  const { results } = await env.DB.prepare(`SELECT person, linked_at FROM identities
+    WHERE source = 'teams' AND tenant = ? AND person IS NOT NULL
+      AND user_id IN (${ids.map(() => '?').join(', ')})`).bind(message.tenant, ...ids).all();
+  const own = new Set((results || []).filter((r) => !r.linked_at).map((r) => r.person));
+  return (results || []).filter((r) => r.linked_at && !own.has(r.person)).map((r) => r.person);
+}
+
 /** Who a message mentions: platform mentions first, then full names in the text. */
 async function mentionsOf(env, message, body, author, cache) {
   const found = new Map();
@@ -336,6 +355,9 @@ async function mentionsOf(env, message, body, author, cache) {
     }
   }
   found.delete(author);
+  for (const p of await linkedOnly(env, message)) {
+    found.delete(p);
+  }
   return [...found].map(([person, via]) => ({ person, via }));
 }
 

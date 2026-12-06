@@ -769,6 +769,10 @@ the thread view (`accountAuthor`). Only an account that is staff by itself and t
 address links (or, on Discord, that its person did not connect) is linked, and only to a staff
 person, so no customer's account becomes Adobe's. Looking the account up again keeps the link;
 its person disconnecting Discord does not take it back, and giving no address does.
+A Teams system notice that names a linked admin account ("Someone added …": they are added to
+every new team) shows its person's name but mentions nobody, for a mention would put the channel in
+their personal view (`linkedOnly` in `src/normalizer.js`); their own account named in it does, and
+everywhere else (an @-mention, their name in a message) a linked account counts as theirs.
 
 The thread says who it may be (`linkCandidates`): a staff person whose Contact in a knowledge base
 (`kb_concepts`, found by its file name or title, as the profile cards find people) lists one of the

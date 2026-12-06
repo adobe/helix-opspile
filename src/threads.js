@@ -432,8 +432,10 @@ const ANSWERS_ME = `COALESCE((SELECT p.person IS ?2 OR EXISTS (SELECT 1 FROM app
 
 /**
  * SQL: mentions in messages, not deleted posts or system notices that happen to name someone.
- * For attention only: the raw mentions still say whose channels these are. Use the message's
- * indexed (thread, at) from recordMentions, then its key (timestamps need not be unique).
+ * For attention only: the raw mentions still say whose channels these are (but a Teams notice
+ * naming an admin account linked to someone mentions nobody, `mentionsOf` in src/normalizer.js).
+ * Use the message's indexed (thread, at) from recordMentions, then its key (timestamps need not
+ * be unique).
  * Keep the mentions first: starting with every message of the thread to find its mentions is
  * most of the read cost on a page of long conversations.
  */
