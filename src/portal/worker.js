@@ -36,8 +36,8 @@ import { deliver, pruneEvents } from './events.js';
 import { pruneFiles } from './files.js';
 import {
   accessChannels, accessRequests, addThreadMember, again, audienceName, autoApprove, avatar,
-  decline, declineRequest, edit, enroll, file, logo, open, post, react, reserve, setChannelAudience,
-  typing, upload,
+  decline, declineRequest, edit, enroll, file, logo, open, post, react, remove, reserve,
+  setChannelAudience, typing, upload,
 } from './platform.js';
 import { refreshTech, techStale } from './tech.js';
 
@@ -155,6 +155,11 @@ export class PortalPlatform extends WorkerEntrypoint {
   /** `{ domain, channel, id, text, author }`: changes a message its author wrote. */
   edit(args) {
     return this.#told(edit(this.env, args));
+  }
+
+  /** `{ domain, channel, id, author }`: deletes a message its author wrote. */
+  remove(args) {
+    return this.#told(remove(this.env, args));
   }
 
   /** `{ domain, channel, id, emoji, removed?, author }`: reacts to a message. */

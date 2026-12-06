@@ -517,12 +517,30 @@ describe('mcp tools', () => {
     const as = { ...ME, readonly: true };
     for (const [name, args] of [['post_as_user', { thread: SLACK, text: 'x' }],
       ['post_as_bot', { thread: SLACK, text: 'x' }], ['post_draft', { thread: SLACK, text: 'x' }],
-      ['react_to_message', { message: `${SLACK}|1.1`, emoji: 'eyes' }], ['resolve_thread', { thread: SLACK }]]) {
+      ['react_to_message', { message: `${SLACK}|1.1`, emoji: 'eyes' }], ['resolve_thread', { thread: SLACK }],
+      ['delete_message', { message: `${SLACK}|1.1` }]]) {
       // eslint-disable-next-line no-await-in-loop
       const r = await send(env(), req('tools/call', { name, arguments: args }), as);
       assert.match(r.body.result.content[0].text, /Read-only/);
     }
     assert.equal(calls.length, 0);
+  });
+
+  it('delete_message deletes what post_as_user posted, by the message it answered', async () => {
+    const e = await connected();
+    const posted = structured(await callTool(e, 'post_as_user', { thread: SLACK, text: 'Oops' }));
+    assert.equal(posted.message, `${SLACK}|1.3`);
+    const r = await callTool(e, 'delete_message', { message: posted.message });
+    assert.equal(structured(r).ok, true);
+    assert.equal(structured(r).as, 'you');
+    assert.equal(calls.at(-1).url, 'https://slack.com/api/chat.delete');
+    assert.deepEqual(calls.at(-1).body, { channel: 'C1', ts: '1.3' });
+    // Somebody else's message, or no message at all, is refused.
+    const theirs = await callTool(e, 'delete_message', { message: `${SLACK}|1.2` });
+    assert.equal(theirs.body.result.isError, true);
+    const bad = await callTool(e, 'delete_message', { message: '1.3' });
+    assert.match(bad.body.result.content[0].text, /<thread>\|<id>/);
+    assert.equal(calls.length, 2);
   });
 
   it('react_to_message reacts as the person, and checks the emoji', async () => {

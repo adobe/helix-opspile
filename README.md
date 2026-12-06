@@ -74,6 +74,7 @@ still answer.
 | `POST /api/typing` | `{ thread }`: the signed-in person is writing a reply there. The inbox's reply box says so every four seconds while someone types in a [customer portal](#customer-portal) thread, and only the portal is told (`PORTAL.typing`), which shows its customers who is writing; `204`. Only staff, only in their teams. |
 | `GET /api/waiting` | What waits for the signed-in person, for Inbox in every page's header (`src/waiting.js`): `threads`, their threads of the last 30 days with messages for them they have not read (`[{ thread, team, org, n }]`, `n` as the red badge counts it, `unreadForYou`: a bot's answer to them too), and `questions`, the open questions thread agents asked them (`{ open, team }`). Nothing while viewing as someone else. `GET /api/inbox?view=personal&g=<entry>` (repeated, up to 100) gives those entries of the personal view alone (`entry` of each thread here), so that the inbox has every thread this counts. |
 | `POST /api/edit` | Edit a message one sent, `{ thread, id, text, mentions? }` (`thread` is the message's platform thread, as for `/api/react`), the way it was sent (`src/edit.js`): one's own message **as the signed-in person** (Slack `chat.update` with their token; Teams `PATCH` on the channel message or reply, which needs `ChannelMessage.ReadWrite`, see `TEAMS_EDITS`; the customer portal's `edit`, for its author; not on Discord, which lets only bots edit), or a message one posted **as the opspile app** (recorded in `app_posts`) as the app (Slack `chat.update` with the bot token, the Teams bot's update activity, Discord `PATCH`), where the app may still post. Mentions the message had (`@Name`) stay mentions. The edit comes back through the platform's events; `/api/thread` marks each message the viewer may edit (`editable: 'user' \| 'app'`), `/api/me` whose tokens may (`edit`). `409` with `connect` or `reconnect` as for replies. Only staff, only in their teams. |
+| `POST /api/delete` | Delete a message one sent, for everyone, `{ thread, id }` (or `{ channel, root, id }` / `{ channel, id }` for a thread started from the inbox that the inbox does not have yet), the way it was sent (`src/edit.js`): one's own message **as the signed-in person** (Slack `chat.delete` with their token; Teams `softDelete`, with the same `ChannelMessage.ReadWrite` as editing; the customer portal's `remove`, for its author; not on Discord), or a message one posted **as the opspile app** as the app (Slack `chat.delete` with the bot token, the Teams bot's delete activity, Discord `DELETE`, the portal's `remove` as its bot). Also a message that is not back from the platform yet: one's own post is known by its answer, kept a day (`post_keys`). The deletion comes back through the platform's events, as one made there; a message already deleted answers `ok`. The reply box's "Sent." toast has Undo for ten seconds (it puts the text back in the box), and one's own message's ⋮ has Delete message, after a confirmation. `403` for anyone else's message; `409` with `connect` or `reconnect` as for replies. Only staff, only in their teams. |
 | `POST /api/react` | Add (or with `remove`, take off) a reaction on one message **as the signed-in person**: `{ thread, id, emoji }`, where `thread` is the message's platform thread and `emoji` a picker name (`thumbsup`, `white_check_mark`, …) or a reaction as the thread shows it. Slack `reactions.add`/`remove`, Teams `setReaction`/`unsetReaction`, the customer portal's `react` (the emoji itself, as on Teams); recorded in D1 at once, then again by the platform's own event. `409` with `reconnect: 'slack'` for Slack tokens from before `reactions:write`. Only staff, only in their teams. |
 | `POST /api/thread/about/dismiss`, `POST /api/thread/related/dismiss` | What a thread is linked with across a partner and its customers (`src/threadlinks.js`; docs/ARCHITECTURE.md, "Thread links") said wrong, for who may work the thread: `about { thread, org, role?, undo? }`, the thread is not about that customer (`role: 'partner'`: that partner's people are not in it); `related { thread, other, undo? }`, the two are not the same issue. `undo` shows it again. `GET /api/inbox` carries each entry's `linked: { about, with }` (the customers a partner's thread is about, the partners in a customer's: `{ slug, name, icon, p, via }`), `GET /api/thread` the same and `related`, the threads possibly about the same issue (`{ thread, score, p, via, org, org_name, org_icon, org_type, team, source, channel_name, last_at, can_see }`, `via` what shows it: `owner`, `clef`, `vector`, and `title` and `permalink` only where the viewer may see that thread). |
 | `POST /api/resolve` | `{ thread, undo? }`: ✅ on the root message of the entry's latest platform thread, as the signed-in person (`white_check_mark` on Slack, `✅` on Teams), or with `undo` take their ✅ off every root of the entry, and the thread agent's resolution (`agent: true` in the answer). A staff ✅ on the root marks the thread resolved, and so does its agent, in the inbox only (see ARCHITECTURE, "Resolved"). |
@@ -171,7 +172,7 @@ Nothing below is committed; set it on the Worker.
 | `WEBIQ_API_KEY` | secret | Optional: an API key of a Microsoft Web IQ profile (the Web IQ portal, **Key Management & API access**), for `web_search` on Web IQ, billed to the Azure subscription of its Web IQ resource. A repository secret: CI's deploy uploads it with the version |
 | `WEB_SEARCH_GATEWAY` | var | Optional: the AI Gateway (id, in the Worker's account) `web_search` goes through on Cloudflare's providers, default `AGENT_GATEWAY`. It pays with the account's AI Gateway credits, or a key of the provider stored on the gateway (alias `default`) |
 | `TEAMS_APP_ID` | var | Optional: the opspile Teams app's id in the tenant's org catalog. With it, the opspile Teams bot (the Entra app, registered with the Bot Framework) posts the agents' replies in Teams threads (`post_message`); see "The opspile Teams bot" |
-| `TEAMS_EDITS` | var | Optional: set (`1`) once the tenant's admins have consented to the delegated `ChannelMessage.ReadWrite` for the Entra app. Connecting Microsoft then asks for it too (tokens from before are upgraded on refresh, or connect again), so people can edit their own Teams messages from the inbox (`POST /api/edit`); without it, Teams messages are edited in Teams |
+| `TEAMS_EDITS` | var | Optional: set (`1`) once the tenant's admins have consented to the delegated `ChannelMessage.ReadWrite` for the Entra app. Connecting Microsoft then asks for it too (tokens from before are upgraded on refresh, or connect again), so people can edit and delete their own Teams messages from the inbox (`POST /api/edit`, `POST /api/delete`); without it, Teams messages are edited and deleted in Teams |
 | `TEAMS_BOT_SERVICE_URL` | var | Optional: the Bot Connector the Teams bot posts through, default `https://smba.trafficmanager.net/teams/` |
 | `TEAMS_ADMIN` | service | Optional: the `MembershipRequests` entrypoint of the teams-admin-agent Worker (admin-bot) on the same account, for the agents' `request_membership` on Teams; the deploy binds it when `TEAMS_ADMIN_WORKER` names the Worker. See "Agent tools" |
 | `SLACK_AUTOMATION` | service | Optional: the `MembershipRequests` entrypoint of the slack-automation relay Worker (AEM Ops Automation), for `request_membership` on Slack with the two below; bound when `SLACK_AUTOMATION_WORKER` names the Worker |
@@ -347,11 +348,11 @@ and Access"), so they are behind it like the rest.
 ### MCP server
 
 `/mcp` lets an agent outside the browser (Claude, an IDE, a CLI) work the inbox as the person
-signed in, with eighteen tools: `whoami`, `list_threads`, `search_threads` (what `/api/search`
+signed in, with nineteen tools: `whoami`, `list_threads`, `search_threads` (what `/api/search`
 finds, in all of the person's teams, the knowledge bases' entries as `knowledge`; with `customer`,
 that customer's threads and its partners' threads about it),
 `get_knowledge` (one of those entries, as markdown), `get_thread`, `get_message`, `post_draft`, `post_as_user`,
-`post_as_bot`, `react_to_message`, `resolve_thread`, `seed_agent`, and the extraction rules and
+`post_as_bot`, `react_to_message`, `delete_message`, `resolve_thread`, `seed_agent`, and the extraction rules and
 tech stack of a team (`list_extraction_rules`, `test_extraction_rule`, `save_extraction_rule`,
 `delete_extraction_rule`, `save_tech`, `delete_tech`; the changes for the admin team and the
 team's managers), so an agent can be asked to update the rules. A thread
@@ -360,7 +361,9 @@ is answered three ways, as in the inbox: `post_draft` saves its shared draft (`P
 rests on, which only the team sees; `post_as_user` posts as
 the person (`POST /api/post`); `post_as_bot` posts as the opspile app (`POST /api/post/app`),
 where the channel lets the app post. Both post tools take the shared draft's version as
-`draft`, which uses it up; `get_thread` shows the draft and `can_post_as_bot`.
+`draft`, which uses it up; `get_thread` shows the draft and `can_post_as_bot`. Their answer names
+the `message` they posted, which `delete_message` takes back (`POST /api/delete`), also before the
+platform has delivered it, as it went: as the person, or as the app.
 `get_thread` returns its messages whole; past 40,000 characters together, the longest are cut
 to the same length and marked `truncated`, and `get_message` returns one of them whole.
 
@@ -704,9 +707,9 @@ For replies and reactions it also needs the **delegated** permissions `ChannelMe
 (which covers `setReaction`/`unsetReaction` on channel messages and inline images in replies),
 `offline_access` and `User.Read`, for files other than images in replies `Files.ReadWrite.All`
 (asked for only when someone attaches one), and the web redirect URI
-`<origin>/api/auth/teams/callback`; editing one's own
-Teams messages from the inbox also needs the delegated `ChannelMessage.ReadWrite` (admin consent,
-then `TEAMS_EDITS`); for signing in to
+`<origin>/api/auth/teams/callback`; editing and deleting one's
+own Teams messages from the inbox also needs the delegated `ChannelMessage.ReadWrite` (admin
+consent, then `TEAMS_EDITS`); for signing in to
 the inbox, the web redirect URI of Access's callback and a client secret held by Access. The
 Slack app needs the user scopes `chat:write`, `reactions:write` and `files:write` (the last
 asked for only when someone first attaches a file to a reply) and the redirect URLs
@@ -1314,10 +1317,11 @@ a click, as that person. A read-only "view as" refuses writes.
 | `post_as_user` | Post a reply as the person |
 | `post_as_bot` | Post a reply as the opspile app, where the channel lets the app post |
 | `react_to_message` | Add or take off a reaction |
+| `delete_message` | Delete a message you sent (as yourself or as the app), after asking you in the page |
 | `resolve_thread` | ✅ on the first message, or take it off again |
 
 Tool output that carries message text or titles is marked `untrustedContentHint`, and
-`post_as_user` and `post_as_bot` are marked `consequentialHint`. To try them, turn on
+`post_as_user`, `post_as_bot` and `delete_message` are marked `consequentialHint`. To try them, turn on
 `chrome://flags/#enable-webmcp-testing` and open the inbox (`npm run ui:dev` works) with the
 [Model Context Tool Inspector](https://chromewebstore.google.com/detail/model-context-tool-inspec/gbpdfapgefenggkahomfgkhfehlcenpd)
 extension.

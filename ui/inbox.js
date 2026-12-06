@@ -40,6 +40,9 @@ const state = {
   editArriving: null,
   // Edits saved and not back from the platform yet, by message: { body, sentAt, saving }.
   edits: new Map(),
+  // Messages deleted here (`takeBack`, `deleteNow`), by message: when. They show deleted until the
+  // platform says so too.
+  deleting: new Map(),
   // Reactions made here and not back from the platform yet, shown as made (`openThread`): by
   // message and emoji, { id, name, remove, at, done }, `done` once the platform took them.
   reacting: new Map(),
@@ -5822,7 +5825,7 @@ async function openThread(key, { live = false, cached = false } = {}) {
   const settled = new Set();
   let arrived = null;
   state.sending = state.sending.filter((p) => {
-    if (p.status === 'sending' || p.status === 'failed') return true;
+    if (sendingStays(p)) return true;
     if (p.status !== 'unknown' && sendLate(p) && (!p.postedId || Date.now() - p.sentAt >= SEND_KEEP_MS)) return false;
     if (p.thread !== key) return true;
     // An earlier message with the same words ("Thanks") is not this one.
@@ -5847,6 +5850,12 @@ async function openThread(key, { live = false, cached = false } = {}) {
     if (Date.now() - e.sentAt > 60000 || (!e.saving && (looseText(m.body) === looseText(e.body)
       || (m.editedAt && Date.parse(m.editedAt) >= e.sentAt - 2000)))) state.edits.delete(id);
   }
+  // Deleted here: as deleted, until the thread has it deleted too, or five minutes have passed
+  // (a deletion the platform never sent).
+  for (const [id, at] of state.deleting) {
+    const m = messages.find((x) => `${x.thread}|${x.id}` === id);
+    if (m?.deletedAt || Date.now() - at > DELETING_MS) state.deleting.delete(id);
+  }
   // Reactions made here show as made until the thread has them too (once the platform took
   // them), the platform refused them, or a minute has passed.
   for (const [k, r] of state.reacting) {
@@ -5856,13 +5865,17 @@ async function openThread(key, { live = false, cached = false } = {}) {
   }
   const withEdit = (m) => {
     const id = `${m.thread}|${m.id}`;
+    if (state.deleting.has(id) && !m.deletedAt) {
+      return { ...m, deletedAt: new Date(state.deleting.get(id)).toISOString(), reactions: [] };
+    }
     const e = state.edits.get(id);
     const made = [...state.reacting.values()].filter((r) => r.id === id);
     const reactions = made.reduce((list, r) => withReaction(list, r.name, r.remove, state.me?.name), m.reactions);
     const n = made.length ? { ...m, reactions } : m;
     return e ? { ...n, body: e.body, editedAt: new Date(e.sentAt).toISOString(), saving: e.saving } : n;
   };
-  const sending = state.sending.filter((p) => p.thread === key);
+  // One being taken back whose message is here shows as that message only.
+  const sending = state.sending.filter((p) => p.thread === key && !(p.undoing && ids.has(`${key}|${p.postedId}`)));
   const tr = translationOf(key, data);
   const shown = [...messages.map((m) => translated(withEdit(m), tr)), ...sending.map((p) => ({ ...p, pending: true, fresh: !p.shown }))];
   for (const p of sending) p.shown = true;
@@ -7115,7 +7128,7 @@ async function sendDraft(key, asApp, part = null) {
     const sendIt = async (again = false) => {
       const sent = await sendAsApp(key, out.body, out.updated_at, { mentions: out.mentions || [], files, again });
       if (sent.unsure) toast(`May have been sent: ${sent.error}.`, { label: 'Send again', run: () => sendIt(true) });
-      else toast(sent.error ? `Nothing was sent: ${sent.error}.` : ['Sent as the bot.', sent.invited].filter(Boolean).join(' '), null, { stay: sent.missed });
+      else toast(sent.error ? `Nothing was sent: ${sent.error}.` : ['Sent as the bot.', sent.invited].filter(Boolean).join(' '), sent.undo, { stay: sent.missed, ms: sent.undo ? UNDO_MS : 0 });
     };
     await sendIt();
   } else {
@@ -8034,12 +8047,16 @@ async function deliver(p) {
   const remind = remindSaying(data);
   // The offer to let the agent post waits for what is said of the mentions to be dismissed.
   const offer = data.postingOffer ? () => offerPosting(p.thread, data.postingOffer) : null;
+  // Sent by accident: taken back from here (its message's menu deletes it later too).
+  const undo = unsendable(p) ? { label: 'Undo', run: () => takeBack(p) } : null;
   if (invited || remind) {
     const stay = missedMention(data) || Boolean(offer);
-    toast([invited, remind].filter(Boolean).join(' '), remind ? remindActions(data, p.thread) : null, {
-      stay, ...(offer ? { dismiss: { label: 'Dismiss', run: offer } } : {}),
+    const acts = [...(remind ? remindActions(data, p.thread) : []), undo].filter(Boolean);
+    toast([invited, remind].filter(Boolean).join(' '), acts.length ? acts : null, {
+      stay, ...(offer ? { dismiss: { label: 'Dismiss', run: offer } } : {}), ms: undo ? UNDO_MS : 0,
     });
   } else if (offer) offer();
+  else if (undo) toast(p.app ? 'Sent as the bot.' : 'Sent.', undo, { ms: UNDO_MS });
   if (p.status === 'delivered' || reworded) showSending(p.thread);
   if (p.status !== 'delivered') animateSending();
   return true;
@@ -8122,18 +8139,201 @@ function discardSend(id) {
   toast(late ? 'Hidden. The reply was sent.' : 'Reply discarded.', { label: 'Undo', run: () => { state.sending.push(p); showSending(p.thread); } });
 }
 
+// ---------------------------------------------------------------- taking a send back
+// What was sent by accident is taken back: the toast that says it went has Undo for a few
+// seconds (`UNDO_MS`), and your message's menu has Delete as long as it is there. Either deletes
+// it on its platform as it was sent (as you, or as the bot: POST /api/delete, src/edit.js), also
+// before it is back, and Undo puts its text (and files) back where it was written. The message
+// shows deleted at once (`state.deleting`), until the platform's own deletion arrives.
+const UNDO_MS = 10000;
+const DELETING_MS = 5 * 60 * 1000;
+// A deletion without an answer, or with the Worker's busy or down, is asked again this often, a
+// little later each time: a message deleted already is gone, as asked (src/edit.js).
+const DELETE_TRIES = 3;
+const DELETE_AGAIN_MS = 1500;
+// The replies whose Undo is being asked here, by id: once each, also when a reload resumed one.
+const takingBack = new Set();
+
+/**
+ * POSTs /api/delete `body` until it has an answer that is not the Worker's 5xx, `DELETE_TRIES`
+ * times at most: that answer (as `request`'s), or null when there was none.
+ */
+async function deleteSent(body) {
+  for (let i = 0; i < DELETE_TRIES; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    if (i) await new Promise((done) => { setTimeout(done, DELETE_AGAIN_MS * i); });
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await request('POST', '/api/delete', body);
+      if (res.status < 500) return res;
+    } catch { /* no answer: it may have been deleted, or not */ }
+  }
+  return null;
+}
+
+/**
+ * Whether reply `p`, which the platform took and named, can be taken back from here: as the bot,
+ * or as you with a token that may (`/api/me`'s `edit`, as `canEdit`).
+ */
+const unsendable = (p) => Boolean(p.postedId) && !state.as && !state.data?.me?.readonly
+  && (p.app || Boolean(state.me?.edit?.[accountFor(p)]));
+
+/**
+ * `text` (and `files`, `mentions`) back in the reply box of `key`, before what is written there
+ * now, as when it was written: the box of the pane, focused, if it is that one.
+ */
+function backInBox(key, text, { files = [], mentions = [] } = {}) {
+  const c = state.composers.get(key);
+  const now = c?.text?.trim() ? `${text}\n\n${c.text.trimStart()}` : text;
+  state.composers.set(key, c ? { ...c, text: now } : { text: now, from: '', base: null });
+  pickMentions(key, mentions);
+  if (files.length) {
+    state.attachments.set(key, [...(state.attachments.get(key) || []), ...files.map((file) => {
+      attachSeq += 1;
+      return { id: `a${attachSeq}`, file, url: /^image\//.test(file.type) ? URL.createObjectURL(file) : null };
+    })]);
+    renderTray(key);
+  }
+  const box = inPane(key) && $('reply');
+  if (!box) return;
+  box.value = now;
+  growReply(box);
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+}
+
+/**
+ * Takes reply `p` back (its toast's Undo): deletes its message, and its text goes back into the
+ * thread's reply box (`backInBox`). Its bubble goes, or its message shows deleted. Until the
+ * deletion is answered the reply stays (`undoing`), in localStorage too, so that its message
+ * arriving, or arriving deleted, does not settle it and its text with it, and the next page asks
+ * again (`restoreSending`). Without an answer its text goes back all the same, unsure
+ * (docs/models/MessageDelete.tla).
+ */
+async function takeBack(p) {
+  if (takingBack.has(p.id)) return;
+  takingBack.add(p.id);
+  p.undoing = true;
+  if (!state.sending.some((x) => x.id === p.id)) state.sending.push(p);
+  saveSending();
+  // A reply in a thread started here may be in one the inbox does not have yet.
+  const where = p.root ? { channel: p.channel, root: p.root } : { thread: p.thread };
+  const res = await deleteSent({ ...where, id: p.postedId });
+  takingBack.delete(p.id);
+  if (res && !res.ok) {
+    delete p.undoing;
+    saveSending();
+    showSending(p.thread);
+    refusal(res);
+    return;
+  }
+  state.sending = state.sending.filter((x) => x.id !== p.id);
+  saveSending();
+  if (res) state.deleting.set(`${res.data.thread}|${p.postedId}`, Date.now());
+  // The box of the thread being started, while it is the one in the pane.
+  const into = startedShown() && started.key === p.thread ? STARTED : p.thread;
+  backInBox(into, p.body, { files: p.uploads || [], mentions: p.mentions });
+  showSending(p.thread);
+  const here = inPane(into);
+  const show = here ? null : { label: 'Show', run: () => openThread(p.thread) };
+  const box = here ? 'the reply box' : 'its thread\'s reply box';
+  toast(res ? `Deleted. Its text is back in ${box}.`
+    : `No answer: it may not be deleted. Its text is back in ${box}; look at the thread before you send it again.`, show);
+}
+
+/**
+ * Takes thread `s`, started from the composer, back (its toast's Undo): deletes its first
+ * message, and the composer has its text again, in that channel, with what its reply box held.
+ * Not once you replied in it: those replies are on their way, and are deleted from their menus.
+ */
+async function unpost(s) {
+  const { channel, p } = s;
+  const replied = startedSending(s).some((x) => x !== p)
+    || (state.cache.get(s.key)?.data?.messages || []).some((m) => m.id !== p.postedId && !m.deletedAt);
+  if (replied) {
+    toast('Not taken back: it has your replies now. Delete its messages from their menus.');
+    return;
+  }
+  const res = await deleteSent({ channel: channel.ref, id: p.postedId });
+  if (res && !res.ok) {
+    refusal(res);
+    return;
+  }
+  if (res) state.deleting.set(`${res.data.thread}|${p.postedId}`, Date.now());
+  state.sending = state.sending.filter((x) => x !== p);
+  saveSending();
+  const here = (startedShown() && started === s) || (Boolean(s.key) && state.open === s.key);
+  // What its reply box holds: the box of the thread being started, or of the thread once it came.
+  const box = started === s ? STARTED : s.key;
+  const meanwhile = box && state.composers.get(box)?.text?.trim();
+  if (box) {
+    state.composers.delete(box);
+    mention.picked.delete(box);
+  }
+  if (started === s) {
+    clearTimeout(s.timer);
+    started = null;
+  }
+  if (state.awaiting === s.key) state.awaiting = null;
+  const had = composerFor(NEW).text.trim();
+  state.composers.set(NEW, { text: [p.body, meanwhile, had].filter(Boolean).join('\n\n'), from: '', base: null });
+  pickMentions(NEW, p.mentions);
+  const compose = async (push) => {
+    await openCompose({ push });
+    if (!state.compose) return;
+    state.compose.channel = channel;
+    renderCompose();
+    $('reply')?.focus();
+  };
+  const said = res ? `Deleted from ${channel.name}.`
+    : `No answer: it may not be deleted from ${channel.name}. Look there before you send it again.`;
+  if (here) {
+    await compose(false);
+    toast(`${said} Its text is back here.`);
+  } else {
+    toast(`${said} Its text is back in a new thread.`, { label: 'Show', run: () => compose(true) });
+  }
+}
+
+/** Asks before message `m` is deleted (`confirmInPage`): true, false, or null. */
+const askDelete = (m, signal) => confirmInPage(`Delete this message for everyone in the channel?${m.editable === 'app' ? ' The bot posted it for you.' : ''}`, m.body, signal, 'Delete', true);
+
+/**
+ * Deletes message `id` of thread `key`, as it was sent: it shows deleted at once, and as it was
+ * again if the platform refused. The answer of POST /api/delete, or `{ failed, error }`.
+ */
+async function deleteNow(key, id) {
+  const m = messageOf(key, id);
+  state.deleting.set(id, Date.now());
+  repaint(key);
+  const res = await write('/api/delete', { thread: m.thread, id: m.id });
+  if (res.failed) {
+    state.deleting.delete(id);
+    repaint(key);
+  }
+  return res;
+}
+
+/** Your message `id` in the open thread, deleted from its menu once you said so. */
+async function deleteOwn(id) {
+  const key = state.open;
+  const m = messageOf(key, id);
+  if (m && canEdit(m) && !state.deleting.has(id) && await askDelete(m)) await deleteNow(key, id);
+}
+
 // ---------------------------------------------------------------- replies kept until they arrive
 // Replies being sent are kept in localStorage (per person, by id) until their message is back
 // from the platform, they are discarded, or they expire, so that leaving the page (a reload,
 // closing the tab, a crash) does not lose one: the next page shows it again. One that was on its
 // way then says nobody knows whether it went out, with Retry under the same key (the Worker's
 // `post_keys` answers a retry of a post that went out, src/postkeys.js), as the bot again if it
-// was sent as the bot; one the platform took waits for its message, as here. Files cannot be
+// was sent as the bot; one the platform took waits for its message, as here, and one being taken
+// back (`undoing`) is taken back again. Files cannot be
 // kept: a reply that had some and did not go out cannot be sent again, and says so. New threads
 // (`started`, the composer) are not kept. Other tabs hear of changes (the `storage` event): what
 // is gone there goes here, and a reply's new state is taken over.
 const SENDING_STORE = 'opspile.sending';
-const SENDING_FIELDS = ['thread', 'body', 'mentions', 'kinds', 'base', 'at', 'id', 'key', 'source', 'status', 'postedId', 'sentAt', 'error', 'asked', 'app', 'author', 'avatar', 'authorKey', 'unnamed', 'filesLost'];
+const SENDING_FIELDS = ['thread', 'body', 'mentions', 'kinds', 'base', 'at', 'id', 'key', 'source', 'status', 'postedId', 'sentAt', 'error', 'asked', 'app', 'author', 'avatar', 'authorKey', 'unnamed', 'filesLost', 'undoing'];
 // The longest a reply that did not go out is kept: after that, nobody is going to send it.
 const SENDING_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 // The ids of replies this page has had: one of them no longer here is gone from the store too.
@@ -8141,6 +8341,14 @@ const sendingKnown = new Set();
 
 /** Whether reply `p` is kept: a reply in a thread the inbox has. */
 const sendingKept = (p) => !p.started && p.thread !== STARTED && p.thread !== NEW;
+
+/**
+ * Whether reply `p` stays whatever its thread has: on its way, failed, or being taken back
+ * (`takeBack`), which ends once the deletion is answered, not when its message arrives.
+ */
+function sendingStays(p) {
+  return Boolean(p.undoing) || p.status === 'sending' || p.status === 'failed';
+}
 
 /** Reply `p` as it is kept: what it shows and how it went, without its files' bytes. */
 function keptReply(p) {
@@ -8213,12 +8421,15 @@ function restoreSending() {
     if (left > 0) setTimeout(() => showSending(p.thread), left + 500);
   }
   saveSending();
+  // An Undo the page left before it was answered: asked again (`takeBack`).
+  for (const p of state.sending) if (p.undoing) takeBack(p);
 }
 
 /**
  * Another tab changed the store (its `storage` event `e`): a reply gone there (it arrived, or was
- * discarded) goes here too, and one that went on there (it was retried and went out) shows so
- * here. One that went out here stays so: another tab's own try of it may have failed since.
+ * discarded) goes here too, and one that went on there (it was retried and went out, or is being
+ * taken back) shows so here. One that went out here stays so: another tab's own try of it may
+ * have failed since.
  */
 function followSending(e) {
   if (!e.key || e.key !== sendingStoreKey()) return;
@@ -8233,11 +8444,11 @@ function followSending(e) {
   });
   for (const p of state.sending) {
     const o = stored[p.id];
-    if (!o || p.status === 'sending' || o.status === 'sending' || (o.status === p.status && o.postedId === p.postedId)) continue;
+    if (!o || p.status === 'sending' || o.status === 'sending' || (o.status === p.status && o.postedId === p.postedId && Boolean(o.undoing) === Boolean(p.undoing))) continue;
     if ((p.status === 'sent' || p.status === 'delivered') && o.status !== 'sent' && o.status !== 'delivered') continue;
     const r = restoredReply(o);
     if (!r) continue;
-    for (const k of ['status', 'postedId', 'sentAt', 'doneAt', 'error', 'asked', 'key', 'body']) p[k] = r[k];
+    for (const k of ['status', 'postedId', 'sentAt', 'doneAt', 'error', 'asked', 'key', 'body', 'undoing']) p[k] = r[k];
     changed.add(p.thread);
   }
   for (const key of changed) if (state.open === key && state.cache.get(key)) openThread(key, { live: true, cached: true });
@@ -8265,8 +8476,8 @@ const appKeys = new Map();
  * It shows at once, as a reply you send does; if it did not go out, its bubble goes again. It is
  * kept with its key (`saveSending`): restored after the page was left, its Retry goes as the bot
  * (`deliver`), under that key unless the person decides to send it again.
- * Resolves to `{ invited, missed }` (what `invitedSaying` says, or '', and `missedMention`), or
- * to `{ error, unsure }`;
+ * Resolves to `{ invited, missed, undo }` (what `invitedSaying` says, or '', `missedMention`,
+ * and the toast action that takes it back, or null), or to `{ error, unsure }`;
  * `unsure` when nobody knows whether it went out.
  */
 async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), files = [], again = false } = {}) {
@@ -8312,7 +8523,11 @@ async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), fi
   }
   if (base && state.cache.get(key)?.data?.draft?.updated_at === base) setCachedDraft(key, null);
   openThread(key, { live: true });
-  return { invited: invitedSaying(res.data), missed: missedMention(res.data) };
+  return {
+    invited: invitedSaying(res.data),
+    missed: missedMention(res.data),
+    undo: unsendable(p) ? { label: 'Undo', run: () => takeBack(p) } : null,
+  };
 }
 
 // ---------------------------------------------------------------- new threads
@@ -8784,17 +8999,20 @@ async function postNew() {
   const invited = invitedSaying(res.data);
   const remind = remindSaying(res.data);
   const said = [`Posted in ${channel.name}.`, invited, remind].filter(Boolean).join(' ');
-  const acts = remind ? remindActions(res.data, key, channel.ref.split(':')[0]) : null;
+  // Posted by accident: taken back, into the composer again.
+  const undo = p.postedId && Boolean(state.me?.edit?.[accountFor(channel)]) && { label: 'Undo', run: () => unpost(s) };
+  const all = [...(remind ? remindActions(res.data, key, channel.ref.split(':')[0]) : []), undo].filter(Boolean);
+  const acts = all.length ? all : null;
   // Slack names the files of a post, not the message: it shows in the inbox when it arrives.
   if (!key) s.note = 'Posted.';
   // Somewhere else by now: that stays on screen.
-  const stay = { stay: missedMention(res.data) };
+  const stay = { stay: missedMention(res.data), ms: undo ? UNDO_MS : 0 };
   if (state.compose !== c) { toast(said, acts, stay); return; }
   Object.assign(state, { compose: null, awaiting: key });
   syncReading();
   toUrl(false);
   renderThreads();
-  if ((TAKING_TURNS.matches && !key) || invited || remind) toast(said, acts, stay);
+  if ((TAKING_TURNS.matches && !key) || invited || remind || undo) toast(said, acts, stay);
   renderStarted();
   animateSending();
   if (key) awaitStarted(key);
@@ -9569,9 +9787,10 @@ function remindActions(data, thread, source = thread?.split(':')[0]) {
  * A short note at the bottom; `action` (or a list of them) adds a link (`href`), a button
  * (`run`) or a button that copies `copy` to the clipboard and says so, the note staying. With
  * `stay`, it stays until it is dismissed (or the next note), for what someone has to read and act
- * on; `dismiss` (`{ label, run }`) names its Dismiss button and what that does too.
+ * on; `dismiss` (`{ label, run }`) names its Dismiss button and what that does too. `ms`: how
+ * long it stays otherwise (an Undo's, `UNDO_MS`).
  */
-function toast(text, action, { stay = false, dismiss = null } = {}) {
+function toast(text, action, { stay = false, dismiss = null, ms = 0 } = {}) {
   document.querySelectorAll('.toast:not(.leaving)').forEach(toastOut);
   const el = document.createElement('div');
   el.className = 'toast';
@@ -9594,7 +9813,7 @@ function toast(text, action, { stay = false, dismiss = null } = {}) {
     close.textContent = dismiss?.label || 'Dismiss';
     close.onclick = () => { toastOut(el); dismiss?.run?.(); };
     el.append(close);
-  } else setTimeout(() => toastOut(el), action ? 8000 : 5000);
+  } else setTimeout(() => toastOut(el), ms || (action ? 8000 : 5000));
   document.body.append(el);
 }
 
@@ -9654,17 +9873,23 @@ async function request(method, path, body) {
   return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
 }
 /**
- * POSTs as the signed-in person. The response body, or `{ error }` (shown as a toast too).
+ * The refusal `res` (as `request`'s) of a write, shown as a toast, with Connect where it needs an
+ * account: `{ error, failed }`.
  */
-async function write(path, body) {
-  const res = await request('POST', path, body);
+function refusal(res) {
   const { data } = res;
-  if (res.ok) return data;
   const p = data.connect || data.reconnect;
   if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
   toast(data.error || `failed (${res.status})`, p ? { label: data.reconnect ? 'Connect again' : 'Connect', href: authStart(p) } : null);
   if (data.connect && state.open) openThread(state.open, { live: true });
   return { error: data.error || `failed (${res.status})`, failed: true };
+}
+/**
+ * POSTs as the signed-in person. The response body, or `{ error }` (shown as a toast too).
+ */
+async function write(path, body) {
+  const res = await request('POST', path, body);
+  return res.ok ? res.data : refusal(res);
 }
 
 /**
@@ -9769,12 +9994,17 @@ function messageHref(m) {
   return `${location.origin}${location.pathname}?${q}`;
 }
 
-/** What message `m`'s menu offers, in its order: `{ label, url }`, the link it copies. */
+/**
+ * What message `m`'s menu offers, in its order: `{ label, url }`, the link it copies, and on your
+ * own message `{ label, run }`, its Delete.
+ */
 function messageActions(m) {
   const where = PLATFORM[m.source];
+  const id = `${m.thread}|${m.id}`;
   return [
     ...(m.permalink && where ? [{ label: `Copy ${where} URL`, url: m.permalink }] : []),
     { label: 'Copy Opspile URL', url: messageHref(m) },
+    ...(canEdit(m) && !state.deleting.has(id) ? [{ label: 'Delete message', run: () => deleteOwn(id) }] : []),
   ];
 }
 
@@ -9801,6 +10031,11 @@ function closeMessageMenu({ focus = false } = {}) {
 /** Copies the link of item `i`, and says so in it; the menu goes a moment later. */
 async function copyAction(i) {
   const a = msgMenu.acts[i];
+  if (a?.run) {
+    closeMessageMenu({ focus: true });
+    a.run();
+    return;
+  }
   const item = msgMenu.el.querySelector(`[data-i="${i}"]`);
   if (!a || !item) return;
   try {
@@ -13221,6 +13456,32 @@ const WEBMCP_TOOLS = [
     },
   },
   {
+    name: 'delete_message',
+    description: 'Deletes a message the signed-in person sent, for everyone in the channel, after a confirmation dialog: one they posted as themselves (on Slack, Teams or the customer portal) or as the opspile app. It cannot be undone. Not anyone else\'s message, nor one posted as themselves on Discord.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Message id from open_thread' },
+      },
+      required: ['message'],
+    },
+    annotations: { consequentialHint: true },
+    // eslint-disable-next-line default-param-last
+    execute: async ({ message: id } = {}, client) => {
+      if (state.data?.me?.readonly) return fail(READONLY);
+      const key = state.open;
+      const m = key && messageOf(key, id);
+      if (!m) return fail('No such message in the open thread. Use a message id from open_thread.');
+      if (!canEdit(m) || state.deleting.has(id)) return fail('This message cannot be deleted from here: it is not yours, it is deleted or still being sent, or your account cannot delete it.');
+      const ask = () => askDelete(m, client?.signal);
+      const yes = client?.requestUserInteraction ? await client.requestUserInteraction(ask) : await ask();
+      if (yes === null) return fail('Nobody confirmed within 2 minutes, so nothing was deleted.');
+      if (!yes) return fail('The user declined, so nothing was deleted.');
+      const res = await deleteNow(key, id);
+      return res.failed ? fail(res.error) : out({ ok: true, message: id, note: 'Deleted on the platform; the thread shows it deleted.' });
+    },
+  },
+  {
     name: 'resolve_thread',
     description: 'Marks a thread resolved by putting the signed-in person\'s \u2705 on its first message on Slack or Teams, or takes that \u2705 off again (undo). Defaults to the open thread.',
     inputSchema: {
@@ -13246,13 +13507,13 @@ const WEBMCP_TOOLS = [
 /**
  * Asks the person on the page: true (post), false (cancel) or null (no answer in 2 minutes,
  * or the agent gave up). Not window.confirm(): that would freeze the page, and with it every
- * tool call, until someone answers.
+ * tool call, until someone answers. `danger`: what it does cannot be undone (a deletion).
  */
-function confirmInPage(question, body, signal, yesLabel = 'Post as me') {
+function confirmInPage(question, body, signal, yesLabel = 'Post as me', danger = false) {
   return new Promise((resolve) => {
     const dlg = toNode(`<dialog class="confirm" aria-label="${esc(question)}"><form method="dialog">
       <p><b>${esc(question)}</b></p><div class="bubble">${md(clip(body, 1200))}</div>
-      <div class="apply"><button value="no">Cancel</button><button value="yes" class="send">${esc(yesLabel)}</button></div></form></dialog>`);
+      <div class="apply"><button value="no">Cancel</button><button value="yes" class="send${danger ? ' danger' : ''}">${esc(yesLabel)}</button></div></form></dialog>`);
     let answer = null;
     const timer = setTimeout(() => dlg.close(), 120000);
     const abort = () => dlg.close();
@@ -13269,7 +13530,8 @@ function confirmInPage(question, body, signal, yesLabel = 'Post as me') {
     dlg.addEventListener('cancel', () => { dlg.returnValue = 'no'; });
     document.body.append(dlg);
     dlg.showModal();
-    dlg.querySelector('[value="yes"]').focus();
+    // What cannot be taken back is not a press of Enter away.
+    dlg.querySelector(`[value="${danger ? 'no' : 'yes'}"]`).focus();
   });
 }
 

@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  channelPath, FORMAT, merge, parse, render,
+  channelPath, FORMAT, merge, parse, render, writeMessage,
 } from '../src/channels.js';
 import { htmlToMarkdown } from '../src/html.js';
 import {
@@ -625,5 +625,68 @@ describe('pile-2 files', () => {
   it('writes a tombstone without body when the delete comes first', () => {
     const del = { ...file('3', { deletedAt: 'd' }), deleted: true };
     assert.equal(merge(null, del).body, '');
+  });
+
+  // An R2 bucket with etags that honours `onlyIf`, as R2 does; `between` runs once, after the
+  // next read, as a job that runs at once with the one reading.
+  const racing = () => {
+    const objects = new Map();
+    let etags = 0;
+    const bucket = {
+      objects,
+      between: null,
+      async get(key) {
+        const o = objects.get(key);
+        const read = o ? { ...o, text: async () => o.body } : null;
+        const { between } = bucket;
+        bucket.between = null;
+        await between?.();
+        return read;
+      },
+      async put(key, body, { customMetadata, onlyIf }) {
+        const now = objects.get(key);
+        const fresh = onlyIf instanceof Headers
+          ? !(onlyIf.get('if-none-match') === '*' && now)
+          : onlyIf.etagMatches === now?.etag;
+        if (!fresh) {
+          return null;
+        }
+        etags += 1;
+        objects.set(key, { body, customMetadata, etag: `e${etags}` });
+        return { etag: `e${etags}` };
+      },
+    };
+    return bucket;
+  };
+  const PATH = 'channels/acme/helix/slack-C1/1.1/1.2.md';
+
+  it('keeps the tombstone a deletion wrote while the post was being written', async () => {
+    const bucket = racing();
+    bucket.between = () => writeMessage(bucket, PATH, { ...file('2', { deletedAt: 'd' }), deleted: true });
+    assert.equal(await writeMessage(bucket, PATH, file('1', {}, 'sent by accident')), PATH);
+    const now = bucket.objects.get(PATH);
+    assert.equal(now.customMetadata.deleted, '1');
+    assert.equal(parse(now.body).body, '');
+    assert.deepEqual(parse(now.body).meta.raw, ['k1', 'k2']);
+  });
+
+  it('keeps an edit written while the older version was being written', async () => {
+    const bucket = racing();
+    await writeMessage(bucket, PATH, file('1', {}, 'old'));
+    bucket.between = () => writeMessage(bucket, PATH, file('2', {}, 'edited'));
+    await writeMessage(bucket, PATH, { ...file('1', {}, 'old'), meta: { raw: ['k1b'], at: 'at1' } });
+    assert.equal(parse(bucket.objects.get(PATH).body).body, 'edited');
+  });
+
+  it('gives up when the file changes under every write, so the queue tries the job again', async () => {
+    const bucket = racing();
+    let n = 0;
+    const meddle = async () => {
+      n += 1;
+      await writeMessage(bucket, PATH, file(String(100 + n), {}, `meddled ${n}`));
+      bucket.between = meddle;
+    };
+    bucket.between = meddle;
+    await assert.rejects(writeMessage(bucket, PATH, file('1')), /changed under each of 5 writes/);
   });
 });
