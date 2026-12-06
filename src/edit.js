@@ -296,22 +296,17 @@ export async function edit(env, me, request, inTeam) {
 }
 
 /**
- * The platform thread message `id` is in, as POST /api/delete names it: by inbox entry
- * (`thread`): the thread the message is in once it is back, else where a reply to the entry
- * goes (`target`); or by `channel` (as `channelPlace` reads it) and `root`, the platform's id
- * of the first message of a thread started from the inbox (without `root`, the message is that
- * first one), which the inbox may not have yet. Null for none.
+ * The platform thread POST /api/delete names: by inbox entry (`thread`), where a reply to the
+ * entry goes (`target`); or by `channel` (as `channelPlace` reads it) and `root`, the platform's
+ * id of the first message of a thread started from the inbox (without `root`, the message is
+ * that first one), which the inbox may not have yet. Null for none. Only its channel counts for
+ * a message the inbox has (`recorded`).
  */
 async function locate(env, {
   thread: key, channel, root, id,
 }) {
   if (key) {
-    const k = String(key);
-    const sql = (table) => `SELECT x.thread FROM ${table} x WHERE x.id = ? AND x.thread IN
-      (SELECT thread FROM threads WHERE thread = ? OR logical_thread = ?) LIMIT 1`;
-    const at = await env.DB.prepare(sql('messages')).bind(id, k, k).first()
-      || await env.DB.prepare(sql('app_posts')).bind(id, k, k).first();
-    return at ? env.DB.prepare(`${THREAD} WHERE t.thread = ?`).bind(at.thread).first() : target(env, k);
+    return target(env, String(key));
   }
   const place = await channelPlace(env, channel);
   const first = String(root ?? id);
@@ -321,6 +316,18 @@ async function locate(env, {
   const thread = threadOf(place, first);
   return await env.DB.prepare(`${THREAD} WHERE t.thread = ?`).bind(thread).first()
     || { ...place, thread, root_id: first };
+}
+
+/** Message `id` of `t`'s channel as the inbox has it, and as posted as the app: `[msg, app]`. */
+function recorded(env, t, id) {
+  return Promise.all([
+    env.DB.prepare(`SELECT id, thread, person, author_key, permalink, deleted FROM messages
+      WHERE source = ? AND tenant = ? AND channel_id = ? AND id = ?`)
+      .bind(t.source, t.tenant, t.channel_id, id).first(),
+    env.DB.prepare(`SELECT thread, person FROM app_posts
+      WHERE source = ? AND tenant = ? AND channel_id = ? AND id = ?`)
+      .bind(t.source, t.tenant, t.channel_id, id).first(),
+  ]);
 }
 
 /**
@@ -347,21 +354,19 @@ export async function remove(env, me, request, inTeam) {
   if (!id || id.length > MAX_ID) {
     return json({ error: 'name the message to delete' }, 400);
   }
-  const t = await locate(env, { ...request, id });
+  const named = await locate(env, { ...request, id });
+  const [msg, app] = named ? await recorded(env, named, id) : [];
+  // A message the inbox has is in a thread of its own: that one is asked who may see it, and
+  // deleted in, whichever thread of the channel was named. Only one not back yet goes by the name.
+  const at = (msg && msg.thread) || (app && app.thread);
+  const t = at && at !== named.thread
+    ? await env.DB.prepare(`${THREAD} WHERE t.thread = ?`).bind(at).first() : named;
   if (!t || !await inTeam(await teamsOf(env, t), t)) {
     return json({ error: 'not found' }, 404);
   }
   if (!isStaffDomain(env, me.email)) {
     return json({ error: 'only staff can delete' }, 403);
   }
-  const [msg, app] = await Promise.all([
-    env.DB.prepare(`SELECT id, person, author_key, permalink, deleted FROM messages
-      WHERE source = ? AND tenant = ? AND channel_id = ? AND id = ?`)
-      .bind(t.source, t.tenant, t.channel_id, id).first(),
-    env.DB.prepare(`SELECT person FROM app_posts
-      WHERE source = ? AND tenant = ? AND channel_id = ? AND id = ?`)
-      .bind(t.source, t.tenant, t.channel_id, id).first(),
-  ]);
   const as = app && app.person === me.id ? 'app' : 'user';
   // Before it is back (or its author is known), the post's own answer says whose it is.
   const mine = as === 'app' || (msg && msg.person === me.id)

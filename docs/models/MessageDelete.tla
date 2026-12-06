@@ -56,7 +56,7 @@
      src/channels.js readFile 7750dc4e
      src/channels.js writeMessage 5a6f320c
      src/threads.js indexMessage 8791ae17
-     src/edit.js remove e7803ab4
+     src/edit.js remove 9ec816ac
      src/edit.js deleteAsUser 15f435f4
      src/agent/posting.js deleteAsApp 4402357d
      src/teamsbot.js deleteInTeams 06531f8b

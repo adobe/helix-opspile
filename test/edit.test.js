@@ -496,6 +496,35 @@ describe('deleting sent messages', () => {
     assert.equal((await deleting(e, ADA, { channel: 'slack:E1:C1', id: 'nope' })).status, 404);
   });
 
+  it('asks who may see the thread a message is in, not the one of its channel named', async () => {
+    const e = env({ SLACK_BOT_TOKEN: 'xoxb-made-up' });
+    // A channel Ada never posted in (or it would be in her personal view, every thread of it):
+    // a thread of her team, and one filed under a team she is not in, where she posted as the
+    // app before.
+    const thread = (key, root, team) => e.DB.sqlite.prepare(`INSERT INTO threads (thread, source,
+      tenant, channel_id, root_id, org, team, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'slack', 'E1', 'C2', ?, 'acme', ?, ?, ?, ?, ?, 1, ?)`)
+      .run(key, root, team, `p2/${root}/`, AT, AT, AT, AT);
+    const theirs = 'slack:E1:C2:5.1';
+    const ours = 'slack:E1:C2:6.1';
+    thread(theirs, '5.1', 'other');
+    thread(ours, '6.1', 'helix');
+    e.DB.sqlite.prepare(`INSERT INTO app_posts (source, tenant, channel_id, id, thread, person, at)
+      VALUES ('slack', 'E1', 'C2', '5.3', ?, 1, ?)`).run(theirs, AT);
+    assert.equal((await deleting(e, ADA, { thread: theirs, id: '5.3' })).status, 404);
+    assert.equal((await deleting(e, ADA, { thread: ours, id: '5.3' })).status, 404);
+    assert.equal((await deleting(e, ADA, { channel: 'slack:E1:C2', root: '6.1', id: '5.3' })).status, 404);
+    assert.equal(deletes().length, 0);
+    // Once her team sees it, it is deleted there, by whichever thread of the channel it is named.
+    e.DB.sqlite.prepare("UPDATE threads SET team = 'helix' WHERE thread = ?").run(theirs);
+    const res = await deleting(e, ADA, { thread: ours, id: '5.3' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      ok: true, platform: 'slack', thread: theirs, id: '5.3', as: 'app',
+    });
+    assert.deepEqual(deletes().map((c) => c.body), [{ channel: 'C2', ts: '5.3' }]);
+  });
+
   it('deletes a Teams message with softDelete once the token may', async () => {
     const send = 'https://graph.microsoft.com/ChannelMessage.Send';
     const e = env();
