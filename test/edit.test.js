@@ -386,3 +386,210 @@ describe('editing sent messages', () => {
     }, false, new Set(['d|1'])), 'app');
   });
 });
+
+describe('deleting sent messages', () => {
+  const real = globalThis.fetch;
+  let calls;
+  let answer;
+  beforeEach(() => {
+    calls = [];
+    answer = null;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      calls.push({ u, init, body: typeof init.body === 'string' ? JSON.parse(init.body) : null });
+      const a = answer && answer(u, init);
+      if (a) {
+        return a;
+      }
+      if (u.endsWith('/chat.delete') || u.endsWith('/chat.postMessage')) {
+        return Response.json({ ok: true, ts: '1.9' });
+      }
+      if (u.startsWith('https://graph.microsoft.com/') && u.endsWith('/softDelete')) {
+        return new Response(null, { status: 204 });
+      }
+      if (u.endsWith('/oauth2/v2.0/token')) {
+        return Response.json({ access_token: 'bf-token', expires_in: 3600 });
+      }
+      if (u.includes('/v3/conversations/')) {
+        return new Response(null, { status: 200 });
+      }
+      if (u.startsWith('https://discord.com/api/')) {
+        return init.method === 'DELETE' ? new Response(null, { status: 204 })
+          : Response.json({ id: '300000000000000009' });
+      }
+      throw new Error(`unexpected ${u}`);
+    };
+  });
+  afterEach(() => {
+    globalThis.fetch = real;
+  });
+
+  const deleting = (e, who, body) => quiet(() => call(e, who, 'POST', '/api/delete', body));
+  const deletes = () => calls.filter((c) => c.u.endsWith('/chat.delete'));
+  // What a post from the inbox answered, kept under its key a day (src/postkeys.js).
+  const postedFrom = (e, person, id, platform = 'slack') => e.DB.sqlite.prepare(`INSERT INTO
+    post_keys (person, key, answer, at) VALUES (?, ?, ?, ?)`)
+    .run(person, crypto.randomUUID(), JSON.stringify({ ok: true, platform, id }), AT);
+
+  it('deletes your own Slack message with your token, and one gone already is gone', async () => {
+    const e = env();
+    await connect(e, 1, 'slack', 'U1', 'xoxp-ada', 'chat:write');
+    const res = await deleting(e, ADA, { thread: SLACK, id: '1.2' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      ok: true, platform: 'slack', thread: SLACK, id: '1.2', as: 'user',
+    });
+    assert.equal(deletes()[0].init.headers.authorization, 'Bearer xoxp-ada');
+    assert.deepEqual(deletes()[0].body, { channel: 'C1', ts: '1.2' });
+    // Deleted in Slack meanwhile, or by the first of two clicks.
+    answer = (u) => (u.endsWith('/chat.delete') ? Response.json({ ok: false, error: 'message_not_found' }) : null);
+    assert.equal((await deleting(e, ADA, { thread: SLACK, id: '1.2' })).status, 200);
+    e.DB.sqlite.prepare("UPDATE messages SET deleted = 1 WHERE id = '1.2'").run();
+    assert.equal((await deleting(e, ADA, { thread: SLACK, id: '1.2' })).status, 200);
+    assert.equal(deletes().length, 2);
+    answer = (u) => (u.endsWith('/chat.delete') ? Response.json({ ok: false, error: 'cant_delete_message' }) : null);
+    e.DB.sqlite.prepare("UPDATE messages SET deleted = 0 WHERE id = '1.2'").run();
+    const refused = await deleting(e, ADA, { thread: SLACK, id: '1.2' });
+    assert.equal(refused.status, 409);
+  });
+
+  it('deletes only your own messages, from the account that posted them', async () => {
+    const e = env();
+    await connect(e, 1, 'slack', 'U1', 'xoxp-ada', 'chat:write');
+    assert.equal((await deleting(e, ADA, { thread: SLACK, id: '1.3' })).status, 403);
+    assert.equal((await deleting(e, ADA, { thread: SLACK, id: '1.1' })).status, 403);
+    assert.equal((await deleting(e, ADA, { thread: SLACK, id: '9.9' })).status, 404);
+    assert.equal((await deleting(e, ADA, { thread: SLACK })).status, 400);
+    assert.equal((await deleting(e, EVE, { thread: SLACK, id: '1.2' })).status, 404);
+    assert.equal((await deleting(e, { ...ADA, email: 'ada@else.example' }, { thread: SLACK, id: '1.2' })).status, 403);
+    e.DB.sqlite.prepare("UPDATE messages SET author_key = 'slack:E1:U7' WHERE id = '1.2'").run();
+    const other = await deleting(e, ADA, { thread: SLACK, id: '1.2' });
+    assert.equal(other.status, 403);
+    assert.match((await other.json()).error, /another Slack account/);
+    const discord = await deleting(e, ADA, { thread: DISCORD, id: '300000000000000004' });
+    assert.equal(discord.status, 409);
+    assert.match((await discord.json()).error, /delete it in Discord/);
+    assert.equal(calls.length, 0);
+  });
+
+  it('deletes what you posted before it is back, as its post\'s answer says', async () => {
+    const e = env();
+    await connect(e, 1, 'slack', 'U1', 'xoxp-ada', 'chat:write');
+    postedFrom(e, 1, '1.8');
+    // Someone else's post, or one on another platform, says nothing of yours.
+    assert.equal((await deleting(e, BO, { thread: SLACK, id: '1.8' })).status, 404);
+    postedFrom(e, 1, '1.7', 'teams');
+    assert.equal((await deleting(e, ADA, { thread: SLACK, id: '1.7' })).status, 404);
+    const res = await deleting(e, ADA, { thread: SLACK, id: '1.8' });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).thread, SLACK);
+    assert.deepEqual(deletes().map((c) => c.body), [{ channel: 'C1', ts: '1.8' }]);
+    // A thread started from the inbox, which the inbox does not have yet: by its channel.
+    postedFrom(e, 1, '2.1');
+    const started = await deleting(e, ADA, { channel: 'slack:E1:C1', id: '2.1' });
+    assert.equal(started.status, 200);
+    assert.equal((await started.json()).thread, 'slack:E1:C1:2.1');
+    postedFrom(e, 1, '2.2');
+    const reply = await deleting(e, ADA, { channel: 'slack:E1:C1', root: '2.1', id: '2.2' });
+    assert.equal((await reply.json()).thread, 'slack:E1:C1:2.1');
+    assert.deepEqual(deletes().map((c) => c.body.ts), ['1.8', '2.1', '2.2']);
+    assert.equal((await deleting(e, ADA, { channel: 'slack:E1:C1', id: 'nope' })).status, 404);
+  });
+
+  it('asks who may see the thread a message is in, not the one of its channel named', async () => {
+    const e = env({ SLACK_BOT_TOKEN: 'xoxb-made-up' });
+    // A channel Ada never posted in (or it would be in her personal view, every thread of it):
+    // a thread of her team, and one filed under a team she is not in, where she posted as the
+    // app before.
+    const thread = (key, root, team) => e.DB.sqlite.prepare(`INSERT INTO threads (thread, source,
+      tenant, channel_id, root_id, org, team, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'slack', 'E1', 'C2', ?, 'acme', ?, ?, ?, ?, ?, 1, ?)`)
+      .run(key, root, team, `p2/${root}/`, AT, AT, AT, AT);
+    const theirs = 'slack:E1:C2:5.1';
+    const ours = 'slack:E1:C2:6.1';
+    thread(theirs, '5.1', 'other');
+    thread(ours, '6.1', 'helix');
+    e.DB.sqlite.prepare(`INSERT INTO app_posts (source, tenant, channel_id, id, thread, person, at)
+      VALUES ('slack', 'E1', 'C2', '5.3', ?, 1, ?)`).run(theirs, AT);
+    assert.equal((await deleting(e, ADA, { thread: theirs, id: '5.3' })).status, 404);
+    assert.equal((await deleting(e, ADA, { thread: ours, id: '5.3' })).status, 404);
+    assert.equal((await deleting(e, ADA, { channel: 'slack:E1:C2', root: '6.1', id: '5.3' })).status, 404);
+    assert.equal(deletes().length, 0);
+    // Once her team sees it, it is deleted there, by whichever thread of the channel it is named.
+    e.DB.sqlite.prepare("UPDATE threads SET team = 'helix' WHERE thread = ?").run(theirs);
+    const res = await deleting(e, ADA, { thread: ours, id: '5.3' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      ok: true, platform: 'slack', thread: theirs, id: '5.3', as: 'app',
+    });
+    assert.deepEqual(deletes().map((c) => c.body), [{ channel: 'C2', ts: '5.3' }]);
+  });
+
+  it('deletes a Teams message with softDelete once the token may', async () => {
+    const send = 'https://graph.microsoft.com/ChannelMessage.Send';
+    const e = env();
+    await connect(e, 1, 'teams', 'u-ada', 'ms-ada', send);
+    const res = await deleting(e, ADA, { thread: TEAMS, id: '6' });
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /deleting Teams messages is not set up here/);
+    e.TEAMS_EDITS = '1';
+    assert.equal((await (await deleting(e, ADA, { thread: TEAMS, id: '6' })).json()).reconnect, 'teams');
+    e.DB.sqlite.prepare("UPDATE user_tokens SET scope = ? WHERE platform = 'teams'")
+      .run(`${send} https://graph.microsoft.com/ChannelMessage.ReadWrite`);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '6' })).status, 200);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '5' })).status, 200);
+    const soft = calls.filter((c) => c.u.endsWith('/softDelete'));
+    assert.match(soft[0].u, /\/teams\/G1\/channels\/19%3Ac\/messages\/5\/replies\/6\/softDelete$/);
+    assert.equal(soft[0].init.method, 'POST');
+    assert.equal(soft[0].init.headers.authorization, 'Bearer ms-ada');
+    assert.match(soft[1].u, /\/messages\/5\/softDelete$/);
+    // Deleted already: a deletion asked again is told it is gone.
+    answer = (u) => (u.endsWith('/softDelete') ? Response.json({ error: { code: 'NotFound' } }, { status: 404 }) : null);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '6' })).status, 200);
+    answer = (u) => (u.endsWith('/softDelete') ? Response.json({ error: { code: 'Forbidden' } }, { status: 403 }) : null);
+    const refused = await deleting(e, ADA, { thread: TEAMS, id: '6' });
+    assert.equal(refused.status, 502);
+    assert.deepEqual(await refused.json(), { error: 'Teams: Forbidden', reconnect: 'teams' });
+  });
+
+  it('deletes what you posted as the opspile app, as the app, also where it no longer posts', async () => {
+    const e = env({
+      SLACK_BOT_TOKEN: 'xoxb-made-up', TEAMS_APP_ID: 'app-1', DISCORD_BOT_TOKEN: 'made-up', DISCORD_GUILDS: G,
+    });
+    switchOn(e);
+    const posted = await quiet(() => call(e, ADA, 'POST', '/api/post/app', { thread: SLACK, text: 'one' }));
+    assert.equal(posted.status, 200);
+    e.DB.sqlite.prepare('DELETE FROM agent_tool_switches').run();
+    // Not back yet; only Ada posted it.
+    assert.equal((await deleting(e, BO, { thread: SLACK, id: '1.9' })).status, 403);
+    const res = await deleting(e, ADA, { thread: SLACK, id: '1.9' });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).as, 'app');
+    assert.equal(deletes()[0].init.headers.authorization, 'Bearer xoxb-made-up');
+    assert.deepEqual(deletes()[0].body, { channel: 'C1', ts: '1.9' });
+
+    const app = (source, tenant, channel, id, key) => e.DB.sqlite.prepare(`INSERT INTO app_posts
+      (source, tenant, channel_id, id, thread, person, at) VALUES (?, ?, ?, ?, ?, 1, ?)`)
+      .run(source, tenant, channel, id, key, AT);
+    app('teams', 'T', '19:c', '7', TEAMS);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '7' })).status, 200);
+    const gone = calls.find((c) => c.init.method === 'DELETE' && c.u.includes('/v3/conversations/'));
+    assert.match(gone.u, /\/v3\/conversations\/19%3Ac%3Bmessageid%3D5\/activities\/7$/);
+    answer = (u, init) => (init.method === 'DELETE' && u.includes('/v3/conversations/')
+      ? new Response(null, { status: 404 }) : null);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '7' })).status, 200);
+    answer = (u, init) => (init.method === 'DELETE' && u.includes('/v3/conversations/')
+      ? new Response(null, { status: 403 }) : null);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '7' })).status, 502);
+    answer = null;
+
+    // Discord: found first, in the conversation's thread, then deleted there.
+    app('discord', G, '200000000000000002', '300000000000000009', DISCORD);
+    assert.equal((await deleting(e, ADA, { thread: DISCORD, id: '300000000000000009' })).status, 200);
+    const discord = calls.filter((c) => c.u.startsWith('https://discord.com/api/'));
+    assert.deepEqual(discord.map((c) => [c.init.method || 'GET', c.u.replace('https://discord.com/api/v10', '')]), [
+      ['GET', '/channels/300000000000000003/messages/300000000000000009'],
+      ['DELETE', '/channels/300000000000000003/messages/300000000000000009'],
+    ]);
+  });
+});

@@ -717,13 +717,13 @@ export async function channelPlace(env, ref) {
 
 // The id a platform gives the first message of a thread: a Slack `ts`, a Teams message id, a
 // portal message id.
-const ROOT_ID = { slack: /^\d{1,12}\.\d{1,8}$/, teams: /^\d{1,20}$/, portal: MESSAGE_ID };
+export const ROOT_ID = { slack: /^\d{1,12}\.\d{1,8}$/, teams: /^\d{1,20}$/, portal: MESSAGE_ID };
 
 /**
  * The inbox entry a message `id` starts in channel `t`, as src/normalize.js will key it (the
  * entry shows up once the message has come back through the platform's events).
  */
-const threadOf = (t, id) => [t.source, t.tenant, ...(t.source === 'teams' ? [t.group_id] : []),
+export const threadOf = (t, id) => [t.source, t.tenant, ...(t.source === 'teams' ? [t.group_id] : []),
   t.channel_id, id].join(':');
 
 /**

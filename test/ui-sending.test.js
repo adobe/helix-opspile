@@ -67,13 +67,14 @@ function page(state) {
   assert.ok(a >= 0 && b > a);
   const { localStorage, window } = tab(state);
   // eslint-disable-next-line no-new-func
-  return new Function('state', 'localStorage', 'window', 'openThread', 'showSending', 'setTimeout', 'Date', 'STARTED', 'NEW', 'SEND_KEEP_MS', 'SEND_ARRIVE_MS', 'SEND_APP_ARRIVE_MS', `${js.slice(a, b)}
+  return new Function('state', 'localStorage', 'window', 'openThread', 'showSending', 'takeBack', 'setTimeout', 'Date', 'STARTED', 'NEW', 'SEND_KEEP_MS', 'SEND_ARRIVE_MS', 'SEND_APP_ARRIVE_MS', `${js.slice(a, b)}
 return { keptReply, restoredReply, saveSending, restoreSending };`)(
     state,
     localStorage,
     window,
     (key) => opened.push(key),
     (key) => opened.push(`shown ${key}`),
+    (p) => opened.push(`undo ${p.id}`),
     (fn, ms) => timers.push({ fn, ms }),
     { now: () => NOW, parse: Date.parse },
     'started',
@@ -88,7 +89,7 @@ return { keptReply, restoredReply, saveSending, restoreSending };`)(
  * A page's sending, from a reply's bubble to its post ("Sending, as in iMessage" up to new
  * threads), on the real clock: `post` answers its POSTs, which `posts` records.
  */
-function sender(state, post, posts = []) {
+function sender(state, post, posts = [], more = {}) {
   const a = js.indexOf('// Sending, as in iMessage');
   const b = js.indexOf('// ---------------------------------------------------------------- new threads', a);
   assert.ok(a >= 0 && b > a);
@@ -112,10 +113,11 @@ function sender(state, post, posts = []) {
     remindSaying: () => '',
     missedMention: () => false,
     setCachedDraft: () => {},
+    ...more,
   };
   // eslint-disable-next-line no-new-func
   return new Function(...Object.keys(globals), `${js.slice(a, b)}
-return { sendAsApp, retrySend, restoreSending, sendQueue };`)(...Object.values(globals));
+return { sendAsApp, retrySend, restoreSending, sendQueue, takeBack };`)(...Object.values(globals));
 }
 
 const reply = (more = {}) => ({
@@ -324,6 +326,106 @@ describe('a reply as the bot that a page left behind', () => {
     await retry();
     assert.equal(posts[0].path, '/api/post');
     assert.equal(posts[0].payload.key, 'k-1');
+  });
+});
+
+/*
+ * Undo (`takeBack`) through the page's code, as docs/models/MessageDelete.tla has it: an answer
+ * lost on the way, a page left while it asked, the Worker busy. The text is never lost.
+ */
+describe('a reply taken back', () => {
+  const THREAD = 'slack:E1:C1:1.1';
+  const deleted = { ok: true, status: 200, data: { ok: true, thread: THREAD, id: '1.9' } };
+  const lost = () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const delivered = () => reply({
+    status: 'delivered', postedId: '1.9', sentAt: Date.now(), at: new Date().toISOString(),
+  });
+  const stored = () => JSON.parse(storage.get('opspile.sending.7') || '{}');
+
+  /**
+   * A page whose POSTs to /api/delete `answers` answers in turn (a function is called: one that
+   * throws is a fetch without an answer): its code, what it asked, its toasts.
+   */
+  function undoing(state, answers) {
+    const asked = [];
+    const toasts = [];
+    const code = sender(state, () => {}, [], {
+      setTimeout: (fn) => fn(),
+      request: async (method, path, body) => {
+        asked.push({ method, path, body });
+        const a = answers.shift();
+        return typeof a === 'function' ? a() : a;
+      },
+      refusal: (res) => toasts.push(`refused ${res.status}`),
+      toast: (text) => toasts.push(text),
+      pickMentions: () => {},
+      inPane: () => false,
+    });
+    return { code, asked, toasts };
+  }
+  const page2 = () => ({ ...fresh(), deleting: new Map() });
+
+  it('asks again when the answer is lost, once for two clicks, and puts the text back', async () => {
+    const state = page2();
+    const p = delivered();
+    state.sending.push(p);
+    const { code, asked, toasts } = undoing(state, [lost, deleted]);
+    await Promise.all([code.takeBack(p), code.takeBack(p)]);
+    assert.equal(asked.length, 2);
+    assert.deepEqual(asked.map((x) => x.body), [{ thread: THREAD, id: '1.9' }, { thread: THREAD, id: '1.9' }]);
+    assert.equal(state.composers.get(THREAD).text, 'On it.');
+    assert.deepEqual(state.sending, []);
+    assert.ok(state.deleting.has(`${THREAD}|1.9`));
+    assert.deepEqual(toasts, ['Deleted. Its text is back in its thread\'s reply box.']);
+    assert.deepEqual(stored(), {});
+  });
+
+  it('keeps a reply being taken back, also one already back, and the next page asks again', async () => {
+    // Its message came before the Undo: the reply had settled.
+    const one = page2();
+    const p = delivered();
+    undoing(one, [() => new Promise(() => {})]).code.takeBack(p);
+    assert.deepEqual(one.sending, [p]);
+    assert.equal(stored()['pending-1'].undoing, true);
+    // The page is left before the answer: the next one deletes it, and has the text.
+    const two = page2();
+    const { code, asked, toasts } = undoing(two, [deleted]);
+    code.restoreSending();
+    await new Promise(setImmediate);
+    assert.equal(asked.length, 1);
+    assert.equal(two.composers.get(THREAD).text, 'On it.');
+    assert.deepEqual(two.sending, []);
+    assert.match(toasts[0], /^Deleted/);
+    assert.deepEqual(stored(), {});
+  });
+
+  it('leaves a reply the platform would not delete sent, and says so', async () => {
+    const state = page2();
+    const p = delivered();
+    state.sending.push(p);
+    const { code, toasts } = undoing(state, [{ ok: false, status: 409, data: { error: 'Slack: cant_delete_message' } }]);
+    await code.takeBack(p);
+    assert.deepEqual(state.sending, [p]);
+    assert.equal(p.undoing, undefined);
+    assert.equal(stored()['pending-1'].undoing, undefined);
+    assert.equal(state.composers.get(THREAD), undefined);
+    assert.deepEqual(toasts, ['refused 409']);
+  });
+
+  it('asks again while the Worker is busy, and puts the text back unsure when none answers', async () => {
+    const state = page2();
+    const p = delivered();
+    state.sending.push(p);
+    const busy = { ok: false, status: 503, data: { error: 'busy' } };
+    const { code, asked, toasts } = undoing(state, [busy, lost, lost]);
+    await code.takeBack(p);
+    assert.equal(asked.length, 3);
+    assert.equal(state.composers.get(THREAD).text, 'On it.');
+    assert.deepEqual(state.sending, []);
+    assert.equal(state.deleting.size, 0);
+    assert.match(toasts[0], /^No answer: it may not be deleted\. .*look at the thread before you send it again/);
   });
 });
 

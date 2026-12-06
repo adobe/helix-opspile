@@ -191,6 +191,33 @@ export async function editInTeams(env, t, id, text, entities = []) {
   }
 }
 
+/**
+ * Deletes a message the opspile bot posted in a Teams channel thread (the Bot Connector's delete
+ * activity): `{ ok, platform, id }`, or `{ error }`.
+ */
+export async function deleteInTeams(env, t, id) {
+  if (!teamsBotEnabled(env)) {
+    return { error: 'the opspile Teams bot is not set up here' };
+  }
+  const base = String(env.TEAMS_BOT_SERVICE_URL || SERVICE_URL).replace(/\/*$/, '/');
+  const conversation = `${t.channel_id};messageid=${t.root_id}`;
+  try {
+    const res = await fetch(`${base}v3/conversations/${encodeURIComponent(conversation)}`
+      + `/activities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${await botToken(env)}` },
+    });
+    // Gone already (a deletion asked again) is what was asked for.
+    if (!res.ok && res.status !== 404) {
+      const data = await res.json().catch(() => ({}));
+      return { error: `Teams: ${res.status} ${(data.error && data.error.code) || ''}`.trim() };
+    }
+    return { ok: true, platform: 'teams', id };
+  } catch (e) {
+    return { error: `Teams: ${e.message}` };
+  }
+}
+
 /** POST /teams/bot: the bot's messaging endpoint. Notification-only: every activity, 200. */
 export function teamsBot() {
   return new Response(null, { status: 200 });

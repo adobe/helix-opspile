@@ -117,37 +117,61 @@ export function merge(existing, incoming) {
   return rawChanged ? { ...existing, meta: { ...existing.meta, raw } } : null;
 }
 
-/** Reads the current file at `path`, with its version from the object's metadata. */
-export async function readExisting(bucket, path) {
+/**
+ * The file at `path` (`file`: with its version from the object's metadata; null for none, or
+ * for an object that is no message file) and the object's `etag` (none without one).
+ */
+async function readFile(bucket, path) {
   const obj = await bucket.get(path);
   if (!obj) {
-    return null;
+    return { file: null };
   }
   const parsed = parse(await obj.text());
   if (!parsed) {
-    return null;
+    return { file: null, etag: obj.etag };
   }
   const meta = obj.customMetadata || {};
   return {
-    ...parsed,
-    version: meta.version || '',
-    deleted: meta.deleted === '1',
-    format: Number(meta.format) || 1,
+    file: {
+      ...parsed,
+      version: meta.version || '',
+      deleted: meta.deleted === '1',
+      format: Number(meta.format) || 1,
+    },
+    etag: obj.etag,
   };
 }
 
-/** Writes one merged file. Returns the path, or null when nothing changed. */
+/** How often `writeMessage` reads a file again because another write came first. */
+const WRITE_TRIES = 5;
+
+/**
+ * Writes one merged file. Returns the path, or null when nothing changed. Jobs of one message run
+ * at once (its post and its deletion seconds later, an undo; an edit), so a write puts only over
+ * the object it read (its etag, or none there), and merges again with what came first when
+ * another write did (docs/models/MessageDelete.tla).
+ */
 export async function writeMessage(bucket, path, op) {
   const incoming = { format: FORMAT, ...op };
-  const next = merge(await readExisting(bucket, path), incoming);
-  if (!next) {
-    return null;
+  for (let i = 0; i < WRITE_TRIES; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const { file, etag } = await readFile(bucket, path);
+    const next = merge(file, incoming);
+    if (!next) {
+      return null;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    const put = await bucket.put(path, render(next.meta, next.body), {
+      httpMetadata: { contentType: 'text/markdown; charset=utf-8' },
+      customMetadata: {
+        version: next.version, deleted: next.deleted ? '1' : '0', format: String(next.format || 1),
+      },
+      onlyIf: etag ? { etagMatches: etag } : new Headers({ 'if-none-match': '*' }),
+    });
+    // R2 answers null where the object is no longer the one read.
+    if (put !== null) {
+      return path;
+    }
   }
-  await bucket.put(path, render(next.meta, next.body), {
-    httpMetadata: { contentType: 'text/markdown; charset=utf-8' },
-    customMetadata: {
-      version: next.version, deleted: next.deleted ? '1' : '0', format: String(next.format || 1),
-    },
-  });
-  return path;
+  throw new Error(`${path} changed under each of ${WRITE_TRIES} writes`);
 }

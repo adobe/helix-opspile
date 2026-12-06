@@ -33,7 +33,7 @@ import { requestsFor } from './bashrequests.js';
 import { teamsBotIcon } from './bots.js';
 import { faviconProxy } from './favicons.js';
 import { refreshAttachment } from './discord.js';
-import { edit } from './edit.js';
+import { edit, remove } from './edit.js';
 import { expertEvents, recordExpertEvent } from './expertevents.js';
 import { experts } from './experts.js';
 import { cachedGraph } from './graph.js';
@@ -1678,6 +1678,11 @@ async function route(request, env, url, {
   if (url.pathname === '/api/edit' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return edit(env, me, body, working);
+  }
+  // Takes back what was sent: the inbox's undo, and its messages' Delete (src/edit.js).
+  if (url.pathname === '/api/delete' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return remove(env, me, body, working);
   }
   if (url.pathname === '/api/react' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));

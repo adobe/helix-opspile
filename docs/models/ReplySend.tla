@@ -42,7 +42,10 @@
      ClaimMeansMaybe    a key stays claimed after its requests only where it may have gone
                         out: a refused reply goes again under its key
 
-   Left out: Discard and Hide (they only take a reply away), files (`filesLost`), a new thread's
+   Left out: Discard, Hide and Undo (`takeBack`, the toast's for a reply the platform took and
+   named: it deletes that message, a step after the request that no key or claim takes part in;
+   a sent reply being taken back, `undoing`, which `restoreSending` and `followSending` carry,
+   is MessageDelete.tla's) only take a reply away; files (`filesLost`), a new thread's
    composer, the reply settling when its message arrives, and edits. A reply as the bot sent
    again with the same text a day later, from a page open all along, goes under the key that
    page still holds, which the Worker has forgotten: that counts as the person's choice.
@@ -61,13 +64,13 @@
      src/agent/posting.js postAsApp defbe992
      ui/inbox.js sendOutcome 85c53e23
      ui/inbox.js sendDecides 4b6283be
-     ui/inbox.js deliver 7ab08b57
+     ui/inbox.js deliver 9cdead4e
      ui/inbox.js retrySend 725f1bec
-     ui/inbox.js sendAsApp a6dd3529
+     ui/inbox.js sendAsApp d68aee16
      ui/inbox.js restoredReply 1d76925c
      ui/inbox.js saveSending 4d38ad46
-     ui/inbox.js restoreSending 97c4eb92
-     ui/inbox.js followSending 54bd52ff
+     ui/inbox.js restoreSending a542f400
+     ui/inbox.js followSending ad724f29
 *)
 EXTENDS Naturals, FiniteSets
 

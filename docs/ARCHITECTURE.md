@@ -1052,7 +1052,9 @@ in the request's decision log, and the asking one of the asker's (docs/STATE-MAC
 Channel names and authors are not in the events, so the normalizer looks them up
 (`conversations.info` and `users.info` on Slack, Graph on Teams) and caches them in D1 for a
 day. These are its only platform calls. Files only move forward to a newer version, and a
-tombstone is final, so a replay of pile 1 in any order rebuilds the same pile 2. A rule
+tombstone is final, so a replay of pile 1 in any order rebuilds the same pile 2. Jobs of one
+message run at once, so a file is written only over the object that was read for it (R2's
+conditional put; read and merged again otherwise). A rule
 changed in D1 by hand needs pile 2 emptied and replayed; one changed in the admin UI re-files
 the channels it moves (below).
 
@@ -2679,6 +2681,19 @@ The accounts the message mentioned (`@Name` in its markdown, one person by that 
 account for the thread, picked as for a thread agent's post: src/post.js `mentionsByName`) stay mentioned. Nothing is written to the piles: the edit comes back through ingestion like every
 edit made on the platform, and the inbox shows the new text and "(edited)" meanwhile. A Slack
 change without `edited` (a bot's `chat.update`) that changes the text counts as an edit too.
+
+**Deleting.** The same messages can be deleted, the same way (`POST /api/delete`, `remove` in
+`src/edit.js`): your own as you (Slack `chat.delete`, Teams `softDelete` with the same
+`ChannelMessage.ReadWrite`, the portal's `remove`; not on Discord), one you posted as the app as
+the app (Slack `chat.delete` with the bot token, the Teams bot's delete activity, Discord
+`DELETE`, the portal's `remove` as its bot). It is for a send by accident: the "Sent." toast of a
+reply, as you or as the bot, and of a new thread has Undo for ten seconds, which deletes it and
+puts its text back in the reply box (the composer, for a new thread), and your message's ⋮ has
+Delete message, after a confirmation, as long as it is there. Before the message is back from the
+platform, the inbox does not have it yet: the post's answer in `post_keys` says it was yours (a
+reply posted from the MCP server, `post_as_user`, is keyed too, and names the message it posted,
+which its `delete_message` takes). The inbox shows the message deleted at once; nothing is written to
+the piles, and the platform's deletion comes back through ingestion as one made there.
 
 Discord threads are read-only in the inbox: Discord lets only bots post and react through its
 API, and opspile acts as the person or not at all. They have a link to reply in Discord, no

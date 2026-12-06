@@ -19,8 +19,8 @@ import {
 } from './integration-requests.js';
 import { listChannels, setAudienceName, setAuto } from './integration-auto.js';
 import {
-  addToThread, channelOf, declineLobby, editMessage, ensureBot, ensureUser, openChannel, reactTo,
-  resend, setAudience, setTyping, writeMessage,
+  addToThread, channelOf, declineLobby, deleteMessage, editMessage, ensureBot, ensureUser,
+  openChannel, reactTo, resend, setAudience, setTyping, writeMessage,
 } from './store.js';
 
 /**
@@ -144,6 +144,19 @@ export async function edit(env, args = {}, now = Date.now()) {
     return fail('say who edits: author { email, name } or { bot, name }');
   }
   return editMessage(env, channel, author, { id: args.id, text: args.text }, now);
+}
+
+/** `{ domain, channel, id, author }`: deletes a message `author` wrote. */
+export async function remove(env, args = {}, now = Date.now()) {
+  const channel = await place(env, args);
+  if (!channel) {
+    return fail('no such channel', 404);
+  }
+  const author = await actor(env, args.author, now);
+  if (!author) {
+    return fail('say who deletes: author { email, name } or { bot, name }');
+  }
+  return deleteMessage(env, channel, author, { id: args.id }, now);
 }
 
 /** `{ domain, channel, id, emoji, removed?, author }`: a reaction on a message, or off it. */

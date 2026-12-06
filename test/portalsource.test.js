@@ -86,6 +86,7 @@ function world({ bound = true } = {}) {
     inbox.PORTAL = {
       post: (a) => platform.post(portal, a),
       edit: (a) => platform.edit(portal, a),
+      remove: (a) => platform.remove(portal, a),
       react: (a) => platform.react(portal, a),
       open: (a) => platform.open(portal, a),
       decline: (a) => platform.decline(portal, a),
@@ -562,6 +563,17 @@ describe('a portal channel in the inbox', () => {
     assert.equal((await w.staff(viewer(MANAGER), 'POST', '/api/edit', { thread, id: root, text: 'x' })).status, 403);
     seen = (await w.customer(CY, 'GET', `/api/thread?channel=${channel}&thread=${root}`)).body.thread;
     assert.equal(seen.messages.at(-1).body, 'Glad to help, always.');
+
+    // And deletes it (the inbox's undo); the portal's event of it comes back as a tombstone.
+    assert.equal((await w.staff(viewer(MANAGER), 'POST', '/api/delete', { thread, id: root })).status, 403);
+    const gone = await w.staff(viewer(MANAGER), 'POST', '/api/delete', { thread, id: mine });
+    assert.deepEqual(gone.body, {
+      ok: true, platform: 'portal', thread, id: mine, as: 'user',
+    });
+    seen = (await w.customer(CY, 'GET', `/api/thread?channel=${channel}&thread=${root}`)).body.thread;
+    assert.deepEqual([seen.messages.at(-1).deleted, seen.messages.at(-1).body], [true, '']);
+    await w.pump();
+    assert.equal(w.inbox.DB.rows('SELECT deleted FROM messages WHERE id = ?', mine)[0].deleted, 1);
   });
 
   it('starts a thread in the channel from the inbox, and lists it where threads start', async () => {

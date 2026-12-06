@@ -809,8 +809,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
     files.set(path, render(meta, m.deletedAt ? '' : m.body));
   }
 
+  // Messages deleted, by `<thread>|<id>`: when. A deletion is final (src/channels.js `merge`),
+  // also one that came before the message did (a send taken back before it was back).
+  const gone = new Map();
+
   /** Adds (or re-renders) one message and refreshes the thread row. */
-  function put(entry, m) {
+  function put(entry, given) {
+    const dead = gone.get(`${entry.key}|${given.id}`);
+    const m = dead && !given.deletedAt ? { ...given, deletedAt: dead } : given;
     const i = entry.messages.findIndex((x) => x.id === m.id);
     if (i >= 0) {
       entry.messages.splice(i, 1, m);
@@ -2246,6 +2252,20 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       const m = entry && entry.messages.find((x) => x.id === id);
       if (m) {
         put(entry, { ...m, body, editedAt: at });
+      }
+      return Boolean(m);
+    },
+
+    /**
+     * Deletes a message, as its deletion arriving from the platform would; one not here yet
+     * arrives deleted. Whether it was here.
+     */
+    remove(key, id, at = new Date().toISOString()) {
+      gone.set(`${key}|${id}`, at);
+      const entry = threads.get(key);
+      const m = entry && entry.messages.find((x) => x.id === id);
+      if (m) {
+        put(entry, { ...m, reactions: [] });
       }
       return Boolean(m);
     },

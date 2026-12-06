@@ -40,13 +40,20 @@ const PLATFORM = {
   slack: 'Slack', teams: 'Teams', discord: 'Discord', portal: 'Portal',
 };
 
-/** messageHref and messageActions, in the view `team` (none: Personal), at `search`. */
-function links({ team = 'ops', search = '' } = {}) {
+/**
+ * messageHref and messageActions, in the view `team` (none: Personal), at `search`; `mine` are
+ * the messages you may change, `deleting` those being deleted, `deleted` gets what is deleted.
+ */
+function links({
+  team = 'ops', search = '', mine = [], deleting = [], deleted = [],
+} = {}) {
   return piece('/**\n * The inbox\'s address of message `m`', '/** The ⋮ the menu is open from', 'messageHref, messageActions', {
-    state: { team },
+    state: { team, deleting: new Map(deleting.map((id) => [id, {}])) },
     personal: () => !team,
     location: { origin: 'https://inbox.example', pathname: '/inbox', search },
     PLATFORM,
+    canEdit: (m) => mine.includes(m.id),
+    deleteOwn: (id) => deleted.push(id),
   });
 }
 
@@ -65,6 +72,17 @@ describe('a message\'s links', () => {
     assert.equal(messageActions(discord)[0].label, 'Copy Discord URL');
     // Without one, the inbox's only.
     assert.deepEqual(messageActions({ ...slack, permalink: null }).map((a) => a.label), ['Copy Opspile URL']);
+  });
+
+  it('deletes your own message from it, once: not while it is being deleted', () => {
+    const deleted = [];
+    const acts = links({ mine: ['100.2'], deleted }).messageActions(slack);
+    assert.deepEqual(acts.map((a) => a.label), ['Copy Slack URL', 'Copy Opspile URL', 'Delete message']);
+    acts[2].run();
+    assert.deepEqual(deleted, [`${slack.thread}|100.2`]);
+    const going = links({ mine: ['100.2'], deleting: [`${slack.thread}|100.2`] });
+    assert.equal(going.messageActions(slack).length, 2);
+    assert.equal(links().messageActions(slack).length, 2);
   });
 
   it('links the inbox to the message\'s thread at the message, in the view on screen, and no more', () => {
