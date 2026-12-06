@@ -1052,7 +1052,9 @@ in the request's decision log, and the asking one of the asker's (docs/STATE-MAC
 Channel names and authors are not in the events, so the normalizer looks them up
 (`conversations.info` and `users.info` on Slack, Graph on Teams) and caches them in D1 for a
 day. These are its only platform calls. Files only move forward to a newer version, and a
-tombstone is final, so a replay of pile 1 in any order rebuilds the same pile 2. A rule
+tombstone is final, so a replay of pile 1 in any order rebuilds the same pile 2. Jobs of one
+message run at once, so a file is written only over the object that was read for it (R2's
+conditional put; read and merged again otherwise). A rule
 changed in D1 by hand needs pile 2 emptied and replayed; one changed in the admin UI re-files
 the channels it moves (below).
 

@@ -402,7 +402,9 @@ describe('the customer portal: a channel', () => {
     assert.equal((await call(env, ADA, 'POST', '/api/edit', { channel, id: reply.body.id, text: 'Thanks a lot.' })).status, 200);
     assert.equal((await call(env, BO, 'POST', '/api/delete', { channel, id: reply.body.id })).status, 403);
     assert.equal((await call(env, BO, 'POST', '/api/delete', { channel, id: nested.body.id })).status, 200);
-    assert.equal((await call(env, BO, 'POST', '/api/delete', { channel, id: nested.body.id })).status, 404);
+    // Deleted already is what a deletion asked again (an undo whose answer was lost) wants.
+    assert.equal((await call(env, BO, 'POST', '/api/delete', { channel, id: nested.body.id })).status, 200);
+    assert.equal((await call(env, ADA, 'POST', '/api/delete', { channel, id: nested.body.id })).status, 403);
     thread = (await call(env, ADA, 'GET', `/api/thread?channel=${channel}&thread=${welcome.id}`)).body.thread;
     assert.deepEqual(thread.messages.map((m) => [m.body, m.deleted, Boolean(m.editedAt)]), [
       ['Welcome!\nAsk us anything.', false, false], ['Thanks a lot.', false, true], ['', true, false],
@@ -420,6 +422,9 @@ describe('the customer portal: a channel', () => {
       domain: 'customer.example', channel, id: reply.body.id, author: STAFF,
     })).status, 403);
     const anything = thread.messages.at(-1).id;
+    assert.equal((await platform.remove(env, {
+      domain: 'customer.example', channel, id: anything, author: STAFF,
+    })).ok, true);
     assert.equal((await platform.remove(env, {
       domain: 'customer.example', channel, id: anything, author: STAFF,
     })).ok, true);

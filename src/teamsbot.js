@@ -207,7 +207,8 @@ export async function deleteInTeams(env, t, id) {
       method: 'DELETE',
       headers: { authorization: `Bearer ${await botToken(env)}` },
     });
-    if (!res.ok) {
+    // Gone already (a deletion asked again) is what was asked for.
+    if (!res.ok && res.status !== 404) {
       const data = await res.json().catch(() => ({}));
       return { error: `Teams: ${res.status} ${(data.error && data.error.code) || ''}`.trim() };
     }

@@ -514,6 +514,9 @@ describe('deleting sent messages', () => {
     assert.equal(soft[0].init.method, 'POST');
     assert.equal(soft[0].init.headers.authorization, 'Bearer ms-ada');
     assert.match(soft[1].u, /\/messages\/5\/softDelete$/);
+    // Deleted already: a deletion asked again is told it is gone.
+    answer = (u) => (u.endsWith('/softDelete') ? Response.json({ error: { code: 'NotFound' } }, { status: 404 }) : null);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '6' })).status, 200);
     answer = (u) => (u.endsWith('/softDelete') ? Response.json({ error: { code: 'Forbidden' } }, { status: 403 }) : null);
     const refused = await deleting(e, ADA, { thread: TEAMS, id: '6' });
     assert.equal(refused.status, 502);
@@ -543,6 +546,13 @@ describe('deleting sent messages', () => {
     assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '7' })).status, 200);
     const gone = calls.find((c) => c.init.method === 'DELETE' && c.u.includes('/v3/conversations/'));
     assert.match(gone.u, /\/v3\/conversations\/19%3Ac%3Bmessageid%3D5\/activities\/7$/);
+    answer = (u, init) => (init.method === 'DELETE' && u.includes('/v3/conversations/')
+      ? new Response(null, { status: 404 }) : null);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '7' })).status, 200);
+    answer = (u, init) => (init.method === 'DELETE' && u.includes('/v3/conversations/')
+      ? new Response(null, { status: 403 }) : null);
+    assert.equal((await deleting(e, ADA, { thread: TEAMS, id: '7' })).status, 502);
+    answer = null;
 
     // Discord: found first, in the conversation's thread, then deleted there.
     app('discord', G, '200000000000000002', '300000000000000009', DISCORD);

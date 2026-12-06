@@ -230,7 +230,8 @@ async function deleteAsUser(env, me, t, id, authorKey) {
     method: 'POST',
     headers: { authorization: `Bearer ${tok.token}` },
   });
-  return res.ok ? { ok: true } : graphRefused(res);
+  // Gone already (a deletion asked again) is what was asked for.
+  return res.ok || res.status === 404 ? { ok: true } : graphRefused(res);
 }
 
 /**

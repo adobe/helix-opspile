@@ -36,7 +36,11 @@ that whoever comes second finds out instead of overwriting.
 
 **Message file.** absent → live → edited → tombstone. `merge` in `src/channels.js`: a file only moves
 to a newer `version` (or, at the same version, to what a higher `FORMAT` writes differently: its
-body or `dropped`), and a tombstone is final, so a replay in any order comes out the same. What makes
+body or `dropped`), and a tombstone is final, so a replay in any order comes out the same. Jobs of
+one message run at once (its post and, seconds later, its deletion by Undo), so `writeMessage` puts
+only over the object it read (its etag, or none there) and, when another write came first, reads
+and merges again, five times at most; a blind put let a post that read before the deletion wrote
+put the live message back over its tombstone. What makes
 one is the platform's deletion event (Slack `message_deleted`, a Discord deletion the poller found,
 a portal message's `deletedAt`) or, on Teams, a fetched copy with `deletedDateTime` or the `deleted`
 change notification itself, since Graph answers 404 for a deleted channel message. A message restored
@@ -654,7 +658,7 @@ taken back for ten seconds (`UNDO_MS`, the "Sent." toast's Undo, `takeBack`): se
 undone, which deletes it as it was sent (Message delete, below), takes it out of `state.sending` and
 puts its text and files back in the thread's reply box. It is a step after the send, on a message
 the platform named: no key, claim or retry changes. Its model is
-[ReplySend.tla](models/ReplySend.tla).
+[ReplySend.tla](models/ReplySend.tla); the Undo's is [MessageDelete.tla](models/MessageDelete.tla).
 
 **Reaction made here.** asked → taken → settled, or refused (`state.reacting`, `ui/inbox.js`). It
 shows on the message at once. It goes once the thread's reactions agree after the platform took it,
@@ -708,9 +712,20 @@ message's ⋮ (Delete message, after a confirmation), the "Sent." toast's Undo a
 `delete_message` all take it. The overlay ends when the thread has the message deleted, or after
 five minutes. Nothing is written to the piles: the platform's deletion comes back through ingestion,
 and a tombstone is final (Message file, above), so a deletion that arrives before the message's own
-event still wins. A delete is idempotent (a message already gone answers `ok`), so asking again
-after a lost answer is safe, and it needs no key. Before the message is back, one's own post is
+event still wins. A delete is idempotent (a message already gone answers `ok`: the portal's
+`remove`, Graph's and the Bot Connector's 404), so asking again after a lost answer is safe, and it
+needs no key. Before the message is back, one's own post is
 known by its answer in `post_keys` (a day).
+
+The Undo of a sent reply is sent → undoing → gone with its text back in the box, or sent again
+when refused (`takeBack`). `undoing` is kept on the reply, in localStorage too: the thread does not
+settle it when its message arrives (`sendingStays`; its bubble hides once the message is there),
+another tab follows it, and the next page asks again for one its page left (`restoreSending`).
+Without an answer, or with a 5xx, it asks again (`deleteSent`, three times, 1.5 s and then 3 s
+later); with none still, the text goes back all the same and the toast says it may not be deleted.
+The new thread's Undo (`unpost`) asks the same way, but is not kept. The page's and the jobs' steps
+in any order are [MessageDelete.tla](models/MessageDelete.tla): the text is never lost, the
+tombstone stays, and an Undo ends.
 
 ## Agents
 

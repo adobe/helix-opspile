@@ -817,14 +817,21 @@ export async function editMessage(env, channel, user, { id, text }, now = Date.n
   return { ok: true, id: m.id, root: m.root };
 }
 
-/** Deletes one's own message: it stays as a tombstone, without its text and its files. */
+/**
+ * Deletes one's own message: it stays as a tombstone, without its text and its files. A message
+ * deleted already answers as the deletion did, so that a deletion asked again (an undo whose
+ * answer was lost) is told it is gone.
+ */
 export async function deleteMessage(env, channel, user, { id }, now = Date.now()) {
   const found = await messageOf(env, channel, id);
-  if (!found || found.m.deleted_at) {
+  if (!found) {
     return { error: 'no such message', status: 404 };
   }
   if (found.m.author !== user.id) {
     return { error: 'only its author deletes a message', status: 403 };
+  }
+  if (found.m.deleted_at) {
+    return { ok: true, id: found.m.id, root: found.m.root };
   }
   const m = {
     ...found.m, body: '', deleted_at: iso(now), rev: found.m.rev + 1, mentions: null,
