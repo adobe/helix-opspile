@@ -784,6 +784,62 @@ describe('processKey', () => {
     });
   });
 
+  it('takes no Teams notice naming an admin account linked to someone for a mention of them', async () => {
+    const CH = '19:n@thread.tacv2';
+    const day = `teams/TN/G1/${CH}/2026/10/21`;
+    const base = (id) => ({
+      id,
+      createdDateTime: new Date(Number(id)).toISOString(),
+      lastModifiedDateTime: new Date(Number(id)).toISOString(),
+      channelIdentity: { teamId: 'G1', channelId: CH },
+    });
+    const added = (id, members) => ({
+      ...base(id),
+      messageType: 'systemEventMessage',
+      body: { contentType: 'html', content: '<systemEventMessage/>' },
+      eventDetail: {
+        '@odata.type': '#microsoft.graph.membersAddedEventMessageDetail',
+        members: members.map((m) => ({ id: m, displayName: null, userIdentityType: 'aadUser' })),
+        initiator: { application: { id: 'app-1', displayName: null } },
+      },
+    });
+    const admin = `${day}/1792584000000-1792584000000.json`;
+    const both = `${day}/1792584060000-1792584060000.json`;
+    const at = `${day}/1792584120000-1792584120000.json`;
+    const e = env({
+      [admin]: added('1792584000000', ['u-admin']),
+      [both]: added('1792584060000', ['u-admin', 'u-ada']),
+      [at]: {
+        ...base('1792584120000'),
+        messageType: 'message',
+        from: { application: { displayName: 'Alerts' } },
+        body: { contentType: 'html', content: '<p><at id="0">AS</at> made up</p>' },
+        mentions: [{
+          id: 0, mentionText: 'AS', mentioned: { user: { id: 'u-admin', userIdentityType: 'aadUser' } },
+        }],
+      },
+    });
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id, fetched_at)
+      VALUES ('teams', 'TN', '${CH}', 'aem-acme', 'G1', '2099-01-01T00:00:00Z')`);
+    e.DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, person, staff,
+        linked_at, fetched_at)
+      VALUES ('teams', 'TN', 'u-admin', 'person', 'AS', 7, 1, '2026-10-01T00:00:00Z', '2099-01-01T00:00:00Z'),
+        ('teams', 'TN', 'u-ada', 'person', 'ada', 7, 0, NULL, '2099-01-01T00:00:00Z')`);
+    const mentions = () => e.DB.rows('SELECT message, via FROM mentions WHERE person = 7 ORDER BY message')
+      .map((r) => [r.message.split(':').pop(), r.via]);
+
+    await processKey(e, admin);
+    // It shows as Ada, but adding her admin account mentions nobody.
+    assert.deepEqual(e.DB.rows('SELECT preview FROM messages').map((r) => r.preview), [
+      'Someone added Ada Staff.',
+    ]);
+    assert.deepEqual(mentions(), []);
+    // Her own account added is a mention, and so is her admin account mentioned in a message.
+    await processKey(e, both);
+    await processKey(e, at);
+    assert.deepEqual(mentions(), [['1792584060000', 'name'], ['1792584120000', 'id']]);
+  });
+
   it('indexes the thread and moves a reactor\'s watermark', async () => {
     const root = 'slack/E1/C1/2026/10/21/1.1-a.json';
     const react = 'slack/E1/C1/2026/10/21/1.4-r.json';
