@@ -3634,7 +3634,7 @@ function renderUnassigned(v) {
     const where = `<div class="sub">${esc(platform(c))}, <span class="mono">${esc(c.channelId)}</span></div>`;
     if (c.left) {
       const again = c.again ? ` <button class="link" data-again="${esc(c.channelId)}" title="Queue its threads' move again, should its job be lost"${off(`assign:org:${c.channelId}:${c.left.org}`)}>Re-file again</button>` : '';
-      return `<tr class="left"><td>${channelName(c)}${where}</td><td colspan="4" class="sub">Filed under ${esc(orgLabel(c.left.org))}. Threads are being re-filed.${again}</td></tr>`;
+      return `<tr class="left"><td>${channelName(c)}${where}</td><td colspan="4" class="sub">Filed under ${esc(orgLabel(c.left.org))}. Threads are being re-filed${c.requeued ? ', queued again' : ''}.${again}</td></tr>`;
     }
     const sug = v.suggestions[c.channelId] || { orgs: [], fresh: null };
     const key = (slug) => `assign:org:${c.channelId}:${slug}`;
@@ -3660,19 +3660,28 @@ function renderUnassigned(v) {
     b.onclick = () => orgMenu(b, v, find(b.dataset.pick));
   }
   for (const b of $('unassignedTable').querySelectorAll('[data-again]')) {
-    b.onclick = () => refileAgain(b, v.channels.find((c) => c.channelId === b.dataset.again && c.left));
+    b.onclick = () => refileAgain(v, b, v.channels.find((c) => c.channelId === b.dataset.again && c.left));
   }
 }
 
 /**
- * Queues the move of channel `c`, being re-filed, again: its assignment saved again. The row stays
- * as it is, and so do the counts, which its job changes once its threads move.
+ * Queues the move of channel `c`, being re-filed, again: its assignment saved again. The counts
+ * stay as they are, which its job changes once its threads move. Once per load of the page: every
+ * rule change re-plans each channel not moved yet, so a click more would queue them all again.
  */
-function refileAgain(b, c) {
+function refileAgain(v, b, c) {
   if (!c) return null;
-  return hold(b, `assign:org:${c.channelId}:${c.left.org}`, () => ruleChange('POST', '/api/admin/assign', {
-    target: 'org', value: c.left.org, channelId: c.channelId, source: c.source,
-  }, `${plainName(c)} → ${orgLabel(c.left.org)}`));
+  return hold(b, `assign:org:${c.channelId}:${c.left.org}`, async () => {
+    const res = await ruleChange('POST', '/api/admin/assign', {
+      target: 'org', value: c.left.org, channelId: c.channelId, source: c.source,
+    }, `${plainName(c)} → ${orgLabel(c.left.org)}`);
+    if (res) {
+      c.again = false;
+      c.requeued = true;
+      renderUnassigned(v);
+    }
+    return res;
+  });
 }
 
 /** Assigns channel `c` of the unassigned ones to org `slug` by hand. */
