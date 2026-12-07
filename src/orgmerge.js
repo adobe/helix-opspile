@@ -37,10 +37,10 @@ import { iconImage, isKbIcon } from './orgicon.js';
  * named `workfront-acmeco` and one named `aem-acme`. The admin pages list the pairs of orgs that
  * may be one, likeliest first:
  *
- * - candidates, from what the inbox knows of each org: their names and slugs (one the same as,
- *   or the start of, or close to the other's), their icons, their people's usual mail domains,
- *   a Slack Connect team or a Teams team their channels share, and the people outside Adobe in
- *   channels of both (`signalsOf`);
+ * - candidates, of two orgs of one type, from what the inbox knows of each: their names and
+ *   slugs (one the same as, or the start of, or close to the other's), their icons, their people's
+ *   usual mail domains, a Slack Connect team or a Teams team their channels share, and the people
+ *   outside Adobe in channels of both (`signalsOf`);
  * - Clef, asked about each candidate with what it is shown of both orgs: whether the two are one
  *   company (`askPair`). Its answers are kept (`org_pairs`), and asked again once what it would
  *   be shown changed.
@@ -395,11 +395,15 @@ function spreads(orgs) {
   return { places, domains };
 }
 
+/** An org's type, as the duplicate search compares it: `customer` when it has none. */
+const typeOf = (o) => o.type || 'customer';
+
 /**
  * The pairs of orgs whose signals add up to `CANDIDATE`, strongest first, at most
- * `MAX_CANDIDATES`: `[{ a, b, signals, score }]`, `a` before `b`. Orgs of two types (a customer
- * and its partner, vendor, or Adobe) share people, mail domains and Slack Connect teams because
- * one works for the other: only alike names make them a candidate. A public org is none.
+ * `MAX_CANDIDATES`: `[{ a, b, signals, score }]`, `a` before `b`. Only orgs of one type are: a
+ * customer and a partner, vendor, or Adobe are two companies, whose names, people, mail domains
+ * and Slack Connect teams meet because one works for the other (src/orgpartners.js): a partner
+ * `agency` and its customer `agency-acme` (`<partner>-<customer>`). A public org is none.
  */
 export function candidates({ orgs, members }) {
   const spread = spreads(orgs);
@@ -410,11 +414,10 @@ export function candidates({ orgs, members }) {
   const out = [];
   for (let i = 0; i < list.length; i += 1) {
     for (let j = i + 1; j < list.length; j += 1) {
-      const signals = signalsOf(list[i], list[j], { ...spread, members });
+      const signals = typeOf(list[i]) === typeOf(list[j])
+        ? signalsOf(list[i], list[j], { ...spread, members }) : [];
       const score = scoreOf(signals);
-      const named = (list[i].type || 'customer') === (list[j].type || 'customer')
-        || signals.some((s) => s.kind === 'name');
-      if (score >= CANDIDATE && named) {
+      if (score >= CANDIDATE) {
         out.push({
           a: list[i].slug, b: list[j].slug, signals, score,
         });
@@ -854,12 +857,15 @@ export async function orgDuplicates(env, me, { pair = '', fresh = false } = {}) 
  * customers `me` sees (every org, for the admin team). The Customers sidebar has its Review entry
  * from its first paint by it (`review` of GET /api/admin/orgs, ui/review.js): an estimate, as the
  * kept verdicts may be of pairs that are no candidates any more; the list itself is
- * `orgDuplicates`.
+ * `orgDuplicates`. A verdict on two orgs of two types (`candidates`) is none.
  */
 export async function likelyPairCount(env, me) {
   const admin = isAdmin(me);
   const [likely, asked, merges, owned] = await Promise.all([
-    rows(env, 'SELECT a, b FROM org_pairs WHERE p >= ?1 AND dismissed_at IS NULL', LIKELY),
+    rows(env, `SELECT p.a, p.b FROM org_pairs p
+      LEFT JOIN orgs x ON x.slug = p.a LEFT JOIN orgs y ON y.slug = p.b
+      WHERE p.p >= ?1 AND p.dismissed_at IS NULL
+        AND COALESCE(x.type, 'customer') = COALESCE(y.type, 'customer')`, LIKELY),
     rows(env, 'SELECT slug AS a, into_slug AS b FROM org_merge_requests WHERE status = \'open\''),
     rows(env, 'SELECT slug FROM org_merges'),
     admin ? null : ownedCustomers(env, (me.teams || []).map((t) => t.slug)),
