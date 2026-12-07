@@ -45,6 +45,11 @@ import { resolveTech, techMoves } from './catalog.js';
  */
 
 const MAX_MESSAGE = 200;
+/**
+ * The entries (files and folders) the editor lists: more than an agent's listing, so that a
+ * large knowledge base shows whole in its tree (ui/agent.js), which folds what is not open.
+ */
+const MAX_EDITOR_LIST = 2000;
 
 async function knownRepo(env, repo) {
   if (!repo) {
@@ -233,7 +238,7 @@ export async function countEntries(env, { limit = 60, parallel = 6 } = {}) {
 
 /** GET /api/kb/files?repo=: every file, and whether `systemprompt.md` exists. */
 async function files(env, repo) {
-  const res = await listFiles(env, repo, '', { recursive: true });
+  const res = await listFiles(env, repo, '', { recursive: true, limit: MAX_EDITOR_LIST });
   if (res.error) {
     return json({ error: res.error }, 404);
   }

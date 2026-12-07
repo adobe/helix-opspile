@@ -1660,7 +1660,15 @@ the save, and asks only when it could not be made, once however many ways out we
 `ui/agent.js`). Kept by blob hash, so a text is never stale for its hash; the listing (`state.files`)
 says which hash a path has, and is the watermark: a save relists (unless another save started while
 it was read), and so does showing the tab again after `RELIST_MS`. A failed batch leaves its hashes
-not here, and opening one reads it by its path.
+not here, and opening one reads it by its path. What it reads ahead is a queue (`prefetching`): the
+files the tree shows first, then the folded ones, at most `PREFETCH_MAX`; a listing or a folder
+opened puts the queue in order again, and the lanes already reading take from the new one.
+
+**Knowledge-base folders.** new (every folder open, up to `FOLD_OVER` files; else none) → kept
+(`folds()` in `ui/agent.js`, sessionStorage per knowledge base). Folding, Collapse or Expand all,
+or a file opening in a folded folder (`reveal`, once per path) keeps the open ones, for the tab;
+until then a new listing's folders open too. The filter opens every folder it finds a file in and
+keeps nothing.
 
 **Review row.** absent, or there → counted (`state.reviewHas`, `reviewCounts` in `ui/admin.js`,
 `ui/review.js`). Whether a list of Teams or Customers has its Review row is decided once, at its

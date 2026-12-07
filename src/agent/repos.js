@@ -226,8 +226,8 @@ async function walk(repo, tree, prefix, { recursive, limit }) {
   return { entries: out, truncated: queue.length > 0 || out.length >= limit };
 }
 
-/** Lists a directory (or the whole tree below it). */
-export async function listFiles(env, artifact, path, { recursive = false } = {}) {
+/** Lists a directory (or the whole tree below it), at most `limit` entries, files and folders. */
+export async function listFiles(env, artifact, path, { recursive = false, limit = MAX_LIST } = {}) {
   return withRepo(env, artifact, async (repo) => {
     const head = await headOf(repo);
     if (!head) {
@@ -240,7 +240,7 @@ export async function listFiles(env, artifact, path, { recursive = false } = {})
     if (at.type !== 'tree') {
       return { entries: [{ path: cleanPath(path), type: at.type, hash: at.hash }] };
     }
-    const listed = await walk(repo, at.hash, cleanPath(path), { recursive, limit: MAX_LIST });
+    const listed = await walk(repo, at.hash, cleanPath(path), { recursive, limit });
     return { commit: head.hash, ...listed };
   });
 }
