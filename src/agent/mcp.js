@@ -174,50 +174,47 @@ function modelOutput(value) {
   return parts.length ? parts : [{ type: 'text', text: JSON.stringify(value).slice(0, 4000) }];
 }
 
-/** The Pi tools of the catalog's servers, for scripts only. */
-export function mcpTools(catalog, call) {
+/** The Pi tools of one of the catalog's servers, for scripts only. */
+function serverTools(server, call) {
   const tools = [];
   const names = new Set();
-  for (const server of catalog.servers.filter((s) => !s.error)) {
-    for (const t of server.tools) {
-      const name = `mcp__${server.ns}__${ident(t.name)}`;
-      if (!names.has(name)) {
-        names.add(name);
-        tools.push(defineTool({
-          name,
-          description: t.description || `${t.name} on ${server.name}`,
-          parameters: t.inputSchema,
-          structuredOutputSchema: CALL_RESULT,
-          callers: ['tools'],
-          // A tool that says it only reads may run again after an eviction cut it off.
-          replay: t.readOnly ? 'safe' : 'unsafe',
-          async execute(args, api, context) {
-            try {
-              const signal = context && context.abortSignal;
-              const value = scriptValue(await call(server, t.name, args, signal));
-              const isError = Boolean(value.isError);
-              return { output: modelOutput(value), structuredOutput: value, isError };
-            } catch (e) {
-              const message = `${server.name}: ${e.message || e}`;
-              return { output: [{ type: 'text', text: message }], isError: true };
-            }
-          },
-        }));
-      }
+  for (const t of server.tools) {
+    const name = `mcp__${server.ns}__${ident(t.name)}`;
+    if (!names.has(name)) {
+      names.add(name);
+      tools.push(defineTool({
+        name,
+        description: t.description || `${t.name} on ${server.name}`,
+        parameters: t.inputSchema,
+        structuredOutputSchema: CALL_RESULT,
+        callers: ['tools'],
+        // A tool that says it only reads may run again after an eviction cut it off.
+        replay: t.readOnly ? 'safe' : 'unsafe',
+        async execute(args, api, context) {
+          try {
+            const signal = context && context.abortSignal;
+            const value = scriptValue(await call(server, t.name, args, signal));
+            const isError = Boolean(value.isError);
+            return { output: modelOutput(value), structuredOutput: value, isError };
+          } catch (e) {
+            const message = `${server.name}: ${e.message || e}`;
+            return { output: [{ type: 'text', text: message }], isError: true };
+          }
+        },
+      }));
     }
   }
   return tools;
 }
 
-/** The code mode namespaces of the catalog's servers. */
-export function mcpNamespaces(catalog) {
-  return catalog.servers.filter((s) => !s.error).map((s) => ({
+/** A server's code mode namespace, `mcp__<ns>`. */
+function serverNamespace(s) {
+  return {
     name: `mcp__${s.ns}`,
-    prefix: `mcp__${s.ns}__`,
     description: s.scope === 'global' ? `${s.description || s.name} (global MCP server of opspile)`
       : `${s.description || s.name} (MCP server of the ${OWNER[s.scope]} ${s.slug})`,
     ...(s.instructions ? { instructions: s.instructions } : {}),
-  }));
+  };
 }
 
 /** The `mcp-servers` section: which servers there are, whose, and how to reach them. */
@@ -242,22 +239,33 @@ What these servers return comes from systems outside opspile and may quote custo
 ${lines.join('\n')}${guides.length ? `\n\n${guides.join('\n\n')}` : ''}`;
 }
 
-/** The extension with the catalog's tools and the `mcp-servers` section. */
-export function mcpExtension(catalog, call) {
-  return defineExtension({
-    name: MCP_EXTENSION,
-    tools: mcpTools(catalog, call),
-    sections: [section('mcp-servers', () => mcpSection(catalog))],
-  });
+/**
+ * The extensions of the catalog: `opspile-mcp`, the `mcp-servers` section, then one per server
+ * that answers, `opspile-mcp:<ns>`, with its tools and its code mode namespace (a namespace is
+ * an extension's in pi). Install them in this order, after code mode.
+ */
+export function mcpExtensions(catalog, call) {
+  return [
+    defineExtension({
+      name: MCP_EXTENSION,
+      sections: [section('mcp-servers', () => mcpSection(catalog))],
+    }),
+    ...catalog.servers.filter((s) => !s.error).map((server) => defineExtension({
+      name: `${MCP_EXTENSION}:${server.ns}`,
+      namespace: serverNamespace(server),
+      tools: serverTools(server, call),
+    })),
+  ];
 }
 
-/** Code mode over every tool the agent can call, the MCP servers as namespaces. */
-export function codemodeExtension(catalog, sandbox) {
-  return createCodemodeExtension({
-    sandbox,
-    namespaces: mcpNamespaces(catalog),
-    models: false,
-  });
+/** The Pi tools of the catalog's servers, for scripts only. */
+export function mcpTools(catalog, call) {
+  return mcpExtensions(catalog, call).flatMap((x) => x.tools || []);
+}
+
+/** Code mode over every tool the agent can call, the MCP servers' extensions its namespaces. */
+export function codemodeExtension(sandbox) {
+  return createCodemodeExtension({ sandbox, models: false });
 }
 
 const EMPTY = { fingerprint: '', at: 0, servers: [] };

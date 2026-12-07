@@ -20,7 +20,7 @@ import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durable';
 import {
-  AgentMcp, CATALOG_TTL_MS, codemodeExtension, MAX_CALLS, mcpExtension, mcpSection,
+  AgentMcp, CATALOG_TTL_MS, codemodeExtension, MAX_CALLS, mcpExtensions, mcpSection, mcpTools,
   withNamespaces,
 } from '../src/agent/mcp.js';
 import { api } from '../src/api.js';
@@ -256,8 +256,8 @@ describe('MCP servers in thread agents', () => {
     const models = createModels();
     models.setProvider(faux.provider);
     const registry = createRegistry();
-    registry.install(codemodeExtension(catalog, sandbox));
-    registry.install(mcpExtension(catalog, (...args) => mcp.call(...args)));
+    registry.install(codemodeExtension(sandbox));
+    mcpExtensions(catalog, (...args) => mcp.call(...args)).forEach((x) => registry.install(x));
     const ctx = BACKGROUND_CONTEXT;
     const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
     const root = await harness.root(ctx, { agent: { model: { provider: 'faux', modelId: 'faux-model' } } });
@@ -308,7 +308,7 @@ describe('MCP servers in thread agents', () => {
     const storage = memoryStorage();
     const mcp = new AgentMcp(e, storage);
     const { catalog } = await mcp.refresh({ team: 'helix', org: 'acme' });
-    const [tool] = mcpExtension(catalog, (...args) => mcp.call(...args)).tools;
+    const [tool] = mcpTools(catalog, (...args) => mcp.call(...args));
     await tool.execute({ query: 'robots' }, {}, {});
     await tool.execute({ query: 'x'.repeat(2000) }, {}, {});
     const [first, second] = await mcp.calls();
@@ -329,7 +329,7 @@ describe('MCP servers in thread agents', () => {
     const { catalog } = await mcp.refresh({ team: 'helix', org: 'acme' });
     // The credentials stop working: the call fails, the script sees the error.
     e.DB.sqlite.prepare("UPDATE mcp_servers SET headers = NULL WHERE name = 'docs' AND scope = 'team'").run();
-    const [tool] = mcpExtension(catalog, (...args) => mcp.call(...args)).tools;
+    const [tool] = mcpTools(catalog, (...args) => mcp.call(...args));
     const res = await quiet(() => tool.execute({ query: 'x' }, {}, {}));
     assert.equal(res.isError, true);
     assert.match(res.output[0].text, /^docs: /);

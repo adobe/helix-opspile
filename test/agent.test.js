@@ -44,7 +44,7 @@ import { maySee, mayWork } from '../src/shares.js';
 import { keepSidebarAnswer } from '../src/sidebar.js';
 import { channelThreads, resolveAnyThread, resolveThread } from '../src/agent/history.js';
 import { mentionedOutside } from '../src/agent/members.js';
-import { codemodeExtension, mcpExtension } from '../src/agent/mcp.js';
+import { codemodeExtension, mcpExtensions } from '../src/agent/mcp.js';
 import {
   agentPerson, agentToolsExtension, kbChatExtension, opspileExtension, staffExtension,
 } from '../src/agent/tools.js';
@@ -804,7 +804,7 @@ describe('thread agents', () => {
     // What pi-ai knows about the model carries over: it only thinks adaptively.
     assert.equal(model.compat.forceAdaptiveThinking, true);
     assert.equal(catalogEntry('global.anthropic.claude-opus-5-5').id, 'claude-opus-5-5');
-    assert.equal(catalogEntry('anthropic.claude-sonnet-4-5-20250929-v1:0').id, 'claude-sonnet-4-5-20250929');
+    assert.equal(catalogEntry('anthropic.claude-haiku-4-5-20251001-v1:0').id, 'claude-haiku-4-5-20251001');
     assert.equal(catalogEntry('anthropic.made-up'), null);
     assert.equal(agentModel({ ...e, AGENT_MODEL: 'anthropic.made-up' }).contextWindow, 200000);
 
@@ -948,8 +948,8 @@ describe('thread agents', () => {
     const sandbox = new CodemodeSandbox();
     const catalog = { fingerprint: '', at: 0, servers: [] };
     registry.install(opspileExtension(agent));
-    registry.install(codemodeExtension(catalog, sandbox));
-    registry.install(mcpExtension(catalog, () => null));
+    registry.install(codemodeExtension(sandbox));
+    mcpExtensions(catalog, () => null).forEach((x) => registry.install(x));
     registry.install(staffExtension(agent));
     after(() => sandbox.close());
     const ctx = BACKGROUND_CONTEXT;
@@ -1916,7 +1916,7 @@ describe('seeds with a chosen knowledge base', () => {
       pinned: (session) => seedPin(agent, session),
       dreamOf: (session) => dreamOf(agent, session),
     }));
-    registry.install(codemodeExtension({ fingerprint: '', at: 0, servers: [] }, sandbox));
+    registry.install(codemodeExtension(sandbox));
     harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
     await harness.root(context, { agent: { model } });
     const results = [];

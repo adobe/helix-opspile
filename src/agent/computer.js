@@ -118,6 +118,7 @@ export function computerEnv(workspace, { id = 'computer' } = {}) {
     appendFile: unsupported,
     truncateFile: unsupported,
     flushFile: unsupported,
+    flushDir: unsupported,
     renameFile: unsupported,
     fileInfo: unsupported,
     listDir: unsupported,
