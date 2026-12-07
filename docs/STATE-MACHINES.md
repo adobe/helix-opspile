@@ -1014,8 +1014,9 @@ answer is the bot's replies once unchanged for ten seconds, and the deadline end
 what there is (partial) or nothing (silent). What a call did not wait for is in Slack, not here:
 `read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
 written after the post, its `asks` counted up on each follow-up; one whose write failed is still
-in Slack but cannot be followed up in. No model: one post per call, and the waiting is the
-harness's, whose parks are its own model's.
+in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
+asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder
+settles nothing), and no park past the deadline.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
