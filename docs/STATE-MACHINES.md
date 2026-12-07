@@ -1133,13 +1133,22 @@ is asked about again; one deleted is never asked about, and its entry stays. A p
 not sure of is asked about again with the next delivery.
 
 **Idle compaction.** none → armed → compacted, or skipped (`compact-idle` in the agent's storage,
-`src/agent/idlecompact.js`; the compaction experiment's `idle` arm only). Every turn that ends
-cancels the wait and arms a new one 65 minutes out, the schedule's payload naming the token kept
-with it, so an older schedule finds another token and does nothing. Due, the key is deleted before
-anything else, so it compacts at most once per idle stretch; then it skips an agent out of the arm
-or with work pending (that work's end arms it again) and a context under 100k tokens. The summary is
-pi-durable's, placed at once: the transcript (`harness.messages()`, the trace) starts at it after,
-and older entries stay in pi's storage.
+`src/agent/idlecompact.js`, and the session doc `pi-durable-extras.compact-on-idle` in pi's storage;
+thread agents only). Every turn that ends asks pi-durable-extras' `arm` when the thread's
+conversation is due: 65 minutes after its newest model message (a compaction is not one), or after
+the claim of a stretch already handled. The schedule (`{ token: due }`) replaces the kept one,
+unless that one is for the same time or later (due times only move on: an earlier one was read
+before a later message). Due, a schedule whose token is not the kept one's does nothing; else the
+key is deleted before anything else, then it skips an agent out of `compacting`, or with the
+thread's work pending (that work's end arms it again; a seed's session's work is not the thread's),
+and asks `fire`, which claims the quiet stretch in pi's commit, once: a message since makes it early
+(armed again for the new due), a stretch claimed before is the end, and the first claim skips a
+thread busy in pi's live doc or under 100k tokens, or compacts. The summary is pi-durable's, placed
+at once (at the next turn boundary, if a turn started meanwhile): the transcript
+(`harness.messages()`, the trace) starts at it after, and older entries stay in pi's storage. A
+restart half way loses that stretch's compaction, until the next turn's end. The key and schedule
+of the code before (no `due`) fire as one of these. Modelled in
+[IdleCompact](models/IdleCompact.tla).
 
 **Arm model unusable.** usable → unusable for ten minutes → usable (`unusable` in
 `src/agent/model.js`, per isolate). A request the arm's model refuses before any answer (`unusableModel`)
