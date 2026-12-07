@@ -2614,9 +2614,12 @@ team to answer it can, from the inbox, before they posted there; the channel doe
 their personal view for it, which would then hold every channel they sit in, and nor does it into
 the channels they may start a thread in (`GET /api/channels`). On Teams the team's notice that
 someone was added changes `channel_members` within seconds (`src/membernotices.js`;
-docs/STATE-MACHINES.md, "Channel member list"), not at the next listing; on Slack, joining posts a
-`channel_join`, which mentions them. Where the inbox posts for them (the customer portal, the app),
-it is `mayPost`, which takes neither a follow nor the platform's list.
+docs/STATE-MACHINES.md, "Channel member list"), not at the next listing; in a team none of whose
+standard channels was ever listed, which has no rows for it to change, it lists the team's members
+at once instead, in a `{ members }` queue job (`listNoticedTeam` in `src/suggest.js`): the cron
+lists only the admin team's channels, and a mention or an agent may never list the others. On
+Slack, joining posts a `channel_join`, which mentions them. Where the inbox posts for them (the
+customer portal, the app), it is `mayPost`, which takes neither a follow nor the platform's list.
 
 A reply shows in the thread at once, as it will look once sent (the person's name, avatar and
 blue bubble from their latest message on the platform), with a thin bar under it, as in

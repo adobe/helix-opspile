@@ -49,7 +49,8 @@ import { teamsOf } from './shares.js';
 import { portalMarkdown } from './portalsource.js';
 import { recordLobby } from './portalrequests.js';
 import { recordAudience } from './individual.js';
-import { memberNotice, recordMemberNotice } from './membernotices.js';
+import { memberNotice, takeMemberNotice } from './membernotices.js';
+import { listNoticedTeam } from './suggest.js';
 import { teamsFollowing } from './follows.js';
 import { classify } from './rules.js';
 import { threadKind } from './alertbots.js';
@@ -531,7 +532,8 @@ export async function processKey(env, key, cache = {}) {
   if (op.op !== 'delete') {
     // Who was added to the Teams team or left it, before the next listing of its members shows it
     // (src/membernotices.js): of every channel of the team, the ignored ones' notices too.
-    await recordMemberNotice(env, message, channel);
+    // A team never listed is listed now, in a job of its own (takeMemberNotice).
+    await takeMemberNotice(env, message, channel, { imported });
   }
   const cls = classify(cache.rules, channel);
   env.meter?.attribute({ org: cls.org, team: cls.team });
@@ -780,7 +782,8 @@ export async function consume(batch, baseEnv, meter = null) {
       || (body.files && `files:${body.files}`)
       || (body.refile && `refile:${body.refile.source}:${body.refile.channelId}`)
       || (body.catchup && `catchup:${body.catchup.channelId}`)
-      || (body.import && `import:${body.import.source}:${body.import.channelId}`);
+      || (body.import && `import:${body.import.source}:${body.import.channelId}`)
+      || (body.members && `members:${body.members.tenant}:${body.members.channelId}`);
     try {
       let r;
       if (body.backfill) {
@@ -803,6 +806,9 @@ export async function consume(batch, baseEnv, meter = null) {
       } else if (body.import) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await runImport(env, body.import) };
+      } else if (body.members) {
+        // eslint-disable-next-line no-await-in-loop
+        r = { key, ...await listNoticedTeam(env, body.members) };
       } else if (body.refile) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await refile(env, body.refile) };
