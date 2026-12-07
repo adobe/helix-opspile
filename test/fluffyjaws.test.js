@@ -385,7 +385,7 @@ describe('the global FluffyJaws server in thread agents', () => {
     await call(e, admin, 'PUT', '/api/kb/mcp/global', { server: 'fluffyjaws', team: 'helix', enabled: true });
     const mcp = new AgentMcp(e, memoryStorage());
     const { catalog: { servers: [server] } } = await mcp.refresh({ team: 'helix', org: 'acme', channelId: 'C1' });
-    assert.match(server.guide, /fluffyjaws_chat \(`query`, a string\)/);
+    assert.match(server.guide, /fluffyjaws_chat `\{ query: "one specific question" \}`/);
     await mcp.call(server, 'jira_search', { query: 'connect first' });
     // Until every request has reached FluffyJaws: the in-memory exchange needs no timer.
     const reached = async (n) => {

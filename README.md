@@ -465,11 +465,12 @@ and connected by someone, it gives the agents what that person sees in the inbox
 posting tools: limit it with **Only these tools**, e.g. `list_threads, search_threads,
 get_thread, get_thread_trace`).
 
-**Global MCP servers.** Four servers are built in, set up once for every team; the browser and
-GitHub are on for the teams created since they are on by default, and otherwise all are off until
-the admin team or a team's managers turn them on (Slack channel management: the admin team
-only), for the team (in the team's knowledge base, **MCP servers**) or for one channel
-(**Per channel**; a channel's switch wins over its team's):
+**Global MCP servers.** Three servers are built in, set up once for every team. GitHub is on for
+the teams created since it is on by default, and FluffyJaws for every team (new ones too;
+migration 0131 turned it on for the teams from before, leaving the switches people had set);
+otherwise they are off until the admin team or a team's managers turn them on (Slack channel
+management: the admin team only). They switch each for the team (in the team's knowledge base,
+**MCP servers**) or for one channel (**Per channel**; a channel's switch wins over its team's):
 
 - **`github`**, [GitHub's MCP server](https://github.com/github/github-mcp-server), read-only
   (`/mcp/readonly`, lockdown mode), as the opspile **GitHub App**: it reads exactly the
@@ -493,8 +494,10 @@ only), for the team (in the team's knowledge base, **MCP servers**) or for one c
   Slack, the wiki, Jira, GitHub code and support tickets. Its tools but
   `content_compass_recommend` (which saves a conversation there). Its chat
   (`fluffyjaws_chat`) and investigation take one to four minutes: agents wait 280 s for them,
-  two minutes for any other MCP tool. It takes an Okta token of its
-  own authorization server (`FLUFFYJAWS_ISSUER`), in one of two ways:
+  two minutes for any other MCP tool. The agents are told its tools' arguments, and opspile
+  repairs the usual mistakes before a call goes (`message` for the chat's `query`, `query` for
+  the searches' `searchQueries`, more than their three; src/agent/mcprepair.js). It takes an Okta
+  token of its own authorization server (`FLUFFYJAWS_ISSUER`), in one of two ways:
   - **As a person** (`FLUFFYJAWS_CLIENT_ID`, opspile's Okta client; FluffyJaws' Okta does not
     let clients register themselves): a member of the admin team opens **MCP servers** of any
     knowledge base and **Connect as you** under FluffyJaws, and signs in at Okta. opspile keeps
