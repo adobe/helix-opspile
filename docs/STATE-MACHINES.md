@@ -1310,7 +1310,8 @@ and the last one written stands. `members_from` (migration 0129) is when the lis
 began: neither a failed listing nor a claim moves it. On Teams, the team's notices of who was added
 or left (`member_notices`, the latest of each user in each team; `src/membernotices.js`) change the
 rows of its listed standard channels as they come in (`channels.membership`: a private or shared
-channel's members are its own, so a notice in one is not taken, and none is laid over its listing), and a listing lays those posted no earlier than five
+channel's members are its own, so a notice in one is not taken, and none is laid over its listing;
+a notice looks its channel up again, so that its kind is known), and a listing lays those posted no earlier than five
 minutes before it began over what Graph lists, which may not show them yet. An older notice changes
 nothing: the listing is newer, and shows changes that came with no notice too. Whatever order the
 notices come in, again or late, the latest stands. A change without one shows from the first listing

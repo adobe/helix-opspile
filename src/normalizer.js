@@ -49,7 +49,7 @@ import { teamsOf } from './shares.js';
 import { portalMarkdown } from './portalsource.js';
 import { recordLobby } from './portalrequests.js';
 import { recordAudience } from './individual.js';
-import { recordMemberNotice } from './membernotices.js';
+import { memberNotice, recordMemberNotice } from './membernotices.js';
 import { teamsFollowing } from './follows.js';
 import { classify } from './rules.js';
 import { threadKind } from './alertbots.js';
@@ -514,7 +514,11 @@ export async function processKey(env, key, cache = {}) {
   }
   // eslint-disable-next-line no-param-reassign
   cache.rules = cache.rules || await loadRules(env);
-  const lookup = { ...message, refresh: isChannelNotice(message) };
+  // A notice of who was added asks too: whether the channel is a standard one, whose members are
+  // its team's, may not be known yet (recordMemberNotice).
+  const lookup = {
+    ...message, refresh: isChannelNotice(message) || Boolean(memberNotice(message)),
+  };
   const channel = await getChannel(env, lookup, undefined, {
     // The lookup found the channel renamed: its threads follow, from where they are now, before
     // this message is filed where the rules say now.

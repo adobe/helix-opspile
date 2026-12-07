@@ -78,12 +78,12 @@ const LISTED = `c.source = 'teams' AND c.tenant = ?1 AND c.group_id = ?2
  * Records a Teams notice of channel `channel` (src/lookup.js `getChannel`) that its team's members
  * changed, and writes the change into the team's listed standard channels; one batch, which a
  * redelivery runs again without changing anything. Only a notice of a standard channel is taken: a
- * private or shared channel's is about that channel's own members, and so is one of a channel not
- * looked up since `membership` was recorded, as far as anyone can tell. Returns how many users it
- * named. Their accounts, which say whose they are
- * (src/shares.js `inChannelMembers`), are looked up as the notice is written into the thread
- * (src/normalizer.js `teamsEventMarkdown`); a member's row has their mail address if their account
- * had it already.
+ * private or shared channel's is about that channel's own members. `processKey` looks the channel
+ * up again for a notice (src/normalizer.js), so its kind is known unless that lookup failed, and a
+ * notice of a channel of no known kind is not taken either. Returns how many users it named.
+ * Their accounts, which say whose they are (src/shares.js `inChannelMembers`), are looked up as the
+ * notice is written into the thread (src/normalizer.js `teamsEventMarkdown`); a member's row has
+ * their mail address if their account had it already.
  */
 export async function recordMemberNotice(env, message, channel) {
   const notice = memberNotice(message);

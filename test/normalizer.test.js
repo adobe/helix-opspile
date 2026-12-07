@@ -858,13 +858,33 @@ describe('processKey', () => {
         },
       },
     });
-    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id, membership,
+    // A fresh row, from before `membership` was recorded: the notice looks the channel up.
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id,
         fetched_at, members_at, members_from)
-      VALUES ('teams', 'TN', '${CH}', 'aem-acme', 'G1', 'standard', '2099-01-01T00:00:00Z',
+      VALUES ('teams', 'TN', '${CH}', 'aem-acme', 'G1', '2099-01-01T00:00:00Z',
         '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z');
       INSERT INTO identities (source, tenant, user_id, kind, name, email, avatar, fetched_at)
       VALUES ('teams', 'TN', 'u-new', 'person', 'New', 'new@staff.example', '', '2099-01-01T00:00:00Z')`);
-    await processKey(e, key);
+    const stub = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const u = new URL(url);
+      if (u.hostname === 'login.microsoftonline.com') {
+        return Response.json({ access_token: `x.${btoa('{}')}.y`, expires_in: 3600 });
+      }
+      if (u.pathname === '/v1.0/teams/G1') {
+        return Response.json({ displayName: 'Acme' });
+      }
+      if (u.pathname === `/v1.0/teams/G1/channels/${encodeURIComponent(CH)}`) {
+        return Response.json({ displayName: 'aem-acme', membershipType: 'standard' });
+      }
+      return stub(url);
+    };
+    try {
+      await processKey(e, key);
+    } finally {
+      globalThis.fetch = stub;
+    }
+    assert.equal(e.DB.rows('SELECT membership FROM channels')[0].membership, 'standard');
     assert.deepEqual(e.DB.rows('SELECT user_id, email FROM channel_members'), [
       { user_id: 'u-new', email: 'new@staff.example' },
     ]);
