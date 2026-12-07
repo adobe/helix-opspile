@@ -11,11 +11,13 @@
  */
 
 /*
- * ClickHouse Cloud's cost, for COGS (src/cogs/rollup.js): what the organization's services cost
- * each day, as ClickHouse Cloud's billing API says (`usageCost`), in ClickHouse Credits, which
- * are dollars at its list prices. Its services are opspile's (the agents' memory,
- * src/agent/memorydb.js, and whatever else runs in the organization), shared by every customer
- * and team, so the rows are the shared ones: the dashboard spreads them by messages.
+ * ClickHouse Cloud's cost, for COGS (src/cogs/rollup.js): what opspile's services in the
+ * organization cost each day, as ClickHouse Cloud's billing API says (`usageCost`), in ClickHouse
+ * Credits, which are dollars at its list prices. The organization can hold others' services too,
+ * so CLICKHOUSE_CLOUD_SERVICES names opspile's (the agents' memory, src/agent/memorydb.js): their
+ * compute and the storage and backups of their warehouses (`ofServices`); without it, every
+ * service of the organization counts. They serve every customer and team, so the rows are the
+ * shared ones: the dashboard spreads them by messages.
  *
  * One row per day, service of the organization (`detail`, its name) and part of its bill:
  * compute, storage, backups, and the rest (data transfer, ClickPipes), which is the day's total
@@ -25,7 +27,8 @@
  *
  * A day's records change until ClickHouse Cloud locks them, a day or two later, so every run
  * reads the last REPORT_DAYS (one request: the API answers up to 31 days) and writes the days
- * whose rows changed. Off unless CLICKHOUSE_CLOUD_ORG, CLICKHOUSE_CLOUD_KEY_ID and
+ * whose rows changed (a day of no record of a service still finds its warehouse's). Off unless
+ * CLICKHOUSE_CLOUD_ORG, CLICKHOUSE_CLOUD_KEY_ID and
  * CLICKHOUSE_CLOUD_KEY_SECRET are set: an API key with `control-plane:organization:view`.
  */
 
@@ -56,6 +59,22 @@ export async function usageCosts(env, from, to, { fetchImpl = fetch } = {}) {
     throw new Error(`clickhouse cloud usage: ${res.status} ${String(body.error || '').slice(0, 200)}`);
   }
   return body.result.costs || [];
+}
+
+/**
+ * The records of the services `ids` (CLICKHOUSE_CLOUD_SERVICES: comma-separated service ids) and
+ * of their warehouses, whose storage and backups are billed to the warehouse, not the service;
+ * all of them when `ids` is empty. A warehouse that another service shares counts whole.
+ */
+export function ofServices(records, ids) {
+  const wanted = new Set(String(ids || '').split(',').map((x) => x.trim()).filter(Boolean));
+  if (!wanted.size) {
+    return records || [];
+  }
+  const warehouses = new Set((records || []).filter((r) => wanted.has(r.serviceId))
+    .map((r) => r.dataWarehouseId).filter(Boolean));
+  return (records || []).filter((r) => wanted.has(r.serviceId)
+    || (!r.serviceId && warehouses.has(r.dataWarehouseId)));
 }
 
 /**
@@ -135,7 +154,8 @@ export async function rollupClickhouse(env, {
 }) {
   const today = dayOf(now);
   const from = dayOf(now - (REPORT_DAYS - 1) * DAY_MS);
-  const rows = costRows(await usageCosts(env, from, today, { fetchImpl }));
+  const records = await usageCosts(env, from, today, { fetchImpl });
+  const rows = costRows(ofServices(records, env.CLICKHOUSE_CLOUD_SERVICES));
   const hourFrom = dayOf(now - (hourDays - 1) * DAY_MS);
   const hours = hourRows(rows.filter((r) => r.day >= hourFrom), now);
   const read = async (table, since) => {

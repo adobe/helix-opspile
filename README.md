@@ -201,6 +201,7 @@ Nothing below is committed; set it on the Worker.
 | `CLICKHOUSE_USER` | var | The ClickHouse user the export writes as, which may only `INSERT` into `opspile_messages_raw` |
 | `CLICKHOUSE_PASSWORD` | secret | That user's password, sent in `X-ClickHouse-Key`. Required when `CLICKHOUSE_URL` is set |
 | `CLICKHOUSE_CLOUD_ORG` | var | Optional: the ClickHouse Cloud organization whose bill COGS counts (`src/cogs/clickhousecloud.js`; see "COGS"), with the two below. Off unless all three are set |
+| `CLICKHOUSE_CLOUD_SERVICES` | var | Optional: opspile's services in that organization, comma-separated service ids, when it holds others' too: only their compute and their warehouses' storage and backups count. Empty: every service of the organization |
 | `CLICKHOUSE_CLOUD_KEY_ID` | secret | The ID of a ClickHouse Cloud API key of that organization with `control-plane:organization:view` (the billing API). A repository secret: CI's deploy uploads it with the version |
 | `CLICKHOUSE_CLOUD_KEY_SECRET` | secret | That key's secret, as above |
 | `MEMORY_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the HTTP interface of the ClickHouse service of the agents' memory, an experiment (`src/agent/memorydb.js`; "Memory experiment", below). Not the klickhaus export's: another service. Off unless all three `MEMORY_CLICKHOUSE_*` are set |

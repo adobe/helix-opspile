@@ -110,8 +110,9 @@ const CLICKHOUSE_VARS = ['CLICKHOUSE_URL', 'CLICKHOUSE_DATABASE', 'CLICKHOUSE_US
 const MEMORY_VARS = ['MEMORY_CLICKHOUSE_URL'] as const;
 
 // ClickHouse Cloud's bill in COGS, optional (src/cogs/clickhousecloud.js): the organization, with
-// the secrets CLICKHOUSE_CLOUD_KEY_ID and CLICKHOUSE_CLOUD_KEY_SECRET, an API key of it.
-const CLICKHOUSE_CLOUD_VARS = ['CLICKHOUSE_CLOUD_ORG'] as const;
+// the secrets CLICKHOUSE_CLOUD_KEY_ID and CLICKHOUSE_CLOUD_KEY_SECRET, an API key of it, and
+// CLICKHOUSE_CLOUD_SERVICES, opspile's services in it (comma-separated ids; empty: all of them).
+const CLICKHOUSE_CLOUD_VARS = ['CLICKHOUSE_CLOUD_ORG', 'CLICKHOUSE_CLOUD_SERVICES'] as const;
 
 // TEAMS_APP_ID: the opspile Teams app's id in the org catalog, which turns the Teams bot on
 // (agents' post_message in Teams threads; src/teamsbot.js). TEAMS_BOT_SERVICE_URL: the Bot

@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  clickhouseCloudConfigured, costRows, hourRows, REPORT_DAYS,
+  clickhouseCloudConfigured, costRows, hourRows, ofServices, REPORT_DAYS,
 } from '../src/cogs/clickhousecloud.js';
 import { costOf, priceList } from '../src/cogs/prices.js';
 import { rollupCogs } from '../src/cogs/rollup.js';
@@ -78,6 +78,19 @@ describe('COGS: ClickHouse Cloud', () => {
     close(of('2026-12-02', 'compute', 'other-service'), 1);
     assert.equal(rows.length, 5);
     assert.ok(rows.every((r) => r.service === 'clickhouse' && r.org === '' && r.team === ''));
+  });
+
+  it('counts only the services named, and their warehouses', () => {
+    const records = [
+      { ...record('2026-12-01', 'memory', { computeCHC: 2 }, 2), serviceId: 's1', dataWarehouseId: 'w1' },
+      { ...record('2026-12-01', 'memory wh', { storageCHC: 0.3 }, 0.3, 'datawarehouse'), serviceId: null, dataWarehouseId: 'w1' },
+      { ...record('2026-12-01', 'logs', { computeCHC: 40 }, 40), serviceId: 's2', dataWarehouseId: 'w2' },
+      { ...record('2026-12-01', 'logs wh', { storageCHC: 5 }, 5, 'datawarehouse'), serviceId: null, dataWarehouseId: 'w2' },
+    ];
+    assert.deepEqual(ofServices(records, 's1').map((r) => r.entityName), ['memory', 'memory wh']);
+    assert.deepEqual(ofServices(records, ' s1 , s2 ').length, 4);
+    assert.equal(ofServices(records, '').length, 4, 'none named: all');
+    assert.equal(ofServices(records, 'nope').length, 0);
   });
 
   it('spreads a day over its hours, today over those it has had', () => {

@@ -125,6 +125,7 @@ jobs:
       MEMORY_CLICKHOUSE_URL: ${{ secrets.MEMORY_CLICKHOUSE_URL }}
       # ClickHouse Cloud's bill in COGS (optional; off while it is empty; src/cogs/clickhousecloud.js).
       CLICKHOUSE_CLOUD_ORG: ${{ secrets.CLICKHOUSE_CLOUD_ORG }}
+      CLICKHOUSE_CLOUD_SERVICES: ${{ secrets.CLICKHOUSE_CLOUD_SERVICES }}
       # The header's Stats link to klickhaus (optional; off while either is empty; src/klickhaus.js).
       KLICKHAUS_URL: ${{ secrets.KLICKHAUS_URL }}
       KLICKHAUS_TEAMS: ${{ secrets.KLICKHAUS_TEAMS }}

@@ -4591,8 +4591,9 @@ shared. The emails stay in the run. A failed read writes nothing, and the next r
 
 **ClickHouse Cloud's bill** (src/cogs/clickhousecloud.js, with an API key of the organization:
 `CLICKHOUSE_CLOUD_ORG`, `CLICKHOUSE_CLOUD_KEY_ID`, `CLICKHOUSE_CLOUD_KEY_SECRET`), every run,
-written as `d1` rows of service `clickhouse`: what the organization's services (the agents'
-memory) cost each day, as the billing API says (`usageCost`), in ClickHouse Credits, a dollar each
+written as `d1` rows of service `clickhouse`: what opspile's services in the organization (the
+agents' memory; `CLICKHOUSE_CLOUD_SERVICES`, their compute and their warehouses' storage and
+backups, where the organization holds others' too) cost each day, as the billing API says (`usageCost`), in ClickHouse Credits, a dollar each
 at its list prices, by service (`detail`, its name) and part (compute, storage, backups, and the
 rest of the day's total). Shared: the dashboard spreads it by messages. A day's records change
 until ClickHouse Cloud locks them, so every run reads the last 31 days in one request and writes the
