@@ -3886,12 +3886,21 @@ channels have had no message for eight hours and there has been no dream since t
 the cron (`src/dreams.js`) hands kb-org to the customer's knowledge-base agent
 (`kb:<team>:<org>`, the team of its latest channel with an agent). Only customers with a message in
 the last week, a kb-org of at least five concepts and a channel with an agent take part, and at
-most three dreams start per cron run. The agent dreams in a session of its own, pinned to kb-org as
-a seed is (`src/agent/dream.js`), without the context of earlier dreams: it reads the index and the
-files, finds duplicates, misfiled concepts and contradictions, merges them into one concept at the
-path of its type and deletes the rest in the same commit, keeping every source, footnote and alias,
-and resolves a contradiction by the newest dated source (or keeps both and says so). It adds
-nothing, looks nothing up elsewhere, and leaves `stack.md` and `systemprompt.md` alone. Its commits
+most three dreams start per cron run. The agent dreams in a session of its own, pinned to kb-org
+(`src/agent/dream.js`): the mechanics are `dreams` of
+[@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras), shared with
+slicc-agent, which records the session in pi's storage in the commit that makes it, submits the
+prompt once (`dream:<id>`), and refuses, before it runs, a kb_write of the session to another
+knowledge base (as kb_write itself does). Its prompt is the package's OKF preset
+(`okfDreamPrompt`), in the agent's tools (git_ls, git_grep, git_read, kb_write) and with the
+layout's rules. It dreams without the context of earlier dreams: it reads the index and lists
+the concepts, finds duplicates, misfiled concepts, people with more than one Contact and
+contradictions, merges them into one concept at the path of its type and deletes the rest in the
+same commit, keeping every source, footnote and alias and fixing the links to what moved, and
+resolves a contradiction by the newest dated source, or keeps both and marks each concept
+`> CONFLICT <date>: …`. It links orphans from where they belong, leaves a concept past its
+`stale_after` as it is and names it in its closing sentences, and never changes `verified`. It
+adds nothing, looks nothing up elsewhere, and leaves `stack.md` and `systemprompt.md` alone. Its commits
 land on `main` as every agent's do, each with an `Opspile-Dream: <id>` trailer, and `log.md` says
 they came from a dream, so a bad one is reverted from the history. Each dream is a row of
 `kb_dreams` (migration 0077): the knowledge base's entries before and after, when it was taken and
