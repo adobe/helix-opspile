@@ -20,7 +20,10 @@
                one whose message had come
      Ask       POST /api/delete (`deleteSent`)
      Serve     `remove`: deleted in D1 already, it answers ok; else the platform deletes it, and
-               a message gone already is gone as asked (FixGone; without, the portal said 404)
+               a message gone already is gone as asked (FixGone; without, the portal said 404).
+               Microsoft's 429 or 503 is asked again within it (src/graphretry.js): a delete
+               does the same twice, and one that went the first time is gone already, so it
+               stays one step; one still throttled is refused, as Hear refused
      Drop      the request lost before the Worker, or on it before the platform (MaxLost in all)
      Hear      ok: the reply goes and its text is back in the box. Refused: it stays, sent.
                No answer, or the Worker's 5xx: asked again, Tries in all, then the text is back
@@ -56,10 +59,10 @@
      src/channels.js readFile 7750dc4e
      src/channels.js writeMessage 5a6f320c
      src/threads.js indexMessage 8791ae17
-     src/edit.js remove 9ec816ac
-     src/edit.js deleteAsUser 15f435f4
+     src/edit.js remove d042a1ad
+     src/edit.js deleteAsUser 6e2c7723
      src/agent/posting.js deleteAsApp 4402357d
-     src/teamsbot.js deleteInTeams 06531f8b
+     src/teamsbot.js deleteInTeams 030eca96
      src/portal/store.js deleteMessage 0777c4d1
      ui/inbox.js deleteSent 27b08712
      ui/inbox.js takeBack d3083082

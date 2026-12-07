@@ -15,6 +15,7 @@ import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
 import { api, inbox } from '../src/api.js';
+import { clock } from '../src/graphretry.js';
 import { reactable, seal } from '../src/post.js';
 import { nativeEmoji, react, resolve } from '../src/react.js';
 import {
@@ -295,6 +296,43 @@ describe('reacting and resolving as the person', () => {
     assert.match(calls[0].u, /\/teams\/G1\/channels\/19%3Ac\/messages\/5\/replies\/6\/setReaction$/);
     assert.deepEqual(calls[0].body, { reactionType: '👍' });
     assert.deepEqual(rx(e).map((x) => x.user_key), ['teams:T:u-ada']);
+  });
+
+  it('waits out Teams throttling, and says when to try again if it goes on', async () => {
+    const { sleep } = clock;
+    const slept = [];
+    clock.sleep = async (ms) => {
+      slept.push(ms);
+    };
+    try {
+      const e = await connect(env(), 'teams', 'ChannelMessage.Send');
+      // A ✅ on a reply goes on the root too, a moment later: one change a second is Teams' limit.
+      let refused = 1;
+      const answer = globalThis.fetch;
+      globalThis.fetch = async (url, init) => {
+        if (/\/messages\/5\/setReaction$/.test(String(url)) && refused > 0) {
+          refused -= 1;
+          calls.push({ u: String(url) });
+          return Response.json({ error: { code: 'TooManyRequests' } }, { status: 429, headers: { 'retry-after': '2' } });
+        }
+        return answer(url, init);
+      };
+      let res = await react(e, ME, { thread: TEAMS, id: '6', emoji: 'white_check_mark' }, inTeam);
+      assert.equal(res.status, 200);
+      assert.equal(calls.length, 3);
+      assert.ok(slept[0] >= 2000, 'not before Retry-After');
+      assert.equal(rx(e).length, 2);
+
+      refused = Infinity;
+      res = await resolve(e, ME, { thread: TEAMS }, inTeam);
+      assert.equal(res.status, 429);
+      assert.equal(res.headers.get('retry-after'), '2');
+      const data = await res.json();
+      assert.deepEqual(data.throttled, { platform: 'teams', status: 429, retryAfter: 2 });
+      assert.match(data.error, /^Microsoft Teams is rate limiting the inbox/);
+    } finally {
+      clock.sleep = sleep;
+    }
   });
 
   it('refuses unknown messages, odd emoji, other teams and non-staff', async () => {

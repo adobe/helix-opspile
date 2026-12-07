@@ -36,6 +36,11 @@
  * `Retry-After`, src/api.js): the open thread stays on screen while the inbox asks again.
  * `&path=/api/kb/chat` (any GET path) has that path's reads answer so instead: the knowledge
  * base's sidebar says the inbox is busy while it asks again.
+ * `POST /__dev/throttle?n=<count>&path=<path>&after=<s>` has the next `count` (1 by default)
+ * writes to `path` (`/api/react` by default; `/api/resolve`, `/api/edit`, `/api/delete`,
+ * `/api/post`) answer as the Worker does once Microsoft Teams still throttles after its retries
+ * (429, `Retry-After` of `after` s, 8 by default, `throttled`; src/graphretry.js); `&status=503`
+ * as when Teams is unavailable.
  *
  * For scripts/perf-ui.mjs, `POST /__dev/simulate?thread=<key>` posts a message into a thread
  * (a random one without `thread`) and sends the live update, as the simulation does; with
@@ -89,6 +94,7 @@ import {
 } from '../src/shortcodes.js';
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
 import { resolution } from '../src/resolve.js';
+import { throttledRefusal } from '../src/graphretry.js';
 import { isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
 import { vocab } from '../src/label.js';
@@ -3484,6 +3490,8 @@ let signedOut = false;
 let busyReads = 0;
 let busyThread = null;
 let busyPath = '/api/thread';
+// Throttled (POST /__dev/throttle): the next writes to a path answer as Microsoft's "not now".
+let throttle = { n: 0 };
 const SIGNIN_HOST = `127.0.0.1:${PORT}`;
 const SIGNIN_PAGE = (back) => `<!doctype html><meta charset="utf-8"><title>Sign in</title>
 <body style="font:15px system-ui;display:grid;place-items:center;height:90vh">
@@ -3516,6 +3524,26 @@ const server = createServer(async (req, res) => {
       console.log(`[dev] busy: ${busyPath} answers 503 (${busyReads} more)`);
       res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '1' })
         .end(JSON.stringify({ error: 'The inbox is busy: try again in a moment.', busy: true }));
+      return;
+    }
+    if (url.pathname === '/__dev/throttle' && req.method === 'POST') {
+      throttle = {
+        n: Number(url.searchParams.get('n')) || 1,
+        path: url.searchParams.get('path') || '/api/react',
+        after: url.searchParams.get('after') || '8',
+        status: Number(url.searchParams.get('status')) === 503 ? 503 : 429,
+      };
+      res.writeHead(204).end();
+      return;
+    }
+    if (throttle.n > 0 && url.pathname === throttle.path && req.method === 'POST') {
+      throttle.n -= 1;
+      console.log(`[dev] throttle: ${throttle.path} answers ${throttle.status} (${throttle.n} more)`);
+      const r = throttledRefusal(new Response(null, {
+        status: throttle.status, headers: { 'retry-after': throttle.after },
+      }));
+      res.writeHead(r.status, { 'content-type': 'application/json', 'retry-after': String(r.throttled.retryAfter) })
+        .end(JSON.stringify({ error: r.error, throttled: r.throttled }));
       return;
     }
     if (url.pathname === '/__dev/access-login') {

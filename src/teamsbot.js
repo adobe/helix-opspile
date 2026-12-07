@@ -11,6 +11,7 @@
  */
 
 import { cachedGraph } from './graph.js';
+import { graphFetch, throttledRefusal } from './graphretry.js';
 
 /**
  * The opspile bot on Microsoft Teams: how the thread agents post there (`post_message`).
@@ -92,7 +93,8 @@ export async function installInTeam(env, groupId, { graph } = {}) {
 
 async function send(env, conversation, text, attachments = [], entities = []) {
   const base = String(env.TEAMS_BOT_SERVICE_URL || SERVICE_URL).replace(/\/*$/, '/');
-  return fetch(`${base}v3/conversations/${encodeURIComponent(conversation)}/activities`, {
+  // A 429 posted nothing: asked again while Teams throttles; a 503 is not (src/graphretry.js).
+  return graphFetch(`${base}v3/conversations/${encodeURIComponent(conversation)}/activities`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${await botToken(env)}`,
@@ -145,6 +147,11 @@ export async function postToTeams(env, t, text, {
       await sleep(INSTALL_SETTLE_MS);
       res = await send(env, conversation, text, attachments, entities);
     }
+    const throttled = res.status === 429 && throttledRefusal(res);
+    if (throttled) {
+      await res.body?.cancel();
+      return throttled;
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return {
@@ -170,7 +177,7 @@ export async function editInTeams(env, t, id, text, entities = []) {
   const base = String(env.TEAMS_BOT_SERVICE_URL || SERVICE_URL).replace(/\/*$/, '/');
   const conversation = `${t.channel_id};messageid=${t.root_id}`;
   try {
-    const res = await fetch(`${base}v3/conversations/${encodeURIComponent(conversation)}`
+    const res = await graphFetch(`${base}v3/conversations/${encodeURIComponent(conversation)}`
       + `/activities/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: {
@@ -182,6 +189,11 @@ export async function editInTeams(env, t, id, text, entities = []) {
       }),
     });
     if (!res.ok) {
+      const throttled = throttledRefusal(res);
+      if (throttled) {
+        await res.body?.cancel();
+        return throttled;
+      }
       const data = await res.json().catch(() => ({}));
       return { error: `Teams: ${res.status} ${(data.error && data.error.code) || ''}`.trim() };
     }
@@ -202,13 +214,18 @@ export async function deleteInTeams(env, t, id) {
   const base = String(env.TEAMS_BOT_SERVICE_URL || SERVICE_URL).replace(/\/*$/, '/');
   const conversation = `${t.channel_id};messageid=${t.root_id}`;
   try {
-    const res = await fetch(`${base}v3/conversations/${encodeURIComponent(conversation)}`
+    const res = await graphFetch(`${base}v3/conversations/${encodeURIComponent(conversation)}`
       + `/activities/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${await botToken(env)}` },
     });
     // Gone already (a deletion asked again) is what was asked for.
     if (!res.ok && res.status !== 404) {
+      const throttled = throttledRefusal(res);
+      if (throttled) {
+        await res.body?.cancel();
+        return throttled;
+      }
       const data = await res.json().catch(() => ({}));
       return { error: `Teams: ${res.status} ${(data.error && data.error.code) || ''}`.trim() };
     }

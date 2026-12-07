@@ -13,6 +13,9 @@
      Claim      INSERT INTO post_keys … ON CONFLICT DO NOTHING RETURNING     (`claimPost`)
      Select     SELECT answer FROM post_keys: the answer again, or 409 unknown (`claimPost`)
      Post       the D1 reads before the platform, then the platform's call     (`post`, `postApp`)
+                Microsoft's 429 is asked again within it (src/graphretry.js): it took nothing,
+                so it stays one call; still throttled, it is a refusal, and Retry waits for its
+                Retry-After. A post is never asked again after a 503: that says nothing
      Tail       the D1 statements after the platform took it (`recordAppPost`, `mentionedOutside`)
      Settle     UPDATE answer, DELETE when refused, nothing when unknown       (`settlePost`)
      Answer     the page reads the answer: `sendOutcome`, `deliver`, `sendAsApp`
@@ -55,17 +58,17 @@
      src/postkeys.js settlePost 0167d5b0
      src/postkeys.js prunePostKeys e7d3f439
      src/postkeys.js sendKeyed 7df0e139
-     src/post.js post 15e64113
+     src/post.js post 5d686122
      src/post.js slackWithBlocks a966954d
      src/attach.js slackUpload 9a020132
      src/attach.js slackUnsure d2447414
-     src/postapp.js postApp 9fbc35da
+     src/postapp.js postApp 04bdfa1c
      src/postapp.js recordAppPost 89bad234
      src/agent/posting.js postAsApp defbe992
      ui/inbox.js sendOutcome 85c53e23
      ui/inbox.js sendDecides 4b6283be
-     ui/inbox.js deliver 9cdead4e
-     ui/inbox.js retrySend 725f1bec
+     ui/inbox.js deliver c9561e00
+     ui/inbox.js retrySend ac6bcc4e
      ui/inbox.js sendAsApp d68aee16
      ui/inbox.js restoredReply 1d76925c
      ui/inbox.js saveSending 4d38ad46

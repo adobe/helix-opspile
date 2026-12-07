@@ -2438,6 +2438,8 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .msg .sendbar i { background: var(--spectrum-accent-content-color-default); }
 .spectrum .msg .unsent { font-size: var(--spectrum-font-size-75); }
 .spectrum .msg .unsent .why { color: var(--spectrum-negative-content-color-default); }
+/* A Retry that waits for when Microsoft said to try again counts down in place. */
+.spectrum .msg .unsent button:disabled { color: var(--spectrum-disabled-content-color); font-variant-numeric: tabular-nums; text-decoration: none; cursor: default; }
 .spectrum .msg .unsent .why::before {
   width: var(--spectrum-workflow-icon-size-50);
   height: var(--spectrum-workflow-icon-size-50);
@@ -3161,6 +3163,36 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
   border-radius: var(--s2-pill);
 }
 .spectrum .toast :is(button, a):hover { color: var(--spectrum-white); background: var(--spectrum-transparent-white-200); }
+/* S2's informative Toast, Microsoft's "not now" (`throttledToast`): the informative background,
+   its icon first, a bold title over what happened, and a countdown to when to try again, whose
+   digits keep their width. Its Try again waits until then, disabled as a static white Button.
+   It says more than a line, so it keeps S2's width and its buttons go under the text. */
+.spectrum .toast.info {
+  max-width: min(var(--spectrum-toast-maximum-width), calc(100vw - var(--spectrum-spacing-400)));
+  padding-top: var(--spectrum-spacing-200);
+  padding-bottom: var(--spectrum-spacing-100);
+  background: var(--spectrum-informative-background-color-default);
+}
+.spectrum .toast.info > svg {
+  flex: none;
+  align-self: flex-start;
+  width: var(--spectrum-workflow-icon-size-100);
+  height: var(--spectrum-workflow-icon-size-100);
+}
+.spectrum .toast.info > .text {
+  flex-basis: calc(100% - var(--spectrum-workflow-icon-size-100) - var(--spectrum-spacing-300));
+  padding-right: var(--spectrum-spacing-200);
+}
+.spectrum .toast > .text > :is(.title, .body, .when) { display: block; }
+.spectrum .toast > .text > .title { font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .toast > .text > .when { margin-top: var(--spectrum-spacing-75); font-variant-numeric: tabular-nums; }
+.spectrum .toast button:disabled,
+.spectrum .toast button:disabled:hover {
+  color: var(--spectrum-disabled-static-white-content-color);
+  background: transparent;
+  border-color: var(--spectrum-disabled-static-white-border-color);
+  cursor: default;
+}
 
 /* The inbox's parts of your menu (Notifications, the bells, Thread Agent): Menu items whose
    chosen state is the checkmark (regular weight, as S2's Menu), each bell a row with a

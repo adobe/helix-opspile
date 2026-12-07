@@ -664,6 +664,23 @@ the platform named: no key, claim or retry changes. Its model is
 shows on the message at once. It goes once the thread's reactions agree after the platform took it,
 when the platform refused it, or after a minute. A second click on the same emoji replaces it.
 
+**Microsoft's throttling.** sent → refused for now (429, or 503) → waited → sent again → answered,
+or given back with when to try again (`graphFetch` in `src/graphretry.js`). Teams takes about one
+change a second from one person and in one channel, and resolving a thread writes two or three
+reactions in a row. Every call to Graph and the Bot Connector goes through `graphFetch`: a 429 goes
+again whatever the request (Microsoft did nothing), a 503 only for one that does the same twice (a
+GET, PUT or DELETE, a reaction, an edit; never a post or a renamed upload), and a streamed body
+never. It waits Microsoft's `Retry-After` and an exponential backoff with equal jitter on top, so
+that what was refused together comes back apart: `tries` at most and `budgetMs` of waiting in all
+(`INTERACTIVE` where a person waits, 4 tries and 8 s; `BACKGROUND` for queue jobs and the cron, 5
+and 30 s). A wait past the budget is not waited: the refusal goes back at once. The inbox answers
+it 429 (502 for Teams' 503: a 503 is D1 busy to the page), with `throttled: { platform, status,
+retryAfter }` and `Retry-After`, and logs it (`refusal`); a reply refused so is not claimed (its
+key goes, "Reply send"), so Retry posts it. The page says what was not done, that Microsoft Teams
+is rate limiting the inbox, and counts down to when to try again, its Try again waiting until then
+(`throttledToast`; a reply's Retry, `tickRetries`). Its model is
+[GraphRetry.tla](models/GraphRetry.tla).
+
 **Reply box.** empty, own text, holds the draft, diverged (`boxState` in `ui/inbox.js`, from
 `{ text, from, base }`). Only a box that holds the draft unchanged follows it. A part of the
 draft taken in (Edit selection, Add selection to reply) is the draft diverged, cut down to that

@@ -37,6 +37,7 @@ import { edit, remove } from './edit.js';
 import { expertEvents, recordExpertEvent } from './expertevents.js';
 import { experts } from './experts.js';
 import { cachedGraph } from './graph.js';
+import { INTERACTIVE } from './graphretry.js';
 import {
   attachable, connections, disconnect, editable, finishAuth, mentionable, post,
   postableChannels, reactable, slackAccounts, startAuth, typing,
@@ -1304,7 +1305,8 @@ export async function media(env, target, threadKey = null) {
       : await refreshAttachment(env, u.toString()));
   } else if (u.protocol === 'https:' && u.hostname === 'graph.microsoft.com'
     && /^\/v1\.0\/(teams|chats)\/.+\/hostedContents\/[^/]+\/\$value$/.test(u.pathname)) {
-    const graph = await cachedGraph(env);
+    // Someone waits for the picture.
+    const graph = await cachedGraph(env, INTERACTIVE);
     res = await graph(u.toString());
   } else {
     return json({ error: 'not a message attachment' }, 400);

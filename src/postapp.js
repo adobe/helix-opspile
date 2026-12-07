@@ -16,6 +16,7 @@ import {
 import { postAsApp } from './agent/posting.js';
 import { appRule, checkFiles } from './attach.js';
 import { entryOf } from './drafts.js';
+import { refusal } from './graphretry.js';
 import { json } from './http.js';
 import { isStaffDomain } from './lookup.js';
 import { platformName } from './platforms.js';
@@ -111,6 +112,9 @@ export async function postApp(env, me, request, inTeam, files = []) {
     knownMentions(env, check.target, ids),
   ]);
   const res = await postAsApp(env, check.entry.key, sent, { files, mentions });
+  if (res.throttled) {
+    return refusal('post', res);
+  }
   if (res.error) {
     return json({
       error: res.error, ...(res.unknown ? { unknown: true } : {}),

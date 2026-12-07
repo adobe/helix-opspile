@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { graphFetch, throttledRefusal } from './graphretry.js';
+
 /**
  * Files attached to a reply from the inbox: what each platform takes, read from the
  * multipart request, and uploaded with the credentials the post is made with.
@@ -301,24 +303,36 @@ export async function teamsAttachments(token, t, files, rule) {
   const attachments = [];
   if (others.length) {
     const auth = { authorization: `Bearer ${token}` };
-    const folderRes = await fetch(`${GRAPH}/teams/${encodeURIComponent(t.group_id)}/channels/${encodeURIComponent(t.channel_id)}/filesFolder`, { headers: auth });
+    const folderRes = await graphFetch(`${GRAPH}/teams/${encodeURIComponent(t.group_id)}/channels/${encodeURIComponent(t.channel_id)}/filesFolder`, { headers: auth });
+    const throttled = throttledRefusal(folderRes);
+    if (throttled) {
+      await folderRes.body?.cancel();
+      return throttled;
+    }
     const folder = await folderRes.json().catch(() => ({}));
     if (!folderRes.ok || !folder.id || !folder.parentReference) {
       return { error: `Teams files: ${(folder.error && folder.error.code) || folderRes.status}`, status: folderRes.status === 403 || folderRes.status === 401 ? 409 : 502 };
     }
     const drive = encodeURIComponent(folder.parentReference.driveId);
     const items = await Promise.all(others.map(async (f) => {
-      const res = await fetch(`${GRAPH}/drives/${drive}/items/${encodeURIComponent(folder.id)}:/${encodeURIComponent(f.name)}:/content?@microsoft.graph.conflictBehavior=rename`, {
+      // Renamed on a conflict: a PUT that may have made the file (a 503) makes a second one, so
+      // it goes again on a 429 only.
+      const res = await graphFetch(`${GRAPH}/drives/${drive}/items/${encodeURIComponent(folder.id)}:/${encodeURIComponent(f.name)}:/content?@microsoft.graph.conflictBehavior=rename`, {
         method: 'PUT',
         headers: { ...auth, 'content-type': f.type },
         body: f.bytes,
-      });
+      }, { idempotent: false });
+      const refused = throttledRefusal(res);
+      if (refused) {
+        await res.body?.cancel();
+        return refused;
+      }
       const item = await res.json().catch(() => ({}));
       return res.ok ? item : { error: (item.error && item.error.code) || res.status };
     }));
     const failed = items.find((i) => i.error);
     if (failed) {
-      return { error: `Teams files: ${failed.error}`, status: 502 };
+      return failed.throttled ? failed : { error: `Teams files: ${failed.error}`, status: 502 };
     }
     for (const item of items) {
       // A reference attachment is known by the GUID in its file's eTag: "{GUID},version".

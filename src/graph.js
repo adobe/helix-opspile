@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { BACKGROUND, graphFetch } from './graphretry.js';
+
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 
 function decodeClaims(jwt) {
@@ -46,31 +48,34 @@ export async function graphToken(env) {
 }
 
 /**
- * Returns a fetch wrapper bound to one Graph access token.
+ * Returns a fetch wrapper bound to one Graph access token, which asks again while Teams
+ * throttles (src/graphretry.js): `retry` is how long it may wait, `BACKGROUND` unless a person
+ * waits for the answer.
  */
-export function graphClient(token) {
+export function graphClient(token, retry = BACKGROUND) {
   return (path, init = {}) => {
     const target = path.startsWith('https://') ? path : `${GRAPH}${path}`;
-    return fetch(target, {
+    return graphFetch(target, {
       ...init,
       headers: {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
         ...(init.headers || {}),
       },
-    });
+    }, retry);
   };
 }
 
 let cachedToken = null;
 
 /**
- * A Graph client with a token that is reused until five minutes before it expires.
+ * A Graph client with a token that is reused until five minutes before it expires; `retry` as
+ * for `graphClient`.
  */
-export async function cachedGraph(env) {
+export async function cachedGraph(env, retry = BACKGROUND) {
   if (!cachedToken || cachedToken.until < Date.now()) {
     const { token, expiresIn } = await graphToken(env);
     cachedToken = { token, until: Date.now() + (Number(expiresIn) - 300) * 1000 };
   }
-  return graphClient(cachedToken.token);
+  return graphClient(cachedToken.token, retry);
 }
