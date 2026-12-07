@@ -613,7 +613,8 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   (Slack lets no bot write to another one directly), with the thread agents off there. The agent posts there as the opspile app, a
   new question mentioning the bot, a follow-up in its Slack thread, and waits for the answer
   without holding a request: an LLM bot's placeholder counts once it is edited and has not
-  changed for ten seconds. On for every team (migration 0130) and every new one: it does nothing
+  changed for ten seconds, a status line it keeps changing while it works (seen to change twice,
+  and short) never. On for every team (migration 0130) and every new one: it does nothing
   until a bot may be messaged. The Slack app needs `chat:write`, and `channels:join` to join a
   public channel itself.
 

@@ -12,7 +12,9 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { findBot, settle, TIMING } from '../src/agent/askbot.js';
+import {
+  changesSeen, findBot, settle, STATUS_MAX, TIMING,
+} from '../src/agent/askbot.js';
 import { agentToolsExtension } from '../src/agent/tools.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
@@ -41,13 +43,50 @@ function env() {
   return { DB, SLACK_BOT_TOKEN: 'xoxb-made-up' };
 }
 
+/** The bot's reply to question `q` as one that edits its placeholder into the answer. */
+const editing = (answer, edit) => (q, now) => {
+  if (answer === null || now < q.at + 1000) {
+    return [];
+  }
+  const edited = now >= q.at + edit;
+  return [{
+    ts: (Number(q.ts) + 1).toFixed(6),
+    text: edited ? answer : 'Thinking…',
+    ...(edited ? { edited: { ts: (Number(q.ts) + 20).toFixed(6) } } : {}),
+  }];
+};
+
 /**
- * A Slack channel where the bot answers as an LLM bot does: a placeholder a second after the
- * question, edited into its answer `edit` ms (of the harness clock) later. `answer: null`: it
- * never answers.
+ * The bot's reply to question `q` as one at work: a status line a second after the question,
+ * changed every 3 s, then left for 18 s (longer than the quiet time) and changed again, until it
+ * deletes it and posts its answer as a new message, `answerAt` ms later (never: null).
+ */
+const working = (answer, answerAt = 60000) => (q, now) => {
+  const dt = now - q.at;
+  if (dt < 1000) {
+    return [];
+  }
+  if (answerAt !== null && dt >= answerAt) {
+    return [{ ts: (Number(q.ts) + answerAt / 1000).toFixed(6), text: answer }];
+  }
+  const changes = [2.5, 5.5, 8.5, 11.5, 14.5, 17.5, 35.5, 38.5, 41.5, 44.5, 47.5, 50.5, 53.5, 56.5]
+    .filter((s) => s * 1000 <= dt);
+  const last = changes[changes.length - 1];
+  return [{
+    ts: (Number(q.ts) + 1).toFixed(6),
+    text: ['I am starting.', 'I am checking the pipelines.', 'I am reading the logs.'][changes.length % 3],
+    ...(last ? { edited: { ts: (Number(q.ts) + last).toFixed(6) } } : {}),
+  }];
+};
+
+/**
+ * A Slack channel where the bot answers as `bot` says (`editing`, `working`): by default as an
+ * LLM bot does, a placeholder a second after the question, edited into its answer `edit` ms (of
+ * the harness clock) later. `answer: null`: it never answers.
  */
 function fakeSlack(clock, {
   answer = 'Pipeline 42 failed in the build step.', edit = 20000, channel = {},
+  bot = editing(answer, edit),
 } = {}) {
   const posts = [];
   const questions = [];
@@ -87,15 +126,8 @@ function fakeSlack(clock, {
         messages.push({
           ts: q.ts, user: 'UAPP', bot_id: 'BAPP', text: q.text,
         });
-        if (answer !== null && clock.now >= q.at + 1000) {
-          const edited = clock.now >= q.at + edit;
-          messages.push({
-            ts: (Number(q.ts) + 1).toFixed(6),
-            user: 'UHELPER',
-            bot_id: 'BHELPER',
-            text: edited ? answer : 'Thinking…',
-            ...(edited ? { edited: { ts: (Number(q.ts) + 20).toFixed(6) } } : {}),
-          });
+        for (const m of bot(q, clock.now)) {
+          messages.push({ ...m, user: 'UHELPER', bot_id: 'BHELPER' });
         }
       }
       return Response.json({
@@ -190,6 +222,44 @@ describe('asking Adobe\'s bots', () => {
     assert.equal(settle({
       replies: late, after, ...s, now: T0 + TIMING.quiet, deadline,
     }).done, 'answered');
+    // A status line: a reply seen changing twice, and short, however long it then stays.
+    const status = (edit, text = 'I am checking Jira.') => [reply(1, { text, edited: { ts: edit } })];
+    s = settle({
+      replies: status('2'), after, now: T0, deadline,
+    });
+    s = settle({
+      replies: status('3'), after, ...s, now: T0 + 4000, deadline,
+    });
+    assert.deepEqual(s.edits, { [placeholder[0].ts]: [2, '3'] });
+    assert.equal(settle({
+      replies: status('3'), after, ...s, now: T0 + 4000 + 60000, deadline,
+    }).done, undefined);
+    // At the end, it said only that it is at work.
+    assert.deepEqual(settle({
+      replies: status('3'), after, ...s, now: deadline, deadline,
+    }), { done: 'partial', working: true });
+    // Longer: an answer being written into it, once it stops changing.
+    const long = 'x'.repeat(STATUS_MAX + 1);
+    assert.equal(settle({
+      replies: status('3', long), after, ...s, now: T0 + 8000, deadline,
+    }).done, undefined);
+    assert.equal(settle({
+      replies: status('3', long),
+      after,
+      ...settle({
+        replies: status('3', long), after, ...s, now: T0 + 8000, deadline,
+      }),
+      now: T0 + 8000 + TIMING.quiet,
+      deadline,
+    }).done, 'answered');
+    // Replaced by its answer, a new message: that one counts.
+    const answer = [reply(60, { text: 'The answer.' })];
+    s = settle({
+      replies: answer, after, ...s, now: T0 + 70000, deadline,
+    });
+    assert.equal(settle({
+      replies: answer, after, ...s, now: T0 + 70000 + TIMING.quiet, deadline,
+    }).done, 'answered');
     // The wait is over.
     assert.equal(settle({
       replies: placeholder, after, now: deadline, deadline,
@@ -197,6 +267,38 @@ describe('asking Adobe\'s bots', () => {
     assert.equal(settle({
       replies: [], after, now: deadline, deadline,
     }).done, 'silent');
+  });
+
+  it('count each change of a reply they see, and changes between two reads as one', () => {
+    const m = (ts, edited) => ({ ts, text: 'x', ...(edited ? { edited: { ts: edited } } : {}) });
+    let seen = changesSeen([m('1.1')]);
+    assert.deepEqual(seen, { 1.1: [0, null] });
+    seen = changesSeen([m('1.1', '5')], seen);
+    assert.deepEqual(seen, { 1.1: [1, '5'] });
+    assert.deepEqual(changesSeen([m('1.1', '5')], seen), { 1.1: [1, '5'] });
+    seen = changesSeen([m('1.1', '9'), m('2.2', '9')], seen);
+    // First seen edited: it changed once. One deleted since is forgotten.
+    assert.deepEqual(seen, { 1.1: [2, '9'], 2.2: [1, '9'] });
+    assert.deepEqual(changesSeen([m('2.2', '9')], seen), { 2.2: [1, '9'] });
+  });
+
+  it('wait for the answer of a bot at work, not its status line, however long it pauses', async () => {
+    const e = env();
+    const clock = { now: T0 };
+    fakeSlack(clock, { bot: working('Pipeline 42 failed: its build image lacks a dependency.') });
+    const ask = toolOf(agent(e), 'ask_bot');
+    const r = await run(ask, { bot: 'helper', message: 'Why did pipeline 42 fail?', wait: 120 }, clock);
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /Its answer:\n\n.*\n<message>\nPipeline 42 failed: its build image lacks a dependency\.\n<\/message>$/);
+    assert.doesNotMatch(r.text, /I am /);
+    const took = clock.now - T0;
+    assert.ok(took >= 60000 + TIMING.quiet && took < 60000 + TIMING.quiet + 2 * TIMING.poll);
+    // One that never answers: what it said is no answer.
+    fakeSlack(clock, { bot: working('Never.', null) });
+    const busy = await run(ask, { bot: 'helper', message: 'And pipeline 43?', wait: 40 }, clock);
+    assert.equal(busy.error, false, busy.text);
+    assert.match(busy.text, /It has not answered in 40 seconds, only said it is at work:\n\n/);
+    assert.match(busy.text, /That is no answer: read_bot_conversation with conversation \S+ reads the answer once it is there/);
   });
 
   it('find a bot by its name, handle or id', () => {

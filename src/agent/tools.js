@@ -2041,8 +2041,9 @@ function askBotTools(ctx) {
     const verdicts = await ctx.verdicts(messages);
     return messages.map((m) => formatMessage(m, verdicts.get(m.id), { raw: false }));
   };
-  // What the bot answered the question of checkpoint `cp`, once `done` says it is over.
-  const answer = async (cp, replies, done, others) => {
+  // What the bot answered the question of checkpoint `cp`, once `done` says it is over: `working`,
+  // a partial that is only its placeholder or status lines.
+  const answer = async (cp, replies, done, others, working = false) => {
     console.log(JSON.stringify({
       route: 'agent', action: 'ask_bot', bot: cp.bot, conversation: cp.root, done, replies: replies.length,
     }));
@@ -2053,6 +2054,10 @@ function askBotTools(ctx) {
       return text(`${head} It has not answered in ${Math.round((cp.deadline - cp.asked) / 1000)} seconds: it may be busy or down, or not answer the opspile app. read_bot_conversation shows an answer that comes later; do not ask again at once.${more}`);
     }
     const shown = await show({ name: cp.name }, cp.channel, replies);
+    const waited = Math.round((cp.deadline - cp.asked) / 1000);
+    if (working) {
+      return text(`${head} It has not answered in ${waited} seconds, only said it is at work:\n\n${shown.join('\n\n')}\n\nThat is no answer: read_bot_conversation with conversation ${cp.root} reads the answer once it is there; do not ask again at once.${more}`);
+    }
     const tail = done === 'partial'
       ? `\n\nThe wait is over, and ${cp.name} may still be writing: read_bot_conversation with conversation ${cp.root} reads it again later.` : '';
     return text(`${head} Its answer:\n\n${shown.join('\n\n')}${tail}${more}`);
@@ -2072,12 +2077,20 @@ function askBotTools(ctx) {
     const replies = all.filter((m) => m.user === cp.userId);
     const now = api.now();
     const s = settle({
-      replies, after: cp.after, sig: cp.sig, since: cp.since, now, deadline: cp.deadline,
+      replies,
+      after: cp.after,
+      sig: cp.sig,
+      since: cp.since,
+      edits: cp.edits,
+      now,
+      deadline: cp.deadline,
     });
     if (!s.done) {
-      return park({ ...cp, sig: s.sig, since: s.since }, now);
+      return park({
+        ...cp, sig: s.sig, since: s.since, edits: s.edits,
+      }, now);
     }
-    return answer(cp, replies, s.done, all.length - replies.length);
+    return answer(cp, replies, s.done, all.length - replies.length, s.working);
   };
   return [
     defineTool({
@@ -2159,6 +2172,7 @@ function askBotTools(ctx) {
           deadline: now + waitMs(args.wait),
           sig: null,
           since: null,
+          edits: null,
         }, now);
       },
     }),
