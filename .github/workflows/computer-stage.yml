@@ -129,6 +129,7 @@ on:
       - 'src/shortcodes.js'
       - 'src/sidebar.js'
       - 'src/slackapps.js'
+      - 'src/slackmd.js'
       - 'src/slackurl.js'
       - 'src/sources.js'
       - 'src/stack.js'
