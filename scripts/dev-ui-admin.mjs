@@ -621,6 +621,17 @@ const ADMIN_CHANNELS = [
     clef: { none: 0.5, platform: 0.3, edge: 0.2 },
     kind: ['channel', 0.6],
   },
+  // Given an org a moment ago: the rules file it under Soylent, its threads not moved yet.
+  {
+    id: 'C0SOYLAUNCH',
+    source: 'slack',
+    name: 'soylent-launch',
+    org: '_unassigned',
+    assigned: 'soylent',
+    titles: ['Launch checklist'],
+    clef: { platform: 0.6, edge: 0.3, none: 0.1 },
+    kind: ['channel', 0.8],
+  },
   {
     id: 'C0SANDBOX3',
     source: 'slack',
@@ -707,9 +718,9 @@ function seedAdminChannels(DB) {
   ADMIN_CHANNELS.forEach((c, n) => {
     db.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_id, group_name, shared, topic, members_at, fetched_at)
       VALUES (?, 'T-FAKE', ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.source, c.id, c.name, c.group ? `TEAM-${c.group}` : null, c.group || null, c.shared || 0, c.topic || null, at(1), at(1));
-    if (c.org !== '_unassigned') {
+    if (c.org !== '_unassigned' || c.assigned) {
       db.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
-        VALUES ('org', 10, ?, 'channel_id', ?, ?, 'manual assignment')`).run(c.source, `^${c.id}$`, c.org);
+        VALUES ('org', 10, ?, 'channel_id', ?, ?, 'manual assignment')`).run(c.source, `^${c.id}$`, c.assigned || c.org);
     }
     c.titles.forEach((title, i) => {
       const root = `${c.id}-${i}`;

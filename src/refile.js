@@ -12,6 +12,7 @@
 
 import { alertBots, alertRoot, kindOf } from './alertbots.js';
 import { exportEnabled, SWEEP_JOB } from './clickhouse.js';
+import { overloaded } from './d1batch.js';
 import { snapshotKey } from './filecache.js';
 import { ensureChannelKnowledgeBases } from './kb.js';
 import { loadRules, toChannel } from './lookup.js';
@@ -76,8 +77,14 @@ function filedAs(rows) {
  * differently. Channels without threads are left out; nothing of theirs is filed yet.
  * `only` (`{ source, tenant, channelId, channel? }`) plans that one channel, classified as
  * `channel` (as `toChannel` gives it) when given, not as its row says.
+ *
+ * With `since` (the rules before a change to `rules`), only the channels the change files
+ * elsewhere than those did, and the one it `named` (a channel id: a manual assignment saved
+ * again files it anew). A channel whose threads still wait for an earlier change's job is that
+ * job's: a change of other channels queued it again with each, and a burst of changes, all of
+ * them (src/admin.js `applyRules`).
  */
-export async function plan(env, rules, only = null) {
+export async function plan(env, rules, only = null, { since = null, named = null } = {}) {
   const where = only ? ' WHERE source = ?1 AND tenant = ?2 AND channel_id = ?3' : '';
   const args = only ? [only.source, only.tenant, String(only.channelId)] : [];
   const { results: channels } = await env.DB.prepare(`SELECT * FROM channels${where}`)
@@ -100,8 +107,11 @@ export async function plan(env, rules, only = null) {
   const moves = [];
   for (const c of channels || []) {
     const now = byChannel.get(channelKey(c));
-    if (now) {
-      const to = classify(rules, (only && only.channel) || toChannel(c, c.source, c.channel_id));
+    const channel = (only && only.channel) || toChannel(c, c.source, c.channel_id);
+    const to = now && classify(rules, channel);
+    const changed = to && (!since || c.channel_id === named
+      || !sameFiling(classify(since, channel), to));
+    if (changed) {
       const differs = now.some((f) => f.org !== to.org || f.team !== to.team
         || f.kind !== kindOf(to.kind, f.alert));
       if (differs) {
@@ -511,7 +521,7 @@ async function refileLeased(env, job) {
 }
 
 /**
- * Queue job `{ refile: { source, tenant, channelId, threads: [[thread, folder]], was? } }`:
+ * Queue job `{ refile: { source, tenant, channelId, threads: [[thread, folder]], was?, lease? } }`:
  * files the channel's threads where the rules say now. `was` (`{ org, team, kind }`, from
  * `followChange`) is how the channel was classified before it changed: a thread whose row a
  * newer message already filed anew (src/threads.js) is still re-filed from there, with its
@@ -528,42 +538,72 @@ async function refileLeased(env, job) {
  * moved the files, and left rows pointing at folders whose files were elsewhere. A job that finds
  * the lease taken goes back to the queue and runs later, with the rules as they are then, so the
  * last rule change is the one that files the channel.
+ *
+ * A lease D1 does not take back (overloaded, as whatever made the job throw) is handed to the job
+ * that comes next (`lease`: its token, in a queue send, which needs no D1): it takes it over at
+ * once, and the channel's other jobs do not wait the 15 minutes out. Only when the queue refuses
+ * that send too, or the isolate goes away, does the lease run out.
  */
 export async function refile(env, job) {
+  const { lease: handed = null, ...queued } = job;
   const where = 'source = ? AND tenant = ? AND channel_id = ?';
-  const at = [job.source, job.tenant, job.channelId];
+  const at = [queued.source, queued.tenant, queued.channelId];
   const token = crypto.randomUUID();
   const now = Date.now();
   const took = await env.DB.prepare(`UPDATE channels SET refile_by = ?, refile_until = ?
-    WHERE ${where} AND (refile_until IS NULL OR refile_until < ?)`)
-    .bind(token, new Date(now + LEASE_MS).toISOString(), ...at, new Date(now).toISOString()).run();
+    WHERE ${where} AND (refile_until IS NULL OR refile_until < ? OR refile_by = ?)`)
+    .bind(token, new Date(now + LEASE_MS).toISOString(), ...at, new Date(now).toISOString(), handed)
+    .run();
   if (!took.meta || !took.meta.changes) {
     const known = await env.DB.prepare(`SELECT 1 FROM channels WHERE ${where}`).bind(...at).first();
     if (!known) {
-      await forget(env, job);
+      await forget(env, queued);
       return { result: 'skip', reason: 'unknown channel' };
     }
-    await env.NORMALIZE.send({ refile: job }, { delaySeconds: LEASE_WAIT_SECONDS });
+    // A lease handed to it is gone (it ran out, and another job holds the channel now): the job
+    // waits as any other.
+    await env.NORMALIZE.send({ refile: queued }, { delaySeconds: LEASE_WAIT_SECONDS });
     return { result: 'waiting', reason: 'another job is moving the channel' };
   }
   const release = () => env.DB.prepare(`UPDATE channels SET refile_by = NULL, refile_until = NULL
     WHERE ${where} AND refile_by = ?`).bind(...at, token).run();
+  // The job of `threads` holds the lease after this one (it may hold none). Throws when the queue
+  // refuses it: the job is delivered again, and the lease runs out.
+  const handOver = (threads) => env.NORMALIZE.send({
+    refile: { ...queued, threads, lease: token },
+  }, { delaySeconds: LEASE_WAIT_SECONDS });
   let r;
   try {
-    r = await refileLeased(env, job);
+    r = (queued.threads || []).length ? await refileLeased(env, queued)
+      : { result: 'refiled', threads: 0, objects: 0 };
   } catch (e) {
-    await release();
+    try {
+      await release();
+    } catch (stuck) {
+      // The job again, as the queue would deliver it, with the lease.
+      await handOver(queued.threads).catch(() => {
+        throw e;
+      });
+      console.error(JSON.stringify({
+        route: 'normalize', refile: 'lease handed over', error: e.message, release: stuck.message,
+      }));
+      return { result: 'handed over', error: e.message, overloaded: overloaded(e) };
+    }
     throw e;
   }
   const { left = [], ...result } = r;
   try {
     await release();
-  } finally {
-    // The rest after the lease is given back: it may start at once. Queued also when giving it
-    // back failed: the retry is the job as it was queued, which does not know what it left where.
-    if (left.length) {
-      await env.NORMALIZE.send({ refile: { ...job, threads: left } });
-    }
+  } catch (stuck) {
+    // What it left goes with the lease, as a job of its own would (none: it only gives it back).
+    await handOver(left);
+    return {
+      ...result, left: left.length, handed: true, overloaded: overloaded(stuck),
+    };
+  }
+  // The rest after the lease is given back: it may start at once.
+  if (left.length) {
+    await env.NORMALIZE.send({ refile: { ...queued, threads: left } });
   }
   return { ...result, left: left.length };
 }

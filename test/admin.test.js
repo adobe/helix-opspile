@@ -764,6 +764,36 @@ describe('admin: rules and re-filing', () => {
     assert.equal((await call(e, ADA, 'DELETE', '/api/admin/assign', { target: 'team', channelId: 'C3' })).status, 404);
   });
 
+  it('queues the channels a change files elsewhere, not those an earlier change\'s job has yet to move', async () => {
+    const e = env();
+    await call(e, ADA, 'POST', '/api/admin/rules', {
+      target: 'team', field: 'name', pattern: '^aem-acme', value: 'edge', priority: 50,
+    });
+    const refiles = () => e.queued.filter((b) => b.refile).map((b) => b.refile.channelId);
+    assert.deepEqual(refiles(), ['C1']);
+    const assignOrg = () => call(e, ADA, 'POST', '/api/admin/assign', {
+      target: 'org', channelId: 'C3', source: 'slack', value: 'Initech Corp',
+    });
+    let r = await assignOrg();
+    assert.deepEqual(r.body.moves.map((m) => m.channel.channelId), ['C3']);
+    assert.deepEqual(refiles(), ['C1', 'C3']);
+    // Not moved yet, it is being re-filed, not unassigned.
+    r = await call(e, ADA, 'GET', '/api/admin/org?slug=_unassigned');
+    assert.deepEqual(r.body.channels.map((c) => [c.channelId, c.left && c.left.org]), [['C3', 'initech-corp']]);
+    assert.equal(r.body.suggestions.C3, undefined);
+    // Assigned again, the channel it names is queued again all the same (its job may be lost).
+    r = await assignOrg();
+    assert.deepEqual(r.body.moves.map((m) => m.channel.channelId), ['C3']);
+    await drain(e);
+    assert.deepEqual(e.DB.rows('SELECT DISTINCT channel_id, team, org FROM threads ORDER BY channel_id'), [
+      { channel_id: 'C1', team: 'edge', org: 'acme' },
+      { channel_id: 'C2', team: 'helix', org: 'globex' },
+      { channel_id: 'C3', team: '_unassigned', org: 'initech-corp' },
+    ]);
+    r = await call(e, ADA, 'GET', '/api/admin/org?slug=_unassigned');
+    assert.deepEqual(r.body.channels, []);
+  });
+
   it('hands a channel a rule files under a team back to the admin team', async () => {
     const e = env();
     const r = await call(e, ADA, 'POST', '/api/admin/assign', {

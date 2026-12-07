@@ -252,15 +252,20 @@ function matchScore(c, needle) {
 /**
  * Every channel opspile has seen but the archived ones, with where its threads are filed, its
  * manual rules and Clef's suggestion. With `q`, only the channels every word of it matches
- * (`channelMatch`), the ones whose name or Teams team matches first.
+ * (`channelMatch`), the ones whose name or Teams team matches first. With `filing`, where the
+ * rules file each one now (`filing`: `{ org, team, kind }`), which its threads are not until a
+ * `refile` job has moved them.
  */
-async function channelList(env, rules, { q = '', team: inTeam, org: inOrg } = {}) {
+async function channelList(env, rules, {
+  q = '', team: inTeam, org: inOrg, filing = false,
+} = {}) {
   const needle = q.toLowerCase().trim();
   const words = searchWords(needle);
   // Asked together: /api/* sends the reads of one tick to D1 as one batch (src/d1batch.js).
   const [filed, labelRows, shares, ruleShares, teamRows] = await Promise.all([
-    rows(env, `SELECT c.source, c.tenant, c.channel_id, c.name, c.group_name, c.shared,
-        t.team, t.org, o.name AS org_name, t.kind, COUNT(t.thread) AS threads,
+    rows(env, `SELECT c.source, c.tenant, c.channel_id, c.name, c.group_id, c.group_name,
+        c.shared, c.connected, c.domain, t.team, t.org, o.name AS org_name, t.kind,
+        COUNT(t.thread) AS threads,
         MAX(t.channel_name) AS channel_name, MAX(COALESCE(t.last_at, t.any_at)) AS latest
       FROM channels c LEFT JOIN threads t ON t.source = c.source AND t.tenant = c.tenant
         AND t.channel_id = c.channel_id
@@ -313,6 +318,7 @@ async function channelList(env, rules, { q = '', team: inTeam, org: inOrg } = {}
         },
         clef: clefOf(labels.get(`${c.source}:${c.tenant}:${c.channel_id}`)),
         ...(words.length ? { match, score: matchScore(c, needle) } : {}),
+        ...(filing ? { filing: classify(rules, toChannel(c, c.source, c.channel_id)) } : {}),
       });
     }
   }
@@ -382,18 +388,22 @@ async function ruleFrom(env, body) {
 /**
  * Saves a rule change, or with `dryRun` only says what it would move. `extra` goes with the
  * answer, either way. The follow rules' shares follow the change (src/followrules.js): a failure
- * there is left to the cron, since the rules are saved. `only` keeps the moves a change is about
- * (a merge: the merged org's channels), and leaves the channels filed otherwise than the rules
- * say for some other reason where they are.
+ * there is left to the cron, since the rules are saved. The moves are of the channels the change
+ * files elsewhere (the rules before it, read before it is saved), and of the one it `named` (a
+ * channel id: an assignment saved again files it anew); a channel filed otherwise than the
+ * rules say for another reason (an earlier change's job not done yet) stays where it is. `only`
+ * keeps the moves a change is about (a merge: the merged org's channels).
  *
  * Applied, the moves are planned once the change is saved: a plan from before misses a thread
  * started meanwhile, and the rows a `refile` job that read the rules before writes after it (an
  * undone change looks like nothing to move then). docs/models/Refile.tla.
  */
 async function applyRules(env, me, {
-  next, dryRun, write, extra = {}, only = null,
+  next, dryRun, write, extra = {}, only = null, named = null,
 }) {
-  const planned = async () => (await plan(env, next)).filter(only || (() => true));
+  const since = await loadRules(env);
+  const planned = async () => (await plan(env, next, null, { since, named }))
+    .filter(only || (() => true));
   if (dryRun) {
     return json({ dryRun: true, moves: await planned(), ...extra });
   }
@@ -430,7 +440,7 @@ const ruleValues = (rule) => [
   rule.target, rule.priority, rule.source, rule.field, rule.pattern, rule.value, rule.note,
 ];
 
-async function createRule(env, me, body) {
+async function createRule(env, me, body, named = null) {
   const { rule, error } = await ruleFrom(env, body);
   if (error) {
     return bad(error);
@@ -439,6 +449,7 @@ async function createRule(env, me, body) {
   return applyRules(env, me, {
     next: [...current, { ...rule, id: Number.MAX_SAFE_INTEGER }],
     dryRun: body.dryRun,
+    named,
     write: async () => {
       const r = await env.DB.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value,
           note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
@@ -449,7 +460,7 @@ async function createRule(env, me, body) {
   });
 }
 
-async function updateRule(env, me, body) {
+async function updateRule(env, me, body, named = null) {
   const id = Number(body.id);
   const current = await loadRules(env);
   if (!current.some((r) => r.id === id)) {
@@ -462,6 +473,7 @@ async function updateRule(env, me, body) {
   return applyRules(env, me, {
     next: current.map((r) => (r.id === id ? { ...r, ...rule } : r)),
     dryRun: body.dryRun,
+    named,
     write: async () => {
       const r = await env.DB.prepare(`UPDATE rules SET target = ?, priority = ?, source = ?, field = ?,
           pattern = ?, value = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ? RETURNING *`)
@@ -472,7 +484,7 @@ async function updateRule(env, me, body) {
   });
 }
 
-async function deleteRule(env, me, body) {
+async function deleteRule(env, me, body, named = null) {
   const id = Number(body.id);
   const current = await loadRules(env);
   if (!current.some((r) => r.id === id)) {
@@ -481,6 +493,7 @@ async function deleteRule(env, me, body) {
   return applyRules(env, me, {
     next: current.filter((r) => r.id !== id),
     dryRun: body.dryRun,
+    named,
     write: async () => {
       await env.DB.prepare('DELETE FROM rules WHERE id = ?').bind(id).run();
       return { deleted: id };
@@ -595,7 +608,7 @@ async function assign(env, me, body, remove) {
     if (!existing) {
       return json({ error: 'this channel has no manual assignment' }, 404);
     }
-    return deleteRule(env, me, { id: existing.id, dryRun: body.dryRun });
+    return deleteRule(env, me, { id: existing.id, dryRun: body.dryRun }, channelId);
   }
   const payload = {
     target,
@@ -608,8 +621,8 @@ async function assign(env, me, body, remove) {
     dryRun: body.dryRun,
   };
   const res = await (existing
-    ? updateRule(env, me, { ...payload, id: existing.id })
-    : createRule(env, me, payload));
+    ? updateRule(env, me, { ...payload, id: existing.id }, channelId)
+    : createRule(env, me, payload, channelId));
   // The team the channel is filed under now does not need it shared with it as well.
   if (target === 'team' && res.ok && !body.dryRun && (source || home.source)) {
     await unshare(env, { source: source || home.source, channelId, team: value });
@@ -1727,7 +1740,7 @@ async function teamWizard(env, me, body) {
   const current = await loadRules(env);
   const next = [...current, ...rules.map((r, i) => ({ ...r, id: Number.MAX_SAFE_INTEGER - i }))];
   if (body.dryRun) {
-    return json({ dryRun: true, moves: await plan(env, next), rules });
+    return json({ dryRun: true, moves: await plan(env, next, null, { since: current }), rules });
   }
   if (!existing) {
     const made = await createTeam(env, me, { slug, name: body.name });
@@ -1923,19 +1936,24 @@ async function listOrgs(env, me) {
 /**
  * GET /api/admin/org?slug=_unassigned: the channels no rule files under an org (not the ignored
  * ones), each with the orgs it may belong to, or a new org it may be (`suggestions` by channel
- * id, src/orgassign.js). The admin team gives each one an org by hand (`assign`).
+ * id, src/orgassign.js). The admin team gives each one an org by hand (`assign`). A channel the
+ * rules file under an org already, whose threads are not moved yet, is being re-filed (`left`:
+ * where to): given an org again, it would only be queued again.
  */
 async function unassignedOrg(env) {
   const rules = await loadRules(env);
-  const channels = (await channelList(env, rules, { org: UNASSIGNED }))
-    .filter((c) => c.kind !== 'ignore');
+  const channels = (await channelList(env, rules, { org: UNASSIGNED, filing: true }))
+    .filter((c) => c.kind !== 'ignore')
+    .map(({ filing, ...c }) => (filing.org === UNASSIGNED ? c : {
+      ...c, left: { team: filing.team, org: filing.org, kind: filing.kind },
+    }));
   return json({
     org: {
       slug: UNASSIGNED, name: null, type: 'customer', icon: null,
     },
     unassigned: true,
     channels,
-    suggestions: await unassignedSuggestions(env, channels, rules),
+    suggestions: await unassignedSuggestions(env, channels.filter((c) => !c.left), rules),
     types: TYPES,
   });
 }

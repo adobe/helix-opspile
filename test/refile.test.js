@@ -315,6 +315,73 @@ describe('re-filing a channel (docs/models/Refile.tla)', () => {
     assert.deepEqual(e.queued.filter((b) => b.refile), []);
   });
 
+  describe('a lease D1 does not take back (FixHandover)', () => {
+    const lease = (e) => e.DB.rows('SELECT refile_by, refile_until FROM channels')[0];
+    /** D1 turns away the release (and with `also`, the statement that starts so) once each. */
+    function overloaded(e, also = null) {
+      const { prepare } = e.DB;
+      const failing = new Set(['UPDATE channels SET refile_by = NULL', also].filter(Boolean));
+      e.DB.prepare = (sql) => {
+        const hit = [...failing].find((s) => sql.startsWith(s));
+        if (hit) {
+          failing.delete(hit);
+          throw new Error('D1 DB is overloaded');
+        }
+        return prepare(sql);
+      };
+    }
+
+    it('hands it to the job again when a step and its release fail, and that job takes it', async () => {
+      const e = env();
+      thread(e, '1.1', 2);
+      assignEdge(e);
+      overloaded(e, 'UPDATE threads SET org');
+      const r = await quiet(() => refile(e, job(e)));
+      assert.equal(r.result, 'handed over');
+      assert.ok(r.overloaded);
+      const held = lease(e);
+      assert.ok(held.refile_by && held.refile_until > new Date().toISOString());
+      const handed = e.queued.filter((b) => b.refile && b.refile.lease);
+      assert.equal(handed.length, 1);
+      assert.equal(handed[0].refile.lease, held.refile_by);
+      // A job that does not carry it waits.
+      e.queued.splice(0);
+      assert.equal((await quiet(() => refile(e, job(e)))).result, 'waiting');
+      // The job it went with takes it before it runs out, and gives it back.
+      e.queued.splice(0, Infinity, ...handed);
+      await drain(e);
+      filedUnder(e, 'edge');
+      assert.equal(lease(e).refile_by, null);
+      settled(e);
+    });
+
+    it('hands it to the job of what it left, even with nothing left, when only the release fails', async () => {
+      const e = env();
+      thread(e, '1.1', 2);
+      assignEdge(e);
+      overloaded(e);
+      const r = await quiet(() => refile(e, job(e)));
+      assert.equal(r.handed, true);
+      filedUnder(e, 'edge');
+      assert.deepEqual(e.queued.map((b) => b.refile.threads), [[]]);
+      assert.equal(e.queued[0].refile.lease, lease(e).refile_by);
+      await drain(e);
+      assert.equal(lease(e).refile_by, null);
+    });
+
+    it('waits as any job with a lease that ran out and went to another', async () => {
+      const e = env();
+      thread(e, '1.1', 2);
+      assignEdge(e);
+      const until = new Date(Date.now() + 60000).toISOString();
+      e.DB.sqlite.prepare("UPDATE channels SET refile_by = 'another', refile_until = ?").run(until);
+      const r = await quiet(() => refile(e, { ...job(e), lease: 'gone' }));
+      assert.equal(r.result, 'waiting');
+      assert.equal(lease(e).refile_by, 'another');
+      assert.deepEqual(e.queued, [{ refile: job(e) }]);
+    });
+  });
+
   describe('a message its batch filed with the rules from before a change', () => {
     const realFetch = globalThis.fetch;
     let during = async () => {};
