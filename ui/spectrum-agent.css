@@ -4,8 +4,9 @@
  * (ui/spectrum-admin.css, which has the tabs of the sections), and only in `.agent`. Only
  * Spectrum 2 tokens (see ui/spectrum.css).
  *
- * Its views as Spectrum 2 components: a knowledge base's files are ListView rows (SideNav-like
- * highlight selection), their labels Badges (S, subtle; outline when something is missing),
+ * Its views as Spectrum 2 components: a knowledge base's files are a TreeView (highlight
+ * selection, folders that fold, a SearchField that filters them), their labels Badges (S,
+ * subtle; outline when something is missing),
  * the tool names TagGroups, the filters SearchFields, the switches Switches, the per-channel
  * lists quiet Disclosures, the text field a TextArea in Source Code Pro (a code block when
  * read-only), the notes InlineAlerts (subtle fill) and the confirmation an AlertDialog.
@@ -22,13 +23,23 @@
 :where(.agent) #editor { display: flex; flex-direction: column; min-width: 0; background: var(--card); }
 
 :where(.agent) h2:first-child { margin-top: 0; }
-:where(.agent) .row { display: flex; cursor: pointer;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-:where(.agent) .row:hover { background: var(--hover); }
-
-:where(.agent) .row .sub { overflow: hidden; text-overflow: ellipsis; }
-:where(.agent) .row.dir { color: var(--mute); cursor: default; font-size: var(--spectrum-font-size-100); }
-:where(.agent) .row.dir:hover { background: none; }
+/* The tree of files (ui/agent.js): a row is a chevron, an icon, the name and what is beside it,
+   in one line; its button fills it. A row is set in by its depth (`d1` to DEPTH_MAX). */
+:where(.agent) .tree, :where(.agent) .tree .kids { margin: 0; padding: 0; list-style: none; }
+:where(.agent) .node { display: flex; align-items: center; min-width: 0; }
+:where(.agent) .node > .pick { flex: 1; display: flex; align-items: center; min-width: 0; text-align: start; cursor: pointer; }
+:where(.agent) .node :is(.chev, .ic, .n, .tag) { flex: none; }
+:where(.agent) .node .nm { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:where(.agent) .node.d1 { --depth: 1; }
+:where(.agent) .node.d2 { --depth: 2; }
+:where(.agent) .node.d3 { --depth: 3; }
+:where(.agent) .node.d4 { --depth: 4; }
+:where(.agent) .node.d5 { --depth: 5; }
+:where(.agent) .node.d6 { --depth: 6; }
+:where(.agent) .node.d7 { --depth: 7; }
+:where(.agent) .node.d8 { --depth: 8; }
+:where(.agent) #files .head { display: flex; align-items: center; }
+:where(.agent) #files .head h2 { flex: 1; }
 
 
 
@@ -207,6 +218,9 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   --kb-icon-chevron: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0iTTcuNzUgMTYuNDY1Yy0uMTg3IDAtLjM3NC0uMDctLjUyLS4yMS0uMjk4LS4yODctLjMwOC0uNzYyLS4wMi0xLjA2bDQuOTk5LTUuMTk3LTQuOTg2LTUuMTg0Yy0uMjg4LS4yOTctLjI3OS0uNzcyLjAyLTEuMDYuMjk2LS4yODYuNzc0LS4yNzggMS4wNi4wMjFMMTMuNzkgOS40OGMuMjguMjkuMjguNzQ5IDAgMS4wMzlsLTUuNSA1LjcxNmMtLjE0Ni4xNTQtLjM0NC4yMy0uNTQuMjMiLz48L3N2Zz4=");
   --kb-icon-notice: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0iTTEwIDE1LjEyM2MtLjIzMS4wMDgtLjQ1Ni0uMDczLS42MjctLjIyOC0uMzMtLjM2NS0uMzMtLjkyIDAtMS4yODUuMTctLjE1OC4zOTUtLjI0Mi42MjYtLjIzNC4yMzctLjAxLjQ2Ni4wOC42MzMuMjQ3LjE2Mi4xNjguMjUuMzk0LjI0Mi42MjcuMDEyLjIzNS0uMDcuNDY1LS4yMjguNjM5LS4xNzQuMTY0LS40MDguMjUtLjY0Ny4yMzRNMTAgMTEuNzVjLS40MTQgMC0uNzUtLjMzNi0uNzUtLjc1VjdjMC0uNDE0LjMzNi0uNzUuNzUtLjc1cy43NS4zMzYuNzUuNzV2NGMwIC40MTQtLjMzNi43NS0uNzUuNzUiLz48cGF0aCBkPSJNMTYuNzMzIDE4SDMuMjY3Yy0uOCAwLTEuNTIzLS40MS0xLjkzMy0xLjA5OHMtLjQyNy0xLjUxOC0uMDQ2LTIuMjIyTDguMDIgMi4yMzJjLjM5NC0uNzI3IDEuMTUyLTEuMTggMS45NzktMS4xOHMxLjU4NS40NTMgMS45NzkgMS4xOGw2LjczMyAxMi40NDhjLjM4MS43MDQuMzY0IDEuNTM1LS4wNDYgMi4yMjJTMTcuNTM0IDE4IDE2LjczMyAxOE0xMCAyLjU1M2MtLjEzNCAwLS40NjguMDM4LS42Ni4zOTJMMi42MDcgMTUuMzkzYy0uMTgzLjMzOC0uMDUuNjMxLjAxNi43NC4wNjUuMTExLjI1OS4zNjcuNjQ0LjM2N2gxMy40NjZjLjM4NSAwIC41NzktLjI1Ni42NDQtLjM2NnMuMi0uNDAzLjAxNi0uNzQxTDEwLjY2IDIuOTQ1Yy0uMTkyLS4zNTQtLjUyNi0uMzkyLS42Ni0uMzkyIi8+PC9zdmc+");
   --kb-icon-negative: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0iTTEwIDE4Ljc5NWMtLjYwMSAwLTEuMTY2LS4yMzQtMS41OTEtLjY2bC02LjU0NS02LjU0NGMtLjg3Ni0uODc3LS44NzYtMi4zMDUgMC0zLjE4Mmw2LjU0NS02LjU0NWMuODQ5LS44NSAyLjMzMy0uODUgMy4xODIgMGw2LjU0NSA2LjU0NWMuODc2Ljg3Ny44NzYgMi4zMDUgMCAzLjE4MmwtNi41NDUgNi41NDVjLS40MjUuNDI1LS45OS42NTktMS41OTEuNjU5bTAtMTYuMDljLS4yIDAtLjM4OS4wNzgtLjUzLjIyTDIuOTI1IDkuNDdjLS4yOTIuMjkyLS4yOTIuNzY4IDAgMS4wNmw2LjU0NSA2LjU0NWMuMjgzLjI4My43NzguMjgzIDEuMDYgMGw2LjU0NS02LjU0NWMuMjkyLS4yOTIuMjkyLS43NjggMC0xLjA2TDEwLjUzIDIuOTI1Yy0uMTQxLS4xNDItLjMzLS4yMi0uNTMtLjIyIi8+PHBhdGggZD0iTTEwIDE0Ljk5OGMtLjIzMS4wMDgtLjQ1Ni0uMDczLS42MjctLjIyOC0uMzMtLjM2NS0uMzMtLjkyIDAtMS4yODUuMTctLjE1OC4zOTUtLjI0Mi42MjYtLjIzNC4yMzctLjAxLjQ2Ni4wOC42MzMuMjQ3LjE2Mi4xNjguMjUuMzk0LjI0Mi42MjcuMDEyLjIzNS0uMDcuNDY1LS4yMjguNjM5LS4xNzQuMTY0LS40MDguMjUtLjY0Ny4yMzRNMTAgMTEuNjI1Yy0uNDE0IDAtLjc1LS4zMzYtLjc1LS43NXYtNWMwLS40MTQuMzM2LS43NS43NS0uNzVzLjc1LjMzNi43NS43NXY1YzAgLjQxNC0uMzM2Ljc1LS43NS43NSIvPjwvc3ZnPg==");
+  --kb-icon-folder: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0iTTE2Ljc1IDVoLTUuOTY0Yy0uMjE4IDAtLjQyNC0uMDk1LS41NjctLjI1OUw4LjUxNiAyLjc3NkM4LjA4OCAyLjI4MyA3LjQ2OCAyIDYuODE2IDJIMy4yNUMyLjAxIDIgMSAzLjAxIDEgNC4yNXYxMC41QzEgMTUuOTkgMi4wMSAxNyAzLjI1IDE3aDEzLjVjMS4yNCAwIDIuMjUtMS4wMSAyLjI1LTIuMjV2LTcuNUMxOSA2LjAxIDE3Ljk5IDUgMTYuNzUgNU0zLjI1IDMuNWgzLjU2NWMuMjE4IDAgLjQyNC4wOTUuNTY3LjI1OUw4LjQ1OCA1SDIuNXYtLjc1YzAtLjQxMy4zMzYtLjc1Ljc1LS43NU0xNy41IDE0Ljc1YzAgLjQxMy0uMzM2Ljc1LS43NS43NUgzLjI1Yy0uNDE0IDAtLjc1LS4zMzctLjc1LS43NVY2LjVoMTQuMjVjLjQxNCAwIC43NS4zMzcuNzUuNzV6Ii8+PC9zdmc+");
+  --kb-icon-folder-open: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0iTTE5LjIxMSA4Ljg5NkMxOC43ODIgOC4zMjcgMTguMTI3IDggMTcuNDE0IDhINi42NmMtLjk5NyAwLTEuODg3LjY3LTIuMTYyIDEuNjI5bC0xLjY1IDUuNzM3Yy0uMjA0LS4xMzUtLjM0Ny0uMzU0LS4zNDctLjYxNlY0LjI1YzAtLjQxMy4zMzYtLjc1Ljc1LS43NWgzLjU2NWMuMjE4IDAgLjQyNS4wOTUuNTY3LjI1N2wxLjcwMSAxLjk2OWMuNDI4LjQ5MiAxLjA0Ny43NzQgMS43Ljc3NGg2LjE4OWMuNDE0IDAgLjc1LS4zMzYuNzUtLjc1cy0uMzM2LS43NS0uNzUtLjc1aC02LjE5Yy0uMjE4IDAtLjQyNC0uMDk1LS41NjYtLjI1N2wtMS43LTEuOTY5QzguMDg2IDIuMjgyIDcuNDY3IDIgNi44MTQgMkgzLjI1QzIuMDEgMiAxIDMuMDEgMSA0LjI1djEwLjVDMSAxNS45OSAyLjAxIDE3IDMuMjUgMTdjLjAyMyAwIC4wNDMtLjAxMS4wNjYtLjAxMy4wMi4wMDEuMDM3LjAxMy4wNTcuMDEzaDEyLjc0OGMuOTk4IDAgMS44ODctLjY3IDIuMTYyLTEuNjI5bDEuMjk0LTQuNWMuMTk3LS42ODQuMDY0LTEuNDA0LS4zNjYtMS45NzVtLTEuMDc2IDEuNTYxLTEuMjk0IDQuNWMtLjA5Mi4zMi0uMzg4LjU0My0uNzIuNTQzSDQuMzY5bDEuNTY5LTUuNDU3Yy4wOTItLjMyLjM4OS0uNTQzLjcyMS0uNTQzaDEwLjc1NWMuMjM4IDAgLjQ1Ni4xMS42LjI5OS4xNDIuMTkuMTg3LjQzLjEyMS42NTgiLz48L3N2Zz4=");
+  --kb-icon-file: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0ibTE2LjM0IDUuMjk2LTMuNjItMy42MjJjLS40Mi0uNDItMS0uNjYtMS41OTEtLjY2SDUuMjVDNC4wMSAxLjAxNSAzIDIuMDI1IDMgMy4yNjV2MTIuNDg0YzAgMS4yNCAxLjAxIDIuMjUgMi4yNSAyLjI1aDkuNWMxLjI0IDAgMi4yNS0xLjAxIDIuMjUtMi4yNVY2Ljg4N2MwLS42LS4yMzQtMS4xNjYtLjY2LTEuNTkxbS0xLjA2IDEuMDZjLjA0Ni4wNDcuMDc0LjEwNC4xMDYuMTU5SDEyLjI1Yy0uNDEzIDAtLjc1LS4zMzctLjc1LS43NVYyLjYyOGMuMDU1LjAzMy4xMTQuMDYuMTYuMTA2em0tLjUzIDEwLjE0MmgtOS41Yy0uNDEzIDAtLjc1LS4zMzctLjc1LS43NVYzLjI2NWMwLS40MTMuMzM3LS43NS43NS0uNzVIMTB2My4yNWMwIDEuMjQgMS4wMSAyLjI1IDIuMjUgMi4yNWgzLjI1djcuNzMzYzAgLjQxMy0uMzM3Ljc1LS43NS43NSIvPjxwYXRoIGQ9Ik0xMyAxMS40OThIN2MtLjQxNCAwLS43NS0uMzM2LS43NS0uNzVzLjMzNi0uNzUuNzUtLjc1aDZjLjQxNCAwIC43NS4zMzYuNzUuNzVzLS4zMzYuNzUtLjc1Ljc1TTEzIDE0LjQ5OEg3Yy0uNDE0IDAtLjc1LS4zMzYtLjc1LS43NXMuMzM2LS43NS43NS0uNzVoNmMuNDE0IDAgLjc1LjMzNi43NS43NXMtLjMzNi43NS0uNzUuNzUiLz48L3N2Zz4=");
   --kb-icon-positive: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZD0iTTEwIDE4Ljc1Yy00LjgyNSAwLTguNzUtMy45MjUtOC43NS04Ljc1UzUuMTc1IDEuMjUgMTAgMS4yNXM4Ljc1IDMuOTI1IDguNzUgOC43NS0zLjkyNSA4Ljc1LTguNzUgOC43NW0wLTE2Yy0zLjk5OCAwLTcuMjUgMy4yNTItNy4yNSA3LjI1czMuMjUyIDcuMjUgNy4yNSA3LjI1IDcuMjUtMy4yNTIgNy4yNS03LjI1UzEzLjk5OCAyLjc1IDEwIDIuNzUiLz48cGF0aCBkPSJNOS4yMjMgMTMuNWMtLjIxMiAwLS40MTUtLjA5LS41NTgtLjI0OGwtMi41MS0yLjc5MmMtLjI3OC0uMzA5LS4yNTMtLjc4Mi4wNTUtMS4wNnMuNzgxLS4yNTIgMS4wNi4wNTZsMS44OTMgMi4xMDcgMy40ODctNC43NTZjLjI0NC0uMzM0LjcxMS0uNDEgMS4wNDgtLjE2MS4zMzQuMjQ0LjQwNi43MTMuMTYxIDEuMDQ3bC00LjAzMiA1LjVjLS4xMzMuMTgzLS4zNDIuMjk1LS41NjcuMzA2eiIvPjwvc3ZnPg==");
 }
 
@@ -227,40 +241,101 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 }
 .spectrum .agent h2:first-child { margin-top: 0; }
 
-/* ListView rows: the files of a knowledge base. A quiet row, the content color faintly under
-   the pointer, the one open highlighted (selectionStyle="highlight": a current item, not a
-   bulk selection); a folder's files set in under it. */
-.spectrum .agent .row {
+/* TreeView: the files of a knowledge base. Quiet rows, the content color faintly under the
+   pointer, the one open highlighted (selectionStyle="highlight": a current item, not a bulk
+   selection). A folder's rows are set in under it by TreeView's indent; its chevron turns as
+   it opens, its icon is a folder, open or not, a file's a file, and how many files are in it
+   is beside it, quiet. A folder's page (`x.md` beside `x/`) is its row: the chevron is a
+   button of its own there. */
+.spectrum .agent .node {
+  gap: var(--spectrum-spacing-75);
   min-height: var(--s2-ctl);
-  align-items: center;
-  gap: var(--spectrum-spacing-100);
   padding-block: 0;
-  padding-inline: var(--spectrum-spacing-100);
+  padding-inline: calc(var(--spectrum-spacing-75) + var(--depth, 0) * var(--spectrum-spacing-300)) var(--spectrum-spacing-100);
   border-radius: var(--s2-radius);
   color: var(--spectrum-neutral-content-color-default);
   transition: background-color var(--s2-ease);
 }
-.spectrum .agent .row:hover { background: var(--s2-hover); }
-.spectrum .agent .row:active { background: var(--s2-down); }
-.spectrum .agent .row.on, .spectrum .agent .row.on:hover { background: var(--sel); }
-.spectrum .agent .row.on > span:first-child { font-weight: var(--spectrum-bold-font-weight); }
-.spectrum .agent .row.nested { padding-inline-start: calc(var(--spectrum-spacing-200) + var(--spectrum-spacing-50)); }
-.spectrum .agent .row .sub, .spectrum .agent .row .n {
+.spectrum .agent .node:hover { background: var(--s2-hover); }
+.spectrum .agent .node:has(> .pick:active) { background: var(--s2-down); }
+.spectrum .agent .node.on, .spectrum .agent .node.on:hover { background: var(--sel); }
+.spectrum .agent .node.on .nm { font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .agent .node > button {
+  min-height: var(--s2-ctl);
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--s2-radius);
+}
+.spectrum .agent .node > button:hover, .spectrum .agent .node > button:active { color: inherit; background: none; }
+.spectrum .agent .node > button:focus-visible { outline: var(--s2-focus); outline-offset: calc(-1 * var(--spectrum-focus-indicator-thickness)); }
+.spectrum .agent .node > .pick { gap: var(--spectrum-spacing-75); }
+.spectrum .agent .node .chev {
+  display: inline-grid;
+  place-items: center;
+  width: var(--spectrum-component-height-75);
+  height: var(--spectrum-component-height-75);
+  min-height: 0;
+  color: var(--spectrum-neutral-subdued-content-color-default);
+  border-radius: var(--spectrum-corner-radius-75);
+}
+.spectrum .agent .node .chev::before {
+  content: "";
+  width: var(--spectrum-workflow-icon-size-50);
+  height: var(--spectrum-workflow-icon-size-50);
+  background: currentColor;
+  mask: var(--kb-icon-chevron) center / contain no-repeat;
+  transition: rotate var(--s2-ease);
+}
+.spectrum .agent .node .chev.none::before { content: none; }
+.spectrum .agent .node :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"])::before { rotate: 90deg; }
+.spectrum .agent .node .chev:dir(rtl)::before { scale: -1 1; }
+.spectrum .agent .node :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"]):dir(rtl)::before { rotate: -90deg; }
+.spectrum .agent .node > button.chev { min-height: 0; }
+.spectrum .agent .node > button.chev:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-hover); }
+.spectrum .agent .node .ic {
+  width: var(--spectrum-workflow-icon-size-75);
+  height: var(--spectrum-workflow-icon-size-75);
+  background: var(--spectrum-neutral-subdued-content-color-default);
+  mask: var(--kb-icon-file) center / contain no-repeat;
+}
+.spectrum .agent .node.dir .ic { mask-image: var(--kb-icon-folder); }
+.spectrum .agent .node.dir:has([aria-expanded="true"]) .ic { mask-image: var(--kb-icon-folder-open); }
+.spectrum .agent .node.on .ic { background: var(--spectrum-neutral-content-color-default); }
+.spectrum .agent .node .n {
+  min-width: 3ch;
+  text-align: end;
   color: var(--spectrum-neutral-subdued-content-color-default);
   font-size: var(--spectrum-font-size-75);
+  font-variant-numeric: tabular-nums;
 }
-.spectrum .agent .row.dir, .spectrum .agent .row.dir:hover, .spectrum .agent .row.dir:active {
+.spectrum .agent .tree .none { padding: var(--spectrum-spacing-100); color: var(--spectrum-neutral-subdued-content-color-default); }
+/* Above the tree: its heading, Collapse all (a quiet ActionButton, small), and the filter. */
+.spectrum .agent #files .head {
+  gap: var(--spectrum-spacing-100);
   min-height: var(--spectrum-component-height-75);
-  margin-top: var(--spectrum-spacing-75);
+  margin: var(--spectrum-spacing-300) 0 var(--spectrum-spacing-75);
+}
+.spectrum .agent #files .head h2 { margin: 0 var(--spectrum-spacing-100); }
+.spectrum .agent #files .head button.quiet {
+  min-height: var(--spectrum-component-height-75);
+  padding: 0 var(--spectrum-spacing-100);
   color: var(--spectrum-neutral-subdued-content-color-default);
   font-size: var(--spectrum-font-size-75);
   font-weight: var(--spectrum-medium-font-weight);
-  background: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--spectrum-corner-radius-100);
 }
+.spectrum .agent #files .head button.quiet:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-hover); }
+.spectrum .agent #files .find { margin: 0 0 var(--spectrum-spacing-100); }
 
 /* Badge, size S: what a row is (generated, agent instructions) and its counts. Subtle fills,
    neutral or positive (on); outline where it is missing (not written yet, off, unknown). */
-.spectrum .agent .row .tag, .spectrum .agent .ch .nm .src {
+.spectrum .agent .node .tag, .spectrum .agent .ch .nm .src {
   display: inline-block;
   flex: none;
   box-sizing: border-box;
@@ -276,12 +351,12 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   line-height: calc(var(--spectrum-component-height-75) - 2 * var(--spectrum-border-width-200));
   vertical-align: middle;
 }
-.spectrum .agent .row .tag.agent, .spectrum .agent .ch .nm .src.ok {
+.spectrum .agent .node .tag.agent, .spectrum .agent .ch .nm .src.ok {
   color: var(--spectrum-gray-1000);
   background: var(--spectrum-positive-subtle-background-color-default);
   border-color: transparent;
 }
-.spectrum .agent .row .tag.missing {
+.spectrum .agent .node .tag.missing {
   border-style: solid;
   border-color: var(--spectrum-neutral-visual-color);
   background: var(--spectrum-background-layer-2-color);
@@ -880,7 +955,7 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   .spectrum .agent .ch.default, .spectrum .agent .mcpform, .spectrum .agent #editor .note:is(.warn, .err) {
     border: var(--spectrum-border-width-100) solid ButtonBorder;
   }
-  .spectrum .agent #editor .note::before { background: CanvasText; }
+  .spectrum .agent #editor .note::before, .spectrum .agent .node .ic, .spectrum .agent .node .chev::before { background: CanvasText; }
 }
 
 

@@ -200,6 +200,61 @@ export const PLATFORM_STACK = {
     },
   ],
 };
+
+const concept = (type, title, description, body = '') => `---\ntype: ${type}\ntitle: ${title}\ndescription: ${description}\n---\n\n${body}`;
+const words = (slug) => slug.split('-').join(' ');
+const title = (slug) => words(slug).replace(/^./, (c) => c.toUpperCase());
+
+/**
+ * Forms ops' knowledge base, as large as a busy team's grows (ui/agent.js, the tree of files):
+ * over a hundred files in one folder, folders in folders, and folders with a page of their own
+ * (`products/adobe.md` beside `products/adobe/`). Dana is not on the team: she reads it.
+ */
+function formsFiles() {
+  const topics = ['submit', 'upload', 'captcha', 'prefill', 'signature', 'pdf', 'email', 'workflow',
+    'rules', 'theme', 'translation', 'accessibility'];
+  const files = {
+    [SYSTEM_PROMPT]: concept('System Prompt', 'Agent instructions for Forms ops', 'How the agent answers about forms.', 'Ask for the form\'s path first.\n'),
+    'products/adobe.md': concept('Vendor', 'Adobe', 'Adobe'),
+    'products/adobe/aem-forms.md': concept('Product', 'Experience Manager Forms', 'Adobe Experience Manager Forms', 'Its features, one file each.\n'),
+    'products/adobe/aem-forms/edge-delivery-forms/submit-service.md': concept('Reference', 'The submit service', 'Where forms on Edge Delivery post to.'),
+    'products/adobe/aem-forms/edge-delivery-forms/sheets.md': concept('Reference', 'Sheets as a form\'s store', 'Submissions written to a spreadsheet.'),
+  };
+  ['adaptive-forms', 'core-components', 'document-of-record', 'edge-delivery-forms', 'forms-service',
+    'headless-forms'].forEach((f) => {
+    files[`products/adobe/aem-forms/${f}.md`] = concept('Feature', title(f), `AEM Forms: ${words(f)}`);
+  });
+  topics.forEach((t) => {
+    ['timeout', 'limit', 'stale', 'loop', 'blank'].forEach((p) => {
+      files[`issues/${t}-${p}.md`] = concept('Known Issue', `${title(t)}: ${words(p)}`, `When the ${t} step shows a ${p}.`);
+    });
+    ['triage', 'rollback'].forEach((p) => {
+      files[`playbooks/${t}-${p}.md`] = concept('Playbook', `${title(t)} ${p}`, `The steps of a ${t} ${p}.`);
+    });
+    ['limits', 'setup', 'faq', 'glossary'].forEach((p) => {
+      files[`reference/${t}-${p}.md`] = concept('Reference', `${title(t)} ${p}`, `The ${t} ${p}, to look up.`);
+    });
+  });
+  ['text-input', 'number-input', 'date-picker', 'email-input', 'telephone-input', 'checkbox',
+    'checkbox-group', 'radio-group', 'drop-down', 'file-input', 'button', 'reset-button',
+    'submit-button', 'panel', 'accordion', 'tabs', 'wizard', 'fragment', 'image', 'text',
+    'title', 'footer', 'header', 'terms-and-conditions', 'recaptcha', 'turnstile', 'toggle',
+    'rating', 'slider', 'repeatable-panel'].forEach((c) => {
+    files[`reference/components/${c}.md`] = concept('Reference', title(c), `The ${words(c)} component.`);
+  });
+  [['crm', ['contacts-sync', 'leads', 'opt-in']], ['storage', ['blob-store', 'sheets', 'sharepoint-list']],
+    ['mail', ['transactional', 'templates']], ['payments', ['card', 'invoice']]].forEach(([dir, list]) => {
+    list.forEach((x) => {
+      files[`reference/integrations/${dir}/${x}.md`] = concept('Reference', title(x), `Forms to ${words(dir)}: ${words(x)}.`);
+    });
+  });
+  ['submit-to-service', 'one-form-per-page', 'no-captcha-on-intranet', 'sheets-for-small-forms',
+    'pdf-on-request', 'rules-in-the-editor'].forEach((d) => {
+    files[`decisions/${d}.md`] = concept('Decision', title(d), `Agreed: ${words(d)}.`);
+  });
+  return files;
+}
+
 const SEED = {
   'kb-team-platform': {
     name: 'Platform ops',
@@ -308,6 +363,7 @@ const SEED = {
     kind: 'team',
     files: Object.fromEntries(BUILT_IN_AREAS.map((a) => [`areas/${a.id}.md`, areaFile({ title: a.name, what: a.what })])),
   },
+  'kb-team-forms': { name: 'Forms ops', kind: 'team', files: formsFiles() },
   'kb-org-acme': {
     name: 'acme',
     kind: 'org',
