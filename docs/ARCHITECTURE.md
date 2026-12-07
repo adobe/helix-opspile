@@ -2572,6 +2572,21 @@ and all, with the mrkdwn as its `text` (`slackBlocks` in `src/post.js`); where S
 block (`invalid_blocks`, `block_mismatch`), it goes once more as the text alone. A reply with
 files goes in mrkdwn still: `files.completeUploadExternal` takes its comment in mrkdwn.
 
+**Who may reply.** Whoever may work the thread (`mayWork` in `src/shares.js`; `can_work` on
+`GET /api/thread`, which shows the reply box): the members of its teams, anyone whose personal
+view has its channel (they posted or were mentioned there), anyone who follows what it shows
+("Following"), and anyone the platform lists in its channel (`inChannelMembers`: `channel_members`,
+by their mail address or an account of theirs with it; on Teams, the members of its team, but not
+for a shared channel, whose members are not the team's; not by an account the admin team linked to
+them, which every new team gets). So a colleague brought into a customer's Slack channel or Teams
+team to answer it can, from the inbox, before they posted there; the channel does not come into
+their personal view for it, which would then hold every channel they sit in, and nor does it into
+the channels they may start a thread in (`GET /api/channels`). On Teams the team's notice that
+someone was added changes `channel_members` within seconds (`src/membernotices.js`;
+docs/STATE-MACHINES.md, "Channel member list"), not at the next listing; on Slack, joining posts a
+`channel_join`, which mentions them. Where the inbox posts for them (the customer portal, the app),
+it is `mayPost`, which takes neither a follow nor the platform's list.
+
 A reply shows in the thread at once, as it will look once sent (the person's name, avatar and
 blue bubble from their latest message on the platform), with a thin bar under it, as in
 iMessage. The platform takes a reply in about a second (`POST /api/post`); there is no real
@@ -2739,8 +2754,9 @@ name before one further in, then staff, then by name. The suggestion says "Adobe
 such an expert. A person with several accounts is suggested once, by their account for the
 thread (above, "One account a person"), and a mention of another of theirs goes to that one. The
 members are `channel_members`: Slack's `conversations.members` (on Teams, the team's members
-from Graph, where the app may list them) and whoever posted in the channel (on Teams, in any
-channel of the team). Opening the suggestions lists a channel's members when that is a week
+from Graph, where the app may list them, and since then the team's notices of who was added or
+left: "Who may reply", above) and whoever posted in the channel (on Teams, in any channel of the
+team). Opening the suggestions lists a channel's members when that is a week
 old, and looks up the members opspile has never seen (`users.info`), so a colleague who is in
 the channel but never posted anywhere opspile reads can be mentioned too.
 

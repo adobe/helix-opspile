@@ -132,7 +132,7 @@
      src/threads.js indexMessage 8791ae17
      src/threads.js withoutFolders 414ab57c
      src/threads.js withFolder 04a58c38
-     src/normalizer.js processKey 4642a7a0
+     src/normalizer.js processKey f02f9b53
 *)
 EXTENDS Integers, FiniteSets
 

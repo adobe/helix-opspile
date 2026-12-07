@@ -451,7 +451,7 @@ export function durationText(duration) {
 }
 
 /** The user of a Teams identity set (`initiator`, a participant), or the user itself. */
-const teamsUser = (x) => (x && x.user) || (x && x.id ? x : null);
+export const teamsUser = (x) => (x && x.user) || (x && x.id ? x : null);
 
 /**
  * The users a Teams event names (`eventDetail`: who started it, took part, was added), as
@@ -467,6 +467,10 @@ export function teamsEventUsers(detail) {
   ].map(teamsUser).filter((u) => u && u.id);
   return [...new Map(all.map((u) => [u.id, u])).values()];
 }
+
+/** A Teams notice's kind: `membersAdded` for a `membersAddedEventMessageDetail`. */
+export const teamsEventType = (detail) => String((detail && detail['@odata.type']) || '')
+  .replace(/^#?microsoft\.graph\./, '').replace(/EventMessageDetail$/, '');
 
 const escName = (s) => String(s).replace(/[\\`*_[\]<>]/g, '\\$&');
 
@@ -494,8 +498,7 @@ export function teamsEventText(detail, name = (u) => u.displayName) {
   const subject = by || 'Someone';
   const quoted = (s) => (s ? ` “${escName(s)}”` : '');
   const people = (list) => names((list || []).map((u) => who(u) || 'someone'));
-  const type = String(d['@odata.type'] || '').replace(/^#?microsoft\.graph\./, '')
-    .replace(/EventMessageDetail$/, '');
+  const type = teamsEventType(d);
   const call = CALL_KIND[d.callEventType] || 'Call';
   switch (type) {
     case 'callStarted':

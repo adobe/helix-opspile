@@ -49,6 +49,7 @@ import { teamsOf } from './shares.js';
 import { portalMarkdown } from './portalsource.js';
 import { recordLobby } from './portalrequests.js';
 import { recordAudience } from './individual.js';
+import { recordMemberNotice } from './membernotices.js';
 import { teamsFollowing } from './follows.js';
 import { classify } from './rules.js';
 import { threadKind } from './alertbots.js';
@@ -522,6 +523,11 @@ export async function processKey(env, key, cache = {}) {
   if (message.source === 'slack') {
     // The link opens in the channel's workspace, not the one the browser used last.
     message.permalink = slackLinkIn(channel.domain, message.permalink);
+  }
+  if (op.op !== 'delete') {
+    // Who was added to the Teams team or left it, before the next listing of its members shows it
+    // (src/membernotices.js): of every channel of the team, the ignored ones' notices too.
+    await recordMemberNotice(env, message, channel);
   }
   const cls = classify(cache.rules, channel);
   env.meter?.attribute({ org: cls.org, team: cls.team });

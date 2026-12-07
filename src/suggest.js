@@ -16,6 +16,7 @@ import { CLEF } from './label.js';
 import {
   getChannel, isStaffDomain, loadRules, slackApi,
 } from './lookup.js';
+import { overlayNotices } from './membernotices.js';
 import { followChange } from './refile.js';
 import { ADMIN_TEAM } from './roles.js';
 import { sharedWith } from './shares.js';
@@ -113,7 +114,8 @@ async function teamsMembers(graph, groupId) {
 /**
  * Lists a channel's members on its platform and replaces `channel_members`. Slack lists user
  * ids; the ones opspile knows get their name and email from `identities`. Teams lists the
- * members of the channel's team, with their email (Graph `TeamMember.Read.All`).
+ * members of the channel's team, with their email (Graph `TeamMember.Read.All`), and the team's
+ * recent notices of who was added or left are laid over the list (src/membernotices.js).
  */
 export async function refreshMembers(env, ch, deps = {}, now = Date.now()) {
   const at = new Date(now).toISOString();
@@ -155,8 +157,12 @@ export async function refreshMembers(env, ch, deps = {}, now = Date.now()) {
         (source, tenant, channel_id, user_id, email, name) VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(ch.source, ch.tenant, ch.channel_id, m.userId, m.email, m.name));
   }
-  stmts.push(env.DB.prepare(`UPDATE channels SET members_at = ?, members_error = NULL
-    WHERE source = ? AND tenant = ? AND channel_id = ?`).bind(at, ch.source, ch.tenant, ch.channel_id));
+  // What the team's latest notices said, which Graph may not list yet (src/membernotices.js).
+  stmts.push(...overlayNotices(env, ch, now));
+  // `members_from`: the list's own time, which neither a failed listing nor a claim moves.
+  stmts.push(env.DB.prepare(`UPDATE channels SET members_at = ?1, members_from = ?1,
+      members_error = NULL
+    WHERE source = ?2 AND tenant = ?3 AND channel_id = ?4`).bind(at, ch.source, ch.tenant, ch.channel_id));
   await env.DB.batch(stmts);
   return { members: list.length };
 }

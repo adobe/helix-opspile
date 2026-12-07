@@ -840,6 +840,36 @@ describe('processKey', () => {
     assert.deepEqual(mentions(), [['1792584060000', 'name'], ['1792584120000', 'id']]);
   });
 
+  it('counts someone a Teams notice adds as a member of the team\'s channels at once', async () => {
+    const CH = '19:n@thread.tacv2';
+    const key = `teams/TN/G1/${CH}/2026/10/21/1792584000000-1792584000000.json`;
+    const e = env({
+      [key]: {
+        id: '1792584000000',
+        createdDateTime: new Date(1792584000000).toISOString(),
+        lastModifiedDateTime: new Date(1792584000000).toISOString(),
+        channelIdentity: { teamId: 'G1', channelId: CH },
+        messageType: 'systemEventMessage',
+        body: { contentType: 'html', content: '<systemEventMessage/>' },
+        eventDetail: {
+          '@odata.type': '#microsoft.graph.membersAddedEventMessageDetail',
+          members: [{ id: 'u-new', displayName: null, userIdentityType: 'aadUser' }],
+          initiator: { user: { id: 'u-new', displayName: null, userIdentityType: 'aadUser' } },
+        },
+      },
+    });
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id, fetched_at,
+        members_at, members_from)
+      VALUES ('teams', 'TN', '${CH}', 'aem-acme', 'G1', '2099-01-01T00:00:00Z',
+        '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z');
+      INSERT INTO identities (source, tenant, user_id, kind, name, email, avatar, fetched_at)
+      VALUES ('teams', 'TN', 'u-new', 'person', 'New', 'new@staff.example', '', '2099-01-01T00:00:00Z')`);
+    await processKey(e, key);
+    assert.deepEqual(e.DB.rows('SELECT user_id, email FROM channel_members'), [
+      { user_id: 'u-new', email: 'new@staff.example' },
+    ]);
+  });
+
   it('indexes the thread and moves a reactor\'s watermark', async () => {
     const root = 'slack/E1/C1/2026/10/21/1.1-a.json';
     const react = 'slack/E1/C1/2026/10/21/1.4-r.json';

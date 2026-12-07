@@ -91,6 +91,7 @@ on:
       - 'src/markdown.js'
       - 'src/mdast.js'
       - 'src/mdpick.js'
+      - 'src/membernotices.js'
       - 'src/memberrequests.js'
       - 'src/mention-match.js'
       - 'src/mention-model.js'

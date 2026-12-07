@@ -730,8 +730,10 @@ export const threadOf = (t, id) => [t.source, t.tenant, ...(t.source === 'teams'
 /**
  * GET /api/channels: where the viewer may start a thread, latest activity first, as they may
  * work a thread (`mayWork`): the channels of their teams, those shared with their teams, and
- * those of their personal view (`personal`). Not Discord, where the inbox cannot post as them.
- * `teams` are the inboxes a channel is in, so the page can tell which ones a view shows.
+ * those of their personal view (`personal`). Not every channel the platform lists them in, which
+ * `mayWork` lets them answer in too: this list would be every channel they sit in. Not Discord,
+ * where the inbox cannot post as them. `teams` are the inboxes a channel is in, so the page can
+ * tell which ones a view shows.
  */
 export async function postableChannels(env, me) {
   const [{ results }, { results: mine }, shares] = await Promise.all([
