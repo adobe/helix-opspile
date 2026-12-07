@@ -672,8 +672,8 @@ again whatever the request (Microsoft did nothing), a 503 only for one that does
 GET, PUT or DELETE, a reaction, an edit; never a post or a renamed upload), and a streamed body
 never. It waits Microsoft's `Retry-After` and an exponential backoff with equal jitter on top, so
 that what was refused together comes back apart: `tries` at most and `budgetMs` of waiting in all
-(`INTERACTIVE` where a person waits, 4 tries and 8 s; `BACKGROUND` for queue jobs and the cron, 5
-and 30 s). A wait past the budget is not waited: the refusal goes back at once. The inbox answers
+(`INTERACTIVE` unless asked otherwise, as a person may wait, 4 tries and 8 s; `BACKGROUND` where
+nobody does, 5 and 30 s: queue jobs, the cron, Graph's notifications, an agent's post). A wait past the budget is not waited: the refusal goes back at once. The inbox answers
 it 429 (502 for Teams' 503: a 503 is D1 busy to the page), with `throttled: { platform, status,
 retryAfter }` and `Retry-After`, and logs it (`refusal`); a reply refused so is not claimed (its
 key goes, "Reply send"), so Retry posts it. The page says what was not done, that Microsoft Teams

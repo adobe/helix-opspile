@@ -76,6 +76,7 @@ import {
   MAX_DRAFT_FILE_BYTES, MAX_DRAFT_FILES, sniffImage, storeDraftFile,
 } from '../draftfiles.js';
 import { appRule, base64, checkFiles } from '../attach.js';
+import { BACKGROUND } from '../graphretry.js';
 import { imageSize, tooLargeImage, MAX_IMAGE_SIDE } from './images.js';
 import { MAX_PEOPLE, requestedNote, requestMembership } from './membership.js';
 import { invitedNote } from '../invite.js';
@@ -2077,7 +2078,7 @@ export function agentToolsExtension(ctx, tools) {
           ({ files } = read);
         }
         const mentions = await writtenMentions(env, t.key, args.text);
-        const res = await postAsApp(env, t.key, args.text, { mentions, files });
+        const res = await postAsApp(env, t.key, args.text, { mentions, files, retry: BACKGROUND });
         if (res.error) {
           return fail(`Nothing was posted: ${res.error}`);
         }

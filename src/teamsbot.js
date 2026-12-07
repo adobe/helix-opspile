@@ -91,7 +91,7 @@ export async function installInTeam(env, groupId, { graph } = {}) {
   throw new Error(`install ${res.status} ${(data.error && data.error.code) || ''}`.trim());
 }
 
-async function send(env, conversation, text, attachments = [], entities = []) {
+async function send(env, conversation, text, attachments = [], entities = [], retry = {}) {
   const base = String(env.TEAMS_BOT_SERVICE_URL || SERVICE_URL).replace(/\/*$/, '/');
   // A 429 posted nothing: asked again while Teams throttles; a 503 is not (src/graphretry.js).
   return graphFetch(`${base}v3/conversations/${encodeURIComponent(conversation)}/activities`, {
@@ -107,7 +107,7 @@ async function send(env, conversation, text, attachments = [], entities = []) {
       ...(attachments.length ? { attachments } : {}),
       ...(entities.length ? { entities } : {}),
     }),
-  });
+  }, retry);
 }
 
 /** Whether a Bot Connector answer says the bot is not in the team (yet). */
@@ -131,21 +131,21 @@ const wait = (ms) => new Promise((r) => {
  * mentions in `text` (`<at>Name</at>`, src/post.js `teamsBotMessage`).
  */
 export async function postToTeams(env, t, text, {
-  sleep = wait, attachments = [], entities = [],
+  sleep = wait, attachments = [], entities = [], retry,
 } = {}) {
   if (!teamsBotEnabled(env)) {
     return { error: 'the opspile Teams bot is not set up here' };
   }
   const conversation = `${t.channel_id};messageid=${t.root_id}`;
   try {
-    let res = await send(env, conversation, text, attachments, entities);
+    let res = await send(env, conversation, text, attachments, entities, retry);
     if (await notInTeam(res)) {
       if (!t.group_id) {
         return { error: 'the Teams team of this channel is not known yet' };
       }
       await installInTeam(env, t.group_id);
       await sleep(INSTALL_SETTLE_MS);
-      res = await send(env, conversation, text, attachments, entities);
+      res = await send(env, conversation, text, attachments, entities, retry);
     }
     const throttled = res.status === 429 && throttledRefusal(res);
     if (throttled) {

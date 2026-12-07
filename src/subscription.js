@@ -12,6 +12,7 @@
 
 import { startCatchUp } from './catchup.js';
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 
 /** One tenant-wide subscription for every channel message, roots and replies. */
 export const RESOURCE = '/teams/getAllMessages';
@@ -64,7 +65,7 @@ async function fail(what, res) {
 export async function ensureSubscription(env, {
   graph, now = Date.now(), catchUp = startCatchUp,
 } = {}) {
-  const g = graph || await cachedGraph(env);
+  const g = graph || await cachedGraph(env, BACKGROUND);
   const { notificationUrl, lifecycleNotificationUrl } = urls(env);
   const expirationDateTime = new Date(now + LIFETIME_MINUTES * 60 * 1000).toISOString();
 
