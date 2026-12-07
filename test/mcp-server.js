@@ -16,8 +16,9 @@ import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotoc
  * MCP servers in memory, for the tests and the UI preview: `fetch(url, init)` answers for
  * every server in `servers` by its URL, through the official SDK's Streamable HTTP handler.
  * A server is `{ url, name, token?, instructions?, tools: [{ name, description, inputSchema,
- * readOnly?, run(args) }] }`; with a `token`, requests without `Authorization: Bearer <token>`
- * get 401. `calls` records every tool call. Made-up data only.
+ * readOnly?, run(args, ctx) }] }` (`ctx` the SDK's, to send progress with); with a `token`,
+ * requests without `Authorization: Bearer <token>` get 401. `calls` records every tool call.
+ * Made-up data only.
  */
 export function fakeMcpServers(servers) {
   const calls = [];
@@ -33,9 +34,9 @@ export function fakeMcpServers(servers) {
           description: t.description,
           inputSchema: fromJsonSchema(t.inputSchema || { type: 'object', properties: {} }),
           ...(t.readOnly ? { annotations: { readOnlyHint: true } } : {}),
-        }, async (args) => {
+        }, async (args, ctx) => {
           calls.push({ server: s.name, tool: t.name, args });
-          const out = await t.run(args);
+          const out = await t.run(args, ctx);
           return typeof out === 'string' ? { content: [{ type: 'text', text: out }] } : out;
         });
       }

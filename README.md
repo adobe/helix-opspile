@@ -486,7 +486,9 @@ only), for the team (in the team's knowledge base, **MCP servers**) or for one c
 - **`fluffyjaws`**, FluffyJaws' MCP server (`https://api.fluffyjaws.adobe.com/api/v1/mcp`):
   Adobe's internal support assistant, which searches its knowledge, product documentation,
   Slack, the wiki, Jira, GitHub code and support tickets. Its tools but
-  `content_compass_recommend` (which saves a conversation there). It takes an Okta token of its
+  `content_compass_recommend` (which saves a conversation there). Its chat
+  (`fluffyjaws_chat`) and investigation take one to four minutes: agents wait 280 s for them,
+  two minutes for any other MCP tool. It takes an Okta token of its
   own authorization server (`FLUFFYJAWS_ISSUER`), in one of two ways:
   - **As a person** (`FLUFFYJAWS_CLIENT_ID`, opspile's Okta client; FluffyJaws' Okta does not
     let clients register themselves): a member of the admin team opens **MCP servers** of any

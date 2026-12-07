@@ -43,7 +43,9 @@ import {
  * any other may be, to one thread for a day (src/toolrequests.js). One with `platforms` is listed
  * for agents whose thread is on one of them only. One with a `guide(target, ns)` has rules of its
  * own in the agent's prompt (src/agent/mcp.js), beyond the instructions `describeNamespace`
- * shows. Only these definitions reach a service binding (a connection's `fetch`): a team's or
+ * shows. The tools a server names `slow` may take minutes: a call of one may go MAX_CALL_MS
+ * without a word from the server, not CALL_TIMEOUT_MS (src/agent/mcpclient.js). Only these
+ * definitions reach a service binding (a connection's `fetch`): a team's or
  * a customer's server is a row of `mcp_servers`, with a URL on the internet.
  *
  * A server's agents see it as `mcp__<name>`, like the team's and the customer's servers
@@ -52,6 +54,9 @@ import {
 
 export const GITHUB_MCP_URL = 'https://api.githubcopilot.com/mcp/readonly';
 const GITHUB_TOOLSETS = 'context,repos,issues,pull_requests,actions,discussions';
+
+/** How to call FluffyJaws: its tools' arguments, and which of them take minutes. */
+const fluffyGuide = (target, ns) => `mcp__${ns}: its searches (full_documentation_search, internal_support_search, slack_search, wiki_documentation_search and the other …_search tools) take \`searchQueries\`, a list of strings, and answer in seconds with sources to read; search_fluffypack also needs a FluffyPack (\`fluffyPackSlug\` or \`fluffyPackUuid\`). fluffyjaws_chat (\`query\`, a string) and fluffyjaws_investigation (\`problemStatement\`) are FluffyJaws' own agent, which searches and answers itself: one to four minutes. Call one of those alone in a script, with one specific question (\`reasoningEffort: "low"\` answers fastest), and nothing slow after it: a script has five minutes.`;
 
 export const GLOBAL_SERVERS = [
   {
@@ -75,6 +80,9 @@ export const GLOBAL_SERVERS = [
       + ' never quote another customer\'s name or data into this thread.',
     // Saves a conversation at FluffyJaws: agents only read there.
     exclude: ['content_compass_recommend'],
+    // FluffyJaws' own agent: a minute or four, of which it may say nothing until it answers.
+    slow: ['fluffyjaws_chat', 'fluffyjaws_investigation'],
+    guide: fluffyGuide,
     newTeams: false,
   },
   {
@@ -308,6 +316,9 @@ export async function storeTools(env, key, res) {
 
 /** The definition of a global server. */
 export const globalServer = (server) => BY_NAME.get(String(server)) || null;
+
+/** Whether `tool` is one of global server `server`'s slow tools (`slow`). */
+export const slowTool = (server, tool) => ((globalServer(server) || {}).slow || []).includes(tool);
 
 /**
  * A global server's rules in the prompt of an agent on `target`, whose scripts call it as

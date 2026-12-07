@@ -24,7 +24,9 @@ import {
   withNamespaces,
 } from '../src/agent/mcp.js';
 import { api } from '../src/api.js';
-import { serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
+import {
+  callTool, connect, serversFor, serverWithHeaders,
+} from '../src/agent/mcpclient.js';
 import { d1 } from './d1.js';
 import { fakeMcpServers } from './mcp-server.js';
 import { quiet } from './fakes.js';
@@ -333,6 +335,110 @@ describe('MCP servers in thread agents', () => {
     const res = await quiet(() => tool.execute({ query: 'x' }, {}, {}));
     assert.equal(res.isError, true);
     assert.match(res.output[0].text, /^docs: /);
+  });
+});
+
+describe('MCP calls that take long', () => {
+  const sleep = (ms) => new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+  // Thinks for `ms`, and with `every` says how far it got that often (until `until`, if given), as
+  // an agentic server does.
+  const SLOW = fakeMcpServers([{
+    url: 'https://slow.mcp.example/mcp',
+    name: 'slow',
+    tools: [{
+      name: 'think',
+      description: 'Answers after a while',
+      inputSchema: {
+        type: 'object',
+        properties: { ms: { type: 'number' }, every: { type: 'number' }, until: { type: 'number' } },
+      },
+      run: async ({ ms, every, until = Infinity }, ctx) => {
+        // eslint-disable-next-line no-underscore-dangle
+        const token = ctx.mcpReq._meta?.progressToken;
+        const start = Date.now();
+        while (Date.now() - start < ms && !ctx.mcpReq.signal?.aborted) {
+          // eslint-disable-next-line no-await-in-loop
+          await sleep(every || ms);
+          if (every && token !== undefined && Date.now() - start < until) {
+            // eslint-disable-next-line no-await-in-loop
+            await ctx.mcpReq.notify({
+              method: 'notifications/progress',
+              params: { progressToken: token, progress: Date.now() - start },
+            }).catch(() => {});
+          }
+        }
+        return 'thought';
+      },
+    }],
+  }]);
+  // The calls the client cancelled at the server: the fake is stateless, so it cannot stop one.
+  const cancelled = [];
+  const telling = (url, init) => {
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    if (body.method === 'notifications/cancelled') {
+      cancelled.push(body.params.requestId);
+    }
+    return SLOW.fetch(url, init);
+  };
+  const budget = { timeoutMs: 200, maxMs: 2000 };
+
+  it('waits as long as the server says it is still working, up to the most a call may take', async () => {
+    const client = await connect({ url: 'https://slow.mcp.example/mcp', name: 'slow' }, { fetch: SLOW.fetch });
+    try {
+      const done = await callTool(client, 'think', { ms: 500, every: 50 }, undefined, budget);
+      assert.equal(done.content[0].text, 'thought');
+      await assert.rejects(
+        callTool(client, 'think', { ms: 800, every: 50 }, undefined, { ...budget, maxMs: 300 }),
+        /^Error: think was still working after \d+ s, so opspile stopped waiting and cancelled it: that is opspile's limit for one call, not the server's$/,
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('says it was opspile that stopped waiting on a server that says nothing', async () => {
+    const client = await connect({ url: 'https://slow.mcp.example/mcp', name: 'slow' }, { fetch: SLOW.fetch });
+    try {
+      await assert.rejects(
+        callTool(client, 'think', { ms: 500 }, undefined, budget),
+        /^Error: think sent nothing for \d+ s, so opspile stopped waiting and cancelled it: that is opspile's limit/,
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('ends a call at the most it may take, even after progress gave it time again', async () => {
+    // The progress at 200 ms would give the call 300 ms again, to 500 ms: past its 300.
+    const client = await connect({ url: 'https://slow.mcp.example/mcp', name: 'slow' }, { fetch: SLOW.fetch });
+    try {
+      const start = Date.now();
+      await assert.rejects(
+        callTool(client, 'think', { ms: 1000, every: 200, until: 250 }, undefined, { timeoutMs: 300, maxMs: 300 }),
+        /^Error: think was still working after \d+ s, so opspile stopped waiting and cancelled it/,
+      );
+      assert.ok(Date.now() - start < 450, `ended after ${Date.now() - start} ms`);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('cancels a call at the server, and passes the caller\'s own abort on as it is', async () => {
+    const client = await connect({ url: 'https://slow.mcp.example/mcp', name: 'slow' }, { fetch: telling });
+    try {
+      // Progress every 50 ms: the call ends at its 200 ms in all, not for want of a word.
+      await assert.rejects(callTool(client, 'think', { ms: 1000, every: 50 }, undefined, { timeoutMs: 200, maxMs: 200 }));
+      await sleep(10);
+      assert.equal(cancelled.length, 1, 'the server was not told');
+      const caller = new AbortController();
+      const stopping = callTool(client, 'think', { ms: 1000, every: 50 }, caller.signal, budget);
+      setTimeout(() => caller.abort(new Error('the script ended')), 50);
+      await assert.rejects(stopping, /the script ended/);
+    } finally {
+      await client.close();
+    }
   });
 });
 
