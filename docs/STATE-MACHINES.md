@@ -233,13 +233,13 @@ what it left (where it was done, even with nothing left) goes to the queue with 
 free; a token whose lease ran out and went to another job waits as any job, without it. Where the
 queue refuses that send too, the step's error is thrown, and the lease runs out. A handed-over job
 counts as overloaded in its batch: the rest of the batch goes back to the queue (`shed`).
-A rule change plans the channels it files elsewhere than the rules before it did (`since`, read
-before it is saved), and the one an assignment names (`named`: assigned again, it is queued again,
-as when its job was lost); not every channel the rules file elsewhere than its threads, which, while
-a job waited on a lease, queued that channel again with every change of any other, and a burst of
-changes, all of them, each job waiting on the lease. The Unassigned list (Customers, Review) shows
-a channel the rules file under an org already, whose threads have not moved yet, as being re-filed,
-not as one to assign (`unassignedOrg`, `left`).
+A rule change plans every channel the rules file elsewhere than its threads, not only those it
+files elsewhere: a change that fails once it is saved (its plan's reads, the threads' read, the
+queue refusing its send) has queued nothing, and the next change, the same saved again or any
+other, queues those moves (`FixReplan`; planning only what a change moved found nothing to move
+then, for good). The Unassigned list (Customers, Review) shows a channel the rules file under an
+org already, whose threads have not moved yet, as being re-filed, not as one to assign
+(`unassignedOrg`, `left`); its "Re-file again" saves the assignment again, for a job that was lost.
 A rule change plans its moves once it is saved (`applyRules`), and a job reads the channel's row and
 the rules again once through: when they changed meanwhile (an assignment undone while its job moved
 the channel, whose plan found the rows not moved yet), every thread it filed goes again. A retry is
@@ -265,7 +265,7 @@ the check, or whose `refile` send the queue refuses, is delivered again and find
 folder there; a job whose isolate goes away while it moves a thread, or before it queued what it
 left, is delivered again and finds the folder it moved the files to there. A message the queue
 gives up on leaves it for the thread's next message or job. [Refile.tla](models/Refile.tla) models
-all of this (`Die`, `FixRecord`, `FixHandover`, Scenario "other").
+all of this (`Die`, `FixRecord`, `FixHandover`, `FixReplan`, Scenario "other").
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the

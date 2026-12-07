@@ -14,14 +14,20 @@
 
    A change is these steps, each one D1 statement (or reads that answer the same), or a send:
      Plan     `plan`: SELECT the channel, then its threads' rows: it moves where one differs (a
-              rename asks only where the rules file it elsewhere than before: `was`, `now`; a
-              rule change, where it files it elsewhere than the rules before it, read before its
-              Write: `since`, or where it names the channel: `named`, an assignment saved again)
+              rename asks only where the rules file it elsewhere than before: `was`, `now`)
      Write    the rules saved (`write()` in `applyRules`), or the channel's row (`getChannel`)
      Read     `enqueueMoves`: SELECT thread, path FROM threads
      Send     `enqueueMoves`: the `refile` job, with those threads and their folders
    in the order Write, Plan, Read, Send for a rule change (Plan, Write, … without FixPlan) and
    Plan, Read, Send, Write for a rename, whose job waits 30 seconds (CHANGE_DELAY_SECONDS).
+   A rule change can fail once its rules are saved ("change" in Failing: ChangeFail), at Plan, Read
+   or Send (D1 overloaded, the queue refusing the send): nothing is queued, and the page says so.
+   The next change, the same saved again or any other, plans every channel the rules file
+   elsewhere than its rows (FixReplan), so it queues those moves too. A plan of only the channels
+   a change files elsewhere than the rules before it (`since`, read before its Write) finds
+   nothing to move when the same change is saved again, and the channel stays where it was
+   (RefileBrokenReplan). A rename that fails is retried by the channel's next message
+   (`getChannel`), and is left out.
 
    A message (`processKey` in src/normalizer.js) is:
      Classify `classify(cache.rules, channel)`: where the rules say now, or said when its batch
@@ -101,31 +107,33 @@
    hides nothing); a message or job the queue gives up on (`dead_jobs`); and the cron, which reads
    no refile_from.
 
-   The changes come one after the other, so `since` is where the last change filed the channel
-   (Before). Scenario "other" is a rule change, then one that files another channel elsewhere (or
-   assigns this one again: `named`): only the first change's job moves this channel.
+   The changes come one after the other. Scenario "other" is a rule change, then one that files the
+   channel where the first did (the same saved again, or a change of another channel): it plans the
+   channel again where the first change's job has not moved it yet, or where the first change
+   failed ("change").
 
    Bounds: two threads, three folders, two changes, one message, and one failure or one budget
    cut. `Failing` says which failures a configuration has: the check's reads ("check"), a message
    that fails after File or dies before its check ("message"), a message delivered again once done
-   ("again"), or a job that throws or dies ("job"). npm test has each kind in a configuration of
-   its own (under 4 s each alone, with everything on: Die = both, FixRecord), so the cap of 15 s
-   holds on CI:
+   ("again"), a job that throws or dies ("job"), or a rule change that fails once it is saved
+   ("change"). npm test has each kind in a configuration of its own (under 4 s each alone, with
+   everything on: Die = both, FixRecord), so the cap of 15 s holds on CI:
      Refile.cfg        undo, a budget cut                                     97,679 states
      RefileNew.cfg     undo, a new thread, a cut                             123,992
      RefileCheck.cfg   undo, "check", "message" (and its death)               56,046
      RefileDie.cfg     undo, "job" (and its death)                           177,241
-     RefileOther.cfg   other, "job" (and its death)                           62,958
+     RefileOther.cfg   other, "change", "job" (and its death)                 61,247
      RefileFail.cfg    rename, "check", "message", "job" (and their deaths)  160,069
      RefileAgain.cfg   rename, "again"                                       215,987
    RefileBrokenRecord and RefileBrokenRecordJob are RefileCheck and RefileDie without FixRecord;
-   RefileBrokenHandover is RefileDie without FixHandover.
+   RefileBrokenHandover is RefileDie without FixHandover; RefileBrokenReplan is RefileOther with
+   "change" alone, without FixReplan.
    Every failure at once, and bigger bounds, are checked by hand: from a copy of RefileCheck.cfg
-   with Failing = {"check", "message", "again", "job"} and Die = {"message", "job"}, for each
-   Scenario ("undo", "rules", "rename", "other"),
+   with Failing = {"check", "message", "again", "job", "change"} and Die = {"message", "job"}, for
+   each Scenario ("undo", "rules", "rename", "other"),
      Messages "old" or "new", MaxFail = 1, MaxCuts = 1      0.5 to 10.8 million states
-     Messages "both", MaxFail = 1, MaxCuts = 0              8.9 to 138.8 million
-     Messages "both", MaxFail = 0, MaxCuts = 1              2.1 to 28.7 million
+     Messages "both", MaxFail = 1, MaxCuts = 0              8.7 to 138.8 million
+     Messages "both", MaxFail = 0, MaxCuts = 1              2.0 to 28.7 million
    and, for a job that dies once its release failed (two failures: FixHandover), with Failing = Die
    = {"job"}, MaxCuts = 0, MaxFail = 2, Messages "old" and "both"    0.2 to 339.7 million
    each with `npx everystate -workers auto -config <that copy> docs/models/Refile.tla` (seconds
@@ -144,7 +152,7 @@
                job's error left behind
 
    Code (compared with this model; `npm run models -- --stamp Refile` after comparing again):
-     src/refile.js plan 8a47296d
+     src/refile.js plan cb6e394e
      src/refile.js enqueueMoves 4861dd1a
      src/refile.js followChange 4c6107bd
      src/refile.js followMessage 24dc5d0b
@@ -152,7 +160,7 @@
      src/refile.js classified c62b7726
      src/refile.js refileLeased 8c6c486a
      src/refile.js refile b2cc36fa
-     src/admin.js applyRules 8ea93cf2
+     src/admin.js applyRules a89b20b0
      src/lookup.js getChannel 4fd8ccdf
      src/threads.js indexMessage 8791ae17
      src/threads.js withoutFolders 414ab57c
@@ -178,7 +186,8 @@ CONSTANTS Scenario,    \* which changes, below
           Failing,     \* who may fail: "message", "job" (a config each keeps npm test quick)
           Die,         \* who may die (not throw) at any step: "message", "job"
           FixRecord,   \* threads.refile_from: the folders a thread's files may be in but its row's
-          FixHandover  \* a lease D1 does not take back goes to the job after (`lease`, a token)
+          FixHandover, \* a lease D1 does not take back goes to the job after (`lease`, a token)
+          FixReplan    \* a rule change plans every channel filed otherwise, not only those it moves
 
 NONE == -1
 Threads == {1, 2}
@@ -249,18 +258,19 @@ Init == /\ want = 0
 \* Changes
 
 \* Where the rules filed the channel before change k: a rule change reads them before its Write
-\* (`since` in `applyRules`), and the changes come one after the other.
+\* (`since`, without FixReplan), and the changes come one after the other (a change that failed
+\* once its Write was saved: ChangeFail).
 Before(k) == IF k = 1 THEN 0 ELSE ChangeTo[k - 1]
 
-\* A rule change plans the channel where it files it elsewhere than the rules before it (`since`),
-\* or where it names it (`named`: this channel's assignment saved again), not where only an earlier
-\* change's job has not moved it yet; a rename, where the rules file it elsewhere than before.
+\* A rule change plans the channel where the rules file it elsewhere than its rows; without
+\* FixReplan, only where it files it elsewhere than the rules before it (`since`), and the moves of
+\* a change that failed are not planned again. A rename, where the rules file it elsewhere than
+\* before (`was`, `now`).
 Plan(k) == /\ cpc[k] = "plan" /\ Turn(k)
-           /\ \E named \in BOOLEAN :
-                cdiff' = [cdiff EXCEPT ![k] =
-                  /\ IF ChangeKind[k] = "rule" THEN named \/ Before(k) # ChangeTo[k]
-                                               ELSE want # ChangeTo[k]
-                  /\ \E t \in Threads : row[t] # NONE /\ row[t] # ChangeTo[k]]
+           /\ cdiff' = [cdiff EXCEPT ![k] =
+                /\ IF ChangeKind[k] = "rule" THEN FixReplan \/ Before(k) # ChangeTo[k]
+                                             ELSE want # ChangeTo[k]
+                /\ \E t \in Threads : row[t] # NONE /\ row[t] # ChangeTo[k]]
            /\ cpc' = [cpc EXCEPT ![k] = After(k, "plan")]
            /\ UNCHANGED <<want, row, loc, csnap, job, lease, leaseIs, msg, fails, cuts, rec>>
 
@@ -289,6 +299,20 @@ Send(k) == /\ cpc[k] = "send"
            /\ cdiff' = [cdiff EXCEPT ![k] = FALSE] /\ csnap' = [csnap EXCEPT ![k] = NoThreads]
            /\ UNCHANGED <<want, row, loc, jcls, jpath, jt, jfrom, jleft, jblock, jrec, lease,
                           leaseIs, msg, fails, cuts, rec>>
+
+\* A rule change that fails once its rules are saved ("change" in Failing): its plan's reads, the
+\* threads' read or the queue refusing its send. Nothing is queued, and the page says it failed:
+\* the next change (the same saved again, or another) is the one to queue its moves. The last change
+\* does not fail: no change comes after it here.
+Saved(k) == LET o == Order(k)
+                w == CHOOSE i \in 1..4 : o[i] = "write" IN {o[i] : i \in (w + 1)..4}
+ChangeFail(k) == /\ k < K /\ ChangeKind[k] = "rule" /\ "change" \in Failing
+                 /\ cpc[k] \in Saved(k) /\ fails < MaxFail
+                 /\ fails' = fails + 1
+                 /\ cpc' = [cpc EXCEPT ![k] = "done"]
+                 /\ cdiff' = [cdiff EXCEPT ![k] = FALSE]
+                 /\ csnap' = [csnap EXCEPT ![k] = NoThreads]
+                 /\ UNCHANGED <<want, row, loc, job, lease, leaseIs, msg, cuts, rec>>
 
 ---------------------------------------------------------------------------------------------
 \* Messages
@@ -586,7 +610,7 @@ Expire == /\ lease # 0
           /\ lease' = 0 /\ leaseIs' = "free"
           /\ UNCHANGED <<want, row, loc, chg, job, msg, fails, cuts, rec>>
 
-Next == \/ \E k \in 1..K : Plan(k) \/ Write(k) \/ Read(k) \/ Send(k)
+Next == \/ \E k \in 1..K : Plan(k) \/ Write(k) \/ Read(k) \/ Send(k) \/ ChangeFail(k)
         \/ \E m \in Msgs : \/ Classify(m) \/ File(m) \/ Index(m) \/ Check(m)
                            \/ CheckFail(m) \/ MsgFail(m)
         \/ \E j \in Jobs : \/ Lease(j) \/ Rules(j) \/ Rows(j) \/ Begin(j) \/ RowUpdate(j)

@@ -3605,10 +3605,18 @@ function redrawQueue(id) {
 // may belong to (src/orgassign.js: a Slack Connect or Teams team, its people's mail domain, a
 // word of its name) or the new org it may be. Picking one assigns the channel there by hand, as
 // the channel picker of an org's page does; a new org is made first, with the name and type given.
+// A channel the rules file under an org already, whose threads have not moved yet, is being
+// re-filed (`left`, from the Worker): its job may be waiting, or lost, so it can be queued again
+// (the same assignment saved again: every rule change plans what is not moved yet).
 
 function showUnassigned(body) {
   const v = {
-    target: 'org', value: UNASSIGNED, org: body.org, channels: body.channels, suggestions: body.suggestions || {},
+    target: 'org',
+    value: UNASSIGNED,
+    org: body.org,
+    // Only those the Worker says are being re-filed may be queued again, not one assigned here.
+    channels: body.channels.map((c) => (c.left ? { ...c, again: true } : c)),
+    suggestions: body.suggestions || {},
   };
   state.view = v;
   $('detail').innerHTML = `${reviewHead()}
@@ -3625,7 +3633,8 @@ function renderUnassigned(v) {
   const rows = v.channels.map((c) => {
     const where = `<div class="sub">${esc(platform(c))}, <span class="mono">${esc(c.channelId)}</span></div>`;
     if (c.left) {
-      return `<tr class="left"><td>${channelName(c)}${where}</td><td colspan="4" class="sub">Filed under ${esc(orgLabel(c.left.org))}. Threads are being re-filed.</td></tr>`;
+      const again = c.again ? ` <button class="link" data-again="${esc(c.channelId)}" title="Queue its threads' move again, should its job be lost"${off(`assign:org:${c.channelId}:${c.left.org}`)}>Re-file again</button>` : '';
+      return `<tr class="left"><td>${channelName(c)}${where}</td><td colspan="4" class="sub">Filed under ${esc(orgLabel(c.left.org))}. Threads are being re-filed.${again}</td></tr>`;
     }
     const sug = v.suggestions[c.channelId] || { orgs: [], fresh: null };
     const key = (slug) => `assign:org:${c.channelId}:${slug}`;
@@ -3650,6 +3659,20 @@ function renderUnassigned(v) {
   for (const b of $('unassignedTable').querySelectorAll('[data-pick]')) {
     b.onclick = () => orgMenu(b, v, find(b.dataset.pick));
   }
+  for (const b of $('unassignedTable').querySelectorAll('[data-again]')) {
+    b.onclick = () => refileAgain(b, v.channels.find((c) => c.channelId === b.dataset.again && c.left));
+  }
+}
+
+/**
+ * Queues the move of channel `c`, being re-filed, again: its assignment saved again. The row stays
+ * as it is, and so do the counts, which its job changes once its threads move.
+ */
+function refileAgain(b, c) {
+  if (!c) return null;
+  return hold(b, `assign:org:${c.channelId}:${c.left.org}`, () => ruleChange('POST', '/api/admin/assign', {
+    target: 'org', value: c.left.org, channelId: c.channelId, source: c.source,
+  }, `${plainName(c)} → ${orgLabel(c.left.org)}`));
 }
 
 /** Assigns channel `c` of the unassigned ones to org `slug` by hand. */

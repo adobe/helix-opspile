@@ -388,22 +388,21 @@ async function ruleFrom(env, body) {
 /**
  * Saves a rule change, or with `dryRun` only says what it would move. `extra` goes with the
  * answer, either way. The follow rules' shares follow the change (src/followrules.js): a failure
- * there is left to the cron, since the rules are saved. The moves are of the channels the change
- * files elsewhere (the rules before it, read before it is saved), and of the one it `named` (a
- * channel id: an assignment saved again files it anew); a channel filed otherwise than the
- * rules say for another reason (an earlier change's job not done yet) stays where it is. `only`
- * keeps the moves a change is about (a merge: the merged org's channels).
+ * there is left to the cron, since the rules are saved. The moves are of every channel the rules
+ * file otherwise than its threads, not only of those the change files elsewhere: the moves of a
+ * change that failed once it was saved (its plan, its reads, the queue's send) are queued by the
+ * next one, the same saved again (docs/models/Refile.tla, `FixReplan`). `only` keeps the moves a
+ * change is about (a merge: the merged org's channels), and leaves the channels filed otherwise
+ * than the rules say for some other reason where they are.
  *
  * Applied, the moves are planned once the change is saved: a plan from before misses a thread
  * started meanwhile, and the rows a `refile` job that read the rules before writes after it (an
  * undone change looks like nothing to move then). docs/models/Refile.tla.
  */
 async function applyRules(env, me, {
-  next, dryRun, write, extra = {}, only = null, named = null,
+  next, dryRun, write, extra = {}, only = null,
 }) {
-  const since = await loadRules(env);
-  const planned = async () => (await plan(env, next, null, { since, named }))
-    .filter(only || (() => true));
+  const planned = async () => (await plan(env, next)).filter(only || (() => true));
   if (dryRun) {
     return json({ dryRun: true, moves: await planned(), ...extra });
   }
@@ -440,7 +439,7 @@ const ruleValues = (rule) => [
   rule.target, rule.priority, rule.source, rule.field, rule.pattern, rule.value, rule.note,
 ];
 
-async function createRule(env, me, body, named = null) {
+async function createRule(env, me, body) {
   const { rule, error } = await ruleFrom(env, body);
   if (error) {
     return bad(error);
@@ -449,7 +448,6 @@ async function createRule(env, me, body, named = null) {
   return applyRules(env, me, {
     next: [...current, { ...rule, id: Number.MAX_SAFE_INTEGER }],
     dryRun: body.dryRun,
-    named,
     write: async () => {
       const r = await env.DB.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value,
           note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
@@ -460,7 +458,7 @@ async function createRule(env, me, body, named = null) {
   });
 }
 
-async function updateRule(env, me, body, named = null) {
+async function updateRule(env, me, body) {
   const id = Number(body.id);
   const current = await loadRules(env);
   if (!current.some((r) => r.id === id)) {
@@ -473,7 +471,6 @@ async function updateRule(env, me, body, named = null) {
   return applyRules(env, me, {
     next: current.map((r) => (r.id === id ? { ...r, ...rule } : r)),
     dryRun: body.dryRun,
-    named,
     write: async () => {
       const r = await env.DB.prepare(`UPDATE rules SET target = ?, priority = ?, source = ?, field = ?,
           pattern = ?, value = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ? RETURNING *`)
@@ -484,7 +481,7 @@ async function updateRule(env, me, body, named = null) {
   });
 }
 
-async function deleteRule(env, me, body, named = null) {
+async function deleteRule(env, me, body) {
   const id = Number(body.id);
   const current = await loadRules(env);
   if (!current.some((r) => r.id === id)) {
@@ -493,7 +490,6 @@ async function deleteRule(env, me, body, named = null) {
   return applyRules(env, me, {
     next: current.filter((r) => r.id !== id),
     dryRun: body.dryRun,
-    named,
     write: async () => {
       await env.DB.prepare('DELETE FROM rules WHERE id = ?').bind(id).run();
       return { deleted: id };
@@ -608,7 +604,7 @@ async function assign(env, me, body, remove) {
     if (!existing) {
       return json({ error: 'this channel has no manual assignment' }, 404);
     }
-    return deleteRule(env, me, { id: existing.id, dryRun: body.dryRun }, channelId);
+    return deleteRule(env, me, { id: existing.id, dryRun: body.dryRun });
   }
   const payload = {
     target,
@@ -621,8 +617,8 @@ async function assign(env, me, body, remove) {
     dryRun: body.dryRun,
   };
   const res = await (existing
-    ? updateRule(env, me, { ...payload, id: existing.id }, channelId)
-    : createRule(env, me, payload, channelId));
+    ? updateRule(env, me, { ...payload, id: existing.id })
+    : createRule(env, me, payload));
   // The team the channel is filed under now does not need it shared with it as well.
   if (target === 'team' && res.ok && !body.dryRun && (source || home.source)) {
     await unshare(env, { source: source || home.source, channelId, team: value });
@@ -1740,7 +1736,7 @@ async function teamWizard(env, me, body) {
   const current = await loadRules(env);
   const next = [...current, ...rules.map((r, i) => ({ ...r, id: Number.MAX_SAFE_INTEGER - i }))];
   if (body.dryRun) {
-    return json({ dryRun: true, moves: await plan(env, next, null, { since: current }), rules });
+    return json({ dryRun: true, moves: await plan(env, next), rules });
   }
   if (!existing) {
     const made = await createTeam(env, me, { slug, name: body.name });
@@ -1938,7 +1934,7 @@ async function listOrgs(env, me) {
  * ones), each with the orgs it may belong to, or a new org it may be (`suggestions` by channel
  * id, src/orgassign.js). The admin team gives each one an org by hand (`assign`). A channel the
  * rules file under an org already, whose threads are not moved yet, is being re-filed (`left`:
- * where to): given an org again, it would only be queued again.
+ * where to): given an org again, it would only be queued again, as with every rule change.
  */
 async function unassignedOrg(env) {
   const rules = await loadRules(env);

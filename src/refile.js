@@ -77,14 +77,8 @@ function filedAs(rows) {
  * differently. Channels without threads are left out; nothing of theirs is filed yet.
  * `only` (`{ source, tenant, channelId, channel? }`) plans that one channel, classified as
  * `channel` (as `toChannel` gives it) when given, not as its row says.
- *
- * With `since` (the rules before a change to `rules`), only the channels the change files
- * elsewhere than those did, and the one it `named` (a channel id: a manual assignment saved
- * again files it anew). A channel whose threads still wait for an earlier change's job is that
- * job's: a change of other channels queued it again with each, and a burst of changes, all of
- * them (src/admin.js `applyRules`).
  */
-export async function plan(env, rules, only = null, { since = null, named = null } = {}) {
+export async function plan(env, rules, only = null) {
   const where = only ? ' WHERE source = ?1 AND tenant = ?2 AND channel_id = ?3' : '';
   const args = only ? [only.source, only.tenant, String(only.channelId)] : [];
   const { results: channels } = await env.DB.prepare(`SELECT * FROM channels${where}`)
@@ -107,11 +101,8 @@ export async function plan(env, rules, only = null, { since = null, named = null
   const moves = [];
   for (const c of channels || []) {
     const now = byChannel.get(channelKey(c));
-    const channel = (only && only.channel) || toChannel(c, c.source, c.channel_id);
-    const to = now && classify(rules, channel);
-    const changed = to && (!since || c.channel_id === named
-      || !sameFiling(classify(since, channel), to));
-    if (changed) {
+    if (now) {
+      const to = classify(rules, (only && only.channel) || toChannel(c, c.source, c.channel_id));
       const differs = now.some((f) => f.org !== to.org || f.team !== to.team
         || f.kind !== kindOf(to.kind, f.alert));
       if (differs) {
