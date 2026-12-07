@@ -18,7 +18,7 @@ import {
 import { api } from '../src/api.js';
 import { refreshGlobalTools } from '../src/mcpadmin.js';
 import { AgentMcp } from '../src/agent/mcp.js';
-import { serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
+import { CALL_TIMEOUT_MS, serversFor, serverWithHeaders } from '../src/agent/mcpclient.js';
 import { FLUFFYJAWS_MCP_URL, forgetFluffyjaws, freshGrantToken } from '../src/agent/fluffyjaws.js';
 import { d1, overloadOnce } from './d1.js';
 import { fakeMcpServers } from './mcp-server.js';
@@ -132,6 +132,8 @@ function signIn(authorizationUrl, code = 'good-code') {
 }
 
 const TOOLS = ['fluffyjaws_chat', 'search_fluffypack', 'jira_search', 'content_compass_recommend'];
+// While set, FluffyJaws thinks until it is resolved, and says nothing meanwhile.
+let thinking = null;
 const FLUFFY = fakeMcpServers([{
   url: FLUFFYJAWS_MCP_URL,
   name: 'FluffyJaws 3.0',
@@ -140,7 +142,10 @@ const FLUFFY = fakeMcpServers([{
     description: `${name}, made up`,
     inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
     readOnly: name !== 'content_compass_recommend',
-    run: ({ query }) => `${name}: ${query}`,
+    run: async ({ query }) => {
+      await thinking;
+      return `${name}: ${query}`;
+    },
   })),
 }]);
 const seen = [];
@@ -372,6 +377,47 @@ describe('the global FluffyJaws server in thread agents', () => {
     const conn = await serverWithHeaders(e, 'global:fluffyjaws');
     assert.equal(conn.url, FLUFFYJAWS_MCP_URL);
     assert.equal(await conn.authProvider.token(), 'made-up-access-2', 'the rotated one is kept');
+  });
+
+  it('gives FluffyJaws\' own agent minutes to answer, and its other tools two', async (t) => {
+    const e = env();
+    await connect(e);
+    await call(e, admin, 'PUT', '/api/kb/mcp/global', { server: 'fluffyjaws', team: 'helix', enabled: true });
+    const mcp = new AgentMcp(e, memoryStorage());
+    const { catalog: { servers: [server] } } = await mcp.refresh({ team: 'helix', org: 'acme', channelId: 'C1' });
+    assert.match(server.guide, /fluffyjaws_chat \(`query`, a string\)/);
+    await mcp.call(server, 'jira_search', { query: 'connect first' });
+    // Until every request has reached FluffyJaws: the in-memory exchange needs no timer.
+    const reached = async (n) => {
+      while (FLUFFY.calls.length < n) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise(setImmediate);
+      }
+    };
+    let answer;
+    thinking = new Promise((resolve) => {
+      answer = resolve;
+    });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const chat = mcp.call(server, 'fluffyjaws_chat', { query: 'who knows this' });
+      await reached(FLUFFY.calls.length + 1);
+      t.mock.timers.tick(CALL_TIMEOUT_MS + 1000);
+      answer();
+      assert.equal((await chat).content[0].text, 'fluffyjaws_chat: who knows this');
+
+      thinking = new Promise(() => {});
+      const search = mcp.call(server, 'jira_search', { query: 'SITES-1' });
+      await reached(FLUFFY.calls.length + 1);
+      t.mock.timers.tick(CALL_TIMEOUT_MS + 1000);
+      await assert.rejects(search, /jira_search sent nothing for 120 s, so opspile stopped waiting/);
+    } finally {
+      thinking = null;
+      t.mock.timers.reset();
+    }
+    const [, slow, timedOut] = await mcp.calls();
+    assert.deepEqual([slow.status, timedOut.status], ['ok', 'failed']);
+    assert.match(timedOut.error, /opspile's limit for one call, not the server's/);
   });
 
   it('refreshes once for every agent at a time', async () => {

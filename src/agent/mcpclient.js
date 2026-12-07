@@ -10,7 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import {
+  Client, SdkError, SdkErrorCode, StreamableHTTPClientTransport,
+} from '@modelcontextprotocol/client';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker';
 import { unseal } from '../post.js';
 import { globalConnection, globalServersFor } from './globals.js';
@@ -31,7 +33,11 @@ import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
 export const CLIENT_INFO = { name: 'opspile-agent', version: '1.0.0' };
 export const MAX_TOOLS = 200;
 const CONNECT_TIMEOUT_MS = 15_000;
+// How long a tool call may go without a word from its server (a progress notification is one),
+// and how long it may take at all: less than a codemode script's 5 minutes (SCRIPT_TIMEOUT_MS in
+// src/agent/agent.js), so that a call too slow ends with its own error, not the script's.
 export const CALL_TIMEOUT_MS = 120_000;
+export const MAX_CALL_MS = 280_000;
 
 // A server granted to thread ?n (src/toolrequests.js), until ?n+1, on top of its switches.
 const GRANTED = (n) => `EXISTS (SELECT 1 FROM tool_requests g WHERE g.thread = ?${n}
@@ -175,7 +181,35 @@ export async function probe(server, options = {}) {
   }
 }
 
-/** Calls one tool on a connected client. */
-export function callTool(client, name, args, signal) {
-  return client.callTool({ name, arguments: args || {} }, { signal, timeout: CALL_TIMEOUT_MS });
+/** A call's timeout as what it is: opspile stopped waiting, the server did not refuse. */
+function timedOut(e, name) {
+  if (!(e instanceof SdkError) || e.code !== SdkErrorCode.RequestTimeout || !e.data) {
+    return e;
+  }
+  const { timeout, maxTotalTimeout } = e.data;
+  const what = maxTotalTimeout
+    ? `${name} was still working after ${Math.round(maxTotalTimeout / 1000)} s`
+    : `${name} sent nothing for ${Math.round(timeout / 1000)} s`;
+  return new Error(`${what}, so opspile stopped waiting and cancelled it: that is opspile's limit for one call, not the server's`, { cause: e });
+}
+
+/**
+ * Calls one tool on a connected client. It may go `timeoutMs` without a word from the server,
+ * and take `maxMs` at most: the request carries a progress token, so each progress notification
+ * the server sends about it gives it `timeoutMs` again.
+ */
+export async function callTool(client, name, args, signal, {
+  timeoutMs = CALL_TIMEOUT_MS, maxMs = MAX_CALL_MS,
+} = {}) {
+  try {
+    return await client.callTool({ name, arguments: args || {} }, {
+      signal,
+      timeout: timeoutMs,
+      onprogress: () => {},
+      resetTimeoutOnProgress: true,
+      maxTotalTimeout: Math.max(timeoutMs, maxMs),
+    });
+  } catch (e) {
+    throw timedOut(e, name);
+  }
 }

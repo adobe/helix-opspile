@@ -14,10 +14,10 @@ import { defineExtension, defineTool, section } from '@earendil-works/pi-durable
 import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode';
 import { Type } from 'typebox';
 import {
-  globalGuide, globalServer, storedTools, storeTools, usableTools,
+  globalGuide, globalServer, slowTool, storedTools, storeTools, usableTools,
 } from './globals.js';
 import {
-  allowList, callTool, connect, probe, serversFor, serverWithHeaders,
+  allowList, callTool, connect, MAX_CALL_MS, probe, serversFor, serverWithHeaders,
 } from './mcpclient.js';
 
 /**
@@ -338,7 +338,9 @@ export class AgentMcp {
 
   /**
    * Calls a tool of `server` (a catalog entry). A client whose credentials are about to expire
-   * (a GitHub installation token) is replaced by a fresh one first.
+   * (a GitHub installation token) is replaced by a fresh one first. A global server's slow tool
+   * (`slow` in src/agent/globals.js) may go MAX_CALL_MS without a word, any other CALL_TIMEOUT_MS
+   * (src/agent/mcpclient.js).
    */
   async call(server, name, args, signal) {
     let pending = this.clients.get(server.id);
@@ -362,8 +364,10 @@ export class AgentMcp {
       this.clients.set(server.id, pending);
     }
     const started = Date.now();
+    const budget = server.scope === 'global' && slowTool(server.slug, name)
+      ? { timeoutMs: MAX_CALL_MS } : {};
     try {
-      const value = await callTool(await pending, name, args, signal);
+      const value = await callTool(await pending, name, args, signal, budget);
       await this.record(server, name, args, started, value && value.isError ? 'error' : 'ok');
       return value;
     } catch (e) {

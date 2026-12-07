@@ -3536,6 +3536,13 @@ servers and tools (no credentials) is kept in the agent's storage, so a restarte
 same tools at once; before the agent is told anything it is checked against D1, and the servers
 are asked again when it changed or after an hour. MCP results come from systems outside
 opspile; the prompt says they are data, not instructions, like customer messages.
+A script has five minutes (`SCRIPT_TIMEOUT_MS`, `src/agent/agent.js`; `// @options` may change
+it for one script), and an MCP call two without a word from its server (`CALL_TIMEOUT_MS`,
+`src/agent/mcpclient.js`): each call carries a progress token, so each progress notification
+the server sends about it gives it two minutes again, up to 280 s in all (`MAX_CALL_MS`), still
+inside the script's five. A global server's tools it names `slow` may go those 280 s without a
+word. A call that runs out of time is cancelled at the server, and the script gets an error that
+says it was opspile that stopped waiting, so the agent does not tell people the server failed.
 
 **MCP servers with OAuth.** A server can sign in with OAuth instead of headers (`auth`
 'oauth', `src/agent/mcpoauth.js`); opspile is then the OAuth client. Someone who manages the
@@ -3625,7 +3632,12 @@ request").
 internal support assistant, serves MCP at `https://api.fluffyjaws.adobe.com/api/v1/mcp`
 (Streamable HTTP): searches of its knowledge, product documentation, Slack, the wiki, Jira,
 GitHub code and support tickets, and a chat. Agents get every tool but
-`content_compass_recommend`, which saves a conversation there. FluffyJaws takes an access token
+`content_compass_recommend`, which saves a conversation there. Its chat and investigation
+(`fluffyjaws_chat`, `fluffyjaws_investigation`) are FluffyJaws' own agent, which searches and
+answers itself in one to four minutes and may say nothing meanwhile: they are its `slow` tools,
+given 280 s ("Code mode and MCP servers", above). Its `guide` tells the agents their arguments
+(`query` for the chat, `searchQueries` for the searches, a FluffyPack for `search_fluffypack`)
+and to call the chat alone in a script. FluffyJaws takes an access token
 of its own Okta authorization server (`FLUFFYJAWS_ISSUER`) as `Authorization: Bearer`, and only
 one with five minutes left (`src/agent/fluffyjaws.js`). The transport gets it from an auth
 provider before each request, and another one when FluffyJaws answers 401. Two credentials,
