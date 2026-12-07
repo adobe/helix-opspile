@@ -200,6 +200,10 @@ Nothing below is committed; set it on the Worker.
 | `CLICKHOUSE_DATABASE` | var | The database of `opspile_messages_raw` |
 | `CLICKHOUSE_USER` | var | The ClickHouse user the export writes as, which may only `INSERT` into `opspile_messages_raw` |
 | `CLICKHOUSE_PASSWORD` | secret | That user's password, sent in `X-ClickHouse-Key`. Required when `CLICKHOUSE_URL` is set |
+| `CLICKHOUSE_CLOUD_ORG` | var | Optional: the ClickHouse Cloud organization whose bill COGS counts (`src/cogs/clickhousecloud.js`; see "COGS"), with the two below. Off unless all three are set |
+| `CLICKHOUSE_CLOUD_SERVICES` | var | Optional: opspile's services in that organization, comma-separated service ids, when it holds others' too: only their compute and their warehouses' storage and backups count. Empty: every service of the organization |
+| `CLICKHOUSE_CLOUD_KEY_ID` | secret | The ID of a ClickHouse Cloud API key of that organization with `control-plane:organization:view` (the billing API). A repository secret: CI's deploy uploads it with the version |
+| `CLICKHOUSE_CLOUD_KEY_SECRET` | secret | That key's secret, as above |
 | `MEMORY_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the HTTP interface of the ClickHouse service of the agents' memory, an experiment (`src/agent/memorydb.js`; "Memory experiment", below). Not the klickhaus export's: another service. Off unless all three `MEMORY_CLICKHOUSE_*` are set |
 | `MEMORY_CLICKHOUSE_PASSWORD` | secret | The password of `opspile_writer`, which may only insert into the memory's tables, and make the users of new teams (`opspile_team_*`, SELECT of those tables only). A repository secret: CI's deploy uploads it with the version |
 | `MEMORY_CLICKHOUSE_TEAM_KEY` | secret | The key each team's ClickHouse user's password is derived from (`opspile_team_<team>`, which reads only its team's rows). A repository secret, as above |
@@ -924,6 +928,9 @@ and team:
 - **Stock**: what keeping it costs a month (R2, D1, Vectorize, AI Search, the agents' Durable
   Object storage, the Workers Paid plan, the Cloudflare Access seats): each day's measurement
   averaged over the period.
+- **ClickHouse Cloud** (the agents' memory): what its billing API says each day cost, by service
+  and by compute, storage, backups and the rest, shared out as the other shared costs are. Off
+  without `CLICKHOUSE_CLOUD_ORG` and an API key of the organization (Bindings).
 - **The agents' drafts**: of the drafts the thread agents saved, how many a person sent in the
   period (**accepted**: as they were, or edited first, in the reply box or saved over), discarded,
   or the agent withdrew itself; how many are open now; the replies the agents posted themselves

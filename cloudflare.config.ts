@@ -109,6 +109,11 @@ const CLICKHOUSE_VARS = ['CLICKHOUSE_URL', 'CLICKHOUSE_DATABASE', 'CLICKHOUSE_US
 // MEMORY_CLICKHOUSE_PASSWORD (opspile_writer's) and MEMORY_CLICKHOUSE_TEAM_KEY are set.
 const MEMORY_VARS = ['MEMORY_CLICKHOUSE_URL'] as const;
 
+// ClickHouse Cloud's bill in COGS, optional (src/cogs/clickhousecloud.js): the organization, with
+// the secrets CLICKHOUSE_CLOUD_KEY_ID and CLICKHOUSE_CLOUD_KEY_SECRET, an API key of it, and
+// CLICKHOUSE_CLOUD_SERVICES, opspile's services in it (comma-separated ids; empty: all of them).
+const CLICKHOUSE_CLOUD_VARS = ['CLICKHOUSE_CLOUD_ORG', 'CLICKHOUSE_CLOUD_SERVICES'] as const;
+
 // TEAMS_APP_ID: the opspile Teams app's id in the org catalog, which turns the Teams bot on
 // (agents' post_message in Teams threads; src/teamsbot.js). TEAMS_BOT_SERVICE_URL: the Bot
 // Connector to post through, default the public cloud's.
@@ -206,6 +211,10 @@ const SECRETS = [
   // uploaded with the version like WEBIQ_API_KEY.
   ...(process.env.MEMORY_CLICKHOUSE_URL
     ? ['MEMORY_CLICKHOUSE_PASSWORD', 'MEMORY_CLICKHOUSE_TEAM_KEY'] : []),
+  // ClickHouse Cloud's API key, for its bill in COGS, where the organization is set. Repository
+  // secrets, uploaded with the version as above.
+  ...(process.env.CLICKHOUSE_CLOUD_ORG
+    ? ['CLICKHOUSE_CLOUD_KEY_ID', 'CLICKHOUSE_CLOUD_KEY_SECRET'] : []),
   // The FluffyJaws service app's client secret, where one is configured.
   ...(process.env.FLUFFYJAWS_SERVICE_CLIENT_ID ? ['FLUFFYJAWS_SERVICE_SECRET'] : []),
 ];
@@ -300,7 +309,8 @@ function vars(deployed: boolean) {
   };
   return Object.fromEntries(
     [...VARS, ...AGENT_VARS, ...ACCESS_SYNC_VARS, ...SIGNIN_VARS, ...MOVE_VARS, ...SLACK_VARS,
-      ...DISCORD_VARS, ...CLICKHOUSE_VARS, ...MEMORY_VARS, ...STATS_VARS, ...MEMBERSHIP_VARS, ...FLUFFYJAWS_VARS,
+      ...DISCORD_VARS, ...CLICKHOUSE_VARS, ...MEMORY_VARS, ...CLICKHOUSE_CLOUD_VARS,
+      ...STATS_VARS, ...MEMBERSHIP_VARS, ...FLUFFYJAWS_VARS,
       ...D1_VARS, ...GITHUB_VARS]
       .filter((name) => values[name])
       .map((name) => [name, bindings.text(values[name] as string)]),
