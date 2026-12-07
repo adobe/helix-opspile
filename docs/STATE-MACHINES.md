@@ -1196,6 +1196,8 @@ row `<thread>|draft`, the same way: a new text of the draft makes it stale, and 
 language the draft was in. The page asks for it once per version of the draft (`for`, its
 `updated_at`; `draftTranslations` in ui/inbox.js): an answer of another version (the draft changed
 or went meanwhile), or a failure, is asked again a minute later, and nothing shows until it comes.
+[DraftTranslation.tla](models/DraftTranslation.tla) checks that an answer is of the text of the
+version it names, and that a page shows only the translation of the draft text it shows.
 
 **Topic map.** none → built → a week old → built again (`topic_maps`, `src/topicmap.js`). No state in
 between: the cron or Rebuild builds one in a single request, a row when it is done, and the newest
