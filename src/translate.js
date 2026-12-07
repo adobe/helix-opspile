@@ -16,7 +16,9 @@
  * not the reader's own (the browser's language) and they did not turn it off for that language
  * (src/settings.js `translate`, `noTranslate`). A language model translates the messages, a few
  * at a time, and D1 keeps each translation (`translations`), by the hash of the body it
- * translated, so a thread is translated once per language, and an edit again.
+ * translated, so a thread is translated once per language, and an edit again. A thread's draft
+ * is asked for on its own (`translateDraft`), whatever the thread's language: it is written in
+ * the customer's, which a mixed thread's label does not say.
  */
 
 /**
@@ -116,20 +118,36 @@ export async function sourceHash(body) {
   return [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// How a translation is written, into `name`; `names` says where the model finds how people
+// write their names.
+const style = (name, names) => ` Write it as a speaker of ${name} in business would: a set phrase`
+  + ` of politeness becomes the one of ${name} it means, not a word-for-word one. Write a name in`
+  + ` another script as the person writes it in ${name}${names}, and an honorific such as さん or 様`
+  + ' goes. Keep @mentions exactly as written, in their script, as they link to the person, and'
+  + ' keep the markdown, the line breaks, URLs, code, file names, product names and :emoji: codes'
+  + ' exactly as they are.';
+
 /** The model's instructions, for translating into `name`. */
 export function instructions(name) {
   return 'You translate the messages of a support conversation between Adobe staff and a customer'
     + ` into ${name}. You get a JSON object of messages by number, each with who wrote it (\`from\`)`
     + ' and its text in markdown. Answer with a JSON object of the same numbers only, and nothing'
     + ` before or after it: each text translated into ${name}, or null for one that is in ${name}`
-    + ` already. Write it as a speaker of ${name} in business would: a set phrase of politeness`
-    + ` becomes the one of ${name} it means, not a word-for-word one. Write a name in another script`
-    + ` as the person writes it in ${name}: the authors are named in \`from\` (a name they sign with`
-    + ' is theirs), and an honorific such as さん or 様 goes. Keep @mentions exactly as written, in'
-    + ' their script, as they link to the person, and keep the markdown, the line breaks, URLs,'
-    + ' code, file names, product names and :emoji: codes exactly as they are. Translate every'
-    + ' sentence, also greetings, introductions, whom a message addresses and how it is signed:'
-    + ' add, explain and leave out nothing.';
+    + ` already.${style(name, ': the authors are named in `from` (a name they sign with is theirs)')}`
+    + ' Translate every sentence, also greetings, introductions, whom a message addresses and how'
+    + ' it is signed: add, explain and leave out nothing.';
+}
+
+/** The model's instructions for a draft reply, for a colleague who reads `name`. */
+export function draftInstructions(name) {
+  return 'You translate a reply that Adobe staff are about to send a customer in a support'
+    + ` conversation, for a colleague who reads ${name} and checks what it says: it is sent as`
+    + ' written. You get a JSON object with the reply in markdown (`reply`). Answer with a JSON'
+    + ' object only, and nothing before or after it: `language`, the ISO 639-1 code of the'
+    + ' language the reply is written in, for the most part (names, code, URLs and product names'
+    + ` do not count), and \`text\`, the reply translated into ${name}, or null when it is in`
+    + ` ${name} already.${style(name, '')} Translate every sentence, also the greeting, whom the`
+    + ' reply addresses and how it is signed: add, explain and leave out nothing.';
 }
 
 /**
@@ -163,6 +181,56 @@ export function parseAnswer(text) {
   return out;
 }
 
+/**
+ * The model's answer for a draft as `{ language, text }`: `language` a primary subtag or null,
+ * `text` its translation or null (none, or empty). Null when it is no JSON object with a `text`.
+ */
+export function parseDraftAnswer(text) {
+  const s = String(text || '');
+  const from = s.indexOf('{');
+  const to = s.lastIndexOf('}');
+  let parsed = null;
+  try {
+    parsed = from >= 0 && to > from ? JSON.parse(s.slice(from, to + 1)) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('text' in parsed)) {
+    return null;
+  }
+  const lang = String(parsed.language || '').trim().toLowerCase().split(/[-_]/)[0];
+  return {
+    language: /^[a-z]{2,3}$/.test(lang) ? lang : null,
+    text: typeof parsed.text === 'string' && parsed.text.trim() ? parsed.text : null,
+  };
+}
+
+/** The text of a Workers AI answer, in whichever shape the model gave it. */
+const answerText = (res) => (typeof res?.response === 'string' ? res.response
+  : (res?.choices?.[0]?.message?.content ?? (res?.response && JSON.stringify(res.response))));
+
+// A character of Japanese can be a word of English: room for twice the characters, and for
+// what the model thinks first. It thinks little before it translates: a second or two a call,
+// not ten.
+const askModel = (env, system, input, chars) => env.AI.run(TRANSLATOR, {
+  messages: [
+    { role: 'system', content: system },
+    { role: 'user', content: JSON.stringify(input) },
+  ],
+  max_tokens: Math.min(8000, 2 * chars + 1024),
+  reasoning: { effort: 'low' },
+  temperature: 0.2,
+});
+
+/** A translation to keep: the row of `message` in `to.lang`, of the body hashed `source`. */
+const keep = (env, {
+  message, to, source, body, at, language = null,
+}) => env.DB.prepare(`INSERT INTO translations (message, lang, source, body, model, at, language)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (message, lang) DO UPDATE SET source = excluded.source, body = excluded.body,
+      model = excluded.model, at = excluded.at, language = excluded.language`)
+  .bind(message, to.lang, source, body, TRANSLATOR, at, language);
+
 /** The messages in calls of at most CHUNK_MESSAGES and (but for a single one) CHUNK_CHARS. */
 export function chunks(list) {
   const out = [];
@@ -189,21 +257,7 @@ async function translateChunk(env, list, name) {
     from: m.from || 'unknown', text: m.body,
   }]));
   const chars = list.reduce((n, m) => n + m.body.length, 0);
-  const res = await env.AI.run(TRANSLATOR, {
-    messages: [
-      { role: 'system', content: instructions(name) },
-      { role: 'user', content: JSON.stringify(input) },
-    ],
-    // A character of Japanese can be a word of English: room for twice the characters, and for
-    // what the model thinks first.
-    max_tokens: Math.min(8000, 2 * chars + 1024),
-    // It thinks little before it translates: a second or two a call, not ten.
-    reasoning: { effort: 'low' },
-    temperature: 0.2,
-  });
-  const text = typeof res?.response === 'string' ? res.response
-    : (res?.choices?.[0]?.message?.content ?? (res?.response && JSON.stringify(res.response)));
-  const answer = parseAnswer(text);
+  const answer = parseAnswer(answerText(await askModel(env, instructions(name), input, chars)));
   if (!answer) {
     return {};
   }
@@ -258,11 +312,9 @@ export async function translateMessages(env, messages, to, now = new Date()) {
   const at = now.toISOString();
   const writes = batch.filter((m) => Object.hasOwn(made, m.key)).map((m) => {
     out[m.key] = made[m.key];
-    return env.DB.prepare(`INSERT INTO translations (message, lang, source, body, model, at)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT (message, lang) DO UPDATE SET source = excluded.source, body = excluded.body,
-        model = excluded.model, at = excluded.at`)
-      .bind(m.key, to.lang, m.hash, made[m.key], TRANSLATOR, at);
+    return keep(env, {
+      message: m.key, to, source: m.hash, body: made[m.key], at,
+    });
   });
   if (writes.length) {
     await env.DB.batch(writes);
@@ -277,6 +329,50 @@ export async function translateMessages(env, messages, to, now = new Date()) {
   return {
     to: to.lang, messages: out, more: todo.length - batch.length, failed,
   };
+}
+
+/**
+ * The translation of a thread's draft (`body`, the thread's entry `key`) into `to` (from
+ * `targetOf`): `{ from, text }`, `from` the language the model found it written in (null when it
+ * has nothing to translate), `text` null where it is in `to` already. Kept as `<key>|draft`, by
+ * the hash of the body, so each version of a draft is asked for once per language. Null when the
+ * model did not answer: nothing is kept, and it is asked again next time.
+ */
+export async function translateDraft(env, { key, body }, to, now = new Date()) {
+  const text = String(body || '');
+  if (!translatable(text) || text.length > MAX_SOURCE) {
+    return { from: null, text: null };
+  }
+  const message = `${key}|draft`;
+  const source = await sourceHash(text);
+  const kept = await env.DB.prepare(`SELECT source, body, language FROM translations
+    WHERE message = ? AND lang = ?`).bind(message, to.lang).first();
+  if (kept && kept.source === source) {
+    return { from: kept.language, text: kept.body };
+  }
+  let answer = null;
+  try {
+    answer = parseDraftAnswer(answerText(await askModel(env, draftInstructions(to.name), {
+      reply: text,
+    }, text.length)));
+  } catch (e) {
+    console.error(JSON.stringify({ route: 'translate', error: e.message, draft: 1 }));
+  }
+  if (!answer) {
+    console.log(JSON.stringify({
+      route: 'translate', to: to.lang, draft: 1, made: 0, failed: 1,
+    }));
+    return null;
+  }
+  const out = { from: answer.language, text: answer.language === to.lang ? null : answer.text };
+  await keep(env, {
+    message, to, source, body: out.text, at: now.toISOString(), language: out.from,
+  }).run();
+  // Never the text: which languages, and how it went.
+  console.log(JSON.stringify({
+    route: 'translate', to: to.lang, from: out.from, draft: 1, made: 1, failed: 0,
+  }));
+  return out;
 }
 
 /** Cron: translations are a cache, made again when asked for. */

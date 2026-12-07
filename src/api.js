@@ -26,8 +26,8 @@ import { keptTurn } from './agent/kept.js';
 import { sidebarFor, unseenAnswers } from './sidebar.js';
 import { toolRequestsFor } from './toolrequests.js';
 import {
-  discardDraft, draftOf, draftsFor, draftSource, draftSummary, entryOf, getDraft, getDraftFile,
-  saveDraft,
+  discardDraft, draftOf, draftsFor, draftSource, draftSummary, draftTranslation, entryOf, getDraft,
+  getDraftFile, saveDraft,
 } from './drafts.js';
 import { requestsFor } from './bashrequests.js';
 import { teamsBotIcon } from './bots.js';
@@ -1604,6 +1604,9 @@ async function route(request, env, url, {
   }
   if (url.pathname === '/api/draft/file' && request.method === 'GET') {
     return getDraftFile(env, url.searchParams.get('thread'), url.searchParams.get('id'), seeing);
+  }
+  if (url.pathname === '/api/draft/translation' && request.method === 'GET') {
+    return draftTranslation(env, url.searchParams.get('thread'), url.searchParams.get('to'), seeing);
   }
   if (url.pathname === '/api/draft/source' && request.method === 'GET') {
     return draftSource(env, url.searchParams.get('thread'), url.searchParams.get('url'), seeing, {

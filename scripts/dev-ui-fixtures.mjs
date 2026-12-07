@@ -263,6 +263,20 @@ export const TRANSLATIONS = {
   '直りました。ありがとうございます！ :pray:': 'It works now. Thank you! :pray:',
 };
 
+// The agent's draft in the thread a customer opened in Chinese (Traditional, as in Taiwan).
+const DRAFT_ZH = 'Mei 您好，\n\n感謝您的耐心等候。我們已確認 `/zh-tw/news` 的舊內容來自 CDN 快取：Sidekick 的清除只更新了預覽，並未清除正式網站的快取。\n\n'
+  + '我們已手動清除該路徑的快取，現在應已顯示最新內容。請重新整理頁面並告訴我們結果。\n\n如明天上線前仍有問題，請隨時與我們聯繫。';
+
+/**
+ * The made-up model of the preview's draft translations (GET /api/draft/translation,
+ * scripts/dev-ui.mjs): a draft in Chinese, in English. Any other draft with Chinese or Japanese
+ * is marked, not translated; one without is in the browser's language already.
+ */
+export const DRAFT_TRANSLATIONS = {
+  [DRAFT_ZH]: 'Hi Mei,\n\nThank you for your patience. We confirmed that the old content of `/zh-tw/news` comes from the CDN cache: purging from the Sidekick only updated the preview, and did not purge the live site\'s cache.\n\n'
+    + 'We purged the cache for that path by hand, and it should show the latest content now. Please reload the page and let us know how it looks.\n\nIf anything is still wrong before tomorrow\'s launch, reach out to us any time.',
+};
+
 /**
  * Channels: where a thread lives. `org` and `team` are what the rules would file it under.
  * `appPosting`: "Post messages" is on, so a person may send as the opspile app there.
@@ -1406,6 +1420,25 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
     reads: { dana: 230 },
     label: {
       kind: 'incident', next_actor: 'nobody', urgency: 0.8, resolved_p: 0.9, topics: ['urls'], language: 'ja',
+    },
+  });
+
+  // A thread a customer opened in Chinese and went on in English, as Adobe answered in English:
+  // Clef is not sure enough of its language (English, 74%) to translate it, and the agent wrote
+  // its draft in the customer's first language. The draft line shows its translation under it
+  // (GET /api/draft/translation, scripts/dev-ui.mjs; the fixtures' DRAFT_TRANSLATIONS).
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [
+      ['mei', 150, '您好，我們的 `/zh-tw/` 頁面在發佈後仍顯示舊內容，已經超過兩個小時了。請協助確認。'],
+      ['priya', 140, 'Thanks Mei, writing in English so the whole team can follow. Which URL still shows the old content?'],
+      ['mei', 120, 'https://main--site--globex.aem.live/zh-tw/news. Purging from the Sidekick did not help.'],
+      ['mei', 60, 'Any update? Our launch is tomorrow morning.'],
+    ],
+    reads: { dana: 140 },
+    draft: { by: 'agent', ago: 20, body: DRAFT_ZH },
+    label: {
+      kind: 'incident', next_actor: 'us', urgency: 1.1, resolved_p: 0.1, topics: ['cache'], language: 'en', language_p: 0.74,
     },
   });
 

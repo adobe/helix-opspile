@@ -1204,6 +1204,16 @@ img.emoji { display: inline-block; height: 1.3em; vertical-align: -.3em; }
 .draftbar .pv .line ol > li::before { content: counter(draft-li) ". "; }
 .draftbar .pv .line ul > li::before { content: "• "; }
 .draftbar .pv .line :is(img.att, .gallery, .files, video, audio, hr, input, .quote-by) { display: none; }
+/* Its translation, when it is in another language than yours (`translatedDraft`): under the text
+   it is sent as, labelled. Closed, a line of its own, the label before how it starts; viewed, all
+   of it, past a hairline, the label above it. */
+.draftbar .pv .tl { margin-top: var(--spectrum-spacing-100); padding-top: var(--spectrum-spacing-100);
+  border-top: var(--spectrum-border-width-100) solid var(--line); }
+.draftbar .pv .tl .lb { display: block; cursor: help; }
+.draftbar .pv .tl.line { display: flex; align-items: baseline; gap: var(--spectrum-spacing-100); min-width: 0;
+  margin-top: 0; padding-top: 0; border-top: 0; }
+.draftbar .pv .tl.line .lb { flex: none; }
+.draftbar .pv .tl.line .md { flex: 1; min-width: 0; }
 .draftbar button:disabled { opacity: .5; cursor: default; }
 @container draft (max-width: 560px) {
   .draftbar .dl { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "head head" "text text" "srcs srcs" "tools sends"; }
@@ -2805,6 +2815,9 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .draftbar svg { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
 .spectrum .draftbar .by { color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .draftbar .pv { font-size: var(--spectrum-font-size-100); color: var(--spectrum-neutral-content-color-default); }
+/* The draft's translation: subdued, as what is not sent; its label a small one, as the sources'. */
+.spectrum .draftbar .pv .tl { color: var(--spectrum-neutral-subdued-content-color-default); border-top-color: var(--spectrum-gray-300); }
+.spectrum .draftbar .pv .tl .lb { font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .draftbar .sends { border-left-color: var(--spectrum-gray-300); }
 /* The sends: S2 Buttons, small, an icon before the label; "as me" the accent one, "as the bot"
    outlined. The tools: quiet ActionButtons, icon only, square; View draft held down while open. */

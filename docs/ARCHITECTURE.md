@@ -2555,8 +2555,20 @@ English with a Japanese greeting is English, and is not translated.
   after 90 days; a page that asks again has them made again. Each answer names the version of each
   message (`for`: its edit, else its time), so the page never shows the translation of an earlier
   text. The log says how many were kept, made and failed (`route: 'translate'`), never the text.
+- **The draft.** A thread's draft shows its translation under it, in the draft line (`draftLine`,
+  `draftTranslationOf` in ui/inbox.js, `GET /api/draft/translation`, `translateDraft` in
+  src/translate.js), whatever Clef reads the thread in: an agent writes the draft in the customer's
+  language, and a thread the customer started in one language and went on in another (or that a
+  colleague answered in English) is labelled neither as sure as 0.8. So the draft is asked for
+  always, and the model says which language it is in (`language`, ISO 639-1) with its translation,
+  or null for one in the reader's language already; the line then says "in Chinese" and shows
+  "Translation" under the text, all of it once viewed. The draft is sent as written: the
+  translation is not `.tx`, so neither Edit, a send, nor a double click takes it. It is kept in
+  `translations` too, as the message `<thread>|draft` with the language it was in (`language`,
+  migration 0129), once per text of the draft; a language you read as written, or translation
+  turned off, shows none.
 - The platform's notices and deleted messages are not translated, and nothing is translated before
-  it is sent: replies go out as written.
+  it is sent: replies, and drafts, go out as written.
 
 ## Replying
 

@@ -15,8 +15,8 @@ import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { render } from '../src/channels.js';
 import {
-  chunks, LANGUAGE_QUESTION, LANGUAGES, languageOf, MAX_TRANSLATE, parseAnswer, pruneTranslations,
-  targetOf, translatable, translateMessages, TRANSLATOR,
+  chunks, LANGUAGE_QUESTION, LANGUAGES, languageOf, MAX_TRANSLATE, parseAnswer, parseDraftAnswer,
+  pruneTranslations, targetOf, translatable, translateDraft, translateMessages, TRANSLATOR,
 } from '../src/translate.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
@@ -228,5 +228,116 @@ describe('translation', () => {
     const out = { id: 9, email: 'out@partner.example', teams: [] };
     assert.equal((await get(out, `/api/translate?thread=${encodeURIComponent(KEY)}&to=en`)).status, 404);
     assert.equal((await get(ada, `/api/translate?thread=${encodeURIComponent(KEY)}&to=x y`)).status, 400);
+  });
+});
+
+/**
+ * A model that "translates" a draft by marking it, saying a reply with Han characters is in
+ * Chinese and any other in English, and records what it was asked.
+ */
+function draftModel(answer = ({ reply }) => (/\p{Script=Han}/u.test(reply)
+  ? { language: 'zh-TW', text: `EN: ${reply}` } : { language: 'en', text: reply })) {
+  const calls = [];
+  return {
+    calls,
+    AI: {
+      async run(name, { messages }) {
+        const input = JSON.parse(messages[1].content);
+        calls.push({ name, system: messages[0].content, input });
+        const out = answer(input);
+        return { response: typeof out === 'string' ? out : JSON.stringify(out) };
+      },
+    },
+  };
+}
+
+describe('draft translation', () => {
+  it('reads the language and the text of the model\'s answer', () => {
+    assert.deepEqual(parseDraftAnswer('```json\n{"language": "zh-Hant", "text": "Hello"}\n```'), {
+      language: 'zh', text: 'Hello',
+    });
+    assert.deepEqual(parseDraftAnswer('{"language": "English", "text": null}'), {
+      language: null, text: null,
+    });
+    assert.deepEqual(parseDraftAnswer('{"language": "ja", "text": " "}'), { language: 'ja', text: null });
+    assert.equal(parseDraftAnswer('{"language": "ja"}'), null);
+    assert.equal(parseDraftAnswer('no JSON'), null);
+  });
+
+  it('translates each version of a draft once per language, and says what it is written in', async () => {
+    const DB = d1();
+    const { AI, calls } = draftModel();
+    const e = { DB, AI };
+    const draft = { key: 't', body: '您好，我們已確認問題。' };
+    const first = await quiet(() => translateDraft(e, draft, EN, NOW));
+    assert.deepEqual(first, { from: 'zh', text: 'EN: 您好，我們已確認問題。' });
+    assert.deepEqual(calls.map((c) => c.input), [{ reply: draft.body }]);
+    assert.equal(calls[0].name, TRANSLATOR);
+    assert.match(calls[0].system, /reads English/);
+    assert.deepEqual(DB.rows('SELECT message, lang, language, body FROM translations'), [{
+      message: 't|draft', lang: 'en', language: 'zh', body: 'EN: 您好，我們已確認問題。',
+    }]);
+    // Again: from D1, the model not asked.
+    assert.deepEqual(await translateDraft(e, draft, EN, NOW), first);
+    assert.equal(calls.length, 1);
+    // A new version in English: nothing to show, whatever the model wrote, and kept so.
+    const edited = { key: 't', body: 'Hello, we confirmed the issue.' };
+    assert.deepEqual(await quiet(() => translateDraft(e, edited, EN, NOW)), { from: 'en', text: null });
+    assert.deepEqual(await translateDraft(e, edited, EN, NOW), { from: 'en', text: null });
+    assert.equal(calls.length, 2);
+    // Links and code alone: nothing to ask.
+    assert.deepEqual(await translateDraft(e, { key: 'u', body: 'https://example.com' }, EN, NOW), {
+      from: null, text: null,
+    });
+    assert.equal(calls.length, 2);
+  });
+
+  it('keeps nothing the model did not answer, to ask again', async () => {
+    const DB = d1();
+    const draft = { key: 't', body: '您好' };
+    const { AI } = draftModel(() => 'Sorry, I cannot.');
+    assert.equal(await quiet(() => translateDraft({ DB, AI }, draft, EN, NOW)), null);
+    const failing = {
+      run: async () => {
+        throw new Error('overloaded');
+      },
+    };
+    assert.equal(await quiet(() => translateDraft({ DB, AI: failing }, draft, EN, NOW)), null);
+    assert.deepEqual(DB.rows('SELECT * FROM translations'), []);
+  });
+
+  it('GET /api/draft/translation: the thread\'s draft, by version, for whoever may see it', async () => {
+    const DB = d1({
+      teams: [{ slug: 'helix', name: 'Helix' }],
+      people: [{
+        id: 1, email: 'ada@staff.example', name: 'Ada', staff: 1, teams: ['helix'],
+      }],
+    });
+    const KEY = 'slack:E1:C1:1.1';
+    DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+      path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'slack', 'E1', 'C1', '1.1', 'acme', 'helix', 'p/1.1/', ?, ?, ?, 1, ?)`)
+      .run(KEY, AT, AT, AT, AT);
+    const { AI, calls } = draftModel();
+    const get = (who, to = 'en-US') => quiet(() => api(
+      new Request(`https://opspile.test/api/draft/translation?thread=${encodeURIComponent(KEY)}&to=${to}`),
+      { DB, AI },
+      new URL(`https://opspile.test/api/draft/translation?thread=${encodeURIComponent(KEY)}&to=${to}`),
+      { viewer: who },
+    ));
+    const ada = { id: 1, email: 'ada@staff.example', teams: [{ slug: 'helix' }] };
+    // No draft: nothing to translate.
+    assert.deepEqual(await (await get(ada)).json(), { to: 'en', draft: null, failed: false });
+    DB.sqlite.prepare(`INSERT INTO drafts (thread, body, person, created_at, updated_at)
+      VALUES (?, '您好', 1, ?, ?)`).run(KEY, AT, AT);
+    const res = await get(ada);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      to: 'en', draft: { for: AT, from: 'zh', text: 'EN: 您好' }, failed: false,
+    });
+    assert.deepEqual(calls.map((c) => c.input), [{ reply: '您好' }]);
+    const out = { id: 9, email: 'out@partner.example', teams: [] };
+    assert.equal((await get(out)).status, 404);
+    assert.equal((await get(ada, 'x%20y')).status, 400);
   });
 });

@@ -16,6 +16,7 @@ import { notifyRoom } from './notify.js';
 import { cleanSources, lookAt, sourcesOf } from './sources.js';
 import { draftFileResponse, filesOf, savedFiles } from './draftfiles.js';
 import { PUBLIC_NOW } from './follows.js';
+import { targetOf, translateDraft } from './translate.js';
 import {
   AGENT_EMAIL, changeOf, keepForUndo, recordDraftEvent, textHash, undoneDiscard,
 } from './draftevents.js';
@@ -336,6 +337,31 @@ export async function discardDraft(env, me, request, inTeam, { sent = null } = {
     await notifyRoom(env, e.teams, { type: 'draft', thread: e.key });
   }
   return json({ ok: true, discarded: Boolean(changes), draft: current });
+}
+
+/**
+ * GET /api/draft/translation?thread=&to=: the entry's draft translated into `to` (a BCP 47 tag,
+ * the reader's language; src/translate.js `translateDraft`), for whoever sees the entry:
+ * `{ to, draft: { for, from, text } | null, failed }`, `for` the version it is of, `from` the
+ * language it is written in, `text` null when it is in `to` already. The draft is sent as
+ * written: the translation is only for reading it.
+ */
+export async function draftTranslation(env, key, tag, canSee) {
+  const to = targetOf(tag);
+  if (!to) {
+    return json({ error: 'to must be a language' }, 400);
+  }
+  const e = await entryOf(env, key);
+  if (!e || !await canSee(e.teams, e)) {
+    return json({ error: 'not found' }, 404);
+  }
+  const draft = draftOf(await draftsFor(env, e.keys), e.keys);
+  const made = draft && await translateDraft(env, { key: draft.thread, body: draft.body }, to);
+  return json({
+    to: to.lang,
+    draft: made ? { for: draft.updated_at, from: made.from, text: made.text } : null,
+    failed: Boolean(draft) && !made,
+  });
 }
 
 /**
