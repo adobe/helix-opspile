@@ -155,6 +155,10 @@ code and docs, is the decision model that labels threads and channels.
   primary's (src/notify.js). Wrap `env.DB` only in ways that pass `withSession` on, and that
   answer `UNDERLYING` (src/d1batch.js) with the binding under them: every request wraps it anew
   (COGS, timing, batching), and what an isolate keeps by the database is keyed by the binding.
+- **A thread agent's system prompt has a short arm** while the prompt experiment runs
+  (src/agent/shortprompt.js): a new section of the prompt goes into its `KEPT`, `SHORTENED` or
+  `GUIDED` (`test/shortprompt.test.js` names one that is in none), and a tool whose rules are in a
+  section into `TOOL_TOPICS`, so that `guide` finds them.
 - `src/agent/stub.js` reaches the `ThreadAgent` Durable Objects without importing the Agents
   SDK, so the paths that use it stay testable in Node. Keep SDK imports out of everything but
   `src/agent/agent.js`, and `agents/websearch` (it imports no `cloudflare:workers`) out of all

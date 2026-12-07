@@ -41,7 +41,8 @@
    decision (deleted when the agent cannot be told; the decision stands), requestTool's other
    checks (what is requestable, MAX_OPEN, read before the insert and not with it), the memory
    experiment's `memory` (an arm of the thread's key and the clock, and where it reads, never
-   a grant), MCP servers
+   a grant), the prompt experiment's arm (`syncPrompt`, first in syncTools: the clock and the
+   thread's key, no read, and it installs no tool a grant gives), MCP servers
    (`syncMcp` keeps the catalog on a failed read; `serverWithHeaders` asks for the grant again as
    it connects).
 
@@ -70,7 +71,7 @@
      src/agent/stub.js decideTool f5e4c193
      src/agent/agenttools.js toolGrantsFor 0d7f1199
      src/agent/agenttools.js nextTools 220aa181
-     src/agent/agent.js ThreadAgent.syncTools ce7097e5
+     src/agent/agent.js ThreadAgent.syncTools dea84077
 *)
 EXTENDS Naturals, FiniteSets
 

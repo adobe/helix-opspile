@@ -1150,6 +1150,15 @@ for) and at every metering (the tag on its tokens), so a deploy or an eviction c
 in the wrong arm. The tokens metered first after the window opens or closes may include a round from
 just before it, counted with the arm of the moment. That is the cache experiment's.
 
+**Short prompt installed.** full → short → full (the prompt experiment's arm, `PROMPT`;
+`opspile-short-prompt` in the agent's registry, `src/agent/shortprompt.js`). Not stored: the arm of
+the moment is installed when Pi opens, and before the agent is told anything (`syncPrompt`, first in
+`syncTools`) the arm is asked again and the extension installed again when it changed, so a turn
+already running keeps its prompt until its next input, and the request after the change writes
+the other prompt to the cache. An extension installed out of the arm is empty, so the change back
+takes away `guide` and the tools' pointers to it too. Its tool calls are counted (`tool_calls`,
+`tool_errors`) with the arm of the moment of each call.
+
 **Model experiment pin.** undecided → pinned to an arm, or to none (`arm:model` in the agent's
 storage, `src/agent/arms.js`), for good, in effect until the experiment is released. Decided once,
 when Pi first opens: an agent with nothing delivered or metered (`mark`, `cogs:usage`) inside the

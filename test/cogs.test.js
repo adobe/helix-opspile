@@ -992,6 +992,40 @@ describe('cogs: report', () => {
     close(c.margin, 1.96 / Math.sqrt(3));
   });
 
+  it('sets the share of failed tool calls beside each arm, and changes nothing else', async () => {
+    const env = seeded();
+    const before = await cogsReport(env, url('from=2026-11-01&to=2026-11-02'), { now: NOW });
+    const row = (metric, detail, quantity, org = 'acme') => usageRow(env.DB, {
+      day: '2026-11-02', service: 'volume', metric, detail, org, team: 'helix', quantity,
+    });
+    row('tool_calls', '#playbooks=off#prompt=full', 300);
+    row('tool_errors', '#playbooks=off#prompt=full', 15);
+    row('tool_calls', '#playbooks=clef#prompt=short', 200);
+    row('tool_errors', '#playbooks=clef#prompt=short', 20);
+    row('tool_calls', '#prompt=short', 100, 'globex');
+    row('tool_errors', '#prompt=short', 10, 'globex');
+    const r = await cogsReport(env, url('from=2026-11-01&to=2026-11-02'), { now: NOW });
+    const prompt = r.experiments.find((e) => e.id === 'prompt');
+    assert.equal(prompt.measure, 'replies');
+    const [full, short] = prompt.arms;
+    assert.deepEqual([full.id, full.toolCalls, full.toolErrors], ['full', 300, 15]);
+    assert.deepEqual([short.id, short.toolCalls, short.toolErrors], ['short', 300, 30]);
+    close(full.toolErrorRate, 0.05);
+    close(short.toolErrorRate, 0.1);
+    const playbooks = r.experiments.find((e) => e.id === 'playbooks');
+    assert.deepEqual(playbooks.arms.map((a) => [a.id, a.toolErrors, a.toolCalls]), [
+      ['off', 15, 300], ['clef', 20, 200],
+    ]);
+    // Of the customer picked only.
+    const acme = await cogsReport(env, url('from=2026-11-01&to=2026-11-02&org=acme'), { now: NOW });
+    const shortOf = (x) => x.experiments.find((e) => e.id === 'prompt').arms.find((a) => a.id === 'short');
+    assert.equal(shortOf(acme).toolCalls, 200);
+    // Counted, never priced: the costs and the volume are as they were.
+    assert.deepEqual([r.totals, r.unpriced, r.services], [
+      before.totals, before.unpriced, before.services,
+    ]);
+  });
+
   it('filters by customer, team and service, after sharing out', async () => {
     const env = seeded();
     let r = await cogsReport(env, url('from=2026-11-01&to=2026-11-02&org=globex'), { now: NOW });
