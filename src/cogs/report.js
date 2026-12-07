@@ -157,6 +157,18 @@ export function shares(weights, team) {
   return total ? among.map(([k, w]) => [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1), w / total]) : null;
 }
 
+/**
+ * How much of a shared row of `pool` is in what `pick` selects: its share (`shares`), or, when it
+ * stays shared (not `spread`, or no messages to go by), all of it or none.
+ */
+function pickedShare(weights, pool, spread, pick) {
+  const split = spread ? shares(weights, pool) : null;
+  if (split) {
+    return split.filter(([org, team]) => pick({ org, team })).reduce((n, [, , p]) => n + p, 0);
+  }
+  return pick({ org: SHARED, team: pool }) ? 1 : 0;
+}
+
 /** Shared rows (`org` ''), spread over customers and teams by `weights` (see `shares`). */
 export function allocate(rows, weights) {
   const out = [];
@@ -512,6 +524,227 @@ export function experimentsOf(rows, drafts = {}) {
   }).sort((x, y) => String(y.from || '').localeCompare(String(x.from || '')));
 }
 
+/*
+ * The big numbers' trends (`trends`): each against the same days a period earlier (shifted by the
+ * period's length, so a week's weekdays meet theirs), whole days only (`trendWindows`: today is
+ * not over), a day each for two weeks or less, a week or a few each for longer (`size`). A number
+ * is a ratio of what the days add up to (flow over days, over messages, accepted drafts over
+ * decided ones), and its change is clear when it is beyond what the days' own ups and downs
+ * would give: a ratio estimator's variance (`ratioOf`), and Student's t at 95%, both sided
+ * (`compare`). Otherwise it is steady. Only from the first whole day every source has counted
+ * (and the drafts', for theirs), as the estimates.
+ */
+
+/** The fewest whole days a period has a trend over, and the most slots in each window. */
+const MIN_TREND_DAYS = 3;
+const TREND_SLOTS = 13;
+/** The days a month has, for the month at this rate. */
+const MONTH_DAYS = 30.44;
+
+/**
+ * The windows the trends compare: `from` … `to`, the period's whole days, and the same days a
+ * period earlier (`prevFrom` … `prevTo`), cut into `slots` of `size` days (the last of each
+ * window shorter). Null under MIN_TREND_DAYS.
+ */
+export function trendWindows({ from, to, days }, now = Date.now()) {
+  const yesterday = dayOf(ms(dayOf(now)) - DAY_MS);
+  const end = to < yesterday ? to : yesterday;
+  const n = Math.round((ms(end) - ms(from)) / DAY_MS) + 1;
+  if (n < MIN_TREND_DAYS) {
+    return null;
+  }
+  const size = n <= 14 ? 1 : 7 * Math.ceil(n / (7 * TREND_SLOTS));
+  const back = (d) => dayOf(ms(d) - days * DAY_MS);
+  const slots = [];
+  for (const [w, start] of [[0, back(from)], [1, from]]) {
+    for (let i = 0; i < n; i += size) {
+      const len = Math.min(size, n - i);
+      const at = (k) => dayOf(ms(start) + k * DAY_MS);
+      slots.push({
+        w, from: at(i), to: at(i + len - 1), days: len,
+      });
+    }
+  }
+  return {
+    from, to: end, prevFrom: back(from), prevTo: back(end), days: n, size, slots,
+  };
+}
+
+/** The windows' days, for SQL: their `slot`, and the condition (two windows, not the gap). */
+function slotSql(win) {
+  return {
+    slot: `CASE ${win.slots.map((_, i) => `WHEN day <= ? THEN ${i}`).join(' ')} END`,
+    slotBinds: win.slots.map((s) => s.to),
+    where: '((day >= ? AND day <= ?) OR (day >= ? AND day <= ?))',
+    whereBinds: [win.prevFrom, win.prevTo, win.from, win.to],
+  };
+}
+
+/**
+ * The windows' usage per slot, flow and stock, as `chartRows` has it (what is picked's own, the
+ * shared rows by team), with the days each series was measured; and their messages and new
+ * threads per slot, customer and team.
+ */
+async function trendRows(env, win, { orgs, teams }) {
+  const {
+    slot, slotBinds, where, whereBinds,
+  } = slotSql(win);
+  const picked = orgs.length ? `AND (org = '' OR org IN (${orgs.map(() => '?').join(', ')}))` : '';
+  const [usage, volume] = await Promise.all([
+    env.DB.prepare(`SELECT ${slot} AS slot, service, metric, detail,
+        CASE WHEN org = '' THEN '' ELSE '*' END AS who, CASE WHEN org = '' THEN team ELSE '' END AS pool,
+        ${orgs.length ? 'org' : "''"} AS org, ${teams.length ? 'team' : "''"} AS team,
+        SUM(quantity) AS quantity, COUNT(DISTINCT day) AS days
+      FROM cogs_usage WHERE ${where} AND service != 'volume' ${picked}
+      GROUP BY 1, service, metric, detail, who, pool, 7, 8`)
+      .bind(...slotBinds, ...whereBinds, ...orgs).all(),
+    env.DB.prepare(`SELECT ${slot} AS slot, metric, org, team, SUM(quantity) AS quantity
+      FROM cogs_usage WHERE ${where} AND service = 'volume' AND metric IN ('messages', 'threads')
+      GROUP BY 1, metric, org, team`).bind(...slotBinds, ...whereBinds).all(),
+  ]);
+  return { usage: usage.results || [], volume: volume.results || [] };
+}
+
+/**
+ * A ratio of what the slots add up to, `y` over `x`, and its variance (a ratio estimator's:
+ * the residuals' spread over the sum of `x`, squared). Null without `x`.
+ */
+export function ratioOf(slots, y, x) {
+  const X = slots.reduce((n, s) => n + x(s), 0);
+  if (!(X > 0) || slots.length < 2) {
+    return null;
+  }
+  const r = slots.reduce((n, s) => n + y(s), 0) / X;
+  const ss = slots.reduce((n, s) => n + (y(s) - r * x(s)) ** 2, 0);
+  return { r, v: (slots.length * ss) / ((slots.length - 1) * X * X), n: slots.length };
+}
+
+/** Student's t at 97.5% for `df` degrees of freedom (Cornish and Fisher's expansion). */
+function critical(df) {
+  const z = 1.959964;
+  return z + (z ** 3 + z) / (4 * df) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * df ** 2)
+    + (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / (384 * df ** 3);
+}
+
+/**
+ * A number then (`a`) and now (`b`), as `ratioOf` gives them: `was`, `now`, `change` (relative;
+ * null from nothing) and `direction`, `up` or `down` when the change is clear, else `steady`.
+ */
+export function compare(a, b) {
+  if (!a || !b || (a.r === 0 && b.r === 0)) {
+    return null;
+  }
+  const diff = b.r - a.r;
+  const se = Math.sqrt(a.v + b.v);
+  const moved = Math.abs(diff) > 1e-9 * Math.max(Math.abs(a.r), Math.abs(b.r));
+  const clear = moved && (se === 0 || Math.abs(diff) / se >= critical(a.n + b.n - 2));
+  let direction = 'steady';
+  if (clear) {
+    direction = diff > 0 ? 'up' : 'down';
+  }
+  return {
+    was: a.r, now: b.r, change: a.r ? b.r / a.r - 1 : null, direction,
+  };
+}
+
+/**
+ * The trends of the big numbers (see above), of what is selected; those of the costs only when
+ * `costs` (the earlier window is after every source started), of the drafts only when `drafts`.
+ */
+async function trendsOf(env, win, {
+  orgs, teams, pick, inServices, spread, costs, drafts,
+}) {
+  const iso = (t) => new Date(t).toISOString();
+  const [rows, draftDays] = await Promise.all([
+    costs ? trendRows(env, win, { orgs, teams }) : { usage: [], volume: [] },
+    drafts ? draftCounts(env, iso(ms(win.prevFrom)), iso(ms(win.to) + DAY_MS), { byDay: true })
+      .catch(() => []) : [],
+  ]);
+  const slots = win.slots.map((s) => ({
+    ...s, flow: 0, stock: 0, messages: 0, threads: 0, accepted: 0, decided: 0, notSent: 0, posts: 0,
+  }));
+  // Each window's shared costs are shared out by its own messages, as the period's are.
+  const weights = [new Map(), new Map()];
+  for (const r of rows.volume) {
+    const s = slots[r.slot];
+    if (s && r.metric === 'messages') {
+      const k = `${r.org}|${r.team}`;
+      weights[s.w].set(k, (weights[s.w].get(k) || 0) + r.quantity);
+    }
+    if (s && pick(r)) {
+      s[r.metric] += r.quantity;
+    }
+  }
+  const parts = [new Map(), new Map()];
+  const shareOf = (w, pool) => {
+    if (!parts[w].has(pool)) {
+      parts[w].set(pool, pickedShare(weights[w], pool, spread, pick));
+    }
+    return parts[w].get(pool);
+  };
+  for (const r of rows.usage) {
+    const s = slots[r.slot];
+    if (!s || !known(r) || !inServices(r)) {
+      // eslint-disable-next-line no-continue
+      continue;
+    }
+    const f = r.who === SHARED ? shareOf(s.w, r.pool) : Number(pick(r));
+    if (isStock(r.service, r.metric)) {
+      // A stock a month, at its average over the days it was measured, for every day of the slot.
+      const average = r.quantity / Math.max(1, r.days);
+      s.stock += costOf(r.service, r.metric, r.detail, average) * s.days * f;
+    } else {
+      s.flow += costOf(r.service, r.metric, r.detail, r.quantity) * f;
+    }
+  }
+  for (const r of draftDays) {
+    const s = slots.find((x) => x.from <= r.day && r.day <= x.to);
+    if (s && pick({ org: r.org || '', team: r.team || '' })) {
+      const accepted = acceptedOf(r);
+      const notSent = (r.drafts_discarded || 0) + (r.drafts_withdrawn || 0);
+      s.accepted += accepted;
+      s.decided += accepted + notSent;
+      s.notSent += notSent;
+      s.posts += r.agent_posts || 0;
+    }
+  }
+  const [was, now] = [0, 1].map((w) => slots.filter((s) => s.w === w));
+  const trend = (y, x) => compare(ratioOf(was, y, x), ratioOf(now, y, x));
+  const days = (s) => s.days;
+  const out = {};
+  if (costs) {
+    const flow = (s) => s.flow;
+    Object.assign(out, {
+      flow: trend(flow, days),
+      perMessage: trend(flow, (s) => s.messages),
+      perThread: trend(flow, (s) => s.threads),
+      stock: trend((s) => s.stock, days),
+      // A month at the rate and the stock: one number of the two, their variances added.
+      allIn: compare(...[was, now].map((ws) => {
+        const f = ratioOf(ws, flow, days);
+        const st = ratioOf(ws, (s) => s.stock, days);
+        return f && st ? {
+          r: MONTH_DAYS * f.r + st.r, v: MONTH_DAYS ** 2 * f.v + st.v, n: f.n,
+        } : null;
+      })),
+    });
+  }
+  if (drafts) {
+    Object.assign(out, {
+      acceptance: trend((s) => s.accepted, (s) => s.decided),
+      notSent: trend((s) => s.notSent, days),
+      agentPosts: trend((s) => s.posts, days),
+    });
+  }
+  if (costs && drafts) {
+    Object.assign(out, {
+      perAcceptedDraft: trend((s) => s.flow, (s) => s.accepted),
+      perAgentReply: trend((s) => s.flow, (s) => s.accepted + s.posts),
+    });
+  }
+  return out;
+}
+
 /** The dashboard's numbers. `url`'s parameters: from, to, service, org, team, allocate, by. */
 export async function cogsReport(env, url, { now = Date.now() } = {}) {
   const { from, to, days } = period(url, now);
@@ -548,6 +781,20 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
   const select = {
     pick, inServices, orgs, teams,
   };
+  // The trends, while the rest is read: from the earlier window's first day on, every source
+  // (and for the drafts', the drafts) counted.
+  const win = trendWindows({ from, to, days }, now);
+  const earlier = win && { from: win.prevFrom, to: win.prevTo };
+  const whole = (firsts) => Boolean(win)
+    && estimateWindow(earlier, firsts, now)?.from === win.prevFrom;
+  const trendCosts = whole(since);
+  const trendDrafts = Boolean(draftsDay) && whole({ drafts: draftsDay });
+  const trending = trendCosts || trendDrafts ? trendsOf(env, win, {
+    ...select, spread, costs: trendCosts, drafts: trendDrafts,
+  }).catch((e) => {
+    console.log(JSON.stringify({ route: 'cogs', action: 'trends', error: e.message }));
+    return null;
+  }) : null;
   const c = costed(rows, spread);
   const { weights, unpriced } = c;
   const all = totalsOf(c, select);
@@ -607,14 +854,7 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
   const part = new Map();
   const shareOf = (pool) => {
     if (!part.has(pool)) {
-      const split = spread ? shares(weights, pool) : null;
-      let v;
-      if (split) {
-        v = split.filter(([org, team]) => pick({ org, team })).reduce((n, [, , p]) => n + p, 0);
-      } else {
-        v = pick({ org: SHARED, team: pool }) ? 1 : 0;
-      }
-      part.set(pool, v);
+      part.set(pool, pickedShare(weights, pool, spread, pick));
     }
     return part.get(pool);
   };
@@ -708,6 +948,7 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
   ]);
   const orgInfo = new Map(orgNames.map((o) => [o.slug, o]));
   const teamInfo = new Map(teamNames.map((t) => [t.slug, t]));
+  const trends = trending ? await trending : null;
 
   return {
     from,
@@ -729,6 +970,17 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
         ? per(estD.flow, acceptedOf(estD.drafts) + estD.drafts.agent_posts) : null,
     },
     drafts,
+    trends: trends && {
+      window: {
+        from: win.from,
+        to: win.to,
+        prevFrom: win.prevFrom,
+        prevTo: win.prevTo,
+        days: win.days,
+        size: win.size,
+      },
+      ...trends,
+    },
     services: byService,
     experiments: experimentsOf(chosen, await experimentDrafts(env, { from, to }, pick)),
     chart: { unit, by, columns: chartColumns },

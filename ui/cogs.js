@@ -272,6 +272,50 @@ function renderBar() {
 
 // ---- the numbers --------------------------------------------------------------------------
 
+/**
+ * The big numbers' trends (src/cogs/report.js, `trends`): how each is shown, and which way is
+ * good (`good`; none: neither). Acceptance changes by points, the rest by percent.
+ */
+const TRENDS = {
+  flow: { good: 'down', value: (v) => `${usd(v)} a day` },
+  perMessage: { good: 'down', value: usd },
+  perThread: { good: 'down', value: usd },
+  stock: { good: 'down', value: (v) => `${usd(v)} a month` },
+  allIn: { good: 'down', value: (v) => `${usd(v)} a month` },
+  acceptance: { good: 'up', value: (v) => `${Math.round(v * 100)}%`, points: true },
+  notSent: { value: (v) => `${num(v)} a day` },
+  agentPosts: { value: (v) => `${num(v)} a day` },
+  perAcceptedDraft: { good: 'down', value: usd },
+  perAgentReply: { good: 'down', value: usd },
+};
+
+/**
+ * A big number's trend, beside it: an arrow and by how much when the change is clear (green
+ * when that is good, red when bad), else "steady"; what it compared in its tooltip.
+ */
+function trendBadge(d, key) {
+  const t = d.trends?.[key];
+  const w = d.trends?.window;
+  if (!t || !w) return '';
+  const { good, value, points } = TRENDS[key];
+  const span = (a, b) => `${a.slice(5)} – ${b.slice(5)}`;
+  const what = `${value(t.now)} on ${span(w.from, w.to)}, against ${value(t.was)} on ${span(w.prevFrom, w.prevTo)}, the same days a period before (whole days, UTC).`;
+  if (t.direction === 'steady') {
+    return ` <span class="trend steady" title="${esc(`Steady: ${what} The change is within the days' own ups and downs.`)}">steady</span>`;
+  }
+  const up = t.direction === 'up';
+  let tone = 'neutral';
+  if (good) tone = good === t.direction ? 'good' : 'bad';
+  let by = '';
+  if (points) {
+    by = ` ${Math.abs(Math.round((t.now - t.was) * 100))} pts`;
+  } else if (t.change !== null) {
+    const p = Math.abs(t.change * 100);
+    by = ` ${p < 10 ? p.toFixed(1).replace(/\.0$/, '') : Math.round(p)}%`;
+  }
+  return ` <span class="trend ${tone}" title="${esc(`${up ? 'Rising' : 'Falling'}: ${what}`)}">${up ? '↑' : '↓'}${by}</span>`;
+}
+
 function kpis(d) {
   const t = d.totals;
   const days = `${d.days} day${d.days === 1 ? '' : 's'}`;
@@ -283,11 +327,11 @@ function kpis(d) {
   const none = !e ? ' Not estimated: the period ends before every source was counting.' : '';
   const allIn = t.flowMonthly === null ? null : t.flowMonthly + t.stock;
   return `<div class="kpis">
-    <div class="kpi" title="What the work of the period cost at list prices: requests, rows, tokens, operations.${esc(why || none)}"><div class="k">Flow, ${days}</div><div class="v">${usd(t.flow)}</div><div class="s">${usd(t.flowMonthly)} a month at the rate${since || ' of the period'}</div></div>
-    <div class="kpi" title="The flow divided by the messages.${esc(why || none)}"><div class="k">Per message</div><div class="v">${usd(t.perMessage)}</div><div class="s">${num(t.messages)} messages${cut ? `, rate${since}` : ''}</div></div>
-    <div class="kpi" title="The flow divided by the threads started.${esc(why || none)}"><div class="k">Per thread</div><div class="v">${usd(t.perThread)}</div><div class="s">${num(t.threads)} new threads${cut ? `, rate${since}` : ''}</div></div>
-    <div class="kpi" title="What keeping it costs a month: storage, vectors, the plan, the sign-in's seats"><div class="k">Stock, a month</div><div class="v">${usd(t.stock)}</div><div class="s">storage, the plan, seats</div></div>
-    <div class="kpi" title="Flow at this rate plus stock"><div class="k">A month, all in</div><div class="v">${usd(allIn)}</div><div class="s">flow at this rate + stock</div></div>
+    <div class="kpi" title="What the work of the period cost at list prices: requests, rows, tokens, operations.${esc(why || none)}"><div class="k">Flow, ${days}</div><div class="v">${usd(t.flow)}${trendBadge(d, 'flow')}</div><div class="s">${usd(t.flowMonthly)} a month at the rate${since || ' of the period'}</div></div>
+    <div class="kpi" title="The flow divided by the messages.${esc(why || none)}"><div class="k">Per message</div><div class="v">${usd(t.perMessage)}${trendBadge(d, 'perMessage')}</div><div class="s">${num(t.messages)} messages${cut ? `, rate${since}` : ''}</div></div>
+    <div class="kpi" title="The flow divided by the threads started.${esc(why || none)}"><div class="k">Per thread</div><div class="v">${usd(t.perThread)}${trendBadge(d, 'perThread')}</div><div class="s">${num(t.threads)} new threads${cut ? `, rate${since}` : ''}</div></div>
+    <div class="kpi" title="What keeping it costs a month: storage, vectors, the plan, the sign-in's seats"><div class="k">Stock, a month</div><div class="v">${usd(t.stock)}${trendBadge(d, 'stock')}</div><div class="s">storage, the plan, seats</div></div>
+    <div class="kpi" title="Flow at this rate plus stock"><div class="k">A month, all in</div><div class="v">${usd(allIn)}${trendBadge(d, 'allIn')}</div><div class="s">flow at this rate + stock</div></div>
   </div>`;
 }
 
@@ -311,12 +355,12 @@ function draftsCard(d) {
   const pct = r.acceptance === null ? '–' : `${Math.round(r.acceptance * 100)}%`;
   const model = d.services.find((x) => x.id === 'bedrock')?.perAcceptedDraft;
   return `<div class="card drafts"><h2>The agents' drafts <span class="sub">${esc(d.from)} – ${esc(d.to)}</span></h2><div class="kpis">
-    <div class="kpi" title="Of the agents' drafts that were sent or thrown away in the period, those a person sent, as they were or after editing them"><div class="k">Accepted</div><div class="v">${pct}</div><div class="s">${num(r.accepted)} of ${num(r.decided)}: ${num(r.sent)} as they were, ${num(r.edited)} edited</div></div>
-    <div class="kpi" title="Drafts a person discarded, and drafts the agent withdrew itself, because staff answered or the thread moved on"><div class="k">Not sent</div><div class="v">${num(r.discarded + r.withdrawn)}</div><div class="s">${num(r.discarded)} discarded, ${num(r.withdrawn)} withdrawn by the agent</div></div>
+    <div class="kpi" title="Of the agents' drafts that were sent or thrown away in the period, those a person sent, as they were or after editing them"><div class="k">Accepted</div><div class="v">${pct}${trendBadge(d, 'acceptance')}</div><div class="s">${num(r.accepted)} of ${num(r.decided)}: ${num(r.sent)} as they were, ${num(r.edited)} edited</div></div>
+    <div class="kpi" title="Drafts a person discarded, and drafts the agent withdrew itself, because staff answered or the thread moved on"><div class="k">Not sent</div><div class="v">${num(r.discarded + r.withdrawn)}${trendBadge(d, 'notSent')}</div><div class="s">${num(r.discarded)} discarded, ${num(r.withdrawn)} withdrawn by the agent</div></div>
     <div class="kpi" title="The agents' drafts no one has sent or discarded yet, now"><div class="k">Open now</div><div class="v">${num(r.open)}</div><div class="s">${num(r.started)} started in the period</div></div>
-    <div class="kpi" title="Replies an agent posted itself (post_message), where the team turned that on"><div class="k">Agent posts</div><div class="v">${num(r.agentPosts)}</div><div class="s">posted by the agents themselves</div></div>
-    <div class="kpi" title="The flow divided by the accepted drafts.${esc(why || none)}"><div class="k">Per accepted draft</div><div class="v">${usd(t.perAcceptedDraft)}</div><div class="s">${usd(model)} of it the agents' model${rate}</div></div>
-    <div class="kpi" title="The flow divided by the accepted drafts and the agents' own posts.${esc(why || none)}"><div class="k">Per agent reply</div><div class="v">${usd(t.perAgentReply)}</div><div class="s">accepted drafts and agent posts</div></div>
+    <div class="kpi" title="Replies an agent posted itself (post_message), where the team turned that on"><div class="k">Agent posts</div><div class="v">${num(r.agentPosts)}${trendBadge(d, 'agentPosts')}</div><div class="s">posted by the agents themselves</div></div>
+    <div class="kpi" title="The flow divided by the accepted drafts.${esc(why || none)}"><div class="k">Per accepted draft</div><div class="v">${usd(t.perAcceptedDraft)}${trendBadge(d, 'perAcceptedDraft')}</div><div class="s">${usd(model)} of it the agents' model${rate}</div></div>
+    <div class="kpi" title="The flow divided by the accepted drafts and the agents' own posts.${esc(why || none)}"><div class="k">Per agent reply</div><div class="v">${usd(t.perAgentReply)}${trendBadge(d, 'perAgentReply')}</div><div class="s">accepted drafts and agent posts</div></div>
   </div></div>`;
 }
 

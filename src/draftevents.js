@@ -171,16 +171,20 @@ export async function keepForUndo(env, entry, draft, proposed, now = Date.now())
  *   spacing) or changed (in the reply box, or saved over before);
  * - `drafts_discarded`: those a person threw away; `drafts_withdrawn`: those the agent did;
  * - `agent_posts`: replies an agent posted itself (`post_message`), from its draft or not.
+ *
+ * `byDay`: per UTC day too (`day`, YYYY-MM-DD).
  */
-export async function draftCounts(env, since, until) {
-  const { results } = await env.DB.prepare(`SELECT org, team,
+export async function draftCounts(env, since, until, { byDay = false } = {}) {
+  const day = byDay ? 'substr(at, 1, 10) AS day, ' : '';
+  const { results } = await env.DB.prepare(`SELECT ${day}org, team,
       SUM(action = 'saved' AND origin_agent = 1 AND version = draft) AS agent_drafts,
       SUM(action = 'sent' AND origin_agent = 1 AND by_agent = 0 AND COALESCE(changed, 0) = 0) AS drafts_sent,
       SUM(action = 'sent' AND origin_agent = 1 AND by_agent = 0 AND changed > 0) AS drafts_edited,
       SUM(action = 'discarded' AND origin_agent = 1 AND by_agent = 0) AS drafts_discarded,
       SUM(action = 'discarded' AND origin_agent = 1 AND by_agent = 1) AS drafts_withdrawn,
       SUM(by_agent = 1 AND action IN ('sent', 'posted')) AS agent_posts
-    FROM draft_events WHERE at >= ? AND at < ? GROUP BY org, team`).bind(since, until).all();
+    FROM draft_events WHERE at >= ? AND at < ? GROUP BY ${byDay ? '1, ' : ''}org, team`)
+    .bind(since, until).all();
   return results || [];
 }
 

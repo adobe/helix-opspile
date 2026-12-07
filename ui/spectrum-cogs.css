@@ -300,6 +300,17 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
   line-height: var(--spectrum-heading-line-height);
 }
 .spectrum .kpi .s { margin: 0; color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
+/* A big number's trend beside it: a clear rise or fall green when good, red when bad, steady
+   subdued. */
+.spectrum .kpi .trend {
+  color: var(--spectrum-neutral-content-color-default);
+  font-size: var(--spectrum-font-size-100);
+  font-weight: var(--spectrum-bold-font-weight);
+  white-space: nowrap;
+}
+.spectrum .kpi .trend.good { color: var(--spectrum-positive-visual-color); }
+.spectrum .kpi .trend.bad { color: var(--spectrum-negative-content-color-default); }
+.spectrum .kpi .trend.steady { color: var(--spectrum-neutral-subdued-content-color-default); font-weight: var(--spectrum-regular-font-weight); }
 /* The agents' drafts: a stat panel inside a card, its figures a layer below it. */
 .spectrum .card .kpis { margin-bottom: 0; }
 .spectrum .card .kpi { background: var(--spectrum-background-layer-1-color); }
