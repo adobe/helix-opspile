@@ -3555,18 +3555,22 @@ row records, so writing it again changes nothing:
   once per model request.
 
 Every row names the teams it is for (the agent's; a customer's own agent's, the teams that work
-with it). The Worker writes as `opspile_writer`, which may only insert; an agent queries as its
-team's user, `opspile_team_<team>`, which may only read the two tables, through a row policy that
-shows it its team's rows, under a profile that caps a query's time, rows and memory and lets it
-change none of that. A team user's password is an HMAC of its name with
-`MEMORY_CLICKHOUSE_TEAM_KEY`, so the Worker holds one key, not a secret per team. The service's
-admin (`npm run memory:setup`) is never the Worker's; the writer may make users named
-`opspile_team_*` and grant them SELECT of the two tables, nothing else, which it does when a team
-is made (src/admin.js) and when a team's agent finds its user missing (`provisionTeam`). So the agent's SQL
-reads every thread of its team, of every customer the team works with, and nothing else. An agent
-holds its rows a few seconds and inserts them together, in the background; nothing it does waits,
-and a failed insert is logged and dropped. `POST /diag/agent/memory` writes an agent's
-transcript so far (`npm run memory:backfill`).
+with it) and its customer. The Worker writes as `opspile_writer`, which may only insert; an agent
+queries as the user of its scope, which may only read the two tables, through a row policy that
+shows it its scope's rows, under a profile that caps a query's time, rows and memory and lets it
+change none of that. The scope is what the agent may read of threads today (`memoryScope` in
+src/agent/agenttools.js): in an internal channel its team's rows, `opspile_team_<team>`; in a
+customer's channel its team's rows of that customer, `opspile_team_<team>.<org>`, so that what
+one customer said never reaches another's channel; in an individual channel, a channel filed
+under no customer, or an internal org's shared one, no memory. A scope user's password is an HMAC
+of its name with `MEMORY_CLICKHOUSE_TEAM_KEY`, so the Worker holds one key, not a secret per
+scope. The service's admin (`npm run memory:setup`) is never the Worker's; the writer may make
+users named `opspile_team_*` and grant them SELECT of the two tables, nothing else, which it does
+when a team is made (src/admin.js) and when an agent finds its scope's user missing
+(`provisionTeam`). An agent holds its rows a few seconds and inserts them together, in the
+background; nothing it does waits, and a failed insert is logged and dropped. The backfill runs
+from a person's machine (`npm run memory:backfill`): `GET /api/admin/agent-memory` answers an
+agent's transcript as rows, a page at a time, and the script inserts them.
 
 **MCP servers with OAuth.** A server can sign in with OAuth instead of headers (`auth`
 'oauth', `src/agent/mcpoauth.js`); opspile is then the OAuth client. Someone who manages the

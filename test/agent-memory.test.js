@@ -28,12 +28,13 @@ import {
   backfillEntries, entryRow, MemoryLog, spanRows,
 } from '../src/agent/memorylog.js';
 import { memoryTools } from '../src/agent/memory.js';
-import { isAgentTool, toolsFor } from '../src/agent/agenttools.js';
+import { isAgentTool, memoryScope, toolsFor } from '../src/agent/agenttools.js';
 import { d1 } from './d1.js';
 import {
   armOf, hasMemory, MEMORY,
 } from '../src/experiments.js';
 import { quiet } from './fakes.js';
+import { api } from '../src/api.js';
 
 const ENV = {
   MEMORY_CLICKHOUSE_URL: 'https://memory.example:8443',
@@ -78,6 +79,11 @@ describe('agent memory', () => {
     assert.notEqual(a, await teamPassword('k', 'helix'));
     assert.notEqual(a, await teamPassword('other', 'edge'));
     assert.match(a, /^[0-9a-f]{64}Aa!$/);
+    assert.equal(teamUser({ team: 'wf-frame', org: 'acme-corp' }), 'opspile_team_wf_frame.acme-corp');
+    assert.equal(teamUser({ team: 'edge' }), 'opspile_team_edge');
+    assert.throws(() => teamUser({ team: 'edge', org: "a' OR 1" }), /not a customer slug/);
+    assert.throws(() => teamUser({ team: 'edge', org: '_unassigned' }), /not a customer slug/);
+    assert.notEqual(await teamPassword('k', { team: 'edge', org: 'acme' }), a);
   });
 
   it('writes as the writer, and says why ClickHouse refused', async () => {
@@ -350,12 +356,33 @@ describe('agent memory', () => {
     }
   });
 
+  it('scopes the memory as agents read threads: the team inside, the customer outside, none alone', async () => {
+    const e = { ...ENV, DB: d1() };
+    e.DB.sqlite.exec(`INSERT INTO orgs (slug, name, type, updated_at) VALUES ('adobe', 'Adobe', 'internal', 'now');
+      INSERT INTO threads (thread, org, team, source, tenant, channel_id, root_id, path, updated_at)
+        VALUES ('slack|T1|CI|1.0', 'adobe', 'edge', 'slack', 'T1', 'CI', '1.0', 'p', 'now');
+      INSERT INTO channels (source, tenant, channel_id, shared, connected, fetched_at)
+        VALUES ('slack', 'T1', 'CI', 0, '[]', 'now');`);
+    const target = (more) => ({
+      key: 'slack|T1|C1|1.0', team: 'edge', org: 'acme', channelId: 'C1', ...more,
+    });
+    assert.deepEqual(await memoryScope(e, target({ channelId: 'CI', org: 'adobe' })), { team: 'edge' });
+    assert.deepEqual(await memoryScope(e, target()), { team: 'edge', org: 'acme' });
+    assert.equal(await memoryScope(e, target({ individual: true })), null);
+    assert.equal(await memoryScope(e, target({ org: '_unassigned' })), null);
+    assert.equal(await memoryScope(e, target({ org: 'adobe' })), null, 'an internal org\'s shared channel');
+    assert.equal(await memoryScope(e, target({ team: null })), null);
+  });
+
   it('makes a team user as the writer, and says nothing of its password when refused', async () => {
     const pw = await teamPassword('team-key', 'wf-frame');
     const statements = teamStatements('wf-frame', pw);
     assert.equal(statements.length, 5);
-    assert.match(statements[0], /^CREATE USER IF NOT EXISTS opspile_team_wf_frame IDENTIFIED WITH sha256_password BY '[0-9a-f]{64}Aa!' SETTINGS PROFILE opspile_team_reader$/);
-    assert.match(statements[4], /USING has\(teams, 'wf-frame'\) TO opspile_team_wf_frame$/);
+    const org = teamStatements({ team: 'wf-frame', org: 'acme' }, pw);
+    assert.match(org[0], /^CREATE USER IF NOT EXISTS `opspile_team_wf_frame\.acme`/);
+    assert.match(org[4], /USING has\(teams, 'wf-frame'\) AND org = 'acme' TO `opspile_team_wf_frame\.acme`$/);
+    assert.match(statements[0], /^CREATE USER IF NOT EXISTS `opspile_team_wf_frame` IDENTIFIED WITH sha256_password BY '[0-9a-f]{64}Aa!' SETTINGS PROFILE opspile_team_reader$/);
+    assert.match(statements[4], /USING has\(teams, 'wf-frame'\) TO `opspile_team_wf_frame`$/);
     assert.equal(teamStatements('x', "a'b")[0].includes("BY 'a\\'b'"), true);
     const f = fakeFetch();
     await provisionTeam(ENV, 'wf-frame', { fetch: f });
@@ -383,16 +410,27 @@ describe('agent memory', () => {
     };
     Date.now = () => Date.parse(MEMORY.from) + 1000;
     try {
-      const ctx = { env: ENV, name, target: async () => ({ team: 'edge' }) };
+      const env = { ...ENV, DB: d1() };
+      const ctx = {
+        env,
+        name,
+        target: async () => ({
+          key: name, team: 'edge', org: 'acme', channelId: 'C1',
+        }),
+      };
       const { sections, tools: [tool] } = memoryTools(ctx);
       assert.equal(tool.name, 'query_memory');
-      assert.ok((await sections[0].render({})).includes(`agent = '${name}'`));
+      const guide = await sections[0].render({});
+      assert.ok(guide.includes(`agent = '${name}'`));
+      assert.match(guide, /threads of this customer \(acme\)/);
       const result = await quiet(() => tool.execute({ sql: 'SELECT count() FROM entries' }, {}, {}));
       assert.deepEqual(result, { output: [{ type: 'text', text: 'n\n3\n' }], isError: false });
-      assert.deepEqual(seen, ['opspile_team_edge', ...Array(5).fill(WRITER), 'opspile_team_edge']);
+      const user = 'opspile_team_edge.acme';
+      assert.deepEqual(seen, [user, ...Array(5).fill(WRITER), user]);
       const other = { ...ctx, name: 'kb:edge:' };
       assert.equal((await memoryTools(other).tools[0].execute({ sql: 'SELECT 1' }, {}, {})).isError, true);
-      const alone = memoryTools({ ...ctx, target: async () => ({ team: null }) }).tools[0];
+      const noTeam = async () => ({ key: name, team: null });
+      const alone = memoryTools({ ...ctx, target: noTeam }).tools[0];
       assert.equal((await alone.execute({ sql: 'SELECT 1' }, {}, {})).isError, true);
     } finally {
       globalThis.fetch = saved;
@@ -414,5 +452,44 @@ describe('agent memory', () => {
     for (const k of Object.keys(row)) {
       assert.ok(entries.has(k), `entries has ${k}`);
     }
+  });
+
+  it('answers the backfill a page of an agent\'s rows, for the admin team only', async () => {
+    const ADA = {
+      id: 1, email: 'ada@staff.example', name: 'Ada', staff: 1, teams: ['admin'],
+    };
+    const BO = {
+      id: 2, email: 'bo@staff.example', name: 'Bo', staff: 1, teams: ['edge'],
+    };
+    const asked = [];
+    const e = {
+      ...ENV,
+      DB: d1({ people: [ADA, BO], teams: [{ slug: 'admin', name: 'Admin' }, { slug: 'edge', name: 'Edge' }] }),
+      STAFF_DOMAINS: 'staff.example',
+      AGENTS: {
+        idFromName: (n) => n,
+        get: (n) => ({
+          // eslint-disable-next-line no-underscore-dangle
+          __unsafe_ensureInitialized: async () => {},
+          memoryRows: async (o) => {
+            asked.push([n, o]);
+            return { rows: [{ entry_id: 1 }], cursor: null };
+          },
+        }),
+      },
+    };
+    const call = async (me, query) => {
+      const url = new URL(`https://opspile.example/api/admin/agent-memory?${query}`);
+      const viewer = { ...me, teams: me.teams.map((t) => ({ slug: t })) };
+      const res = await quiet(() => api(new Request(url), e, url, { viewer }));
+      return { status: res.status, body: await res.json() };
+    };
+    const cursor = encodeURIComponent(JSON.stringify({ conversation: 1, after: 5 }));
+    const ok = await call(ADA, `name=a1&cursor=${cursor}`);
+    assert.deepEqual(ok, { status: 200, body: { rows: [{ entry_id: 1 }], cursor: null } });
+    assert.deepEqual(asked, [['a1', { cursor: { conversation: 1, after: 5 } }]]);
+    assert.equal((await call(BO, 'name=a1')).status, 403);
+    assert.equal((await call(ADA, 'name=a1&cursor=%7Bnope')).status, 400);
+    assert.equal((await call(ADA, '')).status, 400);
   });
 });

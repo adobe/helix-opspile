@@ -12,6 +12,7 @@
 
 import { activeSince } from './listactivity.js';
 import { memoryEnabled, provisionTeam } from './agent/memorydb.js';
+import { agentStub } from './agent/stub.js';
 import { cogsReport } from './cogs/report.js';
 import { rollupCogs } from './cogs/rollup.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
@@ -1568,6 +1569,26 @@ async function newTeamDefaults(env, slug, by) {
   }
 }
 
+/**
+ * GET /api/admin/agent-memory?name=&cursor=: a page of agent `name`'s transcript as rows of the
+ * memory database (src/agent/memorydb.js), `{ rows, cursor }`, for `npm run memory:backfill`,
+ * which inserts them; asked again with `cursor` (JSON) until it is null. For the admin team.
+ */
+async function agentMemory(env, url) {
+  const name = clean(url.searchParams.get('name'));
+  if (!memoryEnabled(env) || !env.AGENTS || !name) {
+    return json({ error: name ? 'no memory database in this deployment' : 'name the agent' }, 400);
+  }
+  let cursor = null;
+  try {
+    cursor = JSON.parse(url.searchParams.get('cursor') || 'null');
+  } catch {
+    return bad('the cursor is the one the previous page answered');
+  }
+  const agent = await agentStub(env, name);
+  return json(await agent.memoryRows({ cursor }));
+}
+
 /** POST /api/admin/teams `{ slug, name }`: a new team, with what new teams start with. */
 async function createTeam(env, me, body) {
   const slug = clean(body.slug).toLowerCase();
@@ -2264,6 +2285,7 @@ async function adminRoute(request, env, url, me) {
   }
   switch (route) {
     case 'GET teams': return listTeams(env, me);
+    case 'GET agent-memory': return agentMemory(env, url);
     case 'POST teams': return createTeam(env, me, body);
     case 'PUT teams': return updateTeam(env, body);
     case 'DELETE teams': return withAccessSync(env, 'team deleted', deleteTeam(env, body));

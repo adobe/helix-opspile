@@ -265,7 +265,9 @@ code and docs, is the decision model that labels threads and channels.
 - **Two ClickHouse services:** the klickhaus export (`src/clickhouse.js`, `CLICKHOUSE_*`: metadata,
   no text) and the agents' memory, an experiment (`src/agent/memorydb.js`, `MEMORY_CLICKHOUSE_*`:
   every agent's transcript and traces, full text, queried by the agents of its experiment's `sql`
-  arm, `MEMORY` in src/experiments.js, as their team's user). A column of the memory's tables is in
+  arm, `MEMORY` in src/experiments.js, as the user of what they may read: their team's in an
+  internal channel, their team's of one customer in its channel, none in an individual one,
+  `memoryScope` in src/agent/agenttools.js). A column of the memory's tables is in
   `TABLES` there, which the agents' prompt names: change both.
 
 - **Most lifecycles here are implicit:** a nullable timestamp, a watermark, whether a row exists.

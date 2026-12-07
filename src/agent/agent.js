@@ -62,7 +62,7 @@ import { leaseOrigin, leasePolicy } from './leasepolicy.js';
 import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
 import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
-import { insertRows, memoryEnabled } from './memorydb.js';
+import { memoryEnabled } from './memorydb.js';
 import { backfillEntries, entryRow, MemoryLog } from './memorylog.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
 import { forward } from './secrets.js';
@@ -139,6 +139,8 @@ const KEEP_TRIES = 3;
 // two; one still running after this is placed when it is done, unwatched.
 const COMPACT_WAIT_MS = 10 * 60 * 1000;
 const SIZE_EVERY_MS = 24 * 60 * 60 * 1000;
+// The rows of a page of the memory backfill, at most about (`memoryRows`).
+const MEMORY_PAGE_BYTES = 4 * 1024 * 1024;
 
 /**
  * Meters the agent's model use after each round of tools and each answer, and keeps the turn
@@ -1043,22 +1045,31 @@ export class ThreadAgent extends Agent {
   }
 
   /**
-   * Writes a page of its transcript to the memory (`/diag/agent/memory`): `{ entries, cursor }`,
-   * to be asked again with `cursor` until it is null. Rows written before are the same rows.
+   * A page of its transcript as rows of the memory database (`GET /api/admin/agent-memory`, which
+   * `npm run memory:backfill` inserts): `{ rows, cursor }`, to be asked again with `cursor` until
+   * it is null, up to MEMORY_PAGE_BYTES of rows a page. Rows written before are the same rows.
    */
-  async memoryBackfill({ cursor = null, limit = 500 } = {}) {
-    if (!this.memory) {
-      return { error: 'no memory database in this deployment' };
-    }
+  async memoryRows({ cursor = null } = {}) {
     const meta = await this.memoryMeta();
     if (!meta) {
-      return { entries: 0, cursor: null, skipped: 'no team' };
+      return { rows: [], cursor: null, skipped: 'no team' };
     }
     const pi = await this.harness.pi();
-    const page = await backfillEntries(pi, BACKGROUND_CONTEXT, { cursor, limit });
-    const now = Date.now();
-    await insertRows(this.env, 'entries', page.entries.map((e) => entryRow(e, meta, now)));
-    return { entries: page.entries.length, cursor: page.cursor };
+    const rows = [];
+    let bytes = 0;
+    let next = cursor;
+    do {
+      // eslint-disable-next-line no-await-in-loop
+      const page = await backfillEntries(pi, BACKGROUND_CONTEXT, { cursor: next, limit: 50 });
+      const now = Date.now();
+      for (const e of page.entries) {
+        const row = entryRow(e, meta, now);
+        rows.push(row);
+        bytes += JSON.stringify(row).length;
+      }
+      next = page.cursor;
+    } while (next && bytes < MEMORY_PAGE_BYTES);
+    return { rows, cursor: next };
   }
 
   /** `meterModel`, shortly: the ledger has the round once its commit lands. */

@@ -117,7 +117,6 @@ still answer.
 | `POST /api/agent/tools/grant`, `POST /api/agent/tools/deny`, `POST /api/agent/tools/revoke` | A tool or MCP server the thread's agent asked for in its sidebar (`request_tool`, docs/ARCHITECTURE.md, "Tool requests"): `{ thread, id }` grants it to the thread for 24 hours or denies it, and says so to the agent as the person's sidebar message (`202` with the request and that `message`); `revoke` ends a grant early (`200`). A request that is no longer pending (or a grant that is over) answers `409` with who decided it; a thread without an agent `409` too. The thread carries its requests as `tool_requests` (`id`, `sidebar`: the message it was asked in, `kind`: `tool` or `server`, `name`, `title`, `about`, `reason`, `status`: `pending`, `granted`, `denied`, `revoked`, `expired` or `ended`, `deadline`, `by`, `expires_at`, `revoked_by`), its latest 50. Only who may work the thread; who only sees it (`POST /api/agent/sidebar`) gets `403`, naming the team it is filed under. |
 | `POST /api/bash/run`, `POST /api/bash/deny` | A command the thread's agent asked a person to run on its computer (`request_bash`, docs/ARCHITECTURE.md, "Agent tools"): `{ thread, id, env }` runs it, with a value for each variable the request names (`env`: `{ NAME: value }`, kept nowhere), and answers `202` with the request once the command has started; `{ thread, id }` denies it. A script the agent asked a person to run as themselves (`request_codemode`, "Scripts a person runs") is run the same way, `{ thread, id }`, calling the inbox's tools it names as the person who runs it, and answers `200` with the request once it has ended. A request that is no longer pending answers `409` with who decided it, a missing value `400`. The thread carries its requests as `bash_requests` (`id`, `kind`: `bash` or `codemode`, `command`: the command or the script, `reason`, `env`: names and descriptions, `tools`: a script's, `sidebar`: the sidebar message it was asked in answer to, which shows it in that conversation, `timeout`, `deadline`, `status`: `pending`, `running`, `done`, `timeout`, `failed`, `denied` or `expired`, `by`, `exit_code`, `error`), until an hour after they ended. Only who may work the thread; who only sees it gets `403`, naming the team it is filed under. |
 | `GET`, `POST /diag/agent?name=` | One agent by name (an inbox entry key, `kb:<team>:<org>`, or `kb:<team>:` for no customer), guarded by `x-opspile-diag`: `GET` its status, `POST {}` delivers new messages, `POST { text }` seeds it. |
-| `POST /diag/agent/memory?name=` | The memory experiment's backfill, guarded by `x-opspile-diag`: `POST { cursor, limit }` writes a page of the agent's transcript to the memory database and answers `{ entries, cursor }`; ask again with `cursor` until it is null (`npm run memory:backfill`). |
 | `GET`, `POST /diag/dead` | The queue jobs that used up their retries, guarded by `x-opspile-diag`: `GET` lists them and counts them by kind; `POST` sends them out again, the oldest 100 or those of `{ "ids": […] }` |
 | `GET`, `POST /diag/discord` | The Discord poller, guarded by `x-opspile-diag`: `GET` says when it polls next and how the last poll went (an error, e.g. a missing permission, included); `POST` polls now, and reads the last day again for edits, deletions and reactions. |
 | `GET /diag/slack` | The Slack apps, one per Slack org, oldest first, guarded by `x-opspile-diag`: each one's events path, its tenants, which of its credentials are set, and what `auth.test` says of its bot token (its org's and workspace's ids). Never returns a token. |
@@ -608,8 +607,10 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
 **Memory experiment.** Every agent writes its transcript and its traces to a ClickHouse service
 of its own (`src/agent/memorydb.js`), where it is set up, and the thread agents in the memory
 experiment's `sql` arm (`MEMORY` in `src/experiments.js`, half the threads of every team, for its
-window; no switch) query them with SQL (`query_memory`): every step their team's agents took,
-the full text of what they were told and answered included. It leaves Cloudflare. To set it up:
+window; no switch) query them with SQL (`query_memory`), as they read threads: in an internal
+channel every step their team's agents took; in a customer's channel their team's in that
+customer's threads only (a ClickHouse user per team and customer, made at its first query); in an
+individual channel nothing. Full text, what they were told and answered included. It leaves Cloudflare. To set it up:
 
 1. Put the service's admin credentials in `.env.clickhouse` (git ignores it): `CLICKHOUSE_URL`,
    `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`.
@@ -622,8 +623,10 @@ the full text of what they were told and answered included. It leaves Cloudflare
 3. Set the repository secrets `MEMORY_CLICKHOUSE_URL`, `MEMORY_CLICKHOUSE_PASSWORD` and
    `MEMORY_CLICKHOUSE_TEAM_KEY` from it (`gh secret set NAME < value`) and deploy: from then on
    every agent writes.
-4. `npm run memory:backfill -- <inbox origin>` writes what the agents did before
-   (`DIAG_TOKEN` in `.env.clickhouse`). Writing a row again changes nothing.
+4. `npm run memory:backfill` writes what the agents did before, from your machine: the inbox
+   answers each agent's transcript as rows (`GET /api/admin/agent-memory`, for the admin team,
+   through the Access session `npm run ui:session -- <inbox origin>` copies), and the script
+   inserts them as the writer. Writing a row again changes nothing.
 5. The experiment's window (`MEMORY`) decides which threads query their memory, and when.
 
 **The opspile Teams bot.** Microsoft Graph lets no app post to a channel; a Bot Framework bot

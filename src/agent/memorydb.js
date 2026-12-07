@@ -23,16 +23,18 @@
  *   model requests (`chat`) and tool calls (`execute_tool`), with timings, tokens, cost, the tool
  *   calls' arguments and results, and errors; not the messages, which `entries` has once.
  *
- * Every row names the teams it belongs to (`teams`). The Worker writes as `opspile_writer`, which
- * may only insert, and create team users; an agent reads as its team's user,
- * `opspile_team_<team>`, which may only read those two tables, through a row policy that shows it
- * its team's rows. A team user's password is derived from MEMORY_CLICKHOUSE_TEAM_KEY
- * (`teamPassword`), so the Worker needs no secret per team. A team's user is made when the team is
- * (src/admin.js), and by its agent's first query when it is missing (`provisionTeam`), as the
- * writer: ClickHouse lets it create and change users named `opspile_team_*` only, and grant
- * them only SELECT of the two tables. `npm run memory:setup` (scripts/memory-clickhouse.mjs)
- * creates the tables, the writer, the profile and every team's user with the service's admin
- * user, which the Worker never has.
+ * Every row names the teams it belongs to (`teams`) and its customer (`org`). The Worker writes as
+ * `opspile_writer`, which may only insert, and create team users; an agent reads as its scope's
+ * user, which may only read those two tables, through a row policy that shows it its scope's rows:
+ * in an internal channel its team's, `opspile_team_<team>`; in a customer's channel its team's of
+ * that customer only, `opspile_team_<team>.<org>`, so that what one customer said never reaches
+ * another's channel; in an individual channel none (`memoryScope`, src/agent/agenttools.js). A
+ * team user's password is derived from MEMORY_CLICKHOUSE_TEAM_KEY (`teamPassword`), so the Worker
+ * needs no secret per team. A team's user is made when the team is (src/admin.js), and any scope's
+ * by its agent's first query when it is missing (`provisionTeam`), as the writer: ClickHouse lets
+ * it create and change users named `opspile_team_*` only, and grant them only SELECT of the two
+ * tables. `npm run memory:setup` (scripts/memory-clickhouse.mjs) creates the tables, the writer,
+ * the profile and every team's user with the service's admin user, which the Worker never has.
  *
  * Off unless MEMORY_CLICKHOUSE_URL, MEMORY_CLICKHOUSE_PASSWORD and MEMORY_CLICKHOUSE_TEAM_KEY are
  * set. Nothing an agent does waits for it, and a failed write is dropped.
@@ -52,20 +54,35 @@ export const MAX_QUERY_BYTES = 64 * 1024;
 export const memoryEnabled = (env) => Boolean(env && env.MEMORY_CLICKHOUSE_URL
   && env.MEMORY_CLICKHOUSE_PASSWORD && env.MEMORY_CLICKHOUSE_TEAM_KEY);
 
-/** A team's ClickHouse user: its slug, which is `[a-z0-9-]`, with `-` as `_`. */
-export function teamUser(team) {
-  const slug = String(team || '');
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug)) {
-    throw new Error(`not a team slug: ${slug.slice(0, 40)}`);
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/**
+ * Whose rows a query reads: a team's (`'edge'` or `{ team }`), the whole team's, from an internal
+ * channel; or a team's of one customer (`{ team, org }`), from that customer's channel
+ * (`memoryScope` in src/agent/agenttools.js).
+ */
+const scopeOf = (scope) => (typeof scope === 'string' ? { team: scope } : scope || {});
+
+/**
+ * A scope's ClickHouse user: `opspile_team_<team>`, the slug's `-` as `_`, for a team, and
+ * `opspile_team_<team>.<org>` for its rows of one customer (no slug has a `.`).
+ */
+export function teamUser(scope) {
+  const { team, org } = scopeOf(scope);
+  if (!SLUG.test(String(team || ''))) {
+    throw new Error(`not a team slug: ${String(team || '').slice(0, 40)}`);
   }
-  return `opspile_team_${slug.replace(/-/g, '_')}`;
+  if (org !== undefined && org !== null && !SLUG.test(String(org))) {
+    throw new Error(`not a customer slug: ${String(org).slice(0, 40)}`);
+  }
+  return `opspile_team_${team.replace(/-/g, '_')}${org ? `.${org}` : ''}`;
 }
 
 /**
- * A team user's password: HMAC-SHA256 of its user name with the team key, in hex, and `Aa!`, which
- * ClickHouse Cloud's password rules ask for (an upper case letter, a special character).
+ * A scope user's password: HMAC-SHA256 of its user name with the team key, in hex, and `Aa!`,
+ * which ClickHouse Cloud's password rules ask for (an upper case letter, a special character).
  */
-export async function teamPassword(key, team) {
+export async function teamPassword(key, scope) {
   const k = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(key),
@@ -73,7 +90,7 @@ export async function teamPassword(key, team) {
     false,
     ['sign'],
   );
-  const mac = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(teamUser(team)));
+  const mac = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(teamUser(scope)));
   return `${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')}Aa!`;
 }
 
@@ -114,12 +131,12 @@ export async function insertRows(env, table, rows, { fetch: fetchFn = fetch } = 
 }
 
 /**
- * Runs one SELECT of an agent as its team's user: `{ ok, text, truncated }` (tab-separated, with
- * the column names), or `{ ok: false, text }` with ClickHouse's error, which quotes only the
- * query the agent wrote. The user may only read, and only its team's rows; the limits are the
- * profile's too, and these settings cannot widen them.
+ * Runs one SELECT of an agent as its scope's user (`teamUser`): `{ ok, text, truncated }`
+ * (tab-separated, with the column names), or `{ ok: false, text }` with ClickHouse's error, which
+ * quotes only the query the agent wrote. The user may only read, and only its scope's rows; the
+ * limits are the profile's too, and these settings cannot widen them.
  */
-export async function queryAs(env, team, sql, { fetch: fetchFn = fetch, signal } = {}) {
+export async function queryAs(env, scope, sql, { fetch: fetchFn = fetch, signal } = {}) {
   const url = new URL(env.MEMORY_CLICKHOUSE_URL);
   url.searchParams.set('default_format', 'TabSeparatedWithNames');
   url.searchParams.set('database', DATABASE);
@@ -127,8 +144,8 @@ export async function queryAs(env, team, sql, { fetch: fetchFn = fetch, signal }
     method: 'POST',
     headers: {
       'content-type': 'text/plain; charset=utf-8',
-      'x-clickhouse-user': teamUser(team),
-      'x-clickhouse-key': await teamPassword(env.MEMORY_CLICKHOUSE_TEAM_KEY, team),
+      'x-clickhouse-user': teamUser(scope),
+      'x-clickhouse-key': await teamPassword(env.MEMORY_CLICKHOUSE_TEAM_KEY, scope),
     },
     body: sql,
     signal,
@@ -142,29 +159,32 @@ export async function queryAs(env, team, sql, { fetch: fetchFn = fetch, signal }
 }
 
 /**
- * What makes team `team`'s user, with `password`: the user under the reader profile, SELECT of
- * the two tables, and the row policy that shows it its team's rows. Each changes nothing that is
- * there already but the password and the policy, which it puts as they should be.
+ * What makes a scope's user, with `password`: the user under the reader profile, SELECT of the
+ * two tables, and the row policy that shows it its scope's rows (its team's; of one customer, its
+ * team's of that customer). Each changes nothing that is there already but the password and the
+ * policy, which it puts as they should be.
  */
-export function teamStatements(team, password) {
-  const user = teamUser(team);
+export function teamStatements(scope, password) {
+  const { team, org } = scopeOf(scope);
+  const user = `\`${teamUser(scope)}\``;
+  const rows = `has(teams, '${team}')${org ? ` AND org = '${org}'` : ''}`;
   const pw = `'${password.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   return [
     `CREATE USER IF NOT EXISTS ${user} IDENTIFIED WITH sha256_password BY ${pw} SETTINGS PROFILE ${READER_PROFILE}`,
     `ALTER USER ${user} IDENTIFIED WITH sha256_password BY ${pw} SETTINGS PROFILE ${READER_PROFILE}`,
     `GRANT SELECT ON ${DATABASE}.entries TO ${user}`,
     `GRANT SELECT ON ${DATABASE}.spans TO ${user}`,
-    `CREATE ROW POLICY OR REPLACE ${user} ON ${DATABASE}.entries, ${DATABASE}.spans FOR SELECT USING has(teams, '${team}') TO ${user}`,
+    `CREATE ROW POLICY OR REPLACE ${user} ON ${DATABASE}.entries, ${DATABASE}.spans FOR SELECT USING ${rows} TO ${user}`,
   ];
 }
 
 /**
- * Makes team `team`'s ClickHouse user, as the writer (`teamStatements`). Throws with ClickHouse's
+ * Makes a scope's ClickHouse user, as the writer (`teamStatements`). Throws with ClickHouse's
  * error code, never the statement, which has the password.
  */
-export async function provisionTeam(env, team, { fetch: fetchFn = fetch } = {}) {
-  const password = await teamPassword(env.MEMORY_CLICKHOUSE_TEAM_KEY, team);
-  for (const sql of teamStatements(team, password)) {
+export async function provisionTeam(env, scope, { fetch: fetchFn = fetch } = {}) {
+  const password = await teamPassword(env.MEMORY_CLICKHOUSE_TEAM_KEY, scope);
+  for (const sql of teamStatements(scope, password)) {
     // eslint-disable-next-line no-await-in-loop
     const res = await fetchFn(new URL(env.MEMORY_CLICKHOUSE_URL), {
       method: 'POST',

@@ -747,8 +747,9 @@ end.
 **Memory rows.** held → inserted, or dropped (`MemoryLog` in `src/agent/memorylog.js`). An agent
 holds the rows of what pi stored and of its traces in memory, and inserts them `FLUSH_DELAY_MS`
 after the first; a failed insert, an eviction before it and past `MAX_HELD` drop them, and are
-not tried again. The backfill (`memoryBackfill`, a cursor of conversation and entry the caller
-hands back) writes the transcript again, from the start or where it stopped. Nothing reads what
+not tried again. The backfill (`memoryRows`, a cursor of conversation and entry the caller hands
+back; `npm run memory:backfill` inserts the rows) writes the transcript again, from the start or
+where it stopped. Nothing reads what
 it wrote to decide, and a row is keyed by what it records (the agent, conversation and entry; the
 trace and span) with the same content however often it is written, so the live writes and a
 backfill in any order are the same rows, and there is no model.

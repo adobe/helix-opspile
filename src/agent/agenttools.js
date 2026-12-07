@@ -350,6 +350,24 @@ export function readScope(tools, target) {
 export const KB_AGENT_TOOLS = ['computer', 'web_search', 'extraction_rules'];
 
 /**
+ * Whose rows of the memory database (src/agent/memorydb.js) a thread's agent may query, as it
+ * reads threads today: in an internal channel (`internalChannel`) its team's, `{ team }`; in a
+ * customer's channel its team's of that customer, `{ team, org }`, where that customer's channels
+ * may be read across (`orgReadable`); nothing (null) in an individual channel, whose agent reads
+ * only its end user's threads, nor in a channel filed under no customer or an internal org's
+ * shared one, nor without a team.
+ */
+export async function memoryScope(env, target) {
+  if (!target || !target.key || !target.team || target.individual) {
+    return null;
+  }
+  if (await internalChannel(env, target.channelId)) {
+    return { team: target.team };
+  }
+  return await orgReadable(env, target.org) ? { team: target.team, org: target.org } : null;
+}
+
+/**
  * The switchable tools an agent's target (its team, channel and platform) has, as `{ tools,
  * granted }`: `tools` a sorted list of their keys, on, or granted to its thread
  * (src/toolrequests.js), working in this deployment and on the thread's platform; `granted`
@@ -384,9 +402,8 @@ export async function toolGrantsFor(env, target) {
   // An individual channel's agent reads no other channel: its end user's threads are here.
   const has = on.filter((t) => (!t.internal || internal) && (!t.org || org)
     && !(target.individual && (t.internal || t.org)));
-  // No switch: the memory experiment's arm (src/experiments.js MEMORY), never in an individual
-  // channel, whose agent reads only its end user's threads.
-  const memory = !target.individual && hasMemory(target.key, env) ? ['memory'] : [];
+  // No switch: the memory experiment's arm (src/experiments.js MEMORY), where it has a scope.
+  const memory = hasMemory(target.key, env) && await memoryScope(env, target) ? ['memory'] : [];
   return {
     tools: [...has.map((t) => t.tool), ...memory].sort(),
     granted: has.filter((t) => !switched(t)).map((t) => t.tool).sort(),

@@ -20,11 +20,14 @@
  *     settings profile, and for each team a user that reads only its team's rows. Teams: --teams,
  *     else every team of the inbox (`cf d1 query`, production's database). Running it again
  *     changes nothing that is there.
- *   npm run memory:setup -- --check <team>
- *     What the team's user sees: its rows, and nothing else (another team's, system tables).
- *   npm run memory:backfill -- <inbox origin> [--agent <name>]
- *     Writes every agent's transcript so far (the agents with a finished turn, agent_turns),
- *     a page at a time, through POST /diag/agent/memory (DIAG_TOKEN from the env file).
+ *   npm run memory:setup -- --check <team>[/<org>]
+ *     What the team's user (or its user of one customer) sees: its rows, and nothing else
+ *     (another team's, system tables).
+ *   npm run memory:backfill -- [--agent <name>] [--cf-profile <profile>]
+ *     Writes every agent's transcript so far (the agents with a finished turn, agent_turns, from
+ *     `cf d1 query`), a page at a time: the inbox answers each page's rows
+ *     (GET /api/admin/agent-memory, for the admin team, through the Cloudflare Access session
+ *     `npm run ui:session -- <inbox origin>` copied), and this inserts them as the writer.
  *
  * The env file (git ignores it) has CLICKHOUSE_URL, CLICKHOUSE_USER and CLICKHOUSE_PASSWORD, the
  * admin's. The writer's password (MEMORY_CLICKHOUSE_PASSWORD) and the team key
@@ -37,7 +40,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import {
   DATABASE, MAX_QUERY_BYTES, MAX_QUERY_ROWS, QUERY_SECONDS, READER_PROFILE, TABLES, WRITER,
-  queryAs, teamPassword, teamStatements,
+  insertRows, queryAs, teamPassword, teamStatements,
 } from '../src/agent/memorydb.js';
 
 const args = process.argv.slice(2);
@@ -87,14 +90,16 @@ async function admin(e, sql) {
 
 const quote = (s) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
-function inboxTeams() {
-  const db = JSON.parse(execFileSync('npx', ['cf', 'd1', 'list', '--name', 'helix-opspile'], { encoding: 'utf8' }))
-    .find((d) => d.name === 'helix-opspile');
-  const out = JSON.parse(execFileSync('npx', ['cf', 'd1', 'query', db.uuid, '--sql',
-    'SELECT slug FROM teams ORDER BY slug'], { encoding: 'utf8' }));
-  const rows = (out[0] || out.result?.[0] || {}).results || [];
-  return rows.map((r) => r.slug);
+/** Rows of production's D1 (`cf d1 query`, with --cf-profile if given). */
+function d1Rows(sql) {
+  const profile = flag('--cf-profile') ? ['--profile', flag('--cf-profile')] : [];
+  const cf = (...a) => JSON.parse(execFileSync('npx', ['cf', ...profile, ...a], { encoding: 'utf8' }));
+  const db = cf('d1', 'list', '--name', 'helix-opspile').find((d) => d.name === 'helix-opspile');
+  const out = cf('d1', 'query', db.uuid, '--sql', sql);
+  return (out[0] || out.result?.[0] || {}).results || [];
 }
+
+const inboxTeams = () => d1Rows('SELECT slug FROM teams ORDER BY slug').map((r) => r.slug);
 
 async function setup() {
   const e = env();
@@ -136,10 +141,13 @@ async function setup() {
 }
 
 /** What a team's user sees: its counts, and that it reads nothing else. */
-async function check(team) {
+async function check(arg) {
   const e = env();
+  // `<team>`, or `<team>/<org>` for its rows of one customer.
+  const [team, org] = arg.split('/');
+  const scope = org ? { team, org } : team;
   const ask = async (sql) => {
-    const r = await queryAs(e, team, sql);
+    const r = await queryAs(e, scope, sql);
     return `${r.ok ? 'ok    ' : 'denied'} ${sql}\n${r.ok ? r.text.trim().split('\n').slice(0, 5).map((l) => `       ${l}`)
       .join('\n') : `       ${r.text.split('\n')[0].slice(0, 160)}`}`;
   };
@@ -159,37 +167,46 @@ async function check(team) {
   }
 }
 
-async function backfill(origin) {
+/** The inbox's Access session, as `npm run ui:session` copied it. */
+function session() {
+  try {
+    return JSON.parse(readFileSync('.dev-ui-session.json', 'utf8'));
+  } catch {
+    throw new Error('no .dev-ui-session.json: npm run ui:session -- <inbox origin> first');
+  }
+}
+
+async function backfill() {
   const e = env();
-  if (!e.DIAG_TOKEN) {
-    throw new Error(`DIAG_TOKEN is not in ${envFile}`);
-  }
-  let names = flag('--agent') ? [flag('--agent')] : null;
-  if (!names) {
-    const db = JSON.parse(execFileSync('npx', ['cf', 'd1', 'list', '--name', 'helix-opspile'], { encoding: 'utf8' }))
-      .find((d) => d.name === 'helix-opspile');
-    const out = JSON.parse(execFileSync('npx', ['cf', 'd1', 'query', db.uuid, '--sql',
-      'SELECT thread FROM agent_turns ORDER BY ended_at DESC'], { encoding: 'utf8' }));
-    names = ((out[0] || out.result?.[0] || {}).results || []).map((r) => r.thread);
-  }
+  const { origin, cookie } = session();
+  const names = flag('--agent') ? [flag('--agent')]
+    : d1Rows('SELECT thread FROM agent_turns ORDER BY ended_at DESC').map((r) => r.thread);
   let total = 0;
   for (const [i, name] of names.entries()) {
     let cursor = null;
     let written = 0;
     do {
+      const url = new URL('/api/admin/agent-memory', origin);
+      url.searchParams.set('name', name);
+      if (cursor) {
+        url.searchParams.set('cursor', JSON.stringify(cursor));
+      }
       // eslint-disable-next-line no-await-in-loop
-      const res = await fetch(`${origin}/diag/agent/memory?name=${encodeURIComponent(name)}`, {
-        method: 'POST',
-        headers: { 'x-opspile-diag': e.DIAG_TOKEN, 'content-type': 'application/json' },
-        body: JSON.stringify({ cursor, limit: 1000 }),
-      });
+      const res = await fetch(url, { headers: { cookie }, redirect: 'manual' });
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error('the Access session ended: npm run ui:session -- <inbox origin> again');
+      }
       // eslint-disable-next-line no-await-in-loop
       const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       if (body.error) {
-        console.log(`${i + 1}/${names.length} failed: ${body.error.slice(0, 200)}`);
+        console.log(`${i + 1}/${names.length} failed: ${String(body.error).slice(0, 200)}`);
         break;
       }
-      written += body.entries;
+      if (body.rows.length) {
+        // eslint-disable-next-line no-await-in-loop
+        await insertRows(e, 'entries', body.rows);
+      }
+      written += body.rows.length;
       ({ cursor } = body);
     } while (cursor);
     total += written;
@@ -200,7 +217,7 @@ async function backfill(origin) {
 
 const [command] = args;
 if (command === 'backfill') {
-  await backfill(args[1]);
+  await backfill();
 } else if (flag('--check')) {
   await check(flag('--check'));
 } else {
