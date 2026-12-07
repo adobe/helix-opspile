@@ -1096,6 +1096,15 @@ stored, so a new isolate asks again; other failures are the request's, retried a
 **MCP tool catalog.** unknown → checked → stale or error (`src/agent/mcp.js`). A failed check keeps
 the servers the agent had. A change of configuration, or an hour, asks again.
 
+**MCP tool call.** pending → answered, or idle, total or script (`callTool` in
+`src/agent/mcpclient.js`; not stored). The call carries a progress token: each progress
+notification gives it `timeoutMs` again (120 s, `CALL_TIMEOUT_MS`; a global server's `slow` tools
+the whole 280 s), and a timer of its own ends it 280 s after it began (`MAX_CALL_MS`), whatever the
+server said, before the codemode script's five minutes do. Every end but an answer cancels it at
+the server (`notifications/cancelled`). The SDK's `maxTotalTimeout` is not used: it is checked only
+when progress comes, and then fails the call without telling the server. An answer after the end is
+dropped. Modelled in [McpCall.tla](models/McpCall.tla).
+
 **MCP server in a channel.** follows the server → on or off on its own → follows again (a row in
 `mcp_server_switches`, or none, over `mcp_servers.enabled`; `src/mcpadmin.js`). Not stored as a
 state: `serversFor` works it out per channel, and `serverWithHeaders` asks again on every connect,

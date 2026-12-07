@@ -196,20 +196,38 @@ function timedOut(e, name) {
 /**
  * Calls one tool on a connected client. It may go `timeoutMs` without a word from the server,
  * and take `maxMs` at most: the request carries a progress token, so each progress notification
- * the server sends about it gives it `timeoutMs` again.
+ * the server sends about it gives it `timeoutMs` again, but a timer of its own ends it `maxMs`
+ * after it began, whatever the server said. Both cancel it at the server
+ * (docs/models/McpCall.tla). Not the SDK's `maxTotalTimeout`: it is looked at only when progress
+ * comes, and then fails the call without telling the server.
  */
 export async function callTool(client, name, args, signal, {
   timeoutMs = CALL_TIMEOUT_MS, maxMs = MAX_CALL_MS,
 } = {}) {
+  const max = Math.max(timeoutMs, maxMs);
+  const stop = new AbortController();
+  const forward = () => stop.abort(signal.reason);
+  if (signal?.aborted) {
+    forward();
+  } else {
+    signal?.addEventListener('abort', forward, { once: true });
+  }
+  const deadline = setTimeout(() => stop.abort(new SdkError(
+    SdkErrorCode.RequestTimeout,
+    'Maximum total timeout exceeded',
+    { maxTotalTimeout: max },
+  )), max);
   try {
     return await client.callTool({ name, arguments: args || {} }, {
-      signal,
+      signal: stop.signal,
       timeout: timeoutMs,
       onprogress: () => {},
       resetTimeoutOnProgress: true,
-      maxTotalTimeout: Math.max(timeoutMs, maxMs),
     });
   } catch (e) {
     throw timedOut(e, name);
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener('abort', forward);
   }
 }

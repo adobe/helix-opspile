@@ -3539,10 +3539,12 @@ opspile; the prompt says they are data, not instructions, like customer messages
 A script has five minutes (`SCRIPT_TIMEOUT_MS`, `src/agent/agent.js`; `// @options` may change
 it for one script), and an MCP call two without a word from its server (`CALL_TIMEOUT_MS`,
 `src/agent/mcpclient.js`): each call carries a progress token, so each progress notification
-the server sends about it gives it two minutes again, up to 280 s in all (`MAX_CALL_MS`), still
-inside the script's five. A global server's tools it names `slow` may go those 280 s without a
-word. A call that runs out of time is cancelled at the server, and the script gets an error that
-says it was opspile that stopped waiting, so the agent does not tell people the server failed.
+the server sends about it gives it two minutes again, and a timer of its own ends it 280 s after
+it began (`MAX_CALL_MS`), whatever the server said, still inside the script's five (the SDK's
+`maxTotalTimeout` would look only when progress comes; docs/STATE-MACHINES.md, "MCP tool call").
+A global server's tools it names `slow` may go those 280 s without a word. A call that runs out of
+time is cancelled at the server, and the script gets an error that says it was opspile that
+stopped waiting, so the agent does not tell people the server failed.
 
 **MCP servers with OAuth.** A server can sign in with OAuth instead of headers (`auth`
 'oauth', `src/agent/mcpoauth.js`); opspile is then the OAuth client. Someone who manages the
