@@ -953,7 +953,7 @@ function askActions(b, name) {
       id: 'ask',
       label: b.askable ? 'Where opspile messages it' : 'Opspile may message it',
       pressed: b.askable,
-      hint: 'The agents ask it what it knows, as the opspile app, in a Slack channel of Adobe\'s only, where the app and the bot are members: give its link. Everyone in the channel reads along, and the inbox files it like any channel: put it under Ignore unless these conversations should show in the inbox. The agents are told what it knows, and when to ask it.',
+      hint: 'The agents ask it what it knows, as the opspile app, in a Slack channel of Adobe\'s only, where the app and the bot are members: give its link. Everyone in the channel reads along, and the inbox files it like any channel: turn its thread agents off, or no agent asks there, and put it under Ignore unless these conversations should show in the inbox. The agents are told what it knows, and when to ask it.',
       fields: [
         {
           name: 'channel', label: 'Slack channel', type: 'text', max: 200, value: b.askChannel || '', required: true,

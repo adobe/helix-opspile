@@ -995,9 +995,9 @@ agent's reading of its grants.
 `ask_channel`, `ask_about`; `setBot` in `src/ourbots.js`, migration 0130). Only an admin's click
 moves it, and saying the bot is not Adobe's takes it back in the same write. The channel is
 checked with Slack when it is made askable or given a new channel (Adobe's only, the bot and the
-app members), and again before each question is posted (not shared outside Adobe, not archived:
-`postQuestion`), so a channel shared later gets nothing and the agent is told to tell the admin
-team. A bot that left the channel does not answer (silent). The kept channel and note stay when it
+app members), and again before each question is posted (not shared outside Adobe, not archived,
+no thread agents on there, whose every message would start an agent that may ask again:
+`postQuestion`), so such a channel gets nothing and the agent is told to tell the admin team. A bot that left the channel does not answer (silent). The kept channel and note stay when it
 is no longer askable, so turning it on again needs no channel. The agents read the askable bots
 when their prompt's sections render, before each model request, so a change holds from the next
 one; a follow-up asks again too, so a bot no longer askable gets none.

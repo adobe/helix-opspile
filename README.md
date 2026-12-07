@@ -604,7 +604,7 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   Only the bots the admin team said it may message, in the bot's thread of the admin team's
   inbox (**Opspile may message it**): a Slack bot of Adobe's with a user, and the Slack channel
   to ask it in, which only Adobe is in and both the bot and the opspile Slack app are members of
-  (Slack lets no bot write to another one directly). The agent posts there as the opspile app, a
+  (Slack lets no bot write to another one directly), with the thread agents off there. The agent posts there as the opspile app, a
   new question mentioning the bot, a follow-up in its Slack thread, and waits for the answer
   without holding a request: an LLM bot's placeholder counts once it is edited and has not
   changed for ten seconds. On for every team (migration 0130) and every new one: it does nothing

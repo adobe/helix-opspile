@@ -13,6 +13,7 @@
 import { slackApi, slackShared } from '../lookup.js';
 import { slackMarkdown, slackText } from '../post.js';
 import { slackToken } from '../slackapps.js';
+import { agentEnabled } from './enabled.js';
 import {
   slackAttachmentsToMarkdown, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
 } from '../slackmd.js';
@@ -156,6 +157,11 @@ export async function postQuestion(env, bot, { message, root = null, mention = f
   }
   if (slackShared(c)) {
     return { error: 'the bot\'s channel is shared outside Adobe now: tell the admin team' };
+  }
+  // Every message there pokes its thread's agent where agents are on, bots' too: the question
+  // would start an agent that may ask again, and again.
+  if (await agentEnabled(env, bot.channel)) {
+    return { error: 'thread agents are on in the bot\'s channel: tell the admin team' };
   }
   const at = !root || mention ? `<@${bot.userId}> ` : '';
   const data = await slackPost(env, bot.tenant, 'chat.postMessage', {

@@ -320,6 +320,16 @@ describe('asking Adobe\'s bots', () => {
     assert.equal(shared.error, true);
     assert.match(shared.text, /^Nothing was posted: the bot's channel is shared outside Adobe now/);
     assert.deepEqual(later.posts, []);
+    // A channel whose thread agents are on: each question would start an agent of its own.
+    const agents = fakeSlack(clock);
+    e.AGENTS = {};
+    e.DB.sqlite.exec(`INSERT INTO agent_channels (channel_id, enabled, changed_by, changed_at)
+      VALUES ('C0ASKHELP', 1, 'dana@example.com', '2026-10-21T10:00:00Z')`);
+    const looping = await run(ask, { bot: 'helper', message: 'Hello?' }, clock);
+    assert.equal(looping.error, true);
+    assert.match(looping.text, /^Nothing was posted: thread agents are on in the bot's channel/);
+    assert.deepEqual(agents.posts, []);
+    e.DB.sqlite.exec('UPDATE agent_channels SET enabled = 0');
     // Slack refusing it: nothing waits.
     globalThis.fetch = async () => Response.json({ ok: false, error: 'not_in_channel' });
     const r = await run(ask, { bot: 'helper', message: 'Hello?' }, clock);

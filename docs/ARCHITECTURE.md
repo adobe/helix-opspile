@@ -849,6 +849,8 @@ can be mentioned; one known by its `bot_id` alone cannot) may be, and only in a 
 Adobe's: not shared with another org (`slackShared`), not a DM, and the bot a member of it;
 Slack lets no bot write to another one directly (`cannot_dm_bot`), so the agent posts as the
 opspile app there, which joins a public channel itself and must be invited into a private one.
+The thread agents must be off in that channel, or no question is posted there: every message of
+a channel where they are on starts its thread's agent, a bot's too, which could ask again.
 Where the `ask_bots` tool is on ([Agent tools](#agent-tools)), the agents are told the bots they
 may ask and what of each, and ask them (`src/agent/askbot.js`).
 
