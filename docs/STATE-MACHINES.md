@@ -1663,6 +1663,10 @@ it was read), and so does showing the tab again after `RELIST_MS`. A failed batc
 not here, and opening one reads it by its path. What it reads ahead is a queue (`prefetching`): the
 files the tree shows first, then the folded ones, at most `PREFETCH_MAX`; a listing or a folder
 opened puts the queue in order again, and the lanes already reading take from the new one.
+At most `BLOB_PARALLEL` lanes read a queue, counted as they start and as they end (in the step
+that finds the queue empty); a lane stops once `prefetching` is another's (the page shows another
+knowledge base, or came back to it: a new queue), and a batch leaves out what `blobs` has, so no
+hash is read twice at once (docs/models/KbPrefetch.tla, `test/ui-kbprefetch.test.js`).
 
 **Knowledge-base folders.** new (every folder open, up to `FOLD_OVER` files; else none) → kept
 (`folds()` in `ui/agent.js`, sessionStorage per knowledge base). Folding, Collapse or Expand all,
