@@ -254,15 +254,20 @@ function matchScore(c, needle) {
 /**
  * Every channel opspile has seen but the archived ones, with where its threads are filed, its
  * manual rules and Clef's suggestion. With `q`, only the channels every word of it matches
- * (`channelMatch`), the ones whose name or Teams team matches first.
+ * (`channelMatch`), the ones whose name or Teams team matches first. With `filing`, where the
+ * rules file each one now (`filing`: `{ org, team, kind }`), which its threads are not until a
+ * `refile` job has moved them.
  */
-async function channelList(env, rules, { q = '', team: inTeam, org: inOrg } = {}) {
+async function channelList(env, rules, {
+  q = '', team: inTeam, org: inOrg, filing = false,
+} = {}) {
   const needle = q.toLowerCase().trim();
   const words = searchWords(needle);
   // Asked together: /api/* sends the reads of one tick to D1 as one batch (src/d1batch.js).
   const [filed, labelRows, shares, ruleShares, teamRows] = await Promise.all([
-    rows(env, `SELECT c.source, c.tenant, c.channel_id, c.name, c.group_name, c.shared,
-        t.team, t.org, o.name AS org_name, t.kind, COUNT(t.thread) AS threads,
+    rows(env, `SELECT c.source, c.tenant, c.channel_id, c.name, c.group_id, c.group_name,
+        c.shared, c.connected, c.domain, t.team, t.org, o.name AS org_name, t.kind,
+        COUNT(t.thread) AS threads,
         MAX(t.channel_name) AS channel_name, MAX(COALESCE(t.last_at, t.any_at)) AS latest
       FROM channels c LEFT JOIN threads t ON t.source = c.source AND t.tenant = c.tenant
         AND t.channel_id = c.channel_id
@@ -315,6 +320,7 @@ async function channelList(env, rules, { q = '', team: inTeam, org: inOrg } = {}
         },
         clef: clefOf(labels.get(`${c.source}:${c.tenant}:${c.channel_id}`)),
         ...(words.length ? { match, score: matchScore(c, needle) } : {}),
+        ...(filing ? { filing: classify(rules, toChannel(c, c.source, c.channel_id)) } : {}),
       });
     }
   }
@@ -384,9 +390,12 @@ async function ruleFrom(env, body) {
 /**
  * Saves a rule change, or with `dryRun` only says what it would move. `extra` goes with the
  * answer, either way. The follow rules' shares follow the change (src/followrules.js): a failure
- * there is left to the cron, since the rules are saved. `only` keeps the moves a change is about
- * (a merge: the merged org's channels), and leaves the channels filed otherwise than the rules
- * say for some other reason where they are.
+ * there is left to the cron, since the rules are saved. The moves are of every channel the rules
+ * file otherwise than its threads, not only of those the change files elsewhere: the moves of a
+ * change that failed once it was saved (its plan, its reads, the queue's send) are queued by the
+ * next one, the same saved again (docs/models/Refile.tla, `FixReplan`). `only` keeps the moves a
+ * change is about (a merge: the merged org's channels), and leaves the channels filed otherwise
+ * than the rules say for some other reason where they are.
  *
  * Applied, the moves are planned once the change is saved: a plan from before misses a thread
  * started meanwhile, and the rows a `refile` job that read the rules before writes after it (an
@@ -1952,19 +1961,24 @@ async function listOrgs(env, me) {
 /**
  * GET /api/admin/org?slug=_unassigned: the channels no rule files under an org (not the ignored
  * ones), each with the orgs it may belong to, or a new org it may be (`suggestions` by channel
- * id, src/orgassign.js). The admin team gives each one an org by hand (`assign`).
+ * id, src/orgassign.js). The admin team gives each one an org by hand (`assign`). A channel the
+ * rules file under an org already, whose threads are not moved yet, is being re-filed (`left`:
+ * where to): given an org again, it would only be queued again, as with every rule change.
  */
 async function unassignedOrg(env) {
   const rules = await loadRules(env);
-  const channels = (await channelList(env, rules, { org: UNASSIGNED }))
-    .filter((c) => c.kind !== 'ignore');
+  const channels = (await channelList(env, rules, { org: UNASSIGNED, filing: true }))
+    .filter((c) => c.kind !== 'ignore')
+    .map(({ filing, ...c }) => (filing.org === UNASSIGNED ? c : {
+      ...c, left: { team: filing.team, org: filing.org, kind: filing.kind },
+    }));
   return json({
     org: {
       slug: UNASSIGNED, name: null, type: 'customer', icon: null,
     },
     unassigned: true,
     channels,
-    suggestions: await unassignedSuggestions(env, channels, rules),
+    suggestions: await unassignedSuggestions(env, channels.filter((c) => !c.left), rules),
     types: TYPES,
   });
 }

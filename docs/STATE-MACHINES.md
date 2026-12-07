@@ -224,7 +224,22 @@ minutes at most), taken before the job reads the rules and given back when it is
 queues the threads it did not get to. A job that finds it taken goes back to the queue for 30
 seconds and reads the rules then, so the last rule change files the channel; one that dies keeps
 it until it runs out. Two at once, each with the rules as they were when it started, once left
-rows pointing at folders whose files the other had moved elsewhere.
+rows pointing at folders whose files the other had moved elsewhere. D1 that is overloaded turns a
+job's statement away, and then, as often, the release after it: the lease would stay 15 minutes,
+while that job's retry and the job of every change after it wait on it. So a job whose release
+fails hands the lease over instead (`handOver`): the job again (where a step threw) or the job of
+what it left (where it was done, even with nothing left) goes to the queue with the lease's token
+(`lease`), and takes the lease where it still holds it (`refile_by` is the token), as one that is
+free; a token whose lease ran out and went to another job waits as any job, without it. Where the
+queue refuses that send too, the step's error is thrown, and the lease runs out. A handed-over job
+counts as overloaded in its batch: the rest of the batch goes back to the queue (`shed`).
+A rule change plans every channel the rules file elsewhere than its threads, not only those it
+files elsewhere: a change that fails once it is saved (its plan's reads, the threads' read, the
+queue refusing its send) has queued nothing, and the next change, the same saved again or any
+other, queues those moves (`FixReplan`; planning only what a change moved found nothing to move
+then, for good). The Unassigned list (Customers, Review) shows a channel the rules file under an
+org already, whose threads have not moved yet, as being re-filed, not as one to assign
+(`unassignedOrg`, `left`); its "Re-file again" saves the assignment again, for a job that was lost.
 A rule change plans its moves once it is saved (`applyRules`), and a job reads the channel's row and
 the rules again once through: when they changed meanwhile (an assignment undone while its job moved
 the channel, whose plan found the rows not moved yet), every thread it filed goes again. A retry is
@@ -250,7 +265,7 @@ the check, or whose `refile` send the queue refuses, is delivered again and find
 folder there; a job whose isolate goes away while it moves a thread, or before it queued what it
 left, is delivered again and finds the folder it moved the files to there. A message the queue
 gives up on leaves it for the thread's next message or job. [Refile.tla](models/Refile.tla) models
-all of this (`Die`, `FixRecord`).
+all of this (`Die`, `FixRecord`, `FixHandover`, `FixReplan`, Scenario "other").
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the
@@ -1224,7 +1239,8 @@ record in `dead_jobs`, which `/diag/dead` lists and sends out again. A dead `ref
 itself (each of its threads does with its next message, `followMessage`): a sweep would apply
 today's rules to every channel. A job D1 turns away as overloaded
 (`overloaded`, src/d1batch.js) waits 30 s to 2 min, spread out, and so does the rest of its batch,
-untried, but a job on its last delivery is tried anyway; at most five batches run at once
+untried, but a job on its last delivery is tried anyway (a `refile` that handed its lease over,
+"Channel filing", is done, and sheds the rest the same); at most five batches run at once
 (`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.
 
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
