@@ -224,7 +224,22 @@ minutes at most), taken before the job reads the rules and given back when it is
 queues the threads it did not get to. A job that finds it taken goes back to the queue for 30
 seconds and reads the rules then, so the last rule change files the channel; one that dies keeps
 it until it runs out. Two at once, each with the rules as they were when it started, once left
-rows pointing at folders whose files the other had moved elsewhere.
+rows pointing at folders whose files the other had moved elsewhere. D1 that is overloaded turns a
+job's statement away, and then, as often, the release after it: the lease would stay 15 minutes,
+while that job's retry and the job of every change after it wait on it. So a job whose release
+fails hands the lease over instead (`handOver`): the job again (where a step threw) or the job of
+what it left (where it was done, even with nothing left) goes to the queue with the lease's token
+(`lease`), and takes the lease where it still holds it (`refile_by` is the token), as one that is
+free; a token whose lease ran out and went to another job waits as any job, without it. Where the
+queue refuses that send too, the step's error is thrown, and the lease runs out. A handed-over job
+counts as overloaded in its batch: the rest of the batch goes back to the queue (`shed`).
+A rule change plans every channel the rules file elsewhere than its threads, not only those it
+files elsewhere: a change that fails once it is saved (its plan's reads, the threads' read, the
+queue refusing its send) has queued nothing, and the next change, the same saved again or any
+other, queues those moves (`FixReplan`; planning only what a change moved found nothing to move
+then, for good). The Unassigned list (Customers, Review) shows a channel the rules file under an
+org already, whose threads have not moved yet, as being re-filed, not as one to assign
+(`unassignedOrg`, `left`); its "Re-file again" saves the assignment again, for a job that was lost.
 A rule change plans its moves once it is saved (`applyRules`), and a job reads the channel's row and
 the rules again once through: when they changed meanwhile (an assignment undone while its job moved
 the channel, whose plan found the rows not moved yet), every thread it filed goes again. A retry is
@@ -250,7 +265,7 @@ the check, or whose `refile` send the queue refuses, is delivered again and find
 folder there; a job whose isolate goes away while it moves a thread, or before it queued what it
 left, is delivered again and finds the folder it moved the files to there. A message the queue
 gives up on leaves it for the thread's next message or job. [Refile.tla](models/Refile.tla) models
-all of this (`Die`, `FixRecord`).
+all of this (`Die`, `FixRecord`, `FixHandover`, `FixReplan`, Scenario "other").
 
 **A follow rule's share.** wanted → shared → gone (`channel_teams` rows with `added_by`
 `rule:<id>`; `src/followrules.js`). Not stored as a state: `syncFollowRules` works out what the
@@ -1017,15 +1032,22 @@ silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `b
 posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
 `interrupted`, never run again, and the post happens before anything waits. Between reads the call
 parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
-signature and since when it has not changed) and its deadline; every wake reads the Slack thread
-again and decides from that alone (`settle`), so a wake that runs twice decides the same. A reply
-posted within five seconds of the question and not edited is a placeholder and settles nothing; the
-answer is the bot's replies once unchanged for ten seconds, and the deadline ends the wait with
-what there is (partial) or nothing (silent). What a call did not wait for is in Slack, not here:
+signature, since when it has not changed, and how often it saw each reply change) and its deadline;
+every wake reads the Slack thread again and decides from that and the checkpoint alone (`settle`),
+so a wake that runs twice decides the same. A reply posted within five seconds of the question and
+not edited is a placeholder, and one the call saw change twice or more that is still 600 characters
+or less is a status line ("I am checking Jira.", which a bot at work changes every few seconds and
+then replaces with its answer); neither settles anything. The answer is the bot's replies once
+unchanged for ten seconds, and the deadline ends the wait with what there is (partial; `working`
+when it is only a placeholder or status lines) or nothing (silent). A short answer the call saw
+change twice waits for the deadline too: partial, with all of it. What a call did not wait for is in Slack, not here:
 `read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
 written after the post, its `asks` counted up on each follow-up; one whose write failed is still
-in Slack but cannot be followed up in. No model: one post per call, and the waiting is the
-harness's, whose parks are its own model's.
+in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
+asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder
+or a status line settles nothing), and no park past the deadline. It assumes what `settle` relies
+on: a bot writing its answer, or at work with a status line the call has not yet seen change twice,
+changes it again within the quiet time.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
@@ -1133,13 +1155,22 @@ is asked about again; one deleted is never asked about, and its entry stays. A p
 not sure of is asked about again with the next delivery.
 
 **Idle compaction.** none → armed → compacted, or skipped (`compact-idle` in the agent's storage,
-`src/agent/idlecompact.js`; the compaction experiment's `idle` arm only). Every turn that ends
-cancels the wait and arms a new one 65 minutes out, the schedule's payload naming the token kept
-with it, so an older schedule finds another token and does nothing. Due, the key is deleted before
-anything else, so it compacts at most once per idle stretch; then it skips an agent out of the arm
-or with work pending (that work's end arms it again) and a context under 100k tokens. The summary is
-pi-durable's, placed at once: the transcript (`harness.messages()`, the trace) starts at it after,
-and older entries stay in pi's storage.
+`src/agent/idlecompact.js`, and the session doc `pi-durable-extras.compact-on-idle` in pi's storage;
+thread agents only). Every turn that ends asks pi-durable-extras' `arm` when the thread's
+conversation is due: 65 minutes after its newest model message (a compaction is not one), or after
+the claim of a stretch already handled. The schedule (`{ token: due }`) replaces the kept one,
+unless that one is for the same time or later (due times only move on: an earlier one was read
+before a later message). Due, a schedule whose token is not the kept one's does nothing; else the
+key is deleted before anything else, then it skips an agent out of `compacting`, or with the
+thread's work pending (that work's end arms it again; a seed's session's work is not the thread's),
+and asks `fire`, which claims the quiet stretch in pi's commit, once: a message since makes it early
+(armed again for the new due), a stretch claimed before is the end, and the first claim skips a
+thread busy in pi's live doc or under 100k tokens, or compacts. The summary is pi-durable's, placed
+at once (at the next turn boundary, if a turn started meanwhile): the transcript
+(`harness.messages()`, the trace) starts at it after, and older entries stay in pi's storage. A
+restart half way loses that stretch's compaction, until the next turn's end. The key and schedule
+of the code before (no `due`) fire as one of these. Modelled in
+[IdleCompact](models/IdleCompact.tla).
 
 **Arm model unusable.** usable → unusable for ten minutes → usable (`unusable` in
 `src/agent/model.js`, per isolate). A request the arm's model refuses before any answer (`unusableModel`)
@@ -1223,7 +1254,8 @@ record in `dead_jobs`, which `/diag/dead` lists and sends out again. A dead `ref
 itself (each of its threads does with its next message, `followMessage`): a sweep would apply
 today's rules to every channel. A job D1 turns away as overloaded
 (`overloaded`, src/d1batch.js) waits 30 s to 2 min, spread out, and so does the rest of its batch,
-untried, but a job on its last delivery is tried anyway; at most five batches run at once
+untried, but a job on its last delivery is tried anyway (a `refile` that handed its lease over,
+"Channel filing", is done, and sheds the rest the same); at most five batches run at once
 (`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.
 
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
@@ -1725,7 +1757,19 @@ the save, and asks only when it could not be made, once however many ways out we
 `ui/agent.js`). Kept by blob hash, so a text is never stale for its hash; the listing (`state.files`)
 says which hash a path has, and is the watermark: a save relists (unless another save started while
 it was read), and so does showing the tab again after `RELIST_MS`. A failed batch leaves its hashes
-not here, and opening one reads it by its path.
+not here, and opening one reads it by its path. What it reads ahead is a queue (`prefetching`): the
+files the tree shows first, then the folded ones, at most `PREFETCH_MAX`; a listing or a folder
+opened puts the queue in order again, and the lanes already reading take from the new one.
+At most `BLOB_PARALLEL` lanes read a queue, counted as they start and as they end (in the step
+that finds the queue empty); a lane stops once `prefetching` is another's (the page shows another
+knowledge base, or came back to it: a new queue), and a batch leaves out what `blobs` has, so no
+hash is read twice at once (docs/models/KbPrefetch.tla, `test/ui-kbprefetch.test.js`).
+
+**Knowledge-base folders.** new (every folder open, up to `FOLD_OVER` files; else none) → kept
+(`folds()` in `ui/agent.js`, sessionStorage per knowledge base). Folding, Collapse or Expand all,
+or a file opening in a folded folder (`reveal`, once per path) keeps the open ones, for the tab;
+until then a new listing's folders open too. The filter opens every folder it finds a file in and
+keeps nothing.
 
 **Review row.** absent, or there → counted (`state.reviewHas`, `reviewCounts` in `ui/admin.js`,
 `ui/review.js`). Whether a list of Teams or Customers has its Review row is decided once, at its

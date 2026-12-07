@@ -135,9 +135,6 @@ const METER_DELAY_MS = 2000;
 // run has ended; asked again a few times while the transcript still says it works.
 const KEEP_DELAY_MS = 2000;
 const KEEP_TRIES = 3;
-// How long an idle compaction is waited for, in its schedule callback: summaries take a minute or
-// two; one still running after this is placed when it is done, unwatched.
-const COMPACT_WAIT_MS = 10 * 60 * 1000;
 const SIZE_EVERY_MS = 24 * 60 * 60 * 1000;
 // The rows of a page of the memory backfill, at most about (`memoryRows`).
 const MEMORY_PAGE_BYTES = 4 * 1024 * 1024;
@@ -885,7 +882,7 @@ export class ThreadAgent extends Agent {
     return relatedUpdate(this, change);
   }
 
-  /** A turn ended: compact after an idle hour, in the compaction experiment (idlecompact.js). */
+  /** A turn ended: compact after an idle hour (idlecompact.js). */
   async armCompact() {
     try {
       await armCompact(this);
@@ -894,37 +891,16 @@ export class ThreadAgent extends Agent {
     }
   }
 
-  /** Schedule callback: the thread has been idle since its turn ended (idlecompact.js). */
+  /**
+   * Schedule callback: the thread has been quiet since its last model message, an idle hour ago
+   * (idlecompact.js), which compacts it and waits for the summary, a while.
+   */
   async compactIdle(payload) {
     const r = await compactIdle(this, payload).catch((e) => ({ error: e.message }));
     console.log(JSON.stringify({ route: 'agent', compact: 'idle', ...r }));
     // What the summary cost, under the arm it ran in.
     this.meterModel();
     return r;
-  }
-
-  /**
-   * Compacts the thread's conversation with `instructions` (pi-durable's manual compaction: the
-   * summary is placed at once, the agent being idle) and waits for it, a while: its outcome's
-   * status (`completed`, `failed`, …), `running` when it took longer.
-   */
-  async compactRoot(instructions) {
-    const conversation = await this.harness.conversation(ROOT_SESSION);
-    const id = await conversation.compact(instructions, BACKGROUND_CONTEXT);
-    const pi = await this.harness.pi();
-    let timer;
-    const settled = await Promise.race([
-      pi.waitForTask(id, BACKGROUND_CONTEXT),
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), COMPACT_WAIT_MS);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    const outcome = settled && settled.state && settled.state.outcome;
-    if (!outcome) {
-      return 'running';
-    }
-    const error = outcome.error && String(outcome.error.message || outcome.error).slice(0, 200);
-    return error ? `${outcome.status}: ${error}` : outcome.status;
   }
 
   /** Knowledge shared by a staff member, to be filed in the knowledge bases. */

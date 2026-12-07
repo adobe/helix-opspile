@@ -10,29 +10,48 @@
  * governing permissions and limitations under the License.
  */
 
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
+import { compactOnIdle } from '@ai-ecoverse/pi-durable-extras/compact-on-idle';
 import { armOf, COMPACT } from '../experiments.js';
 import { modelProblem } from './model.js';
 
 /*
  * Compacting an idle thread (on for every thread agent since the compaction experiment,
- * src/experiments.js, ended): a thread agent whose turn ended 65 minutes ago, with nothing
- * since, has pi summarize its transcript (pi-durable's manual compaction: the older entries
- * become one summary, the latest ~20k tokens stay as they are), so its next turn starts from a
- * short context. 65 minutes,
- * because the agents ask for the one-hour prompt cache: before that, the next turn would read the
- * whole transcript from the cache for a tenth of the input price, and a summary would only cost.
+ * src/experiments.js, ended): a thread agent whose conversation has been quiet for 65 minutes has
+ * pi summarize its transcript (pi-durable's manual compaction: the older entries become one
+ * summary, the latest ~20k tokens stay as they are), so its next turn starts from a short context.
+ * 65 minutes, because the agents ask for the one-hour prompt cache: before that, the next turn
+ * would read the whole transcript from the cache for a tenth of the input price, and a summary
+ * would only cost.
  *
- * `agent` is the ThreadAgent (its `name`, `env`, `ctx.storage`, `schedule`, `cancelSchedule`,
- * `harness` and `compactRoot`); these functions are its `armCompact` and `compactIdle`, kept
- * here so they run in Node tests. The wait is `compact-idle` in its storage:
- * `{ schedule, token, set }`, the schedule's payload naming the token, so only the latest fires.
+ * The mechanics are @ai-ecoverse/pi-durable-extras' `compactOnIdle`, driven from the agent's own
+ * schedule (its external mode, `arm` and `fire`): quiet is measured from the newest model message
+ * of the thread's conversation (its session doc `pi-durable-extras.compact-on-idle` keeps what it
+ * has seen), and a quiet stretch is claimed in pi's commit before it compacts, so it compacts once.
+ * The policy is opspile's: which agents (`compacting`), not while the model is unusable, nor while
+ * the thread has work pending, 65 minutes, 100k tokens, COMPACT_INSTRUCTIONS.
+ *
+ * `agent` is the ThreadAgent (its `name`, `env`, `ctx.storage`, `schedule`, `cancelSchedule` and
+ * `harness`); these functions are its `armCompact` and `compactIdle`, kept here so they run in
+ * Node tests. The schedule is `compact-idle` in its storage: `{ schedule, token, due, set }`, the
+ * schedule's payload naming the token, so only the latest fires. A key and schedule of the code
+ * before (`{ schedule, token, set }`, no `due`) fire as one of these.
  */
 
 export const COMPACT_IDLE_SECONDS = 65 * 60;
 // Below this a summary costs more than it saves: the summary reads the context once at the input
 // price, and keeps ~20k tokens besides.
 export const COMPACT_MIN_TOKENS = 100_000;
+// How long a compaction is waited for, in its schedule callback: summaries take a minute or two;
+// one still running after this is placed when it is done, unwatched.
+export const COMPACT_WAIT_MS = 10 * 60 * 1000;
 const KEY = 'compact-idle';
+// The thread's conversation, pi's root, and the harness's name for it (ROOT_SESSION).
+const ROOT = ROOT_CONVERSATION_ID;
+const ROOT_SESSION = String(ROOT_CONVERSATION_ID);
+// What `compactOnIdle` says, in this file's words (the log line's).
+const SKIPPED = { disabled: 'off', busy: 'busy', small: 'small' };
 
 /** What the summary keeps, in place of pi's focus on a coding session. */
 export const COMPACT_INSTRUCTIONS = 'This is a support thread between a customer and Adobe\'s team,'
@@ -57,50 +76,81 @@ export function compacting(name, env, now = Date.now()) {
   return arm ? arm.id === 'idle' : now >= Date.parse(COMPACT.until);
 }
 
-const timeOf = (entry) => {
-  const m = entry && (entry.model || [])[0];
-  return m && m.timestamp ? new Date(m.timestamp).getTime() : 0;
-};
-
-/**
- * How many tokens the agent's context holds, as its latest request counted them (`totalTokens`
- * of the newest answer, its prompt and output), from the active transcript `entries`. An answer
- * older than the compaction that heads them counted the context before it: none, then.
- */
-export function contextTokens(entries) {
-  const list = entries || [];
-  const head = list[0] && list[0].kind === 'pi.compaction' ? timeOf(list[0]) : 0;
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const m = (list[i].model || [])[0];
-    if (list[i].kind === 'pi.assistant' && m && m.usage) {
-      return timeOf(list[i]) > head ? Number(m.usage.totalTokens) || 0 : 0;
-    }
-  }
-  return 0;
+/** The agent's compaction on idle at `now`, reporting its outcome to `report`. */
+function idleCompaction(agent, now, report) {
+  return compactOnIdle({
+    enabled: () => compacting(agent.name, agent.env, now) && !modelProblem(agent.env),
+    idleMs: COMPACT_IDLE_SECONDS * 1000,
+    minTokens: COMPACT_MIN_TOKENS,
+    instructions: COMPACT_INSTRUCTIONS,
+    onOutcome: report,
+    now: () => now,
+  });
 }
 
 /**
- * A turn of the agent ended: compact in COMPACT_IDLE_SECONDS, unless another turn ends first
- * (which waits again from its own end). Only where `compacting`.
+ * Sets the agent's schedule for `due` (ms), in place of the one it had. The due times `arm` and
+ * `fire` give only move on, so one kept for the same time or later is newer than `due` (read before
+ * a later message), and stays. To the second after: the schedule keeps whole seconds, and one a
+ * second early would only find it early.
+ */
+async function scheduleAt(agent, due, now) {
+  const { storage } = agent.ctx;
+  const previous = await storage.get(KEY);
+  if (previous && previous.due >= due) {
+    return;
+  }
+  if (previous) {
+    await agent.cancelSchedule(previous.schedule).catch(() => false);
+  }
+  const token = `${due}`;
+  const s = await agent.schedule(new Date(Math.ceil(due / 1000) * 1000), 'compactIdle', { token });
+  await storage.put(KEY, {
+    schedule: s.id, token, due, set: new Date(now).toISOString(),
+  });
+}
+
+/**
+ * A turn of the agent ended: compact once its conversation has been quiet for
+ * COMPACT_IDLE_SECONDS, from its newest model message, unless another one comes first (which waits
+ * again from itself). Only where `compacting`.
  */
 export async function armCompact(agent, now = Date.now()) {
   if (!compacting(agent.name, agent.env, now)) {
     return;
   }
-  const { storage } = agent.ctx;
-  const previous = await storage.get(KEY);
-  if (previous) {
-    await agent.cancelSchedule(previous.schedule).catch(() => false);
+  const pi = await agent.harness.pi();
+  const due = await idleCompaction(agent, now).arm(pi, ROOT, BACKGROUND_CONTEXT);
+  if (due !== undefined) {
+    await scheduleAt(agent, due, now);
   }
-  const token = `${now}`;
-  const s = await agent.schedule(COMPACT_IDLE_SECONDS, 'compactIdle', { token });
-  await storage.put(KEY, { schedule: s.id, token, set: new Date(now).toISOString() });
 }
 
 /**
- * Schedule callback: the thread's turn ended COMPACT_IDLE_SECONDS ago. Compacts once, when the
- * agent still compacts (`compacting`), nothing waits for it, and its context holds
- * COMPACT_MIN_TOKENS; `{ compacted, tokens }` or `{ skipped }`.
+ * How compaction `id` ended: its outcome's status (`completed`, `failed: …`), or `running` when
+ * it took longer than COMPACT_WAIT_MS.
+ */
+async function settled(pi, id) {
+  let timer;
+  const task = await Promise.race([
+    pi.waitForTask(id, BACKGROUND_CONTEXT),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), COMPACT_WAIT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  const outcome = task && task.state && task.state.outcome;
+  if (!outcome) {
+    return 'running';
+  }
+  const error = outcome.error && String(outcome.error.message || outcome.error).slice(0, 200);
+  return error ? `${outcome.status}: ${error}` : outcome.status;
+}
+
+/**
+ * Schedule callback: the thread's conversation has been quiet for COMPACT_IDLE_SECONDS, or should
+ * have been. Compacts once per quiet stretch, when the agent still compacts (`compacting`),
+ * nothing waits for it, and its context holds COMPACT_MIN_TOKENS, and waits for the summary a
+ * while: `{ compacted, tokens }`, or `{ skipped }`. Early (a message since), it waits again.
  */
 export async function compactIdle(agent, payload, now = Date.now()) {
   const { storage } = agent.ctx;
@@ -112,15 +162,28 @@ export async function compactIdle(agent, payload, now = Date.now()) {
   if (!compacting(agent.name, agent.env, now) || modelProblem(agent.env)) {
     return { skipped: 'off' };
   }
-  // Work waiting, or running: its turn's end waits again.
-  const pending = await agent.harness.pending();
+  // The thread's work waiting, or running (also parked on a tool): its turn's end arms it again.
+  // Not another session's (a seed's), whose end may come before that work has settled.
+  const pending = await agent.harness.pending({ session: ROOT_SESSION });
   if (pending.some((p) => p.status !== 'parked')) {
     return { skipped: 'busy' };
   }
-  const tokens = contextTokens(await agent.harness.messages());
-  if (tokens < COMPACT_MIN_TOKENS) {
-    return { skipped: 'small', tokens };
+  const pi = await agent.harness.pi();
+  let outcome;
+  const fired = await idleCompaction(agent, now, (o) => {
+    outcome = o;
+  }).fire(pi, ROOT, BACKGROUND_CONTEXT);
+  if (fired.status === 'early') {
+    await scheduleAt(agent, fired.due, now);
+    return { skipped: 'early', due: new Date(fired.due).toISOString() };
   }
-  const outcome = await agent.compactRoot(COMPACT_INSTRUCTIONS);
-  return { compacted: outcome, tokens };
+  if (!outcome) {
+    // `stopped`: no conversation; else this quiet stretch was compacted, or skipped, before.
+    return { skipped: fired.status === 'stopped' ? 'stopped' : 'again' };
+  }
+  if (outcome.status === 'skipped') {
+    const { reason, tokens } = outcome;
+    return { skipped: SKIPPED[reason], ...(reason === 'small' ? { tokens } : {}) };
+  }
+  return { compacted: await settled(pi, outcome.taskId), tokens: outcome.tokens };
 }

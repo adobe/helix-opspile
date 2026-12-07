@@ -812,6 +812,8 @@ export async function consume(batch, baseEnv, meter = null) {
       } else if (body.refile) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await refile(env, body.refile) };
+        // Done, its lease handed over, but D1 turned it away: the rest of the batch waits too.
+        shed = shed || Boolean(r.overloaded);
       } else if (body.files) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await copyThreadFiles(env, body.files) };

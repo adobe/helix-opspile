@@ -328,6 +328,28 @@ export const SERVICES = [
       },
     ],
   },
+  {
+    id: 'clickhouse',
+    name: 'ClickHouse Cloud',
+    about: 'The agents\' memory: what ClickHouse Cloud bills the organization\'s services a day',
+    url: 'https://clickhouse.com/pricing',
+    // Billed, not counted: the API's ClickHouse Credits (CHC), a dollar each at its list prices
+    // (src/cogs/clickhousecloud.js).
+    metrics: [
+      {
+        id: 'compute', label: 'Compute', unit: 'CHC', per: 1, usd: 1,
+      },
+      {
+        id: 'storage', label: 'Storage', unit: 'CHC', per: 1, usd: 1,
+      },
+      {
+        id: 'backup', label: 'Backups', unit: 'CHC', per: 1, usd: 1,
+      },
+      {
+        id: 'other', label: 'Data transfer and the rest', unit: 'CHC', per: 1, usd: 1,
+      },
+    ],
+  },
 ];
 
 /** What is counted but not priced: how many messages and threads there were. */

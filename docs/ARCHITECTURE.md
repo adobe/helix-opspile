@@ -3258,8 +3258,9 @@ pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole hist
 after an idle hour writes all of it to the prompt cache again. The **compaction experiment** (from
 2026-11-18 15:00 to 2026-12-02 15:00 UTC, not pinned, so the threads that started before it take
 part) has half the threads compact once they have been idle for 65 minutes, just past the one-hour
-cache (`src/agent/idlecompact.js`): every turn that ends arms a schedule, and when it fires with no
-turn since, nothing pending and a context of at least 100k tokens (the latest request's), pi-durable's
+cache (`src/agent/idlecompact.js`): every turn that ends arms a schedule, 65 minutes after the
+thread's newest model message, and when it fires with no message since, nothing of the thread's
+pending and a context of at least 100k tokens (the latest request's), pi-durable's
 manual compaction summarizes the older entries and keeps the latest ~20k tokens as they are, with
 instructions for a support thread (what was asked, promised and posted, the draft, the knowledge
 written, the people, ids and URLs exactly). The agent reads the messages again with `read_thread`
@@ -3269,7 +3270,11 @@ the entries before it stay in the object's SQLite. A turn whose input the summar
 reset: the turn kept for the thread stays. It came out −41% per accepted draft (95% −70% to
 +23%), −49% on Opus threads and −5% on Sonnet ones, with 36% fewer prompt tokens and the same
 acceptance, so since it ended every thread agent compacts when idle (`compacting`); knowledge-base
-agents never do.
+agents never do. The mechanics are `compactOnIdle` of
+[@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras), shared with
+slicc-agent, which the agent's schedule drives (its `arm` and `fire`): it measures the quiet from the
+newest model message, and claims a quiet stretch in pi's commit before it compacts. Which agents,
+when, how large and what the summary keeps stay opspile's.
 
 **Playbooks.** The agents' prompt lists only each knowledge base's top-level `index.md`, so a
 playbook (`playbooks/`, "Layout") is found only by an agent that opens the directory's index. The
@@ -4509,8 +4514,12 @@ parks (pi-durable's `sleep`) four seconds at a time and reads the Slack thread a
 again on each wake (`conversations.replies`), with what it saw in its checkpoint. An LLM bot
 answers within a second or two with a placeholder that it edits into its answer later, so a
 reply posted within five seconds of the question and not edited counts only once edited or
-followed by another; the answer is the bot's replies once they have not changed for ten seconds
-(`settle`). When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
+followed by another. Another posts a status line instead, which it changes every few seconds
+while it works ("I am checking Jira.") and pauses for longer now and then, until it deletes it and
+posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `changesSeen`) and
+600 characters or less (`STATUS_MAX`) counts no more than a placeholder, however long it stays
+unchanged. The answer is the bot's replies once they have not changed for ten seconds
+(`settle`); a short answer the tool saw change twice is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
 there is, or that the bot did not answer, and `read_bot_conversation` reads it later: without an
 argument its latest conversations, with one every message of it. What the bot or anyone else in
 the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
@@ -4591,6 +4600,17 @@ and written as `d1` rows: the account's Zero Trust seats (users with `access_sea
 `gateway_seat`), one `seats` each, every one at $7 (the Free plan's 50 are not taken off: past
 them, Pay-as-you-go bills every seat). A holder whose email is a person on ops teams is those teams', split evenly; anyone else's seat is
 shared. The emails stay in the run. A failed read writes nothing, and the next run tries again.
+
+**ClickHouse Cloud's bill** (src/cogs/clickhousecloud.js, with an API key of the organization:
+`CLICKHOUSE_CLOUD_ORG`, `CLICKHOUSE_CLOUD_KEY_ID`, `CLICKHOUSE_CLOUD_KEY_SECRET`), every run,
+written as `d1` rows of service `clickhouse`: what opspile's services in the organization (the
+agents' memory; `CLICKHOUSE_CLOUD_SERVICES`, their compute and their warehouses' storage and
+backups, where the organization holds others' too) cost each day, as the billing API says (`usageCost`), in ClickHouse Credits, a dollar each
+at its list prices, by service (`detail`, its name) and part (compute, storage, backups, and the
+rest of the day's total). Shared: the dashboard spreads it by messages. A day's records change
+until ClickHouse Cloud locks them, so every run reads the last 31 days in one request and writes the
+days whose rows changed; the hours of the last week get a day's cost spread evenly over its hours
+(today's over those it has had), for the chart. A failed read writes nothing.
 
 **The rollup.** The cron rolls up today and yesterday every run, and up to three of the last 30 days
 that have no rows of a source yet (backfilling what Cloudflare's analytics and D1 still have; the

@@ -20,6 +20,14 @@
      Send     `enqueueMoves`: the `refile` job, with those threads and their folders
    in the order Write, Plan, Read, Send for a rule change (Plan, Write, … without FixPlan) and
    Plan, Read, Send, Write for a rename, whose job waits 30 seconds (CHANGE_DELAY_SECONDS).
+   A rule change can fail once its rules are saved ("change" in Failing: ChangeFail), at Plan, Read
+   or Send (D1 overloaded, the queue refusing the send): nothing is queued, and the page says so.
+   The next change, the same saved again or any other, plans every channel the rules file
+   elsewhere than its rows (FixReplan), so it queues those moves too. A plan of only the channels
+   a change files elsewhere than the rules before it (`since`, read before its Write) finds
+   nothing to move when the same change is saved again, and the channel stays where it was
+   (RefileBrokenReplan). A rename that fails is retried by the channel's next message
+   (`getChannel`), and is left out.
 
    A message (`processKey` in src/normalizer.js) is:
      Classify `classify(cache.rules, channel)`: where the rules say now, or said when its batch
@@ -38,8 +46,9 @@
    send the queue refuses (the check's or the spare one: thrown, and delivered again).
 
    A `refile` job (`refile`, `refileLeased`) is:
-     Lease    UPDATE channels SET refile_by … WHERE the lease is free or ran out; else the job
-              goes back to the queue (30 s), as many times as it takes
+     Lease    UPDATE channels SET refile_by … WHERE the lease is free or ran out, or (FixHandover)
+              is the one handed to this job (`lease`, its token); else the job goes back to the
+              queue (30 s), without a token, as many times as it takes
      Rules    SELECT the channel's row, `loadRules`: `cls`
      Rows     SELECT the channel's threads: each one's folder (`pathOf`)
      then for each thread of the job, in order:
@@ -57,13 +66,20 @@
               no row's path)
      Recheck  (FixRecheck) the channel's row and the rules again: where they file it elsewhere
               than `cls` now, every thread of the job is left for another job, from `cls`
-     Release  UPDATE channels SET refile_by = NULL WHERE refile_by = this job's
-     Left     the threads it did not get to, a job of their own
+     Release  UPDATE channels SET refile_by = NULL WHERE refile_by = this job's; with FixHandover,
+              where D1 turns that away (ReleaseFail), the lease goes with the job of Left
+     Left     the threads it did not get to, a job of their own (FixHandover: with the lease,
+              where it has it still, even with no thread: that job takes it and gives it back)
    A job can fail at every step after Lease, MaxFail times in all with the messages: thrown (the
    lease is given back; FixThrown: what it left, and the new folder of the thread it was moving, go
    to a job of their own first) or the isolate gone (the lease stays until it runs out): with "job"
    in Die, also while it moves a folder, some of its files moved, or once it gave the lease back,
    before it queued what it left (or the queue refusing that send, which throws: the same).
+   D1 that turns a step away when overloaded turns the release after it away too, often: without
+   FixHandover, the lease stays until it runs out, and every job of the channel waits 15 minutes
+   for it (RefileBrokenHandover: a job's retry, and those of the next changes, wait on a lease no
+   job holds). With it, the job again goes to the queue with the lease (`handOver`), and takes it;
+   the queue refusing that send rethrows the step's error: a death, the lease runs out.
    The queue delivers the same job again, as it was queued. Five retries before `dead_jobs` are
    more than MaxFail: no job dies here (a dead one is lost: STATE-MACHINES.md, "Job pipeline").
 
@@ -73,7 +89,8 @@
    indexed. A rule change's statements follow one another within milliseconds: a message does not
    go from Classify to Index between two of them. A rule change's job waits for nothing, and a batch
    that loaded the rules before the change was saved files its messages with them for as long as
-   the batch runs: seconds, longer than a job.
+   the batch runs: seconds, longer than a job. A lease handed over may run out too (the queue
+   slower than 15 minutes): its job then waits as any other.
 
    A check that fails (CheckFail) is modelled: with FixSpare it queues the thread from both folders.
    Without FixRecord, a message's retry after its isolate went away finds its own row and cannot
@@ -82,32 +99,45 @@
    and (for a thread that had a row) FixStale are kept by refile_from too, at these bounds: the code
    keeps all three, and their Broken configurations leave FixRecord out, as before it.
    Left out: a channel D1 does not know (the model's is always known), whose job moves nothing and
-   takes the folders it names out of refile_from (`forget`; test/refile.test.js); a file put in
+   takes the folders it names out of refile_from (`forget`; test/refile.test.js); a job with no
+   thread (a lease handed over with nothing left), which the code gives back without reading
+   (here: Rules, Rows and Recheck read, and move nothing); a release D1 made but did not answer
+   (the lease is free, and the job handed it is a job as any); a file put in
    the new folder and not yet deleted from the old one when the isolate goes away (in both: it
    hides nothing); a message or job the queue gives up on (`dead_jobs`); and the cron, which reads
    no refile_from.
 
+   The changes come one after the other. Scenario "other" is a rule change, then one that files the
+   channel where the first did (the same saved again, or a change of another channel): it plans the
+   channel again where the first change's job has not moved it yet, or where the first change
+   failed ("change").
+
    Bounds: two threads, three folders, two changes, one message, and one failure or one budget
    cut. `Failing` says which failures a configuration has: the check's reads ("check"), a message
    that fails after File or dies before its check ("message"), a message delivered again once done
-   ("again"), or a job that throws or dies ("job"). npm test has each kind in a configuration of
-   its own (under 4 s each alone, with everything on: Die = both, FixRecord), so the cap of 15 s
-   holds on CI:
+   ("again"), a job that throws or dies ("job"), or a rule change that fails once it is saved
+   ("change"). npm test has each kind in a configuration of its own (under 4 s each alone, with
+   everything on: Die = both, FixRecord), so the cap of 15 s holds on CI:
      Refile.cfg        undo, a budget cut                                     97,679 states
      RefileNew.cfg     undo, a new thread, a cut                             123,992
      RefileCheck.cfg   undo, "check", "message" (and its death)               56,046
-     RefileDie.cfg     undo, "job" (and its death)                           146,721
-     RefileFail.cfg    rename, "check", "message", "job" (and their deaths)  134,749
+     RefileDie.cfg     undo, "job" (and its death)                           177,241
+     RefileOther.cfg   other, "change", "job" (and its death)                 61,247
+     RefileFail.cfg    rename, "check", "message", "job" (and their deaths)  160,069
      RefileAgain.cfg   rename, "again"                                       215,987
-   RefileBrokenRecord and RefileBrokenRecordJob are RefileCheck and RefileDie without FixRecord.
+   RefileBrokenRecord and RefileBrokenRecordJob are RefileCheck and RefileDie without FixRecord;
+   RefileBrokenHandover is RefileDie without FixHandover; RefileBrokenReplan is RefileOther with
+   "change" alone, without FixReplan.
    Every failure at once, and bigger bounds, are checked by hand: from a copy of RefileCheck.cfg
-   with Failing = {"check", "message", "again", "job"} and Die = {"message", "job"}, for each
-   Scenario ("undo", "rules", "rename"),
-     Messages "old" or "new", MaxFail = 1, MaxCuts = 1      1.6 to 10.5 million states
-     Messages "both", MaxFail = 1, MaxCuts = 0              35.7 to 133.7 million
-     Messages "both", MaxFail = 0, MaxCuts = 1              7.7 to 28.7 million
+   with Failing = {"check", "message", "again", "job", "change"} and Die = {"message", "job"}, for
+   each Scenario ("undo", "rules", "rename", "other"),
+     Messages "old" or "new", MaxFail = 1, MaxCuts = 1      0.5 to 10.8 million states
+     Messages "both", MaxFail = 1, MaxCuts = 0              8.7 to 138.8 million
+     Messages "both", MaxFail = 0, MaxCuts = 1              2.0 to 28.7 million
+   and, for a job that dies once its release failed (two failures: FixHandover), with Failing = Die
+   = {"job"}, MaxCuts = 0, MaxFail = 2, Messages "old" and "both"    0.2 to 339.7 million
    each with `npx everystate -workers auto -config <that copy> docs/models/Refile.tla` (seconds
-   to a few minutes each), all of them ok.
+   to six minutes each, and 21 GB for the largest), all of them ok.
 
    Promises, once no change, message or job is running or queued:
      Filed     every thread's row is where the channel is filed now (`want`)
@@ -117,6 +147,9 @@
      Cleared   no thread's refile_from names a folder (else each of its messages queues a job)
    and at every moment:
      OneMover  one job at a time moves the channel
+     Unblocked a held lease is its running job's, or handed to a job queued (or about to be), or
+               its job's isolate went away (it runs out then): no job waits on a lease that a
+               job's error left behind
 
    Code (compared with this model; `npm run models -- --stamp Refile` after comparing again):
      src/refile.js plan cb6e394e
@@ -126,7 +159,7 @@
      src/refile.js moveFolder b91e79c2
      src/refile.js classified c62b7726
      src/refile.js refileLeased 8c6c486a
-     src/refile.js refile b817cfbf
+     src/refile.js refile b2cc36fa
      src/admin.js applyRules a89b20b0
      src/lookup.js getChannel 61132b7b
      src/threads.js indexMessage 8791ae17
@@ -152,7 +185,9 @@ CONSTANTS Scenario,    \* which changes, below
           FixSpare,    \* a check that fails queues its thread's move all the same
           Failing,     \* who may fail: "message", "job" (a config each keeps npm test quick)
           Die,         \* who may die (not throw) at any step: "message", "job"
-          FixRecord    \* threads.refile_from: the folders a thread's files may be in but its row's
+          FixRecord,   \* threads.refile_from: the folders a thread's files may be in but its row's
+          FixHandover, \* a lease D1 does not take back goes to the job after (`lease`, a token)
+          FixReplan    \* a rule change plans every channel filed otherwise, not only those it moves
 
 NONE == -1
 Threads == {1, 2}
@@ -160,6 +195,7 @@ Threads == {1, 2}
 ChangeTo == CASE Scenario = "undo" -> <<1, 0>>        \* a rule change, and one that takes it back
               [] Scenario = "rules" -> <<1, 2>>       \* two rule changes
               [] Scenario = "rename" -> <<1, 0>>      \* a rename, and a rule change
+              [] Scenario = "other" -> <<1, 1>>       \* a rule change, and one of another channel
 ChangeKind == CASE Scenario = "rename" -> <<"rename", "rule">>
                 [] OTHER -> <<"rule", "rule">>
 Folders == {0, 1, 2}
@@ -175,18 +211,22 @@ Jobs == 1..(K + Cardinality(Msgs))
 Items == {0} \cup Msgs
 ItemThread(i) == IF i = 0 THEN 1 ELSE MsgThread[i]
 Running == {"rules", "rows", "begin", "move", "row", "recheck", "release"}
+\* The lease (`leaseIs`): free; its job runs ("live"); its job is over, and the job after it has its
+\* token ("handed"); its job's isolate went away, or the queue refused the job the lease went with
+\* ("gone"); its job threw and D1 did not take it back ("kept"). The last two run out (Expire).
+LeaseIs == {"free", "live", "handed", "gone", "kept"}
 NoThreads == [t \in Threads |-> {}]
 NoRows == [t \in Threads |-> NONE]
 
 VARIABLES want, row, loc,          \* the rules, the threads' rows, the files
           cpc, cdiff, csnap,       \* the changes: step, moves found, rows read
           jpc, jq, jcls, jpath, jt, jfrom, jleft, jblock,  \* the jobs
-          lease, leaseLive,        \* channels.refile_by: whose, and whether it is still running
+          lease, leaseIs,          \* channels.refile_by: whose, and what of its job (LeaseIs)
           mpc, mcls, mold, mwait,  \* the messages
           fails, cuts,
           rec, mrec, jrec          \* threads.refile_from, and what a message, a job read of it
 vars == <<want, row, loc, cpc, cdiff, csnap, jpc, jq, jcls, jpath, jt, jfrom, jleft, jblock,
-          lease, leaseLive, mpc, mcls, mold, mwait, fails, cuts, rec, mrec, jrec>>
+          lease, leaseIs, mpc, mcls, mold, mwait, fails, cuts, rec, mrec, jrec>>
 chg == <<cpc, cdiff, csnap>>
 job == <<jpc, jq, jcls, jpath, jt, jfrom, jleft, jblock, jrec>>
 msg == <<mpc, mcls, mold, mwait, mrec>>
@@ -208,7 +248,7 @@ Init == /\ want = 0
         /\ jcls = [j \in Jobs |-> NONE] /\ jpath = [j \in Jobs |-> NoRows]
         /\ jt = [j \in Jobs |-> 1] /\ jfrom = [j \in Jobs |-> {}]
         /\ jleft = [j \in Jobs |-> NoThreads] /\ jblock = [j \in Jobs |-> {}]
-        /\ lease = 0 /\ leaseLive = FALSE
+        /\ lease = 0 /\ leaseIs = "free"
         /\ mpc = [m \in Msgs |-> "idle"] /\ mcls = [m \in Msgs |-> NONE]
         /\ mold = [m \in Msgs |-> NONE] /\ mwait = [m \in Msgs |-> {}]
         /\ fails = 0 /\ cuts = 0
@@ -217,12 +257,22 @@ Init == /\ want = 0
 ---------------------------------------------------------------------------------------------
 \* Changes
 
+\* Where the rules filed the channel before change k: a rule change reads them before its Write
+\* (`since`, without FixReplan), and the changes come one after the other (a change that failed
+\* once its Write was saved: ChangeFail).
+Before(k) == IF k = 1 THEN 0 ELSE ChangeTo[k - 1]
+
+\* A rule change plans the channel where the rules file it elsewhere than its rows; without
+\* FixReplan, only where it files it elsewhere than the rules before it (`since`), and the moves of
+\* a change that failed are not planned again. A rename, where the rules file it elsewhere than
+\* before (`was`, `now`).
 Plan(k) == /\ cpc[k] = "plan" /\ Turn(k)
            /\ cdiff' = [cdiff EXCEPT ![k] =
-                /\ (ChangeKind[k] = "rule" \/ want # ChangeTo[k])
+                /\ IF ChangeKind[k] = "rule" THEN FixReplan \/ Before(k) # ChangeTo[k]
+                                             ELSE want # ChangeTo[k]
                 /\ \E t \in Threads : row[t] # NONE /\ row[t] # ChangeTo[k]]
            /\ cpc' = [cpc EXCEPT ![k] = After(k, "plan")]
-           /\ UNCHANGED <<want, row, loc, csnap, job, lease, leaseLive, msg, fails, cuts, rec>>
+           /\ UNCHANGED <<want, row, loc, csnap, job, lease, leaseIs, msg, fails, cuts, rec>>
 
 \* With Timing, a rename's job (30 s later) waits for the messages that read the row before this.
 Write(k) == /\ cpc[k] = "write" /\ Turn(k)
@@ -232,13 +282,13 @@ Write(k) == /\ cpc[k] = "write" /\ Turn(k)
                            ELSE jblock
             /\ cpc' = [cpc EXCEPT ![k] = After(k, "write")]
             /\ UNCHANGED <<row, loc, cdiff, csnap, jpc, jq, jcls, jpath, jt, jfrom, jleft, jrec,
-                           lease, leaseLive, msg, fails, cuts, rec>>
+                           lease, leaseIs, msg, fails, cuts, rec>>
 
 Read(k) == /\ cpc[k] = "read"
            /\ csnap' = [csnap EXCEPT ![k] =
                 [t \in Threads |-> IF cdiff[k] /\ row[t] # NONE THEN {row[t]} ELSE {}]]
            /\ cpc' = [cpc EXCEPT ![k] = After(k, "read")]
-           /\ UNCHANGED <<want, row, loc, cdiff, job, lease, leaseLive, msg, fails, cuts, rec>>
+           /\ UNCHANGED <<want, row, loc, cdiff, job, lease, leaseIs, msg, fails, cuts, rec>>
 
 Send(k) == /\ cpc[k] = "send"
            /\ IF csnap[k] # NoThreads
@@ -248,7 +298,21 @@ Send(k) == /\ cpc[k] = "send"
            /\ cpc' = [cpc EXCEPT ![k] = After(k, "send")]
            /\ cdiff' = [cdiff EXCEPT ![k] = FALSE] /\ csnap' = [csnap EXCEPT ![k] = NoThreads]
            /\ UNCHANGED <<want, row, loc, jcls, jpath, jt, jfrom, jleft, jblock, jrec, lease,
-                          leaseLive, msg, fails, cuts, rec>>
+                          leaseIs, msg, fails, cuts, rec>>
+
+\* A rule change that fails once its rules are saved ("change" in Failing): its plan's reads, the
+\* threads' read or the queue refusing its send. Nothing is queued, and the page says it failed:
+\* the next change (the same saved again, or another) is the one to queue its moves. The last change
+\* does not fail: no change comes after it here.
+Saved(k) == LET o == Order(k)
+                w == CHOOSE i \in 1..4 : o[i] = "write" IN {o[i] : i \in (w + 1)..4}
+ChangeFail(k) == /\ k < K /\ ChangeKind[k] = "rule" /\ "change" \in Failing
+                 /\ cpc[k] \in Saved(k) /\ fails < MaxFail
+                 /\ fails' = fails + 1
+                 /\ cpc' = [cpc EXCEPT ![k] = "done"]
+                 /\ cdiff' = [cdiff EXCEPT ![k] = FALSE]
+                 /\ csnap' = [csnap EXCEPT ![k] = NoThreads]
+                 /\ UNCHANGED <<want, row, loc, job, lease, leaseIs, msg, cuts, rec>>
 
 ---------------------------------------------------------------------------------------------
 \* Messages
@@ -266,13 +330,13 @@ Classify(m) == /\ mpc[m] = "idle"
                /\ mcls' = [mcls EXCEPT ![m] = want]
                /\ mwait' = [mwait EXCEPT ![m] = {k \in 1..K : Gap(k)}]
                /\ mpc' = [mpc EXCEPT ![m] = "file"]
-               /\ UNCHANGED <<want, row, loc, chg, job, lease, leaseLive, mold, mrec, fails, cuts,
+               /\ UNCHANGED <<want, row, loc, chg, job, lease, leaseIs, mold, mrec, fails, cuts,
                               rec>>
 
 File(m) == /\ mpc[m] = "file"
            /\ loc' = [loc EXCEPT ![m] = @ \cup {mcls[m]}]
            /\ mpc' = [mpc EXCEPT ![m] = "index"]
-           /\ UNCHANGED <<want, row, chg, job, lease, leaseLive, mcls, mold, mwait, mrec, fails,
+           /\ UNCHANGED <<want, row, chg, job, lease, leaseIs, mcls, mold, mwait, mrec, fails,
                           cuts, rec>>
 
 \* One batch: the thread's row as it was (path, refile_from), and the upsert, which with FixRecord
@@ -286,7 +350,7 @@ Index(m) == /\ mpc[m] = "index"
                  /\ rec' = IF FixRecord /\ row[t] # NONE /\ row[t] # mcls[m]
                              THEN [rec EXCEPT ![t] = @ \cup {row[t]}] ELSE rec
             /\ mpc' = [mpc EXCEPT ![m] = IF FixMoved \/ FixStale THEN "check" ELSE "done"]
-            /\ UNCHANGED <<want, loc, chg, job, lease, leaseLive, mcls, mwait, fails, cuts>>
+            /\ UNCHANGED <<want, loc, chg, job, lease, leaseIs, mcls, mwait, fails, cuts>>
 
 \* What a message's check queues its thread from: its folder, the one its row named before where
 \* that was another (FixMoved), and those refile_from named.
@@ -307,7 +371,7 @@ Check(m) == /\ mpc[m] = "check"
             /\ mpc' = [mpc EXCEPT ![m] = "done"]
             /\ MsgReset(m)
             /\ UNCHANGED <<want, row, loc, chg, jcls, jpath, jt, jfrom, jleft, jblock, jrec, lease,
-                           leaseLive, fails, cuts, rec>>
+                           leaseIs, fails, cuts, rec>>
 
 \* The check's reads failed (D1 overloaded, or anything else). With FixSpare its thread is queued
 \* all the same, from both folders (and refile_from's), and the message is done (logged); without,
@@ -327,7 +391,7 @@ CheckFail(m) == /\ mpc[m] = "check" /\ fails < MaxFail /\ "check" \in Failing
                           /\ UNCHANGED <<jpc, jq>>
                 /\ MsgReset(m)
                 /\ UNCHANGED <<want, row, loc, chg, jcls, jpath, jt, jfrom, jleft, jblock, jrec,
-                               lease, leaseLive, cuts, rec>>
+                               lease, leaseIs, cuts, rec>>
 
 \* Failed after its file was written ("message" in Failing), or delivered again once done
 \* ("again"); with "message" in Die, its isolate gone before its check queued the job, or the queue
@@ -339,7 +403,7 @@ MsgFail(m) == /\ \/ /\ "message" \in Failing
               /\ fails' = fails + 1
               /\ mpc' = [mpc EXCEPT ![m] = "idle"]
               /\ MsgReset(m)
-              /\ UNCHANGED <<want, row, loc, chg, job, lease, leaseLive, cuts, rec>>
+              /\ UNCHANGED <<want, row, loc, chg, job, lease, leaseIs, cuts, rec>>
 
 ---------------------------------------------------------------------------------------------
 \* `refile` jobs
@@ -354,10 +418,13 @@ Ready(j) == /\ jpc[j] = "queued"
             /\ (Timing /\ j <= K) => (/\ cpc[j] = "done"
                                      /\ \A m \in jblock[j] : mpc[m] \notin {"file", "index"})
 
+\* UPDATE channels SET refile_by WHERE it is free, ran out, or (FixHandover) is the token the job
+\* was handed: a job that finds it taken waits (30 s) and tries again.
 Lease(j) == /\ Ready(j)
-            /\ UseLease => lease = 0
+            /\ UseLease => \/ lease = 0
+                           \/ FixHandover /\ lease = j /\ leaseIs = "handed"
             /\ lease' = IF UseLease THEN j ELSE lease
-            /\ leaseLive' = IF UseLease THEN TRUE ELSE leaseLive
+            /\ leaseIs' = IF UseLease THEN "live" ELSE leaseIs
             /\ jpc' = [jpc EXCEPT ![j] = "rules"]
             /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jpath, jt, jfrom, jleft, jblock, jrec,
                            msg, fails, cuts, rec>>
@@ -366,7 +433,7 @@ Rules(j) == /\ jpc[j] = "rules"
             /\ jcls' = [jcls EXCEPT ![j] = want]
             /\ jpc' = [jpc EXCEPT ![j] = "rows"]
             /\ UNCHANGED <<want, row, loc, chg, jq, jpath, jt, jfrom, jleft, jblock, jrec, lease,
-                           leaseLive, msg, fails, cuts, rec>>
+                           leaseIs, msg, fails, cuts, rec>>
 
 \* SELECT the channel's threads: each one's path, and (FixRecord) its refile_from. (Kept of the
 \* job's threads only: it looks at no other.)
@@ -376,7 +443,7 @@ Rows(j) == /\ jpc[j] = "rows"
                                              IF FixRecord /\ jq[j][t] # {} THEN rec[t] ELSE {}]]
            /\ jt' = [jt EXCEPT ![j] = NextT(j, 1)]
            /\ jpc' = [jpc EXCEPT ![j] = IF NextT(j, 1) = 3 THEN Done ELSE "begin"]
-           /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jfrom, jleft, jblock, lease, leaseLive,
+           /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jfrom, jleft, jblock, lease, leaseIs,
                           msg, fails, cuts, rec>>
 
 \* Thread t and the threads after it are left for another job, t with folders `rest`.
@@ -403,7 +470,7 @@ Begin(j) == /\ jpc[j] = "begin"
                      /\ jpc' = [jpc EXCEPT ![j] = Done]
                      /\ UNCHANGED <<jfrom, rec>>
             /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jpath, jt, jblock, jrec, lease,
-                           leaseLive, msg, fails>>
+                           leaseIs, msg, fails>>
 
 \* UPDATE threads SET org, team, kind, path WHERE thread = ?: nothing for a thread with no row.
 \* With FixRecord, refile_from loses the folders it moved, and the one it moved them to.
@@ -416,7 +483,7 @@ RowUpdate(j) == /\ jpc[j] = "row"
                      /\ jpc' = [jpc EXCEPT ![j] = NextStep(j, t)]
                      /\ jt' = [jt EXCEPT ![j] = NextT(j, t + 1)]
                 /\ UNCHANGED <<want, loc, chg, jq, jcls, jpath, jfrom, jleft, jblock, jrec, lease,
-                               leaseLive, msg, fails, cuts>>
+                               leaseIs, msg, fails, cuts>>
 
 \* `moveFolder` of folder f: every file of the thread there, to the same name below `cls`.
 Move(j) == /\ jpc[j] = "move"
@@ -439,7 +506,7 @@ Move(j) == /\ jpc[j] = "move"
                                    LeaveFrom(j, t, jfrom[j] \cup (IF FixLeftTo THEN {to} ELSE {}))]
                     /\ jpc' = [jpc EXCEPT ![j] = Done]
                     /\ UNCHANGED <<jfrom, jt>>
-           /\ UNCHANGED <<want, row, chg, jq, jcls, jpath, jblock, jrec, lease, leaseLive, msg,
+           /\ UNCHANGED <<want, row, chg, jq, jcls, jpath, jblock, jrec, lease, leaseIs, msg,
                           fails, rec>>
 
 \* The channel's row and the rules again: where they file it elsewhere than `cls` now, every
@@ -450,11 +517,11 @@ Recheck(j) == /\ jpc[j] = "recheck"
                                  IF jq[j][t] = {} THEN {} ELSE jleft[j][t] \cup {jcls[j]}]]
               /\ jpc' = [jpc EXCEPT ![j] = "release"]
               /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jpath, jt, jfrom, jblock, jrec, lease,
-                             leaseLive, msg, fails, cuts, rec>>
+                             leaseIs, msg, fails, cuts, rec>>
 
 Release(j) == /\ jpc[j] = "release"
               /\ lease' = IF lease = j THEN 0 ELSE lease
-              /\ leaseLive' = IF lease = j THEN FALSE ELSE leaseLive
+              /\ leaseIs' = IF lease = j THEN "free" ELSE leaseIs
               /\ jpc' = [jpc EXCEPT ![j] = "left"]
               /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jpath, jt, jfrom, jleft, jblock, jrec,
                              msg, fails, cuts, rec>>
@@ -466,23 +533,35 @@ JobReset(j) == /\ jleft' = [jleft EXCEPT ![j] = NoThreads]
                /\ jt' = [jt EXCEPT ![j] = 1] /\ jfrom' = [jfrom EXCEPT ![j] = {}]
                /\ jrec' = [jrec EXCEPT ![j] = NoThreads]
 
+\* With the lease handed over (ReleaseFail), the job of what it left is sent even with nothing in
+\* it: that job takes the lease, and gives it back.
 Left(j) == /\ jpc[j] = "left"
-           /\ IF jleft[j] # NoThreads
+           /\ IF jleft[j] # NoThreads \/ (lease = j /\ leaseIs = "handed")
                 THEN /\ jpc' = [jpc EXCEPT ![j] = "queued"]
                      /\ jq' = [jq EXCEPT ![j] = jleft[j]]
                 ELSE /\ jpc' = [jpc EXCEPT ![j] = "done"]
                      /\ UNCHANGED jq
            /\ JobReset(j)
-           /\ UNCHANGED <<want, row, loc, chg, lease, leaseLive, msg, fails, cuts, rec>>
+           /\ UNCHANGED <<want, row, loc, chg, lease, leaseIs, msg, fails, cuts, rec>>
 
-\* A step failed: thrown, and the lease given back (`refile`), unless that was the statement that
-\* failed. With FixThrown, what it left and the new folder of the thread it was moving went to a
-\* job of their own first (here: merged into the job delivered again). The queue delivers the same
-\* job again.
+\* A step failed: thrown, and the lease given back (`refile`): unless D1 turns that statement away
+\* too (overloaded, as it did the step), or it was the statement that failed (without FixHandover:
+\* with it, that is ReleaseFail). Then, with FixHandover, the job again goes to the queue with the
+\* lease (`handOver`), and this one is done; the queue refusing that send is a death ("job" in Die):
+\* the lease runs out. Without, it stays until it runs out all the same ("kept"), and every job of
+\* the channel waits: 15 minutes. With FixThrown, what it left and the new folder of the thread it
+\* was moving went to a job of their own first (here: merged into the job delivered again). The
+\* queue delivers the same job again.
 JobThrow(j) == /\ jpc[j] \in Running /\ fails < MaxFail /\ "job" \in Failing
+               /\ ~(FixHandover /\ jpc[j] = "release")
                /\ fails' = fails + 1
-               /\ lease' = IF jpc[j] # "release" /\ lease = j THEN 0 ELSE lease
-               /\ leaseLive' = IF lease = j THEN FALSE ELSE leaseLive
+               /\ IF lease # j THEN UNCHANGED <<lease, leaseIs>>
+                  ELSE \/ /\ jpc[j] # "release"
+                          /\ lease' = 0 /\ leaseIs' = "free"
+                       \/ /\ UNCHANGED lease
+                          /\ leaseIs' \in
+                               IF ~FixHandover THEN {"kept"}
+                               ELSE {"handed"} \cup (IF "job" \in Die THEN {"gone"} ELSE {})
                /\ jq' = IF ~FixThrown THEN jq
                          ELSE [jq EXCEPT ![j] = [t \in Threads |-> jq[j][t] \cup jleft[j][t]
                                 \cup (IF jpc[j] \in {"move", "row"} /\ t = jt[j]
@@ -490,6 +569,18 @@ JobThrow(j) == /\ jpc[j] \in Running /\ fails < MaxFail /\ "job" \in Failing
                /\ jpc' = [jpc EXCEPT ![j] = "queued"]
                /\ JobReset(j)
                /\ UNCHANGED <<want, row, loc, chg, msg, cuts, rec>>
+
+\* (FixHandover) Done, but D1 turned the release away: the job of what it left (Left) goes with the
+\* lease, even with nothing in it, and takes it at once. The queue refusing that send, or the
+\* isolate gone before it, is a death (JobDie, at "release" or "left"): the lease runs out, and
+\* the job is delivered again as it was queued.
+ReleaseFail(j) == /\ FixHandover /\ jpc[j] = "release" /\ lease = j
+                  /\ fails < MaxFail /\ "job" \in Failing
+                  /\ fails' = fails + 1
+                  /\ leaseIs' = "handed"
+                  /\ jpc' = [jpc EXCEPT ![j] = "left"]
+                  /\ UNCHANGED <<want, row, loc, chg, jq, jcls, jpath, jt, jfrom, jleft, jblock,
+                                 jrec, lease, msg, cuts, rec>>
 
 \* The isolate gone: the lease stays until it runs out, and the queue delivers the job again as it
 \* was queued. Without "job" in Die, only where it is not moving a thread and holds nothing it left
@@ -508,23 +599,23 @@ JobDie(j) == /\ fails < MaxFail /\ "job" \in Failing
                         loc' = [i \in Items |-> IF i \in moved /\ f \in loc[i]
                                                   THEN (loc[i] \ {f}) \cup {jcls[j]} ELSE loc[i]]
              /\ fails' = fails + 1
-             /\ leaseLive' = IF lease = j THEN FALSE ELSE leaseLive
+             /\ leaseIs' = IF lease = j THEN "gone" ELSE leaseIs
              /\ jpc' = [jpc EXCEPT ![j] = "queued"]
              /\ JobReset(j)
              /\ UNCHANGED <<want, row, chg, jq, lease, msg, cuts, rec>>
 
-\* The lease ran out (15 minutes). With Timing, only that of a job that is gone.
+\* The lease ran out (15 minutes). With Timing, only that of a job that no longer runs.
 Expire == /\ lease # 0
-          /\ Timing => ~leaseLive
-          /\ lease' = 0 /\ leaseLive' = FALSE
+          /\ Timing => leaseIs # "live"
+          /\ lease' = 0 /\ leaseIs' = "free"
           /\ UNCHANGED <<want, row, loc, chg, job, msg, fails, cuts, rec>>
 
-Next == \/ \E k \in 1..K : Plan(k) \/ Write(k) \/ Read(k) \/ Send(k)
+Next == \/ \E k \in 1..K : Plan(k) \/ Write(k) \/ Read(k) \/ Send(k) \/ ChangeFail(k)
         \/ \E m \in Msgs : \/ Classify(m) \/ File(m) \/ Index(m) \/ Check(m)
                            \/ CheckFail(m) \/ MsgFail(m)
         \/ \E j \in Jobs : \/ Lease(j) \/ Rules(j) \/ Rows(j) \/ Begin(j) \/ RowUpdate(j)
                            \/ Move(j) \/ Recheck(j) \/ Release(j) \/ Left(j) \/ JobThrow(j)
-                           \/ JobDie(j)
+                           \/ ReleaseFail(j) \/ JobDie(j)
         \/ Expire
 
 Spec == Init /\ [][Next]_vars
@@ -536,6 +627,7 @@ TypeOK == /\ want \in Folders
           /\ loc \in [Items -> SUBSET Folders]
           /\ rec \in [Threads -> SUBSET Folders]
           /\ lease \in {0} \cup Jobs /\ fails \in 0..MaxFail /\ cuts \in 0..MaxCuts
+          /\ leaseIs \in LeaseIs /\ (lease = 0) = (leaseIs = "free")
           /\ jpc \in [Jobs -> {"none", "queued", "left", "done"} \cup Running]
           /\ mpc \in [Msgs -> {"idle", "file", "index", "check", "done"}]
 
@@ -551,4 +643,12 @@ Readable == Quiet => \A i \in Items : loc[i] # {} => row[ItemThread(i)] \in loc[
 
 \* Nothing is left on record: else every message of the thread queues a job again, for good.
 Cleared == Quiet => rec = NoThreads
+
+\* The channel's other jobs wait for its lease only while the job that holds it runs, or has handed
+\* it to the job after it (which is queued, and takes it at once), or is gone (its isolate, or a
+\* send the queue refused: the lease runs out). Never 15 minutes for a job that threw.
+Unblocked == lease # 0 => CASE leaseIs = "live" -> jpc[lease] \in Running
+                            [] leaseIs = "handed" -> jpc[lease] \in {"left", "queued"}
+                            [] leaseIs = "gone" -> TRUE
+                            [] OTHER -> FALSE
 ====

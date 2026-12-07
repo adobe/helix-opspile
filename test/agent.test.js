@@ -910,6 +910,11 @@ describe('thread agents', () => {
     const top = await listFiles(e, 'kb', '');
     assert.deepEqual(top.entries.map((x) => x.path), ['a', 'b', 'c', 'z.md']);
     assert.equal(top.truncated, false);
+    // The editor's listing asks for more (src/kbadmin.js): all of it, files and folders.
+    const whole = await listFiles(e, 'kb', '', { recursive: true, limit: 2000 });
+    assert.equal(whole.entries.length, 458);
+    assert.equal(whole.entries.at(-1).path, 'a/deep/x.md');
+    assert.equal(whole.truncated, false);
   });
 
   it('read and grep repositories, and save their thread\'s draft as the agent', async () => {

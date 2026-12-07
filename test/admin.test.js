@@ -764,6 +764,48 @@ describe('admin: rules and re-filing', () => {
     assert.equal((await call(e, ADA, 'DELETE', '/api/admin/assign', { target: 'team', channelId: 'C3' })).status, 404);
   });
 
+  it('queues the moves of a change whose send failed with the same change saved again', async () => {
+    const e = env();
+    const { send } = e.NORMALIZE;
+    e.NORMALIZE.send = async () => {
+      throw new Error('queue refused');
+    };
+    const edit = {
+      id: 2, target: 'team', field: 'name', pattern: '^aem-', value: 'edge', priority: 100,
+    };
+    await assert.rejects(call(e, ADA, 'PUT', '/api/admin/rules', edit), /queue refused/);
+    // Saved all the same: the rules file both channels elsewhere than their threads now.
+    assert.deepEqual(e.DB.rows('SELECT value FROM rules WHERE id = 2'), [{ value: 'edge' }]);
+    e.NORMALIZE.send = send;
+    const r = await call(e, ADA, 'PUT', '/api/admin/rules', edit);
+    assert.deepEqual(r.body.moves.map((m) => m.channel.channelId), ['C1', 'C2']);
+    await drain(e);
+    assert.deepEqual(e.DB.rows("SELECT DISTINCT channel_id, team FROM threads WHERE channel_id != 'C3' ORDER BY channel_id"), [
+      { channel_id: 'C1', team: 'edge' },
+      { channel_id: 'C2', team: 'edge' },
+    ]);
+  });
+
+  it('lists a channel given an org, whose threads are not moved yet, as being re-filed', async () => {
+    const e = env();
+    let r = await call(e, ADA, 'POST', '/api/admin/assign', {
+      target: 'org', channelId: 'C3', source: 'slack', value: 'Initech Corp',
+    });
+    assert.deepEqual(r.body.moves.map((m) => m.channel.channelId), ['C3']);
+    r = await call(e, ADA, 'GET', '/api/admin/org?slug=_unassigned');
+    assert.deepEqual(r.body.channels.map((c) => [c.channelId, c.left && c.left.org]), [['C3', 'initech-corp']]);
+    assert.equal(r.body.suggestions.C3, undefined);
+    // Its job lost, the same assignment again ("Re-file again") queues its move again.
+    e.queued.splice(0);
+    r = await call(e, ADA, 'POST', '/api/admin/assign', {
+      target: 'org', channelId: 'C3', source: 'slack', value: 'initech-corp',
+    });
+    assert.deepEqual(r.body.moves.map((m) => m.channel.channelId), ['C3']);
+    await drain(e);
+    r = await call(e, ADA, 'GET', '/api/admin/org?slug=_unassigned');
+    assert.deepEqual(r.body.channels, []);
+  });
+
   it('hands a channel a rule files under a team back to the admin team', async () => {
     const e = env();
     const r = await call(e, ADA, 'POST', '/api/admin/assign', {

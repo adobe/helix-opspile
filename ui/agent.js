@@ -119,18 +119,38 @@ function blobText(repo, hash) {
   return Promise.resolve(blobs.get(hash));
 }
 
-/** Fetches the files of the listing not here yet, BLOB_PARALLEL batches at a time. */
+/** The most files fetched ahead at a time: a large knowledge base's are read as they show. */
+const PREFETCH_MAX = 400;
+/** The queue of the prefetch, and its lanes at work: one per knowledge base. */
+let prefetching = null;
+
+/**
+ * Fetches the files of the listing not here yet, BLOB_PARALLEL batches at a time: those the tree
+ * shows first (its open folders), then the others, PREFETCH_MAX at most. Called again (a folder
+ * opened, a new listing), it orders the queue anew, and the lanes at work go on with it.
+ */
 function prefetchFiles(repo) {
-  const queue = [...new Set((state.files || []).filter((f) => !isIcon(f.path)).map((f) => f.hash)
-    .filter((h) => h && !blobs.has(h)))];
+  const listed = (state.files || []).filter((f) => f.hash && !isIcon(f.path));
+  const open = folds();
+  const first = listed.filter((f) => isShown(f.path, open));
+  const queue = [...new Set([...first, ...listed].map((f) => f.hash))].slice(0, PREFETCH_MAX)
+    .filter((h) => !blobs.has(h));
+  if (prefetching?.repo !== repo) prefetching = { repo, queue, lanes: 0 };
+  else prefetching.queue = queue;
+  const p = prefetching;
   const next = async () => {
-    while (queue.length && state.repo === repo) {
-      const batch = queue.splice(0, BLOB_BATCH).filter((h) => !blobs.has(h));
-      // eslint-disable-next-line no-await-in-loop -- one batch after the other, per lane
-      if (batch.length) await fetchBlobs(repo, batch);
+    p.lanes += 1;
+    try {
+      while (p.queue.length && state.repo === repo && prefetching === p) {
+        const batch = p.queue.splice(0, BLOB_BATCH).filter((h) => !blobs.has(h));
+        // eslint-disable-next-line no-await-in-loop -- one batch after the other, per lane
+        if (batch.length) await fetchBlobs(repo, batch);
+      }
+    } finally {
+      p.lanes -= 1;
     }
   };
-  for (let i = 0; i < BLOB_PARALLEL; i += 1) next();
+  for (let i = p.lanes; i < BLOB_PARALLEL; i += 1) next();
 }
 
 /** A file's listing entry has a new hash and text (saved here): keep both. */
@@ -258,6 +278,9 @@ function reset(repo) {
     extraction: null,
     secretEditing: null,
     editing: null,
+    folds: null,
+    revealed: null,
+    fileFind: '',
     loads: {},
   });
 }
@@ -378,41 +401,304 @@ async function show(repo, {
 }
 
 // ---- files ------------------------------------------------------------------------------
+// The files are a tree (Spectrum 2's TreeView): a folder folds, with how many files are in it
+// and under it, its folders first, then its files. `x.md` beside folder `x/` (a vendor's page
+// beside its products, src/agent/okf.js `LAYOUT`) is that folder's row: its name opens the
+// file, its chevron folds the folder. Which folders are open is kept for the tab, per
+// knowledge base (sessionStorage); with none kept, all are open up to FOLD_OVER files, else
+// none, and a file's folders open as it opens. From FIND_FROM files on, a field filters them by
+// their path, every folder open. Arrow keys move through the rows, as a tree's.
+
+const FOLD_OVER = 40;
+const FIND_FROM = 12;
+/** How deep a row is set in, at most: deeper ones are set in as far. */
+const DEPTH_MAX = 8;
+const FOLDS_KEY = 'opspile.kb.folders:';
+
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+const baseName = (path) => path.slice(path.lastIndexOf('/') + 1);
+/** The folders `path` is in, outermost first: `a/b/c.md` is in `a` and `a/b`. */
+const ancestors = (path) => {
+  const parts = path.split('/').slice(0, -1);
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+};
+/** Every folder of the listing. */
+const allFolders = () => new Set((state.files || []).flatMap((f) => ancestors(f.path)));
+/** Whether the tree shows `path`, its folders `open`. */
+const isShown = (path, open) => ancestors(path).every((d) => open.has(d));
+/** The words of the filter, lowercase; none when it is empty. */
+const findWords = () => state.fileFind.trim().toLowerCase().split(/\s+/).filter(Boolean);
+const fileCount = (n) => `${n} file${n === 1 ? '' : 's'}`;
+
+/**
+ * The files as a tree: `{ path, name, dirs, files, page, count }`, `count` the files in it and
+ * under it, `page` the file `x.md` beside its folder `x/`.
+ */
+function fileTree(list) {
+  const root = {
+    path: '', name: '', dirs: new Map(), files: [], count: 0,
+  };
+  for (const f of list) {
+    let node = root;
+    for (const name of f.path.split('/').slice(0, -1)) {
+      node.count += 1;
+      if (!node.dirs.has(name)) {
+        node.dirs.set(name, {
+          path: node.path ? `${node.path}/${name}` : name, name, dirs: new Map(), files: [], count: 0,
+        });
+      }
+      node = node.dirs.get(name);
+    }
+    node.count += 1;
+    node.files.push(f);
+  }
+  const pages = (node) => {
+    for (const d of node.dirs.values()) {
+      const at = node.files.findIndex((f) => f.path === `${d.path}.md`);
+      if (at >= 0) [d.page] = node.files.splice(at, 1);
+      pages(d);
+    }
+  };
+  pages(root);
+  return root;
+}
+
+/**
+ * The folders open in the tree of the open knowledge base: as the tab kept them, else as new
+ * (`all`: every folder, also those a new listing adds, until one is folded).
+ */
+function folds() {
+  if (!state.files) return new Set();
+  if (state.folds?.repo !== state.repo) {
+    let kept = null;
+    try {
+      kept = JSON.parse(sessionStorage.getItem(FOLDS_KEY + state.repo));
+    } catch {
+      // None kept, or no storage: as new.
+    }
+    const all = !Array.isArray(kept) && state.files.length <= FOLD_OVER;
+    state.folds = { repo: state.repo, open: new Set(Array.isArray(kept) ? kept : []), all };
+  }
+  if (state.folds.all) for (const d of allFolders()) state.folds.open.add(d);
+  return state.folds.open;
+}
+
+function keepFolds() {
+  state.folds.all = false;
+  try {
+    sessionStorage.setItem(FOLDS_KEY + state.repo, JSON.stringify([...folds()]));
+  } catch {
+    // The tab keeps none: they are open as long as the page is.
+  }
+}
+
+/**
+ * Opens the folders of `path`, the file open, once as it opens (a link, a click, a search):
+ * and its own folder if it is a folder's page. Whether it did: its row is scrolled to then.
+ */
+function reveal(path) {
+  if (!path || state.revealed === path) return false;
+  state.revealed = path;
+  const open = folds();
+  const dirs = ancestors(path);
+  const own = path.replace(/\.md$/, '');
+  if (own !== path && state.files.some((f) => f.path.startsWith(`${own}/`))) dirs.push(own);
+  const closed = dirs.filter((d) => !open.has(d));
+  for (const d of closed) open.add(d);
+  if (closed.length) keepFolds();
+  return true;
+}
+
+/** A file's row, `depth` deep. */
+function fileRow(f, depth) {
+  const name = baseName(f.path);
+  const on = state.file?.path === f.path;
+  const tags = `${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${isIcon(f.path) ? '<span class="tag">customer\'s icon</span>' : ''}`;
+  return `<li><div class="node d${depth}${on ? ' on' : ''}"><button class="pick" data-path="${esc(f.path)}" title="${esc(f.path)}"${on ? ' aria-current="true"' : ''}>
+    <span class="chev none"></span><span class="ic" aria-hidden="true"></span><span class="nm">${esc(name)}</span>${tags}</button></div></li>`;
+}
+
+/**
+ * A folder's row, `depth` deep, and its rows under it, shown if it is `open`. A folder with a
+ * page has two buttons: the chevron folds it, the name opens the page.
+ */
+function folderRow(dir, depth, open, finding) {
+  const shown = finding || open.has(dir.path);
+  const kids = `<ul class="kids" data-kids="${esc(dir.path)}"${shown ? '' : ' hidden'}>${treeRows(dir, depth + 1, open, finding)}</ul>`;
+  const what = `${dir.path}/, ${fileCount(dir.count)}`;
+  const n = `<span class="n">${dir.count}</span>`;
+  if (dir.page) {
+    const on = state.file?.path === dir.page.path;
+    return `<li><div class="node dir d${depth}${on ? ' on' : ''}"><button class="chev" data-dir="${esc(dir.path)}" aria-expanded="${shown}" aria-label="${esc(what)}" title="${esc(what)}"></button>
+      <button class="pick" data-path="${esc(dir.page.path)}" title="${esc(dir.page.path)}"${on ? ' aria-current="true"' : ''}><span class="ic" aria-hidden="true"></span><span class="nm">${esc(dir.name)}</span>${n}</button></div>${kids}</li>`;
+  }
+  return `<li><div class="node dir d${depth}"><button class="pick" data-dir="${esc(dir.path)}" aria-expanded="${shown}" title="${esc(what)}">
+    <span class="chev" aria-hidden="true"></span><span class="ic" aria-hidden="true"></span><span class="nm">${esc(dir.name)}</span>${n}</button></div>${kids}</li>`;
+}
+
+/** The rows of folder `node`, `depth` deep: its folders, then its files, the generated first. */
+function treeRows(node, depth, open, finding) {
+  const d = Math.min(depth, DEPTH_MAX);
+  const dirs = [...node.dirs.values()].sort((a, b) => byName(a.name, b.name));
+  const generated = (f) => (GENERATED.has(baseName(f.path)) ? 0 : 1);
+  const list = [...node.files].sort((a, b) => generated(a) - generated(b) || byName(a.path, b.path));
+  return [...dirs.map((dir) => folderRow(dir, d, open, finding)), ...list.map((f) => fileRow(f, d))].join('');
+}
+
+/** The tree's rows: the files the filter finds, or all of them but the agent instructions. */
+function treeHtml() {
+  const words = findWords();
+  const listed = state.files.filter((f) => f.path !== SYSTEM_PROMPT
+    && words.every((w) => f.path.toLowerCase().includes(w)));
+  if (!listed.length) return `<li class="none">${words.length ? 'No file matches.' : 'Empty so far.'}</li>`;
+  return treeRows(fileTree(listed), 0, folds(), words.length > 0);
+}
+
+/** Collapse all while a folder is open, else Expand all; none while the filter finds. */
+function foldsLabel() {
+  const b = $('folds');
+  if (!b) return;
+  const dirs = allFolders();
+  b.hidden = !dirs.size || findWords().length > 0;
+  b.textContent = [...folds()].some((d) => dirs.has(d)) ? 'Collapse all' : 'Expand all';
+}
+
+/** Draws the tree again, alone: the filter keeps the focus, and what it holds. */
+function drawTree() {
+  if (!$('tree')) return;
+  $('tree').innerHTML = treeHtml();
+  foldsLabel();
+}
+
+/** Opens or folds folder `dir` where it is drawn; kept, unless the filter opened it. */
+function fold(dir, open) {
+  const kids = $('tree')?.querySelector(`[data-kids="${CSS.escape(dir)}"]`);
+  if (!kids) return;
+  kids.hidden = !open;
+  kids.parentElement.querySelector(`[data-dir="${CSS.escape(dir)}"]`).setAttribute('aria-expanded', String(open));
+  if (!findWords().length) {
+    folds()[open ? 'add' : 'delete'](dir);
+    keepFolds();
+    foldsLabel();
+  }
+  if (open) prefetchFiles(state.repo);
+}
+
+function foldAll() {
+  const dirs = allFolders();
+  const open = [...folds()].some((d) => dirs.has(d));
+  state.folds.open = open ? new Set() : dirs;
+  keepFolds();
+  drawTree();
+  if (!open) prefetchFiles(state.repo);
+}
+
+/** What has the focus in the files, to find it again drawn anew. */
+function focusKey(el) {
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const attr = ['data-path', 'data-dir'].find((a) => el.hasAttribute(a));
+  return attr ? `[${attr}="${CSS.escape(el.getAttribute(attr))}"]` : null;
+}
 
 function renderFiles() {
-  if (!$('files')) return;
+  const box = $('files');
+  if (!box) return;
   if (!state.files) {
-    $('files').innerHTML = `<div class="empty">${esc(state.filesError || 'Loading…')}</div>`;
+    box.innerHTML = `<div class="empty">${esc(state.filesError || 'Loading…')}</div>`;
     return;
   }
-  const others = state.files.filter((f) => f.path !== SYSTEM_PROMPT);
-  const rows = [];
-  let lastDir = null;
-  for (const f of others) {
-    const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
-    if (dir !== lastDir && dir) rows.push(`<div class="row dir">${esc(dir)}/</div>`);
-    lastDir = dir;
-    const name = f.path.slice(dir ? dir.length + 1 : 0);
-    rows.push(`<div class="row${dir ? ' nested' : ''}${state.file?.path === f.path ? ' on' : ''}" data-path="${esc(f.path)}">
-      <span>${esc(name)}</span>${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${!dir && isIcon(name) ? '<span class="tag">customer\'s icon</span>' : ''}</div>`);
-  }
-  $('files').innerHTML = `<div class="row${state.file?.path === SYSTEM_PROMPT ? ' on' : ''}" data-path="${SYSTEM_PROMPT}">
-      <span>${SYSTEM_PROMPT}</span><span class="tag${state.hasSystemPrompt ? '' : ' missing'}">${state.hasSystemPrompt ? 'agent instructions' : 'not written yet'}</span></div>
-    <h2>Files</h2>
-    ${rows.join('') || '<div class="empty pad">Empty so far.</div>'}
-    ${state.truncated ? '<div class="empty pad">Only the first 400 entries are shown.</div>' : ''}
+  const revealing = reveal(state.file?.path);
+  const top = box.scrollTop;
+  const had = box.contains(document.activeElement) ? document.activeElement : null;
+  const key = had && focusKey(had);
+  const typed = had?.id === 'find' ? [had.selectionStart, had.selectionEnd] : null;
+  const on = state.file?.path === SYSTEM_PROMPT;
+  const find = state.files.length >= FIND_FROM || state.fileFind
+    ? `<label class="s2-search find"><input type="search" id="find" value="${esc(state.fileFind)}" aria-label="Filter the files by path" aria-controls="tree"></label>` : '';
+  box.innerHTML = `<ul class="tree top"><li><div class="node${on ? ' on' : ''}"><button class="pick" data-path="${SYSTEM_PROMPT}"${on ? ' aria-current="true"' : ''}>
+      <span class="ic" aria-hidden="true"></span><span class="nm">${SYSTEM_PROMPT}</span><span class="tag${state.hasSystemPrompt ? '' : ' missing'}">${state.hasSystemPrompt ? 'agent instructions' : 'not written yet'}</span></button></div></li></ul>
+    <div class="head"><h2 id="filesHead">Files</h2><button id="folds" class="quiet" aria-controls="tree" hidden></button></div>
+    ${find}
+    <ul class="tree" id="tree" aria-labelledby="filesHead">${treeHtml()}</ul>
+    ${state.truncated ? `<div class="empty pad">Only the first ${state.files.length} files are listed.</div>` : ''}
     <div class="tools">${mayWrite() ? '<button id="new">New file</button>' : ''}<button id="history"${state.view === 'history' ? ' class="primary"' : ''}>History</button></div>
     ${mayWrite() ? '' : `<div class="empty ro pad">Read-only. Only ${esc(whoWrites())} can change this.</div>`}`;
-  for (const el of $('files').querySelectorAll('[data-path]')) {
-    el.onclick = () => openFile(el.dataset.path);
-    // Pointing at a file not fetched yet reads it now, ahead of the prefetch's turn.
-    el.onpointerenter = () => {
-      const f = state.files.find((x) => x.path === el.dataset.path);
-      if (f?.hash && !isIcon(f.path) && !blobs.has(f.hash)) blobText(state.repo, f.hash);
-    };
+  foldsLabel();
+  box.scrollTop = top;
+  const again = key && box.querySelector(key);
+  if (again) {
+    again.focus({ preventScroll: true });
+    if (typed) again.setSelectionRange(...typed);
   }
-  if ($('new')) $('new').onclick = newFile;
-  $('history').onclick = () => showHistory();
+  if (revealing) box.querySelector('.node.on')?.scrollIntoView({ block: 'nearest' });
+  box.onclick = filesClick;
+  box.onkeydown = filesKey;
+  box.oninput = (e) => {
+    if (e.target.id !== 'find') return;
+    state.fileFind = e.target.value;
+    drawTree();
+  };
+  // Pointing at a file not fetched yet reads it now, ahead of the prefetch's turn.
+  box.onpointerover = (e) => {
+    const el = e.target.closest('[data-path]');
+    const f = el && state.files?.find((x) => x.path === el.dataset.path);
+    if (f?.hash && !isIcon(f.path) && !blobs.has(f.hash)) blobText(state.repo, f.hash);
+  };
+}
+
+function filesClick(e) {
+  const el = e.target.closest('button');
+  if (!el) return;
+  if ('dir' in el.dataset) fold(el.dataset.dir, el.getAttribute('aria-expanded') !== 'true');
+  else if (el.dataset.path) openFile(el.dataset.path);
+  else if (el.id === 'folds') foldAll();
+  else if (el.id === 'new') newFile();
+  else if (el.id === 'history') showHistory();
+}
+
+/**
+ * The keys of the tree, as a TreeView's: up and down to the row before and after, Home and
+ * End, right opens a folder (then goes into it), left folds it (then goes to the folder it is
+ * in). Down from the filter goes to the first row; Escape empties it.
+ */
+function filesKey(e) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const rows = () => [...$('files').querySelectorAll('.tree .node > .pick')].filter((b) => !b.closest('[hidden]'));
+  if (e.target.id === 'find') {
+    if (e.key === 'Escape' && e.target.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.target.value = '';
+      state.fileFind = '';
+      drawTree();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      $('tree').querySelector('.node > .pick')?.focus();
+    }
+    return;
+  }
+  const node = e.target.closest('.tree .node');
+  if (!node) return;
+  const all = rows();
+  const at = all.indexOf(node.querySelector('.pick'));
+  const toggle = node.querySelector('[data-dir]');
+  const open = toggle?.getAttribute('aria-expanded') === 'true';
+  const rtl = getComputedStyle(node).direction === 'rtl';
+  const key = { ArrowRight: rtl ? 'fold' : 'open', ArrowLeft: rtl ? 'open' : 'fold' }[e.key] || e.key;
+  let to = null;
+  if (key === 'ArrowDown') to = all[at + 1];
+  else if (key === 'ArrowUp') to = all[at - 1];
+  else if (key === 'Home') [to] = all;
+  else if (key === 'End') to = all[all.length - 1];
+  else if (key === 'open' && toggle) {
+    if (open) to = all[at + 1];
+    else fold(toggle.dataset.dir, true);
+  } else if (key === 'fold') {
+    if (toggle && open) fold(toggle.dataset.dir, false);
+    else to = node.parentElement.parentElement.closest('li')?.querySelector(':scope > .node > .pick');
+  } else if (key !== 'open') return;
+  e.preventDefault();
+  to?.focus();
 }
 
 // ---- thread agents ----------------------------------------------------------------------
