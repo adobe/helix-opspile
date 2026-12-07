@@ -195,6 +195,19 @@ describe('the admin team\'s requests as threads', () => {
     assert.deepEqual(body.request.actions, []);
   });
 
+  it('show two rules of a team against the same rule as one conflict', async () => {
+    const e = env();
+    e.DB.sqlite.exec(`INSERT INTO rules (id, target, priority, field, pattern, value)
+      VALUES (5, 'team', 100, 'name', '^shop-ac', 'helix')`);
+    const list = await quiet(() => call(e, ADA, 'GET', '/api/requests'));
+    const rules = list.body.threads.filter((t) => t.thread.startsWith('request:rule:'));
+    assert.deepEqual(rules.map((t) => t.thread), ['request:rule:rule:2|rule:4']);
+    const { body } = await quiet(() => call(e, ADA, 'GET', `/api/thread?thread=${encodeURIComponent(rules[0].thread)}`));
+    assert.match(body.messages[0].body, /Helix ops' rules \(channel name `\^shop-a`, priority 100; channel name `\^shop-ac`, priority 100\)/);
+    const edge = body.request.actions.find((a) => a.label === 'Edge ops wins');
+    assert.match(edge.hint, /Helix ops' rule `\^shop-a` .*Its rule `\^shop-ac` /);
+  });
+
   it('are read in the admin team\'s room', async () => {
     const e = env();
     const key = await asked(e);

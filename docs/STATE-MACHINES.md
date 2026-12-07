@@ -266,8 +266,10 @@ assignment to another org changes them.
 
 **Rule conflict.** open → settled or kept → open again (`src/ruleconflicts.js`). Computed from the
 team rules and the channels on every read, never stored; a settled one is gone because the rules
-changed, or because a manual assignment now decides each of its channels. A kept one is a row of `rule_conflict_keeps` (migration 0086) with the conflict's
-`fingerprint` (its rules and the channels both match): it is hidden while the fingerprint holds, and
+changed, or because a manual assignment now decides each of its channels. A pair of rules whose
+conflict is folded into another's (a narrower rule of the same team against the same rule) is no
+conflict of its own: it is settled with that one, and its key is never listed. A kept one is a row of `rule_conflict_keeps` (migration 0086) with the conflict's
+`fingerprint` (its rules, the folded ones too, and the channels both match): it is hidden while the fingerprint holds, and
 open again once a rule or a channel of it changes. Settling names what it started from: the
 fingerprint the page showed, or 409.
 

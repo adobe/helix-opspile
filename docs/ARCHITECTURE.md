@@ -114,7 +114,10 @@ match the same channel are a **rule conflict** (`src/ruleconflicts.js`), which t
 settles in its inbox, where it is a thread ("Requests as threads"): either team files the channels both match, the other rule's pattern
 leaves the winner's out (`^(?!winner)loser`), and the other team may follow them (a follow rule
 of `^(?=winner)loser`); or the conflict is kept as meant. Manual assignments are never in a
-conflict: they settle one for a channel, so a channel one of them decides is in none.
+conflict: they settle one for a channel, so a channel one of them decides is in none. Two rules of
+one team against the same rule of another's, the one's channels among the other's (`^aem-edge-`
+beside `^aem-edge`, both inside `^aem-`), are one conflict, both rules on their team's side: the
+other team winning rewrites them both.
 
 **Shared channels.** A channel can be in several teams' inboxes, but it is filed under one team,
 its first: the rules pick it, and its folders, thread rows (`threads.team`), knowledge base and

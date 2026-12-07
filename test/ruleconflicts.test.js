@@ -141,6 +141,25 @@ describe('rule conflicts: finding them', () => {
     assert.deepEqual([admin.win.a.follow, admin.win.a.empty], [null, true]);
     assert.equal(admin.win.b.follow.pattern, '^(?=aem-live-x$)aem-');
   });
+
+  it('folds a narrower rule of the same team against the same rule into one conflict', async () => {
+    const list = await findRuleConflicts([
+      rule(1, 'platform', '^aem-'),
+      rule(2, 'edge', '^aem-edge'),
+      // Among the channels of the rule before: no conflict of its own.
+      rule(3, 'edge', '^aem-edge-'),
+      // Channels of its own: a conflict of its own.
+      rule(4, 'edge', '^aem-cdn-'),
+    ], [ch('C1', 'aem-edge-acme'), ch('C2', 'aem-edgeglobex'), ch('C3', 'aem-cdn-hooli'), ch('C4', 'aem-x'), ch('C5', 'random')]);
+    assert.deepEqual(list.map((c) => [c.key, c.b.rules.map((r) => r.id)]), [
+      ['rule:1|rule:2', [2, 3]], ['rule:1|rule:4', [4]],
+    ]);
+    const [c] = list;
+    assert.deepEqual(c.a.rules.map((r) => r.id), [1]);
+    // Platform winning leaves it out of both; edge winning, the first is enough.
+    assert.deepEqual(c.win.a.also, [{ rule: 3, pattern: '^(?!aem-)aem-edge-', empty: true }]);
+    assert.equal(c.win.b.also, undefined);
+  });
 });
 
 describe('follow rules', () => {
@@ -287,5 +306,20 @@ describe('admin: rule conflicts', () => {
     assert.deepEqual(r.body.ruleConflicts, []);
     assert.equal((await call(e, 'POST', '/api/admin/rule-conflicts', { key: cdn.key, action: 'keep' })).status, 404);
     assert.equal((await call(e, 'POST', '/api/admin/rule-conflicts', { key: 'rule:1|rule:2', action: 'follow' })).status, 404);
+  });
+
+  it('settles a folded rule with the conflict it is folded into', async () => {
+    const e = env();
+    e.DB.sqlite.exec(`INSERT INTO rules (id, target, priority, field, pattern, value)
+      VALUES (5, 'team', 50, 'name', '^aem-live-', 'edge')`);
+    const [c] = (await call(e, 'GET', '/api/admin/requests')).body.ruleConflicts;
+    assert.deepEqual([c.key, c.b.rules.map((r) => r.id)], ['rule:1|rule:2', [2, 5]]);
+    const r = await call(e, 'POST', '/api/admin/rule-conflicts', {
+      key: c.key, action: 'win', side: 'a', follow: true, fingerprint: c.fingerprint,
+    });
+    assert.equal(r.status, 200);
+    // Nothing of it is left: the folded rule matched only what platform files now, and goes.
+    assert.deepEqual(r.body.ruleConflicts.map((x) => x.key), ['rule:1|rule:4']);
+    assert.deepEqual(e.DB.rows('SELECT id, pattern FROM rules WHERE id IN (2, 5)'), [{ id: 2, pattern: '^(?!aem-)(aem-live|da)-' }]);
   });
 });
