@@ -168,8 +168,9 @@ export function teamStatements(scope, password) {
   const { team, org } = scopeOf(scope);
   const user = `\`${teamUser(scope)}\``;
   // Of one customer, never a knowledge-base agent's rows: those agents read every thread, every
-  // customer's, and what they found would reach that customer's channel.
-  const customer = org ? ` AND org = '${org}' AND NOT startsWith(agent, 'kb:')` : '';
+  // customer's, and what they found would reach that customer's channel. Nor an individual
+  // channel's, whose end user's threads nobody else in the customer's channels sees.
+  const customer = org ? ` AND org = '${org}' AND NOT startsWith(agent, 'kb:') AND NOT individual` : '';
   const rows = `has(teams, '${team}')${customer}`;
   const pw = `'${password.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   return [
@@ -207,6 +208,12 @@ export async function provisionTeam(env, scope, { fetch: fetchFn = fetch } = {})
 /** Whether ClickHouse's answer says the user is not there, or its password is not this one. */
 export const noSuchUser = (text) => /Code: (516|192)\b/.test(String(text || ''));
 
+/** Columns added since the tables were first made, for `memory:setup` to add where missing. */
+export const ADDED = [
+  `ALTER TABLE ${DATABASE}.entries ADD COLUMN IF NOT EXISTS individual Bool AFTER team`,
+  `ALTER TABLE ${DATABASE}.spans ADD COLUMN IF NOT EXISTS individual Bool AFTER team`,
+];
+
 /**
  * The tables, as the agents are told them (src/agent/memory.js) and `memory:setup` creates them.
  * Change both together: a column the agents are told of must exist.
@@ -236,6 +243,7 @@ export const TABLES = {
   duration_ms UInt32 COMMENT 'A tool result''s execution time',
   raw String COMMENT 'The whole entry as JSON (its messages and data), images left out',
   team LowCardinality(String) COMMENT 'The agent''s team',
+  individual Bool COMMENT 'An individual channel''s (a portal end user''s own threads)',
   teams Array(LowCardinality(String)) COMMENT 'The teams whose row it is',
   org LowCardinality(String) COMMENT 'The thread''s customer (org slug)',
   thread String COMMENT 'The thread''s key',
@@ -259,6 +267,7 @@ ORDER BY (team, agent, conversation_id, entry_id)`,
   agent String COMMENT 'The agent (as entries.agent)',
   conversation String COMMENT 'gen_ai.conversation.id',
   team LowCardinality(String),
+  individual Bool,
   teams Array(LowCardinality(String)),
   org LowCardinality(String),
   thread String,

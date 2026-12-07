@@ -1038,6 +1038,8 @@ export class ThreadAgent extends Agent {
       team: t.team || teams[0],
       teams,
       org: t.org,
+      // An individual channel's rows, which no shared channel of its customer reads.
+      individual: Boolean(t.individual),
       thread: t.key,
       channel: t.channelId,
       source: t.source,

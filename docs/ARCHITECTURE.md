@@ -3561,8 +3561,9 @@ shows it its scope's rows, under a profile that caps a query's time, rows and me
 change none of that. The scope is what the agent may read of threads today (`memoryScope` in
 src/agent/agenttools.js): in an internal channel its team's rows, `opspile_team_<team>`; in a
 customer's channel its team's thread agents' rows of that customer, `opspile_team_<team>.<org>`,
-not its knowledge-base agents' (they read every customer's threads), so that what one customer
-said never reaches another's channel; in an individual channel, a channel filed
+not its knowledge-base agents' (they read every customer's threads) nor an individual channel's
+(`individual`: an end user's threads, which nobody else sees), so that what one customer said
+never reaches another's channel; in an individual channel, a channel filed
 under no customer, or an internal org's shared one, no memory. A scope user's password is an HMAC
 of its name with `MEMORY_CLICKHOUSE_TEAM_KEY`, so the Worker holds one key, not a secret per
 scope. The service's admin (`npm run memory:setup`) is never the Worker's; the writer may make

@@ -609,8 +609,8 @@ of its own (`src/agent/memorydb.js`), where it is set up, and the thread agents 
 experiment's `sql` arm (`MEMORY` in `src/experiments.js`, half the threads of every team, for its
 window; no switch) query them with SQL (`query_memory`), as they read threads: in an internal
 channel every step their team's agents took; in a customer's channel their team's in that
-customer's threads only, its thread agents' and not its knowledge-base agents', which read every
-customer (a ClickHouse user per team and customer, made at its first query); in an
+customer's threads only, its thread agents' in shared channels, not its knowledge-base agents',
+which read every customer, nor an individual channel's (a ClickHouse user per team and customer, made at its first query); in an
 individual channel nothing. Full text, what they were told and answered included. It leaves Cloudflare. To set it up:
 
 1. Put the service's admin credentials in `.env.clickhouse` (git ignores it): `CLICKHOUSE_URL`,

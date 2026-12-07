@@ -39,7 +39,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import {
-  DATABASE, MAX_QUERY_BYTES, MAX_QUERY_ROWS, QUERY_SECONDS, READER_PROFILE, TABLES, WRITER,
+  ADDED, DATABASE, MAX_QUERY_BYTES, MAX_QUERY_ROWS, QUERY_SECONDS, READER_PROFILE, TABLES, WRITER,
   insertRows, queryAs, teamPassword, teamStatements,
 } from '../src/agent/memorydb.js';
 
@@ -106,7 +106,7 @@ async function setup() {
   const teams = flag('--teams') ? flag('--teams').split(',').map((t) => t.trim()).filter(Boolean)
     : inboxTeams();
   await admin(e, `CREATE DATABASE IF NOT EXISTS ${DATABASE}`);
-  for (const ddl of Object.values(TABLES)) {
+  for (const ddl of [...Object.values(TABLES), ...ADDED]) {
     // eslint-disable-next-line no-await-in-loop
     await admin(e, ddl);
   }

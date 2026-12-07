@@ -65,6 +65,7 @@ function withoutImages(value) {
 function place(meta) {
   return {
     team: meta.team || '',
+    individual: Boolean(meta.individual),
     teams: meta.teams || [],
     org: meta.org || '',
     thread: meta.thread || '',
@@ -170,6 +171,7 @@ export function spanRows(payload, meta) {
           agent: meta.agent,
           conversation: attributes['gen_ai.conversation.id'] || '',
           team: meta.team || '',
+          individual: Boolean(meta.individual),
           teams: meta.teams || [],
           org: meta.org || '',
           thread: meta.thread || '',
