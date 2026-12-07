@@ -128,7 +128,8 @@ function seedHours(DB, rnd, now, at) {
   const today = new Date(now).toISOString().slice(0, 10);
   const since = new Date(now - HOUR_DAYS * DAY_MS).toISOString().slice(0, 10);
   const rows = DB.sqlite.prepare(`SELECT * FROM cogs_usage
-    WHERE day >= ? AND source IN ('meter', 'account') AND service != 'volume'`).all(since)
+    WHERE day >= ? AND (source IN ('meter', 'account') OR service = 'clickhouse')
+      AND service != 'volume'`).all(since)
     .filter((r) => !isStock(r.service, r.metric));
   const insert = DB.sqlite.prepare(`INSERT INTO cogs_hours (day, hour, source, service, metric, detail,
       org, team, quantity, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -277,6 +278,13 @@ export function seedCogs(DB, now = Date.now()) {
       put('account', 'durable_objects', 'gb_s', '', '', team, 40 * load);
     }
     put('d1', 'volume', 'days', '', '', '', 1);
+    // ClickHouse Cloud's bill (the agents' memory), the last 31 days: shared, by part.
+    if (i < 31) {
+      put('d1', 'clickhouse', 'compute', 'memory', '', '', 2.4 * load + 0.6);
+      put('d1', 'clickhouse', 'storage', 'memory', '', '', 0.02 * (31 - i));
+      put('d1', 'clickhouse', 'backup', 'memory', '', '', 0.01 * (31 - i));
+      put('d1', 'clickhouse', 'other', 'memory', '', '', 0.05 * load);
+    }
     // Stock, measured once a day for the last 60: it grows.
     if (i < 60) {
       const grown = 1 + (60 - i) / 60;

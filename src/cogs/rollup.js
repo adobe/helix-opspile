@@ -11,6 +11,7 @@
  */
 
 import { DIMENSIONS, DO_GB, isStock } from './prices.js';
+import { clickhouseCloudConfigured, rollupClickhouse } from './clickhousecloud.js';
 
 /*
  * COGS rollup (cron): what each day used, per customer, team, service, metric and detail, into
@@ -29,7 +30,8 @@ import { DIMENSIONS, DO_GB, isStock } from './prices.js';
  * - `d1`: the day's messages and new threads per customer and team (`volume`), and, once a day,
  *   what is kept that only D1 knows: its own size, the agents' storage (`cogs_objects`), the
  *   full-text items (their number times the average size of an upload), and the Workers Paid plan;
- *   and, once a day too, the account's Cloudflare Access seats, from the Access API (`seatRows`).
+ *   and, once a day too, the account's Cloudflare Access seats, from the Access API (`seatRows`);
+ *   and ClickHouse Cloud's bill, every run, from its billing API (src/cogs/clickhousecloud.js).
  *
  * Each run rolls up today and yesterday (late data), and up to BACKFILL_PER_RUN of the last
  * BACKFILL_DAYS that have no `account` or `d1` rows yet. A row is written only when it changed.
@@ -484,7 +486,7 @@ async function missingDays(env, source, today, table = 'cogs_usage', back = BACK
 
 /**
  * Cron: rolls up today, yesterday and a few missing days. Says how many rows each wrote.
- * `fetchImpl`: for the Access API (the seats).
+ * `fetchImpl`: for the Access API (the seats) and ClickHouse Cloud's.
  */
 export async function rollupCogs(env, { now = Date.now(), fetchImpl = fetch } = {}) {
   if (!env.DB) {
@@ -571,6 +573,15 @@ export async function rollupCogs(env, { now = Date.now(), fetchImpl = fetch } = 
       ['zero_trust'],
       now,
     ));
+  }
+  // ClickHouse Cloud's bill, the days that changed (a day's records change until it is locked).
+  if (clickhouseCloudConfigured(env)) {
+    await run('clickhouse', () => rollupClickhouse(env, {
+      now,
+      fetchImpl,
+      hourDays: HOUR_DAYS,
+      replace: (table, day, rows) => replace(env, table, day, 'd1', rows, ['clickhouse'], now),
+    }));
   }
   return out;
 }

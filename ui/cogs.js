@@ -54,6 +54,7 @@ const COLORS = {
   analytics_engine: '#b9c7d8',
   zero_trust: '#0da8b6',
   web_search: '#c5813b',
+  clickhouse: '#a37b45',
 };
 const color = (id) => COLORS[id] || '#8b929b';
 /**
