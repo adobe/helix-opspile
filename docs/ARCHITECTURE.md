@@ -4531,6 +4531,17 @@ a few dozen accepted drafts a week, each arm's count carries its 95% interval (`
 draft or post of the agent's own, `measure: 'replies'`), the drafts and posts counted by their
 thread's arm as the model experiment's, its interval of the replies' count.
 
+The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
+by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;
+`trendWindows`), from three whole days up, a day each for two weeks or less, a week or a few each
+for longer (at most 13 a window). Each number is a ratio of what those days add up to (the flow
+over the days, over the messages, the accepted drafts over the decided ones, …), with a ratio
+estimator's variance from how the days scatter around it (`ratioOf`), and a change is clear when
+Student's t at 95% says so (`compare`); otherwise it is `steady`. A window is shared out by its own
+messages, and the filters apply as they do to the period. The costs' trends need the earlier window
+to start on or after the first whole day of every source, the drafts' on or after theirs; without,
+they are left out.
+
 ## People
 
 Authors are normalized to `{ kind: person | bot | system, org, staff }`.

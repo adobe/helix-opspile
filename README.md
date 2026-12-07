@@ -891,6 +891,13 @@ and team:
   the buckets) is shared out by each customer's messages (a team's by its customers'), unless
   **Share out common costs** is off; then it is a line of its own, **Shared**.
 
+Beside each big number (but **Open now**) is its trend: the same days a period earlier against
+this period's whole days (a week's against the week before, weekday for weekday), an arrow and by
+how much when the change is clear beyond the days' own ups and downs, else **steady**. A cost
+that rises is red, one that falls green; acceptance the other way round; the drafts not sent and
+the agents' posts are neither. Its tooltip names both spans and their numbers. Under three whole
+days, or when the earlier span starts before every source (or the drafts) counted, there is none.
+
 Costs are list prices at the margin: what a plan includes (10M Workers requests a month, 10,000
 neurons a day, …) is listed, not taken off, so a customer's cost is what their work adds, and it
 does not depend on who came first in the month.
