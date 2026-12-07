@@ -1304,6 +1304,7 @@ export async function media(env, target, threadKey = null) {
       : await refreshAttachment(env, u.toString()));
   } else if (u.protocol === 'https:' && u.hostname === 'graph.microsoft.com'
     && /^\/v1\.0\/(teams|chats)\/.+\/hostedContents\/[^/]+\/\$value$/.test(u.pathname)) {
+    // Someone waits for the picture.
     const graph = await cachedGraph(env);
     res = await graph(u.toString());
   } else {

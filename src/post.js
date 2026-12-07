@@ -16,6 +16,7 @@ import {
 import {
   CHANNEL_PEOPLE, kept, keptAccounts, placeArgs,
 } from './accounts.js';
+import { graphFetch, refusal, throttledRefusal } from './graphretry.js';
 import { json } from './http.js';
 import { messageKey, putRaw } from './raw.js';
 import { inviteAuthor, invitedFields, inviteMentioned } from './invite.js';
@@ -360,7 +361,7 @@ async function teamsCallback(env, me, code, claims) {
     grant_type: 'authorization_code', code, redirect_uri: redirectUri(env, 'teams'),
   }, teamsScope(env, Boolean(claims && claims.f)));
   const select = 'id,mail,userPrincipalName,otherMails';
-  const meRes = await fetch(`https://graph.microsoft.com/v1.0/me?$select=${select}`, {
+  const meRes = await graphFetch(`https://graph.microsoft.com/v1.0/me?$select=${select}`, {
     headers: { authorization: `Bearer ${data.access_token}` },
   });
   const who = await meRes.json();
@@ -1389,6 +1390,9 @@ export async function post(env, me, request, inTeam, files = [], {
   const message = teamsMessage(sent, mentions);
   if (files.length) {
     const att = await teamsAttachments(token, t, files, rule);
+    if (att.throttled) {
+      return refusal('post', att);
+    }
     if (att.error) {
       return json({
         error: att.error, ...(att.status === 409 ? { reconnect: 'teams', files: true } : {}),
@@ -1404,11 +1408,18 @@ export async function post(env, me, request, inTeam, files = [], {
   }
   const path = `/teams/${encodeURIComponent(t.group_id)}/channels/${encodeURIComponent(t.channel_id)}`
     + `/messages${t === place && !key ? '' : `/${encodeURIComponent(t.root_id)}/replies`}`;
-  const res = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
+  // A 429 posted nothing: asked again while Teams throttles; a 503 is not, as nobody can say
+  // whether it posted (src/graphretry.js).
+  const res = await graphFetch(`https://graph.microsoft.com/v1.0${path}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify(message),
   });
+  const throttled = res.status === 429 && throttledRefusal(res);
+  if (throttled) {
+    await res.body?.cancel();
+    return refusal('post', throttled);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     return json({

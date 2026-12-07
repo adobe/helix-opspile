@@ -12,6 +12,7 @@
 
 import { backfillTeams } from './backfill.js';
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 import { messageKey, putRaw } from './raw.js';
 
 /**
@@ -53,7 +54,7 @@ export async function startCatchUp(env, sinceMs, why) {
 
 /** One channel: roots changed since `since`, with replies, and recent threads' replies. */
 export async function runCatchUp(env, job, { graph: injected } = {}) {
-  const graph = injected || await cachedGraph(env);
+  const graph = injected || await cachedGraph(env, BACKGROUND);
   const {
     tenant, groupId, channelId, since,
   } = job;

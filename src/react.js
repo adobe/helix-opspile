@@ -12,6 +12,7 @@
 
 import { clearAgentLabel } from './agentlabels.js';
 import { queueExport } from './clickhouse.js';
+import { graphFetch, refusal, throttledRefusal } from './graphretry.js';
 import { json } from './http.js';
 import { isStaffDomain } from './lookup.js';
 import { notifyRoom, processReaction } from './normalizer.js';
@@ -73,7 +74,10 @@ export function nativeEmoji(source, emoji) {
 
 const SLACK_RECONNECT = ['invalid_auth', 'token_revoked', 'not_authed', 'account_inactive'];
 
-/** One reaction added or removed on the platform. `{ ok }` or `{ error, status, connect? }`. */
+/**
+ * One reaction added or removed on the platform. `{ ok }` or `{ error, status, connect?,
+ * throttled? }`.
+ */
 async function platformReact(env, t, groupId, tok, messageId, emoji, removed) {
   if (t.source === 'portal') {
     const res = await portalCall(env, 'react', {
@@ -107,13 +111,20 @@ async function platformReact(env, t, groupId, tok, messageId, emoji, removed) {
   const reply = messageId === t.root_id ? '' : `/replies/${encodeURIComponent(messageId)}`;
   const path = `/teams/${encodeURIComponent(groupId)}/channels/${encodeURIComponent(t.channel_id)}`
     + `/messages/${encodeURIComponent(t.root_id)}${reply}/${removed ? 'unsetReaction' : 'setReaction'}`;
-  const res = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
+  // Setting a reaction that is there, or unsetting one that is not, changes nothing: asked again
+  // while Teams throttles (src/graphretry.js).
+  const res = await graphFetch(`https://graph.microsoft.com/v1.0${path}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok.token}`, 'content-type': 'application/json' },
     body: JSON.stringify({ reactionType: emoji }),
-  });
+  }, { idempotent: true });
   if (res.ok) {
     return { ok: true };
+  }
+  const throttled = throttledRefusal(res);
+  if (throttled) {
+    await res.body?.cancel();
+    return throttled;
   }
   const data = await res.json().catch(() => ({}));
   return {
@@ -192,9 +203,7 @@ async function mineResolvedOn(env, t, tok) {
   return (rows || []).map((r) => r.emoji).filter(isResolvedEmoji);
 }
 
-const failed = (r) => json({
-  error: r.error, connect: r.connect, reconnect: r.reconnect,
-}, r.status || 502);
+const failed = (r) => refusal('react', r);
 
 /**
  * POST /api/react `{ thread, id, emoji, remove? }`: adds (or removes) a reaction on one
