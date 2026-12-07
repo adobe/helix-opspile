@@ -12,9 +12,11 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { memberNotice, recordMemberNotice } from '../src/membernotices.js';
+import {
+  LIST_WITHIN_MS, memberNotice, recordMemberNotice, takeMemberNotice,
+} from '../src/membernotices.js';
 import { mayWork } from '../src/shares.js';
-import { refreshMembers } from '../src/suggest.js';
+import { listNoticedTeam, refreshMembers } from '../src/suggest.js';
 import { d1 } from './d1.js';
 
 // Made-up people, teams and channels only.
@@ -135,5 +137,89 @@ describe('a Teams team\'s notices of who was added or left', () => {
       graph: graph(['U-KEPT']),
     }, Date.parse(T(2)));
     assert.deepEqual(members(e, 'CP'), ['CP U-KEPT']);
+  });
+});
+
+describe('a notice of someone added to a Teams team never listed', () => {
+  /**
+   * Team G3 has CA and CB, standard, and CQ, private, none of them ever listed; the notices come
+   * in CA, its General channel. Jobs sent go to `queued`.
+   */
+  function never() {
+    const e = env();
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, group_id, shared,
+        membership, fetched_at) VALUES
+      ('teams', 'X1', 'CA', 'G3', 0, 'standard', '${LISTED}'),
+      ('teams', 'X1', 'CB', 'G3', 0, 'standard', '${LISTED}'),
+      ('teams', 'X1', 'CQ', 'G3', 0, 'private', '${LISTED}')`);
+    const queued = [];
+    return { ...e, queued, NORMALIZE: { send: async (body) => queued.push(body) } };
+  }
+  const G3 = { groupId: 'G3', membership: 'standard' };
+  const inCA = (type, at, ids) => ({ ...notice(type, at, ids), channelId: 'CA' });
+  const JOB = { tenant: 'X1', channelId: 'CA' };
+  const NOW = Date.parse(T(1));
+
+  it('lists it at once, so whoever was added may work its threads before Graph lists them', async () => {
+    const e = never();
+    assert.equal(await takeMemberNotice(e, inCA('membersAdded', T(0)), G3, { now: NOW }), 1);
+    // The notice has no listed channel to go into: it asks for the team to be listed.
+    assert.deepEqual(members(e), []);
+    assert.deepEqual(e.queued, [{ members: JOB }]);
+    assert.ok(!await mayWork(e, ME)([], place('CB')));
+    // The job lists CA: Graph does not show U-NEW yet, the notice stored before does.
+    let lists = 0;
+    const later = async (...args) => {
+      lists += 1;
+      return graph(['U-KEPT'])(...args);
+    };
+    assert.deepEqual(await listNoticedTeam(e, JOB, { graph: later }, NOW), {
+      result: 'listed', members: 1,
+    });
+    assert.deepEqual(members(e), ['CA U-KEPT', `CA U-NEW ${NEW.email}`]);
+    assert.ok(await mayWork(e, ME)([], place('CB')));
+    assert.ok(!await mayWork(e, ME)([], place('CQ')));
+    // The job delivered again, or another notice's, finds the team listed and asks Graph nothing.
+    assert.deepEqual(await listNoticedTeam(e, JOB, { graph: later }, NOW + 1000), {
+      result: 'skip', reason: 'the team was listed',
+    });
+    assert.deepEqual(await listNoticedTeam(e, { tenant: 'X1', channelId: 'CB' }, {
+      graph: later,
+    }, NOW + 1000), { result: 'skip', reason: 'the team was listed' });
+    assert.equal(lists, 1);
+  });
+
+  it('asks nothing for a removal, an old or imported notice, or one of a private channel', async () => {
+    const e = never();
+    const added = inCA('membersAdded', T(0));
+    await takeMemberNotice(e, inCA('membersDeleted', T(0)), G3, { now: NOW });
+    await takeMemberNotice(e, added, G3, { now: Date.parse(T(0)) + LIST_WITHIN_MS });
+    await takeMemberNotice(e, added, G3, { now: NOW, imported: true });
+    await takeMemberNotice(e, added, { groupId: 'G3', membership: 'private' }, { now: NOW });
+    assert.deepEqual(e.queued, []);
+    // Nor does a private channel's job list it.
+    assert.deepEqual(await listNoticedTeam(e, { tenant: 'X1', channelId: 'CQ' }, {
+      graph: graph(['U-NEW']),
+    }, NOW), { result: 'skip', reason: 'not a standard Teams channel' });
+    assert.deepEqual(members(e), []);
+  });
+
+  it('lists it though a listing failed before, and has the queue ask again while Graph throttles', async () => {
+    const e = never();
+    await takeMemberNotice(e, inCA('membersAdded', T(0)), G3, { now: NOW });
+    // A listing that failed (the cron's, a mention's) moved `members_at`, not `members_from`.
+    const row = e.DB.rows("SELECT * FROM channels WHERE channel_id = 'CA'")[0];
+    await refreshMembers(e, row, { graph: graph([], 403) }, Date.parse(T(-10)));
+    // Throttled: the job throws, so the queue asks again later.
+    await assert.rejects(listNoticedTeam(e, JOB, { graph: graph([], 429) }, NOW), /429/);
+    // Refused: the job is done; the team's next notice asks again.
+    assert.deepEqual(await listNoticedTeam(e, JOB, { graph: graph([], 403) }, NOW), {
+      result: 'failed', error: 'graph members 403 Forbidden', status: 403,
+    });
+    assert.deepEqual(members(e), []);
+    assert.deepEqual(await listNoticedTeam(e, JOB, { graph: graph(['U-KEPT']) }, NOW + 1000), {
+      result: 'listed', members: 1,
+    });
+    assert.deepEqual(members(e), ['CA U-KEPT', `CA U-NEW ${NEW.email}`]);
   });
 });

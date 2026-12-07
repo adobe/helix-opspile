@@ -18,6 +18,9 @@ import { teamsEventType, teamsUser } from './normalize.js';
  * listing of the team's members (src/suggest.js `refreshMembers`) shows it. So someone brought
  * into a customer's team to answer a thread can work it from the inbox within seconds
  * (src/shares.js `inChannelMembers`), not only after the next listing, which can be a week away.
+ * A team none of whose standard channels was ever listed has no rows to write the change into: a
+ * notice that someone was added lists it at once instead, in a job of its own
+ * (`takeMemberNotice`, src/suggest.js `listNoticedTeam`).
  * docs/STATE-MACHINES.md, "Channel member list"; docs/models/ChannelMembers.tla.
  *
  * Each user's latest notice in each team is kept (`member_notices`, migration 0129). A notice and
@@ -59,6 +62,21 @@ export function memberNotice(message) {
     return null;
   }
   return { added: ADDED[type], users, at: new Date(at).toISOString() };
+}
+
+/** How long after a notice of someone added it still asks for its team to be listed. */
+export const LIST_WITHIN_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether Teams message `message` asks for its team's members to be listed now (src/suggest.js
+ * `listNoticedTeam`, which lists them only if the team was never listed): a notice that someone
+ * was added, posted no more than `LIST_WITHIN_MS` before `now` (ms), so that a replay or a
+ * catch-up of old notices asks Graph nothing. A notice that someone left asks nothing: a team
+ * never listed has no rows to take them out of.
+ */
+export function asksListing(message, now = Date.now()) {
+  const notice = memberNotice(message);
+  return Boolean(notice && notice.added && now - Date.parse(notice.at) < LIST_WITHIN_MS);
 }
 
 /** `strftime` modifier: `NOTICE_GRACE_MS` before a time. */
@@ -116,6 +134,24 @@ export async function recordMemberNotice(env, message, channel) {
   }
   await env.DB.batch(stmts);
   return notice.users.length;
+}
+
+/**
+ * A Teams message `message` of channel `channel` as processKey takes it (src/normalizer.js):
+ * its notice of who was added or left recorded (`recordMemberNotice`), and if it asks for its team
+ * to be listed (`asksListing`; not an imported one's), a `{ members }` job sent that lists it if
+ * none of its standard channels was ever listed (src/suggest.js `listNoticedTeam`). The notice is
+ * stored first, so the listing lays it over what Graph lists. A message delivered again sends the
+ * job again, which finds the team listed. Returns how many users the notice named.
+ */
+export async function takeMemberNotice(env, message, channel, {
+  imported = false, now = Date.now(),
+} = {}) {
+  const taken = await recordMemberNotice(env, message, channel);
+  if (taken && !imported && asksListing(message, now)) {
+    await env.NORMALIZE.send({ members: { tenant: message.tenant, channelId: message.channelId } });
+  }
+  return taken;
 }
 
 /**

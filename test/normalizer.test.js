@@ -890,6 +890,78 @@ describe('processKey', () => {
     ]);
   });
 
+  it('lists a Teams team never listed in a job of its own, when a notice says someone was added', async () => {
+    const CH = '19:g@thread.tacv2';
+    // Just now: an old notice (a replay, a catch-up) asks for no listing.
+    const ms = Date.now() - 60000;
+    const day = new Date(ms).toISOString().slice(0, 10).replaceAll('-', '/');
+    const key = `teams/TN/G1/${CH}/${day}/${ms}-${ms}.json`;
+    const e = env({
+      [key]: {
+        id: String(ms),
+        createdDateTime: new Date(ms).toISOString(),
+        lastModifiedDateTime: new Date(ms).toISOString(),
+        channelIdentity: { teamId: 'G1', channelId: CH },
+        messageType: 'systemEventMessage',
+        body: { contentType: 'html', content: '<systemEventMessage/>' },
+        eventDetail: {
+          '@odata.type': '#microsoft.graph.membersAddedEventMessageDetail',
+          members: [{ id: 'u-new', displayName: null, userIdentityType: 'aadUser' }],
+          initiator: { user: { id: 'u-admin', displayName: null, userIdentityType: 'aadUser' } },
+        },
+      },
+    });
+    // A standard channel of a team none of whose channels was ever listed.
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id,
+        membership, fetched_at)
+      VALUES ('teams', 'TN', '${CH}', 'General', 'G1', 'standard', '2099-01-01T00:00:00Z');
+      INSERT INTO identities (source, tenant, user_id, kind, name, email, avatar, fetched_at)
+      VALUES ('teams', 'TN', 'u-new', 'person', 'New', 'new@staff.example', '', '2099-01-01T00:00:00Z'),
+        ('teams', 'TN', 'u-admin', 'person', 'Admin', 'admin@staff.example', '',
+          '2099-01-01T00:00:00Z')`);
+    const stub = globalThis.fetch;
+    const graph = [];
+    globalThis.fetch = async (url) => {
+      const u = new URL(url);
+      if (u.hostname === 'login.microsoftonline.com') {
+        return Response.json({ access_token: `x.${btoa('{}')}.y`, expires_in: 3600 });
+      }
+      graph.push(u.pathname);
+      if (u.pathname === '/v1.0/teams/G1') {
+        return Response.json({ displayName: 'Acme' });
+      }
+      if (u.pathname === `/v1.0/teams/G1/channels/${encodeURIComponent(CH)}`) {
+        return Response.json({ displayName: 'General', membershipType: 'standard' });
+      }
+      if (u.pathname === '/v1.0/teams/G1/members') {
+        // Graph does not list the person just added yet.
+        return Response.json({ value: [{ userId: 'u-admin', email: 'admin@staff.example' }] });
+      }
+      return stub(url);
+    };
+    try {
+      await processKey(e, key);
+      assert.deepEqual(e.DB.rows('SELECT user_id FROM channel_members'), []);
+      const jobs = e.queued.filter((q) => q.body.members);
+      assert.deepEqual(jobs.map((q) => q.body), [{ members: { tenant: 'TN', channelId: CH } }]);
+      assert.ok(!graph.includes('/v1.0/teams/G1/members'));
+      // The job, delivered twice: the second finds the team listed.
+      const acked = [];
+      const msg = (body) => ({
+        body, attempts: 1, ack: () => acked.push(body), retry: () => assert.fail('retried'),
+      });
+      await quiet(() => consume({ messages: [msg(jobs[0].body), msg(jobs[0].body)] }, e));
+      assert.equal(acked.length, 2);
+      assert.equal(graph.filter((p) => p === '/v1.0/teams/G1/members').length, 1);
+    } finally {
+      globalThis.fetch = stub;
+    }
+    assert.deepEqual(e.DB.rows('SELECT user_id, email FROM channel_members ORDER BY user_id'), [
+      { user_id: 'u-admin', email: 'admin@staff.example' },
+      { user_id: 'u-new', email: 'new@staff.example' },
+    ]);
+  });
+
   it('indexes the thread and moves a reactor\'s watermark', async () => {
     const root = 'slack/E1/C1/2026/10/21/1.1-a.json';
     const react = 'slack/E1/C1/2026/10/21/1.4-r.json';

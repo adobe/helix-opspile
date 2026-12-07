@@ -12,6 +12,7 @@
 
 import { platformName } from './platforms.js';
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 import { CLEF } from './label.js';
 import {
   getChannel, isStaffDomain, loadRules, slackApi,
@@ -165,6 +166,46 @@ export async function refreshMembers(env, ch, deps = {}, now = Date.now()) {
     WHERE source = ?2 AND tenant = ?3 AND channel_id = ?4`).bind(at, ch.source, ch.tenant, ch.channel_id));
   await env.DB.batch(stmts);
   return { members: list.length };
+}
+
+/**
+ * Lists the members of the Teams team of a standard channel (`job`: a `{ members }` job's
+ * `{ tenant, channelId }`, src/normalizer.js) if none of the team's standard channels was ever
+ * listed. A notice that someone was added came in it (src/membernotices.js `takeMemberNotice`),
+ * and a notice changes the rows of listed channels only, so whoever was added could not work the
+ * team's threads from the inbox (src/shares.js `inChannelMembers`) until the cron, a mention or an
+ * agent listed it, which for a channel the admin team does not hold may never happen. The notice
+ * is stored before the job is sent, so the listing lays it over what Graph lists, which may not
+ * show it yet.
+ *
+ * It reads `members_from`, which only a listing that was written moves, not `members_at`, which a
+ * failed listing and a claim (`learnMembers`) move too. A job delivered again, or another notice's,
+ * finds the team listed and lists it no more; two at once both list it, and the last one written
+ * stands (docs/STATE-MACHINES.md, "Channel member list"). Graph throttling or failing for a
+ * moment throws, so the queue asks again later; a refusal (the app may not list members, the team
+ * is gone) does not, and the team's next notice asks again.
+ */
+export async function listNoticedTeam(env, job = {}, deps = {}, now = Date.now()) {
+  const { tenant, channelId } = job;
+  const ch = await env.DB.prepare(`SELECT c.*, EXISTS (SELECT 1 FROM channels o
+      WHERE o.source = c.source AND o.tenant = c.tenant AND o.group_id = c.group_id
+        AND o.membership = 'standard' AND o.members_from IS NOT NULL) AS team_listed
+    FROM channels c WHERE c.source = 'teams' AND c.tenant = ? AND c.channel_id = ?`)
+    .bind(String(tenant), String(channelId)).first();
+  if (!ch || ch.membership !== 'standard' || !ch.group_id) {
+    return { result: 'skip', reason: 'not a standard Teams channel' };
+  }
+  if (ch.team_listed) {
+    return { result: 'skip', reason: 'the team was listed' };
+  }
+  const graph = deps.graph || await cachedGraph(env, BACKGROUND);
+  const listed = await refreshMembers(env, ch, { ...deps, graph }, now);
+  if (listed.error && (listed.status === 429 || listed.status >= 500)) {
+    throw new Error(`team members not listed: ${listed.error}`);
+  }
+  return listed.error
+    ? { result: 'failed', error: listed.error, ...(listed.status ? { status: listed.status } : {}) }
+    : { result: 'listed', members: listed.members };
 }
 
 // ---- what Clef is told --------------------------------------------------------------------

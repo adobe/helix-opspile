@@ -1398,7 +1398,16 @@ a notice looks its channel up again, so that its kind is known), and a listing l
 minutes before it began over what Graph lists, which may not show them yet. An older notice changes
 nothing: the listing is newer, and shows changes that came with no notice too. Whatever order the
 notices come in, again or late, the latest stands. A change without one shows from the first listing
-begun five minutes after it (Graph assumed to list a change within that).
+begun five minutes after it (Graph assumed to list a change within that). A team none of whose
+standard channels was ever listed (`members_from` of none) has no rows for a notice to change, and
+nothing else lists it soon (the cron lists only the admin team's channels; a mention or an agent,
+perhaps never): a notice that someone was added, posted within the last day, sends a `{ members }`
+job (`takeMemberNotice`, `listNoticedTeam`), which lists the notice's channel if the team is still
+not listed, and lays the notice, stored before, over what Graph lists. It reads `members_from`, not
+`members_at`, so a failed listing or a claim does not count as one; a job delivered again, or one
+of several notices at once, finds the team listed, and two at once both list it. Graph's throttling
+or a moment's failure throws, so the queue asks again; a refusal does not, and the team's next
+notice asks again.
 docs/models/ChannelMembers.tla.
 
 **Channel archive.** live → archived → restored, i.e. live (`channels.archived_at`, `src/lookup.js`
