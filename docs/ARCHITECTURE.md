@@ -3255,8 +3255,9 @@ pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole hist
 after an idle hour writes all of it to the prompt cache again. The **compaction experiment** (from
 2026-11-18 15:00 to 2026-12-02 15:00 UTC, not pinned, so the threads that started before it take
 part) has half the threads compact once they have been idle for 65 minutes, just past the one-hour
-cache (`src/agent/idlecompact.js`): every turn that ends arms a schedule, and when it fires with no
-turn since, nothing pending and a context of at least 100k tokens (the latest request's), pi-durable's
+cache (`src/agent/idlecompact.js`): every turn that ends arms a schedule, 65 minutes after the
+thread's newest model message, and when it fires with no message since, nothing of the thread's
+pending and a context of at least 100k tokens (the latest request's), pi-durable's
 manual compaction summarizes the older entries and keeps the latest ~20k tokens as they are, with
 instructions for a support thread (what was asked, promised and posted, the draft, the knowledge
 written, the people, ids and URLs exactly). The agent reads the messages again with `read_thread`
@@ -3266,7 +3267,11 @@ the entries before it stay in the object's SQLite. A turn whose input the summar
 reset: the turn kept for the thread stays. It came out −41% per accepted draft (95% −70% to
 +23%), −49% on Opus threads and −5% on Sonnet ones, with 36% fewer prompt tokens and the same
 acceptance, so since it ended every thread agent compacts when idle (`compacting`); knowledge-base
-agents never do.
+agents never do. The mechanics are `compactOnIdle` of
+[@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras), shared with
+slicc-agent, which the agent's schedule drives (its `arm` and `fire`): it measures the quiet from the
+newest model message, and claims a quiet stretch in pi's commit before it compacts. Which agents,
+when, how large and what the summary keeps stay opspile's.
 
 **Playbooks.** The agents' prompt lists only each knowledge base's top-level `index.md`, so a
 playbook (`playbooks/`, "Layout") is found only by an agent that opens the directory's index. The

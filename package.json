@@ -96,6 +96,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@adobe/helix-rum-js": "2.18.1",
+    "@ai-ecoverse/pi-durable-extras": "1.0.0",
     "@ai-ecoverse/wasm-tls-engine": "4.2.0-12",
     "@cloudflare/computer": "0.8.0",
     "@codemirror/commands": "6.11.1",
