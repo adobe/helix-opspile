@@ -29,6 +29,8 @@
  * the others put every thread in its arm for the window only.
  */
 
+import { memoryEnabled } from './agent/memorydb.js';
+
 /**
  * The prompt cache's retention: pi's `long` (one hour) against `short` (five minutes), from
  * midnight UTC for a week. Outside it, every agent asks for `long`.
@@ -140,7 +142,30 @@ export const PLAYBOOKS = {
   mixed: true,
 };
 
-export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS];
+/**
+ * Memory: the agent queries, with SQL, every step its team's agents took (`query_memory`,
+ * src/agent/memory.js), in the memory database (src/agent/memorydb.js), which every agent writes
+ * to, in an arm or not; against agents that have only what they are told and their other tools.
+ * Every team takes part: no switch, the arm decides. By thread, not pinned: threads that started
+ * before the window take part, and an agent gets the tool or loses it when it next starts with
+ * its arm changed. Judged by the cost per reply. Only where the memory database is set up.
+ */
+export const MEMORY = {
+  id: 'memory',
+  title: 'Memory: SQL over the team\'s agents\' transcripts and traces',
+  from: '2026-12-08T00:00:00Z',
+  until: '2026-12-22T00:00:00Z',
+  measure: 'replies',
+  arms: [
+    { id: 'off', label: 'What the agent is told' },
+    { id: 'sql', label: 'query_memory over the team\'s log' },
+  ],
+  default: 'off',
+  mixed: true,
+  applies: memoryEnabled,
+};
+
+export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY];
 
 /** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
 export const BY_DRAFTS = new Set(['drafts', 'replies']);
@@ -199,6 +224,9 @@ export function armOf(experiment, name, now = Date.now(), env = undefined) {
   }
   return assignedArm(experiment, name);
 }
+
+/** Whether the agent `name` has its memory now: in the memory experiment's `sql` arm. */
+export const hasMemory = (name, env, now = Date.now()) => armOf(MEMORY, name, now, env)?.id === 'sql';
 
 /** The prompt cache retention the agent `name` asks for now: its arm's, or the default. */
 export function cacheRetention(name, now = Date.now()) {

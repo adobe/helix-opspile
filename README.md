@@ -200,6 +200,9 @@ Nothing below is committed; set it on the Worker.
 | `CLICKHOUSE_DATABASE` | var | The database of `opspile_messages_raw` |
 | `CLICKHOUSE_USER` | var | The ClickHouse user the export writes as, which may only `INSERT` into `opspile_messages_raw` |
 | `CLICKHOUSE_PASSWORD` | secret | That user's password, sent in `X-ClickHouse-Key`. Required when `CLICKHOUSE_URL` is set |
+| `MEMORY_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the HTTP interface of the ClickHouse service of the agents' memory, an experiment (`src/agent/memorydb.js`; "Memory experiment", below). Not the klickhaus export's: another service. Off unless all three `MEMORY_CLICKHOUSE_*` are set |
+| `MEMORY_CLICKHOUSE_PASSWORD` | secret | The password of `opspile_writer`, which may only insert into the memory's tables, and make the users of new teams (`opspile_team_*`, SELECT of those tables only). A repository secret: CI's deploy uploads it with the version |
+| `MEMORY_CLICKHOUSE_TEAM_KEY` | secret | The key each team's ClickHouse user's password is derived from (`opspile_team_<team>`, which reads only its team's rows). A repository secret, as above |
 | `MCP_ORIGINS` | var | Optional, comma-separated: browser origins besides `PUBLIC_ORIGIN` that may call `/mcp` (requests with any other `Origin` get 403) |
 | `KLICKHAUS_URL` | var | Optional: klickhaus' origin (or a path under it). With `KLICKHAUS_TEAMS`, the header has **Stats**, its `opspile.html` (the statistics of all threads) in a new tab, on the customer and team on screen |
 | `D1_READ_REPLICAS` | var | Optional: `1` once the database's read replication is on ("Develop and deploy"). Room events made outside an `/api` request then ask the primary for its bookmark (one `SELECT 1`), so the reloads they set off see what changed; without it they carry none |
@@ -612,6 +615,32 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   public channel itself.
 
   Where the provider cannot be paid, every search fails and the agent goes on without it.
+
+**Memory experiment.** Every agent writes its transcript and its traces to a ClickHouse service
+of its own (`src/agent/memorydb.js`), where it is set up, and the thread agents in the memory
+experiment's `sql` arm (`MEMORY` in `src/experiments.js`, half the threads of every team, for its
+window; no switch) query them with SQL (`query_memory`), as they read threads: in an internal
+channel every step their team's agents took; in a customer's channel their team's in that
+customer's threads only, its thread agents' in shared channels, not its knowledge-base agents',
+which read every customer, nor an individual channel's (a ClickHouse user per team and customer, made at its first query); in an
+individual channel nothing. Full text, what they were told and answered included. It leaves Cloudflare. To set it up:
+
+1. Put the service's admin credentials in `.env.clickhouse` (git ignores it): `CLICKHOUSE_URL`,
+   `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`.
+2. `npm run memory:setup` creates the `opspile` database, its tables `entries` and `spans`, the
+   writer `opspile_writer`, and for every team of the inbox a user that reads only its team's
+   rows. The first run adds a writer password and a team key to `.env.clickhouse`. A team made
+   later gets its user from the Worker (as the writer, which may make `opspile_team_*` users
+   only), when it is made or at its agents' first query; `npm run memory:setup -- --check <team>`
+   shows what a team's user sees.
+3. Set the repository secrets `MEMORY_CLICKHOUSE_URL`, `MEMORY_CLICKHOUSE_PASSWORD` and
+   `MEMORY_CLICKHOUSE_TEAM_KEY` from it (`gh secret set NAME < value`) and deploy: from then on
+   every agent writes.
+4. `npm run memory:backfill` writes what the agents did before, from your machine: the inbox
+   answers each agent's transcript as rows (`GET /api/admin/agent-memory`, for the admin team,
+   through the Access session `npm run ui:session -- <inbox origin>` copies), and the script
+   inserts them as the writer. Writing a row again changes nothing.
+5. The experiment's window (`MEMORY`) decides which threads query their memory, and when.
 
 **The opspile Teams bot.** Microsoft Graph lets no app post to a channel; a Bot Framework bot
 can, in the teams it is installed in. The bot is the opspile Entra app itself:

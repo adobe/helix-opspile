@@ -103,6 +103,12 @@ const DISCORD_VARS = [
 // CLICKHOUSE_USER and the secret CLICKHOUSE_PASSWORD are set.
 const CLICKHOUSE_VARS = ['CLICKHOUSE_URL', 'CLICKHOUSE_DATABASE', 'CLICKHOUSE_USER'] as const;
 
+// The agents' memory, an experiment (src/agent/memorydb.js): another ClickHouse service, which
+// every agent writes its transcript and traces to and those with the `memory` tool query. Off
+// unless MEMORY_CLICKHOUSE_URL (the HTTP interface's https origin) and the secrets
+// MEMORY_CLICKHOUSE_PASSWORD (opspile_writer's) and MEMORY_CLICKHOUSE_TEAM_KEY are set.
+const MEMORY_VARS = ['MEMORY_CLICKHOUSE_URL'] as const;
+
 // TEAMS_APP_ID: the opspile Teams app's id in the org catalog, which turns the Teams bot on
 // (agents' post_message in Teams threads; src/teamsbot.js). TEAMS_BOT_SERVICE_URL: the Bot
 // Connector to post through, default the public cloud's.
@@ -196,6 +202,10 @@ const SECRETS = [
   ...(process.env.DISCORD_CLIENT_ID ? ['DISCORD_CLIENT_SECRET'] : []),
   // The klickhaus export's ClickHouse password, where it is on.
   ...(process.env.CLICKHOUSE_URL ? ['CLICKHOUSE_PASSWORD'] : []),
+  // The memory experiment's writer password and team key, where it is on. Repository secrets,
+  // uploaded with the version like WEBIQ_API_KEY.
+  ...(process.env.MEMORY_CLICKHOUSE_URL
+    ? ['MEMORY_CLICKHOUSE_PASSWORD', 'MEMORY_CLICKHOUSE_TEAM_KEY'] : []),
   // The FluffyJaws service app's client secret, where one is configured.
   ...(process.env.FLUFFYJAWS_SERVICE_CLIENT_ID ? ['FLUFFYJAWS_SERVICE_SECRET'] : []),
 ];
@@ -290,7 +300,7 @@ function vars(deployed: boolean) {
   };
   return Object.fromEntries(
     [...VARS, ...AGENT_VARS, ...ACCESS_SYNC_VARS, ...SIGNIN_VARS, ...MOVE_VARS, ...SLACK_VARS,
-      ...DISCORD_VARS, ...CLICKHOUSE_VARS, ...STATS_VARS, ...MEMBERSHIP_VARS, ...FLUFFYJAWS_VARS,
+      ...DISCORD_VARS, ...CLICKHOUSE_VARS, ...MEMORY_VARS, ...STATS_VARS, ...MEMBERSHIP_VARS, ...FLUFFYJAWS_VARS,
       ...D1_VARS, ...GITHUB_VARS]
       .filter((name) => values[name])
       .map((name) => [name, bindings.text(values[name] as string)]),

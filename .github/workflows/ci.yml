@@ -121,6 +121,8 @@ jobs:
       CLICKHOUSE_URL: ${{ secrets.CLICKHOUSE_URL }}
       CLICKHOUSE_DATABASE: ${{ secrets.CLICKHOUSE_DATABASE }}
       CLICKHOUSE_USER: ${{ secrets.CLICKHOUSE_USER }}
+      # The agents' memory experiment (optional; off while it is empty; src/agent/memorydb.js).
+      MEMORY_CLICKHOUSE_URL: ${{ secrets.MEMORY_CLICKHOUSE_URL }}
       # The header's Stats link to klickhaus (optional; off while either is empty; src/klickhaus.js).
       KLICKHAUS_URL: ${{ secrets.KLICKHAUS_URL }}
       KLICKHAUS_TEAMS: ${{ secrets.KLICKHAUS_TEAMS }}
@@ -171,11 +173,14 @@ jobs:
           WEBIQ_API_KEY: ${{ secrets.WEBIQ_API_KEY }}
           # The token the agents' feedback is filed with (optional, with FEEDBACK_REPO).
           FEEDBACK_GITHUB_TOKEN: ${{ secrets.FEEDBACK_GITHUB_TOKEN }}
+          # The agents' memory experiment: its writer's password and its team key (optional).
+          MEMORY_CLICKHOUSE_PASSWORD: ${{ secrets.MEMORY_CLICKHOUSE_PASSWORD }}
+          MEMORY_CLICKHOUSE_TEAM_KEY: ${{ secrets.MEMORY_CLICKHOUSE_TEAM_KEY }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
           node -e '
             const out = {};
-            for (const name of ["WEBIQ_API_KEY", "FEEDBACK_GITHUB_TOKEN"]) if (process.env[name]) out[name] = process.env[name];
+            for (const name of ["WEBIQ_API_KEY", "FEEDBACK_GITHUB_TOKEN", "MEMORY_CLICKHOUSE_PASSWORD", "MEMORY_CLICKHOUSE_TEAM_KEY"]) if (process.env[name]) out[name] = process.env[name];
             require("fs").writeFileSync(process.argv[1], JSON.stringify(out), { mode: 0o600 });
           ' "$secrets"
           npx cf deploy --mode prod --message "ci ${GITHUB_SHA::7}" --secrets-file "$secrets"
