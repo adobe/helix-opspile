@@ -12,6 +12,7 @@
 
 import { FINAL, slackReplies } from './backfill.js';
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 import { loadRules, toChannel } from './lookup.js';
 import {
   dayPath, messageKey, segment, writeRaw,
@@ -255,7 +256,7 @@ export async function runImport(env, job, { graph: injected, now = new Date() } 
   let threads = 0;
   let i = Number(job.skip || 0);
   try {
-    const graph = job.source === 'teams' ? injected || await cachedGraph(env) : null;
+    const graph = job.source === 'teams' ? injected || await cachedGraph(env, BACKGROUND) : null;
     page = await PAGES[job.source](env, job, graph);
     const live = await liveThreads(env, page.roots.map((r) => r.thread));
     for (; i < page.roots.length && stored.length < BUDGET; i += 1) {

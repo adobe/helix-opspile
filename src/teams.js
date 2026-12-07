@@ -13,6 +13,7 @@
 // messageKey (the catch-up and backfill use it too) and parseResource (the normalizer reads a
 // deletion's notification with it) live in raw.js; parseResource is kept exported here.
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 import { text } from './http.js';
 import { handleLifecycle } from './subscription.js';
 import {
@@ -51,7 +52,7 @@ export async function fetchAndStore(env, tenantId, item, notification) {
   if (!res) {
     return null;
   }
-  const graph = await cachedGraph(env);
+  const graph = await cachedGraph(env, BACKGROUND);
   const response = await graph(res.path);
   if (response.status === 404) {
     console.log(JSON.stringify({ route: 'teams', changeType: item.changeType, fetched: 404 }));

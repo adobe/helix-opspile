@@ -131,3 +131,52 @@ describe('cogs: the chart and the treemap move to a new answer', () => {
     assert.match(js, /function morph\(from\) \{\n {2}if \(!from \|\| REDUCED_MOTION\.matches/);
   });
 });
+
+describe('cogs: the big numbers\' trends', () => {
+  const { trendBadge } = piece('/**\n * The big numbers\' trends', 'function kpis(d)', 'trendBadge', {
+    esc,
+    usd: (v) => `$${v.toFixed(2)}`,
+    num: (v) => String(v),
+  });
+  const d = (key, t) => ({
+    trends: {
+      window: {
+        from: '2026-10-27', to: '2026-11-01', prevFrom: '2026-10-20', prevTo: '2026-10-25',
+      },
+      [key]: t,
+    },
+  });
+  const text = (html) => html.replace(/<[^>]+>/g, '').trim();
+
+  it('shows a clear change with an arrow, red when a cost rises, green when it falls', () => {
+    const up = trendBadge(d('flow', {
+      was: 3, now: 3.6, change: 0.2, direction: 'up',
+    }), 'flow');
+    assert.match(up, /class="trend bad"/);
+    assert.equal(text(up), '↑ 20%');
+    assert.match(up, /title="Rising: \$3\.60 a day on 10-27 – 11-01, against \$3\.00 a day on 10-20 – 10-25/);
+    const down = trendBadge(d('perMessage', {
+      was: 0.1, now: 0.0955, change: -0.045, direction: 'down',
+    }), 'perMessage');
+    assert.match(down, /class="trend good"/);
+    assert.equal(text(down), '↓ 4.5%');
+  });
+
+  it('shows acceptance by points, counts without a tone, and steady or nothing otherwise', () => {
+    const acc = trendBadge(d('acceptance', {
+      was: 0.5, now: 0.62, change: 0.24, direction: 'up',
+    }), 'acceptance');
+    assert.match(acc, /class="trend good"/);
+    assert.equal(text(acc), '↑ 12 pts');
+    assert.match(trendBadge(d('notSent', {
+      was: 1, now: 2, change: 1, direction: 'up',
+    }), 'notSent'), /class="trend neutral"/);
+    const steady = trendBadge(d('stock', {
+      was: 1, now: 1.01, change: 0.01, direction: 'steady',
+    }), 'stock');
+    assert.match(steady, /class="trend steady"/);
+    assert.equal(text(steady), 'steady');
+    assert.equal(trendBadge(d('stock', null), 'stock'), '');
+    assert.equal(trendBadge({ trends: null }, 'flow'), '');
+  });
+});

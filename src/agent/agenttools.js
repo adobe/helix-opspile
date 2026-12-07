@@ -64,6 +64,10 @@ import { searchProblem } from './websearch.js';
  *   (migration 0091) and every new one.
  * - `label`: the agent corrects Clef's kind, urgency and next actor of its thread, in the inbox
  *   only (src/agentlabels.js). On for every team (migration 0091) and every new one.
+ * - `ask_bots`: the agent asks Adobe's Slack bots that the admin team said it may message, in
+ *   the Slack channel it named, as the opspile app, and waits for the answer
+ *   (src/agent/askbot.js); on any platform, since the bot is on Slack. On for every team
+ *   (migration 0130) and every new one: it does nothing until a bot may be messaged.
  *
  * Those marked `newTeams` are turned on for a team when it is created (src/admin.js).
  *
@@ -222,6 +226,20 @@ export const AGENT_TOOLS = [
     platforms: null,
     newTeams: true,
   },
+  {
+    tool: 'ask_bots',
+    title: 'Ask Adobe\'s bots',
+    names: ['ask_bot', 'read_bot_conversation'],
+    description: 'The agent asks Adobe\'s Slack bots that the admin team said it may message (in'
+      + ' the bot\'s thread of the admin team\'s inbox) what they know, such as a product team\'s'
+      + ' assistant, and waits for the answer',
+    note: 'Its questions go to the bot, as the opspile Slack app, in the Slack channel the admin'
+      + ' team named for it, which only Adobe is in and whose members read along. The agents are'
+      + ' told to put in only what the question needs, no secrets and no personal data of the'
+      + ' customer\'s people, and to check what the bot answers.',
+    platforms: null,
+    newTeams: true,
+  },
 ];
 
 const BY_NAME = new Map(AGENT_TOOLS.map((t) => [t.tool, t]));
@@ -270,6 +288,9 @@ export function toolProblem(env, tool) {
   }
   if (tool === 'web_search') {
     return searchProblem(env);
+  }
+  if (tool === 'ask_bots' && !slackOn(env)) {
+    return 'The opspile Slack app is not set up in this deployment.';
   }
   return null;
 }

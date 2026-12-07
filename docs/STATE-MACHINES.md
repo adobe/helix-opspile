@@ -666,6 +666,23 @@ the platform named: no key, claim or retry changes. Its model is
 shows on the message at once. It goes once the thread's reactions agree after the platform took it,
 when the platform refused it, or after a minute. A second click on the same emoji replaces it.
 
+**Microsoft's throttling.** sent → refused for now (429, or 503) → waited → sent again → answered,
+or given back with when to try again (`graphFetch` in `src/graphretry.js`). Teams takes about one
+change a second from one person and in one channel, and resolving a thread writes two or three
+reactions in a row. Every call to Graph and the Bot Connector goes through `graphFetch`: a 429 goes
+again whatever the request (Microsoft did nothing), a 503 only for one that does the same twice (a
+GET, PUT or DELETE, a reaction, an edit; never a post or a renamed upload), and a streamed body
+never. It waits Microsoft's `Retry-After` and an exponential backoff with equal jitter on top, so
+that what was refused together comes back apart: `tries` at most and `budgetMs` of waiting in all
+(`INTERACTIVE` unless asked otherwise, as a person may wait, 4 tries and 8 s; `BACKGROUND` where
+nobody does, 5 and 30 s: queue jobs, the cron, Graph's notifications, an agent's post). A wait past the budget is not waited: the refusal goes back at once. The inbox answers
+it 429 (502 for Teams' 503: a 503 is D1 busy to the page), with `throttled: { platform, status,
+retryAfter }` and `Retry-After`, and logs it (`refusal`); a reply refused so is not claimed (its
+key goes, "Reply send"), so Retry posts it. The page says what was not done, that Microsoft Teams
+is rate limiting the inbox, and counts down to when to try again, its Try again waiting until then
+(`throttledToast`; a reply's Retry, `tickRetries`). Its model is
+[GraphRetry.tla](models/GraphRetry.tla).
+
 **Reply box.** empty, own text, holds the draft, diverged (`boxState` in `ui/inbox.js`, from
 `{ text, from, base }`). Only a box that holds the draft unchanged follows it. A part of the
 draft taken in (Edit selection, Add selection to reply) is the draft diverged, cut down to that
@@ -984,6 +1001,32 @@ and a few seconds of D1 do not take the switches away. The next read that works 
 while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the asking, the decisions and the
 agent's reading of its grants.
 
+**Askable bot.** not askable ⇄ askable (`identities.askable`, with `ask_by` and `ask_at`, and
+`ask_channel`, `ask_about`; `setBot` in `src/ourbots.js`, migration 0130). Only an admin's click
+moves it, and saying the bot is not Adobe's takes it back in the same write. The channel is
+checked with Slack when it is made askable or given a new channel (Adobe's only, the bot and the
+app members), and again before each question is posted (not shared outside Adobe, not archived,
+no thread agents on there, whose every message would start an agent that may ask again:
+`postQuestion`), so such a channel gets nothing and the agent is told to tell the admin team. A bot that left the channel does not answer (silent). The kept channel and note stay when it
+is no longer askable, so turning it on again needs no channel. The agents read the askable bots
+when their prompt's sections render, before each model request, so a change holds from the next
+one; a follow-up asks again too, so a bot no longer askable gets none.
+
+**Question to a bot.** asked → posted → waiting (parked, again and again) → answered, partial or
+silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `bot_asks`). One call
+posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
+`interrupted`, never run again, and the post happens before anything waits. Between reads the call
+parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
+signature and since when it has not changed) and its deadline; every wake reads the Slack thread
+again and decides from that alone (`settle`), so a wake that runs twice decides the same. A reply
+posted within five seconds of the question and not edited is a placeholder and settles nothing; the
+answer is the bot's replies once unchanged for ten seconds, and the deadline ends the wait with
+what there is (partial) or nothing (silent). What a call did not wait for is in Slack, not here:
+`read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
+written after the post, its `asks` counted up on each follow-up; one whose write failed is still
+in Slack but cannot be followed up in. No model: one post per call, and the waiting is the
+harness's, whose parks are its own model's.
+
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
 agent did not take it, so an answer is only ever kept for a message the thread has (the insert
@@ -1203,7 +1246,13 @@ row. A failed call writes nothing (rule 2: the page asks again a minute later), 
 is an answer ("in that language already"), not a failure. Two pages asking at once both translate
 and the later write wins; either is a translation of the same body. The cron deletes rows older
 than 90 days, which the next request makes again. In the page, a thread's translation
-(`translations` in ui/inbox.js) is per page load: shown as written is not kept.
+(`translations` in ui/inbox.js) is per page load: shown as written is not kept. A draft's is the
+row `<thread>|draft`, the same way: a new text of the draft makes it stale, and its row says the
+language the draft was in. The page asks for it once per version of the draft (`for`, its
+`updated_at`; `draftTranslations` in ui/inbox.js): an answer of another version (the draft changed
+or went meanwhile), or a failure, is asked again a minute later, and nothing shows until it comes.
+[DraftTranslation.tla](models/DraftTranslation.tla) checks that an answer is of the text of the
+version it names, and that a page shows only the translation of the draft text it shows.
 
 **Topic map.** none → built → a week old → built again (`topic_maps`, `src/topicmap.js`). No state in
 between: the cron or Rebuild builds one in a single request, a row when it is done, and the newest

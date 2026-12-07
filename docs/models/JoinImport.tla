@@ -51,7 +51,7 @@
      src/autojoin.js startImport eb5d191b
      src/autojoin.js importJoined de000aaa
      src/history.js begin 97acdb35
-     src/history.js runImport 2a5d9050
+     src/history.js runImport 7eb2b5aa
 *)
 EXTENDS Naturals
 

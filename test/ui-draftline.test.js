@@ -172,6 +172,92 @@ describe('draft line', () => {
     assert.deepEqual(adopted, ['k']);
   });
 
+  it('shows the draft\'s translation under it, to read only: never what Edit or a send takes', () => {
+    const { draftLine: line } = piece('const viewedDraft', '/** The draft line: who saved', 'draftLine', {
+      esc,
+      md,
+      draftBy: () => 'opspile agent',
+      ago: () => '8m',
+      sourcesLine: () => '',
+      readerLanguage: () => 'en',
+      languageName: (l) => ({ zh: 'Chinese', en: 'English' }[l]),
+    });
+    const translation = { from: 'zh', text: 'Hello' };
+    const closed = line(draft, { translation });
+    assert.match(closed, /<span class="by">by opspile agent, 8m, in Chinese<\/span>/);
+    const tl = closed.match(/<div class="pv" id="draft-text">.*?(<div class="tl line" lang="en">.*)/s)[1];
+    assert.match(tl, /<span class="lb" title="Machine-translated from Chinese into English\. The draft is sent as written, in Chinese\.">Translation<\/span><div class="md bubble line"><p>md:Hello<\/p>/);
+    assert.doesNotMatch(tl, /\btx\b/);
+    assert.match(line(draft, { open: true, translation }), /<div class="tl" lang="en">.*<div class="md bubble"><p>md:Hello/s);
+    assert.doesNotMatch(line(draft, {}), /class="tl|, in /);
+  });
+
+  it('takes nothing in on a double click on the translation', () => {
+    const on = {};
+    const adopted = [];
+    const { wireDraftBar } = piece('function wireDraftBar', '/** Takes the draft into', 'wireDraftBar', {
+      wireSources: () => {},
+      adoptDraft: (k) => adopted.push(k),
+      getSelection: () => ({ removeAllRanges: () => {} }),
+    });
+    wireDraftBar({
+      __key: 'k',
+      querySelector: () => ({}),
+      addEventListener: (t, f) => {
+        on[t] = f;
+      },
+    });
+    on.dblclick({ target: { closest: (q) => (q === '.pv' || q.includes('.tl') ? {} : null) } });
+    assert.deepEqual(adopted, []);
+  });
+
+  it('asks for the translation once per version of the draft, and shows it only where it helps', async () => {
+    const asked = [];
+    const drawn = [];
+    let answer = { from: 'zh', text: 'Hello' };
+    const settings = { translate: true, noTranslate: [] };
+    const { draftTranslationOf } = piece('const draftTranslations', '/** The user menu', 'draftTranslationOf', {
+      state: { settings },
+      readerLanguage: () => 'en',
+      TRANSLATE_RETRY_MS: 60000,
+      get: async (url) => {
+        asked.push(url);
+        return { to: 'en', draft: answer && { for: 'v1', ...answer } };
+      },
+      renderDraftBar: (k) => drawn.push(k),
+    });
+    const settle = () => new Promise((r) => {
+      setImmediate(r);
+    });
+    const v1 = { updated_at: 'v1' };
+    assert.equal(draftTranslationOf('k', v1), null);
+    assert.equal(draftTranslationOf('k', v1), null);
+    await settle();
+    assert.deepEqual(asked, ['/api/draft/translation?thread=k&to=en']);
+    assert.deepEqual(drawn, ['k']);
+    assert.deepEqual(draftTranslationOf('k', v1), { for: 'v1', from: 'zh', text: 'Hello' });
+    settings.noTranslate = ['zh'];
+    assert.equal(draftTranslationOf('k', v1), null);
+    settings.noTranslate = [];
+    settings.translate = false;
+    assert.equal(draftTranslationOf('k', v1), null);
+    settings.translate = true;
+    assert.equal(asked.length, 1);
+
+    // The answer of another version is not this one's; it is asked again a minute later.
+    assert.equal(draftTranslationOf('k', { updated_at: 'v2' }), null);
+    await settle();
+    assert.equal(draftTranslationOf('k', { updated_at: 'v2' }), null);
+    assert.equal(asked.length, 2);
+
+    // In your language (the server says `text: null`), nothing shows, nor is drawn again.
+    answer = { from: 'en', text: null };
+    draftTranslationOf('e', v1);
+    await settle();
+    assert.equal(draftTranslationOf('e', v1), null);
+    assert.deepEqual(drawn, ['k']);
+  });
+
   it('takes the part of the draft selected into the box or the thread, and all of it without one', () => {
     const on = {};
     const el = {

@@ -848,6 +848,21 @@ function seedBots(DB, store) {
     {
       name: 'Deploy Notifier', handle: 'deploy', source: 'teams', id: 'BOT-DEPLOY', ours: 0, at: 9, alerts: 1,
     },
+    // A product team's assistant the agents may ask (ask_bots), in a channel of its own.
+    {
+      name: 'pipeline-assistant',
+      handle: 'pipeline-assistant',
+      source: 'slack',
+      id: 'U0PIPEBOT',
+      ours: 1,
+      at: 2,
+      ask: {
+        channel: 'C0ASKPIPES',
+        name: 'ask-pipeline-assistant',
+        about: 'Knows the deployment pipelines: why a build or deploy failed, and what a step does. Give it the program and pipeline ids.',
+        asks: [['slack:T0FAKE:C0INITECH1:1.1', 3], ['slack:T0FAKE:C0GLOBEX01:2.2', 1]],
+      },
+    },
   ];
   for (const b of BOTS) {
     const tenants = new Set();
@@ -872,6 +887,9 @@ function seedBots(DB, store) {
       }
     }
     const said = b.ours === undefined ? null : new Date(Date.now() - b.at * 86400000).toISOString();
+    if (b.ask) {
+      tenants.add([...store.threads.values()].find((e) => e.row.source === b.source).row.tenant);
+    }
     for (const tenant of tenants.size ? tenants : ['T-FAKE']) {
       db.prepare(`INSERT OR IGNORE INTO identities (source, tenant, user_id, kind, name, handle,
           fetched_at, ours, ours_by, ours_at, display_name, display_avatar, alerts)
@@ -890,6 +908,18 @@ function seedBots(DB, store) {
           b.picture || null,
           b.alerts || null,
         );
+      if (b.ask) {
+        db.prepare(`UPDATE identities SET askable = 1, ask_channel = ?, ask_about = ?, ask_by = ?,
+            ask_at = ? WHERE source = ? AND tenant = ? AND user_id = ?`)
+          .run(b.ask.channel, b.ask.about, saidBy.email, said, b.source, tenant, b.id);
+        db.prepare(`INSERT OR IGNORE INTO channels (source, tenant, channel_id, name, fetched_at)
+            VALUES (?, ?, ?, ?, ?)`)
+          .run(b.source, tenant, b.ask.channel, b.ask.name, new Date().toISOString());
+        b.ask.asks.forEach(([agent, asks], i) => db.prepare(`INSERT OR IGNORE INTO bot_asks
+            (agent, root, bot, channel, team, asked_at, last_at, asks)
+            VALUES (?, ?, ?, ?, 'platform', ?, ?, ?)`)
+          .run(agent, `1800000000.00010${i}`, `${b.source}:${tenant}:${b.id}`, b.ask.channel, said, said, asks));
+      }
     }
   }
 }
@@ -1490,6 +1520,7 @@ export function createAdmin(store, {
     ('any_thread', 'channel', 'C0EDGEQ01', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('web_search', 'team', 'platform', 1, 'migration 0077', '2026-11-18T00:00:00Z'),
     ('org_threads', 'team', 'platform', 1, 'migration 0102', '2026-11-25T00:00:00Z'),
+    ('ask_bots', 'team', 'platform', 1, 'migration 0130', '2026-12-07T00:00:00Z'),
     ('org_threads', 'channel', 'C0INITECH1', 0, 'Dana', '2026-11-25T09:00:00Z');
     INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('github', 'channel', 'C0GLOBEX01', 1, 'Dana', '2026-10-25T09:00:00Z')`);

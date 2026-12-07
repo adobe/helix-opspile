@@ -1041,6 +1041,10 @@ const TOOL_CONFIRM = {
     on: (where) => `Agents of ${where} can correct the kind, urgency and next actor of their threads.`,
     off: (where) => `Agents of ${where} stop labeling threads. Labels they set stay.`,
   },
+  ask_bots: {
+    on: (where) => `Agents of ${where} can ask the Slack bots of Adobe's that the admin team said they may message, as the opspile app, in those bots' channels, where Adobe people read along. They are told to put in only what a question needs, never secrets.`,
+    off: (where) => `Agents of ${where} stop asking bots. Their conversations stay in Slack.`,
+  },
 };
 
 /** The built-in tools, as the first group of the tools and MCP servers page. */

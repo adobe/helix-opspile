@@ -17,6 +17,7 @@
  */
 
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 
 const APPS = 'installedApps?$expand=teamsAppDefinition($expand=bot)';
 const BETA = 'https://graph.microsoft.com/beta';
@@ -161,7 +162,7 @@ export async function syncInstalledBots(env, { graph, now = Date.now() } = {}) {
   if (!groups.length) {
     return out;
   }
-  const g = graph || await cachedGraph(env);
+  const g = graph || await cachedGraph(env, BACKGROUND);
   const at = new Date(now).toISOString();
   const named = new Set();
   for (const groupId of groups) {

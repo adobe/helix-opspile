@@ -273,8 +273,8 @@ with its count once every queue is counted, so nothing is added above the rows o
 is drawn. The admin team has it always; a member of an ops team, whose only queue is the
 duplicates of the customers their teams own, only when some wait at the first paint, as far as
 what is kept says (`review` of `GET /api/admin/orgs`, `likelyPairCount` in `src/orgmerge.js`:
-Clef's likely pairs nobody dismissed, and those asked to be merged); it does not come or go until
-the page loads again. The merges asked for and the partners to decide are also requests in the
+Clef's likely pairs of orgs of one type nobody dismissed, and those asked to be merged); it does
+not come or go until the page loads again. The merges asked for and the partners to decide are also requests in the
 admin team's inbox ("Requests as threads"): the queues are where their evidence is compared.
 
 **Unassigned channels.** A channel no rule files under an org (its name is not
@@ -294,7 +294,10 @@ assigns the channel there by hand (`POST /api/admin/assign`, target `org`).
 `<product>-<slug>`, a manual assignment), so one company can end up under two: a channel named
 `workfront-acmeco` and one named `aem-acme`. The Duplicates of Customers' review list the pairs of
 orgs that may be one (`GET /api/admin/org-duplicates`, `src/orgmerge.js`), likeliest first, the
-less likely ones folded. A pair is
+less likely ones folded. Only two orgs of one type are a pair: a customer and a partner, vendor
+or Adobe are two companies, whose names, people and Slack Connect teams meet because one works for
+the other (a partner's channel `aem-<partner>-<customer>`, filed under a customer of that slug),
+which is the partners' search ("Partners", below), never a duplicate. A pair is
 a candidate when its signals add up: names (the same in letters and digits, one the start of the
 other, spelled alike, a word in common), the same icon (or one's icon the other's mail domain), the
 same usual mail domain of their people, channels with the same Slack Connect team, Teams team or
@@ -838,6 +841,21 @@ and in the frontmatter of the ones it writes from then on (`toAuthor`, `resolveA
 picture is read from the account (the thread view, profile cards, the bots a reply can
 mention). A Slack bot's own picture is the one its messages come with (`bot_profile.icons`),
 kept on its account when it has none (`botIdentity`).
+
+**Bots the agents may ask.** Some of Adobe's bots know what no knowledge base does (a product
+team's assistant, an LLM over its own docs and systems). The admin team says in a bot's thread
+which of them the thread agents may message (**Opspile may message it**: `identities.askable`,
+with who said it and when, `ask_by` and `ask_at`, migration 0130), in which Slack channel
+(`ask_channel`) and what they are told it knows (`ask_about`), and that only where it said the
+bot is Adobe's (`ours`; saying it is not takes it back). Only a Slack bot with a user (`U…`, so it
+can be mentioned; one known by its `bot_id` alone cannot) may be, and only in a channel of
+Adobe's: not shared with another org (`slackShared`), not a DM, and the bot a member of it;
+Slack lets no bot write to another one directly (`cannot_dm_bot`), so the agent posts as the
+opspile app there, which joins a public channel itself and must be invited into a private one.
+The thread agents must be off in that channel, or no question is posted there: every message of
+a channel where they are on starts its thread's agent, a bot's too, which could ask again.
+Where the `ask_bots` tool is on ([Agent tools](#agent-tools)), the agents are told the bots they
+may ask and what of each, and ask them (`src/agent/askbot.js`).
 
 **Administration.** The admin team manages all of this at `/inbox/admin`: ops teams and
 their members (found by name or email among the people and platform accounts opspile knows;
@@ -1578,7 +1596,7 @@ default, **On by default** (`agent_teams`, after a question in the page, since i
 channels at once): on, every channel of the team that nobody switched has an agent, the
 channels it gets later too. A new team starts with it on (the admin team's name for it in
 `changed_by`), and with the [agent tools](#agent-tools) `computer`, `extraction_rules`,
-`web_search`, `resolve` and `label` and
+`web_search`, `resolve`, `label` and `ask_bots` and
 the [global server](#global-mcp-servers) `github` on for the team (those marked
 `newTeams`; `fluffyjaws`, which acts as a person, is not); the teams from before that have them as they had them, and deleting a team
 deletes them. A channel nobody switched has an agent when its team's default or
@@ -2555,8 +2573,20 @@ English with a Japanese greeting is English, and is not translated.
   after 90 days; a page that asks again has them made again. Each answer names the version of each
   message (`for`: its edit, else its time), so the page never shows the translation of an earlier
   text. The log says how many were kept, made and failed (`route: 'translate'`), never the text.
+- **The draft.** A thread's draft shows its translation under it, in the draft line (`draftLine`,
+  `draftTranslationOf` in ui/inbox.js, `GET /api/draft/translation`, `translateDraft` in
+  src/translate.js), whatever Clef reads the thread in: an agent writes the draft in the customer's
+  language, and a thread the customer started in one language and went on in another (or that a
+  colleague answered in English) is labelled neither as sure as 0.8. So the draft is asked for
+  always, and the model says which language it is in (`language`, ISO 639-1) with its translation,
+  or null for one in the reader's language already; the line then says "in Chinese" and shows
+  "Translation" under the text, all of it once viewed. The draft is sent as written: the
+  translation is not `.tx`, so neither Edit, a send, nor a double click takes it. It is kept in
+  `translations` too, as the message `<thread>|draft` with the language it was in (`language`,
+  migration 0129), once per text of the draft; a language you read as written, or translation
+  turned off, shows none.
 - The platform's notices and deleted messages are not translated, and nothing is translated before
-  it is sent: replies go out as written.
+  it is sent: replies, and drafts, go out as written.
 
 ## Replying
 
@@ -3849,10 +3879,10 @@ pile 3 (git history); replaying pile 1 pokes them, but they find nothing past th
 
 ### Agent tools
 
-Ten tools are off until they are turned on (a new team starts with `computer`,
-`extraction_rules`, `org_threads`, `web_search`, `resolve` and `label` on for the team; migration
-0077 turned `web_search` on for every team before it, migration 0091 `resolve` and `label`, and
-migration 0102 `org_threads`). All but `any_thread` by the admin team or a team's managers, as
+Eleven tools are off until they are turned on (a new team starts with `computer`,
+`extraction_rules`, `org_threads`, `web_search`, `resolve`, `label` and `ask_bots` on for the
+team; migration 0077 turned `web_search` on for every team before it, migration 0091 `resolve`
+and `label`, migration 0102 `org_threads`, and migration 0130 `ask_bots`). All but `any_thread` by the admin team or a team's managers, as
 the global MCP servers are: for an ops team or a single channel (`agent_tool_switches`; a channel's switch wins
 over its team's), on the team's or the customer's page (**Tools and MCP servers**, `src/agent/agenttools.js`).
 Before an agent is told anything it reads the switches of its thread's team and channel; the
@@ -4430,6 +4460,30 @@ person posts after them (`threads.last_at`), when Clef reads the thread anew. Th
 replaced (`agent`). The open inboxes hear of a change at once (the room's `thread` event), and
 the export sends it to ClickHouse. Both are on for every team (migration 0091, `newTeams`).
 
+**`ask_bots`.** The agent asks the bots of Adobe's that the admin team said it may message
+("Bots the agents may ask", under [Channel folders](#2-channel-folders)), on any platform, since the bot is on Slack: the
+section `bots` of its prompt names each, with its channel and what it knows, and asks it to make
+each question stand on its own, put in nothing the question does not need (no secrets, no
+personal data of the customer's people: the channel's members read along), and check what the
+bot says before anything of it goes to the customer. `ask_bot` posts the question as the opspile
+app (`postQuestion`): a new conversation at the top of the bot's channel, mentioning it, a
+follow-up (`conversation`) in its Slack thread, which only the agent that started it may use
+(`bot_asks`, a row per conversation: its agent, root, bot, channel, team and how many questions;
+`asks` on the bot's thread counts them). It never posts twice for one call (it is not replay-safe,
+`executionMode: 'sequential'`). Then it waits for the answer without holding a request: the tool
+parks (pi-durable's `sleep`) four seconds at a time and reads the Slack thread after the question
+again on each wake (`conversations.replies`), with what it saw in its checkpoint. An LLM bot
+answers within a second or two with a placeholder that it edits into its answer later, so a
+reply posted within five seconds of the question and not edited counts only once edited or
+followed by another; the answer is the bot's replies once they have not changed for ten seconds
+(`settle`). When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
+there is, or that the bot did not answer, and `read_bot_conversation` reads it later: without an
+argument its latest conversations, with one every message of it. What the bot or anyone else in
+the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
+screened again: its id has the edit's time), and the agent's own questions are shown as its own.
+The tool is on for every team (migration 0130, `newTeams`), and does nothing until a bot may be
+asked; it needs the opspile Slack app (`toolProblem`).
+
 ## COGS
 
 What the inbox costs, at list prices, for the admin team (`/inbox/cogs`, `GET /api/admin/cogs`):
@@ -4567,6 +4621,17 @@ a few dozen accepted drafts a week, each arm's count carries its 95% interval (`
 1.96/√n). The playbooks experiment by the arm's Bedrock cost per reply (`perReply`: per accepted
 draft or post of the agent's own, `measure: 'replies'`), the drafts and posts counted by their
 thread's arm as the model experiment's, its interval of the replies' count.
+
+The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
+by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;
+`trendWindows`), from three whole days up, a day each for two weeks or less, a week or a few each
+for longer (at most 13 a window). Each number is a ratio of what those days add up to (the flow
+over the days, over the messages, the accepted drafts over the decided ones, …), with a ratio
+estimator's variance from how the days scatter around it (`ratioOf`), and a change is clear when
+Student's t at 95% says so (`compare`); otherwise it is `steady`. A window is shared out by its own
+messages, and the filters apply as they do to the period. The costs' trends need the earlier window
+to start on or after the first whole day of every source, the drafts' on or after theirs; without,
+they are left out.
 
 ## People
 

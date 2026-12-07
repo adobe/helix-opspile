@@ -270,6 +270,13 @@ code and docs, is the decision model that labels threads and channels.
   `memoryScope` in src/agent/agenttools.js). A column of the memory's tables is in
   `TABLES` there, which the agents' prompt names: change both.
 
+- **The agents ask Adobe's bots in a Slack channel, never directly** (`ask_bots`,
+  `src/agent/askbot.js`): Slack lets no bot write to another, so the opspile app posts in the
+  channel the admin team named in the bot's thread (`identities.askable`, `ask_channel`,
+  `src/ourbots.js`), Adobe's only, which is checked again before every question. Only a Slack bot
+  with a user (`U…`) may be asked. A call posts once and then parks between reads of the Slack
+  thread (pi-durable's `sleep`), holding no request: keep both so.
+
 - **Most lifecycles here are implicit:** a nullable timestamp, a watermark, whether a row exists.
   [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) lists them, with the rules they follow. Read the
   entry before changing one, and add one for anything new with a lifecycle.

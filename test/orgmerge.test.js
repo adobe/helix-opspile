@@ -16,7 +16,7 @@ import { api } from '../src/api.js';
 import { loadRules } from '../src/lookup.js';
 import { consume } from '../src/normalizer.js';
 import {
-  candidates, forgetFacts, mergeKnowledge, signalsOf,
+  CANDIDATE, candidates, forgetFacts, mergeKnowledge, signalsOf,
 } from '../src/orgmerge.js';
 import {
   classify, matching, mergedOrg, mergeRule,
@@ -170,20 +170,23 @@ describe('duplicate candidates', () => {
     assert.deepEqual(candidates({ orgs, members: null }).map((c) => [c.a, c.b]), [['acme', 'acmeco']]);
   });
 
-  it('lists a customer with its partner only when their names are alike', () => {
-    // The partner's people write from its domain in the customer's channels, on its Slack team.
+  it('never lists two orgs of two types: a partner may work for a customer, never be one', () => {
+    // The partner's people write from its domain in the customer's channels, on its Slack team,
+    // and its channel for the customer is named for both: `aem-agency-globex`, under agency-globex.
     const worker = (slug, type) => org(slug, {
       type, domains: ['agency.example'], channels: [{ places: ['connect:T7'] }],
     });
-    const orgs = new Map([['globex', worker('globex', 'customer')], ['agency', worker('agency', 'partner')]]);
+    const orgs = new Map([['agency', worker('agency', 'partner')], ['agency-globex', worker('agency-globex', 'customer')]]);
+    const score = signalsOf(orgs.get('agency'), orgs.get('agency-globex'))
+      .reduce((n, x) => n + x.weight, 0);
+    assert.ok(score >= CANDIDATE);
     assert.deepEqual(candidates({ orgs, members: null }), []);
-    // A customer with a name of the partner's is one, perhaps typed wrong.
-    orgs.set('agency-emea', worker('agency-emea', 'customer'));
-    assert.deepEqual(candidates({ orgs, members: null }).map((c) => [c.a, c.b]), [['agency', 'agency-emea']]);
-    // Two customers that share all that are a candidate, as before.
-    orgs.delete('agency-emea');
-    orgs.set('agency', worker('agency', 'customer'));
-    assert.deepEqual(candidates({ orgs, members: null }).map((c) => [c.a, c.b]), [['agency', 'globex']]);
+    // An org of no type is a customer.
+    orgs.set('agency-globex', { ...worker('agency-globex'), type: null });
+    assert.deepEqual(candidates({ orgs, members: null }), []);
+    // Two partners that share all that are a candidate, as two customers are.
+    orgs.set('agency-globex', worker('agency-globex', 'partner'));
+    assert.deepEqual(candidates({ orgs, members: null }).map((c) => [c.a, c.b]), [['agency', 'agency-globex']]);
   });
 
   it('never lists a public org: people of every org meet there', () => {
@@ -254,6 +257,11 @@ describe('admin: duplicate customers', () => {
     await call(e, ADA, 'GET', '/api/admin/org-duplicates');
     // Bo's team owns both; Cy's neither.
     assert.deepEqual([await waits(ADA), await waits(BO), await waits(CY)], [1, 1, 0]);
+    // A verdict on two orgs of two types, kept from before, is none.
+    e.DB.sqlite.exec("UPDATE orgs SET type = 'partner' WHERE slug = 'acmeco'");
+    assert.equal(await waits(ADA), 0, 'a partner and a customer');
+    e.DB.sqlite.exec("DELETE FROM orgs WHERE slug = 'acmeco'");
+    assert.equal(await waits(ADA), 1, 'an org of no row is a customer');
     await call(e, ADA, 'POST', '/api/admin/org-duplicates/dismiss', { a: 'acme', b: 'acmeco' });
     assert.equal(await waits(BO), 0, 'dismissed');
     await call(e, BO, 'POST', '/api/admin/org-merge-requests', { from: 'acmeco', into: 'acme' });

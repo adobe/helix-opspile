@@ -14,6 +14,7 @@ import {
   discordApi, messagesAfter, putDiscord, reactionsOf, threadInfo,
 } from './discord.js';
 import { cachedGraph } from './graph.js';
+import { BACKGROUND } from './graphretry.js';
 import { portalCall } from './portalsource.js';
 import { slackToken } from './slackapps.js';
 import {
@@ -107,7 +108,7 @@ async function backfillSlack(env, { tenant, channelId, rootId }) {
 export async function backfillTeams(env, {
   tenant, groupId, channelId, rootId,
 }, { graph: injected } = {}) {
-  const graph = injected || await cachedGraph(env);
+  const graph = injected || await cachedGraph(env, BACKGROUND);
   const base = `/teams/${encodeURIComponent(groupId)}/channels/${encodeURIComponent(channelId)}`
     + `/messages/${encodeURIComponent(rootId)}`;
   const bodies = [];

@@ -20,7 +20,8 @@ import {
   bedrockModel, costOf, isStock, priceList, unitPrice,
 } from '../src/cogs/prices.js';
 import {
-  allocate, CHART_GROUPS, chartUnit, cogsReport, columns, estimateWindow, OTHER, period,
+  allocate, CHART_GROUPS, chartUnit, cogsReport, columns, compare, estimateWindow, OTHER, period,
+  ratioOf, trendWindows,
 } from '../src/cogs/report.js';
 import {
   accountRows, meterRows, replaceDay, replaceHours, resources, rollupCogs, seatRows, volumeRows,
@@ -1160,6 +1161,124 @@ describe('cogs: report', () => {
     r = await cogsReport(env, url('from=2026-11-01&to=2026-11-02&by=nonsense'), { now: NOW });
     assert.equal(r.chart.by, 'services');
     assert.ok(r.chart.columns.every((c) => !c.groups));
+  });
+
+  it('compares whole days with the same days a period earlier, a week each for a long one', () => {
+    // A week with today: its six whole days, and the six a week before (weekdays meet theirs).
+    const week = trendWindows({ from: '2026-10-27', to: '2026-11-02', days: 7 }, NOW);
+    assert.deepEqual(
+      [week.from, week.to, week.prevFrom, week.prevTo, week.days, week.size],
+      ['2026-10-27', '2026-11-01', '2026-10-20', '2026-10-25', 6, 1],
+    );
+    assert.equal(week.slots.length, 12);
+    // A past period: all of it, and the one before.
+    const past = trendWindows({ from: '2026-10-25', to: '2026-10-31', days: 7 }, NOW);
+    assert.deepEqual([past.to, past.prevFrom, past.prevTo], ['2026-10-31', '2026-10-18', '2026-10-24']);
+    // 90 days: 89 whole ones, in weeks, the last of each window the 5 left.
+    const long = trendWindows({ from: '2026-08-05', to: '2026-11-02', days: 90 }, NOW);
+    assert.equal(long.size, 7);
+    const lengths = long.slots.filter((s) => s.w === 1).map((s) => s.days);
+    assert.deepEqual(lengths, [...Array(12).fill(7), 5]);
+    assert.deepEqual(long.slots.at(-1), {
+      w: 1, from: '2026-10-28', to: '2026-11-01', days: 5,
+    });
+    assert.equal(trendWindows({ from: '2026-10-31', to: '2026-11-02', days: 3 }, NOW), null, 'two whole days');
+  });
+
+  it('calls a change clear only beyond the days\' ups and downs', () => {
+    const days = (...ys) => ys.map((y) => ({ y, x: 1 }));
+    const of = (slots) => ratioOf(slots, (s) => s.y, (s) => s.x);
+    assert.deepEqual(compare(of(days(2, 2, 2)), of(days(3, 3, 3))), {
+      was: 2, now: 3, change: 0.5, direction: 'up',
+    });
+    assert.equal(compare(of(days(1, 3, 1, 3)), of(days(3, 1, 3, 2))).direction, 'steady');
+    assert.equal(compare(of(days(10, 11, 9, 10, 11, 9)), of(days(8, 7, 8, 9, 7, 8))).direction, 'down');
+    assert.equal(compare(of(days(2, 2, 2)), of(days(2, 2, 2))).direction, 'steady');
+    assert.equal(compare(of(days(0, 0, 0)), of(days(0, 0, 0))), null);
+    assert.equal(of([{ y: 1, x: 0 }, { y: 1, x: 0 }]), null);
+  });
+
+  it('shows each big number\'s trend against the period before, of what is selected', async () => {
+    const env = seeded();
+    const AGENT = 91;
+    env.DB.sqlite.prepare("INSERT INTO people (id, email, name, staff) VALUES (?, ?, 'opspile agent', 0)")
+      .run(AGENT, AGENT_EMAIL);
+    const ev = (at, action, { by = 2, changed = null } = {}) => env.DB.sqlite.prepare(`INSERT INTO
+        draft_events (thread, draft, version, action, person, by_agent, origin, origin_agent,
+        changed, org, team, at) VALUES ('t', 'v1', 'v2', ?, ?, ?, ?, 1, ?, 'acme', 'helix', ?)`)
+      .run(action, by, Number(by === AGENT), AGENT, changed, at);
+    ev('2026-10-01T09:00:00.000Z', 'saved', { by: AGENT });
+    // The week before (10-20 … 10-25): $2 of Opus a day; this one's (10-27 … 11-01): $4, as the
+    // seeded 11-01. Workers' shared $1 a day, up and down. The day between counts for neither.
+    const prev = ['20', '21', '22', '23', '24', '25'].map((d) => `2026-10-${d}`);
+    const cur = ['27', '28', '29', '30', '31'].map((d) => `2026-10-${d}`);
+    const workers = [0.5, 1.5, 0.5, 1.5, 0.5, 1.5, 1.5, 0.5, 1.5, 0.5, 1.5];
+    [...prev, ...cur].forEach((day, i) => {
+      for (const [org, messages, threads] of [['acme', 30, 3], ['globex', 10, 1]]) {
+        usageRow(env.DB, {
+          day, source: 'd1', service: 'volume', metric: 'messages', org, team: 'helix', quantity: messages,
+        });
+        usageRow(env.DB, {
+          day, source: 'd1', service: 'volume', metric: 'threads', org, team: 'helix', quantity: threads,
+        });
+      }
+      usageRow(env.DB, {
+        day, service: 'bedrock', metric: 'input_tokens', detail: 'us.anthropic.claude-opus-5-5', org: 'acme', team: 'helix', quantity: i < 6 ? 5e5 : 1e6,
+      });
+      usageRow(env.DB, {
+        day, service: 'workers', metric: 'requests', quantity: (workers[i] * 1e6) / 0.3,
+      });
+      usageRow(env.DB, {
+        day, source: 'account', service: 'r2', metric: 'stored_bytes', detail: 'raw', quantity: 2e9,
+      });
+      // A draft sent and one discarded a day the week before, two sent a day this week.
+      const at = `${day}T10:00:00.000Z`;
+      ev(at, 'sent', { changed: 0 });
+      ev(at, i < 6 ? 'discarded' : 'sent', { changed: 0.2 });
+    });
+    ev('2026-11-01T10:00:00.000Z', 'sent', { changed: 0 });
+    ev('2026-11-01T10:00:00.000Z', 'sent', { changed: 0 });
+    usageRow(env.DB, {
+      day: '2026-10-26', service: 'bedrock', metric: 'input_tokens', detail: 'us.anthropic.claude-opus-5-5', org: 'acme', team: 'helix', quantity: 1e9,
+    });
+    let r = await cogsReport(env, url('from=2026-10-27&to=2026-11-02'), { now: NOW });
+    assert.deepEqual(r.trends.window, {
+      from: '2026-10-27', to: '2026-11-01', prevFrom: '2026-10-20', prevTo: '2026-10-25', days: 6, size: 1,
+    });
+    close(r.trends.flow.was, 3);
+    close(r.trends.flow.now, 4 + 6.5 / 6);
+    assert.equal(r.trends.flow.direction, 'up');
+    close(r.trends.perMessage.was, 3 / 40);
+    assert.equal(r.trends.perMessage.direction, 'up');
+    assert.equal(r.trends.perThread.direction, 'up');
+    // Stock: 2 GB a day in both (the seeded 11-01 too), so steady.
+    close(r.trends.stock.was, 0.03);
+    assert.equal(r.trends.stock.direction, 'steady');
+    close(r.trends.allIn.was, 3 * 30.44 + 0.03);
+    assert.equal(r.trends.allIn.direction, 'up');
+    assert.deepEqual(r.trends.acceptance, {
+      was: 0.5, now: 1, change: 1, direction: 'up',
+    });
+    assert.equal(r.trends.notSent.direction, 'down');
+    assert.equal(r.trends.agentPosts, null, 'none in either');
+    close(r.trends.perAcceptedDraft.was, 3);
+    // Workers alone: a little more, well within their ups and downs.
+    r = await cogsReport(env, url('from=2026-10-27&to=2026-11-02&service=workers'), { now: NOW });
+    close(r.trends.flow.was, 1);
+    assert.equal(r.trends.flow.direction, 'steady');
+    // A customer: its share of the shared costs, by each window's messages.
+    r = await cogsReport(env, url('from=2026-10-27&to=2026-11-02&org=globex'), { now: NOW });
+    close(r.trends.flow.was, 0.25);
+    assert.equal(r.trends.flow.direction, 'steady');
+    close(r.trends.perMessage.was, 0.25 / 10);
+    assert.equal(r.trends.acceptance, null, 'no drafts of its own');
+    // Not before the earlier window: under three whole days, or before every source counted.
+    r = await cogsReport(env, url('from=2026-11-01&to=2026-11-02'), { now: NOW });
+    assert.equal(r.trends, null);
+    env.DB.sqlite.exec("DELETE FROM cogs_usage WHERE day < '2026-10-20'");
+    r = await cogsReport(env, url('from=2026-10-27&to=2026-11-02'), { now: NOW });
+    assert.equal(r.trends.flow, undefined);
+    assert.equal(r.trends.acceptance.direction, 'up');
   });
 
   it('shares a team\'s costs over its customers, and nobody\'s over everyone', () => {

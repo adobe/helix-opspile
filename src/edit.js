@@ -13,6 +13,7 @@
 import { appPostCheck } from './postapp.js';
 import { deleteAsApp, editAsApp } from './agent/posting.js';
 import { parse } from './channels.js';
+import { graphFetch, refusal, throttledRefusal } from './graphretry.js';
 import { json } from './http.js';
 import { isStaffDomain } from './lookup.js';
 import {
@@ -129,6 +130,11 @@ function graphMessage(t, id) {
 
 /** What Graph's refusal `res` means for the person. */
 async function graphRefused(res) {
+  const throttled = throttledRefusal(res);
+  if (throttled) {
+    await res.body?.cancel();
+    return throttled;
+  }
   const data = await res.json().catch(() => ({}));
   return {
     error: `Teams: ${(data.error && data.error.code) || res.status}`,
@@ -177,11 +183,12 @@ async function editAsUser(env, me, t, msg, body, ids) {
     }
     return { ok: true };
   }
-  const res = await fetch(graphMessage(t, msg.id), {
+  // The same text twice is one edit: asked again while Teams throttles (src/graphretry.js).
+  const res = await graphFetch(graphMessage(t, msg.id), {
     method: 'PATCH',
     headers: { authorization: `Bearer ${tok.token}`, 'content-type': 'application/json' },
     body: JSON.stringify(teamsMessage(body, mentions)),
-  });
+  }, { idempotent: true });
   return res.ok ? { ok: true } : graphRefused(res);
 }
 
@@ -226,10 +233,10 @@ async function deleteAsUser(env, me, t, id, authorKey) {
     }
     return { ok: true };
   }
-  const res = await fetch(`${graphMessage(t, id)}/softDelete`, {
+  const res = await graphFetch(`${graphMessage(t, id)}/softDelete`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok.token}` },
-  });
+  }, { idempotent: true });
   // Gone already (a deletion asked again) is what was asked for.
   return res.ok || res.status === 404 ? { ok: true } : graphRefused(res);
 }
@@ -282,9 +289,7 @@ export async function edit(env, me, request, inTeam) {
     return json({ error: 'you can only edit messages you sent' }, 403);
   }
   if (done.error) {
-    return json({
-      error: done.error, connect: done.connect, reconnect: done.reconnect,
-    }, done.status || 502);
+    return refusal('edit', done);
   }
   const as = app && app.person === me.id ? 'app' : 'user';
   console.log(JSON.stringify({
@@ -384,9 +389,7 @@ export async function remove(env, me, request, inTeam) {
   const done = as === 'app' ? await deleteAsApp(env, t, msg || { id })
     : await deleteAsUser(env, me, t, id, msg ? msg.author_key ?? null : undefined);
   if (done.error) {
-    return json({
-      error: done.error, connect: done.connect, reconnect: done.reconnect,
-    }, done.status || 502);
+    return refusal('delete', done);
   }
   console.log(JSON.stringify({
     route: 'delete', as, platform: t.source, team: t.team, back: Boolean(msg),

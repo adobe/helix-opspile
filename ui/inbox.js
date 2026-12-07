@@ -3890,6 +3890,45 @@ function translationAct(key, act) {
   }
 }
 
+// A thread's draft shows a translation under it (`draftLine`), whatever Clef reads the thread in:
+// an agent writes the draft in the customer's language, and a thread they started in one and went
+// on in another (or a colleague's) is labelled neither as sure as TRANSLATE_MIN (GET
+// /api/draft/translation, src/translate.js `translateDraft`). The draft is sent as written; the
+// translation is only to read it. Asked once per version of the draft (`for`), it shows only for
+// that version, and nothing shows while it is asked, where the draft is in your language, in one
+// you read as written, or with translation off.
+const draftTranslations = new Map();
+
+/** Draft `d` of thread `key` translated (`{ from, text }`), or null; asks for what it lacks. */
+function draftTranslationOf(key, d) {
+  const s = state.settings;
+  if (!d || !s || s.translate === false) return null;
+  const to = readerLanguage();
+  let tr = draftTranslations.get(key);
+  if (!tr || tr.to !== to || tr.for !== d.updated_at) {
+    tr = { to, for: d.updated_at, item: null, loading: false, failedAt: 0 };
+    draftTranslations.set(key, tr);
+  }
+  if (!tr.item && !tr.loading && Date.now() - tr.failedAt > TRANSLATE_RETRY_MS) loadDraftTranslation(key, tr);
+  const it = tr.item;
+  if (typeof it?.text !== 'string' || !it.from || it.from === to || (s.noTranslate || []).includes(it.from)) return null;
+  return it;
+}
+
+async function loadDraftTranslation(key, tr) {
+  tr.loading = true;
+  try {
+    const r = await get(`/api/draft/translation?thread=${encodeURIComponent(key)}&to=${encodeURIComponent(tr.to)}`);
+    // Of another version (the draft changed, or went), it is not this one's: asked again later.
+    if (r.draft?.for === tr.for) tr.item = r.draft; else tr.failedAt = Date.now();
+  } catch {
+    tr.failedAt = Date.now();
+  } finally {
+    tr.loading = false;
+  }
+  if (draftTranslations.get(key) === tr && tr.item?.text) renderDraftBar(key);
+}
+
 /** The user menu's translation section: the switch, and the languages you read as written. */
 function renderTranslate() {
   const box = $('translateBox');
@@ -3900,7 +3939,7 @@ function renderTranslate() {
   $('translateLabel').textContent = `Translate threads into ${languageName(readerLanguage())}`;
   $('translateList').innerHTML = (s.noTranslate || []).map((l) => `<div class="bell"><span>${esc(`As written: ${languageName(l)}`)}</span><button type="button" data-retranslate="${esc(l)}" title="Translate threads in ${esc(languageName(l))} again" aria-label="Translate threads in ${esc(languageName(l))} again">✕</button></div>`).join('');
   $('translateHint').textContent = s.translate === false ? 'Every thread shows as it was written.'
-    : 'Threads in other languages are machine-translated.';
+    : 'Threads in other languages are machine-translated, and a draft shows its translation under it.';
 }
 function wireTranslate() {
   $('translateOn').onclick = () => saveSettings({ translate: state.settings.translate === false });
@@ -6810,6 +6849,17 @@ const viewedDraft = (d, thread, open = true) => {
   return `<div class="tx md bubble${open ? '' : ' line'}">${open ? html : html.replace(/<br\s*\/?>/g, ' ')}</div>`;
 };
 
+/**
+ * The draft's translation (`tr`, from `draftTranslationOf`) under its text, as the text shows:
+ * all of it, or how it starts. Not `.tx`: a part selected in it is never what is sent.
+ */
+const translatedDraft = (tr, thread, open = true) => {
+  const html = md(tr.text, thread);
+  const to = readerLanguage();
+  const title = `Machine-translated from ${languageName(tr.from)} into ${languageName(to)}. The draft is sent as written, in ${languageName(tr.from)}.`;
+  return `<div class="tl${open ? '' : ' line'}" lang="${esc(to)}"><span class="lb" title="${esc(title)}">Translation</span><div class="md bubble${open ? '' : ' line'}">${open ? html : html.replace(/<br\s*\/?>/g, ' ')}</div></div>`;
+};
+
 // The draft line's icons, drawn as the page's others are (16 by 16, a 1.5 stroke).
 const ICON = (paths) => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const DRAFT_ICONS = {
@@ -6840,10 +6890,12 @@ const draftTool = (act, icon, label, title, more = '') => `<button class="ico ${
  * it; open only while the pointer rests on it, `peek`, it is Keep draft open instead), `editable` (taking it into the reply box: Edit, or Add to reply after your `own` text)
  * and `discard`. Sending it is labelled, the person's own Send as me last: `asBot` and `asMe`.
  * With a part of the draft selected, Edit and the sends take that part (`DRAFT_PART`).
- * `note` says where the draft stands; `thread` is the draft's, for the images it shows.
+ * `note` says where the draft stands; `thread` is the draft's, for the images it shows;
+ * `translation` its translation into your language, under it (`draftTranslationOf`).
  */
 function draftLine(d, {
   thread = '', open = false, peek = false, own = false, note = '', editable = false, asMe = false, asBot = false, discard = false,
+  translation = null,
 } = {}) {
   const view = ` aria-expanded="${open}" aria-controls="draft-text"`;
   let tools;
@@ -6859,8 +6911,9 @@ function draftLine(d, {
   const sends = [];
   if (asBot) sends.push(`<button data-draft="bot" class="asbot" title="Post as the bot"${draftPartLabels('bot')}>${DRAFT_ICONS.bot}<span>Send as bot</span></button>`);
   if (asMe) sends.push(`<button data-draft="me" class="asme" title="Post as you"${draftPartLabels('me')}>${DRAFT_ICONS.me}<span>Send as me</span></button>`);
-  return `<div class="dl"><div class="head"><span class="pen">${DRAFT_ICONS.draft}Draft</span><span class="by">by ${esc(draftBy(d))}, ${ago(d.updated_at)}${note}</span></div>
-      <div class="pv" id="draft-text">${viewedDraft(d, thread, open)}</div>${sourcesLine(d, thread)}
+  const lang = translation ? `, in ${esc(languageName(translation.from))}` : '';
+  return `<div class="dl"><div class="head"><span class="pen">${DRAFT_ICONS.draft}Draft</span><span class="by">by ${esc(draftBy(d))}, ${ago(d.updated_at)}${lang}${note}</span></div>
+      <div class="pv" id="draft-text">${viewedDraft(d, thread, open)}${translation ? translatedDraft(translation, thread, open) : ''}</div>${sourcesLine(d, thread)}
       <span class="tools">${tools.join('')}</span>${sends.length ? `<span class="sends">${sends.join('')}</span>` : ''}</div>`;
 }
 
@@ -6888,6 +6941,7 @@ function renderDraftBar(key, force = false) {
   const box = $('reply');
   const readonly = state.data?.me?.readonly;
   const c = state.composers.get(key);
+  const translation = d ? draftTranslationOf(key, d) : null;
   let html = '';
   if (d) {
     const took = box && tookDraft(c, d);
@@ -6904,6 +6958,7 @@ function renderDraftBar(key, force = false) {
       asMe: Boolean(box && !readonly),
       asBot: Boolean(data.can_post_as_bot),
       discard: !readonly,
+      translation,
     });
   }
   if (force || el.__html !== html) {
@@ -6913,13 +6968,17 @@ function renderDraftBar(key, force = false) {
     // Opening or closing the draft grows or shrinks its text (`resizeDraft`), not the line.
     const was = el.__key === key && !el.hidden ? el.querySelector('.pv') : null;
     const from = was && {
-      height: was.getBoundingClientRect().height, open: el.classList.contains('open'), md: was.firstElementChild, top: was.scrollTop,
+      height: was.getBoundingClientRect().height, open: el.classList.contains('open'), kids: [...was.children], top: was.scrollTop,
     };
+    // A translation that came (or went), the draft open or closed as it was: the line slides.
+    const tl = translation ? `${d.updated_at}|${translation.text}` : '';
+    const slide = Boolean(from && d) && from.open === draftOpen.has(key) && (el.__tl || '') !== tl;
     el.__html = html;
+    el.__tl = tl;
     foldRow(el, Boolean(d), {
       animate,
       // Opening and closing the draft (View draft, the pointer resting on it) is not this.
-      resize: false,
+      resize: slide,
       apply: () => {
         if (!d) return;
         el.innerHTML = html;
@@ -6960,11 +7019,12 @@ function resizeDraft(el, from) {
     duration: parseFloat(css.getPropertyValue(`--draft-${name}`)) || 0,
     easing: css.getPropertyValue(`--draft-${name}-ease`).trim() || 'ease',
   });
-  const line = pv.firstElementChild;
-  // Closing, the line keeps showing all of the draft, scrolled as it was, until it is one line.
-  const shut = !open && from.md && !from.md.classList.contains('line');
+  const line = [...pv.children];
+  // Closing, the line keeps showing all of the draft (and its translation), scrolled as it was,
+  // until it is one line.
+  const shut = !open && from.kids?.[0] && !from.kids[0].classList.contains('line');
   if (shut) {
-    pv.replaceChildren(from.md);
+    pv.replaceChildren(...from.kids);
     pv.scrollTop = from.top;
   }
   pv.classList.add('resizing');
@@ -6974,7 +7034,7 @@ function resizeDraft(el, from) {
     if (el.__resize !== anim) return;
     el.__resize = null;
     pv.classList.remove('resizing');
-    if (shut && pv.firstElementChild === from.md) pv.replaceChildren(line);
+    if (shut && pv.firstElementChild === from.kids[0]) pv.replaceChildren(...line);
   });
 }
 
@@ -7043,7 +7103,8 @@ function wireDraftBar(el) {
     else sendDraft(key, act === 'bot', part);
   });
   el.addEventListener('dblclick', (e) => {
-    if (!e.target.closest('.pv') || e.target.closest('a, button') || !el.querySelector('[data-draft="edit"]:not(:disabled)')) return;
+    // Not in the translation: what goes into the box is the draft as written.
+    if (!e.target.closest('.pv') || e.target.closest('a, button, .tl') || !el.querySelector('[data-draft="edit"]:not(:disabled)')) return;
     // The double click selected a word: it is all of the draft that goes into the box.
     getSelection()?.removeAllRanges();
     adoptDraft(el.__key);
@@ -7894,8 +7955,11 @@ function sendState(p, now = Date.now()) {
       ${gone ? '' : `<button data-retry="${esc(p.id)}"${decide ? ' title="It may go out twice: check the thread on the platform first"' : ''}>${decide ? 'Send again' : 'Retry'}</button>`}<button data-unsend="${esc(p.id)}">Discard</button></div>`;
   }
   if (p.status === 'failed') {
-    return `<div class="unsent" role="alert"><span class="why">Not sent: ${esc(p.error)}${gone}</span>
-      ${gone ? '' : `<button data-retry="${esc(p.id)}">Retry</button>`}<button data-unsend="${esc(p.id)}">Discard</button></div>`;
+    // Microsoft's "not now": Retry waits for when it said, counting down (`tickRetries`).
+    const wait = p.retryAt > now ? Math.ceil((p.retryAt - now) / 1000) : 0;
+    const why = p.throttled ? THROTTLED_WHY[p.throttled] || THROTTLED_WHY[429] : esc(p.error);
+    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>
+      ${gone ? '' : `<button data-retry="${esc(p.id)}"${wait ? ` data-retry-at="${p.retryAt}" disabled` : ''}>${wait ? `Retry in ${waitSaying(wait)}` : 'Retry'}</button>`}<button data-unsend="${esc(p.id)}">Discard</button></div>`;
   }
   if (p.postedId && sendLate(p, now)) {
     // The platform took it and named it: it is there, only not back in the inbox yet.
@@ -7904,6 +7968,37 @@ function sendState(p, now = Date.now()) {
   }
   if (p.status !== 'sending' && p.status !== 'sent') return '';
   return `<div class="sendbar" data-send="${esc(p.id)}" role="progressbar" aria-label="Sending" aria-valuemin="0" aria-valuemax="100"><i></i></div>`;
+}
+
+/** Why a reply Microsoft throttled did not go, by its status (src/graphretry.js). */
+const THROTTLED_WHY = {
+  429: 'Microsoft Teams is rate limiting the inbox (too many changes in a short time)',
+  503: 'Microsoft Teams is unavailable for a moment',
+};
+
+/**
+ * Counts the Retry of replies Microsoft throttled down to when it said to try again, once a
+ * second, and lets it be pressed then; stops once none waits.
+ */
+let retryTicker = 0;
+function tickRetries() {
+  if (retryTicker) return;
+  retryTicker = setInterval(() => {
+    const now = Date.now();
+    for (const b of document.querySelectorAll('button[data-retry-at]')) {
+      const s = Math.ceil((Number(b.dataset.retryAt) - now) / 1000);
+      if (s > 0) b.textContent = `Retry in ${waitSaying(s)}`;
+      else {
+        b.removeAttribute('data-retry-at');
+        b.disabled = false;
+        b.textContent = 'Retry';
+      }
+    }
+    if (!state.sending.some((p) => p.retryAt > now)) {
+      clearInterval(retryTicker);
+      retryTicker = 0;
+    }
+  }, 1000);
 }
 
 const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
@@ -7953,6 +8048,7 @@ function appLook(key) {
 /** Shows the thread's replies being sent as they are now, if it is open. */
 function showSending(key) {
   saveSending();
+  if (state.sending.some((p) => p.retryAt > Date.now())) tickRetries();
   if (state.open === key && state.cache.get(key)) openThread(key, { live: true, cached: true });
   else if (startedShown() && (key === STARTED || key === started.key)) renderStarted();
 }
@@ -8001,7 +8097,7 @@ function postPending(p) {
  */
 async function deliver(p) {
   Object.assign(p, {
-    status: 'sending', startedAt: Date.now(), doneAt: null, error: null,
+    status: 'sending', startedAt: Date.now(), doneAt: null, error: null, retryAt: 0, throttled: 0,
   });
   saveSending();
   animateSending();
@@ -8019,6 +8115,11 @@ async function deliver(p) {
     // The Worker says the first try did not finish: only the person can decide to send it again.
     p.asked = Boolean(data.unknown);
     p.error = data.error || (res?.status ? `could not send (${res.status})` : 'could not reach the inbox');
+    if (data.throttled) {
+      p.throttled = data.throttled.status;
+      p.retryAt = Date.now() + Math.max(1, Number(data.throttled.retryAfter) || 1) * 1000;
+      tickRetries();
+    }
     state.sendError = p.error;
     if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
     // The account may upload once it is connected again with file access.
@@ -8116,6 +8217,8 @@ async function send(key, thread, draft = null) {
 function retrySend(id) {
   const p = state.sending.find((x) => x.id === id);
   if (!p || p.filesLost || (p.status !== 'failed' && p.status !== 'unknown')) return;
+  // Not before Microsoft said to try again (its button waits too, `sendState`).
+  if (p.retryAt > Date.now()) return;
   // The same key, so a post that did go out is not posted again, unless the person decided to.
   Object.assign(p, {
     status: 'sending', startedAt: null, error: null, key: sendDecides(p, Date.now()) ? crypto.randomUUID() : p.key, asked: false,
@@ -8306,7 +8409,10 @@ async function deleteNow(key, id) {
   const m = messageOf(key, id);
   state.deleting.set(id, Date.now());
   repaint(key);
-  const res = await write('/api/delete', { thread: m.thread, id: m.id });
+  const res = await write('/api/delete', { thread: m.thread, id: m.id }, {
+    what: 'The message was not deleted',
+    again: () => messageOf(key, id) && deleteNow(key, id),
+  });
   if (res.failed) {
     state.deleting.delete(id);
     repaint(key);
@@ -8333,7 +8439,7 @@ async function deleteOwn(id) {
 // (`started`, the composer) are not kept. Other tabs hear of changes (the `storage` event): what
 // is gone there goes here, and a reply's new state is taken over.
 const SENDING_STORE = 'opspile.sending';
-const SENDING_FIELDS = ['thread', 'body', 'mentions', 'kinds', 'base', 'at', 'id', 'key', 'source', 'status', 'postedId', 'sentAt', 'error', 'asked', 'app', 'author', 'avatar', 'authorKey', 'unnamed', 'filesLost', 'undoing'];
+const SENDING_FIELDS = ['thread', 'body', 'mentions', 'kinds', 'base', 'at', 'id', 'key', 'source', 'status', 'postedId', 'sentAt', 'error', 'asked', 'app', 'author', 'avatar', 'authorKey', 'unnamed', 'filesLost', 'undoing', 'retryAt', 'throttled'];
 // The longest a reply that did not go out is kept: after that, nobody is going to send it.
 const SENDING_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 // The ids of replies this page has had: one of them no longer here is gone from the store too.
@@ -9061,9 +9167,10 @@ async function saveEdit() {
   state.editing = null;
   state.edits.set(ed.id, { body, sentAt: Date.now(), saving: true });
   repaint(ed.key);
+  // Throttled, it says when to save again; the editor is open again for that.
   const res = await write('/api/edit', {
     thread: ed.id.slice(0, at), id: ed.id.slice(at + 1), text: body, mentions,
-  });
+  }, { what: 'Your edit was not saved' });
   if (res.failed) {
     // The message as it was, and the editor again with the text, to try again or cancel.
     state.edits.delete(ed.id);
@@ -9788,26 +9895,44 @@ function remindActions(data, thread, source = thread?.split(':')[0]) {
  * (`run`) or a button that copies `copy` to the clipboard and says so, the note staying. With
  * `stay`, it stays until it is dismissed (or the next note), for what someone has to read and act
  * on; `dismiss` (`{ label, run }`) names its Dismiss button and what that does too. `ms`: how
- * long it stays otherwise (an Undo's, `UNDO_MS`).
+ * long it stays otherwise (an Undo's, `UNDO_MS`). `title` heads the text, `tone` (`info`) is S2's
+ * Toast variant with its icon, and `until` (a time) counts down to when to try again, its buttons
+ * that run something waiting for it.
  */
-function toast(text, action, { stay = false, dismiss = null, ms = 0 } = {}) {
+function toast(text, action, {
+  stay = false, dismiss = null, ms = 0, title = '', tone = '', until = 0,
+} = {}) {
   document.querySelectorAll('.toast:not(.leaving)').forEach(toastOut);
   const el = document.createElement('div');
-  el.className = 'toast';
+  el.className = tone ? `toast ${tone}` : 'toast';
   el.setAttribute('role', stay ? 'alert' : 'status');
+  if (TOAST_ICON[tone]) el.insertAdjacentHTML('afterbegin', TOAST_ICON[tone]);
   // Its own box, so that on a narrow screen the buttons wrap under it, not it around them.
   const said = document.createElement('span');
   said.className = 'text';
-  said.textContent = text;
+  if (title) {
+    const head = document.createElement('strong');
+    head.className = 'title';
+    head.textContent = title;
+    const body = document.createElement('span');
+    body.className = 'body';
+    body.textContent = text;
+    said.append(head, ' ', body);
+  } else said.textContent = text;
   el.append(said);
+  const runs = [];
   for (const act of [action].flat().filter(Boolean)) {
     const a = document.createElement(act.href ? 'a' : 'button');
     a.textContent = act.label;
     if (act.href) a.href = act.href;
     else if (act.copy) a.onclick = () => copyFromToast(a, act);
-    else a.onclick = () => { toastOut(el); act.run(); };
+    else {
+      a.onclick = () => { toastOut(el); act.run(); };
+      runs.push(a);
+    }
     el.append(a);
   }
+  if (until) countDown(el, said, runs, until);
   if (stay) {
     const close = document.createElement('button');
     close.textContent = dismiss?.label || 'Dismiss';
@@ -9815,6 +9940,52 @@ function toast(text, action, { stay = false, dismiss = null, ms = 0 } = {}) {
     el.append(close);
   } else setTimeout(() => toastOut(el), ms || (action ? 8000 : 5000));
   document.body.append(el);
+}
+
+/** The icon of a toast's `tone`: S2's informative Toast has one; here a clock, as it is a wait. */
+const TOAST_ICON = { info: ICON('<circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.5"/>') };
+
+/** `s` seconds, as a person reads a wait: "12 s", "2 min". */
+const waitSaying = (s) => (s < 90 ? `${s} s` : `${Math.ceil(s / 60)} min`);
+
+/**
+ * Counts down to `until` in toast `el` (its text `said`): when you can try again, and then that
+ * you can, its buttons `runs` disabled until then. It is not read out every second, only the
+ * toast as it came; it stops once the toast is gone.
+ */
+function countDown(el, said, runs, until) {
+  const when = document.createElement('span');
+  when.className = 'when';
+  when.setAttribute('aria-live', 'off');
+  said.append(' ', when);
+  let timer = 0;
+  const tick = () => {
+    const s = Math.ceil((until - Date.now()) / 1000);
+    when.textContent = s > 0 ? `You can try again in ${waitSaying(s)}.` : 'You can try again now.';
+    for (const b of runs) b.disabled = s > 0;
+    if (timer && (s <= 0 || !el.isConnected)) clearInterval(timer);
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+}
+
+/**
+ * Microsoft's "not now" for a change (`throttled`: `{ platform, status, retryAfter }`,
+ * src/graphretry.js), as a note that stays: what was not done (`what`), that Microsoft Teams
+ * limits how fast the inbox may change things (its 429) or did not answer (its 503), after the
+ * inbox asked again, and when to try again, counted down; `again` is its Try again.
+ */
+function throttledToast(throttled, what, again) {
+  const slow = throttled.status !== 503;
+  const why = slow
+    ? 'Teams takes only a few changes a second from one person or in one channel, and still said no when the inbox asked again.'
+    : 'Teams did not answer, also when the inbox asked again.';
+  toast(what ? `${what}. ${why}` : why, again ? { label: 'Try again', run: again } : null, {
+    stay: true,
+    tone: 'info',
+    title: slow ? 'Microsoft Teams is rate limiting the inbox' : 'Microsoft Teams is unavailable for a moment',
+    until: Date.now() + Math.max(1, Number(throttled.retryAfter) || 1) * 1000,
+  });
 }
 
 /**
@@ -9874,10 +10045,15 @@ async function request(method, path, body) {
 }
 /**
  * The refusal `res` (as `request`'s) of a write, shown as a toast, with Connect where it needs an
- * account: `{ error, failed }`.
+ * account: `{ error, failed }`. Microsoft's "not now" says what was not done (`what`), when to try
+ * again, and offers to (`again`): `throttledToast`.
  */
-function refusal(res) {
+function refusal(res, { what = '', again = null } = {}) {
   const { data } = res;
+  if (data.throttled) {
+    throttledToast(data.throttled, what, again);
+    return { error: data.error, failed: true, throttled: data.throttled };
+  }
   const p = data.connect || data.reconnect;
   if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
   toast(data.error || `failed (${res.status})`, p ? { label: data.reconnect ? 'Connect again' : 'Connect', href: authStart(p) } : null);
@@ -9885,11 +10061,12 @@ function refusal(res) {
   return { error: data.error || `failed (${res.status})`, failed: true };
 }
 /**
- * POSTs as the signed-in person. The response body, or `{ error }` (shown as a toast too).
+ * POSTs as the signed-in person. The response body, or `{ error }` (shown as a toast too; `how`
+ * as `refusal`'s).
  */
-async function write(path, body) {
+async function write(path, body, how) {
   const res = await request('POST', path, body);
-  return res.ok ? res.data : refusal(res);
+  return res.ok ? res.data : refusal(res, how);
 }
 
 /**
@@ -9921,7 +10098,10 @@ async function react(id, emojiName, remove) {
   };
   state.reacting.set(k, made);
   showSending(key);
-  const res = await write('/api/react', { thread: id.slice(0, at), id: id.slice(at + 1), emoji: emojiName, remove });
+  const res = await write('/api/react', { thread: id.slice(0, at), id: id.slice(at + 1), emoji: emojiName, remove }, {
+    what: `Your ${emoji(emojiName)} was not ${remove ? 'taken off' : 'added'}`,
+    again: () => react(id, emojiName, remove),
+  });
   const mine = state.reacting.get(k) === made;
   if (mine && res.failed) state.reacting.delete(k);
   else if (mine) made.done = true;
@@ -9933,7 +10113,10 @@ async function react(id, emojiName, remove) {
 async function resolveThread(key, undo) {
   const btn = state.open === key && $('resolve');
   if (btn) { btn.disabled = true; btn.textContent = undo ? 'Taking ✅ off…' : 'Resolving…'; }
-  const res = await write('/api/resolve', { thread: key, undo });
+  const res = await write('/api/resolve', { thread: key, undo }, {
+    what: undo ? 'Your ✅ was not taken off' : 'The thread was not resolved',
+    again: () => resolveThread(key, undo),
+  });
   if (res.failed) { if (btn) openThread(key, { live: true }); return res; }
   const again = { label: 'Undo', run: () => resolveThread(key, !undo) };
   if (undo && res.agent) toast('Open again: the agent\'s resolution is off.', { ...again, label: 'Resolve as you' });
