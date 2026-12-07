@@ -2,8 +2,8 @@
 (* Compacting an idle thread: the thread agent's own schedule driving pi-durable-extras'
    `compactOnIdle` (`arm`, `fire`). `armCompact`, `scheduleAt` and `compactIdle` in
    src/agent/idlecompact.js; the package's `arm`, `fire` and `advance` (its idle watch,
-   @ai-ecoverse/pi-durable-extras/idle) as they are in 1.0.0. docs/STATE-MACHINES.md,
-   "Idle compaction"; `npm run models` checks it.
+   @ai-ecoverse/pi-durable-extras/idle) as they are in 1.2.0, the version package.json pins.
+   docs/STATE-MACHINES.md, "Idle compaction"; `npm run models` checks it.
 
    The thread is a run of quiet stretches: each model message (a customer's, the agent's answer)
    starts one (`stretch`, its newest message), and `clock` says how long it has been quiet: 0, 65

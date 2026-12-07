@@ -1,7 +1,7 @@
 ---- MODULE DreamStart ----
 (* A dream's session and prompt, in the knowledge-base agent: `dream`, `known` and `dreamsOf` in
    src/agent/dream.js, with pi-durable-extras' `dreams` (its `start` and `record`, as they are in
-   1.1.0). docs/STATE-MACHINES.md, "Dream"; `npm run models` checks it.
+   1.2.0, the version package.json pins). docs/STATE-MACHINES.md, "Dream"; `npm run models` checks it.
 
    The cron asks the agent for dream `id` (`ThreadAgent.dream`), and asks again while the row is
    unsubmitted or its state `unknown`: two asks may run at once (two cron runs, the sweep's and a
