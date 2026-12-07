@@ -1272,8 +1272,8 @@ const FIELD_LABELS = {
   name: 'channel name', group_name: 'Teams team', channel_id: 'channel id', shared_team: 'Slack Connect team', org: 'customer',
 };
 const ruleText = (x, n) => {
-  const r = x.rules[0];
-  return `${md(poss(n.team(x.team)))} rule (${md(FIELD_LABELS[r.field] || r.field)} ${code(r.pattern)}${r.source ? `, ${md(r.source)} only` : ''}, priority ${r.priority})`;
+  const one = (r) => `${md(FIELD_LABELS[r.field] || r.field)} ${code(r.pattern)}${r.source ? `, ${md(r.source)} only` : ''}, priority ${r.priority}`;
+  return `${md(poss(n.team(x.team)))} ${x.rules.length > 1 ? 'rules' : 'rule'} (${x.rules.map(one).join('; ')})`;
 };
 
 const ruleKind = {
@@ -1305,16 +1305,23 @@ const ruleKind = {
       const loser = c[side === 'a' ? 'b' : 'a'];
       const wn = n.team(winner.team);
       const ln = n.team(loser.team);
+      const named = w.also ? ` ${code(loser.rules[0].pattern)}` : '';
       const rule = w.empty
-        ? `${md(poss(ln))} rule matches no other channel: it goes${w.follow ? ', or becomes the follow rule' : ''}.`
-        : `${md(poss(ln))} rule leaves ${md(poss(wn))} out: its pattern becomes ${code(w.pattern)}.`;
+        ? `${md(poss(ln))} rule${named} matches no other channel: it goes${w.follow ? ', or becomes the follow rule' : ''}.`
+        : `${md(poss(ln))} rule${named} leaves ${md(poss(wn))} out: its pattern becomes ${code(w.pattern)}.`;
+      const also = (w.also || []).map((e) => {
+        const r = loser.rules.find((x) => x.id === e.rule);
+        return e.empty
+          ? ` Its rule ${code(r.pattern)} matches no other channel: it goes.`
+          : ` Its rule ${code(r.pattern)} leaves it out too: ${code(e.pattern)}.`;
+      }).join('');
       return {
         id: `win:${side}`,
         label: `${wn} wins`,
         tone: 'accent',
         preview: true,
         ask: `${wn} wins?`,
-        hint: `${md(wn)} files the channels both match. ${rule}`,
+        hint: `${md(wn)} files the channels both match. ${rule}${also}`,
         fields: w.follow ? [{
           name: 'follow', label: `${ln} follows them: they are in ${poss(ln)} inbox too`, type: 'check', value: true,
         }] : [],

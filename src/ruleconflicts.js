@@ -29,6 +29,11 @@
  * channels stay as they were (`rule_conflict_keeps.fingerprint`). A conflict neither side can win
  * by a pattern (the rules read different things of a channel, a platform the other rule is not
  * for) is one of the other conflicts (`section: 'other'`): kept, or changed by hand.
+ *
+ * Two rules of one team that both conflict with the same rule of another's, the one on channels
+ * among the other's (`^aem-edge-` beside `^aem-edge`, both inside `^aem-`), are one conflict:
+ * the narrower is folded into it (`folded`), one more rule of its side, which a win of the shared
+ * rule rewrites too.
  */
 
 import { isHolding } from './shares.js';
@@ -189,9 +194,52 @@ function winning(winner, loser, channels) {
   };
 }
 
+const channelKey = (c) => `${c.source}:${c.channelId}`;
+
+/**
+ * The pairs of conflicting rules `pairs` (`{ key, rules, channels }`), each that adds nothing to
+ * another folded into it (`also`: the rules folded in, `shared`: the id of the rule they conflict
+ * with, or null): two rules of one team against the same rule of another's, where the one's
+ * channels are among the other's (`^aem-edge-` beside `^aem-edge`, both against `^aem-`). The
+ * shared rule losing leaves the other out, and so them; winning, it is left out of them all. A
+ * pair that could be settled in a way the other cannot stays one of its own.
+ */
+function folded(pairs, hits, live) {
+  const broad = (g) => g.rules.reduce((n, r) => n + hits.get(r.id).length, 0);
+  const sorted = [...pairs].sort((p, q) => (q.channels.length - p.channels.length)
+    || (broad(q) - broad(p)) || p.key.localeCompare(q.key));
+  const out = [];
+  const into = (p, g) => {
+    const s = g.rules.find((r) => p.rules.some((x) => x.id === r.id));
+    if (!s || (p.shared !== null && p.shared !== s.id)) {
+      return null;
+    }
+    const other = g.rules.find((r) => r.id !== s.id);
+    const theirs = p.rules.find((r) => r.id !== s.id);
+    const has = new Set(p.channels.map((o) => channelKey(o.channel)));
+    if (other.value !== theirs.value || !g.channels.every((o) => has.has(channelKey(o.channel)))) {
+      return null;
+    }
+    const ok = (winner, loser) => Boolean(winning(winner, loser, live).ok);
+    return ok(s, other) === ok(s, theirs) && (!ok(other, s) || ok(theirs, s)) ? { s, other } : null;
+  };
+  for (const g of sorted) {
+    const [p, fold] = out.map((x) => [x, into(x, g)]).find(([, f]) => f) || [];
+    if (p) {
+      p.shared = fold.s.id;
+      p.also.push(fold.other);
+    } else {
+      out.push({ ...g, also: [], shared: null });
+    }
+  }
+  return out;
+}
+
 /**
  * The conflicts between the team rules of `rules` on `channels` (as src/followrules.js
  * `knownChannels` gives them, the archived ones left out), each with its `key` and `fingerprint`.
+ * A conflict folded into another (`folded`) is none of its own: its rule is one more of its
+ * team's side (`rules`), and the shared rule winning leaves it out too (`win.<side>.also`).
  */
 export async function findRuleConflicts(rules, channels) {
   const live = channels.filter((c) => !c.archived);
@@ -234,7 +282,7 @@ export async function findRuleConflicts(rules, channels) {
     }
   });
   const out = [];
-  for (const g of groups.values()) {
+  for (const g of folded([...groups.values()], hits, live)) {
     // a is the broader; of two as broad, b is the newer one.
     const [ra, rb] = [...g.rules].sort((p, q) => (hits.get(q.id).length - hits.get(p.id).length)
       || (p.id - q.id));
@@ -243,7 +291,7 @@ export async function findRuleConflicts(rules, channels) {
     const side = (r) => ({
       key: `rule:${r.id}`,
       team: r.value,
-      rules: [shown(r)],
+      rules: [shown(r), ...(r.id === g.shared ? [] : g.also.map(shown))],
       matches: hits.get(r.id).length,
       wins: overlap.filter((o) => o.winner === r.value).length,
     });
@@ -251,8 +299,15 @@ export async function findRuleConflicts(rules, channels) {
       a: winning(ra, rb, live),
       b: winning(rb, ra, live),
     };
-    for (const w of Object.values(win)) {
+    for (const [w, by] of [[win.a, ra], [win.b, rb]]) {
       w.ok = Boolean(w.ok);
+      // The shared rule wins: the other team's folded rules leave it out too.
+      if (w.ok && by.id === g.shared) {
+        w.also = g.also.map((e) => {
+          const x = winning(by, e, live);
+          return { rule: e.id, pattern: x.pattern, empty: x.empty };
+        });
+      }
     }
     const conflict = {
       key: g.key,
@@ -262,11 +317,13 @@ export async function findRuleConflicts(rules, channels) {
       channels: overlap.map((o) => ({ ...channelOf(o.channel), winner: o.winner })),
       win,
     };
+    const fields = (r) => [r.id, r.priority, r.source, r.field, r.pattern, r.value];
     // eslint-disable-next-line no-await-in-loop
     conflict.fingerprint = await sha256(JSON.stringify([
       g.key,
-      ...[ra, rb].map((r) => [r.id, r.priority, r.source, r.field, r.pattern, r.value]),
+      ...[ra, rb].map(fields),
       overlap.map((o) => `${o.channel.source}:${o.channel.channelId}`),
+      ...(g.also.length ? [g.also.map(fields)] : []),
     ]));
     out.push(conflict);
   }
@@ -295,8 +352,9 @@ export async function ruleConflicts(env, { rules = null, kept: withKept = true }
  * What settling conflict `c` with side `side` (`a` or `b`) winning changes of `rules`: the loser's
  * pattern leaves the winner's out, and with `follow` its team gets a follow rule of what both
  * match. A loser left with no channel opspile knows goes instead, or with `follow` becomes the
- * follow rule, as it is. `{ next, updates, deletes, inserts }` (`next`: the rules after it, to
- * plan the moves with; `updates`: `{ id, pattern?, target? }`), or `{ error }`.
+ * follow rule, as it is. The loser's folded rules (`also`) leave the winner out too, or go.
+ * `{ next, updates, deletes, inserts }` (`next`: the rules after it, to plan the moves with;
+ * `updates`: `{ id, pattern?, target? }`), or `{ error }`.
  */
 export function settlement(c, side, rules, { follow = false } = {}) {
   const way = c.win && c.win[side];
@@ -330,6 +388,15 @@ export function settlement(c, side, rules, { follow = false } = {}) {
         value: loser.value,
         note: `what ${winner.team}'s rule #${winner.rules[0].id} files (rule conflict)`.slice(0, 200),
       });
+    }
+  }
+  // The loser's folded rules leave the winner out too, or go when nothing is left of them: what
+  // they matched with it is among the channels the follow rule above shares with their team.
+  for (const e of way.also || []) {
+    if (e.empty) {
+      deletes.push(e.rule);
+    } else {
+      updates.push({ id: e.rule, pattern: e.pattern });
     }
   }
   const changed = new Map(updates.map((u) => [u.id, u]));

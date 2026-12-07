@@ -656,7 +656,8 @@ const ADMIN_CHANNELS = [
 
 /**
  * Conflicts between team rules, threads of the admin team's inbox (src/ruleconflicts.js): Edge ops'
- * narrower `^aem-edge-` inside Platform ops' `^aem-` (either may win), and Edge ops' rule for a
+ * narrower `^aem-edge-` inside Platform ops' `^aem-` (either may win), with Edge ops' `^aem-edge-h`
+ * folded into it (one conflict of both), and Edge ops' rule for a
  * Teams team name against Platform ops' `^aem-` (one of the other conflicts: only a keep settles
  * it). Edge ops' manual assignment of an `aem-` channel is none: it decides that channel. And a
  * follow rule of Edge ops', which its page lists. The channels have no threads, so settling moves
@@ -675,6 +676,8 @@ function seedRuleConflicts(DB) {
     VALUES ('team', 60, 'teams', 'group_name', '^xyz-stark$', 'edge', 'Stark runs it with us', 'priya@example.com', ?)`).run(at);
   db.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note, updated_by, updated_at)
     VALUES ('team', 50, NULL, 'name', '^aem-edge-', 'edge', 'Edge Delivery customers', 'priya@example.com', ?)`).run(at);
+  db.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note, updated_by, updated_at)
+    VALUES ('team', 50, NULL, 'name', '^aem-edge-h', 'edge', 'Hooli', 'priya@example.com', ?)`).run(at);
   db.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note, updated_by, updated_at)
     VALUES ('team', 10, 'slack', 'channel_id', '^C0WONKAAEM$', 'edge', 'manual assignment', 'priya@example.com', ?)`).run(at);
   // A rule naming orgs by a long alternation, as production has: a regular expression with no
