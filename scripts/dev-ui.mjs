@@ -127,7 +127,8 @@ import { trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
-  AGENT, createStore, kbChats, linkPreviewFixture, OTHER_SLACK_TENANT, TRANSLATIONS,
+  AGENT, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture, OTHER_SLACK_TENANT,
+  TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
@@ -2372,6 +2373,38 @@ async function api(req, res, url) {
     }
     return json(res, {
       to: to.lang, messages, more: 0, failed: 0,
+    });
+  }
+  if (url.pathname === '/api/draft/translation') {
+    // As src/drafts.js `draftTranslation`, with a made-up model (the fixtures'
+    // DRAFT_TRANSLATIONS): a draft without Chinese or Japanese is in the browser's language
+    // already. A moment's wait, as the model takes.
+    const key = url.searchParams.get('thread');
+    if (!thread(key)) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    const to = targetOf(url.searchParams.get('to'));
+    if (!to) {
+      return json(res, { error: 'to must be a language' }, 400);
+    }
+    const d = drafts.get(key);
+    if (!d) {
+      return json(res, { to: to.lang, draft: null, failed: false });
+    }
+    await new Promise((r) => {
+      setTimeout(r, 700);
+    });
+    let from = 'en';
+    if (/[\u3040-\u30ff]/.test(d.body)) {
+      from = 'ja';
+    } else if (/[\u4e00-\u9fff]/.test(d.body)) {
+      from = 'zh';
+    }
+    const made = DRAFT_TRANSLATIONS[d.body] || `(${to.name}) ${d.body}`;
+    return json(res, {
+      to: to.lang,
+      draft: { for: d.updated_at, from, text: from === to.lang ? null : made },
+      failed: false,
     });
   }
   if (url.pathname === '/api/media') {

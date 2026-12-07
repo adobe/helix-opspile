@@ -3890,6 +3890,45 @@ function translationAct(key, act) {
   }
 }
 
+// A thread's draft shows a translation under it (`draftLine`), whatever Clef reads the thread in:
+// an agent writes the draft in the customer's language, and a thread they started in one and went
+// on in another (or a colleague's) is labelled neither as sure as TRANSLATE_MIN (GET
+// /api/draft/translation, src/translate.js `translateDraft`). The draft is sent as written; the
+// translation is only to read it. Asked once per version of the draft (`for`), it shows only for
+// that version, and nothing shows while it is asked, where the draft is in your language, in one
+// you read as written, or with translation off.
+const draftTranslations = new Map();
+
+/** Draft `d` of thread `key` translated (`{ from, text }`), or null; asks for what it lacks. */
+function draftTranslationOf(key, d) {
+  const s = state.settings;
+  if (!d || !s || s.translate === false) return null;
+  const to = readerLanguage();
+  let tr = draftTranslations.get(key);
+  if (!tr || tr.to !== to || tr.for !== d.updated_at) {
+    tr = { to, for: d.updated_at, item: null, loading: false, failedAt: 0 };
+    draftTranslations.set(key, tr);
+  }
+  if (!tr.item && !tr.loading && Date.now() - tr.failedAt > TRANSLATE_RETRY_MS) loadDraftTranslation(key, tr);
+  const it = tr.item;
+  if (typeof it?.text !== 'string' || !it.from || it.from === to || (s.noTranslate || []).includes(it.from)) return null;
+  return it;
+}
+
+async function loadDraftTranslation(key, tr) {
+  tr.loading = true;
+  try {
+    const r = await get(`/api/draft/translation?thread=${encodeURIComponent(key)}&to=${encodeURIComponent(tr.to)}`);
+    // Of another version (the draft changed, or went), it is not this one's: asked again later.
+    if (r.draft?.for === tr.for) tr.item = r.draft; else tr.failedAt = Date.now();
+  } catch {
+    tr.failedAt = Date.now();
+  } finally {
+    tr.loading = false;
+  }
+  if (draftTranslations.get(key) === tr && tr.item?.text) renderDraftBar(key);
+}
+
 /** The user menu's translation section: the switch, and the languages you read as written. */
 function renderTranslate() {
   const box = $('translateBox');
@@ -3900,7 +3939,7 @@ function renderTranslate() {
   $('translateLabel').textContent = `Translate threads into ${languageName(readerLanguage())}`;
   $('translateList').innerHTML = (s.noTranslate || []).map((l) => `<div class="bell"><span>${esc(`As written: ${languageName(l)}`)}</span><button type="button" data-retranslate="${esc(l)}" title="Translate threads in ${esc(languageName(l))} again" aria-label="Translate threads in ${esc(languageName(l))} again">✕</button></div>`).join('');
   $('translateHint').textContent = s.translate === false ? 'Every thread shows as it was written.'
-    : 'Threads in other languages are machine-translated.';
+    : 'Threads in other languages are machine-translated, and a draft shows its translation under it.';
 }
 function wireTranslate() {
   $('translateOn').onclick = () => saveSettings({ translate: state.settings.translate === false });
@@ -6810,6 +6849,17 @@ const viewedDraft = (d, thread, open = true) => {
   return `<div class="tx md bubble${open ? '' : ' line'}">${open ? html : html.replace(/<br\s*\/?>/g, ' ')}</div>`;
 };
 
+/**
+ * The draft's translation (`tr`, from `draftTranslationOf`) under its text, as the text shows:
+ * all of it, or how it starts. Not `.tx`: a part selected in it is never what is sent.
+ */
+const translatedDraft = (tr, thread, open = true) => {
+  const html = md(tr.text, thread);
+  const to = readerLanguage();
+  const title = `Machine-translated from ${languageName(tr.from)} into ${languageName(to)}. The draft is sent as written, in ${languageName(tr.from)}.`;
+  return `<div class="tl${open ? '' : ' line'}" lang="${esc(to)}"><span class="lb" title="${esc(title)}">Translation</span><div class="md bubble${open ? '' : ' line'}">${open ? html : html.replace(/<br\s*\/?>/g, ' ')}</div></div>`;
+};
+
 // The draft line's icons, drawn as the page's others are (16 by 16, a 1.5 stroke).
 const ICON = (paths) => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const DRAFT_ICONS = {
@@ -6840,10 +6890,12 @@ const draftTool = (act, icon, label, title, more = '') => `<button class="ico ${
  * it; open only while the pointer rests on it, `peek`, it is Keep draft open instead), `editable` (taking it into the reply box: Edit, or Add to reply after your `own` text)
  * and `discard`. Sending it is labelled, the person's own Send as me last: `asBot` and `asMe`.
  * With a part of the draft selected, Edit and the sends take that part (`DRAFT_PART`).
- * `note` says where the draft stands; `thread` is the draft's, for the images it shows.
+ * `note` says where the draft stands; `thread` is the draft's, for the images it shows;
+ * `translation` its translation into your language, under it (`draftTranslationOf`).
  */
 function draftLine(d, {
   thread = '', open = false, peek = false, own = false, note = '', editable = false, asMe = false, asBot = false, discard = false,
+  translation = null,
 } = {}) {
   const view = ` aria-expanded="${open}" aria-controls="draft-text"`;
   let tools;
@@ -6859,8 +6911,9 @@ function draftLine(d, {
   const sends = [];
   if (asBot) sends.push(`<button data-draft="bot" class="asbot" title="Post as the bot"${draftPartLabels('bot')}>${DRAFT_ICONS.bot}<span>Send as bot</span></button>`);
   if (asMe) sends.push(`<button data-draft="me" class="asme" title="Post as you"${draftPartLabels('me')}>${DRAFT_ICONS.me}<span>Send as me</span></button>`);
-  return `<div class="dl"><div class="head"><span class="pen">${DRAFT_ICONS.draft}Draft</span><span class="by">by ${esc(draftBy(d))}, ${ago(d.updated_at)}${note}</span></div>
-      <div class="pv" id="draft-text">${viewedDraft(d, thread, open)}</div>${sourcesLine(d, thread)}
+  const lang = translation ? `, in ${esc(languageName(translation.from))}` : '';
+  return `<div class="dl"><div class="head"><span class="pen">${DRAFT_ICONS.draft}Draft</span><span class="by">by ${esc(draftBy(d))}, ${ago(d.updated_at)}${lang}${note}</span></div>
+      <div class="pv" id="draft-text">${viewedDraft(d, thread, open)}${translation ? translatedDraft(translation, thread, open) : ''}</div>${sourcesLine(d, thread)}
       <span class="tools">${tools.join('')}</span>${sends.length ? `<span class="sends">${sends.join('')}</span>` : ''}</div>`;
 }
 
@@ -6888,6 +6941,7 @@ function renderDraftBar(key, force = false) {
   const box = $('reply');
   const readonly = state.data?.me?.readonly;
   const c = state.composers.get(key);
+  const translation = d ? draftTranslationOf(key, d) : null;
   let html = '';
   if (d) {
     const took = box && tookDraft(c, d);
@@ -6904,6 +6958,7 @@ function renderDraftBar(key, force = false) {
       asMe: Boolean(box && !readonly),
       asBot: Boolean(data.can_post_as_bot),
       discard: !readonly,
+      translation,
     });
   }
   if (force || el.__html !== html) {
@@ -6913,13 +6968,17 @@ function renderDraftBar(key, force = false) {
     // Opening or closing the draft grows or shrinks its text (`resizeDraft`), not the line.
     const was = el.__key === key && !el.hidden ? el.querySelector('.pv') : null;
     const from = was && {
-      height: was.getBoundingClientRect().height, open: el.classList.contains('open'), md: was.firstElementChild, top: was.scrollTop,
+      height: was.getBoundingClientRect().height, open: el.classList.contains('open'), kids: [...was.children], top: was.scrollTop,
     };
+    // A translation that came (or went), the draft open or closed as it was: the line slides.
+    const tl = translation ? `${d.updated_at}|${translation.text}` : '';
+    const slide = Boolean(from && d) && from.open === draftOpen.has(key) && (el.__tl || '') !== tl;
     el.__html = html;
+    el.__tl = tl;
     foldRow(el, Boolean(d), {
       animate,
       // Opening and closing the draft (View draft, the pointer resting on it) is not this.
-      resize: false,
+      resize: slide,
       apply: () => {
         if (!d) return;
         el.innerHTML = html;
@@ -6960,11 +7019,12 @@ function resizeDraft(el, from) {
     duration: parseFloat(css.getPropertyValue(`--draft-${name}`)) || 0,
     easing: css.getPropertyValue(`--draft-${name}-ease`).trim() || 'ease',
   });
-  const line = pv.firstElementChild;
-  // Closing, the line keeps showing all of the draft, scrolled as it was, until it is one line.
-  const shut = !open && from.md && !from.md.classList.contains('line');
+  const line = [...pv.children];
+  // Closing, the line keeps showing all of the draft (and its translation), scrolled as it was,
+  // until it is one line.
+  const shut = !open && from.kids?.[0] && !from.kids[0].classList.contains('line');
   if (shut) {
-    pv.replaceChildren(from.md);
+    pv.replaceChildren(...from.kids);
     pv.scrollTop = from.top;
   }
   pv.classList.add('resizing');
@@ -6974,7 +7034,7 @@ function resizeDraft(el, from) {
     if (el.__resize !== anim) return;
     el.__resize = null;
     pv.classList.remove('resizing');
-    if (shut && pv.firstElementChild === from.md) pv.replaceChildren(line);
+    if (shut && pv.firstElementChild === from.kids[0]) pv.replaceChildren(...line);
   });
 }
 
@@ -7043,7 +7103,8 @@ function wireDraftBar(el) {
     else sendDraft(key, act === 'bot', part);
   });
   el.addEventListener('dblclick', (e) => {
-    if (!e.target.closest('.pv') || e.target.closest('a, button') || !el.querySelector('[data-draft="edit"]:not(:disabled)')) return;
+    // Not in the translation: what goes into the box is the draft as written.
+    if (!e.target.closest('.pv') || e.target.closest('a, button, .tl') || !el.querySelector('[data-draft="edit"]:not(:disabled)')) return;
     // The double click selected a word: it is all of the draft that goes into the box.
     getSelection()?.removeAllRanges();
     adoptDraft(el.__key);
