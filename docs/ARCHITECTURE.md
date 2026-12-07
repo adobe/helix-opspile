@@ -3888,11 +3888,16 @@ most three dreams start per cron run. The agent dreams in a session of its own, 
 [@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras), shared with
 slicc-agent, which records the session in pi's storage in the commit that makes it, submits the
 prompt once (`dream:<id>`), and refuses, before it runs, a kb_write of the session to another
-knowledge base (as kb_write itself does). It dreams without the context of earlier dreams: it reads the index and the
-files, finds duplicates, misfiled concepts and contradictions, merges them into one concept at the
-path of its type and deletes the rest in the same commit, keeping every source, footnote and alias,
-and resolves a contradiction by the newest dated source (or keeps both and says so). It adds
-nothing, looks nothing up elsewhere, and leaves `stack.md` and `systemprompt.md` alone. Its commits
+knowledge base (as kb_write itself does). Its prompt is the package's OKF preset
+(`okfDreamPrompt`), in the agent's tools (git_ls, git_grep, git_read, kb_write) and with the
+layout's rules. It dreams without the context of earlier dreams: it reads the index and lists
+the concepts, finds duplicates, misfiled concepts, people with more than one Contact and
+contradictions, merges them into one concept at the path of its type and deletes the rest in the
+same commit, keeping every source, footnote and alias and fixing the links to what moved, and
+resolves a contradiction by the newest dated source, or keeps both and marks each concept
+`> CONFLICT <date>: …`. It links orphans from where they belong, leaves a concept past its
+`stale_after` as it is and names it in its closing sentences, and never changes `verified`. It
+adds nothing, looks nothing up elsewhere, and leaves `stack.md` and `systemprompt.md` alone. Its commits
 land on `main` as every agent's do, each with an `Opspile-Dream: <id>` trailer, and `log.md` says
 they came from a dream, so a bad one is reverted from the history. Each dream is a row of
 `kb_dreams` (migration 0077): the knowledge base's entries before and after, when it was taken and

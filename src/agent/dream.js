@@ -11,7 +11,7 @@
  */
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { dreamPrompt as consolidation, dreams } from '@ai-ecoverse/pi-durable-extras/dream';
+import { dreams, okfDreamPrompt } from '@ai-ecoverse/pi-durable-extras/dream';
 import { modelProblem } from './model.js';
 
 /*
@@ -37,33 +37,42 @@ import { modelProblem } from './model.js';
 // kb_write's `kb`, as it names a knowledge base (src/agent/tools.js).
 const KB_IDS = { team: 'kb-team', org: 'kb-org', person: 'kb-person' };
 
-/** What the agent is told: a dream of kb-org, on `day` (YYYY-MM-DD). */
+/**
+ * What the agent is told: a dream of kb-org, on `day` (YYYY-MM-DD), in pi-durable-extras' OKF
+ * preset, with the agent's tools and the knowledge bases' layout (src/agent/okf.js, LAYOUT):
+ * kb_write writes index.md and log.md and stamps `generated` itself, and refuses a concept that
+ * is not well-formed.
+ */
 export function dreamPrompt(day) {
-  return consolidation({
+  return okfDreamPrompt({
     opening: `It is ${day}, and nothing has been posted in this customer's channels for eight`
       + ' hours: time to dream.',
     target: 'kb-org',
     about: 'the customer\'s knowledge base',
-    unit: 'concept',
-    only: 'kb-org is the only knowledge base you can write here; nobody waits for an answer.',
-    orient: 'read index.md, and list every file (git_ls kb-org, recursive).',
-    overlap: 'concepts about the same thing (a site, an issue, a person, a decision) under'
-      + ' different names or in different directories; facts repeated across concepts; concepts'
-      + ' that contradict each other; concepts outside the directory of their type; and people'
-      + ' with more than one Contact. git_grep finds a name or a host across files; read the'
-      + ' candidates before you change them.',
-    consolidate: 'merge each set of duplicates into one concept, at the path its type belongs'
-      + ' to, and delete the others in the same kb_write (with `base` for each file). Keep every'
-      + ' `sources` entry, footnote and alias of what you merge, and fix the links that pointed at'
-      + ' what moved. Where concepts disagree, keep what the newest dated source says and note the'
-      + ' older claim as superseded, with its date; where you cannot tell which is right, keep'
-      + ' both and say so. Turn relative dates ("last week") into dates where the source shows'
-      + ' when it was said. Split a concept that is about unrelated things.',
-    rules: 'Do not add anything the knowledge bases do not already say, look nothing up'
-      + ' elsewhere, and leave stack.md and systemprompt.md alone. One kb_write per merge or move'
-      + ' (up to 20 files each), its message saying what was merged into what. If kb-org is'
-      + ' concise already, change nothing.',
-    close: 'End with one to three sentences: what you merged, moved and deleted.',
+    known: 'the knowledge bases',
+    tools: {
+      list: 'git_ls kb-org, recursive',
+      read: 'git_read',
+      search: 'git_grep',
+      backlinks: 'git_grep for its path',
+      orphans: 'git_grep finds its path in no other concept',
+      write: 'Write with kb_write, with `base` for each file you change or delete: one kb_write per'
+        + ' merge or move (up to 20 files each), the merged concept and the ones it replaces'
+        + ' together, its message saying what was merged into what.',
+      generated: '',
+      index: '',
+      log: 'kb_write writes index.md and log.md, and stamps `generated`, for you.',
+      validate: 'kb_write refuses a concept that is not well-formed, and says why: fix it and write'
+        + ' it again.',
+    },
+    layout: {
+      examples: 'a site, an issue, a person, a decision',
+      overlap: [
+        'concepts outside the directory of their type', 'people with more than one Contact',
+      ],
+      place: 'at the path its type belongs to',
+      rules: 'Leave stack.md and systemprompt.md alone.',
+    },
   });
 }
 
