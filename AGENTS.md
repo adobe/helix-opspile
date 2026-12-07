@@ -202,7 +202,9 @@ code and docs, is the decision model that labels threads and channels.
 - **The search finds knowledge-base entries in D1, not in Artifacts:** `kb_concepts`
   (src/kbindex.js) has a row per concept and `CONTENT` a vector (`type: kb`), kept by every
   write (src/agent/kbwrite.js) and the cron; src/kbsearch.js answers `/api/search`'s `kb` from
-  them. A query of the threads' vectors names its `type` (`message`, `thread`), or it gets
+  them, and the agents' `search_knowledge` (src/agent/kbsearch.js, `searchBases`), which searches
+  exactly the knowledge bases `accessibleRepos` gives the agent: hand it those, never a list of its
+  own. A query of the threads' vectors names its `type` (`message`, `thread`), or it gets
   the concepts' too.
 
 - **A customer's icon may live in its knowledge base** (`icon.png` and its kin at the root of

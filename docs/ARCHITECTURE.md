@@ -1652,9 +1652,9 @@ keeps what is searched (`kb_concepts`, migration 0094, src/kbindex.js): a row pe
 pushed; the cron reads the knowledge bases not read yet in full (`knowledge_bases.search_commit`
 NULL: never, or a write's update failed; a new knowledge base has nothing to read), 30 a run,
 the teams' first, reading only the blobs whose hash is not the row's. Each concept also has a
-vector in `CONTENT` (`type: kb`, the knowledge base's `team` or `org` slug, `repo`, `path`), the
-mean of the embeddings of its names, type, tags, description and body in up to four pieces,
-made by the cron, 100 a run, for the rows whose blob changed since (`embedded` NULL); the
+vector in `CONTENT` (`type: kb`, the knowledge base's `team` or `org` slug, an end user's as
+`person`, `repo`, `path`), the mean of the embeddings of its names, type, tags, description and
+body in up to four pieces, made by the cron, 100 a run, for the rows whose blob changed since (`embedded` NULL); the
 threads' queries ask only for `type` `message` and `thread`. A query is embedded once for the
 threads and the concepts. A concept matches by its words (every word of the query in its title,
 aliases, type, tags, description or body: 0.4, plus up to 0.8 for the words in its title or
@@ -1667,6 +1667,23 @@ the first with a word (a long one from shortly before it, a code block from its 
 280 characters, a heading as bold text and images by their text, which the inbox renders as it
 renders messages (its links as text: the entry is the link). The MCP server's
 `search_threads` returns them as `knowledge`, and `get_knowledge` reads one.
+
+The agents search them the same way with `search_knowledge` (src/agent/kbsearch.js, `searchBases`
+in src/kbsearch.js): a question or a few words, in exactly the knowledge bases the agent may name
+(`accessibleRepos`: its team's, its customer's and every other team's; in an individual channel its
+end user's instead of the customer's, see "Individual channels"), or one of them (`repo`), never a
+GitHub repository. Its hits are the inbox's, by the ids git_read takes (`kb-team`, `kb-org`,
+`kb-person`, `kb-team-<slug>`) and whether the agent may write them, as text for the model and as
+`{ query, searched, hits }` for a codemode script. What the index answers of any other knowledge
+base is dropped, and the D1 rows are read for those knowledge bases only. An end user's vectors are
+under `person`, which the index keeps as a number (the people of messages), so no filter finds them
+by slug: the first 60 of their concepts are fetched by id (`getByIds`) and compared with the query
+in the Worker. A call costs one embedding of the query, a `CONTENT` query for the teams' knowledge
+bases and one for the customer's (768 queried dimensions each, about $0.000008), and four or five
+D1 reads (the agent's repositories, the knowledge bases, the concepts by their words, which reads
+every row of the knowledge bases searched: under 900 rows in December 2026, and the rows the
+vectors found): about $0.00002 in all. A concept written a moment ago is found by its words at
+once and by its meaning once the cron made its vector.
 
 The repositories are created through the Worker's Artifacts binding (one namespace per
 environment, `helix-opspile` and `helix-opspile-stage`) as soon as their org or team is
@@ -3543,6 +3560,7 @@ written by people outside its control.
 | `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
+| `search_knowledge` | the concepts of every knowledge base the agent may read (or one, `repo`) about a question or a few words, by meaning and by their words, best first, with repo, path, title, type, description and the passage that matched, for `git_read` (see "Search" under the knowledge bases); a codemode script gets them as `{ query, searched, hits }` |
 | `git_ls`, `git_read`, `git_grep`, `git_log` | the team's and the customer's knowledge base (`kb-team`, `kb-org`), every other team's (`kb-team-<slug>`), and the GitHub repositories listed for the team, the customer or everyone in `agent_repos` (to start: this repository) |
 | `kb_write` | create, replace or delete concepts in one commit, in the team's or the customer's knowledge base or that of a team the channel is shared with; the other teams' are read only |
 | `wakeup_after`, `wakeup_after_idle` | a thread's agent only: wakes it up once with a message it writes to itself, at a time (a duration or an ISO time) or once the thread has been quiet for a while (see "When it runs") |

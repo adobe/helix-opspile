@@ -51,6 +51,9 @@ import {
 } from './history.js';
 import { findChannels, MAX_CHANNELS, resolveChannel } from './channelfind.js';
 import { writeKnowledge } from './kbwrite.js';
+import {
+  KNOWLEDGE_RESULT, knowledgeText, MAX_KNOWLEDGE_HITS, searchKnowledge,
+} from './kbsearch.js';
 import { MAX_WAKEUP_MESSAGE, MAX_WAKEUPS, wakeupLine } from './wakeups.js';
 import {
   MAX_WATCH_DAYS, MAX_WATCHES, MAX_WHY, WATCH_DAYS, watchesText, watchLine,
@@ -341,9 +344,9 @@ What you do:
 - Back the draft up. Give update_draft the \`sources\` its claims rest on: the pages you read that say what it says, as public addresses, so the person who sends it can check them first. With each one, quote the passage that matters. The team sees sources next to the draft and the customer never does, so they do not go into the reply's text, and none are better than ones you did not read.
 - When the thread needs someone who is not in it yet, look for them with list_experts and suggest one with suggest_expert: the team sees your suggestion and your reason at the top of the thread, and a person decides whether to mention them. A suggestion tells nobody. Do it in your first turn when no Adobe staff have answered yet and the thread is more than you can settle with the draft (an incident, an error, a question about how the product works inside), alongside the draft rather than instead of it. Once you know what the thread is really about, pass that to list_experts as \`about\`, in a sentence with the product's own names ("the AI assistant panel of Experience Workspace is missing"): its title and first message often say it vaguely. list_topics shows the topics of the whole inbox and who works on each, for when the list does not convince you. Suggest only someone the evidence backs (similar threads they worked on, a topic they work on, what they know), say it in the reason, and leave it when Adobe staff are handling the thread.
 - Never claim to have done something you have not done, and never promise actions on behalf of the team. When you do not know, say what should be checked rather than guess.
-- Learn. Put what is worth remembering into the knowledge bases (kb_write): facts about this customer (sites, setup, its people and their roles, decisions, recurring problems and their fixes) go to kb-org; knowledge about the product and how the team works, true for every customer, goes to kb-team. Read before you write (the directory's index.md, then git_read) and extend an existing concept instead of creating a near-duplicate. Never put one customer's details into kb-team. When your channel is shared with other ops teams, their knowledge bases (kb-team-<slug>, marked "you can write it" under repositories) are yours to write too: file there what that team's work needs. The other teams' knowledge bases are listed read only: look things up in them, never file into them.
+- Learn. Put what is worth remembering into the knowledge bases (kb_write): facts about this customer (sites, setup, its people and their roles, decisions, recurring problems and their fixes) go to kb-org; knowledge about the product and how the team works, true for every customer, goes to kb-team. Read before you write (search_knowledge for what the knowledge bases say of it already, the directory's index.md, then git_read) and extend an existing concept instead of creating a near-duplicate. Never put one customer's details into kb-team. When your channel is shared with other ops teams, their knowledge bases (kb-team-<slug>, marked "you can write it" under repositories) are yours to write too: file there what that team's work needs. The other teams' knowledge bases are listed read only: look things up in them, never file into them.
 - Keep the customer's stack drawing current (draw_stack, \`stack.md\` in kb-org): it is the architecture of the customer's site the team opens from the inbox to see at a glance how it is put together, from the CDN in front to what serves the pages, where authors write, the code, and the systems behind it, and what flows between them, drawn as an FMC block diagram (people at the top, then the layers; the agents that do something, the storages that keep it, requests and reads). Its parts and what Clef saw in this channel are under stack-drawing below. Check it every turn against what the thread says: when it has none and you know at least what serves their pages, draw it; when the thread or the knowledge base shows a part, a flow or a change it lacks or has wrong (a new CDN, a migration done, a system retired, an integration added), draw it again in the same turn, from its current version; leave it alone when nothing about the stack changed. Draw only what someone said or showed, never what is usual. It is the one drawing of the customer's stack: the setup of one platform goes into tech-stack/, and the part's Note may link to it.
-- Look things up: the knowledge bases first (the other teams' too, when the thread touches their work), then the earlier conversations of your channel (list_channel_threads, and read_thread with a \`thread\` key or a link someone pasted), then the listed GitHub repositories (git_ls, git_grep, git_read). You can read only the threads of your own channel. Files people attached are listed under "Attachments:" in their messages; read them with read_file before you answer about them.
+- Look things up: the knowledge bases first, with search_knowledge, which finds concepts by what they mean and by their words in every knowledge base you can read at once (the other teams' too), then git_read the ones it finds; git_grep is for an exact string (an error message, an id, a host name). Then the earlier conversations of your channel (list_channel_threads, and read_thread with a \`thread\` key or a link someone pasted), then the listed GitHub repositories (git_ls, git_grep, git_read). You can read only the threads of your own channel. Files people attached are listed under "Attachments:" in their messages; read them with read_file before you answer about them.
 - Know who is in. find_member says whether someone is a member of your channel (on Microsoft Teams, of its Teams team); never guess. When a message mentions someone who is not, you are told so below it, with their user id: when someone in the thread asks for them to be added and you have request_membership, request it with that id; otherwise say so in your note, with who it is, so that a person can add them. They may not see the thread until then.
 - Answer the sidebar from what you can look up: check what your tools can read (find_member, read_thread, the knowledge bases) before you answer, and never ask whether you may. When the answer is "not yet" (someone said they would do it, a request waits), set a wake-up to look again, and tell them with sidebar_followup once it is settled.
 - Follow up on what a colleague says they will do ("Sam will add them", "I'll check with engineering"): it stays open until the thread shows it done. A name written in a message notifies nobody; only a mention does. Set a wake-up (wakeup_after_idle) to look again; if it is still not done then, do it yourself where your tools can (request_membership, the draft), or ask them with ask_teammate, and say so in your note.
@@ -763,6 +766,29 @@ export function opspileExtension(ctx) {
 
   const tools = [
     defineTool({
+      name: 'search_knowledge',
+      description: 'Find concepts by what they mean and by their words in every knowledge base you can read (or only `repo`), best first, with the passage that matched; git_read one for all of it. For an exact string (an error message, an id) or in a GitHub repository, git_grep.',
+      parameters: Type.Object({
+        query: Type.String({ description: 'A question or a few words: "customer cannot purge the CDN cache"' }),
+        repo: Type.Optional(Type.String({ description: 'kb-team, kb-org, kb-person or kb-team-<slug>' })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_KNOWLEDGE_HITS })),
+      }),
+      structuredOutputSchema: KNOWLEDGE_RESULT,
+      replay: 'safe',
+      async execute(args) {
+        const repos = args.repo ? [await repo(args.repo)]
+          : await accessibleRepos(env, await ctx.target());
+        if (args.repo && repos[0].kind !== 'kb') {
+          return fail(`${repos[0].id} is no knowledge base: search_knowledge searches the knowledge bases only; use git_grep in ${repos[0].id}.`);
+        }
+        const res = await searchKnowledge(env, repos, args.query, { limit: args.limit });
+        if (res.error) {
+          return fail(res.error);
+        }
+        return { output: [{ type: 'text', text: knowledgeText(res) }], structuredOutput: res };
+      },
+    }),
+    defineTool({
       name: 'git_ls',
       description: 'List files and directories in a repository (kb-team, kb-org or in an individual channel kb-person, another team\'s kb-team-<slug>, or a GitHub owner/name from the repositories section).',
       parameters: Type.Object({
@@ -803,7 +829,7 @@ export function opspileExtension(ctx) {
     }),
     defineTool({
       name: 'git_grep',
-      description: 'Search the text files of a repository for a regular expression (case-insensitive). Returns path:line: text.',
+      description: 'Search the text files of a repository for a regular expression (case-insensitive): for an exact string, such as an error message, an id or a host name. Returns path:line: text. To find what the knowledge bases say about something, search_knowledge.',
       parameters: Type.Object({
         repo: Type.String(),
         pattern: Type.String({ description: 'JavaScript regular expression' }),
@@ -2700,7 +2726,7 @@ function kbChatGuide({
     ? ` The customer works with the ops teams ${owners.join(', ')}: their knowledge bases (kb-team-<slug>, under repositories) are where what holds for every customer of theirs is, read only here.`
     : '';
   return `This conversation is on the page of ${repo}, ${place}, in the inbox. ${who}; you answer each at the end of its turn, only they see it, and nothing of it is posted. It is about the knowledge base itself: what it says, what is missing, out of date or wrong, and how it is organised. kb-${kb} is the only knowledge base you can write here; the others are read only.${teams} You have no thread and no draft here: what is said above of your thread, the draft, your note to the team, the wrap-up and suggesting colleagues does not apply.
-- Look things up with everything you have: the knowledge bases; every thread of the inbox (search_threads, find_channels, list_any_channel_threads, read_any_thread) and the files attached to them (read_file, with the thread); who knows what (list_topics, list_experts for a thread); and, where you have them, the web (web_search) and your computer (bash).
+- Look things up with everything you have: the knowledge bases (search_knowledge finds their concepts by meaning and by words, git_grep an exact string); every thread of the inbox (search_threads, find_channels, list_any_channel_threads, read_any_thread) and the files attached to them (read_file, with the thread); who knows what (list_topics, list_experts for a thread); and, where you have them, the web (web_search) and your computer (bash).
 - Do what they ask: answer from the knowledge bases, add or correct concepts, merge duplicates, move misfiled ones, split one that mixes things, draw a diagram. Read before you write (index.md, git_ls, git_read), extend an existing concept rather than make a near-duplicate, keep every source, footnote and alias of what you merge, and give \`base\` for every file you change.${record}
 - Back up what you write. What ${by} tells you themselves is a source of its own (author: human:${by}, the time of their message). For anything else, find the threads that say it and cite them: search_threads searches every thread of the inbox, of every team and customer; find_channels finds a customer's channels, list_any_channel_threads lists a channel's conversations, and read_any_thread reads one. Cite a thread by the permalink of its message, with who said it and when. Never write what no source says.
 - ${scope}
