@@ -28,7 +28,8 @@ import {
   backfillEntries, entryRow, MemoryLog, spanRows,
 } from '../src/agent/memorylog.js';
 import { memoryTools } from '../src/agent/memory.js';
-import { isAgentTool } from '../src/agent/agenttools.js';
+import { isAgentTool, toolsFor } from '../src/agent/agenttools.js';
+import { d1 } from './d1.js';
 import {
   armOf, hasMemory, MEMORY,
 } from '../src/experiments.js';
@@ -320,6 +321,33 @@ describe('agent memory', () => {
     assert.equal(names.filter((n) => hasMemory(n, ENV, Date.parse(MEMORY.until))).length, 0);
     assert.equal(hasMemory('kb:edge:acme', ENV, at), false, 'not a knowledge base agent');
     assert.ok(names.every((n) => armOf(MEMORY, n, at, ENV)));
+  });
+
+  it('gives the sql arm\'s threads the memory, but never an individual channel\'s', async () => {
+    const savedNow = Date.now;
+    Date.now = () => Date.parse(MEMORY.from) + 1000;
+    try {
+      const e = { ...ENV, DB: d1() };
+      const keys = Array.from({ length: 40 }, (_, i) => `slack|T1|C${i}|1.0`);
+      const sql = keys.find((k) => hasMemory(k, ENV));
+      const off = keys.find((k) => !hasMemory(k, ENV));
+      const target = (key, more = {}) => ({
+        key, team: 'edge', org: 'acme', channelId: 'C1', source: 'slack', ...more,
+      });
+      assert.deepEqual(await toolsFor(e, target(sql)), ['memory']);
+      assert.deepEqual(await toolsFor(e, target(off)), []);
+      assert.deepEqual(await toolsFor(e, target(sql, { individual: true })), []);
+      assert.deepEqual(await toolsFor({ ...e, MEMORY_CLICKHOUSE_URL: '' }, target(sql)), []);
+      // Granted some other way, it still refuses in an individual channel.
+      const tool = memoryTools({
+        env: ENV, name: sql, target: async () => target(sql, { individual: true }),
+      }).tools[0];
+      const res = await tool.execute({ sql: 'SELECT 1' }, {}, {});
+      assert.equal(res.isError, true);
+      assert.match(res.output[0].text, /individual channel/);
+    } finally {
+      Date.now = savedNow;
+    }
   });
 
   it('makes a team user as the writer, and says nothing of its password when refused', async () => {

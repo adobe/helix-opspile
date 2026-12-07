@@ -97,7 +97,6 @@ import { teamsOf } from '../shares.js';
 import { find, withSnippets } from '../search.js';
 import { queueExport } from '../clickhouse.js';
 import { memoryTools } from './memory.js';
-import { hasMemory } from '../experiments.js';
 import { aboutThreads, linkedOrgsOf, RELATED_DAYS } from '../threadlinks.js';
 import { relatedThreads } from './related.js';
 import {
@@ -2431,8 +2430,8 @@ export function agentToolsExtension(ctx, tools) {
       },
     }));
   }
-  // Not a switch: the memory experiment's arm (src/experiments.js MEMORY).
-  if (ctx.hasThread && hasMemory(ctx.name, env)) {
+  // Not a switch: the memory experiment's arm, which toolGrantsFor asks (src/agent/agenttools.js).
+  if (on.has('memory') && ctx.hasThread) {
     const memory = memoryTools(ctx);
     sections.push(...memory.sections);
     list.push(...memory.tools);

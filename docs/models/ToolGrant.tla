@@ -39,7 +39,8 @@
    two are open.
    Left out: the revoke's own syncTools (an input syncs anyway), the sidebar message of a
    decision (deleted when the agent cannot be told; the decision stands), requestTool's other
-   checks (what is requestable, MAX_OPEN, read before the insert and not with it), MCP servers
+   checks (what is requestable, MAX_OPEN, read before the insert and not with it), the memory
+   experiment's `memory` (an arm of the thread's key and the clock, never a grant), MCP servers
    (`syncMcp` keeps the catalog on a failed read; `serverWithHeaders` asks for the grant again as
    it connects).
 
@@ -66,7 +67,7 @@
      src/toolrequests.js grantsOf 1b22f85e
      src/agent/toolrequest.js requestTool 35a303ef
      src/agent/stub.js decideTool f5e4c193
-     src/agent/agenttools.js toolGrantsFor 6d800847
+     src/agent/agenttools.js toolGrantsFor 72f64933
      src/agent/agenttools.js nextTools 220aa181
      src/agent/agent.js ThreadAgent.syncTools ce7097e5
 *)

@@ -57,6 +57,10 @@ export function memoryTools(ctx) {
           return { output: [{ type: 'text', text: 'You are not in the memory experiment now: query_memory does nothing.' }], isError: true };
         }
         const t = await ctx.target();
+        // An individual channel's agent reads only its end user's threads: never the team's.
+        if (t.individual) {
+          return { output: [{ type: 'text', text: 'Your memory is your team\'s, which an individual channel does not read.' }], isError: true };
+        }
         if (!t.team) {
           return { output: [{ type: 'text', text: 'Your memory is your team\'s, and you have no team here.' }], isError: true };
         }

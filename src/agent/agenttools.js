@@ -11,6 +11,7 @@
  */
 
 import { discordEnabled } from '../discord.js';
+import { hasMemory } from '../experiments.js';
 import { portalBound } from '../portalsource.js';
 import { slackOn } from '../slackapps.js';
 import { teamsBotEnabled } from '../teamsbot.js';
@@ -383,8 +384,11 @@ export async function toolGrantsFor(env, target) {
   // An individual channel's agent reads no other channel: its end user's threads are here.
   const has = on.filter((t) => (!t.internal || internal) && (!t.org || org)
     && !(target.individual && (t.internal || t.org)));
+  // No switch: the memory experiment's arm (src/experiments.js MEMORY), never in an individual
+  // channel, whose agent reads only its end user's threads.
+  const memory = !target.individual && hasMemory(target.key, env) ? ['memory'] : [];
   return {
-    tools: has.map((t) => t.tool).sort(),
+    tools: [...has.map((t) => t.tool), ...memory].sort(),
     granted: has.filter((t) => !switched(t)).map((t) => t.tool).sort(),
   };
 }
