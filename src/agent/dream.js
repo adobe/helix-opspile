@@ -31,7 +31,8 @@ import { modelProblem } from './model.js';
  * `agent` is the ThreadAgent (its `name`, `env`, `ctx.storage`, `syncTools`, `syncMcp` and
  * `harness`); these functions are its `dream`, `dreamState` and `dreamOf`, kept here so they run
  * in Node tests. A dream started before this (`dream-session:<id>`, `dream-of:<session>` and
- * `seed-pin:<session>` in its storage) is recorded in the doc when it is asked about again.
+ * `seed-pin:<session>` in its storage) is recorded in the doc when it is asked about again, and
+ * its `dream-session:<id>` deleted then.
  */
 
 // kb_write's `kb`, as it names a knowledge base (src/agent/tools.js).
@@ -105,14 +106,16 @@ const isKb = (agent) => String(agent.name || '').startsWith('kb:');
 
 /**
  * Dream `id` as the doc has it; one started before (its session in `dream-session:<id>`) is
- * recorded there first, as of `day`.
+ * recorded there first, as of `day`, and its pointer deleted then, so it is recorded once.
  */
 async function known(agent, pi, id, day) {
-  const session = await agent.ctx.storage.get(`dream-session:${id}`);
+  const key = `dream-session:${id}`;
+  const session = await agent.ctx.storage.get(key);
   if (session) {
     await dreamsOf(agent).record(pi, {
       id: String(id), conversationId: Number(session), input: { day },
     }, BACKGROUND_CONTEXT);
+    await agent.ctx.storage.delete(key);
   }
 }
 
