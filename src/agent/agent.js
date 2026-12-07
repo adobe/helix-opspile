@@ -61,7 +61,7 @@ import { computerBrowser } from './browser.js';
 import { leaseOrigin, leasePolicy } from './leasepolicy.js';
 import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
-import { AgentMcp, codemodeExtension, mcpExtension } from './mcp.js';
+import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
 import { forward } from './secrets.js';
 import { DOH, socketUplink } from './uplink.js';
@@ -282,8 +282,17 @@ export class ThreadAgent extends Agent {
       timeoutMs: SCRIPT_TIMEOUT_MS,
       interruptBudget: SCRIPT_INTERRUPT_BUDGET,
     });
-    this.registry.install(codemodeExtension(catalog, this.sandbox));
-    this.registry.install(mcpExtension(catalog, (...args) => this.servers.call(...args)));
+    this.registry.install(codemodeExtension(this.sandbox));
+    // A server's extension per server (its code mode namespace); one gone is uninstalled.
+    const extensions = mcpExtensions(catalog, (...args) => this.servers.call(...args));
+    const names = new Set(extensions.map((x) => x.name));
+    for (const x of this.mcpExtensions || []) {
+      if (!names.has(x.name)) {
+        this.registry.uninstall(x);
+      }
+    }
+    extensions.forEach((x) => this.registry.install(x));
+    this.mcpExtensions = extensions;
   }
 
   /**

@@ -3524,7 +3524,8 @@ channel can have a switch of its own that wins (`mcp_server_switches`), as the g
 do. An agent gets the servers of its thread's team and customer that are on in its channel (or
 granted to its thread, see "Tool requests"), and connects only to those: each tool becomes `mcp__<server>__<tool>`, callable **only from scripts**, never
 offered to the model as a tool of its own, and each server is a code mode namespace that
-`describeNamespace()` and `searchTools()` find. So a server with a hundred tools costs the
+`describeNamespace()` and `searchTools()` find (an extension of its own, `opspile-mcp:<ns>`:
+pi gives a namespace to the extension that brings its tools). So a server with a hundred tools costs the
 prompt a few lines, and a script can call several and filter what they return. A server's
 `allow` list limits the tools agents get; a tool that declares itself read-only may run again
 after an eviction, any other is reported to the model as interrupted instead. The list of
