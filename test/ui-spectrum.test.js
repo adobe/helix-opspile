@@ -24,6 +24,50 @@ const linked = (name) => [...PAGES[`${name}.html`].matchAll(/<link rel="styleshe
 const served = (name) => (name === 'inbox' ? inboxPage : page)(PAGES[`${name}.html`], SCRIPTS);
 const STYLESHEETS = Object.keys(SCRIPTS).filter((f) => /^spectrum(-[a-z]+)?\.css$/.test(f) && f !== 'spectrum-fonts.css');
 
+/** `list`'s selectors, split at its commas, but those in parentheses (`:is(a, b)`). */
+function selectors(list) {
+  const out = [''];
+  let depth = 0;
+  for (const c of list) {
+    if (c === '(') {
+      depth += 1;
+    } else if (c === ')') {
+      depth -= 1;
+    }
+    if (c === ',' && !depth) {
+      out.push('');
+    } else {
+      out[out.length - 1] += c;
+    }
+  }
+  return out.map((s) => s.trim().replace(/\s+/g, ' '));
+}
+
+/**
+ * The rules of stylesheet `css`, `[selectors, declarations]` in the order they come, those in a
+ * media query too (the rules of a block, not the block).
+ */
+const RULES = new Map();
+function rules(css) {
+  if (!RULES.has(css)) {
+    const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    RULES.set(css, [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, list, body]) => [
+      selectors(list),
+      [...body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)].map(([, p, v]) => [p, v.trim()]),
+    ]));
+  }
+  return RULES.get(css);
+}
+
+/**
+ * The values the stylesheets `sheets` declare `property` of `selector` as, in the order they
+ * come: in the rules whose selector list names it, as the layout does (`.tag`) or as the look
+ * does (`.spectrum .tag`), in a media query too.
+ */
+const declared = (sheets, selector, property) => sheets.flatMap(rules)
+  .filter(([names]) => names.some((s) => s === selector || s === `.spectrum ${selector}`))
+  .flatMap(([, body]) => body.filter(([p]) => p === property).map(([, v]) => v));
+
 describe('Spectrum 2', () => {
   it('is every page\'s look: its stylesheets, the tokens they use, and nothing else', () => {
     for (const name of NAMES) {
@@ -233,5 +277,46 @@ describe('Spectrum 2', () => {
     assert.match(shared, /prefers-reduced-motion: reduce\) \{\s*\.spectrum details::details-content, \.spectrum details\[open\]::details-content \{\s*transition-duration: var\(--spectrum-animation-duration-0\);/);
     // New rows and messages do not slide in for reduced motion either.
     assert.match(SCRIPTS['spectrum-inbox.css'], /prefers-reduced-motion: reduce\) \{ \.t\.enter, \.msg\.enter, \.sys\.enter \{ animation: none; \} \}/);
+  });
+
+  it('centres a label\'s text beside a Follow button, which is taller: the cards\' Badge and Tag', () => {
+    // The person card's row of labels, and the customer card's: the relation Badge, the
+    // platform's Tag, and the Follow button (ui/follow.js), which is a control's height.
+    const js = SCRIPTS['inbox.js'];
+    assert.match(js, /<div class="chips"><span class="rel \$\{esc\(rel\)\}"[^\n]*\n\s*\$\{where \? `<span class="tag">\$\{where\}<\/span>` : ''\}\$\{follow\}<\/div>/);
+    assert.match(js, /<div class="chips"><span class="rel \$\{rel\}">\$\{label\}<\/span>\$\{Follow\.button\(/);
+    assert.match(SCRIPTS['spectrum.css'], /\.spectrum \.fo :is\(\.fo-b, \.fo-more, \.fo-mute\) \{[^}]*min-height: var\(--spectrum-component-height-75\);/);
+    const inbox = linked('inbox').map((f) => SCRIPTS[f]);
+    // A flex row stretches what is in it to its tallest by default: a label's box grows under
+    // its text, which stays at its top. So the row centres them, wherever it is set.
+    const centred = (sheets, row) => {
+      const values = declared(sheets, row, 'align-items');
+      assert.ok(values.length && values.every((v) => v === 'center'), `${row}: ${values.join(', ') || 'stretch'}`);
+    };
+    centred(inbox, '.pcard .chips');
+    // So does every row that places a Follow button (`<row> .fo`), on every page.
+    for (const name of NAMES) {
+      const sheets = linked(name).map((f) => SCRIPTS[f]);
+      const rows = sheets.flatMap(rules).flatMap(([names]) => names)
+        .filter((s) => / \.fo$/.test(s) && s !== '.spectrum .fo').map((s) => s.replace(/ \.fo$/, ''));
+      for (const row of rows) {
+        centred(sheets, row);
+      }
+      if (name === 'inbox') {
+        assert.ok(rows.includes('.pcard .chips'), rows.join());
+      }
+    }
+    // No label stretches itself, and the Badge has the Tag's box beside it: its padding, a border
+    // as wide (transparent), its type size and line height, so the two are as tall, their text on
+    // one line.
+    for (const label of ['.tag', '.pcard .rel']) {
+      assert.deepEqual(declared(inbox, label, 'align-self'), [], label);
+    }
+    const last = (selector, property) => declared(inbox, selector, property).at(-1);
+    for (const property of ['padding', 'font-size', 'line-height']) {
+      assert.equal(last('.pcard .rel', property), last('.tag', property), property);
+    }
+    assert.equal(last('.pcard .rel', 'border').split(' ')[0], last('.tag', 'border').split(' ')[0]);
+    assert.equal(last('.tag', 'padding'), 'var(--spectrum-border-width-100) calc(var(--spectrum-spacing-100) - var(--spectrum-border-width-100))');
   });
 });
