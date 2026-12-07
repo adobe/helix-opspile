@@ -273,8 +273,8 @@ with its count once every queue is counted, so nothing is added above the rows o
 is drawn. The admin team has it always; a member of an ops team, whose only queue is the
 duplicates of the customers their teams own, only when some wait at the first paint, as far as
 what is kept says (`review` of `GET /api/admin/orgs`, `likelyPairCount` in `src/orgmerge.js`:
-Clef's likely pairs nobody dismissed, and those asked to be merged); it does not come or go until
-the page loads again. The merges asked for and the partners to decide are also requests in the
+Clef's likely pairs of orgs of one type nobody dismissed, and those asked to be merged); it does
+not come or go until the page loads again. The merges asked for and the partners to decide are also requests in the
 admin team's inbox ("Requests as threads"): the queues are where their evidence is compared.
 
 **Unassigned channels.** A channel no rule files under an org (its name is not
@@ -294,7 +294,10 @@ assigns the channel there by hand (`POST /api/admin/assign`, target `org`).
 `<product>-<slug>`, a manual assignment), so one company can end up under two: a channel named
 `workfront-acmeco` and one named `aem-acme`. The Duplicates of Customers' review list the pairs of
 orgs that may be one (`GET /api/admin/org-duplicates`, `src/orgmerge.js`), likeliest first, the
-less likely ones folded. A pair is
+less likely ones folded. Only two orgs of one type are a pair: a customer and a partner, vendor
+or Adobe are two companies, whose names, people and Slack Connect teams meet because one works for
+the other (a partner's channel `aem-<partner>-<customer>`, filed under a customer of that slug),
+which is the partners' search ("Partners", below), never a duplicate. A pair is
 a candidate when its signals add up: names (the same in letters and digits, one the start of the
 other, spelled alike, a word in common), the same icon (or one's icon the other's mail domain), the
 same usual mail domain of their people, channels with the same Slack Connect team, Teams team or
