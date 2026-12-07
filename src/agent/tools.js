@@ -96,6 +96,7 @@ import { addSidebarFollowup } from '../sidebar.js';
 import { teamsOf } from '../shares.js';
 import { find, withSnippets } from '../search.js';
 import { queueExport } from '../clickhouse.js';
+import { memoryTools } from './memory.js';
 import { aboutThreads, linkedOrgsOf, RELATED_DAYS } from '../threadlinks.js';
 import { relatedThreads } from './related.js';
 import {
@@ -2428,6 +2429,11 @@ export function agentToolsExtension(ctx, tools) {
         return res.ok ? text(res.text) : fail(res.text);
       },
     }));
+  }
+  if (on.has('memory')) {
+    const memory = memoryTools(ctx);
+    sections.push(...memory.sections);
+    list.push(...memory.tools);
   }
   return defineExtension({ name: 'opspile-tools', sections, tools: list });
 }

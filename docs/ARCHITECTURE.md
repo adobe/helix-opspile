@@ -3537,6 +3537,34 @@ same tools at once; before the agent is told anything it is checked against D1, 
 are asked again when it changed or after an hour. MCP results come from systems outside
 opspile; the prompt says they are data, not instructions, like customer messages.
 
+**Memory (experiment).** Can an agent remember better by searching the raw log of what it did
+than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of
+the experiment's own ([src/agent/memorydb.js](../src/agent/memorydb.js); not the klickhaus
+export's), and `query_memory` (the tool `memory`, [src/agent/memory.js](../src/agent/memory.js))
+runs the SQL the agent writes there. Two tables in `opspile`, ReplacingMergeTrees keyed by what a
+row records, so writing it again changes nothing:
+
+- `entries`: every entry pi stores (`observeCommits`, [src/agent/memorylog.js](../src/agent/memorylog.js)),
+  as it stores it: what the agent was told, its thinking, answers and tool calls, its tools'
+  results (a codemode script's calls too), tokens and cost, with the whole entry as JSON, images
+  left out.
+- `spans`: `piTracing` of the Agents SDK (`agents/observability/pi`, `PiHarness`'s `tracing`):
+  runs, model requests and tool calls as OpenTelemetry GenAI spans, with the tool calls'
+  arguments and results and the errors, never the messages, which `entries` has once instead of
+  once per model request.
+
+Every row names the teams it is for (the agent's; a customer's own agent's, the teams that work
+with it). The Worker writes as `opspile_writer`, which may only insert; an agent queries as its
+team's user, `opspile_team_<team>`, which may only read the two tables, through a row policy that
+shows it its team's rows, under a profile that caps a query's time, rows and memory and lets it
+change none of that. A team user's password is an HMAC of its name with
+`MEMORY_CLICKHOUSE_TEAM_KEY`, so the Worker holds one key, not a secret per team; the service's
+admin, who creates the users (`npm run memory:setup`), is never the Worker's. So the agent's SQL
+reads every thread of its team, of every customer the team works with, and nothing else. An agent
+holds its rows a few seconds and inserts them together, in the background; nothing it does waits,
+and a failed insert is logged and dropped. `POST /diag/agent/memory` writes an agent's
+transcript so far (`npm run memory:backfill`).
+
 **MCP servers with OAuth.** A server can sign in with OAuth instead of headers (`auth`
 'oauth', `src/agent/mcpoauth.js`); opspile is then the OAuth client. Someone who manages the
 server **connects** it in the editor: opspile asks the server without credentials and follows

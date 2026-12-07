@@ -62,6 +62,8 @@ import { leaseOrigin, leasePolicy } from './leasepolicy.js';
 import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
 import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
+import { insertRows, memoryEnabled } from './memorydb.js';
+import { backfillEntries, entryRow, MemoryLog } from './memorylog.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
 import { forward } from './secrets.js';
 import { DOH, socketUplink } from './uplink.js';
@@ -187,8 +189,22 @@ export class ThreadAgent extends Agent {
     // Not `this.mcp`: the Agents SDK's own MCP client manager lives there, and the SDK calls it
     // (listPrompts, listTools) when the agent starts.
     this.servers = new AgentMcp(env, ctx.storage, { target: () => this.target() });
+    // The memory experiment (src/agent/memorydb.js): its transcript and its traces go to
+    // ClickHouse, where the deployment has one. Nothing here waits for them.
+    this.memory = memoryEnabled(env)
+      ? new MemoryLog(env, () => this.memoryMeta(), { waitUntil: (p) => ctx.waitUntil(p) })
+      : null;
     this.harness = new PiHarness({
-      harness: async ({ storage, context, onWake }) => {
+      // The tool calls' arguments and results and the errors, not the messages: those are in
+      // the transcript, which the memory has once (`entries`), not once per model request.
+      tracing: this.memory ? {
+        exporter: this.memory,
+        toolCalls: true,
+        errors: true,
+        onError: (w) => console.log(JSON.stringify({ route: 'agent', memory: w.name, ...w.fields })),
+      } : false,
+      agentName: 'opspile',
+      harness: async ({ storage, context, instrument }) => {
         const models = createModels();
         // The prompt cache's retention and the model, per request: the cache experiment's arm
         // while it runs, and the model the thread is pinned to (src/agent/arms.js, decided below,
@@ -245,12 +261,11 @@ export class ThreadAgent extends Agent {
         this.registry.install(staffExtension(agent));
         this.registry.install(cogsExtension(this));
         this.mcpInstalled = true;
-        return Harness.open(storage, {
+        const pi = await Harness.open(storage, instrument({
           models,
           registry: this.registry,
           // The bash tool's environment: the computer, while it is on.
           env: () => (this.tools && this.tools.includes('computer') ? this.computer() : undefined),
-          onWake,
           settings: {
             retry: { enabled: true, maxRetries: 3, baseDelayMs: 2000 },
             afterFailedRun: 'continue',
@@ -261,7 +276,15 @@ export class ThreadAgent extends Agent {
             // its place while one runs.
             stream: { cacheRetention: 'long' },
           },
-        }, context);
+        }), context);
+        // Every entry pi stores, as it stores it, for the memory.
+        if (this.memory) {
+          pi.observeCommits({
+            advance: (publication) => this.memory.entries(publication.changes),
+            end: () => {},
+          });
+        }
+        return pi;
       },
       defaults: env.AGENT_MODEL ? { model: modelRef(env), thinkingLevel: 'medium' } : {},
     });
@@ -999,6 +1022,43 @@ export class ThreadAgent extends Agent {
     const entries = await this.harness.messages().catch(() => []);
     const calls = await this.servers.calls().catch(() => []);
     return { status: await this.status(), ...traceSteps(entries, { ...options, calls }) };
+  }
+
+  /**
+   * Where its memory rows belong (src/agent/memorylog.js): the agent, its team and the teams who
+   * read them (a customer's own agent: the teams that work with it), its customer and thread.
+   */
+  async memoryMeta() {
+    const t = await this.target();
+    const teams = [...new Set([t.team, ...(t.owners || [])].filter(Boolean))];
+    return teams.length ? {
+      agent: this.name,
+      team: t.team || teams[0],
+      teams,
+      org: t.org,
+      thread: t.key,
+      channel: t.channelId,
+      source: t.source,
+    } : null;
+  }
+
+  /**
+   * Writes a page of its transcript to the memory (`/diag/agent/memory`): `{ entries, cursor }`,
+   * to be asked again with `cursor` until it is null. Rows written before are the same rows.
+   */
+  async memoryBackfill({ cursor = null, limit = 500 } = {}) {
+    if (!this.memory) {
+      return { error: 'no memory database in this deployment' };
+    }
+    const meta = await this.memoryMeta();
+    if (!meta) {
+      return { entries: 0, cursor: null, skipped: 'no team' };
+    }
+    const pi = await this.harness.pi();
+    const page = await backfillEntries(pi, BACKGROUND_CONTEXT, { cursor, limit });
+    const now = Date.now();
+    await insertRows(this.env, 'entries', page.entries.map((e) => entryRow(e, meta, now)));
+    return { entries: page.entries.length, cursor: page.cursor };
   }
 
   /** `meterModel`, shortly: the ledger has the round once its commit lands. */

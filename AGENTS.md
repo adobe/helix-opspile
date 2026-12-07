@@ -262,6 +262,11 @@ code and docs, is the decision model that labels threads and channels.
   `env.SLACK_BOT_TOKEN`, which is the first app's only; a person's own token is keyed by
   `accountKey`. A channel shared between two orgs is the older one's (`src/slackowner.js`).
 
+- **Two ClickHouse services:** the klickhaus export (`src/clickhouse.js`, `CLICKHOUSE_*`: metadata,
+  no text) and the agents' memory, an experiment (`src/agent/memorydb.js`, `MEMORY_CLICKHOUSE_*`:
+  every agent's transcript and traces, full text, queried by the agents as their team's user). A
+  column of the memory's tables is in `TABLES` there, which the agents' prompt names: change both.
+
 - **Most lifecycles here are implicit:** a nullable timestamp, a watermark, whether a row exists.
   [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) lists them, with the rules they follow. Read the
   entry before changing one, and add one for anything new with a lifecycle.

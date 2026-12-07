@@ -164,6 +164,24 @@ const handlers = {
       }
       return poller(env).fetch(`https://poller/${request.method === 'POST' ? 'poll' : 'status'}`);
     }
+    if (pathname === '/diag/agent/memory') {
+      // The memory experiment's backfill (src/agent/memorydb.js): POST `{ cursor, limit }` writes
+      // a page of agent `name`'s transcript to the memory database; ask again with the `cursor`
+      // it answers until that is null.
+      if (!authorizedDiag(request, env) || !env.AGENTS || !url.searchParams.get('name')
+        || request.method !== 'POST') {
+        return text('forbidden\n', 403);
+      }
+      try {
+        const { cursor = null, limit = 500 } = await request.json().catch(() => ({}));
+        const agent = await agentStub(env, url.searchParams.get('name'));
+        return json(await agent.memoryBackfill({
+          cursor, limit: Math.min(Math.max(Number(limit) || 500, 1), 2000),
+        }));
+      } catch (e) {
+        return json({ error: e.message }, 500);
+      }
+    }
     if (pathname === '/diag/agent') {
       // One agent, by its name (an inbox entry key, or kb:<team>:<org>): GET says what it is
       // doing; POST `deliver` tells it about new messages, POST `{ text }` seeds it.
