@@ -380,7 +380,8 @@ describe('agent memory', () => {
     assert.equal(statements.length, 5);
     const org = teamStatements({ team: 'wf-frame', org: 'acme' }, pw);
     assert.match(org[0], /^CREATE USER IF NOT EXISTS `opspile_team_wf_frame\.acme`/);
-    assert.match(org[4], /USING has\(teams, 'wf-frame'\) AND org = 'acme' TO `opspile_team_wf_frame\.acme`$/);
+    assert.match(org[4], /USING has\(teams, 'wf-frame'\) AND org = 'acme' AND NOT startsWith\(agent, 'kb:'\) TO `opspile_team_wf_frame\.acme`$/);
+    assert.ok(!statements[4].includes('kb:'), 'the team\'s own scope reads its knowledge-base agents too');
     assert.match(statements[0], /^CREATE USER IF NOT EXISTS `opspile_team_wf_frame` IDENTIFIED WITH sha256_password BY '[0-9a-f]{64}Aa!' SETTINGS PROFILE opspile_team_reader$/);
     assert.match(statements[4], /USING has\(teams, 'wf-frame'\) TO `opspile_team_wf_frame`$/);
     assert.equal(teamStatements('x', "a'b")[0].includes("BY 'a\\'b'"), true);

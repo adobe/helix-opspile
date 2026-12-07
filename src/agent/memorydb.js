@@ -161,13 +161,16 @@ export async function queryAs(env, scope, sql, { fetch: fetchFn = fetch, signal 
 /**
  * What makes a scope's user, with `password`: the user under the reader profile, SELECT of the
  * two tables, and the row policy that shows it its scope's rows (its team's; of one customer, its
- * team's of that customer). Each changes nothing that is there already but the password and the
- * policy, which it puts as they should be.
+ * team's thread agents' of that customer). Each changes nothing that is there already but the
+ * password and the policy, which it puts as they should be.
  */
 export function teamStatements(scope, password) {
   const { team, org } = scopeOf(scope);
   const user = `\`${teamUser(scope)}\``;
-  const rows = `has(teams, '${team}')${org ? ` AND org = '${org}'` : ''}`;
+  // Of one customer, never a knowledge-base agent's rows: those agents read every thread, every
+  // customer's, and what they found would reach that customer's channel.
+  const customer = org ? ` AND org = '${org}' AND NOT startsWith(agent, 'kb:')` : '';
+  const rows = `has(teams, '${team}')${customer}`;
   const pw = `'${password.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   return [
     `CREATE USER IF NOT EXISTS ${user} IDENTIFIED WITH sha256_password BY ${pw} SETTINGS PROFILE ${READER_PROFILE}`,
