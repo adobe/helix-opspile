@@ -2576,9 +2576,10 @@ files goes in mrkdwn still: `files.completeUploadExternal` takes its comment in 
 `GET /api/thread`, which shows the reply box): the members of its teams, anyone whose personal
 view has its channel (they posted or were mentioned there), anyone who follows what it shows
 ("Following"), and anyone the platform lists in its channel (`inChannelMembers`: `channel_members`,
-by their mail address or an account of theirs with it; on Teams, the members of its team, but not
-for a shared channel, whose members are not the team's; not by an account the admin team linked to
-them, which every new team gets). So a colleague brought into a customer's Slack channel or Teams
+by their mail address or an account of theirs with it; on Teams, the members of its team, but only
+in a standard channel: a private or shared one has members of its own, which nothing here lists, as
+does one not looked up since `channels.membership` was recorded; not by an account the admin team
+linked to them, which every new team gets). So a colleague brought into a customer's Slack channel or Teams
 team to answer it can, from the inbox, before they posted there; the channel does not come into
 their personal view for it, which would then hold every channel they sit in, and nor does it into
 the channels they may start a thread in (`GET /api/channels`). On Teams the team's notice that

@@ -208,24 +208,26 @@ export async function inPersonalChannel(env, person, place) {
  * and on Teams the team's notices since, src/membernotices.js): by the mail address the listing
  * has, or by an account of theirs with it. Not by an account the admin team linked to them
  * (src/accountlinks.js): those are added to every team, which makes nobody a member of anything.
- * On Teams a channel's members are its team's, so a listing of any channel of the team counts, but
- * a shared channel has people from other teams too, and its team's listing counts for nothing.
- * Nothing lists the members of Discord's channels or the portal's.
+ * On Teams a standard channel's members are its team's, so a listing of any standard channel of
+ * the team counts. A private or shared channel has members of its own, which no listing here reads
+ * (`refreshMembers` lists the team's): its threads open by this to nobody, and neither do those of
+ * a channel not looked up since `membership` was recorded (migration 0129). Nothing lists the
+ * members of Discord's channels or the portal's.
  *
  * Two searches by index (`channel_members_email`, `identities_email`): a person's rows, not the
- * channel's.
+ * channel's. Both columns are `COLLATE NOCASE`, so the address matches in any case.
  */
 export async function inChannelMembers(env, me, place) {
   if (!me || !me.email || !place || (place.source !== 'slack' && place.source !== 'teams')
     || !place.tenant || place.channel_id == null) {
     return false;
   }
-  const row = await env.DB.prepare(`WITH here AS (SELECT source, tenant, group_id, shared
+  const row = await env.DB.prepare(`WITH here AS (SELECT source, tenant, group_id, membership
       FROM channels WHERE source = ?1 AND tenant = ?2 AND channel_id = ?3),
     chans(id) AS (SELECT ?3 FROM here WHERE source = 'slack'
       UNION SELECT c.channel_id FROM here h JOIN channels c ON c.source = h.source
         AND c.tenant = h.tenant AND c.group_id = h.group_id
-      WHERE h.source = 'teams' AND h.shared = 0 AND c.shared = 0)
+      WHERE h.source = 'teams' AND h.membership = 'standard' AND c.membership = 'standard')
     SELECT 1 AS yes FROM channel_members m
       WHERE m.email = ?4 AND m.source = ?1 AND m.tenant = ?2 AND m.channel_id IN chans
     UNION ALL SELECT 1 FROM identities i JOIN channel_members m ON m.source = i.source

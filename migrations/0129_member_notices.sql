@@ -16,3 +16,10 @@ CREATE TABLE member_notices (
 ALTER TABLE channels ADD COLUMN members_from TEXT;
 UPDATE channels SET members_from = members_at
   WHERE members_at IS NOT NULL AND members_error IS NULL;
+
+-- What kind of channel a Teams channel is (Graph's membershipType: standard, private or shared),
+-- from its lookup (src/lookup.js). Only a standard channel's members are its team's: a private or
+-- shared one has members of its own, which no listing here reads. NULL until the next lookup
+-- (a day at most once a message comes in), and for the other platforms.
+ALTER TABLE channels ADD COLUMN membership TEXT;
+UPDATE channels SET membership = 'shared' WHERE source = 'teams' AND shared = 1;

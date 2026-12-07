@@ -81,7 +81,11 @@ describe('archived channels', () => {
       if (teams) {
         const [, team, id] = teams;
         return Response.json(id
-          ? { displayName: `chan-${id}`, isArchived: archived.has(id) }
+          ? {
+            displayName: `chan-${id}`,
+            isArchived: archived.has(id),
+            membershipType: id === 'M2' ? 'private' : 'standard',
+          }
           : { displayName: `team-${team}`, isArchived: archived.has(team) });
       }
       throw new Error(`unexpected ${url}`);
@@ -148,6 +152,8 @@ describe('archived channels', () => {
       source: 'teams', tenant: 'E1', channelId: 'M2', refresh: true,
     }, NOW);
     assert.deepEqual(['M1', 'M2'].map((id) => Boolean(row(e, id).archived_at)), [false, true]);
+    // Each lookup records whose members a channel's are (src/shares.js `inChannelMembers`).
+    assert.deepEqual(['M1', 'M2'].map((id) => row(e, id).membership), ['standard', 'private']);
   });
 
   it('are found by the sweep, which asks about week-old rows only, failed or not', async () => {

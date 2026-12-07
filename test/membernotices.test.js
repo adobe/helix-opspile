@@ -25,18 +25,21 @@ const NEW = {
 };
 
 /**
- * Team G1 has C1 and C2, listed; CS, shared; CN, never listed. G2 has CO. U-NEW is New Hire's
- * account; it, U-OLD and U-LATE have their mail address, so no notice asks Graph.
+ * Team G1 has C1 and C2, standard and listed; CS, shared; CP, private; CU, not looked up since
+ * `membership` was recorded; CN, never listed. G2 has CO. U-NEW is New Hire's account; it, U-OLD
+ * and U-LATE have their mail address, so no notice asks Graph.
  */
 function env() {
   const DB = d1({ people: [NEW] });
-  DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, group_id, shared, fetched_at,
-      members_at, members_from) VALUES
-    ('teams', 'X1', 'C1', 'G1', 0, '${LISTED}', '${LISTED}', '${LISTED}'),
-    ('teams', 'X1', 'C2', 'G1', 0, '${LISTED}', '${LISTED}', '${LISTED}'),
-    ('teams', 'X1', 'CS', 'G1', 1, '${LISTED}', '${LISTED}', '${LISTED}'),
-    ('teams', 'X1', 'CN', 'G1', 0, '${LISTED}', NULL, NULL),
-    ('teams', 'X1', 'CO', 'G2', 0, '${LISTED}', '${LISTED}', '${LISTED}');
+  DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, group_id, shared, membership,
+      fetched_at, members_at, members_from) VALUES
+    ('teams', 'X1', 'C1', 'G1', 0, 'standard', '${LISTED}', '${LISTED}', '${LISTED}'),
+    ('teams', 'X1', 'C2', 'G1', 0, 'standard', '${LISTED}', '${LISTED}', '${LISTED}'),
+    ('teams', 'X1', 'CS', 'G1', 1, 'shared', '${LISTED}', '${LISTED}', '${LISTED}'),
+    ('teams', 'X1', 'CP', 'G1', 0, 'private', '${LISTED}', '${LISTED}', '${LISTED}'),
+    ('teams', 'X1', 'CU', 'G1', 0, NULL, '${LISTED}', '${LISTED}', '${LISTED}'),
+    ('teams', 'X1', 'CN', 'G1', 0, 'standard', '${LISTED}', NULL, NULL),
+    ('teams', 'X1', 'CO', 'G2', 0, 'standard', '${LISTED}', '${LISTED}', '${LISTED}');
     INSERT INTO identities (source, tenant, user_id, kind, name, email, person, avatar, fetched_at)
     VALUES ('teams', 'X1', 'U-NEW', 'person', 'New Hire', '${NEW.email}', 9, '',
       '2099-01-01T00:00:00Z'),
@@ -46,7 +49,7 @@ function env() {
   return { DB };
 }
 
-const TEAM = { groupId: 'G1', shared: false };
+const TEAM = { groupId: 'G1', membership: 'standard' };
 const notice = (type, at, members = ['U-NEW']) => ({
   source: 'teams',
   tenant: 'X1',
@@ -73,7 +76,8 @@ describe('a Teams team\'s notices of who was added or left', () => {
     const e = env();
     assert.ok(!await mayWork(e, ME)([], place('C1')));
     assert.equal(await recordMemberNotice(e, notice('membersAdded', T(0)), TEAM), 1);
-    // The team's listed channels, not its shared one, one never listed, or another team's.
+    // The team's listed standard channels: not its shared or private one, one not known to be
+    // either, one never listed, or another team's.
     assert.deepEqual(members(e), [`C1 U-NEW ${NEW.email}`, `C2 U-NEW ${NEW.email}`]);
     assert.ok(await mayWork(e, ME)([], place('C1')));
     // Removed a minute later; the first notice delivered again, after that, adds nobody.
@@ -86,15 +90,19 @@ describe('a Teams team\'s notices of who was added or left', () => {
     assert.deepEqual(members(e), [`C1 U-NEW ${NEW.email}`, `C2 U-NEW ${NEW.email}`]);
   });
 
-  it('takes no notice older than a channel\'s listing, nor one of a shared channel', async () => {
+  it('takes no notice older than a channel\'s listing, nor one of a private or shared channel', async () => {
     const e = env();
     // C1 was listed ten minutes after the notice, which the list shows already, or not any more.
     e.DB.sqlite.exec(`UPDATE channels SET members_from = '${T(10)}' WHERE channel_id = 'C1'`);
     await recordMemberNotice(e, notice('membersAdded', T(0)), TEAM);
     assert.deepEqual(members(e), [`C2 U-NEW ${NEW.email}`]);
-    // A shared channel's notice is about that channel alone; a call's is about nobody's being in.
+    // A private or shared channel's notice is about that channel alone, and one not known to be
+    // standard may be; a call's is about nobody's being in.
     const other = notice('membersAdded', T(3), ['U-OTHER']);
-    assert.equal(await recordMemberNotice(e, other, { groupId: 'G1', shared: true }), 0);
+    for (const membership of ['shared', 'private', null]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await recordMemberNotice(e, other, { groupId: 'G1', membership }), 0);
+    }
     assert.equal(memberNotice(notice('callStarted', T(3))), null);
     assert.deepEqual(e.DB.rows('SELECT user_id FROM member_notices'), [{ user_id: 'U-NEW' }]);
   });
@@ -102,7 +110,7 @@ describe('a Teams team\'s notices of who was added or left', () => {
   it('lays the recent notices over a listing that does not show them yet', async () => {
     const e = env();
     const C1 = {
-      source: 'teams', tenant: 'X1', channel_id: 'C1', group_id: 'G1', shared: 0,
+      source: 'teams', tenant: 'X1', channel_id: 'C1', group_id: 'G1', shared: 0, membership: 'standard',
     };
     // An hour ago U-OLD was added, and has left since without a notice; just now U-NEW was added
     // and U-GONE removed. Graph lists the team as it was a few minutes ago.
@@ -122,5 +130,10 @@ describe('a Teams team\'s notices of who was added or left', () => {
     assert.deepEqual(members(e, 'C1'), [
       'C1 U-KEPT', 'C1 U-LATE late@staff.example', `C1 U-NEW ${NEW.email}`,
     ]);
+    // A private channel's listing is its team's too, but no notice is laid over it.
+    await refreshMembers(e, { ...C1, channel_id: 'CP', membership: 'private' }, {
+      graph: graph(['U-KEPT']),
+    }, Date.parse(T(2)));
+    assert.deepEqual(members(e, 'CP'), ['CP U-KEPT']);
   });
 });

@@ -69,15 +69,18 @@ const GRACE = `-${NOTICE_GRACE_MS / 1000} seconds`;
 const NOTICED = `channels c JOIN member_notices n ON n.source = c.source AND n.tenant = c.tenant
     AND n.group_id = c.group_id AND n.user_id = ?3
     AND n.at >= strftime('%Y-%m-%dT%H:%M:%fZ', c.members_from, ?4)`;
-// The listed channels of team ?2 in tenant ?1, but shared ones, whose members are not the team's.
-const LISTED = `c.source = 'teams' AND c.tenant = ?1 AND c.group_id = ?2 AND c.shared = 0
-    AND c.members_from IS NOT NULL`;
+// The listed standard channels of team ?2 in tenant ?1: a private or shared channel's members are
+// its own, not the team's.
+const LISTED = `c.source = 'teams' AND c.tenant = ?1 AND c.group_id = ?2
+    AND c.membership = 'standard' AND c.members_from IS NOT NULL`;
 
 /**
  * Records a Teams notice of channel `channel` (src/lookup.js `getChannel`) that its team's members
- * changed, and writes the change into the team's listed channels; one batch, which a redelivery
- * runs again without changing anything. A notice of a shared channel is about that channel alone,
- * and is not taken. Returns how many users it named. Their accounts, which say whose they are
+ * changed, and writes the change into the team's listed standard channels; one batch, which a
+ * redelivery runs again without changing anything. Only a notice of a standard channel is taken: a
+ * private or shared channel's is about that channel's own members, and so is one of a channel not
+ * looked up since `membership` was recorded, as far as anyone can tell. Returns how many users it
+ * named. Their accounts, which say whose they are
  * (src/shares.js `inChannelMembers`), are looked up as the notice is written into the thread
  * (src/normalizer.js `teamsEventMarkdown`); a member's row has their mail address if their account
  * had it already.
@@ -85,7 +88,7 @@ const LISTED = `c.source = 'teams' AND c.tenant = ?1 AND c.group_id = ?2 AND c.s
 export async function recordMemberNotice(env, message, channel) {
   const notice = memberNotice(message);
   const group = channel && channel.groupId;
-  if (!notice || !group || channel.shared) {
+  if (!notice || !group || channel.membership !== 'standard') {
     return 0;
   }
   const stmts = [];
@@ -118,11 +121,11 @@ export async function recordMemberNotice(env, message, channel) {
 /**
  * What a listing of channel `ch` (a `channels` row) that began at `now` (ms) adds after it writes
  * the members it listed, in the same batch: the notices of its team posted no earlier than
- * `NOTICE_GRACE_MS` before that, which the list may not show yet. Nothing for a channel that is
- * not a Teams team's own (a shared channel's members are not its team's).
+ * `NOTICE_GRACE_MS` before that, which the list may not show yet. Nothing for a channel but a
+ * Teams team's standard one (a private or shared channel's members are not its team's).
  */
 export function overlayNotices(env, ch, now) {
-  if (ch.source !== 'teams' || !ch.group_id || ch.shared) {
+  if (ch.source !== 'teams' || !ch.group_id || ch.membership !== 'standard') {
     return [];
   }
   const since = new Date(now - NOTICE_GRACE_MS).toISOString();

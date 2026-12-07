@@ -23,7 +23,7 @@ import {
 } from '../src/follows.js';
 import { forgetTrends, suggestFollows } from '../src/followsuggest.js';
 import {
-  inPersonalInbox, mayPost, mayReply, mayWork, recipients, roomsOf, teamsOf,
+  inPersonalInbox, mayPost, mayReply, maySee, mayWork, recipients, roomsOf, teamsOf,
 } from '../src/shares.js';
 import { accessibleRepos } from '../src/agent/repos.js';
 import { d1 } from './d1.js';
@@ -315,25 +315,41 @@ describe('following technologies', () => {
     assert.ok(!await mayWork(e, solo)(['helix'], t));
   });
 
-  it('counts a Teams team\'s members in each of its channels, but not in a shared one', async () => {
+  it('counts a Teams team\'s members in each of its standard channels only', async () => {
     const e = env();
     const solo = asMe(SOLO);
-    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, group_id, shared,
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, group_id, shared, membership,
         fetched_at, members_at, members_from) VALUES
-      ('teams', 'T', '19:a', 'G', 0, '${AT}', '${AT}', '${AT}'),
-      ('teams', 'T', '19:b', 'G', 0, '${AT}', NULL, NULL),
-      ('teams', 'T', '19:s', 'G', 1, '${AT}', NULL, NULL),
-      ('teams', 'T', '19:x', 'G2', 0, '${AT}', NULL, NULL);
+      ('teams', 'T', '19:a', 'G', 0, 'standard', '${AT}', '${AT}', '${AT}'),
+      ('teams', 'T', '19:b', 'G', 0, 'standard', '${AT}', NULL, NULL),
+      ('teams', 'T', '19:s', 'G', 1, 'shared', '${AT}', NULL, NULL),
+      ('teams', 'T', '19:p', 'G', 0, 'private', '${AT}', '${AT}', '${AT}'),
+      ('teams', 'T', '19:u', 'G', 0, NULL, '${AT}', NULL, NULL),
+      ('teams', 'T', '19:x', 'G2', 0, 'standard', '${AT}', NULL, NULL);
       INSERT INTO channel_members (source, tenant, channel_id, user_id, email)
-      VALUES ('teams', 'T', '19:a', 'u-solo', '${SOLO.email}')`);
+      VALUES ('teams', 'T', '19:a', 'u-solo', '${SOLO.email.toUpperCase()}'),
+        ('teams', 'T', '19:p', 'u-solo', '${SOLO.email}'),
+        ('teams', 'T', '19:a', 'u-guest', 'guest@partner.example'),
+        ('teams', 'T', '19:p', 'u-guest', 'guest@partner.example')`);
     const place = (channel) => ({
       thread: `teams:T:G:${channel}:1`, team: 'helix', source: 'teams', tenant: 'T', channel_id: channel,
     });
+    // The listing's address in another case is theirs all the same.
     assert.ok(await mayWork(e, solo)(['helix'], place('19:a')));
     assert.ok(await mayWork(e, solo)(['helix'], place('19:b')));
-    assert.ok(!await mayWork(e, solo)(['helix'], place('19:s')));
-    assert.ok(!await mayWork(e, solo)(['helix'], place('19:x')));
+    // A shared or private channel has members of its own, which its team's listing is not, even
+    // where that listing was written into its rows; and one not known to be standard may have.
+    for (const channel of ['19:s', '19:p', '19:u', '19:x']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.ok(!await mayWork(e, solo)(['helix'], place(channel)), channel);
+    }
     assert.ok(!await mayWork(e, solo)(['helix'], { ...place('19:a'), tenant: 'T2' }));
+    // Someone from outside on the team neither works nor sees its private channel's threads.
+    const guest = asMe({
+      ...SOLO, id: 6, email: 'guest@partner.example', staff: 0,
+    });
+    assert.ok(await maySee(e, guest)(['helix'], place('19:a')));
+    assert.ok(!await maySee(e, guest)(['helix'], place('19:p')));
   });
 
   it('suggests what the person\'s channels are about, then what is trending, and finds by name', async () => {

@@ -858,9 +858,9 @@ describe('processKey', () => {
         },
       },
     });
-    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id, fetched_at,
-        members_at, members_from)
-      VALUES ('teams', 'TN', '${CH}', 'aem-acme', 'G1', '2099-01-01T00:00:00Z',
+    e.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_id, membership,
+        fetched_at, members_at, members_from)
+      VALUES ('teams', 'TN', '${CH}', 'aem-acme', 'G1', 'standard', '2099-01-01T00:00:00Z',
         '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z');
       INSERT INTO identities (source, tenant, user_id, kind, name, email, avatar, fetched_at)
       VALUES ('teams', 'TN', 'u-new', 'person', 'New', 'new@staff.example', '', '2099-01-01T00:00:00Z')`);

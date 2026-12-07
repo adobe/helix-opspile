@@ -238,8 +238,8 @@ email: it lists the staff members of the ops teams, and the Worker keeps it so (
 Worker trusts only a verified `Cf-Access-Jwt-Assertion` whose email is a person in D1 on an ops
 team. Their inbox lists the threads of their own teams; any thread opens for them, by its link
 too, whichever team it is filed under (`maySee` in `src/shares.js`), and they work (reply, react,
-resolve, draft) those of their teams, of their personal view, and of the Slack channels and Teams
-teams the platform lists them in (`mayWork`).
+resolve, draft) those of their teams, of their personal view, of the Slack channels the platform
+lists them in, and of the standard channels of the Teams teams it does (`mayWork`).
 
 **Passkeys** are Access's own login method (the account's *Passkeys* identity provider, allowed
 in the application's login methods; the login page does not open the browser's passkey prompt by

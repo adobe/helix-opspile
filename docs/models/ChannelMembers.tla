@@ -2,7 +2,9 @@
 (* Whether a person is a member of a Teams team's channel, as `channel_members` has it: the last
    listing of the team's members, and the team's notices of who was added or left laid over it.
    src/membernotices.js and src/suggest.js `refreshMembers`; docs/STATE-MACHINES.md, "Channel
-   member list"; docs/models/README.md runs it. One person, one listed channel of the team.
+   member list"; docs/models/README.md runs it. One person, one listed standard channel of the team:
+   a private or shared channel's members are its own, so no notice of one is taken, and none is
+   laid over its listing (`membership`, migration 0129).
 
    Teams posts a notice in the team as someone is added or removed (Event); a change may also come
    with none (SilentEvent). Graph lists a change up to Lag after it, and a notice's queue job is
@@ -31,8 +33,8 @@
    with none, once a listing began more than Grace after the last change (Converges).
 
    Code (compared with this model; `npm run models -- --stamp ChannelMembers` after comparing again):
-     src/membernotices.js recordMemberNotice 7626a312
-     src/membernotices.js overlayNotices de2bb547
+     src/membernotices.js recordMemberNotice afbdf234
+     src/membernotices.js overlayNotices d1799f15
      src/suggest.js refreshMembers f5e523cb
 *)
 EXTENDS Integers, FiniteSets
