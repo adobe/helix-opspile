@@ -116,6 +116,7 @@ on:
       - 'src/profiles.js'
       - 'src/profilesnapshots.js'
       - 'src/questions.js'
+      - 'src/quiet.js'
       - 'src/raw.js'
       - 'src/refile.js'
       - 'src/requestevidence.js'

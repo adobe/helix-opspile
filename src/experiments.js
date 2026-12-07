@@ -14,7 +14,8 @@
  * Experiments on the thread agents: for a fixed window, each thread is in one arm, by a hash of
  * its agent's name salted with the experiment's id, so a thread stays in its arm and a new
  * experiment splits the threads afresh; in one by customer (`unit: 'org'`), by its customer's
- * slug instead, the threads and the knowledge-base agents of a customer together. Outside the
+ * slug instead, the threads and the knowledge-base agents of a customer together; in one by
+ * channel (`unit: 'channel'`), by its channel's id, every thread of a channel together. Outside the
  * window no thread is in an arm. Knowledge-base agents (`kb:…`) are not threads and take no part
  * but in one by customer.
  *
@@ -221,7 +222,36 @@ export const WRAPUP = {
   states: true,
 };
 
-export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT, WRAPUP];
+/**
+ * Quiet channels: in a channel where nobody who uses the inbox has posted for a week
+ * (src/quiet.js), the thread agents take no turns of their own: no assignment, no new messages,
+ * no wrap-up, wake-up, watch or link note. A sidebar message is still answered. Once someone who
+ * uses the inbox posts there again, the agents that let messages pass are woken and read the
+ * thread as it is. Against agents that work every channel they are on in. By channel
+ * (`unit: 'channel'`): a channel's threads are in one arm, and its quiet is the channel's. Judged
+ * by the cost per reply, with what the arms' agents did and how their threads stand beside it
+ * (`states`), as the wrap-up experiment; the turns each arm took and let pass are counted too
+ * (`quiet_turns`).
+ */
+export const QUIET = {
+  id: 'quiet',
+  title: 'No agent in channels nobody in the inbox posted in for a week',
+  from: '2026-12-09T00:00:00Z',
+  until: '2026-12-23T00:00:00Z',
+  measure: 'replies',
+  unit: 'channel',
+  arms: [
+    { id: 'always', label: 'Agents in every channel' },
+    { id: 'quiet', label: 'None after a week without the inbox' },
+  ],
+  default: 'always',
+  mixed: true,
+  states: true,
+};
+
+export const EXPERIMENTS = [
+  CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT, WRAPUP, QUIET,
+];
 
 /** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
 export const BY_DRAFTS = new Set(['drafts', 'replies']);
@@ -316,19 +346,35 @@ export function armModel(env, arm, now = Date.now()) {
   return def && def.model && geo && holding(MODEL, now) ? `${geo[1]}${def.model}` : null;
 }
 
-/** Who is in an experiment's arms: the agent `name`, or for one by customer its `org`. */
-export const unitOf = (experiment, { name, org } = {}) => (experiment.unit === 'org' ? org || null : name);
+/**
+ * Who is in an experiment's arms: the agent `name`, or for one by customer its `org`, for one by
+ * channel its `channel` (the channel's id).
+ */
+export function unitOf(experiment, { name, org, channel } = {}) {
+  if (experiment.unit === 'org') {
+    return org || null;
+  }
+  return experiment.unit === 'channel' ? channel || null : name;
+}
 
 /**
  * What the agent `name`'s model use is tagged with for COGS now: the arms it is in
  * (`#model=sonnet`), or ''. A pinned experiment's arm is the agent's pin (`pins`, by
  * experiment), whenever it is, until the experiment is `released`; the others' by the window, an
- * experiment by customer's by the agent's customer (`org`; a knowledge-base agent's too).
+ * experiment by customer's by the agent's customer (`org`; a knowledge-base agent's too), one by
+ * channel's by its thread's channel (`channel`, the id; a knowledge-base agent has none).
  */
-export function armTags(name, now = Date.now(), env = undefined, pins = {}, org = null) {
+export function armTags(
+  name,
+  now = Date.now(),
+  env = undefined,
+  pins = {},
+  org = null,
+  channel = null,
+) {
   return EXPERIMENTS.map((x) => {
     if (!x.pinned) {
-      const unit = unitOf(x, { name, org });
+      const unit = unitOf(x, { name, org, channel });
       return [x, unit ? armOf(x, unit, now, env)?.id : null];
     }
     return [x, (holding(x, now) && pins[x.id]) || null];

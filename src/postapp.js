@@ -21,6 +21,7 @@ import { json } from './http.js';
 import { isStaffDomain } from './lookup.js';
 import { platformName } from './platforms.js';
 import { advanceWatermark } from './threads.js';
+import { noteInboxPost } from './quiet.js';
 import { knownMentions, target as replyTarget } from './post.js';
 import { resolveShortcodes } from './shortcodes.js';
 
@@ -64,7 +65,9 @@ export async function appPostCheck(env, key) {
 /**
  * Records a message the person posted as the opspile app (`app_posts`), so that they may edit
  * it later. `t` is the platform thread it went to. Posting is having read the thread up to there,
- * as the person's own posts are (src/threads.js indexMessage): their watermark moves to it.
+ * as the person's own posts are (src/threads.js indexMessage): their watermark moves to it. It is
+ * a post of someone who uses the inbox in the channel (src/quiet.js), which the message, the
+ * app's, does not say when it comes back; that one never fails the post.
  */
 export async function recordAppPost(env, me, t, id, now = new Date()) {
   if (!t || !id) {
@@ -76,6 +79,11 @@ export async function recordAppPost(env, me, t, id, now = new Date()) {
     .bind(t.source, t.tenant, t.channel_id, String(id), t.thread, me.id, at)
     .run();
   await advanceWatermark(env.DB, me.id, t.thread, at, 'post', now);
+  await noteInboxPost(env, {
+    channelId: t.channel_id, person: me.id, at, inbox: true,
+  }, now.getTime()).catch((e) => console.log(JSON.stringify({
+    route: 'post', quiet: 'failed', error: e.message,
+  })));
 }
 
 /**

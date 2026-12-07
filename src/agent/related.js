@@ -19,6 +19,7 @@ import {
 } from '../threadlinks.js';
 import { agentEnabled } from './enabled.js';
 import { modelProblem } from './model.js';
+import { awake } from '../quiet.js';
 import { readable } from './watches.js';
 
 /**
@@ -123,6 +124,10 @@ export async function relatedUpdate(agent, change) {
   const note = await relatedNote(env, t);
   if (!note) {
     return { result: 'skip', reason: 'nothing shown' };
+  }
+  // Resting in a quiet channel (src/quiet.js): untold, as to an agent turned off.
+  if (!await awake(agent, t, 'related')) {
+    return { result: 'skip', reason: 'quiet channel' };
   }
   const lead = change.kind === 'about'
     ? 'The inbox found which customer this thread is about.'

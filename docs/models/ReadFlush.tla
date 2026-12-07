@@ -101,7 +101,7 @@
      src/room.js TeamRoom.flushed d0edefd7
      src/room.js TeamRoom.webSocketMessage 6e1a8672
      src/threads.js advanceWatermark eb33e0f8
-     src/postapp.js recordAppPost 89bad234
+     src/postapp.js recordAppPost febc92aa
      ui/inbox.js sendRead 2e0c6c5d
      ui/inbox.js heardRead 246fbee0
 *)
