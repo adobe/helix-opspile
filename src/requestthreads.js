@@ -936,6 +936,52 @@ const partnerKind = {
 
 const botName = (b) => b.displayName || b.name || b.handle || b.id;
 
+/**
+ * Whether the thread agents may message the bot `b` (`ask_bot`, src/agent/askbot.js): the review's
+ * actions of an Adobe Slack bot with a user of its own, which can be mentioned; none of another.
+ */
+function askActions(b, name) {
+  if (b.source !== 'slack' || !/^[UW][A-Z0-9]+$/.test(b.id || '') || (!b.ours && !b.askable)) {
+    return [];
+  }
+  const where = (a) => {
+    const x = (a && a.bot) || b;
+    return x.askChannelName ? `#${x.askChannelName}` : x.askChannel;
+  };
+  return [
+    {
+      id: 'ask',
+      label: b.askable ? 'Where opspile messages it' : 'Opspile may message it',
+      pressed: b.askable,
+      hint: 'The agents ask it what it knows, as the opspile app, in a Slack channel of Adobe\'s only, where the app and the bot are members: give its link. Everyone in the channel reads along, and the inbox files it like any channel: put it under Ignore unless these conversations should show in the inbox. The agents are told what it knows, and when to ask it.',
+      fields: [
+        {
+          name: 'channel', label: 'Slack channel', type: 'text', max: 200, value: b.askChannel || '', required: true,
+        },
+        {
+          name: 'about', label: 'What it knows, and when to ask it', type: 'textarea', max: 1500, value: b.askAbout || '',
+        },
+      ],
+      run: (v) => ({
+        method: 'PUT',
+        path: 'bots',
+        body: {
+          key: b.key, askable: true, channel: v.channel, about: v.about || null,
+        },
+      }),
+      done: (a) => `The agents may message ${md(name)} in ${md(where(a))}.`,
+    },
+    ...(b.askable ? [{
+      id: 'unask',
+      label: 'Opspile may not message it',
+      tone: 'negative',
+      hint: 'The agents stop asking it from their next turn. The conversations they had stay in the channel.',
+      run: () => ({ method: 'PUT', path: 'bots', body: { key: b.key, askable: false } }),
+      done: () => `The agents no longer message ${md(name)}.`,
+    }] : []),
+  ];
+}
+
 const botKind = {
   async list(env) {
     const { bots } = await (await listBots(env)).json();
@@ -960,6 +1006,7 @@ const botKind = {
     const name = botName(b);
     const open = b.ours === null && b.messages > 0;
     const where = b.channel && (b.source === 'teams' ? [b.group, b.channel].filter(Boolean).join(' › ') : `#${b.channel}`);
+    const askIn = b.askChannelName ? `#${b.askChannelName}` : b.askChannel;
     const recent = (b.recent || []).map((m) => {
       const ch = m.channel && (b.source === 'teams' ? [m.group, m.channel].filter(Boolean).join(' › ') : `#${m.channel}`);
       return `${quote(m.preview || '(no text)')}\n>\n> — ${ch ? `${md(ch)}, ` : ''}[open the thread](/inbox?team=${encodeURIComponent(m.team)}&t=${encodeURIComponent(m.thread)})`;
@@ -969,6 +1016,8 @@ const botKind = {
       b.handle && b.handle !== b.name ? `- Mentioned as @${md(b.handle)}` : '',
       `- ${code(b.id)}`,
       b.alerts ? '- Only posts alerts: the threads it starts are alerts' : '',
+      b.askable ? `- The agents may message it in ${md(askIn)}${b.asks ? `: ${plural(b.asks, 'question')} so far` : ''}` : '',
+      b.askable && b.askAbout ? `- What they are told of it:\n\n${quote(b.askAbout)}\n` : '',
     ].filter(Boolean).join('\n');
     const said = b.ours === null ? null
       : `**${b.ours ? 'Adobe\'s' : 'External'}**, said ${md(b.oursBy || 'an admin')}`;
@@ -1021,6 +1070,7 @@ const botKind = {
           }),
           done: (a) => `${md(name)} shows as ${md(botName(a.bot || b))}${a.bot?.displayAvatar ? ', with its picture' : ''}.`,
         },
+        ...askActions(b, name),
       ],
     };
   },

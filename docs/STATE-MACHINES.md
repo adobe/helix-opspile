@@ -991,6 +991,32 @@ and a few seconds of D1 do not take the switches away. The next read that works 
 while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the asking, the decisions and the
 agent's reading of its grants.
 
+**Askable bot.** not askable ⇄ askable (`identities.askable`, with `ask_by` and `ask_at`, and
+`ask_channel`, `ask_about`; `setBot` in `src/ourbots.js`, migration 0130). Only an admin's click
+moves it, and saying the bot is not Adobe's takes it back in the same write. The channel is
+checked with Slack when it is made askable or given a new channel (Adobe's only, the bot and the
+app members), and again before each question is posted (not shared outside Adobe, not archived:
+`postQuestion`), so a channel shared later gets nothing and the agent is told to tell the admin
+team. A bot that left the channel does not answer (silent). The kept channel and note stay when it
+is no longer askable, so turning it on again needs no channel. The agents read the askable bots
+when their prompt's sections render, before each model request, so a change holds from the next
+one; a follow-up asks again too, so a bot no longer askable gets none.
+
+**Question to a bot.** asked → posted → waiting (parked, again and again) → answered, partial or
+silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `bot_asks`). One call
+posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
+`interrupted`, never run again, and the post happens before anything waits. Between reads the call
+parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
+signature and since when it has not changed) and its deadline; every wake reads the Slack thread
+again and decides from that alone (`settle`), so a wake that runs twice decides the same. A reply
+posted within five seconds of the question and not edited is a placeholder and settles nothing; the
+answer is the bot's replies once unchanged for ten seconds, and the deadline ends the wait with
+what there is (partial) or nothing (silent). What a call did not wait for is in Slack, not here:
+`read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
+written after the post, its `asks` counted up on each follow-up; one whose write failed is still
+in Slack but cannot be followed up in. No model: one post per call, and the waiting is the
+harness's, whose parks are its own model's.
+
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
 agent did not take it, so an answer is only ever kept for a message the thread has (the insert

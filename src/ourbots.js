@@ -26,11 +26,12 @@
  * NULL) that has posted waits there, open, until an admin says it is Adobe's or external; the
  * others are resolved threads there, where what was said of them can be changed. A bot may also
  * only post alerts (`alerts`, migration 0090): the threads it starts are alerts
- * (src/alertbots.js).
+ * (src/alertbots.js). And an Adobe Slack bot may be one the thread agents message (`askable`,
+ * migration 0130): they ask it in the Slack channel the admin team named (src/agent/askbot.js).
  */
 
 import { json } from './http.js';
-import { toAuthor } from './lookup.js';
+import { slackApi, slackShared, toAuthor } from './lookup.js';
 import { enqueueMoves } from './refile.js';
 
 const KEY = "i.source || ':' || i.tenant || ':' || i.user_id";
@@ -59,6 +60,15 @@ function botOf(env, r) {
     oursAt: r.ours_at || null,
     // Whether it only posts alerts: the threads it starts are alerts (src/alertbots.js).
     alerts: Boolean(r.alerts),
+    // Whether the thread agents may message it (src/agent/askbot.js): in the Slack channel
+    // `askChannel`, told what it knows (`askAbout`); and how often they asked it.
+    askable: Boolean(r.askable),
+    askChannel: r.ask_channel || null,
+    askChannelName: r.ask_channel_name || null,
+    askAbout: r.ask_about || null,
+    askBy: r.ask_by || null,
+    askAt: r.ask_at || null,
+    asks: r.asks || 0,
     // Whether its messages show as Adobe's: Adobe's, or staff by a Discord role.
     staff: toAuthor(env, { ...r, kind: 'bot' }).staff,
     messages: r.messages || 0,
@@ -72,6 +82,10 @@ function botOf(env, r) {
 
 const SELECT = `SELECT i.source, i.tenant, i.user_id, i.name, i.handle, i.avatar, i.email, i.staff,
     i.ours, i.ours_by, i.ours_at, i.display_name, i.display_avatar, i.alerts,
+    i.askable, i.ask_channel, i.ask_about, i.ask_by, i.ask_at,
+    (SELECT c.name FROM channels c WHERE c.source = i.source AND c.tenant = i.tenant
+      AND c.channel_id = i.ask_channel) AS ask_channel_name,
+    (SELECT SUM(a.asks) FROM bot_asks a WHERE a.bot = ${KEY}) AS asks,
     (SELECT COUNT(*) FROM messages m WHERE m.author_key = ${KEY} AND m.deleted = 0) AS messages,
     (SELECT COUNT(DISTINCT m.thread) FROM messages m WHERE m.author_key = ${KEY}
       AND m.deleted = 0) AS threads,
@@ -210,6 +224,131 @@ function looks(body) {
   return out;
 }
 
+/** The longest note on what a bot knows, which every agent that may ask it is told. */
+export const MAX_ABOUT = 1500;
+/** Pages of a channel's members looked through for the bot (1000 a page). */
+const MEMBER_PAGES = 5;
+
+/**
+ * A Slack channel's id from what an admin gave: the id, or a link to the channel or to a message
+ * of it. Null for anything else.
+ */
+export function slackChannelRef(ref) {
+  const s = String(ref || '').trim();
+  const m = /^([CG][A-Z0-9]{6,})$/.exec(s)
+    || /\/(?:archives|client\/[A-Z0-9]+)\/([CG][A-Z0-9]{6,})(?=[/?#]|$)/.exec(s);
+  return m ? m[1] : null;
+}
+
+/**
+ * The Slack channel `ref` the agents are to ask the bot `userId` in, seen as the app of `tenant`:
+ * `{ id, name }`, or `{ error }`. A channel, not a direct message (Slack lets no bot write to
+ * another one there), and none shared outside Adobe: what the agents ask is about customers. The
+ * app joins a public one it is not in yet (bot scope `channels:join`); a private one, it is
+ * invited to. The bot must be a member, or it hears nothing there.
+ */
+async function askChannel(env, tenant, userId, ref) {
+  const id = slackChannelRef(ref);
+  if (!id) {
+    return { error: 'give the Slack channel: its id (C…) or a link to it' };
+  }
+  const slack = (method, params) => slackApi(env, method, params, tenant);
+  let c;
+  try {
+    ({ channel: c } = await slack('conversations.info', { channel: id }));
+  } catch (e) {
+    return {
+      error: e.code === 'channel_not_found'
+        ? 'the opspile app does not see that channel: invite it there first'
+        : `Slack: ${e.code || e.message}`,
+    };
+  }
+  if (c.is_im || c.is_mpim) {
+    return { error: 'that is a direct message: give a channel' };
+  }
+  if (c.is_archived) {
+    return { error: `#${c.name} is archived` };
+  }
+  if (slackShared(c)) {
+    return { error: `#${c.name} is shared outside Adobe: give a channel only Adobe is in` };
+  }
+  if (!c.is_member) {
+    if (c.is_private) {
+      return { error: `the opspile app is not in #${c.name}: invite it there first` };
+    }
+    try {
+      await slack('conversations.join', { channel: id });
+    } catch (e) {
+      return { error: `the opspile app is not in #${c.name} and could not join it (${e.code || e.message}): invite it there first` };
+    }
+  }
+  let cursor = '';
+  for (let page = 0; page < MEMBER_PAGES; page += 1) {
+    let r;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      r = await slack('conversations.members', { channel: id, limit: 1000, ...(cursor ? { cursor } : {}) });
+    } catch (e) {
+      return { error: `Slack: ${e.code || e.message}` };
+    }
+    if ((r.members || []).includes(userId)) {
+      return { id, name: c.name };
+    }
+    cursor = r.response_metadata && r.response_metadata.next_cursor;
+    if (!cursor) {
+      break;
+    }
+  }
+  return { error: `the bot is not in #${c.name}: invite it there first` };
+}
+
+/**
+ * `{ askable, channel?, about? }` of what an admin said of messaging the bot `row` (`undefined`:
+ * nothing), its channel checked with Slack, or `{ error }`. Only an Adobe Slack bot with a user of
+ * its own, which can be mentioned, may be messaged; `ours` is what is said of it with this.
+ */
+async function asking(env, body, row, ours) {
+  const said = ['askable', 'channel', 'about'].some((f) => body[f] !== undefined);
+  if (!said) {
+    return {};
+  }
+  if (body.askable !== undefined && typeof body.askable !== 'boolean') {
+    return { error: 'say whether opspile may message the bot: askable is true or false' };
+  }
+  if (body.about !== undefined && body.about !== null && typeof body.about !== 'string') {
+    return { error: 'about is a string, or null for none' };
+  }
+  const about = body.about === undefined ? undefined : String(body.about ?? '').trim() || null;
+  if (about && about.length > MAX_ABOUT) {
+    return { error: `about is at most ${MAX_ABOUT} characters` };
+  }
+  const told = {
+    ...(body.askable !== undefined ? { askable: body.askable } : {}),
+    ...(about !== undefined ? { about } : {}),
+  };
+  const askable = body.askable === undefined ? row.askable === 1 : body.askable;
+  const moved = body.channel !== undefined && body.channel !== null;
+  if (!askable || (body.askable === undefined && !moved)) {
+    // Taken back, or only the note changes: nothing to check with Slack.
+    return told;
+  }
+  if (row.source !== 'slack' || !/^[UW][A-Z0-9]+$/.test(row.user_id)) {
+    return { error: 'opspile messages Slack bots with a user of their own only, which it can mention' };
+  }
+  if (!ours) {
+    return { error: 'only Adobe\'s bots may be messaged: say it is Adobe\'s first' };
+  }
+  const ref = moved ? body.channel : row.ask_channel;
+  if (!ref) {
+    return { error: 'give the Slack channel to message it in, where it is a member' };
+  }
+  const channel = await askChannel(env, row.tenant, row.user_id, ref);
+  if (channel.error) {
+    return channel;
+  }
+  return { ...told, channel };
+}
+
 /**
  * The channels the bot `key` started threads in, re-filed (src/refile.js): a thread it started is
  * an alert there now, or a conversation again (src/alertbots.js). Returns the number of jobs.
@@ -241,6 +380,11 @@ async function refileStarted(env, key) {
  * picture, and names a bot by its registration. Its messages in D1 take the name at once
  * (`messages.author`, and a thread's `last_author` that was the bot's); the thread view, the
  * profile cards and the replies it writes from now on read it from the account.
+ *
+ * `askable`, `channel` and `about`: whether the thread agents may message the bot (an Adobe Slack
+ * bot only), the Slack channel they do it in (its id or a link; the app and the bot must be
+ * members, and nobody outside Adobe), and what it knows, which they are told (src/agent/askbot.js).
+ * A bot said not to be Adobe's may no longer be messaged.
  */
 export async function setBot(env, me, body) {
   const look = looks(body);
@@ -254,24 +398,49 @@ export async function setBot(env, me, body) {
   if (body.alerts !== undefined && typeof body.alerts !== 'boolean') {
     return json({ error: 'say whether the bot only posts alerts: alerts is true or false' }, 400);
   }
-  if (body.ours === undefined && body.alerts === undefined && !naming) {
-    return json({ error: 'say whether the bot is Adobe\'s (ours), whether it only posts alerts (alerts), or give it a name or a picture' }, 400);
+  const askSaid = ['askable', 'channel', 'about'].some((f) => body[f] !== undefined);
+  if (body.ours === undefined && body.alerts === undefined && !naming && !askSaid) {
+    return json({ error: 'say whether the bot is Adobe\'s (ours), whether it only posts alerts (alerts), whether opspile may message it (askable), or give it a name or a picture' }, 400);
   }
   const [source, tenant, userId] = splitKey(body.key);
   if (!source || !tenant || !userId) {
     return json({ error: 'give the bot\'s key' }, 400);
   }
   const where = 'WHERE source = ? AND tenant = ? AND user_id = ? AND kind = \'bot\'';
-  const before = await env.DB.prepare(`SELECT name, display_name, alerts FROM identities ${where}`)
+  const before = await env.DB.prepare(`SELECT source, tenant, user_id, name, display_name, alerts,
+      ours, askable, ask_channel FROM identities ${where}`)
     .bind(source, tenant, userId).first();
   if (!before) {
     return json({ error: 'no such bot' }, 404);
+  }
+  const ours = body.ours === undefined ? before.ours === 1 : body.ours;
+  const ask = await asking(env, body, before, ours);
+  if (ask.error) {
+    return json({ error: ask.error }, 400);
+  }
+  const now = new Date().toISOString();
+  const by = me.email || String(me.id);
+  // Not Adobe's: none of the agents may message it any more.
+  if (!ours && before.askable && ask.askable === undefined) {
+    ask.askable = false;
   }
   const sets = [];
   const args = [];
   if (body.ours !== undefined) {
     sets.push('ours = ?', 'ours_by = ?', 'ours_at = ?');
-    args.push(Number(body.ours), me.email || String(me.id), new Date().toISOString());
+    args.push(Number(body.ours), by, now);
+  }
+  if (ask.askable !== undefined) {
+    sets.push('askable = ?', 'ask_by = ?', 'ask_at = ?');
+    args.push(Number(ask.askable), by, now);
+  }
+  if (ask.channel) {
+    sets.push('ask_channel = ?');
+    args.push(ask.channel.id);
+  }
+  if (ask.about !== undefined) {
+    sets.push('ask_about = ?');
+    args.push(ask.about);
   }
   if (body.alerts !== undefined) {
     sets.push('alerts = ?');
@@ -316,6 +485,8 @@ export async function setBot(env, me, body) {
     said = bot.ours ? 'ours' : 'not ours';
   } else if (body.alerts !== undefined) {
     said = bot.alerts ? 'alerts' : 'not alerts';
+  } else if (ask.askable !== undefined || ask.about !== undefined) {
+    said = bot.askable ? 'askable' : 'not askable';
   }
   console.log(JSON.stringify({
     route: 'admin',
@@ -323,6 +494,7 @@ export async function setBot(env, me, body) {
     by: me.id,
     messages: moved,
     ...(body.alerts !== undefined ? { alerts: bot.alerts, refile: refiled } : {}),
+    ...(ask.askable !== undefined ? { askable: bot.askable } : {}),
     ...(naming ? {
       named: look.name !== undefined, pictured: look.avatar !== undefined, renamed,
     } : {}),
