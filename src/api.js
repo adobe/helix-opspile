@@ -334,7 +334,7 @@ const inTeam = (me, teams) => memberOf(me)(teams);
  * SIGNIN_DOMAINS who is not Adobe's) a channel of their personal view.
  */
 async function canSee(env, me, key) {
-  const row = await env.DB.prepare('SELECT thread, team, source, channel_id FROM threads WHERE thread = ?')
+  const row = await env.DB.prepare('SELECT thread, team, source, tenant, channel_id FROM threads WHERE thread = ?')
     .bind(key).first();
   return Boolean(row) && maySee(env, me)(await teamsOf(env, row), row);
 }
@@ -1696,7 +1696,7 @@ async function route(request, env, url, {
   const unlink = /^\/api\/thread\/(about|related)\/dismiss$/.exec(url.pathname);
   if (unlink && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const t = body.thread && await env.DB.prepare('SELECT thread, team, source, channel_id FROM threads WHERE thread = ?')
+    const t = body.thread && await env.DB.prepare('SELECT thread, team, source, tenant, channel_id FROM threads WHERE thread = ?')
       .bind(String(body.thread)).first();
     if (!t || !await working(await teamsOf(env, t), t)) {
       return json({ error: 'not found' }, 404);
@@ -1970,7 +1970,7 @@ async function route(request, env, url, {
       });
       return new Response(null, { status: 204 });
     }
-    const row = key && await env.DB.prepare('SELECT thread, team, source, channel_id FROM threads WHERE thread = ?')
+    const row = key && await env.DB.prepare('SELECT thread, team, source, tenant, channel_id FROM threads WHERE thread = ?')
       .bind(key).first();
     const teams = await teamsOf(env, row);
     if (!row || typeof at !== 'string' || !await working(teams, row)) {

@@ -1356,7 +1356,18 @@ docs/models/JoinImport.tla.
 reads it says nothing when it cannot be sure: a failed listing is not an empty channel. Stale after
 a week; for a mention suggestion that matches nobody (`src/post.js` `mentionable`), after 30
 seconds, so someone just added is found. Whoever moves `members_at` lists it: one listing at a
-time.
+time for mentions (`learnMembers`); the cron's and an agent's do not claim, so two may run at once,
+and the last one written stands. `members_from` (migration 0129) is when the listing the rows hold
+began: neither a failed listing nor a claim moves it. On Teams, the team's notices of who was added
+or left (`member_notices`, the latest of each user in each team; `src/membernotices.js`) change the
+rows of its listed standard channels as they come in (`channels.membership`: a private or shared
+channel's members are its own, so a notice in one is not taken, and none is laid over its listing;
+a notice looks its channel up again, so that its kind is known), and a listing lays those posted no earlier than five
+minutes before it began over what Graph lists, which may not show them yet. An older notice changes
+nothing: the listing is newer, and shows changes that came with no notice too. Whatever order the
+notices come in, again or late, the latest stands. A change without one shows from the first listing
+begun five minutes after it (Graph assumed to list a change within that).
+docs/models/ChannelMembers.tla.
 
 **Channel archive.** live → archived → restored, i.e. live (`channels.archived_at`, `src/lookup.js`
 `getChannel`). Only a lookup writes it, from what the platform says now (Slack `is_archived`, Teams

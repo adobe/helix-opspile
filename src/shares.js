@@ -203,22 +203,77 @@ export async function inPersonalChannel(env, person, place) {
 }
 
 /**
- * Who may work a thread (read, reply, react, resolve, draft): `(teams, place) => Promise<bool>`
- * for a thread whose inbox teams are `teams` and whose channel is `place` (a row with `source`
- * and `channel_id`, and the `thread`). A member of one of the teams may, and so may anyone in the
- * channels of their personal view (posted or mentioned there), whichever team they are filed
- * under, and anyone who follows a technology the thread's entry shows.
+ * Whether person `me` is a member of the channel of `place` (`source`, `tenant`, `channel_id`) on
+ * Slack or Teams, as its last listing has it (`channel_members`: src/suggest.js `refreshMembers`,
+ * and on Teams the team's notices since, src/membernotices.js): by the mail address the listing
+ * has, or by an account of theirs with it. Not by an account the admin team linked to them
+ * (src/accountlinks.js): those are added to every team, which makes nobody a member of anything.
+ * On Teams a standard channel's members are its team's, so a listing of any standard channel of
+ * the team counts. A private or shared channel has members of its own, which no listing here reads
+ * (`refreshMembers` lists the team's): its threads open by this to nobody, and neither do those of
+ * a channel not looked up since `membership` was recorded (migration 0129). Nothing lists the
+ * members of Discord's channels or the portal's.
+ *
+ * Two searches by index (`channel_members_email`, `identities_email`): a person's rows, not the
+ * channel's. Both columns are `COLLATE NOCASE`, so the address matches in any case.
  */
-export const mayWork = (env, me) => async (teams, place) => memberOf(me)(teams)
-  || (Boolean(me) && (await inPersonalChannel(env, me.id, place)
-    || (Boolean(place && place.thread) && followsEntry(env, me.id, place.thread))));
+export async function inChannelMembers(env, me, place) {
+  if (!me || !me.email || !place || (place.source !== 'slack' && place.source !== 'teams')
+    || !place.tenant || place.channel_id == null) {
+    return false;
+  }
+  const row = await env.DB.prepare(`WITH here AS (SELECT source, tenant, group_id, membership
+      FROM channels WHERE source = ?1 AND tenant = ?2 AND channel_id = ?3),
+    chans(id) AS (SELECT ?3 FROM here WHERE source = 'slack'
+      UNION SELECT c.channel_id FROM here h JOIN channels c ON c.source = h.source
+        AND c.tenant = h.tenant AND c.group_id = h.group_id
+      WHERE h.source = 'teams' AND h.membership = 'standard' AND c.membership = 'standard')
+    SELECT 1 AS yes FROM channel_members m
+      WHERE m.email = ?4 AND m.source = ?1 AND m.tenant = ?2 AND m.channel_id IN chans
+    UNION ALL SELECT 1 FROM identities i JOIN channel_members m ON m.source = i.source
+        AND m.tenant = i.tenant AND m.user_id = i.user_id
+      WHERE i.email = ?4 AND i.source = ?1 AND i.tenant = ?2 AND i.linked_at IS NULL
+        AND m.channel_id IN chans
+    LIMIT 1`).bind(place.source, String(place.tenant), String(place.channel_id), me.email).first();
+  return Boolean(row);
+}
+
+/**
+ * Who may work a thread (read, reply, react, resolve, draft): `(teams, place) => Promise<bool>`
+ * for a thread whose inbox teams are `teams` and whose channel is `place` (a row with `source`,
+ * `tenant` and `channel_id`, and the `thread`). A member of one of the teams may, and so may
+ * anyone in the channels of their personal view (posted or mentioned there), whichever team they
+ * are filed under, anyone who follows a technology the thread's entry shows, and anyone the
+ * platform lists as a member of the thread's channel (`inChannelMembers`), so that a colleague
+ * brought into a customer's channel can answer from the inbox before they posted there. That last
+ * one opens the thread only: their personal view stays the channels they posted or were mentioned
+ * in, or it would hold every channel they sit in.
+ */
+export const mayWork = (env, me) => async (teams, place) => {
+  if (memberOf(me)(teams)) {
+    return true;
+  }
+  if (!me) {
+    return false;
+  }
+  if (await inPersonalChannel(env, me.id, place)) {
+    return true;
+  }
+  // Together, so that /api/* asks D1 for both at once (src/d1batch.js).
+  const [follows, member] = await Promise.all([
+    Boolean(place && place.thread) && followsEntry(env, me.id, place.thread),
+    inChannelMembers(env, me, place),
+  ]);
+  return Boolean(follows || member);
+};
 
 /**
  * Who may post where the platform does not decide it: in the customer portal, and as the inbox's
- * app (src/postapp.js). As `mayWork`, but a person's own follow is not enough. On Slack and Teams
- * they post as themselves, and the platform decides whether they may post in the channel; the
- * portal and the app take the inbox's word, which is the channel's teams' and its people's (who
- * posted or were mentioned there).
+ * app (src/postapp.js). As `mayWork`, but neither a person's own follow nor the platform's list of
+ * the channel's members is enough. On Slack and Teams they post as themselves, and the platform
+ * decides whether they may post in the channel; the portal and the app take the inbox's word,
+ * which is the channel's teams' and its people's (who posted or were mentioned there). The portal
+ * lists no members anyway.
  */
 export const mayPost = (env, me) => async (teams, place) => memberOf(me)(teams)
   || (Boolean(me) && inPersonalChannel(env, me.id, place));

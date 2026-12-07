@@ -185,6 +185,8 @@ async function fetchTeamsChannel(env, teamId, channelId) {
     group_id: teamId,
     group_name: team.displayName,
     shared: channel.membershipType === 'shared' ? 1 : 0,
+    // Whether its members are its team's (standard) or its own (private, shared).
+    membership: channel.membershipType || null,
     connected: '[]',
     topic: channel.description || team.description || null,
     // An archived team's channels are archived too.
@@ -236,6 +238,7 @@ export function toChannel(row, source, channelId) {
     groupId: row ? row.group_id : null,
     groupName: row ? row.group_name : null,
     shared: Boolean(row && row.shared),
+    membership: (row && row.membership) || null,
     connected: row && row.connected ? JSON.parse(row.connected) : [],
     domain: (row && row.domain) || null,
   };
@@ -339,12 +342,12 @@ export async function getChannel(env, {
         .bind(new Date(now).toISOString(), tenant, f.group_id).run();
     }
     await env.DB.prepare(`INSERT INTO channels
-      (source, tenant, channel_id, name, group_id, group_name, shared, connected, topic, domain,
-        fetched_at, archived_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (source, tenant, channel_id, name, group_id, group_name, shared, membership, connected,
+        topic, domain, fetched_at, archived_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (source, tenant, channel_id) DO UPDATE SET name = excluded.name,
         group_id = excluded.group_id, group_name = excluded.group_name,
-        shared = excluded.shared, connected = excluded.connected,
+        shared = excluded.shared, membership = excluded.membership, connected = excluded.connected,
         topic = excluded.topic, domain = excluded.domain, fetched_at = excluded.fetched_at,
         archived_at = CASE WHEN excluded.archived_at IS NULL THEN NULL
           ELSE COALESCE(channels.archived_at, excluded.archived_at) END`)
@@ -356,6 +359,7 @@ export async function getChannel(env, {
         f.group_id,
         f.group_name,
         f.shared,
+        f.membership ?? null,
         f.connected,
         f.topic ? String(f.topic).slice(0, 500) : null,
         f.domain ?? null,
