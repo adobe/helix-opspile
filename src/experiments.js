@@ -25,8 +25,9 @@
  * the arms do not change), `drafts`, the model's cost per accepted draft (src/draftevents.js),
  * or `replies`, its cost per reply (an accepted draft or a post of the agent's own), the drafts
  * and posts counted by the arm their thread is pinned to. A `pinned` experiment keeps each
- * thread in its arm for good, from when its agent first starts in the window (src/agent/arms.js);
- * the others put every thread in its arm for the window only.
+ * thread in its arm from when its agent first starts in the window (src/agent/arms.js) until the
+ * experiment is `released`, for good if it never is; the others put every thread in its arm for
+ * the window only.
  */
 
 import { memoryEnabled } from './agent/memorydb.js';
@@ -51,8 +52,10 @@ export const CACHE = {
 /**
  * The agents' model: the deployed Opus (AGENT_MODEL) against Sonnet 5.5 at the same inference
  * profile (global or geo), judged by the cost per accepted draft. Only threads whose agent first
- * starts in the window take part, each pinned to its arm for good (src/agent/arms.js): no thread
- * changes model, at the window's edges or after. Only where AGENT_MODEL is an Opus model.
+ * starts in the window take part, each pinned to its arm (src/agent/arms.js): no thread changed
+ * model at the window's edges. Only where AGENT_MODEL is an Opus model. The pins held until
+ * `released`: since then no arm changes a thread's model, nor tags its use, and every thread runs
+ * AGENT_MODEL, Opus again (docs/ARCHITECTURE.md, "Thread agents").
  */
 export const MODEL = {
   id: 'model',
@@ -61,6 +64,7 @@ export const MODEL = {
   until: '2026-12-01T00:00:00Z',
   measure: 'drafts',
   pinned: true,
+  released: '2026-12-08T00:00:00Z',
   arms: [
     { id: 'opus', label: 'Opus 5.5' },
     { id: 'sonnet', label: 'Sonnet 5.5', model: 'claude-sonnet-5-5' },
@@ -199,6 +203,10 @@ function fmix(value) {
 export const running = (experiment, now = Date.now()) => now >= Date.parse(experiment.from)
   && now < Date.parse(experiment.until);
 
+/** Whether a pinned experiment's pins still hold at `now`: until it is `released`, if ever. */
+export const holding = (experiment, now = Date.now()) => !experiment.released
+  || now < Date.parse(experiment.released);
+
 /**
  * The arm the agent `name` is assigned to (`{ id, label }`), whenever it is asked, or null for
  * an agent that is not a thread's: what its drafts are counted by. For an experiment by customer
@@ -236,15 +244,15 @@ export function cacheRetention(name, now = Date.now()) {
 
 /**
  * The Bedrock model a thread pinned to the model experiment's `arm` (src/agent/arms.js) runs
- * instead of AGENT_MODEL, or null: the arm's, at AGENT_MODEL's inference profile, global or geo
- * (`global.anthropic.claude-opus-5-5` runs `global.anthropic.claude-sonnet-5-5`, `us.…` runs
- * `us.…`). A pin is only made where AGENT_MODEL was an Opus model (`applies`), and it holds
- * whatever AGENT_MODEL is later, so the Sonnet threads stay on Sonnet after the default changed.
+ * instead of AGENT_MODEL at `now`, or null: the arm's, at AGENT_MODEL's inference profile, global
+ * or geo (`global.anthropic.claude-opus-5-5` runs `global.anthropic.claude-sonnet-5-5`, `us.…`
+ * runs `us.…`). A pin is only made where AGENT_MODEL was an Opus model (`applies`), and it held
+ * whatever AGENT_MODEL was later, until the experiment was `released`: none since.
  */
-export function armModel(env, arm) {
+export function armModel(env, arm, now = Date.now()) {
   const def = MODEL.arms.find((a) => a.id === arm);
   const geo = /^((?:[a-z]{2,6}\.)?anthropic\.)/.exec(String(env?.AGENT_MODEL || ''));
-  return def && def.model && geo ? `${geo[1]}${def.model}` : null;
+  return def && def.model && geo && holding(MODEL, now) ? `${geo[1]}${def.model}` : null;
 }
 
 /** Who is in an experiment's arms: the agent `name`, or for one by customer its `org`. */
@@ -253,8 +261,8 @@ export const unitOf = (experiment, { name, org } = {}) => (experiment.unit === '
 /**
  * What the agent `name`'s model use is tagged with for COGS now: the arms it is in
  * (`#model=sonnet`), or ''. A pinned experiment's arm is the agent's pin (`pins`, by
- * experiment), whenever it is; the others' by the window, an experiment by customer's by the
- * agent's customer (`org`; a knowledge-base agent's too).
+ * experiment), whenever it is, until the experiment is `released`; the others' by the window, an
+ * experiment by customer's by the agent's customer (`org`; a knowledge-base agent's too).
  */
 export function armTags(name, now = Date.now(), env = undefined, pins = {}, org = null) {
   return EXPERIMENTS.map((x) => {
@@ -262,7 +270,7 @@ export function armTags(name, now = Date.now(), env = undefined, pins = {}, org 
       const unit = unitOf(x, { name, org });
       return [x, unit ? armOf(x, unit, now, env)?.id : null];
     }
-    return [x, pins[x.id] || null];
+    return [x, (holding(x, now) && pins[x.id]) || null];
   }).filter(([, arm]) => arm).map(([x, arm]) => `#${x.id}=${arm}`).join('');
 }
 
