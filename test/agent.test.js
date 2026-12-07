@@ -32,7 +32,9 @@ import {
   accessibleRepos, githubSlug, listFiles, mirrorName, refreshMirrors,
 } from '../src/agent/repos.js';
 import { seed, seedNote, seedPin } from '../src/agent/seed.js';
-import { dream, dreamOf } from '../src/agent/dream.js';
+import {
+  dream, dreamOf, dreamsOf, pinOf,
+} from '../src/agent/dream.js';
 import { setAgent, setTeamDefault } from '../src/agent/enabled.js';
 import { agentEnv } from '../src/agent/agentenv.js';
 import { toolsFor } from '../src/agent/agenttools.js';
@@ -1894,9 +1896,12 @@ describe('seeds with a chosen knowledge base', () => {
       syncTools: async () => null,
       syncMcp: async () => null,
       harness: {
+        pi: async () => harness,
         sessions: {
-          async create() {
-            const c = await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: { model } }, context);
+          async create({ init } = {}) {
+            const c = await harness.createConversation({
+              ownership: { kind: 'ownerless' }, agent: { model }, ...(init ? { init } : {}),
+            }, context);
             conversations.set(String(c.id), c);
             return { id: String(c.id) };
           },
@@ -1918,10 +1923,11 @@ describe('seeds with a chosen knowledge base', () => {
       hasThread: Boolean(target.key),
       target: async () => target,
       verdicts: async () => new Map(),
-      pinned: (session) => seedPin(agent, session),
+      pinned: (session) => pinOf(agent, session, seedPin),
       dreamOf: (session) => dreamOf(agent, session),
     }));
     registry.install(codemodeExtension(sandbox));
+    registry.install(dreamsOf(agent).extension);
     harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
     await harness.root(context, { agent: { model } });
     const results = [];
@@ -2014,9 +2020,13 @@ describe('seeds with a chosen knowledge base', () => {
         h.call('kb_write', write('org', 'playbooks/purge.md')),
       );
       const [refused, written] = h.results;
-      assert.match(refused, /kb-org only: kb-team cannot be written here/);
+      // Refused before it runs (the dream's pin), and by kb_write itself (`pinned`).
+      assert.match(refused, /Tool call blocked: This dream goes to kb-org only: kb-team cannot be written here/);
       assert.match(written, /^committed [0-9a-f]{12} to kb-org: playbooks\/purge\.md/);
       assert.match(srv.show('kb-org-acme', 'log.md'), /\(a dream, consolidating it\)/);
+      const pi = await h.agent.harness.pi();
+      const { conversationId } = await dreamsOf(h.agent).state(pi, '5', BACKGROUND_CONTEXT);
+      assert.equal(await pinOf(h.agent, conversationId, async () => null), 'org');
     } finally {
       await h.close();
       await srv.close();

@@ -12,15 +12,21 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { createModels } from '@earendil-works/pi-ai/models';
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import {
-  armOf, armTags, assignedArm, DREAM, unitOf,
-} from '../src/experiments.js';
-import { experimentDrafts } from '../src/cogs/report.js';
+  createRegistry, defineExtension, defineTool, Harness, MemoryStorage,
+} from '@earendil-works/pi-durable';
 import {
   dueDreams, MAX_DREAM_MS, QUIET_MS, runDreams, STARTS_PER_RUN, sweepDreams,
 } from '../src/dreams.js';
+import { experimentDrafts } from '../src/cogs/report.js';
 import {
-  dream, dreamOf, dreamPrompt, dreamState,
+  armOf, armTags, assignedArm, DREAM, unitOf,
+} from '../src/experiments.js';
+import {
+  dream, dreamOf, dreamPin, dreamPrompt, dreamsOf, dreamState, pinOf,
 } from '../src/agent/dream.js';
 import { d1 } from './d1.js';
 
@@ -36,6 +42,8 @@ const ENV = {
 };
 const iso = (ms) => new Date(ms).toISOString();
 const HOUR = 3600000;
+const ctx = BACKGROUND_CONTEXT;
+const MODEL_REF = { provider: 'faux', modelId: 'faux-model' };
 
 /** The knowledge-base agents, as the Worker reaches them, answering with `answers`. */
 function fakeAgents(answers = {}) {
@@ -184,66 +192,218 @@ describe('dreams', () => {
   });
 });
 
-/** A knowledge-base agent as far as dreams go: its storage, sessions and harness. */
-function fakeAgent(name = 'kb:helix:acme-1', { pending = [], settled = null } = {}) {
+/** A knowledge-base agent as far as dreams go: its storage, and pi (faux) behind its harness. */
+async function kbAgent(name = 'kb:helix:acme-1', { env = ENV } = {}) {
+  const faux = fauxProvider({ provider: 'faux', models: [{ id: 'faux-model' }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
   const kept = new Map();
+  const hold = {};
+  let pi;
   const agent = {
     name,
-    env: ENV,
+    env,
     kept,
+    faux,
+    hold,
     submitted: [],
     ctx: {
       storage: {
         get: async (k) => kept.get(k),
-        put: async (k, v) => { kept.set(k, v); },
-        delete: async (k) => kept.delete(k),
+        put: async (k, v) => {
+          kept.set(k, v);
+        },
       },
     },
     syncTools: async () => {},
     syncMcp: async () => {},
+    // agents/harness/pi's, as far as dreams use it.
     harness: {
-      sessions: { create: async () => ({ id: `session-${kept.size}` }) },
-      submit: async (input, options) => {
-        agent.submitted.push([input, options]);
-        return { accepted: agent.submitted.length === 1 };
+      pi: async () => pi,
+      sessions: {
+        async create({ init } = {}) {
+          const c = await pi.createConversation({
+            ownership: { kind: 'ownerless' }, agent: { model: MODEL_REF }, ...(init ? { init } : {}),
+          }, ctx);
+          return { id: String(c.id) };
+        },
       },
-      pending: async () => pending,
-      wait: async () => settled,
+      async submit(input, options) {
+        agent.submitted.push([input, options]);
+        const c = await pi.conversation(Number(options.session), ctx);
+        const known = await pi.commit(
+          (tx) => tx.submissionByRequest(c.id, options.operationId),
+          ctx,
+        );
+        await c.submit({
+          type: 'input', content: input, requestId: options.operationId, whenBusy: options.whenBusy,
+        }, ctx);
+        return { accepted: !known };
+      },
     },
   };
+  const tools = defineExtension({
+    name: 'test-kb',
+    tools: [defineTool({
+      name: 'kb_write',
+      description: 'Writes a knowledge base',
+      parameters: { type: 'object', properties: { kb: { type: 'string' } } },
+      async execute(args, api) {
+        const dreamt = await dreamOf(agent, api.conversationId);
+        const pin = await pinOf(agent, api.conversationId, async () => null);
+        return { output: [{ type: 'text', text: `wrote ${args.kb} (dream ${dreamt}, pin ${pin})` }] };
+      },
+    }), defineTool({
+      name: 'wait',
+      description: 'Holds the run',
+      parameters: { type: 'object', properties: {} },
+      async execute() {
+        await hold.until;
+        return { output: [{ type: 'text', text: 'held' }] };
+      },
+    })],
+  });
+  const registry = createRegistry();
+  registry.install(tools);
+  registry.install(dreamsOf(agent).extension);
+  pi = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
+  agent.close = () => pi.close(ctx);
   return agent;
 }
 
+const call = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' });
+
+/** Where dream `id` of `agent` stands, once it settled. */
+async function settledState(agent, id) {
+  for (let i = 0; i < 400; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const s = await dreamState(agent, { id });
+    if (s.state === 'settled') {
+      return s;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  }
+  throw new Error(`dream ${id} did not settle`);
+}
+
+/** The tool results of conversation `session`. */
+async function resultsOf(agent, session) {
+  const c = await (await agent.harness.pi()).conversation(Number(session), ctx);
+  return (await c.context(ctx)).entries.filter((e) => e.kind === 'pi.tool-result')
+    .map((e) => e.model[0].content.map((x) => x.text).join(''));
+}
+
 describe('a knowledge-base agent dreaming', () => {
+  it('is told what it was told before', () => {
+    assert.equal(dreamPrompt('2026-11-25'), "It is 2026-11-25, and nothing has been posted in this customer's channels for eight hours: time to dream. Review kb-org, the customer's knowledge base, and make it a more concise picture of what we know, without losing anything that is known. kb-org is the only knowledge base you can write here; nobody waits for an answer.\n\n1. Orient: read index.md, and list every file (git_ls kb-org, recursive).\n2. Look for overlap: concepts about the same thing (a site, an issue, a person, a decision) under different names or in different directories; facts repeated across concepts; concepts that contradict each other; concepts outside the directory of their type; and people with more than one Contact. git_grep finds a name or a host across files; read the candidates before you change them.\n3. Consolidate: merge each set of duplicates into one concept, at the path its type belongs to, and delete the others in the same kb_write (with `base` for each file). Keep every `sources` entry, footnote and alias of what you merge, and fix the links that pointed at what moved. Where concepts disagree, keep what the newest dated source says and note the older claim as superseded, with its date; where you cannot tell which is right, keep both and say so. Turn relative dates (\"last week\") into dates where the source shows when it was said. Split a concept that is about unrelated things.\n4. Prune: say once what a concept says twice; leave out nothing that is said once.\n\nDo not add anything the knowledge bases do not already say, look nothing up elsewhere, and leave stack.md and systemprompt.md alone. One kb_write per merge or move (up to 20 files each), its message saying what was merged into what. If kb-org is concise already, change nothing. End with one to three sentences: what you merged, moved and deleted.");
+  });
+
   it('dreams in a session of its own, pinned to kb-org, the same one when asked again', async () => {
-    const agent = fakeAgent();
+    const agent = await kbAgent();
     const now = new Date('2026-11-25T12:00:00Z');
+    agent.faux.setResponses([
+      call('kb_write', { kb: 'team' }), call('kb_write', { kb: 'org' }), fauxAssistantMessage('Merged two contacts.'),
+    ]);
     assert.deepEqual(await dream(agent, { id: 7, now }), { ok: true, accepted: true });
+    assert.deepEqual(await settledState(agent, 7), { state: 'settled', status: 'done', note: 'Merged two contacts.' });
     assert.deepEqual(await dream(agent, { id: 7, now }), { ok: true, accepted: false });
-    const [[input, options], [, again]] = agent.submitted;
+    // Submitted once: asked again, it is the same dream.
+    assert.equal(agent.submitted.length, 1);
+    const [[input, options]] = agent.submitted;
     assert.equal(input, dreamPrompt('2026-11-25'));
-    assert.match(input, /^It is 2026-11-25/);
-    assert.deepEqual(options, { operationId: 'dream:7', session: 'session-0', whenBusy: 'followUp' });
-    assert.deepEqual(again, options);
-    assert.equal(agent.kept.get('seed-pin:session-0'), 'org');
-    assert.equal(await dreamOf(agent, 'session-0'), '7');
-    assert.equal(await dreamOf(agent, 'another'), null);
+    assert.deepEqual(options, { operationId: 'dream:7', session: options.session, whenBusy: 'followUp' });
+    const [refused, written] = await resultsOf(agent, options.session);
+    assert.match(refused, /Tool call blocked: This dream goes to kb-org only: kb-team cannot be written here\. Nothing was written\./);
+    assert.equal(written, 'wrote org (dream 7, pin org)');
+    assert.equal(await dreamOf(agent, options.session), '7');
+    assert.equal(await dreamOf(agent, '1'), null);
+    assert.equal(await dreamOf(agent, null), null);
+    // A seed's pin first; a thread's agent has no dreams to ask.
+    assert.equal(await pinOf(agent, options.session, async () => 'team'), 'team');
+    assert.equal(await pinOf({ ...agent, name: 'slack:E1:C1:1' }, options.session, async () => null), null);
+    assert.equal(await dreamOf({ ...agent, name: 'slack:E1:C1:1' }, options.session), null);
+    // Nothing written in its storage: the dream is pi's.
+    assert.deepEqual([...agent.kept.keys()], []);
+    await agent.close();
   });
 
   it('is only a knowledge-base agent\'s, with a model', async () => {
-    assert.match((await dream(fakeAgent('slack:E1:C1:1'), { id: 1 })).error, /knowledge-base agent/);
-    const agent = fakeAgent();
-    agent.env = {};
+    const thread = await kbAgent('slack:E1:C1:1');
+    assert.match((await dream(thread, { id: 1 })).error, /knowledge-base agent/);
+    assert.deepEqual(await dream(thread, {}), { error: 'no dream' });
+    const agent = await kbAgent('kb:helix:acme-1', { env: {} });
     assert.match((await dream(agent, { id: 1 })).error, /missing/);
+    await thread.close();
+    await agent.close();
   });
 
   it('says where a dream stands', async () => {
-    assert.deepEqual(await dreamState(fakeAgent(), { id: 7 }), { state: 'unknown' });
-    const running = fakeAgent('kb:helix:acme-1', { pending: [{ operationId: 'dream:7', status: 'running' }] });
-    await dream(running, { id: 7 });
-    assert.deepEqual(await dreamState(running, { id: 7 }), { state: 'running' });
-    const done = fakeAgent('kb:helix:acme-1', { settled: { status: 'done', text: 'Merged two contacts.' } });
-    await dream(done, { id: 7 });
-    assert.deepEqual(await dreamState(done, { id: 7 }), { state: 'settled', status: 'done', note: 'Merged two contacts.' });
+    const agent = await kbAgent();
+    assert.deepEqual(await dreamState(agent, { id: 7 }), { state: 'unknown' });
+    assert.deepEqual(await dreamState(agent, {}), { state: 'unknown' });
+    let release;
+    agent.hold.until = new Promise((resolve) => {
+      release = resolve;
+    });
+    agent.faux.setResponses([call('wait', {}), fauxAssistantMessage('Held.')]);
+    await dream(agent, { id: 7 });
+    // eslint-disable-next-line no-await-in-loop
+    for (let i = 0; i < 400 && (await dreamState(agent, { id: 7 })).state !== 'running'; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
+    }
+    assert.deepEqual(await dreamState(agent, { id: 7 }), { state: 'running' });
+    release();
+    assert.deepEqual(await settledState(agent, 7), { state: 'settled', status: 'done', note: 'Held.' });
+    // A dream the model cannot answer settles unanswered, with pi's reason.
+    agent.faux.setResponses([fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'refused' })]);
+    await dream(agent, { id: 8 });
+    const failed = await settledState(agent, 8);
+    assert.equal(failed.status, 'unanswered');
+    assert.equal(typeof failed.reason, 'string');
+    assert.equal(failed.note, null);
+    await agent.close();
+  });
+
+  it('goes on with a dream started before, in the session it had', async () => {
+    const agent = await kbAgent();
+    const pi = await agent.harness.pi();
+    // As the code before kept it: the pin and the pointers in storage, nothing in pi's doc.
+    const { id: session } = await agent.harness.sessions.create();
+    agent.kept.set(`seed-pin:${session}`, 'org');
+    agent.kept.set(`dream-of:${session}`, '9');
+    agent.kept.set('dream-session:9', session);
+    agent.faux.setResponses([fauxAssistantMessage('Merged the purge pages.')]);
+    const c = await pi.conversation(Number(session), ctx);
+    await (await c.submit({ type: 'input', content: dreamPrompt('2026-11-24'), requestId: 'dream:9' }, ctx)).wait(ctx);
+    assert.deepEqual(await dreamState(agent, { id: 9 }), { state: 'settled', status: 'done', note: 'Merged the purge pages.' });
+    assert.deepEqual(await dream(agent, { id: 9 }), { ok: true, accepted: false });
+    assert.equal(agent.submitted.length, 0);
+    assert.equal(await dreamOf(agent, session), '9');
+    // One whose prompt never went in is started there now.
+    const { id: other } = await agent.harness.sessions.create();
+    agent.kept.set('dream-session:10', other);
+    const now = new Date('2026-11-25T12:00:00Z');
+    assert.deepEqual(await dreamState(agent, { id: 10, now }), { state: 'unknown' });
+    agent.faux.setResponses([fauxAssistantMessage('Nothing to merge.')]);
+    assert.deepEqual(await dream(agent, { id: 10, now }), { ok: true, accepted: true });
+    assert.deepEqual(agent.submitted.map(([text, o]) => [text, o.session]), [[dreamPrompt('2026-11-25'), other]]);
+    assert.equal((await settledState(agent, 10)).note, 'Nothing to merge.');
+    assert.equal(await dreamOf(agent, other), '10');
+    await agent.close();
+  });
+
+  it('refuses kb_write to anything but kb-org, and lets everything else run', () => {
+    assert.equal(dreamPin({ name: 'kb_write', arguments: { kb: 'org' } }), true);
+    assert.equal(dreamPin({ name: 'kb_write', arguments: { kb: 'kb-org' } }), true);
+    assert.match(dreamPin({ name: 'kb_write', arguments: { kb: 'kb-team-other' } }), /kb-team-other cannot be written here/);
+    assert.match(dreamPin({ name: 'kb_write', arguments: {} }), /kb-org only: that cannot be written here/);
+    assert.match(dreamPin({ name: 'kb_write' }), /that cannot be written/);
+    assert.equal(dreamPin({ name: 'git_read', arguments: { repo: 'kb-team' } }), true);
   });
 });

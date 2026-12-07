@@ -3883,8 +3883,12 @@ channels have had no message for eight hours and there has been no dream since t
 the cron (`src/dreams.js`) hands kb-org to the customer's knowledge-base agent
 (`kb:<team>:<org>`, the team of its latest channel with an agent). Only customers with a message in
 the last week, a kb-org of at least five concepts and a channel with an agent take part, and at
-most three dreams start per cron run. The agent dreams in a session of its own, pinned to kb-org as
-a seed is (`src/agent/dream.js`), without the context of earlier dreams: it reads the index and the
+most three dreams start per cron run. The agent dreams in a session of its own, pinned to kb-org
+(`src/agent/dream.js`): the mechanics are `dreams` of
+[@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras), shared with
+slicc-agent, which records the session in pi's storage in the commit that makes it, submits the
+prompt once (`dream:<id>`), and refuses, before it runs, a kb_write of the session to another
+knowledge base (as kb_write itself does). It dreams without the context of earlier dreams: it reads the index and the
 files, finds duplicates, misfiled concepts and contradictions, merges them into one concept at the
 path of its type and deletes the rest in the same commit, keeping every source, footnote and alias,
 and resolves a contradiction by the newest dated source (or keeps both and says so). It adds

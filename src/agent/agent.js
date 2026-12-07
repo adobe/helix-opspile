@@ -43,7 +43,9 @@ import {
 import { deliver, idle, verdictsOf } from './delivery.js';
 import { discarded, discardNote } from './discard.js';
 import { answered } from './question.js';
-import { dream, dreamOf, dreamState } from './dream.js';
+import {
+  dream, dreamOf, dreamsOf, dreamState, pinOf,
+} from './dream.js';
 import { setWakeup, wakeupDue } from './wakeups.js';
 import { removeWatch, setWatch, watchUpdate } from './watches.js';
 import { relatedUpdate } from './related.js';
@@ -224,7 +226,8 @@ export class ThreadAgent extends Agent {
           inSidebar: () => inSidebar(this),
           // Which sidebar message it answers, for what it files for its author.
           sidebarMessage: () => currentSidebar(this),
-          pinned: (session) => seedPin(this, session),
+          // A seed's knowledge base, or a dream's, kb-org (src/agent/dream.js).
+          pinned: (session) => pinOf(this, session, seedPin),
           // Which dream a session is, if one (src/agent/dream.js).
           dreamOf: (session) => dreamOf(this, session),
           // Which conversation of its knowledge base's sidebar a session is (src/agent/kbchat.js).
@@ -249,9 +252,10 @@ export class ThreadAgent extends Agent {
         // an extension in place.
         this.registry.install(opspileExtension(agent));
         // A knowledge-base agent talks on its knowledge base's page too, and reads every thread
-        // there (src/kbchat.js).
+        // there (src/kbchat.js), and dreams, pinned to kb-org (src/agent/dream.js).
         if (!agent.hasThread) {
           this.registry.install(kbChatExtension(agent));
+          this.registry.install(dreamsOf(this).extension);
         }
         await this.currentArm();
         await this.currentImage();
