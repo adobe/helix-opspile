@@ -61,7 +61,7 @@ still answer.
 | `POST /api/kb/mcp/oauth/start`, `GET /api/kb/mcp/oauth/callback`, `POST /api/kb/mcp/oauth/disconnect` | The OAuth sign-in of an agents' MCP server (`auth: oauth`), for whoever may edit it: `start { id }` answers with the URL of the server's sign-in (discovery, client registration and PKCE done); the server sends the browser back to `callback?code&state`, which only the person who started may finish, keeps the grant (sealed with `TOKEN_KEY`), lists the tools and returns to the editor; `disconnect { id }` revokes the grant where the server can, and forgets it. The callback also finishes the global FluffyJaws server's sign-in (below). |
 | `POST /teams/bot` | The messaging endpoint of the opspile Teams bot. The bot is notification-only and opspile reads Teams through Graph, so it answers every activity with 200 and keeps nothing. |
 | `GET /api/kb/extraction?repo=`, `POST`/`DELETE /api/kb/extraction/rule`, `POST`/`DELETE /api/kb/extraction/tech`, `POST /api/kb/extraction/test` | A team's extraction rules and tech stack (src/extract.js), from its knowledge base (`?repo=`, or `{ repo, … }`): `GET` the team's and the admin team's, which apply to every channel (the members of the team, read-only: `may: false`); `rule { id?, name, kind, target, field, pattern, flags, value, transform, exclude, script, enabled }` adds a rule or changes rule `id`, `DELETE rule { id }`; `tech { tech, name, description, enabled }` adds or changes a technology, `DELETE tech { tech }`; `test { rule, text }` what a rule finds, unsaved too. For the admin team and the team's managers. |
-| `GET /api/kb/tools?repo=`, `PUT /api/kb/tools` | The agents' switchable tools (`post_message`, `computer`, `extraction_rules`, `org_threads`, `any_thread`, `membership`, `web_search`, `resolve`, `label`, `memory`) of a knowledge base's team or customer: whether this deployment can run each, the team's switch and the channels' switches; `PUT { tool, team, enabled }` for a team, `{ tool, channel, enabled }` for one channel (`enabled: null`: the channel follows its team again), for the admin team and the team's managers; `any_thread` only for the admin team, per channel, in internal channels. The `computer` comes with the secrets of the team or customer (`secrets`: names and hosts, never values) and, for a team, the image of its computers (`image`, one of `images`), which `PUT { tool: "computer", team, image }` chooses, for the admin team only. |
+| `GET /api/kb/tools?repo=`, `PUT /api/kb/tools` | The agents' switchable tools (`post_message`, `computer`, `extraction_rules`, `org_threads`, `any_thread`, `membership`, `web_search`, `resolve`, `label`) of a knowledge base's team or customer: whether this deployment can run each, the team's switch and the channels' switches; `PUT { tool, team, enabled }` for a team, `{ tool, channel, enabled }` for one channel (`enabled: null`: the channel follows its team again), for the admin team and the team's managers; `any_thread` only for the admin team, per channel, in internal channels. The `computer` comes with the secrets of the team or customer (`secrets`: names and hosts, never values) and, for a team, the image of its computers (`image`, one of `images`), which `PUT { tool: "computer", team, image }` chooses, for the admin team only. |
 | `POST`, `PUT`, `DELETE /api/kb/tools/secrets` | The secrets of the agents' computers, for whoever may edit the knowledge base: `POST { repo, name, value, hosts, description? }` adds one (`name` is the shell's variable, `ACME_API_KEY`; `hosts` the only hosts it is sent to, `api.example.com` or `*.example.com`), `PUT { id, … }` changes it (`value` absent: kept), `DELETE { id }` removes it. The value is sealed with `TOKEN_KEY` and never shown again. |
 | `PUT /api/kb/mcp/global`, `POST /api/kb/mcp/global/check` | A global MCP server (`github`, `fluffyjaws`, `slack_channels`) on or off: `{ server, team, enabled }` for a team, `{ server, channel, enabled }` for one channel (`enabled: null`: the channel follows its team again), for the admin team and the team's managers (`slack_channels` for the admin team only); `check { server }` connects to it and lists its tools again. |
 | `POST /api/kb/mcp/global/connect`, `POST /api/kb/mcp/global/disconnect` | FluffyJaws' sign-in, for the admin team, where it signs in as a person (`FLUFFYJAWS_CLIENT_ID`): `connect { server: 'fluffyjaws', repo }` answers with the URL of the sign-in at FluffyJaws' Okta (opspile's own client, PKCE; no client registration), which comes back to `/api/kb/mcp/oauth/callback`, keeps the grant (sealed with `TOKEN_KEY`), lists the tools and returns to `repo`; `disconnect { server }` revokes the grant at Okta and forgets it. Every agent where it is on then acts as that person, whom the list of servers shows to everyone. |
@@ -201,7 +201,7 @@ Nothing below is committed; set it on the Worker.
 | `CLICKHOUSE_USER` | var | The ClickHouse user the export writes as, which may only `INSERT` into `opspile_messages_raw` |
 | `CLICKHOUSE_PASSWORD` | secret | That user's password, sent in `X-ClickHouse-Key`. Required when `CLICKHOUSE_URL` is set |
 | `MEMORY_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the HTTP interface of the ClickHouse service of the agents' memory, an experiment (`src/agent/memorydb.js`; "Memory experiment", below). Not the klickhaus export's: another service. Off unless all three `MEMORY_CLICKHOUSE_*` are set |
-| `MEMORY_CLICKHOUSE_PASSWORD` | secret | The password of `opspile_writer`, which may only insert into the memory's tables. A repository secret: CI's deploy uploads it with the version |
+| `MEMORY_CLICKHOUSE_PASSWORD` | secret | The password of `opspile_writer`, which may only insert into the memory's tables, and make the users of new teams (`opspile_team_*`, SELECT of those tables only). A repository secret: CI's deploy uploads it with the version |
 | `MEMORY_CLICKHOUSE_TEAM_KEY` | secret | The key each team's ClickHouse user's password is derived from (`opspile_team_<team>`, which reads only its team's rows). A repository secret, as above |
 | `MCP_ORIGINS` | var | Optional, comma-separated: browser origins besides `PUBLIC_ORIGIN` that may call `/mcp` (requests with any other `Origin` get 403) |
 | `KLICKHAUS_URL` | var | Optional: klickhaus' origin (or a path under it). With `KLICKHAUS_TEAMS`, the header has **Stats**, its `opspile.html` (the statistics of all threads) in a new tab, on the customer and team on screen |
@@ -606,22 +606,25 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   Where the provider cannot be paid, every search fails and the agent goes on without it.
 
 **Memory experiment.** Every agent writes its transcript and its traces to a ClickHouse service
-of its own (`src/agent/memorydb.js`), where it is set up, and the agents of the channels where the
-`memory` tool is on query them with SQL (`query_memory`): every step their team's agents took,
+of its own (`src/agent/memorydb.js`), where it is set up, and the thread agents in the memory
+experiment's `sql` arm (`MEMORY` in `src/experiments.js`, half the threads of every team, for its
+window; no switch) query them with SQL (`query_memory`): every step their team's agents took,
 the full text of what they were told and answered included. It leaves Cloudflare. To set it up:
 
 1. Put the service's admin credentials in `.env.clickhouse` (git ignores it): `CLICKHOUSE_URL`,
    `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`.
 2. `npm run memory:setup` creates the `opspile` database, its tables `entries` and `spans`, the
    writer `opspile_writer`, and for every team of the inbox a user that reads only its team's
-   rows. The first run adds a writer password and a team key to `.env.clickhouse`. Run it again
-   for a new team; `npm run memory:setup -- --check <team>` shows what a team's user sees.
+   rows. The first run adds a writer password and a team key to `.env.clickhouse`. A team made
+   later gets its user from the Worker (as the writer, which may make `opspile_team_*` users
+   only), when it is made or at its agents' first query; `npm run memory:setup -- --check <team>`
+   shows what a team's user sees.
 3. Set the repository secrets `MEMORY_CLICKHOUSE_URL`, `MEMORY_CLICKHOUSE_PASSWORD` and
    `MEMORY_CLICKHOUSE_TEAM_KEY` from it (`gh secret set NAME < value`) and deploy: from then on
    every agent writes.
 4. `npm run memory:backfill -- <inbox origin>` writes what the agents did before
    (`DIAG_TOKEN` in `.env.clickhouse`). Writing a row again changes nothing.
-5. Turn `memory` on for a team or a channel, as the other tools.
+5. The experiment's window (`MEMORY`) decides which threads query their memory, and when.
 
 **The opspile Teams bot.** Microsoft Graph lets no app post to a channel; a Bot Framework bot
 can, in the teams it is installed in. The bot is the opspile Entra app itself:

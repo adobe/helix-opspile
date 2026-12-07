@@ -11,6 +11,7 @@
  */
 
 import { activeSince } from './listactivity.js';
+import { memoryEnabled, provisionTeam } from './agent/memorydb.js';
 import { cogsReport } from './cogs/report.js';
 import { rollupCogs } from './cogs/rollup.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
@@ -1584,6 +1585,13 @@ async function createTeam(env, me, body) {
   }
   await newTeamDefaults(env, slug, me.name || me.email);
   await ensureKnowledgeBase(env, 'team', slug).catch(() => null);
+  // Its ClickHouse user of the memory experiment (src/agent/memorydb.js); its agents' first
+  // query makes it if this fails.
+  if (memoryEnabled(env)) {
+    await provisionTeam(env, slug).catch((e) => console.log(JSON.stringify({
+      route: 'admin', memory: 'team user', team: slug, error: String(e.message || e),
+    })));
+  }
   return json({ ok: true, team: { slug, name } });
 }
 

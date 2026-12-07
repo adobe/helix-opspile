@@ -21,13 +21,17 @@ import {
 import { piTracing } from 'agents/observability/pi';
 import { Type } from 'typebox';
 import {
-  insertRows, memoryEnabled, queryAs, TABLES, teamPassword, teamUser, WRITER,
+  insertRows, memoryEnabled, provisionTeam, queryAs, TABLES, teamPassword, teamStatements, teamUser,
+  WRITER,
 } from '../src/agent/memorydb.js';
 import {
   backfillEntries, entryRow, MemoryLog, spanRows,
 } from '../src/agent/memorylog.js';
 import { memoryTools } from '../src/agent/memory.js';
-import { toolProblem } from '../src/agent/agenttools.js';
+import { isAgentTool } from '../src/agent/agenttools.js';
+import {
+  armOf, hasMemory, MEMORY,
+} from '../src/experiments.js';
 import { quiet } from './fakes.js';
 
 const ENV = {
@@ -60,8 +64,7 @@ describe('agent memory', () => {
     for (const k of Object.keys(ENV)) {
       assert.equal(memoryEnabled({ ...ENV, [k]: '' }), false, k);
     }
-    assert.match(toolProblem({}, 'memory'), /No memory database/);
-    assert.equal(toolProblem(ENV, 'memory'), null);
+    assert.equal(isAgentTool('memory'), false, 'no switch: the experiment decides');
   });
 
   it('names a team user per team, with a password only the team key gives', async () => {
@@ -308,26 +311,64 @@ describe('agent memory', () => {
     assert.match(logs.join('\n'), /ClickHouse 401 code 516 AUTHENTICATION_FAILED/);
   });
 
-  it('gives a thread agent query_memory, as its team', async () => {
+  it('puts half the threads of every team in the sql arm, in its window, where it is set up', () => {
+    const at = Date.parse(MEMORY.from) + 1000;
+    const names = Array.from({ length: 400 }, (_, i) => `slack|T1|C${i}|1.0`);
+    const sql = names.filter((n) => hasMemory(n, ENV, at)).length;
+    assert.ok(sql > 160 && sql < 240, String(sql));
+    assert.equal(names.filter((n) => hasMemory(n, {}, at)).length, 0, 'not set up: nobody');
+    assert.equal(names.filter((n) => hasMemory(n, ENV, Date.parse(MEMORY.until))).length, 0);
+    assert.equal(hasMemory('kb:edge:acme', ENV, at), false, 'not a knowledge base agent');
+    assert.ok(names.every((n) => armOf(MEMORY, n, at, ENV)));
+  });
+
+  it('makes a team user as the writer, and says nothing of its password when refused', async () => {
+    const pw = await teamPassword('team-key', 'wf-frame');
+    const statements = teamStatements('wf-frame', pw);
+    assert.equal(statements.length, 5);
+    assert.match(statements[0], /^CREATE USER IF NOT EXISTS opspile_team_wf_frame IDENTIFIED WITH sha256_password BY '[0-9a-f]{64}Aa!' SETTINGS PROFILE opspile_team_reader$/);
+    assert.match(statements[4], /USING has\(teams, 'wf-frame'\) TO opspile_team_wf_frame$/);
+    assert.equal(teamStatements('x', "a'b")[0].includes("BY 'a\\'b'"), true);
+    const f = fakeFetch();
+    await provisionTeam(ENV, 'wf-frame', { fetch: f });
+    assert.deepEqual(f.calls.map((c) => c.body), statements);
+    assert.ok(f.calls.every((c) => c.headers.get('x-clickhouse-user') === WRITER));
+    const refused = fakeFetch(() => new Response(`Code: 497. ${pw} (ACCESS_DENIED)`, { status: 403 }));
+    await assert.rejects(provisionTeam(ENV, 'wf-frame', { fetch: refused }), (e) => !e.message.includes(pw) && /497/.test(e.message));
+  });
+
+  it('gives a thread agent of the sql arm query_memory, as its team, and makes its user if missing', async () => {
     assert.deepEqual(memoryTools({ env: {} }), { sections: [], tools: [] });
     const seen = [];
     const saved = globalThis.fetch;
+    const savedNow = Date.now;
+    const name = Array.from({ length: 50 }, (_, i) => `slack|T1|C${i}|1.0`)
+      .find((n) => hasMemory(n, ENV, Date.parse(MEMORY.from) + 1000));
+    let missing = true;
     globalThis.fetch = async (url, init) => {
       seen.push(new Headers(init.headers).get('x-clickhouse-user'));
+      if (missing && seen.length === 1) {
+        return new Response('Code: 516. DB::Exception: opspile_team_edge: Authentication failed (AUTHENTICATION_FAILED)', { status: 516 });
+      }
+      missing = false;
       return new Response('n\n3\n');
     };
+    Date.now = () => Date.parse(MEMORY.from) + 1000;
     try {
-      const ctx = { env: ENV, name: META.agent, target: async () => ({ team: 'edge' }) };
+      const ctx = { env: ENV, name, target: async () => ({ team: 'edge' }) };
       const { sections, tools: [tool] } = memoryTools(ctx);
       assert.equal(tool.name, 'query_memory');
-      assert.match(await sections[0].render({}), /agent = 'slack\|T1\|C1\|1\.0'/);
+      assert.ok((await sections[0].render({})).includes(`agent = '${name}'`));
       const result = await quiet(() => tool.execute({ sql: 'SELECT count() FROM entries' }, {}, {}));
       assert.deepEqual(result, { output: [{ type: 'text', text: 'n\n3\n' }], isError: false });
-      assert.deepEqual(seen, ['opspile_team_edge']);
+      assert.deepEqual(seen, ['opspile_team_edge', ...Array(5).fill(WRITER), 'opspile_team_edge']);
+      const other = { ...ctx, name: 'kb:edge:' };
+      assert.equal((await memoryTools(other).tools[0].execute({ sql: 'SELECT 1' }, {}, {})).isError, true);
       const alone = memoryTools({ ...ctx, target: async () => ({ team: null }) }).tools[0];
       assert.equal((await alone.execute({ sql: 'SELECT 1' }, {}, {})).isError, true);
     } finally {
       globalThis.fetch = saved;
+      Date.now = savedNow;
     }
   });
 

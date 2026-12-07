@@ -15,7 +15,6 @@ import { portalBound } from '../portalsource.js';
 import { slackOn } from '../slackapps.js';
 import { teamsBotEnabled } from '../teamsbot.js';
 import { grantsOf } from '../toolrequests.js';
-import { memoryEnabled } from './memorydb.js';
 import { membershipOn } from './membership.js';
 import { searchProblem } from './websearch.js';
 
@@ -64,9 +63,6 @@ import { searchProblem } from './websearch.js';
  *   (migration 0091) and every new one.
  * - `label`: the agent corrects Clef's kind, urgency and next actor of its thread, in the inbox
  *   only (src/agentlabels.js). On for every team (migration 0091) and every new one.
- * - `memory`: an experiment. The agent queries, with SQL, every step its team's agents took
- *   (`query_memory`, src/agent/memory.js), in the memory database (src/agent/memorydb.js), which
- *   every agent writes to where it is set up, switched on or not.
  *
  * Those marked `newTeams` are turned on for a team when it is created (src/admin.js).
  *
@@ -225,19 +221,6 @@ export const AGENT_TOOLS = [
     platforms: null,
     newTeams: true,
   },
-  {
-    tool: 'memory',
-    title: 'Memory (experiment)',
-    names: ['query_memory'],
-    description: 'The agent searches, with SQL, every step its team\'s agents took: what each was'
-      + ' told, thought and answered in every thread, every tool call and result, with times and'
-      + ' cost, to find how something was answered or found before',
-    note: 'Its team\'s rows only, read-only, in the ClickHouse service of the memory experiment'
-      + ' (MEMORY_CLICKHOUSE_URL), outside Cloudflare, where every agent\'s transcript and traces'
-      + ' are written whether this is on or not. What it finds can reach its drafts and notes in'
-      + ' this channel, threads of the team\'s other customers included.',
-    platforms: null,
-  },
 ];
 
 const BY_NAME = new Map(AGENT_TOOLS.map((t) => [t.tool, t]));
@@ -286,10 +269,6 @@ export function toolProblem(env, tool) {
   }
   if (tool === 'web_search') {
     return searchProblem(env);
-  }
-  if (tool === 'memory' && !memoryEnabled(env)) {
-    return 'No memory database is set up in this deployment (MEMORY_CLICKHOUSE_URL,'
-      + ' MEMORY_CLICKHOUSE_PASSWORD, MEMORY_CLICKHOUSE_TEAM_KEY).';
   }
   return null;
 }

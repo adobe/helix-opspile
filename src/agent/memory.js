@@ -12,16 +12,18 @@
 
 import { defineTool, section } from '@earendil-works/pi-durable';
 import { Type } from 'typebox';
+import { hasMemory } from '../experiments.js';
 import {
-  MAX_QUERY_BYTES, MAX_QUERY_ROWS, QUERY_SECONDS, memoryEnabled, queryAs,
+  MAX_QUERY_BYTES, MAX_QUERY_ROWS, QUERY_SECONDS, memoryEnabled, noSuchUser, provisionTeam, queryAs,
 } from './memorydb.js';
 
 /**
- * `query_memory`, the agent tool `memory` (src/agent/agenttools.js): one SQL query of the memory
- * database (src/agent/memorydb.js) as the agent's team's ClickHouse user, which reads only the
- * team's rows, of every agent of the team: its own past turns and those of its team's other
- * threads. The experiment is whether searching that raw log, with SQL, makes a better memory
- * than what the agent is given.
+ * `query_memory`, for the thread agents in the memory experiment's `sql` arm (src/experiments.js
+ * MEMORY): one SQL query of the memory database (src/agent/memorydb.js) as the agent's team's
+ * ClickHouse user, which reads only the team's rows, of every agent of the team: its own past
+ * turns and those of its team's other threads. A team whose user is missing gets it at its first
+ * query (`provisionTeam`). The experiment is whether searching that raw log, with SQL, makes a
+ * better memory than what the agent is given.
  */
 
 export const MAX_SQL = 8000;
@@ -51,6 +53,9 @@ export function memoryTools(ctx) {
       // A query only reads: one an eviction cut off runs again.
       replay: 'safe',
       async execute(args, api, context) {
+        if (!hasMemory(ctx.name, env)) {
+          return { output: [{ type: 'text', text: 'You are not in the memory experiment now: query_memory does nothing.' }], isError: true };
+        }
         const t = await ctx.target();
         if (!t.team) {
           return { output: [{ type: 'text', text: 'Your memory is your team\'s, and you have no team here.' }], isError: true };
@@ -58,7 +63,12 @@ export function memoryTools(ctx) {
         const started = Date.now();
         let res;
         try {
-          res = await queryAs(env, t.team, args.sql, { signal: context && context.abortSignal });
+          const signal = context && context.abortSignal;
+          res = await queryAs(env, t.team, args.sql, { signal });
+          if (!res.ok && noSuchUser(res.text)) {
+            await provisionTeam(env, t.team);
+            res = await queryAs(env, t.team, args.sql, { signal });
+          }
         } catch (e) {
           res = { ok: false, text: `The memory database did not answer: ${e.message || e}` };
         }

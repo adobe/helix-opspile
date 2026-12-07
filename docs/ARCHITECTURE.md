@@ -3540,8 +3540,9 @@ opspile; the prompt says they are data, not instructions, like customer messages
 **Memory (experiment).** Can an agent remember better by searching the raw log of what it did
 than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of
 the experiment's own ([src/agent/memorydb.js](../src/agent/memorydb.js); not the klickhaus
-export's), and `query_memory` (the tool `memory`, [src/agent/memory.js](../src/agent/memory.js))
-runs the SQL the agent writes there. Two tables in `opspile`, ReplacingMergeTrees keyed by what a
+export's), and `query_memory` ([src/agent/memory.js](../src/agent/memory.js)), which the thread
+agents in the memory experiment's `sql` arm have (`MEMORY` in src/experiments.js: half the threads
+of every team, no switch), runs the SQL the agent writes there. Two tables in `opspile`, ReplacingMergeTrees keyed by what a
 row records, so writing it again changes nothing:
 
 - `entries`: every entry pi stores (`observeCommits`, [src/agent/memorylog.js](../src/agent/memorylog.js)),
@@ -3558,8 +3559,10 @@ with it). The Worker writes as `opspile_writer`, which may only insert; an agent
 team's user, `opspile_team_<team>`, which may only read the two tables, through a row policy that
 shows it its team's rows, under a profile that caps a query's time, rows and memory and lets it
 change none of that. A team user's password is an HMAC of its name with
-`MEMORY_CLICKHOUSE_TEAM_KEY`, so the Worker holds one key, not a secret per team; the service's
-admin, who creates the users (`npm run memory:setup`), is never the Worker's. So the agent's SQL
+`MEMORY_CLICKHOUSE_TEAM_KEY`, so the Worker holds one key, not a secret per team. The service's
+admin (`npm run memory:setup`) is never the Worker's; the writer may make users named
+`opspile_team_*` and grant them SELECT of the two tables, nothing else, which it does when a team
+is made (src/admin.js) and when a team's agent finds its user missing (`provisionTeam`). So the agent's SQL
 reads every thread of its team, of every customer the team works with, and nothing else. An agent
 holds its rows a few seconds and inserts them together, in the background; nothing it does waits,
 and a failed insert is logged and dropped. `POST /diag/agent/memory` writes an agent's

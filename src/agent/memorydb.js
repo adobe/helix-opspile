@@ -24,11 +24,15 @@
  *   calls' arguments and results, and errors; not the messages, which `entries` has once.
  *
  * Every row names the teams it belongs to (`teams`). The Worker writes as `opspile_writer`, which
- * may only insert; an agent reads as its team's user, `opspile_team_<team>`, which may only read
- * those two tables, through a row policy that shows it its team's rows. A team user's password is
- * derived from MEMORY_CLICKHOUSE_TEAM_KEY (`teamPassword`), so the Worker needs no secret per
- * team; `npm run memory:setup` (scripts/memory-clickhouse.mjs) creates the tables, the users and
- * the policies with the service's admin user, which the Worker never has.
+ * may only insert, and create team users; an agent reads as its team's user,
+ * `opspile_team_<team>`, which may only read those two tables, through a row policy that shows it
+ * its team's rows. A team user's password is derived from MEMORY_CLICKHOUSE_TEAM_KEY
+ * (`teamPassword`), so the Worker needs no secret per team. A team's user is made when the team is
+ * (src/admin.js), and by its agent's first query when it is missing (`provisionTeam`), as the
+ * writer: ClickHouse lets it create and change users named `opspile_team_*` only, and grant
+ * them only SELECT of the two tables. `npm run memory:setup` (scripts/memory-clickhouse.mjs)
+ * creates the tables, the writer, the profile and every team's user with the service's admin
+ * user, which the Worker never has.
  *
  * Off unless MEMORY_CLICKHOUSE_URL, MEMORY_CLICKHOUSE_PASSWORD and MEMORY_CLICKHOUSE_TEAM_KEY are
  * set. Nothing an agent does waits for it, and a failed write is dropped.
@@ -136,6 +140,49 @@ export async function queryAs(env, team, sql, { fetch: fetchFn = fetch, signal }
   const truncated = text.length > MAX_QUERY_BYTES;
   return { ok: true, text: truncated ? text.slice(0, MAX_QUERY_BYTES) : text, truncated };
 }
+
+/**
+ * What makes team `team`'s user, with `password`: the user under the reader profile, SELECT of
+ * the two tables, and the row policy that shows it its team's rows. Each changes nothing that is
+ * there already but the password and the policy, which it puts as they should be.
+ */
+export function teamStatements(team, password) {
+  const user = teamUser(team);
+  const pw = `'${password.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  return [
+    `CREATE USER IF NOT EXISTS ${user} IDENTIFIED WITH sha256_password BY ${pw} SETTINGS PROFILE ${READER_PROFILE}`,
+    `ALTER USER ${user} IDENTIFIED WITH sha256_password BY ${pw} SETTINGS PROFILE ${READER_PROFILE}`,
+    `GRANT SELECT ON ${DATABASE}.entries TO ${user}`,
+    `GRANT SELECT ON ${DATABASE}.spans TO ${user}`,
+    `CREATE ROW POLICY OR REPLACE ${user} ON ${DATABASE}.entries, ${DATABASE}.spans FOR SELECT USING has(teams, '${team}') TO ${user}`,
+  ];
+}
+
+/**
+ * Makes team `team`'s ClickHouse user, as the writer (`teamStatements`). Throws with ClickHouse's
+ * error code, never the statement, which has the password.
+ */
+export async function provisionTeam(env, team, { fetch: fetchFn = fetch } = {}) {
+  const password = await teamPassword(env.MEMORY_CLICKHOUSE_TEAM_KEY, team);
+  for (const sql of teamStatements(team, password)) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await fetchFn(new URL(env.MEMORY_CLICKHOUSE_URL), {
+      method: 'POST',
+      headers: {
+        'x-clickhouse-user': WRITER,
+        'x-clickhouse-key': env.MEMORY_CLICKHOUSE_PASSWORD,
+      },
+      body: sql,
+    });
+    if (!res.ok) {
+      // eslint-disable-next-line no-await-in-loop
+      throw new Error(refusal(res.status, await res.text().catch(() => '')));
+    }
+  }
+}
+
+/** Whether ClickHouse's answer says the user is not there, or its password is not this one. */
+export const noSuchUser = (text) => /Code: (516|192)\b/.test(String(text || ''));
 
 /**
  * The tables, as the agents are told them (src/agent/memory.js) and `memory:setup` creates them.

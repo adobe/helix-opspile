@@ -1421,10 +1421,6 @@ export function createAdmin(store, {
     // which runs extraction scripts (src/extract.js) in this process, with network access: the
     // preview's scripts are your own.
     SLACK_BOT_TOKEN: 'xoxb-made-up-preview-token',
-    // The memory experiment (src/agent/memorydb.js), set up, at a made-up service.
-    MEMORY_CLICKHOUSE_URL: 'https://memory.invalid:8443',
-    MEMORY_CLICKHOUSE_PASSWORD: 'made-up',
-    MEMORY_CLICKHOUSE_TEAM_KEY: 'made-up',
     // The images of the computers on the SLICC kernel, as the bucket lists them
     // (scripts/computer-images.mjs): the real ones' names and layers, with made-up sizes, and
     // not the renderer Worker's, which the index leaves out.

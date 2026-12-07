@@ -16,10 +16,10 @@
  * with the service's admin user, which the Worker never has:
  *
  *   npm run memory:setup -- [--teams a,b] [--env .env.clickhouse]
- *     Creates the database and its tables, the writer, a settings profile, and for each team a
- *     user that reads only its team's rows. Teams: --teams, else every team of the inbox
- *     (`cf d1 query`, production's database). Run it again for a new team: it changes nothing
- *     that is there.
+ *     Creates the database and its tables, the writer (which makes the users of new teams), a
+ *     settings profile, and for each team a user that reads only its team's rows. Teams: --teams,
+ *     else every team of the inbox (`cf d1 query`, production's database). Running it again
+ *     changes nothing that is there.
  *   npm run memory:setup -- --check <team>
  *     What the team's user sees: its rows, and nothing else (another team's, system tables).
  *   npm run memory:backfill -- <inbox origin> [--agent <name>]
@@ -37,7 +37,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import {
   DATABASE, MAX_QUERY_BYTES, MAX_QUERY_ROWS, QUERY_SECONDS, READER_PROFILE, TABLES, WRITER,
-  queryAs, teamPassword, teamUser,
+  queryAs, teamPassword, teamStatements,
 } from '../src/agent/memorydb.js';
 
 const args = process.argv.slice(2);
@@ -118,21 +118,19 @@ async function setup() {
     max_memory_usage = 4000000000 CONST,
     max_rows_to_read = 200000000 CONST,
     readonly = 2 CONST`);
+  // The writer makes the users of teams made later (src/admin.js), or missing when their agent
+  // first queries: users named opspile_team_* only, with SELECT of the two tables only.
+  await admin(e, `GRANT CREATE USER, ALTER USER ON opspile_team_* TO ${WRITER}`);
+  await admin(e, `GRANT CREATE ROW POLICY, ALTER ROW POLICY, DROP ROW POLICY ON ${DATABASE}.* TO ${WRITER}`);
+  await admin(e, `GRANT SELECT ON ${DATABASE}.entries TO ${WRITER} WITH GRANT OPTION`);
+  await admin(e, `GRANT SELECT ON ${DATABASE}.spans TO ${WRITER} WITH GRANT OPTION`);
   for (const team of teams) {
-    const user = teamUser(team);
     // eslint-disable-next-line no-await-in-loop
     const password = await teamPassword(e.MEMORY_CLICKHOUSE_TEAM_KEY, team);
-    // eslint-disable-next-line no-await-in-loop
-    await admin(e, `CREATE USER IF NOT EXISTS ${user} IDENTIFIED WITH sha256_password BY ${quote(password)} SETTINGS PROFILE ${READER_PROFILE}`);
-    // eslint-disable-next-line no-await-in-loop
-    await admin(e, `ALTER USER ${user} IDENTIFIED WITH sha256_password BY ${quote(password)} SETTINGS PROFILE ${READER_PROFILE}`);
-    // eslint-disable-next-line no-await-in-loop
-    await admin(e, `GRANT SELECT ON ${DATABASE}.entries TO ${user}`);
-    // eslint-disable-next-line no-await-in-loop
-    await admin(e, `GRANT SELECT ON ${DATABASE}.spans TO ${user}`);
-    // eslint-disable-next-line no-await-in-loop
-    await admin(e, `CREATE ROW POLICY OR REPLACE ${user} ON ${DATABASE}.entries, ${DATABASE}.spans
-      FOR SELECT USING has(teams, ${quote(team)}) TO ${user}`);
+    for (const sql of teamStatements(team, password)) {
+      // eslint-disable-next-line no-await-in-loop
+      await admin(e, sql);
+    }
   }
   console.log(`memory: ${DATABASE} with entries and spans, ${WRITER}, and ${teams.length} team users`);
 }
