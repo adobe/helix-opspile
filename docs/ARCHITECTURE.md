@@ -4511,8 +4511,12 @@ parks (pi-durable's `sleep`) four seconds at a time and reads the Slack thread a
 again on each wake (`conversations.replies`), with what it saw in its checkpoint. An LLM bot
 answers within a second or two with a placeholder that it edits into its answer later, so a
 reply posted within five seconds of the question and not edited counts only once edited or
-followed by another; the answer is the bot's replies once they have not changed for ten seconds
-(`settle`). When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
+followed by another. Another posts a status line instead, which it changes every few seconds
+while it works ("I am checking Jira.") and pauses for longer now and then, until it deletes it and
+posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `changesSeen`) and
+600 characters or less (`STATUS_MAX`) counts no more than a placeholder, however long it stays
+unchanged. The answer is the bot's replies once they have not changed for ten seconds
+(`settle`); a short answer the tool saw change twice is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
 there is, or that the bot did not answer, and `read_bot_conversation` reads it later: without an
 argument its latest conversations, with one every message of it. What the bot or anyone else in
 the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is

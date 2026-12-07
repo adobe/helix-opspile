@@ -27,7 +27,8 @@ import {
  * row of `bot_asks`, the asking agent's.
  *
  * The bot's answer is what it posts in that Slack thread after the question. An LLM bot answers
- * at once with a placeholder, which it edits into the answer later; so the tool parks between
+ * at once with a placeholder, which it edits into the answer later, or with a status line it keeps
+ * changing ("I am checking Jira.") until it replaces it with the answer; so the tool parks between
  * reads of the thread (pi-durable's sleep), holding no request, and returns once the answer has
  * stopped changing (`settle`), or when the wait is over with what there is.
  */
@@ -44,6 +45,17 @@ export const TIMING = {
    */
   placeholder: 5000,
 };
+
+/**
+ * A reply the tool saw change this many times, and no longer than STATUS_MAX characters (of its
+ * Markdown), is a status line, however long it then stays unchanged: a bot that edits its
+ * placeholder into its answer changes it once; one at work changes its status line every few
+ * seconds, and pauses longer than TIMING.quiet only once the tool has seen it change.
+ */
+export const STATUS_CHANGES = 2;
+
+/** The longest a status line is, in characters: a longer reply is an answer being written. */
+export const STATUS_MAX = 600;
 
 /** How long `ask_bot` waits for the answer, in seconds. */
 export const WAIT = { min: 10, max: 300, default: 200 };
@@ -249,27 +261,48 @@ export const signature = (replies) => replies
   .map((m) => `${m.ts}/${(m.edited && m.edited.ts) || ''}/${messageMarkdown(m).length}`).join(',');
 
 /**
+ * How often the tool has seen each of the bot's `replies` change, from what it saw before
+ * (`edits`, the last read's): `{ [ts]: [changes, its last edit's ts] }`. A reply first seen edited
+ * has changed once; edits between two reads count as one.
+ */
+export function changesSeen(replies, edits = {}) {
+  const out = {};
+  for (const m of replies) {
+    const at = (m.edited && m.edited.ts) || null;
+    const [n, last] = (edits && edits[m.ts]) || [0, null];
+    out[m.ts] = [at && at !== last ? n + 1 : n, at || last];
+  }
+  return out;
+}
+
+/**
  * Whether the bot answered the question posted at `after` (a Slack ts), from its `replies` after
- * it and the state the last read saw: `{ sig, since }` (the replies' signature, and since when it
- * has not changed, ms). Returns `{ done: 'answered' | 'partial' | 'silent' }` at the end, else
- * `{ sig, since }` for the next read. `partial`: the wait is over while it may still be answering.
+ * it and the state the last read saw: `{ sig, since, edits }` (the replies' signature, since when
+ * it has not changed, ms, and how often each reply was seen to change, `changesSeen`). Returns
+ * `{ done: 'answered' | 'partial' | 'silent' }` at the end, `working: true` with a `partial` that
+ * is only placeholders or status lines, else `{ sig, since, edits }` for the next read. `partial`:
+ * the wait is over while it may still be answering.
  */
 export function settle({
-  replies, after, sig = null, since = null, now, deadline,
+  replies, after, sig = null, since = null, edits = null, now, deadline,
 }) {
   const next = signature(replies);
   const quietSince = next === sig && since !== null ? since : now;
   const asked = Number(after) * 1000;
-  // A placeholder: posted right after the question and not edited since.
-  const provisional = replies.length > 0 && replies.every((m) => !m.edited
-    && Number(m.ts) * 1000 - asked < TIMING.placeholder);
+  const seen = changesSeen(replies, edits);
+  // A placeholder: posted right after the question and not edited since. A status line: seen
+  // changing again and again, and short.
+  const working = (m) => (!m.edited && Number(m.ts) * 1000 - asked < TIMING.placeholder)
+    || (seen[m.ts][0] >= STATUS_CHANGES && messageMarkdown(m).length <= STATUS_MAX);
+  const provisional = replies.length > 0 && replies.every(working);
   if (replies.length && !provisional && now - quietSince >= TIMING.quiet) {
     return { done: 'answered' };
   }
   if (now >= deadline) {
-    return { done: replies.length ? 'partial' : 'silent' };
+    return replies.length ? { done: 'partial', ...(provisional ? { working: true } : {}) }
+      : { done: 'silent' };
   }
-  return { sig: next, since: quietSince };
+  return { sig: next, since: quietSince, edits: seen };
 }
 
 /** The wait `ask_bot` was asked for, in ms, within bounds. */

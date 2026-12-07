@@ -1032,16 +1032,22 @@ silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `b
 posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
 `interrupted`, never run again, and the post happens before anything waits. Between reads the call
 parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
-signature and since when it has not changed) and its deadline; every wake reads the Slack thread
-again and decides from that alone (`settle`), so a wake that runs twice decides the same. A reply
-posted within five seconds of the question and not edited is a placeholder and settles nothing; the
-answer is the bot's replies once unchanged for ten seconds, and the deadline ends the wait with
-what there is (partial) or nothing (silent). What a call did not wait for is in Slack, not here:
+signature, since when it has not changed, and how often it saw each reply change) and its deadline;
+every wake reads the Slack thread again and decides from that and the checkpoint alone (`settle`),
+so a wake that runs twice decides the same. A reply posted within five seconds of the question and
+not edited is a placeholder, and one the call saw change twice or more that is still 600 characters
+or less is a status line ("I am checking Jira.", which a bot at work changes every few seconds and
+then replaces with its answer); neither settles anything. The answer is the bot's replies once
+unchanged for ten seconds, and the deadline ends the wait with what there is (partial; `working`
+when it is only a placeholder or status lines) or nothing (silent). A short answer the call saw
+change twice waits for the deadline too: partial, with all of it. What a call did not wait for is in Slack, not here:
 `read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
 written after the post, its `asks` counted up on each follow-up; one whose write failed is still
 in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
 asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder
-settles nothing), and no park past the deadline.
+or a status line settles nothing), and no park past the deadline. It assumes what `settle` relies
+on: a bot writing its answer, or at work with a status line the call has not yet seen change twice,
+changes it again within the quiet time.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
