@@ -23,7 +23,8 @@
  *   npm run memory:setup -- --check <team>[/<org>]
  *     What the team's user (or its user of one customer) sees: its rows, and nothing else
  *     (another team's, system tables).
- *   npm run memory:backfill -- [--agent <name>] [--parallel 6] [--skip 0] [--cf-profile <profile>]
+ *   npm run memory:backfill -- [--agent <name>] [--parallel 6] [--skip 0 | --only 12,40]
+ *     [--cf-profile <profile>]
  *     Writes every agent's transcript so far (the agents with a finished turn, agent_turns, from
  *     `cf d1 query`), a page at a time: the inbox answers each page's rows
  *     (GET /api/admin/agent-memory, for the admin team, through the Cloudflare Access session
@@ -183,9 +184,43 @@ async function backfill() {
     : d1Rows('SELECT thread FROM agent_turns ORDER BY ended_at DESC').map((r) => r.thread);
   // A few agents at a time (--parallel, default 6), from --skip on: each page wakes its agent.
   const parallel = Math.max(1, Number(flag('--parallel')) || 6);
+  // --only 12,40: those agents only (as a run numbered them), such as the ones that failed.
+  const only = flag('--only') ? flag('--only').split(',').map((n) => Number(n) - 1) : null;
   let next = Math.max(0, Number(flag('--skip')) || 0);
   let total = 0;
   let failed = 0;
+  const page = async (url) => {
+    const res = await fetch(url, { headers: { cookie }, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error('the Access session ended: npm run ui:session -- <inbox origin> again');
+    }
+    return res.json().catch(() => ({ error: `HTTP ${res.status}`, again: res.status >= 500 }));
+  };
+  // A page that fails (the network, a 5xx, a busy D1) is asked again, three times, a while apart.
+  const patient = async (url) => {
+    let body;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (attempt) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => {
+          setTimeout(resolve, 2000 * 2 ** attempt);
+        });
+      }
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        body = await page(url);
+      } catch (err) {
+        if (/Access session/.test(err.message)) {
+          throw err;
+        }
+        body = { error: err.message, again: true };
+      }
+      if (!body.error || !(body.again || /busy/.test(body.error))) {
+        return body;
+      }
+    }
+    return body;
+  };
   const one = async (i) => {
     const name = names[i];
     let cursor = null;
@@ -197,12 +232,7 @@ async function backfill() {
         url.searchParams.set('cursor', JSON.stringify(cursor));
       }
       // eslint-disable-next-line no-await-in-loop
-      const res = await fetch(url, { headers: { cookie }, redirect: 'manual' });
-      if (res.status >= 300 && res.status < 400) {
-        throw new Error('the Access session ended: npm run ui:session -- <inbox origin> again');
-      }
-      // eslint-disable-next-line no-await-in-loop
-      const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      const body = await patient(url);
       if (body.error) {
         failed += 1;
         console.log(`${i + 1}/${names.length} failed: ${String(body.error).slice(0, 200)}`);
@@ -218,9 +248,11 @@ async function backfill() {
     total += written;
     console.log(`${i + 1}/${names.length} ${written} entries`);
   };
+  const order = only || names.map((_, i) => i);
+  next = only ? 0 : next;
   const worker = async () => {
-    while (next < names.length) {
-      const i = next;
+    while (next < order.length) {
+      const i = order[next];
       next += 1;
       // eslint-disable-next-line no-await-in-loop
       await one(i);
