@@ -680,8 +680,11 @@ function faceOf(p) {
   return FACE.replace(encodeURIComponent('#35577d'), encodeURIComponent(shirt));
 }
 
-/** Profile cards for these identity keys, as src/profiles.js builds them from D1. */
-function profiles(keys) {
+/**
+ * Profile cards for these identity keys, as src/profiles.js builds them from D1; with `emails`,
+ * as /api/thread asks for staff, a person's full mail address too.
+ */
+function profiles(keys, { emails = false } = {}) {
   const out = {};
   for (const k of new Set(keys.filter(Boolean))) {
     const [source, , who] = k.split(':');
@@ -700,6 +703,7 @@ function profiles(keys) {
       title: p.title || null,
       company: p.company || null,
       domain,
+      ...(emails ? { email: p.email } : {}),
       relation,
       partner: partner ? partner.name : null,
       customer,
@@ -1562,7 +1566,7 @@ function thread(asked) {
       ...messages.map((m) => m.authorKey),
       ...links.map((l) => l.authorKey),
       ...Object.values(mentionKeys),
-    ]),
+    ], { emails: true }),
     // As src/profiles.js's mentionedPeople: who the people the messages mention are, people and
     // the platform's accounts (a channel member who never posted) alike, and their accounts.
     mentioned: Object.fromEntries(named

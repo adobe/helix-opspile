@@ -33,7 +33,9 @@ export { partnerOf };
  * has that customer as `customer` (`{ org, name }`): in a public channel, where people of many
  * orgs post, the card names whose they are, and calls the others the community.
  *
- * Emails stay on the server; the card gets the mail domain only.
+ * The card gets the mail domain; its full mail address (`email`) only with `emails`, which
+ * /api/thread asks for a staff viewer: a thread's cards, never the inbox list's, which every row
+ * of a page carries.
  */
 
 const domainOf = (email) => (email && email.includes('@') ? email.split('@').pop().toLowerCase() : null);
@@ -56,9 +58,10 @@ const splitKey = (key) => {
 
 /**
  * Cards for the given identity keys: `{ [key]: { name, avatar, platform, kind, title,
- * company, domain, relation, partner, customer, teams } }`. Unknown keys are left out.
+ * company, domain, relation, partner, customer, teams } }`, and `email` for a person with
+ * `emails`. Unknown keys are left out.
  */
-export async function profiles(env, keys, lookup = null) {
+export async function profiles(env, keys, lookup = null, { emails = false } = {}) {
   const wanted = [...new Set((keys || []).filter(Boolean))];
   if (!wanted.length) {
     return {};
@@ -97,6 +100,7 @@ export async function profiles(env, keys, lookup = null) {
       title: r.title || null,
       company: r.company || null,
       domain,
+      ...(emails && domain && r.kind !== 'bot' ? { email: r.email } : {}),
       relation,
       partner: partner ? partner.name : null,
       customer: customer ? { org: customer.org, name: customer.name } : null,

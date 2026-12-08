@@ -1533,6 +1533,8 @@ img.emoji { display: inline-block; height: 1.3em; vertical-align: -.3em; }
 .pcard .ps-part .ps-knows dd { --ps-two: calc(2 * (1lh + 2 * var(--spectrum-spacing-50)) + var(--spectrum-spacing-75)); align-content: flex-start; height: var(--ps-two); overflow: hidden; font-size: var(--spectrum-font-size-75); }
 .pcard .ps-part .ps-more { flex: none; color: var(--mute); background: none; box-shadow: inset 0 0 0 var(--spectrum-border-width-100) var(--line); }
 .pcard dd .teams .tag { margin-left: var(--spectrum-spacing-50); }
+.pcard dd a[href^="mailto:"] { min-width: 0; }
+.pcard .pc-copy { flex: none; margin-inline-start: auto; font: inherit; cursor: pointer; }
 .pcard .ask-about { display: flex; align-items: center; gap: var(--spectrum-spacing-75); width: 100%; margin-top: var(--spectrum-spacing-200); font: inherit; text-align: left; cursor: pointer; }
 .pcard .ask-about .bubble-ico { position: static; flex: none; padding: 0; }
 
@@ -2761,6 +2763,19 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 }
 .spectrum .pcard .ask-about:hover { background: var(--spectrum-purple-subtle-background-color-default); }
 .spectrum .pcard .ask-about:focus-visible { outline: var(--s2-focus); }
+/* The mail address's copy: a quiet small Action Button. */
+.spectrum .pcard .pc-copy {
+  padding: 0 var(--spectrum-spacing-100);
+  border: 0;
+  border-radius: var(--spectrum-corner-radius-100);
+  background: none;
+  color: var(--spectrum-neutral-subdued-content-color-default);
+  font-size: var(--spectrum-font-size-50);
+  font-weight: var(--spectrum-bold-font-weight);
+  line-height: var(--spectrum-component-height-50);
+}
+.spectrum .pcard .pc-copy:hover { background: var(--spectrum-gray-200); color: var(--spectrum-neutral-content-color-hover); }
+.spectrum .pcard .pc-copy:focus-visible { outline: var(--s2-focus); }
 .spectrum .pcard .ask-about .bubble-ico { color: var(--spectrum-purple-visual-color); background: none; width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
 /* A customer's card: the person's, its logo a large square Avatar, its type the Badge in its
    filter's color, the people in it a row of small Avatars, and at its foot an accent Button to
