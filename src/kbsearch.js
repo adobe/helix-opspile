@@ -11,6 +11,7 @@
  */
 
 import { access } from './kbaccess.js';
+import { conceptVectorId } from './kbindex.js';
 import { likePattern as like } from './like.js';
 import {
   cleanQuery, inParts, MIN_SIMILAR, SIMILAR_WINDOW, terms, TITLE_BONUS,
@@ -23,7 +24,9 @@ import { ownedCustomers } from './shares.js';
  * team; the personal view: the viewer's teams) and of the customers those teams own
  * (src/shares.js), as far as the viewer may read them (src/kbaccess.js). Found by their words
  * (title, aliases, type, tags, description and body, as src/kbindex.js keeps them in
- * `kb_concepts`) and by meaning (their CONTENT vectors, `type: kb`), best first.
+ * `kb_concepts`) and by meaning (their CONTENT vectors, `type: kb`), best first. The thread
+ * agents' search_knowledge (src/agent/kbsearch.js) searches the same way, in exactly the
+ * knowledge bases the agent may read (`searchBases`).
  */
 
 /** How many concepts a search answers. */
@@ -33,6 +36,13 @@ export const KB_WORDS_BONUS = 0.4;
 export const KB_TAG_BONUS = 0.3;
 const KEYWORD_ROWS = 200;
 const VECTOR_K = 20;
+/**
+ * An end user's knowledge base (kind `person`) has its vectors under `person`, which the index
+ * keeps as a number (the people of messages): no filter finds them by slug. At most this many of
+ * its concepts are fetched by id and compared with the query here, so many at a time.
+ */
+export const PERSON_VECTORS = 60;
+const BY_ID = 20;
 
 /** About how much of a concept's body its excerpt has, and in how many lines at most. */
 export const EXCERPT = 280;
@@ -176,6 +186,43 @@ async function withWords(env, repos, words) {
   return results || [];
 }
 
+/** The cosine similarity of two vectors, as the index scores them (0 for none). */
+export function cosine(a, b) {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  const n = Math.min(a ? a.length : 0, b ? b.length : 0);
+  for (let i = 0; i < n; i += 1) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/**
+ * The concept vectors of the end users' knowledge bases of `bases` as matches of `vector`: those of
+ * their first PERSON_VECTORS concepts that have one, fetched by id and scored here as the index
+ * scores the others.
+ */
+async function personMatches(env, bases, vector) {
+  const repos = bases.filter((b) => b.kind === 'person').map((b) => b.repo);
+  if (!repos.length || typeof env.CONTENT.getByIds !== 'function') {
+    return [];
+  }
+  const { results } = await env.DB.prepare(`SELECT repo, path FROM kb_concepts
+    WHERE repo IN (SELECT value FROM json_each(?1)) AND embedded IS NOT NULL
+    ORDER BY repo, path LIMIT ?2`).bind(JSON.stringify(repos), PERSON_VECTORS).all();
+  const ids = await Promise.all((results || []).map((r) => conceptVectorId(r.repo, r.path)));
+  const parts = [];
+  for (let i = 0; i < ids.length; i += BY_ID) {
+    parts.push(ids.slice(i, i + BY_ID));
+  }
+  const found = await Promise.all(parts.map((part) => env.CONTENT.getByIds(part)));
+  return found.flat().filter((v) => v && v.values && v.metadata)
+    .map((v) => ({ score: cosine(vector, v.values), metadata: v.metadata }));
+}
+
 /** The concepts of `bases` about the query's vector: `[{ key, score }]`, `key` `<repo>|<path>`. */
 async function similarConcepts(env, bases, vectorP) {
   if (!env.CONTENT || !bases.length) {
@@ -186,11 +233,14 @@ async function similarConcepts(env, bases, vectorP) {
     if (!vector) {
       return [];
     }
-    const found = await Promise.all(kbFilters(bases).map((filter) => env.CONTENT.query(vector, {
-      topK: VECTOR_K, filter, returnMetadata: 'all',
-    })));
+    const found = await Promise.all([
+      ...kbFilters(bases).map((filter) => env.CONTENT.query(vector, {
+        topK: VECTOR_K, filter, returnMetadata: 'all',
+      }).then((f) => f.matches || [])),
+      personMatches(env, bases, vector),
+    ]);
     const repos = new Set(bases.map((b) => b.repo));
-    const matches = found.flatMap((f) => f.matches || [])
+    const matches = found.flat()
       .filter((m) => m.metadata && m.metadata.type === 'kb' && repos.has(m.metadata.repo)
         && typeof m.metadata.path === 'string')
       .sort((a, b) => b.score - a.score);
@@ -256,21 +306,29 @@ export const bestHits = (hits, limit = KB_RESULTS) => hits
   .slice(0, Math.max(1, Math.min(50, Number(limit) || KB_RESULTS)));
 
 /**
- * The concepts about `q` in the knowledge bases searched for `teams` (`searchedBases`), best
- * first, at most `limit`: `[{ repo, kind, slug, name, path, type, title, description, score,
- * matched, snippet }]`, `matched` saying why (`title`: the title or an alias, `tags`: the tags or
- * the type, `description`, `text`: the body, `topic`: by meaning), `snippet` the markdown of the
- * body around the first word (or its start, when it has no description), else null. `vector`:
- * the query's (src/search.js `queryVector`), a promise.
+ * The knowledge bases of `repos` (their Artifacts names) that exist, `[{ repo, kind, slug,
+ * name }]`, `name` the slug: for a caller that decided which it may read (src/agent/kbsearch.js).
  */
-export async function findKnowledge(env, me, teams, q, { vector = null, limit = KB_RESULTS } = {}) {
-  const query = cleanQuery(q);
-  const words = terms(query);
-  if (!words.length || !env.DB) {
+export async function basesOf(env, repos) {
+  const list = [...new Set([].concat(repos || []).filter(Boolean))];
+  if (!list.length || !env.DB) {
     return [];
   }
-  const bases = await searchedBases(env, me, teams);
-  if (!bases.length) {
+  const { results } = await env.DB.prepare(`SELECT repo, kind, slug FROM knowledge_bases
+    WHERE repo IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(list)).all();
+  const of = new Map((results || []).map((r) => [r.repo, { ...r, name: r.slug }]));
+  return list.map((r) => of.get(r)).filter(Boolean);
+}
+
+/**
+ * The concepts about `q` in knowledge bases `bases` (`[{ repo, kind, slug, name }]`, all of them
+ * readable by whoever asks: the caller decides), as `findKnowledge` answers them, and none of
+ * another knowledge base, whatever the index says.
+ */
+export async function searchBases(env, bases, q, { vector = null, limit = KB_RESULTS } = {}) {
+  const query = cleanQuery(q);
+  const words = terms(query);
+  if (!words.length || !env.DB || !(bases || []).length) {
     return [];
   }
   const repos = bases.map((b) => b.repo);
@@ -290,4 +348,19 @@ export async function findKnowledge(env, me, teams, q, { vector = null, limit = 
   return bestHits(rows.map((r) => conceptHit(r, base.get(r.repo), words, {
     all: byWords.has(keyOf(r)), about: topic.get(keyOf(r)) || 0,
   })), limit);
+}
+
+/**
+ * The concepts about `q` in the knowledge bases searched for `teams` (`searchedBases`), best
+ * first, at most `limit`: `[{ repo, kind, slug, name, path, type, title, description, score,
+ * matched, snippet }]`, `matched` saying why (`title`: the title or an alias, `tags`: the tags or
+ * the type, `description`, `text`: the body, `topic`: by meaning), `snippet` the markdown of the
+ * body around the first word (or its start, when it has no description), else null. `vector`:
+ * the query's (src/search.js `queryVector`), a promise.
+ */
+export async function findKnowledge(env, me, teams, q, { vector = null, limit = KB_RESULTS } = {}) {
+  if (!terms(cleanQuery(q)).length || !env.DB) {
+    return [];
+  }
+  return searchBases(env, await searchedBases(env, me, teams), q, { vector, limit });
 }

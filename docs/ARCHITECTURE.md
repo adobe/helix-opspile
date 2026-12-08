@@ -1597,8 +1597,8 @@ channels at once): on, every channel of the team that nobody switched has an age
 channels it gets later too. A new team starts with it on (the admin team's name for it in
 `changed_by`), and with the [agent tools](#agent-tools) `computer`, `extraction_rules`,
 `web_search`, `resolve`, `label` and `ask_bots` and
-the [global server](#global-mcp-servers) `github` on for the team (those marked
-`newTeams`; `fluffyjaws`, which acts as a person, is not); the teams from before that have them as they had them, and deleting a team
+the [global servers](#global-mcp-servers) `github` and `fluffyjaws` on for the team (those marked
+`newTeams`); the teams from before that have them as they had them, and deleting a team
 deletes them. A channel nobody switched has an agent when its team's default or
 `AGENT_CHANNELS`, the deployment's default, turns it on. Alert channels have no
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
@@ -1652,9 +1652,9 @@ keeps what is searched (`kb_concepts`, migration 0094, src/kbindex.js): a row pe
 pushed; the cron reads the knowledge bases not read yet in full (`knowledge_bases.search_commit`
 NULL: never, or a write's update failed; a new knowledge base has nothing to read), 30 a run,
 the teams' first, reading only the blobs whose hash is not the row's. Each concept also has a
-vector in `CONTENT` (`type: kb`, the knowledge base's `team` or `org` slug, `repo`, `path`), the
-mean of the embeddings of its names, type, tags, description and body in up to four pieces,
-made by the cron, 100 a run, for the rows whose blob changed since (`embedded` NULL); the
+vector in `CONTENT` (`type: kb`, the knowledge base's `team` or `org` slug, an end user's as
+`person`, `repo`, `path`), the mean of the embeddings of its names, type, tags, description and
+body in up to four pieces, made by the cron, 100 a run, for the rows whose blob changed since (`embedded` NULL); the
 threads' queries ask only for `type` `message` and `thread`. A query is embedded once for the
 threads and the concepts. A concept matches by its words (every word of the query in its title,
 aliases, type, tags, description or body: 0.4, plus up to 0.8 for the words in its title or
@@ -1667,6 +1667,23 @@ the first with a word (a long one from shortly before it, a code block from its 
 280 characters, a heading as bold text and images by their text, which the inbox renders as it
 renders messages (its links as text: the entry is the link). The MCP server's
 `search_threads` returns them as `knowledge`, and `get_knowledge` reads one.
+
+The agents search them the same way with `search_knowledge` (src/agent/kbsearch.js, `searchBases`
+in src/kbsearch.js): a question or a few words, in exactly the knowledge bases the agent may name
+(`accessibleRepos`: its team's, its customer's and every other team's; in an individual channel its
+end user's instead of the customer's, see "Individual channels"), or one of them (`repo`), never a
+GitHub repository. Its hits are the inbox's, by the ids git_read takes (`kb-team`, `kb-org`,
+`kb-person`, `kb-team-<slug>`) and whether the agent may write them, as text for the model and as
+`{ query, searched, hits }` for a codemode script. What the index answers of any other knowledge
+base is dropped, and the D1 rows are read for those knowledge bases only. An end user's vectors are
+under `person`, which the index keeps as a number (the people of messages), so no filter finds them
+by slug: the first 60 of their concepts are fetched by id (`getByIds`) and compared with the query
+in the Worker. A call costs one embedding of the query, a `CONTENT` query for the teams' knowledge
+bases and one for the customer's (768 queried dimensions each, about $0.000008), and four or five
+D1 reads (the agent's repositories, the knowledge bases, the concepts by their words, which reads
+every row of the knowledge bases searched: under 900 rows in December 2026, and the rows the
+vectors found): about $0.00002 in all. A concept written a moment ago is found by its words at
+once and by its meaning once the cron made its vector.
 
 The repositories are created through the Worker's Artifacts binding (one namespace per
 environment, `helix-opspile` and `helix-opspile-stage`) as soon as their org or team is
@@ -3235,23 +3252,48 @@ and 2026-12-01 (nothing delivered or metered yet) is pinned to its thread's arm 
 (`src/agent/arms.js`: kept in its storage, `arm:model`, and in D1, `agent_arms`), half on
 Sonnet 5.5 at AGENT_MODEL's inference profile (`global.` for `global.`, `us.` for `us.`), where
 AGENT_MODEL is an Opus model; threads that started before, or start after, stay on AGENT_MODEL.
-The pin is read before the agent's first request, so there is no switch at midnight, and the
-Sonnet threads stay on Sonnet after the window. The session keeps AGENT_MODEL; the request
+The pin is read before the agent's first request, so there was no switch at midnight, and the
+Sonnet threads stayed on Sonnet after the window, until the pins were released (`released`,
+below). The session keeps AGENT_MODEL; the request
 asks the arm's model as itself (its prices and limits), and pi-ai drops the other model's
-thinking from the history, which Bedrock would refuse. A model the account cannot use (a 403, a
+thinking from the history (below, "Changing AGENT_MODEL"). A model the account cannot use (a 403, a
 404, a 400 about the model) falls back to AGENT_MODEL for ten minutes, logged
 (`experiment: 'model unusable'`), and shows on the dashboard as the arm's second model. Outside
 the windows every thread is on `long` and AGENT_MODEL. What an agent in an arm uses is counted
 for COGS with the arm in the detail (below). Sonnet won (cost per accepted draft −55%, the
 acceptance the same), and AGENT_MODEL became Sonnet on 2026-12-01.
 
-**Changing AGENT_MODEL.** A session keeps the model it was started with: new threads get the new
-AGENT_MODEL, and the threads started before go on with theirs, so no thread changes model. For
-that the provider offers every Claude model pi-ai knows at AGENT_MODEL's inference profile
+**Opus again.** AGENT_MODEL went back to Opus 5.5 with the deploy after 2026-12-07, and the model
+experiment was released on 2026-12-08 (`released` in `src/experiments.js`): since then no arm
+changes a thread's model or tags its use, and every agent, the Sonnet threads included, runs Opus.
+The experiment's measure was too narrow: its cost per accepted draft was one team's, as the others
+send almost none of the agents' drafts (3 of 217 in three other teams), and about 80% of those
+drafts are withdrawn by the agent itself. What the agents do there is learn and tell, and at that
+Sonnet does much less with the same prompt (the traces in the memory, 2026-11-16 to 12-07): it
+reads the knowledge bases in 25–27% of its assigned turns against 64–80% for Opus (12–13% against
+53–55% of the turns on new messages), writes them in 2–13% against 33–53%, and calls code mode in
+5% of its tool calls against 41%, so the MCP servers, which only code mode reaches, were as good as
+off for it. A week's knowledge-base writes per turn fell from 0.97 to 0.14 as Sonnet took over.
+Opus costs twice as much per token, and the experiment found it 2.2 times as much per accepted
+draft; the experiments running beside the switch compare their arms at one model, from it on.
+
+**Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
+session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):
+the session still names its first model, which pi resolves before each request, and the provider
+sends the request to AGENT_MODEL instead (`armApi`), as itself (its prices and limits). pi-ai drops
+the other model's thinking from the history (Anthropic's API would drop it too: a model cannot read
+another's signed thinking), keeps its text and tool calls, and asks for adaptive thinking, which
+needs no thinking block before a tool call, so a switch half way through a tool round works; the
+first request after it writes the whole prompt to the cache again, as one after an idle hour does.
+Where AGENT_MODEL cannot be used (a 403, a 404, a 400 about the model), the request goes to the
+session's model for ten minutes, logged (`experiment: 'model unusable'`), and the thread's status
+and its tools' use name that model meanwhile (`threadModel`). So that the sessions' models
+resolve, the provider offers every Claude model pi-ai knows at AGENT_MODEL's inference profile
 (`offeredModels`, `src/agent/model.js`), not only AGENT_MODEL; a session naming a model it does not
-offer fails every request (no model). A change of inference profile (`us.` to `global.`) leaves
-the older sessions without their model. A thread pinned to an arm keeps the arm's model whatever
-AGENT_MODEL is later, and its tokens keep the arm's tag.
+offer fails every request (no model), so a change of inference profile (`us.` to `global.`) leaves
+the older sessions without theirs. Before Opus came back, a session went on with the model it was
+started with instead, so that no thread changed model: the threads started on Sonnet after
+2026-12-01, and the experiment's Sonnet arm, are the ones that changed model then.
 
 **Compaction.** pi compacts a transcript on its own only near the model's context window, which
 pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole history, and every turn
@@ -3546,6 +3588,7 @@ written by people outside its control.
 | `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
+| `search_knowledge` | the concepts of every knowledge base the agent may read (or one, `repo`) about a question or a few words, by meaning and by their words, best first, with repo, path, title, type, description and the passage that matched, for `git_read` (see "Search" under the knowledge bases); a codemode script gets them as `{ query, searched, hits }` |
 | `git_ls`, `git_read`, `git_grep`, `git_log` | the team's and the customer's knowledge base (`kb-team`, `kb-org`), every other team's (`kb-team-<slug>`), and the GitHub repositories listed for the team, the customer or everyone in `agent_repos` (to start: this repository) |
 | `kb_write` | create, replace or delete concepts in one commit, in the team's or the customer's knowledge base or that of a team the channel is shared with; the other teams' are read only |
 | `wakeup_after`, `wakeup_after_idle` | a thread's agent only: wakes it up once with a message it writes to itself, at a time (a duration or an ISO time) or once the thread has been quiet for a while (see "When it runs") |
@@ -3597,7 +3640,8 @@ it for one script), and an MCP call two without a word from its server (`CALL_TI
 the server sends about it gives it two minutes again, and a timer of its own ends it 280 s after
 it began (`MAX_CALL_MS`), whatever the server said, still inside the script's five (the SDK's
 `maxTotalTimeout` would look only when progress comes; docs/STATE-MACHINES.md, "MCP tool call").
-A global server's tools it names `slow` may go those 280 s without a word. A call that runs out of
+A global server's tools it names `slow` may go those 280 s without a word; a script that sets a
+`timeout_ms` of less ends them sooner, which is why FluffyJaws' guide says to set none. A call that runs out of
 time is cancelled at the server, and the script gets an error that says it was opspile that
 stopped waiting, so the agent does not tell people the server failed.
 
@@ -3668,7 +3712,8 @@ refresh tokens that expire unused (opspile's own after 30 days) stay alive. opsp
 Some servers are not a team's or a customer's but opspile's own, built in
 (`src/agent/globals.js`) and set up once: **`github`**, **`fluffyjaws`** and
 **`slack_channels`**. A
-new team starts with the first on; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only), for an ops team or for a single channel
+new team starts with the first two on (`newTeams`), and migration 0131 turned `fluffyjaws` on for
+every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only), for an ops team or for a single channel
 (`mcp_global_switches`; a channel's switch wins over its team's, and a channel without one
 follows its team). An agent gets those on for its thread's team or channel, next to the team's
 and the customer's, as `mcp__github`, `mcp__fluffyjaws`, `mcp__slack_channels`
@@ -3729,9 +3774,19 @@ GitHub code and support tickets, and a chat. Agents get every tool but
 `content_compass_recommend`, which saves a conversation there. Its chat and investigation
 (`fluffyjaws_chat`, `fluffyjaws_investigation`) are FluffyJaws' own agent, which searches and
 answers itself in one to four minutes and may say nothing meanwhile: they are its `slow` tools,
-given 280 s ("Code mode and MCP servers", above). Its `guide` tells the agents their arguments
-(`query` for the chat, `searchQueries` for the searches, a FluffyPack for `search_fluffypack`)
-and to call the chat alone in a script. FluffyJaws takes an access token
+given 280 s ("Code mode and MCP servers", above). Its `guide` tells the agents the arguments of
+the tools they use most (`{ searchQueries: [...] }` for the searches, one to three; `{ incidentId }`
+for a Dynamics case; `{ query }` for the chat, `{ problemStatement }` for the investigation), and
+to call the chat alone in a script, last, with no `timeout_ms` of its own: code mode's prompt
+shows one of a minute, and agents that copied it cut the chat off. Its calls are `repair`ed
+before they are checked (`src/agent/mcprepair.js`, the tools' `prepareArguments` in
+`src/agent/mcp.js`): before that, about half the scripts that called FluffyJaws failed, most on
+a wrong argument and written again. A required property that is missing takes one the schema
+does not declare, by a name like it, else the one text given (`fluffyjaws_chat({ message })`,
+`slack_search({ query })`, `dynamics_ticket_search({ query })`); a list keeps its first
+`maxItems` without blank items (five `searchQueries` where three go); a call that still lacks
+one is refused with what the tool takes and how to call it. The Worker's log says which repairs
+were made (`mcp: 'arguments repaired'`, the names, never the values). FluffyJaws takes an access token
 of its own Okta authorization server (`FLUFFYJAWS_ISSUER`) as `Authorization: Bearer`, and only
 one with five minutes left (`src/agent/fluffyjaws.js`). The transport gets it from an auth
 provider before each request, and another one when FluffyJaws answers 401. Two credentials,
@@ -3749,7 +3804,9 @@ the service app winning where both are set up:
   `TOKEN_KEY`; who signed in (the ID token's email and name, read without checking its signature:
   it came straight from Okta's token endpoint) and who connected it are plain columns, and the
   editor shows them to everyone, since **every agent where it is on acts as that person** at
-  FluffyJaws and sees what they see. That is why it is off for new teams. A token with less than
+  FluffyJaws and sees what they see. It is on for every team nonetheless (the admin team's
+  decision, migration 0131): what it returns is about every customer anyway, and the agents are
+  told never to quote another customer's into a thread (below). A token with less than
   seven minutes left is refreshed, one refresh at a time across every agent, as the agents' OAuth
   servers do (a 30-second lease, `refresh_lock`; Okta may rotate refresh tokens): a refresh
   writes only over the grant it started from, and one that lost revokes what it got. A grant Okta
@@ -3915,9 +3972,11 @@ one. It hears it 30 seconds later, after the inbox's Undo has run out, and not a
 draft came back (the same text saved again by a person; src/agent/discard.js). Drafts a person saved last, drafts a reply used up, and drafts the agent discarded itself are not told.
 
 **The model.** Claude Opus 5.5 on Amazon Bedrock (the inference profile
-`us.anthropic.claude-opus-5-5` in `us-east-2`), through Cloudflare AI Gateway: Bedrock's
-`bedrock-runtime` endpoint speaks the Anthropic Messages API at `/anthropic`, AI Gateway
-passes it through, and the Bedrock API key goes in `Authorization: Bearer`. (`bedrock-mantle`
+`us.anthropic.claude-opus-5-5` in `us-east-2`; Sonnet 5.5, `us.anthropic.claude-sonnet-5-5`, for
+the threads started from 2026-12-01 until Opus came back, "Opus again" above), through
+Cloudflare AI Gateway: Bedrock's `bedrock-runtime` endpoint speaks the Anthropic Messages API at
+`/anthropic`, AI Gateway passes it through, and the Bedrock API key goes in
+`Authorization: Bearer`. (`bedrock-mantle`
 speaks it too, but serves only older Claude models in that region.) The gateway meters every
 request but keeps **no logs**: prompts carry customer messages, so request logging is off
 (turn it off on any new gateway too).
@@ -4678,7 +4737,8 @@ compares the arms however the threads fell between them. The model experiment by
 Bedrock cost per accepted draft: the agents' drafts are counted by the arm their thread is
 pinned to (`agent_arms`), those started in the period, with what became of them whenever it did,
 so a draft written by Sonnet and sent the day after the period still counts for Sonnet; a pinned
-thread's tokens carry its arm whenever they are used. The cost is
+thread's tokens carry its arm whenever they are used, until the experiment is released
+(`released`), after which neither its drafts nor its tokens count for an arm. The cost is
 all of the arm's model use, drafts or not, so a model that drafts less or worse pays for it. With
 a few dozen accepted drafts a week, each arm's count carries its 95% interval (`margin`,
 1.96/√n). The playbooks experiment by the arm's Bedrock cost per reply (`perReply`: per accepted
@@ -4757,8 +4817,7 @@ on any of them leaves the person out.
 **Profile cards.** Hovering over (focusing, or tapping) a name or avatar in the inbox shows
 what opspile knows about the person: name, picture, platform account, job title and company
 (Slack profile title, Graph `jobTitle` and `companyName`, cached with the identity), mail
-domain (and to an internal viewer the whole mail address, below), ops teams, the channel's org, and
-above all who they are to us:
+domain, ops teams, the channel's org, and above all who they are to us:
 
 - **Adobe**: staff (a person marked staff, or a mail domain in `STAFF_DOMAINS`); a bot an
   admin said is Adobe's is staff too, but its card still says **Bot**;
@@ -4772,12 +4831,10 @@ above all who they are to us:
 - **Bot**.
 
 The cards travel with the inbox and thread payloads (`profiles`, keyed by
-`messages.author_key`), so a hover costs no request. A card has the mail domain; for an internal
-viewer (src/shares.js `isInternal`: on an ops team, or Adobe's staff) it has the whole mail
-address too (`email`: the person's, else the account's), which the card shows as a `mailto:`
-link with a button that copies it, as staff need it to give someone access to a site. Anyone else
-signed in to the inbox gets no address, and nothing outside it gets one from the cards: the
-portal is another Worker, and the thread agents and the MCP tools return no card.
+`messages.author_key`), so a hover costs no request. The list's cards have the mail domain
+only; a thread's (`/api/thread`), for a staff viewer, a person's full mail address too (`email`),
+shown on the card with a copy button (handy when a customer asks for access to a site). A card
+keeps the address it learnt when the list draws it again.
 
 **Partner domains.** Which mail domains are a partner's is one list, `partnerDomains` in
 src/partners.js, that everything which tells people apart asks (the cards, mentions, a customer's

@@ -702,7 +702,12 @@ is rate limiting the inbox, and counts down to when to try again, its Try again 
 `{ text, from, base }`). Only a box that holds the draft unchanged follows it. A part of the
 draft taken in (Edit selection, Add selection to reply) is the draft diverged, cut down to that
 part: it names the version, so a reply with it uses the draft up, as a part sent from the line
-does.
+does. A box with text of its own (own, diverged) is kept in localStorage, per person and inbox
+entry (`opspile.composers.<person>`, `saveComposers`), a moment after each change and when the
+page is hidden or left, and put back by the next page (`restoreComposers`); a box that holds the
+draft unchanged or is empty leaves the store. A tab writes only the boxes it changed, and reads
+the store once, as it loads: the last tab to change a thread's box wins. Kept for a week; not
+while viewing as somebody else, nor the new thread's composer.
 
 **Draft line.** closed → open → closed (`draftOpen`, `ui/inbox.js`): **View draft**, a click, shows
 all of the draft on its line, rendered; a mouse resting on the line for `HOVER_DELAY_MS` opens it
@@ -1135,7 +1140,8 @@ it ends with the knowledge base's entries. A row open for three hours ends as `t
 the agent still does. A dream's session writes kb-org only: its pin refuses any other kb_write
 before it runs, and kb_write asks `pinOf`, which says kb-org for a dream's session. A dream started
 before the package (`dream-session:<id>`, `dream-of:<session>` and `seed-pin:<session>` in the
-agent's storage) is recorded in the doc when it is asked about again. Modelled in
+agent's storage) is recorded in the doc when it is asked about again, and its `dream-session:<id>`
+deleted then, so later asks record nothing. Modelled in
 [DreamStart](models/DreamStart.tla).
 
 **Agent experiment arm.** before → in an arm → after (`src/experiments.js`). Not stored: worked
@@ -1145,11 +1151,13 @@ in the wrong arm. The tokens metered first after the window opens or closes may 
 just before it, counted with the arm of the moment. That is the cache experiment's.
 
 **Model experiment pin.** undecided → pinned to an arm, or to none (`arm:model` in the agent's
-storage, `src/agent/arms.js`), for good. Decided once, when Pi first opens: an agent with nothing
-delivered or metered (`mark`, `cogs:usage`) inside the window gets its thread's arm, any other
-none. Kept in storage first, then written to D1 (`agent_arms`), then marked `recorded`: a failed
-write is tried again at the next open, and the pin is never decided twice, so a thread never
-changes model. A draft counts for the arm of its thread's pin.
+storage, `src/agent/arms.js`), for good, in effect until the experiment is released. Decided once,
+when Pi first opens: an agent with nothing delivered or metered (`mark`, `cogs:usage`) inside the
+window gets its thread's arm, any other none. Kept in storage first, then written to D1 (`agent_arms`), then marked `recorded`: a failed
+write is tried again at the next open, and the pin is never decided twice, so no thread changed
+model at the window's edges. A draft counts for the arm of its thread's pin. Since the experiment
+was released (`released`, 2026-12-08) a pin is still kept, but changes no model and tags nothing,
+and the drafts since count for no arm: every request asks AGENT_MODEL (`askedModel`).
 
 **Playbooks told.** not told → told at a version (`playbooks:told` in the agent's storage, by
 `<repo>:<path>`, the hash it was told; `src/agent/playbooks.js`, the playbooks experiment's `clef`
@@ -1177,10 +1185,12 @@ restart half way loses that stretch's compaction, until the next turn's end. The
 of the code before (no `due`) fire as one of these. Modelled in
 [IdleCompact](models/IdleCompact.tla).
 
-**Arm model unusable.** usable → unusable for ten minutes → usable (`unusable` in
-`src/agent/model.js`, per isolate). A request the arm's model refuses before any answer (`unusableModel`)
-goes to AGENT_MODEL instead, and the arm's model is not asked again until the time is up. Not
-stored, so a new isolate asks again; other failures are the request's, retried as any.
+**Asked model unusable.** usable → unusable for ten minutes → usable (`unusable` in
+`src/agent/model.js`, per isolate). A request the model asked instead of the session's (an arm's,
+or AGENT_MODEL for a session started on another model; `askedModel`) refuses before any answer
+(`unusableModel`) goes to the session's model instead, and the asked model is not asked again
+until the time is up; meanwhile `threadModel` names the session's. Not stored, so a new isolate
+asks again; other failures are the request's, retried as any.
 
 **MCP tool catalog.** unknown → checked → stale or error (`src/agent/mcp.js`). A failed check keeps
 the servers the agent had. A change of configuration, or an hour, asks again.
@@ -1189,7 +1199,8 @@ the servers the agent had. A change of configuration, or an hour, asks again.
 `src/agent/mcpclient.js`; not stored). The call carries a progress token: each progress
 notification gives it `timeoutMs` again (120 s, `CALL_TIMEOUT_MS`; a global server's `slow` tools
 the whole 280 s), and a timer of its own ends it 280 s after it began (`MAX_CALL_MS`), whatever the
-server said, before the codemode script's five minutes do. Every end but an answer cancels it at
+server said, before the codemode script's five minutes do (a script's own `timeout_ms` may end it
+sooner: an abort, as any end of the script). Every end but an answer cancels it at
 the server (`notifications/cancelled`). The SDK's `maxTotalTimeout` is not used: it is checked only
 when progress comes, and then fails the call without telling the server. An answer after the end is
 dropped. Modelled in [McpCall.tla](models/McpCall.tla).

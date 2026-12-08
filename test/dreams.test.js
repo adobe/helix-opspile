@@ -213,6 +213,7 @@ async function kbAgent(name = 'kb:helix:acme-1', { env = ENV } = {}) {
         put: async (k, v) => {
           kept.set(k, v);
         },
+        delete: async (k) => kept.delete(k),
       },
     },
     syncTools: async () => {},
@@ -383,7 +384,19 @@ describe('a knowledge-base agent dreaming', () => {
     agent.faux.setResponses([fauxAssistantMessage('Merged the purge pages.')]);
     const c = await pi.conversation(Number(session), ctx);
     await (await c.submit({ type: 'input', content: dreamPrompt('2026-11-24'), requestId: 'dream:9' }, ctx)).wait(ctx);
+    let commits = 0;
+    const commit = pi.commit.bind(pi);
+    pi.commit = (...args) => {
+      commits += 1;
+      return commit(...args);
+    };
     assert.deepEqual(await dreamState(agent, { id: 9 }), { state: 'settled', status: 'done', note: 'Merged the purge pages.' });
+    // Recorded once: its pointer is gone, and asked again it reads, and records nothing.
+    assert.equal(agent.kept.get('dream-session:9'), undefined);
+    assert.equal(agent.kept.get(`dream-of:${session}`), '9');
+    const before = commits;
+    assert.equal((await dreamState(agent, { id: 9 })).state, 'settled');
+    assert.equal(commits - before, 1);
     assert.deepEqual(await dream(agent, { id: 9 }), { ok: true, accepted: false });
     assert.equal(agent.submitted.length, 0);
     assert.equal(await dreamOf(agent, session), '9');

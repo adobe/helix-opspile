@@ -8,7 +8,9 @@
    start's), and one may die half way (the agent's object restarts), to be asked again later. Each
    ask, a caller c:
      Known     `known`: the session the code before kept (`dream-session:<id>`, Legacy), recorded
-               in pi's doc (`record`, one commit: nothing when it is there)
+               in pi's doc (`record`, one commit: nothing when it is there), then its pointer
+               deleted. One step here: once the doc has it, an ask with the pointer and one
+               without it do the same, and a restart between them records it again, as nothing
      Snap      `start`: the doc's record of the dream, read outside a commit
      Create    none there: `sessions.create({ init })`, one commit that makes the session and, in
                `init`, records it; another's record there fails the commit, and the ask reads the
@@ -29,7 +31,7 @@
 
    Code (compared with this model; `npm run models -- --stamp DreamStart` after comparing):
      src/agent/dream.js dreamsOf faa119fa
-     src/agent/dream.js known 328b3eba
+     src/agent/dream.js known 2da0b836
      src/agent/dream.js dream 9a55794a
 *)
 EXTENDS Naturals

@@ -936,6 +936,13 @@ describe('cogs: report', () => {
     // A period before the window has none of its drafts.
     r = await cogsReport(env, url('from=2026-11-01&to=2026-11-02'), { now: NOW });
     assert.equal(r.experiments.find((e) => e.id === 'model'), undefined);
+    // Nor one after it was released: a pinned thread runs AGENT_MODEL since, untagged.
+    const since = new Date(Date.parse(MODEL.released) + 3600000).toISOString();
+    ev(sonnet[0], since, 'saved', { by: AGENT });
+    ev(sonnet[0], since, 'sent', { changed: 0 });
+    const day = since.slice(0, 10);
+    r = await cogsReport(env, url(`from=${day}&to=${day}`), { now: Date.parse(since) + 86400000 });
+    assert.equal(r.experiments.find((e) => e.id === 'model'), undefined);
   });
 
   it('sets the playbooks experiment\'s arms side by side, per reply', async () => {

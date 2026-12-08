@@ -12,6 +12,24 @@
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/**
+ * The threads' reply boxes, by inbox entry: `{ text, from, base }` (boxState). Every change of one
+ * is kept in localStorage a moment later (`keepComposer`), so that what was typed and not sent
+ * outlives the page. The text of a box changed in place goes through `keepComposer` too.
+ */
+class Composers extends Map {
+  set(key, c) {
+    super.set(key, c);
+    keepComposer(key);
+    return this;
+  }
+
+  delete(key) {
+    const had = super.delete(key);
+    keepComposer(key);
+    return had;
+  }
+}
 const state = {
   me: null, team: null, data: null, open: null, compose: null, awaiting: null, sockets: [], live: 0,
   sel: { type: new Set(['conversation']) },
@@ -22,7 +40,7 @@ const state = {
   list: newList(),
   // The simple personal view's customer column: the places it holds while you read (columnPlace).
   column: null,
-  cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, composers: new Map(), attachments: new Map(), filtering: false,
+  cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, composers: new Composers(), attachments: new Map(), filtering: false,
   // The thread agents' latest turns, by inbox entry: { turn, latest, timer }.
   agents: new Map(),
   // Search (GET /api/search): the query, its words, the answer, and which request is current;
@@ -260,9 +278,13 @@ function avatar(name, url, cls = '', { key = null, tab = false } = {}) {
 // ---------------------------------------------------------------- profile cards
 // Cards come with the inbox and thread payloads (`profiles`, keyed by platform account), so
 // hovering costs no request. People without one (no account in D1) get a card from what the
-// message says about them.
+// message says about them. A thread's cards have a person's full mail address for staff
+// (`email`, src/profiles.js), the list's only the domain: a card keeps the address it learnt.
 function mergeProfiles(cards) {
-  for (const [k, v] of Object.entries(cards || {})) state.profiles.set(k, v);
+  for (const [k, v] of Object.entries(cards || {})) {
+    const was = state.profiles.get(k);
+    state.profiles.set(k, was?.email && !v.email && was.domain === v.domain ? { ...v, email: was.email } : v);
+  }
 }
 function profileKey(key, { name, staff, kind, domain, avatar: url, platform: source } = {}) {
   const k = key || `local:${kind || 'person'}:${staff ? 1 : 0}:${domain || ''}:${name}`;
@@ -384,44 +406,6 @@ function cardPerson(person) {
  */
 const CARD_WAIT = '<div class="ps-part ps-wait" aria-hidden="true"><span class="ps-w-act"></span><span></span><span></span></div>';
 
-/** What the card's button that copies a mail address says. */
-const COPY_MAIL = 'Copy the mail address';
-/**
- * The card's mail, with its domain's icon: for Adobe's people the whole address, which only they
- * get (`email`, src/profiles.js), as a link that writes to it and a button that copies it
- * (copyMail); for anyone else the mail domain.
- */
-function cardMail(p) {
-  const at = typeof p.email === 'string' ? p.email.lastIndexOf('@') : -1;
-  const email = at > 0 ? p.email : null;
-  const domain = email ? email.slice(at + 1).toLowerCase() : p.domain;
-  if (!domain) return '';
-  if (!email) return `${favImg(domain)}${esc(domain)}`;
-  const href = `mailto:${email.split('@').map(encodeURIComponent).join('@')}`;
-  return `${favImg(domain)}<a class="mail" href="${esc(href)}" title="Write to ${esc(email)}">${esc(email)}</a><button type="button" class="copy-mail" data-copy-mail="${esc(email)}" aria-label="${COPY_MAIL}" title="${COPY_MAIL}">${wf('copy')}</button>`;
-}
-/**
- * Copies the card's mail address (button `button`, `data-copy-mail`), and says so on the button for
- * a moment (`.done`: its icon a checkmark); so too when the browser refuses.
- */
-async function copyMail(button) {
-  let said = 'Copied';
-  try {
-    await navigator.clipboard.writeText(button.dataset.copyMail);
-  } catch {
-    said = 'The browser did not let the page write to the clipboard';
-  }
-  button.classList.toggle('done', said === 'Copied');
-  button.setAttribute('aria-label', said);
-  button.title = said;
-  clearTimeout(button.saidTimer);
-  button.saidTimer = setTimeout(() => {
-    button.classList.remove('done');
-    button.setAttribute('aria-label', COPY_MAIL);
-    button.title = COPY_MAIL;
-  }, 1500);
-}
-
 function cardHtml(p, ctx, found, key = null) {
   // An Adobe person as their team's overview shows them: the best of their accounts' name,
   // picture and title, their teams with their role, once the knowledge bases' answer is here.
@@ -436,8 +420,8 @@ function cardHtml(p, ctx, found, key = null) {
   const where = PLATFORM[p.platform] ? `${PLATFORM[p.platform]} account` : '';
   const rows = [];
   const ico = (d) => favImg(d);
-  const mail = cardMail(p);
-  if (mail) rows.push(['Mail', mail]);
+  if (p.email) rows.push(['Mail', `${ico(p.domain)}<a href="mailto:${esc(p.email)}">${esc(p.email)}</a><button type="button" class="pc-copy" data-copy-mail="${esc(p.email)}" title="Copy the mail address">Copy</button>`]);
+  else if (p.domain) rows.push(['Mail', `${ico(p.domain)}${esc(p.domain)}`]);
   if (person?.teams.length) {
     const team = (t) => `<a href="/inbox/admin?${new URLSearchParams({ tab: 'teams', team: t.slug })}" title="Open in Teams">${esc(t.name)}</a>${t.role === 'manager' ? ' <span class="tag">Manager</span>' : ''}`;
     rows.push(['Ops teams', `<span class="teams">${person.teams.map(team).join(', ')}</span>`]);
@@ -609,6 +593,20 @@ function orgCardHtml(org, local, found, ctx = {}, open = null) {
     ${orgCardOverview(name, found)}
     <div class="oc-acts"><a class="oc-act primary" href="${esc(orgHref(org))}">Open profile</a><button type="button" class="oc-act" data-org-only="${only ? '' : esc(org)}">${only ? 'All customers' : `Only ${esc(name)}`}</button></div>`;
 }
+/**
+ * Copies the person card's mail address (`button`'s), and says so on the button for a moment;
+ * so too when the browser refuses. The card stays open.
+ */
+async function copyMail(button) {
+  let said = 'Copied ✓';
+  try {
+    await navigator.clipboard.writeText(button.dataset.copyMail);
+  } catch {
+    said = 'Could not copy';
+  }
+  button.textContent = said;
+  setTimeout(() => { if (button.isConnected) button.textContent = 'Copy'; }, 1500);
+}
 /** Picks only `org` in the filters, or (empty) all customers again. */
 function onlyOrg(org) {
   hideCard();
@@ -774,16 +772,16 @@ function wireCards() {
       askAbout(ctx.thread, state.profiles.get(card.target.dataset.p)?.name);
       return;
     }
-    const copy = e.target.closest('#pcard [data-copy-mail]');
-    if (copy) {
-      e.preventDefault();
-      copyMail(copy);
-      return;
-    }
     const only = e.target.closest('#pcard [data-org-only]');
     if (only) {
       e.preventDefault();
       onlyOrg(only.dataset.orgOnly);
+      return;
+    }
+    const mail = e.target.closest('#pcard [data-copy-mail]');
+    if (mail) {
+      e.preventDefault();
+      copyMail(mail);
       return;
     }
     const t = e.target.closest(CARD_ON);
@@ -6134,7 +6132,7 @@ async function openThread(key, { live = false, cached = false } = {}) {
     box.oninput = () => {
       // Saving, loading or discarding replaces the thread's composer state: update the current one.
       const now = state.composers.get(key);
-      if (now) now.text = box.value; else state.composers.set(key, { text: box.value, from: '', base: null });
+      if (now) { now.text = box.value; keepComposer(key); } else state.composers.set(key, { text: box.value, from: '', base: null });
       grow(); suggest(key); renderDraftBar(key); tellTyping(key, box.value);
     };
     box.onclick = () => suggest(key);
@@ -6557,7 +6555,8 @@ function wireHoldMenu(key, thread) {
 // gives the box back as it was when the pointer or focus leaves. Clicking the line (tapping
 // it, on touch) takes the draft into the box to edit, after anything you had typed there. The
 // line also sends the draft as it is: as you, or as the opspile app where the channel lets it
-// post. Each thread remembers what you typed in it and did not save (in this tab only). A box
+// post. Each thread remembers what you typed in it and did not save, in this browser
+// (`saveComposers`), until it is sent or emptied. A box
 // that took the draft in (`base`, its version) and still holds it unchanged follows it as
 // colleagues change or discard it.
 /**
@@ -7397,6 +7396,7 @@ async function discardDraft(key) {
     if (state.open === key && $('reply')) { $('reply').value = ''; $('reply').dispatchEvent(new Event('input')); }
   } else if (c) {
     c.base = null;
+    keepComposer(key);
   }
   setCachedDraft(key, null);
   toast('Draft discarded.', {
@@ -8617,6 +8617,79 @@ window.addEventListener('beforeunload', (e) => {
   e.returnValue = '';
 });
 
+// ---------------------------------------------------------------- reply boxes kept
+// What was typed in a thread's reply box and not sent is kept in localStorage too (per person,
+// by inbox entry: `opspile.composers.<person>`), so that a reload, a closed tab or a crash does
+// not lose it: the next page puts it back in the box (`restoreComposers`). Only a box's own text
+// is kept (boxState `own` or `diverged`), with the @-mentions picked in it; one that holds the
+// draft unchanged has it from the draft, and an empty one (sent, discarded, cleared) leaves the
+// store. Each tab writes only the boxes it changed, so tabs do not undo each other's. Kept for a
+// week; not while viewing as somebody else, nor the new thread's composer.
+const COMPOSER_STORE = 'opspile.composers';
+const COMPOSER_KEEP_MS = 7 * 24 * 3600 * 1000;
+const COMPOSER_SAVE_MS = 300;
+const composerStoreKey = () => (state.me && !state.as ? `${COMPOSER_STORE}.${state.me.id}` : null);
+const composersChanged = new Set();
+let composersTimer = null;
+const freshComposer = (o, now) => Boolean(o) && now - o.at < COMPOSER_KEEP_MS;
+
+function storedComposers() {
+  try { return JSON.parse(localStorage.getItem(composerStoreKey()) || '{}') || {}; } catch { return {}; }
+}
+
+/** Thread `key`'s reply box changed: it is written to the store a moment later. */
+function keepComposer(key) {
+  if (key === 'new' || key === 'started') return; // NEW, STARTED: the new thread's composer
+  composersChanged.add(key);
+  clearTimeout(composersTimer);
+  composersTimer = setTimeout(saveComposers, COMPOSER_SAVE_MS);
+}
+
+/** What of thread `key`'s reply box is kept, or null when nothing is. */
+function keptComposer(key) {
+  const c = state.composers.get(key);
+  const how = boxState(c);
+  if (how !== 'own' && how !== 'diverged') return null;
+  const picked = [...(mention.picked.get(key)?.values() || [])].filter((m) => c.text.includes(`@${m.name}`));
+  return { text: c.text, from: c.from || '', base: c.base || null, mentions: picked, at: Date.now() };
+}
+
+/** Writes the reply boxes this page changed to the store, leaving the others alone. */
+function saveComposers() {
+  clearTimeout(composersTimer);
+  composersTimer = null;
+  const name = composerStoreKey();
+  if (!name || !composersChanged.size) return;
+  const stored = storedComposers();
+  for (const key of composersChanged) {
+    const kept = keptComposer(key);
+    if (kept) stored[key] = kept; else delete stored[key];
+  }
+  composersChanged.clear();
+  const now = Date.now();
+  for (const [key, o] of Object.entries(stored)) if (!freshComposer(o, now)) delete stored[key];
+  try {
+    if (Object.keys(stored).length) localStorage.setItem(name, JSON.stringify(stored));
+    else localStorage.removeItem(name);
+  } catch { /* storage is off, or full: the text lives in this page only */ }
+}
+
+/** Puts back in their boxes what a page left typed and not sent, once signed in. */
+function restoreComposers() {
+  if (!composerStoreKey()) return;
+  const now = Date.now();
+  for (const [key, o] of Object.entries(storedComposers())) {
+    if (state.composers.has(key) || !freshComposer(o, now) || typeof o.text !== 'string' || !o.text.trim()) continue;
+    Map.prototype.set.call(state.composers, key, { text: o.text, from: o.from || '', base: o.base || null });
+    pickMentions(key, Array.isArray(o.mentions) ? o.mentions : []);
+  }
+}
+
+// Leaving the page, or putting it in the background, writes what is still waiting for its
+// moment (`visibilitychange` bubbles from the document to the window).
+window.addEventListener('pagehide', saveComposers);
+window.addEventListener('visibilitychange', () => { if (document.hidden) saveComposers(); });
+
 const appKeys = new Map();
 
 /**
@@ -9836,6 +9909,10 @@ function pickMention(key, i) {
   closeMentions();
   if (box.classList.contains('editbox') && state.editing) {
     Object.assign(state.editing, { text: box.value, caret: at });
+  } else if (box.id === 'reply' && state.composers.get(key)) {
+    // Set without an input event: the thread's box is told, and kept, here.
+    state.composers.get(key).text = box.value;
+    keepComposer(key);
   }
   box.style.height = 'auto';
   box.style.height = `${Math.min(box.classList.contains('editbox') ? 320 : 180, box.scrollHeight)}px`;
@@ -12908,6 +12985,8 @@ async function start() {
   syncReading();
   // Replies a page left behind, still on their way or not back yet (saveSending).
   restoreSending();
+  // What a page left typed in reply boxes and not sent (saveComposers).
+  restoreComposers();
   await loadWho();
   toUrl(false);
   $('filters').onclick = (e) => {

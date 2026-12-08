@@ -33,11 +33,9 @@ export { partnerOf };
  * has that customer as `customer` (`{ org, name }`): in a public channel, where people of many
  * orgs post, the card names whose they are, and calls the others the community.
  *
- * A card has the mail domain. Only an internal viewer's (src/shares.js `isInternal`, which the
- * inbox and thread payloads ask) has the full address too (`email`): the person's, else their
- * account's, which the inbox's card shows. Nobody else gets one, and nothing passes a card on:
- * not the portal (another Worker), not the thread agents, not the MCP tools (src/mcp-tools.js
- * reads the thread payload, and returns no card of it).
+ * The card gets the mail domain; its full mail address (`email`) only with `emails`, which
+ * /api/thread asks for a staff viewer: a thread's cards, never the inbox list's, which every row
+ * of a page carries.
  */
 
 const domainOf = (email) => (email && email.includes('@') ? email.split('@').pop().toLowerCase() : null);
@@ -60,16 +58,10 @@ const splitKey = (key) => {
 
 /**
  * Cards for the given identity keys: `{ [key]: { name, avatar, platform, kind, title,
- * company, domain, relation, partner, customer, teams } }`, and with `email` (an internal
- * viewer's, never anyone else's) `email` too: the person's mail address, else the account's,
- * null where neither is known. Unknown keys are left out.
- *
- * @param {object} env bindings
- * @param {string[]} keys identity keys
- * @param {Promise<Map>|Map} [lookup] the partner domains, where the caller has them
- * @param {{ email?: boolean }} [options] whether the cards carry the full address
+ * company, domain, relation, partner, customer, teams } }`, and `email` for a person with
+ * `emails`. Unknown keys are left out.
  */
-export async function profiles(env, keys, lookup = null, { email = false } = {}) {
+export async function profiles(env, keys, lookup = null, { emails = false } = {}) {
   const wanted = [...new Set((keys || []).filter(Boolean))];
   if (!wanted.length) {
     return {};
@@ -84,8 +76,7 @@ export async function profiles(env, keys, lookup = null, { email = false } = {})
         FROM team_members m JOIN teams t ON t.slug = m.team GROUP BY m.person)
     SELECT i.source, i.tenant, i.user_id, i.kind, COALESCE(i.display_name, p.name, i.name) AS name,
       COALESCE(i.display_avatar, i.avatar) AS avatar,
-      i.email, COALESCE(p.email, i.email) AS mail, i.title, i.company,
-      COALESCE(m.teams, '[]') AS teams,
+      i.email, i.title, i.company, COALESCE(m.teams, '[]') AS teams,
       MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff
     FROM k JOIN identities i ON i.source = k.s AND i.tenant = k.t AND i.user_id = k.u
     LEFT JOIN people p ON p.id = i.person LEFT JOIN memberships m ON m.person = i.person`)
@@ -109,11 +100,11 @@ export async function profiles(env, keys, lookup = null, { email = false } = {})
       title: r.title || null,
       company: r.company || null,
       domain,
+      ...(emails && domain && r.kind !== 'bot' ? { email: r.email } : {}),
       relation,
       partner: partner ? partner.name : null,
       customer: customer ? { org: customer.org, name: customer.name } : null,
       teams: JSON.parse(r.teams),
-      ...(email ? { email: r.mail || null } : {}),
     }];
   }));
 }
@@ -176,8 +167,7 @@ export function mentionCandidates(texts) {
  * up among the platform accounts of the thread's workspace (Slack) or tenant (Teams, Discord)
  * and among people, and among those the thread's messages mention (D1's `mentions`). A name
  * that stands for people of different kinds is left out of `kinds`, one that stands for more
- * than one person out of `keys`, as is everything else unknown. Emails stay here: no address
- * goes out of it.
+ * than one person out of `keys`, as is everything else unknown. Emails stay here.
  *
  * @param {object} env bindings
  * @param {{ source: string, tenant: string, threads: string[] }} where the thread

@@ -681,12 +681,11 @@ function faceOf(p) {
 }
 
 /**
- * Profile cards for these identity keys, as src/profiles.js builds them from D1: with the full
- * mail address for an internal viewer (`isInternal`), as src/api.js asks them.
+ * Profile cards for these identity keys, as src/profiles.js builds them from D1; with `emails`,
+ * as /api/thread asks for staff, a person's full mail address too.
  */
-function profiles(keys) {
+function profiles(keys, { emails = false } = {}) {
   const out = {};
-  const mail = isInternal(adminApi.env, store.me);
   for (const k of new Set(keys.filter(Boolean))) {
     const [source, , who] = k.split(':');
     const p = [...store.people.values()].find((x) => x.key === who);
@@ -704,11 +703,11 @@ function profiles(keys) {
       title: p.title || null,
       company: p.company || null,
       domain,
+      ...(emails ? { email: p.email } : {}),
       relation,
       partner: partner ? partner.name : null,
       customer,
       teams: store.teams.filter((t) => t.members.includes(p.id)).map((t) => t.name),
-      ...(mail ? { email: p.email || null } : {}),
     } : {
       name: 'Alertmanager', avatar: null, platform: source, kind: 'bot', relation: 'bot', teams: [],
     };
@@ -1567,7 +1566,7 @@ function thread(asked) {
       ...messages.map((m) => m.authorKey),
       ...links.map((l) => l.authorKey),
       ...Object.values(mentionKeys),
-    ]),
+    ], { emails: true }),
     // As src/profiles.js's mentionedPeople: who the people the messages mention are, people and
     // the platform's accounts (a channel member who never posted) alike, and their accounts.
     mentioned: Object.fromEntries(named

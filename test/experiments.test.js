@@ -16,14 +16,19 @@ import {
   armModel, armOf, armTags, assignedArm, CACHE, cacheRetention, MODEL, running, tagOf, tagsOf,
   untagged,
 } from '../src/experiments.js';
-import { ARM_KEY, pinnedArm, threadModel } from '../src/agent/arms.js';
+import {
+  ARM_KEY, askedModel, pinnedArm, threadModel,
+} from '../src/agent/arms.js';
 import { d1 } from './d1.js';
-import { armApi, fallbackStream, resetUnusable } from '../src/agent/model.js';
+import {
+  agentModel, agentProvider, armApi, fallbackStream, resetUnusable,
+} from '../src/agent/model.js';
 
 // Made-up thread keys only.
 const names = Array.from({ length: 2000 }, (_, i) => `slack:T0000:C${1000 + i}:${1700000000 + i * 37}.000100`);
 const DURING = Date.parse('2026-11-10T12:00:00Z');
 const MODEL_DURING = Date.parse('2026-11-20T12:00:00Z');
+const RELEASED = Date.parse(MODEL.released);
 const ENV = { AGENT_MODEL: 'us.anthropic.claude-opus-5-5' };
 
 describe('experiments', () => {
@@ -83,17 +88,31 @@ describe('experiments', () => {
     assert.ok(Math.abs(counts.opus - counts.sonnet) < 200, JSON.stringify(counts));
   });
 
-  it('runs Sonnet at the deployed model\'s inference profile, global or geo, whatever the default is', () => {
-    assert.equal(armModel(ENV, 'sonnet'), 'us.anthropic.claude-sonnet-5-5');
-    assert.equal(armModel({ AGENT_MODEL: 'global.anthropic.claude-opus-5-5' }, 'sonnet'), 'global.anthropic.claude-sonnet-5-5');
-    assert.equal(armModel({ AGENT_MODEL: 'eu.anthropic.claude-opus-5-5' }, 'sonnet'), 'eu.anthropic.claude-sonnet-5-5');
-    assert.equal(armModel(ENV, 'opus'), null);
-    assert.equal(armModel(ENV, null), null);
-    // A Sonnet thread stays on Sonnet once the default is Sonnet too.
-    assert.equal(armModel({ AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, 'sonnet'), 'us.anthropic.claude-sonnet-5-5');
+  it('ran Sonnet at the deployed model\'s inference profile, global or geo, until released', () => {
+    const at = MODEL_DURING;
+    assert.equal(armModel(ENV, 'sonnet', at), 'us.anthropic.claude-sonnet-5-5');
+    assert.equal(armModel({ AGENT_MODEL: 'global.anthropic.claude-opus-5-5' }, 'sonnet', at), 'global.anthropic.claude-sonnet-5-5');
+    assert.equal(armModel({ AGENT_MODEL: 'eu.anthropic.claude-opus-5-5' }, 'sonnet', at), 'eu.anthropic.claude-sonnet-5-5');
+    assert.equal(armModel(ENV, 'opus', at), null);
+    assert.equal(armModel(ENV, null, at), null);
+    // A Sonnet thread stayed on Sonnet once the default was Sonnet too.
+    const SONNET = { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' };
+    assert.equal(armModel(SONNET, 'sonnet', RELEASED - 1), 'us.anthropic.claude-sonnet-5-5');
+    // Released after the default was Sonnet: no arm changes a thread's model since.
+    assert.ok(RELEASED > Date.parse('2026-12-01T00:00:00Z'));
+    assert.equal(armModel(ENV, 'sonnet', RELEASED), null);
+    assert.equal(armModel(SONNET, 'sonnet', RELEASED), null);
   });
 
-  it('tags a pinned thread\'s model use by its pin, whenever it is', () => {
+  it('asks AGENT_MODEL for every agent, whatever its session started with, once released', () => {
+    assert.equal(askedModel(ENV, 'sonnet', MODEL_DURING), 'us.anthropic.claude-sonnet-5-5');
+    assert.equal(askedModel(ENV, 'sonnet', RELEASED), ENV.AGENT_MODEL);
+    assert.equal(askedModel(ENV, 'opus', MODEL_DURING), ENV.AGENT_MODEL);
+    assert.equal(askedModel(ENV, null, MODEL_DURING), ENV.AGENT_MODEL);
+    assert.equal(askedModel({}, null), null);
+  });
+
+  it('tags a pinned thread\'s model use by its pin, whenever it is, until released', () => {
     const after = Date.parse(MODEL.until) + 86400000;
     // The model experiment's tags only: the compaction experiment runs beside it.
     const modelTags = (...args) => tagsOf(armTags(...args)).filter((t) => t.experiment === 'model')
@@ -105,6 +124,10 @@ describe('experiments', () => {
     // And after the default changed: the pin was made when it applied.
     assert.equal(modelTags('t', after, { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, { model: 'sonnet' }), '#model=sonnet');
     assert.equal(modelTags('t', after, { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, { model: 'opus' }), '#model=opus');
+    // Released: every thread runs AGENT_MODEL, and no arm's tag is on its use.
+    assert.equal(modelTags('t', RELEASED - 1, ENV, { model: 'sonnet' }), '#model=sonnet');
+    assert.equal(modelTags('t', RELEASED, ENV, { model: 'sonnet' }), '');
+    assert.equal(modelTags('t', RELEASED, ENV, { model: 'opus' }), '');
   });
 
   it('asks for the retention the agent is in at each request, but none where none was asked', () => {
@@ -289,26 +312,144 @@ describe('experiments', () => {
     assert.equal(DB.sqlite.prepare('SELECT arm FROM agent_arms').get().arm, 'sonnet');
   });
 
-  it('names the model a thread runs: its arm\'s, else its session\'s, else the default', async () => {
+  it('names the model a thread runs: the one it asks, else its session\'s', async () => {
+    resetUnusable();
     const SONNET = { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' };
-    const opusSession = async () => ({
-      model: { provider: 'opspile-bedrock', modelId: 'us.anthropic.claude-opus-5-5' },
-    });
-    // Started under Opus, the default Sonnet now: Opus, for its tools' use and its status.
-    assert.equal(await threadModel({ env: SONNET, arm: null, agent: opusSession }), 'us.anthropic.claude-opus-5-5');
-    assert.equal(await threadModel({ env: SONNET, arm: 'opus', agent: opusSession }), 'us.anthropic.claude-opus-5-5');
-    // Pinned to Sonnet, its session naming Opus: Sonnet.
-    assert.equal(await threadModel({ env: SONNET, arm: 'sonnet', agent: opusSession }), 'us.anthropic.claude-sonnet-5-5');
-    // No model in the session, or none to read: the default.
+    const session = (modelId) => async () => ({ model: { provider: 'opspile-bedrock', modelId } });
+    const opusSession = session('us.anthropic.claude-opus-5-5');
+    const sonnetSession = session(SONNET.AGENT_MODEL);
+    // Started on Sonnet, the default Opus again: Opus, for its tools' use and its status.
     assert.equal(await threadModel({
-      env: SONNET, arm: null, agent: async () => ({}),
+      env: ENV, arm: null, agent: sonnetSession, now: RELEASED,
+    }), ENV.AGENT_MODEL);
+    assert.equal(await threadModel({
+      env: SONNET, arm: null, agent: opusSession, now: RELEASED,
+    }), SONNET.AGENT_MODEL);
+    // Pinned to Sonnet, its session naming Opus: Sonnet while the pins held, Opus since.
+    assert.equal(await threadModel({
+      env: ENV, arm: 'sonnet', agent: opusSession, now: MODEL_DURING,
+    }), 'us.anthropic.claude-sonnet-5-5');
+    assert.equal(await threadModel({
+      env: ENV, arm: 'sonnet', agent: opusSession, now: RELEASED,
+    }), ENV.AGENT_MODEL);
+    assert.equal(await threadModel({
+      env: ENV, arm: 'opus', agent: opusSession, now: MODEL_DURING,
+    }), ENV.AGENT_MODEL);
+    // Nothing to ask: the session's, else nothing.
+    assert.equal(await threadModel({
+      env: {}, arm: null, agent: sonnetSession,
     }), SONNET.AGENT_MODEL);
     assert.equal(await threadModel({
-      env: SONNET,
+      env: {},
       arm: null,
       agent: async () => {
         throw new Error('no conversation');
       },
-    }), SONNET.AGENT_MODEL);
+    }), undefined);
+  });
+
+  it('moves a Sonnet session to AGENT_MODEL mid-thread, and back while it cannot be used', async () => {
+    resetUnusable();
+    const OPUS = ENV.AGENT_MODEL;
+    const SONNET = 'us.anthropic.claude-sonnet-5-5';
+    const env = {
+      AI_GATEWAY_ACCOUNT: 'acct', AGENT_GATEWAY: 'gw', AGENT_MODEL: OPUS, BEDROCK_API_KEY: 'key',
+    };
+    // A session started on Sonnet, half way through a tool round: Sonnet's answer thought (a
+    // signed block) and called a tool, whose result is the newest message.
+    const context = {
+      messages: [
+        { role: 'user', content: 'Is the build green?', timestamp: 1 },
+        {
+          role: 'assistant',
+          api: 'anthropic-messages',
+          provider: 'opspile-bedrock',
+          model: SONNET,
+          content: [
+            { type: 'thinking', thinking: 'Check the build.', thinkingSignature: 'sonnet-signature' },
+            { type: 'text', text: 'Looking.' },
+            {
+              type: 'toolCall', id: 'toolu_01', name: 'read_thread', arguments: {},
+            },
+          ],
+          stopReason: 'toolUse',
+          usage: {
+            input: 1,
+            output: 1,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 2,
+            cost: {
+              input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0,
+            },
+          },
+          timestamp: 2,
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'toolu_01',
+          toolName: 'read_thread',
+          content: [{ type: 'text', text: 'green' }],
+          isError: false,
+          timestamp: 3,
+        },
+      ],
+    };
+    const bodies = [];
+    let refuse = false;
+    const savedFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (refuse && body.model === OPUS) {
+        return new Response('{"message":"You don\'t have access to the model with the specified model ID."}', {
+          status: 403, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{"type":"error","error":{"type":"invalid_request_error","message":"made up"}}', {
+        status: 400, headers: { 'content-type': 'application/json' },
+      });
+    };
+    const logs = [];
+    const { log } = console;
+    console.log = (line) => logs.push(line);
+    try {
+      const { createModels } = await import('@earendil-works/pi-ai/models');
+      const models = createModels();
+      models.setProvider(agentProvider(env, { model: () => askedModel(env, null, RELEASED) }));
+      const session = models.getModel('opspile-bedrock', SONNET);
+      await models.completeSimple(session, context, { reasoning: 'medium' });
+      // Asked as Opus, adaptively: Sonnet's signed thinking is not Opus's to read, and goes;
+      // its text and tool call stay, before the tool's result.
+      assert.equal(bodies[0].model, OPUS);
+      assert.equal(bodies[0].thinking.type, 'adaptive');
+      const answer = bodies[0].messages.find((m) => m.role === 'assistant');
+      assert.deepEqual(answer.content.map((b) => b.type), ['text', 'tool_use']);
+      assert.equal(bodies[0].messages.findLast((m) => m.role === 'user').content[0].type, 'tool_result');
+      // Opus refused: the request goes to the session's model, with its own thinking, and
+      // Opus is not asked again for a while; the thread runs Sonnet meanwhile.
+      refuse = true;
+      await models.completeSimple(session, context, { reasoning: 'medium' });
+      assert.deepEqual(bodies.slice(1).map((b) => b.model), [OPUS, SONNET]);
+      const own = bodies[2].messages.find((m) => m.role === 'assistant');
+      assert.deepEqual(own.content.map((b) => b.type), ['thinking', 'text', 'tool_use']);
+      assert.match(logs.join('\n'), /model unusable/);
+      const agent = async () => ({ model: { provider: 'opspile-bedrock', modelId: SONNET } });
+      assert.equal(await threadModel({ env, arm: null, agent }), SONNET);
+      await models.completeSimple(session, context, { reasoning: 'medium' });
+      assert.equal(bodies.at(-1).model, SONNET);
+      resetUnusable();
+      assert.equal(await threadModel({ env, arm: null, agent }), OPUS);
+      // A session on AGENT_MODEL is asked as it is.
+      bodies.length = 0;
+      refuse = false;
+      await models.completeSimple(models.getModel('opspile-bedrock', OPUS), context, { reasoning: 'medium' });
+      assert.deepEqual(bodies.map((b) => b.model), [OPUS]);
+      assert.equal(agentModel(env, SONNET).cost.input * 2, agentModel(env, OPUS).cost.input);
+    } finally {
+      globalThis.fetch = savedFetch;
+      console.log = log;
+      resetUnusable();
+    }
   });
 });

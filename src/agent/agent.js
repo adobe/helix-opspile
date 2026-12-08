@@ -34,8 +34,8 @@ import { modelUsage } from '../cogs/meter.js';
 import { agentEnv } from './agentenv.js';
 import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
-import { armModel, armTags, cacheRetention } from '../experiments.js';
-import { pinnedArm, threadModel } from './arms.js';
+import { armTags, cacheRetention } from '../experiments.js';
+import { askedModel, pinnedArm, threadModel } from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
@@ -208,11 +208,12 @@ export class ThreadAgent extends Agent {
       harness: async ({ storage, context, instrument }) => {
         const models = createModels();
         // The prompt cache's retention and the model, per request: the cache experiment's arm
-        // while it runs, and the model the thread is pinned to (src/agent/arms.js, decided below,
-        // before any request), else the `long` asked for below and AGENT_MODEL.
+        // while it runs, else the `long` asked for below; and AGENT_MODEL (a model experiment's
+        // arm while its pins held, src/agent/arms.js, decided below, before any request), also
+        // where the session was started with another model.
         models.setProvider(agentProvider(env, {
           cacheRetention: () => cacheRetention(this.name),
-          model: () => armModel(env, this.modelArm),
+          model: () => askedModel(env, this.modelArm),
         }));
         const agent = {
           env,

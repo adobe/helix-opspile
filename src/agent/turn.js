@@ -33,6 +33,7 @@ const DOING = {
   update_draft: 'Updating the draft',
   discard_draft: 'Discarding the draft',
   kb_write: 'Filing what it learned in the knowledge bases',
+  search_knowledge: 'Searching the knowledge bases',
   request_bash: 'Asking the team to run a command',
   request_codemode: 'Asking the team to run a script',
   wakeup_after: 'Setting itself a reminder',

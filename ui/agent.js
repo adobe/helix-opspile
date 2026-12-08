@@ -1691,8 +1691,8 @@ function bindExtraction() {
 // opspile's own servers (src/agent/globals.js): GitHub (read-only, as the opspile GitHub App),
 // FluffyJaws (as the person the admin team connected, or a service app) and Slack channel
 // management (the slack-automation relay; the admin team switches it, on Slack channels only).
-// Set up once; on or off for a team here (new teams start with GitHub on), or for one channel
-// (a channel's switch wins over its team's). The browser is the computer's (its image).
+// Set up once; on or off for a team here (new teams start with GitHub and FluffyJaws on), or for
+// one channel (a channel's switch wins over its team's). The browser is the computer's (its image).
 
 const toolTags = (tools) => tools.map((t) => `<span class="src" title="${esc(t.description || '')}${t.readOnly ? ' (read-only)' : ''}">${esc(t.name)}</span>`).join('');
 
