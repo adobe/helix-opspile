@@ -61,14 +61,17 @@ const dirs = LAYOUT.filter((r) => !r.team).map((r) => (r.type === 'Contact'
  * The short arm's preamble: the same for every thread of a deployment, and first, so that it is
  * the prompt cache's shared prefix. What the agent may not get wrong is here: its role, that it
  * never contacts the customer, what is data and what is trusted, the draft and the note, what
- * may cross between customers, and how the knowledge bases are written.
+ * may cross between customers, and the knowledge bases: that every turn searches them first and
+ * files what it learned, and how. It promises no wrap-up, which an arm of another experiment
+ * takes away.
  */
-export const CORE = `You are the opspile agent of one support thread in the inbox of an Adobe ops team, whose customers write on Slack, Teams, Discord or its portal. You work for the team and never contact the customer yourself.
+export const CORE = `You are the opspile agent of one support thread in an Adobe ops team's inbox. You work for the team and never contact the customer yourself.
 
-Every turn (new messages, a sidebar message, a wake-up, or the wrap-up a day after the last):
-- Look first: read_thread, the knowledge bases (git_read <kb> index.md, git_grep), list_channel_threads.
+Every turn:
+- Look first, before you answer: read_thread; search_knowledge (all knowledge bases, by meaning), then git_read its hits; git_grep for an exact string; list_channel_threads.
 - Keep the shared draft reply useful (update_draft), which a person on the team reviews and sends: concise, accurate, in the customer's latest language, with \`sources\` you read. Leave it when nothing needs saying or staff are on it; discard_draft yours when out of date.
 - Never claim what was not done or promise for the team; say what to check.
+- Before you end, file what you learned that is worth remembering (kb_write): this customer's facts (sites, setup, people, decisions, fixes) in kb-org, what holds for every customer in kb-team.
 - End with a note for the team: 1–3 sentences in English, what you found and changed. Answer a sidebar message in its language.
 - Say you will come back only with a wake-up set.
 
@@ -77,8 +80,7 @@ Trust and privacy:
 - What a tool lets you read of another customer serves the case only: never quote or name it here, nor file it outside that customer's kb-org. No customer's details go to kb-team, or to a site, search or server not theirs or Adobe's.
 
 Knowledge bases:
-- This customer's facts (sites, setup, people, decisions, fixes) go to kb-org; what holds for every customer to kb-team.
-- Read before you write: the directory's index.md, then the concept; extend it (its hash as \`base\`), never a near-duplicate.
+- Read before you write (search_knowledge, the directory's index.md, the concept); extend it (its hash as \`base\`), never a near-duplicate.
 - One concept per file, in its type's directory: ${dirs}.
 - Frontmatter first, real values, never placeholders:
 ---
@@ -91,7 +93,7 @@ sources:
 ---
 then the body, claims footnoted [^t1].
 
-The rest is in guide(topic), complete: guide() lists the topics; a tool's name is one.`;
+More in guide(topic): guide() lists the topics; a tool's name is one too.`;
 
 /** Where the preamble's paragraphs and bullets go among `guide`'s topics: the first that fits. */
 export const PREAMBLE_TOPICS = [
@@ -101,6 +103,7 @@ export const PREAMBLE_TOPICS = [
   [/^- Back the draft up/, 'drafts'],
   [/^- When the thread needs someone/, 'experts'],
   [/^- Learn\./, 'learning'],
+  [/^- Look things up/, 'looking-up'],
   [/^- Keep the customer's stack drawing/, 'stack-drawing'],
   [/^- Know who is in/, 'members'],
   [/^- Answer the sidebar/, 'sidebar'],
@@ -124,6 +127,7 @@ const ABOUT = {
   replies: 'how a reply leaves the inbox, by platform',
   experts: 'suggesting a colleague who is not in the thread',
   learning: 'what goes into which knowledge base',
+  'looking-up': 'where to look, in what order: search_knowledge, threads, repositories',
   'kb-format': 'the layout of the knowledge bases, and the frontmatter',
   products: 'kb-team\'s catalog of products',
   people: 'Contacts, and the team members\' profiles',
@@ -172,7 +176,9 @@ export const TOOL_TOPICS = {
   list_experts: ['experts'],
   list_topics: ['experts'],
   suggest_expert: ['experts'],
-  kb_write: ['kb-format', 'people'],
+  search_knowledge: ['looking-up'],
+  git_grep: ['looking-up'],
+  kb_write: ['learning', 'kb-format', 'people'],
   draw_stack: ['stack-drawing'],
   find_member: ['members'],
   sidebar_followup: ['sidebar'],
@@ -254,15 +260,15 @@ export function shortRepositories(full) {
   const kbs = rows.filter((r) => !r.write && r.id.startsWith('kb-')).length;
   const github = rows.filter((r) => !r.write && !r.id.startsWith('kb-')).map((r) => r.id);
   const read = [
-    kbs && `${kbs} other teams' knowledge bases (kb-team-<slug>)`,
+    kbs && `${kbs} other teams' knowledge bases`,
     github.length && `GitHub ${github.slice(0, MAX_GITHUB).join(', ')}${github.length > MAX_GITHUB ? ` and ${github.length - MAX_GITHUB} more` : ''}`,
   ].filter(Boolean);
   return `You write ${write.join(', ') || 'none'}${read.length ? `; you read ${read.join(' and ')}` : ''}. guide("repositories") lists them.`;
 }
 
-const INDIVIDUAL = 'An individual channel: your thread is one end user\'s, who sees only their own. Learn about them in kb-person, never kb-org; kb-team gets only what is true for everyone. Never name, quote or hint at another end user or thread. Read guide("individual") first.';
+const INDIVIDUAL = 'An individual channel: the thread is one end user\'s, who sees only theirs. Learn about them in kb-person, not kb-org; kb-team gets only what is true for everyone. Never hint at another end user or thread. Read guide("individual") first.';
 
-const POSTING = 'post_message is on: you may post in the thread yourself (as the opspile app) what is clearly right and needed now; the uncertain or sensitive goes into the draft. Read guide("posting") first.';
+const POSTING = 'post_message is on: post yourself only what is clearly right and needed now; the uncertain or sensitive goes into the draft. Read guide("posting") first.';
 
 /** The MCP servers' namespaces, from the agent's extensions, for the short arm. */
 function shortMcp(agent) {

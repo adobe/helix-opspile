@@ -427,10 +427,10 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
 
 /**
  * The experiments' arms side by side (src/experiments.js), from the priced `rows` of what is
- * selected whose detail names an arm, `drafts` (`experimentDrafts`) and the `tools` rows (the
- * agents' tool calls, src/agent/toolcount.js): per arm, its tokens and cost per metric, the models
- * it ran, its tool calls and the share of them that failed (`toolCalls`, `toolErrors`,
- * `toolErrorRate`), and what the experiment is judged by (`measure`):
+ * selected whose detail names an arm (Bedrock's, and the `volume` rows of the agents' tool calls,
+ * src/agent/toolcount.js) and `drafts` (`experimentDrafts`): per arm, its tokens and cost per
+ * metric, the models it ran, its tool calls and the share of them that failed (`toolCalls`,
+ * `toolErrors`, `toolErrorRate`), and what the experiment is judged by (`measure`):
  * - `prompt`: what the prompt (input, cache reads and writes, which a cache policy does not change)
  *   cost per million tokens, which compares the arms however the threads fell;
  * - `drafts`: what the model cost per accepted draft (sent by a person, as it was or edited), with
@@ -439,7 +439,7 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
  *   own), `margin` the interval of so many replies.
  * `vs`: how much more (or less, below 0) that is than in the experiment's default arm.
  */
-export function experimentsOf(rows, drafts = {}, tools = []) {
+export function experimentsOf(rows, drafts = {}) {
   const found = new Map();
   const armIn = (experiment, arm) => {
     if (!found.has(experiment)) {
@@ -457,7 +457,8 @@ export function experimentsOf(rows, drafts = {}, tools = []) {
       toolErrors: 0,
     }).get(arm);
   };
-  for (const r of tools) {
+  const toolRow = (r) => r.service === VOLUME && TOOL_METRICS.includes(r.metric);
+  for (const r of rows.filter(toolRow)) {
     for (const tag of tagsOf(r.detail)) {
       const a = armIn(tag.experiment, tag.arm);
       a.toolCalls += r.metric === TOOL_CALLS ? r.quantity : 0;
@@ -1003,7 +1004,11 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
       ...trends,
     },
     services: byService,
-    experiments: experimentsOf(chosen, await experimentDrafts(env, { from, to }, pick), all.tools),
+    // With the agents' tool calls, which are counted, not priced.
+    experiments: experimentsOf(
+      [...chosen, ...all.tools],
+      await experimentDrafts(env, { from, to }, pick),
+    ),
     chart: { unit, by, columns: chartColumns },
     orgs: group('org').map((g) => ({
       ...g,

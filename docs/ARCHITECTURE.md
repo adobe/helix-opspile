@@ -3346,13 +3346,16 @@ vendor's or an individual channel), the tools' schemas and the admin team's inst
 (`instructions-from-staff`) aside, which stay as they are (src/agent/shortprompt.js). Every
 extension renders its sections as before; in the arm, the extension `opspile-short-prompt` wraps
 them (pi's `wrapSection`): the preamble becomes `CORE` (the role, never contacting the customer,
-what is data and what is trusted, the draft and the note, what may cross between customers, how
-the knowledge bases are written: read first, the layout, the frontmatter), the same for every
+what is data and what is trusted, the draft and the note, what may cross between customers, the
+knowledge bases as a habit, searching them first with `search_knowledge` and filing what was learned
+before the turn ends, and how they are written: read first, the layout, the frontmatter; no
+wrap-up promised, which an arm of another experiment takes away), the same for every
 thread and first, so that it is the cache's shared prefix; the assignment stays; the repositories,
 an individual channel's guide, posting and the MCP servers shrink to a line; every other section
 says nothing. What it would have said is `guide`'s, a tool of the arm: by topic (a section's key,
-or a part of the preamble: `drafts`, `kb-format`, `people`, …) or by a tool's name, it renders
-the section as the full prompt has it now, from the same code, so the arms cannot drift apart;
+or a part of the preamble: `looking-up`, `drafts`, `learning`, `kb-format`, `people`, …) or by a
+tool's name, it renders the section as the full prompt has it now, from the same code, so the arms
+cannot drift apart;
 `guide()` lists the topics of the thread. The description of every tool whose guidance was cut
 ends "Read guide("<tool>") before you first use it." A section added later has to be put in
 `KEPT`, `SHORTENED` or `GUIDED` (the test finds every `section('…'` of src/agent/). The arm is
