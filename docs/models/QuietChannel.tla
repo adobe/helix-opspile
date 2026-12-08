@@ -42,7 +42,7 @@
      src/quiet.js stateOf 7cbcc1dd
      src/quiet.js awake 173a5766
      src/agent/delivery.js tell be3ffdc5
-     src/normalizer.js processKey a2c909cf
+     src/normalizer.js processKey 7b33a3ec
 *)
 EXTENDS Naturals, FiniteSets
 

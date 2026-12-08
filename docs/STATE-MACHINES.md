@@ -554,6 +554,18 @@ is fifteen minutes old (`sweepMemberClaims`). Adding the person on the team's pa
 open requests (`member`). [ClaimThenAct.tla](models/ClaimThenAct.tla) models it with channel
 requests.
 
+**Replayed admin-bot command.** absent → claimed → filed, refused or unknown (`admin_replays`,
+migration 0134; `src/adminreplay.js`). A Teams message that starts with an admin-bot command but
+does not mention the bot, which Teams therefore never delivered to it, is filed through
+teams-admin-agent by the normalizer (docs/ARCHITECTURE.md, "Mentions"). Its row, keyed by the Teams
+message id, is claimed before the call (`INSERT … ON CONFLICT DO NOTHING`), so a redelivery, a
+replay or an edit of the message, which are the same id, finds it and files nothing; the answer
+settles it (`WHERE status = 'claimed'`). Nothing goes back: a refusal is admin-bot's answer, and a
+call that threw, or a delivery that died after its claim, may have filed it, so it is never asked
+again (`unknown`, or left `claimed`): filing twice posts two approval cards and two answers, and a
+command that went nowhere leaves its author waiting for an answer that never comes, which they see.
+[AdminReplay.tla](models/AdminReplay.tla) models it.
+
 **Adobe's bot.** undecided → Adobe's ⇄ external (`identities.ours`: NULL, 1, 0; `src/ourbots.js`).
 While undecided, a bot that posted is an open request, a thread of the admin team's inbox
 (`unreviewedCount`); the answer resolves it. Only the admin team writes it, from that thread, never back to NULL, and the identity's refresh (`getIdentity`) leaves

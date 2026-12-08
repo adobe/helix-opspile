@@ -135,8 +135,9 @@ const AGENT_VARS = [
 // TEAMS_ADMIN_WORKER (teams-admin-agent, admin-bot on Teams) and SLACK_AUTOMATION_WORKER (the
 // slack-automation relay, AEM Ops Automation on Slack); each is bound only where it is named.
 // Slack also needs MEMBERSHIP_SLACK_CHANNEL (the channel where requests are posted) and
-// MEMBERSHIP_SLACK_BOT (the relay's bot user id, which the post mentions).
-const MEMBERSHIP_VARS = ['MEMBERSHIP_SLACK_CHANNEL', 'MEMBERSHIP_SLACK_BOT'] as const;
+// MEMBERSHIP_SLACK_BOT (the relay's bot user id, which the post mentions). TEAMS_ADMIN_BOT, the
+// name admin-bot is mentioned by (default admin-bot), for unmentioned commands (src/adminreplay.js).
+const MEMBERSHIP_VARS = ['MEMBERSHIP_SLACK_CHANNEL', 'MEMBERSHIP_SLACK_BOT', 'TEAMS_ADMIN_BOT'] as const;
 
 // ADOBE_GITHUB_ORGS, optional: comma-separated GitHub logins of Adobe's own organizations. The
 // admin team is asked to install the opspile GitHub App on one once enough threads name its
