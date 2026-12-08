@@ -3243,7 +3243,8 @@ apart, past pi's five-minute default, and Bedrock bills a later hit inside the h
 But every write costs 2× the input price for an hour against 1.25× for five minutes, so whether
 that pays depends on how far apart turns are. **Experiments** (`src/experiments.js`) settle it:
 for a fixed window, each thread is in one arm by a hash of its key (salted with the experiment,
-the same arm all along; knowledge-base agents take no part), and the provider asks for the arm's
+the same arm all along; knowledge-base agents take no part), or of its customer's slug or its
+channel's id in an experiment by customer or by channel, and the provider asks for the arm's
 retention and model at every request (`armApi`, `src/agent/model.js`), so an agent that is
 running at the window's edges switches on its next request. The cache experiment put half the
 threads on `short` from 2026-11-07 to 2026-11-14 (UTC), and it was a tie. The model experiment
@@ -3384,6 +3385,35 @@ thread ("COGS", below): the knowledge filed, the threads resolved and labeled, t
 (questions to colleagues, words in the sidebar, wake-ups, membership requests), and, counted
 every hour while the window is open (`states`, `src/experimentstates.js`), how many of each arm's
 threads are left open and waiting on the team; the window's last count is how it ended.
+
+**Quiet channels.** Many turns go to channels nobody at Adobe works from the inbox, whose drafts
+nobody sends. The **quiet experiment** (from 2026-12-09 to 2026-12-23 UTC, by channel: every thread
+of a channel in one arm, by a hash of its id) has half the channels' agents rest while the channel
+is quiet: while nobody who uses the inbox has posted there for seven days (`src/quiet.js`).
+Someone who uses the inbox is a person with a read the inbox kept, a thread they opened there
+(`watermarks.via = 'open'`, src/room.js); being on an ops team is not enough, as many members never
+open it. Their post is a message of theirs in the channel, or one they posted there from the inbox
+as the opspile app (`app_posts`): a draft sent either way counts. `inbox_posts` keeps each channel's
+latest such post, written by the normalizer as the message comes, before it pokes its agent, and by
+the app's post (migration 0133 wrote those of the last 30 days), so quiet is that time and the
+clock, and costs one indexed read where an agent asks. A resting agent takes no turn of its own: not
+its assignment, new messages, the wrap-up, a wake-up it set, a watch's change or a link note; a
+sidebar message is answered, and what a person does in the inbox (a command run, a draft discarded,
+a seed) reaches it as before. Its messages stay unseen, its mark where it was, and it keeps a row in
+`quiet_skips`; the next post of someone who uses the inbox in the channel wakes the channel and pokes
+those agents (at most 100 a post), which read the thread as it is, the whole thread for one never
+told any of it. A wrap-up, wake-up, watch or link note let pass is dropped.
+[STATE-MACHINES.md](STATE-MACHINES.md), "Quiet channel", and
+[QuietChannel.tla](models/QuietChannel.tla) have how the post and the agent's check meet.
+Judged by the cost per reply, with what the arms' agents did and how their threads stood (as the
+wrap-up experiment, `states`), beside it; both arms count their turns by day, customer, team and kind, whether
+the channel was quiet and the turn taken or let pass, and what the model cost after the turns taken
+(`quiet_turns`, pi's catalog prices), so the dashboard shows the turns each arm let pass and what the
+baseline's turns in quiet channels cost, which is about what the other arm saves. From the traces
+of the two weeks before it (2026-11-23 to 12-07), a third of the thread agents' turns (43% of the
+wrap-ups, 48% of the assignments, 26% of the new messages) and 29% of their model cost were in
+channels quiet this way at the time. A reply sent from the inbox wakes its channel, so what the
+experiment asks is whether those turns make the replies after it wakes better or sooner.
 
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
@@ -4817,7 +4847,11 @@ the baseline arm, from the first action recorded where that is after the window 
 (`actionsSince`). The prompt experiment's arms have it too: a prompt that says less may also file,
 resolve and follow up less. An experiment with `states` also has how its arms' threads stood at
 the period's latest hourly count (`experiment_states`): how many are not resolved, and how many of
-those wait on the team.
+those wait on the team. The quiet experiment
+the same, a draft, an action and a thread by its thread's channel's arm (the thread's row,
+`threads.channel_id`; a knowledge-base agent is in no arm of it), with the turns each arm took,
+those in quiet channels, those it let pass (by kind) and what the model cost after the turns
+taken in quiet channels (`turns`, from `quiet_turns`, `experimentTurns`).
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;

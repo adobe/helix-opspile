@@ -29,7 +29,7 @@ import {
 import { underlying } from '../src/d1batch.js';
 import { AGENT_EMAIL } from '../src/drafts.js';
 import {
-  assignedArm, MODEL, PLAYBOOKS, PROMPT, WRAPUP,
+  assignedArm, MODEL, PLAYBOOKS, PROMPT, QUIET, WRAPUP,
 } from '../src/experiments.js';
 import { jobSubject } from '../src/normalizer.js';
 import { d1 } from './d1.js';
@@ -1200,6 +1200,92 @@ describe('cogs: report', () => {
     assert.ok(!PROMPT.states);
     assert.equal(f.actions.state, null);
     close(s.usd / f.usd, 0.5);
+  });
+
+  it('sets the quiet experiment\'s arms side by side by channel, with the turns each took and let pass', async () => {
+    const env = seeded();
+    const LATER = Date.parse('2026-12-20T12:00:00Z');
+    const channels = Array.from({ length: 40 }, (_, i) => `C0Q${i}`);
+    const always = channels.find((c) => assignedArm(QUIET, c).id === 'always');
+    const quiet = channels.find((c) => assignedArm(QUIET, c).id === 'quiet');
+    const AGENT = 91;
+    env.DB.sqlite.prepare("INSERT INTO people (id, email, name, staff) VALUES (?, ?, 'opspile agent', 0)")
+      .run(AGENT, AGENT_EMAIL);
+    // Two threads a channel: their keys' arms are not the channel's.
+    const keys = (c) => [`slack:T0:${c}:1700000001.000100`, `slack:T0:${c}:1700000002.000100`];
+    const at = '2026-12-10T10:00:00.000Z';
+    for (const c of [always, quiet]) {
+      for (const k of keys(c)) {
+        env.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org,
+            team, channel_name, path, root_at, last_at, any_at, messages, updated_at)
+          VALUES (?, 'slack', 'T0', ?, ?, 'acme', 'helix', 'Main', 'p/', ?, ?, ?, 1, ?)`)
+          .run(k, c, k.split(':').at(-1), at, at, at, at);
+        env.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at)
+          VALUES ('slack', 'T0', ?, ?, ?, ?)`).run(c, k.split(':').at(-1), k, at);
+      }
+    }
+    // Their team has agents in its channels.
+    env.DB.sqlite.exec(`INSERT INTO agent_teams (team, enabled, changed_at)
+      VALUES ('helix', 1, '2026-11-01T00:00:00Z')`);
+    // What their agents did: by the channel of the agent's thread; a knowledge base's is no arm's.
+    const act = (agent, action) => env.DB.sqlite.prepare(`INSERT INTO agent_actions (agent, action,
+        repo, files, org, team, at) VALUES (?, ?, NULL, NULL, 'acme', 'helix', ?)`).run(agent, action, at);
+    act(keys(always)[0], 'resolve');
+    act(keys(always)[1], 'resolve');
+    act(keys(quiet)[1], 'ask_teammate');
+    act('kb:helix:acme', 'resolve');
+    env.DB.sqlite.prepare(`INSERT INTO experiment_states (experiment, arm, day, org, team, threads,
+        open, waiting, at) VALUES ('quiet', ?, '2026-12-19', 'acme', 'helix', 2, ?, 0, ?)`)
+      .run('quiet', 2, '2026-12-19T11:00:00.000Z');
+    const ev = (key, draft, action, { by = 2, changed = null } = {}) => env.DB.sqlite.prepare(`INSERT
+        INTO draft_events (thread, draft, version, action, person, by_agent, origin, origin_agent,
+          changed, org, team, at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'acme', 'helix', ?)`)
+      .run(key, draft, draft, action, by, Number(by === AGENT), AGENT, changed, draft);
+    // Always: two accepted drafts, one in each thread. Quiet: one.
+    ev(keys(always)[0], at, 'saved', { by: AGENT });
+    ev(keys(always)[0], at, 'sent', { changed: 0 });
+    ev(keys(always)[1], at, 'saved', { by: AGENT });
+    ev(keys(always)[1], at, 'sent', { changed: 0 });
+    ev(keys(quiet)[0], at, 'saved', { by: AGENT });
+    ev(keys(quiet)[0], at, 'sent', { changed: 0 });
+    const turn = (day, arm, kind, q, taken, n, usd) => env.DB.sqlite.prepare(`INSERT INTO
+        quiet_turns (day, arm, org, team, kind, quiet, taken, turns, usd)
+      VALUES (?, ?, 'acme', 'helix', ?, ?, ?, ?, ?)`).run(day, arm, kind, q, taken, n, usd);
+    turn('2026-12-10', 'always', 'messages', 0, 1, 10, 4);
+    turn('2026-12-10', 'always', 'idle', 1, 1, 6, 2);
+    turn('2026-12-10', 'quiet', 'messages', 0, 1, 8, 3);
+    turn('2026-12-10', 'quiet', 'idle', 1, 0, 5, 0);
+    turn('2026-12-10', 'quiet', 'sidebar', 1, 1, 1, 0.5);
+    // Before the window: not counted.
+    turn('2026-12-08', 'quiet', 'idle', 1, 0, 50, 0);
+    const row = (detail, quantity) => usageRow(env.DB, {
+      day: '2026-12-10', service: 'bedrock', metric: 'input_tokens', detail, org: 'acme', team: 'helix', quantity,
+    });
+    row('us.anthropic.claude-sonnet-5-5#quiet=always', 2e6);
+    row('us.anthropic.claude-sonnet-5-5#quiet=quiet', 1e6);
+    const r = await cogsReport(env, url('from=2026-12-01&to=2026-12-20'), { now: LATER });
+    const x = r.experiments.find((e) => e.id === 'quiet');
+    assert.equal(x.unit, 'channel');
+    const [a, q] = x.arms;
+    assert.deepEqual([a.id, q.id], ['always', 'quiet']);
+    assert.deepEqual([a.replies, q.replies], [2, 1]);
+    assert.deepEqual(
+      [a.turns.turns, a.turns.quiet, a.turns.passed, q.turns.turns, q.turns.quiet, q.turns.passed],
+      [16, 6, 0, 9, 1, 5],
+    );
+    close(a.turns.quietUsd, 2);
+    close(a.turns.usd, 6);
+    close(q.turns.quietUsd, 0.5);
+    assert.equal(q.turns.kinds.idle.passed, 5);
+    // What the arms' agents did, per thread of the arm's channels, and how their threads stood.
+    const did = (arm) => [arm.actions.threads, arm.actions.resolutions.count,
+      arm.actions.followups.count];
+    assert.deepEqual([did(a), did(q)], [[2, 2, 0], [2, 0, 1]]);
+    assert.equal(q.actions.state.open, 2);
+    // Another team's: none of these.
+    const other = await cogsReport(env, url('from=2026-12-01&to=2026-12-20&team=edge'), { now: LATER });
+    assert.equal(other.experiments.find((e) => e.id === 'quiet'), undefined);
   });
 
   it('filters by customer, team and service, after sharing out', async () => {

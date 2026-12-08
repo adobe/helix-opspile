@@ -15,6 +15,7 @@ import { notifyRoom } from '../notify.js';
 import { keepSidebarAnswer, sidebarNote } from '../sidebar.js';
 import { modelProblem } from './model.js';
 import { sidebarTurns, turnSidebar } from './turn.js';
+import { awake } from '../quiet.js';
 
 /**
  * The agent's side of the sidebar (src/sidebar.js). `agent` is the ThreadAgent (its `env`,
@@ -31,6 +32,12 @@ export async function talk(agent, { id, by, text }) {
   const problem = modelProblem(agent.env);
   if (problem) {
     return { error: problem };
+  }
+  // Answered whatever the channel; counted in the quiet experiment (src/quiet.js).
+  try {
+    await awake(agent, await agent.target(), 'sidebar');
+  } catch {
+    // Only counted.
   }
   await agent.syncTools();
   await agent.syncMcp();

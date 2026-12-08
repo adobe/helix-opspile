@@ -56,6 +56,7 @@ import { classify } from './rules.js';
 import { threadKind } from './alertbots.js';
 import { isWatched, WATCH_DELAY_SECONDS } from './agent/watches.js';
 import { notifyWatched } from './watches.js';
+import { noteInboxPost } from './quiet.js';
 import {
   advanceWatermark, applyReaction, findMessage, indexMessage, mentionedByName, recordMentions,
   previewOf, replaceReactions, titleOf,
@@ -662,6 +663,11 @@ export async function processKey(env, key, cache = {}) {
     if (split.group) {
       await queueExport(env, [split.group, ...split.split]);
     }
+  }
+  // A post of someone who uses the inbox keeps the channel's agents awake (src/quiet.js), and
+  // wakes those that let messages pass: before this message pokes its own agent, which asks.
+  if (!deleted && !imported && person && author.kind === 'person') {
+    await noteInboxPost(env, { channelId: message.channelId, person, at: message.at });
   }
   // A thread agent reads every new message of its thread (only in channels where it is on).
   const poke = written && !deleted && !imported && kind === 'channel'

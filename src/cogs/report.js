@@ -15,7 +15,7 @@ import {
 } from './prices.js';
 import { dayOf, HOUR_DAYS } from './rollup.js';
 import {
-  assignedArm, BY_DRAFTS, EXPERIMENTS, tagsOf, unitOf,
+  assignedArm, BY_DRAFTS, EXPERIMENTS, QUIET, tagsOf, unitOf,
 } from '../experiments.js';
 import { draftCounts, draftsSince, openDrafts } from '../draftevents.js';
 import { TOOL_CALLS, TOOL_ERRORS, TOOL_METRICS } from '../agent/toolcount.js';
@@ -374,9 +374,10 @@ const noDrafts = () => ({
  * The drafts of the experiments measured by them (`measure: 'drafts'` or `'replies'`), by arm:
  * the agents' drafts started in the period, by the arm their thread is pinned to (`agent_arms`,
  * for a pinned experiment, until it was `released`; else by its thread's arm, or its customer's
- * for one by customer, started in the window), and what became of them, whenever it did (a draft
- * sent after the period still counts); the agents' own posts by when they were posted. Of what
- * `pick` selects (customer and team). `{ [experiment]: { [arm]: counts } }`.
+ * for one by customer, its channel's for one by channel, started in the window), and what became
+ * of them, whenever it did (a draft sent after the period still counts); the agents' own posts
+ * by when they were posted. Of what `pick` selects (customer and team).
+ * `{ [experiment]: { [arm]: counts } }`.
  */
 export async function experimentDrafts(env, { from, to }, pick = () => true) {
   const out = {};
@@ -393,17 +394,21 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
     }
     const arm = x.pinned ? 'a.arm' : 'NULL';
     const join = x.pinned ? 'JOIN agent_arms a ON a.name = e.thread AND a.experiment = ?' : '';
+    // By channel: the thread's, as the index has it.
+    const byChannel = x.unit === 'channel';
+    const channel = byChannel ? 'c.channel_id' : 'NULL';
+    const threads = byChannel ? 'LEFT JOIN threads c ON c.thread = e.thread' : '';
     // eslint-disable-next-line no-await-in-loop
     const { results } = await env.DB.prepare(`SELECT e.thread, e.org, e.team, e.action,
-        e.by_agent, e.changed, e.version = e.draft AS first, ${arm} AS arm
-      FROM draft_events e ${join}
+        e.by_agent, e.changed, e.version = e.draft AS first, ${arm} AS arm, ${channel} AS channel
+      FROM draft_events e ${join} ${threads}
       WHERE (e.action != 'posted' AND e.origin_agent = 1 AND e.draft >= ? AND e.draft < ?)
         OR (e.action = 'posted' AND e.by_agent = 1 AND e.at >= ? AND e.at < ?)`)
       .bind(...(x.pinned ? [x.id] : []), since, until, since, until).all()
       .catch(() => ({ results: [] }));
     const arms = {};
     for (const r of (results || []).filter(pick)) {
-      const unit = unitOf(x, { name: r.thread, org: r.org });
+      const unit = unitOf(x, { name: r.thread, org: r.org, channel: r.channel });
       const id = r.arm || (unit && assignedArm(x, unit)?.id);
       if (id) {
         const c = arms[id] || (arms[id] = noDrafts());
@@ -455,11 +460,12 @@ const COUNTED = Object.fromEntries(Object.entries({
  * threads, those with a message in the window, in a channel with an agent (`threads`,
  * src/experimentstates.js `windowThreads`), which the arms do not change, so that per thread they
  * compare the arms however the threads fell. A thread is in its key's arm, or its customer's for
- * an experiment by customer (whose knowledge-base agents count too). Counted from the first action
- * recorded, as the drafts are from their first day: `since`, where that is after the window opened
- * and the period started, else null. And, for an experiment that keeps them, how its arms stood at
- * the latest count of the period (`states`: `{ day, at, threads, open, waiting }` per arm). Of
- * what `pick` selects (customer and team).
+ * an experiment by customer (whose knowledge-base agents count too), or its channel's for one by
+ * channel (the agent's thread's, `threads.channel_id`; a knowledge-base agent is in no arm).
+ * Counted from the first action recorded, as the drafts are from their first day: `since`, where
+ * that is after the window opened and the period started, else null. And, for an experiment that
+ * keeps them, how its arms stood at the latest count of the period (`states`: `{ day, at,
+ * threads, open, waiting }` per arm). Of what `pick` selects (customer and team).
  * `{ [experiment]: { since, arms: { [arm]: counts }, states: { [arm]: state } } }`.
  */
 export async function experimentActions(env, { from, to }, pick = () => true) {
@@ -481,8 +487,11 @@ export async function experimentActions(env, { from, to }, pick = () => true) {
   const hi = spans.map((s) => s.until).sort().at(-1);
   const rows = (q) => q.then((r) => (r.results || []).filter(pick)).catch(() => []);
   const [actions, stateRows] = await Promise.all([
-    first ? rows(env.DB.prepare(`SELECT agent, action, org, team, files, at FROM agent_actions
-      WHERE at >= ? AND at < ?`).bind(lo, hi).all()) : [],
+    // With the channel of the agent's thread, for an experiment by channel.
+    first ? rows(env.DB.prepare(`SELECT a.agent, a.action, a.org, a.team, a.files, a.at,
+        t.channel_id AS channel
+      FROM agent_actions a LEFT JOIN threads t ON t.thread = a.agent
+      WHERE a.at >= ? AND a.at < ?`).bind(lo, hi).all()) : [],
     rows(env.DB.prepare(`SELECT experiment, arm, day, org, team, threads, open, waiting, at
       FROM experiment_states WHERE experiment IN (SELECT value FROM json_each(?))
         AND day >= ? AND day <= ?`)
@@ -491,8 +500,8 @@ export async function experimentActions(env, { from, to }, pick = () => true) {
   const out = {};
   for (const { x, since, until } of spans) {
     const arms = {};
-    const armOfRow = (name, org) => {
-      const unit = unitOf(x, { name, org });
+    const armOfRow = (name, org, channel) => {
+      const unit = unitOf(x, { name, org, channel });
       const id = unit && assignedArm(x, unit)?.id;
       if (id && !arms[id]) {
         arms[id] = { ...noActions(), wrote: new Set() };
@@ -501,7 +510,7 @@ export async function experimentActions(env, { from, to }, pick = () => true) {
     };
     const done = first ? actions.filter((r) => iso(r.at) >= since && iso(r.at) < until) : [];
     for (const w of done) {
-      const a = armOfRow(w.agent, w.org);
+      const a = armOfRow(w.agent, w.org, w.channel);
       const count = COUNTED[w.action];
       if (a && count) {
         a[count] += 1;
@@ -517,7 +526,7 @@ export async function experimentActions(env, { from, to }, pick = () => true) {
     if (done.length) {
       // eslint-disable-next-line no-await-in-loop
       for (const t of (await windowThreads(env, since, until).catch(() => [])).filter(pick)) {
-        const a = armOfRow(t.thread, t.org);
+        const a = armOfRow(t.thread, t.org, t.channel_id);
         if (a) {
           a.threads += 1;
         }
@@ -551,6 +560,45 @@ export async function experimentActions(env, { from, to }, pick = () => true) {
 }
 
 /**
+ * The quiet experiment's turns (`quiet_turns`, src/quiet.js), of the days of the period in its
+ * window and of what `pick` selects (customer and team), by arm: the turns taken (`turns`), those
+ * in a quiet channel (`quiet`), those let pass (`passed`), and what the model cost after the turns
+ * taken, all of them and in a quiet channel (`usd`, `quietUsd`, pi's catalog prices), with the
+ * same by kind (`kinds`). `{ quiet: { [arm]: counts } }`, or `{}` without any.
+ */
+export async function experimentTurns(env, { from, to }, pick = () => true) {
+  const since = QUIET.from.slice(0, 10) > from ? QUIET.from.slice(0, 10) : from;
+  const until = dayOf(Date.parse(QUIET.until) - 1);
+  const last = until < to ? until : to;
+  if (since > last) {
+    return {};
+  }
+  const { results } = await env.DB.prepare(`SELECT arm, org, team, kind, quiet, taken,
+      SUM(turns) AS turns, SUM(usd) AS usd
+    FROM quiet_turns WHERE day >= ? AND day <= ? GROUP BY arm, org, team, kind, quiet, taken`)
+    .bind(since, last).all().catch(() => ({ results: [] }));
+  const arms = {};
+  const none = () => ({
+    turns: 0, quiet: 0, passed: 0, usd: 0, quietUsd: 0,
+  });
+  for (const r of (results || []).filter(pick)) {
+    const a = arms[r.arm] || (arms[r.arm] = { ...none(), kinds: {} });
+    const k = a.kinds[r.kind] || (a.kinds[r.kind] = none());
+    for (const c of [a, k]) {
+      if (r.taken) {
+        c.turns += r.turns;
+        c.usd += r.usd;
+        c.quiet += r.quiet ? r.turns : 0;
+        c.quietUsd += r.quiet ? r.usd : 0;
+      } else {
+        c.passed += r.turns;
+      }
+    }
+  }
+  return Object.keys(arms).length ? { [QUIET.id]: arms } : {};
+}
+
+/**
  * The experiments' arms side by side (src/experiments.js), from the priced `rows` of what is
  * selected whose detail names an arm (Bedrock's, and the `volume` rows of the agents' tool calls,
  * src/agent/toolcount.js) and `drafts` (`experimentDrafts`): per arm, its tokens and cost per
@@ -570,8 +618,9 @@ export async function experimentActions(env, { from, to }, pick = () => true) {
  * count (`state`, with the shares open and waiting on the team); and since when the actions were
  * counted, where the first one recorded is later than the window and the period
  * (`actionsSince`). The cost alone does not say which arm is better: one that does less pays less.
+ * An experiment that counts its turns (`turns`, `experimentTurns`) has them on each arm.
  */
-export function experimentsOf(rows, drafts = {}, done = {}) {
+export function experimentsOf(rows, drafts = {}, done = {}, turns = {}) {
   const found = new Map();
   const armIn = (experiment, arm) => {
     if (!found.has(experiment)) {
@@ -611,7 +660,7 @@ export function experimentsOf(rows, drafts = {}, done = {}) {
       }
     }
   }
-  for (const [experiment, arms] of Object.entries(drafts)) {
+  for (const [experiment, arms] of [...Object.entries(drafts), ...Object.entries(turns)]) {
     for (const arm of Object.keys(arms)) {
       armIn(experiment, arm);
     }
@@ -678,6 +727,7 @@ export function experimentsOf(rows, drafts = {}, done = {}) {
       return {
         ...(BY_DRAFTS.has(measure) ? withDrafts(a) : a),
         ...(did ? { actions: actionsOf(a) } : {}),
+        ...(turns[id] ? { turns: turns[id][a.id] || null } : {}),
         label: def?.arms.find((x) => x.id === a.id)?.label || a.id,
         output: a.metrics.output_tokens?.quantity || 0,
         hitRate: a.prompt > 0 ? read / a.prompt : null,
@@ -1179,6 +1229,7 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
     experiments: experimentsOf([...chosen, ...all.tools], ...await Promise.all([
       experimentDrafts(env, { from, to }, pick),
       experimentActions(env, { from, to }, pick),
+      experimentTurns(env, { from, to }, pick),
     ])),
     chart: { unit, by, columns: chartColumns },
     orgs: group('org').map((g) => ({

@@ -20,6 +20,7 @@ import { modelProblem } from './model.js';
 import { playbookPick } from './playbooks.js';
 import { relatedNote } from './related.js';
 import { rearmIdle } from './wakeups.js';
+import { awake } from '../quiet.js';
 
 /**
  * How a thread agent is told about messages. `agent` is the ThreadAgent (its `env`, `ctx`,
@@ -98,9 +99,10 @@ async function wrapUp(agent, payload) {
     console.log(JSON.stringify({ route: 'agent', wrapup: 'skipped', experiment: WRAPUP.id }));
     return;
   }
-  // Turned off since: no wrap-up either.
+  // Turned off since, or resting in a quiet channel (src/quiet.js): no wrap-up either.
   const t = await agent.target();
-  if (!t.key || !await agentEnabled(agent.env, t.channelId, t.team)) {
+  if (!t.key || !await agentEnabled(agent.env, t.channelId, t.team)
+    || !await awake(agent, t, 'idle')) {
     return;
   }
   await agent.ctx.storage.delete('idle');
@@ -164,6 +166,11 @@ async function tell(agent, { retry }) {
     await armIdle(agent, last);
     await storage.put('mark', last);
     return { result: 'unchanged', own: unseen.length };
+  }
+  // In a quiet channel of the quiet experiment's arm (src/quiet.js), the messages wait, unseen,
+  // until someone who uses the inbox posts there and wakes the agent.
+  if (!await awake(agent, t, mark ? 'messages' : 'assigned')) {
+    return { result: 'skip', reason: 'quiet channel', messages: fresh.length };
   }
   const verdicts = await agent.verdicts(fresh);
   // Before the mark moves past them: the queue asks again, a while later. With Clef's reason,

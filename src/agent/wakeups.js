@@ -13,6 +13,7 @@
 import { agentEnabled } from './enabled.js';
 import { orLater } from './later.js';
 import { modelProblem } from './model.js';
+import { awake } from '../quiet.js';
 
 /**
  * The wake-ups a thread agent sets itself (`wakeup_after`, `wakeup_after_idle`): a message to
@@ -181,6 +182,11 @@ async function tellDue(agent, payload) {
   if (!t.key || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
     await drop();
     return { result: 'skip', reason: 'no agent' };
+  }
+  // Resting in a quiet channel (src/quiet.js): it is dropped, as one of an agent turned off.
+  if (!await awake(agent, t, 'wakeup')) {
+    await drop();
+    return { result: 'skip', reason: 'quiet channel' };
   }
   await agent.syncTools();
   await agent.syncMcp();

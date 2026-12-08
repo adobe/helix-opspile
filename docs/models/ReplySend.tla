@@ -16,7 +16,8 @@
                 Microsoft's 429 is asked again within it (src/graphretry.js): it took nothing,
                 so it stays one call; still throttled, it is a refusal, and Retry waits for its
                 Retry-After. A post is never asked again after a 503: that says nothing
-     Tail       the D1 statements after the platform took it (`recordAppPost`, `mentionedOutside`)
+     Tail       the D1 statements after the platform took it (`recordAppPost`, `mentionedOutside`;
+                recordAppPost's note of the post for the quiet experiment never fails it)
      Settle     UPDATE answer, DELETE when refused, nothing when unknown       (`settlePost`)
      Answer     the page reads the answer: `sendOutcome`, `deliver`, `sendAsApp`
    and on the page: Compose (`send`, `sendAsApp`), Retry (`retrySend`: the same key unless
@@ -63,7 +64,7 @@
      src/attach.js slackUpload 9a020132
      src/attach.js slackUnsure d2447414
      src/postapp.js postApp 04bdfa1c
-     src/postapp.js recordAppPost 89bad234
+     src/postapp.js recordAppPost febc92aa
      src/agent/posting.js postAsApp defbe992
      ui/inbox.js sendOutcome 85c53e23
      ui/inbox.js sendDecides 4b6283be

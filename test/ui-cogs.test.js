@@ -308,3 +308,48 @@ describe('cogs: an experiment\'s arms', () => {
     assert.doesNotMatch(bare, /What the agents did/);
   });
 });
+
+describe('the quiet experiment\'s card', () => {
+  const { draftArms } = piece('/** The kinds of turns an arm let pass', '/** The top of a chart', 'draftArms', {
+    esc,
+    num: (v) => String(v),
+    usd: (v) => (v === null || v === undefined ? '–' : `$${v.toFixed(2)}`),
+    pctChange: (v) => String(v),
+  });
+  const drafts = {
+    started: 4, sent: 2, edited: 0, discarded: 1, withdrawn: 1, posts: 1,
+  };
+  const plain = (id) => ({
+    id, label: id, drafts, accepted: 2, acceptance: 0.5, usd: 10, perReply: 10 / 3, margin: 1,
+  });
+  const arm = (id, turns) => ({ ...plain(id), turns });
+
+  it('has the turns each arm took, let pass, and what those in quiet channels cost', () => {
+    const html = draftArms({
+      measure: 'replies',
+      arms: [
+        arm('always', {
+          turns: 16, quiet: 6, passed: 0, usd: 6, quietUsd: 2, kinds: {},
+        }),
+        arm('quiet', {
+          turns: 9,
+          quiet: 1,
+          passed: 5,
+          usd: 3.5,
+          quietUsd: 0.5,
+          kinds: { idle: { passed: 5 }, messages: { passed: 0 } },
+        }),
+        arm('late', null),
+      ],
+    }, () => '');
+    assert.match(html, /<th class="n"[^>]*>Turns<\/th><th class="n"[^>]*>Let pass<\/th><th class="n"[^>]*>In quiet channels<\/th>/);
+    assert.match(html, />16<div class="sub">6 in quiet channels<\/div>/);
+    assert.match(html, /title="5 wrap-ups">5<div class="sub">5 wrap-ups<\/div>/);
+    assert.match(html, />\$2\.00<div class="sub">33% of \$6\.00<\/div>/);
+    // An arm without counts has dashes; an experiment without any has no such columns.
+    const late = html.split('<tr>').find((r) => r.startsWith('<td>late'));
+    // Its three, and its tool errors (none counted).
+    assert.equal((late.match(/<td class="n">–<\/td>/g) || []).length, 4);
+    assert.doesNotMatch(draftArms({ measure: 'replies', arms: [plain('off')] }, () => ''), /Let pass/);
+  });
+});

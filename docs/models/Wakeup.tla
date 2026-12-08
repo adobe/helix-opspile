@@ -12,7 +12,8 @@
      Fire      the schedule runs wakeupDue (again, after a restart)
      Read      listOf: the list has it, with the payload's mark, or not (then skip); without
                SaveLast, the list without it is saved here, as it was, before the agent is told
-     Target    agent.target, agentEnabled: D1 reads (the agent stays on, here)
+     Target    agent.target, agentEnabled, and `awake` in the quiet experiment (src/quiet.js):
+               D1 reads (the agent stays on, and its channel awake, here)
      Submit    harness.submit(operationId wakeup:<id>); a known id is dropped (Dedup). With
                PerMark (what #810 asked for), the id is wakeup:<id>:<mark>
      Drop      with SaveLast: save the list without it; with Reread, the list as it is then
@@ -30,7 +31,8 @@
                action). The schedule `orLater` armed is not the stored one, and is not cancelled;
                a callback running from the cancelled one is not run again after a restart
      Restart   the object restarts between two steps: a callback half way runs again (Fire)
-   Timing: none is modelled. Left out: an agent turned off since (dropped unsaid), the other
+   Timing: none is modelled. Left out: an agent turned off since, or resting in a quiet channel (both dropped
+   unsaid), the other
    wake-up's own schedule, more than one rearm, and an overload that outlasts every time
    `orLater` arms a callback again (an hour).
 
@@ -43,7 +45,7 @@
      src/agent/wakeups.js save 512e9c58
      src/agent/wakeups.js setWakeup 35c9b6de
      src/agent/wakeups.js rearmIdle a69cb9a2
-     src/agent/wakeups.js tellDue 136d53af
+     src/agent/wakeups.js tellDue cd2649f3
      src/agent/wakeups.js wakeupDue 8ff5bd2b
      src/agent/later.js orLater 2b01ab80
 *)

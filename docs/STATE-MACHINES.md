@@ -768,8 +768,9 @@ tombstone stays, and an Undo ends.
 
 ## Agents
 
-**Thread agent.** first contact → delivered → idle armed → wrapped up, or skipped; off at any point
-(`mark` and `idle` in storage, `src/agent/delivery.js`). The schedule is armed before the mark
+**Thread agent.** first contact → delivered → idle armed → wrapped up, or skipped; off at any point,
+and resting in a quiet channel ("Quiet channel", below) (`mark` and `idle` in storage,
+`src/agent/delivery.js`). The schedule is armed before the mark
 moves, because a retry finds nothing unseen afterwards. Deliveries run one at a time. The
 wrap-up experiment's `none` arm (`WRAPUP` in `src/experiments.js`, `wrapsUp`) is read when the
 wrap-up fires, after the mark check, not when it is armed: every delivery arms it as before, and
@@ -1201,6 +1202,29 @@ asked about; those Clef is sure of go with the messages, and are written as told
 delivery was submitted, so one that failed tells them again. A playbook that changed (another hash)
 is asked about again; one deleted is never asked about, and its entry stays. A playbook Clef was
 not sure of is asked about again with the next delivery.
+
+**Quiet channel.** awake → quiet → awake again (`inbox_posts`, `quiet_skips`, `src/quiet.js`; the
+quiet experiment, QUIET in src/experiments.js). Awake while the channel's latest post by someone
+who uses the inbox (a person with a read the inbox kept, `watermarks.via = 'open'`; a message of
+theirs, or one they posted as the app, `app_posts`) is less than a week old. Only that time is
+stored, and only ever later (`noteInboxPost`: an upsert `WHERE excluded.at > inbox_posts.at`,
+written by the normalizer before the message pokes its agent, and by `recordAppPost`, which it
+never fails): quiet is that time and the clock, so a channel goes quiet with nothing written, and
+no cron keeps it. In the experiment's `quiet` arm, an agent asks before every turn of its own
+(`awake`: one D1 read of both tables); in a quiet channel it takes none but a sidebar message's.
+Where it let messages pass, its row in `quiet_skips` is written first and the channel read again,
+which decides, while a post writes `inbox_posts` first and reads the rows after (`wake`): whichever
+of the two comes second sees the other, so an agent is never left with messages it was not told
+in a channel that is awake. The post pokes the agents of the rows it read; a row stays until its
+agent takes a turn on its messages, so a poke that was lost is made again by the next post. The
+mark does not move past messages let pass: the woken agent reads them all, the whole thread if it
+was never told any of it. A wrap-up, wake-up, watch or link note let pass is dropped, as for an
+agent turned off. [QuietChannel.tla](models/QuietChannel.tla) models it; without the second read
+(QuietChannelBrokenRecheck) or with the post reading the rows before its write
+(QuietChannelBrokenOrder), an agent of an awake channel keeps its messages. The turns are counted
+in both arms (`quiet_turns`: a statement per turn, an upsert that adds one), and the model's cost
+after each to the last one taken (`quiet:turn` in the agent's storage); a count that fails is
+not made again.
 
 **Idle compaction.** none → armed → compacted, or skipped (`compact-idle` in the agent's storage,
 `src/agent/idlecompact.js`, and the session doc `pi-durable-extras.compact-on-idle` in pi's storage;

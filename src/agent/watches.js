@@ -24,6 +24,7 @@ import { grantsOf } from '../toolrequests.js';
 import { resolveAnyThread } from './history.js';
 import { wroteIn } from '../individual.js';
 import { modelProblem } from './model.js';
+import { awake } from '../quiet.js';
 
 /**
  * What a thread agent watches (watch_related, unwatch_related; `agent_watches`, migration 0104):
@@ -447,6 +448,10 @@ export async function watchUpdate(agent, { watch, change }) {
   const t = await agent.target();
   if (!t.key || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
     return { result: 'skip', reason: 'no agent' };
+  }
+  // Resting in a quiet channel (src/quiet.js): the change goes untold, as to an agent turned off.
+  if (!await awake(agent, t, 'watch')) {
+    return { result: 'skip', reason: 'quiet channel' };
   }
   const may = change.type === 'thread' ? await readable(env, t, change.target) : null;
   // The channel may have lost the github server (its switch, a grant that ran out, the admin
