@@ -12,6 +12,24 @@
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/**
+ * The threads' reply boxes, by inbox entry: `{ text, from, base }` (boxState). Every change of one
+ * is kept in localStorage a moment later (`keepComposer`), so that what was typed and not sent
+ * outlives the page. The text of a box changed in place goes through `keepComposer` too.
+ */
+class Composers extends Map {
+  set(key, c) {
+    super.set(key, c);
+    keepComposer(key);
+    return this;
+  }
+
+  delete(key) {
+    const had = super.delete(key);
+    keepComposer(key);
+    return had;
+  }
+}
 const state = {
   me: null, team: null, data: null, open: null, compose: null, awaiting: null, sockets: [], live: 0,
   sel: { type: new Set(['conversation']) },
@@ -22,7 +40,7 @@ const state = {
   list: newList(),
   // The simple personal view's customer column: the places it holds while you read (columnPlace).
   column: null,
-  cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, composers: new Map(), attachments: new Map(), filtering: false,
+  cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, composers: new Composers(), attachments: new Map(), filtering: false,
   // The thread agents' latest turns, by inbox entry: { turn, latest, timer }.
   agents: new Map(),
   // Search (GET /api/search): the query, its words, the answer, and which request is current;
@@ -6089,7 +6107,7 @@ async function openThread(key, { live = false, cached = false } = {}) {
     box.oninput = () => {
       // Saving, loading or discarding replaces the thread's composer state: update the current one.
       const now = state.composers.get(key);
-      if (now) now.text = box.value; else state.composers.set(key, { text: box.value, from: '', base: null });
+      if (now) { now.text = box.value; keepComposer(key); } else state.composers.set(key, { text: box.value, from: '', base: null });
       grow(); suggest(key); renderDraftBar(key); tellTyping(key, box.value);
     };
     box.onclick = () => suggest(key);
@@ -6512,7 +6530,8 @@ function wireHoldMenu(key, thread) {
 // gives the box back as it was when the pointer or focus leaves. Clicking the line (tapping
 // it, on touch) takes the draft into the box to edit, after anything you had typed there. The
 // line also sends the draft as it is: as you, or as the opspile app where the channel lets it
-// post. Each thread remembers what you typed in it and did not save (in this tab only). A box
+// post. Each thread remembers what you typed in it and did not save, in this browser
+// (`saveComposers`), until it is sent or emptied. A box
 // that took the draft in (`base`, its version) and still holds it unchanged follows it as
 // colleagues change or discard it.
 /**
@@ -7352,6 +7371,7 @@ async function discardDraft(key) {
     if (state.open === key && $('reply')) { $('reply').value = ''; $('reply').dispatchEvent(new Event('input')); }
   } else if (c) {
     c.base = null;
+    keepComposer(key);
   }
   setCachedDraft(key, null);
   toast('Draft discarded.', {
@@ -8572,6 +8592,79 @@ window.addEventListener('beforeunload', (e) => {
   e.returnValue = '';
 });
 
+// ---------------------------------------------------------------- reply boxes kept
+// What was typed in a thread's reply box and not sent is kept in localStorage too (per person,
+// by inbox entry: `opspile.composers.<person>`), so that a reload, a closed tab or a crash does
+// not lose it: the next page puts it back in the box (`restoreComposers`). Only a box's own text
+// is kept (boxState `own` or `diverged`), with the @-mentions picked in it; one that holds the
+// draft unchanged has it from the draft, and an empty one (sent, discarded, cleared) leaves the
+// store. Each tab writes only the boxes it changed, so tabs do not undo each other's. Kept for a
+// week; not while viewing as somebody else, nor the new thread's composer.
+const COMPOSER_STORE = 'opspile.composers';
+const COMPOSER_KEEP_MS = 7 * 24 * 3600 * 1000;
+const COMPOSER_SAVE_MS = 300;
+const composerStoreKey = () => (state.me && !state.as ? `${COMPOSER_STORE}.${state.me.id}` : null);
+const composersChanged = new Set();
+let composersTimer = null;
+const freshComposer = (o, now) => Boolean(o) && now - o.at < COMPOSER_KEEP_MS;
+
+function storedComposers() {
+  try { return JSON.parse(localStorage.getItem(composerStoreKey()) || '{}') || {}; } catch { return {}; }
+}
+
+/** Thread `key`'s reply box changed: it is written to the store a moment later. */
+function keepComposer(key) {
+  if (key === 'new' || key === 'started') return; // NEW, STARTED: the new thread's composer
+  composersChanged.add(key);
+  clearTimeout(composersTimer);
+  composersTimer = setTimeout(saveComposers, COMPOSER_SAVE_MS);
+}
+
+/** What of thread `key`'s reply box is kept, or null when nothing is. */
+function keptComposer(key) {
+  const c = state.composers.get(key);
+  const how = boxState(c);
+  if (how !== 'own' && how !== 'diverged') return null;
+  const picked = [...(mention.picked.get(key)?.values() || [])].filter((m) => c.text.includes(`@${m.name}`));
+  return { text: c.text, from: c.from || '', base: c.base || null, mentions: picked, at: Date.now() };
+}
+
+/** Writes the reply boxes this page changed to the store, leaving the others alone. */
+function saveComposers() {
+  clearTimeout(composersTimer);
+  composersTimer = null;
+  const name = composerStoreKey();
+  if (!name || !composersChanged.size) return;
+  const stored = storedComposers();
+  for (const key of composersChanged) {
+    const kept = keptComposer(key);
+    if (kept) stored[key] = kept; else delete stored[key];
+  }
+  composersChanged.clear();
+  const now = Date.now();
+  for (const [key, o] of Object.entries(stored)) if (!freshComposer(o, now)) delete stored[key];
+  try {
+    if (Object.keys(stored).length) localStorage.setItem(name, JSON.stringify(stored));
+    else localStorage.removeItem(name);
+  } catch { /* storage is off, or full: the text lives in this page only */ }
+}
+
+/** Puts back in their boxes what a page left typed and not sent, once signed in. */
+function restoreComposers() {
+  if (!composerStoreKey()) return;
+  const now = Date.now();
+  for (const [key, o] of Object.entries(storedComposers())) {
+    if (state.composers.has(key) || !freshComposer(o, now) || typeof o.text !== 'string' || !o.text.trim()) continue;
+    Map.prototype.set.call(state.composers, key, { text: o.text, from: o.from || '', base: o.base || null });
+    pickMentions(key, Array.isArray(o.mentions) ? o.mentions : []);
+  }
+}
+
+// Leaving the page, or putting it in the background, writes what is still waiting for its
+// moment (`visibilitychange` bubbles from the document to the window).
+window.addEventListener('pagehide', saveComposers);
+window.addEventListener('visibilitychange', () => { if (document.hidden) saveComposers(); });
+
 const appKeys = new Map();
 
 /**
@@ -9791,6 +9884,10 @@ function pickMention(key, i) {
   closeMentions();
   if (box.classList.contains('editbox') && state.editing) {
     Object.assign(state.editing, { text: box.value, caret: at });
+  } else if (box.id === 'reply' && state.composers.get(key)) {
+    // Set without an input event: the thread's box is told, and kept, here.
+    state.composers.get(key).text = box.value;
+    keepComposer(key);
   }
   box.style.height = 'auto';
   box.style.height = `${Math.min(box.classList.contains('editbox') ? 320 : 180, box.scrollHeight)}px`;
@@ -12863,6 +12960,8 @@ async function start() {
   syncReading();
   // Replies a page left behind, still on their way or not back yet (saveSending).
   restoreSending();
+  // What a page left typed in reply boxes and not sent (saveComposers).
+  restoreComposers();
   await loadWho();
   toUrl(false);
   $('filters').onclick = (e) => {
