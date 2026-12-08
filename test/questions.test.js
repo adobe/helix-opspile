@@ -147,6 +147,10 @@ describe('agent: ask_teammate', () => {
     });
     // The admin team's room, as for every request, and the thread's team's, where Ray listens.
     assert.deepEqual(e.notified.map((n) => [n.team, n.type]), [['admin', 'request'], ['helix', 'request']]);
+    // A follow-up of the agent's, for the dashboard (src/agentactions.js).
+    assert.deepEqual(e.DB.rows('SELECT agent, action, org, team FROM agent_actions'), [{
+      agent: KEY, action: 'ask_teammate', org: 'acme', team: 'helix',
+    }]);
   });
 
   it('asks only colleagues who can open the thread, never the one it is answering, once at a time', async () => {

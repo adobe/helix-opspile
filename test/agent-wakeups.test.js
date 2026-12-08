@@ -17,6 +17,7 @@ import { opspileExtension } from '../src/agent/tools.js';
 import {
   MAX_WAKEUPS, parseAfter, setWakeup, spanText, wakeupDue,
 } from '../src/agent/wakeups.js';
+import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
 
 const THREAD = 'slack:E1:C1:1792584000.000100';
@@ -235,7 +236,7 @@ describe('wake-ups an agent sets itself', () => {
   it('are tools of a thread\'s agent, which list the ones waiting', async () => {
     const agent = fakeAgent();
     const ctx = {
-      env: agent.env,
+      env: { ...agent.env, DB: d1() },
       hasThread: true,
       target: agent.target,
       verdicts: async () => new Map(),
@@ -256,6 +257,11 @@ describe('wake-ups an agent sets itself', () => {
       text: 'give `after` as a duration from now (30m, 4h, 2d) or an ISO 8601 time. Nothing was set.',
       error: true,
     });
+    // The two that were set are follow-ups of the agent's (src/agentactions.js), as its thread's.
+    assert.deepEqual(ctx.env.DB.rows('SELECT agent, action, team FROM agent_actions ORDER BY id'), [
+      { agent: THREAD, action: 'wakeup_after', team: 'helix' },
+      { agent: THREAD, action: 'wakeup_after_idle', team: 'helix' },
+    ]);
 
     const filer = opspileExtension({ ...ctx, hasThread: false });
     assert.equal(filer.tools.some((t) => t.name.startsWith('wakeup_')), false);

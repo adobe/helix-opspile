@@ -1920,6 +1920,10 @@ describe('seeds with a chosen knowledge base', () => {
     const sandbox = new CodemodeSandbox();
     registry.install(opspileExtension({
       env: e,
+      // The object's name, as ThreadAgent gives it (a test sets it on `agent`).
+      get name() {
+        return agent.name;
+      },
       hasThread: Boolean(target.key),
       target: async () => target,
       verdicts: async () => new Map(),
@@ -2027,6 +2031,10 @@ describe('seeds with a chosen knowledge base', () => {
       const pi = await h.agent.harness.pi();
       const { conversationId } = await dreamsOf(h.agent).state(pi, '5', BACKGROUND_CONTEXT);
       assert.equal(await pinOf(h.agent, conversationId, async () => null), 'org');
+      // What it filed, for the dashboard (src/agentactions.js): the commit only, by the agent.
+      assert.deepEqual(h.agent.env.DB.rows('SELECT agent, action, repo, sha, files, org, team FROM agent_actions'), [{
+        agent: 'kb:helix:acme', action: 'kb_write', repo: 'kb-org-acme', sha: srv.head('kb-org-acme'), files: 1, org: 'acme', team: 'helix',
+      }]);
     } finally {
       await h.close();
       await srv.close();
@@ -2038,6 +2046,7 @@ describe('seeds with a chosen knowledge base', () => {
     const h = await pinnedHarness(env({ ARTIFACTS: srv.artifacts, AGENT_MODEL: 'faux-model' }), {
       key: null, team: 'helix', org: 'acme', orgName: 'ACME', threads: [],
     });
+    h.agent.name = 'kb:helix:acme';
     const drawing = {
       summary: 'ACME runs its site on Edge Delivery, behind Akamai.',
       parts: [
@@ -2063,6 +2072,10 @@ describe('seeds with a chosen knowledge base', () => {
       assert.match(drawn, /^committed [0-9a-f]{12} to kb-org: stack\.md, 2 parts, 1 flows/);
       assert.match(unread, /kb-org has a stack drawing already: read it \(git_read kb-org stack\.md\)/);
       assert.match(wrong, /flows, row 1: From and To are the names of parts/);
+      // The drawing is what it filed, once (src/agentactions.js); what was refused is not.
+      assert.deepEqual(h.agent.env.DB.rows('SELECT agent, repo, files, action FROM agent_actions'), [{
+        agent: 'kb:helix:acme', repo: 'kb-org-acme', files: 1, action: 'draw_stack',
+      }]);
       const file = srv.show('kb-org-acme', 'stack.md');
       assert.match(file, /^---\ntype: Stack Drawing\ntitle: Tech stack of ACME\ndescription: ACME runs its site on Edge Delivery, behind Akamai\.\n/);
       // Top to bottom, whatever order they came in.

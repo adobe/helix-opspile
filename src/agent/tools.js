@@ -18,6 +18,8 @@ import {
   AGENT_EMAIL, discardDraft, draftOf, draftsFor, entryOf, saveDraft,
 } from '../drafts.js';
 import { recordDraftEvent } from '../draftevents.js';
+import { wrapsUp } from '../experiments.js';
+import { recordActionOf, recordAgentAction } from '../agentactions.js';
 import {
   draftLength, lengthNote, LIMITS, postLengthNote, TYPICAL,
 } from './draftlength.js';
@@ -461,7 +463,11 @@ function partnerAnswer(res, asker) {
 
 const ASK_TEAMMATE = 'When you need something only a person can tell you, and neither the knowledge bases nor the thread say it, ask the one colleague who knows with ask_teammate. Above all when Adobe staff did something by hand in your thread (a staff-only config change, a setting raised, a fix applied) and kb-team has no runbook for it: write down what you know, then ask whoever did it for the gaps (the exact call or place, its scope, how to undo it, who owns the follow-up), and finish the runbook once they answer. Ask at most three short questions, each with your best guess and, where it helps, the other likely answers as choices, so that they can answer by confirming; say why you ask, and for what (a runbook, a reply, a fact). Ask only who the evidence backs: who did it or said it in the thread, or someone list_experts gives you. Never ask what the knowledge bases or the thread already say, never ask a customer, and never ask the same person about the same thing twice. It answers at once; the person answers in their inbox, and you are told in a message of its own, which you can trust as theirs. Nothing reaches the customer.';
 
-const WAKEUPS = `You are woken by every new message, and by the wrap-up a day after the latest one; for anything else, wake yourself up. wakeup_after wakes you at a time (in 2h, or at an ISO 8601 time), whatever happens in the thread meanwhile; wakeup_after_idle once nothing has been posted in the thread for a while, counted from when you set it and again from every later message, yours too. Either gives you back a message you write now, as an input of its own, once. Set one whenever you say you will come back to something (post a link once a pull request is up, check that a fix was deployed, follow up if the customer goes quiet): nothing else reminds you, so never say you will without one. Write the message so that it stands on its own, for when you have forgotten the turn you set it in: what to check, where, and what to do then. At most ${MAX_WAKEUPS} wait at a time; each tool lists the ones waiting.`;
+/**
+ * The wake-ups' guide; `wrapUp`: whether the agent gets the wrap-up a day after the latest message
+ * (not in the wrap-up experiment's `none` arm, src/experiments.js WRAPUP).
+ */
+const WAKEUPS = (wrapUp = true) => `You are woken by every new message${wrapUp ? ', and by the wrap-up a day after the latest one' : ''}; for anything else, wake yourself up. wakeup_after wakes you at a time (in 2h, or at an ISO 8601 time), whatever happens in the thread meanwhile; wakeup_after_idle once nothing has been posted in the thread for a while, counted from when you set it and again from every later message, yours too. Either gives you back a message you write now, as an input of its own, once. Set one whenever you say you will come back to something (post a link once a pull request is up, check that a fix was deployed, follow up if the customer goes quiet): nothing else reminds you, so never say you will without one. Write the message so that it stands on its own, for when you have forgotten the turn you set it in: what to check, where, and what to do then. At most ${MAX_WAKEUPS} wait at a time; each tool lists the ones waiting.`;
 
 /**
  * What an individual channel's agent is told (src/individual.js): each customer is their own, and
@@ -553,6 +559,7 @@ function wakeupTools(ctx) {
     if (res.error) {
       return fail(res.error);
     }
+    await recordActionOf(ctx, kind === 'idle' ? 'wakeup_after_idle' : 'wakeup_after');
     const w = res.wakeup;
     const when = kind === 'idle'
       ? `once nothing has been posted for ${args.after} (${w.due} if nothing is)`
@@ -922,6 +929,15 @@ export function opspileExtension(ctx) {
         if (res.unchanged) {
           return text('nothing changed');
         }
+        await recordAgentAction(env, {
+          agent: ctx.name || t.key,
+          action: 'kb_write',
+          repo: r.artifact,
+          sha: res.commit,
+          files: res.files.length,
+          org: t.org,
+          team: t.team,
+        });
         return text(`committed ${res.commit.slice(0, 12)} to ${r.id}: ${res.files.join(', ')}${techFilled(res)}`);
       },
     }),
@@ -1002,6 +1018,15 @@ export function opspileExtension(ctx) {
         if (res.unchanged) {
           return text('nothing changed');
         }
+        await recordAgentAction(env, {
+          agent: ctx.name || t.key,
+          action: 'draw_stack',
+          repo: r.artifact,
+          sha: res.commit,
+          files: 1,
+          org: t.org,
+          team: t.team,
+        });
         return text(`committed ${res.commit.slice(0, 12)} to ${r.id}: ${STACK_PATH}, ${args.parts.length} parts, ${(args.flows || []).length} flows${techFilled(res)}`);
       },
     }),
@@ -1014,7 +1039,7 @@ export function opspileExtension(ctx) {
     sections.push(section('partner-links', () => PARTNER_LINKS));
     sections.push(section('account-links', () => ACCOUNT_LINKS));
     sections.push(section('tool-requests', () => TOOL_REQUESTS));
-    sections.push(section('wakeups', () => WAKEUPS));
+    sections.push(section('wakeups', () => WAKEUPS(wrapsUp(ctx.name, env))));
     sections.push(section('watches', () => WATCHES));
     sections.push(section('script-requests', () => SCRIPT_GUIDE));
     tools.push(
@@ -1137,6 +1162,7 @@ export function opspileExtension(ctx) {
           if (res.error) {
             return fail(res.error);
           }
+          await recordActionOf(ctx, 'ask_teammate');
           const q = res.question;
           return text(`asked (question ${q.id}) ${q.person.name || q.person.email}: ${q.items.length} ${q.items.length === 1 ? 'question' : 'questions'}, in their inbox until ${q.deadline.slice(0, 10)}. You are told when they answer; say in your note that you asked them.`);
         },
@@ -1449,6 +1475,7 @@ export function opspileExtension(ctx) {
           if (res.error) {
             return fail(`Nothing was written: ${res.error}.`);
           }
+          await recordActionOf(ctx, 'sidebar_followup');
           const entry = await entryOf(env, t.key).catch(() => null);
           if (entry) {
             await notifyRoom(env, entry.teams, { type: 'sidebar', thread: entry.key });
@@ -1861,11 +1888,11 @@ const MEMBERSHIP_GUIDE = `The team turned on request_membership for this channel
 - In your reply in the thread (in the sidebar: your answer), tell the person who asked what you requested and what it waits for now (an admin's approval, a colleague's click, an invitation email to accept), in plain words.
 - Say in your note for the team what you requested, for whom, and what the bot answered.`;
 
-const RESOLVING = `The team turned on resolve_thread for this channel: you may mark your thread resolved in the inbox, which the team sorts and filters by. Resolve it when its issue or request is settled: the customer confirmed that the fix works or the answer helped, or said nothing more is needed; or when someone asks you to in the sidebar.
+/** resolve_thread's guide; `wrapUp` as the wake-ups' (`WAKEUPS`). */
+const RESOLVING = (wrapUp = true) => `The team turned on resolve_thread for this channel: you may mark your thread resolved in the inbox, which the team sorts and filters by. Resolve it when its issue or request is settled: the customer confirmed that the fix works or the answer helped, or said nothing more is needed; or when someone asks you to in the sidebar.
 - Not while a question is open, someone at Adobe is still working on it, or the customer has yet to confirm a fix: when in doubt, leave it to the team and Clef.
 - It counts as a person's ✅ on the first message, in the inbox only: nothing is posted or reacted in the channel, so never mention it in a reply or draft.
-- The wrap-up, a day after the latest message, is the time to look: resolve a thread that is settled and that nobody resolved yet.
-- A customer's next message opens the thread again by itself; resolve it again once that is settled too. When it turns out not to be done, take yours back (undo).
+${wrapUp ? '- The wrap-up, a day after the latest message, is the time to look: resolve a thread that is settled and that nobody resolved yet.\n' : ''}- A customer's next message opens the thread again by itself; resolve it again once that is settled too. When it turns out not to be done, take yours back (undo).
 - Say in your note that you resolved it, and why.`;
 
 const URGENCY_NAMES = Object.keys(URGENCY);
@@ -2559,6 +2586,7 @@ export function agentToolsExtension(ctx, tools) {
         console.log(JSON.stringify({
           route: 'agent', action: 'membership', platform: r.platform, team: t.team, where: r.where, sidebar: r.sidebar,
         }));
+        await recordActionOf(ctx, 'request_membership');
         return text(requestedNote(r));
       },
     }));
@@ -2572,7 +2600,7 @@ export function agentToolsExtension(ctx, tools) {
   // In the inbox only, so also while the agent answers a sidebar message.
   const keysOf = (t) => (t.threads && t.threads.length ? t.threads : [t.key]);
   if (on.has('resolve') && ctx.hasThread) {
-    sections.push(section('resolving', () => RESOLVING));
+    sections.push(section('resolving', () => RESOLVING(wrapsUp(ctx.name, ctx.env))));
     list.push(defineTool({
       name: 'resolve_thread',
       description: 'Mark your thread resolved in the inbox, as a person\'s ✅ on its first message counts, once its issue or request is settled; `undo` takes yours back. Nothing is posted or reacted in the channel. A customer\'s next message opens it again.',
@@ -2595,6 +2623,7 @@ export function agentToolsExtension(ctx, tools) {
           }
           await announceLabel(env, t.key);
           console.log(JSON.stringify({ route: 'agent', action: 'unresolve', team: t.team }));
+          await recordActionOf(ctx, 'unresolve');
           return text('Your resolution is taken back: the thread is open again, unless a person resolved it too or Clef says it is resolved.');
         }
         const thread = await labelThreadOf(env.DB, keys);
@@ -2604,6 +2633,7 @@ export function agentToolsExtension(ctx, tools) {
         await setAgentLabels(env.DB, thread, keys, { resolved: 'yes' }, args.reason);
         await announceLabel(env, thread);
         console.log(JSON.stringify({ route: 'agent', action: 'resolve', team: t.team }));
+        await recordActionOf(ctx, 'resolve');
         return text('Resolved in the inbox. Nothing was posted or reacted in the channel. A customer\'s next message opens it again, and anyone on the team can with the ✅ button.');
       },
     }));
@@ -2655,6 +2685,7 @@ export function agentToolsExtension(ctx, tools) {
         console.log(JSON.stringify({
           route: 'agent', action: 'label', team: t.team, labels: Object.keys(answers),
         }));
+        await recordActionOf(ctx, 'label');
         return text(`Labeled in the inbox.\n${await labelsText(env, keys)}`);
       },
     }));

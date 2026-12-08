@@ -424,7 +424,8 @@ function experimentsCard(d) {
  * An experiment judged by the cost per accepted draft, or per reply (an accepted draft or an
  * agent's own post): per arm, what became of the drafts its threads' agents started, the models it
  * ran (more than one: the arm's fell back), the share of its agents' tool calls that failed, what
- * they cost, and per accepted draft or reply, with the interval a count of so many leaves.
+ * they cost, and per accepted draft or reply, with the interval a count of so many leaves. Then
+ * what the arms' agents did (`actionArms`).
  */
 function draftArms(x, vs) {
   const replies = x.measure === 'replies';
@@ -454,7 +455,55 @@ function draftArms(x, vs) {
   return `<div class="scroll"><table>
     <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th><th class="n" title="The share of the arm's agents' tool calls that failed: a wrong argument, a refusal, a tool that was not there, a script that threw">Tool errors</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="${esc(per.title)}">${per.name}</th><th class="n" title="${per.name} against the baseline">Change</th></tr></thead>
     <tbody>${rows}</tbody></table></div>
-    <p class="hint">Differences inside the intervals are not significant.</p>`;
+    <p class="hint">Differences inside the intervals are not significant.</p>${actionArms(x)}`;
+}
+
+/** What a follow-up of the agents' is called, in a cell's line (src/agentactions.js). */
+const FOLLOWUPS = {
+  ask_teammate: 'asked',
+  sidebar_followup: 'sidebar',
+  wakeup_after: 'wake-ups',
+  wakeup_after_idle: 'idle wake-ups',
+  request_membership: 'membership',
+};
+
+/**
+ * What the agents of each arm did (src/cogs/report.js `experimentActions`), per thread of the arm
+ * with a message in the window: knowledge filed, threads resolved, follow-ups, each against the
+ * baseline with its interval; and how the arm's threads stood at the latest count, for an
+ * experiment that keeps it. An arm that pays less for doing less is not better: the cost per reply
+ * is read with these. Nothing where none of it was counted.
+ */
+function actionArms(x) {
+  if (!x.arms.some((a) => a.actions)) return '';
+  const stated = x.arms.some((a) => a.actions?.state);
+  const perThread = (v) => (Number.isFinite(v) ? v.toFixed(v >= 10 ? 1 : 2) : '–');
+  const pct = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '–');
+  const cell = (a, k, line) => {
+    const c = a.actions?.[k];
+    if (!c) return '<td class="n">–</td>';
+    const against = a.id === x.default ? 'baseline' : pctChange(c.vs);
+    const margin = c.margin === null ? '' : `, ± ${Math.round(c.margin * 100)}%`;
+    return `<td class="n">${perThread(c.perThread)}<div class="sub">${esc(against)}${margin}</div><div class="sub">${esc(line(c))}</div></td>`;
+  };
+  const rows = x.arms.map((a) => {
+    const st = a.actions?.state;
+    const standing = !stated ? '' : `<td class="n">${st ? pct(st.openShare) : '–'}<div class="sub">${st ? `${num(st.open)} of ${num(st.threads)}, ${esc(st.day.slice(5))}` : ''}</div></td>
+      <td class="n">${st ? pct(st.waitingShare) : '–'}<div class="sub">${st ? num(st.waiting) : ''}</div></td>`;
+    return `<tr><td>${esc(a.label)}</td><td class="n">${num(a.actions?.threads)}</td>
+      ${cell(a, 'knowledge', (c) => `${num(c.count)} commits, ${num(c.files)} files`)}
+      ${cell(a, 'resolutions', (c) => `${num(c.count)} resolved, ${num(c.takenBack)} taken back, ${num(c.labels)} labeled`)}
+      ${cell(a, 'followups', (c) => Object.entries(FOLLOWUPS).map(([k, name]) => `${num(c.by?.[k] || 0)} ${name}`).join(', '))}${standing}</tr>`;
+  }).join('');
+  const since = x.actionsSince
+    ? ` Counted from ${esc(x.actionsSince.slice(0, 10))}, when the agents' actions were first recorded.` : '';
+  const heads = stated
+    ? '<th class="n" title="Of the arm\'s threads with a message in the window so far, those not resolved (no ✅, no agent\'s resolution, not by Clef), at the latest hourly count of the period">Open</th><th class="n" title="Of them, those waiting on the team, at that count">Waiting on us</th>'
+    : '';
+  return `<h3>What the agents did, per thread</h3><div class="scroll"><table>
+    <thead><tr><th>Arm</th><th class="n" title="The arm's threads with a message in the window, in a channel with an agent: what the counts are per">Threads</th><th class="n" title="Commits to the knowledge bases (kb_write, draw_stack) per thread, against the baseline, with the 95% interval of so few">Knowledge</th><th class="n" title="Threads the agents resolved (resolve_thread) per thread, against the baseline; those taken back, and the labels corrected (label_thread)">Resolutions</th><th class="n" title="Follow-ups per thread: questions to colleagues (ask_teammate), words to whoever asked in the sidebar (sidebar_followup), wake-ups set, membership requests">Follow-ups</th>${heads}</tr></thead>
+    <tbody>${rows}</tbody></table></div>
+    <p class="hint">Read the cost per reply with these: an arm that does less pays less.${since}</p>`;
 }
 
 /** The top of a chart's scale: 1, 2, 2.5 or 5 times a power of ten, at or above `v`. */

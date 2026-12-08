@@ -366,5 +366,7 @@ describe('the sidebar', () => {
     assert.deepEqual(list.map((m) => [m.role, m.body]), [
       ['person', 'Is Bo in the team?'], ['agent', 'Not yet.'], ['agent', 'Bo is in the team now.'],
     ]);
+    // The one that was written is a follow-up of the agent's (src/agentactions.js).
+    assert.deepEqual(e.DB.rows('SELECT agent, action FROM agent_actions'), [{ agent: SLACK, action: 'sidebar_followup' }]);
   });
 });

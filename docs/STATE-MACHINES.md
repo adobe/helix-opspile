@@ -768,9 +768,16 @@ tombstone stays, and an Undo ends.
 
 ## Agents
 
-**Thread agent.** first contact → delivered → idle armed → wrapped up; off at any point (`mark` and
-`idle` in storage, `src/agent/delivery.js`). The schedule is armed before the mark moves, because a
-retry finds nothing unseen afterwards. Deliveries run one at a time. **Every schedule callback of the
+**Thread agent.** first contact → delivered → idle armed → wrapped up, or skipped; off at any point
+(`mark` and `idle` in storage, `src/agent/delivery.js`). The schedule is armed before the mark
+moves, because a retry finds nothing unseen afterwards. Deliveries run one at a time. The
+wrap-up experiment's `none` arm (`WRAPUP` in `src/experiments.js`, `wrapsUp`) is read when the
+wrap-up fires, after the mark check, not when it is armed: every delivery arms it as before, and
+in the arm it ends unsaid while the window is open, changing nothing (the next message arms the
+next). So no wrap-up that comes due after the window closes is left out, which deciding at the
+arming would do to a message just before the close; a callback `orLater` runs again reads the
+arm again, so one that failed before the window opened is skipped by its retry inside it. The
+agent's own wake-ups (below) are not the wrap-up: they come in both arms. **Every schedule callback of the
 agent that reads D1** (the wrap-up, a wake-up, a discard's note, a command request's deadline and
 watchdog) is armed again when it throws, a minute later and twice as long each time, six times (an
 hour: `orLater`, `src/agent/later.js`), instead of being thrown to the Agents SDK, which tries a
@@ -779,7 +786,9 @@ minutes at times. Each reads what it acts on again when it runs, and tells the a
 operation id the harness takes once (`idle:<mark>`), so running again changes nothing that was
 done. [LateCallback.tla](models/LateCallback.tla) models the wrap-up and the discard's note under it:
 told once, never for a mark a message moved past before the callback read it, and told in the
-end.
+end, unless the experiment skipped it, which it does only while its window is open (its
+`BrokenArm` configuration reads the arm when the wrap-up is armed instead, and leaves one out
+after the window).
 
 **Memory rows.** held → inserted, or dropped (`MemoryLog` in `src/agent/memorylog.js`). An agent
 holds the rows of what pi stored and of its traces in memory, and inserts them `FLUSH_DELAY_MS`
@@ -790,6 +799,23 @@ where it stopped. Nothing reads what
 it wrote to decide, and a row is keyed by what it records (the agent, conversation and entry; the
 trace and span) with the same content however often it is written, so the live writes and a
 backfill in any order are the same rows, and there is no model.
+
+**Agent action rows.** none → recorded (`agent_actions`, migration 0132, `src/agentactions.js`). A
+tool records a row once its action took effect, by the agent's name: kb_write and draw_stack once
+their commit was pushed (one that changed nothing, or was refused, records none), resolve_thread
+and label_thread once the label is stored, ask_teammate, sidebar_followup, the wake-ups and
+request_membership once they are. A row that could not be written is lost, not tried again, and
+fails nothing: what the action changed stays the record, and the rows only count, for the COGS
+dashboard, what the experiments' arms did. Nothing reads one to decide, so there is no model.
+
+**Experiment states.** none → counted → counted again, hourly, while the window is open
+(`experiment_states`, migration 0132, `keepExperimentStates` in `src/experimentstates.js`, from the
+twenty-minute cron). For an experiment with `states`, a run whose day's latest count is an hour old
+or more counts its arms' threads (those with a message in the window so far), and replaces the
+day's rows in one batch, so a day's rows are always one count's; the day before keeps its last, how
+that day ended, and the window's last day's is how the window did. Two runs at once write the same
+day's rows from the same tables, the later batch's last; nothing reads them to decide, so there is
+no model.
 
 **Agent wake-up.** set → due → told, or dropped (`wakeups` in the agent's storage,
 `src/agent/wakeups.js`). One the agent set with `wakeup_after` is due at its time; one set with
