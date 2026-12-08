@@ -69,7 +69,7 @@
      ui/inbox.js sendDecides 4b6283be
      ui/inbox.js deliver c9561e00
      ui/inbox.js retrySend ac6bcc4e
-     ui/inbox.js sendAsApp d68aee16
+     ui/inbox.js sendAsApp 5ee321d8
      ui/inbox.js restoredReply 1d76925c
      ui/inbox.js saveSending 4d38ad46
      ui/inbox.js restoreSending a542f400
