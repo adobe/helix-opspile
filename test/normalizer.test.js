@@ -1646,7 +1646,7 @@ describe('backfill, mentions and labels', () => {
           if (answer instanceof Error) {
             throw answer;
           }
-          return { response: answer ?? 'None' };
+          return { response: (typeof answer === 'function' ? answer() : answer) ?? 'None' };
         }
         return model.endsWith('/clef') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
       },
@@ -1706,6 +1706,15 @@ describe('backfill, mentions and labels', () => {
       // A guess written before is no title once it is read again: it names nothing they say.
       e.DB.sqlite.prepare('UPDATE labels SET title = ?').run('Webhook retries hit rate limit');
       answers.push('None');
+      await labelThread(e, key, new Date(NOW_ISO), { force: true });
+      assert.equal(title(), null);
+      // A title model that failed writes no title: the label keeps the one it has then, not the
+      // guess the job read before another job took it away (docs/models/LabelTitle.tla).
+      e.DB.sqlite.prepare('UPDATE labels SET title = ?').run('Webhook retries hit rate limit');
+      answers.push(() => {
+        e.DB.sqlite.prepare('UPDATE labels SET title = NULL').run();
+        throw new Error('3040: capacity');
+      });
       await labelThread(e, key, new Date(NOW_ISO), { force: true });
       assert.equal(title(), null);
     } finally {

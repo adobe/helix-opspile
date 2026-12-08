@@ -2177,8 +2177,9 @@ and an unchanged thread is never labeled twice):
   of them made up; about a dozen were fair paraphrases of a short message, whose threads now show
   their first words instead. A title that is not grounded is no title (the log counts them,
   `dropped: 'ungrounded'`), and the title the thread had stays only while the messages still say
-  what it names: every label writes the title anew, but for a model that failed, which keeps what
-  was there, so `POST /api/admin/relabel` takes the older guesses away. Now and then an inference
+  what it names: every label writes the title anew, but for a model that failed, which writes
+  none and keeps the one the label has then (docs/models/LabelTitle.tla), so `POST
+  /api/admin/relabel` takes the older guesses away, for good. Now and then an inference
   goes wrong and the answer is no language: the replacement character, the marks of special
   tokens, one word three times, or text that did not end within the 40 tokens a title may take
   (`garbled`, `cutOff` in `src/label.js`). The thread is not the cause (asked again, the model

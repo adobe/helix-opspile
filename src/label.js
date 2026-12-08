@@ -819,9 +819,6 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
 
   const labeled = { ...thread, org_type: orgType };
   const state = stateOf(labeled, messages, rx.by);
-  // The title it had stays when the model fails; otherwise only while the messages say what it
-  // names (`titleThread`).
-  const titled = (done && done.title) || null;
   const [clef, clairic, title] = await Promise.all([
     // The topics on their own, so the tech stack's entries do not move their answers, and the
     // language on its own too (src/translate.js), so that it moves none. A vendor's thread is
@@ -836,7 +833,11 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     env.AI.run(CLAIRIC, {
       model: 'clairic', state, fields: FIELDS, reference_date: now.toISOString().slice(0, 10),
     }),
-    titleThread(env, labeled, messages, { reactions: rx.by, was: titled }).catch(() => titled),
+    // The title it had stays only while the messages say what it names (`titleThread`); a title
+    // model that failed writes none (`kept`), so the label keeps the one it has when it is
+    // written, not the one it had when it was read (docs/models/LabelTitle.tla).
+    titleThread(env, labeled, messages, { reactions: rx.by, was: (done && done.title) || null })
+      .catch(() => undefined),
   ]);
   const a = clef.answers || {};
   const choice = (q) => {
@@ -878,7 +879,8 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       urgency = excluded.urgency, resolved_p = excluded.resolved_p, topics = excluded.topics,
       tech = excluded.tech, about = excluded.about, language = excluded.language,
       language_p = excluded.language_p, labeled_through = excluded.labeled_through, model = excluded.model,
-      labeled_at = excluded.labeled_at, title = excluded.title`)
+      labeled_at = excluded.labeled_at,
+      title = CASE WHEN ?17 THEN labels.title ELSE excluded.title END`)
     .bind(
       key,
       nextActor,
@@ -890,12 +892,13 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       through,
       `${clef.model || 'clef'}+${clairic.model || 'clairic'}`,
       now.toISOString(),
-      title,
+      title ?? null,
       topics ? JSON.stringify(topics) : null,
       JSON.stringify(shown),
       about ? JSON.stringify(about) : null,
       language.language,
       language.p,
+      title === undefined ? 1 : 0,
     );
   // The label and what the thread shows by index (`thread_tech`) at once.
   await env.DB.batch([label, ...threadTechStatements(env.DB, key, shown, about || {}),
