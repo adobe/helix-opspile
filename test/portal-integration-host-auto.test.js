@@ -1,0 +1,176 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { HOST_AUTO_HOURLY } from '../src/portal/integration-auto.js';
+import * as platform from '../src/portal/platform.js';
+import { quiet } from './fakes.js';
+import {
+  ADA, ADMIN, BO, MANAGER, now, ORG, OTHER_ORG, setup, viewer, world,
+} from './integration-world.js';
+
+setup();
+
+// Made up, as everything here.
+const CY = 'C1C2C3D4E5F6A7B8C9D0E1F2@AdobeID';
+const pending = { error: { code: 'not_enrolled', request: 'pending' } };
+
+const hostAuto = (w, body, me = w.admin) => quiet(() => w.staff(me, 'PUT', '/api/admin/portal/integration/host-auto', body));
+const channels = (w) => w.db.rows(`SELECT channel, host, tenant, name, enabled, approved_by,
+  auto_approve, auto_by, auto_reserved FROM integration_customers ORDER BY rowid`);
+const members = (w, channel) => w.db.rows(`SELECT subject, auto, approved_by FROM integration_members
+  WHERE channel = ? ORDER BY rowid`, channel);
+const routes = (w, channel) => w.inbox.DB.rows(`SELECT target, value FROM rules WHERE source = 'portal'
+  AND pattern = ? ORDER BY target`, `^${channel}$`);
+
+describe('auto-approval of every organization of a host', () => {
+  it('approves a new organization by itself, files its channel, and lets its next members in', async () => {
+    const w = world();
+    const on = await hostAuto(w, { host: 'panel', on: true });
+    assert.equal(on.status, 200, JSON.stringify(on.body));
+    assert.deepEqual([on.body.host.autoApprove, on.body.host.autoBy], [true, ADMIN.email]);
+
+    // The first call asks; the inbox approves it as soon as it hears of it.
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    const [c] = channels(w);
+    assert.deepEqual(c, {
+      channel: c.channel,
+      host: 'panel',
+      tenant: ORG,
+      name: 'agents-mill',
+      enabled: 1,
+      approved_by: ADMIN.email,
+      auto_approve: 1,
+      auto_by: ADMIN.email,
+      auto_reserved: 1,
+    });
+    assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
+    assert.deepEqual(members(w, c.channel), [{ subject: ADA, auto: 1, approved_by: ADMIN.email }]);
+    const [request] = w.db.rows('SELECT status, decided_by, decided_name FROM integration_requests');
+    assert.deepEqual(request, { status: 'approved', decided_by: ADMIN.email, decided_name: 'auto-approved' });
+
+    // The next call is a member's, and a colleague is in on their first, by the channel.
+    assert.equal((await w.list()).status, 200);
+    assert.equal((await w.list({ bearer: await w.token({ user: BO }) })).status, 200);
+    assert.deepEqual(members(w, c.channel).map((m) => m.subject), [ADA, BO]);
+    assert.equal(w.db.rows('SELECT COUNT(*) AS n FROM integration_requests')[0].n, 1);
+
+    // The admin team sees the host's state.
+    const { hosts } = (await w.staff(w.admin, 'GET', '/api/admin/portal/integration/hosts')).body;
+    assert.deepEqual(hosts.map((h) => [h.host, h.autoApprove, h.autoChannels, h.autoLastHour]), [
+      ['desk', false, 0, 0], ['panel', true, 1, 1],
+    ]);
+  });
+
+  it('is off by default, and a host\'s setting is its own', async () => {
+    const w = world();
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    assert.equal(channels(w).length, 0);
+    assert.equal((await hostAuto(w, { host: 'desk', on: true })).status, 200);
+    const bo = await w.token({ user: BO });
+    assert.deepEqual((await quiet(() => w.list({ bearer: bo }))).body, pending);
+    assert.equal(channels(w).length, 0);
+    assert.deepEqual(w.db.rows('SELECT status FROM integration_requests').map((r) => r.status), ['pending', 'pending']);
+  });
+
+  it('names a second organization of the same name apart, under the customer the inbox knows', async () => {
+    const w = world();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    await quiet(() => w.list());
+    const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } });
+    assert.deepEqual((await quiet(() => w.list({ bearer: bo }))).body, pending);
+    const [first, second] = channels(w);
+    assert.deepEqual([first.name, second.name, second.tenant, second.enabled], ['agents-mill', 'agents-mill-2', OTHER_ORG, 1]);
+    assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
+    assert.equal((await w.list({ bearer: bo })).status, 200);
+  });
+
+  it('leaves an organization with a channel to that channel\'s own auto-approval', async () => {
+    const w = world();
+    const channel = w.handMade('panel', ORG, 'agents-mill', BO);
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    assert.deepEqual(members(w, channel).map((m) => m.subject), [BO]);
+    assert.equal(w.db.rows('SELECT status FROM integration_requests')[0].status, 'pending');
+  });
+
+  it('waits for the admin team without a team of the host\'s product', async () => {
+    const w = world();
+    w.db.sqlite.prepare("UPDATE integration_hosts SET product = 'nobody' WHERE id = 'panel'").run();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    assert.equal(channels(w).length, 0);
+  });
+
+  it('reserves at most its hour\'s share of new organizations', async () => {
+    const w = world();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    const sec = Math.floor(now / 1000);
+    for (let i = 0; i < HOST_AUTO_HOURLY; i += 1) {
+      w.db.sqlite.prepare(`INSERT INTO integration_customers (host, tenant, customer, name, enabled,
+        approved_by, approved_at, auto_reserved) VALUES ('panel', ?, ?, ?, 1, 'x@staff.example', ?, 1)`)
+        .run(`T${i}@AdobeOrg`, `c-${i}`, `c-${i}`, sec - 60);
+    }
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    assert.equal(w.db.rows('SELECT COUNT(*) AS n FROM integration_customers WHERE tenant = ?', ORG)[0].n, 0);
+    assert.equal(w.db.rows('SELECT status FROM integration_requests')[0].status, 'pending');
+    // An hour on, the next call (a quarter of an hour after the last) asks again, and gets in.
+    w.db.sqlite.prepare('UPDATE integration_customers SET approved_at = approved_at - 3600').run();
+    w.db.sqlite.prepare('UPDATE integration_requests SET seen_at = seen_at - 3600').run();
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    assert.equal(w.db.rows('SELECT enabled FROM integration_customers WHERE tenant = ?', ORG)[0].enabled, 1);
+    assert.equal((await w.list()).status, 200);
+  });
+
+  it('enrolls nobody once turned off, even half way', async () => {
+    const w = world();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    // The request arrives while the inbox is away: nothing approves it yet.
+    const away = w.portal.OPSPILE.accessRequested;
+    w.portal.OPSPILE.accessRequested = async () => ({ ok: true });
+    await quiet(() => w.list());
+    w.portal.OPSPILE.accessRequested = away;
+    const by = { email: ADMIN.email, name: 'auto-approved' };
+    const reserved = await platform.reserve(w.portal, {
+      id: 1, customer: 'agents-mill', name: 'agents-mill', by, auto: true,
+    });
+    assert.equal(reserved.ok, true, JSON.stringify(reserved));
+    assert.equal((await hostAuto(w, { host: 'panel', on: false })).status, 200);
+    const enrolled = await platform.enroll(w.portal, {
+      id: 1, name: 'Ada', by, enable: true, auto: true,
+    });
+    assert.equal(enrolled.status, 409);
+    assert.match(enrolled.error, /does not auto-approve/);
+    assert.deepEqual(channels(w).map((c) => c.enabled), [0]);
+    assert.equal(w.db.rows('SELECT COUNT(*) AS n FROM integration_members')[0].n, 0);
+    // Nor reserves another.
+    const cy = await w.token({ user: CY, profile: { ownerOrg: OTHER_ORG } });
+    await quiet(() => w.list({ bearer: cy }));
+    assert.equal(channels(w).length, 1);
+    // The admin team can still approve what waits, by hand: the reservation is finished.
+    const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', {
+      id: 1, team: 'agents', org: 'mill',
+    }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(channels(w).map((c) => c.enabled), [1]);
+  });
+
+  it('is for the admin team, and for user-token hosts only', async () => {
+    const w = world();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true }, viewer(MANAGER, 'manager'))).status, 403);
+    assert.equal((await hostAuto(w, { host: 'console', on: true })).status, 409);
+    assert.equal((await hostAuto(w, { host: 'nowhere', on: true })).status, 404);
+    assert.equal((await hostAuto(w, { host: 'panel' })).status, 400);
+    assert.throws(() => w.db.sqlite.prepare("UPDATE integration_hosts SET auto_approve = 1, auto_by = 'x' WHERE id = 'console'").run(), /identity provider/);
+  });
+});

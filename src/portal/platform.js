@@ -17,7 +17,9 @@ import {
 import {
   declineAccess, enrollAccess, listAccess, reserveAccess,
 } from './integration-requests.js';
-import { listChannels, setAudienceName, setAuto } from './integration-auto.js';
+import {
+  listChannels, listHosts, setAudienceName, setAuto, setHostAuto,
+} from './integration-auto.js';
 import {
   addToThread, channelOf, declineLobby, deleteMessage, editMessage, ensureBot, ensureUser,
   openChannel, reactTo, resend, setAudience, setTyping, writeMessage,
@@ -216,6 +218,13 @@ export const declineRequest = (env, args = {}, now = Date.now()) => declineAcces
  */
 export const accessChannels = (env, args = {}, now = Date.now()) => listChannels(env, args, now);
 export const autoApprove = (env, args = {}, now = Date.now()) => setAuto(env, args, now);
+/**
+ * A user-token host's own auto-approval of every organization (portal migration 0012):
+ * `accessHosts({ host? })` lists the hosts, `setHostAutoApprove({ host, on, by })` turns it on
+ * or off.
+ */
+export const accessHosts = (env, args = {}, now = Date.now()) => listHosts(env, args, now);
+export const hostAutoApprove = (env, args = {}, now = Date.now()) => setHostAuto(env, args, now);
 /** `{ channel, name, by }`: whom the channel's members are told its customer is. */
 export const audienceName = (env, args = {}, now = Date.now()) => setAudienceName(env, args, now);
 

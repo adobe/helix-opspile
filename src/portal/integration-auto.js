@@ -27,6 +27,11 @@ import { domainOf, domainParts, isPublicMail } from './ids.js';
 
 /** Auto-enrollments per channel per hour; beyond, the caller gets a pending request. */
 export const AUTO_HOURLY = 30;
+/**
+ * New organizations' channels a host's own auto-approval reserves per hour; beyond, their
+ * requests wait for the admin team.
+ */
+export const HOST_AUTO_HOURLY = 10;
 /** Extra org IDs and domains per channel. */
 const MAX_CATCHES = 50;
 /** An IMS organization ID, as a profile's `ownerOrg` is. */
@@ -152,6 +157,8 @@ function shapeChannel(c, catches, members) {
     autoApprove: Boolean(c.auto_approve),
     autoBy: c.auto_by || null,
     autoAt: iso(c.auto_at),
+    // Reserved by its host's own auto-approval, not by a person (portal migration 0012).
+    autoReserved: Boolean(c.auto_reserved),
     tenants: catches.filter((k) => k.kind === 'tenant').map((k) => ({ value: k.value, by: k.added_by, at: iso(k.added_at) })),
     domains: catches.filter((k) => k.kind === 'domain').map((k) => ({ value: k.value, by: k.added_by, at: iso(k.added_at) })),
     members: c.members,
@@ -299,6 +306,70 @@ export async function setAuto(env, args = {}, now = Date.now()) {
     route: 'portal', integration: 'auto', on: args.on === undefined ? undefined : Boolean(args.on),
   }));
   return listChannels(env, { channel: c.channel }, now);
+}
+
+/** A host as the admin team gets it, with its own auto-approval. */
+const shapeHost = (h) => ({
+  host: h.id,
+  product: h.product || null,
+  autoApprove: Boolean(h.auto_approve),
+  autoBy: h.auto_by || null,
+  autoAt: iso(h.auto_at),
+  channels: h.channels,
+  autoChannels: h.auto_channels,
+  autoLastHour: h.auto_hour,
+  autoHourly: HOST_AUTO_HOURLY,
+});
+
+/**
+ * `{ host? }`: the hosts with an identity provider, each with whether it auto-approves every
+ * organization (`{ ok, hosts }`); with `host` that one.
+ */
+export async function listHosts(env, args = {}, now = Date.now()) {
+  const one = clean(args.host, 80) || null;
+  const { results } = await env.DB.prepare(`SELECT h.id, h.product, h.auto_approve, h.auto_by,
+      h.auto_at,
+      (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id) AS channels,
+      (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id AND c.auto_reserved = 1)
+        AS auto_channels,
+      (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id AND c.auto_reserved = 1
+        AND c.approved_at > ?2 - 3600) AS auto_hour
+    FROM integration_hosts h WHERE h.identity IS NOT NULL AND (?1 IS NULL OR h.id = ?1)
+    ORDER BY h.id`).bind(one, Math.floor(now / 1000)).all();
+  const list = (results || []).map(shapeHost);
+  if (one) {
+    return list[0] ? { ok: true, host: list[0] } : fail('no such host with an identity provider', 404);
+  }
+  return { ok: true, hosts: list };
+}
+
+/**
+ * `{ host, on, by }`: turns a user-token host's own auto-approval on or off. On, a verified caller
+ * of an organization with no channel on the host is approved by the inbox at once (src/admin.js
+ * `autoApproveIntegration`), its new channel auto-approving the organization's next members, as
+ * `by` approving it would. Off stops it for organizations to come; their channels stay as they
+ * are. `{ ok, host }`.
+ */
+export async function setHostAuto(env, args = {}, now = Date.now()) {
+  const by = clean(args.by && args.by.email, 200).toLowerCase();
+  if (!by) {
+    return fail('say who changes it: by { email, name }');
+  }
+  if (typeof args.on !== 'boolean') {
+    return fail('say whether it is on: on true or false');
+  }
+  const h = await env.DB.prepare('SELECT id, identity FROM integration_hosts WHERE id = ?')
+    .bind(clean(args.host, 80)).first();
+  if (!h) {
+    return fail('no such host', 404);
+  }
+  if (h.identity === null) {
+    return fail('only a host with an identity provider auto-approves: an assertion host enrolls by hand', 409);
+  }
+  await env.DB.prepare(`UPDATE integration_hosts SET auto_approve = ?, auto_by = ?, auto_at = ?
+    WHERE id = ?`).bind(args.on ? 1 : 0, by, Math.floor(now / 1000), h.id).run();
+  console.log(JSON.stringify({ route: 'portal', integration: 'host auto', on: args.on }));
+  return listHosts(env, { host: h.id }, now);
 }
 
 /**

@@ -19,6 +19,7 @@
 
 import assert from 'node:assert/strict';
 import { before, beforeEach } from 'node:test';
+import { autoApproveIntegration } from '../src/admin.js';
 import { api } from '../src/api.js';
 import { integration } from '../src/portal/integration.js';
 import { BASE } from '../src/portal/integration-auth.js';
@@ -109,9 +110,13 @@ export function world() {
     PORTAL_INTEGRATION_AUD: 'integration',
     ACCESS_TEAM_DOMAIN: access,
     ACCESS_AUD: 'web',
+    // As src/portalentry.js: a request of a host that approves every organization is approved.
     OPSPILE: {
       accessRequested: async ({ id, channel }) => {
         announced.push(id ?? channel);
+        if (id) {
+          await autoApproveIntegration(inbox, id);
+        }
         return { ok: true };
       },
     },
@@ -123,6 +128,8 @@ export function world() {
     declineAccess: (a) => platform.declineRequest(portal, a),
     accessChannels: (a) => platform.accessChannels(portal, a, time.now),
     setAutoApprove: (a) => platform.autoApprove(portal, a, time.now),
+    accessHosts: (a) => platform.accessHosts(portal, a, time.now),
+    setHostAutoApprove: (a) => platform.hostAutoApprove(portal, a, time.now),
     setAudienceName: (a) => platform.audienceName(portal, a, time.now),
     setAudience: (a) => platform.setChannelAudience(portal, a, time.now),
     addToThread: (a) => platform.addThreadMember(portal, a, time.now),

@@ -27,7 +27,7 @@
 
 import { domainOf } from './ids.js';
 import {
-  memberOnHost, resolveChannel, verifiedEmail,
+  HOST_AUTO_HOURLY, memberOnHost, resolveChannel, verifiedEmail,
 } from './integration-auto.js';
 
 /** Unix seconds a pending request is refreshed after at the earliest. */
@@ -100,6 +100,9 @@ export async function captureAccess(env, host, c, {
   if (row && row.status === 'pending' && row.seen_at > sec - REFRESH) {
     return { request: 'pending' };
   }
+  // A host that auto-approves every organization is asked again when its approval did not happen
+  // (src/admin.js `autoApproveIntegration`): at most every 15 minutes, on the person's calls.
+  const retell = Boolean(host.auto_approve);
   const name = clean(c.name, 120) || null;
   const orgName = c.tenant ? clean(await organization(c.tenant).catch(() => null), 200) || null
     : null;
@@ -114,7 +117,7 @@ export async function captureAccess(env, host, c, {
         decided_name = CASE WHEN status = 'declined' THEN NULL ELSE decided_name END,
         reason = CASE WHEN status = 'declined' THEN NULL ELSE reason END
       WHERE id = ?1 AND status = ?6`).bind(row.id, name, email, orgName, sec, row.status).run();
-    if (again) {
+    if (again || retell) {
       notify(row.id);
     }
     return { request: 'pending' };
@@ -156,6 +159,8 @@ function shape(r) {
     audience: r.m_audience || 'shared',
     // How the request lands in it: its tenant (null), an extra org ID, or a caught domain.
     via: r.m_via || null,
+    // Reserved by the host's own auto-approval (portal migration 0012).
+    autoReserved: Boolean(r.m_auto_reserved),
   } : null;
   return {
     id: r.id,
@@ -176,12 +181,15 @@ function shape(r) {
     reason: r.status === 'declined' ? r.reason || null : null,
     channel: r.channel || null,
     mapping,
+    // Whether the host approves every organization by itself, and who turned it on.
+    hostAuto: r.h_auto ? { by: r.h_auto_by } : null,
   };
 }
 
 // The channel each lands in, as `resolveChannel` finds it: the tenant's, an extra org ID's, else
 // the verified address's domain's.
-const SELECT = `SELECT r.*, h.product, c.channel AS m_channel, c.name AS m_name,
+const SELECT = `SELECT r.*, h.product, h.auto_approve AS h_auto, h.auto_by AS h_auto_by,
+    c.channel AS m_channel, c.name AS m_name, c.auto_reserved AS m_auto_reserved,
     c.customer AS m_customer, c.tenant AS m_tenant, c.enabled AS m_enabled,
     c.enabled_at AS m_enabled_at, c.approved_by AS m_approved_by, c.auto_approve AS m_auto,
     COALESCE((SELECT a.audience FROM channel_audiences a WHERE a.channel = c.channel), 'shared')
@@ -265,6 +273,9 @@ const audienceOf = (db, r, by, sec, audience = 'individual') => db.prepare(`INSE
  * With `audience: 'individual'` a new mapping is an individual channel (portal migration 0008):
  * each member sees only their own threads. One never enabled takes `audience` as given, `shared`
  * too; without it, it keeps its own. An enabled one keeps its own.
+ * With `auto` (the inbox approving for a host that auto-approves every organization, portal
+ * migration 0012), a new mapping is reserved only while the host is on and under its hourly cap,
+ * approved by whoever turned it on, and auto-approving the organization's next members.
  * `{ ok, channel: { id, name, audience? }, reserved, existing }`.
  */
 export async function reserveAccess(env, args = {}, now = Date.now()) {
@@ -306,17 +317,30 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
     return fail('a channel name and a customer key are lowercase letters, digits and -');
   }
   const sec = Math.floor(now / 1000);
+  const auto = args.auto === true;
+  // The host's own auto-approval: while it is on, within its hour, as who turned it on.
+  const made = auto ? db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
+      approved_by, approved_at, org_name, auto_approve, auto_by, auto_at, auto_reserved)
+    SELECT h.id, ?2, ?3, ?4, h.auto_by, ?5, ?6, 1, h.auto_by, ?5, 1 FROM integration_hosts h
+    WHERE h.id = ?1 AND h.auto_approve = 1 AND h.auto_by IS NOT NULL
+      AND (SELECT COUNT(*) FROM integration_customers WHERE host = ?1 AND auto_reserved = 1
+        AND approved_at > ?5 - 3600) < ${HOST_AUTO_HOURLY}
+    RETURNING channel`).bind(r.host, r.tenant, customer, name, sec, r.orgName || null)
+    : db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
+      approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel`)
+      .bind(r.host, r.tenant, customer, name, by.email, sec, r.orgName || null);
   for (let i = 0; i < 3; i += 1) {
     try {
       // eslint-disable-next-line no-await-in-loop
-      const [made] = await db.batch([
-        db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
-          approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel`)
-          .bind(r.host, r.tenant, customer, name, by.email, sec, r.orgName || null),
+      const [inserted] = await db.batch([
+        made,
         // With the mapping, before it is enabled: its first thread is already its author's alone.
         ...(individual ? [audienceOf(db, r, by, sec)] : []),
       ]);
-      const row = made.results[0];
+      const row = inserted.results[0];
+      if (!row) {
+        return fail('the host does not auto-approve organizations now, or has reserved its hour\'s share: the admin team decides', 409);
+      }
       // eslint-disable-next-line no-await-in-loop
       await db.prepare(`UPDATE integration_requests SET channel = ? WHERE id = ?
         AND status = 'pending'`).bind(row.channel, r.id).run();
@@ -346,19 +370,23 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
 
 /** The approval's one transaction: the claim, then the actor, the member and the enable. */
 function enrollBatch(db, {
-  r, m, actor, name, bound, by, sec, enable, mine,
+  r, m, actor, name, bound, by, sec, enable, mine, auto,
 }) {
+  // The host's own auto-approval claims only while it is on: off stops what is half way.
+  const hostOn = auto ? ` AND EXISTS (SELECT 1 FROM integration_hosts WHERE id = ?7
+      AND auto_approve = 1)` : '';
   return db.batch([
-    db.prepare(`UPDATE integration_requests SET status = 'approved', decided_at = ?, decided_by = ?,
-        decided_name = ?, reason = NULL, channel = ?, actor = ? WHERE id = ? AND status = 'pending'`)
-      .bind(sec, by.email, by.name, m.channel, actor, r.id),
+    db.prepare(`UPDATE integration_requests SET status = 'approved', decided_at = ?1,
+        decided_by = ?2, decided_name = ?3, reason = NULL, channel = ?4, actor = ?5
+      WHERE id = ?6 AND status = 'pending'${hostOn}`)
+      .bind(sec, by.email, by.name, m.channel, actor, r.id, ...(auto ? [r.host] : [])),
     db.prepare(`INSERT INTO integration_actors(channel, actor, name)
         SELECT ?3, ?2, ?4 WHERE ${mine}`)
       .bind(r.id, actor, m.channel, name),
     // Bound on the member (portal migration 0011), so another profile of the address enrolls too.
     db.prepare(`INSERT INTO integration_members(channel, subject, actor, approved_by, approved_at,
-        via, bound_email) SELECT ?3, ?4, ?2, ?5, ?6, ?7, ?8 WHERE ${mine}`)
-      .bind(r.id, actor, m.channel, r.subject, by.email, sec, m.via, bound),
+        via, bound_email, auto) SELECT ?3, ?4, ?2, ?5, ?6, ?7, ?8, ?9 WHERE ${mine}`)
+      .bind(r.id, actor, m.channel, r.subject, by.email, sec, m.via, bound, auto ? 1 : 0),
     ...(enable ? [db.prepare(`UPDATE integration_customers SET enabled = 1 WHERE channel = ?3
         AND enabled = 0 AND enabled_at IS NULL AND approved_by IS NOT NULL AND ${mine}`)
       .bind(r.id, actor, m.channel)] : []),
@@ -370,10 +398,12 @@ function enrollBatch(db, {
 }
 
 /**
- * `{ id, name, by, enable? }`: enrolls the person of pending request `id` in its tenant's channel
- * (a new actor, without an email, named `name`), records who approved it, and with `enable`
- * enables a mapping this flow reserved. A suspended mapping, or a subject with a member row,
- * is refused. One transaction, claimed by the request's status first. `{ ok, request, channel }`.
+ * `{ id, name, by, enable?, auto? }`: enrolls the person of pending request `id` in its tenant's
+ * channel (a new actor, without an email, named `name`), records who approved it, and with
+ * `enable` enables a mapping this flow reserved. A suspended mapping, or a subject with a member
+ * row, is refused. One transaction, claimed by the request's status first; with `auto` (the
+ * host's own auto-approval) only while the host is still on, and the member is recorded as
+ * auto-approved. `{ ok, request, channel }`.
  */
 export async function enrollAccess(env, args = {}, now = Date.now()) {
   const db = env.DB;
@@ -407,7 +437,7 @@ export async function enrollAccess(env, args = {}, now = Date.now()) {
   let results;
   try {
     results = await enrollBatch(db, {
-      r, m, actor, name, bound, by, sec, enable, mine,
+      r, m, actor, name, bound, by, sec, enable, mine, auto: args.auto === true,
     });
   } catch (e) {
     if (!/UNIQUE|enrolled on this host/i.test(String(e.message || e))) {
@@ -417,7 +447,11 @@ export async function enrollAccess(env, args = {}, now = Date.now()) {
     return fail('this person is in a channel of this host already: an operator decides', 409);
   }
   if (!results[0].meta.changes) {
-    return { ...fail('decided meanwhile', 409), request: await requestById(db, r.id) };
+    const after = await requestById(db, r.id);
+    if (args.auto === true && after && after.status === 'pending') {
+      return { ...fail('the host does not auto-approve organizations now: the admin team decides', 409), request: after };
+    }
+    return { ...fail('decided meanwhile', 409), request: after };
   }
   console.log(JSON.stringify({ route: 'portal', integration: 'approved', enabled: enable }));
   return {

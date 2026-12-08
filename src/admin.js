@@ -1208,8 +1208,11 @@ const portalRefused = (res, extra = {}) => json(
  * auto-approves the organization's next members from then on (`portal/integration/auto`). With
  * `audience: 'individual'`, a new organization's channel is an individual one from the start
  * (`portal/integration/audience`): each member sees only their own threads.
+ * With `auto` (a host that approves every organization, `autoApproveIntegration`), the portal
+ * reserves and enrolls only while the host is still on, and the channel auto-approves the
+ * organization's next members from its reservation.
  */
-async function approveIntegration(env, me, body) {
+async function approveIntegration(env, me, body, { auto = false } = {}) {
   const { request: r, error } = await pendingIntegration(env, body.id);
   if (error) {
     return error;
@@ -1242,6 +1245,7 @@ async function approveIntegration(env, me, body) {
       name,
       by,
       audience: ['individual', 'shared'].includes(body.audience) ? body.audience : undefined,
+      ...(auto ? { auto: true } : {}),
     });
     if (reserved.error || !reserved.channel) {
       return portalRefused(reserved);
@@ -1288,17 +1292,17 @@ async function approveIntegration(env, me, body) {
     }
   }
   const enrolled = await portalCall(env, 'enrollAccess', {
-    id: r.id, name: person, by, enable: !channel.existing,
+    id: r.id, name: person, by, enable: !channel.existing, ...(auto ? { auto: true } : {}),
   });
   if (enrolled.error) {
     return portalRefused(enrolled, { channel: { source: 'portal', channelId: channel.id } });
   }
   // Auto-approve the organization's next members: best effort, the person is in either way.
-  const auto = body.auto ? await portalCall(env, 'setAutoApprove', {
+  const autoNext = body.auto && !auto ? await portalCall(env, 'setAutoApprove', {
     channel: channel.id, on: true, by,
   }) : null;
   console.log(JSON.stringify({
-    route: 'admin', integration: 'approved', by: me.id, id: r.id, existing: channel.existing,
+    route: 'admin', integration: auto ? 'auto-approved' : 'approved', by: me.id, id: r.id, existing: channel.existing,
   }));
   return json({
     ok: true,
@@ -1312,10 +1316,106 @@ async function approveIntegration(env, me, body) {
       team: route && route.team,
       org: route && route.org,
       audience: channel.audience || (m && m.audience) || 'shared',
-      ...(auto ? { autoApprove: Boolean(auto.ok && auto.channel?.autoApprove) } : {}),
+      ...(autoNext ? { autoApprove: Boolean(autoNext.ok && autoNext.channel?.autoApprove) } : {}),
+      ...(auto ? { autoApprove: true } : {}),
     },
-    ...(auto && auto.error ? { autoError: auto.error } : {}),
+    ...(autoNext && autoNext.error ? { autoError: autoNext.error } : {}),
   });
+}
+
+/** Names a new organization's channel is tried by when the first is another's on the host. */
+const AUTO_NAMES = 5;
+
+/**
+ * Approves access request `id` by itself, as the admin team would, when its host auto-approves
+ * every organization (`integration_hosts.auto_approve`, portal migration 0012): the portal told
+ * the inbox of it (src/portalentry.js `accessRequested`). Only a new organization's request is
+ * approved here, or one whose channel an approval reserved and did not finish: its channel is
+ * filed under the team of the host's product and the customer the inbox suggests, and auto-
+ * approves the organization's next members. An organization with an enabled channel has that
+ * channel's own auto-approval decide, and a request with no team to file under, a suspended
+ * channel, or a host turned off meanwhile waits for the admin team. Who turned the host on is
+ * who approved it. The answer, or null when it is not this one's to decide.
+ */
+export async function autoApproveIntegration(env, id) {
+  if (!portalBound(env)) {
+    return null;
+  }
+  const r = await getIntegrationRequest(env, id).catch(() => null);
+  if (!r || r.status !== 'pending' || !r.hostAuto || !r.hostAuto.by) {
+    return null;
+  }
+  const m = r.mapping;
+  if (m && (m.enabled || !m.resumable)) {
+    return null;
+  }
+  // A reservation resumed keeps its route; a new one is the product's team and the suggestion.
+  const route = m && m.route;
+  const toTeam = (route && route.team) || r.suggest.team;
+  const toOrg = (route && route.org) || r.suggest.org;
+  if (!toTeam || !toOrg) {
+    console.log(JSON.stringify({
+      route: 'admin', integration: 'not auto-approved', id: r.id, why: 'no team',
+    }));
+    return null;
+  }
+  const me = {
+    id: r.hostAuto.by, email: r.hostAuto.by, name: 'auto-approved', teams: [{ slug: ADMIN_TEAM, role: 'member' }],
+  };
+  const base = (m && m.name) || r.suggest.name;
+  let res = null;
+  for (let i = 1; i <= AUTO_NAMES; i += 1) {
+    const name = i === 1 ? base : `${base.slice(0, 77)}-${i}`;
+    // eslint-disable-next-line no-await-in-loop
+    res = await approveIntegration(env, me, {
+      id: r.id, team: toTeam, org: toOrg, name, person: r.suggest.person,
+    }, { auto: true });
+    // eslint-disable-next-line no-await-in-loop
+    const why = res.status === 409 ? (await res.clone().json().catch(() => ({}))).error : null;
+    if (!why || !/has a channel for customer/.test(why)) {
+      break;
+    }
+  }
+  return res;
+}
+
+/**
+ * PUT /api/admin/portal/integration/host-auto `{ host, on }`: the admin team turns a user-token
+ * host's own auto-approval on or off. On, every organization that signs in through it is approved
+ * at once (`autoApproveIntegration`), its channel filed under the team of the host's product and
+ * auto-approving its next members. Off stops it for organizations to come; the channels stay as
+ * they are. GET /api/admin/portal/integration/hosts lists the hosts.
+ */
+async function setIntegrationHostAuto(env, me, body) {
+  if (!portalBound(env)) {
+    return json({ error: 'the customer portal is not connected to this inbox' }, 409);
+  }
+  if (typeof body.on !== 'boolean') {
+    return bad('say whether it is on: on true or false');
+  }
+  const res = await portalCall(env, 'setHostAutoApprove', {
+    host: clean(body.host, 80),
+    on: body.on,
+    by: { email: me.email || String(me.id), name: me.name || null },
+  });
+  if (res.error) {
+    return portalRefused(res);
+  }
+  console.log(JSON.stringify({
+    route: 'admin', integration: 'host auto', by: me.id, on: res.host && res.host.autoApprove,
+  }));
+  return json({ ok: true, host: res.host });
+}
+
+async function integrationHosts(env) {
+  if (!portalBound(env)) {
+    return json({ hosts: [], portalBound: false });
+  }
+  const res = await portalCall(env, 'accessHosts', {});
+  if (res.error) {
+    return portalRefused(res);
+  }
+  return json({ hosts: res.hosts, portalBound: true });
 }
 
 /** A list in a request body: an array, or text separated by spaces, commas or lines. */
@@ -2344,6 +2444,8 @@ async function adminRoute(request, env, url, me) {
       channels: await listIntegrationChannels(env), portalBound: portalBound(env),
     });
     case 'PUT portal/integration/auto': return setIntegrationAuto(env, me, body);
+    case 'GET portal/integration/hosts': return integrationHosts(env);
+    case 'PUT portal/integration/host-auto': return setIntegrationHostAuto(env, me, body);
     case 'PUT portal/integration/audience': return setIntegrationAudience(env, me, body);
     case 'PUT portal/integration/audience-name': return setIntegrationAudienceName(env, me, body);
     case 'POST conflicts': return settleConflict(env, me, body);
@@ -2413,7 +2515,7 @@ async function adminRoute(request, env, url, me) {
 const DECIDING = new Set(['DELETE requests', 'POST member-requests/confirm',
   'POST member-requests/decline', 'POST portal/open', 'POST portal/decline',
   'POST portal/integration/approve', 'POST portal/integration/decline',
-  'PUT portal/integration/auto', 'PUT portal/integration/audience', 'PUT portal/integration/audience-name', 'DELETE org-merge-requests', 'POST org-merge-requests/decline', 'POST org-merge',
+  'PUT portal/integration/auto', 'PUT portal/integration/host-auto', 'PUT portal/integration/audience', 'PUT portal/integration/audience-name', 'DELETE org-merge-requests', 'POST org-merge-requests/decline', 'POST org-merge',
   'DELETE org-merge', 'POST members', 'POST assign', 'DELETE assign', 'POST rules', 'PUT rules',
   'DELETE rules', 'PUT bots', 'PUT accounts', 'POST accounts/decline', 'PUT account-pairs', 'POST conflicts',
   'POST rule-conflicts']);
