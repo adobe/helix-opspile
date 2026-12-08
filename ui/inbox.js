@@ -5842,8 +5842,7 @@ async function openThread(key, { live = false, cached = false } = {}) {
     state.cache.set(entryKey, { data, at: hit ? hit.at : Date.now() });
     if (state.open !== key) return;
     // What was typed or is being sent there belongs to the entry now.
-    if (state.composers.has(key) && !state.composers.has(entryKey)) state.composers.set(entryKey, state.composers.get(key));
-    state.composers.delete(key);
+    moveComposer(key, entryKey);
     for (const p of state.sending) if (p.thread === key) p.thread = entryKey;
     state.open = entryKey;
     // A link to a message of the member: the entry opens at it.
@@ -6098,6 +6097,8 @@ async function openThread(key, { live = false, cached = false } = {}) {
     const el = scroller.querySelector(`.msg[data-id="${CSS.escape(msgFocus.id)}"]`);
     if (el) focusMessage(el, false);
   }
+  // A group: what was typed in its roots' boxes (another tab's, a page from before) is its.
+  adoptMemberComposers(key, data);
   const box = $('reply');
   if (box) {
     const c = composerFor(key, data.draft);
@@ -8214,8 +8215,7 @@ async function send(key, thread, draft = null) {
   if (!draft || (c?.base === base && c.text.trim() === body)) {
     box.value = '';
     growReply(box);
-    state.composers.set(key, { text: '', from: '', base: null });
-    mention.picked.delete(key);
+    emptyComposer(key);
     // The draft's pictures the box took in went with it from its line.
     if (draft && state.trayed?.has(key)) {
       state.attachments.delete(key);
@@ -8598,18 +8598,32 @@ window.addEventListener('beforeunload', (e) => {
 // not lose it: the next page puts it back in the box (`restoreComposers`). Only a box's own text
 // is kept (boxState `own` or `diverged`), with the @-mentions picked in it; one that holds the
 // draft unchanged has it from the draft, and an empty one (sent, discarded, cleared) leaves the
-// store. Each tab writes only the boxes it changed, so tabs do not undo each other's. Kept for a
-// week; not while viewing as somebody else, nor the new thread's composer.
+// store. Kept for a week; not while viewing as somebody else, nor the new thread's composer.
+//
+// Tabs share the store: each writes only the boxes it changed, and removes an entry only when
+// it is what the tab last saw there (`composersSeen`), so a tab that opened the thread before
+// another wrote in it does not take that text away. A tab follows what another writes to a box
+// it did not change since (`followComposers`, reading the store as it is then), so a reply sent
+// in one tab leaves the other's box too. A sent box is saved at once (`emptyComposer`). A box
+// that goes to the thread's group (a root folded into one) goes there in the store, at once, with
+// the group's own text if it has some (`moveComposer`). docs/models/ComposerKeep.tla.
 const COMPOSER_STORE = 'opspile.composers';
 const COMPOSER_KEEP_MS = 7 * 24 * 3600 * 1000;
 const COMPOSER_SAVE_MS = 300;
 const composerStoreKey = () => (state.me && !state.as ? `${COMPOSER_STORE}.${state.me.id}` : null);
 const composersChanged = new Set();
+// The text this page last read or wrote of each entry of the store ('' for none).
+const composersSeen = new Map();
 let composersTimer = null;
 const freshComposer = (o, now) => Boolean(o) && now - o.at < COMPOSER_KEEP_MS;
+const storedText = (o) => (typeof o?.text === 'string' ? o.text : '');
 
+/** The store, without what is a week old. */
 function storedComposers() {
-  try { return JSON.parse(localStorage.getItem(composerStoreKey()) || '{}') || {}; } catch { return {}; }
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(composerStoreKey()) || '{}') || {}; } catch { /* none */ }
+  const now = Date.now();
+  return Object.fromEntries(Object.entries(stored).filter(([, o]) => freshComposer(o, now)));
 }
 
 /** Thread `key`'s reply box changed: it is written to the store a moment later. */
@@ -8620,13 +8634,46 @@ function keepComposer(key) {
   composersTimer = setTimeout(saveComposers, COMPOSER_SAVE_MS);
 }
 
-/** What of thread `key`'s reply box is kept, or null when nothing is. */
-function keptComposer(key) {
+/** The text of its own that thread `key`'s reply box holds ('' for none: empty, or the draft). */
+function ownComposer(key) {
   const c = state.composers.get(key);
   const how = boxState(c);
-  if (how !== 'own' && how !== 'diverged') return null;
+  return how === 'own' || how === 'diverged' ? c.text : '';
+}
+
+/** What of thread `key`'s reply box is kept, or null when nothing is. */
+function keptComposer(key) {
+  if (!ownComposer(key)) return null;
+  const c = state.composers.get(key);
   const picked = [...(mention.picked.get(key)?.values() || [])].filter((m) => c.text.includes(`@${m.name}`));
   return { text: c.text, from: c.from || '', base: c.base || null, mentions: picked, at: Date.now() };
+}
+
+/**
+ * The boxes this page changed, into `stored` (the store as just read): a box's own text over
+ * what is there; for a box with none, the entry removed only when it is what this page last saw
+ * (else another tab wrote it since, and it stays).
+ */
+function flushComposers(stored) {
+  for (const key of composersChanged) {
+    const kept = keptComposer(key);
+    if (kept) {
+      stored[key] = kept;
+      composersSeen.set(key, kept.text);
+    } else if (storedText(stored[key]) === (composersSeen.get(key) || '')) {
+      delete stored[key];
+      composersSeen.set(key, '');
+    }
+  }
+  composersChanged.clear();
+}
+
+/** Writes `stored` (as `storedComposers` read it, changed) to the store. */
+function writeComposers(name, stored) {
+  try {
+    if (Object.keys(stored).length) localStorage.setItem(name, JSON.stringify(stored));
+    else localStorage.removeItem(name);
+  } catch { /* storage is off, or full: the text lives in this page only */ }
 }
 
 /** Writes the reply boxes this page changed to the store, leaving the others alone. */
@@ -8636,29 +8683,123 @@ function saveComposers() {
   const name = composerStoreKey();
   if (!name || !composersChanged.size) return;
   const stored = storedComposers();
-  for (const key of composersChanged) {
-    const kept = keptComposer(key);
-    if (kept) stored[key] = kept; else delete stored[key];
-  }
-  composersChanged.clear();
-  const now = Date.now();
-  for (const [key, o] of Object.entries(stored)) if (!freshComposer(o, now)) delete stored[key];
-  try {
-    if (Object.keys(stored).length) localStorage.setItem(name, JSON.stringify(stored));
-    else localStorage.removeItem(name);
-  } catch { /* storage is off, or full: the text lives in this page only */ }
+  flushComposers(stored);
+  writeComposers(name, stored);
+}
+
+/** The box of `key` as entry `o` of the store has it, in this page's memory only. */
+function composerFromStore(key, o) {
+  Map.prototype.set.call(state.composers, key, { text: o.text, from: o.from || '', base: o.base || null });
+  pickMentions(key, Array.isArray(o.mentions) ? o.mentions : []);
 }
 
 /** Puts back in their boxes what a page left typed and not sent, once signed in. */
 function restoreComposers() {
   if (!composerStoreKey()) return;
-  const now = Date.now();
   for (const [key, o] of Object.entries(storedComposers())) {
-    if (state.composers.has(key) || !freshComposer(o, now) || typeof o.text !== 'string' || !o.text.trim()) continue;
-    Map.prototype.set.call(state.composers, key, { text: o.text, from: o.from || '', base: o.base || null });
-    pickMentions(key, Array.isArray(o.mentions) ? o.mentions : []);
+    if (state.composers.has(key) || !storedText(o).trim()) continue;
+    composersSeen.set(key, o.text);
+    composerFromStore(key, o);
   }
 }
+
+/** Two texts of one box as one: both, unless one has the other already. */
+function joinTexts(a, b) {
+  if (!a.trim() || b.includes(a)) return b;
+  if (!b.trim() || a.includes(b)) return a;
+  return `${a.trimEnd()}\n\n${b.trimStart()}`;
+}
+
+/**
+ * What was typed in the box of `from` goes to the box of `to` (a root folded into the group
+ * `to`): this page's boxes saved first, then the store's entry of `from` put into `to`'s (with
+ * the text `to` has) and removed, all in this task, and the page's boxes set from it.
+ */
+function moveComposer(from, to) {
+  const name = composerStoreKey();
+  const picked = mention.picked.get(from);
+  if (picked) {
+    if (!mention.picked.has(to)) mention.picked.set(to, new Map());
+    for (const [n, m] of picked) mention.picked.get(to).set(n, m);
+    mention.picked.delete(from);
+  }
+  if (!name) {
+    // Nothing is kept (viewing as somebody else): the move is the page's alone.
+    const text = ownComposer(from);
+    if (text) Map.prototype.set.call(state.composers, to, { ...state.composers.get(from), text: joinTexts(ownComposer(to), text) });
+    Map.prototype.delete.call(state.composers, from);
+    return;
+  }
+  clearTimeout(composersTimer);
+  composersTimer = null;
+  const stored = storedComposers();
+  flushComposers(stored);
+  const there = stored[to];
+  const moved = stored[from];
+  if (moved) {
+    stored[to] = there
+      ? { ...there, text: joinTexts(there.text, moved.text), mentions: [...(there.mentions || []), ...(moved.mentions || [])], at: Date.now() }
+      : { ...moved, at: Date.now() };
+  }
+  delete stored[from];
+  writeComposers(name, stored);
+  composersSeen.set(from, '');
+  composersSeen.set(to, storedText(stored[to]));
+  Map.prototype.delete.call(state.composers, from);
+  if (stored[to]) composerFromStore(to, stored[to]);
+}
+
+/** The roots folded into the group `entry` that the page knows of (GET /api/thread's `members`). */
+const groupMembers = (entry, data = state.cache.get(entry)?.data) => (data?.members || [])
+  .map((m) => m.thread).filter((k) => k && k !== entry);
+
+/** Opening the group `entry` (its thread `data`): what was typed in its roots' boxes is its. */
+function adoptMemberComposers(entry, data) {
+  for (const k of groupMembers(entry, data)) if (ownComposer(k)) moveComposer(k, entry);
+}
+
+/** Thread `key`'s reply box, sent: empty, and saved at once (a reload or tab then has it so). */
+function emptyComposer(key) {
+  state.composers.set(key, { text: '', from: '', base: null });
+  mention.picked.delete(key);
+  saveComposers();
+}
+
+/** The open thread's reply box shows what its box holds now. */
+function showComposer(key) {
+  const box = $('reply');
+  if (state.open !== key || !box || box.value === (state.composers.get(key)?.text || '')) return;
+  box.value = state.composers.get(key)?.text || '';
+  growReply(box);
+  renderDraftBar(key);
+}
+
+/**
+ * Another tab changed the store (its `storage` event `e`): a box this page did not change since
+ * it last saw the store takes what the store has now (not what the event says: this page may
+ * have read a newer store since). Text that comes to a root of the open group goes to the group.
+ */
+function followComposers(e) {
+  if (!e.key || e.key !== composerStoreKey()) return;
+  let stored = storedComposers();
+  for (const key of new Set([...Object.keys(stored), ...composersSeen.keys()])) {
+    const now = storedText(stored[key]);
+    const was = composersSeen.get(key) || '';
+    if (now === was || composersChanged.has(key) || ownComposer(key) !== was) continue;
+    composersSeen.set(key, now);
+    if (now) composerFromStore(key, stored[key]);
+    else if (state.composers.has(key)) {
+      Map.prototype.set.call(state.composers, key, { text: '', from: '', base: null });
+      mention.picked.delete(key);
+    }
+    if (now && state.open && groupMembers(state.open).includes(key)) {
+      moveComposer(key, state.open);
+      showComposer(state.open);
+      stored = storedComposers(); // the move wrote it: the keys after this one are read anew
+    } else showComposer(key);
+  }
+}
+window.addEventListener('storage', followComposers);
 
 // Leaving the page, or putting it in the background, writes what is still waiting for its
 // moment (`visibilitychange` bubbles from the document to the window).
@@ -8717,7 +8858,7 @@ async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), fi
   if (p.status !== 'delivered') animateSending();
   const c = state.composers.get(key);
   if (c && c.text.trim() === text.trim()) {
-    state.composers.set(key, { text: '', from: '', base: null });
+    emptyComposer(key);
     if (state.open === key && $('reply')) { $('reply').value = ''; $('reply').dispatchEvent(new Event('input')); }
   }
   if (base && state.cache.get(key)?.data?.draft?.updated_at === base) setCachedDraft(key, null);

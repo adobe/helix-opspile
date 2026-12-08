@@ -705,9 +705,19 @@ part: it names the version, so a reply with it uses the draft up, as a part sent
 does. A box with text of its own (own, diverged) is kept in localStorage, per person and inbox
 entry (`opspile.composers.<person>`, `saveComposers`), a moment after each change and when the
 page is hidden or left, and put back by the next page (`restoreComposers`); a box that holds the
-draft unchanged or is empty leaves the store. A tab writes only the boxes it changed, and reads
-the store once, as it loads: the last tab to change a thread's box wins. Kept for a week; not
-while viewing as somebody else, nor the new thread's composer.
+draft unchanged or is empty leaves the store. Kept for a week; not while viewing as somebody
+else, nor the new thread's composer. Tabs share the store: a tab writes only the boxes it changed
+(the last to change a box wins), and removes an entry only when it is what the tab last saw there
+(`composersSeen`), so a tab that opened the thread before another wrote in it takes nothing away.
+A tab follows another's write to a box it did not change since it last saw the store
+(`followComposers`, the `storage` event), reading the store as it is then, not the event's value,
+which can be older than what the tab read since. A sent box is saved at once (`emptyComposer`), so
+no tab or reload has it after. A root's box goes to its group in the store, in one task, with the
+group's own text if it has some (`moveComposer`): when the open root turns out to be in a group,
+when the group opens with a root's box (`adoptMemberComposers`, from the thread's `members`), and
+when another tab's text comes to a root of the open group.
+[ComposerKeep.tla](models/ComposerKeep.tla) models two tabs, reloads and a regroup: the latest text
+is kept and shown, and a sent one never comes back.
 
 **Draft line.** closed → open → closed (`draftOpen`, `ui/inbox.js`): **View draft**, a click, shows
 all of the draft on its line, rendered; a mouse resting on the line for `HOVER_DELAY_MS` opens it
