@@ -1135,7 +1135,8 @@ it ends with the knowledge base's entries. A row open for three hours ends as `t
 the agent still does. A dream's session writes kb-org only: its pin refuses any other kb_write
 before it runs, and kb_write asks `pinOf`, which says kb-org for a dream's session. A dream started
 before the package (`dream-session:<id>`, `dream-of:<session>` and `seed-pin:<session>` in the
-agent's storage) is recorded in the doc when it is asked about again. Modelled in
+agent's storage) is recorded in the doc when it is asked about again, and its `dream-session:<id>`
+deleted then, so later asks record nothing. Modelled in
 [DreamStart](models/DreamStart.tla).
 
 **Agent experiment arm.** before → in an arm → after (`src/experiments.js`). Not stored: worked
