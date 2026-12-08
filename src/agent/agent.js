@@ -12,7 +12,7 @@
 
 import { createModels } from '@earendil-works/pi-ai/models';
 import {
-  createRegistry, defineExtension, GenerationTask, Harness, hook,
+  createRegistry, defineExtension, GenerationTask, Harness, hook, ToolTask,
 } from '@earendil-works/pi-durable';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { Agent } from 'agents';
@@ -34,7 +34,7 @@ import { modelUsage } from '../cogs/meter.js';
 import { agentEnv } from './agentenv.js';
 import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
-import { armTags, cacheRetention } from '../experiments.js';
+import { armTags, cacheRetention, hasShortPrompt } from '../experiments.js';
 import { askedModel, pinnedArm, threadModel } from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
@@ -64,6 +64,8 @@ import { leaseOrigin, leasePolicy } from './leasepolicy.js';
 import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
 import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
+import { shortPromptExtension } from './shortprompt.js';
+import { countTool } from './toolcount.js';
 import { memoryEnabled } from './memorydb.js';
 import { backfillEntries, entryRow, MemoryLog } from './memorylog.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
@@ -144,7 +146,8 @@ const MEMORY_PAGE_BYTES = 4 * 1024 * 1024;
 /**
  * Meters the agent's model use after each round of tools and each answer, and keeps the turn
  * for the inbox: what it is doing after each round of tools, and the turn an answer, or a failed
- * request, ends.
+ * request, ends. Counts every tool call, and every one that failed, by the experiments' arms
+ * (src/agent/toolcount.js).
  */
 const cogsExtension = (agent) => defineExtension({
   name: 'opspile-cogs',
@@ -161,6 +164,11 @@ const cogsExtension = (agent) => defineExtension({
     onYield: () => {
       agent.meterSoon();
       agent.keepTurnSoon();
+      return undefined;
+    },
+  }), hook(ToolTask, {
+    afterTool: async (call, result) => {
+      await agent.countTool(result);
       return undefined;
     },
   })],
@@ -263,6 +271,10 @@ export class ThreadAgent extends Agent {
         this.registry.install(agentToolsExtension(agent, await this.currentTools()));
         this.installMcp(await this.servers.current());
         this.registry.install(staffExtension(agent));
+        // The prompt experiment's arm (src/agent/shortprompt.js), as it is now; `syncPrompt`
+        // installs it again when it changes.
+        this.shortPrompt = hasShortPrompt(this.name);
+        this.registry.install(shortPromptExtension({ short: this.shortPrompt }));
         this.registry.install(cogsExtension(this));
         this.mcpInstalled = true;
         const pi = await Harness.open(storage, instrument({
@@ -385,12 +397,27 @@ export class ThreadAgent extends Agent {
   }
 
   /**
+   * Whether the thread is in the prompt experiment's short arm still (src/experiments.js PROMPT):
+   * when that changed (its window opened or closed), the arm's extension is installed again, so
+   * its next request has the prompt and the tools of its arm. Asked before the agent is told
+   * anything (`syncTools`); not before Pi is open, which installs the arm of the moment.
+   */
+  syncPrompt() {
+    const short = hasShortPrompt(this.name);
+    if (this.agentContext && this.shortPrompt !== undefined && short !== this.shortPrompt) {
+      this.shortPrompt = short;
+      this.registry.install(shortPromptExtension({ short }));
+    }
+  }
+
+  /**
    * Before the agent is told something: are its switchable tools still the ones turned on or
    * granted, and its computer's image the one its team chose? A change is installed at once when
    * Pi is open, else when it opens. A failed read keeps the switches and the image, but not what
    * only a grant gave (`nextTools`): a revoked or ended grant does not outlive it.
    */
   async syncTools() {
+    this.syncPrompt();
     if (this.browserLease.current) {
       await this.browserLease.check(this.browserLease.current);
     }
@@ -1110,6 +1137,24 @@ export class ThreadAgent extends Agent {
           new Date().toISOString(),
         ).run();
       await this.ctx.storage.put('cogs:sized', Date.now());
+    }
+  }
+
+  /**
+   * Counts a tool call's result for COGS, by the arms the agent is in now (src/agent/toolcount.js),
+   * as its tokens are tagged. Never fails the call.
+   */
+  async countTool(result) {
+    try {
+      const { scope } = this.cogs;
+      if (!scope || !this.cogs.meter.enabled) {
+        return;
+      }
+      const org = await this.target().then((t) => t.org).catch(() => null);
+      const pins = { model: await this.currentArm() };
+      countTool(scope, armTags(this.name, Date.now(), this.env, pins, org), result);
+    } catch {
+      // Counting never fails the call.
     }
   }
 

@@ -169,7 +169,29 @@ export const MEMORY = {
   applies: memoryEnabled,
 };
 
-export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY];
+/**
+ * A short system prompt: the thread agent's of at most 1000 tokens (src/agent/shortprompt.js: what
+ * may not go wrong, and `guide`, which reads the rest of the full prompt on demand, by topic or by
+ * tool), against the full one of about 20,000 tokens. The tools' schemas and the admin team's
+ * instructions stay as they are in both. By thread, not pinned: threads that started before the
+ * window take part, and an agent changes prompt when it is next told something with its arm
+ * changed. Judged by the cost per reply, with the share of tool calls that fail beside it.
+ */
+export const PROMPT = {
+  id: 'prompt',
+  title: 'A system prompt of 1000 tokens, the rest on demand',
+  from: '2026-12-09T00:00:00Z',
+  until: '2026-12-23T00:00:00Z',
+  measure: 'replies',
+  arms: [
+    { id: 'full', label: 'The full system prompt' },
+    { id: 'short', label: '1000 tokens and guide' },
+  ],
+  default: 'full',
+  mixed: true,
+};
+
+export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT];
 
 /** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
 export const BY_DRAFTS = new Set(['drafts', 'replies']);
@@ -235,6 +257,9 @@ export function armOf(experiment, name, now = Date.now(), env = undefined) {
 
 /** Whether the agent `name` has its memory now: in the memory experiment's `sql` arm. */
 export const hasMemory = (name, env, now = Date.now()) => armOf(MEMORY, name, now, env)?.id === 'sql';
+
+/** Whether the agent `name` has the short system prompt now: in the prompt experiment's arm. */
+export const hasShortPrompt = (name, now = Date.now()) => armOf(PROMPT, name, now)?.id === 'short';
 
 /** The prompt cache retention the agent `name` asks for now: its arm's, or the default. */
 export function cacheRetention(name, now = Date.now()) {

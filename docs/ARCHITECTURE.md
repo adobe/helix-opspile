@@ -3337,6 +3337,34 @@ agent's own, so an arm that drafts or answers better for its tokens wins; Clef's
 AI's, not in it. The log has each delivery's ask (`playbooks: 'asked'`: how many asked about, and
 the paths told with Clef's probability).
 
+**A short prompt.** The system prompt is about 80,000 characters (about 20,000 tokens) in some
+thirty sections, most of it about tools a turn does not use. The **prompt experiment** (`PROMPT`
+in src/experiments.js, from 2026-12-09 to 2026-12-23 UTC, by thread, not pinned, crossed with the
+others by thread) gives half the threads one of at most 1,000 tokens (counted high, a token per
+3.5 characters; test/shortprompt.test.js with every switch on, MCP servers, 30 other teams and a
+vendor's or an individual channel), the tools' schemas and the admin team's instructions
+(`instructions-from-staff`) aside, which stay as they are (src/agent/shortprompt.js). Every
+extension renders its sections as before; in the arm, the extension `opspile-short-prompt` wraps
+them (pi's `wrapSection`): the preamble becomes `CORE` (the role, never contacting the customer,
+what is data and what is trusted, the draft and the note, what may cross between customers, the
+knowledge bases as a habit, searching them first with `search_knowledge` and filing what was learned
+before the turn ends, and how they are written: read first, the layout, the frontmatter; no
+wrap-up promised, which an arm of another experiment takes away), the same for every
+thread and first, so that it is the cache's shared prefix; the assignment stays; the repositories,
+an individual channel's guide, posting and the MCP servers shrink to a line; every other section
+says nothing. What it would have said is `guide`'s, a tool of the arm: by topic (a section's key,
+or a part of the preamble: `looking-up`, `drafts`, `learning`, `kb-format`, `people`, …) or by a
+tool's name, it renders the section as the full prompt has it now, from the same code, so the arms
+cannot drift apart;
+`guide()` lists the topics of the thread. The description of every tool whose guidance was cut
+ends "Read guide("<tool>") before you first use it." A section added later has to be put in
+`KEPT`, `SHORTENED` or `GUIDED` (the test finds every `section('…'` of src/agent/). The arm is
+installed when Pi opens, and again before the agent is told anything once it changed
+(`syncPrompt`), so an agent changes prompt at its next input after the window opens or closes;
+its next request writes the shorter prompt to the cache. Judged by the cost per reply; beside it,
+the dashboard has each arm's share of failed tool calls ("COGS"), where a prompt that says less
+should show its mistakes.
+
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
 a root folded into a group pokes the group's agent, not one of its own); it reads the
@@ -4635,6 +4663,13 @@ per experiment), which the prices read past. An agent that was never metered sta
 its ledger as it is: what it used before is not counted on the day COGS started. Once a day it
 writes the size of its SQLite (`cogs_objects`), for the agents' storage.
 
+**An agent's tool calls.** While it is in an arm, every result a tool call settles with (the
+model's calls and a script's, and the errors pi writes itself: a tool that is not there, arguments
+that do not fit, an interruption) is counted as `volume` `tool_calls`, and the failed ones as
+`tool_errors`, with the arms as the detail (`#playbooks=off#prompt=short`), never the tool or its
+arguments (src/agent/toolcount.js, a hook on pi's tool task). They are counted, not priced. A call
+cut off and run again after an eviction may count twice.
+
 **Cloudflare's analytics** (`src/cogs/rollup.js`, the Analytics SQL binding `ANALYTICS`, no
 token) for what the Worker cannot see, about opspile's own resources only, by name
 (`COGS_RESOURCES`, written by the deploy config; the account has other projects):
@@ -4743,7 +4778,10 @@ all of the arm's model use, drafts or not, so a model that drafts less or worse 
 a few dozen accepted drafts a week, each arm's count carries its 95% interval (`margin`,
 1.96/√n). The playbooks experiment by the arm's Bedrock cost per reply (`perReply`: per accepted
 draft or post of the agent's own, `measure: 'replies'`), the drafts and posts counted by their
-thread's arm as the model experiment's, its interval of the replies' count.
+thread's arm as the model experiment's, its interval of the replies' count. The prompt experiment
+the same way. Every arm has the share of its agents' tool calls that failed beside it
+(`toolErrorRate`, of `toolCalls`), of the customers and teams selected: an arm that is told less
+may cost less per reply and fail more.
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;

@@ -18,6 +18,7 @@ import {
   assignedArm, BY_DRAFTS, EXPERIMENTS, tagsOf, unitOf,
 } from '../experiments.js';
 import { draftCounts, draftsSince, openDrafts } from '../draftevents.js';
+import { TOOL_CALLS, TOOL_ERRORS, TOOL_METRICS } from '../agent/toolcount.js';
 
 /*
  * The COGS dashboard's numbers (`GET /api/admin/cogs`, the admin team): what the days from `from`
@@ -347,6 +348,8 @@ function totalsOf(c, {
   return {
     chosen,
     drafts,
+    // The agents' tool calls, by the arms in their detail (src/agent/toolcount.js).
+    tools: vol.filter((r) => TOOL_METRICS.includes(r.metric)),
     flow: sum(chosen.filter((r) => !isStock(r.service, r.metric))),
     stock: sum(chosen.filter((r) => isStock(r.service, r.metric))),
     messages: sum(vol.filter((r) => r.metric === 'messages'), (r) => r.quantity),
@@ -424,8 +427,10 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
 
 /**
  * The experiments' arms side by side (src/experiments.js), from the priced `rows` of what is
- * selected whose detail names an arm, and `drafts` (`experimentDrafts`): per arm, its tokens and
- * cost per metric, the models it ran, and what the experiment is judged by (`measure`):
+ * selected whose detail names an arm (Bedrock's, and the `volume` rows of the agents' tool calls,
+ * src/agent/toolcount.js) and `drafts` (`experimentDrafts`): per arm, its tokens and cost per
+ * metric, the models it ran, its tool calls and the share of them that failed (`toolCalls`,
+ * `toolErrors`, `toolErrorRate`), and what the experiment is judged by (`measure`):
  * - `prompt`: what the prompt (input, cache reads and writes, which a cache policy does not change)
  *   cost per million tokens, which compares the arms however the threads fell;
  * - `drafts`: what the model cost per accepted draft (sent by a person, as it was or edited), with
@@ -442,9 +447,24 @@ export function experimentsOf(rows, drafts = {}) {
     }
     const arms = found.get(experiment);
     return arms.get(arm) || arms.set(arm, {
-      id: arm, usd: 0, prompt: 0, promptUsd: 0, metrics: {}, models: {},
+      id: arm,
+      usd: 0,
+      prompt: 0,
+      promptUsd: 0,
+      metrics: {},
+      models: {},
+      toolCalls: 0,
+      toolErrors: 0,
     }).get(arm);
   };
+  const toolRow = (r) => r.service === VOLUME && TOOL_METRICS.includes(r.metric);
+  for (const r of rows.filter(toolRow)) {
+    for (const tag of tagsOf(r.detail)) {
+      const a = armIn(tag.experiment, tag.arm);
+      a.toolCalls += r.metric === TOOL_CALLS ? r.quantity : 0;
+      a.toolErrors += r.metric === TOOL_ERRORS ? r.quantity : 0;
+    }
+  }
   for (const r of rows) {
     for (const tag of r.service === 'bedrock' ? tagsOf(r.detail) : []) {
       const a = armIn(tag.experiment, tag.arm);
@@ -501,6 +521,7 @@ export function experimentsOf(rows, drafts = {}) {
         label: def?.arms.find((x) => x.id === a.id)?.label || a.id,
         output: a.metrics.output_tokens?.quantity || 0,
         hitRate: a.prompt > 0 ? read / a.prompt : null,
+        toolErrorRate: a.toolCalls > 0 ? a.toolErrors / a.toolCalls : null,
         perMPrompt: a.prompt > 0 ? (a.promptUsd / a.prompt) * 1e6 : null,
       };
     });
@@ -983,7 +1004,11 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
       ...trends,
     },
     services: byService,
-    experiments: experimentsOf(chosen, await experimentDrafts(env, { from, to }, pick)),
+    // With the agents' tool calls, which are counted, not priced.
+    experiments: experimentsOf(
+      [...chosen, ...all.tools],
+      await experimentDrafts(env, { from, to }, pick),
+    ),
     chart: { unit, by, columns: chartColumns },
     orgs: group('org').map((g) => ({
       ...g,

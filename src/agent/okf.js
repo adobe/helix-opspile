@@ -251,7 +251,7 @@ export function checkConcept(path, content) {
   }
   const fm = splitFrontmatter(content);
   if (!fm) {
-    return 'a concept starts with YAML frontmatter between --- lines';
+    return 'a concept starts with YAML frontmatter between --- lines, its values real, never placeholders (---\ntype: Known Issue\ntitle: Purges take minutes\ndescription: One sentence: what this concept is.\n---), then its body';
   }
   if (!scalar(fm.yaml, 'type')) {
     return 'the frontmatter needs a non-empty `type`';
