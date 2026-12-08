@@ -338,7 +338,8 @@ describe('asking Adobe\'s bots', () => {
       'One moment, please.', 'Hang tight!', 'On it :eyes:', 'Searching the knowledge base…',
       ':loading: Getting the pipeline', 'Got it. I am checking the pipelines.',
       'Working on it. This may take a minute.', 'I’m looking into it. Back shortly.',
-      'Thinking… This may take a minute or two.', 'On it! Give me a minute.']) {
+      'Thinking… This may take a minute or two.', 'On it! Give me a minute.',
+      'Looking into it. It may take a few minutes.', 'Checking. This could take 2 minutes.']) {
       assert.equal(atWork(line), true, line);
     }
     for (const line of ['Pipeline 42 is green.', 'Working as intended.', 'Yes.',
@@ -348,7 +349,9 @@ describe('asking Adobe\'s bots', () => {
       'Let me check: the limit is 50 MB per file.', 'Let me see — that flag was removed in v4.',
       'I am reading this as a CDN issue; purge the cache.', 'Yes, it is supported since 2.3...',
       'I am checking: pipeline 42 is green. It failed once yesterday.',
-      'Let me check. The limit is 50 MB per file.', 'Got it.', '', null]) {
+      'Let me check. The limit is 50 MB per file.', 'Got it.',
+      'Checking. It will take effect in 5 minutes.', 'Looking into it. It might take a restart to apply.',
+      '', null]) {
       assert.equal(atWork(line), false, line);
     }
   });

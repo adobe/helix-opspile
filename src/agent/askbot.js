@@ -104,7 +104,8 @@ const DOING_FIRST = new RegExp(String.raw`^(?:(?:${ACK})\b[^a-z]*)?(?:${DOING})\
 
 /** A clause that only promises time, after one of a bot at work ("This may take a minute."). */
 const TIME_ONLY = new RegExp([
-  String.raw`^(?:(?:this|it|that)\s+(?:may|might|could|can|will)\s+take\b`,
+  String.raw`^(?:(?:this|it|that)\s+(?:may|might|could|can|will)\s+take\s+(?:(?:a|an|some|a few|a couple of|\d+)\s+)?`,
+  String.raw`(?:moment|minute|while|second|bit|little|few|couple|time)s?\b`,
   String.raw`|(?:i'll|i will|we'll|we will)\s+(?:be\s+(?:right\s+)?back|get back to you|update this)\b`,
   String.raw`|back\s+(?:shortly|soon|in\b)|almost\s+(?:there|done)\b`,
   String.raw`|(?:one|just a|give me a) (?:moment|sec|second|minute|few)\b`,
