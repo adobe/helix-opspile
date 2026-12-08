@@ -4685,7 +4685,9 @@ posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `
 unchanged. A slow bot posts its placeholder later than five seconds and may leave it for minutes:
 a reply that is short, not edited and in the words of a bot at work (one line that starts "I am
 reading…", "Let me check", "Looking into it", "One moment", ends in an ellipsis, or has an
-hourglass; `atWork`) is a placeholder too, the words only ever beside the other signs. A first
+hourglass, in one clause; `atWork`) is a placeholder too, the words only ever beside the other
+signs, and what waited for the deadline on its words alone is said to be possibly the answer all
+the same (`unsure`). A first
 reply that is alone, short and not edited, but in other words, may be a placeholder or a short
 answer: it counts once unchanged for thirty seconds (`TIMING.hold`), not ten, and the tool says it
 may be a placeholder still (`unsure`). The answer is the bot's replies once they have not changed

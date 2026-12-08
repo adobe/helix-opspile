@@ -31,8 +31,9 @@
    change STATUS_CHANGES (2) times or more, and short (ChangesRule; without it, a status line the
    bot leaves unchanged for the quiet time is taken for its answer). A reply that is neither, but
    the first the call saw, alone, short and unedited, counts only once unchanged for the hold time
-   (`unsure`, HoldRule; without it, a slow bot's placeholder in other words is taken for its
-   answer after the quiet time). The call has one reply at a time here, and the bot replaces it
+   (`held`, HoldRule; without it, a slow bot's placeholder in other words is taken for its
+   answer after the quiet time). What the call tells the agent of either guess (`unsure`) is
+   not modeled: no promise is about it. The call has one reply at a time here, and the bot replaces it
    once at most, so a flag (`other`) is the checkpoint's `first`.
    Timing, which settle relies on and the model assumes (Tick): a bot that is writing its answer
    changes it again within the quiet time, or has finished; so does a bot at work with its status
@@ -75,8 +76,8 @@
    Code (compared with this model; `npm run models -- --stamp AskBot` after comparing):
      src/agent/askbot.js postQuestion f7bb5482
      src/agent/askbot.js recordAsk bacd9fdf
-     src/agent/askbot.js settle 36282c7e
-     src/agent/tools.js askBotTools 9af1b758
+     src/agent/askbot.js settle 85897beb
+     src/agent/tools.js askBotTools 215aa781
 *)
 EXTENDS Integers
 
@@ -122,8 +123,8 @@ Provisional == PlaceholderRule /\ Has
                /\ \/ ver = 0 /\ posted - asked < Placeholder
                   \/ WordsRule /\ ver = 0 /\ ~long /\ words
                   \/ ChangesRule /\ Chg >= 2 /\ ~long
-\* settle's `unsure`: neither, but the first reply the call saw, alone, short and unedited.
-Unsure == PlaceholderRule /\ HoldRule /\ Has /\ ~Provisional /\ ver = 0 /\ ~long /\ ~Other
+\* settle's `held`: neither, but the first reply the call saw, alone, short and unedited.
+Held == PlaceholderRule /\ HoldRule /\ Has /\ ~Provisional /\ ver = 0 /\ ~long /\ ~Other
 
 Init == /\ t = 0 /\ pc = "start" /\ posts = 0 /\ rows = 0
         /\ asked = None /\ deadline = None /\ until = None /\ sig = None /\ since = None
@@ -165,7 +166,7 @@ Wake == /\ pc = "parked" /\ t >= until
 
 Poll1 == /\ pc = "polling"
          /\ LET quiet == IF Sig = sig /\ since # None THEN since ELSE t IN
-              IF Has /\ ~Provisional /\ t - quiet >= (IF Unsure THEN Hold ELSE Quiet)
+              IF Has /\ ~Provisional /\ t - quiet >= (IF Held THEN Hold ELSE Quiet)
                 THEN /\ result' = "answered" /\ seen' = ver /\ pc' = "done"
                      /\ UNCHANGED <<until, sig, since, chg, other>>
               ELSE IF Deadline /\ t >= deadline

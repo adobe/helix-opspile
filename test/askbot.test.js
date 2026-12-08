@@ -276,7 +276,7 @@ describe('asking Adobe\'s bots', () => {
     }).done, undefined);
     assert.deepEqual(settle({
       replies: thinking, after, ...s, now: deadline, deadline,
-    }), { done: 'partial', working: true });
+    }), { done: 'partial', working: true, unsure: true });
     const thought = [reply(30, { text: '_Looking into it…_', edited: { ts: '2' } })];
     s = settle({
       replies: thought, after, ...s, now: T0 + 120000, deadline,
@@ -343,7 +343,9 @@ describe('asking Adobe\'s bots', () => {
       'Checking the docs: pipeline 42 has no build step.', 'Let me know if you need more.',
       'Looking at the logs, the build failed at step 3.', 'I am not sure: which program?',
       'I am looking into this.\n\nThe build failed at step 3.', 'On iteration 3 the build failed.',
-      '', null]) {
+      'Let me check: the limit is 50 MB per file.', 'Let me see — that flag was removed in v4.',
+      'I am reading this as a CDN issue; purge the cache.', 'Yes, it is supported since 2.3...',
+      'I am checking: pipeline 42 is green. It failed once yesterday.', '', null]) {
       assert.equal(atWork(line), false, line);
     }
   });
@@ -409,11 +411,11 @@ describe('asking Adobe\'s bots', () => {
     assert.match(r.text, /it is no answer yet: do not draft from it\. read_bot_conversation with conversation \S+ reads the answer once it is there/);
     took = clock.now - start;
     assert.ok(took >= 8000 + TIMING.hold && took < 8000 + TIMING.hold + 2 * TIMING.poll);
-    // The wait over while it is at work: no answer, and the agent is told to read it again.
+    // The wait over while it is at work, by its words: maybe no answer, to be read again.
     fakeSlack(clock, { bot: slow('Looking into it…', answer) });
     r = await run(ask, { bot: 'helper', message: 'And pipeline 45?', wait: 60 }, clock);
-    assert.match(r.text, /It has not answered in 60 seconds, only said it is at work:\n\n/);
-    assert.match(r.text, /That is no answer: do not draft from it\. read_bot_conversation with conversation \S+ reads the answer once it is there/);
+    assert.match(r.text, /It has not answered in 60 seconds, as far as the tool can tell: what it posted reads as a bot at work:\n\n/);
+    assert.match(r.text, /it is no answer yet: do not draft from it\. read_bot_conversation with conversation \S+ reads the answer once it is there/);
     // Or while it is still writing its answer.
     fakeSlack(clock, {
       bot: (q, now) => (now - q.at < 8000 ? [] : [{

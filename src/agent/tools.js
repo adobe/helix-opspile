@@ -2096,8 +2096,8 @@ function askBotTools(ctx) {
     return messages.map((m) => formatMessage(m, verdicts.get(m.id), { raw: false }));
   };
   // What the bot answered the question of checkpoint `cp`, once `done` says it is over: `working`,
-  // a partial that is only its placeholder or status lines; `unsure`, one short message it has not
-  // edited, which may be a placeholder still.
+  // a partial that is only its placeholder or status lines; `unsure`, that is so only by its words,
+  // or one short message it has not edited, which may be a placeholder still.
   const answer = async (cp, replies, done, others, { working = false, unsure = false } = {}) => {
     console.log(JSON.stringify({
       route: 'agent',
@@ -2119,12 +2119,16 @@ function askBotTools(ctx) {
     const waited = Math.round((cp.deadline - cp.asked) / 1000);
     // Read it again later, rather than draft from this.
     const again = `read_bot_conversation with conversation ${cp.root} reads the answer once it is there (wakeup_after brings you back to it); do not ask again at once.`;
-    if (working) {
+    if (working && !unsure) {
       return text(`${head} It has not answered in ${waited} seconds, only said it is at work:\n\n${shown.join('\n\n')}\n\nThat is no answer: do not draft from it. ${again}${more}`);
+    }
+    const maybe = `Should that only say that ${cp.name} is at work, as a placeholder does, it is no answer yet: do not draft from it. ${again}${more}`;
+    if (working) {
+      return text(`${head} It has not answered in ${waited} seconds, as far as the tool can tell: what it posted reads as a bot at work:\n\n${shown.join('\n\n')}\n\n${maybe}`);
     }
     if (unsure) {
       const over = done === 'partial' ? ` The wait of ${waited} seconds is over.` : '';
-      return text(`${head}${over} Its answer, so far one short message it has not edited:\n\n${shown.join('\n\n')}\n\nShould that only say that ${cp.name} is at work, as a placeholder does, it is no answer yet: do not draft from it. ${again}${more}`);
+      return text(`${head}${over} Its answer, so far one short message it has not edited:\n\n${shown.join('\n\n')}\n\n${maybe}`);
     }
     const tail = done === 'partial'
       ? `\n\nThe wait is over, and ${cp.name} may still be writing: read_bot_conversation with conversation ${cp.root} reads it again later; draft from that, not from this.` : '';

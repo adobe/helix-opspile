@@ -1086,7 +1086,8 @@ checking Jira.", which a bot at work changes every few seconds and then replaces
 neither settles anything. A first reply that is alone, short and not edited, in other words,
 settles once unchanged for thirty seconds (`TIMING.hold`, `unsure`), any other reply once
 unchanged for ten, and the deadline ends the wait with what there is (partial; `working` when it
-is only a placeholder or status lines, `unsure` when it is that first reply) or nothing (silent).
+is only a placeholder or status lines, `unsure` when it is that first reply or a placeholder only
+by its words) or nothing (silent).
 A short answer the call saw change twice, or one in a bot at work's words, waits for the deadline
 too: partial, with all of it. What a call did not wait for is in Slack, not here:
 `read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is

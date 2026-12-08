@@ -77,13 +77,19 @@ const DOING = 'thinking|working|looking|checking|searching|investigating|researc
 const WILL = 'look|check|search|dig|think|investigate|research|find out|get back|review|pull'
   + '|fetch|query|figure|see';
 
+/** A greeting or an acknowledgement a bot may start with ("Sure, …", "Got it."). */
+const ACK = 'sure|ok|okay|got it|thanks|thank you|great question|hi|hello|hey';
+
+/** A clause that is only a greeting or an acknowledgement. */
+const ACK_ONLY = new RegExp(String.raw`^(?:${ACK})\b[^a-z]*$`, 'i');
+
 /**
- * A line that starts as a bot at work does, after a greeting or an acknowledgement ("Sure, …"):
- * in the first person ("I am reading the logs", "Let me check"), as a heading with nothing after
- * it ("Thinking", "Looking into it"), or asking for time ("One moment", "Hang tight").
+ * A clause of a bot at work, whole, after a greeting or an acknowledgement ("Sure, …"): in the
+ * first person ("I am reading the logs", "Let me check"), as a heading with nothing after it
+ * ("Thinking", "Looking into it"), or asking for time ("One moment", "Hang tight").
  */
 const AT_WORK = new RegExp([
-  String.raw`^(?:(?:sure|ok|okay|got it|thanks|thank you|great question|hi|hello|hey)\b[^a-z]*)?`,
+  String.raw`^(?:(?:${ACK})\b[^a-z]*)?`,
   String.raw`(?:(?:i am|i'm|we are|we're)\s+(?:still\s+|now\s+|currently\s+|just\s+)?(?:${DOING})\b`,
   String.raw`|(?:let me|let's|i'll|i will|we'll|we will)\s+(?:now\s+|quickly\s+|just\s+)?(?:${WILL})\b`,
   String.raw`|(?:${DOING})(?:\s+(?:on|into|up|through|over|about|for))?`,
@@ -93,14 +99,19 @@ const AT_WORK = new RegExp([
   String.raw`|(?:hang on|hang tight|hold on|please wait|bear with me|stand by|on it)\b)`,
 ].join(''), 'i');
 
+/** A clause that starts with what a bot at work does: with an ellipsis, it is at work. */
+const DOING_FIRST = new RegExp(String.raw`^(?:(?:${ACK})\b[^a-z]*)?(?:${DOING})\b`, 'i');
+
 /** An hourglass, a spinner, a thinking face: the emoji of a bot at work. */
 const BUSY_EMOJI = /:(?:hourglass(?:_flowing_sand)?|[\w-]*(?:loading|spinner|typing)[\w-]*|thinking_face):|[\u{23F3}\u{231B}\u{1F914}]/u;
 
 /**
  * Whether `markdown`, a bot's reply, reads as the bot at work rather than as its answer: one line
- * that starts as a bot at work does (`AT_WORK`), ends in an ellipsis ("Searching the docs…"), or
- * has an hourglass or a spinner. Words only: `settle` asks it of a short reply the bot has not
- * edited, never of any other.
+ * with an hourglass or a spinner, or of one clause (after a greeting or an acknowledgement; a
+ * colon, a semicolon, a dash or a second sentence would start the answer) that is a bot at work's
+ * (`AT_WORK`), or one that starts with what a bot at work does and ends in an ellipsis
+ * ("Searching the docs…"). Words only: `settle` asks it of a short reply the bot has not edited,
+ * never of any other, and says so when it waited for nothing else (`unsure`).
  */
 export function atWork(markdown) {
   const s = String(markdown || '').trim();
@@ -111,9 +122,19 @@ export function atWork(markdown) {
     return true;
   }
   const line = s.replace(/:[\w+'-]+:|\p{Extended_Pictographic}|\uFE0F|@[\w.-]+/gu, ' ')
-    .replace(/[*_~`>#]/g, '').replace(/\u2019/g, '\'').replace(/\s+/g, ' ')
+    .replace(/[*_~`>#]/g, '').replace(/\u2019/g, '\'').replace(/\.{3,}/g, '\u2026')
+    .replace(/\s+/g, ' ')
     .trim();
-  return /(?:\u2026|\.\.\.)$/.test(line) || AT_WORK.test(line);
+  const clauses = line.split(/[:;\u2013\u2014]|\s-\s|[.!?]\s+(?=\S)/).map((c) => c.trim())
+    .filter(Boolean);
+  if (clauses.length > 1 && ACK_ONLY.test(clauses[0])) {
+    clauses.shift();
+  }
+  if (clauses.length !== 1) {
+    return false;
+  }
+  const [c] = clauses;
+  return AT_WORK.test(c) || (c.endsWith('\u2026') && (DOING_FIRST.test(c) || !/[a-z]/i.test(c)));
 }
 
 /** How long `ask_bot` waits for the answer, in seconds. */
@@ -340,9 +361,10 @@ export function changesSeen(replies, edits = {}) {
  * when it has not changed, ms, how often each reply was seen to change, `changesSeen`, and the ts
  * of the first reply seen). Returns `{ done: 'answered' | 'partial' | 'silent' }` at the end,
  * `working: true` with a `partial` that is only placeholders or status lines, `unsure: true` with
- * one that is the first reply, alone, short and not edited (TIMING.hold), else
- * `{ sig, since, edits, first }` for the next read. `partial`: the wait is over while it may still
- * be answering.
+ * one that may be the answer all the same (a placeholder only by its words, `atWork`) and with an
+ * answer or a `partial` that may be a placeholder still (the first reply, alone, short and not
+ * edited: TIMING.hold), else `{ sig, since, edits, first }` for the next read. `partial`: the wait
+ * is over while it may still be answering.
  */
 export function settle({
   replies, after, sig = null, since = null, edits = null, first = null, now, deadline,
@@ -354,20 +376,23 @@ export function settle({
   const firstSeen = first || (replies.length ? replies[0].ts : null);
   const text = new Map(replies.map((m) => [m.ts, messageMarkdown(m)]));
   const short = (m) => text.get(m.ts).length <= STATUS_MAX;
-  // A placeholder: not edited since it was posted, right after the question, or short and in the
-  // words of a bot at work. A status line: seen changing again and again, and short.
-  const working = (m) => (!m.edited && (Number(m.ts) * 1000 - asked < TIMING.placeholder
-      || (short(m) && atWork(text.get(m.ts)))))
+  // A placeholder: not edited since it was posted, right after the question. A status line: seen
+  // changing again and again, and short. And a guess, a placeholder by its words: not edited,
+  // short and in the words of a bot at work.
+  const sure = (m) => (!m.edited && Number(m.ts) * 1000 - asked < TIMING.placeholder)
     || (seen[m.ts][0] >= STATUS_CHANGES && short(m));
-  const provisional = replies.length > 0 && replies.every(working);
+  const worded = (m) => !m.edited && short(m) && atWork(text.get(m.ts));
+  const provisional = replies.length > 0 && replies.every((m) => sure(m) || worded(m));
   // Neither, but alone, short, not edited, and the first the tool saw: a slow bot's placeholder in
-  // words it does not know, or a short answer. It counts later, and is said to be unsure.
+  // words it does not know, or a short answer. It counts later.
   const [one] = replies;
-  const unsure = !provisional && replies.length === 1 && one.ts === firstSeen && !one.edited
+  const held = !provisional && replies.length === 1 && one.ts === firstSeen && !one.edited
     && short(one);
+  // Either is said to be unsure.
+  const unsure = held || (provisional && !replies.every(sure));
   const flags = { ...(provisional ? { working: true } : {}), ...(unsure ? { unsure: true } : {}) };
   if (replies.length && !provisional
-    && now - quietSince >= (unsure ? TIMING.hold : TIMING.quiet)) {
+    && now - quietSince >= (held ? TIMING.hold : TIMING.quiet)) {
     return { done: 'answered', ...flags };
   }
   if (now >= deadline) {
