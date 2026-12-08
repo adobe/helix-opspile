@@ -1194,7 +1194,8 @@ the servers the agent had. A change of configuration, or an hour, asks again.
 `src/agent/mcpclient.js`; not stored). The call carries a progress token: each progress
 notification gives it `timeoutMs` again (120 s, `CALL_TIMEOUT_MS`; a global server's `slow` tools
 the whole 280 s), and a timer of its own ends it 280 s after it began (`MAX_CALL_MS`), whatever the
-server said, before the codemode script's five minutes do. Every end but an answer cancels it at
+server said, before the codemode script's five minutes do (a script's own `timeout_ms` may end it
+sooner: an abort, as any end of the script). Every end but an answer cancels it at
 the server (`notifications/cancelled`). The SDK's `maxTotalTimeout` is not used: it is checked only
 when progress comes, and then fails the call without telling the server. An answer after the end is
 dropped. Modelled in [McpCall.tla](models/McpCall.tla).

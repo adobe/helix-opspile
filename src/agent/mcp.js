@@ -14,11 +14,12 @@ import { defineExtension, defineTool, section } from '@earendil-works/pi-durable
 import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode';
 import { Type } from 'typebox';
 import {
-  globalGuide, globalServer, slowTool, storedTools, storeTools, usableTools,
+  globalGuide, globalServer, repairs, slowTool, storedTools, storeTools, usableTools,
 } from './globals.js';
 import {
   allowList, callTool, connect, MAX_CALL_MS, probe, serversFor, serverWithHeaders,
 } from './mcpclient.js';
+import { repairArguments } from './mcprepair.js';
 
 /**
  * MCP servers in a thread agent, through code mode. The knowledge-base editor configures servers
@@ -174,10 +175,19 @@ function modelOutput(value) {
   return parts.length ? parts : [{ type: 'text', text: JSON.stringify(value).slice(0, 4000) }];
 }
 
-/** The Pi tools of one of the catalog's servers, for scripts only. */
+/** What a repair changed in a call (src/agent/mcprepair.js), in the logs: names, never values. */
+const logRepair = (server, tool) => (fixes) => console.log(JSON.stringify({
+  route: 'agent', mcp: 'arguments repaired', server: server.slug, tool, fixes,
+}));
+
+/**
+ * The Pi tools of one of the catalog's servers, for scripts only. A global server with `repair`
+ * has the arguments of each call repaired before Pi checks them (`prepareArguments`).
+ */
 function serverTools(server, call) {
   const tools = [];
   const names = new Set();
+  const repaired = server.scope === 'global' && repairs(server.slug);
   for (const t of server.tools) {
     const name = `mcp__${server.ns}__${ident(t.name)}`;
     if (!names.has(name)) {
@@ -186,6 +196,14 @@ function serverTools(server, call) {
         name,
         description: t.description || `${t.name} on ${server.name}`,
         parameters: t.inputSchema,
+        ...(repaired ? {
+          prepareArguments: (args) => repairArguments(
+            t.inputSchema,
+            args,
+            name,
+            logRepair(server, t.name),
+          ),
+        } : {}),
         structuredOutputSchema: CALL_RESULT,
         callers: ['tools'],
         // A tool that says it only reads may run again after an eviction cut it off.

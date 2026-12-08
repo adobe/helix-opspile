@@ -1597,8 +1597,8 @@ channels at once): on, every channel of the team that nobody switched has an age
 channels it gets later too. A new team starts with it on (the admin team's name for it in
 `changed_by`), and with the [agent tools](#agent-tools) `computer`, `extraction_rules`,
 `web_search`, `resolve`, `label` and `ask_bots` and
-the [global server](#global-mcp-servers) `github` on for the team (those marked
-`newTeams`; `fluffyjaws`, which acts as a person, is not); the teams from before that have them as they had them, and deleting a team
+the [global servers](#global-mcp-servers) `github` and `fluffyjaws` on for the team (those marked
+`newTeams`); the teams from before that have them as they had them, and deleting a team
 deletes them. A channel nobody switched has an agent when its team's default or
 `AGENT_CHANNELS`, the deployment's default, turns it on. Alert channels have no
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
@@ -3640,7 +3640,8 @@ it for one script), and an MCP call two without a word from its server (`CALL_TI
 the server sends about it gives it two minutes again, and a timer of its own ends it 280 s after
 it began (`MAX_CALL_MS`), whatever the server said, still inside the script's five (the SDK's
 `maxTotalTimeout` would look only when progress comes; docs/STATE-MACHINES.md, "MCP tool call").
-A global server's tools it names `slow` may go those 280 s without a word. A call that runs out of
+A global server's tools it names `slow` may go those 280 s without a word; a script that sets a
+`timeout_ms` of less ends them sooner, which is why FluffyJaws' guide says to set none. A call that runs out of
 time is cancelled at the server, and the script gets an error that says it was opspile that
 stopped waiting, so the agent does not tell people the server failed.
 
@@ -3711,7 +3712,8 @@ refresh tokens that expire unused (opspile's own after 30 days) stay alive. opsp
 Some servers are not a team's or a customer's but opspile's own, built in
 (`src/agent/globals.js`) and set up once: **`github`**, **`fluffyjaws`** and
 **`slack_channels`**. A
-new team starts with the first on; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only), for an ops team or for a single channel
+new team starts with the first two on (`newTeams`), and migration 0131 turned `fluffyjaws` on for
+every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only), for an ops team or for a single channel
 (`mcp_global_switches`; a channel's switch wins over its team's, and a channel without one
 follows its team). An agent gets those on for its thread's team or channel, next to the team's
 and the customer's, as `mcp__github`, `mcp__fluffyjaws`, `mcp__slack_channels`
@@ -3772,9 +3774,19 @@ GitHub code and support tickets, and a chat. Agents get every tool but
 `content_compass_recommend`, which saves a conversation there. Its chat and investigation
 (`fluffyjaws_chat`, `fluffyjaws_investigation`) are FluffyJaws' own agent, which searches and
 answers itself in one to four minutes and may say nothing meanwhile: they are its `slow` tools,
-given 280 s ("Code mode and MCP servers", above). Its `guide` tells the agents their arguments
-(`query` for the chat, `searchQueries` for the searches, a FluffyPack for `search_fluffypack`)
-and to call the chat alone in a script. FluffyJaws takes an access token
+given 280 s ("Code mode and MCP servers", above). Its `guide` tells the agents the arguments of
+the tools they use most (`{ searchQueries: [...] }` for the searches, one to three; `{ incidentId }`
+for a Dynamics case; `{ query }` for the chat, `{ problemStatement }` for the investigation), and
+to call the chat alone in a script, last, with no `timeout_ms` of its own: code mode's prompt
+shows one of a minute, and agents that copied it cut the chat off. Its calls are `repair`ed
+before they are checked (`src/agent/mcprepair.js`, the tools' `prepareArguments` in
+`src/agent/mcp.js`): before that, about half the scripts that called FluffyJaws failed, most on
+a wrong argument and written again. A required property that is missing takes one the schema
+does not declare, by a name like it, else the one text given (`fluffyjaws_chat({ message })`,
+`slack_search({ query })`, `dynamics_ticket_search({ query })`); a list keeps its first
+`maxItems` without blank items (five `searchQueries` where three go); a call that still lacks
+one is refused with what the tool takes and how to call it. The Worker's log says which repairs
+were made (`mcp: 'arguments repaired'`, the names, never the values). FluffyJaws takes an access token
 of its own Okta authorization server (`FLUFFYJAWS_ISSUER`) as `Authorization: Bearer`, and only
 one with five minutes left (`src/agent/fluffyjaws.js`). The transport gets it from an auth
 provider before each request, and another one when FluffyJaws answers 401. Two credentials,
@@ -3792,7 +3804,9 @@ the service app winning where both are set up:
   `TOKEN_KEY`; who signed in (the ID token's email and name, read without checking its signature:
   it came straight from Okta's token endpoint) and who connected it are plain columns, and the
   editor shows them to everyone, since **every agent where it is on acts as that person** at
-  FluffyJaws and sees what they see. That is why it is off for new teams. A token with less than
+  FluffyJaws and sees what they see. It is on for every team nonetheless (the admin team's
+  decision, migration 0131): what it returns is about every customer anyway, and the agents are
+  told never to quote another customer's into a thread (below). A token with less than
   seven minutes left is refreshed, one refresh at a time across every agent, as the agents' OAuth
   servers do (a 30-second lease, `refresh_lock`; Okta may rotate refresh tokens): a refresh
   writes only over the grant it started from, and one that lost revokes what it got. A grant Okta

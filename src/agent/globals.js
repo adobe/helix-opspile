@@ -31,8 +31,10 @@ import {
  *   server per allowed installation: `github`, or `github_<account>` when there are several.
  * - `fluffyjaws`: FluffyJaws' MCP server (Adobe's internal search and support assistant: its
  *   knowledge, Slack, the wiki, Jira, GitHub, support tickets), as a person a member of the
- *   admin team connected once, or as a FluffyJaws service app (src/agent/fluffyjaws.js). Off for
- *   new teams: the agents of a team where it is on see what that person sees there.
+ *   admin team connected once, or as a FluffyJaws service app (src/agent/fluffyjaws.js). On for
+ *   every team, new ones too (migration 0131), though the agents of a team where it is on see
+ *   what that person sees there: what it returns is about every customer, which its
+ *   `instructions` tell them never to quote into a thread. Its calls' arguments are repaired.
  * - `slack_channels`: the slack-automation relay's channel management in Slack (AEM Ops
  *   Automation), through the service binding SLACK_MCP (src/agent/slackmcp.js): who is in a
  *   channel, and guest and Slack Connect invitations, adding, removing, disconnecting and
@@ -43,7 +45,9 @@ import {
  * any other may be, to one thread for a day (src/toolrequests.js). One with `platforms` is listed
  * for agents whose thread is on one of them only. One with a `guide(target, ns)` has rules of its
  * own in the agent's prompt (src/agent/mcp.js), beyond the instructions `describeNamespace`
- * shows. The tools a server names `slow` may take minutes: a call of one may go MAX_CALL_MS
+ * shows. One with `repair` has the arguments of a script's calls repaired before they are checked
+ * (src/agent/mcprepair.js): a text under another name, too many items. The tools a server names
+ * `slow` may take minutes: a call of one may go MAX_CALL_MS
  * without a word from the server, not CALL_TIMEOUT_MS (src/agent/mcpclient.js). Only these
  * definitions reach a service binding (a connection's `fetch`): a team's or
  * a customer's server is a row of `mcp_servers`, with a URL on the internet.
@@ -55,8 +59,16 @@ import {
 export const GITHUB_MCP_URL = 'https://api.githubcopilot.com/mcp/readonly';
 const GITHUB_TOOLSETS = 'context,repos,issues,pull_requests,actions,discussions';
 
-/** How to call FluffyJaws: its tools' arguments, and which of them take minutes. */
-const fluffyGuide = (target, ns) => `mcp__${ns}: its searches (full_documentation_search, internal_support_search, slack_search, wiki_documentation_search and the other …_search tools) take \`searchQueries\`, a list of strings, and answer in seconds with sources to read; search_fluffypack also needs a FluffyPack (\`fluffyPackSlug\` or \`fluffyPackUuid\`). fluffyjaws_chat (\`query\`, a string) and fluffyjaws_investigation (\`problemStatement\`) are FluffyJaws' own agent, which searches and answers itself: one to four minutes. Call one of those alone in a script, with one specific question (\`reasoningEffort: "low"\` answers fastest), and nothing slow after it: a script has five minutes.`;
+/**
+ * How to call FluffyJaws: the arguments of the tools agents use most, the exact lookups that are
+ * not searches, and its own agent, which takes minutes (`slow`). The arguments are what the
+ * agents' scripts got wrong most (`repair` takes the usual mistakes too); the script's
+ * `timeout_ms`, since code mode's prompt shows one of a minute, which cuts the chat off.
+ */
+const fluffyGuide = (target, ns) => `mcp__${ns}, how to call it:
+- Its searches answer in seconds, with sources to read: full_documentation_search, internal_support_search, slack_search, wiki_documentation_search, jira_search, dynamics_search, skyline_runbooks_search and the other …_search tools take \`{ searchQueries: ["a full question", …] }\`, one to three (opspile drops the rest); search_fluffypack also a FluffyPack (\`fluffyPackSlug\` or \`fluffyPackUuid\`); github_code_search and google_web_search \`{ query }\`.
+- Exact lookups, not searches: a Dynamics case (E-…) dynamics_ticket_search \`{ incidentId: "E-…" }\`; a Jira issue jira_url_fetch \`{ issueKey: "ABC-123" }\`; a KA internal_support_article_fetch \`{ reference: "KA-…" }\`; wiki pages wiki_url_fetch \`{ urls: ["…"] }\`.
+- fluffyjaws_chat \`{ query: "one specific question" }\` and fluffyjaws_investigation \`{ problemStatement: "…" }\` are FluffyJaws' own agent, which searches and answers itself: one to four minutes (\`reasoningEffort: "low"\` answers fastest). Call one alone in a script, nothing after it, and give that script no \`timeout_ms\`: it has five minutes, and less cuts the answer off.`;
 
 export const GLOBAL_SERVERS = [
   {
@@ -83,7 +95,9 @@ export const GLOBAL_SERVERS = [
     // FluffyJaws' own agent: a minute or four, of which it may say nothing until it answers.
     slow: ['fluffyjaws_chat', 'fluffyjaws_investigation'],
     guide: fluffyGuide,
-    newTeams: false,
+    // `message` for the chat's `query`, `query` for the searches' `searchQueries`, five of them.
+    repair: true,
+    newTeams: true,
   },
   {
     server: 'slack_channels',
@@ -319,6 +333,9 @@ export const globalServer = (server) => BY_NAME.get(String(server)) || null;
 
 /** Whether `tool` is one of global server `server`'s slow tools (`slow`). */
 export const slowTool = (server, tool) => ((globalServer(server) || {}).slow || []).includes(tool);
+
+/** Whether the arguments of global server `server`'s calls are repaired (`repair`). */
+export const repairs = (server) => Boolean((globalServer(server) || {}).repair);
 
 /**
  * A global server's rules in the prompt of an agent on `target`, whose scripts call it as
