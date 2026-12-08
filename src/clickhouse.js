@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { threadHref } from './address.js';
 import { fileRef } from './agent/files.js';
 import { agentLabelsFor, applyAgentLabels } from './agentlabels.js';
 import { threadMessages } from './label.js';
@@ -320,7 +321,7 @@ async function rowsOf(env, emit, groups, version) {
       'thread.waiting_on': entry.waiting,
       ...entry.label,
       ...entry.facts,
-      url: `${origin}/inbox?view=personal&t=${encodeURIComponent(m.thread)}`,
+      url: threadHref({ origin, thread: m.thread, org: t.org }),
       _version: version,
       // A deleted message, or every message of a thread no longer followed, goes away.
       _deleted: m.deleted || t.kind === 'ignore' ? 1 : 0,

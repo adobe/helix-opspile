@@ -335,9 +335,9 @@ async function ruleChange(method, path, body, what = 'Rule change') {
 
 // ---- navigation ---------------------------------------------------------------------------
 
-// What is picked on each tab, in the URL.
-const PARAM = { teams: 'team', orgs: 'org' };
 const PICK = { teams: 'a team', orgs: 'a customer' };
+/** The links to these pages, which open here (`openUrl`). */
+const HERE = 'a[href^="/inbox/teams"], a[href^="/inbox/customers"]';
 /** The tabs whose rows have an agent: a team's, a customer's. */
 const AGENTED = ['teams', 'orgs'];
 /** A suggested team of the team wizard, picked in Teams (see "the team wizard"). */
@@ -349,72 +349,53 @@ const agented = (tab, sel) => AGENTED.includes(tab) && !isGroup(sel) && !isPair(
   && !isLink(sel);
 
 /**
- * The address of what is picked (`sel` on `tab`), at a section of its page (`view`, none for its
- * own) and the file open there (`path`).
+ * The address of what is picked (`sel` on `tab`), at a section of its page (`section`, none for its
+ * overview) and the file open there (`path`): `/inbox/teams/<team>/<section>/<file>`,
+ * `/inbox/customers/<org>`, their Review at `/_review/<queue>` (src/address.js).
  */
 function address({
   tab = state.tab, sel = state.sel, section = state.section, path = state.path,
 } = {}) {
-  const q = new URLSearchParams({ tab });
-  // The review (see "review"): its page, `view=review`, and each of its queues, `view=<queue>`.
-  if (Review.is(sel)) {
-    q.set('view', Review.queueOf(sel) || 'review');
-    return `/inbox/admin?${q}`;
-  }
-  if (sel) q.set(PARAM[tab], sel);
-  // A team's page and a customer's open at their overview; what changes them is `manage`.
-  if (sel && agented(tab, sel) && section === 'own' && sel !== UNASSIGNED) q.set('view', 'manage');
-  else if (sel && agented(tab, sel) && section && !['own', 'overview'].includes(section)) {
-    q.set('view', section);
-    if (section === 'kb' && path) q.set('path', path);
-  }
-  return `/inbox/admin?${q}`;
+  // The review (see "review"): its page, and each of its queues.
+  if (!sel || !agented(tab, sel)) return Address.adminHref({ tab, sel });
+  // A team's page and a customer's open at their overview; what changes them is Manage.
+  if (section === 'own') return Address.adminHref({ tab, sel, section: sel === UNASSIGNED ? null : 'manage' });
+  if (!section || section === 'overview') return Address.adminHref({ tab, sel });
+  return Address.adminHref({
+    tab, sel, section, path: section === 'kb' ? path : null,
+  });
 }
+/** The address of what is on screen, in place of the one there, or as a new entry (`push`). */
 function toUrl(mode = 'replace') {
   const url = address();
-  if (url !== `${location.pathname}${location.search}`) history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', url);
+  if (url !== `${location.pathname}${location.search}${location.hash}`) history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', url);
   // Phones show the list or what is picked in it (see the styles).
   document.body.classList.toggle('picked', Boolean(state.sel));
 }
 
 /**
- * What an address asks for: a tab, what is picked on it, a section of its page and a file.
- * Links made before the agents were in these pages (/inbox/kb, which the Worker sends here)
- * name a knowledge base instead (`repo`), or the customer and the team on screen in the inbox
- * (`org`, `team`): the customer's, where it has a knowledge base, else the team's.
+ * What an address asks for (src/address.js `readAdmin`): a tab, what is picked on it, a section
+ * of its page and a file; in the fragment, the channel the thread agents open at (`#channel=`).
+ * Those from before (`/inbox/admin?…`, and `/inbox/kb?…`, the knowledge-base editor's that was)
+ * ask for the same, as the Worker sends them on.
  */
 function wanted(url) {
-  const q = new URL(url, location.origin).searchParams;
-  let tab = q.get('tab');
-  let sel = null;
-  if (!tab) {
-    const named = state.bases.find((b) => b.repo === q.get('repo'))
-      || (q.get('org') && state.bases.find((b) => b.kind === 'org' && b.slug === q.get('org')));
-    if (named) {
-      tab = named.kind === 'org' ? 'orgs' : 'teams';
-      sel = named.slug;
-    } else if (q.get('org') && !q.get('team') && state.orgs.some((o) => o.slug === q.get('org'))) tab = 'orgs';
-  }
-  if (tab !== 'orgs') tab = 'teams';
-  sel = sel || q.get(PARAM[tab]);
-  const view = q.get('view');
-  // The review's page and its queues (see "review"), and the addresses they had as rows of the
-  // list: Unassigned, and Partner domains.
-  if (!sel && (view === 'review' || Review.QUEUES[tab].some((x) => x.id === view))) sel = Review.sel(view === 'review' ? '' : view);
-  else if (sel === UNASSIGNED) sel = Review.sel('unassigned');
-  else if (tab === 'orgs' && sel === DOMAINS) sel = Review.sel('domains');
-  const legacy = Boolean(q.get('repo') || q.get('path'));
-  let section = SECTIONS.includes(view) ? view : null;
-  if (view === 'manage') section = 'own';
-  if (view === 'vendors' && tab === 'teams') section = 'vendors';
-  if (view === 'file' || (!section && legacy)) section = 'kb';
+  const at = Address.readAdmin(new URL(url, location.origin)) || Address.readAdmin(Address.adminHref());
+  const { tab } = at;
+  let { sel } = at;
+  // The Review's queue of the unassigned channels, as a row of the list had them.
+  if (sel === UNASSIGNED) sel = Review.sel('unassigned');
+  let section = SECTIONS.includes(at.section) ? at.section : null;
+  if (at.section === 'manage') section = 'own';
+  if (at.section === 'vendors' && tab === 'teams') section = 'vendors';
   // Back from an MCP server's sign-in (src/mcpadmin.js): said once, on the servers' section.
+  const q = at.query;
   let flash = null;
   if (q.get('mcp_error')) flash = { error: q.get('mcp_error') };
   else if (q.get('mcp_global_connected')) flash = { global: q.get('mcp_global_connected') };
   else if (q.get('mcp_connected')) flash = { connected: q.get('mcp_connected') };
   return {
-    tab, sel, section, path: q.get('path'), channel: q.get('channel'), flash,
+    tab, sel, section, path: at.path, channel: at.hash.get('channel'), flash,
   };
 }
 
@@ -432,7 +413,8 @@ async function openUrl(url, { push = true, instant = false } = {}) {
   const {
     tab, sel, section, path, channel, flash,
   } = wanted(url);
-  if (push) history.pushState(null, '', url);
+  // The same address again (the row on screen, picked again) is no new entry.
+  if (push && url !== `${location.pathname}${location.search}${location.hash}`) history.pushState(null, '', url);
   // Another section of the page open, or another file in its knowledge base.
   if (sel && tab === state.tab && String(sel) === String(state.sel) && agented(tab, sel)) {
     openSection(section, { path, channel, flash });
@@ -562,9 +544,13 @@ async function loadGroups() {
   }
 }
 
-/** A row of the list picked: what the agent has open is saved first, or you stay. */
+/**
+ * A row of the list picked: its page, at its overview, a new entry in the history; the one on
+ * screen again, afresh, in its own. What the agent has open is saved first, or you stay.
+ */
 async function pickRow(sel) {
-  if (await Agent.leave()) select(sel);
+  if (String(sel) !== String(state.sel)) openUrl(address({ sel, section: null, path: null }));
+  else if (await Agent.leave()) select(sel);
 }
 
 /**
@@ -864,11 +850,11 @@ function select(sel, {
   else if (agented(state.tab, sel)) showPicked({ channel, flash, fresh: true });
 }
 
-/** Back to the list (phones), its filter as it was. */
-function unselect() {
+/** Back to the list (phones), its filter as it was: as a new entry in the history (`push`). */
+function unselect({ push = false } = {}) {
   state.sel = null;
   state.section = null;
-  toUrl();
+  toUrl(push ? 'push' : 'replace');
   renderList();
   // What was picked slides out as it was (phones); then it goes.
   const out = $('detail').getAnimations().map((a) => a.finished);
@@ -1077,7 +1063,7 @@ function readAhead(shown) {
 function wireWarm() {
   let timer = 0;
   let at = null;
-  const target = (e) => e.target.closest?.('#sections a[data-section], #list [data-sel], a[href^="/inbox/admin?"]');
+  const target = (e) => e.target.closest?.(`#sections a[data-section], #list [data-sel], ${HERE}`);
   const go = (el) => {
     if (el.matches('#list [data-sel]')) {
       warm(state.tab, el.dataset.sel);
@@ -2221,12 +2207,12 @@ async function showOverview(slug) {
     // this team only: the other teams that follow it are not this page's.
     follow: (thing) => (thing.kind === 'person' && thing.id === state.me.id ? '' : Follow.button(thing, { team: slug })),
     // A node of the Topics page, picked (ui/topics.js opens its group, and adds its line to the chart).
-    topicHref: (id) => `/inbox/topics?${new URLSearchParams({ sel: id })}`,
+    topicHref: (id) => Address.topicsHref({ sel: id }),
   };
   const facts = [
     p.team.self_managed ? '<span title="Every member is a team manager">Self-managed</span>' : '',
     `${channelCount(p.team.channels)}${p.team.shared ? ` + ${p.team.shared} shared` : ''}`,
-    onTeam && slug !== 'admin' ? `<a href="/inbox?team=${encodeURIComponent(slug)}">Open inbox</a>` : '',
+    onTeam && slug !== 'admin' ? `<a href="${esc(Address.inboxHref({ team: slug }))}">Open inbox</a>` : '',
   ].filter(Boolean).join(', ');
   $('detail').innerHTML = `
     <div class="title">${backButton()}<h1 class="fill">${esc(p.team.name)}</h1>
@@ -2595,18 +2581,7 @@ function showGroup(prefix) {
 
 const who = (p) => esc((p && (p.name || p.email)) || 'someone');
 /** A request's thread in the admin team's inbox (src/requestthreads.js): where it is decided. */
-const requestThread = (kind, id) => `/inbox?team=admin&t=${encodeURIComponent(`request:${kind}:${id}`)}`;
-/**
- * Where an address of Requests, the page the requests had before they were threads of the admin
- * team's inbox, goes now: `request=<id>` a channel request, the others by their prefix.
- */
-function requestsAddress(sel) {
-  if (!sel) return '/inbox?team=admin';
-  const kinds = [['member:', 'member'], ['portal:', 'portal'], ['orgmerge:', 'merge'], ['conflict:', 'tech'],
-    ['ruleconflict:', 'rule'], ['bot:', 'bot'], ['account:', 'account']];
-  const k = kinds.find(([prefix]) => sel.startsWith(prefix));
-  return k ? requestThread(k[1], sel.slice(k[0].length)) : requestThread('channel', sel);
-}
+const requestThread = (kind, id) => Address.threadHref({ team: 'admin', thread: `request:${kind}:${id}` });
 const STATUS = {
   open: 'pending', confirmed: 'confirmed', declined: 'declined', withdrawn: 'withdrawn', opened: 'opened', merged: 'merged',
 };
@@ -2864,11 +2839,11 @@ function drawPortalRequest(r, forTeam = null) {
     <div class="card"><div class="field">
       <label>Asks for</label><span>a channel in the customer portal</span>
       <label>Uses</label><span>${r.tech.map((t) => `<span class="tag">${esc(t.name)}</span>`).join(' ') || '<span class="sub">nothing picked</span>'}</span>
-      <label>Followed by</label><span>${r.teams.length ? r.teams.map((t) => `<a href="/inbox/admin?tab=teams&team=${encodeURIComponent(t.team)}&view=manage">${esc(t.name)}</a> <span class="sub">${esc(t.tech.map((id) => techName.get(id) || id).join(', '))}</span>`).join(', ') : '<span class="sub">no team follows any of these</span>'}</span>
+      <label>Followed by</label><span>${r.teams.length ? r.teams.map((t) => `<a href="${esc(address({ tab: 'teams', sel: t.team, section: 'own' }))}">${esc(t.name)}</a> <span class="sub">${esc(t.tech.map((id) => techName.get(id) || id).join(', '))}</span>`).join(', ') : '<span class="sub">no team follows any of these</span>'}</span>
       ${r.note ? `<label>Needs</label><span class="note">${esc(r.note)}</span>` : ''}
       <label>Asked by</label><span>${who(r.requestedBy)} <span class="sub">${esc(r.requestedBy.email || '')}, ${esc(ago(r.requestedAt))}</span></span>
       <label>People</label><span>${r.members.map((m) => `${esc(m.name || m.email)}${m.joined ? '' : ' <span class="sub">(invited)</span>'}`).join(', ')}</span>
-      ${c ? `<label>Channel</label><span>filed under <a href="/inbox/admin?tab=teams&team=${encodeURIComponent(c.team)}&view=manage">${esc(teamLabel(c.team))}</a>, customer <b>${esc(orgLabel(c.org))}</b> <span class="sub mono">${esc(c.channelId)}</span></span>` : ''}
+      ${c ? `<label>Channel</label><span>filed under <a href="${esc(address({ tab: 'teams', sel: c.team, section: 'own' }))}">${esc(teamLabel(c.team))}</a>, customer <b>${esc(orgLabel(c.org))}</b> <span class="sub mono">${esc(c.channelId)}</span></span>` : ''}
       ${open ? '' : `<label>Answer</label><span>${statusTag(r)} by ${who(r.decidedBy)} ${esc(ago(r.decidedAt))}${r.reason ? `: <span class="note">${esc(r.reason)}</span>` : ''}</span>`}
     </div></div>
     ${r.status === 'declined' ? '' : `<div class="card"><h2>${c ? 'Opening another channel' : 'Opening a channel'}</h2>
@@ -2976,11 +2951,11 @@ function renderPortal() {
 
 /** A customer's threads in an inbox of yours: a team's of yours that has it, else your own view. */
 function orgInbox(slug, teams) {
-  const q = `filters=1&f.customer=${encodeURIComponent(slug)}`;
+  const query = { 'f.customer': slug };
   const mine = new Set((state.me.teams || []).map((t) => t.slug));
   const team = teams.find((t) => mine.has(t.slug) && (t.filed || t.shared || t.follows));
-  if (team) return `/inbox?team=${encodeURIComponent(team.slug)}&${q}`;
-  return followsOrg(slug) ? `/inbox?view=personal&${q}` : null;
+  if (team) return Address.inboxHref({ team: team.slug, query });
+  return followsOrg(slug) ? Address.inboxHref({ query }) : null;
 }
 
 /** A customer's stack drawing, where its knowledge base has one: under its entries. */
@@ -3020,7 +2995,7 @@ async function showOrgOverview(slug) {
     teamName: (team) => teamLabel(team),
     kbHref: (path) => (base && p.kb?.readable ? address({ section: 'kb', path }) : null),
     // A node of the Topics page, picked, as a team's overview links them.
-    topicHref: (id) => `/inbox/topics?${new URLSearchParams({ sel: id })}`,
+    topicHref: (id) => Address.topicsHref({ sel: id }),
     // A person's, a topic's and a product's Follow (ui/follow.js): not your own.
     follow: (thing) => (thing.kind === 'person' && thing.id === state.me.id ? '' : Follow.button(thing)),
     // A vendor's page lists the customers of its products.
@@ -4468,7 +4443,7 @@ function linkState(pair, p, c) {
   let active = '';
   if (a) {
     const by = a.addedBy?.kind === 'person' ? who({ email: a.addedBy.email }) : esc(a.addedBy?.name || 'A thread\'s agent');
-    const where = a.thread ? ` in <a href="${esc(`/inbox?team=${encodeURIComponent(a.threadTeam || 'admin')}&t=${encodeURIComponent(a.thread)}`)}">${esc(a.title ? `“${a.title}”` : 'a thread')}</a>` : '';
+    const where = a.thread ? ` in <a href="${esc(Address.threadHref({ team: a.threadTeam || 'admin', thread: a.thread }))}">${esc(a.title ? `“${a.title}”` : 'a thread')}</a>` : '';
     const link = a.link ? ` (<a href="${esc(a.link)}" target="_blank" rel="noopener">the ${a.message ? 'message' : 'thread'}</a>)` : '';
     const why = a.why ? `: <span class="note">${esc(a.why.replace(/[.\s]+$/, ''))}</span>` : '';
     active = `<p class="sub">Seen working together on ${esc(dayOf(a.at))}, by ${by}${where}${link}${why}.</p>`;
@@ -4599,12 +4574,6 @@ function drawLink(v) {
 // ---- start ------------------------------------------------------------------------------
 
 (async () => {
-  // Requests was a page of these: its requests are threads of the admin team's inbox now.
-  const legacy = new URLSearchParams(location.search);
-  if (legacy.get('tab') === 'requests') {
-    location.replace(requestsAddress(legacy.get('request')));
-    return;
-  }
   // Another team, org or section fades in (ui/app.js).
   Swap.watch($('detail'), () => `${state.tab}|${state.sel ?? ''}|${state.section === 'history' ? 'kb' : state.section ?? ''}`);
   const me = await call('/api/me');
@@ -4614,14 +4583,14 @@ function drawLink(v) {
   // Teams is everyone's at Adobe (a team's overview); the rest is for the members of a team.
   if (!state.me.admin && !state.me.manages?.length && !state.me.teams?.length && !state.me.staff) {
     $('list').innerHTML = '<div class="empty">These pages are for Adobe\'s people.</div>';
-    $('detail').innerHTML = '<div class="empty"><a href="/inbox">Back to the inbox</a></div>';
+    $('detail').innerHTML = `<div class="empty"><a href="${esc(Address.inboxHref())}">Back to the inbox</a></div>`;
     return;
   }
   Header.init(state.me, {
     count: false, // renderCount, from the requests loaded here
     // The inbox, not opened yet in this browser tab (ui/header.js keeps it as it was left): the
     // team picked's.
-    fallback: { inbox: () => (state.tab === 'teams' && state.sel && agented('teams', state.sel) && state.sel !== UNASSIGNED ? `/inbox?team=${encodeURIComponent(state.sel)}` : null) },
+    fallback: { inbox: () => (state.tab === 'teams' && state.sel && agented('teams', state.sel) && state.sel !== UNASSIGNED ? Address.inboxHref({ team: state.sel }) : null) },
     // Leaving saves what the agent has open, and asks, in the page, about edits that cannot be
     // saved; a new tab (⌘-click, middle click) leaves nothing.
     go: async (id, url) => {
@@ -4680,11 +4649,11 @@ function drawLink(v) {
       // A page of the review's goes back to its queue; the rest to the list (phones).
       const up = queueAbove(state.tab, state.sel);
       if (up && Review.queue(state.tab, state.me, up)) openUrl(address({ sel: Review.sel(up) }));
-      else Agent.leave().then((left) => { if (left) unselect(); });
+      else Agent.leave().then((left) => { if (left) unselect({ push: true }); });
       return;
     }
     // A link to another team or org here (a request's team) opens it as the header does.
-    const a = e.target.closest('a[href^="/inbox/admin?"]');
+    const a = e.target.closest(HERE);
     if (a && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       openUrl(a.getAttribute('href'));

@@ -1818,10 +1818,11 @@ counted, so a row's count goes down as you read, without its row moving.
 by `scopeKey`) has filters of its own: picked and excluded values, and Mentions in the personal view.
 The filters on screen are kept as the view's whenever the address is written (`toUrl`), and before
 another view takes over (`switchView`, Back and Forward); the view opened gets its own back, or the
-default's (conversations only) if this tab has not opened it yet. An address with `filters=1` (a
-link, Back, a bell) sets them for its view instead; one without (Inbox in the header, a bookmark of a
-view) brings back the view's own. Unread only is no view's: it goes along. A new tab starts at
-the defaults.
+default's (conversations only) if this tab has not opened it yet. An address with filters
+(`f.<card>=`, `not.<card>=`, `mentions=1`, or `filters=none` for none: a link, Back, a bell; README,
+"Addresses") sets them for its view instead; one without (Inbox in the header, a thread's link, a
+bookmark of a view) brings back the view's own. Unread only is no view's: it goes along. A new tab
+starts at the defaults.
 
 **Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
@@ -1988,7 +1989,7 @@ While the tour is offered it waits: it asks once the tour is over, or on the nex
 until set). The first load of the inbox with `toured` false offers the tour (ui/tour.js) in a
 toast, after the inbox is on screen; Show me around or No thanks sets it true, on the server, so
 no device offers it again. A load whose toast is taken (an account just connected) does not
-offer it: the next one does. Your menu's Show me around, and `/inbox?tour`, start it whatever
+offer it: the next one does. Your menu's Show me around, and `/inbox/me#tour`, start it whatever
 `toured` says. Not offered while viewing as someone else.
 
 **Notification welcome.** unsent → sent, for a tab and for the installed app on this device

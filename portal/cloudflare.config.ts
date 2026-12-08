@@ -33,8 +33,9 @@ for (const file of [join(here, '.env'), join(here, '..', '.env')]) {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
-// The page's markdown renderer and Spectrum 2's tokens (src/ui-markdown.bundle.js,
-// src/ui-spectrum.bundle.js, not committed), as the inbox's deploy builds them.
+// The page's addresses, its markdown renderer and Spectrum 2's tokens (src/ui-address.bundle.js,
+// src/ui-markdown.bundle.js, src/ui-spectrum.bundle.js, not committed), as the inbox's deploy
+// builds them.
 execFileSync(process.execPath, ['scripts/ui-markdown.mjs'], {
   cwd: join(here, '..'), stdio: ['ignore', 'ignore', 'inherit'],
 });

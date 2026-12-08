@@ -451,7 +451,7 @@ describe('the customer portal: a channel', () => {
     assert.deepEqual(messages[1].author, {
       id: await portalUserId(ADA), name: 'Ada', email: ADA, kind: 'customer',
     });
-    assert.equal(messages[1].message.permalink, `https://portal.example/?c=${channel}&t=${welcome.id}#${reply.body.id}`);
+    assert.equal(messages[1].message.permalink, `https://portal.example/channel/${channel}/${welcome.id}#${reply.body.id}`);
     assert.equal(messages[0].author.email, STAFF.email);
     assert.deepEqual(env.got.filter((e) => e.type === 'reaction').map((e) => [e.reaction.emoji, e.reaction.removed, e.author.kind]), [
       ['👍', false, 'customer'], ['✅', false, 'customer'], ['✅', false, 'staff'], ['👍', true, 'customer'],

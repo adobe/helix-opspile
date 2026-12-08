@@ -19,6 +19,7 @@
 
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
+import * as Address from '../src/address.js';
 import { PAGES, SCRIPTS } from './ui.js';
 
 // eslint-disable-next-line no-new-func
@@ -193,7 +194,7 @@ function el(props = {}) {
 
 /** The page around the troubleshooter: its notifications, toasts, storage and dialog. */
 function page({
-  perm = 'granted', app = false, as = null, settings = { mentions: true, threads: true, bells: [] }, refuse = null, search = '',
+  perm = 'granted', app = false, as = null, settings = { mentions: true, threads: true, bells: [] }, refuse = null, at = '/inbox/me',
 } = {}) {
   const world = {
     shown: [], toasts: [], chimes: [], dialogs: [], focused: 0,
@@ -237,7 +238,8 @@ function page({
       getItem: (k) => store.get(k) ?? null,
       setItem: (k, v) => store.set(k, String(v)),
     },
-    location: { origin: ORIGIN, search },
+    location: { origin: ORIGIN, href: `${ORIGIN}${at}` },
+    Address,
     window: {
       focus: () => {
         world.focused += 1;
@@ -279,7 +281,7 @@ describe('the test notification', () => {
     assert.equal(note.tag, 'opspile:test');
     assert.equal(note.renotify, true);
     assert.equal(note.silent, true);
-    assert.deepEqual(note.data, { url: '/inbox?notify=seen' });
+    assert.deepEqual(note.data, { url: '/inbox/me#notify=seen' });
     assert.deepEqual(p.world.chimes, [{ always: true }]);
     const [dlg] = p.world.dialogs;
     assert.equal(dlg.dataset.step, 'sent');
@@ -326,9 +328,9 @@ describe('the test notification', () => {
     assert.deepEqual(p.world.dialogs, []);
   });
 
-  it('opens from the address, /inbox?notify=help, as the page was loaded', () => {
-    assert.equal(page({ search: '?notify=help' }).NOTIFY_ASKED, 'help');
-    assert.equal(page({ search: '?team=edge' }).NOTIFY_ASKED, null);
+  it('opens from the address, /inbox/me#notify=help, as the page was loaded', () => {
+    assert.equal(page({ at: '/inbox/me#notify=help' }).NOTIFY_ASKED, 'help');
+    assert.equal(page({ at: '/inbox/team/edge' }).NOTIFY_ASKED, null);
   });
 });
 
@@ -340,7 +342,7 @@ describe('the welcome notification', () => {
     const [note] = p.world.shown;
     assert.equal(note.title, 'Notifications are on');
     assert.equal(note.tag, 'opspile:welcome');
-    assert.deepEqual(note.data, { url: '/inbox?notify=seen' });
+    assert.deepEqual(note.data, { url: '/inbox/me#notify=seen' });
     const [t] = p.world.toasts;
     assert.match(t.text, /Didn't see the test notification\?/);
     assert.equal(t.action.label, 'Fix it');

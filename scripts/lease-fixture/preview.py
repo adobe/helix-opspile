@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlencode
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 if not os.getenv("GITHUB_ACTIONS") or sys.platform != "linux":
@@ -50,7 +50,9 @@ with tempfile.TemporaryDirectory() as profile:
         sid = call(driver + "/session", {"capabilities": {"alwaysMatch": caps}}, timeout=60)["value"]["sessionId"]
         session = driver + "/session/" + sid
         call(session + "/timeouts", {"implicit": 10000})
-        call(session + "/url", {"url": origin + "/inbox?" + urlencode({"team": "platform", "t": thread})})
+        # The thread in Platform ops' inbox (src/address.js): its platform, then the rest of its key.
+        platform, _, rest = thread.partition(":")
+        call(session + "/url", {"url": origin + "/inbox/team/platform/" + platform + "/-/" + quote(rest, safe=":@")})
 
         def element(selector):
             found = call(session + "/element", {"using": "css selector", "value": selector})["value"]

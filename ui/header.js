@@ -12,7 +12,7 @@
 
 /*
  * The header of every page (its styles in ui/spectrum.css), as the global `Header`. It runs right after the
- * page's <header>, before the page's own script.
+ * page's <header> and the pages' addresses (`Address`, src/address.js), before the page's own script.
  *
  * The switch between the pages: Inbox, Teams, Customers (each with its agents, read-only but
  * where you manage them) and Topics (the topic map) for every member of a team (Inbox, Teams and
@@ -45,17 +45,17 @@
  */
 window.Header = (() => {
   const PAGES = [
-    { id: 'inbox', label: 'Inbox', href: '/inbox', title: 'Threads with customers, partners and vendors', member: true, internal: true },
-    { id: 'teams', label: 'Teams', href: '/inbox/admin?tab=teams', title: 'Ops teams, their people, channels and agents', member: true, internal: true },
-    { id: 'orgs', label: 'Customers', href: '/inbox/admin?tab=orgs', title: 'Customers, partners and vendors', member: true, internal: true },
-    { id: 'topics', label: 'Topics', href: '/inbox/topics', title: 'What the threads are about', member: true, internal: true },
+    { id: 'inbox', label: 'Inbox', href: Address.inboxHref(), title: 'Threads with customers, partners and vendors', member: true, internal: true },
+    { id: 'teams', label: 'Teams', href: Address.adminHref({ tab: 'teams' }), title: 'Ops teams, their people, channels and agents', member: true, internal: true },
+    { id: 'orgs', label: 'Customers', href: Address.adminHref({ tab: 'orgs' }), title: 'Customers, partners and vendors', member: true, internal: true },
+    { id: 'topics', label: 'Topics', href: Address.topicsHref(), title: 'What the threads are about', member: true, internal: true },
     { id: 'cogs', label: 'COGS', href: '/inbox/cogs', title: 'What the inbox costs, at list prices', admin: true },
     // On klickhaus, in a new tab: its address comes from /api/me (`stats.url`).
     { id: 'stats', label: 'Stats', href: null, title: 'Statistics of all threads in klickhaus (opens in a new tab)', external: true },
   ];
   const KEY = 'opspile.page.';
   /** The admin team's open requests: its inbox, filtered to them (ui/inbox.js, the Type card). */
-  const REQUESTS = '/inbox?team=admin&filters=1&f.type=request&f.resolved=open';
+  const REQUESTS = Address.inboxHref({ team: 'admin', query: { 'f.type': 'request', 'f.resolved': 'open' } });
   // What waits: the admin team's requests (for its members), and your questions, with the team
   // of the first one.
   const counts = {
@@ -135,17 +135,15 @@ window.Header = (() => {
   schemeMenu();
   applyScheme();
   addEventListener('storage', (e) => { if (e.key === SCHEME || e.key === null) applyScheme(); });
-  /** Which page an address on this origin is, or null. */
+  /** Which page an address on this origin is (one from before too, src/address.js), or null. */
   function pageOf(url) {
     let u;
     try { u = new URL(url, location.origin); } catch { return null; }
     if (u.origin !== location.origin) return null;
-    if (u.pathname === '/inbox') return 'inbox';
-    if (u.pathname === '/inbox/cogs') return 'cogs';
-    if (u.pathname === '/inbox/topics') return 'topics';
-    if (u.pathname !== '/inbox/admin') return null;
-    const tab = u.searchParams.get('tab');
-    return tab === 'orgs' ? tab : 'teams';
+    const moved = Address.legacy(u);
+    if (moved) return pageOf(moved);
+    const page = Address.pageOf(u.pathname);
+    return page === 'admin' ? Address.readAdmin(u).tab : page;
   }
   /** Keeps an address (the page's own, by default) as where its page was left. */
   function remember(url = location.href) {
@@ -361,7 +359,7 @@ window.Header = (() => {
    * Where the red number on Inbox opens: the personal view while a message or a question waits
    * for you there (the inbox's red numbers say where), else the admin team's requests.
    */
-  const countHref = () => (counts.you || counts.questions || !counts.admin ? '/inbox?view=personal' : REQUESTS);
+  const countHref = () => (counts.you || counts.questions || !counts.admin ? Address.inboxHref() : REQUESTS);
 
   /** You, at the right end: your face (picture over initials), your name, `sub` under it; your menu. */
   function user(me, sub = '') {

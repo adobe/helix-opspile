@@ -12,9 +12,11 @@
  */
 
 /**
- * Writes src/ui-markdown.bundle.js: src/ui-markdown.js and micromark, bundled for the
- * browser, as a string that src/page.js puts into the inbox page; src/ui-editor.bundle.js,
- * src/ui-editor.js and CodeMirror, the knowledge-base editor's text field, the same way;
+ * Writes src/ui-address.bundle.js: src/ui-address.js (the pages' addresses, src/address.js),
+ * bundled for the browser, as a string that src/page.js puts into every page;
+ * src/ui-markdown.bundle.js: src/ui-markdown.js and micromark, the same way, for the inbox;
+ * src/ui-editor.bundle.js, src/ui-editor.js and CodeMirror, the knowledge-base editor's text
+ * field, the same way;
  * src/ui-highlight.bundle.js, src/ui-highlight.js and @pierre/highlights as an ES module, which
  * the Worker serves at /inbox/highlight.js (with its hash, `etag`), for the inbox to import
  * with the first code block it shows; src/ui-fmc.bundle.js, src/ui-fmc.js and Graphviz
@@ -59,6 +61,10 @@ export async function rumEnhancer() {
  * serves on its own), and what it includes.
  */
 export const BUNDLES = [{
+  name: 'ui-address',
+  global: 'Address',
+  credits: 'The pages\' addresses, src/address.js; nothing else.',
+}, {
   name: 'ui-markdown',
   global: 'Markdown',
   credits: `Includes micromark and its GFM extensions, (c) Titus Wormer, MIT License:
@@ -92,7 +98,7 @@ export const BUNDLES = [{
 /** A bundle, as the module that src/page.js imports (the markdown renderer by default). */
 export async function bundle({
   name, global, credits, define,
-} = BUNDLES[0]) {
+} = BUNDLES.find((b) => b.name === 'ui-markdown')) {
   const result = await build({
     entryPoints: [join(root, 'src', `${name}.js`)],
     bundle: true,

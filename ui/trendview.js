@@ -155,8 +155,8 @@
 
   // ---- the terms ----------------------------------------------------------------------------
 
-  function fromUrl() {
-    const p = new URLSearchParams(location.search);
+  /** The terms of the address's query (`tq`, URLSearchParams). */
+  function fromUrl(p = new URLSearchParams(location.search)) {
     st.terms = p.get('tq');
   }
 
@@ -580,7 +580,7 @@
     if (!res.ok) throw new Error(body.error || `failed (${res.status})`);
     const byId = new Map(body.threads.map((t) => [t.id, t]));
     const orgName = (slug) => st.data.orgs.find((o) => o.slug === slug)?.name || slug;
-    const link = (x) => `/inbox?team=${encodeURIComponent(x.team)}&t=${encodeURIComponent(x.key)}`;
+    const link = (x) => Address.threadHref({ team: x.team, thread: x.key, org: x.org });
     return `<div class="head"><div><h2>Threads in the week of ${esc(st.data.weeks[week])}</h2></div>
         <button class="close" id="unweek" aria-label="Back" title="Back">✕</button></div>
       ${series.map((s, i) => `<section><h3><span class="swatch ${s.paint}"></span>${esc(s.label)} <span class="sub">${lists[i].length}</span></h3>

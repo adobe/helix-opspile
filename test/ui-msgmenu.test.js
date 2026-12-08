@@ -13,12 +13,14 @@
 /*
  * A message's menu (ui/inbox.js, `openMessageMenu`): the ⋮ at the end of its quick reactions,
  * as in Slack, which copies the message's links: on its platform, and in the inbox. An inbox
- * link (`?t=…&m=…`) opens the thread at the message, marked for a moment (markFound, `linked`),
- * also in the installed app (src/pwa.js, ui/app.js's Launch).
+ * link (`/inbox/<view>/<platform>/<customer>/<thread>#m=…`, src/address.js) opens the thread at
+ * the message, marked for a moment (markFound, `linked`), also in the installed app (src/pwa.js,
+ * ui/app.js's Launch).
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as Address from '../src/address.js';
 import { MANIFEST } from '../src/pwa.js';
 import { SCRIPTS } from './ui.js';
 
@@ -48,9 +50,12 @@ function links({
   team = 'ops', search = '', mine = [], deleting = [], deleted = [],
 } = {}) {
   return piece('/**\n * The inbox\'s address of message `m`', '/** The ⋮ the menu is open from', 'messageHref, messageActions', {
-    state: { team, deleting: new Map(deleting.map((id) => [id, {}])) },
+    state: { team, open: 'slack:T1:C1:100.1', deleting: new Map(deleting.map((id) => [id, {}])) },
     personal: () => !team,
-    location: { origin: 'https://inbox.example', pathname: '/inbox', search },
+    location: { origin: 'https://inbox.example', pathname: '/inbox/team/ops', search },
+    Address,
+    // The open thread's customer, as the inbox knows it.
+    orgOfThread: (key) => (key === 'slack:T1:C1:100.1' ? 'acme' : null),
     PLATFORM,
     canEdit: (m) => mine.includes(m.id),
     deleteOwn: (id) => deleted.push(id),
@@ -87,19 +92,21 @@ describe('a message\'s links', () => {
 
   it('links the inbox to the message\'s thread at the message, in the view on screen, and no more', () => {
     // The view's filters, a search and whom one views as are the sender's: not in the link.
-    const { messageHref } = links({ search: '?team=ops&filters=1&f.customer=acme&q=deploy&as=7&t=x' });
-    const href = messageHref(slack);
-    const u = new URL(href);
-    assert.equal(`${u.origin}${u.pathname}`, 'https://inbox.example/inbox');
-    assert.deepEqual([...u.searchParams], [['team', 'ops'], ['t', slack.thread], ['m', slack.id]]);
+    const { messageHref } = links({ search: '?f.customer=acme&q=deploy&as=7' });
+    // The view, the thread's platform, its customer and the rest of its key; the message.
+    assert.equal(messageHref(slack), 'https://inbox.example/inbox/team/ops/slack/acme/T1:C1:100.1#m=100.2');
     // From Personal, the recipient's Personal.
-    const own = new URL(links({ team: null }).messageHref(slack));
-    assert.deepEqual([...own.searchParams], [['t', slack.thread], ['m', slack.id]]);
+    assert.equal(links({ team: null }).messageHref(slack), 'https://inbox.example/inbox/me/slack/acme/T1:C1:100.1#m=100.2');
+    // As the inbox reads it again.
+    const read = Address.readInbox(messageHref(slack));
+    assert.deepEqual([read.team, read.thread, read.hash.get('m'), [...read.query]], ['ops', slack.thread, slack.id, []]);
   });
 
   it('names the message\'s own thread, a member of a group, which the Worker always reads', () => {
     const member = { ...slack, thread: 'slack:T1:C1:200.1', id: '200.5' };
-    assert.equal(new URL(links().messageHref(member)).searchParams.get('t'), 'slack:T1:C1:200.1');
+    // Of the open entry's customer.
+    assert.equal(links().messageHref(member), 'https://inbox.example/inbox/team/ops/slack/acme/T1:C1:200.1#m=200.5');
+    assert.equal(Address.readInbox(links().messageHref(member)).thread, 'slack:T1:C1:200.1');
     // The Worker reads the asked thread's messages also where a group has too many to read.
     assert.match(SCRIPTS['inbox.js'], /if \(state\.jump\?\.key === key\) state\.jump\.key = entryKey;/);
   });
@@ -290,7 +297,7 @@ function marks() {
 
 describe('a link to a message', () => {
   it('opens the thread the address names, at its message (`m`), from the start', () => {
-    assert.match(js, /open: q\.get\('t'\), msg: q\.get\('m'\),/);
+    assert.match(js, /open: at\.thread, msg: at\.hash\.get\('m'\),/);
     assert.match(js, /if \(initial\.open && initial\.msg\) state\.jump = \{ key: initial\.open, id: `\$\{initial\.open\}\|\$\{initial\.msg\}`, linked: true \};/);
     // Back and Forward, and a notification's or the app's launch, the same way.
     assert.match(js, /else if \(open && msg\) openMessage\(open, msg, \{ linked: true \}\);/);
@@ -359,26 +366,26 @@ describe('links in the installed app', () => {
         },
       },
     };
-    const location = { href: 'https://inbox.example/inbox?t=a&m=1', assign: (u) => went.push(u) };
+    const location = { href: 'https://inbox.example/inbox/me/-/-/a#m=1', assign: (u) => went.push(u) };
     // eslint-disable-next-line no-new-func
     const Launch = new Function('window', 'location', `${src.slice(a, b)}\nreturn window.Launch;`)(window, location);
     // The launch that loaded the page: shown already.
-    consumer({ targetURL: 'https://inbox.example/inbox?t=a&m=1' });
+    consumer({ targetURL: 'https://inbox.example/inbox/me/-/-/a#m=1' });
     assert.deepEqual(went, []);
     // A page that takes none: loaded.
-    consumer({ targetURL: 'https://inbox.example/inbox/kb' });
-    assert.deepEqual(went, ['https://inbox.example/inbox/kb']);
+    consumer({ targetURL: 'https://inbox.example/inbox/teams' });
+    assert.deepEqual(went, ['https://inbox.example/inbox/teams']);
     // The inbox takes its own.
     const taken = [];
     Launch.take = (u) => {
       taken.push(u);
-      return u.includes('?t=');
+      return u.includes('/inbox/me/');
     };
-    consumer({ targetURL: 'https://inbox.example/inbox?t=b&m=2' });
-    consumer({ targetURL: 'https://inbox.example/inbox/admin' });
-    assert.deepEqual(taken, ['https://inbox.example/inbox?t=b&m=2', 'https://inbox.example/inbox/admin']);
-    assert.deepEqual(went, ['https://inbox.example/inbox/kb', 'https://inbox.example/inbox/admin']);
+    consumer({ targetURL: 'https://inbox.example/inbox/me/-/-/b#m=2' });
+    consumer({ targetURL: 'https://inbox.example/inbox/customers' });
+    assert.deepEqual(taken, ['https://inbox.example/inbox/me/-/-/b#m=2', 'https://inbox.example/inbox/customers']);
+    assert.deepEqual(went, ['https://inbox.example/inbox/teams', 'https://inbox.example/inbox/customers']);
     // The inbox takes the inbox's addresses only (its path), as a notification's click.
-    assert.match(js, /if \(u\.origin !== location\.origin \|\| u\.pathname !== location\.pathname\) return false;\s*openFromNote\(u\.href\);/);
+    assert.match(js, /if \(u\.origin !== location\.origin \|\| !Address\.isInbox\(u\.pathname\)\) return false;\s*openFromNote\(u\.href\);/);
   });
 });

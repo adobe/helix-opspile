@@ -253,11 +253,19 @@ async function resized(file, size, cover) {
   return png && png.size <= 400 * 1024 ? png : blob('image/jpeg', 0.88);
 }
 
-function toUrl() {
-  const q = new URLSearchParams();
-  if (state.channel) q.set('c', state.channel.id);
-  if (state.sel && state.sel !== 'new') q.set('t', state.sel);
-  history.replaceState(null, '', q.size ? `/?${q}` : '/');
+/**
+ * The address (src/address.js): the channel and the thread open in it in the path,
+ * `/channel/<channel>/<thread>`, and the message a link is for in the fragment, while its thread
+ * stays open. Another channel or thread is a new entry in the history (`push`), so Back returns
+ * to the one before.
+ */
+function toUrl({ push = false } = {}) {
+  const thread = state.sel && state.sel !== 'new' ? state.sel : null;
+  const channel = state.channel?.id || null;
+  const at = Address.readPortal(location.href);
+  const message = at && at.channel === channel && at.thread === thread ? at.message : null;
+  const url = Address.portalHref({ channel, thread, message });
+  if (url !== `${location.pathname}${location.search}${location.hash}`) history[push ? 'pushState' : 'replaceState'](null, '', url);
   // Phones show the threads or the one picked (see the styles).
   document.body.classList.toggle('picked', Boolean(state.sel));
 }
@@ -951,16 +959,16 @@ async function loadThread({ toEnd = false } = {}) {
 /** The channel as it is now: its threads, and the one picked. */
 const refresh = (options) => Promise.all([loadThreads(), loadThread(options)]);
 
-async function select(id) {
+async function select(id, { push = true } = {}) {
   if (state.sel !== id) { state.thread = null; state.editing = null; }
   state.sel = id;
-  toUrl();
+  toUrl({ push });
   renderThreads();
   renderPane();
   await loadThread({ toEnd: true });
 }
 
-async function openChannel(channel, thread = null) {
+async function openChannel(channel, thread = null, { push = true } = {}) {
   state.channel = channel;
   state.threads = [];
   state.thread = null;
@@ -969,7 +977,7 @@ async function openChannel(channel, thread = null) {
   document.body.classList.add('open');
   $('main').innerHTML = '<section id="threads" aria-label="Threads"></section><section id="pane" aria-label="Thread"></section>';
   Swap.watch($('pane'), () => state.sel);
-  toUrl();
+  toUrl({ push });
   renderThreads();
   renderPane();
   await refresh({ toEnd: true });
@@ -1158,10 +1166,22 @@ async function start() {
     showLobby();
     return;
   }
-  const q = new URLSearchParams(location.search);
-  const channel = res.body.channels.find((c) => c.id === q.get('c')) || res.body.channels[0];
-  await openChannel(channel, q.get('t'));
+  // The address opens a channel and a thread of it, or the first channel; `?t=` alone is an
+  // address from before, of a thread in it.
+  const at = Address.readPortal(location.href);
+  const channel = res.body.channels.find((c) => c.id === at?.channel) || res.body.channels[0];
+  await openChannel(channel, at?.thread || at?.query.get('t') || null, { push: false });
 }
+
+// Back and Forward: the channel and the thread of the address.
+window.addEventListener('popstate', () => {
+  const at = Address.readPortal(location.href);
+  const channels = state.data?.channels || [];
+  if (!at || !state.channel || !channels.length) return;
+  const channel = channels.find((c) => c.id === at.channel) || channels[0];
+  if (channel.id !== state.channel.id) openChannel(channel, at.thread, { push: false });
+  else if ((at.thread || null) !== (state.sel === 'new' ? null : state.sel)) select(at.thread, { push: false });
+});
 
 /** What is new, while the page is on screen: the channel once it is opened, then its threads. */
 async function poll() {

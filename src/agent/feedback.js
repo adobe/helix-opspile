@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { threadHref } from '../address.js';
 import { platformName } from '../platforms.js';
 
 /**
@@ -251,7 +252,7 @@ const footer = (row, { link }) => {
  */
 export async function fileOnGitHub(env, row) {
   const link = row.thread && origin(env) && await repoPrivate(env)
-    ? `${origin(env)}/inbox?t=${encodeURIComponent(row.thread)}` : null;
+    ? threadHref({ origin: origin(env), thread: row.thread }) : null;
   const tail = footer(row, { link });
   if (row.issue) {
     const issue = await github(env, `/issues/${Number(row.issue)}`).catch(() => null);

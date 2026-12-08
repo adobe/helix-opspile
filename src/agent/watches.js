@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { readInbox } from '../address.js';
 import { entryOf } from '../drafts.js';
 import {
   currentApp, github, installationToken, installationsWithApprovals,
@@ -85,11 +86,14 @@ export function githubRef(url) {
   } : null;
 }
 
-/** The thread key an opspile inbox address names (`…/inbox?…&t=<key>`), or null. */
+/**
+ * The thread key an opspile inbox address names (`…/inbox/me/slack/acme/E1:C1:1.2`, src/address.js;
+ * `…/inbox?…&t=<key>` from before), or null.
+ */
 export function inboxThread(url) {
   try {
     const u = new URL(String(url || '').trim());
-    return /\/inbox\/?$/.test(u.pathname) && u.searchParams.get('t') ? u.searchParams.get('t') : null;
+    return readInbox(u)?.thread || null;
   } catch {
     return null;
   }

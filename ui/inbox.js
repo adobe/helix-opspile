@@ -248,7 +248,7 @@ function setHtml(el, html) {
   el.innerHTML = html;
   keepFavicons(was, el);
 }
-// An org as the admin team set it up (/inbox/admin): its name and icon, else the slug and
+// An org as the admin team set it up (in Customers): its name and icon, else the slug and
 // the favicon of the customer's usual mail domain. `favicon()` takes either.
 const orgName = (t) => t.org_name || t.org;
 const orgIcon = (t) => t.org_icon || t.customerDomain || null;
@@ -350,8 +350,11 @@ function kbPerson(thread, key, p) {
   }
   return kbPeople.get(k);
 }
-/** A file of a knowledge base, in its team's or customer's page (ui/admin.js reads `repo`). */
-const kbFileHref = (repo, path) => `/inbox/admin?${new URLSearchParams({ repo, view: 'kb', path })}`;
+/** A file of a knowledge base, in its team's or customer's page (src/address.js `repoHref`). */
+const kbFileHref = (repo, path) => Address.repoHref(repo, { section: 'kb', path });
+/** A team's page in Teams, and a node of the Topics page (src/address.js). */
+const teamHref = (team) => Address.adminHref({ tab: 'teams', sel: team });
+const topicHref = (id) => Address.topicsHref({ sel: id });
 const contactHref = (e) => kbFileHref(e.repo, e.path);
 /** The card's knowledge-base part: their Contacts' descriptions, or that there is none yet. */
 function cardKb(found) {
@@ -391,7 +394,7 @@ function cardPerson(person) {
   const w = person.work;
   if (!w) return profile ? `<div class="ps-part">${profile}</div>` : '';
   const ctx = {
-    topicHref: (id) => `/inbox/topics?${new URLSearchParams({ sel: id })}`,
+    topicHref,
     orgHref,
     orgName: (slug, name) => name || slug,
     orgIcon: (slug, icon) => (icon ? favImg(icon) : ''),
@@ -425,7 +428,7 @@ function cardHtml(p, ctx, found, key = null) {
   if (p.email) rows.push(['Mail', `${ico(p.email.split('@').pop().toLowerCase())}<a href="mailto:${esc(p.email)}">${esc(p.email)}</a><button type="button" class="pc-copy" data-copy-mail="${esc(p.email)}" title="Copy the mail address">Copy</button>`]);
   else if (p.domain) rows.push(['Mail', `${ico(p.domain)}${esc(p.domain)}`]);
   if (person?.teams.length) {
-    const team = (t) => `<a href="/inbox/admin?${new URLSearchParams({ tab: 'teams', team: t.slug })}" title="Open in Teams">${esc(t.name)}</a>${t.role === 'manager' ? ' <span class="tag">Manager</span>' : ''}`;
+    const team = (t) => `<a href="${esc(teamHref(t.slug))}" title="Open in Teams">${esc(t.name)}</a>${t.role === 'manager' ? ' <span class="tag">Manager</span>' : ''}`;
     rows.push(['Ops teams', `<span class="teams">${person.teams.map(team).join(', ')}</span>`]);
   } else if (p.teams?.length) rows.push(['Ops teams', esc(p.teams.join(', '))]);
   if (ctx.org) {
@@ -465,7 +468,7 @@ const orgCards = new Map();
 /** Whether `org` is a customer of its own: not the threads filed under none yet (`_unassigned`). */
 const cardOrg = (org) => Boolean(org) && !String(org).startsWith('_');
 /** The customer's overview in Customers (ui/admin.js reads `org`). */
-const orgHref = (org) => `/inbox/admin?${new URLSearchParams({ tab: 'orgs', org })}`;
+const orgHref = (org) => Address.adminHref({ tab: 'orgs', sel: org });
 /** `data-org` on the first element of `html`, and an empty title, so no tooltip covers the card. */
 const withOrg = (html, org) => (cardOrg(org) && html ? html.replace(/^<(\w+)/, `<$1 data-org="${esc(org)}" title=""`) : html);
 /** What GET /api/customers/profile says of `org`: `{ pending, asked }`, then `{ p }` or `{ failed }`. */
@@ -552,15 +555,14 @@ function orgCardOverview(name, found) {
     rows.push(['People', `<span class="oc-faces">${people.map((x) => Person.face(x.name, x.avatar, { cls: 'small', attrs: ` role="img" aria-label="${esc(x.name)}" title="${esc([x.name, x.title].filter(Boolean).join(', '))}"` })).join('')}${more > 0 ? `<span class="oc-more">+${more}</span>` : ''}</span>`]);
   }
   const teams = (p.teams || []).slice(0, 3);
-  if (teams.length) rows.push(['Teams', `<span class="teams">${teams.map((t) => `<a href="${esc(`/inbox/admin?${new URLSearchParams({ tab: 'teams', team: t.slug })}`)}" title="Open in Teams">${esc(t.name)}</a>`).join(', ')}</span>`]);
+  if (teams.length) rows.push(['Teams', `<span class="teams">${teams.map((t) => `<a href="${esc(teamHref(t.slug))}" title="Open in Teams">${esc(t.name)}</a>`).join(', ')}</span>`]);
   const list = rows.length ? `<dl class="oc-rows">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : '';
   // What its threads are about and show, as a person's card has theirs: each to the Topics page.
-  const topic = (id) => `/inbox/topics?${new URLSearchParams({ sel: id })}`;
   const areas = (p.areas || []).slice(0, 3);
   const tech = (p.tech || []).filter((t) => t.threads).slice(0, 3);
   const knows = [
-    areas.length ? `<dt>Topics</dt><dd>${areas.map((x) => Person.chip(x.name, x.threads, { href: topic(`tag:${x.id}`) })).join('')}</dd>` : '',
-    tech.length ? `<dt>Products</dt><dd>${tech.map((t) => Person.chip(t.name, t.threads, { cls: 'tech', href: topic(`product:tech:${t.tech}`) })).join('')}</dd>` : '',
+    areas.length ? `<dt>Topics</dt><dd>${areas.map((x) => Person.chip(x.name, x.threads, { href: topicHref(`tag:${x.id}`) })).join('')}</dd>` : '',
+    tech.length ? `<dt>Products</dt><dd>${tech.map((t) => Person.chip(t.name, t.threads, { cls: 'tech', href: topicHref(`product:tech:${t.tech}`) })).join('')}</dd>` : '',
   ].join('');
   const parts = `${freq}${list}${knows ? `<dl class="ps-knows">${knows}</dl>` : ''}`;
   return parts ? `<div class="ps-part">${parts}</div>` : '';
@@ -1015,13 +1017,14 @@ let channelRefs = new Map();
 let channelSet = '';
 const channelSets = new Map();
 function channelLink(c) {
-  const customer = c.org ? `&f.customer=${encodeURIComponent(c.org)}` : '';
+  // The customer's threads only, nothing else filtered.
+  const query = c.org ? { 'f.customer': c.org } : { filters: 'none' };
   const name = c.name ? `#${c.name}` : 'The channel';
   const inPersonal = c.personal && (personal() || !c.teams.length);
   const team = !inPersonal && (c.teams.includes(state.team) ? state.team : c.teams[0]);
   const where = c.org ? `${customerName(c.org)} in ` : '';
-  if (inPersonal) return { name: c.name, href: `/inbox?view=personal&filters=1${customer}`, inbox: true, title: `${name}: ${where}Personal` };
-  if (team) return { name: c.name, href: `/inbox?team=${encodeURIComponent(team)}&filters=1${customer}`, inbox: true, title: `${name}: ${where}${viewName(team)}` };
+  if (inPersonal) return { name: c.name, href: Address.inboxHref({ query }), inbox: true, title: `${name}: ${where}Personal` };
+  if (team) return { name: c.name, href: Address.inboxHref({ team, query }), inbox: true, title: `${name}: ${where}${viewName(team)}` };
   return c.url ? { name: c.name, href: c.url, title: `Open ${name} in ${platform(c)}` } : undefined;
 }
 function setChannelRefs(list) {
@@ -1058,11 +1061,11 @@ const channelUrlOf = (href) => channelUrls.get(Markdown.channelUrlKey(href));
 let slackLinks = new Map();
 let slackSet = '';
 const slackSets = new Map();
-function pileHref(thread) {
-  const q = new URLSearchParams(location.search);
-  q.set('t', thread);
-  q.delete('compose');
-  return `${location.pathname}?${q}`;
+/** Thread `thread` (customer `org`'s, where known) in the view on screen, with its filters. */
+function pileHref(thread, org = orgOfThread(thread)) {
+  return Address.inboxHref({
+    team: personal() ? null : state.team, thread, org, query: viewQuery(),
+  });
 }
 function setSlackLinks(list) {
   slackLinks = new Map();
@@ -1121,7 +1124,7 @@ const channelNames = (s) => String(s || '').replace(Markdown.CHANNEL_REF, (m, be
 function openInbox(href) {
   // The thread closes first: loading the other view must not write it into the new address.
   state.open = null;
-  history.pushState(null, '', href);
+  history.pushState(null, '', Address.legacyInbox(href) || href);
   window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
 }
 /** A pasted Opspile, Teams or Slack message URL, or null for anything else. */
@@ -1133,10 +1136,9 @@ function pastedThreadLink(text) {
     return null;
   }
   if (!['http:', 'https:'].includes(url.protocol)) return null;
-  if (/\/inbox\/?$/.test(url.pathname)) {
-    const thread = url.searchParams.get('t');
-    return thread ? { thread, message: url.searchParams.get('m') } : null;
-  }
+  // An address of the inbox, of any deployment, and one from before (src/address.js).
+  const inbox = Address.readInbox(url);
+  if (inbox) return inbox.thread ? { thread: inbox.thread, message: inbox.hash.get('m') } : null;
   const teams = url.hostname === 'teams.microsoft.com'
     && /^\/l\/message\/[^/]+\/\d+/.test(url.pathname);
   const slack = url.hostname.endsWith('.slack.com')
@@ -2874,7 +2876,7 @@ function searchRows(box) {
     if (all.length) return `<div class="empty">${all.length} ${all.length === 1 ? 'result is' : 'results are'} hidden by the filters. <button class="linkish" data-unfilter>Show all</button></div>`;
     if (data && kind) {
       const org = kind === 'org' ? state.search.entity.slice(4) : null;
-      return `<div class="empty">No threads ${NAME_SAID[kind] || 'of'} ${esc(q)} in this inbox.${org ? ` <a class="linkish" href="/inbox/admin?tab=orgs&amp;org=${encodeURIComponent(org)}">Open ${esc(q)} in Customers</a>` : ''}</div>`;
+      return `<div class="empty">No threads ${NAME_SAID[kind] || 'of'} ${esc(q)} in this inbox.${org ? ` <a class="linkish" href="${esc(orgHref(org))}">Open ${esc(q)} in Customers</a>` : ''}</div>`;
     }
     return data ? `<div class="empty">${kb.length ? 'No threads' : 'Nothing'} found for “${esc(q)}”.</div>` : '';
   };
@@ -4024,9 +4026,9 @@ function agentHref(key) {
   const t = threadRow(key);
   const team = t?.team || (!personal() && state.team) || null;
   if (!team) return null;
-  const q = new URLSearchParams({ tab: 'teams', team, view: 'agents' });
-  if (t?.channel_id) q.set('channel', t.channel_id);
-  return `/inbox/admin?${q}`;
+  return Address.adminHref({
+    tab: 'teams', sel: team, section: 'agents', hash: t?.channel_id ? { channel: t.channel_id } : null,
+  });
 }
 
 // The agent at work: a highlight going round its bubble's border and down its trail (the halo,
@@ -4454,7 +4456,7 @@ function linkedMenu(data, key) {
     const no = 'Not the same issue';
     const x = `<button type="button" class="lkx" data-unlink="related" data-other="${esc(r.thread)}" data-key="${esc(key)}" title="${no}" aria-label="${no}"><span class="s2-cross" aria-hidden="true"></span></button>`;
     const body = r.can_see
-      ? `<a class="lkt" href="?thread=${encodeURIComponent(r.thread)}" data-thread="${esc(r.thread)}"><span>${emojify(channelNames(r.title) || '(no text)')}</span>${meta}</a>`
+      ? `<a class="lkt" href="${esc(pileHref(r.thread, r.org))}" data-thread="${esc(r.thread)}"><span>${emojify(channelNames(r.title) || '(no text)')}</span>${meta}</a>`
       : `<span class="lkt"><span>A thread in ${esc(r.team)}'s inbox</span>${meta}</span>`;
     return `<div class="hmi lkrel">${favImg(r.org_icon, { cls: 'fav', fallback: '<span class="fav"></span>' })}${body}${x}</div>`;
   };
@@ -5881,6 +5883,8 @@ async function openThread(key, { live = false, cached = false } = {}) {
     return;
   }
   mergeProfiles(data.profiles);
+  // Its customer is known now: in the address too.
+  if (state.open === key) settleUrl();
   // Shown from the preload: fetch the current state behind it.
   if (hit && !cached && Date.now() - hit.at > 5000) setTimeout(() => { if (state.open === key) openThread(key, { live: true }); }, 0);
   // One of the admin team's requests: its own thread view (see "the admin team's requests").
@@ -10355,11 +10359,13 @@ const msgMenu = {
  * (MAX_READ_MEMBERS), and the inbox opens the group from it.
  */
 function messageHref(m) {
-  const q = new URLSearchParams();
-  if (!personal() && state.team) q.set('team', state.team);
-  q.set('t', m.thread);
-  if (m.id) q.set('m', m.id);
-  return `${location.origin}${location.pathname}?${q}`;
+  return Address.threadHref({
+    origin: location.origin,
+    team: !personal() && state.team ? state.team : null,
+    thread: m.thread,
+    org: orgOfThread(m.thread) || orgOfThread(state.open),
+    message: m.id || null,
+  });
 }
 
 /**
@@ -11224,12 +11230,8 @@ function bellLabel(b) {
 }
 /** A bell's view as an address: the inbox with its filters. */
 function bellHref(b) {
-  const q = new URLSearchParams();
-  if (b.view === PERSONAL_VIEW) q.set('view', 'personal'); else q.set('team', b.view);
-  q.set('filters', '1');
-  for (const [id, vs] of Object.entries(b.sel)) q.set(`f.${id}`, vs.join('|'));
-  for (const [id, vs] of Object.entries(b.not)) q.set(`not.${id}`, vs.join('|'));
-  return `/inbox?${q}`;
+  const query = filterQuery(b.sel, b.not);
+  return Address.inboxHref({ team: b.view === PERSONAL_VIEW ? null : b.view, query });
 }
 
 /**
@@ -11442,12 +11444,12 @@ function wireNotify() {
   // its message, as a notification's click; the other pages' links load.
   Launch.take = (url) => {
     const u = new URL(url, location.href);
-    if (u.origin !== location.origin || u.pathname !== location.pathname) return false;
+    if (u.origin !== location.origin || !Address.isInbox(u.pathname)) return false;
     openFromNote(u.href);
     return true;
   };
   renderNotify();
-  // /inbox?notify=help opens the troubleshooter; ?notify=seen is a click on its test (or the
+  // #notify=help opens the troubleshooter; #notify=seen is a click on its test (or the
   // welcome) when no inbox was open.
   if (NOTIFY_ASKED === 'seen') testSeen();
   else if (NOTIFY_ASKED) openNotifyHelp();
@@ -11471,11 +11473,11 @@ function askNotifyOnce() {
 // ---------------------------------------------------------------- the tour
 // Someone new is offered a tour of the inbox (ui/tour.js), once: a toast, after the inbox is on
 // screen. Taking it, or No thanks, is kept (the `toured` setting), so it is not offered again on
-// any device; your menu's Show me around, and /inbox?tour, start it again. Not offered while
+// any device; your menu's Show me around, and /inbox/me#tour, start it again. Not offered while
 // viewing as someone, whose settings are not yours.
 
-/** Whether the address asked for the tour (`?tour`), as the page was loaded. */
-const TOUR_ASKED = new URLSearchParams(location.search).has('tour');
+/** Whether the address asked for the tour (`#tour`), as the page was loaded. */
+const TOUR_ASKED = Address.fragmentOf(location.href).has('tour');
 const tourDue = () => !state.as && state.settings?.toured === false;
 let touring = null;
 
@@ -11526,11 +11528,9 @@ function notifyTeams() {
   return all.filter((slug) => bells.some((b) => b.view === slug));
 }
 
-const noteUrl = (scope, thread) => {
-  const q = new URLSearchParams(scope === PERSONAL_VIEW ? { view: 'personal' } : { team: scope });
-  q.set('t', thread);
-  return `/inbox?${q}`;
-};
+const noteUrl = (scope, thread) => Address.threadHref({
+  team: scope === PERSONAL_VIEW ? null : scope, thread, org: orgOfThread(thread),
+});
 const yourView = (v) => v === PERSONAL_VIEW || (state.teams || []).some((t) => t.slug === v);
 /** Whether the inbox on screen has thread `key` (an entry, or a member of one) loaded. */
 const loadedHere = (key) => (state.data?.threads || []).some((t) => (t.thread === key
@@ -11614,11 +11614,11 @@ function playChime({ always = false } = {}) {
 // on" and asks with a toast whether it showed. Not while viewing as someone else.
 
 /** Where a click on the test (or the welcome) goes: the inbox, which then knows it showed. */
-const TEST_URL = '/inbox?notify=seen';
+const TEST_URL = Address.inboxHref({ hash: { notify: 'seen' } });
 const WELCOMED_KEY = 'opspile.notify.welcomed';
-// What the address asked of the troubleshooter (`notify`), as the page was loaded: the address
-// is the view's (toUrl) once the inbox is on screen.
-const NOTIFY_ASKED = new URLSearchParams(location.search).get('notify');
+// What the address asked of the troubleshooter (`#notify=`), as the page was loaded: the
+// address is the view's (toUrl) once the inbox is on screen.
+const NOTIFY_ASKED = Address.fragmentOf(location.href).get('notify');
 const permission = () => (canNotify() ? Notification.permission : 'unsupported');
 
 /**
@@ -11835,15 +11835,17 @@ async function showNote({
  * notification without them names one view, in its address.
  */
 async function openFromNote(url, views) {
-  const q = new URL(url, location.href).searchParams;
-  if (q.get('notify') === 'seen') { testSeen(); return; }
-  const key = q.get('t');
-  const asked = q.get('view') === 'personal' || !q.get('team') ? PERSONAL_VIEW : q.get('team');
+  // Its address (src/address.js; one from before too): the view, the thread and its message.
+  const at = Address.readInbox(new URL(url, location.href));
+  if (!at) return;
+  if (at.hash.get('notify') === 'seen') { testSeen(); return; }
+  const key = at.thread;
+  const asked = at.team || PERSONAL_VIEW;
   const view = noteView(Array.isArray(views) ? views : [asked], key);
   if (!yourView(view)) return;
   window.focus();
   if (view !== scopeKey()) await switchView(view === PERSONAL_VIEW ? null : view);
-  const msg = q.get('m');
+  const msg = at.hash.get('m');
   if (key && msg) openMessage(key, msg, { linked: true });
   else if (key) openThread(key);
 }
@@ -11998,9 +12000,10 @@ function setUnread(on) {
  * before it: switching views keeps the filters of the one left, by its scopeKey, and brings back
  * those of the one opened, as they were left in this tab (sessionStorage, so a reload keeps
  * them), or the default's (conversations only) for a view not opened yet. The address has the
- * filters of the view on screen (toUrl), so Back, a reload and a link with `filters=1` set them;
- * an address without `filters` brings back the view's own. Mentions, the personal view's switch,
- * is one of its filters; unread only is not a filter of one view, and goes along.
+ * filters of the view on screen (toUrl), so Back, a reload and a link with filters set them
+ * (`filters=none`: none); an address without any (a thread's link, a notification's) brings back
+ * the view's own. Mentions, the personal view's switch, is one of its filters; unread only is not
+ * a filter of one view, and goes along.
  */
 const VIEW_FILTERS_KEY = 'opspile.viewfilters';
 const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {}, mentions: false });
@@ -12027,22 +12030,57 @@ function viewFiltersBack() {
 }
 
 // ---------------------------------------------------------------- URL state
+/*
+ * The address (src/address.js; README, "Addresses"): the view and the thread open in it in the
+ * path, `/inbox/me` or `/inbox/team/<team>`, then the thread's platform, its customer (`-` until
+ * the inbox knows it: toUrl writes it in once it does) and the rest of its key; the filters, the
+ * search and whom you view as in the query; the new conversation being written in the fragment
+ * (`#compose`). What the fragment asks for once (`#m=<message>`, the message a link is for;
+ * `#tour`, `#notify=`) is done as the page opens it, and gone from the address then.
+ */
+/** The customer of thread `key` (an entry, or a member of one), as the inbox knows it, or null. */
+function orgOfThread(key) {
+  if (!key) return null;
+  const has = (t) => t.thread === key || t.members?.some((m) => m.thread === key);
+  const t = (state.data?.threads || []).find(has) || (state.search.data?.threads || []).find(has)
+    || state.cache.get(key)?.data?.thread;
+  return t?.org || null;
+}
+/** Filters `sel` and `not` (by card, values as a Set or a list) and mentions, as the query has them. */
+function filterQuery(sel = {}, not = {}, mentions = false) {
+  const q = [];
+  for (const [id, vs] of Object.entries(sel || {})) if (vs && [...vs].length) q.push([`f.${id}`, [...vs].join('|')]);
+  for (const [id, vs] of Object.entries(not || {})) if (vs && [...vs].length) q.push([`not.${id}`, [...vs].join('|')]);
+  if (mentions) q.push(['mentions', '1']);
+  return q.length ? q : [['filters', 'none']];
+}
+/** The query of the view on screen: its filters, unread only, whom you view as, the search. */
+function viewQuery() {
+  const q = filterQuery(state.sel, state.not, mentionsOn());
+  if (state.unread) q.push(['unread', '1']);
+  if (state.as) q.push(['as', String(state.as)]);
+  if (state.search.q) q.push(['q', state.search.q]);
+  if (state.search.q && state.search.entity) q.push(['in', state.search.entity]);
+  return q;
+}
+/** The address of what is on screen. */
+const screenHref = () => Address.inboxHref({
+  team: personal() ? null : state.team,
+  thread: state.open,
+  org: orgOfThread(state.open),
+  query: viewQuery(),
+  hash: state.compose ? { compose: '' } : null,
+});
+const hereHref = () => `${location.pathname}${location.search}${location.hash}`;
 function toUrl(push = true, entry = null) {
   keepFilters();
-  const q = new URLSearchParams();
-  if (personal()) q.set('view', 'personal'); else q.set('team', state.team);
-  q.set('filters', '1');
-  for (const [id, set] of Object.entries(state.sel)) if (set.size) q.set(`f.${id}`, [...set].join('|'));
-  for (const [id, set] of Object.entries(state.not)) if (set.size) q.set(`not.${id}`, [...set].join('|'));
-  if (state.open) q.set('t', state.open);
-  if (state.compose) q.set('compose', '1');
-  if (state.unread) q.set('unread', '1');
-  if (mentionsOn()) q.set('mentions', '1');
-  if (state.as) q.set('as', String(state.as));
-  if (state.search.q) q.set('q', state.search.q);
-  if (state.search.q && state.search.entity) q.set('in', state.search.entity);
-  const url = `${location.pathname}?${q}`;
-  if (url !== `${location.pathname}${location.search}`) history[push ? 'pushState' : 'replaceState'](entry, '', url);
+  const url = screenHref();
+  if (url !== hereHref()) history[push ? 'pushState' : 'replaceState'](entry, '', url);
+}
+/** The address again, as the inbox knows the open thread now (its customer): the same entry. */
+function settleUrl() {
+  const url = screenHref();
+  if (url !== hereHref()) history.replaceState(history.state, '', url);
 }
 /** The customer on screen: the open thread's, else the one filtered on. */
 function customerOnScreen() {
@@ -12051,18 +12089,15 @@ function customerOnScreen() {
   const customers = state.sel.customer;
   return open ? open.org : (customers?.size === 1 ? [...customers][0] : null);
 }
-/**
- * Whether an address asks for the personal view: it is the default, so any address without a
- * team does. `sort=personal` (and `recent`, before it) is how it was asked for before.
- */
-const personalAsked = (q) => q.get('view') === 'personal' || ['personal', 'recent'].includes(q.get('sort'))
-  || !q.get('team');
+/** What the address asks for (src/address.js `readInbox`; one from before too). */
+const atAddress = () => Address.readInbox(location.href)
+  || Address.readInbox(Address.inboxHref());
 function fromUrl() {
-  const q = new URLSearchParams(location.search);
-  const team = q.get('team');
-  state.team = team || state.me.teams[0]?.slug;
-  state.sort = personalAsked(q) ? 'personal' : 'team';
-  if (!q.has('filters')) viewFiltersBack();
+  const at = atAddress();
+  const q = at.query;
+  state.team = at.team || state.me.teams[0]?.slug;
+  state.sort = at.team ? 'team' : 'personal';
+  if (!Address.hasFilters(q)) viewFiltersBack();
   else {
     state.sel = {};
     state.not = {};
@@ -12077,11 +12112,21 @@ function fromUrl() {
     }
     state.mentions = q.get('mentions') === '1';
   }
+  // A view's address cut short of its thread (`/inbox/me/slack/acme`): its platform and its
+  // customer, filtered on.
+  if (!at.thread && PLATFORM[at.platform] && at.platform !== 'request') {
+    state.sel.platform = new Set([PLATFORM[at.platform]]);
+    delete state.not.platform;
+  }
+  if (!at.thread && at.org) {
+    state.sel.customer = new Set([at.org]);
+    state.not.customer?.delete(at.org);
+  }
   onePick();
   setUnread(q.get('unread') === '1');
   state.as = Number(q.get('as')) || null;
   return {
-    open: q.get('t'), msg: q.get('m'), compose: q.get('compose') === '1' && !state.as, q: q.get('q') || '', entity: (q.get('q') && q.get('in')) || null,
+    open: at.thread, msg: at.hash.get('m'), compose: at.hash.has('compose') && !state.as, q: q.get('q') || '', entity: (q.get('q') && q.get('in')) || null,
   };
 }
 
@@ -13024,16 +13069,16 @@ async function start() {
   // The view is known from the address (personal, unless it names a team): its inbox is
   // fetched alongside /api/me instead of after it. Viewing as someone else waits, as their
   // teams decide.
-  const asked = new URLSearchParams(location.search);
-  const early = asked.get('as') ? null
-    : get(personalAsked(asked) ? '/api/inbox?view=personal' : `/api/inbox?team=${encodeURIComponent(asked.get('team'))}`).catch(() => null);
+  const asked = atAddress();
+  const early = asked.query.get('as') ? null
+    : get(asked.team ? `/api/inbox?team=${encodeURIComponent(asked.team)}` : '/api/inbox?view=personal').catch(() => null);
   try { state.me = await get('/api/me'); } catch (e) { $('threads').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   state.teams = state.me.teams;
   state.rooms = roomsOf(state.me);
   state.settings = state.me.settings || {
     mentions: true, bells: [], traces: false, channelTraces: {}, postingDeclined: [],
   };
-  const q = new URLSearchParams(location.search);
+  const q = asked.query;
   if (q.get('connected')) toast(q.get('connected') === 'discord' ? 'Connected your Discord account: your posts there count as yours.'
     : `Connected your ${accountOf(q.get('connected'))} account. Replies are sent as you.`);
   if (q.get('connect_error')) toast(`Could not connect: ${q.get('connect_error')}`);
@@ -13289,8 +13334,8 @@ async function start() {
   const teamOnScreen = () => (!personal() && state.team ? state.team : null);
   Header.init(state.me, {
     prefer: {
-      teams: () => (teamOnScreen() ? `/inbox/admin?tab=teams&team=${encodeURIComponent(teamOnScreen())}` : null),
-      orgs: () => (customerOnScreen() ? `/inbox/admin?tab=orgs&org=${encodeURIComponent(customerOnScreen())}` : null),
+      teams: () => (teamOnScreen() ? teamHref(teamOnScreen()) : null),
+      orgs: () => (customerOnScreen() ? orgHref(customerOnScreen()) : null),
       stats: () => Header.stats({ org: customerOnScreen(), team: personal() ? null : state.team }),
     },
     // The number on Inbox, clicked: where it is, in this tab.
