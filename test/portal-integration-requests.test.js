@@ -169,7 +169,7 @@ describe('integration access requests', () => {
     assert.equal((await w.list({ host: 'desk' })).body.error.request, 'pending');
     const [r] = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
     assert.deepEqual(r.mapping, {
-      channel, name: 'agents-mill', customer: 'agents-mill', tenant: ORG, enabled: true, resumable: false, autoApprove: false, audience: 'shared', via: null, route: { team: 'agents', org: 'mill' },
+      channel, name: 'agents-mill', customer: 'agents-mill', tenant: ORG, enabled: true, resumable: false, autoApprove: false, audience: 'shared', via: null, autoReserved: false, route: { team: 'agents', org: 'mill' },
     });
     const thread = (await w.staff(w.admin, 'GET', '/api/thread?thread=request%3Aintegration%3A1')).body;
     const approve = thread.request.actions.find((a) => a.id === 'approve');

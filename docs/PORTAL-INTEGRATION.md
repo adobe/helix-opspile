@@ -234,7 +234,8 @@ access by calling**. The portal records one request per `(host, tenant, subject)
 `403 not_enrolled` with the request's state (below). The inbox's admin team (the people who open
 the portal's lobbies) sees it in its inbox, as a thread of *Integration access*, with the host
 and its product, the organization's name and ID, the person's name, verified email and IMS user
-ID, and when they first asked. They decide it there (or with the admin API, README):
+ID, and when they first asked. They decide it there (or with the admin API, README), unless the
+host approves [every organization](#every-organization-of-a-host) by itself:
 
 - **Approve, new organization.** The organization has no channel on this host. The admin names
   the channel (suggested: `<product>-<customer>`; see below), the customer and the team. The
@@ -357,6 +358,39 @@ UPDATE integration_customers SET auto_approve = 1, auto_by = :admin_email, auto_
   WHERE channel = :channel;
 INSERT INTO integration_catches(host, channel, kind, value, added_by, added_at)
   VALUES (:host, :channel, 'domain', :lowercase_domain, :admin_email, unixepoch());
+```
+
+### Every organization of a host
+
+A product whose sign-in already decides who may use it can go one step further: the admin team
+turns on the **host's** auto-approval, and every organization that signs in through that host is
+onboarded by itself. Use it only where the host's sign-in is the vetting you need, because nobody
+reviews who gets a channel. It is off by default, and assertion hosts never have it.
+
+- **A new organization.** The first call of its first person gets a pending
+  [access request](#access-requests), as before (`403 not_enrolled`, `request: "pending"`). The
+  inbox approves that request at once, as the admin team would: it creates the channel (named
+  `<product>-<customer>`, with `-2`, `-3` for a second organization of the same name), files it
+  under the inbox team named as the host's `product` and the customer the inbox suggests, and
+  turns on the channel's auto-approval. Then it enrolls the person and enables the channel. Their
+  next call, a few seconds later, is a member's, so the host should simply call again. Everyone
+  else of the organization is then enrolled on their first call, by the channel.
+- **What stays with the admin team.** An organization that has a channel already keeps that
+  channel's own setting. So does a host whose `product` names no inbox team, a channel that is
+  suspended, and any request beyond **10 new organizations per host and hour**. These wait as
+  ordinary requests. A run that fails half way is retried on the person's later calls, at most
+  every 15 minutes.
+- **Who approved it.** Whoever turned the host on (`approved_by`, `decided_by`), with the request
+  marked `auto-approved`. The admin team sees each one as a decided request in its inbox.
+- **Turning it off** stops it for organizations still to come, even one half way. Their requests
+  then wait for the admin team. Channels made so far, and their auto-approval, stay as they are.
+
+The admin team sets it with `PUT /api/admin/portal/integration/host-auto` `{ host, on }`, and lists
+the hosts with `GET /api/admin/portal/integration/hosts` (README). An operator can set it with SQL:
+
+```sql
+UPDATE integration_hosts SET auto_approve = 1, auto_by = :admin_email, auto_at = unixepoch()
+  WHERE id = :host;
 ```
 
 ## Individual channels
