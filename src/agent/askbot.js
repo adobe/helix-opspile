@@ -102,16 +102,26 @@ const AT_WORK = new RegExp([
 /** A clause that starts with what a bot at work does: with an ellipsis, it is at work. */
 const DOING_FIRST = new RegExp(String.raw`^(?:(?:${ACK})\b[^a-z]*)?(?:${DOING})\b`, 'i');
 
+/** A clause that only promises time, after one of a bot at work ("This may take a minute."). */
+const TIME_ONLY = new RegExp([
+  String.raw`^(?:(?:this|it|that)\s+(?:may|might|could|can|will)\s+take\b`,
+  String.raw`|(?:i'll|i will|we'll|we will)\s+(?:be\s+(?:right\s+)?back|get back to you|update this)\b`,
+  String.raw`|back\s+(?:shortly|soon|in\b)|almost\s+(?:there|done)\b`,
+  String.raw`|(?:one|just a|give me a) (?:moment|sec|second|minute|few)\b`,
+  String.raw`|(?:hang on|hang tight|hold on|please wait|bear with me|stand by)\b)`,
+].join(''), 'i');
+
 /** An hourglass, a spinner, a thinking face: the emoji of a bot at work. */
 const BUSY_EMOJI = /:(?:hourglass(?:_flowing_sand)?|[\w-]*(?:loading|spinner|typing)[\w-]*|thinking_face):|[\u{23F3}\u{231B}\u{1F914}]/u;
 
 /**
  * Whether `markdown`, a bot's reply, reads as the bot at work rather than as its answer: one line
- * with an hourglass or a spinner, or of one clause (after a greeting or an acknowledgement; a
- * colon, a semicolon, a dash or a second sentence would start the answer) that is a bot at work's
- * (`AT_WORK`), or one that starts with what a bot at work does and ends in an ellipsis
- * ("Searching the docs…"). Words only: `settle` asks it of a short reply the bot has not edited,
- * never of any other, and says so when it waited for nothing else (`unsure`).
+ * with an hourglass or a spinner, or one whose first clause (after a greeting or an
+ * acknowledgement; a colon, a semicolon, a dash or a new sentence ends a clause) is a bot at
+ * work's (`AT_WORK`), or starts with what a bot at work does and ends in an ellipsis ("Searching
+ * the docs…"), and whose others only promise time ("This may take a minute."): any other would
+ * be the answer. Words only: `settle` asks it of a short reply the bot has not edited, never of
+ * any other, and says so when it waited for nothing else (`unsure`).
  */
 export function atWork(markdown) {
   const s = String(markdown || '').trim();
@@ -125,16 +135,14 @@ export function atWork(markdown) {
     .replace(/[*_~`>#]/g, '').replace(/\u2019/g, '\'').replace(/\.{3,}/g, '\u2026')
     .replace(/\s+/g, ' ')
     .trim();
-  const clauses = line.split(/[:;\u2013\u2014]|\s-\s|[.!?]\s+(?=\S)/).map((c) => c.trim())
-    .filter(Boolean);
+  const clauses = line.split(/[:;\u2013\u2014]|\s-\s|[.!?]\s+(?=\S)|(?<=\u2026)\s+(?=[A-Z])/)
+    .map((c) => c.trim()).filter(Boolean);
   if (clauses.length > 1 && ACK_ONLY.test(clauses[0])) {
     clauses.shift();
   }
-  if (clauses.length !== 1) {
-    return false;
-  }
-  const [c] = clauses;
-  return AT_WORK.test(c) || (c.endsWith('\u2026') && (DOING_FIRST.test(c) || !/[a-z]/i.test(c)));
+  const [c, ...rest] = clauses;
+  return Boolean(c) && rest.every((r) => TIME_ONLY.test(r)) && (AT_WORK.test(c)
+    || (c.endsWith('\u2026') && (DOING_FIRST.test(c) || !/[a-z]/i.test(c))));
 }
 
 /** How long `ask_bot` waits for the answer, in seconds. */
