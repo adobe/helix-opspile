@@ -2789,6 +2789,23 @@ through ingestion). A bot is mentioned by the name people use for it (`handle`, 
 which can differ from the name it posts under; for an installed bot that is the app's name,
 which is what Teams writes when someone mentions it.
 
+A command to admin-bot written in Teams itself without a mention never reaches it either: a
+mention copied from another message is pasted as bold text (`<strong>@admin-bot</strong> add …`,
+`mentions` empty), and one typed without picking the suggestion is plain text. opspile reads those
+messages all the same, so it files them for the bot (`replayAdminCommand` in src/adminreplay.js,
+run by the normalizer for every Teams message it files, new or edited): a person's message, fresh
+(posted or edited in the last hour, not an import or a replay), that starts with `@admin-bot` (the
+name in `TEAMS_ADMIN_BOT`, default `admin-bot`) as bold or plain text, then `add`, `invite` or
+`remove` and up to ten addresses (mail links or text) with nothing else but a few filler words
+("please", "to this team"), in a Teams team whose bots (`bot_teams`) have one by that name, which
+the message does not mention and which has not answered in the thread since. It goes to
+teams-admin-agent's `MembershipRequests` entrypoint (`TEAMS_ADMIN`), as a thread agent's request
+does (src/agent/membership.js): `via` `opspile-replay`, the author as the requester, and the
+message's thread as where admin-bot answers. Each message is filed at most once, however often it
+is delivered, replayed or edited (`admin_replays`, docs/STATE-MACHINES.md, "Replayed admin-bot
+command"); the normalizer's log line says what came of it (`adminReplay`). A message that reads
+as a command but not cleanly (no address, more than ten, other words) is logged and left alone.
+
 What follows the `@` matches, in any case and without accents, the start of any word of a
 person's name, of their other names (`identities.aliases`: the Slack login and display name,
 the Discord username) or of their mail address before the @ (`src/mention-match.js`). People

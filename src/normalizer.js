@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { replayAdminCommand } from './adminreplay.js';
 import { agentEnabled } from './agent/enabled.js';
 import { AGENT_DELAY_SECONDS, pokeAgent } from './agent/stub.js';
 import { recordDead } from './deadjobs.js';
@@ -633,6 +634,11 @@ export async function processKey(env, key, cache = {}) {
     message: messageKeyOf(message),
     at: message.at,
   }, deleted ? [] : await mentionsOf(env, message, body, person, cache));
+  // An `@admin-bot add …` that mentions no bot, which Teams never delivered to admin-bot: filed
+  // through teams-admin-agent all the same, once (src/adminreplay.js).
+  const replayed = deleted ? null : await replayAdminCommand(env, message, {
+    author, imported, fresh: fresh(message),
+  });
 
   // The message's files, copied for the agents (src/threadfiles.js), in a job of their own.
   if (written && !deleted && !imported && env.FILES && attachmentsOf(body)) {
@@ -715,7 +721,12 @@ export async function processKey(env, key, cache = {}) {
     } : {}),
   });
   return {
-    key, result: written ? op.op : 'unchanged', org: cls.org, team: cls.team, kind,
+    key,
+    result: written ? op.op : 'unchanged',
+    org: cls.org,
+    team: cls.team,
+    kind,
+    ...(replayed ? { adminReplay: replayed } : {}),
   };
 }
 
