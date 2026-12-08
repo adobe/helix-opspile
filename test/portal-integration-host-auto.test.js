@@ -12,6 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { autoApproveIntegration } from '../src/admin.js';
 import { HOST_AUTO_HOURLY } from '../src/portal/integration-auto.js';
 import * as platform from '../src/portal/platform.js';
 import { quiet } from './fakes.js';
@@ -83,16 +84,43 @@ describe('auto-approval of every organization of a host', () => {
     assert.deepEqual(w.db.rows('SELECT status FROM integration_requests').map((r) => r.status), ['pending', 'pending']);
   });
 
-  it('names a second organization of the same name apart, under the customer the inbox knows', async () => {
+  it('gives a second organization of the same name a customer and a channel of its own', async () => {
     const w = world();
     assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
     await quiet(() => w.list());
-    const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } });
+    // Another company whose short name is the first one's: a name proves nothing.
+    const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG, email: 'bo@mill.test' } });
     assert.deepEqual((await quiet(() => w.list({ bearer: bo }))).body, pending);
     const [first, second] = channels(w);
     assert.deepEqual([first.name, second.name, second.tenant, second.enabled], ['agents-mill', 'agents-mill-2', OTHER_ORG, 1]);
-    assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
+    assert.deepEqual(routes(w, first.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
+    assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill-2' }, { target: 'team', value: 'agents' }]);
     assert.equal((await w.list({ bearer: bo })).status, 200);
+  });
+
+  it('files under a customer the inbox knows only by the verified mail domain', async () => {
+    const w = world();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    await quiet(() => w.list());
+    // Another IMS organization of the same company, by its verified address: the same customer.
+    const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } });
+    await quiet(() => w.list({ bearer: bo }));
+    const [, second] = channels(w);
+    assert.equal(second.name, 'agents-mill-2');
+    assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
+  });
+
+  it('never files under a customer that only shares the organization\'s name', async () => {
+    const w = world();
+    const name = 'Mill Paper Products International Inc. - Marketing (Prod)';
+    w.inbox.DB.sqlite.prepare(`INSERT INTO orgs (slug, name, type, icon, updated_at)
+      VALUES ('paper', ?, 'customer', 'paper.example', '2026-01-01')`).run(name);
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    const ada = await w.token({ profile: { emailVerified: 'false' } });
+    assert.deepEqual((await quiet(() => w.list({ bearer: ada }))).body, pending);
+    const [c] = channels(w);
+    assert.equal(c.enabled, 1);
+    assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill-paper-products' }, { target: 'team', value: 'agents' }]);
   });
 
   it('leaves an organization with a channel to that channel\'s own auto-approval', async () => {
@@ -163,6 +191,24 @@ describe('auto-approval of every organization of a host', () => {
     }));
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(channels(w).map((c) => c.enabled), [1]);
+  });
+
+  it('finishes a reservation a run left half way, under the customer that goes with its name', async () => {
+    const w = world();
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    const away = w.portal.OPSPILE.accessRequested;
+    w.portal.OPSPILE.accessRequested = async () => ({ ok: true });
+    await quiet(() => w.list());
+    w.portal.OPSPILE.accessRequested = away;
+    const by = { email: ADMIN.email, name: 'auto-approved' };
+    await platform.reserve(w.portal, {
+      id: 1, customer: 'agents-mill-2', name: 'agents-mill-2', by, auto: true,
+    });
+    const res = await quiet(() => autoApproveIntegration(w.inbox, 1));
+    assert.equal(res.status, 200);
+    const [c] = channels(w);
+    assert.deepEqual([c.name, c.enabled], ['agents-mill-2', 1]);
+    assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill-2' }, { target: 'team', value: 'agents' }]);
   });
 
   it('is for the admin team, and for user-token hosts only', async () => {

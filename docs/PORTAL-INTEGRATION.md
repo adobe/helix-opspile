@@ -370,9 +370,11 @@ reviews who gets a channel. It is off by default, and assertion hosts never have
 - **A new organization.** The first call of its first person gets a pending
   [access request](#access-requests), as before (`403 not_enrolled`, `request: "pending"`). The
   inbox approves that request at once, as the admin team would: it creates the channel (named
-  `<product>-<customer>`, with `-2`, `-3` for a second organization of the same name), files it
-  under the inbox team named as the host's `product` and the customer the inbox suggests, and
-  turns on the channel's auto-approval. Then it enrolls the person and enables the channel. Their
+  `<product>-<customer>`), files it under the inbox team named as the host's `product` and a
+  customer, and turns on the channel's auto-approval. The customer is one the inbox already knows
+  only when it matches the person's **verified** mail domain. The organization's name is free
+  text, so a name match is never enough: without a domain match the organization becomes a new
+  customer (`-2`, `-3` when the name is taken, its channel likewise). Then it enrolls the person and enables the channel. Their
   next call, a few seconds later, is a member's, so the host should simply call again. Everyone
   else of the organization is then enrolled on their first call, by the channel.
 - **What stays with the admin team.** An organization that has a channel already keeps that

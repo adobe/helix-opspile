@@ -30,7 +30,7 @@
    no run of the host's auto-approval enrolls anyone once the host is off.
 
    Code (compared with this model; `npm run models -- --stamp HostAutoApprove` after comparing):
-     src/admin.js autoApproveIntegration b1384574
+     src/admin.js autoApproveIntegration 6fb70ee0
      src/admin.js approveIntegration d9cb0c9f
      src/portal/integration-requests.js reserveAccess 97f04e40
      src/portal/integration-requests.js enrollBatch edce2a00
