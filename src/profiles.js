@@ -35,7 +35,9 @@ export { partnerOf };
  *
  * The card gets the mail domain; its full mail address (`email`) only with `emails`, which
  * /api/thread asks for a staff viewer: a thread's cards, never the inbox list's, which every row
- * of a page carries.
+ * of a page carries. The address is the account's person's where they have one (an account
+ * without an address of its own, or with an old one), else the account's own; the mail domain,
+ * and who someone is to us, stay the account's.
  */
 
 const domainOf = (email) => (email && email.includes('@') ? email.split('@').pop().toLowerCase() : null);
@@ -59,7 +61,8 @@ const splitKey = (key) => {
 /**
  * Cards for the given identity keys: `{ [key]: { name, avatar, platform, kind, title,
  * company, domain, relation, partner, customer, teams } }`, and `email` for a person with
- * `emails`. Unknown keys are left out.
+ * `emails`: their person's mail address, else the account's, left out where neither has one.
+ * Unknown keys are left out.
  */
 export async function profiles(env, keys, lookup = null, { emails = false } = {}) {
   const wanted = [...new Set((keys || []).filter(Boolean))];
@@ -76,7 +79,7 @@ export async function profiles(env, keys, lookup = null, { emails = false } = {}
         FROM team_members m JOIN teams t ON t.slug = m.team GROUP BY m.person)
     SELECT i.source, i.tenant, i.user_id, i.kind, COALESCE(i.display_name, p.name, i.name) AS name,
       COALESCE(i.display_avatar, i.avatar) AS avatar,
-      i.email, i.title, i.company, COALESCE(m.teams, '[]') AS teams,
+      i.email, p.email AS person_email, i.title, i.company, COALESCE(m.teams, '[]') AS teams,
       MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff
     FROM k JOIN identities i ON i.source = k.s AND i.tenant = k.t AND i.user_id = k.u
     LEFT JOIN people p ON p.id = i.person LEFT JOIN memberships m ON m.person = i.person`)
@@ -89,6 +92,8 @@ export async function profiles(env, keys, lookup = null, { emails = false } = {}
   }
   return Object.fromEntries(rows.map((r) => {
     const domain = domainOf(r.email);
+    // The address the card shows: the person's, else the account's.
+    const address = [r.person_email, r.email].find(domainOf) || null;
     const relation = relationOf(env, r, partners);
     const partner = relation === 'partner' ? partnerOf(domain, partners) : null;
     const customer = relation === 'customer' ? customerOf(domain, customers) : null;
@@ -100,7 +105,7 @@ export async function profiles(env, keys, lookup = null, { emails = false } = {}
       title: r.title || null,
       company: r.company || null,
       domain,
-      ...(emails && domain && r.kind !== 'bot' ? { email: r.email } : {}),
+      ...(emails && address && r.kind !== 'bot' ? { email: address } : {}),
       relation,
       partner: partner ? partner.name : null,
       customer: customer ? { org: customer.org, name: customer.name } : null,

@@ -33,6 +33,10 @@ function piece(from, to, expose, globals = {}) {
   );
 }
 
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
+
 // Made-up people and domains.
 const KEY = 'teams:T1:u1';
 const LIST = { name: 'Cy', domain: 'acme.example', relation: 'customer' };
@@ -51,9 +55,35 @@ describe('a person card\'s mail address', () => {
     assert.ok(!state.profiles.get(KEY).email);
   });
 
-  it('is shown with a copy button, else the domain', () => {
-    assert.match(js, /if \(p\.email\) rows\.push\(\['Mail', `\$\{ico\(p\.domain\)\}<a href="mailto:\$\{esc\(p\.email\)\}">\$\{esc\(p\.email\)\}<\/a><button type="button" class="pc-copy" data-copy-mail="\$\{esc\(p\.email\)\}"/);
-    assert.match(js, /else if \(p\.domain\) rows\.push\(\['Mail', `\$\{ico\(p\.domain\)\}\$\{esc\(p\.domain\)\}`\]\);/);
+  it('is shown with a copy button and its own domain\'s icon, else the domain', () => {
+    const { cardHtml } = piece(
+      '// ---------------------------------------------------------------- profile cards',
+      '// ---------------------------------------------------------------- customer cards',
+      'cardHtml',
+      {
+        state: {
+          profiles: new Map(), cache: new Map(), data: { me: { id: 1 } }, me: { id: 1 },
+        },
+        esc,
+        favImg: (d) => (d ? `<img src="/fav/${d}">` : ''),
+        avatar: (name) => `<span class="av">${esc(name[0])}</span>`,
+        PLATFORM: { teams: 'Teams' },
+        Follow: { button: () => '' },
+        Person: {},
+        cardOrg: () => false,
+        SIDE_ICON: '',
+      },
+    );
+    const mail = (p) => (/<dt>Mail<\/dt><dd>(.*?)<\/dd>/.exec(cardHtml(p, {}, null, KEY)) || [])[1];
+    const copy = (a) => `<a href="mailto:${a}">${a}</a><button type="button" class="pc-copy" data-copy-mail="${a}" title="Copy the mail address">Copy</button>`;
+    assert.equal(mail(THREAD), `<img src="/fav/acme.example">${copy('cy@acme.example')}`);
+    // Their person's address, at another domain than the account's: that domain's icon.
+    assert.equal(mail({ ...THREAD, email: 'Cy@Parent.example' }), `<img src="/fav/parent.example">${copy('Cy@Parent.example')}`);
+    // An account without an address of its own, whose person has one.
+    assert.equal(mail({ ...THREAD, domain: null }), `<img src="/fav/acme.example">${copy('cy@acme.example')}`);
+    // Without an address, the domain as before; with neither, no mail at all.
+    assert.equal(mail(LIST), '<img src="/fav/acme.example">acme.example');
+    assert.equal(mail({ ...LIST, domain: null }), undefined);
     assert.match(js, /const mail = e\.target\.closest\('#pcard \[data-copy-mail\]'\);\n {4}if \(mail\) \{\n {6}e\.preventDefault\(\);\n {6}copyMail\(mail\);/);
   });
 
