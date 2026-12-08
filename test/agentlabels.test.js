@@ -167,5 +167,10 @@ describe('resolve_thread and label_thread', () => {
         thread: SLACK, question: 'next_actor', value: 'customer', reason: 'An access request; we asked for the address',
       },
     ]);
+    // What took effect, for the dashboard (src/agentactions.js), not what was shown or refused.
+    assert.deepEqual(e.DB.rows('SELECT agent, action, org, team FROM agent_actions ORDER BY id')
+      .map((r) => [r.agent, r.action, r.org, r.team]), [
+      [SLACK, 'label', 'acme', 'helix'], [SLACK, 'resolve', 'acme', 'helix'], [SLACK, 'unresolve', 'acme', 'helix'],
+    ]);
   });
 });

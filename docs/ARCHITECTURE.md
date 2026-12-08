@@ -3365,12 +3365,33 @@ its next request writes the shorter prompt to the cache. Judged by the cost per 
 the dashboard has each arm's share of failed tool calls ("COGS"), where a prompt that says less
 should show its mistakes.
 
+**The wrap-up.** A day after the latest message an agent is woken once more (`IDLE_PROMPT`,
+`src/agent/delivery.js`): to file what was learned, draw the stack again, resolve a settled thread
+and follow up on what was promised. In the agents' traces of November 2026, these were about a
+fifth of their turns and nearly a third of their model's cost, and about half of them called no
+tool; but more than half of the agents' resolve_thread calls came in them. The **wrap-up
+experiment** (from 2026-12-09 to 2026-12-23 UTC, by thread, not pinned, its arms crossing the other
+experiments') has half the threads get none
+(`WRAPUP` in src/experiments.js): the arm is read when the wrap-up's schedule fires (`wrapsUp`), so
+every delivery arms it as before, a thread of the `none` arm skips it while the window is open
+(`wrapup: 'skipped'` in the log), and the first one due after the window is told again. Their
+prompt promises no wrap-up (the wake-ups' and resolve_thread's guides say so only in the other
+arm), so that they set a wake-up of their own where they need one: `wakeup_after` and
+`wakeup_after_idle` work in both arms. The cost per reply favours `none` by construction: a
+wrap-up costs a turn and seldom drafts, so leaving it out cuts the cost and hardly the replies. The
+arms are judged by it together with what the wrap-up does, which the dashboard sets beside it per
+thread ("COGS", below): the knowledge filed, the threads resolved and labeled, the follow-ups
+(questions to colleagues, words in the sidebar, wake-ups, membership requests), and, counted
+every hour while the window is open (`states`, `src/experimentstates.js`), how many of each arm's
+threads are left open and waiting on the team; the window's last count is how it ended.
+
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
 a root folded into a group pokes the group's agent, not one of its own); it reads the
 messages after its watermark from pile 2 and gets them as one input, the whole thread on first contact. A new message
 during a run joins that run. A day after the latest message, its own posts included, a schedule
-wakes it once more to wrap up: file what was learned, or put a follow-up in the draft. It is also
+wakes it once more to wrap up: file what was learned, or put a follow-up in the draft (but in the
+wrap-up experiment's `none` arm, "The wrap-up", below). It is also
 told, as an input of their own, that a person discarded its draft, how a command it asked a
 person to run ended (see "Agent tools"), and the message of a wake-up it set itself: with
 `wakeup_after` at a time, whatever is posted meanwhile; with `wakeup_after_idle` once nothing has
@@ -4781,7 +4802,22 @@ draft or post of the agent's own, `measure: 'replies'`), the drafts and posts co
 thread's arm as the model experiment's, its interval of the replies' count. The prompt experiment
 the same way. Every arm has the share of its agents' tool calls that failed beside it
 (`toolErrorRate`, of `toolCalls`), of the customers and teams selected: an arm that is told less
-may cost less per reply and fail more.
+may cost less per reply and fail more. Beside the drafts, an
+experiment measured by them (but a pinned one) has what its arms' agents did
+(`experimentActions`), since the cost alone favours an arm that does less: the agents of the arm's
+threads (or of its customers, and their knowledge-base agents, for one by customer) record each
+action that took effect (`agent_actions`, migration 0132, `src/agentactions.js`): a commit with
+kb_write or draw_stack (with its files), a resolution (resolve_thread, and its undo), a label
+(label_thread), a follow-up (ask_teammate, sidebar_followup, wakeup_after, wakeup_after_idle,
+request_membership). Each is counted per thread of the arm: per thread with a message in the
+window (one of its messages' times in it, not a span of the thread's that overlaps it), in a
+channel with an agent (`windowThreads`, `src/experimentstates.js`), which the arms do not change,
+so that it compares them however the threads fell; with its interval (of the count) and against
+the baseline arm, from the first action recorded where that is after the window opened
+(`actionsSince`). The prompt experiment's arms have it too: a prompt that says less may also file,
+resolve and follow up less. An experiment with `states` also has how its arms' threads stood at
+the period's latest hourly count (`experiment_states`): how many are not resolved, and how many of
+those wait on the team.
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;

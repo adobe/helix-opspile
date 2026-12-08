@@ -29,6 +29,7 @@ import { sweepRethreads } from './rethread.js';
 import { diagSlack, diagTeams } from './diag.js';
 import { discordEnabled } from './discord.js';
 import { runDreams } from './dreams.js';
+import { keepExperimentStates } from './experimentstates.js';
 import { json, text } from './http.js';
 import { ICONS } from './icons.js';
 import { SOUNDS } from './sound.js';
@@ -368,6 +369,10 @@ const handlers = {
     ctx.waitUntil(runDreams(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', dreams: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', dreams: 'error', error: e.message }))));
+    // How the arms of the experiments that keep it stand, once an hour (src/experimentstates.js).
+    ctx.waitUntil(keepExperimentStates(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', experimentStates: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', experimentStates: 'error', error: e.message }))));
     ctx.waitUntil(refreshGlobalTools(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', mcpGlobals: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', mcpGlobals: 'error', error: e.message }))));

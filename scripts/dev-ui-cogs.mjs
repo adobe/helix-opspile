@@ -14,7 +14,7 @@ import { DIMENSIONS, DO_GB, isStock } from '../src/cogs/prices.js';
 import { HOUR_DAYS } from '../src/cogs/rollup.js';
 import { AGENT_EMAIL } from '../src/draftevents.js';
 import {
-  assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, running,
+  assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, running, WRAPUP,
 } from '../src/experiments.js';
 
 /**
@@ -28,11 +28,12 @@ import {
  * src/draftevents.js records them): most sent, some edited first, some discarded or withdrawn,
  * a few posts of the agents' own, and a few drafts open. The agents' model use is split between
  * the arms of the cache experiment (CACHE_DAYS) and of the model experiment (the last
- * MODEL_DAYS, crossed with the playbooks and the prompt experiments'), whose windows are moved
- * there (src/experiments.js), with their agents' tool calls, a few more of the short prompt's
- * failing; every other agent thread is
+ * MODEL_DAYS, crossed with the playbooks, the prompt and the wrap-up experiments'), whose windows
+ * are moved there (src/experiments.js), with their agents' tool calls, a few more of the short
+ * prompt's failing; every other agent thread is
  * new in the model window and pinned to its arm, and Sonnet's drafts are accepted a little less
- * often.
+ * often. What the agents did (`agent_actions`, src/agentactions.js), a little less where the
+ * wrap-up experiment gives them no wrap-up, and how that experiment's arms stood each day.
  * Seeded, so every start shows the same numbers. Made-up data only.
  */
 
@@ -53,7 +54,9 @@ function placeExperiments(today) {
   Object.assign(MODEL, { from: at(1 - MODEL_DAYS), until: at(10) });
   Object.assign(PLAYBOOKS, { from: at(1 - MODEL_DAYS), until: at(10) });
   Object.assign(PROMPT, { from: at(1 - MODEL_DAYS), until: at(10) });
+  Object.assign(WRAPUP, { from: at(1 - MODEL_DAYS), until: at(10) });
 }
+
 /** How long the agents' drafts have been counted, for the preview. */
 const DRAFT_DAYS = 40;
 
@@ -114,6 +117,75 @@ function seedDrafts(DB, rnd, now) {
       updated_at, origin, origin_body) VALUES (?, 'Looking into it.', ?, ?, ?, ?, 'Looking into it.')`);
   const at = new Date(now - 3600000).toISOString();
   threads.slice(0, 3).forEach((t) => open.run(t.thread, agent, at, at, agent));
+}
+
+/**
+ * What the agents of their customers' threads did, the last DRAFT_DAYS days (`agent_actions`, as
+ * src/agentactions.js records them): a commit to a knowledge base about every other day a thread,
+ * a resolution or a label now and then, a follow-up or two; less of each where the wrap-up
+ * experiment gives them none, a few more wake-ups of their own. And how the wrap-up experiment's
+ * arms stood each day of its window (`experiment_states`, as src/experimentstates.js counts
+ * them): more of `none`'s threads left open.
+ */
+function seedActions(DB, rnd, now) {
+  const threads = DB.sqlite.prepare('SELECT thread, org, team FROM threads ORDER BY thread').all()
+    .filter((t) => AGENTS.has(t.org));
+  const insert = DB.sqlite.prepare(`INSERT INTO agent_actions (agent, action, repo, sha, files,
+      org, team, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const act = (t, action, at, repo = null, files = null) => insert.run(
+    t.thread,
+    action,
+    repo,
+    repo ? Math.floor(rnd() * 2 ** 32).toString(16).padStart(8, '0').repeat(5) : null,
+    files,
+    t.org,
+    t.team,
+    new Date(at).toISOString(),
+  );
+  const FOLLOWUPS = ['ask_teammate', 'sidebar_followup', 'wakeup_after', 'wakeup_after_idle', 'request_membership'];
+  for (let i = DRAFT_DAYS - 1; i >= 0; i -= 1) {
+    for (const t of threads) {
+      const at = Math.min(now, now - i * DAY_MS - rnd() * DAY_MS * 0.9);
+      const none = running(WRAPUP, at) && assignedArm(WRAPUP, t.thread).id === 'none';
+      if (rnd() < (none ? 0.32 : 0.5)) {
+        const team = rnd() < 0.3;
+        const repo = team ? `kb-team-${t.team}` : `kb-org-${t.org}`;
+        const tool = !team && rnd() < 0.1 ? 'draw_stack' : 'kb_write';
+        act(t, tool, at, repo, 1 + Math.floor(rnd() * 3));
+      }
+      if (rnd() < (none ? 0.12 : 0.25)) {
+        act(t, 'resolve', at);
+      }
+      if (rnd() < 0.08) {
+        act(t, 'label', at);
+      }
+      if (rnd() < (none ? 0.35 : 0.3)) {
+        // Without the wrap-up, more of them are wake-ups of the agent's own.
+        const pick = none && rnd() < 0.3 ? 'wakeup_after_idle' : FOLLOWUPS[Math.floor(rnd() * 5)];
+        act(t, pick, at);
+      }
+    }
+  }
+  const state = DB.sqlite.prepare(`INSERT INTO experiment_states (experiment, arm, day, org, team,
+      threads, open, waiting, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  // The arm's threads of each customer and team, more of them each day of the window.
+  const of = new Map();
+  for (const t of threads) {
+    const k = [t.org, t.team, assignedArm(WRAPUP, t.thread).id].join('|');
+    of.set(k, (of.get(k) || 0) + 1);
+  }
+  for (let d = Date.parse(WRAPUP.from); d <= now && d < Date.parse(WRAPUP.until); d += DAY_MS) {
+    const grown = Math.min(1, ((d - Date.parse(WRAPUP.from)) / DAY_MS + 1) / 4);
+    for (const t of [...new Map(threads.map((x) => [`${x.org}|${x.team}`, x])).values()]) {
+      for (const [arm, open, waiting] of [['daily', 0.42, 0.12], ['none', 0.55, 0.2]]) {
+        const n = Math.round((of.get([t.org, t.team, arm].join('|')) || 0) * grown);
+        const day = new Date(d).toISOString().slice(0, 10);
+        const at = new Date(Math.min(now, d + DAY_MS - 3600000)).toISOString();
+        const [o, w] = [Math.round(n * open), Math.round(n * waiting)];
+        state.run(WRAPUP.id, arm, day, t.org, t.team, n, o, w, at);
+      }
+    }
+  }
 }
 
 /** A seeded random number generator (Park and Miller's), for the same preview every time. */
@@ -219,19 +291,22 @@ export function seedCogs(DB, now = Date.now()) {
         // The model experiment (src/experiments.js): half the work in each arm. Sonnet takes a
         // few more rounds for the same work, at half the price per token.
         // Crossed with the playbooks experiment's arms, whose told playbooks save a few rounds,
-        // and the prompt experiment's, whose short prompt reads far less and fails a little more.
+        // the prompt experiment's, whose short prompt reads far less and fails a little more, and
+        // the wrap-up experiment's, a third cheaper without the wrap-ups.
         for (const [arm, model, part] of [['opus', opus, 0.5], ['sonnet', sonnet, 0.58]]) {
           for (const [told, share] of [['off', 0.5], ['clef', 0.46]]) {
             for (const [prompt, read, failing] of [['full', 52000, 0.04], ['short', 31000, 0.065]]) {
-              const m = messages * part * share * 0.5;
-              const arms = `#model=${arm}#playbooks=${told}#prompt=${prompt}`;
-              const tag = `${model}${arms}`;
-              put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
-              put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
-              put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * read);
-              put('meter', 'bedrock', 'cache_write_1h_tokens', tag, org, team, m * (read / 8.5));
-              put('meter', 'volume', 'tool_calls', arms, org, team, Math.round(m * 9));
-              put('meter', 'volume', 'tool_errors', arms, org, team, Math.round(m * 9 * failing));
+              for (const [wrapup, less] of [['daily', 0.5], ['none', 0.34]]) {
+                const m = messages * part * share * 0.5 * less * 2;
+                const arms = `#model=${arm}#playbooks=${told}#prompt=${prompt}#wrapup=${wrapup}`;
+                const tag = `${model}${arms}`;
+                put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
+                put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
+                put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * read);
+                put('meter', 'bedrock', 'cache_write_1h_tokens', tag, org, team, m * (read / 8.5));
+                put('meter', 'volume', 'tool_calls', arms, org, team, Math.round(m * 9));
+                put('meter', 'volume', 'tool_errors', arms, org, team, Math.round(m * 9 * failing));
+              }
             }
           }
         }
@@ -319,5 +394,6 @@ export function seedCogs(DB, now = Date.now()) {
   }
   seedHours(DB, rnd, now, at);
   seedDrafts(DB, rnd, now);
+  seedActions(DB, rnd, now);
   DB.sqlite.exec('COMMIT');
 }

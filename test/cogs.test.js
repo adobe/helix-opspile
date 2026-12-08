@@ -28,7 +28,9 @@ import {
 } from '../src/cogs/rollup.js';
 import { underlying } from '../src/d1batch.js';
 import { AGENT_EMAIL } from '../src/drafts.js';
-import { assignedArm, MODEL, PLAYBOOKS } from '../src/experiments.js';
+import {
+  assignedArm, MODEL, PLAYBOOKS, PROMPT, WRAPUP,
+} from '../src/experiments.js';
 import { jobSubject } from '../src/normalizer.js';
 import { d1 } from './d1.js';
 
@@ -1024,6 +1026,180 @@ describe('cogs: report', () => {
     assert.deepEqual([r.totals, r.unpriced, r.services], [
       before.totals, before.unpriced, before.services,
     ]);
+  });
+
+  it('sets what the wrap-up experiment\'s arms did beside their cost, per thread', async () => {
+    const env = seeded();
+    const LATER = Date.parse('2026-12-20T12:00:00Z');
+    const keys = Array.from({ length: 60 }, (_, i) => `slack:T0:C0:17000000${i}.000100`);
+    const everyDay = keys.filter((k) => assignedArm(WRAPUP, k).id === 'daily').slice(0, 7);
+    const none = keys.filter((k) => assignedArm(WRAPUP, k).id === 'none').slice(0, 2);
+    const addThread = (key, channel, ...ats) => {
+      env.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org,
+          team, kind, path, root_at, any_at, updated_at)
+        VALUES (?, 'slack', 'T0', ?, ?, 'acme', 'helix', 'channel', ?, ?, ?, ?)`)
+        .run(key, channel, key, `p/${key}`, ats[0], ats.at(-1), ats.at(-1));
+      ats.forEach((at, i) => env.DB.sqlite.prepare(`INSERT INTO messages (source, tenant,
+          channel_id, id, thread, at) VALUES ('slack', 'T0', ?, ?, ?, ?)`).run(channel, `${key}:${i}`, key, at));
+    };
+    // C0 has its agent switched on, C9 off; C7 has no switch, and its team's default is on.
+    env.DB.sqlite.exec(`INSERT INTO agent_channels (channel_id, enabled, changed_at) VALUES
+      ('C0', 1, '2026-11-01T00:00:00Z'), ('C9', 0, '2026-11-01T00:00:00Z');
+      INSERT INTO agent_teams (team, enabled, changed_at) VALUES ('helix', 1, '2026-11-01T00:00:00Z')`);
+    // The arms' threads, with a message in the window: five of the daily arm's, two of none's.
+    [everyDay[0], everyDay[1], everyDay[2], ...none].forEach((k) => addThread(k, 'C0', '2026-12-10T09:00:00.000Z'));
+    addThread(everyDay[3], 'C7', '2026-12-11T09:00:00.000Z');
+    // Active in the window and after it: the arm's.
+    addThread(everyDay[6], 'C0', '2026-12-15T09:00:00.000Z', '2026-12-28T09:00:00.000Z');
+    // No agent there: not the arm's.
+    addThread(everyDay[4], 'C9', '2026-12-12T09:00:00.000Z');
+    // Active before the window and after it, but not in it: not the arm's either.
+    addThread(everyDay[5], 'C0', '2026-11-20T09:00:00.000Z', '2027-01-05T09:00:00.000Z');
+    const act = (agent, action, at, files = null) => env.DB.sqlite.prepare(`INSERT INTO agent_actions
+        (agent, action, repo, files, org, team, at) VALUES (?, ?, ?, ?, 'acme', 'helix', ?)`)
+      .run(agent, action, files === null ? null : 'kb-org-acme', files, at);
+    // Before the window: in no arm's count, but the first action recorded.
+    act(everyDay[5], 'kb_write', '2026-12-08T10:00:00.000Z', 1);
+    act(everyDay[0], 'kb_write', '2026-12-10T10:00:00.000Z', 2);
+    act(everyDay[0], 'kb_write', '2026-12-11T10:00:00.000Z', 1);
+    act(everyDay[0], 'resolve', '2026-12-11T11:00:00.000Z');
+    act(everyDay[0], 'label', '2026-12-11T11:00:00.000Z');
+    act(everyDay[0], 'ask_teammate', '2026-12-12T10:00:00.000Z');
+    act(everyDay[0], 'wakeup_after_idle', '2026-12-12T10:00:00.000Z');
+    act(everyDay[1], 'draw_stack', '2026-12-11T11:00:00.000Z', 1);
+    act(everyDay[1], 'resolve', '2026-12-12T11:00:00.000Z');
+    act(everyDay[1], 'unresolve', '2026-12-13T11:00:00.000Z');
+    // Its thread's channel has no agent now: what it did then still counts.
+    act(everyDay[4], 'kb_write', '2026-12-12T11:00:00.000Z', 1);
+    act(none[0], 'kb_write', '2026-12-10T12:00:00.000Z', 1);
+    for (const followup of ['wakeup_after', 'wakeup_after_idle', 'sidebar_followup', 'request_membership']) {
+      act(none[0], followup, '2026-12-11T12:00:00.000Z');
+    }
+    // A knowledge-base agent's: no thread's, so in no arm of an experiment by thread.
+    act('kb:helix:acme', 'kb_write', '2026-12-10T13:00:00.000Z', 1);
+    // The hourly counts: the period's latest day is how the arms stood.
+    const state = (day, arm, threads, open, waiting, org = 'acme') => env.DB.sqlite.prepare(`INSERT
+        INTO experiment_states (experiment, arm, day, org, team, threads, open, waiting, at)
+      VALUES ('wrapup', ?, ?, ?, 'helix', ?, ?, ?, ?)`).run(arm, day, org, threads, open, waiting, `${day}T11:00:00.000Z`);
+    state('2026-12-19', 'daily', 5, 4, 3);
+    state('2026-12-20', 'daily', 5, 2, 1);
+    state('2026-12-20', 'none', 2, 2, 2);
+    state('2026-12-21', 'none', 2, 0, 0);
+    const row = (detail, quantity) => usageRow(env.DB, {
+      day: '2026-12-10', service: 'bedrock', metric: 'input_tokens', detail, org: 'acme', team: 'helix', quantity,
+    });
+    row('us.anthropic.claude-opus-5-5#wrapup=daily', 1e6);
+    row('us.anthropic.claude-opus-5-5#wrapup=none', 6e5);
+    const r = await cogsReport(env, url('from=2026-12-01&to=2026-12-20'), { now: LATER });
+    const x = r.experiments.find((e) => e.id === 'wrapup');
+    assert.equal(x.measure, 'replies');
+    // Its window opened after the first action recorded: counted from the window, said nowhere.
+    assert.equal(x.actionsSince, null);
+    const [d, n] = x.arms;
+    assert.deepEqual([d.id, n.id], ['daily', 'none']);
+    assert.deepEqual([d.actions.threads, n.actions.threads], [5, 2]);
+    const { knowledge: dk, resolutions: dr, followups: df } = d.actions;
+    const { knowledge: nk, resolutions: nr, followups: nf } = n.actions;
+    assert.deepEqual(
+      [dk.count, dk.files, dk.writers, nk.count, nk.files, nk.writers],
+      [4, 5, 3, 1, 1, 1],
+    );
+    assert.deepEqual([dr.count, dr.takenBack, dr.labels, nr.count], [2, 1, 1, 0]);
+    assert.deepEqual(df.by, { ask_teammate: 1, wakeup_after_idle: 1 });
+    assert.deepEqual([df.count, nf.count], [2, 4]);
+    assert.deepEqual(nf.by, {
+      wakeup_after: 1, wakeup_after_idle: 1, sidebar_followup: 1, request_membership: 1,
+    });
+    close(dk.perThread, 0.8);
+    close(nk.perThread, 0.5);
+    assert.equal(dk.vs, null);
+    close(nk.vs, 0.5 / 0.8 - 1);
+    close(nr.vs, -1);
+    close(nf.vs, 2 / 0.4 - 1);
+    close(dk.margin, 1.96 / 2);
+    assert.equal(nr.margin, null);
+    assert.deepEqual(d.actions.state, {
+      day: '2026-12-20', at: '2026-12-20T11:00:00.000Z', threads: 5, open: 2, waiting: 1, openShare: 0.4, waitingShare: 0.2,
+    });
+    assert.equal(n.actions.state.openShare, 1);
+    close(n.usd / d.usd, 0.6);
+    // The playbooks experiment's too, but from the first action recorded, after its window opened;
+    // it keeps no states.
+    const p = r.experiments.find((e) => e.id === 'playbooks');
+    assert.equal(p.actionsSince, '2026-12-08T10:00:00.000Z');
+    assert.equal(p.arms.reduce((sum, a) => sum + a.actions.knowledge.count, 0), 6);
+    assert.ok(p.arms.every((a) => a.actions.state === null));
+    // Of what is selected: another customer did nothing.
+    const other = await cogsReport(env, url('from=2026-12-01&to=2026-12-20&org=globex'), { now: LATER });
+    assert.equal(other.experiments.find((e) => e.id === 'wrapup'), undefined);
+  });
+
+  it('sets what the prompt experiment\'s arms did beside their tool errors, per thread', async () => {
+    const env = seeded();
+    const LATER = Date.parse('2026-12-20T12:00:00Z');
+    const keys = Array.from({ length: 60 }, (_, i) => `slack:T0:C0:17000000${i}.000100`);
+    const full = keys.filter((k) => assignedArm(PROMPT, k).id === 'full').slice(0, 2);
+    const short = keys.filter((k) => assignedArm(PROMPT, k).id === 'short').slice(0, 2);
+    env.DB.sqlite.exec(`INSERT INTO agent_channels (channel_id, enabled, changed_at)
+      VALUES ('C0', 1, '2026-11-01T00:00:00Z')`);
+    for (const key of [...full, ...short]) {
+      env.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org,
+          team, kind, path, root_at, any_at, updated_at) VALUES (?, 'slack', 'T0', 'C0', ?, 'acme',
+          'helix', 'channel', ?, '2026-12-12T09:00:00.000Z', '2026-12-12T09:00:00.000Z',
+          '2026-12-12T09:00:00.000Z')`).run(key, key, `p/${key}`);
+      // After the first action recorded, which the counts start from.
+      env.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at)
+        VALUES ('slack', 'T0', 'C0', ?, ?, '2026-12-12T09:00:00.000Z')`).run(key, key);
+    }
+    const act = (agent, action, files = null) => env.DB.sqlite.prepare(`INSERT INTO agent_actions
+        (agent, action, repo, files, org, team, at)
+      VALUES (?, ?, ?, ?, 'acme', 'helix', '2026-12-11T10:00:00.000Z')`)
+      .run(agent, action, files === null ? null : 'kb-org-acme', files);
+    // The full prompt's agents filed, resolved and followed up; the short one's, half as much.
+    act(full[0], 'kb_write', 2);
+    act(full[1], 'kb_write', 1);
+    act(full[0], 'resolve');
+    act(full[1], 'resolve');
+    act(full[0], 'ask_teammate');
+    act(full[1], 'wakeup_after');
+    act(short[0], 'kb_write', 1);
+    act(short[0], 'resolve');
+    act(short[1], 'wakeup_after_idle');
+    const row = (service, metric, detail, quantity) => usageRow(env.DB, {
+      day: '2026-12-10', service, metric, detail, org: 'acme', team: 'helix', quantity,
+    });
+    row('bedrock', 'input_tokens', 'us.anthropic.claude-opus-5-5#prompt=full', 1e6);
+    row('bedrock', 'input_tokens', 'us.anthropic.claude-opus-5-5#prompt=short', 5e5);
+    row('volume', 'tool_calls', '#prompt=full', 200);
+    row('volume', 'tool_errors', '#prompt=full', 8);
+    row('volume', 'tool_calls', '#prompt=short', 100);
+    row('volume', 'tool_errors', '#prompt=short', 9);
+    const r = await cogsReport(env, url('from=2026-12-01&to=2026-12-20'), { now: LATER });
+    const x = r.experiments.find((e) => e.id === 'prompt');
+    assert.equal(x.actionsSince, '2026-12-11T10:00:00.000Z');
+    const [f, s] = x.arms;
+    assert.deepEqual([f.id, s.id], ['full', 'short']);
+    // Both beside the cost: the tool errors, and what the agents did.
+    close(f.toolErrorRate, 0.04);
+    close(s.toolErrorRate, 0.09);
+    assert.deepEqual([f.actions.threads, s.actions.threads], [2, 2]);
+    assert.deepEqual(
+      [f.actions.knowledge.count, f.actions.resolutions.count, f.actions.followups.count],
+      [2, 2, 2],
+    );
+    assert.deepEqual(
+      [s.actions.knowledge.count, s.actions.resolutions.count, s.actions.followups.count],
+      [1, 1, 1],
+    );
+    for (const k of ['knowledge', 'resolutions', 'followups']) {
+      assert.equal(f.actions[k].vs, null);
+      close(s.actions[k].vs, -0.5);
+    }
+    assert.deepEqual(s.actions.followups.by, { wakeup_after_idle: 1 });
+    // It keeps no counts of how its threads stood: only the wrap-up experiment does.
+    assert.ok(!PROMPT.states);
+    assert.equal(f.actions.state, null);
+    close(s.usd / f.usd, 0.5);
   });
 
   it('filters by customer, team and service, after sharing out', async () => {

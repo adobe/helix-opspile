@@ -180,3 +180,131 @@ describe('cogs: the big numbers\' trends', () => {
     assert.equal(trendBadge({ trends: null }, 'flow'), '');
   });
 });
+
+describe('cogs: an experiment\'s arms', () => {
+  const { pctChange } = piece('function pctChange', '\n/**', 'pctChange');
+  const { draftArms } = piece('function draftArms', '/** The top of a chart', 'draftArms', {
+    esc,
+    usd: (v) => (Number.isFinite(v) ? `$${v.toFixed(2)}` : '–'),
+    num: (v) => (Number.isFinite(v) ? String(v) : '–'),
+    pctChange,
+  });
+  const drafts = {
+    started: 2, sent: 1, edited: 0, discarded: 1, withdrawn: 0, posts: 1,
+  };
+  const count = (n, threads, more = {}) => ({
+    count: n,
+    perThread: threads ? n / threads : null,
+    margin: n ? 1.96 / Math.sqrt(n) : null,
+    vs: null,
+    ...more,
+  });
+  const arm = (id, actions) => ({
+    id,
+    label: id,
+    drafts,
+    accepted: 1,
+    acceptance: 0.5,
+    usd: 4,
+    perReply: 2,
+    margin: 1.4,
+    models: { opus: 4 },
+    ...(actions ? { actions } : {}),
+  });
+  const x = (arms, more = {}) => ({
+    id: 'wrapup', measure: 'replies', default: 'daily', from: '2026-12-09T00:00:00Z', arms, ...more,
+  });
+  /** The rows of the table after the drafts': each cell's lines. */
+  const actionRows = (html) => html.split('<h3>What the agents did, per thread</h3>')[1]
+    .split('<tr>').slice(2)
+    .map((row) => [...row.matchAll(/<td class="n">([^<]*)((?:<div class="sub">[^<]*<\/div>)*)<\/td>/g)]
+      .map((m) => [m[1], ...[...m[2].matchAll(/<div class="sub">([^<]*)<\/div>/g)].map((d) => d[1])]));
+
+  it('shows what each arm\'s agents did per thread, against the baseline, and how its threads stood', () => {
+    const html = draftArms(x([
+      arm('daily', {
+        threads: 100,
+        knowledge: count(40, 100, { files: 70, writers: 25 }),
+        resolutions: count(30, 100, { takenBack: 2, labels: 5 }),
+        followups: count(20, 100, { by: { ask_teammate: 5, wakeup_after_idle: 15 } }),
+        state: {
+          day: '2026-12-22', threads: 100, open: 40, waiting: 10, openShare: 0.4, waitingShare: 0.1,
+        },
+      }),
+      arm('none', {
+        threads: 80,
+        knowledge: count(20, 80, { files: 30, writers: 15, vs: -0.4 }),
+        resolutions: count(8, 80, { takenBack: 0, labels: 1, vs: -0.67 }),
+        followups: count(24, 80, { by: { wakeup_after_idle: 24 }, vs: 0.5 }),
+        state: {
+          day: '2026-12-22', threads: 80, open: 48, waiting: 16, openShare: 0.6, waitingShare: 0.2,
+        },
+      }),
+    ]), () => '');
+    assert.match(html, /<th class="n" title="[^"]*">Follow-ups<\/th><th class="n" title="[^"]*">Open<\/th><th class="n" title="[^"]*">Waiting on us<\/th><\/tr>/);
+    const [daily, none] = actionRows(html);
+    assert.deepEqual(daily, [
+      ['100'],
+      ['0.40', 'baseline, ± 31%', '40 commits, 70 files'],
+      ['0.30', 'baseline, ± 36%', '30 resolved, 2 taken back, 5 labeled'],
+      ['0.20', 'baseline, ± 44%', '5 asked, 0 sidebar, 0 wake-ups, 15 idle wake-ups, 0 membership'],
+      ['40%', '40 of 100, 12-22'],
+      ['10%', '10'],
+    ]);
+    assert.deepEqual(none.slice(1, 4).map((c) => c.slice(0, 2)), [
+      ['0.25', '−40%, ± 44%'], ['0.10', '−67%, ± 69%'], ['0.30', '+50%, ± 40%'],
+    ]);
+    assert.match(html, /Read the cost per reply with these: an arm that does less pays less\.<\/p>$/);
+    assert.doesNotMatch(html, /first recorded/);
+  });
+
+  it('shows the prompt experiment\'s tool errors and what its agents did on one card', () => {
+    const did = (n, threads, vs = null) => ({
+      threads,
+      knowledge: count(n, threads, { files: n, writers: n, vs }),
+      resolutions: count(n, threads, { takenBack: 0, labels: 0, vs }),
+      followups: count(n, threads, { by: { wakeup_after: n }, vs }),
+      state: null,
+    });
+    const errs = (a, calls, errors) => ({
+      ...a, toolCalls: calls, toolErrors: errors, toolErrorRate: errors / calls,
+    });
+    const html = draftArms({
+      id: 'prompt',
+      measure: 'replies',
+      default: 'full',
+      from: '2026-12-09T00:00:00Z',
+      arms: [
+        errs({ ...arm('full', did(20, 40)), label: 'The full system prompt' }, 200, 8),
+        errs({ ...arm('short', did(10, 40, -0.5)), label: '1000 tokens and guide' }, 100, 9),
+      ],
+    }, () => '');
+    assert.match(html, />Tool errors<\/th>/);
+    assert.match(html, /<td class="n">9\.0%<div class="sub">9 of 100<\/div><\/td>/);
+    const [full, short] = actionRows(html);
+    assert.deepEqual(full.slice(0, 2), [['40'], ['0.50', 'baseline, ± 44%', '20 commits, 20 files']]);
+    assert.deepEqual(short.slice(1, 4).map((c) => c.slice(0, 2)), [
+      ['0.25', '−50%, ± 62%'], ['0.25', '−50%, ± 62%'], ['0.25', '−50%, ± 62%'],
+    ]);
+    // No hourly counts for it: no Open or Waiting columns.
+    assert.doesNotMatch(html, />Open</);
+  });
+
+  it('says from when the actions were counted, and has no table where none were', () => {
+    const did = {
+      threads: 2,
+      knowledge: count(1, 2),
+      resolutions: count(0, 2),
+      followups: count(0, 2, { by: {} }),
+      state: null,
+    };
+    const since = { actionsSince: '2026-12-10T08:00:00.000Z' };
+    const late = draftArms(x([arm('daily', did), arm('none')], since), () => '');
+    assert.match(late, /Counted from 2026-12-10, when the agents' actions were first recorded\./);
+    // No counts of how the threads stood: no such columns. An arm without actions: dashes.
+    assert.doesNotMatch(late, />Open</);
+    assert.deepEqual(actionRows(late)[1], [['–'], ['–'], ['–'], ['–']]);
+    const bare = draftArms(x([arm('daily'), arm('none')]), () => '');
+    assert.doesNotMatch(bare, /What the agents did/);
+  });
+});

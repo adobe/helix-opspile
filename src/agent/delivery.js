@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { WRAPUP, wrapsUp } from '../experiments.js';
 import {
   agentEnabled, deliveryText, entryMessages, markOf, screen, untrusted,
 } from './deliver.js';
@@ -89,6 +90,12 @@ export async function armIdle(agent, mark) {
 async function wrapUp(agent, payload) {
   const mark = await agent.ctx.storage.get('mark');
   if (!payload || payload.mark !== mark || modelProblem(agent.env)) {
+    return;
+  }
+  // The wrap-up experiment's arm, as it is when the schedule fires (src/experiments.js WRAPUP):
+  // in `none`, the day without messages ends unsaid, and the next message arms it again.
+  if (!wrapsUp(agent.name, agent.env)) {
+    console.log(JSON.stringify({ route: 'agent', wrapup: 'skipped', experiment: WRAPUP.id }));
     return;
   }
   // Turned off since: no wrap-up either.

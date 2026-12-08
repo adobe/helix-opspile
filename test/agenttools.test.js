@@ -821,11 +821,13 @@ describe('requesting channel members', () => {
   });
 
   it('files a Teams request with admin-bot, for the person who asked', async () => {
-    const { calls, run } = setup();
+    const { e, calls, run } = setup();
     const r = await run(target(TEAMS, 'teams', '19:abc@thread.tacv2'), {
       action: 'add', emails: ['New.Person@Client.example'], message: '1792584000000',
     });
     assert.equal(r.error, false, r.text);
+    // A follow-up of the agent's (src/agentactions.js).
+    assert.deepEqual(e.DB.rows('SELECT agent, action FROM agent_actions'), [{ agent: TEAMS, action: 'request_membership' }]);
     assert.match(r.text, /admin-bot filed new\.person@client\.example for the admins' approval\. admin-bot answered/);
     assert.deepEqual(calls.teams, [{
       action: 'add',

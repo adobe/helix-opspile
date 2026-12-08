@@ -27,7 +27,10 @@
  * and posts counted by the arm their thread is pinned to. A `pinned` experiment keeps each
  * thread in its arm from when its agent first starts in the window (src/agent/arms.js) until the
  * experiment is `released`, for good if it never is; the others put every thread in its arm for
- * the window only.
+ * the window only. Beside its measure, the dashboard counts what the agents of an arm did per
+ * thread (src/agentactions.js: knowledge, resolutions, follow-ups), and for an experiment with
+ * `states`, how its arms' threads stand, counted hourly (src/experimentstates.js): not resolved,
+ * waiting on the team.
  */
 
 import { memoryEnabled } from './agent/memorydb.js';
@@ -191,7 +194,34 @@ export const PROMPT = {
   mixed: true,
 };
 
-export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT];
+/**
+ * The wrap-up: a day after the latest message the agent is woken once more, to file what was
+ * learned, draw the stack again, resolve a settled thread and follow up on what was promised
+ * (IDLE_PROMPT, src/agent/delivery.js); against agents woken only by messages and by the wake-ups
+ * they set themselves (`wakeup_after`, `wakeup_after_idle`, which work in both arms), whose
+ * prompt promises no wrap-up (src/agent/tools.js). The arm is read when the wrap-up's schedule
+ * fires, not when it is armed: every schedule is armed as before, and the first one due after
+ * the window is told again. By thread, not pinned. The cost per reply favours `none` by
+ * construction (a wrap-up costs a turn and seldom drafts), so it is judged by that together with
+ * what the wrap-up does: knowledge filed, threads resolved and labeled, follow-ups (agent_actions,
+ * src/agentactions.js), and the threads left open or waiting on the team (`states`).
+ */
+export const WRAPUP = {
+  id: 'wrapup',
+  title: 'Idle check-ins: a wrap-up a day after the latest message, or none',
+  from: '2026-12-09T00:00:00Z',
+  until: '2026-12-23T00:00:00Z',
+  measure: 'replies',
+  arms: [
+    { id: 'daily', label: 'Wrap-up a day after' },
+    { id: 'none', label: 'No wrap-up' },
+  ],
+  default: 'daily',
+  mixed: true,
+  states: true,
+};
+
+export const EXPERIMENTS = [CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT, WRAPUP];
 
 /** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
 export const BY_DRAFTS = new Set(['drafts', 'replies']);
@@ -260,6 +290,12 @@ export const hasMemory = (name, env, now = Date.now()) => armOf(MEMORY, name, no
 
 /** Whether the agent `name` has the short system prompt now: in the prompt experiment's arm. */
 export const hasShortPrompt = (name, now = Date.now()) => armOf(PROMPT, name, now)?.id === 'short';
+
+/**
+ * Whether the agent `name` is woken a day after the latest message now: unless it is in the
+ * wrap-up experiment's `none` arm, while it runs. Knowledge-base agents have no thread.
+ */
+export const wrapsUp = (name, env, now = Date.now()) => armOf(WRAPUP, name, now, env)?.id !== 'none';
 
 /** The prompt cache retention the agent `name` asks for now: its arm's, or the default. */
 export function cacheRetention(name, now = Date.now()) {
