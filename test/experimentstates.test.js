@@ -17,7 +17,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { assignedArm, WRAPUP } from '../src/experiments.js';
+import { assignedArm, QUIET, WRAPUP } from '../src/experiments.js';
 import {
   keepExperimentStates, STATE_EVERY_MS, windowThreads,
 } from '../src/experimentstates.js';
@@ -80,9 +80,10 @@ describe('how an experiment\'s arms stand', () => {
     thread(NONE[0], ['2026-12-12T09:00:00.000Z']);
     // Before the window: not the arm's.
     thread(NONE[1], ['2026-12-01T09:00:00.000Z']);
-    assert.deepEqual(await keepExperimentStates(env, NOW), { wrapup: 4 });
+    // The quiet experiment's too, by channel: all four are in C0.
+    assert.deepEqual(await keepExperimentStates(env, NOW), { wrapup: 4, quiet: 4 });
     const rows = () => env.DB.rows(`SELECT arm, day, org, team, threads, open, waiting, at
-      FROM experiment_states ORDER BY arm`);
+      FROM experiment_states WHERE experiment = 'wrapup' ORDER BY arm`);
     assert.deepEqual(rows(), [
       {
         arm: 'daily', day: '2026-12-15', org: 'acme', team: 'helix', threads: 3, open: 2, waiting: 1, at: '2026-12-15T12:00:00.000Z',
@@ -94,14 +95,37 @@ describe('how an experiment\'s arms stand', () => {
     // Within the hour: left as it is. After it: counted again, the day's rows replaced.
     env.DB.sqlite.exec(`INSERT INTO agent_labels (thread, question, value, at)
       VALUES ('${NONE[0]}', 'resolved', 'yes', '2026-12-15T12:10:00.000Z')`);
-    assert.deepEqual(await keepExperimentStates(env, NOW + STATE_EVERY_MS - 1), { wrapup: 'fresh' });
+    assert.deepEqual(await keepExperimentStates(env, NOW + STATE_EVERY_MS - 1), { wrapup: 'fresh', quiet: 'fresh' });
     assert.equal(rows()[1].open, 1);
     await keepExperimentStates(env, NOW + STATE_EVERY_MS);
     assert.deepEqual(rows().map((r) => [r.arm, r.open, r.waiting]), [['daily', 2, 1], ['none', 0, 0]]);
     // A new day has rows of its own; the day before keeps how it ended.
     await keepExperimentStates(env, NOW + 86400000);
-    assert.deepEqual(env.DB.rows('SELECT day, COUNT(*) AS n FROM experiment_states GROUP BY day ORDER BY day'), [
+    assert.deepEqual(env.DB.rows(`SELECT day, COUNT(*) AS n FROM experiment_states WHERE experiment = 'wrapup'
+      GROUP BY day ORDER BY day`), [
       { day: '2026-12-15', n: 2 }, { day: '2026-12-16', n: 2 },
+    ]);
+  });
+
+  it('counts the quiet experiment\'s arms by channel, whatever their threads\' keys', async () => {
+    const { env, thread } = world();
+    const channels = Array.from({ length: 40 }, (_, i) => `C1${i}`);
+    const always = channels.find((c) => assignedArm(QUIET, c).id === 'always');
+    const quiet = channels.find((c) => assignedArm(QUIET, c).id === 'quiet');
+    env.DB.sqlite.exec(`INSERT INTO agent_channels (channel_id, enabled, changed_at) VALUES
+      ('${always}', 1, '2026-11-01T00:00:00Z'), ('${quiet}', 1, '2026-11-01T00:00:00Z')`);
+    thread(DAILY[0], ['2026-12-10T09:00:00.000Z'], { channel: always });
+    thread(NONE[0], ['2026-12-10T09:00:00.000Z'], { channel: always });
+    thread(DAILY[1], ['2026-12-11T09:00:00.000Z'], { channel: quiet, staff: 1 });
+    await keepExperimentStates(env, NOW);
+    assert.deepEqual(env.DB.rows(`SELECT arm, threads, open, waiting FROM experiment_states
+      WHERE experiment = 'quiet' ORDER BY arm`), [
+      {
+        arm: 'always', threads: 2, open: 2, waiting: 2,
+      },
+      {
+        arm: 'quiet', threads: 1, open: 1, waiting: 0,
+      },
     ]);
   });
 

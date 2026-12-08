@@ -14,7 +14,7 @@ import { DIMENSIONS, DO_GB, isStock } from '../src/cogs/prices.js';
 import { HOUR_DAYS } from '../src/cogs/rollup.js';
 import { AGENT_EMAIL } from '../src/draftevents.js';
 import {
-  assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, running, WRAPUP,
+  assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
 } from '../src/experiments.js';
 
 /**
@@ -28,12 +28,14 @@ import {
  * src/draftevents.js records them): most sent, some edited first, some discarded or withdrawn,
  * a few posts of the agents' own, and a few drafts open. The agents' model use is split between
  * the arms of the cache experiment (CACHE_DAYS) and of the model experiment (the last
- * MODEL_DAYS, crossed with the playbooks, the prompt and the wrap-up experiments'), whose windows
- * are moved there (src/experiments.js), with their agents' tool calls, a few more of the short
- * prompt's failing; every other agent thread is
+ * MODEL_DAYS, crossed with the playbooks, the prompt, the wrap-up and the quiet experiments'),
+ * whose windows are moved there (src/experiments.js), with their agents' tool calls, a few more
+ * of the short prompt's failing; every other agent thread is
  * new in the model window and pinned to its arm, and Sonnet's drafts are accepted a little less
  * often. What the agents did (`agent_actions`, src/agentactions.js), a little less where the
- * wrap-up experiment gives them no wrap-up, and how that experiment's arms stood each day.
+ * wrap-up experiment gives them no wrap-up, and how that experiment's arms stood each day. The
+ * quiet experiment's turns of those days (`quiet_turns`, src/quiet.js): a third of the baseline's
+ * in quiet channels, which its other arm lets pass, but a few sidebar messages.
  * Seeded, so every start shows the same numbers. Made-up data only.
  */
 
@@ -55,6 +57,57 @@ function placeExperiments(today) {
   Object.assign(PLAYBOOKS, { from: at(1 - MODEL_DAYS), until: at(10) });
   Object.assign(PROMPT, { from: at(1 - MODEL_DAYS), until: at(10) });
   Object.assign(WRAPUP, { from: at(1 - MODEL_DAYS), until: at(10) });
+  Object.assign(QUIET, { from: at(1 - MODEL_DAYS), until: at(10) });
+}
+
+/**
+ * The quiet experiment's turns in its window's days, for the agents' customers: what the agents
+ * of each arm took, a third of them in quiet channels, which the `quiet` arm lets pass (but a
+ * sidebar message), and what the model cost after them (`quiet_turns`, as src/quiet.js counts).
+ * And how its arms' threads stood each day (`experiment_states`): a few more of `quiet`'s open.
+ */
+function seedQuietTurns(DB, rnd, today, pairs, now) {
+  const insert = DB.sqlite.prepare(`INSERT INTO quiet_turns (day, arm, org, team, kind, quiet,
+      taken, turns, usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (day, arm, org, team, kind, quiet, taken) DO UPDATE SET
+      turns = turns + excluded.turns, usd = usd + excluded.usd`);
+  const kinds = [['messages', 6, 0.016], ['assigned', 2, 0.014], ['idle', 3, 0.006],
+    ['wakeup', 0.3, 0.012], ['sidebar', 0.4, 0.024]];
+  for (let i = MODEL_DAYS - 1; i >= 0; i -= 1) {
+    const day = new Date(today - i * DAY_MS).toISOString().slice(0, 10);
+    for (const { org, team, n } of pairs.filter((p) => AGENTS.has(p.org))) {
+      for (const arm of ['always', 'quiet']) {
+        for (const [kind, per, usd] of kinds) {
+          const all = Math.round(n * per * (0.6 + rnd() * 0.8));
+          const inQuiet = Math.round(all * (kind === 'sidebar' ? 0.25 : 0.35));
+          const pass = arm === 'quiet' && kind !== 'sidebar';
+          insert.run(day, arm, org, team, kind, 0, 1, all - inQuiet, (all - inQuiet) * usd);
+          insert.run(day, arm, org, team, kind, 1, pass ? 0 : 1, inQuiet, pass ? 0 : inQuiet * usd);
+        }
+      }
+    }
+  }
+  const of = new Map();
+  for (const t of DB.sqlite.prepare('SELECT org, team, channel_id FROM threads').all()
+    .filter((x) => AGENTS.has(x.org))) {
+    const k = [t.org, t.team, assignedArm(QUIET, t.channel_id).id].join('|');
+    of.set(k, (of.get(k) || 0) + 1);
+  }
+  const state = DB.sqlite.prepare(`INSERT INTO experiment_states (experiment, arm, day, org, team,
+      threads, open, waiting, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (let i = MODEL_DAYS - 1; i >= 0; i -= 1) {
+    const d = today - i * DAY_MS;
+    const grown = Math.min(1, (MODEL_DAYS - i) / 4);
+    for (const { org, team } of pairs.filter((p) => AGENTS.has(p.org))) {
+      for (const [arm, open, waiting] of [['always', 0.42, 0.12], ['quiet', 0.47, 0.15]]) {
+        const n = Math.round((of.get([org, team, arm].join('|')) || 0) * grown);
+        const at = new Date(Math.min(now, d + DAY_MS - 3600000)).toISOString();
+        const day = new Date(d).toISOString().slice(0, 10);
+        const [o, w] = [Math.round(n * open), Math.round(n * waiting)];
+        state.run(QUIET.id, arm, day, org, team, n, o, w, at);
+      }
+    }
+  }
 }
 
 /** How long the agents' drafts have been counted, for the preview. */
@@ -291,21 +344,25 @@ export function seedCogs(DB, now = Date.now()) {
         // The model experiment (src/experiments.js): half the work in each arm. Sonnet takes a
         // few more rounds for the same work, at half the price per token.
         // Crossed with the playbooks experiment's arms, whose told playbooks save a few rounds,
-        // the prompt experiment's, whose short prompt reads far less and fails a little more, and
-        // the wrap-up experiment's, a third cheaper without the wrap-ups.
+        // the prompt experiment's, whose short prompt reads far less and fails a little more,
+        // the wrap-up experiment's, a third cheaper without the wrap-ups, and the quiet
+        // experiment's, whose agents take no turns in a third of the channels.
         for (const [arm, model, part] of [['opus', opus, 0.5], ['sonnet', sonnet, 0.58]]) {
           for (const [told, share] of [['off', 0.5], ['clef', 0.46]]) {
             for (const [prompt, read, failing] of [['full', 52000, 0.04], ['short', 31000, 0.065]]) {
               for (const [wrapup, less] of [['daily', 0.5], ['none', 0.34]]) {
-                const m = messages * part * share * 0.5 * less * 2;
-                const arms = `#model=${arm}#playbooks=${told}#prompt=${prompt}#wrapup=${wrapup}`;
-                const tag = `${model}${arms}`;
-                put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
-                put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
-                put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * read);
-                put('meter', 'bedrock', 'cache_write_1h_tokens', tag, org, team, m * (read / 8.5));
-                put('meter', 'volume', 'tool_calls', arms, org, team, Math.round(m * 9));
-                put('meter', 'volume', 'tool_errors', arms, org, team, Math.round(m * 9 * failing));
+                for (const [rest, few] of [['always', 0.5], ['quiet', 0.36]]) {
+                  const m = messages * part * share * 0.5 * less * 2 * few;
+                  const arms = `#model=${arm}#playbooks=${told}#prompt=${prompt}#wrapup=${wrapup}`
+                    + `#quiet=${rest}`;
+                  const tag = `${model}${arms}`;
+                  put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
+                  put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
+                  put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * read);
+                  put('meter', 'bedrock', 'cache_write_1h_tokens', tag, org, team, m * (read / 8.5));
+                  put('meter', 'volume', 'tool_calls', arms, org, team, Math.round(m * 9));
+                  put('meter', 'volume', 'tool_errors', arms, org, team, Math.round(m * 9 * failing));
+                }
               }
             }
           }
@@ -395,5 +452,6 @@ export function seedCogs(DB, now = Date.now()) {
   seedHours(DB, rnd, now, at);
   seedDrafts(DB, rnd, now);
   seedActions(DB, rnd, now);
+  seedQuietTurns(DB, rnd, today, pairs, now);
   DB.sqlite.exec('COMMIT');
 }

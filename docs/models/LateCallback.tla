@@ -22,7 +22,8 @@
      IRead     storage.get('mark'): another than the payload's (Check) is the end, unsaid; then
                the wrap-up experiment's arm, as the clock says (`wrapsUp`, src/experiments.js):
                inside its window, the end, unsaid (skipped)
-     ITarget   agent.target, agentEnabled (D1; the agent stays on here)
+     ITarget   agent.target, agentEnabled, and `awake` (src/quiet.js) in the quiet experiment
+               (D1; the agent stays on, and its channel awake, here)
      ISubmit   syncTools, syncMcp, harness.submit(operationId idle:<mark>); a known id is
                dropped (Dedup)
    The wrap-up experiment's window (src/experiments.js WRAPUP), for a thread of its `none` arm
@@ -43,9 +44,10 @@
    Timing: the Undo window's, and a wrap-up fires a day after it was armed, so not between Arm
    and Move; no message is assumed to come in a given time, and the window may open or close
    between any two steps (between a callback and its retry a minute later too). Left out: an
-   agent turned off since (both end unsaid), the idle wake-ups that armIdle counts again
-   (Wakeup.tla), the injection check and what is delivered, another save or discard of the
-   draft, and an overload that outlasts every time `orLater` arms a callback again (an hour).
+   agent turned off since (both end unsaid), a wrap-up let pass in a quiet channel (ends
+   unsaid; QuietChannel.tla), the idle wake-ups that armIdle counts again (Wakeup.tla), the
+   injection check and what is delivered, another save or discard of the draft, and an overload
+   that outlasts every time `orLater` arms a callback again (an hour).
 
    Promises: the agent is told each wrap-up and each discard at most once; never the wrap-up of a
    mark a message had moved past before the callback read it, nor a discard whose draft came back
@@ -57,7 +59,7 @@
 
    Code (compared with this model; `npm run models -- --stamp LateCallback` after comparing):
      src/agent/delivery.js armIdle 86d49aed
-     src/agent/delivery.js wrapUp 89e86ba4
+     src/agent/delivery.js wrapUp 0bd3426c
      src/agent/delivery.js idle c8102544
      src/agent/discard.js discarded a266d6a1
      src/agent/discard.js note ba08b430

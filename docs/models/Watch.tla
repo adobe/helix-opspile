@@ -9,7 +9,9 @@
      ReadWatch  SELECT * FROM agent_watches                        (w.seen)
      ReadRows   SELECT the messages after w.seen                   (latest)
      Move       UPDATE seen = latest WHERE seen = w.seen           (else: nothing to tell)
-     Tell       watchUpdate -> harness.submit(operationId):        a known id is dropped
+     Tell       watchUpdate -> harness.submit(operationId):        a known id is dropped. An agent
+                turned off, or resting in a quiet channel (src/quiet.js), answers untold;
+                left out here
      TellFail   the agent's object did not answer                  (at most MaxFail in all)
      Restore    UPDATE seen back, then throw: the queue delivers the job again
 
@@ -17,7 +19,7 @@
 
    Code (compared with this model; `npm run models -- --stamp Watch` after comparing again):
      src/watches.js notifyWatched 04976534
-     src/agent/watches.js watchUpdate f8867fc7
+     src/agent/watches.js watchUpdate b56cfca5
 *)
 EXTENDS Naturals, FiniteSets
 

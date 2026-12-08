@@ -36,8 +36,8 @@ export const STATE_EVERY_MS = 60 * 60 * 1000;
  * team's default): rows of `threads` with what src/vendors.js `entriesOf` reads (and `org_type`).
  */
 export async function windowThreads(env, since, until) {
-  const { results } = await env.DB.prepare(`SELECT t.thread, t.org, t.team, t.kind, t.title,
-      t.last_staff, t.last_at, t.any_at, t.imported, o.type AS org_type
+  const { results } = await env.DB.prepare(`SELECT t.thread, t.org, t.team, t.channel_id, t.kind,
+      t.title, t.last_staff, t.last_at, t.any_at, t.imported, o.type AS org_type
     FROM threads t
       LEFT JOIN agent_channels c ON c.channel_id = t.channel_id
       LEFT JOIN agent_teams a ON a.team = t.team
@@ -63,7 +63,7 @@ export async function armStates(env, x, now = Date.now()) {
   const states = await entriesOf(env, rows);
   const out = new Map();
   for (const r of rows) {
-    const unit = unitOf(x, { name: r.thread, org: r.org });
+    const unit = unitOf(x, { name: r.thread, org: r.org, channel: r.channel_id });
     const arm = unit && armOf(x, unit, now, env)?.id;
     if (arm) {
       const k = [arm, r.org || '', r.team || ''].join('\u0000');

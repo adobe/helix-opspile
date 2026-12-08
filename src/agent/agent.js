@@ -35,6 +35,7 @@ import { agentEnv } from './agentenv.js';
 import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armTags, cacheRetention, hasShortPrompt } from '../experiments.js';
+import { quietCost } from '../quiet.js';
 import { askedModel, pinnedArm, threadModel } from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
@@ -1111,18 +1112,29 @@ export class ThreadAgent extends Agent {
     }
     const pi = await this.harness.pi();
     const ledger = await pi.usage(BACKGROUND_CONTEXT);
-    // The customer, for the experiments by customer (the dreams'); none when it cannot be read.
-    const org = await this.target().then((t) => t.org).catch(() => null);
+    // The customer and the channel, for the experiments by customer (the dreams') and by channel
+    // (the quiet one's); none when they cannot be read.
+    const about = await this.target().catch(() => ({}));
     const { now, adds } = modelUsage(
       await this.ctx.storage.get('cogs:usage'),
       ledger,
       await this.threadModel(),
-      armTags(this.name, Date.now(), this.env, { model: await this.currentArm() }, org),
+      armTags(
+        this.name,
+        Date.now(),
+        this.env,
+        { model: await this.currentArm() },
+        about.org || null,
+        about.channelId || null,
+      ),
     );
     for (const [metric, model, q] of adds) {
       scope.add('bedrock', metric, model, q);
     }
     await this.ctx.storage.put('cogs:usage', now);
+    // What it cost, for the quiet experiment's count of the turn it took last (src/quiet.js).
+    await quietCost(this, adds.filter(([metric]) => metric === 'catalog_usd')
+      .reduce((sum, [, , q]) => sum + q, 0));
     const sizedAt = (await this.ctx.storage.get('cogs:sized')) || 0;
     if (Date.now() - sizedAt > SIZE_EVERY_MS && this.ctx.storage.sql) {
       const t = await this.target();
@@ -1150,9 +1162,17 @@ export class ThreadAgent extends Agent {
       if (!scope || !this.cogs.meter.enabled) {
         return;
       }
-      const org = await this.target().then((t) => t.org).catch(() => null);
+      // The customer and the channel, as the tokens' tags have them (meterModelNow).
+      const about = await this.target().catch(() => ({}));
       const pins = { model: await this.currentArm() };
-      countTool(scope, armTags(this.name, Date.now(), this.env, pins, org), result);
+      countTool(scope, armTags(
+        this.name,
+        Date.now(),
+        this.env,
+        pins,
+        about.org || null,
+        about.channelId || null,
+      ), result);
     } catch {
       // Counting never fails the call.
     }

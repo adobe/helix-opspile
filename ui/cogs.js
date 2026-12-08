@@ -398,6 +398,7 @@ function experimentsCard(d) {
     const vs = (a) => (a === base ? '<span class="sub">baseline</span>' : `<span class="${a.vs < 0 ? 'better' : 'worse'}">${pctChange(a.vs)}</span>`);
     let who = x.pinned ? 'half the threads started in it each' : 'half the threads each';
     if (x.unit === 'org') who = 'half the customers each';
+    if (x.unit === 'channel') who = 'half the channels each';
     const head = `<h2>${esc(x.title)} <span class="sub">${esc(window)}${window ? ', ' : ''}${who}</span></h2>`;
     if (x.measure === 'drafts' || x.measure === 'replies') return `<div class="card experiment">${head}${draftArms(x, vs)}</div>`;
     const writes = (a) => (a.metrics.cache_write_tokens?.quantity || 0)
@@ -420,12 +421,35 @@ function experimentsCard(d) {
   }).join('');
 }
 
+/** The kinds of turns an arm let pass (`turns.kinds`, src/cogs/report.js), as people say them. */
+const TURN_KINDS = [['assigned', 'assignments'], ['messages', 'new messages'], ['idle', 'wrap-ups'],
+  ['wakeup', 'wake-ups'], ['watch', 'watches'], ['related', 'link notes']];
+
+/**
+ * The turns of an arm of an experiment that counts them (the quiet one's): those it took, in a
+ * quiet channel too, those it let pass (by kind), and what the model cost after those taken in a
+ * quiet channel, of what it cost after all of them. Three cells, dashes for an arm without any.
+ */
+function turnCells(a, pct) {
+  const t = a.turns;
+  if (!t) return '<td class="n">–</td><td class="n">–</td><td class="n">–</td>';
+  // The two kinds it let pass most under the count, all of them in its tooltip.
+  const kinds = TURN_KINDS.filter(([k]) => t.kinds?.[k]?.passed)
+    .sort(([p], [q]) => t.kinds[q].passed - t.kinds[p].passed)
+    .map(([k, name]) => `${num(t.kinds[k].passed)} ${name}`);
+  const most = kinds.length > 2 ? `${kinds.slice(0, 2).join(', ')}, …` : kinds.join(', ');
+  return `<td class="n">${num(t.turns)}<div class="sub">${num(t.quiet)} in quiet channels</div></td>
+      <td class="n"${kinds.length ? ` title="${esc(kinds.join(', '))}"` : ''}>${num(t.passed)}${most ? `<div class="sub">${esc(most)}</div>` : ''}</td>
+      <td class="n">${usd(t.quietUsd)}<div class="sub">${pct(t.usd ? t.quietUsd / t.usd : null)} of ${usd(t.usd)}</div></td>`;
+}
+
 /**
  * An experiment judged by the cost per accepted draft, or per reply (an accepted draft or an
  * agent's own post): per arm, what became of the drafts its threads' agents started, the models it
  * ran (more than one: the arm's fell back), the share of its agents' tool calls that failed, what
- * they cost, and per accepted draft or reply, with the interval a count of so many leaves. Then
- * what the arms' agents did (`actionArms`).
+ * they cost, and per accepted draft or reply, with the interval a count of so many leaves. One
+ * that counts its turns (the quiet one) has them too. Then what the arms' agents did
+ * (`actionArms`).
  */
 function draftArms(x, vs) {
   const replies = x.measure === 'replies';
@@ -435,6 +459,7 @@ function draftArms(x, vs) {
   const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)}%`);
   const errors = (a) => (a.toolCalls
     ? `${(a.toolErrorRate * 100).toFixed(1)}%<div class="sub">${num(a.toolErrors)} of ${num(a.toolCalls)}</div>` : '–');
+  const turns = x.arms.some((a) => 'turns' in a);
   const rows = x.arms.map((a) => {
     const r = a.drafts;
     const models = Object.entries(a.models || {}).sort((p, q) => q[1] - p[1]);
@@ -449,11 +474,13 @@ function draftArms(x, vs) {
       <td class="n">${num(a.accepted)}<div class="sub">${num(r.sent)} as they were, ${num(r.edited)} edited</div></td>
       <td class="n">${num(r.discarded)}<div class="sub">${num(r.withdrawn)} withdrawn</div></td>
       <td class="n">${pct(a.acceptance)}</td><td class="n">${num(r.posts)}</td>
+      ${turns ? turnCells(a, pct) : ''}
       <td class="n">${errors(a)}</td>
       <td class="n">${usd(a.usd)}</td><td class="n">${usd(per.of(a))}${margin}</td><td class="n">${vs(a)}</td></tr>`;
   }).join('');
+  const turnHeads = turns ? '<th class="n" title="Turns the agents took, and of those, in a channel nobody who uses the inbox posted in for a week">Turns</th><th class="n" title="Turns the agents let pass in such a channel">Let pass</th><th class="n" title="What the model cost after the turns taken in such a channel, of what it cost after all of them (pi\'s catalog prices): in the baseline, about what the other arm saves">In quiet channels</th>' : '';
   return `<div class="scroll"><table>
-    <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th><th class="n" title="The share of the arm's agents' tool calls that failed: a wrong argument, a refusal, a tool that was not there, a script that threw">Tool errors</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="${esc(per.title)}">${per.name}</th><th class="n" title="${per.name} against the baseline">Change</th></tr></thead>
+    <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th>${turnHeads}<th class="n" title="The share of the arm's agents' tool calls that failed: a wrong argument, a refusal, a tool that was not there, a script that threw">Tool errors</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="${esc(per.title)}">${per.name}</th><th class="n" title="${per.name} against the baseline">Change</th></tr></thead>
     <tbody>${rows}</tbody></table></div>
     <p class="hint">Differences inside the intervals are not significant.</p>${actionArms(x)}`;
 }

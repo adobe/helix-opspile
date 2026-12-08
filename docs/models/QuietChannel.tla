@@ -1,0 +1,179 @@
+---- MODULE QuietChannel ----
+(* A quiet channel of the quiet experiment's `quiet` arm: its agents let messages pass while
+   nobody who uses the inbox has posted there for a week, and wake once someone does. src/quiet.js
+   (`noteInboxPost`, `wake`, `awake`), `tell` in src/agent/delivery.js, and `processKey` in
+   src/normalizer.js; docs/STATE-MACHINES.md, "Quiet channel"; docs/models/README.md runs it.
+
+   One channel, threads 1..NT, each with its agent. `awake` is whether the channel's latest post
+   by someone who uses the inbox (`inbox_posts.at`) is less than a week old: a post makes it so,
+   and the week passing (Expire, at any time, MaxExpire times) makes it quiet again, with nothing
+   written. `rows` are the threads with a `quiet_skips` row.
+
+   A message from outside the inbox (Arrive) pokes its thread's agent: a `{ agent }` job.
+   A post of someone who uses the inbox, in thread p, is a normalizer job of these steps, each one
+   D1 statement or one call:
+     Note     noteInboxPost's upsert: the channel is awake      (FixOrder: before Select)
+     Select   wake: SELECT thread FROM quiet_skips              (the rows as they are then)
+     Poke     wake's pokes of those, then the message's own poke (`processKey`: after the note);
+              a send the queue refuses throws, and the job is delivered again (from Note)
+   An agent's job (`tell`; one at a time per agent: `deliver` runs them in turn) is:
+     Read     the entry's messages after its mark (pile 2): none unseen is the end
+     Check    `awake`'s read of the channel and of its own row: awake, it goes on (Clear where it
+              has a row); quiet, Insert
+     Insert   its row (INSERT ... ON CONFLICT); a D1 that fails here is a turn taken (Deliver)
+     Recheck  (FixRecheck) the channel read again: awake, Clear; quiet, the end: let pass, its
+              messages unseen and its row there. Without FixRecheck, Insert is the end
+     Clear    DELETE its row
+     Deliver  harness.submit and the mark: the messages Read had are told. One that throws is
+              delivered again by the queue (MaxFail in all)
+
+   Promise: once no job is queued or running, an agent whose thread has messages it was not told
+   is in a quiet channel, and has its row, so that the next post wakes it.
+
+   Timing: none is modelled (the week may pass between any two steps). Left out: the experiment's
+   other arm and the window (where `awake` lets everything through), the turns that wait for
+   nothing (a wrap-up, a wake-up, a watch, a link note: let pass, they are dropped, as for an agent
+   turned off; a sidebar message is answered), the counts, the posts as the app (the same Note,
+   with no message), and more than WAKE_MAX rows (the rest wait for their next message or post).
+
+   Code (compared with this model; `npm run models -- --stamp QuietChannel` after comparing):
+     src/quiet.js wake af51c7b1
+     src/quiet.js noteInboxPost 6094c67f
+     src/quiet.js stateOf 7cbcc1dd
+     src/quiet.js awake 173a5766
+     src/agent/delivery.js tell be3ffdc5
+     src/normalizer.js processKey 7b33a3ec
+*)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS NT,          \* threads of the channel
+          MaxMsg,      \* messages from outside the inbox, in all
+          MaxPost,     \* posts of someone who uses the inbox, in all
+          MaxExpire,   \* times a week passes with no post
+          MaxFail,     \* jobs that throw and are delivered again, in all
+          FixRecheck,  \* an agent that wrote its row reads the channel again, which decides
+          FixOrder     \* a post writes inbox_posts before it reads the rows
+
+Threads == 1..NT
+Posts == 1..MaxPost
+
+VARIABLES arrived, mark, awake, rows, queued, apc, seen, ppc, pthread, sel,
+          msgs, expires, fails
+vars == <<arrived, mark, awake, rows, queued, apc, seen, ppc, pthread, sel,
+          msgs, expires, fails>>
+
+\* Quiet from the start: nobody who uses the inbox posted in the last week.
+Init == /\ arrived = [t \in Threads |-> 0] /\ mark = [t \in Threads |-> 0]
+        /\ awake = FALSE /\ rows = {}
+        /\ queued = [t \in Threads |-> 0]
+        /\ apc = [t \in Threads |-> "idle"] /\ seen = [t \in Threads |-> 0]
+        /\ ppc = [i \in Posts |-> "none"] /\ pthread = [i \in Posts |-> 1]
+        /\ sel = [i \in Posts |-> {}]
+        /\ msgs = 0 /\ expires = 0 /\ fails = 0
+
+Agents == <<apc, seen>>
+PostVars == <<ppc, pthread, sel>>
+
+\* A message from outside the inbox: its thread's agent is poked.
+Arrive(t) == /\ msgs < MaxMsg
+             /\ msgs' = msgs + 1
+             /\ arrived' = [arrived EXCEPT ![t] = @ + 1]
+             /\ queued' = [queued EXCEPT ![t] = @ + 1]
+             /\ UNCHANGED <<mark, awake, rows, Agents, PostVars, expires, fails>>
+
+\* A week passes since the latest post.
+Expire == /\ expires < MaxExpire /\ awake
+          /\ expires' = expires + 1 /\ awake' = FALSE
+          /\ UNCHANGED <<arrived, mark, rows, queued, Agents, PostVars, msgs, fails>>
+
+\* Someone who uses the inbox posts in thread t: the message, and its normalizer job.
+Post(i, t) == /\ ppc[i] = "none"
+              /\ arrived' = [arrived EXCEPT ![t] = @ + 1]
+              /\ pthread' = [pthread EXCEPT ![i] = t]
+              /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "note" ELSE "select"]
+              /\ UNCHANGED <<mark, awake, rows, queued, Agents, sel, msgs, expires, fails>>
+
+Note(i) == /\ ppc[i] = "note"
+           /\ awake' = TRUE
+           /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "select" ELSE "poke"]
+           /\ UNCHANGED <<arrived, mark, rows, queued, Agents, pthread, sel, msgs, expires, fails>>
+
+Select(i) == /\ ppc[i] = "select"
+             /\ sel' = [sel EXCEPT ![i] = rows]
+             /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "poke" ELSE "note"]
+             /\ UNCHANGED <<arrived, mark, awake, rows, queued, Agents, pthread, msgs, expires,
+                            fails>>
+
+Poke(i) == /\ ppc[i] = "poke"
+           /\ \/ /\ queued' = [t \in Threads |->
+                                 queued[t] + (IF t \in sel[i] \cup {pthread[i]} THEN 1 ELSE 0)]
+                 /\ ppc' = [ppc EXCEPT ![i] = "done"]
+                 /\ UNCHANGED fails
+              \/ /\ fails < MaxFail
+                 /\ fails' = fails + 1
+                 /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "note" ELSE "select"]
+                 /\ UNCHANGED queued
+           /\ UNCHANGED <<arrived, mark, awake, rows, Agents, pthread, sel, msgs, expires>>
+
+\* An agent's job: the messages after its mark.
+Read(t) == /\ apc[t] = "idle" /\ queued[t] > 0
+           /\ queued' = [queued EXCEPT ![t] = @ - 1]
+           /\ seen' = [seen EXCEPT ![t] = arrived[t]]
+           /\ apc' = [apc EXCEPT ![t] = IF arrived[t] > mark[t] THEN "check" ELSE "idle"]
+           /\ UNCHANGED <<arrived, mark, awake, rows, PostVars, msgs, expires, fails>>
+
+Check(t) == /\ apc[t] = "check"
+            /\ apc' = [apc EXCEPT ![t] = IF ~awake THEN "insert"
+                                         ELSE IF t \in rows THEN "clear" ELSE "deliver"]
+            /\ UNCHANGED <<arrived, mark, awake, rows, queued, seen, PostVars, msgs, expires,
+                           fails>>
+
+Insert(t) == /\ apc[t] = "insert"
+             /\ \/ /\ rows' = rows \cup {t}
+                   /\ apc' = [apc EXCEPT ![t] = IF FixRecheck THEN "recheck" ELSE "idle"]
+                   /\ UNCHANGED fails
+                \* D1 failed: a turn taken, as without the experiment.
+                \/ /\ fails < MaxFail /\ fails' = fails + 1
+                   /\ apc' = [apc EXCEPT ![t] = "deliver"]
+                   /\ UNCHANGED rows
+             /\ UNCHANGED <<arrived, mark, awake, queued, seen, PostVars, msgs, expires>>
+
+Recheck(t) == /\ apc[t] = "recheck"
+              /\ apc' = [apc EXCEPT ![t] = IF awake THEN "clear" ELSE "idle"]
+              /\ UNCHANGED <<arrived, mark, awake, rows, queued, seen, PostVars, msgs, expires,
+                             fails>>
+
+Clear(t) == /\ apc[t] = "clear"
+            /\ rows' = rows \ {t}
+            /\ apc' = [apc EXCEPT ![t] = "deliver"]
+            /\ UNCHANGED <<arrived, mark, awake, queued, seen, PostVars, msgs, expires, fails>>
+
+Deliver(t) == /\ apc[t] = "deliver"
+              /\ \/ /\ mark' = [mark EXCEPT ![t] = IF seen[t] > @ THEN seen[t] ELSE @]
+                    /\ UNCHANGED <<queued, fails>>
+                 \* It threw: the queue delivers the job again.
+                 \/ /\ fails < MaxFail /\ fails' = fails + 1
+                    /\ queued' = [queued EXCEPT ![t] = @ + 1]
+                    /\ UNCHANGED mark
+              /\ apc' = [apc EXCEPT ![t] = "idle"]
+              /\ UNCHANGED <<arrived, awake, rows, seen, PostVars, msgs, expires>>
+
+Next == \/ Expire
+        \/ \E t \in Threads : Arrive(t) \/ Read(t) \/ Check(t) \/ Insert(t) \/ Recheck(t)
+                              \/ Clear(t) \/ Deliver(t)
+        \/ \E i \in Posts : Note(i) \/ Select(i) \/ Poke(i) \/ \E t \in Threads : Post(i, t)
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK == /\ awake \in BOOLEAN /\ rows \subseteq Threads
+          /\ \A t \in Threads : mark[t] <= arrived[t] /\ seen[t] <= arrived[t]
+          /\ apc \in [Threads -> {"idle", "check", "insert", "recheck", "clear", "deliver"}]
+          /\ ppc \in [Posts -> {"none", "note", "select", "poke", "done"}]
+
+\* Nothing queued or running: every job is done, and every post's.
+Settled == /\ \A t \in Threads : apc[t] = "idle" /\ queued[t] = 0
+           /\ \A i \in Posts : ppc[i] \in {"none", "done"}
+
+NoneForgotten == Settled =>
+  \A t \in Threads : mark[t] < arrived[t] => (~awake /\ t \in rows)
+====
