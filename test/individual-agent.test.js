@@ -31,6 +31,7 @@ import { readScope } from '../src/agent/agenttools.js';
 import { opspileExtension, staffExtension } from '../src/agent/tools.js';
 import { checkLayout } from '../src/agent/okf.js';
 import { kindOf } from '../src/agent/kbwrite.js';
+import { storeConcepts } from '../src/kbindex.js';
 import { fakeArtifacts as madeArtifacts, fakeRepo, quiet } from './fakes.js';
 import {
   ADA, BO, ORG, setup, world,
@@ -199,6 +200,21 @@ describe('the agents of an individual channel', () => {
       // eslint-disable-next-line no-await-in-loop
       assert.match(await run('kb_write', { kb, message: 'x', changes: [{ path: 'projects/x.md', content: 'x' }] }), /unknown repository[\s\S]*Nothing was written/);
     }
+    // Its search finds what its end user's knowledge base says, never the org's or another's.
+    for (const [repo, files] of Object.entries(repos)) {
+      const [, kind, slug] = /^kb-(team|org|person)-(.+)$/.exec(repo);
+      w.inbox.DB.sqlite.prepare(`INSERT OR IGNORE INTO knowledge_bases (repo, kind, slug, remote,
+        created_at) VALUES (?, ?, ?, 'r', '')`).run(repo, kind, slug);
+      const concepts = Object.entries(files).map(([path, text]) => ({ path, hash: path, text }));
+      // eslint-disable-next-line no-await-in-loop
+      await storeConcepts(w.inbox, repo, concepts);
+    }
+    const search = ext.tools.find((t) => t.name === 'search_knowledge');
+    const found = async (query) => (await search.execute({ query }, { conversationId: 'c' }))
+      .structuredOutput.hits.map((h) => `${h.repo} ${h.path}`);
+    assert.deepEqual(await found('exports nightly'), ['kb-person projects/exports.md']);
+    assert.deepEqual(await found('billing secret'), []);
+    assert.deepEqual(await found('every end user'), []);
     const render = async (name) => ext.sections.find((x) => x.key === name).render({ conversationId: 'c' });
     assert.match(await render('individual'), /Your thread is with Ada Example/);
     assert.match(await render('individual'), /never their name, words, setup/);

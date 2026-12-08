@@ -84,6 +84,7 @@ on:
       - 'src/kbaccess.js'
       - 'src/kbchat.js'
       - 'src/kbindex.js'
+      - 'src/kbsearch.js'
       - 'src/label.js'
       - 'src/like.js'
       - 'src/listactivity.js'
