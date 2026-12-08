@@ -23,6 +23,7 @@ import { resolveTech, techMoves } from './catalog.js';
 import { questionKeys } from './techid.js';
 import { areaNames, areasFor } from './areas.js';
 import { LANGUAGE_QUESTION, languageOf } from './translate.js';
+import { grounded, saysNothing } from './grounded.js';
 
 /**
  * Thread labels (Clef, a decision model) and facts (the teams' extraction rules, plus Clairic,
@@ -497,7 +498,9 @@ export function clairicFacts(answers) {
 /**
  * What the inbox already shows next to a title, so the title should not repeat it: the
  * customer, the channel and the platform, the kind of thread (as an emoji), and the product
- * that every thread is about.
+ * that every thread is about. Its example is of a made-up widget: the title model copied the
+ * examples it had (a sign-in failing after an SSO change, and two products) into one title in
+ * thirty, for threads that said nothing of the kind.
  */
 function omit(thread) {
   const customer = thread?.org && !thread.org.startsWith('_') ? ` (${thread.org})` : '';
@@ -505,10 +508,10 @@ function omit(thread) {
     + ' thread, so do not repeat them: do not name the customer'
     + `${customer} or its brands, the channel, Slack, Microsoft Teams or Adobe, and do not name`
     + ' Edge Delivery Services (EDS, AEM, aem.live, helix, Franklin), which every thread is'
-    + ' about. Name another product only when it is the topic (for example Akamai or Universal'
-    + ' Editor). Leave out filler words such as support, help, issue, inquiry, question,'
-    + ' request, discussion or thread. For example, not "Acme EDS Sidekick Login Support"'
-    + ' but "Sidekick login fails after SSO change".';
+    + ' about. Name another product only when the messages name it as the topic. Leave out'
+    + ' filler words such as support, help, issue, inquiry, question, request, discussion or'
+    + ' thread. For example, not "Acme EDS Widget Upload Support" but "Widget upload fails after'
+    + ' update", for a thread whose messages say so.';
 }
 
 // The product every thread is about, as a word in a title (not inside a host name).
@@ -530,9 +533,10 @@ export function namedIn(title, thread) {
 
 /**
  * What the model writes when it found nothing to name ("None", "No title available", "Invalid
- * title, please provide …"): no title, so the inbox shows the thread's first words instead.
+ * title, please provide …", "No conversation to title", "Nothing to discuss"): no title, so the
+ * inbox shows the thread's first words instead.
  */
-const NO_TITLE = /^(?:none|null|n\/a|untitled|no title\b.*|no (?:specific )?(?:topic|information|issue|discussion)\b.*|invalid title\b.*|(?:general )?inquiry)$/i;
+const NO_TITLE = /^(?:none(?: needed)?|null|n\/a|untitled|no title\b.*|no (?:specific )?(?:topic|information|issue|discussion|conversation|failure)\b.*|nothing to (?:discuss|see|title|report)\b.*|invalid title\b.*|(?:general )?inquiry)$/i;
 
 // What no title, name or sentence has: the replacement character (bytes that were no text),
 // half a surrogate pair, private-use and control characters, and the marks of a model's special
@@ -611,6 +615,9 @@ export async function writeTitle(env, state, alert, thread) {
     alert
       ? 'Name the specific failure in this alert in at most 8 words: the error or failing request, and what fails.'
       : 'Write a title of at most 8 words that says what this support thread is about: the specific feature, error, page, task or question.',
+    'Write it from what the messages say: name no topic, product or failure that no message'
+      + ' names, and guess none from the channel\'s or the customer\'s name. Only when the'
+      + ' messages say nothing at all but greetings, thanks or mentions, reply None.',
     omit(thread),
     'Reply with the title only, no quotes.',
   ].join(' ');
@@ -632,6 +639,29 @@ export async function writeTitle(env, state, alert, thread) {
     }
   }
   return isTitle(title) ? title.slice(0, MAX_TITLE) : null;
+}
+
+/**
+ * A thread's title, from what its messages say (src/grounded.js). The model reads the messages
+ * that say something of their own (`saysNothing` leaves out a mention and a caret, thanks, an
+ * emoji), and is not asked when none does. Its answer is the title when it names something they
+ * say (`grounded`); with nothing to go on, the model guesses a support topic. Otherwise the title
+ * the thread had (`was`) stays while they still say what it names, and the thread has none, so
+ * the inbox shows its first words. The model failing throws, as in `writeTitle`.
+ */
+export async function titleThread(env, thread, messages, {
+  alert = false, reactions = new Map(), was = null,
+} = {}) {
+  const said = messages.filter((m) => !m.deletedAt && !saysNothing(m.body));
+  if (!said.length) {
+    return null;
+  }
+  const title = await writeTitle(env, stateOf(thread, said, reactions), alert, thread);
+  if (title && !grounded(title, said)) {
+    // Counted in the log as the other answers that are no title (`titleBy`).
+    console.log(JSON.stringify({ route: 'title', thread: thread?.thread, dropped: 'ungrounded' }));
+  }
+  return [title, was].find((t) => t && grounded(t, said)) || null;
 }
 
 /**
@@ -702,7 +732,7 @@ async function labelAlert(env, thread, now) {
   }
   const found = await extract(env, await rulesFor(env, anchor.team), anchor, messages);
   await replaceFacts(env.DB, anchorKey, 'rule', found.facts);
-  const title = await writeTitle(env, stateOf(anchor, messages), true, anchor);
+  const title = await titleThread(env, anchor, messages, { alert: true });
   await env.DB.prepare(`INSERT INTO labels (thread, kind, kind_p, labeled_through, model, labeled_at, title)
     VALUES (?, 'alert', 1, ?, ?, ?, ?)
     ON CONFLICT (thread) DO UPDATE SET title = excluded.title, labeled_at = excluded.labeled_at`)
@@ -761,7 +791,7 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   // Labeled through the latest message or reaction: a reaction is news for the models too.
   const rx = await threadReactions(env, key);
   const through = rx.latest && rx.latest > thread.any_at ? rx.latest : thread.any_at;
-  const done = await env.DB.prepare('SELECT labeled_through FROM labels WHERE thread = ?')
+  const done = await env.DB.prepare('SELECT labeled_through, title FROM labels WHERE thread = ?')
     .bind(key).first();
   // `force`: asked again though nothing changed (`POST /api/admin/relabel`: new questions, a
   // new catalog).
@@ -787,7 +817,11 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   found.tech = [...new Set(found.tech.map((id) => resolveTech(id, moves)))];
   await replaceFacts(env.DB, key, 'rule', found.facts);
 
-  const state = stateOf({ ...thread, org_type: orgType }, messages, rx.by);
+  const labeled = { ...thread, org_type: orgType };
+  const state = stateOf(labeled, messages, rx.by);
+  // The title it had stays when the model fails; otherwise only while the messages say what it
+  // names (`titleThread`).
+  const titled = (done && done.title) || null;
   const [clef, clairic, title] = await Promise.all([
     // The topics on their own, so the tech stack's entries do not move their answers, and the
     // language on its own too (src/translate.js), so that it moves none. A vendor's thread is
@@ -802,7 +836,7 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     env.AI.run(CLAIRIC, {
       model: 'clairic', state, fields: FIELDS, reference_date: now.toISOString().slice(0, 10),
     }),
-    writeTitle(env, state, false, thread).catch(() => null),
+    titleThread(env, labeled, messages, { reactions: rx.by, was: titled }).catch(() => titled),
   ]);
   const a = clef.answers || {};
   const choice = (q) => {
@@ -844,7 +878,7 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       urgency = excluded.urgency, resolved_p = excluded.resolved_p, topics = excluded.topics,
       tech = excluded.tech, about = excluded.about, language = excluded.language,
       language_p = excluded.language_p, labeled_through = excluded.labeled_through, model = excluded.model,
-      labeled_at = excluded.labeled_at, title = COALESCE(excluded.title, labels.title)`)
+      labeled_at = excluded.labeled_at, title = excluded.title`)
     .bind(
       key,
       nextActor,

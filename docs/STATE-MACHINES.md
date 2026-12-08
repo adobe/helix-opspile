@@ -143,6 +143,11 @@ checks it, with the retries, dead jobs and the sweep.
 what was labeled already is a no-op. `sweepLabels` picks up recent threads with a person's message
 after their label. `labeled_through` means that Clef read the thread, so nothing else writes it: a
 thread whose files are missing is recorded in `dead_jobs`, and the sweep leaves it for a day.
+Its title is written with every label (`titleThread`, `src/label.js`): the model's when it names
+something the messages say (`src/grounded.js`), else the one it had while they still say what that
+names, else none, and none without asking when no message says anything of its own. Only a title
+model that failed keeps what was there, so a relabel (`POST /api/admin/relabel`) takes a title that
+names nothing they say away.
 A label written before migration 0059 has no `tech` (null, not `{}`): the thread view then shows no
 technologies until the thread is labeled again (`POST /api/admin/relabel`).
 

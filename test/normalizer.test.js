@@ -19,7 +19,7 @@ import {
   requestOf, runBackfill, slackBackfillKey, sweepBackfills,
 } from '../src/backfill.js';
 import {
-  labelThread, MAX_QUESTIONS, QUESTIONS, queueRelabel,
+  labelThread, MAX_QUESTIONS, QUESTIONS, queueRelabel, TITLER,
 } from '../src/label.js';
 import { getChannel, resetSlackDomains } from '../src/lookup.js';
 import {
@@ -1633,6 +1633,84 @@ describe('backfill, mentions and labels', () => {
     assert.deepEqual(e.DB.rows('SELECT tech, about FROM labels'), [{ tech: '{"eds":1}', about: null }]);
     assert.deepEqual(e.DB.rows('SELECT tech, about FROM thread_tech'), [{ tech: 'eds', about: null }]);
     assert.ok(logged.some((l) => /"about":"failed"/.test(l)));
+  });
+
+  it('titles a thread from what its messages say, and never with a guess', async () => {
+    const answers = [];
+    const read = [];
+    const AI = {
+      async run(model, input) {
+        if (model === TITLER) {
+          read.push(input.messages[1].content);
+          const answer = answers.shift();
+          if (answer instanceof Error) {
+            throw answer;
+          }
+          return { response: answer ?? 'None' };
+        }
+        return model.endsWith('/clef') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
+      },
+    };
+    const keys = {
+      root: 'slack/E1/C1/2026/10/21/1.1-a.json',
+      r2: 'slack/E1/C1/2026/10/21/1.2-a.json',
+      r3: 'slack/E1/C1/2026/10/21/1.3-a.json',
+      r4: 'slack/E1/C1/2026/10/21/1.4-a.json',
+    };
+    const post = (user, ts, text) => event({
+      type: 'message', channel: 'C1', user, ts, text, ...(ts === '1.1' ? {} : { thread_ts: '1.1' }),
+    });
+    const e = env({
+      // A mention and a caret, pointing at a message above it that is not in the thread.
+      [keys.root]: post('U1', '1.1', '<@U2> ^'),
+      [keys.r2]: post('U2', '1.2', 'Thanks <@U1>, I can see the channel now.'),
+      [keys.r3]: post('U1', '1.3', 'Great to have you here, welcome!'),
+      [keys.r4]: post('U1', '1.4', '<@U2> thanks for the call today, here are the notes on the launch checklist.'),
+    }, { AI });
+    const key = 'slack:E1:C1:1.1';
+    const title = () => e.DB.rows('SELECT title FROM labels')[0].title;
+    const log = [];
+    const { log: write } = console;
+    console.log = (line) => log.push(line);
+    try {
+      await processKey(e, keys.root);
+      // Nothing to title from: the model is not asked, and the inbox shows the first words.
+      answers.push('Webhook retries hit rate limit');
+      assert.equal((await labelThread(e, key, new Date(NOW_ISO))).title, false);
+      assert.deepEqual([read.length, title()], [0, null]);
+      answers.length = 0;
+
+      for (const k of [keys.r2, keys.r3, keys.r4]) {
+        // eslint-disable-next-line no-await-in-loop
+        await processKey(e, k);
+      }
+      // The model reads what the messages say, without the caret, and a topic none of them names
+      // is no title.
+      answers.push('Webhook retries hit rate limit');
+      await labelThread(e, key, new Date(NOW_ISO));
+      assert.doesNotMatch(read[0], /\^/);
+      assert.match(read[0], /see the channel now[\s\S]*launch checklist/);
+      assert.equal(title(), null);
+      assert.ok(log.some((l) => /"route":"title".*"dropped":"ungrounded"/.test(l)));
+      // What they say is.
+      answers.push('Launch checklist notes after call');
+      await labelThread(e, key, new Date(NOW_ISO), { force: true });
+      assert.equal(title(), 'Launch checklist notes after call');
+      // And it stays when the model guesses, finds nothing, or fails.
+      answers.push('Webhook retries hit rate limit', 'None', new Error('3040: capacity'));
+      for (let i = 0; i < 3; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await labelThread(e, key, new Date(NOW_ISO), { force: true });
+        assert.equal(title(), 'Launch checklist notes after call');
+      }
+      // A guess written before is no title once it is read again: it names nothing they say.
+      e.DB.sqlite.prepare('UPDATE labels SET title = ?').run('Webhook retries hit rate limit');
+      answers.push('None');
+      await labelThread(e, key, new Date(NOW_ISO), { force: true });
+      assert.equal(title(), null);
+    } finally {
+      console.log = write;
+    }
   });
 });
 

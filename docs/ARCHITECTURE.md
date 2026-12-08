@@ -1315,7 +1315,10 @@ conversations before it, so re-threading a channel again goes oldest root first
 one entry: the first thread's title, the latest activity and the latest member's label, the most
 pressing attention of any member, and all members' messages in order. A first thread whose messages
 were all deleted after a member folded into it has no activity, title or link: the next member's
-stand in. A root is re-threaded 30 seconds after it arrives,
+stand in. A first thread that says nothing of its own (a mention and a caret, whose answer came as
+a root of its own and was folded into it) has no title (`titleThread`, the **title** below), and
+its first words say nothing: a member's title stands in, the latest member's first (`fold` in
+`src/api.js`, as the group's own view does). A root is re-threaded 30 seconds after it arrives,
 so it can be in the inbox on its own until then: a match tells the open inboxes which threads
 it folded, which take those threads' own entries off the list once the group's is there (as does
 a reload of the first page that has them in a group, should the announcement be missed), one
@@ -2159,12 +2162,29 @@ and an unchanged thread is never labeled twice):
   second answer is kept whole (the names are never cut out of a title, which leaves broken
   phrases such as "Headless options in without App Builder"). When the model finds nothing
   to name ("None", "No title available"), the thread has no title, and the inbox shows its
-  first words. Now and then an inference goes wrong and the answer is no language: the
-  replacement character, the marks of special tokens, one word three times, or text that did
-  not end within the 40 tokens a title may take (`garbled`, `cutOff` in `src/label.js`). The
-  thread is not the cause (asked again, the model answers as ever), so such an answer is asked
-  for once more, and is no title when that is no better: the thread keeps the title it had.
-  The log counts them (`route: 'title'`, `dropped`). Topic names are checked the same way.
+  first words. The title is written from what the messages say (`titleThread` in
+  `src/label.js`, `src/grounded.js`). Asked what a thread is about, the model names something
+  whatever the thread says: a plausible support topic for a thread whose only message was a
+  mention and a caret ("@Ada ^", pointing at a message above it), and, for thanks and greetings,
+  the example its instructions gave (one title in thirty was that example). So it is told to name
+  nothing the messages do not, and to guess nothing from the channel's or the customer's name; a
+  message that says nothing of its own (mentions, emoji, `+1`, a caret, thanks, a greeting, a
+  picture alone: `saysNothing`) is left out of what it reads, and a thread of none but those gets
+  no title, without asking. A title must name something the messages say (`grounded`): one of
+  its words is one of theirs, give or take its ending, or it names only the kind of talk
+  ("Meeting scheduling"); one word is enough, as titles paraphrase. A thread in another language
+  is not compared. Of 2,000 production titles, 117 shared no word with their messages, nearly all
+  of them made up; about a dozen were fair paraphrases of a short message, whose threads now show
+  their first words instead. A title that is not grounded is no title (the log counts them,
+  `dropped: 'ungrounded'`), and the title the thread had stays only while the messages still say
+  what it names: every label writes the title anew, but for a model that failed, which keeps what
+  was there, so `POST /api/admin/relabel` takes the older guesses away. Now and then an inference
+  goes wrong and the answer is no language: the replacement character, the marks of special
+  tokens, one word three times, or text that did not end within the 40 tokens a title may take
+  (`garbled`, `cutOff` in `src/label.js`). The thread is not the cause (asked again, the model
+  answers as ever), so such an answer is asked for once more, and is no title when that is no
+  better: the thread keeps the title it had. The log counts them (`route: 'title'`,
+  `dropped`). Topic names are checked the same way.
 - Clef also answers yes/no questions about the **tech stack** the thread shows (Edge Delivery,
   Document Authoring, Universal Editor, the CDN, the content source, …): the technologies of
   the teams' configuration (`tech_stack`), each asked as "Does this thread show that the

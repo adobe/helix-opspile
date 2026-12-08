@@ -14,9 +14,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   askClef, clairicFacts, FIELDS, MAX_QUESTIONS, TOPIC_MIN, TOPICS,
-  garbled, isTitle, mangled, namedIn, QUESTIONS, questionsFor, stateOf, topicList, topicsOf,
-  VENDOR_QUESTIONS, writeTitle,
+  garbled, isTitle, mangled, namedIn, QUESTIONS, questionsFor, stateOf, titleThread, topicList,
+  topicsOf, VENDOR_QUESTIONS, writeTitle,
 } from '../src/label.js';
+import { quiet } from './fakes.js';
 
 // Made-up thread and people only.
 describe('what the models read', () => {
@@ -102,6 +103,24 @@ describe('thread titles', () => {
     assert.match(system, /Edge Delivery Services/);
   });
 
+  it('tells the model to name only what the messages say, and gives it no topic to copy', async () => {
+    let system;
+    const env = {
+      AI: {
+        run: async (model, { messages }) => {
+          system = messages[0].content;
+          return { response: 'None' };
+        },
+      },
+    };
+    assert.equal(await writeTitle(env, 'state', false, { org: 'acme' }), null);
+    assert.match(system, /name no topic, product or failure that no message names/);
+    assert.match(system, /guess none from the channel's or the customer's name/);
+    assert.match(system, /reply None/);
+    // The example it had was copied into the titles of threads that said nothing of the kind.
+    assert.doesNotMatch(system, /Sidekick|SSO|Universal Editor|Akamai|login/i);
+  });
+
   it('asks again, once, when the model still names the customer or the product', async () => {
     const acme = { org: 'acme-corp' };
     assert.deepEqual(namedIn('Acme Corp EDS Caching and Publishing', acme), ['Acme Corp', 'EDS']);
@@ -150,6 +169,76 @@ describe('thread titles', () => {
     const none = ['Sidekick login on EDS fails', 'None'];
     const env2 = { AI: { run: async () => ({ response: none.shift() }) } };
     assert.equal(await writeTitle(env2, 'state', false, {}), 'Sidekick login on EDS fails');
+  });
+});
+
+describe('a thread\'s title, from what its messages say', () => {
+  const thread = {
+    source: 'slack', channel_name: 'acme-web', org: 'acme', root_at: '2026-10-21T10:00:00Z',
+  };
+  const by = (name, staff = false) => ({ kind: 'person', name, staff });
+  const message = (id, body, author) => ({
+    id, at: `2026-10-21T10:0${id}:00Z`, body, author,
+  });
+  const asking = (answers) => {
+    const read = [];
+    return {
+      read,
+      AI: {
+        run: async (model, { messages }) => {
+          read.push(messages[1].content);
+          return { response: answers.shift() };
+        },
+      },
+    };
+  };
+
+  it('asks nothing of a thread whose messages say nothing, and has no title', async () => {
+    const env = asking(['Webhook retries hit rate limit']);
+    const messages = [
+      message('1', '@Bo Berg ^', by('Ada Lind', true)),
+      message('2', ':eyes:', by('Bo Berg')),
+      { ...message('3', 'the purge fails', by('Bo Berg')), deletedAt: '2026-10-21T10:03:00Z' },
+    ];
+    assert.equal(await titleThread(env, thread, messages, { was: 'Webhook retries hit rate limit' }), null);
+    assert.deepEqual(env.read, []);
+  });
+
+  it('titles from the messages after a first one that says nothing', async () => {
+    const messages = [
+      message('1', '@Bo Berg ^', by('Ada Lind', true)),
+      message('2', 'The 404 on /fr/ pages is back since the deploy.', by('Bo Berg')),
+    ];
+    let env = asking(['404 on /fr/ pages after deploy']);
+    assert.equal(await titleThread(env, thread, messages), '404 on /fr/ pages after deploy');
+    assert.doesNotMatch(env.read[0], /\^/);
+    // A topic they do not name is no title, and neither is the title from before that does not.
+    env = asking(['Webhook retries hit rate limit']);
+    assert.equal(await quiet(() => titleThread(env, thread, messages, { was: 'Sidekick login fails' })), null);
+    env = asking(['Webhook retries hit rate limit']);
+    assert.equal(await quiet(() => titleThread(env, thread, messages, { was: 'French pages return 404' })), 'French pages return 404');
+  });
+
+  it('titles an alert from the alert, and never with a failure it does not name', async () => {
+    const alert = [{
+      id: '1',
+      at: '2026-10-21T10:00:00Z',
+      body: ':rotating_light: [PROD] Checkout failed\nPath: /orders/preview\nStatus: 422',
+      author: { kind: 'bot', name: 'Monitor' },
+    }];
+    let env = asking(['Order preview returns 422']);
+    assert.equal(await titleThread(env, thread, alert, { alert: true }), 'Order preview returns 422');
+    env = asking(['Webhook retries hit rate limit']);
+    assert.equal(await quiet(() => titleThread(env, thread, alert, { alert: true })), null);
+    // The model failing is the job's to retry.
+    env = {
+      AI: {
+        run: async () => {
+          throw new Error('3040: capacity');
+        },
+      },
+    };
+    await assert.rejects(titleThread(env, thread, alert, { alert: true }), /capacity/);
   });
 });
 
@@ -221,11 +310,14 @@ describe('kinds and topics', () => {
 
 describe('titles that are not titles', () => {
   it('drops what the model writes when it found nothing to name', async () => {
-    for (const t of ['None', 'No title available', 'No specific topic mentioned', 'Invalid title, please provide a description of the issue', 'General Inquiry']) {
+    for (const t of ['None', 'No title available', 'No specific topic mentioned', 'Invalid title, please provide a description of the issue', 'General Inquiry',
+      'None needed', 'No conversation to title', 'Nothing to discuss', 'No failure reported']) {
       assert.equal(isTitle(t), false, t);
     }
     assert.equal(isTitle('Sidekick login fails after SSO change'), true);
     assert.equal(isTitle('No-cache header missing on PDF assets'), true);
+    assert.equal(isTitle('None of the product images load'), true);
+    assert.equal(isTitle('Nothing loads after the deploy'), true);
     const env = { AI: { run: async () => ({ response: 'None' }) } };
     assert.equal(await writeTitle(env, 'state', false, { org: 'acme' }), null);
   });

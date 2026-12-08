@@ -74,6 +74,7 @@ on:
       - 'src/githubrequests.js'
       - 'src/graph.js'
       - 'src/graphretry.js'
+      - 'src/grounded.js'
       - 'src/har.js'
       - 'src/http.js'
       - 'src/ico.js'
