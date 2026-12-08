@@ -87,10 +87,15 @@ export function customerPart(orgName, email) {
 /** A channel's name by our convention: `<product>-<customer>`, or the customer part alone. */
 export const channelName = (product, part) => toSlug(product ? `${product}-${part}` : part).slice(0, 80);
 
-/** The customer the inbox knows already for a request, by mail domain, slug or name; or null. */
+/**
+ * The customer the inbox knows already for a request, by mail domain, slug or name; or null.
+ * `byDomain`: it matched on the provider-verified address's domain, the only match of these that
+ * is not the organization's own free text (src/admin.js `autoApproveIntegration` uses no other).
+ */
 async function knownOrg(env, r, part) {
   const domain = mailCompany(r.email) ? String(r.email).split('@')[1].toLowerCase() : '';
-  return env.DB.prepare(`SELECT slug, name FROM orgs WHERE (?1 != '' AND LOWER(icon) = ?1)
+  return env.DB.prepare(`SELECT slug, name, (?1 != '' AND LOWER(icon) = ?1) AS byDomain FROM orgs
+      WHERE (?1 != '' AND LOWER(icon) = ?1)
       OR slug = ?2 OR (?3 != '' AND LOWER(name) = LOWER(?3))
     ORDER BY (?1 != '' AND LOWER(icon) = ?1) DESC, slug = ?2 DESC LIMIT 1`)
     .bind(domain, part, r.orgName || '').first();
@@ -121,6 +126,10 @@ async function shape(env, r) {
       org: org ? org.slug : toSlug(part),
       orgName: org ? org.name || org.slug : r.orgName || null,
       known: Boolean(org),
+      // Known by the verified mail domain, not by a name (`knownOrg`).
+      byDomain: Boolean(org && org.byDomain),
+      // The customer part as a slug of its own, for a customer the inbox does not know.
+      fresh: toSlug(part),
       // The team of the host's product, when the inbox has one of that name.
       team: team ? team.slug : null,
       person: r.name || (r.email ? r.email.split('@')[0] : '') || 'Customer',

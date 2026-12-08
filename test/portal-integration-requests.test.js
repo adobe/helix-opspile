@@ -108,7 +108,7 @@ describe('integration access requests', () => {
     assert.equal(body.open, 1);
     assert.deepEqual([r.host, r.product, r.tenant, r.status, r.mapping], ['panel', 'agents', ORG, 'pending', null]);
     assert.deepEqual(r.suggest, {
-      name: 'agents-mill', org: 'mill', orgName: r.orgName, known: false, team: 'agents', person: 'Ada Example',
+      name: 'agents-mill', org: 'mill', orgName: r.orgName, known: false, byDomain: false, fresh: 'mill', team: 'agents', person: 'Ada Example',
     });
     assert.equal((await w.staff(w.admin, 'GET', '/api/admin/requests?count=1')).body.open, 1);
 

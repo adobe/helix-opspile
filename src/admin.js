@@ -1323,6 +1323,13 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
   });
 }
 
+/** Whether customer slug `slug` is someone's already: an org, a merged one, or a rule's. */
+async function orgTaken(env, slug) {
+  return Boolean(await env.DB.prepare(`SELECT 1 FROM orgs WHERE slug = ?1
+    UNION ALL SELECT 1 FROM org_merges WHERE slug = ?1
+    UNION ALL SELECT 1 FROM rules WHERE target = 'org' AND value = ?1 LIMIT 1`).bind(slug).first());
+}
+
 /** Names a new organization's channel is tried by when the first is another's on the host. */
 const AUTO_NAMES = 5;
 
@@ -1352,10 +1359,13 @@ export async function autoApproveIntegration(env, id) {
   // A reservation resumed keeps its route; a new one is the product's team and the suggestion.
   const route = m && m.route;
   const toTeam = (route && route.team) || r.suggest.team;
-  const toOrg = (route && route.org) || r.suggest.org;
-  if (!toTeam || !toOrg) {
+  // The customer: the route's, else the one the inbox knows by the verified mail domain. Never
+  // one known only by the organization's name, which is free text: a different company would
+  // get that customer's knowledge base and memory. Else a slug of its own.
+  const known = (route && route.org) || (r.suggest.byDomain ? r.suggest.org : null);
+  if (!toTeam || !(known || r.suggest.fresh)) {
     console.log(JSON.stringify({
-      route: 'admin', integration: 'not auto-approved', id: r.id, why: 'no team',
+      route: 'admin', integration: 'not auto-approved', id: r.id, why: toTeam ? 'no customer' : 'no team',
     }));
     return null;
   }
@@ -1363,18 +1373,40 @@ export async function autoApproveIntegration(env, id) {
     id: r.hostAuto.by, email: r.hostAuto.by, name: 'auto-approved', teams: [{ slug: ADMIN_TEAM, role: 'member' }],
   };
   const base = (m && m.name) || r.suggest.name;
+  const nth = (s, i, n) => (i === 1 ? s : `${s.slice(0, n)}-${i}`);
+  // A reservation resumed without its customer filed: the customer that goes with its name, if
+  // still nobody's; else the admin team decides.
+  const names = Array.from({ length: AUTO_NAMES }, (_, k) => k + 1);
+  const resumed = m && !known ? names.find((i) => nth(r.suggest.name, i, 77) === m.name) : null;
+  if (m && !known && !resumed) {
+    return null;
+  }
   let res = null;
-  for (let i = 1; i <= AUTO_NAMES; i += 1) {
-    const name = i === 1 ? base : `${base.slice(0, 77)}-${i}`;
+  for (const i of resumed ? [resumed] : names) {
+    const customer = known || nth(r.suggest.fresh, i, 60);
+    // eslint-disable-next-line no-await-in-loop
+    if (!known && await orgTaken(env, customer)) {
+      // eslint-disable-next-line no-continue
+      continue;
+    }
     // eslint-disable-next-line no-await-in-loop
     res = await approveIntegration(env, me, {
-      id: r.id, team: toTeam, org: toOrg, name, person: r.suggest.person,
+      id: r.id,
+      team: toTeam,
+      org: customer,
+      name: resumed ? base : nth(base, i, 77),
+      person: r.suggest.person,
     }, { auto: true });
     // eslint-disable-next-line no-await-in-loop
     const why = res.status === 409 ? (await res.clone().json().catch(() => ({}))).error : null;
     if (!why || !/has a channel for customer/.test(why)) {
       break;
     }
+  }
+  if (!res) {
+    console.log(JSON.stringify({
+      route: 'admin', integration: 'not auto-approved', id: r.id, why: 'customer taken',
+    }));
   }
   return res;
 }
