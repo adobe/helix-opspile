@@ -1115,11 +1115,12 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     source: row.source, tenant: row.tenant, threads: group.map((m) => m.thread),
   }, bodies);
   const [cards, named, channels, links, channelLinked, stacks, joined] = await Promise.all([
+    // A staff viewer's cards have the full mail address (src/profiles.js), the list's do not.
     Promise.all([linksP, mentionedP]).then(([linked, { keys: mentionKeys }]) => profiles(env, [
       ...messages.map((m) => m.authorKey),
       ...linked.map((l) => l.authorKey),
       ...Object.values(mentionKeys),
-    ])),
+    ], null, { emails: Boolean(me.staff) })),
     mentionedP,
     // The channels the messages name (`#name`, `#C…`): their names, and where they are.
     channelRefs(env, row, [...bodies, row.title, anchorLabel && anchorLabel.title,

@@ -11,6 +11,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { inbox } from '../src/api.js';
 import {
@@ -102,6 +103,23 @@ describe('profiles', () => {
     assert.equal(cards['slack:E1:B1'].relation, 'bot');
     assert.ok(!JSON.stringify(cards).includes('@'));
     assert.deepEqual(await profiles({ ...env, DB }, []), {});
+  });
+
+  it('has a person\'s full mail address only when asked, as /api/thread asks for staff', async () => {
+    const DB = fresh();
+    const keys = ['slack:E1:U1', 'slack:E1:U2', 'teams:T1:g-3', 'slack:E1:B1'];
+    const cards = await profiles({ ...env, DB }, keys, null, { emails: true });
+    assert.equal(cards['slack:E1:U1'].email, 'a@staff.example');
+    assert.equal(cards['slack:E1:U2'].email, 'pat@agency.example');
+    assert.equal(cards['teams:T1:g-3'].email, 'cy@acme.example');
+    assert.equal(cards['teams:T1:g-3'].domain, 'acme.example');
+    // A bot has none, and without `emails` nobody has one.
+    assert.ok(!('email' in cards['slack:E1:B1']));
+    assert.ok(!JSON.stringify(await profiles({ ...env, DB }, keys)).includes('@'));
+    // The thread asks for them for a staff viewer only; the inbox list never does.
+    const api = readFileSync(new URL('../src/api.js', import.meta.url), 'utf8');
+    assert.match(api, /\.\.\.Object\.values\(mentionKeys\),\n {4}\], null, \{ emails: Boolean\(me\.staff\) \}\)\),/);
+    assert.equal(api.match(/emails: /g).length, 1);
   });
 
   it('comes with the inbox, keyed from the avatar stack', async () => {

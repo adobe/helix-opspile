@@ -4771,7 +4771,10 @@ domain, ops teams, the channel's org, and above all who they are to us:
 - **Bot**.
 
 The cards travel with the inbox and thread payloads (`profiles`, keyed by
-`messages.author_key`), so a hover costs no request, and emails stay on the server.
+`messages.author_key`), so a hover costs no request. The list's cards have the mail domain
+only; a thread's (`/api/thread`), for a staff viewer, a person's full mail address too (`email`),
+shown on the card with a copy button (handy when a customer asks for access to a site). A card
+keeps the address it learnt when the list draws it again.
 
 **Partner domains.** Which mail domains are a partner's is one list, `partnerDomains` in
 src/partners.js, that everything which tells people apart asks (the cards, mentions, a customer's
