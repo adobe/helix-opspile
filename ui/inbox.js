@@ -279,7 +279,8 @@ function avatar(name, url, cls = '', { key = null, tab = false } = {}) {
 // Cards come with the inbox and thread payloads (`profiles`, keyed by platform account), so
 // hovering costs no request. People without one (no account in D1) get a card from what the
 // message says about them. A thread's cards have a person's full mail address for staff
-// (`email`, src/profiles.js), the list's only the domain: a card keeps the address it learnt.
+// (`email`, src/profiles.js: their person's, else the account's), the list's only the domain: a
+// card keeps the address it learnt.
 function mergeProfiles(cards) {
   for (const [k, v] of Object.entries(cards || {})) {
     const was = state.profiles.get(k);
@@ -420,7 +421,8 @@ function cardHtml(p, ctx, found, key = null) {
   const where = PLATFORM[p.platform] ? `${PLATFORM[p.platform]} account` : '';
   const rows = [];
   const ico = (d) => favImg(d);
-  if (p.email) rows.push(['Mail', `${ico(p.domain)}<a href="mailto:${esc(p.email)}">${esc(p.email)}</a><button type="button" class="pc-copy" data-copy-mail="${esc(p.email)}" title="Copy the mail address">Copy</button>`]);
+  // The address may be the person's, at another domain than the account's (src/profiles.js).
+  if (p.email) rows.push(['Mail', `${ico(p.email.split('@').pop().toLowerCase())}<a href="mailto:${esc(p.email)}">${esc(p.email)}</a><button type="button" class="pc-copy" data-copy-mail="${esc(p.email)}" title="Copy the mail address">Copy</button>`]);
   else if (p.domain) rows.push(['Mail', `${ico(p.domain)}${esc(p.domain)}`]);
   if (person?.teams.length) {
     const team = (t) => `<a href="/inbox/admin?${new URLSearchParams({ tab: 'teams', team: t.slug })}" title="Open in Teams">${esc(t.name)}</a>${t.role === 'manager' ? ' <span class="tag">Manager</span>' : ''}`;
