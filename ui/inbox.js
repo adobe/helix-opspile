@@ -384,6 +384,44 @@ function cardPerson(person) {
  */
 const CARD_WAIT = '<div class="ps-part ps-wait" aria-hidden="true"><span class="ps-w-act"></span><span></span><span></span></div>';
 
+/** What the card's button that copies a mail address says. */
+const COPY_MAIL = 'Copy the mail address';
+/**
+ * The card's mail, with its domain's icon: for Adobe's people the whole address, which only they
+ * get (`email`, src/profiles.js), as a link that writes to it and a button that copies it
+ * (copyMail); for anyone else the mail domain.
+ */
+function cardMail(p) {
+  const at = typeof p.email === 'string' ? p.email.lastIndexOf('@') : -1;
+  const email = at > 0 ? p.email : null;
+  const domain = email ? email.slice(at + 1).toLowerCase() : p.domain;
+  if (!domain) return '';
+  if (!email) return `${favImg(domain)}${esc(domain)}`;
+  const href = `mailto:${email.split('@').map(encodeURIComponent).join('@')}`;
+  return `${favImg(domain)}<a class="mail" href="${esc(href)}" title="Write to ${esc(email)}">${esc(email)}</a><button type="button" class="copy-mail" data-copy-mail="${esc(email)}" aria-label="${COPY_MAIL}" title="${COPY_MAIL}">${wf('copy')}</button>`;
+}
+/**
+ * Copies the card's mail address (button `button`, `data-copy-mail`), and says so on the button for
+ * a moment (`.done`: its icon a checkmark); so too when the browser refuses.
+ */
+async function copyMail(button) {
+  let said = 'Copied';
+  try {
+    await navigator.clipboard.writeText(button.dataset.copyMail);
+  } catch {
+    said = 'The browser did not let the page write to the clipboard';
+  }
+  button.classList.toggle('done', said === 'Copied');
+  button.setAttribute('aria-label', said);
+  button.title = said;
+  clearTimeout(button.saidTimer);
+  button.saidTimer = setTimeout(() => {
+    button.classList.remove('done');
+    button.setAttribute('aria-label', COPY_MAIL);
+    button.title = COPY_MAIL;
+  }, 1500);
+}
+
 function cardHtml(p, ctx, found, key = null) {
   // An Adobe person as their team's overview shows them: the best of their accounts' name,
   // picture and title, their teams with their role, once the knowledge bases' answer is here.
@@ -398,7 +436,8 @@ function cardHtml(p, ctx, found, key = null) {
   const where = PLATFORM[p.platform] ? `${PLATFORM[p.platform]} account` : '';
   const rows = [];
   const ico = (d) => favImg(d);
-  if (p.domain) rows.push(['Mail', `${ico(p.domain)}${esc(p.domain)}`]);
+  const mail = cardMail(p);
+  if (mail) rows.push(['Mail', mail]);
   if (person?.teams.length) {
     const team = (t) => `<a href="/inbox/admin?${new URLSearchParams({ tab: 'teams', team: t.slug })}" title="Open in Teams">${esc(t.name)}</a>${t.role === 'manager' ? ' <span class="tag">Manager</span>' : ''}`;
     rows.push(['Ops teams', `<span class="teams">${person.teams.map(team).join(', ')}</span>`]);
@@ -733,6 +772,12 @@ function wireCards() {
       e.preventDefault();
       const ctx = cardContext(card.target);
       askAbout(ctx.thread, state.profiles.get(card.target.dataset.p)?.name);
+      return;
+    }
+    const copy = e.target.closest('#pcard [data-copy-mail]');
+    if (copy) {
+      e.preventDefault();
+      copyMail(copy);
       return;
     }
     const only = e.target.closest('#pcard [data-org-only]');

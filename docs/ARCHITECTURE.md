@@ -4757,7 +4757,8 @@ on any of them leaves the person out.
 **Profile cards.** Hovering over (focusing, or tapping) a name or avatar in the inbox shows
 what opspile knows about the person: name, picture, platform account, job title and company
 (Slack profile title, Graph `jobTitle` and `companyName`, cached with the identity), mail
-domain, ops teams, the channel's org, and above all who they are to us:
+domain (and to an internal viewer the whole mail address, below), ops teams, the channel's org, and
+above all who they are to us:
 
 - **Adobe**: staff (a person marked staff, or a mail domain in `STAFF_DOMAINS`); a bot an
   admin said is Adobe's is staff too, but its card still says **Bot**;
@@ -4771,7 +4772,12 @@ domain, ops teams, the channel's org, and above all who they are to us:
 - **Bot**.
 
 The cards travel with the inbox and thread payloads (`profiles`, keyed by
-`messages.author_key`), so a hover costs no request, and emails stay on the server.
+`messages.author_key`), so a hover costs no request. A card has the mail domain; for an internal
+viewer (src/shares.js `isInternal`: on an ops team, or Adobe's staff) it has the whole mail
+address too (`email`: the person's, else the account's), which the card shows as a `mailto:`
+link with a button that copies it, as staff need it to give someone access to a site. Anyone else
+signed in to the inbox gets no address, and nothing outside it gets one from the cards: the
+portal is another Worker, and the thread agents and the MCP tools return no card.
 
 **Partner domains.** Which mail domains are a partner's is one list, `partnerDomains` in
 src/partners.js, that everything which tells people apart asks (the cards, mentions, a customer's

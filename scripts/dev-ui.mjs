@@ -680,9 +680,13 @@ function faceOf(p) {
   return FACE.replace(encodeURIComponent('#35577d'), encodeURIComponent(shirt));
 }
 
-/** Profile cards for these identity keys, as src/profiles.js builds them from D1. */
+/**
+ * Profile cards for these identity keys, as src/profiles.js builds them from D1: with the full
+ * mail address for an internal viewer (`isInternal`), as src/api.js asks them.
+ */
 function profiles(keys) {
   const out = {};
+  const mail = isInternal(adminApi.env, store.me);
   for (const k of new Set(keys.filter(Boolean))) {
     const [source, , who] = k.split(':');
     const p = [...store.people.values()].find((x) => x.key === who);
@@ -704,6 +708,7 @@ function profiles(keys) {
       partner: partner ? partner.name : null,
       customer,
       teams: store.teams.filter((t) => t.members.includes(p.id)).map((t) => t.name),
+      ...(mail ? { email: p.email || null } : {}),
     } : {
       name: 'Alertmanager', avatar: null, platform: source, kind: 'bot', relation: 'bot', teams: [],
     };

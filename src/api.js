@@ -188,7 +188,8 @@ export function accountAuthor(env, author, account) {
 /**
  * People in each thread, in order of first post (up to five), and the mail domains of those not
  * at Adobe, the most common first (`domains`), whose first that is no partner's of the thread's
- * customer is its customer's mail domain (`threadPeople`). Emails stay on the server.
+ * customer is its customer's mail domain (`threadPeople`). No mail address goes out with them:
+ * only the profile cards have one, for an internal viewer (src/profiles.js `profiles`).
  */
 async function participants(env, keys) {
   const { results } = await env.DB.prepare(`SELECT m.thread, m.author, MAX(m.staff) AS staff,
@@ -749,15 +750,17 @@ export async function inbox(env, me, team, {
     },
   ]));
   // The viewer's teams.
-  // Adobe, partner or customer (the UI tells vendors by their org); emails stay here.
+  // `people` below: Adobe, partner or customer (the UI tells vendors by their org), and no mail
+  // address; only the profile cards have one, for an internal viewer.
   const myTeams = {};
   for (const r of teamRows || []) {
     myTeams[r.team] = myTeams[r.team] || { name: r.name, members: [] };
     myTeams[r.team].members.push(r.person);
   }
-  // Profile cards of everyone in the avatar stacks, once per person.
+  // Profile cards of everyone in the avatar stacks, once per person; with their mail addresses
+  // for an internal viewer only (`internal`), who may need one to give someone access to a site.
   const cards = await profiles(env, [...people.values()]
-    .flatMap((t) => t.participants.map((p) => p.key)), partners);
+    .flatMap((t) => t.participants.map((p) => p.key)), partners, { email: internal(env, me) });
   const states = readState(threads, marks || [], mentions || [], me.id, yours, own);
   const linkedBy = await linkedP;
   const botBy = await botRepliesP;
@@ -1119,7 +1122,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
       ...messages.map((m) => m.authorKey),
       ...linked.map((l) => l.authorKey),
       ...Object.values(mentionKeys),
-    ])),
+    ], null, { email: internal(env, me) })),
     mentionedP,
     // The channels the messages name (`#name`, `#C…`): their names, and where they are.
     channelRefs(env, row, [...bodies, row.title, anchorLabel && anchorLabel.title,

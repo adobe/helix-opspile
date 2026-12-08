@@ -12,12 +12,15 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { inbox } from '../src/api.js';
+import { api, inbox } from '../src/api.js';
+import { render } from '../src/channels.js';
+import { TOOLS } from '../src/mcp-tools.js';
 import {
   mentionCandidates, mentionKinds, mentionedPeople, partnerOf, profiles, relationOf,
 } from '../src/profiles.js';
 import { indexMessage } from '../src/threads.js';
 import { d1 } from './d1.js';
+import { fakeBucket } from './fakes.js';
 
 // Made-up people, domains and ids.
 const env = { STAFF_DOMAINS: 'staff.example' };
@@ -174,5 +177,150 @@ describe('profiles', () => {
     }
     // Neither an email nor markdown around a name is part of it.
     assert.ok(!names.some((n) => /[*[\]]|\)\)|@/.test(n)), names.join(' | '));
+  });
+});
+
+describe('mail addresses on the cards', () => {
+  // Ada is on a team; Vi signed in from a sign-in domain that is not Adobe's, on no team, and
+  // posted in the channel, so the thread is in her personal view.
+  const ADA = {
+    id: 1, email: 'a@staff.example', name: 'Ada', staff: 1, teams: [{ slug: 'helix' }],
+  };
+  const VI = {
+    id: 2, email: 'vi@guest.example', name: 'Vi', teams: [],
+  };
+  const OPEN = { ...env, SIGNIN_DOMAINS: 'staff.example,guest.example' };
+  const ADDRESSES = ['a@staff.example', 'pat@agency.example', 'cy@acme.example', 'vi@guest.example'];
+  const KEYS = ['slack:E1:U1', 'slack:E1:U2', 'slack:E1:U3', 'slack:E1:U4', 'slack:E1:B1'];
+
+  async function fresh() {
+    const DB = d1({
+      teams: [{ slug: 'helix', name: 'Helix' }],
+      people: [
+        {
+          id: 1, email: 'a@staff.example', name: 'Ada', staff: 1, teams: ['helix'],
+        },
+        { id: 2, email: 'vi@guest.example', name: 'Vi' },
+        { id: 3, email: 'cy@acme.example', name: 'Cy' },
+      ],
+    });
+    // Cy's account has an older address than Cy: the card has the person's.
+    DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, email, person,
+        fetched_at, avatar) VALUES
+      ('slack', 'E1', 'U1', 'person', 'ada', 'a@staff.example', 1, '2026-10-21', ''),
+      ('slack', 'E1', 'U2', 'person', 'Pat', 'pat@agency.example', NULL, '2026-10-21', ''),
+      ('slack', 'E1', 'U3', 'person', 'Cy', 'cy.old@acme.example', 3, '2026-10-21', ''),
+      ('slack', 'E1', 'U4', 'person', 'Vi', NULL, 2, '2026-10-21', ''),
+      ('slack', 'E1', 'B1', 'bot', 'Alerts', NULL, NULL, '2026-10-21', '')`);
+    const CHANNELS = fakeBucket();
+    const posts = [['U2', 'Pat', null], ['U1', 'Ada', 1], ['U3', 'Cy', 3], ['U4', 'Vi', 2],
+      ['B1', 'Alerts', null]];
+    for (const [i, [user, author, person]] of posts.entries()) {
+      const at = `2026-10-21T10:0${i}:00Z`;
+      // eslint-disable-next-line no-await-in-loop
+      await indexMessage(DB, {
+        source: 'slack',
+        tenant: 'E1',
+        channelId: 'C1',
+        org: 'acme',
+        team: 'helix',
+        kind: 'channel',
+        counted: true,
+        path: 't1/',
+        rootId: '1',
+        id: String(i + 1),
+        thread: 't1',
+        at,
+        title: 'one',
+        authorKey: `slack:E1:${user}`,
+        author,
+        person,
+        staff: person === 1,
+      });
+      // eslint-disable-next-line no-await-in-loop
+      await CHANNELS.put(`t1/${i + 1}.md`, render({
+        source: 'slack', thread: 't1', id: String(i + 1), at, author: { kind: 'person', name: author },
+      }, `message ${i + 1}`));
+    }
+    return { ...OPEN, DB, CHANNELS };
+  }
+  const call = async (e, me, path) => {
+    const url = new URL(`https://opspile.test${path}`);
+    const res = await api(new Request(url), e, url, { viewer: me });
+    return { status: res.status, body: await res.json() };
+  };
+  const emails = (cards) => Object.fromEntries(Object.entries(cards).map(([k, c]) => [k, c.email]));
+
+  it('has the person\'s address, else the account\'s, only when asked', async () => {
+    const e = await fresh();
+    const cards = await profiles(e, KEYS, null, { email: true });
+    assert.deepEqual(emails(cards), {
+      'slack:E1:U1': 'a@staff.example',
+      'slack:E1:U2': 'pat@agency.example',
+      'slack:E1:U3': 'cy@acme.example',
+      'slack:E1:U4': 'vi@guest.example',
+      'slack:E1:B1': null,
+    });
+    // The domain stays the account's, as the relation does.
+    assert.equal(cards['slack:E1:U3'].domain, 'acme.example');
+    const without = await profiles(e, KEYS);
+    assert.ok(Object.values(without).every((c) => !('email' in c)));
+    assert.ok(!JSON.stringify(without).includes('@'));
+  });
+
+  it('comes with the inbox and the thread to an internal user', async () => {
+    const e = await fresh();
+    const listed = await call(e, ADA, '/api/inbox?team=helix');
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.profiles['slack:E1:U2'].email, 'pat@agency.example');
+    assert.equal(listed.body.profiles['slack:E1:U3'].email, 'cy@acme.example');
+    const opened = await call(e, ADA, '/api/thread?thread=t1');
+    assert.equal(opened.status, 200);
+    assert.deepEqual(emails(opened.body.profiles), {
+      'slack:E1:U1': 'a@staff.example',
+      'slack:E1:U2': 'pat@agency.example',
+      'slack:E1:U3': 'cy@acme.example',
+      'slack:E1:U4': 'vi@guest.example',
+      'slack:E1:B1': null,
+    });
+    // Staff on no team are internal too.
+    const solo = { ...ADA, teams: [] };
+    const personal = await call(e, solo, '/api/inbox?view=personal');
+    assert.equal(personal.body.profiles['slack:E1:U2'].email, 'pat@agency.example');
+  });
+
+  it('never comes to someone who is not internal', async () => {
+    const e = await fresh();
+    const listed = await call(e, VI, '/api/inbox?view=personal');
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.body.threads.map((t) => t.thread), ['t1']);
+    assert.ok(Object.keys(listed.body.profiles).length > 0);
+    const opened = await call(e, VI, '/api/thread?thread=t1');
+    assert.equal(opened.status, 200);
+    assert.ok(Object.keys(opened.body.profiles).length > 0);
+    const searched = await call(e, VI, '/api/search?view=personal&in=org:acme&q=acme');
+    assert.ok(Object.keys(searched.body.profiles).length > 0);
+    for (const { body } of [listed, opened, searched]) {
+      for (const card of Object.values(body.profiles)) {
+        assert.ok(!('email' in card), JSON.stringify(card));
+      }
+      const said = JSON.stringify(body.profiles);
+      for (const address of ADDRESSES) {
+        assert.ok(!said.includes(address), address);
+      }
+    }
+  });
+
+  it('is in nothing the MCP tools return', async () => {
+    const e = await fresh();
+    const tool = (name) => TOOLS.find((t) => t.name === name);
+    const listed = await tool('list_threads').run(e, ADA, {});
+    const opened = await tool('get_thread').run(e, ADA, { thread: 't1' });
+    assert.ok(opened.data, JSON.stringify(opened));
+    const said = JSON.stringify([listed, opened]);
+    assert.doesNotMatch(said, /"profiles"|"email"/);
+    for (const address of ADDRESSES) {
+      assert.ok(!said.includes(address), address);
+    }
   });
 });
