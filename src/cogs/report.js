@@ -368,10 +368,10 @@ const noDrafts = () => ({
 /**
  * The drafts of the experiments measured by them (`measure: 'drafts'` or `'replies'`), by arm:
  * the agents' drafts started in the period, by the arm their thread is pinned to (`agent_arms`,
- * for a pinned experiment; else by its thread's arm, or its customer's for one by customer,
- * started in the window), and what became of them, whenever it did (a draft sent after the
- * period still counts); the agents' own posts by when they were posted. Of what `pick` selects
- * (customer and team). `{ [experiment]: { [arm]: counts } }`.
+ * for a pinned experiment, until it was `released`; else by its thread's arm, or its customer's
+ * for one by customer, started in the window), and what became of them, whenever it did (a draft
+ * sent after the period still counts); the agents' own posts by when they were posted. Of what
+ * `pick` selects (customer and team). `{ [experiment]: { [arm]: counts } }`.
  */
 export async function experimentDrafts(env, { from, to }, pick = () => true) {
   const out = {};
@@ -380,7 +380,8 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
   for (const x of EXPERIMENTS.filter((e) => BY_DRAFTS.has(e.measure))) {
     const iso = (t) => new Date(Date.parse(t)).toISOString();
     const since = x.pinned || iso(x.from) < start ? start : iso(x.from);
-    const until = x.pinned || iso(x.until) > end ? end : iso(x.until);
+    const last = x.pinned ? x.released : x.until;
+    const until = !last || iso(last) > end ? end : iso(last);
     if (since >= until) {
       // eslint-disable-next-line no-continue
       continue;

@@ -3252,23 +3252,48 @@ and 2026-12-01 (nothing delivered or metered yet) is pinned to its thread's arm 
 (`src/agent/arms.js`: kept in its storage, `arm:model`, and in D1, `agent_arms`), half on
 Sonnet 5.5 at AGENT_MODEL's inference profile (`global.` for `global.`, `us.` for `us.`), where
 AGENT_MODEL is an Opus model; threads that started before, or start after, stay on AGENT_MODEL.
-The pin is read before the agent's first request, so there is no switch at midnight, and the
-Sonnet threads stay on Sonnet after the window. The session keeps AGENT_MODEL; the request
+The pin is read before the agent's first request, so there was no switch at midnight, and the
+Sonnet threads stayed on Sonnet after the window, until the pins were released (`released`,
+below). The session keeps AGENT_MODEL; the request
 asks the arm's model as itself (its prices and limits), and pi-ai drops the other model's
-thinking from the history, which Bedrock would refuse. A model the account cannot use (a 403, a
+thinking from the history (below, "Changing AGENT_MODEL"). A model the account cannot use (a 403, a
 404, a 400 about the model) falls back to AGENT_MODEL for ten minutes, logged
 (`experiment: 'model unusable'`), and shows on the dashboard as the arm's second model. Outside
 the windows every thread is on `long` and AGENT_MODEL. What an agent in an arm uses is counted
 for COGS with the arm in the detail (below). Sonnet won (cost per accepted draft −55%, the
 acceptance the same), and AGENT_MODEL became Sonnet on 2026-12-01.
 
-**Changing AGENT_MODEL.** A session keeps the model it was started with: new threads get the new
-AGENT_MODEL, and the threads started before go on with theirs, so no thread changes model. For
-that the provider offers every Claude model pi-ai knows at AGENT_MODEL's inference profile
+**Opus again.** AGENT_MODEL went back to Opus 5.5 with the deploy after 2026-12-07, and the model
+experiment was released on 2026-12-08 (`released` in `src/experiments.js`): since then no arm
+changes a thread's model or tags its use, and every agent, the Sonnet threads included, runs Opus.
+The experiment's measure was too narrow: its cost per accepted draft was one team's, as the others
+send almost none of the agents' drafts (3 of 217 in three other teams), and about 80% of those
+drafts are withdrawn by the agent itself. What the agents do there is learn and tell, and at that
+Sonnet does much less with the same prompt (the traces in the memory, 2026-11-16 to 12-07): it
+reads the knowledge bases in 25–27% of its assigned turns against 64–80% for Opus (12–13% against
+53–55% of the turns on new messages), writes them in 2–13% against 33–53%, and calls code mode in
+5% of its tool calls against 41%, so the MCP servers, which only code mode reaches, were as good as
+off for it. A week's knowledge-base writes per turn fell from 0.97 to 0.14 as Sonnet took over.
+Opus costs twice as much per token, and the experiment found it 2.2 times as much per accepted
+draft; the experiments running beside the switch compare their arms at one model, from it on.
+
+**Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
+session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):
+the session still names its first model, which pi resolves before each request, and the provider
+sends the request to AGENT_MODEL instead (`armApi`), as itself (its prices and limits). pi-ai drops
+the other model's thinking from the history (Anthropic's API would drop it too: a model cannot read
+another's signed thinking), keeps its text and tool calls, and asks for adaptive thinking, which
+needs no thinking block before a tool call, so a switch half way through a tool round works; the
+first request after it writes the whole prompt to the cache again, as one after an idle hour does.
+Where AGENT_MODEL cannot be used (a 403, a 404, a 400 about the model), the request goes to the
+session's model for ten minutes, logged (`experiment: 'model unusable'`), and the thread's status
+and its tools' use name that model meanwhile (`threadModel`). So that the sessions' models
+resolve, the provider offers every Claude model pi-ai knows at AGENT_MODEL's inference profile
 (`offeredModels`, `src/agent/model.js`), not only AGENT_MODEL; a session naming a model it does not
-offer fails every request (no model). A change of inference profile (`us.` to `global.`) leaves
-the older sessions without their model. A thread pinned to an arm keeps the arm's model whatever
-AGENT_MODEL is later, and its tokens keep the arm's tag.
+offer fails every request (no model), so a change of inference profile (`us.` to `global.`) leaves
+the older sessions without theirs. Before Opus came back, a session went on with the model it was
+started with instead, so that no thread changed model: the threads started on Sonnet after
+2026-12-01, and the experiment's Sonnet arm, are the ones that changed model then.
 
 **Compaction.** pi compacts a transcript on its own only near the model's context window, which
 pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole history, and every turn
@@ -3933,9 +3958,11 @@ one. It hears it 30 seconds later, after the inbox's Undo has run out, and not a
 draft came back (the same text saved again by a person; src/agent/discard.js). Drafts a person saved last, drafts a reply used up, and drafts the agent discarded itself are not told.
 
 **The model.** Claude Opus 5.5 on Amazon Bedrock (the inference profile
-`us.anthropic.claude-opus-5-5` in `us-east-2`), through Cloudflare AI Gateway: Bedrock's
-`bedrock-runtime` endpoint speaks the Anthropic Messages API at `/anthropic`, AI Gateway
-passes it through, and the Bedrock API key goes in `Authorization: Bearer`. (`bedrock-mantle`
+`us.anthropic.claude-opus-5-5` in `us-east-2`; Sonnet 5.5, `us.anthropic.claude-sonnet-5-5`, for
+the threads started from 2026-12-01 until Opus came back, "Opus again" above), through
+Cloudflare AI Gateway: Bedrock's `bedrock-runtime` endpoint speaks the Anthropic Messages API at
+`/anthropic`, AI Gateway passes it through, and the Bedrock API key goes in
+`Authorization: Bearer`. (`bedrock-mantle`
 speaks it too, but serves only older Claude models in that region.) The gateway meters every
 request but keeps **no logs**: prompts carry customer messages, so request logging is off
 (turn it off on any new gateway too).
@@ -4696,7 +4723,8 @@ compares the arms however the threads fell between them. The model experiment by
 Bedrock cost per accepted draft: the agents' drafts are counted by the arm their thread is
 pinned to (`agent_arms`), those started in the period, with what became of them whenever it did,
 so a draft written by Sonnet and sent the day after the period still counts for Sonnet; a pinned
-thread's tokens carry its arm whenever they are used. The cost is
+thread's tokens carry its arm whenever they are used, until the experiment is released
+(`released`), after which neither its drafts nor its tokens count for an arm. The cost is
 all of the arm's model use, drafts or not, so a model that drafts less or worse pays for it. With
 a few dozen accepted drafts a week, each arm's count carries its 95% interval (`margin`,
 1.96/√n). The playbooks experiment by the arm's Bedrock cost per reply (`perReply`: per accepted

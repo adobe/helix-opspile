@@ -1146,11 +1146,13 @@ in the wrong arm. The tokens metered first after the window opens or closes may 
 just before it, counted with the arm of the moment. That is the cache experiment's.
 
 **Model experiment pin.** undecided → pinned to an arm, or to none (`arm:model` in the agent's
-storage, `src/agent/arms.js`), for good. Decided once, when Pi first opens: an agent with nothing
-delivered or metered (`mark`, `cogs:usage`) inside the window gets its thread's arm, any other
-none. Kept in storage first, then written to D1 (`agent_arms`), then marked `recorded`: a failed
-write is tried again at the next open, and the pin is never decided twice, so a thread never
-changes model. A draft counts for the arm of its thread's pin.
+storage, `src/agent/arms.js`), for good, in effect until the experiment is released. Decided once,
+when Pi first opens: an agent with nothing delivered or metered (`mark`, `cogs:usage`) inside the
+window gets its thread's arm, any other none. Kept in storage first, then written to D1 (`agent_arms`), then marked `recorded`: a failed
+write is tried again at the next open, and the pin is never decided twice, so no thread changed
+model at the window's edges. A draft counts for the arm of its thread's pin. Since the experiment
+was released (`released`, 2026-12-08) a pin is still kept, but changes no model and tags nothing,
+and the drafts since count for no arm: every request asks AGENT_MODEL (`askedModel`).
 
 **Playbooks told.** not told → told at a version (`playbooks:told` in the agent's storage, by
 `<repo>:<path>`, the hash it was told; `src/agent/playbooks.js`, the playbooks experiment's `clef`
@@ -1178,10 +1180,12 @@ restart half way loses that stretch's compaction, until the next turn's end. The
 of the code before (no `due`) fire as one of these. Modelled in
 [IdleCompact](models/IdleCompact.tla).
 
-**Arm model unusable.** usable → unusable for ten minutes → usable (`unusable` in
-`src/agent/model.js`, per isolate). A request the arm's model refuses before any answer (`unusableModel`)
-goes to AGENT_MODEL instead, and the arm's model is not asked again until the time is up. Not
-stored, so a new isolate asks again; other failures are the request's, retried as any.
+**Asked model unusable.** usable → unusable for ten minutes → usable (`unusable` in
+`src/agent/model.js`, per isolate). A request the model asked instead of the session's (an arm's,
+or AGENT_MODEL for a session started on another model; `askedModel`) refuses before any answer
+(`unusableModel`) goes to the session's model instead, and the asked model is not asked again
+until the time is up; meanwhile `threadModel` names the session's. Not stored, so a new isolate
+asks again; other failures are the request's, retried as any.
 
 **MCP tool catalog.** unknown → checked → stale or error (`src/agent/mcp.js`). A failed check keeps
 the servers the agent had. A change of configuration, or an hour, asks again.

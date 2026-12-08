@@ -129,9 +129,12 @@ export function fittingApi(api) {
 export const unusableModel = (message) => /\b(?:403|404)\b|access ?denied|not (?:authorized|entitled|subscribed)|don'?t have access|(?:invalid|unknown|unsupported) model|model identifier|model (?:id )?(?:is )?not (?:found|supported|available)|marketplace/i
   .test(String(message?.errorMessage || ''));
 
-/** How long an arm's model that could not be used is not asked again, in this isolate. */
+/** How long a model that could not be used is not asked again, in this isolate. */
 const UNUSABLE_MS = 10 * 60 * 1000;
 const unusable = new Map();
+
+/** Whether the model `id` may be asked now: it was not found unusable in the last UNUSABLE_MS. */
+export const usable = (id, now = Date.now()) => !((unusable.get(id) || 0) > now);
 
 /**
  * `first()`'s stream, or `fallback()`'s when the first fails with `unusableModel` before any of
@@ -179,12 +182,13 @@ export function fallbackStream(first, fallback, onFallback = () => {}) {
 }
 
 /**
- * The API as the agent's experiment arms (src/experiments.js) have it at each request, since they
- * change while the agent runs: `retention()`, the prompt cache retention instead of the one the
- * request asks for (one that asks for none, a compaction's, keeps asking for none); `model()`, a
- * Bedrock model id to ask instead of the session's, or null. That model is asked as itself (its
- * prices and limits, and pi-ai drops the other model's thinking from the history), and a model
- * that cannot be used falls back to the session's (`fallbackStream`), for UNUSABLE_MS, logged.
+ * The API as the agent's experiment arms (src/experiments.js) and AGENT_MODEL have it at each
+ * request, since they change while the agent runs: `retention()`, the prompt cache retention
+ * instead of the one the request asks for (one that asks for none, a compaction's, keeps asking
+ * for none); `model()`, a Bedrock model id to ask instead of the session's, or null
+ * (src/agent/arms.js `askedModel`). That model is asked as itself (its prices and limits, and
+ * pi-ai drops the other model's thinking from the history), and a model that cannot be used falls
+ * back to the session's (`fallbackStream`), for UNUSABLE_MS, logged.
  */
 export function armApi(api, { env = {}, retention, model } = {}) {
   if (!retention && !model) {
@@ -195,7 +199,7 @@ export function armApi(api, { env = {}, retention, model } = {}) {
   const swap = (method) => (base, context, options) => {
     const opts = keep(options);
     const id = model ? model() : null;
-    if (!id || id === base.id || (unusable.get(id) || 0) > Date.now()) {
+    if (!id || id === base.id || !usable(id)) {
       return api[method](base, context, opts);
     }
     return fallbackStream(
@@ -218,9 +222,10 @@ export const resetUnusable = () => unusable.clear();
 /**
  * The models the provider offers: AGENT_MODEL, and every Claude model pi-ai knows at the same
  * inference profile (`us.anthropic.claude-opus-5-5` beside `us.anthropic.claude-sonnet-5-5`). A
- * session keeps the model it was started with, so the threads started before AGENT_MODEL changed
- * still name the old one and go on with it; a model the provider did not offer would fail every
- * request of theirs (no model).
+ * session names the model it was started with, so the threads started before AGENT_MODEL changed
+ * still name the old one: pi resolves it before every request, which `armApi` then sends to
+ * AGENT_MODEL, and it is what they fall back to when AGENT_MODEL cannot be used. A model the
+ * provider did not offer would fail every request of theirs (no model).
  */
 export function offeredModels(env) {
   if (!env.AGENT_MODEL) {
