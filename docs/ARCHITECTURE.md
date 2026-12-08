@@ -4682,9 +4682,19 @@ followed by another. Another posts a status line instead, which it changes every
 while it works ("I am checking Jira.") and pauses for longer now and then, until it deletes it and
 posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `changesSeen`) and
 600 characters or less (`STATUS_MAX`) counts no more than a placeholder, however long it stays
-unchanged. The answer is the bot's replies once they have not changed for ten seconds
-(`settle`); a short answer the tool saw change twice is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
-there is, or that the bot did not answer, and `read_bot_conversation` reads it later: without an
+unchanged. A slow bot posts its placeholder later than five seconds and may leave it for minutes:
+a reply that is short, not edited and in the words of a bot at work (one line that starts "I am
+reading…", "Let me check", "Looking into it", "One moment", ends in an ellipsis, or has an
+hourglass; `atWork`) is a placeholder too, the words only ever beside the other signs. A first
+reply that is alone, short and not edited, but in other words, may be a placeholder or a short
+answer: it counts once unchanged for thirty seconds (`TIMING.hold`), not ten, and the tool says it
+may be a placeholder still (`unsure`). The answer is the bot's replies once they have not changed
+for ten seconds (`settle`); a short answer the tool saw change twice, or one in a bot at work's
+words, is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300
+seconds, 200 by default) it returns what there is, or that the bot did not answer, and says so
+when that may be no answer yet (only a placeholder or status lines, `working`; `unsure`; or still
+being written, partial), telling the agent to read it again rather than draft from it;
+`read_bot_conversation` reads it later: without an
 argument its latest conversations, with one every message of it. What the bot or anyone else in
 the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
 screened again: its id has the edit's time), and the agent's own questions are shown as its own.
