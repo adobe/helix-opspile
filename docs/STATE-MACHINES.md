@@ -702,7 +702,12 @@ is rate limiting the inbox, and counts down to when to try again, its Try again 
 `{ text, from, base }`). Only a box that holds the draft unchanged follows it. A part of the
 draft taken in (Edit selection, Add selection to reply) is the draft diverged, cut down to that
 part: it names the version, so a reply with it uses the draft up, as a part sent from the line
-does.
+does. A box with text of its own (own, diverged) is kept in localStorage, per person and inbox
+entry (`opspile.composers.<person>`, `saveComposers`), a moment after each change and when the
+page is hidden or left, and put back by the next page (`restoreComposers`); a box that holds the
+draft unchanged or is empty leaves the store. A tab writes only the boxes it changed, and reads
+the store once, as it loads: the last tab to change a thread's box wins. Kept for a week; not
+while viewing as somebody else, nor the new thread's composer.
 
 **Draft line.** closed → open → closed (`draftOpen`, `ui/inbox.js`): **View draft**, a click, shows
 all of the draft on its line, rendered; a mouse resting on the line for `HOVER_DELAY_MS` opens it
