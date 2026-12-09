@@ -95,7 +95,9 @@ import {
 } from './d1session.js';
 import { batchedDatabase, overloaded } from './d1batch.js';
 import { statsFor } from './klickhaus.js';
-import { TECH_MIN, topicList, vocab } from './label.js';
+import {
+  saysNothing, TECH_MIN, topicList, vocab,
+} from './label.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
@@ -370,7 +372,10 @@ const max = (xs) => xs.filter(Boolean).sort().pop() || null;
  * Folds re-threaded threads into one entry per group (keyed by the group's first
  * thread). The entry keeps the first thread's title and link, the latest activity and
  * label of any member, the most pressing attention, and the list of members. A first thread
- * whose messages are all deleted has neither title nor link: the next member's stand in.
+ * whose messages are all deleted has neither title nor link: the next member's stand in. One
+ * that says nothing of its own ("@Ada ^", src/label.js `saysNothing`) has no title of its own
+ * (`titleThread`): a member's stands in, the latest's first, as in the group's own view
+ * (`thread`).
  */
 export function fold(threads) {
   const groups = new Map();
@@ -389,6 +394,11 @@ export function fold(threads) {
     const anchor = ms.find((m) => m.thread === k) || byRoot[0];
     const latest = latestMember(ms);
     const first = (f) => [anchor, ...byRoot].map((m) => m[f]).find(Boolean) ?? anchor[f];
+    // A first thread untitled whose first words say nothing: a member's title stands in.
+    const silent = Boolean(anchor.title) && !(anchor.label && anchor.label.title)
+      && saysNothing(anchor.title);
+    const titled = silent
+      ? [latest, ...byRoot].map((m) => m.label && m.label.title).find(Boolean) : null;
     const people = [];
     for (const m of byRoot) {
       for (const p of m.participants || []) {
@@ -400,7 +410,7 @@ export function fold(threads) {
     return {
       ...anchor,
       thread: k,
-      title: first('title'),
+      title: titled || first('title'),
       permalink: first('permalink'),
       last_at: max(ms.map((m) => m.last_at)),
       any_at: max(ms.map((m) => m.any_at)),

@@ -13,12 +13,16 @@
 /*
  * The viewer's standing with each customer of their personal view, for the order of its
  * customer column (ui/inbox.js `simpleCustomers`):
- * - regulars: where they send most of their messages. In production a person's messages fall on
- *   a few customers (most send four in five of theirs to one to three of the twenty or so they
- *   post to), so they are the fewest customers that have REGULAR_SHARE of the viewer's messages
- *   of the last REGULAR_DAYS, but no more than REGULAR_MOST of the customers they posted to, and
- *   none with less than REGULAR_LEAST of them (someone whose messages spread evenly over many
- *   customers has few regulars, or one);
+ * - involvement (`score`): how much they have posted there lately, counted in posting hours, not
+ *   messages: each UTC hour they posted in a customer's channels counts once, an afternoon of
+ *   thirty replies as much as one of three, and fades with a half-life of HALF_LIFE_DAYS over
+ *   REGULAR_DAYS (involvementOf);
+ * - regulars: the customers whose involvement reaches REGULAR_BAR, about three posting hours this
+ *   week or six a fortnight ago; for someone who posts little, REGULAR_LIGHT of their most involved
+ *   customer's will do, but never less than REGULAR_FLOOR (regularsOf). Fitted to a judgement of
+ *   the regulars of the ten people who use the inbox most (adobe/helix-opspile-feedback#10): a
+ *   customer you work in every day is one at once, a two-week lull in one you have worked in for
+ *   months keeps it, a burst of two months ago or a drive-by post does not;
  * - inactives: where the viewer has neither posted nor been mentioned in the last QUIET_DAYS;
  * - all others.
  * What the viewer took out of their regulars, or muted, starts afresh there (`setMark`).
@@ -26,73 +30,94 @@
 
 const DAY = 24 * 60 * 60 * 1000;
 export const REGULAR_DAYS = 90;
-export const REGULAR_SHARE = 0.8;
-export const REGULAR_MOST = 0.2;
-export const REGULAR_LEAST = 0.05;
+export const HALF_LIFE_DAYS = 14;
+export const REGULAR_BAR = 3;
+export const REGULAR_LIGHT = 0.4;
+export const REGULAR_FLOOR = 1.5;
 export const QUIET_DAYS = 14;
 
+/** A posting hour's start in epoch ms, from its `YYYY-MM-DDTHH` (an ISO time's first 13). */
+const hourAt = (hour) => Date.parse(`${String(hour).slice(0, 13)}:00:00Z`);
+
 /**
- * The regulars among `counts` (`[{ org, n }]`, the viewer's messages by customer): the fewest,
- * most posted to first, that together have REGULAR_SHARE of the messages: at most REGULAR_MOST
- * of the customers, and none with less than REGULAR_LEAST of the messages (the first always is
- * one). Ties go by slug. An array of org slugs.
+ * The involvement with each customer of `posted` (`[{ org, hour, w }]`: one row per customer and
+ * UTC hour the viewer posted in, `hour` its `YYYY-MM-DDTHH`, `w` what it weighs, 1 for an hour
+ * that counts, 0 for one that does not), as of `now` (epoch ms): the sum of the hours' weights,
+ * each halved every HALF_LIFE_DAYS of its age, over the last REGULAR_DAYS. A Map, org → score;
+ * a customer whose hours all weigh nothing is not in it.
  */
-export function regularsOf(counts) {
-  const rows = (counts || []).filter((r) => r.org && r.n > 0)
-    .sort((a, b) => b.n - a.n || String(a.org).localeCompare(String(b.org)));
-  const total = rows.reduce((s, r) => s + r.n, 0);
-  if (!total) {
-    return [];
-  }
-  const most = Math.max(1, Math.floor(rows.length * REGULAR_MOST));
-  const out = [];
-  let sum = 0;
-  for (const r of rows) {
-    if (sum >= total * REGULAR_SHARE || out.length >= most || r.n < total * REGULAR_LEAST) {
-      break;
+export function involvementOf(posted, now = Date.now()) {
+  const out = new Map();
+  for (const r of posted || []) {
+    const age = now - hourAt(r.hour);
+    const w = Number(r.w ?? 1);
+    if (r.org && w > 0 && age >= -DAY && age <= REGULAR_DAYS * DAY) {
+      out.set(r.org, (out.get(r.org) || 0) + w * 0.5 ** (Math.max(0, age) / DAY / HALF_LIFE_DAYS));
     }
-    out.push(r.org);
-    sum += r.n;
   }
   return out;
 }
 
 /**
- * The standing, from `posted` (`[{ org, n, last }]`: the person's messages of the last
- * REGULAR_DAYS by customer, and when they sent the latest) and `named` (the orgs of the
- * mentions of them in the last QUIET_DAYS), as of `now` (epoch ms): `regular`, the org slugs of
- * their regulars (see regularsOf), and `active`, those they posted in or were mentioned in in
- * the last QUIET_DAYS. A customer in neither is inactive; a regular that is not active is too.
+ * The regulars among `scores` (a Map or an object, org → involvement, see involvementOf): those
+ * that reach REGULAR_BAR, or REGULAR_LIGHT of the highest if that is lower, but never below
+ * REGULAR_FLOOR. Org slugs, most involved first; ties go by slug.
+ */
+export function regularsOf(scores) {
+  const rows = [...(scores instanceof Map ? scores : Object.entries(scores || {}))]
+    .filter(([org, n]) => org && n > 0)
+    .sort(([a, x], [b, y]) => y - x || String(a).localeCompare(String(b)));
+  if (!rows.length) {
+    return [];
+  }
+  const bar = Math.max(REGULAR_FLOOR, Math.min(REGULAR_BAR, REGULAR_LIGHT * rows[0][1]));
+  return rows.filter(([, n]) => n >= bar).map(([org]) => org);
+}
+
+/**
+ * The standing, from `posted` (`[{ org, hour, n, w, seen }]`: the person's posting hours of the
+ * last REGULAR_DAYS by customer, see involvementOf; `seen` 0 for an hour before they muted the
+ * customer, which does not make it active) and `named` (the orgs of the mentions of them in the
+ * last QUIET_DAYS), as of `now` (epoch ms): `regular`, the org slugs of their regulars (see
+ * regularsOf), `active`, those they posted in or were mentioned in in the last QUIET_DAYS, and
+ * `score`, org → their involvement, to two places. A customer in neither is inactive; a regular
+ * that is not active is too.
  */
 export function standingOf(posted, named, now = Date.now()) {
-  const quiet = new Date(now - QUIET_DAYS * DAY).toISOString();
+  const quiet = now - QUIET_DAYS * DAY;
   const active = new Set((named || []).filter(Boolean));
   for (const r of posted || []) {
-    if (r.org && r.last >= quiet) {
+    if (r.org && (r.seen ?? 1) && hourAt(r.hour) + 60 * 60 * 1000 > quiet) {
       active.add(r.org);
     }
   }
-  return { regular: regularsOf(posted), active: [...active].sort() };
+  const scores = involvementOf(posted, now);
+  const score = Object.fromEntries([...scores]
+    .sort(([a], [b]) => String(a).localeCompare(String(b)))
+    .map(([org, n]) => [org, Math.round(n * 100) / 100]));
+  return { regular: regularsOf(scores), active: [...active].sort(), score };
 }
 
 /**
  * Person `person`'s standing with customers, as of `now` (epoch ms; see standingOf). Both by
  * index: the person's messages (messages_person, migration 0030) and mentions
- * (mentions_person, migration 0004). Their marks (customer_marks, migration 0099) keep what came
- * before them out: toward their regulars, no message before they took a customer out of them or
- * muted it; toward being active, no message or mention before they muted it.
+ * (mentions_person, migration 0004), the messages as one row per customer and UTC hour (`n`
+ * its messages; what they posted as the app is not theirs here). Their
+ * marks (customer_marks, migration 0099) keep what came before them out: toward their regulars,
+ * no message before they took a customer out of them or muted it; toward being active, no message
+ * or mention before they muted it.
  */
 export async function customerStanding(db, person, now = Date.now()) {
   const since = new Date(now - REGULAR_DAYS * DAY).toISOString();
   const quiet = new Date(now - QUIET_DAYS * DAY).toISOString();
   const [{ results: posted }, { results: named }] = await Promise.all([
-    db.prepare(`SELECT t.org,
-        SUM(m.at > COALESCE(u.unstarred_at, '') AND m.at > COALESCE(u.muted_at, '')) AS n,
-        MAX(CASE WHEN m.at > COALESCE(u.muted_at, '') THEN m.at END) AS last
+    db.prepare(`SELECT t.org, substr(m.at, 1, 13) AS hour, COUNT(*) AS n,
+        MAX(m.at > COALESCE(u.unstarred_at, '') AND m.at > COALESCE(u.muted_at, '')) AS w,
+        MAX(m.at > COALESCE(u.muted_at, '')) AS seen
       FROM messages m JOIN threads t ON t.thread = m.thread
         LEFT JOIN customer_marks u ON u.person = ?1 AND u.org = t.org
       WHERE m.person = ?1 AND m.deleted = 0 AND m.at >= ?2 AND t.org IS NOT NULL
-      GROUP BY t.org`).bind(person, since).all(),
+      GROUP BY t.org, hour`).bind(person, since).all(),
     db.prepare(`SELECT DISTINCT t.org FROM mentions n JOIN threads t ON t.thread = n.thread
         LEFT JOIN customer_marks u ON u.person = ?1 AND u.org = t.org
       WHERE n.person = ?1 AND n.at >= ?2 AND t.org IS NOT NULL

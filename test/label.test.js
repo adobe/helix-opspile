@@ -14,9 +14,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   askClef, clairicFacts, FIELDS, MAX_QUESTIONS, TOPIC_MIN, TOPICS,
-  garbled, isTitle, mangled, namedIn, QUESTIONS, questionsFor, stateOf, topicList, topicsOf,
-  VENDOR_QUESTIONS, writeTitle,
+  garbled, isTitle, mangled, namedIn, QUESTIONS, questionsFor, saysNothing, stateOf, TITLE_MIN,
+  TITLER, titleQuestion, titleThread, topicList, topicsOf, VENDOR_QUESTIONS, writeTitle,
 } from '../src/label.js';
+import { quiet } from './fakes.js';
 
 // Made-up thread and people only.
 describe('what the models read', () => {
@@ -102,6 +103,24 @@ describe('thread titles', () => {
     assert.match(system, /Edge Delivery Services/);
   });
 
+  it('tells the model to name only what the messages say, and gives it no topic to copy', async () => {
+    let system;
+    const env = {
+      AI: {
+        run: async (model, { messages }) => {
+          system = messages[0].content;
+          return { response: 'None' };
+        },
+      },
+    };
+    assert.equal(await writeTitle(env, 'state', false, { org: 'acme' }), null);
+    assert.match(system, /name no topic, product or failure that no message names/);
+    assert.match(system, /guess none from the channel's or the customer's name/);
+    assert.match(system, /reply None/);
+    // The example it had was copied into the titles of threads that said nothing of the kind.
+    assert.doesNotMatch(system, /Sidekick|SSO|Universal Editor|Akamai|login/i);
+  });
+
   it('asks again, once, when the model still names the customer or the product', async () => {
     const acme = { org: 'acme-corp' };
     assert.deepEqual(namedIn('Acme Corp EDS Caching and Publishing', acme), ['Acme Corp', 'EDS']);
@@ -150,6 +169,107 @@ describe('thread titles', () => {
     const none = ['Sidekick login on EDS fails', 'None'];
     const env2 = { AI: { run: async () => ({ response: none.shift() }) } };
     assert.equal(await writeTitle(env2, 'state', false, {}), 'Sidekick login on EDS fails');
+  });
+});
+
+describe('a message that says nothing of its own', () => {
+  it('is a mention and a caret, thanks, an emoji, a ping or a picture', () => {
+    for (const body of ['@Bo Berg ^', '@Lind, Ada ^^^', '+1', ':eyes:', '👍', 'Thanks @Bo Berg!',
+      'thank you!', 'bump', '?', 'any update?', 'Hi @Ada Lind :wave:', 'ok', 'done', 'same here',
+      'cc @Ada Lind @Bo Berg', '', 'Attachments:\n![screenshot.png](https://files.acme.example/screenshot.png)']) {
+      assert.equal(saysNothing(body), true, body);
+    }
+  });
+
+  it('is not a question, an answer, a link or a file', () => {
+    for (const body of ['@Ada Lind can you check the purge?', '@Bo Berg ^ the 404 is back',
+      'Thanks, I can see the channel now.', 'https://www.acme.example/products',
+      'Attachments:\n[error-log.txt](https://files.acme.example/error-log.txt)',
+      'Danke, jetzt klappt es', 'Wednesday 3pm works for us']) {
+      assert.equal(saysNothing(body), false, body);
+    }
+  });
+});
+
+describe('a thread\'s title, drafted and checked by Clef', () => {
+  const thread = {
+    thread: 'slack:E1:C1:1.1', source: 'slack', channel_name: 'acme-web', org: 'acme', root_at: '2026-10-21T10:00:00Z',
+  };
+  const by = (name, staff = false) => ({ kind: 'person', name, staff });
+  const message = (id, body, author) => ({
+    id, at: `2026-10-21T10:0${id}:00Z`, body, author,
+  });
+  const caret = message('1', '@Bo Berg ^', by('Ada Lind', true));
+  const said = [caret, message('2', 'Thanks @Ada Lind, I can see the channel now.', by('Bo Berg')),
+    message('3', '@Bo Berg thanks for the call today, here are the notes on the launch checklist.', by('Ada Lind', true))];
+  // The title model answers `drafts`, Clef the title it is asked about from `fit`.
+  const models = (drafts, fit) => {
+    const asked = { titles: 0, clef: [] };
+    return {
+      asked,
+      AI: {
+        run: async (model, input) => {
+          if (model === TITLER) {
+            asked.titles += 1;
+            return { response: drafts.shift() };
+          }
+          const { instructions } = input.questions.title;
+          asked.clef.push(instructions);
+          const title = /the title "([^"]*)"/.exec(instructions)[1];
+          return { model: 'clef', answers: { title: { type: 'noul', noul: fit[title] ?? 0.9 } } };
+        },
+      },
+    };
+  };
+  const state = stateOf(thread, said);
+
+  it('asks nothing of a thread whose messages say nothing, and has none', async () => {
+    const env = models(['Webhook retries hit rate limit'], {});
+    const nothing = [caret, message('2', ':eyes:', by('Bo Berg')),
+      { ...message('3', 'the purge fails', by('Bo Berg')), deletedAt: '2026-10-21T10:04:00Z' }];
+    assert.deepEqual(await titleThread(env, thread, nothing, { state, was: 'Webhook retries hit rate limit' }), {
+      title: null, wanted: false,
+    });
+    assert.deepEqual([env.asked.titles, env.asked.clef.length], [0, 0]);
+  });
+
+  it('keeps a draft Clef accepts, asked on its own', async () => {
+    const env = models(['Launch checklist notes after call'], { 'Launch checklist notes after call': 0.93 });
+    assert.deepEqual(await titleThread(env, thread, said, { state }), {
+      title: 'Launch checklist notes after call', wanted: false,
+    });
+    assert.equal(env.asked.clef.length, 1);
+    assert.equal(env.asked.clef[0], titleQuestion('Launch checklist notes after call').title.instructions);
+    assert.match(env.asked.clef[0], /^Do the messages of this thread mention what the title "[^"]+" names\?$/);
+    assert.ok(TITLE_MIN > 0 && TITLE_MIN < 1);
+  });
+
+  it('rejects an invented topic: the thread keeps a title Clef accepts, or has none and wants one', async () => {
+    const invented = 'Webhook retries hit rate limit';
+    const none = { title: null, wanted: true };
+    let env = models([invented], { [invented]: 0.04 });
+    assert.deepEqual(await quiet(() => titleThread(env, thread, said, { state })), none);
+    // The title it had, while Clef accepts it: nothing is wanted.
+    env = models([invented], { [invented]: 0.04, 'Channel access and launch notes': 0.88 });
+    assert.deepEqual(await quiet(() => titleThread(env, thread, said, { state, was: 'Channel access and launch notes' })), {
+      title: 'Channel access and launch notes', wanted: false,
+    });
+    // One it rejects too is none: an old guess goes.
+    env = models([invented], { [invented]: 0.04, 'Sidekick login fails after SSO change': 0.02 });
+    assert.deepEqual(await quiet(() => titleThread(env, thread, said, { state, was: 'Sidekick login fails after SSO change' })), none);
+    // The title model found nothing to name: none, and nothing wanted.
+    env = models(['None'], {});
+    assert.deepEqual(await titleThread(env, thread, said, { state }), { ...none, wanted: false });
+    assert.equal(env.asked.clef.length, 0);
+  });
+
+  it('fails when Clef gives no answer, so that the label keeps its title', async () => {
+    const env = {
+      AI: {
+        run: async (model) => (model === TITLER ? { response: 'Launch checklist notes' } : { model: 'clef', answers: {} }),
+      },
+    };
+    await assert.rejects(titleThread(env, thread, said, { state }), /no answer/);
   });
 });
 
@@ -221,11 +341,14 @@ describe('kinds and topics', () => {
 
 describe('titles that are not titles', () => {
   it('drops what the model writes when it found nothing to name', async () => {
-    for (const t of ['None', 'No title available', 'No specific topic mentioned', 'Invalid title, please provide a description of the issue', 'General Inquiry']) {
+    for (const t of ['None', 'No title available', 'No specific topic mentioned', 'Invalid title, please provide a description of the issue', 'General Inquiry',
+      'None needed', 'No conversation to title', 'Nothing to discuss', 'No failure reported']) {
       assert.equal(isTitle(t), false, t);
     }
     assert.equal(isTitle('Sidekick login fails after SSO change'), true);
     assert.equal(isTitle('No-cache header missing on PDF assets'), true);
+    assert.equal(isTitle('None of the product images load'), true);
+    assert.equal(isTitle('Nothing loads after the deploy'), true);
     const env = { AI: { run: async () => ({ response: 'None' }) } };
     assert.equal(await writeTitle(env, 'state', false, { org: 'acme' }), null);
   });

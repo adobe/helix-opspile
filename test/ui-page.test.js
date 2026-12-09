@@ -581,6 +581,7 @@ describe('inbox page', () => {
       SIGNAL_HINT: {},
       favImg: (x) => x,
       sendState: () => '',
+      undoLine: () => '',
     });
     const classes = (m) => /class="([^"]*)"/.exec(message({
       thread: 't', id: '1', at: '2026-10-21T10:00:00Z', body: 'hi', ...m,
@@ -609,6 +610,7 @@ describe('inbox page', () => {
       emoji: (x) => x,
       SIGNAL_HINT: {},
       favImg: (x) => x,
+      undoLine: () => '',
     });
     const staff = { name: 'Ada', kind: 'person', staff: true };
     const m = {
@@ -1207,6 +1209,7 @@ describe('inbox page', () => {
       sendBar, sendDecides, sendOutcome, sendState,
     } = piece('// Sending, as in iMessage', 'const REDUCED_MOTION', 'sendBar, sendDecides, sendOutcome, sendState', {
       esc: (x) => String(x ?? ''),
+      undoLine: (thread, id) => (id ? `undo ${thread} ${id}` : ''),
     });
     // Waiting for the replies before it: a sliver.
     assert.deepEqual(sendBar({}, 5000), { fill: 0.08, opacity: 1, over: false });
@@ -1231,6 +1234,10 @@ describe('inbox page', () => {
     assert.match(sendState({ id: 'x', status: 'sending' }), /role="progressbar"/);
     assert.match(sendState({ id: 'x', status: 'failed', error: 'Slack: is_archived' }), /Not sent: Slack: is_archived[\s\S]*data-retry="x"/);
     assert.equal(sendState({ id: 'x', status: 'delivered' }), '');
+    // Through, and the platform named it: its Undo, while it is offered (`undoLine`).
+    assert.equal(sendState({
+      id: 'x', thread: 't', status: 'delivered', postedId: '1.9',
+    }), 'undo t 1.9');
     // Refused means it did not go out; a lost answer means nobody knows.
     assert.equal(sendOutcome({ status: 502, data: { error: 'Slack: is_archived' } }), 'failed');
     assert.equal(sendOutcome({ status: 409, data: { error: 'connect first' } }), 'failed');

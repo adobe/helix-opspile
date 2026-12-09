@@ -1874,12 +1874,12 @@ function partnerMarks(partners, where = 'these threads') {
 const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 /**
  * Where a customer is in your column's sections, from the first page of the personal view
- * (`standing`, src/standing.js): 0 a regular, one of the few you send most of your messages to;
+ * (`standing`, src/standing.js): 0 a regular, one you have posted in often lately;
  * 2 inactive, where you have neither posted nor been mentioned in two weeks; 1 the others. All
  * are 1 while the inbox has not said.
  */
 const SECTIONS = [
-  { cls: 'regular', title: 'Regular: you send most of your messages here' },
+  { cls: 'regular', title: 'Regular: you have posted here often lately' },
   { cls: '', title: '' },
   { cls: 'quiet', title: 'Inactive for two weeks' },
 ];
@@ -3821,7 +3821,7 @@ function message(m, prev, fresh, followed = false, dated = false) {
     <div class="col"><div class="head"><div class="who">${who}</div>${quick}</div>
       ${bubble}
       ${rx ? `<div class="rx">${rx}</div>` : ''}
-      ${notes ? `<div class="meta"${m.editedAt ? ` title="Edited ${esc(new Date(m.editedAt).toLocaleString())}"` : ''}>${notes}</div>` : ''}${m.pending ? sendState(m) : ''}
+      ${notes ? `<div class="meta"${m.editedAt ? ` title="Edited ${esc(new Date(m.editedAt).toLocaleString())}"` : ''}>${notes}</div>` : ''}${m.pending ? sendState(m) : undoLine(m.thread, !m.deletedAt && m.id)}
     </div></div>`;
 }
 
@@ -7235,7 +7235,9 @@ async function sendDraft(key, asApp, part = null) {
     const sendIt = async (again = false) => {
       const sent = await sendAsApp(key, out.body, out.updated_at, { mentions: out.mentions || [], files, again });
       if (sent.unsure) toast(`May have been sent: ${sent.error}.`, { label: 'Send again', run: () => sendIt(true) });
-      else toast(sent.error ? `Nothing was sent: ${sent.error}.` : ['Sent as the bot.', sent.invited].filter(Boolean).join(' '), sent.undo, { stay: sent.missed, ms: sent.undo ? UNDO_MS : 0 });
+      else if (sent.error) toast(`Nothing was sent: ${sent.error}.`);
+      // Sent: its bubble says so, with Undo (`undoLine`); the toast says only who was invited.
+      else if (sent.invited || sent.missed) toast(['Sent as the bot.', sent.invited].filter(Boolean).join(' '), null, { stay: sent.missed });
     };
     await sendIt();
   } else {
@@ -7991,7 +7993,8 @@ const sendDecides = (p, now) => Boolean(p.asked) || now - Date.parse(p.at) >= SE
 
 /**
  * What goes under a reply being sent: the bar (the same markup from start to end, so the
- * feed keeps its node while the bar fills), why it failed, or nothing once it is through.
+ * feed keeps its node while the bar fills), why it failed, its Undo once it is through
+ * (`undoLine`), or nothing.
  */
 function sendState(p, now = Date.now()) {
   // Restored after the page was left: its files stayed with that page, so it cannot go again.
@@ -8013,7 +8016,7 @@ function sendState(p, now = Date.now()) {
     return `<div class="unsent late" role="status"><span class="why">Sent. Waiting for ${esc(PLATFORM[p.source] || 'the platform')}</span>
       <button data-unsend="${esc(p.id)}">Hide</button></div>`;
   }
-  if (p.status !== 'sending' && p.status !== 'sent') return '';
+  if (p.status !== 'sending' && p.status !== 'sent') return undoLine(p.thread, p.postedId);
   return `<div class="sendbar" data-send="${esc(p.id)}" role="progressbar" aria-label="Sending" aria-valuemin="0" aria-valuemax="100"><i></i></div>`;
 }
 
@@ -8188,6 +8191,11 @@ async function deliver(p) {
     body: reworded ? data.text : p.body, postedId: data.id || null, sentAt: now, doneAt: now, status: REDUCED_MOTION.matches ? 'delivered' : 'sent',
   });
   saveSending();
+  // Sent by accident: taken back from under its bubble (`undoLine`), or from the toast where the
+  // thread is not in view (its message's menu deletes it later too).
+  const here = state.open === p.thread || (startedShown() && started.key === p.thread);
+  const offered = offerUndo(p);
+  const undo = offered && !here ? { label: 'Undo', run: () => undoSend(p) } : null;
   // Not back by then: its bubble says so (or goes, if the platform did not name it).
   setTimeout(() => showSending(p.thread), (p.app ? SEND_APP_ARRIVE_MS : SEND_ARRIVE_MS) + 500);
   if (p.base && state.cache.get(p.thread)?.data?.draft?.updated_at === p.base) setCachedDraft(p.thread, null);
@@ -8195,8 +8203,6 @@ async function deliver(p) {
   const remind = remindSaying(data);
   // The offer to let the agent post waits for what is said of the mentions to be dismissed.
   const offer = data.postingOffer ? () => offerPosting(p.thread, data.postingOffer) : null;
-  // Sent by accident: taken back from here (its message's menu deletes it later too).
-  const undo = unsendable(p) ? { label: 'Undo', run: () => takeBack(p) } : null;
   if (invited || remind) {
     const stay = missedMention(data) || Boolean(offer);
     const acts = [...(remind ? remindActions(data, p.thread) : []), undo].filter(Boolean);
@@ -8290,8 +8296,9 @@ function discardSend(id) {
 }
 
 // ---------------------------------------------------------------- taking a send back
-// What was sent by accident is taken back: the toast that says it went has Undo for a few
-// seconds (`UNDO_MS`), and your message's menu has Delete as long as it is there. Either deletes
+// What was sent by accident is taken back: the line under its bubble says it went, with Undo,
+// for a few seconds (`UNDO_MS`, `undoLine`; the toast has it where the thread is not in view),
+// and your message's menu has Delete as long as it is there. Either deletes
 // it on its platform as it was sent (as you, or as the bot: POST /api/delete, src/edit.js), also
 // before it is back, and Undo puts its text (and files) back where it was written. The message
 // shows deleted at once (`state.deleting`), until the platform's own deletion arrives.
@@ -8303,6 +8310,59 @@ const DELETE_TRIES = 3;
 const DELETE_AGAIN_MS = 1500;
 // The replies whose Undo is being asked here, by id: once each, also when a reload resumed one.
 const takingBack = new Set();
+// The replies just sent whose Undo is under their bubble, by the reply's own id (`pending-…`): the
+// reply, and until when. Its message has it too once it is back in place of the bubble; a message
+// is the reply's only in the reply's thread, with the id the platform gave it (another thread's,
+// a channel's of another workspace, may have the same id).
+const undoOffers = new Map();
+
+/**
+ * Offers Undo under reply `p`, which the platform took, for `UNDO_MS`, where it can be taken
+ * back (`unsendable`): whether it is offered. The line goes when the time is up.
+ */
+function offerUndo(p) {
+  if (!unsendable(p)) return false;
+  const until = Date.now() + UNDO_MS;
+  undoOffers.set(p.id, { p, until });
+  setTimeout(() => {
+    if (undoOffers.get(p.id)?.until !== until) return;
+    undoOffers.delete(p.id);
+    showSending(p.thread);
+  }, UNDO_MS);
+  return true;
+}
+
+/** The offer of Undo for message `id` of thread `thread` (or a reply being sent there), or null. */
+function undoOfferFor(thread, id) {
+  if (!thread || !id) return null;
+  const now = Date.now();
+  for (const o of undoOffers.values()) {
+    if (o.p.thread === thread && String(o.p.postedId) === String(id) && o.until > now && !o.p.undoing) return o;
+  }
+  return null;
+}
+
+/** The line under message `id` of `thread` (or a reply being sent) while its Undo is offered, or ''. */
+function undoLine(thread, id) {
+  const o = undoOfferFor(thread, id);
+  if (!o) return '';
+  return `<div class="unsent sent" role="status"><span class="why">${o.p.app ? 'Sent as the bot' : 'Sent'}</span>
+      <button data-undo-send="${esc(o.p.id)}" title="Delete it, and put its text back in the reply box">Undo</button></div>`;
+}
+
+/** Takes reply `p` back from its Undo, under its bubble or in a toast: once, the line gone. */
+function undoSend(p) {
+  undoOffers.delete(p.id);
+  takeBack(p);
+}
+
+/** The Undo of reply `id` (its own, `pending-…`) pressed, while it is offered. */
+function undoOffered(id) {
+  const o = undoOffers.get(id);
+  if (!o) return;
+  undoSend(o.p);
+  showSending(o.p.thread);
+}
 
 /**
  * POSTs /api/delete `body` until it has an answer that is not the Worker's 5xx, `DELETE_TRIES`
@@ -8353,7 +8413,7 @@ function backInBox(key, text, { files = [], mentions = [] } = {}) {
 }
 
 /**
- * Takes reply `p` back (its toast's Undo): deletes its message, and its text goes back into the
+ * Takes reply `p` back (its Undo, `undoSend`): deletes its message, and its text goes back into the
  * thread's reply box (`backInBox`). Its bubble goes, or its message shows deleted. Until the
  * deletion is answered the reply stays (`undoing`), in localStorage too, so that its message
  * arriving, or arriving deleted, does not settle it and its text with it, and the next page asks
@@ -8702,8 +8762,8 @@ const appKeys = new Map();
  * It shows at once, as a reply you send does; if it did not go out, its bubble goes again. It is
  * kept with its key (`saveSending`): restored after the page was left, its Retry goes as the bot
  * (`deliver`), under that key unless the person decides to send it again.
- * Resolves to `{ invited, missed, undo }` (what `invitedSaying` says, or '', `missedMention`,
- * and the toast action that takes it back, or null), or to `{ error, unsure }`;
+ * Resolves to `{ invited, missed }` (what `invitedSaying` says, or '', and `missedMention`;
+ * its Undo is under its bubble, `offerUndo`), or to `{ error, unsure }`;
  * `unsure` when nobody knows whether it went out.
  */
 async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), files = [], again = false } = {}) {
@@ -8749,10 +8809,11 @@ async function sendAsApp(key, text, base, { mentions = mentionsIn(key, text), fi
   }
   if (base && state.cache.get(key)?.data?.draft?.updated_at === base) setCachedDraft(key, null);
   openThread(key, { live: true });
+  // Sent by accident: Undo under its bubble (`undoLine`).
+  offerUndo(p);
   return {
     invited: invitedSaying(res.data),
     missed: missedMention(res.data),
-    undo: unsendable(p) ? { label: 'Undo', run: () => takeBack(p) } : null,
   };
 }
 
@@ -13118,6 +13179,8 @@ async function start() {
     if (retry) { retrySend(retry.dataset.retry); return; }
     const unsend = e.target.closest('[data-unsend]');
     if (unsend) { discardSend(unsend.dataset.unsend); return; }
+    const undoSent = e.target.closest('[data-undo-send]');
+    if (undoSent) { undoOffered(undoSent.dataset.undoSend); return; }
     const msg = e.target.closest('.msg');
     const pick = e.target.closest('[data-pick]');
     const chip = e.target.closest('.rx button');

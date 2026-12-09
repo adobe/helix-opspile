@@ -117,7 +117,9 @@ function sender(state, post, posts = [], more = {}) {
   };
   // eslint-disable-next-line no-new-func
   return new Function(...Object.keys(globals), `${js.slice(a, b)}
-return { sendAsApp, retrySend, restoreSending, sendQueue, takeBack };`)(...Object.values(globals));
+return {
+  sendAsApp, retrySend, restoreSending, sendQueue, takeBack, undoLine, undoOffered,
+};`)(...Object.values(globals));
 }
 
 const reply = (more = {}) => ({
@@ -245,6 +247,63 @@ describe('replies kept until they arrive', () => {
     assert.equal(two.sending[0].status, 'delivered');
     assert.equal(two.sending[0].postedId, '1.9');
     assert.ok(opened.includes('slack:E1:C1:1.1'));
+  });
+});
+
+/*
+ * Undo of a reply just sent is under its bubble, as Retry is under one that failed: not in a
+ * toast, for `UNDO_MS`, and once.
+ */
+describe('Undo under a reply just sent', () => {
+  const THREAD = 'slack:E1:C1:1.1';
+  const ok = { ok: true, status: 200, data: { ok: true, id: '1.9', text: 'On it.' } };
+
+  it('offers Undo under the bubble, not in a toast, until the time is up', async () => {
+    const state = { ...fresh(), deleting: new Map() };
+    const toasts = [];
+    const taken = [];
+    const code = sender(state, async () => ok, [], {
+      esc: (x) => x,
+      toast: (text, action) => toasts.push({ text, action }),
+      request: async (method, path, body) => {
+        taken.push(body);
+        return { ok: true, status: 200, data: { ok: true, thread: THREAD, id: '1.9' } };
+      },
+      refusal: () => {},
+      pickMentions: () => {},
+      inPane: () => false,
+    });
+    const sent = await code.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    assert.equal(sent.undo, undefined);
+    assert.deepEqual(toasts, []);
+    const [p] = state.sending;
+    assert.match(code.undoLine(THREAD, '1.9'), new RegExp(`Sent as the bot</span>[\\s\\S]*data-undo-send="${p.id}"[^>]*>Undo<`));
+    assert.equal(code.undoLine(THREAD, '1.8'), '');
+    // The same id in another thread (another channel's message) is not this reply.
+    assert.equal(code.undoLine('slack:E1:C2:1.1', '1.9'), '');
+
+    // Pressed: it is taken back, and offered no more.
+    code.undoOffered(p.id);
+    code.undoOffered(p.id);
+    await new Promise((done) => {
+      setImmediate(done);
+    });
+    assert.deepEqual(taken, [{ thread: THREAD, id: '1.9' }]);
+    assert.equal(code.undoLine(THREAD, '1.9'), '');
+  });
+
+  it('takes Undo away once the time is up', async () => {
+    const later = [];
+    const code = sender(fresh(), async () => ok, [], {
+      esc: (x) => x,
+      setTimeout: (fn, ms) => later.push({ fn, ms }),
+    });
+    await code.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
+    assert.notEqual(code.undoLine(THREAD, '1.9'), '');
+    const up = later.find((t) => t.ms === 10000);
+    assert.ok(up);
+    up.fn();
+    assert.equal(code.undoLine(THREAD, '1.9'), '');
   });
 });
 

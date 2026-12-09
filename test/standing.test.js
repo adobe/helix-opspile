@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { inbox } from '../src/api.js';
 import {
-  customerStanding, mutedOf, regularsOf, setMark, standingOf,
+  customerStanding, involvementOf, mutedOf, regularsOf, setMark, standingOf,
 } from '../src/standing.js';
 import { indexMessage, recordMentions } from '../src/threads.js';
 import { d1 } from './d1.js';
@@ -23,40 +23,72 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-06-30T12:00:00Z');
 const ago = (days) => new Date(NOW - days * DAY).toISOString();
 
+const hour = (at) => at.slice(0, 13);
+/** `n` posting hours of customer `org`, one every `every` hours from `days` ago back. */
+const hours = (org, n, days, every = 1) => Array.from({ length: n }, (_, i) => ({
+  org, hour: hour(new Date(NOW - days * DAY - i * every * 60 * 60 * 1000).toISOString()), w: 1,
+}));
+
+describe('involvementOf', () => {
+  it('counts posting hours, each halved every two weeks of its age', () => {
+    const s = involvementOf([...hours('a', 1, 0), ...hours('b', 1, 14), ...hours('c', 4, 28)], NOW);
+    assert.equal(s.get('a'), 1);
+    assert.equal(s.get('b'), 0.5);
+    // Four hours four weeks ago weigh about as much as one now.
+    assert.ok(s.get('c') > 0.99 && s.get('c') < 1);
+  });
+
+  it('weighs an hour by its w, and leaves out what weighs nothing or is past 90 days', () => {
+    const s = involvementOf([
+      { org: 'a', hour: hour(ago(0)), w: 0.5 }, { org: 'b', hour: hour(ago(0)), w: 0 },
+      ...hours('c', 5, 91), { org: null, hour: hour(ago(0)), w: 1 },
+    ], NOW);
+    assert.deepEqual([...s.keys()], ['a']);
+    assert.ok(s.get('a') > 0.48 && s.get('a') <= 0.5);
+  });
+});
+
 describe('regularsOf', () => {
-  it('takes the fewest customers that have four in five of the messages', () => {
-    assert.deepEqual(regularsOf([
-      { org: 'c', n: 6 }, { org: 'a', n: 60 }, { org: 'b', n: 30 }, { org: 'd', n: 4 },
-      ...Array.from({ length: 6 }, (_, i) => ({ org: `x${i}`, n: 1 })),
-    ]), ['a', 'b']);
+  it('takes those with about three posting hours this week, most involved first', () => {
+    assert.deepEqual(regularsOf(involvementOf([
+      // Every day of the last two weeks; four hours yesterday; seven a fortnight ago.
+      ...hours('a', 14, 0, 24), ...hours('b', 4, 1), ...hours('c', 7, 14),
+      // Drive-by posts, and a busy afternoon two months ago.
+      ...hours('d', 2, 0), ...hours('e', 1, 3), ...hours('f', 30, 60),
+    ], NOW)), ['a', 'b', 'c']);
   });
 
-  it('takes no more than a fifth of the customers, and always one', () => {
-    const flat = Array.from({ length: 10 }, (_, i) => ({ org: `o${i}`, n: 10 }));
-    assert.deepEqual(regularsOf(flat), ['o0', 'o1']);
-    assert.deepEqual(regularsOf([{ org: 'a', n: 2 }, { org: 'b', n: 1 }]), ['a']);
+  it('takes no single afternoon beside the customers you work in', () => {
+    assert.deepEqual(regularsOf(involvementOf([...hours('a', 10, 0, 24), ...hours('b', 2, 0)], NOW)), ['a']);
   });
 
-  it('takes none with less than one in twenty of the messages', () => {
-    const rows = [{ org: 'a', n: 40 }, { org: 'b', n: 4 },
-      ...Array.from({ length: 30 }, (_, i) => ({ org: `x${i}`, n: 2 }))];
-    assert.deepEqual(regularsOf(rows), ['a']);
+  it('lowers the bar for someone who posts little, but not below one and a half hours', () => {
+    const light = involvementOf([...hours('a', 4, 0), ...hours('b', 2, 0), ...hours('c', 1, 0)], NOW);
+    assert.deepEqual(regularsOf(light), ['a', 'b']);
+    assert.deepEqual(regularsOf({ a: 1.2, b: 0.5 }), []);
+    // Next to a busy one, the bar is the usual one.
+    assert.deepEqual(regularsOf({ a: 40, b: 2.5, c: 3 }), ['a', 'c']);
   });
 
-  it('has none without messages', () => {
-    assert.deepEqual(regularsOf([]), []);
-    assert.deepEqual(regularsOf([{ org: 'a', n: 0 }]), []);
+  it('has none without posting hours', () => {
+    assert.deepEqual(regularsOf(new Map()), []);
+    assert.deepEqual(regularsOf({ a: 0 }), []);
+    assert.deepEqual(regularsOf(null), []);
   });
 });
 
 describe('standingOf', () => {
   it('is active where you posted or were mentioned in two weeks', () => {
     const s = standingOf([
-      { org: 'a', n: 20, last: ago(1) },
-      { org: 'b', n: 5, last: ago(20) },
-      { org: 'c', n: 1, last: ago(3) },
+      ...hours('a', 5, 1),
+      ...hours('b', 5, 20),
+      ...hours('c', 1, 3),
+      { ...hours('e', 1, 1)[0], w: 0, seen: 0 },
     ], ['d', null], NOW);
-    assert.deepEqual(s, { regular: ['a'], active: ['a', 'c', 'd'] });
+    assert.deepEqual(s.regular, ['a']);
+    assert.deepEqual(s.active, ['a', 'c', 'd']);
+    assert.deepEqual(Object.keys(s.score), ['a', 'b', 'c']);
+    assert.equal(s.score.c, 0.86);
   });
 });
 
@@ -79,7 +111,7 @@ describe('customerStanding', () => {
     thread('c:1', 'c');
     thread('d:1', 'd');
     for (let i = 0; i < 9; i += 1) {
-      message('a:1', 1, ago(2));
+      message('a:1', 1, ago(2 + i / 24));
     }
     // Deleted, someone else's, or too old: not counted.
     for (let i = 0; i < 20; i += 1) {
@@ -96,12 +128,14 @@ describe('customerStanding', () => {
     db.sqlite.prepare(`INSERT INTO mentions (thread, message, person, at, via)
       VALUES ('d:1', 'm', 1, ?, 'id'), ('c:1', 'n', 1, ?, 'id')`).run(ago(5), ago(40));
     const s = await customerStanding(db, 1, NOW);
-    assert.deepEqual(s, { regular: ['a'], active: ['a', 'd'] });
+    assert.deepEqual(s, {
+      regular: ['a'], active: ['a', 'd'], score: { a: 8.08, b: 0.23, c: 0.23 },
+    });
   });
 });
 
 describe('customer marks', () => {
-  /** Dana (1) posts in `a`'s channel 9 times two days ago, in `b`'s once; a mention in `c`. */
+  /** Dana (1) posts in `a`'s channel in 9 hours two days ago; a mention in `c`. */
   async function marked() {
     const db = d1({ people: [{ id: 1, name: 'Dana' }] });
     db.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, team, org,
@@ -109,7 +143,7 @@ describe('customer marks', () => {
       ?), ('c:1', 'slack', 'T', 'CC', '1', 'edge', 'c', 'channel', 'c/', ?)`).run(ago(0), ago(0));
     for (let i = 0; i < 9; i += 1) {
       db.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, person)
-        VALUES ('slack', 'T', 'CA', ?, 'a:1', ?, 1)`).run(String(i), ago(2));
+        VALUES ('slack', 'T', 'CA', ?, 'a:1', ?, 1)`).run(String(i), ago(2 + i / 24));
     }
     db.sqlite.prepare(`INSERT INTO mentions (thread, message, person, at, via)
       VALUES ('c:1', 'm', 1, ?, 'id')`).run(ago(3));
@@ -122,7 +156,7 @@ describe('customer marks', () => {
     assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar' }, ago(1)), { was: null });
     const s = await customerStanding(db, 1, NOW);
     // Still active: you posted there lately.
-    assert.deepEqual(s, { regular: [], active: ['a', 'c'] });
+    assert.deepEqual(s, { regular: [], active: ['a', 'c'], score: {} });
     // Undone, the row goes.
     assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar', at: null }, ago(0)), { was: ago(1) });
     assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM customer_marks').get().n, 0);
@@ -133,7 +167,7 @@ describe('customer marks', () => {
     const db = await marked();
     await setMark(db, 1, { org: 'a', mark: 'mute' }, ago(1));
     await setMark(db, 1, { org: 'c', mark: 'mute' }, ago(1));
-    assert.deepEqual(await customerStanding(db, 1, NOW), { regular: [], active: [] });
+    assert.deepEqual(await customerStanding(db, 1, NOW), { regular: [], active: [], score: {} });
   });
 
   it('takes a mark of unstar or mute, and a time before now to undo it', async () => {

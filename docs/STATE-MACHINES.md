@@ -143,8 +143,39 @@ checks it, with the retries, dead jobs and the sweep.
 what was labeled already is a no-op. `sweepLabels` picks up recent threads with a person's message
 after their label. `labeled_through` means that Clef read the thread, so nothing else writes it: a
 thread whose files are missing is recorded in `dead_jobs`, and the sweep leaves it for a day.
+Its title is written with it, below.
 A label written before migration 0059 has no `tech` (null, not `{}`): the thread view then shows no
 technologies until the thread is labeled again (`POST /api/admin/relabel`).
+
+**Thread title.** none → titled (Clef accepted the draft) | wanted → asked → the agent's
+(`labels.title`, `title_by`, `title_wanted`, `title_asked`, migration 0135; `titleThread` and
+`setTitle` in `src/label.js`, `askForTitle` in `src/agent/stub.js`, `src/agent/retitle.js`). Every
+label of a channel thread drafts a title with the title model and asks Clef whether it fits the
+messages (`titleQuestion`, at least `TITLE_MIN`); a thread of messages that say nothing
+(`saysNothing`) gets none without asking. A draft Clef accepts is the title, and the thread wants
+none. One it rejects is no title: the title the thread had stays when Clef accepts it, and otherwise
+the thread has none and wants one (`title_wanted`, the label's time, kept by the next rejections and
+cleared by an accepted draft or the agent's title). A label that leaves it wanting one sends `{
+retitle }` after its write, and the label job's retry, which finds the label unchanged, sends it
+again while it wants one unasked (within half an hour of the label, `RESEND_MS`: a thread without
+an agent wants one for good, and other jobs that find its label unchanged send nothing), so a job
+that died between the two loses no ask. That job asks
+the entry's agent (its `retitle`, set_title in the `label` tool), once per mark (the operation id),
+and marks the label asked only after the agent took it and only while it still wants that mark,
+so a job that dies before is asked again by its retry. Not when it is
+asked already, its entry has the agent's title, or there is no agent (turned off, `label` off, a
+quiet channel): then it keeps wanting one, untold, and keeps the title it had (one Clef accepts) or
+shows its first words, until a draft Clef accepts, or the next label once it has an agent. The
+agent's title (set_title, any time) holds: `title_by` is `agent`, the entry's threads want none,
+and no label job writes the title again or asks the title model, until the agent sets another. The
+label's upsert leaves the title as the row has it then where it has the agent's title, and where
+the job writes none (the title model or Clef failed, or the agent's title was read), not the one
+the job read, which another job or the agent may have replaced: so no job writes over the agent's
+title, a guess written before goes with the next label whose model answered, and none comes back
+(docs/models/LabelTitle.tla, with label and retitle jobs at once, delivered again and failing, and
+the agent turned on meanwhile). A job that read fewer messages can still write after one that read
+more, its whole label with its older `labeled_through`, which the next label or the sweep writes
+again.
 
 **What a thread shows, by index.** `thread_tech` (migration 0072, `src/follows.js`) is derived from
 `labels.tech`: one row per technology, written in the same `db.batch` as the label (all of the
@@ -683,9 +714,9 @@ as the bot). One that did not go out (failed, unknown) is put in focus instead, 
 `internal_error`, Graph's 5xx, D1 busy after the platform may have taken it) is unknown, and keeps
 the claim. A reply as the bot keeps its key until it went out, and a tab where a reply went out
 takes no other tab's "not sent" of it (`followSending`). A reply the platform took and named can be
-taken back for ten seconds (`UNDO_MS`, the "Sent." toast's Undo, `takeBack`): sent or delivered →
-undone, which deletes it as it was sent (Message delete, below), takes it out of `state.sending` and
-puts its text and files back in the thread's reply box. It is a step after the send, on a message
+taken back for ten seconds (`UNDO_MS`, the Undo under its bubble, `undoLine`, `takeBack`): sent
+or delivered → undone, which deletes it as it was sent (Message delete, below), takes it out of
+`state.sending` and puts its text and files back in the thread's reply box. It is a step after the send, on a message
 the platform named: no key, claim or retry changes. Its model is
 [ReplySend.tla](models/ReplySend.tla); the Undo's is [MessageDelete.tla](models/MessageDelete.tla).
 
@@ -759,7 +790,7 @@ comes back, or after a minute.
 
 **Message delete.** shown → deleting → shown deleted until the platform echoes it, or shown again
 when the platform refused (`state.deleting`, `ui/inbox.js`; `remove` in `src/edit.js`). The
-message's ⋮ (Delete message, after a confirmation), the "Sent." toast's Undo and the in-page agent's
+message's ⋮ (Delete message, after a confirmation), a sent reply's Undo and the in-page agent's
 `delete_message` all take it. The overlay ends when the thread has the message deleted, or after
 five minutes. Nothing is written to the piles: the platform's deletion comes back through ingestion,
 and a tombstone is final (Message file, above), so a deletion that arrives before the message's own
@@ -815,9 +846,9 @@ backfill in any order are the same rows, and there is no model.
 
 **Agent action rows.** none → recorded (`agent_actions`, migration 0132, `src/agentactions.js`). A
 tool records a row once its action took effect, by the agent's name: kb_write and draw_stack once
-their commit was pushed (one that changed nothing, or was refused, records none), resolve_thread
-and label_thread once the label is stored, ask_teammate, sidebar_followup, the wake-ups and
-request_membership once they are. A row that could not be written is lost, not tried again, and
+their commit was pushed (one that changed nothing, or was refused, records none), resolve_thread,
+label_thread and set_title once the label is stored, ask_teammate, sidebar_followup, the wake-ups
+and request_membership once they are. A row that could not be written is lost, not tried again, and
 fails nothing: what the action changed stays the record, and the rows only count, for the COGS
 dashboard, what the experiments' arms did. Nothing reads one to decide, so there is no model.
 
