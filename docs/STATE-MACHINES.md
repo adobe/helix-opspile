@@ -1824,10 +1824,32 @@ counted, so a row's count goes down as you read, without its row moving.
 by `scopeKey`) has filters of its own: picked and excluded values, and Mentions in the personal view.
 The filters on screen are kept as the view's whenever the address is written (`toUrl`), and before
 another view takes over (`switchView`, Back and Forward); the view opened gets its own back, or the
-default's (conversations only) if this tab has not opened it yet. An address with `filters=1` (a
-link, Back, a bell) sets them for its view instead; one without (Inbox in the header, a bookmark of a
-view) brings back the view's own. Unread only is no view's: it goes along. A new tab starts at
-the defaults.
+default's (conversations only) if this tab has not opened it yet. An address with filters
+(`f.<card>=`, `not.<card>=`, `mentions=1`, or `filters=none` for none: a link, Back, a bell; README,
+"Addresses") sets them for its view instead; one without (Inbox in the header, a thread's link, a
+bookmark of a view) brings back the view's own. Unread only is no view's: it goes along. A new tab
+starts at the defaults.
+
+**Where the thread is read.** none → asked → noted (`threadPlace`, `state.jump` in `ui/inbox.js`;
+the address's `#at=` and `#m=`; [docs/models/ThreadPlace.tla](models/ThreadPlace.tla)). A thread
+opened from the list has no place: it opens where it does (the first unread message, or its end),
+and that is noted. One opened from an address with a place (a link, a reload, Back or Forward,
+`keep`) is *asked* to open there: while the jump is pending, nothing is noted, so the address
+keeps what it asked for through both draws of a page load, in either order (the live one leaves
+the jump for the open, and a live draw keeps a place another draw made since it began, `late`).
+An openThread call begun before the latest one that opened a thread draws nothing (`superseded`:
+Back before the thread was fetched), or it would take the jump from the call that should place
+it. Once it is drawn, every stop of the scrolling or of the moving between messages *notes* the
+place (`notePlace`, 250 ms after the last: Safari refuses more than 100 `replaceState` in 10 s),
+and so does the placement itself, which fires no scroll event where the thread was at its top
+already: the message at the top, none at the end, and the message in focus kept only while it is
+in view. Each note replaces the history entry's address, never adds one. Leaving the thread
+(another one, the list, the new conversation, another view, the page) makes a note still to be
+made at once, into the entry left (`flushPlace`); Back and Forward drop it instead
+(`cancelPlace`): the entry on screen is another by then, so a scroll less than 250 ms before them
+is not kept. A note of a scroller the pane no longer shows, or of another thread than the open
+one, notes nothing. Another thread, or none, drops the place; a re-threaded member folded into
+its group hands its place to the group's key.
 
 **Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
@@ -1994,7 +2016,7 @@ While the tour is offered it waits: it asks once the tour is over, or on the nex
 until set). The first load of the inbox with `toured` false offers the tour (ui/tour.js) in a
 toast, after the inbox is on screen; Show me around or No thanks sets it true, on the server, so
 no device offers it again. A load whose toast is taken (an account just connected) does not
-offer it: the next one does. Your menu's Show me around, and `/inbox?tour`, start it whatever
+offer it: the next one does. Your menu's Show me around, and `/inbox/@me#tour`, start it whatever
 `toured` says. Not offered while viewing as someone else.
 
 **Notification welcome.** unsent → sent, for a tab and for the installed app on this device

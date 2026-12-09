@@ -13,7 +13,7 @@
 /*
  * What the notification troubleshooter says, as the global `NotifyHelp`: ui/inbox.js opens it
  * from the user menu ("Send a test notification"), from the toast after the first
- * notification on a device, and at /inbox?notify=help, and moves it from step to step.
+ * notification on a device, and at /inbox/@me#notify=help, and moves it from step to step.
  *
  * A page sees only the browser's permission (Notification.permission). Whether the system
  * shows the banner it cannot see: on a Mac, Chrome says "granted" while System Settings keeps

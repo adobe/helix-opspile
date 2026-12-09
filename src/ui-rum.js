@@ -20,15 +20,20 @@
  *
  * What it reports passes `clean` first, in the browser: what the pages show is customers'
  * (their names, their links, their messages), and none of it goes to RUM. A URL of the page's
- * own origin keeps its path only (the pages and `/api` name no one in a path; who and what is
- * in the query), a link elsewhere is its platform's origin (`PLATFORMS`) or `external`, and a
- * click on an element that has nothing to name it by is `text`, not the text it shows.
+ * own origin keeps its path only, with what names a team, a customer, a thread or a file in it
+ * a placeholder (`/inbox/@:team/slack/:customer/:thread`, src/address.js `route`; the
+ * filters and the search are in the query), a link elsewhere is its platform's origin
+ * (`PLATFORMS`) or `external`, and a click on an element that has nothing to name it by is
+ * `text`, not the text it shows. The page's own address, which helix-rum-js and the enhancer
+ * write into every ping themselves (`referer`), is cleaned the same way as the ping is sent
+ * (`guardBeacon`).
  *
  * The page does not load this file: scripts/ui-markdown.mjs bundles it, with helix-rum-js, as
  * the global `RUM`, which src/page.js puts into the pages as `rum.js`.
  */
 
 import { sampleRUM } from '@adobe/helix-rum-js';
+import { route } from './address.js';
 
 /** One page view in ten is reported (`?rum=on` reports every one, for a test). */
 export const RATE = 'high';
@@ -70,7 +75,7 @@ export function cleanUrl(value, origin) {
     return url.protocol;
   }
   if (url.origin === origin) {
-    return `${url.origin}${url.pathname}`;
+    return `${url.origin}${route(url.pathname)}`;
   }
   const host = url.hostname.toLowerCase();
   const platform = PLATFORMS.find((d) => host === d || host.endsWith(`.${d}`));
@@ -139,6 +144,44 @@ export function guard(rum, origin) {
   });
 }
 
+/** A ping's body (JSON) with its `referer`, the page's address, as `cleanUrl` has it. */
+export function cleanPing(body, origin) {
+  try {
+    const data = JSON.parse(body);
+    if (!data || typeof data.referer !== 'string') {
+      return body;
+    }
+    return JSON.stringify({ ...data, referer: cleanUrl(data.referer, origin) ?? 'text' });
+  } catch {
+    return body;
+  }
+}
+
+/**
+ * Makes every ping sent to RUM's collector (`navigator.sendBeacon` to a `.rum/` address, as
+ * helix-rum-js and the enhancer send them) carry the page's address as `cleanUrl` has it: they
+ * write it from `location` themselves, past `clean`. Nothing else of the page sends beacons.
+ *
+ * @param {Window} win
+ * @param {string} origin the page's
+ */
+export function guardBeacon(win, origin) {
+  const nav = win.navigator;
+  const send = nav && typeof nav.sendBeacon === 'function' ? nav.sendBeacon.bind(nav) : null;
+  if (!send) {
+    return;
+  }
+  nav.sendBeacon = (url, body) => {
+    let rum = false;
+    try {
+      rum = new URL(String(url), origin).pathname.includes('/.rum/');
+    } catch {
+      rum = false;
+    }
+    return send(url, rum && typeof body === 'string' ? cleanPing(body, origin) : body);
+  };
+}
+
 /**
  * Starts RUM on the page in `win`, unless it is served from this computer (`npm run ui:dev`)
  * and not asked for with `?rum=`. Never throws: the page works without it.
@@ -159,6 +202,8 @@ export function start(win, enhancer = {}) {
       enhancerVersion: enhancer.version,
       enhancerHash: enhancer.integrity,
     };
+    // Before the first ping, which sampleRUM sends at once.
+    guardBeacon(win, origin);
     sampleRUM();
     const { rum } = win.hlx || {};
     if (!rum || !rum.isSelected) {

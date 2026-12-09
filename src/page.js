@@ -15,6 +15,7 @@ import EDITOR from './ui-editor.bundle.js';
 import FMC, { etag as FMC_ETAG } from './ui-fmc.bundle.js';
 import HIGHLIGHT, { etag as HIGHLIGHT_ETAG } from './ui-highlight.bundle.js';
 import THREE, { etag as THREE_ETAG } from './ui-three.bundle.js';
+import ADDRESS from './ui-address.bundle.js';
 import MARKDOWN from './ui-markdown.bundle.js';
 import RUM from './ui-rum.bundle.js';
 import { assemble, spectrumColor, spectrumTokens } from './pagecore.js';
@@ -24,7 +25,8 @@ export { spectrumColor, spectrumTokens };
 const PLACEHOLDER = '/* SLACK_EMOJI */ { names: {}, skin: [] }';
 
 /**
- * A page of ui/ as served: its scripts, ui/*.js, `markdown.js` (the markdown renderer,
+ * A page of ui/ as served: its scripts, ui/*.js, `address.js` (the pages' addresses,
+ * src/ui-address.js, as the global `Address`), `markdown.js` (the markdown renderer,
  * src/ui-markdown.js, as the global `Markdown`) and `editor.js` (the knowledge-base editor's
  * text field, src/ui-editor.js, as the global `Editor`), `rum.js` (real user monitoring,
  * src/ui-rum.js, as the global `RUM`), and its stylesheets, ui/*.css,
@@ -39,7 +41,7 @@ const PLACEHOLDER = '/* SLACK_EMOJI */ { names: {}, skin: [] }';
  */
 export function page(html, scripts) {
   return assemble(html, {
-    ...scripts, 'markdown.js': MARKDOWN, 'editor.js': EDITOR, 'rum.js': RUM,
+    ...scripts, 'address.js': ADDRESS, 'markdown.js': MARKDOWN, 'editor.js': EDITOR, 'rum.js': RUM,
   });
 }
 

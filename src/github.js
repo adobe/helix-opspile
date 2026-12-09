@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { adminHref } from './address.js';
 import { seal, unseal } from './post.js';
 
 /**
@@ -64,7 +65,7 @@ export function appManifest(env, { name } = {}) {
     description: 'Lets the opspile thread agents read the repositories it is installed on,'
       + ' through GitHub\'s MCP server (read-only).',
     redirect_url: `${base}/api/kb/github/created`,
-    setup_url: `${base}/inbox/kb?github=installed`,
+    setup_url: `${base}${adminHref({ tab: 'teams', query: { github: 'installed' } })}`,
     setup_on_update: true,
     // Installable on any account; opspile uses only the installations the admin team allows.
     public: true,

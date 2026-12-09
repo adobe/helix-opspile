@@ -141,11 +141,11 @@ describe('a vendor\'s page', () => {
       by: 'them', asked: 3, answered: 3, median: 60, waits: [60, 60, 300],
     });
     assert.equal(p.vendor.cases.list.length, 2);
-    assert.match(p.vendor.cases.list[0].inbox, /^\/inbox\?team=edge&t=t%3Av2$/);
+    assert.equal(p.vendor.cases.list[0].inbox, '/inbox/@edge/t/cdnco/v2');
     assert.equal(p.vendor.cases.hidden, 0);
     // Dee is on Forms ops, which C1 is shared with, but not ACME's c1 (Edge ops').
     const dee = await orgProfile(env, as(DEE), 'cdnco', { now: NOW });
-    assert.equal(dee.vendor.cases.list[0].inbox, '/inbox?team=forms&t=t%3Av2');
+    assert.equal(dee.vendor.cases.list[0].inbox, '/inbox/@forms/t/cdnco/v2');
     assert.deepEqual([dee.vendor.dependents.list.length, dee.vendor.dependents.hidden], [0, 1]);
     // Someone on no team sees the numbers alone.
     const none = await orgProfile(env, { ...ADA, teams: [] }, 'cdnco', { now: NOW });
@@ -257,7 +257,7 @@ describe('a team\'s vendors', () => {
       { thread: 'c', team: 'x', shared: [] }];
     const out = forViewer(as(ADA), rows);
     assert.deepEqual(out.list.map((r) => [r.thread, r.inbox]), [
-      ['a', '/inbox?team=edge&t=a'], ['b', '/inbox?team=edge&t=b'],
+      ['a', '/inbox/@edge/-/-/a'], ['b', '/inbox/@edge/-/-/b'],
     ]);
     assert.equal(out.hidden, 1);
   });

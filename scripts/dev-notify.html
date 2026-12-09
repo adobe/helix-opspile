@@ -26,7 +26,7 @@
   the inbox tab first (browsers only let a page play sound after a click in it); the menu's "Play a sound"
   turns it on and off.</p></div>
 <div class="row"><button id="help">5. The troubleshooter</button>
-  <p>Opens the inbox at /inbox?notify=help: the dialog the user menu's "Send a test notification" opens.
+  <p>Opens the inbox at /inbox/@me#notify=help: the dialog the user menu's "Send a test notification" opens.
   "Forget the welcome" lets the inbox send its "Notifications are on" again on the next load.</p>
   <button id="forget">Forget the welcome</button></div>
 <h2>Log</h2>
@@ -50,7 +50,7 @@ async function state() {
 }
 const opts = (what) => ({
   body: `${what} · test ${++n} at ${new Date().toLocaleTimeString()}`,
-  tag: `opspile:test:${Date.now()}`, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: '/inbox?notify=seen' },
+  tag: `opspile:test:${Date.now()}`, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: '/inbox/@me#notify=seen' },
 });
 async function viaSw(what) {
   try {
@@ -72,7 +72,7 @@ $('plain').onclick = () => {
 $('sw').onclick = () => viaSw('service worker');
 $('sw5').onclick = () => { log('service worker: in 5 s…'); setTimeout(() => viaSw('service worker, delayed'), 5000); };
 $('full').onclick = () => {
-  window.open('/inbox', 'opspile-inbox');
+  window.open('/inbox/@me', 'opspile-inbox');
   log('full path: inbox opened, mention in 5 s…');
   setTimeout(async () => {
     const res = await fetch('/__dev/simulate?mention=1', { method: 'POST' });
@@ -80,7 +80,7 @@ $('full').onclick = () => {
     setTimeout(state, 2000);
   }, 5000);
 };
-$('help').onclick = () => window.open('/inbox?notify=help', 'opspile-inbox');
+$('help').onclick = () => window.open('/inbox/@me#notify=help', 'opspile-inbox');
 $('forget').onclick = () => { localStorage.removeItem('opspile.notify.welcomed'); log('welcome forgotten'); state(); };
 navigator.serviceWorker?.register('/sw.js').then(state, (e) => log(`sw register failed: ${e.message}`));
 state();

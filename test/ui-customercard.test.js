@@ -19,6 +19,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as Address from '../src/address.js';
 import { SCRIPTS } from './ui.js';
 
 const js = SCRIPTS['inbox.js'];
@@ -83,6 +84,9 @@ function page({ threads = [], answer = async () => PROFILE, open = null } = {}) 
   const parts = piece('// ---------------------------------------------------------------- customer cards', '\nconst card = { el: null', 'cardOrg, orgHref, withOrg, orgOverview, orgOfDomain, orgLocal, waitWords, orgCardOverview, orgCardHtml, onlyOrg', {
     esc,
     state,
+    Address,
+    teamHref: (team) => Address.adminHref({ tab: 'teams', sel: team }),
+    topicHref: (id) => Address.topicsHref({ sel: id }),
     Person,
     // Its Follow (ui/follow.js), as a stand-in that says what it was asked for.
     Follow: { button: ({ kind, id, name }) => `<span class="fo" data-fo="${kind}" data-fo-id="${id}">${esc(name)}</span>` },
@@ -116,7 +120,7 @@ describe('customer card', () => {
     assert.equal(cardOrg('acme'), true);
     assert.equal(cardOrg('_unassigned'), false);
     assert.equal(cardOrg(null), false);
-    assert.equal(orgHref('acme'), '/inbox/admin?tab=orgs&org=acme');
+    assert.equal(orgHref('acme'), '/inbox/admin/customers/acme');
     // The first element shows the card, with an empty title so the row's tooltip does not cover it.
     assert.equal(withOrg('<span class="logo">A</span>', 'acme'), '<span data-org="acme" title="" class="logo">A</span>');
     assert.equal(withOrg('<span class="logo">A</span>', '_unassigned'), '<span class="logo">A</span>');
@@ -149,7 +153,7 @@ describe('customer card', () => {
     assert.match(html, /<div class="nm">ACME Corporation<\/div>/);
     assert.match(html, /<dt>Here<\/dt><dd>1 thread<\/dd>/);
     assert.doesNotMatch(html, /ps-part|pending/);
-    assert.match(html, /<a class="oc-act primary" href="\/inbox\/admin\?tab=orgs&amp;org=acme"[^>]*>Open profile<\/a>/);
+    assert.match(html, /<a class="oc-act primary" href="\/inbox\/admin\/customers\/acme"[^>]*>Open profile<\/a>/);
   });
 
   it('finds the customer of a mail domain: the thread\'s, else one on the list whose icon it is', () => {
@@ -220,9 +224,9 @@ describe('customer card', () => {
     assert.match(html, /<span class="av ps-av small" data-hue="\d" role="img" aria-label="Sam Reyes" title="Sam Reyes, Web lead">SR<\/span>/);
     assert.match(html, /aria-label="Jordan Pike" title="Jordan Pike">JP<img src="https:\/\/pics\.example\/jp\.png"/);
     assert.match(html, /<span class="oc-more">\+2<\/span>/);
-    assert.match(html, /<a href="\/inbox\/admin\?tab=teams&amp;team=platform" title="Open in Teams">Platform ops<\/a>/);
-    assert.match(html, /<dl class="ps-knows"><dt>Topics<\/dt><dd><a href="\/inbox\/topics\?sel=tag%3Acdn" class="ps-chip"/);
-    assert.match(html, /<dt>Products<\/dt><dd><a href="\/inbox\/topics\?sel=product%3Atech%3Afastly%2Fcdn" class="ps-chip tech"/);
+    assert.match(html, /<a href="\/inbox\/admin\/teams\/platform" title="Open in Teams">Platform ops<\/a>/);
+    assert.match(html, /<dl class="ps-knows"><dt>Topics<\/dt><dd><a href="\/inbox\/topics\/tag:cdn" class="ps-chip"/);
+    assert.match(html, /<dt>Products<\/dt><dd><a href="\/inbox\/topics\/product:tech:fastly%2Fcdn" class="ps-chip tech"/);
     // A technology in none of its threads is only in its drawing: not the card's.
     assert.doesNotMatch(html, /Akamai/);
   });

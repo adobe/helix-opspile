@@ -13,11 +13,12 @@
 /**
  * The review page of the ground truth (scripts/truth.mjs `review`): one standalone HTML file,
  * Spectrum 2's tokens (light and dark) and its script inlined, the threads and their marks in
- * it. Each thread links into the inbox (`/inbox?team=…&t=…`, as the inbox's own links), shows
+ * it. Each thread links into the inbox (`/inbox/@…/<thread>`, as the inbox's own links), shows
  * its marks with controls to change them and what the pipelines said, and the page exports the
  * marks as JSON: a download, else the clipboard, else a text box to copy from.
  */
 
+import { threadHref } from '../src/address.js';
 import { spectrumTokens } from '../src/pagecore.js';
 
 const CSS = `
@@ -152,7 +153,7 @@ const changed = (t) => {
   delete m.reviewed;
   return JSON.stringify(m) !== original.get(t);
 };
-const href = (t) => DATA.origin + '/inbox?' + new URLSearchParams({ team: t.team, t: t.thread });
+const href = (t) => t.href;
 const name = (id) => (VOCAB.get(id)?.name || id);
 function techChips(t, m) {
   return Object.entries(m.tech).sort(([a], [b]) => a.localeCompare(b)).map(([id, how]) => {
@@ -323,6 +324,17 @@ render();
 /** JSON with every `<` escaped, so no `</script>` or `<!--` ends the element the data is in. */
 const inScript = (json) => json.replace(/</g, '\\u003c');
 
+/** Each thread with its link into the inbox (src/address.js), as the inbox's own links. */
+const withLinks = (data) => ({
+  ...data,
+  threads: data.threads.map((t) => ({
+    ...t,
+    href: threadHref({
+      origin: data.origin, team: t.team, thread: t.thread, org: t.org,
+    }),
+  })),
+});
+
 /**
  * The review page.
  *
@@ -366,7 +378,7 @@ ${spectrumTokens(CSS)}${CSS}
   <p><button id="close">Close</button></p>
 </dialog>
 <div class="toast hidden" id="toast" role="status"></div>
-<script type="application/json" id="data">${inScript(JSON.stringify(data))}</script>
+<script type="application/json" id="data">${inScript(JSON.stringify(withLinks(data)))}</script>
 <script>${SCRIPT}</script>
 </body>
 </html>

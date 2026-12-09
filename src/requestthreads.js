@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { adminHref, threadHref } from './address.js';
 import { admin, channelLabel } from './admin.js';
 import { json } from './http.js';
 import { linkCandidates, loadAccounts } from './accountlinks.js';
@@ -126,6 +127,9 @@ const code = (s) => {
 const quote = (s) => String(s || '').split('\n').map((l) => `> ${md(l)}`).join('\n');
 const who = (p) => (p && (p.name || p.email)) || 'someone';
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A team's Manage in Teams, and a partner and its customer side by side in Customers. */
+const manageHref = (team) => adminHref({ tab: 'teams', sel: team, section: 'manage' });
+const linkHref = (r) => adminHref({ tab: 'orgs', sel: `partner:${r.customer}:${r.partner}` });
 const PLATFORM = {
   slack: 'Slack', teams: 'Teams', discord: 'Discord', portal: 'Portal',
 };
@@ -231,8 +235,8 @@ const channelKind = {
     const facts = [
       `- ${platformOf(c)}, ${code(c.channelId)}`,
       `- Now ${c.team ? `filed under **${md(n.team(c.team))}**` : 'no threads yet'}${org ? `, customer **${md(org)}**` : ''}, ${plural(c.threads, 'thread')}`,
-      `- For [${md(team)}](/inbox/admin?tab=teams&team=${encodeURIComponent(r.team)}&view=manage)`,
-      r.thread ? `- Asked in [the sidebar of a thread](/inbox?team=${encodeURIComponent(c.team || r.team)}&t=${encodeURIComponent(r.thread)}) of this channel, through its agent` : '',
+      `- For [${md(team)}](${manageHref(r.team)})`,
+      r.thread ? `- Asked in [the sidebar of a thread](${threadHref({ team: c.team || r.team, thread: r.thread, org: c.org })}) of this channel, through its agent` : '',
     ].filter(Boolean).join('\n');
     const open = r.status === 'open';
     return {
@@ -304,8 +308,8 @@ const memberKind = {
     const facts = [
       `- ${md(p.email)}${p.id ? '' : ', new to the inbox'}`,
       `- Now ${p.teams.length ? `on ${md(p.teams.map(n.team).join(', '))}` : 'on no team'}`,
-      `- For [${md(team)}](/inbox/admin?tab=teams&team=${encodeURIComponent(r.team)}&view=manage)`,
-      r.thread ? `- Asked in [the sidebar of a thread](/inbox?t=${encodeURIComponent(r.thread)}), through its agent` : '',
+      `- For [${md(team)}](${manageHref(r.team)})`,
+      r.thread ? `- Asked in [the sidebar of a thread](${threadHref({ thread: r.thread })}), through its agent` : '',
     ].filter(Boolean).join('\n');
     const did = { added: `added to ${md(team)}`, member: `on ${md(team)} already` }[r.outcome] || '';
     return {
@@ -701,7 +705,7 @@ const mergeKind = {
       status: open ? 'waiting' : r.status,
       askedAt: r.requestedAt,
       askedBy: r.requestedBy,
-      body: `Asks to merge **${md(from)}** ${code(r.from)} into **${md(into)}** ${code(r.into)}: one company, filed under the one from then on.${r.note ? `\n\n${quote(r.note)}` : ''}\n\n- [The two side by side](/inbox/admin?tab=orgs&org=${encodeURIComponent(pair(r.from, r.into))})`,
+      body: `Asks to merge **${md(from)}** ${code(r.from)} into **${md(into)}** ${code(r.into)}: one company, filed under the one from then on.${r.note ? `\n\n${quote(r.note)}` : ''}\n\n- [The two side by side](${adminHref({ tab: 'orgs', sel: pair(r.from, r.into) })})`,
       decidedAt: open ? null : r.decidedAt,
       decidedBy: r.decidedBy,
       decision: open ? null : rowDecision(r),
@@ -777,7 +781,8 @@ function pairNow(r) {
  */
 function evidenceLines(r) {
   const items = (r.evidence || []).map((e) => {
-    const inbox = e.thread ? `/inbox?team=${encodeURIComponent(e.threadTeam || ADMIN_TEAM)}&t=${encodeURIComponent(e.thread)}` : null;
+    const inbox = e.thread
+      ? threadHref({ team: e.threadTeam || ADMIN_TEAM, thread: e.thread }) : null;
     const what = e.message ? 'a message' : 'the thread';
     const where = [
       inbox ? `[${md(e.title ? `“${e.title}”` : 'a thread')}](${inbox})` : '',
@@ -788,7 +793,7 @@ function evidenceLines(r) {
     return `  - ${where ? `${where}: ` : ''}${still}${md(e.why)} — ${by}, ${dayOf(e.addedAt)}`;
   });
   if (r.requestedBy.kind === 'clef' && r.pair && r.pair.signals && r.pair.signals.length) {
-    items.unshift(...r.pair.signals.map((g) => `  - [${md(g.kind)}](/inbox/admin?tab=orgs&org=${encodeURIComponent(`partner:${r.customer}:${r.partner}`)}): ${md(g.text)} — Clef`));
+    items.unshift(...r.pair.signals.map((g) => `  - [${md(g.kind)}](${linkHref(r)}): ${md(g.text)} — Clef`));
   }
   return items.length ? `- Evidence:\n${items.join('\n')}` : '';
 }
@@ -836,7 +841,8 @@ const partnerKind = {
     } else if (r.action === 'review') {
       asks = `Asks the admin team to look at **${md(P)}** ${code(r.partner)} and **${md(C)}** ${code(r.customer)}: how the inbox pairs them looks wrong or uncertain.`;
     }
-    const thread = r.thread ? `/inbox?team=${encodeURIComponent(r.threadTeam || ADMIN_TEAM)}&t=${encodeURIComponent(r.thread)}` : null;
+    const thread = r.thread
+      ? threadHref({ team: r.threadTeam || ADMIN_TEAM, thread: r.thread }) : null;
     let source = '';
     if (r.requestedBy.kind === 'agent' && thread) {
       source = `\n\nThe agent read it in [a thread](${thread}).`;
@@ -848,7 +854,7 @@ const partnerKind = {
       `- Now: ${pairNow(r)}`,
       x && x.first ? `- ${md(poss(P))} people in ${md(poss(C))} threads: first ${dayOf(x.first)}, last ${dayOf(x.last)}, as far back as the inbox reads` : '',
       r.others.length ? `- ${md(poss(C))} other partners:\n${r.others.map((o) => otherLine(o, n)).join('\n')}` : `- No other partner of ${md(C)} is known.`,
-      `- [What links them](/inbox/admin?tab=orgs&org=${encodeURIComponent(`partner:${r.customer}:${r.partner}`)})`,
+      `- [What links them](${linkHref(r)})`,
       evidenceLines(r),
     ].filter(Boolean).join('\n');
     const both = { customer: r.customer, partner: r.partner };
@@ -1009,7 +1015,7 @@ const botKind = {
     const askIn = b.askChannelName ? `#${b.askChannelName}` : b.askChannel;
     const recent = (b.recent || []).map((m) => {
       const ch = m.channel && (b.source === 'teams' ? [m.group, m.channel].filter(Boolean).join(' › ') : `#${m.channel}`);
-      return `${quote(m.preview || '(no text)')}\n>\n> — ${ch ? `${md(ch)}, ` : ''}[open the thread](/inbox?team=${encodeURIComponent(m.team)}&t=${encodeURIComponent(m.thread)})`;
+      return `${quote(m.preview || '(no text)')}\n>\n> — ${ch ? `${md(ch)}, ` : ''}[open the thread](${threadHref({ team: m.team, thread: m.thread, org: m.org })})`;
     }).join('\n\n');
     const facts = [
       `- ${b.messages ? `${plural(b.messages, 'message')} in ${plural(b.threads, 'thread')}` : 'Mentioned only'}${where ? `, the latest in ${md(where)}${b.org ? ` (${md(n.org(b.org))})` : ''}` : ''}`,
@@ -1266,7 +1272,9 @@ const techKind = {
     const what = c.kind === 'diverging'
       ? `${plural(c.definitions.length, 'team')} define ${code(c.tech)} otherwise (${md(c.fields.map((x) => FIELD_NAMES[x] || x).join(', '))}). Each team's is what Clef asks in its channels. Keep it if that is meant, or use one of them everywhere.`
       : `"${md(c.name)}" is a name or alias of ${c.techs.map((t) => `${code(t)}`).join(' and ')}: a thread that names it matches either. Take it off the aliases of one, merge them into one technology, or keep it.`;
-    const defs = c.definitions.map((d) => `- **${md(d.name)}** ${code(d.tech)}, ${md(poss(n.team(d.team)))}${d.enabled ? '' : ' (turned off)'}: ${md(d.description)}${d.product ? `, product ${md(d.product)}` : ''}${d.layer ? `, layer ${md(d.layer)}` : ''}${d.aliases.length ? `, also called ${md(d.aliases.join(', '))}` : ''}${d.path ? `, [${md(d.path)}](/inbox/admin?tab=teams&team=${encodeURIComponent(d.team)}&view=kb&path=${encodeURIComponent(d.path)})` : ''}`).join('\n');
+    const defs = c.definitions.map((d) => `- **${md(d.name)}** ${code(d.tech)}, ${md(poss(n.team(d.team)))}${d.enabled ? '' : ' (turned off)'}: ${md(d.description)}${d.product ? `, product ${md(d.product)}` : ''}${d.layer ? `, layer ${md(d.layer)}` : ''}${d.aliases.length ? `, also called ${md(d.aliases.join(', '))}` : ''}${d.path ? `, [${md(d.path)}](${adminHref({
+      tab: 'teams', sel: d.team, section: 'kb', path: d.path,
+    })})` : ''}`).join('\n');
     const settle = (id, label, body, done, extra = {}) => ({
       id,
       label,
@@ -1423,7 +1431,7 @@ const ruleKind = {
 };
 
 /** Where the admin team allows the app's installations: its tools and MCP servers. */
-const GITHUB_TOOLS = `/inbox/admin?tab=teams&team=${ADMIN_TEAM}&view=mcp`;
+const GITHUB_TOOLS = adminHref({ tab: 'teams', sel: ADMIN_TEAM, section: 'mcp' });
 
 /** What a GitHub App request says of installing the app on `r.account`, as a line. */
 function installLine(r) {
@@ -1641,7 +1649,7 @@ const questionKind = {
     // An admin's, from a request of the admin team's inbox, which only the admin team opens.
     const fromRequest = isRequestKey(q.thread);
     const asker = (q.askedBy && (q.askedBy.name || q.askedBy.email)) || 'The admin team';
-    const link = `/inbox?team=${encodeURIComponent(q.team)}&t=${encodeURIComponent(q.thread)}`;
+    const link = threadHref({ team: q.team, thread: q.thread });
     const items = q.items.map((item, i) => `${i + 1}. **${md(item.text)}**${item.guess ? `\n   My guess: ${md(item.guess)}` : ''}`).join('\n');
     const facts = [
       fromRequest ? `- About the admin team's request **${md(q.title || 'a request')}**` : `- From [${md(q.title || 'a thread')}](${link})`,

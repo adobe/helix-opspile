@@ -158,6 +158,7 @@ vite.config.ts.timestamp-*
 .dev-ui-session.json
 
 # Built by scripts/ui-markdown.mjs (npm run build; cf deploy and cf dev build it too)
+src/ui-address.bundle.js
 src/ui-markdown.bundle.js
 src/ui-editor.bundle.js
 src/ui-highlight.bundle.js

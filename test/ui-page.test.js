@@ -16,6 +16,7 @@ import { transform } from 'esbuild';
 import { appRule, checkFiles, personRule } from '../src/attach.js';
 import { bellKey as serverBellKey, withDefaults } from '../src/settings.js';
 import { CHANNEL_REF } from '../src/markdown.js';
+import * as Address from '../src/address.js';
 import { PAGES, SCRIPTS } from './ui.js';
 
 const html = SCRIPTS['inbox.js'];
@@ -315,10 +316,10 @@ describe('inbox page', () => {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
     };
-    const location = { pathname: '/inbox', search: '' };
+    const location = new URL('https://inbox.example/inbox/@helix');
     const history = {
-      pushState(_, __, url) { location.search = url.slice(url.indexOf('?')); },
-      replaceState(_, __, url) { location.search = url.slice(url.indexOf('?')); },
+      pushState(_, __, url) { location.href = new URL(url, location.origin).href; },
+      replaceState(_, __, url) { location.href = new URL(url, location.origin).href; },
     };
     const state = {
       me: { teams: [{ slug: 'helix' }, { slug: 'admin' }] },
@@ -340,6 +341,10 @@ describe('inbox page', () => {
       sessionStorage,
       location,
       history,
+      Address,
+      PLATFORM: { slack: 'Slack', teams: 'Teams' },
+      placeHash: () => null,
+      flushPlace: () => {},
       onePick: () => {},
       mentionsOn: () => personal() && state.mentions,
       setUnread: (on) => { state.unread = on; },
@@ -385,40 +390,128 @@ describe('inbox page', () => {
     state.sel.customer = new Set(['globex']);
     state.mentions = true;
     urls.toUrl();
-    assert.match(location.search, /view=personal.*f\.customer=globex.*mentions=1/);
+    assert.equal(location.pathname, '/inbox/@me');
+    assert.match(location.search, /f\.type=conversation&f\.customer=globex&mentions=1/);
     // Back to helix: its own, as left; the personal view's customer is not among them.
     await switchView('helix');
     assert.deepEqual(sets(state.sel), { type: ['conversation'], platform: ['Teams'] });
     assert.deepEqual(sets(state.not), { customer: ['acme'] });
     assert.equal(state.mentions, false);
+    assert.equal(location.pathname, '/inbox/@helix');
     assert.doesNotMatch(location.search, /globex|mentions/);
     // Another team starts at the default; from the end line, without the type filter.
     await switchView('admin', { allKinds: true });
     assert.deepEqual(state.sel, {});
+    // Nothing filtered, said so: not the view's own.
+    assert.equal(`${location.pathname}${location.search}`, '/inbox/@admin?filters=none');
     // An address without filters brings back the view's own (a reload, Inbox in the header).
-    location.search = '?view=personal';
+    location.href = 'https://inbox.example/inbox/@me';
     urls.fromUrl();
     assert.deepEqual(sets(state.sel), { type: ['conversation'], customer: ['globex'] });
     assert.equal(state.mentions, true);
     // One with filters sets them, for its view.
-    location.search = '?team=helix&filters=1&f.resolved=open';
+    location.href = 'https://inbox.example/inbox/@helix?f.resolved=open';
     urls.fromUrl();
     assert.deepEqual(sets(state.sel), { resolved: ['open'] });
     urls.toUrl(false);
     await switchView(null);
     await switchView('helix');
     assert.deepEqual(sets(state.sel), { resolved: ['open'] });
+    // `filters=none`: none at all, whatever the view had.
+    location.href = 'https://inbox.example/inbox/@helix?filters=none';
+    urls.fromUrl();
+    assert.deepEqual(state.sel, {});
+    // A view's address cut short of its thread: its platform and customer, picked.
+    location.href = 'https://inbox.example/inbox/@helix/slack/acme?f.type=conversation';
+    urls.fromUrl();
+    assert.deepEqual(sets(state.sel), { type: ['conversation'], platform: ['Slack'], customer: ['acme'] });
+    urls.toUrl(false);
+    assert.equal(`${location.pathname}${location.search}`, '/inbox/@helix?f.type=conversation&f.platform=Slack&f.customer=acme');
   });
 
-  it('opens the personal view unless the address names a team', () => {
-    const { personalAsked } = piece('const personalAsked', 'function fromUrl', 'personalAsked');
-    const asks = (search) => personalAsked(new URLSearchParams(search));
-    for (const search of ['', '?view=personal', '?sort=personal', '?sort=recent', '?connected=slack', '?t=slack:E1:C1:1.1']) {
-      assert.equal(asks(search), true, search);
+  it('writes the open thread into the path, its customer as soon as the inbox knows it', () => {
+    const location = new URL('https://inbox.example/inbox/@helix/slack/-/E1:C1:1.1#m=1.2&at=1.0');
+    const entries = [];
+    const history = {
+      state: { list: true },
+      pushState(st, __, url) {
+        entries.push(['push', url, st]);
+        location.href = new URL(url, location.origin).href;
+      },
+      replaceState(st, __, url) {
+        entries.push(['replace', url, st]);
+        location.href = new URL(url, location.origin).href;
+      },
+    };
+    const state = {
+      me: { teams: [{ slug: 'helix' }] },
+      team: 'helix',
+      sort: 'team',
+      sel: { type: new Set(['conversation']) },
+      not: {},
+      mentions: false,
+      unread: false,
+      search: { q: '' },
+      cache: new Map(),
+      data: { threads: [] },
+    };
+    // Where the open thread is read (see "where the thread is read"), as the reader moves.
+    const where = { key: null, m: null, at: null };
+    const urls = piece(
+      '// ---------------------------------------------------------------- URL state',
+      '/**\n * A click on a link the inbox opens itself',
+      'toUrl, fromUrl, settleUrl',
+      {
+        state,
+        personal: () => state.sort === 'personal',
+        location,
+        history,
+        Address,
+        PLATFORM: {},
+        keepFilters: () => {},
+        viewFiltersBack: () => {},
+        onePick: () => {},
+        mentionsOn: () => false,
+        setUnread: (on) => { state.unread = on; },
+        placeHash: () => (state.open && where.key === state.open
+          ? { m: where.m, at: where.at } : null),
+      },
+    );
+    // The thread, its message in focus and the one at the top, from the path and the fragment.
+    const asked = urls.fromUrl();
+    assert.deepEqual([asked.open, asked.msg, asked.top, asked.compose], ['slack:E1:C1:1.1', '1.2', '1.0', false]);
+    state.open = asked.open;
+    Object.assign(where, { key: asked.open, m: asked.msg, at: asked.top });
+    // Settled: the place stays, for a link copied from the address bar.
+    urls.toUrl(false);
+    assert.equal(`${location.pathname}${location.search}${location.hash}`, '/inbox/@helix/slack/-/E1:C1:1.1?f.type=conversation#m=1.2&at=1.0');
+    // Its customer known, and read further down: in the same entry, which keeps its state.
+    state.cache.set('slack:E1:C1:1.1', { data: { thread: { thread: 'slack:E1:C1:1.1', org: 'acme' } } });
+    Object.assign(where, { m: null, at: '1.5' });
+    urls.settleUrl();
+    assert.deepEqual(entries.at(-1), ['replace', '/inbox/@helix/slack/acme/E1:C1:1.1?f.type=conversation#at=1.5', { list: true }]);
+    // At its end: nothing to say.
+    where.at = null;
+    urls.toUrl(false);
+    assert.deepEqual(entries.at(-1), ['replace', '/inbox/@helix/slack/acme/E1:C1:1.1?f.type=conversation', { list: true }]);
+    // The new conversation: in the fragment, a new entry.
+    state.open = null;
+    state.compose = {};
+    urls.toUrl(true);
+    assert.deepEqual(entries.at(-1).slice(0, 2), ['push', '/inbox/@helix?f.type=conversation#compose']);
+    assert.equal(urls.fromUrl().compose, true);
+  });
+
+  it('opens the personal view unless the address names a team, from before too', () => {
+    const team = (url) => Address.readInbox(url).team;
+    for (const url of ['/inbox', '/inbox/@me', '/inbox/@me/slack/-/E1:C1:1.1', '/inbox?view=personal', '/inbox?sort=personal',
+      '/inbox?sort=recent', '/inbox?connected=slack', '/inbox?t=slack:E1:C1:1.1']) {
+      assert.equal(team(url), null, url);
     }
     // Team links and bookmarks keep their team; an explicit personal view wins over one.
-    assert.equal(asks('?team=helix&filters=1'), false);
-    assert.equal(asks('?team=helix&view=personal'), true);
+    assert.equal(team('/inbox/@helix'), 'helix');
+    assert.equal(team('/inbox?team=helix&filters=1'), 'helix');
+    assert.equal(team('/inbox?team=helix&view=personal'), null);
   });
 
   it('names the other teams\' unread at the end, smallest first and admin last', () => {
@@ -1898,6 +1991,7 @@ describe('inbox page', () => {
       viewName: (slug) => state.teams.find((t) => t.slug === slug)?.name || slug,
       platform: (t) => ({ slack: 'Slack' }[t.source]),
       Markdown: { CHANNEL_REF },
+      Address,
     });
     const refs = [
       {
@@ -1909,7 +2003,7 @@ describe('inbox page', () => {
     ];
     setChannelRefs(refs);
     assert.deepEqual(channelOf('C0AAAAAAAA1'), {
-      name: 'acme-ops', href: '/inbox?team=ops&filters=1&f.customer=acme', inbox: true, title: '#acme-ops: ACME in Ops',
+      name: 'acme-ops', href: '/inbox/@ops?f.customer=acme', inbox: true, title: '#acme-ops: ACME in Ops',
     });
     assert.equal(channelOf('Acme-Ops'), channelOf('C0AAAAAAAA1'));
     assert.deepEqual(channelOf('beta'), {
@@ -1920,7 +2014,10 @@ describe('inbox page', () => {
     // In the personal view, a channel it has stays in it.
     view = 'personal';
     setChannelRefs(refs);
-    assert.equal(channelOf('acme-ops').href, '/inbox?view=personal&filters=1&f.customer=acme');
+    assert.equal(channelOf('acme-ops').href, '/inbox/@me?f.customer=acme');
+    // A channel of no customer: the view, nothing filtered.
+    setChannelRefs([{ ...refs[0], org: null }]);
+    assert.equal(channelOf('acme-ops').href, '/inbox/@me?filters=none');
   });
 
   describe('the thread\'s header', () => {

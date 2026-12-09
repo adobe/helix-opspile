@@ -12,6 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as Address from '../src/address.js';
 import { SCRIPTS } from './ui.js';
 
 const source = SCRIPTS['inbox.js'];
@@ -19,13 +20,24 @@ const start = source.indexOf('function pastedThreadLink(');
 const end = source.indexOf('\nlet pastedLinkSequence', start);
 assert.ok(start >= 0 && end > start);
 // eslint-disable-next-line no-new-func
-const pastedThreadLink = new Function(`${source.slice(start, end)}\nreturn pastedThreadLink;`)();
+const pastedThreadLink = new Function('Address', `${source.slice(start, end)}\nreturn pastedThreadLink;`)(Address);
 const wireStart = source.indexOf('let pastedLinkSequence = 0;');
 const wireEnd = source.indexOf('\n// Slack, Teams and Discord images', wireStart);
 assert.ok(wireStart >= 0 && wireEnd > wireStart);
 
 describe('pasted thread links', () => {
   it('takes the thread and optional message from an Opspile inbox URL', () => {
+    assert.deepEqual(pastedThreadLink('https://inbox.example/inbox/@helix/teams/acme/T1:G1:19:c@thread.tacv2:4#m=4'), {
+      thread: 'teams:T1:G1:19:c@thread.tacv2:4',
+      message: '4',
+    });
+    assert.deepEqual(pastedThreadLink('https://inbox.example/inbox/@me/slack/-/E1:C1:1.2?f.customer=acme'), {
+      thread: 'slack:E1:C1:1.2',
+      message: null,
+    });
+    assert.equal(pastedThreadLink('https://inbox.example/inbox/@helix'), null);
+    assert.equal(pastedThreadLink('https://inbox.example/inbox/admin/teams/helix'), null);
+    // One from before, as the Worker sends it on.
     assert.deepEqual(pastedThreadLink('https://inbox.example/inbox?team=helix&t=teams%3AT1%3AG1%3AC2%3A4&m=4'), {
       thread: 'teams:T1:G1:C2:4',
       message: '4',

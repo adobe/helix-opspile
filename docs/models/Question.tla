@@ -49,7 +49,7 @@
      src/agent/question.js answered 9fa3aaec
      src/requestthreads.js tellAgent 55d7547b
      src/requestthreads.js tellRequest 79b4f122
-     src/requestthreads.js questionKind 35d88b9f
+     src/requestthreads.js questionKind f6416c1f
 *)
 EXTENDS Naturals, FiniteSets
 

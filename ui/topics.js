@@ -123,33 +123,41 @@ const state = {
 
 // ---- the address ------------------------------------------------------------------------
 
+/*
+ * The address (src/address.js): the node picked in the path (`/inbox/topics/<node>`), what the
+ * map and its threads are narrowed to in the query (whose, the list, the chart's terms, the types
+ * hidden, one node's threads only), and the groups opened on the map in the fragment (`#open=`).
+ */
 function fromUrl() {
-  const p = new URLSearchParams(location.search);
+  const at = Address.readTopics(location.href) || Address.readTopics(Address.topicsHref());
+  const p = at.query;
   state.q = {
     team: p.get('team') || '',
     tl: LISTS.some((l) => l.id === p.get('tl')) ? p.get('tl') : '',
     hide: (p.get('hide') || '').split(',').filter((t) => TYPE[t]),
-    sel: p.get('sel') || '',
+    sel: at.sel || '',
     // The groups opened (ui/topicgraph.js), as their ids.
-    open: p.getAll('open'),
+    open: at.hash.getAll('open'),
     // Only the threads of this node (a double-click on it).
     only: p.get('only') || '',
   };
-  TrendView.fromUrl();
+  TrendView.fromUrl(p);
 }
 
 function toUrl({ push = true } = {}) {
-  const p = new URLSearchParams();
   const { q } = state;
-  if (q.team) p.set('team', q.team);
-  if (q.tl) p.set('tl', q.tl);
-  for (const [k, v] of TrendView.params()) p.set(k, v);
-  if (q.hide.length) p.set('hide', q.hide.join(','));
-  if (q.sel) p.set('sel', q.sel);
-  if (q.only) p.set('only', q.only);
-  for (const id of q.open) p.append('open', id);
-  const url = `${location.pathname}${p.size ? `?${p}` : ''}`;
-  if (url !== `${location.pathname}${location.search}`) {
+  const url = Address.topicsHref({
+    sel: q.sel || null,
+    query: [
+      ...(q.team ? [['team', q.team]] : []),
+      ...(q.tl ? [['tl', q.tl]] : []),
+      ...TrendView.params(),
+      ...(q.hide.length ? [['hide', q.hide.join(',')]] : []),
+      ...(q.only ? [['only', q.only]] : []),
+    ],
+    hash: q.open.map((id) => ['open', id]),
+  });
+  if (url !== `${location.pathname}${location.search}${location.hash}`) {
     history[push ? 'pushState' : 'replaceState'](null, '', url);
   }
   Header.remember();
@@ -320,7 +328,7 @@ function threadList(threads) {
   const m = map();
   const list = [...threads].sort((a, b) => b.sim - a.sim);
   const shown = state.more ? list : list.slice(0, THREADS_SHOWN);
-  const link = (t) => `/inbox?team=${encodeURIComponent(t.team)}&t=${encodeURIComponent(t.key)}`;
+  const link = (t) => Address.threadHref({ team: t.team, thread: t.key, org: t.org });
   return `<section><h3>Threads <span class="sub">${list.length}</span></h3>
     <ol class="threads">${shown.map((t) => `<li><a href="${esc(link(t))}" target="_blank" rel="noopener">${esc(t.title || '(no title)')}</a>
       <div class="sub">${esc(orgName(t.org))}, ${esc(t.team)}, ${plural(t.messages, 'message')}${state.q.sel.startsWith('topic:') ? '' : `, ${esc(m.topics[t.topic]?.label || '')}`}${(t.tags || []).length ? '' : ', <span class="untagged">no tag</span>'}</div></li>`).join('')}</ol>
@@ -657,12 +665,13 @@ function techOf(n) {
 }
 
 /** A page of Teams or Customers (ui/admin.js): an overview, or a section of it. */
-function adminHref(kind, slug, extra = {}) {
-  const org = kind === 'org';
-  return `/inbox/admin?${new URLSearchParams({ tab: org ? 'orgs' : 'teams', [org ? 'org' : 'team']: slug, ...extra })}`;
+function adminHref(kind, slug, { section = null, path = null } = {}) {
+  return Address.adminHref({
+    tab: kind === 'org' ? 'orgs' : 'teams', sel: slug, section, path,
+  });
 }
 /** A file of a knowledge base, in its editor. */
-const kbHref = (kind, slug, path) => adminHref(kind, slug, { view: 'kb', path });
+const kbHref = (kind, slug, path) => adminHref(kind, slug, { section: 'kb', path });
 const linkTo = (href, text, title = '') => (href
   ? `<a href="${esc(href)}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</a>` : esc(text));
 
@@ -910,7 +919,7 @@ function rulesSection(n, info, asks) {
       ${info.tech.length ? askFor(n, asks.rule, 'Ask the agent for one') : ''}</p>${hidden}</section>`;
   }
   return `<section class="tk-rules">${head}<ul class="rules">${rules.map((r) => `<li${r.enabled ? '' : ' class="off"'}>
-      ${linkTo(adminHref('team', r.team, { view: 'extraction' }), r.name, `${r.teamName}'s extraction rules`)}
+      ${linkTo(adminHref('team', r.team, { section: 'extraction' }), r.name, `${r.teamName}'s extraction rules`)}
       <span class="sub">${esc(r.teamName)}${r.enabled ? '' : ', off'}</span>
       ${r.pattern === null ? '<div class="sub">a script</div>' : `<code title="${esc(`/${r.pattern}/${r.flags}`)}">/${esc(r.pattern)}/${esc(r.flags)}</code>`}</li>`).join('')}</ul>${hidden}</section>`;
 }
@@ -963,7 +972,7 @@ function details(n) {
   // A team, and an Adobe person on one, have the team's overview in Teams (ui/team.js).
   const teamSlug = n.type === 'team' ? n.key : (n.type === 'person' && parent?.type === 'team' ? parent.key : null);
   const teamLink = teamSlug && !teamSlug.startsWith('_')
-    ? `<p class="sub facts"><a href="/inbox/admin?${new URLSearchParams({ tab: 'teams', team: teamSlug })}">${esc(n.type === 'team' ? 'The team\'s overview in Teams' : `${teamLabel(teamSlug)}'s overview in Teams`)}</a></p>` : '';
+    ? `<p class="sub facts"><a href="${esc(adminHref('team', teamSlug))}">${esc(n.type === 'team' ? 'The team\'s overview in Teams' : `${teamLabel(teamSlug)}'s overview in Teams`)}</a></p>` : '';
   return `<div class="head"><span class="dot" data-type="${dotType(n)}"></span><div>
       <h2>${esc(n.label)}</h2></div><button class="close" id="unpick" aria-label="Back to the topics" title="Back to the topics">✕</button></div>
     ${followButton(followOf(n), n.label) || foldButton(n) || team || askButton(n) ? `<div class="acts">${followButton(followOf(n), n.label)}${foldButton(n)}${team ? `<button data-edit-area="${esc(team)}|${esc(area.id)}">Change</button>` : ''}${askButton(n)}</div>` : ''}

@@ -262,12 +262,13 @@ customers").
 **Review.** What waits in Customers and in Teams is one row at the top of the sidebar, **Review**
 (`ui/review.js`), with one count: in Customers the unassigned channels, the likely duplicates and
 the partners to review; in Teams the unassigned channels and the suggested teams. Its page has a
-tab for each queue, each with its count and its address (`?tab=orgs&view=unassigned`,
-`view=duplicates`, `view=partners`, `view=domains`; `?tab=teams&view=unassigned`,
-`view=suggested`; `view=review` opens the first with something in it), and a queue's rows open
-their pages (a pair of duplicates, a partner and a customer, a suggested team), whose back button
-returns to the queue. The addresses the queues had as rows of the list (`org=_unassigned`,
-`team=_unassigned`, `org=domains:`) open their tabs. The row is drawn from the sidebar's first
+tab for each queue, each with its count and its address (`/inbox/admin/customers/_review/unassigned`,
+`…/duplicates`, `…/partners`, `…/domains`; `/inbox/admin/teams/_review/unassigned`, `…/suggested`;
+`/_review` alone opens the first with something in it; src/address.js), and a queue's rows open
+their pages, under it (a pair of duplicates, `…/duplicates/<org>/<org>`; a partner and a
+customer, `…/partners/<customer>/<partner>`; a suggested team, `…/suggested/<prefix>`), whose back
+button returns to the queue. The addresses the queues had as rows of the list
+(`/inbox/admin?tab=orgs&org=_unassigned`, `team=_unassigned`, `org=domains:`) redirect to their tabs. The row is drawn from the sidebar's first
 paint, before the duplicates and the partners are found (Clef is asked about them as they load),
 with its count once every queue is counted, so nothing is added above the rows of a list once it
 is drawn. The admin team has it always; a member of an ops team, whose only queue is the
@@ -857,7 +858,8 @@ a channel where they are on starts its thread's agent, a bot's too, which could 
 Where the `ask_bots` tool is on ([Agent tools](#agent-tools)), the agents are told the bots they
 may ask and what of each, and ask them (`src/agent/askbot.js`).
 
-**Administration.** The admin team manages all of this at `/inbox/admin`: ops teams and
+**Administration.** The admin team manages all of this in Teams and Customers (`/inbox/admin/teams`,
+`/inbox/admin/customers`): ops teams and
 their members (found by name or email among the people and platform accounts opspile knows;
 names come from the platforms and are not edited there), the rules that file channels under a team (a name prefix like `aem-`, a Teams
 team, a Slack Connect team), manual assignments of channels to a team or an org, the channels
@@ -1024,7 +1026,7 @@ waiting, and a conflict that is gone (settled, or its rules changed) stays there
 a resolved thread with its log (docs/STATE-MACHINES.md, "Request thread"). Read state is the
 watermarks of the keys, read in the admin team's room as a thread is; a change of a request is
 announced there (`{ type: 'request' }`), and the inboxes load the requests again. Old addresses of
-the Requests page (`/inbox/admin?tab=requests&request=…`) open the request's thread. Nothing of
+the Requests page (`/inbox/admin?tab=requests&request=…`) redirect to the request's thread. Nothing of
 this goes to the agents, the labels or the search.
 
 **What waits for you** is one red number, the same from the header down to a row, and the numbers
@@ -1570,8 +1572,8 @@ guidelines' figures drawn by it at `/__dev/fmc`, and Helix 6's architecture
 docs/architecture.md). A cluster's `class` of `fmc-zone-<edge|pipe|author|dev|oversight>` tints
 an architecture's zones, faintly, as that drawing does.
 
-**Editor.** A team's page in **Teams** and a customer's in **Customers** (`/inbox/admin`,
-ui/admin.js) have their agent's sections (ui/agent.js) after their own: **Thread agents**,
+**Editor.** A team's page in **Teams** and a customer's in **Customers** (`/inbox/admin/teams/<team>`,
+`/inbox/admin/customers/<org>`, ui/admin.js) have their agent's sections (ui/agent.js) after their own: **Thread agents**,
 **Tools and MCP servers**, a team's **Extraction rules**, and **Knowledge base**, its files and
 history beside an editor for `systemprompt.md` and the concepts. Beside every section, whoever may look
 at the knowledge base talks to its agent (see "The knowledge base's sidebar", under Thread agents). Members of the admin team, and
@@ -1637,21 +1639,23 @@ the per-channel switches fold, the channels switched on their own first and then
 filter when there are many; in a customer's they are all there is, so they are shown unfolded.
 
 Every page has the same header (`ui/header.js`, `ui/header.css`): a switch between **Inbox**,
-**Teams** and **Customers** (the sections of `/inbox/admin`, each team and customer with its
-agent) for every member of a team, the admin team's requests being threads of its inbox
+**Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
+customer with its agent) for every member of a team, the admin team's requests being threads of its inbox
 ("Requests as threads", the number of the open ones on **Inbox**),
 **Topics** (`/inbox/topics`, [below](#topic-maps)) and **COGS** (`/inbox/cogs`, [below](#cogs)).
 Each opens as it was left in that browser tab: the header keeps every page's address
 (sessionStorage) whenever it changes, so **Inbox** comes back with its team, filters, sort,
-unread, the open thread and "view as", and each admin section with what was picked in it, at
+unread, the open thread (where it was read) and "view as", and each admin section with what was picked in it, at
 its section and file. From the inbox, what is on screen picks what the others open on:
 Customers the customer on screen (the open thread's, or the one customer filtered on), Teams
 the team picked (in the team views). With nothing on screen for them, they open as they were
 left. The inbox, not opened yet, opens from a team's page on that team. The address names the
-team or the customer, its section and the file open there (`view=`, `path=`), and each file
-or section opened is a history entry, so the browser's Back and Forward step through them;
-going between the admin sections is one too. `/inbox/kb`, where the knowledge bases had a page
-of their own, sends its links there (`repo=`, or the inbox's `org=` and `team=`). The admin
+team or the customer, its section and the file open there in its path
+(`/inbox/admin/teams/<team>/kb/<file>`; README, "Addresses"), and each team, customer, file or section
+opened is a history entry, so the browser's Back and Forward step through them; going between
+the admin sections is one too. Their addresses from before (`/inbox/admin?tab=…`, and
+`/inbox/kb`, where the knowledge bases had a page of their own) redirect there (`tab=`, `view=`,
+`path=`, `repo=`, or the inbox's `org=` and `team=`). The admin
 pages are always the admin's own, also when they came from a "view as" inbox. On a phone the switch is
 the page you are on, with a menu of the others.
 Your menu, on every page, has **Appearance**: the color scheme, the system's (the default),
@@ -1932,7 +1936,7 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   drawings of System Settings on a Mac, for the browser and the installed app's own entry. While
   the browser blocks them, the menu says how to allow them again. Once the browser allows them,
   the inbox sends "Notifications are on" once in a tab and once as the installed app, with a
-  toast asking whether it popped up. `/inbox?notify=help` opens the troubleshooter.
+  toast asking whether it popped up. `/inbox/@me#notify=help` opens the troubleshooter.
 - The toolbar is the same on the inbox and the admin pages: the pages on the
   left, and on the right whoever is signed in, with the view on screen under their name. Their
   name opens a menu with "View as" (admin team; while it is on, a chip next to the name says
@@ -3261,18 +3265,31 @@ End move in it, Esc and Tab close it, back to the ⋮. It copies the message's l
 
 - **Copy Slack URL** (Teams, Discord, after the platform): the message's own `permalink`, where
   it has one.
-- **Copy Opspile URL**: the inbox at the message, `/inbox?team=<view>&t=<thread>&m=<message id>`
-  (`messageHref`): the view on screen (none from Personal), and nothing else of it, no filters,
-  search or "view as". `t` is the message's own thread, not its group's: the Worker reads the
+- **Copy Opspile URL**: the inbox at the message,
+  `/inbox/@<view>/<platform>/<customer>/<thread>#m=<message id>` (`messageHref`,
+  src/address.js): the view on screen (`/inbox/@me` from Personal), and nothing else of it, no
+  filters, search or "view as". The thread is the message's own, not its group's: the Worker reads the
   asked thread's messages also in a group too large to read them all (`MAX_READ_MEMBERS`), and
   the inbox opens the group from it.
 
 The item says "Copied ✓" for a moment (and a status says so to a screen reader), then the menu
-closes. An address with `m` opens its thread at the message, also as it loads (the thread is drawn
+closes. An address with `#m=` opens its thread at the message, also as it loads (the thread is drawn
 twice then, as it opens and as the workspace's emoji arrive: both are placed at it), and marks it
 (`.linked`: a ring that fades out over 3 s; with less motion it stays as long, then goes), and
 keeps it in view while what is above it settles (its images); a message the thread no longer has
-is said so. `m` is the page load's only: the address the inbox settles on has no `m`. The
+is said so.
+
+**Where the thread is read** is the address's too, kept as you read (`threadPlace`, `notePlace` in
+ui/inbox.js; README, "Addresses"): once the scrolling stops, the fragment says which message is at
+the top of the view (`#at=`, none at the thread's end) and which is in focus (`#m=`: a link's, or
+the one ↑ and ↓ moved to, as long as it is in view), in place of the history entry's address. So an
+address copied from the browser shows whoever opens it where to look, the message in focus marked,
+and Back and Forward, a reload and the header's Inbox find a thread where it was left. A thread
+opened at `#at=` is scrolled to put that message at the top, and held there while what is above it
+settles, as a link's message is. Opened any other way, a thread opens at the first message after
+where you had read, else at its end, and the address says where (nothing, at its end). Leaving the
+thread writes where it was left into its entry first; docs/STATE-MACHINES.md, "Where the thread is
+read", has the rules, and docs/models/ThreadPlace.tla checks them. The
 installed app captures the inbox's links (`handle_links`, `launch_handler` focus-existing in
 `src/pwa.js`): the window that is open takes the address (`Launch` in `ui/app.js`) and opens the
 thread there, at the message, as a notification's click does; the other pages load it.
@@ -5131,7 +5148,7 @@ icon still filters, and Enter on the header's icon still opens the thread on its
 A team's page in Teams opens at its overview (`ui/team.js`, from `GET /api/teams/profile?team=`,
 `src/teamprofile.js`), which every internal user sees, as the Topics page: the members of the ops
 teams and Adobe's people on none. What changes the team (its members, rules, channels and the
-technologies it follows) is its second section, **Manage** (`view=manage`), for its managers and
+technologies it follows) is its second section, **Manage** (`/manage`), for its managers and
 the admin team; its agent's sections follow. The overview is the team's last 26 weeks, from D1:
 
 - the **team's threads**, its inbox's conversations (filed under it, in the channels shared with
@@ -5192,7 +5209,7 @@ A customer's page in Customers opens at its overview too (`ui/customer.js`, from
 starting point for anyone at Adobe who is about to talk to the customer. Both overviews are drawn
 with `ui/overview.js` (`Overview`) in `ui/spectrum-overview.css`. What changes the customer (who
 follows it, its channels; its name, icon, type and merges for the admin team) is its second
-section, **Manage** (`view=manage`), for the members of the ops teams; its agent's sections follow.
+section, **Manage** (`/manage`), for the members of the ops teams; its agent's sections follow.
 Its title has a Follow of your own (its conversations in your personal view) and a link to its
 threads in an inbox of yours, where one has them. The overview is the customer's last 26 weeks of
 channel threads filed under it, from D1:

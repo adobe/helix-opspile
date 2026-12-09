@@ -40,6 +40,7 @@
  * account is never made Adobe's here, nor an Adobe account a customer's.
  */
 
+import { threadHref } from './address.js';
 import { json } from './http.js';
 import { isStaffDomain, relabelAccount, toAuthor } from './lookup.js';
 import { announceRequest, requestKey } from './requestkeys.js';
@@ -500,7 +501,7 @@ export async function proposeAccountLink(env, t, by, { account, email, note }) {
     env.DB.prepare(`INSERT INTO request_log (request, type, body, person, author_name, author_email, at)
       VALUES (?, 'note', ?, NULL, ?, ?, ?)`).bind(
       requestKey('account', key),
-      `Proposes that it is **${md(person.name || mail)}**'s (${md(mail)}): ${md(text)}${t.key ? `\n\nFrom [a thread](/inbox?team=${encodeURIComponent(t.team || 'admin')}&t=${encodeURIComponent(t.key)}).` : ''}`,
+      `Proposes that it is **${md(person.name || mail)}**'s (${md(mail)}): ${md(text)}${t.key ? `\n\nFrom [a thread](${threadHref({ team: t.team || 'admin', thread: t.key, org: t.org })}).` : ''}`,
       byEmail ? `${byName || byEmail}, by the agent` : byName || 'An agent',
       byEmail,
       at,

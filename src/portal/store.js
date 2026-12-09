@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { portalHref } from '../address.js';
 import {
   channelId as newChannelId, domainOf, mailOf, messageId, portalBotId, portalUserId,
 } from './ids.js';
@@ -658,12 +659,15 @@ const authorInfo = (u) => ({
 /** The portal's origin in the addresses its events carry; a made-up one where it has none. */
 const originOf = (env) => String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '') || 'https://portal.invalid';
 
-/** Where a message is, in the portal: `<origin>/?c=<channel>&t=<thread>#<message>`. */
+/**
+ * Where a message is, in the portal: `<origin>/channel/<channel>/<thread>#<message>`
+ * (src/address.js). Those kept with `/?c=<channel>&t=<thread>` are sent here.
+ */
 export function permalink(env, channel, root, id) {
   const origin = String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
-  return origin
-    ? `${origin}/?c=${encodeURIComponent(channel)}&t=${encodeURIComponent(root)}${id && id !== root ? `#${id}` : ''}`
-    : undefined;
+  return origin ? portalHref({
+    origin, channel, thread: root, message: id && id !== root ? id : null,
+  }) : undefined;
 }
 
 /**
