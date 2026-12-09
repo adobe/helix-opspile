@@ -19,9 +19,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  adminHref, fragment, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal, legacyPortalAdmin,
-  legacyTopics, pageOf, portalAdminHref, portalHref, query, readAdmin, readInbox, readPortal,
-  readPortalAdmin, readTopics, repoHref,
+  adminHref, experimentsHref, fragment, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal,
+  legacyPortalAdmin, legacyTopics, pageOf, portalAdminHref, portalHref, query, readAdmin,
+  readExperiments, readInbox, readPortal, readPortalAdmin, readTopics, repoHref,
   RESERVED_TEAMS, route, threadHref, topicsHref,
 } from '../src/address.js';
 
@@ -289,6 +289,22 @@ describe('the addresses of the Portal page', () => {
   });
 });
 
+describe('the addresses of the Experiments page', () => {
+  it('say the experiment or the metrics in the path, the customers and teams in the query', () => {
+    assert.equal(experimentsHref(), '/inbox/cogs/experiments');
+    assert.equal(experimentsHref({ id: 'prompt', query: { org: 'acme', team: null } }), '/inbox/cogs/experiments/prompt?org=acme');
+    assert.equal(experimentsHref({ view: '_metrics' }), '/inbox/cogs/experiments/_metrics');
+    const read = (u) => {
+      const r = readExperiments(u);
+      return r && { view: r.view, id: r.id, org: r.query.get('org') };
+    };
+    assert.deepEqual(read('/inbox/cogs/experiments'), { view: 'list', id: null, org: null });
+    assert.deepEqual(read('/inbox/cogs/experiments/prompt?org=acme'), { view: 'experiment', id: 'prompt', org: 'acme' });
+    assert.deepEqual(read('/inbox/cogs/experiments/_metrics'), { view: '_metrics', id: null, org: null });
+    assert.equal(readExperiments('/inbox/cogs'), null);
+  });
+});
+
 describe('the customer portal\'s addresses', () => {
   it('say the channel and the thread in the path, the message in the fragment', () => {
     assert.equal(portalHref(), '/');
@@ -326,6 +342,9 @@ describe('the Worker\'s pages', () => {
       '/inbox/topics': 'topics',
       '/inbox/topics/topic:x': 'topics',
       '/inbox/cogs': 'cogs',
+      '/inbox/cogs/experiments': 'experiments',
+      '/inbox/cogs/experiments/prompt': 'experiments',
+      '/inbox/cogs/experiments/_metrics': 'experiments',
       '/inbox/portal': 'portal',
       '/inbox/portal/orgs/c0123456789ab': 'portal',
     };
@@ -333,7 +352,8 @@ describe('the Worker\'s pages', () => {
       assert.equal(pageOf(path), page, path);
     }
     for (const path of ['/inbox/highlight.js', '/inbox/fmc.js', '/inbox/three.js', '/inbox/team', '/inbox/edge', '/inbox/@',
-      '/inbox/admin/elsewhere', '/inbox/kb', '/inbox/portals', '/api/inbox', '/']) {
+      '/inbox/admin/elsewhere', '/inbox/kb', '/inbox/portals', '/api/inbox', '/inbox/cogs/x',
+      '/inbox/cogs/experiments/a/b', '/']) {
       assert.equal(pageOf(path), null, path);
     }
   });

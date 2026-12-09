@@ -17,7 +17,7 @@ import {
 } from '../src/page.js';
 import { PAGES, SCRIPTS } from './ui.js';
 
-const NAMES = ['inbox', 'admin', 'cogs', 'topics', 'portal', 'portaladmin'];
+const NAMES = ['inbox', 'admin', 'cogs', 'experiments', 'topics', 'portal', 'portaladmin'];
 /** The stylesheets a page links (ui/<name>.html), in order, but the built tokens. */
 const linked = (name) => [...PAGES[`${name}.html`].matchAll(/<link rel="stylesheet" href="([\w.-]+)">/g)]
   .map((m) => m[1]).filter((f) => f !== 'spectrum-tokens.css');

@@ -48,7 +48,7 @@ import {
   fmcScript, fromPreview, highlightScript, threeScript,
 } from './page.js';
 import {
-  ADMIN_PAGE, COGS_PAGE, INBOX_PAGE, PORTAL_ADMIN_PAGE, TOPICS_PAGE,
+  ADMIN_PAGE, COGS_PAGE, EXPERIMENTS_PAGE, INBOX_PAGE, PORTAL_ADMIN_PAGE, TOPICS_PAGE,
 } from './pages.js';
 import { slackEvents } from './slack.js';
 import { joinPublicChannels } from './autojoin.js';
@@ -85,6 +85,7 @@ const PAGES = {
   inbox: INBOX_PAGE,
   admin: ADMIN_PAGE,
   cogs: COGS_PAGE,
+  experiments: EXPERIMENTS_PAGE,
   topics: TOPICS_PAGE,
   portal: PORTAL_ADMIN_PAGE,
 };

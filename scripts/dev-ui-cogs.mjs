@@ -14,7 +14,7 @@ import { DIMENSIONS, DO_GB, isStock } from '../src/cogs/prices.js';
 import { HOUR_DAYS } from '../src/cogs/rollup.js';
 import { AGENT_EMAIL } from '../src/draftevents.js';
 import {
-  assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
+  assignedArm, CACHE, EXPERIMENTS, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
 } from '../src/experiments.js';
 import {
   COLUMNS, PASTS, periods, SNAPSHOT_KEY,
@@ -409,6 +409,72 @@ function seedHours(DB, rnd, now, at) {
   }
 }
 
+/**
+ * The experiments' register in the preview (src/experimentplans.js), as the Experiments page
+ * shows it: the plans migration 0139 registered late, moved to the preview's windows
+ * (`placeExperiments`), but the quiet experiment's, whose plan ends a day before its code does (a
+ * deviation); the playbooks experiment pre-registered the day before its window, then amended;
+ * an experiment registered for next week that has no code yet; and an event in the windows.
+ */
+function seedRegister(DB, today) {
+  const at = (days) => new Date(today + days * DAY_MS).toISOString();
+  const plans = DB.sqlite.prepare('SELECT experiment, plan FROM experiment_plans WHERE version = 1').all();
+  const put = DB.sqlite.prepare('UPDATE experiment_plans SET plan = ?, at = ?, why = ? WHERE experiment = ? AND version = 1');
+  const add = DB.sqlite.prepare(`INSERT INTO experiment_plans (experiment, version, plan, why, at, by)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  for (const { experiment, plan } of plans) {
+    const x = EXPERIMENTS.find((e) => e.id === experiment);
+    const p = {
+      ...JSON.parse(plan),
+      from: new Date(x.from).toISOString(),
+      until: new Date(x.until).toISOString(),
+    };
+    if (experiment === 'quiet') {
+      p.until = new Date(Date.parse(x.until) - DAY_MS).toISOString();
+    }
+    if (experiment === 'playbooks') {
+      put.run(
+        JSON.stringify({ ...p, secondary: p.secondary.filter((m) => m !== 'followups_per_thread') }),
+        new Date(Date.parse(x.from) - DAY_MS).toISOString(),
+        null,
+        experiment,
+      );
+      add.run(
+        experiment,
+        2,
+        JSON.stringify(p),
+        'Follow-ups too: the told playbooks ask colleagues less, maybe.',
+        at(-1),
+        'dana@example.com',
+      );
+    } else {
+      put.run(JSON.stringify(p), at(0), 'Registered after its window opened, from src/experiments.js and docs/ARCHITECTURE.md.', experiment);
+    }
+  }
+  const metrics = Object.fromEntries(DB.sqlite.prepare('SELECT id, def FROM experiment_metrics').all()
+    .map((m) => [m.id, { ...JSON.parse(m.def), version: 1 }]));
+  add.run('digest', 1, JSON.stringify({
+    title: 'A morning digest of the threads waiting on the team',
+    hypothesis: 'A digest of what waits each morning leaves fewer threads waiting on the team, at no more cost per reply.',
+    from: at(7),
+    until: at(21),
+    unit: 'channel',
+    arms: [{ id: 'off', label: 'No digest' }, { id: 'digest', label: 'A digest at 9:00' }],
+    baseline: 'off',
+    primary: 'waiting_share',
+    secondary: ['open_share'],
+    guardrails: [{ metric: 'cost_per_reply', margin: 0.1 }],
+    mde: 0.15,
+    decision: 'Ship where the share waiting on the team falls and the cost per reply rises by no more than 10%.',
+    outcome: null,
+    conclusion: '',
+    metrics: Object.fromEntries(['waiting_share', 'open_share', 'cost_per_reply']
+      .map((m) => [m, metrics[m]])),
+  }), null, at(0), 'dana@example.com');
+  DB.sqlite.prepare(`INSERT INTO experiment_events (at, title, note, created_at, by)
+    VALUES (?, ?, ?, ?, ?)`).run(at(-2), 'A deploy: the agents read threads in pages of 50', 'Both arms of every experiment.', at(0), 'dana@example.com');
+}
+
 export function seedCogs(DB, now = Date.now(), bucket = null) {
   const pairs = DB.sqlite.prepare(`SELECT org, team, COUNT(*) AS n FROM threads
     WHERE org != '_unassigned' GROUP BY org, team ORDER BY org, team`).all();
@@ -422,6 +488,7 @@ export function seedCogs(DB, now = Date.now(), bucket = null) {
   const at = new Date(now).toISOString();
   const today = Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`);
   placeExperiments(today);
+  seedRegister(DB, today);
   DB.sqlite.exec('BEGIN');
   for (let i = DAYS - 1; i >= 0; i -= 1) {
     const ms = today - i * DAY_MS;

@@ -20,10 +20,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { SCRIPTS } from './ui.js';
 
-const js = SCRIPTS['cogs.js'];
+const COGS = SCRIPTS['cogs.js'];
+/** The Experiments page's script (ui/experiments.js), which has the experiments' tables. */
+const EXPERIMENTS = SCRIPTS['experiments.js'];
 
-/** The page's script from the line starting with `from` up to `to`, run in Node. */
-function piece(from, to, expose, globals = {}) {
+/** The page's script (`js`) from the line starting with `from` up to `to`, run in Node. */
+function piece(from, to, expose, globals = {}, js = COGS) {
   const a = js.indexOf(from);
   const b = js.indexOf(to, a);
   assert.ok(a >= 0 && b > a, `${from} … ${to} not found`);
@@ -125,10 +127,10 @@ describe('cogs: the chart and the treemap move to a new answer', () => {
   });
 
   it('keys the bars and the tiles by what they show, and moves none for less motion', () => {
-    assert.match(js, /<g class="col" data-i="\$\{i\}" data-at="\$\{esc\(at\[i\]\.at\)\}">/);
-    assert.match(js, /data-series="\$\{esc\(s\.series\)\}" data-k="\$\{esc\(s\.id\)\}"\/>/);
-    assert.match(js, /function shapes\(\) \{\n {2}if \(REDUCED_MOTION\.matches/);
-    assert.match(js, /function morph\(from\) \{\n {2}if \(!from \|\| REDUCED_MOTION\.matches/);
+    assert.match(COGS, /<g class="col" data-i="\$\{i\}" data-at="\$\{esc\(at\[i\]\.at\)\}">/);
+    assert.match(COGS, /data-series="\$\{esc\(s\.series\)\}" data-k="\$\{esc\(s\.id\)\}"\/>/);
+    assert.match(COGS, /function shapes\(\) \{\n {2}if \(REDUCED_MOTION\.matches/);
+    assert.match(COGS, /function morph\(from\) \{\n {2}if \(!from \|\| REDUCED_MOTION\.matches/);
   });
 });
 
@@ -182,13 +184,13 @@ describe('cogs: the big numbers\' trends', () => {
 });
 
 describe('cogs: an experiment\'s arms', () => {
-  const { pctChange } = piece('function pctChange', '\n/**', 'pctChange');
-  const { draftArms } = piece('function draftArms', '/** The top of a chart', 'draftArms', {
+  const { pctChange } = piece('function pctChange', '\n/**', 'pctChange', {}, EXPERIMENTS);
+  const { draftArms } = piece('function draftArms', '\n// ---- the address', 'draftArms', {
     esc,
     usd: (v) => (Number.isFinite(v) ? `$${v.toFixed(2)}` : '–'),
     num: (v) => (Number.isFinite(v) ? String(v) : '–'),
     pctChange,
-  });
+  }, EXPERIMENTS);
   const drafts = {
     started: 2, sent: 1, edited: 0, discarded: 1, withdrawn: 0, posts: 1,
   };
@@ -310,12 +312,12 @@ describe('cogs: an experiment\'s arms', () => {
 });
 
 describe('the quiet experiment\'s card', () => {
-  const { draftArms } = piece('/** The kinds of turns an arm let pass', '/** The top of a chart', 'draftArms', {
+  const { draftArms } = piece('/** The kinds of turns an arm let pass', '\n// ---- the address', 'draftArms', {
     esc,
     num: (v) => String(v),
     usd: (v) => (v === null || v === undefined ? '–' : `$${v.toFixed(2)}`),
     pctChange: (v) => String(v),
-  });
+  }, EXPERIMENTS);
   const drafts = {
     started: 4, sent: 2, edited: 0, discarded: 1, withdrawn: 1, posts: 1,
   };
@@ -355,13 +357,13 @@ describe('the quiet experiment\'s card', () => {
 });
 
 describe('an experiment against its past', () => {
-  const { draftArms } = piece('/** The kinds of turns an arm let pass', '/** The top of a chart', 'draftArms', {
+  const { draftArms } = piece('/** The kinds of turns an arm let pass', '\n// ---- the address', 'draftArms', {
     esc,
     num: (v) => String(v),
     usd: (v) => (v === null || v === undefined ? '–' : `$${v.toFixed(2)}`),
     pctChange: (v) => (v === null ? '–' : `${Math.round(v * 100)}%`),
     orgName: (slug) => `Customer ${slug}`,
-  });
+  }, EXPERIMENTS);
   const drafts = {
     started: 4, sent: 2, edited: 0, discarded: 1, withdrawn: 1, posts: 1,
   };

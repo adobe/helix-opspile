@@ -768,7 +768,7 @@ describe('cogs: report', () => {
     }
     return { DB };
   }
-  const url = (q) => new URL(`https://opspile.example/api/admin/cogs?${q}`);
+  const url = (q) => new URL(`https://opspile.example/api/admin/cogs?experiments=arms&${q}`);
   const NOW = Date.parse('2026-11-02T12:00:00Z');
   /** The chart's columns by the day (hours added up), whatever its unit. */
   const daily = (r) => {

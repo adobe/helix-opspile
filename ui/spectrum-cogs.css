@@ -574,3 +574,24 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
   font-weight: var(--spectrum-bold-font-weight);
 }
 .spectrum .treemap text.tl.v { font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-regular-font-weight); }
+
+/* ---- COGS' views: the costs, the experiments, their metrics ------------------------------
+   A SegmentedControl of links, first in the toolbar; the page on screen pressed. */
+.spectrum #views a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--s2-ctl);
+  padding: 0 var(--spectrum-component-edge-to-text-100);
+  color: var(--spectrum-neutral-content-color-default);
+  font-size: var(--spectrum-font-size-100);
+  font-weight: var(--spectrum-medium-font-weight);
+  text-decoration: none;
+  border-radius: var(--s2-radius);
+}
+.spectrum #views a:hover { color: var(--spectrum-neutral-content-color-hover); }
+.spectrum #views a[aria-current="page"] { color: var(--spectrum-gray-25); background: var(--spectrum-neutral-background-color-selected-default); }
+/* The experiments' card on the costs: a link, all of it. */
+.spectrum a.card.experiments-link { display: block; color: inherit; text-decoration: none; transition: background-color var(--s2-ease); }
+.spectrum a.card.experiments-link:hover { background: var(--spectrum-gray-100); }
+.spectrum a.card.experiments-link p { margin: 0; }
+.spectrum a.card.experiments-link .go { display: inline-block; margin-top: var(--spectrum-spacing-200); color: var(--spectrum-accent-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
