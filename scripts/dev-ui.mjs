@@ -112,6 +112,7 @@ import { stackParts, storeOrgStack } from '../src/orgstacks.js';
 import {
   REGULAR_DAYS, QUIET_DAYS, setMark, standingOf,
 } from '../src/standing.js';
+import { halveDrafted } from '../src/drafted.js';
 import { parseStack, STACK_PATH, stackView } from '../src/stack.js';
 import { createAdmin, devFavicon } from './dev-ui-admin.mjs';
 import { isRequestKey } from '../src/requestkeys.js';
@@ -177,7 +178,7 @@ const ORG_TYPES = {
   initech: 'vendor', opspile: 'internal', agency: 'partner', public: 'public',
 };
 const ORG_NAMES = {
-  acme: 'ACME', agency: 'Agency Co', public: 'Public', umbrella: 'Umbrella', hooli: 'Hooli', globex: 'Globex',
+  acme: 'ACME', agency: 'Agency Co', public: 'Public', umbrella: 'Umbrella', hooli: 'Hooli', globex: 'Globex', stark: 'Stark', vandelay: 'Vandelay', aperture: 'Aperture',
 };
 const SESSION_FILE = join(root, '.dev-ui-session.json');
 const VALIDATE_MS = 60 * 1000;
@@ -944,6 +945,7 @@ function standing() {
           org: e.row.org, hour, n: 0, w: 0, seen: 0,
         };
         r.n += 1;
+        r.drafted = (r.drafted || 0) + (store.accepted.has(`${e.key}|${m.id}`) ? 1 : 0);
         r.w = Math.max(r.w, m.at > (mark.unstarred_at || '') && m.at > (mark.muted_at || '') ? 1 : 0);
         r.seen = Math.max(r.seen, m.at > (mark.muted_at || '') ? 1 : 0);
         posted.set(`${e.row.org} ${hour}`, r);
@@ -954,7 +956,10 @@ function standing() {
   const named = store.mentions.filter((m) => m.person === ME && m.at >= quiet)
     .map((m) => ({ at: m.at, org: store.threads.get(m.thread)?.row.org }))
     .filter((m) => m.org && m.at > mutedAt(m.org)).map((m) => m.org);
-  return standingOf([...posted.values()], named);
+  // An hour of only drafts she accepted counts for half (src/drafted.js `halveDrafted`).
+  const rows = [...posted.values()];
+  const drafted = rows.map((r) => ({ org: r.org, hour: r.hour, n: r.drafted }));
+  return standingOf(halveDrafted(rows, drafted), named);
 }
 
 /**

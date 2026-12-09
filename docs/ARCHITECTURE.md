@@ -1824,10 +1824,15 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   customers**, with or without threads, until a click brings it back. **All customers** drops
   the pick and what is excluded. The column goes by unread mentions of you, then unread, then
   the rest; within each, your **regulars** come first (with a star), then the others, then the
-  **inactive** ones (faded until something is unread), by name within those, with a line between
-  two of them. Your regulars are the customers you have posted in often lately, counted in
+  **inactive** ones (faded until something is unread), with a line between two of them; within
+  those by your **involvement** with each customer (`standing.score`, the same score as below),
+  most first, then by name. While you read, the column holds its places (`columnPlace`): a score
+  that rises moves its customer up, one that falls moves it only after a while away. Your
+  regulars are the customers you have posted in often lately, counted in
   posting hours rather than messages (an hour you posted in a customer's channels counts once, an
-  afternoon of thirty replies as much as one of three), each halved every two weeks of its age,
+  afternoon of thirty replies as much as one of three; an hour whose messages were all drafts you
+  accepted, the agent's or a colleague's, half: `draft_events` tied to your message,
+  src/drafted.js), each halved every two weeks of its age,
   over the last 90 days: a customer is one at about three such hours this week, or six a fortnight
   ago; for someone who posts little, two fifths of their most involved customer's will do, but no
   less than one and a half (`involvementOf`, `regularsOf`). So a customer you work in all day is one

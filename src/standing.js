@@ -10,12 +10,15 @@
  * governing permissions and limitations under the License.
  */
 
+import { draftedHours, halveDrafted } from './drafted.js';
+
 /*
  * The viewer's standing with each customer of their personal view, for the order of its
  * customer column (ui/inbox.js `simpleCustomers`):
  * - involvement (`score`): how much they have posted there lately, counted in posting hours, not
  *   messages: each UTC hour they posted in a customer's channels counts once, an afternoon of
- *   thirty replies as much as one of three, and fades with a half-life of HALF_LIFE_DAYS over
+ *   thirty replies as much as one of three, an hour of only drafts they accepted (the agent's or a
+ *   colleague's, src/drafted.js) half, and fades with a half-life of HALF_LIFE_DAYS over
  *   REGULAR_DAYS (involvementOf);
  * - regulars: the customers whose involvement reaches REGULAR_BAR, about three posting hours this
  *   week or six a fortnight ago; for someone who posts little, REGULAR_LIGHT of their most involved
@@ -102,7 +105,8 @@ export function standingOf(posted, named, now = Date.now()) {
  * Person `person`'s standing with customers, as of `now` (epoch ms; see standingOf). Both by
  * index: the person's messages (messages_person, migration 0030) and mentions
  * (mentions_person, migration 0004), the messages as one row per customer and UTC hour (`n`
- * its messages; what they posted as the app is not theirs here). Their
+ * its messages; what they posted as the app is not theirs here), an hour of only accepted drafts
+ * at half its weight (src/drafted.js, by index too). Their
  * marks (customer_marks, migration 0099) keep what came before them out: toward their regulars,
  * no message before they took a customer out of them or muted it; toward being active, no message
  * or mention before they muted it.
@@ -110,7 +114,7 @@ export function standingOf(posted, named, now = Date.now()) {
 export async function customerStanding(db, person, now = Date.now()) {
   const since = new Date(now - REGULAR_DAYS * DAY).toISOString();
   const quiet = new Date(now - QUIET_DAYS * DAY).toISOString();
-  const [{ results: posted }, { results: named }] = await Promise.all([
+  const [{ results: posted }, { results: named }, drafted] = await Promise.all([
     db.prepare(`SELECT t.org, substr(m.at, 1, 13) AS hour, COUNT(*) AS n,
         MAX(m.at > COALESCE(u.unstarred_at, '') AND m.at > COALESCE(u.muted_at, '')) AS w,
         MAX(m.at > COALESCE(u.muted_at, '')) AS seen
@@ -122,8 +126,9 @@ export async function customerStanding(db, person, now = Date.now()) {
         LEFT JOIN customer_marks u ON u.person = ?1 AND u.org = t.org
       WHERE n.person = ?1 AND n.at >= ?2 AND t.org IS NOT NULL
         AND n.at > COALESCE(u.muted_at, '')`).bind(person, quiet).all(),
+    draftedHours(db, person, since),
   ]);
-  return standingOf(posted, (named || []).map((r) => r.org), now);
+  return standingOf(halveDrafted(posted, drafted), (named || []).map((r) => r.org), now);
 }
 
 /**
