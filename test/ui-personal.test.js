@@ -892,7 +892,7 @@ describe('the simple personal view', () => {
     });
 
     it('is picked beside All recent, the one on screen checked', () => {
-      const checked = () => [...page.showPicker().matchAll(/aria-checked="true" data-foryou="(\d)"/g)].map((m) => m[1]);
+      const checked = () => [...page.showPicker().matchAll(/aria-checked="true" tabindex="0" data-foryou="(\d)"/g)].map((m) => m[1]);
       assert.match(page.showPicker(), /^<span class="order show" role="radiogroup" aria-label="Show">.*For you.*All recent.*<\/span>$/);
       assert.deepEqual(checked(), ['0']);
       state.mentions = true;

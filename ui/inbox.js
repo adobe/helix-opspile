@@ -1820,7 +1820,7 @@ const SHOWS = [
   [true, 'For you', 'Mentions of you, replies in your threads, and questions for you'],
   [false, 'All recent', 'Every thread of your personal view, latest activity first'],
 ];
-const showPicker = () => (personal() ? `<span class="order show" role="radiogroup" aria-label="Show">${SHOWS.map(([you, name, hint]) => `<button role="radio" aria-checked="${Boolean(state.mentions) === you}" data-foryou="${you ? 1 : 0}" title="${hint}"><span class="vn">${name}</span></button>`).join('')}</span>` : '');
+const showPicker = () => (personal() ? `<span class="order show" role="radiogroup" aria-label="Show">${SHOWS.map(([you, name, hint]) => { const on = Boolean(state.mentions) === you; return `<button role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-foryou="${you ? 1 : 0}" title="${hint}"><span class="vn">${name}</span></button>`; }).join('')}</span>` : '');
 /**
  * What the red badge counts of a thread you have not read, as Slack's does: the messages that
  * mention you, and in a thread you posted or were mentioned in, the others' since
@@ -2886,7 +2886,7 @@ function searchRows(box) {
   // And the knowledge bases' entries (kbSection), above them.
   if (!loading && kb.length) said += `, ${kb.length} ${kb.length === 1 ? 'entry' : 'entries'}`;
   // The view switch stays: a search is of the view on screen, a team's or the personal one.
-  const ctl = `<span class="lead">${filt}<span class="found" aria-live="polite">${esc(said)}</span><button class="clearq" data-clearq title="Clear search (Esc)">Clear</button></span><span class="sort">${viewSwitch()}</span>`;
+  const ctl = `<span class="lead">${filt}${showPicker()}<span class="found" aria-live="polite">${esc(said)}</span><button class="clearq" data-clearq title="Clear search (Esc)">Clear</button></span><span class="sort">${viewSwitch()}</span>`;
   const head = box.querySelector('.ctl');
   if (head.__html !== ctl) { head.innerHTML = ctl; head.__html = ctl; }
   const list = box.querySelector('.rows');
@@ -12239,9 +12239,11 @@ const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {
 function pickShow(you) {
   try { localStorage.setItem(PERSONAL_SHOW_KEY, you ? 'you' : 'recent'); } catch { /* storage is off */ }
   if (you === Boolean(state.mentions)) return;
+  const focused = document.activeElement?.closest?.('[data-foryou]');
   state.mentions = you;
   render();
   toUrl();
+  if (focused) document.querySelector(`#threads [data-foryou="${you ? 1 : 0}"]`)?.focus();
 }
 const storedFilters = () => {
   try { return JSON.parse(sessionStorage.getItem(VIEW_FILTERS_KEY) || '{}') || {}; } catch { return {}; }
@@ -13397,6 +13399,14 @@ async function start() {
   $('threads').addEventListener('click', (e) => { if (e.target.closest('[data-older]')) loadOlder(); });
   $('threads').addEventListener('scroll', seenSoon, { passive: true });
   window.addEventListener('resize', seenSoon, { passive: true });
+  $('threads').addEventListener('keydown', (e) => {
+    const show = e.target.closest?.('[data-foryou]');
+    if (!show || e.altKey || e.ctrlKey || e.metaKey || e.isComposing
+      || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pickShow(show.dataset.foryou !== '1');
+  });
   $('threads').onclick = (e) => {
     if (e.target.closest('[data-filters]')) { setFiltering(!state.filtering); return; }
     // The admin team's red number, on its view: its open requests, whatever the filters were.

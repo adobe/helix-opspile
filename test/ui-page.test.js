@@ -429,6 +429,11 @@ describe('inbox page', () => {
     assert.equal(`${location.pathname}${location.search}`, '/inbox/@helix?f.type=conversation&f.platform=Slack&f.customer=acme');
   });
 
+  it('keeps the For you picker over search results, which it filters too', () => {
+    const rows = html.slice(html.indexOf('function searchRows(box) {'));
+    assert.match(rows.slice(0, rows.indexOf('\n}')), /<span class="lead">\$\{filt\}\$\{showPicker\(\)\}/);
+  });
+
   it('opens the personal view on the pick last made, For you or All recent; All recent without one', () => {
     const kept = new Map();
     const storage = (m) => ({
@@ -449,6 +454,7 @@ describe('inbox page', () => {
         scopeKey: () => '~personal',
         sessionStorage: storage(new Map()),
         localStorage,
+        document: { activeElement: null, querySelector: () => null },
         render: () => drawn.push('render'),
         toUrl: () => drawn.push('url'),
       },
@@ -681,6 +687,7 @@ describe('inbox page', () => {
       mentionsOn: () => false,
       esc: (s) => s,
       viewSwitch: () => '',
+      showPicker: () => '',
       toNode: () => ({}),
       row: () => '',
       kbSection: () => '',
