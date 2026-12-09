@@ -71,7 +71,7 @@ export const OTHER = '(other)';
 
 const ms = (day) => Date.parse(`${day}T00:00:00Z`);
 /** A list parameter; `(shared)` (a customer) and `(none)` (a team) stand for the shared rows. */
-const csv = (v) => [...new Set(String(v || '').split(',').map((s) => s.trim()).filter(Boolean)
+export const csv = (v) => [...new Set(String(v || '').split(',').map((s) => s.trim()).filter(Boolean)
   .map((s) => (s === '(shared)' || s === '(none)' ? SHARED : s)))];
 
 /** The period asked for: `from` and `to`, both included, at most MAX_DAYS. */
@@ -370,9 +370,30 @@ function totalsOf(c, {
 const PROMPT = ['input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'cache_write_1h_tokens'];
 
 /** An arm's drafts, as `draftCounts` (src/draftevents.js) counts them. */
-const noDrafts = () => ({
+export const noDrafts = () => ({
   started: 0, sent: 0, edited: 0, discarded: 0, withdrawn: 0, posts: 0,
 });
+
+/**
+ * Counts a row of `draft_events` (`action`, `by_agent`, `changed`, `first`) into an arm's drafts
+ * (`noDrafts`): a draft started, sent as it was or edited, discarded or withdrawn, or a post of the
+ * agent's own.
+ */
+export function countDraft(c, r) {
+  const d = c;
+  if (r.action === 'saved' && r.first) {
+    d.started += 1;
+  } else if (r.action === 'sent' && r.by_agent) {
+    d.posts += 1;
+  } else if (r.action === 'sent') {
+    d[Number(r.changed) > 0 ? 'edited' : 'sent'] += 1;
+  } else if (r.action === 'discarded') {
+    d[r.by_agent ? 'withdrawn' : 'discarded'] += 1;
+  } else if (r.action === 'posted') {
+    d.posts += 1;
+  }
+  return d;
+}
 
 /**
  * The drafts of the experiments measured by them (`measure: 'drafts'` or `'replies'`), by arm:
@@ -415,18 +436,7 @@ export async function experimentDrafts(env, { from, to }, pick = () => true) {
       const unit = unitOf(x, { name: r.thread, org: r.org, channel: r.channel });
       const id = r.arm || (unit && assignedArm(x, unit)?.id);
       if (id) {
-        const c = arms[id] || (arms[id] = noDrafts());
-        if (r.action === 'saved' && r.first) {
-          c.started += 1;
-        } else if (r.action === 'sent' && r.by_agent) {
-          c.posts += 1;
-        } else if (r.action === 'sent') {
-          c[Number(r.changed) > 0 ? 'edited' : 'sent'] += 1;
-        } else if (r.action === 'discarded') {
-          c[r.by_agent ? 'withdrawn' : 'discarded'] += 1;
-        } else if (r.action === 'posted') {
-          c.posts += 1;
-        }
+        countDraft(arms[id] || (arms[id] = noDrafts()), r);
       }
     }
     if (Object.keys(arms).length) {
@@ -1264,6 +1274,72 @@ async function trendsOf(env, win, {
   return out;
 }
 
+/**
+ * The experiments' arms side by side (`experimentsOf`) in the days `from` to `to`, each within its
+ * window, from the priced `rows` of what `pick` selects that name an arm, with their drafts, what
+ * their agents did, the quiet experiment's turns, and the comparison with the past the cron built
+ * (src/experimentpast.js; without it, why not: no memory, or not built yet; one no longer built
+ * again, without the memory, is `stale` once it missed a build), read here unless `kept` is it.
+ */
+export async function periodExperiments(env, { from, to }, pick, rows, now, kept = null) {
+  return experimentsOf(rows, ...await Promise.all([
+    experimentDrafts(env, { from, to }, pick),
+    experimentActions(env, { from, to }, pick),
+    experimentTurns(env, { from, to }, pick),
+    (kept ? Promise.resolve(kept) : readPasts(env)).then((built) => Object.fromEntries(PASTS
+      .map((x) => {
+        const past = pastOf(x, built, pick);
+        const memory = memoryEnabled(env);
+        if (!past) {
+          return [x.id, { missing: memory ? 'building' : 'memory' }];
+        }
+        const missed = now - Date.parse(past.at) > 2 * STALE_MS;
+        return [x.id, { ...past, stale: !memory && !past.settled && missed }];
+      }))),
+  ]));
+}
+
+/**
+ * The rows of `cogs_usage` from `from` to `to` (days) whose detail names an arm
+ * (src/experiments.js `armTags`: the agents' model use and tool calls), by day, priced:
+ * `{ day, service, metric, detail, org, team, quantity, usd }`. What the experiments are judged
+ * by, without the rest of the period.
+ */
+export async function armRows(env, from, to) {
+  const { results } = await env.DB.prepare(`SELECT day, service, metric, detail, org, team,
+      SUM(quantity) AS quantity
+    FROM cogs_usage WHERE day >= ? AND day <= ? AND detail LIKE '%#%=%'
+    GROUP BY day, service, metric, detail, org, team`).bind(from, to).all();
+  return (results || []).map((r) => ({
+    ...r,
+    usd: r.service === VOLUME || !known(r) ? 0 : costOf(r.service, r.metric, r.detail, r.quantity),
+  }));
+}
+
+/**
+ * An experiment's units in the comparison with its past (`built`, src/experimentpast.js), of what
+ * `pick` selects, in the stratum its verdict reads (the quiet experiment's while quiet): per arm,
+ * each unit's counts, the past's then the window's (`pastPos`). Null without it.
+ */
+export function pastUnits(experiment, built, pick = () => true) {
+  const part = built?.experiments?.[experiment.id];
+  if (!part || !Array.isArray(part.rows)) {
+    return null;
+  }
+  const armIds = experiment.arms.map((a) => a.id);
+  const stratified = STRATIFIED.has(experiment.id);
+  const inIt = stratified ? STRATA.quiet : STRATA.all;
+  const units = unitsOf(part.rows.filter(pick).filter(inIt), armIds);
+  return {
+    stratum: stratified ? 'quiet' : 'all',
+    at: part.at || null,
+    units: Object.fromEntries(armIds.map((a) => [a, [...units[a].values()].map((u) => u.x)])),
+  };
+}
+
+/** Where a count of a period is in a unit's vector (`pastUnits`): 0 the past, 1 the window. */
+export const pastPos = (count, w) => posOf(count, w);
+
 /** The dashboard's numbers. `url`'s parameters: from, to, service, org, team, allocate, by. */
 export async function cogsReport(env, url, { now = Date.now() } = {}) {
   const { from, to, days } = period(url, now);
@@ -1501,24 +1577,19 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
       ...trends,
     },
     services: byService,
-    // With the agents' tool calls, which are counted, not priced.
-    experiments: experimentsOf([...chosen, ...all.tools], ...await Promise.all([
-      experimentDrafts(env, { from, to }, pick),
-      experimentActions(env, { from, to }, pick),
-      experimentTurns(env, { from, to }, pick),
-      // The experiments against their past: the cron's comparison, from R2
-      // (src/experimentpast.js); without it, why not: no memory, or not built yet. One that is no
-      // longer built again, without the memory, is `stale` once it missed a build.
-      readPasts(env).then((built) => Object.fromEntries(PASTS.map((x) => {
-        const past = pastOf(x, built, pick);
-        const memory = memoryEnabled(env);
-        if (!past) {
-          return [x.id, { missing: memory ? 'building' : 'memory' }];
-        }
-        const missed = now - Date.parse(past.at) > 2 * STALE_MS;
-        return [x.id, { ...past, stale: !memory && !past.settled && missed }];
-      }))),
-    ])),
+    // The experiments' arms in the period, asked for (`experiments=arms`): the dashboard has them
+    // on a page of their own (src/cogs/experiments.js), over each experiment's own window.
+    ...(url.searchParams.get('experiments') === 'arms' ? {
+      experiments: await periodExperiments(env, { from, to }, pick, [...chosen, ...all.tools], now),
+    } : {}),
+    // The experiments' names and arms', for the metrics' details (`…#prompt=short`).
+    arms: EXPERIMENTS.map((x) => ({
+      id: x.id,
+      title: x.title,
+      from: x.from,
+      until: x.until,
+      arms: x.arms.map((a) => ({ id: a.id, label: a.label })),
+    })),
     chart: { unit, by, columns: chartColumns },
     orgs: group('org').map((g) => ({
       ...g,

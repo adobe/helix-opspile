@@ -692,7 +692,7 @@ describe('experiments against their past: each arm against its own', () => {
     db.sqlite.prepare(`INSERT INTO cogs_usage (day, source, service, metric, detail, org, team,
         quantity, updated_at) VALUES (?, 'meter', 'bedrock', 'input_tokens', ?, 'acme', 'helix', 1e6, ?)`)
       .run(iso(DURING).slice(0, 10), 'us.anthropic.claude-opus-5-5#quiet=always#prompt=full#wrapup=daily', iso(DURING));
-    const url = (q) => new URL(`https://inbox.example/api/admin/cogs?${q}`);
+    const url = (q) => new URL(`https://inbox.example/api/admin/cogs?experiments=arms&${q}`);
     const env = { DB: db, CHANNELS, ...MEMORY };
     const r = await cogsReport(env, url(`from=${iso(FROM).slice(0, 10)}`), { now: DURING });
     const of = (report, id) => report.experiments.find((e) => e.id === id);

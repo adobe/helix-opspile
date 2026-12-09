@@ -243,6 +243,9 @@ function teamName(slug) {
 }
 
 function renderBar() {
+  // COGS' views: the costs, and the experiments with the customers and teams picked.
+  const picked = { org: state.q.org.join(',') || null, team: state.q.team.join(',') || null };
+  $('views').innerHTML = `<a href="/inbox/cogs${esc(Address.query(picked))}" aria-current="page">Costs</a><a href="${esc(Address.experimentsHref({ query: picked }))}">Experiments</a><a href="${esc(Address.experimentsHref({ view: '_metrics', query: picked }))}">Metrics</a>`;
   const q = state.q;
   $('bar').hidden = false;
   $('ranges').innerHTML = RANGES.map((r) => `<button type="button" data-range="${r.id}" title="${esc(r.title)}" aria-pressed="${q.range === r.id}">${r.label}</button>`).join('');
@@ -372,296 +375,22 @@ function draftsCard(d) {
 function detailText(d, detail) {
   const tags = [...String(detail || '').matchAll(/#([a-z0-9_-]+)=([a-z0-9_-]+)/g)];
   if (!tags.length) return detail || '';
-  const names = tags.map(([, x, a]) => d.experiments?.find((e) => e.id === x)?.arms
+  const names = tags.map(([, x, a]) => d.arms?.find((e) => e.id === x)?.arms
     .find((arm) => arm.id === a)?.label || `${x} ${a}`);
   return [String(detail).replace(/#[a-z0-9_-]+=[a-z0-9_-]+/g, ''), ...names].join(', ');
 }
 
-/** A change against the default arm: "+12%", "−8%". */
-function pctChange(v) {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '–';
-  const pct = Math.round(v * 100);
-  return pct > 0 ? `+${pct}%` : `${pct < 0 ? '−' : '±'}${Math.abs(pct)}%`;
-}
-
 /**
- * The experiments' arms side by side (src/cogs/report.js, `experimentsOf`): what the agents'
- * model read and cost in each, of what is selected. The prompt does not depend on the cache
- * policy, so its cost per million tokens compares the arms however the threads fell.
+ * The experiments are on a page of their own (ui/experiments.js), each over its own window: a
+ * card that says which run now and opens it, with the customers and teams picked.
  */
-function experimentsCard(d) {
-  return (d.experiments || []).filter((x) => x.arms.length).map((x) => {
-    const base = x.arms.find((a) => a.id === x.default);
-    const window = x.from && x.until
-      ? `${x.from.slice(0, 10)} – ${new Date(Date.parse(x.until) - 1).toISOString().slice(0, 10)} (UTC)`
-      : '';
-    const vs = (a) => (a === base ? '<span class="sub">baseline</span>' : `<span class="${a.vs < 0 ? 'better' : 'worse'}">${pctChange(a.vs)}</span>`);
-    let who = x.pinned ? 'half the threads started in it each' : 'half the threads each';
-    if (x.unit === 'org') who = 'half the customers each';
-    if (x.unit === 'channel') who = 'half the channels each';
-    const head = `<h2>${esc(x.title)} <span class="sub">${esc(window)}${window ? ', ' : ''}${who}</span></h2>`;
-    if (x.measure === 'drafts' || x.measure === 'replies') return `<div class="card experiment">${head}${draftArms(x, vs)}</div>`;
-    const writes = (a) => (a.metrics.cache_write_tokens?.quantity || 0)
-      + (a.metrics.cache_write_1h_tokens?.quantity || 0);
-    const writesUsd = (a) => (a.metrics.cache_write_tokens?.usd || 0)
-      + (a.metrics.cache_write_1h_tokens?.usd || 0);
-    const rows = x.arms.map((a) => {
-      const pct = a.hitRate === null ? '–' : `${Math.round(a.hitRate * 100)}%`;
-      return `<tr><td>${esc(a.label)}</td>
-        <td class="n">${quantity(a.prompt, 'tokens')}</td><td class="n">${pct}</td>
-        <td class="n">${quantity(writes(a), 'tokens')}<div class="sub">${usd(writesUsd(a))}</div></td>
-        <td class="n">${quantity(a.output, 'tokens')}</td>
-        <td class="n">${usd(a.usd)}</td><td class="n">${usd(a.perMPrompt)}</td><td class="n">${vs(a)}</td></tr>`;
-    }).join('');
-    return `<div class="card experiment">${head}
-      <div class="scroll"><table>
-        <thead><tr><th>Arm</th><th class="n" title="What the model read: input, cache reads and cache writes. The cache policy does not change it">Prompt</th><th class="n" title="The share of the prompt read from the cache">From cache</th><th class="n" title="Prompt tokens written to the cache, and what that cost">Cache writes</th><th class="n">Output</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="What the prompt cost per million prompt tokens: input, cache reads and writes">Per M prompt</th><th class="n" title="Per M prompt against the baseline">Change</th></tr></thead>
-        <tbody>${rows}</tbody></table></div>
-</div>`;
-  }).join('');
-}
-
-/** The kinds of turns an arm let pass (`turns.kinds`, src/cogs/report.js), as people say them. */
-const TURN_KINDS = [['assigned', 'assignments'], ['messages', 'new messages'], ['idle', 'wrap-ups'],
-  ['wakeup', 'wake-ups'], ['watch', 'watches'], ['related', 'link notes']];
-
-/**
- * The turns of an arm of an experiment that counts them (the quiet one's): those it took, in a
- * quiet channel too, those it let pass (by kind), and what the model cost after those taken in a
- * quiet channel, of what it cost after all of them. Three cells, dashes for an arm without any.
- */
-function turnCells(a, pct) {
-  const t = a.turns;
-  if (!t) return '<td class="n">–</td><td class="n">–</td><td class="n">–</td>';
-  // The two kinds it let pass most under the count, all of them in its tooltip.
-  const kinds = TURN_KINDS.filter(([k]) => t.kinds?.[k]?.passed)
-    .sort(([p], [q]) => t.kinds[q].passed - t.kinds[p].passed)
-    .map(([k, name]) => `${num(t.kinds[k].passed)} ${name}`);
-  const most = kinds.length > 2 ? `${kinds.slice(0, 2).join(', ')}, …` : kinds.join(', ');
-  return `<td class="n">${num(t.turns)}<div class="sub">${num(t.quiet)} in quiet channels</div></td>
-      <td class="n"${kinds.length ? ` title="${esc(kinds.join(', '))}"` : ''}>${num(t.passed)}${most ? `<div class="sub">${esc(most)}</div>` : ''}</td>
-      <td class="n">${usd(t.quietUsd)}<div class="sub">${pct(t.usd ? t.quietUsd / t.usd : null)} of ${usd(t.usd)}</div></td>`;
-}
-
-/**
- * An experiment judged by the cost per accepted draft, or per reply (an accepted draft or an
- * agent's own post): per arm, what became of the drafts its threads' agents started, the models it
- * ran (more than one: the arm's fell back), the share of its agents' tool calls that failed, what
- * they cost, and per accepted draft or reply, with the interval a count of so many leaves. One
- * that counts its turns (the quiet one) has them too. Then what the arms' agents did
- * (`actionArms`).
- */
-function draftArms(x, vs) {
-  const replies = x.measure === 'replies';
-  const per = replies
-    ? { name: 'Per reply', title: 'Bedrock per reply (an accepted draft or an agent\'s post), and the 95% interval of so few replies', of: (a) => a.perReply }
-    : { name: 'Per accepted draft', title: 'Bedrock per accepted draft, and the 95% interval of so few accepted drafts', of: (a) => a.perAccepted };
-  const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)}%`);
-  const errors = (a) => (a.toolCalls
-    ? `${(a.toolErrorRate * 100).toFixed(1)}%<div class="sub">${num(a.toolErrors)} of ${num(a.toolCalls)}</div>` : '–');
-  const turns = x.arms.some((a) => 'turns' in a);
-  const rows = x.arms.map((a) => {
-    const r = a.drafts;
-    const models = Object.entries(a.models || {}).sort((p, q) => q[1] - p[1]);
-    // An arm of the model experiment that ran another model fell back; any other ran the models
-    // its threads were pinned to.
-    const all = models.map(([m, v]) => `${esc(m)} ${usd(v)}`).join(', ');
-    let ran = `<div class="sub">${esc(models[0]?.[0] || '')}</div>`;
-    if (models.length > 1) ran = `<div class="sub${x.models ? ' worse' : ''}">${all}</div>`;
-    const margin = a.margin === null ? '' : `<div class="sub">± ${Math.round(a.margin * 100)}%</div>`;
-    return `<tr><td>${esc(a.label)}${ran}</td>
-      <td class="n">${num(r.started)}</td>
-      <td class="n">${num(a.accepted)}<div class="sub">${num(r.sent)} as they were, ${num(r.edited)} edited</div></td>
-      <td class="n">${num(r.discarded)}<div class="sub">${num(r.withdrawn)} withdrawn</div></td>
-      <td class="n">${pct(a.acceptance)}</td><td class="n">${num(r.posts)}</td>
-      ${turns ? turnCells(a, pct) : ''}
-      <td class="n">${errors(a)}</td>
-      <td class="n">${usd(a.usd)}</td><td class="n">${usd(per.of(a))}${margin}</td><td class="n">${vs(a)}</td></tr>`;
-  }).join('');
-  const turnHeads = turns ? '<th class="n" title="Turns the agents took, and of those, in a channel nobody who uses the inbox posted in for a week">Turns</th><th class="n" title="Turns the agents let pass in such a channel">Let pass</th><th class="n" title="What the model cost after the turns taken in such a channel, of what it cost after all of them (pi\'s catalog prices): in the baseline, about what the other arm saves">In quiet channels</th>' : '';
-  return `<div class="scroll"><table>
-    <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th>${turnHeads}<th class="n" title="The share of the arm's agents' tool calls that failed: a wrong argument, a refusal, a tool that was not there, a script that threw">Tool errors</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="${esc(per.title)}">${per.name}</th><th class="n" title="${per.name} against the baseline">Change</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>
-    <p class="hint">Differences inside the intervals are not significant.</p>${actionArms(x)}${pastArms(x)}`;
-}
-
-/** What a follow-up of the agents' is called, in a cell's line (src/agentactions.js). */
-const FOLLOWUPS = {
-  ask_teammate: 'asked',
-  sidebar_followup: 'sidebar',
-  wakeup_after: 'wake-ups',
-  wakeup_after_idle: 'idle wake-ups',
-  request_membership: 'membership',
-};
-
-/**
- * What the agents of each arm did (src/cogs/report.js `experimentActions`), per thread of the arm
- * with a message in the window: knowledge filed, threads resolved, follow-ups, each against the
- * baseline with its interval; and how the arm's threads stood at the latest count, for an
- * experiment that keeps it. An arm that pays less for doing less is not better: the cost per reply
- * is read with these. Nothing where none of it was counted.
- */
-function actionArms(x) {
-  if (!x.arms.some((a) => a.actions)) return '';
-  const stated = x.arms.some((a) => a.actions?.state);
-  const perThread = (v) => (Number.isFinite(v) ? v.toFixed(v >= 10 ? 1 : 2) : '–');
-  const pct = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '–');
-  const cell = (a, k, line) => {
-    const c = a.actions?.[k];
-    if (!c) return '<td class="n">–</td>';
-    const against = a.id === x.default ? 'baseline' : pctChange(c.vs);
-    const margin = c.margin === null ? '' : `, ± ${Math.round(c.margin * 100)}%`;
-    return `<td class="n">${perThread(c.perThread)}<div class="sub">${esc(against)}${margin}</div><div class="sub">${esc(line(c))}</div></td>`;
-  };
-  const rows = x.arms.map((a) => {
-    const st = a.actions?.state;
-    const standing = !stated ? '' : `<td class="n">${st ? pct(st.openShare) : '–'}<div class="sub">${st ? `${num(st.open)} of ${num(st.threads)}, ${esc(st.day.slice(5))}` : ''}</div></td>
-      <td class="n">${st ? pct(st.waitingShare) : '–'}<div class="sub">${st ? num(st.waiting) : ''}</div></td>`;
-    return `<tr><td>${esc(a.label)}</td><td class="n">${num(a.actions?.threads)}</td>
-      ${cell(a, 'knowledge', (c) => `${num(c.count)} commits, ${num(c.files)} files`)}
-      ${cell(a, 'resolutions', (c) => `${num(c.count)} resolved, ${num(c.takenBack)} taken back, ${num(c.labels)} labeled`)}
-      ${cell(a, 'followups', (c) => Object.entries(FOLLOWUPS).map(([k, name]) => `${num(c.by?.[k] || 0)} ${name}`).join(', '))}${standing}</tr>`;
-  }).join('');
-  const since = x.actionsSince
-    ? ` Counted from ${esc(x.actionsSince.slice(0, 10))}, when the agents' actions were first recorded.` : '';
-  const heads = stated
-    ? '<th class="n" title="Of the arm\'s threads with a message in the window so far, those not resolved (no ✅, no agent\'s resolution, not by Clef), at the latest hourly count of the period">Open</th><th class="n" title="Of them, those waiting on the team, at that count">Waiting on us</th>'
-    : '';
-  return `<h3>What the agents did, per thread</h3><div class="scroll"><table>
-    <thead><tr><th>Arm</th><th class="n" title="The arm's threads with a message in the window, in a channel with an agent: what the counts are per">Threads</th><th class="n" title="Commits to the knowledge bases (kb_write, draw_stack) per thread, against the baseline, with the 95% interval of so few">Knowledge</th><th class="n" title="Threads the agents resolved (resolve_thread) per thread, against the baseline; those taken back, and the labels corrected (label_thread)">Resolutions</th><th class="n" title="Follow-ups per thread: questions to colleagues (ask_teammate), words to whoever asked in the sidebar (sidebar_followup), wake-ups set, membership requests">Follow-ups</th>${heads}</tr></thead>
-    <tbody>${rows}</tbody></table></div>
-    <p class="hint">Read the cost per reply with these: an arm that does less pays less.${since}</p>`;
-}
-
-/** The quiet experiment's strata (`past.strata`, src/cogs/report.js); the others have `all` only. */
-const PAST_STRATA = [
-  ['all', 'All their channels', 'Every turn and reply of the arm\'s channels'],
-  ['quiet', 'While quiet', 'Turns and replies while nobody who uses the inbox had posted in the channel for a week: where the arms differ'],
-  ['awake', 'While awake', 'Turns and replies while someone who uses the inbox had posted in the channel in the week before: both arms work them alike'],
-];
-
-/** What an experiment's arms are split by (`past.unit`), one and many. */
-const PAST_UNITS = {
-  thread: ['thread', 'threads'],
-  org: ['customer', 'customers'],
-  channel: ['channel', 'channels'],
-};
-
-/** The tools whose calls stand for what the agents did, in the days before (ACTION_TOOLS). */
-const PAST_ACTIONS = [
-  ['knowledge', 'Knowledge', 'Calls of kb_write and draw_stack that did not fail, a day'],
-  ['resolutions', 'Resolutions', 'Calls of resolve_thread that did not fail (an undo too), a day'],
-  ['followups', 'Follow-ups', 'Calls of ask_teammate, sidebar_followup, wakeup_after, wakeup_after_idle and request_membership that did not fail, a day'],
-];
-
-/** A change with its 95% interval: "−12%" and "−30% to +8%" under it; "–" for none. */
-function changeHtml(c, { judged = false } = {}) {
-  if (!c) return '–';
-  const interval = c.lo === null ? 'no interval' : `${pctChange(c.lo)} to ${pctChange(c.hi)}`;
-  // Judged by cost (or failures): green or red where the interval leaves out no change, else plain.
-  let cls = '';
-  if (judged && c.hi !== null && c.hi < 0) cls = ' class="better"';
-  if (judged && c.lo !== null && c.lo > 0) cls = ' class="worse"';
-  return `<span${cls}>${pctChange(c.change)}</span><div class="sub">${esc(interval)}</div>`;
-}
-const changeCell = (c, options) => `<td class="n">${changeHtml(c, options)}</td>`;
-
-/** A customer's name, as the comparison names a unit's (none for an internal channel). */
-const customer = (slug) => (slug ? orgName(slug) : 'no customer');
-/** A share, as a whole percent. */
-const asShare = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '–');
-/** A share to a tenth of a percent. */
-const asRate = (v) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '–');
-/** A small number a day. */
-const perDay = (v) => (Number.isFinite(v) ? v.toFixed(v >= 10 ? 1 : 2) : '–');
-
-/**
- * Why an experiment with a comparison with its past has none (`past.missing`), or why it is not
- * built again (no memory any more), in a hint; '' for neither.
- */
-function pastNote(p) {
-  if (p.missing === 'memory') return '<p class="hint">Not set against its past: that comparison reads the agents\' transcripts in their memory (MEMORY_CLICKHOUSE_*), which is not set up.</p>';
-  if (p.missing) return '<p class="hint">Its comparison with its past is built within the hour.</p>';
-  return '';
-}
-
-/**
- * An experiment against its past (`x.past`, src/cogs/report.js `pastOf`): per stratum (the quiet
- * experiment's: all of the arms' channels, while quiet, while awake; the others' all their units),
- * each arm's units before and in the window, its cost and turns per unit and day, its share of
- * failed tool calls and its cost per reply (or accepted draft) in the window so far, what they were
- * in the days before and how they changed, with intervals; the other arm's change over the
- * baseline's (the difference in differences), and the same without each arm's largest unit. Then
- * the tool calls that stand for what the agents did, the same way; how much of each arm's cost its
- * largest unit and customer carried; and what the past lacks.
- */
-function pastArms(x) {
-  const p = x.past;
-  if (!p) return '';
-  if (p.missing) return pastNote(p);
-  const [one, many] = PAST_UNITS[p.unit] || PAST_UNITS.thread;
-  const label = (id) => x.arms.find((a) => a.id === id)?.label || id;
-  const other = Object.keys(p.strata.all.arms).find((id) => id !== x.default);
-  const drafts = p.measure === 'drafts';
-  const per = drafts
-    ? { name: 'Per accepted draft', of: (s) => s.perAccepted, title: 'The cost per accepted draft: a draft a person sent, by when it was started' }
-    : { name: 'Per reply', of: (s) => s.perReply, title: 'The cost per reply: a draft a person sent, or a post of the agent\'s own, by when it was started' };
-  // The window's, what it was before, and the change.
-  const cell = (now, was, c) => `<td class="n">${now}<div class="sub">was ${esc(was)}</div><div class="sub">${c ? `${pctChange(c.change)}${c.lo === null ? '' : ` (${pctChange(c.lo)} to ${pctChange(c.hi)})`}` : '–'}</div></td>`;
-  const strata = PAST_STRATA.filter(([id]) => p.strata[id]);
-  const headed = strata.length > 1;
-  const leftOut = (s) => Object.entries(s.left || {}).filter(([, l]) => l)
-    .map(([arm, l]) => `${label(arm)}: ${customer(l.org)}, ${asShare(l.share)}`).join('; ');
-  const didRows = (s, cells) => `<tr class="did"><td>The difference<div class="sub">${esc(label(other))}: its change over the baseline's</div></td>${cells(s.did)}</tr>
-      <tr class="did"><td>Without each arm's largest ${esc(one)}<div class="sub">${esc(leftOut(s) || 'none')}</div></td>${cells(s.without)}</tr>`;
-  const body = strata.map(([id, name, title]) => {
-    const s = p.strata[id];
-    const arms = Object.entries(s.arms).map(([arm, a]) => `<tr><td>${esc(label(arm))}</td>
-        <td class="n">${num(a.units)}<div class="sub">${num(a.past.units)} before, ${num(a.window.units)} in it</div></td>
-        ${cell(usd(a.window.usdPerUnitDay), usd(a.past.usdPerUnitDay), a.change.usd)}
-        ${cell(perDay(a.window.turnsPerUnitDay), perDay(a.past.turnsPerUnitDay), a.change.turns)}
-        ${cell(asRate(a.window.errorRate), asRate(a.past.errorRate), a.change.errors)}
-        ${cell(usd(per.of(a.window)), usd(per.of(a.past)), a.change.per)}</tr>`).join('');
-    const head = headed ? `<tr class="stratum"><th colspan="6" title="${esc(title)}">${esc(name)}</th></tr>` : '';
-    return `${head}${arms}
-      ${didRows(s, (d) => `<td></td>${changeCell(d.usd, { judged: true })}${changeCell(d.turns)}${changeCell(d.errors, { judged: true })}${changeCell(d.per, { judged: true })}`)}`;
-  }).join('');
-  // What the agents did, from their tool calls, over all their units.
-  const all = p.strata.all;
-  const actions = Object.entries(all.arms).map(([arm, a]) => `<tr><td>${esc(label(arm))}</td>
-      ${PAST_ACTIONS.map(([k]) => cell(perDay(a.window.perDay?.[k]), perDay(a.past.perDay?.[k]), a.change[k])).join('')}</tr>`).join('');
-  const actionDid = didRows(all, (d) => PAST_ACTIONS.map(([k]) => changeCell(d[k])).join(''));
-  // Who carried each arm's cost in the stratum the verdict reads, before and in the window. Of an
-  // experiment by customer, its largest unit is its largest customer.
-  const judged = p.strata[p.judged] || all;
-  const byOrg = p.unit === 'org';
-  const carried = (q) => (q ? `${asShare(q.share)}<div class="sub">${esc(customer(q.org))}</div>` : '–');
-  const carriedCells = (s) => `<td class="n">${usd(s.usd)}</td><td class="n">${carried(s.largest)}</td>${byOrg ? '' : `<td class="n">${carried(s.largestOrg)}</td>`}`;
-  const carriers = Object.entries(judged.arms).map(([arm, a]) => `<tr><td>${esc(label(arm))}</td>
-      ${carriedCells(a.past)}${carriedCells(a.window)}</tr>`).join('');
-  const largestHeads = (name, period) => `<th class="n" title="What the arm's agents cost ${period}">${name}</th><th class="n" title="The share of it the arm's largest ${esc(one)} carried, and its customer">Largest ${esc(one)}</th>${byOrg ? '' : '<th class="n" title="The share of it the arm\'s largest customer carried">Largest customer</th>'}`;
-  const md = (t) => esc(String(t || '').slice(5, 10));
-  const built = p.at ? ` Built ${esc(p.at.slice(0, 16).replace('T', ' '))} UTC.` : '';
-  const failed = p.failed ? ` ${num(p.failed)} of ${num(p.teams)} teams' transcripts could not be read: their ${esc(many)} are short.` : '';
-  const stale = p.stale ? ' The agents\' memory is not set up any more: this is the last build, not built again.' : '';
-  // What the days before do not have: what is counted for the window only.
-  const lacks = ['no counts of what the agents did as above (only the tool calls that stand for them)', 'no labels'];
-  if (x.arms.some((a) => 'turns' in a)) lacks.unshift('no turns let pass');
-  if (x.arms.some((a) => a.actions?.state)) lacks.push('no thread states');
-  const listed = `${lacks.slice(0, -1).join(', ')} and ${lacks.at(-1)}`;
-  const quiet = headed ? ' Quiet is to the hour, from the messages and app posts of the people who use the inbox now, in both periods alike.' : '';
-  return `<h3>Against their own past <span class="sub">the window so far (${md(p.window.from)} – ${md(p.window.until)}), the arms' ${esc(many)} the ${num(p.past.days)} days before</span></h3>
-    <div class="scroll"><table class="past">
-      <thead><tr><th>Arm</th><th class="n" title="The arm's ${esc(many)} with a turn or a reply, before or in the window, and how many of them in each: a ${esc(one)} with nothing in a period counts there as none">${esc(many[0].toUpperCase() + many.slice(1))}</th><th class="n" title="What the agents' model cost a ${esc(one)} a day in the window so far (pi's catalog prices), what it did before, and the change, with its 95% interval">Cost a ${esc(one)} a day</th><th class="n" title="What the agents were told a ${esc(one)} a day: their turns, from their transcripts">Turns a ${esc(one)} a day</th><th class="n" title="The share of the agents' tool calls that failed, from their transcripts">Tool errors</th><th class="n" title="${esc(per.title)}">${per.name}</th></tr></thead>
-      <tbody>${body}</tbody></table></div>
-    <p class="hint">Each arm against its own ${esc(many)}' past, then the one's change over the other's: what the arms differed in before the experiment did anything cancels out, and so does what changed for everyone. The intervals count each ${esc(one)} once, both periods together.</p>
-    <h3>What their tool calls did <span class="sub">a day, all their ${esc(many)}</span></h3><div class="scroll"><table class="past">
-      <thead><tr><th>Arm</th>${PAST_ACTIONS.map(([, name, title]) => `<th class="n" title="${esc(title)}">${name}</th>`).join('')}</tr></thead>
-      <tbody>${actions}${actionDid}</tbody></table></div>
-    <h3>Who carried the cost${headed ? ' while quiet' : ''} <span class="sub">the largest ${esc(one)}${byOrg ? '' : ' and customer'} of each arm</span></h3><div class="scroll"><table class="past">
-      <thead><tr><th>Arm</th>${largestHeads('Before', 'before the window')}${largestHeads('In the window', 'in the window so far')}</tr></thead>
-      <tbody>${carriers}</tbody></table></div>
-    <p class="hint">Turns, cost and tool calls are the agents' transcripts' (the agents' memory), not the numbers above, and replies are counted by when the draft was started; the same way in both periods.${quiet} The days before have ${esc(listed)}: those are the window's only.${built}${failed}${stale}</p>`;
+function experimentsLink(d) {
+  const now = Date.now();
+  const running = (d.arms || []).filter((x) => Date.parse(x.from) <= now && now < Date.parse(x.until));
+  const picked = { org: state.q.org.join(',') || null, team: state.q.team.join(',') || null };
+  const href = Address.experimentsHref({ query: picked });
+  const names = running.map((x) => esc(x.title)).join(' · ');
+  return `<a class="card experiments-link" href="${esc(href)}"><h2>Experiments <span class="sub">${running.length ? `${num(running.length)} running` : 'none running'}</span></h2><p class="sub">${names || 'The timeline of every experiment, and what each found.'}</p><span class="go">Open the experiments</span></a>`;
 }
 
 /** The top of a chart's scale: 1, 2, 2.5 or 5 times a power of ten, at or above `v`. */
@@ -1235,7 +964,7 @@ function render(from = null) {
   $('body').innerHTML = `${state.error ? `<p class="hint err">${esc(state.error)}</p>` : ''}
     ${kpis(d)}
     ${draftsCard(d)}
-    ${experimentsCard(d)}
+    ${experimentsLink(d)}
     <div class="card"><h2 class="split"><span>Flow per ${UNITS[d.chart.unit]} <span class="sub">${esc(d.from)} – ${esc(d.to)}</span></span><span class="seg" id="tmBy" role="group" aria-label="By">${Object.entries(TM).map(([id, name]) => `<button type="button" data-tm-by="${id}" aria-pressed="${state.q.by === id}" title="The chart and the treemap by ${name.toLowerCase()}">${name}</button>`).join('')}</span></h2><div class="chart" id="chart"></div>
       <h3>Where the flow goes</h3><div class="treemap" id="treemap"></div></div>
     <div class="cols">

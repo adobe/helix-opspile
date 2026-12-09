@@ -145,6 +145,7 @@ window.Header = (() => {
     const moved = Address.legacy(u);
     if (moved) return pageOf(moved);
     const page = Address.pageOf(u.pathname);
+    if (page === 'experiments') return 'cogs';
     return page === 'admin' ? Address.readAdmin(u).tab : page;
   }
   /** Keeps an address (the page's own, by default) as where its page was left. */

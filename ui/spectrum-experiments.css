@@ -1,0 +1,162 @@
+/*
+ * COGS' Experiments (ui/experiments.html), in Spectrum 2's look: after ui/spectrum.css and
+ * ui/spectrum-cogs.css (the cards, the tables, the toolbar), which this adds to. Only Spectrum 2
+ * tokens (see ui/spectrum.css).
+ *
+ * What each part is in Spectrum 2 (https://s2.spectrum.corp.adobe.com):
+ * - the timeline: the page's own SVG, a Gantt chart in Spectrum 2 charts' look: a row an
+ *   experiment, its window a bar in a status color, the grid on the time axis only, the events
+ *   dashed rules across it, today the accent's.
+ * - the scorecards: TableView, a forest plot's row in a cell (no change at its middle, the 95%
+ *   interval a bar, the estimate a tick), green or red only where the interval leaves out none.
+ * - statuses and registrations: Badges (subtle, small); the guardrails: Badges by what they say.
+ * - the matrix: TableView, a cell a pair of experiments, those that matter in the negative tone.
+ * - the plan: a definition list; its forms: fields with their labels, the actions at the end.
+ */
+
+/* ---- the badges ---------------------------------------------------------------------------- */
+
+.spectrum .badges { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-50); margin-top: var(--spectrum-spacing-75); }
+.spectrum .badge, .spectrum .chip-g {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--spectrum-component-height-50);
+  padding: 0 var(--spectrum-component-edge-to-text-50);
+  color: var(--spectrum-neutral-content-color-default);
+  background: var(--spectrum-neutral-subtle-background-color-default);
+  border-radius: var(--spectrum-corner-radius-75);
+  font-size: var(--spectrum-font-size-75);
+  font-weight: var(--spectrum-medium-font-weight);
+  line-height: var(--spectrum-line-height-100);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.spectrum .badge.good, .spectrum .badge.o-ship, .spectrum .badge.st-running, .spectrum .chip-g.g-held { background: var(--spectrum-positive-subtle-background-color-default); }
+.spectrum .badge.warn, .spectrum .badge.st-planned, .spectrum .badge.o-extend, .spectrum .chip-g.g-unclear { background: var(--spectrum-notice-subtle-background-color-default); }
+.spectrum .badge.bad, .spectrum .badge.o-drop, .spectrum .chip-g.g-breached { background: var(--spectrum-negative-subtle-background-color-default); }
+.spectrum .badge.st-scheduled { background: var(--spectrum-accent-subtle-background-color-default); }
+
+/* ---- the timeline: a Gantt chart ----------------------------------------------------------- */
+
+.spectrum .timeline { min-height: calc(var(--spectrum-spacing-1000) * 2); }
+.spectrum .timeline svg { display: block; overflow: visible; font-family: var(--s2-font); }
+.spectrum .timeline .grid { stroke: var(--spectrum-gray-200); stroke-width: var(--spectrum-border-width-100); }
+.spectrum .timeline .tick, .spectrum .series .tick {
+  fill: var(--spectrum-neutral-subdued-content-color-default);
+  font-size: var(--spectrum-font-size-50);
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+}
+.spectrum .timeline .name { fill: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-75); }
+.spectrum .timeline g.exp { cursor: pointer; outline: none; }
+.spectrum .timeline .row { fill: transparent; }
+.spectrum .timeline g.exp:hover .row, .spectrum .timeline g.exp:focus-visible .row { fill: var(--s2-hover); }
+.spectrum .timeline g.exp:focus-visible .name { text-decoration: underline; }
+/* A window by its status, an ended one's by what came of it. */
+.spectrum .timeline .win { fill: var(--spectrum-gray-500); }
+.spectrum .timeline .win.s-running { fill: var(--spectrum-accent-visual-color); }
+.spectrum .timeline .win.s-scheduled { fill: var(--spectrum-accent-subtle-background-color-default); stroke: var(--spectrum-accent-visual-color); stroke-width: var(--spectrum-border-width-100); }
+.spectrum .timeline .win.s-planned { fill: transparent; stroke: var(--spectrum-notice-visual-color); stroke-width: var(--spectrum-border-width-200); stroke-dasharray: 4 3; }
+.spectrum .timeline .win.s-off { fill: var(--spectrum-gray-300); }
+.spectrum .timeline .win.o-ship { fill: var(--spectrum-positive-visual-color); }
+.spectrum .timeline .win.o-drop { fill: var(--spectrum-negative-visual-color); }
+.spectrum .timeline .win.o-tie { fill: var(--spectrum-gray-visual-color); }
+.spectrum .timeline .win.o-extend { fill: var(--spectrum-notice-visual-color); }
+/* The days before the window it is set against, and a pinned one's threads held after it. */
+.spectrum .timeline .pre { fill: transparent; stroke: var(--spectrum-neutral-subdued-content-color-default); stroke-width: var(--spectrum-border-width-100); stroke-dasharray: 2 2; }
+.spectrum .timeline .held { fill: var(--spectrum-purple-subtle-background-color-default); stroke: var(--spectrum-purple-visual-color); stroke-width: var(--spectrum-border-width-100); stroke-dasharray: 3 2; }
+.spectrum .timeline .amend { fill: var(--spectrum-notice-visual-color); stroke: var(--spectrum-background-layer-2-color); stroke-width: var(--spectrum-border-width-100); }
+.spectrum .timeline .dev { fill: var(--spectrum-negative-visual-color); }
+.spectrum .timeline .event line { stroke: var(--spectrum-notice-visual-color); stroke-width: var(--spectrum-border-width-100); stroke-dasharray: 4 3; }
+.spectrum .timeline .event path { fill: var(--spectrum-notice-visual-color); }
+.spectrum .timeline .today line { stroke: var(--spectrum-accent-content-color-default); stroke-width: var(--spectrum-border-width-200); }
+/* Its legend: a swatch each, as the bars are. */
+.spectrum .legend .key {
+  display: inline-block;
+  width: var(--spectrum-spacing-300);
+  height: var(--spectrum-spacing-100);
+  margin: 0 var(--spectrum-spacing-75) 0 var(--spectrum-spacing-200);
+  border-radius: var(--spectrum-corner-radius-75);
+  vertical-align: middle;
+  background: var(--spectrum-gray-500);
+}
+.spectrum .legend .key:first-child { margin-left: 0; }
+.spectrum .legend .key.s-running { background: var(--spectrum-accent-visual-color); }
+.spectrum .legend .key.o-ship { background: var(--spectrum-positive-visual-color); }
+.spectrum .legend .key.o-drop { background: var(--spectrum-negative-visual-color); }
+.spectrum .legend .key.s-planned { background: transparent; border: var(--spectrum-border-width-200) dashed var(--spectrum-notice-visual-color); }
+.spectrum .legend .key.held { background: var(--spectrum-purple-subtle-background-color-default); border: var(--spectrum-border-width-100) dashed var(--spectrum-purple-visual-color); }
+.spectrum .legend .key.pre { background: transparent; border: var(--spectrum-border-width-100) dashed var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .legend .key.amend { width: var(--spectrum-spacing-100); background: var(--spectrum-notice-visual-color); transform: rotate(45deg); }
+
+/* ---- the scorecards: a forest plot's row in a cell ----------------------------------------- */
+
+.spectrum table.score td { vertical-align: middle; }
+.spectrum table.score .plot { width: 28%; min-width: calc(var(--spectrum-spacing-1000) * 2); }
+.spectrum th.plot .axis { display: flex; justify-content: space-between; font-weight: var(--spectrum-regular-font-weight); font-variant-numeric: tabular-nums; }
+.spectrum svg.ci { display: block; width: 100%; height: var(--spectrum-spacing-300); overflow: visible; }
+.spectrum svg.ci .zero { stroke: var(--spectrum-gray-400); stroke-width: var(--spectrum-border-width-100); vector-effect: non-scaling-stroke; }
+.spectrum svg.ci .band, .spectrum svg.ci .est { fill: var(--spectrum-gray-600); }
+.spectrum svg.ci.better .band, .spectrum svg.ci.better .est { fill: var(--spectrum-positive-visual-color); }
+.spectrum svg.ci.worse .band, .spectrum svg.ci.worse .est { fill: var(--spectrum-negative-visual-color); }
+.spectrum svg.ci .band { opacity: .55; }
+.spectrum td.wrap { white-space: normal; min-width: calc(var(--spectrum-spacing-1000) * 2); }
+.spectrum tr.past-row td { padding-top: 0; font-size: var(--spectrum-font-size-75); }
+.spectrum .experiment .better, .spectrum .card .better { color: var(--spectrum-positive-visual-color); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .card .worse, .spectrum .card .bad { color: var(--spectrum-negative-content-color-default); }
+.spectrum .hint.warn { color: var(--spectrum-neutral-content-color-default); }
+
+/* ---- the pairs ------------------------------------------------------------------------------ */
+
+.spectrum table.matrix { width: auto; }
+.spectrum table.matrix th { font-weight: var(--spectrum-medium-font-weight); }
+.spectrum table.matrix td { min-width: calc(var(--spectrum-spacing-1000) + var(--spectrum-spacing-300)); text-align: center; font-size: var(--spectrum-font-size-75); }
+.spectrum table.matrix td.self { background: var(--spectrum-gray-100); }
+.spectrum table.matrix td.none { color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum table.matrix td.pick { cursor: pointer; }
+.spectrum table.matrix td.pick:hover { background: var(--s2-hover); }
+.spectrum table.matrix td.flag { background: var(--spectrum-negative-subtle-background-color-default); }
+.spectrum table.cells { width: auto; }
+.spectrum table.cells td { min-width: calc(var(--spectrum-spacing-1000) * 2); }
+
+/* ---- an experiment ------------------------------------------------------------------------ */
+
+.spectrum .back { margin: 0 0 var(--spectrum-spacing-200); font-size: var(--spectrum-font-size-100); }
+.spectrum dl.plan {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--spectrum-spacing-100) var(--spectrum-spacing-300);
+  margin: 0;
+}
+.spectrum dl.plan dt { color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
+.spectrum dl.plan dd { margin: 0; }
+.spectrum ul.plain { margin: var(--spectrum-spacing-100) 0 0; padding-left: var(--spectrum-spacing-400); line-height: var(--spectrum-line-height-200); }
+.spectrum ul.plain li + li { margin-top: var(--spectrum-spacing-75); }
+.spectrum .series { min-height: calc(var(--spectrum-spacing-1000) * 2); }
+.spectrum .series svg { display: block; overflow: visible; font-family: var(--s2-font); }
+.spectrum .series .tick { text-anchor: end; }
+.spectrum .series .tick.x { text-anchor: middle; }
+.spectrum .series .grid { stroke: var(--spectrum-gray-200); stroke-width: var(--spectrum-border-width-100); }
+.spectrum .series .band { fill: var(--spectrum-accent-visual-color); fill-opacity: .18; }
+.spectrum .series .line { fill: none; stroke: var(--spectrum-accent-visual-color); stroke-width: var(--spectrum-border-width-200); }
+
+/* ---- the forms ----------------------------------------------------------------------------- */
+
+.spectrum form.form { display: flex; flex-direction: column; gap: var(--spectrum-spacing-200); }
+.spectrum #eventForm { flex-direction: row; flex-wrap: wrap; align-items: flex-end; margin-top: var(--spectrum-spacing-300); }
+.spectrum form.form .row { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-200); align-items: flex-end; }
+.spectrum form.form .actions { display: flex; gap: var(--spectrum-spacing-200); }
+.spectrum form.form textarea {
+  width: 100%;
+  padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100);
+  color: var(--spectrum-neutral-content-color-default);
+  background: var(--spectrum-gray-25);
+  border: var(--spectrum-border-width-200) solid var(--spectrum-gray-300);
+  border-radius: var(--s2-radius);
+  font: inherit;
+  resize: vertical;
+}
+.spectrum form.form input:not([type="checkbox"]), .spectrum form.form select { min-height: var(--s2-ctl); padding: 0 var(--spectrum-component-edge-to-text-100); }
+.spectrum form.form fieldset.checks { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-300); margin: 0; padding: 0; border: 0; }
+.spectrum form.form fieldset.checks legend { margin-bottom: var(--spectrum-spacing-75); color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
+.spectrum td.when { width: 1%; white-space: nowrap; color: var(--spectrum-neutral-subdued-content-color-default); font-variant-numeric: tabular-nums; }

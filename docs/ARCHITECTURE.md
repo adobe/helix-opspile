@@ -1660,7 +1660,8 @@ Every page has the same header (`ui/header.js`, `ui/header.css`): a switch betwe
 **Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
 customer with its agent) for every member of a team, the admin team's requests being threads of its inbox
 ("Requests as threads", the number of the open ones on **Inbox**),
-**Topics** (`/inbox/topics`, [below](#topic-maps)) and **COGS** (`/inbox/cogs`, [below](#cogs)).
+**Topics** (`/inbox/topics`, [below](#topic-maps)) and **COGS** (`/inbox/cogs`, its Experiments
+at `/inbox/cogs/experiments`, [below](#cogs)).
 Each opens as it was left in that browser tab: the header keeps every page's address
 (sessionStorage) whenever it changes, so **Inbox** comes back with its team, filters, sort,
 unread, the open thread (where it was read) and "view as", and each admin section with what was picked in it, at
@@ -4993,7 +4994,10 @@ over the agents' drafts a person sent) and per agent reply (over those and the a
 count from the first whole day of the drafts' events as well (`drafts.estimate`), so that a period
 before they were recorded does not divide by none; a service's per accepted draft is its own flow,
 so Bedrock's is what the agents' model cost per accepted draft. Costs are at the margin: the
-allowances of a plan are listed with the prices, not subtracted. An experiment's arms are set side
+allowances of a plan are listed with the prices, not subtracted. The experiments are on a page of
+their own ("The Experiments page", below), each over its own window; the report has their arms in
+the period only when asked (`experiments=arms`), and their names and arms' for the metrics'
+details otherwise (`arms`). An experiment's arms are set side
 by side (`experiments`, of what is selected, the newest first): per arm, the Bedrock tokens, cost
 and models, and what the experiment is judged by. The cache experiment by what the prompt (input,
 cache reads and writes, which a cache policy does not change) cost per million tokens, which
@@ -5081,6 +5085,106 @@ dream experiment's, 2027-01-13 15:00 UTC): without them nothing is built, a card
 that its comparison needs the agents' memory, and one whose last build is from before its window
 closed shows it, with its time, and says it is not built again. The two weeks before have no counts
 of what the agents did as `agent_actions` has them, and no labels; the card says so.
+
+**The Experiments page** (`/inbox/cogs/experiments`, `ui/experiments.js`, `GET
+/api/admin/cogs/experiments`, `src/cogs/experiments.js`; the admin team's). COGS has two views
+beside each other in its toolbar, the costs and the experiments, and a card on the costs that says
+which experiments run and opens them. Every experiment is read over its own window, whatever the
+costs' period (the customers and teams picked come along, as a filter): the agents' tagged rows of
+`cogs_usage` from the first window on (`armRows`), their drafts, what their agents did, the quiet
+experiment's turns and the comparison with the past, as `experimentsOf` sets them side by side,
+each clamped to its window. The page has:
+
+- a **timeline** (a Gantt chart): a row an experiment, its window a bar by its status (running,
+  scheduled, planned, ended, or by what came of it), the days before it that it is set against
+  outlined, a pinned experiment's threads held in their arm after it until it was released, its
+  amendments as diamonds, a dot where the code does otherwise than its plan; the events, what
+  changed for every arm at once, as dashed lines across every row, and today. It shows at a
+  glance which experiments ran at once and what fell into their windows or their pre-periods;
+- the running experiments' **scorecards**: per experiment its primary metric's change against
+  the baseline as a forest plot's row (the 95% interval a bar, the estimate a tick, no change in
+  the middle, one scale for all), green or red only where the interval leaves out no change, its
+  guardrails as badges (held, breached, unclear), and its registration (pre-registered, late,
+  amended, the code differs);
+- which experiments **ran at once**, as a matrix (below, "Experiments that overlap");
+- the ended experiments with what came of them, and the events, which the admin team adds and
+  removes there.
+
+An experiment's own page (`/inbox/cogs/experiments/<id>`) has its plan with every amendment and
+deviation, a scorecard of every metric its plan names (each arm's value, the change, how it was
+estimated, what it says; an `exploratory` metric, one the plan did not name when the window
+opened, is judged by nothing), its primary metric day by day as the window added up (where its
+facts are counted by day: what an estimate that has not settled looks like), each experiment it
+crossed (the 2×2 of their units, what each cell cost and replied, the split's χ², and the
+interaction both ways), the days before it (were the arms alike, how many of the window's units
+were there before, what changed and what else ran in them), and, folded, the arms' tables as the
+dashboard had them, the comparison with the past's difference in differences among them. The
+metrics' catalog is `/inbox/cogs/experiments/_metrics`.
+
+**Experiments' plans and metrics** (`src/experimentplans.js`, `src/experimentmetrics.js`,
+migration 0139). What an experiment is judged by is data in D1, not code. A **metric**
+(`experiment_metrics`) is a ratio of two **facts**, the numbers the code counts per arm (`FACTS`:
+Bedrock's cost and tokens, the tool calls and those that failed, the drafts started, accepted and
+decided, the agents' posts and replies, the threads with a message in the window, the knowledge
+commits, resolutions and follow-ups, the threads open and waiting at the latest hourly count, the
+quiet experiment's turns), times a `scale`, with which way is better and how it is shown; a
+`proportion` counts a part of its denominator. `cost_per_reply` is `bedrock_usd` over `replies`. A
+new fact needs code (where it is counted); a new metric of those facts does not. Each arm's value
+has its interval from the counts in it: a count is as uncertain as a Poisson count of its size, so
+a ratio's log varies by one over each count in it (a share's by the binomial's), and dollars,
+tokens and an arm's units are taken as measured; the change against the baseline adds both arms'.
+That is what the window's totals can say. A **plan** (`experiment_plans`) says, per experiment,
+its hypothesis, its primary metric, its secondary metrics, its guardrails (each a metric and how
+much worse it may get), the smallest effect worth finding and the decision rule; its window, unit
+and arms (the code's for an experiment in `src/experiments.js`; its own for one not in the code
+yet, which shows as planned); and once its window closed, what came of it (shipped, dropped, a tie,
+extended) and why. Every save is a new version with its number as the key (two saves of one
+version meet there, and the second is told to load it again), the definitions of the metrics it
+names copied in, so that a later change of a metric does not change what a plan said; a metric is
+versioned the same way. A version saved before the window opened is the registration, and the
+latest of those is **locked** when it opens: one saved after it is an **amendment**, which says
+why, and the page lists each with what it changed. A plan registered after its window opened is
+late, which the page says (the nine experiments that were in the code when the register came are
+registered late, from their code and this document, migration 0139, with the events of their
+windows). Where the code's window, unit, arms or baseline differ from the plan's, the page shows
+the **deviation**: the agents follow the code, so a plan cannot move an experiment, but a
+difference is not lost either. The admin team writes all of it on the page (`PUT
+/api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
+
+**Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
+hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
+once cross: every unit of both is in one of the four cells of a 2×2. For every such pair, over the
+finest of their two units (threads, channels, customers) of the threads with a message while either
+ran: whether the arms crossed as chance would (`balance`, Pearson's χ²; a split that did not, the
+FNV-1a parity `mixed` avoids, would make one experiment's arms the other's), and whether one's
+effect on its primary metric depends on the other's arm (`interaction`): the metric in each cell
+(the agents' cost and tool rows carry every arm they are in, `#prompt=short#wrapup=none`, and
+their drafts are in both arms by their thread), the effect within each arm of the other, and the
+ratio of the two, with its interval from the cells' counts. The page flags one only where that
+interval, Bonferroni-corrected for the number of tests (two a pair), leaves out none: interactions
+are rare (Kohavi et al., "A/B interactions: a call to relax", Microsoft, 2023), and most pairs say
+none. A pinned experiment (the model experiment) is not crossed: its arms are its threads' pins,
+not their hash. A metric whose facts are not counted by cell (what the agents did, how threads
+stood) has no interaction.
+
+**The past, rethought.** The difference in differences above sets each arm against its own units'
+past. That works where the units persist (a channel, a customer), and adds little but noise where
+they do not: an experiment by thread has most of its window's threads new in it, with no past, so
+its two periods are different threads. The page keeps it, folded, and reads the units' numbers
+three other ways (`pastEstimates`, from the same rows, `pastUnits`): **before** the window, the
+other arm against the baseline when the experiment did nothing yet, which says how alike the split
+made them (by chance, or a few large units); **within** the window alone, each unit a cluster
+(`clustered`, the delta method), what the experiment did as uncertain as its units make it; and
+**adjusted** for each unit's own past by CUPED (Deng et al., 2013; `cuped`, with the delta method
+for a ratio metric: each unit's linearized window value against its linearized past, the slope
+from both arms together, every unit's past the same function in both arms), which is what a
+metric is judged by where it is there. CUPED cannot widen the interval (the page says by how much
+it narrowed it), a unit without a past is in it with none and adjusts nothing, and a past that
+differs between the arms by chance is taken out rather than carried, as the plain comparison would.
+The page says how many of the window's units had a past, and calls the difference in differences
+unreliable where fewer than half did. The pre-period is drawn on the timeline, and the page lists
+what changed in it and what else ran then: the comparison is only as good as those days are like
+the window's.
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;
