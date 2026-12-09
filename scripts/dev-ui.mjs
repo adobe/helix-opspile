@@ -83,6 +83,7 @@ import { CHANNEL_REF } from '../src/markdown.js';
 import { ICONS } from '../src/icons.js';
 import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
+import { releaseText } from '../src/agent/withheld.js';
 import { legacy as legacyAddress, pageOf } from '../src/address.js';
 import { cleanPick } from '../src/rankevents.js';
 import { suggestMentions } from '../src/mention-match.js';
@@ -1544,6 +1545,8 @@ function thread(asked) {
       // As src/api.js's editableAs: the viewer's own (not on Discord), or posted as the app.
       editable: editableOf(meta, entry.row.source),
       reactions: reactionsOn(meta.thread, meta.id),
+      // As src/api.js: withheld from the thread's agent as a possible prompt injection.
+      withheld: store.withheld.get(`${meta.thread}|${meta.id}`) || null,
     }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const links = slackLinksFor(messages.filter((m) => !m.deletedAt).map((m) => m.body));
@@ -2818,6 +2821,41 @@ async function api(req, res, url) {
     console.log(`sidebar message on ${key} (not posted)`);
     broadcast(entry.row.team, { type: 'sidebar', thread: key });
     return json(res, { message }, 202);
+  }
+  if (url.pathname === '/api/agent/release' && req.method === 'POST') {
+    // As src/agent/stub.js releaseMessage: the agent reads the message from now on, and is told so
+    // in the sidebar, as the viewer's message, which never quotes it.
+    const { thread: key, message: id } = await readJson(req);
+    const entry = store.threads.get(key);
+    if (!entry || !maySee(entry)) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    if (!mayWork(entry)) {
+      return json(res, { error: 'only who may work the thread may let its agent read a withheld message' }, 403);
+    }
+    if (agentTurn(entry) === undefined) {
+      return json(res, { error: 'this thread has no agent' }, 409);
+    }
+    const w = store.withheld.get(`${key}|${id}`);
+    if (!w) {
+      return json(res, { error: 'the agent does not withhold this message' }, 404);
+    }
+    if (w.released) {
+      return json(res, { released: w.released });
+    }
+    const me = store.people.get(ME);
+    w.released = { by: me.name, at: new Date().toISOString() };
+    const message = {
+      id: `sb_${crypto.randomUUID()}`, role: 'person', by: { id: ME, name: me.name }, body: releaseText(id, w.p), state: 'done', reply_to: null, at: w.released.at,
+    };
+    if (!store.sidebars.has(key)) {
+      store.sidebars.set(key, []);
+    }
+    store.sidebars.get(key).push(message);
+    sidebarLive.add(message.id);
+    console.log(`released ${key}|${id} to its agent`);
+    broadcast(entry.row.team, { type: 'sidebar', thread: key });
+    return json(res, { released: w.released, message }, 202);
   }
   if (url.pathname === '/api/agent/sidebar/seen' && req.method === 'POST') {
     // As src/agent/stub.js sawSidebar: only the viewer's own answers, once.

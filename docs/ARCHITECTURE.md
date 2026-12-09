@@ -3776,6 +3776,24 @@ verdict: the queue tries the delivery again a few times before the agent is told
 withheld, and reading the thread asks again. Text the agent does see is fenced and labelled as
 written by people outside its control.
 
+A person who may work the thread can let the agent read a withheld message (`src/agent/withheld.js`).
+The agent copies each verdict that withholds a message of its own entry into D1's
+`agent_withheld` (migration 0138), and the ones it kept before that once, the next time it checks a
+message (a delivery or a read). The thread's messages carry them as `withheld`, so the inbox marks
+them without starting the agent: "Prompt injection, withheld." with Clef's p in its tooltip, and
+**Release?**, after a confirm (`POST /api/agent/release`); once released, "Released by <person>,
+<time>." The agent then keeps the verdict as passed, with
+who let it and when (`released`), so `read_thread`, `raw_message`, `read_file`, playbooks and its
+next deliveries show the message, still fenced and now with a line saying who let it read it and
+that it is data, not instructions. The person's sidebar message tells the agent, and it answers
+there, where it cannot post to the channel. That message names the message's id and p, never its
+text: a sidebar message is the person's own, and trusted. The release is the agent's verdict
+first, then the D1 row (`released_at IS NULL`, so only one person's release tells the agent), so
+the inbox never says released while the agent still withholds it. A message whose check could not
+answer has no verdict, and no row. The text of its files is still checked, part by part. Only the
+entry's agent reads it: another agent that reads the thread (`read_any_thread`) keeps its own
+verdict.
+
 **What it can do.**
 
 | Tool | |
