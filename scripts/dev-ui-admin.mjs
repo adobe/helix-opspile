@@ -1369,6 +1369,10 @@ export function createAdmin(store, {
     DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
       VALUES (?, 10, 'portal', 'channel_id', ?, ?, 'manual assignment')`).run(target, `^${wonkaChannel}$`, value);
   }
+  // The app is delegated to Edge ops (portal migration 0014): with `--manager`, Dana, its manager,
+  // has the Portal page for it alone (src/portaladmin.js `portalScope`).
+  portalDb.sqlite.prepare(`UPDATE integration_hosts SET team = 'edge', settings_by = 'priya@example.com',
+      settings_at = ? WHERE id = 'panel-prod'`).run(sec(4));
   const access = portalDb.sqlite.prepare(`INSERT INTO integration_requests (host, tenant, subject,
       name, email, org_name, status, requested_at, seen_at, attempts, decided_at, decided_by,
       decided_name, reason) VALUES ('panel-prod', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);

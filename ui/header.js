@@ -19,7 +19,8 @@
  * Customers, for their overviews, and Topics for Adobe's people on none, `staff` from /api/me,
  * to find what to follow), and
  * Portal (the customer portal's apps, organizations and requests) and COGS (what the inbox
- * costs) too for the admin team; and Stats, klickhaus' statistics of all threads in a new tab,
+ * costs) too for the admin team, and Portal for the managers of a team an app of the portal is
+ * delegated to (`portalApps`); and Stats, klickhaus' statistics of all threads in a new tab,
  * for whom /api/me gives it (`stats`). Each page
  * opens as it was left in this browser tab: the address of every page is kept (sessionStorage)
  * whenever it changes, so the inbox comes back with its team, filters, open thread (where it was
@@ -50,7 +51,8 @@ window.Header = (() => {
     { id: 'teams', label: 'Teams', href: Address.adminHref({ tab: 'teams' }), title: 'Ops teams, their people, channels and agents', member: true, internal: true },
     { id: 'orgs', label: 'Customers', href: Address.adminHref({ tab: 'orgs' }), title: 'Customers, partners and vendors', member: true, internal: true },
     { id: 'topics', label: 'Topics', href: Address.topicsHref(), title: 'What the threads are about', member: true, internal: true },
-    { id: 'portal', label: 'Portal', href: Address.portalAdminHref(), title: 'The customer portal: its apps, organizations, people and requests', admin: true },
+    // And the managers' of a team an app is delegated to (`portalApps` from /api/me).
+    { id: 'portal', label: 'Portal', href: Address.portalAdminHref(), title: 'The customer portal: its apps, organizations, people and requests', admin: true, apps: true },
     { id: 'cogs', label: 'COGS', href: '/inbox/cogs', title: 'What the inbox costs, at list prices', admin: true },
     // On klickhaus, in a new tab: its address comes from /api/me (`stats.url`).
     { id: 'stats', label: 'Stats', href: null, title: 'Statistics of all threads in klickhaus (opens in a new tab)', external: true },
@@ -234,9 +236,10 @@ window.Header = (() => {
     opts.stats = me.stats?.url || null;
     const own = PAGES.filter((p) => !p.external);
     let shown = [];
+    const apps = (p) => p.apps && me.portalApps?.length;
     if (me.admin) shown = own;
-    else if (me.manages?.length) shown = own.filter((p) => !p.admin);
-    else if (me.teams?.length) shown = own.filter((p) => p.member);
+    else if (me.manages?.length) shown = own.filter((p) => !p.admin || apps(p));
+    else if (me.teams?.length) shown = own.filter((p) => p.member || apps(p));
     else if (me.staff) shown = own.filter((p) => p.internal);
     if (opts.stats) shown = [...shown, ...PAGES.filter((p) => p.external)];
     const nav = $('pages');

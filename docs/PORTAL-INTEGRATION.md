@@ -399,7 +399,8 @@ UPDATE integration_hosts SET auto_approve = 1, auto_by = :admin_email, auto_at =
 ## The Portal page
 
 The inbox's **Portal** page (`/inbox/portal`, in the header for the admin team) has everything of
-the portal in one place:
+the portal in one place. An app may be **delegated to a team** (below): the managers of that team
+have the page too, for that app only, and the header shows it to them.
 
 - **Waiting.** Each access request, with its approval and decline. Who sees a new organization's
   threads is a choice there, set to its host's default (below), not a box left unticked. The
@@ -411,7 +412,17 @@ the portal in one place:
   `integration_hosts.default_audience`), which an approval starts from and the host's own
   [auto-approval](#every-organization-of-a-host) uses; approving every organization; and
   **suspending** it (`integration_hosts.suspended`): no call of it is admitted, as with no
-  scopes, and none is recorded as a request, while its scopes, channels and members stay.
+  scopes, and none is recorded as a request, while its scopes, channels and members stay. And
+  **Managed by**, the team it is delegated to (`integration_hosts.team`, portal migration 0014),
+  which only the admin team sets.
+- **A delegated app.** The managers of its team change its settings (all but whom it is delegated
+  to), its organizations' settings and members, and approve and decline its access requests, a new
+  organization's channel filed under that team only; they see its history, and nothing of another
+  app or of the standalone portal's lobbies (src/portaladmin.js `portalScope`). Its new
+  organizations' channels are filed under the team, by an approval or the host's own
+  auto-approval, instead of the team of its product. The access requests stay threads of the
+  admin team's inbox too. A team merged takes its apps with it; a team deleted gives them back to
+  the admin team.
 - **An organization** (a channel). Its facts and where the inbox files it, who sees its threads,
   the name its people are told, its auto-approval, its members (**revoke** and restore them), and
   suspending or resuming the channel. A channel that was never enabled is finished by approving

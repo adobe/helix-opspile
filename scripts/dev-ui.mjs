@@ -2163,6 +2163,11 @@ async function api(req, res, url) {
       teams: MANAGER || MEMBER ? teams.map((t) => ({ ...t, role: MANAGER && t.slug === 'edge' ? 'manager' : 'member' })) : teams,
       admin,
       manages: MANAGER ? ['edge'] : [],
+      // As src/api.js: the portal's apps delegated to a team Dana manages (src/portaladmin.js).
+      ...(admin ? {} : {
+        portalApps: MANAGER ? ((await adminApi.env.PORTAL.accessHosts({})).hosts || [])
+          .filter((h) => h.team === 'edge').map((h) => h.host) : [],
+      }),
       questions: NO_TEAM ? { open: 0, team: null } : questions,
       // The header's Stats link (src/klickhaus.js): Dana is in Edge ops, unless --no-team.
       ...statsOf(teams),

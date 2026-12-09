@@ -15,7 +15,7 @@ import { listChannels, listHosts } from './integration-auto.js';
 /**
  * The integration's settings that the admin team changes on the inbox's Portal page
  * (src/portaladmin.js, docs/PORTAL-INTEGRATION.md "The Portal page"), through `PortalPlatform`:
- * a host's product, default audience and suspension (`setHost`), a channel's suspension
+ * a host's product, default audience, suspension and team (`setHost`), a channel's suspension
  * (`setChannelState`), a member's revocation (`setMember`), the members of a channel
  * (`listMembers`), and the record of every change (`listLog`, portal migration 0013), which the
  * database's triggers write in each change's own transaction.
@@ -45,14 +45,17 @@ async function asBy(db, by, stmt) {
 
 /** What a host's channels are named after, as portal migration 0006 has it. */
 const PRODUCT = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/** An inbox team's slug, as portal migration 0014 keeps it. */
+const TEAM = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const AUDIENCES = ['shared', 'individual'];
 
 /**
- * `{ host, product?, audience?, suspended?, by }`: a host's own settings. `product` (empty: none)
- * is what its new channels are named after; `audience` the one a new organization's channel gets
- * when nobody says otherwise (an approval, the host's own auto-approval); `suspended` admits no
- * call of the host, as no scopes would, and records no request, while its scopes, channels and
- * members stay. What is left out stays. `{ ok, host }`.
+ * `{ host, product?, audience?, suspended?, team?, by }`: a host's own settings. `product` (empty:
+ * none) is what its new channels are named after; `audience` the one a new organization's channel
+ * gets when nobody says otherwise (an approval, the host's own auto-approval); `suspended` admits
+ * no call of the host, as no scopes would, and records no request, while its scopes, channels and
+ * members stay; `team` (empty: none) the inbox team the app is delegated to (portal migration
+ * 0014), which the inbox checks and nothing here does. What is left out stays. `{ ok, host }`.
  */
 export async function setHost(env, args = {}, now = Date.now()) {
   const by = whoActs(args);
@@ -83,8 +86,16 @@ export async function setHost(env, args = {}, now = Date.now()) {
     sets.push('suspended = ?');
     values.push(args.suspended ? 1 : 0);
   }
+  if (args.team !== undefined) {
+    const team = typeof args.team === 'string' ? args.team.trim().toLowerCase() : null;
+    if (team && !TEAM.test(team)) {
+      return fail('a team is the inbox\'s slug of it: lowercase letters, digits and -');
+    }
+    sets.push('team = ?');
+    values.push(team || null);
+  }
   if (!sets.length) {
-    return fail('say what changes: product, audience or suspended');
+    return fail('say what changes: product, audience, suspended or team');
   }
   const host = clean(args.host, 80);
   const { meta } = await asBy(env.DB, by, env.DB.prepare(`UPDATE integration_hosts
@@ -202,18 +213,22 @@ export async function setMember(env, args = {}, now = Date.now()) {
 const LOG_MAX = 200;
 
 /**
- * `{ host?, channel?, before?, limit? }`: the record of the integration's changes, the latest
- * first: of one host, or one channel, or all; `before` is the `cursor` of the last one shown, for
+ * `{ host?, hosts?, channel?, before?, limit? }`: the record of the integration's changes, the
+ * latest first: of one host, or one channel, or all, or all of `hosts` (a list: of the apps
+ * delegated to a team, none when it is empty); `before` is the `cursor` of the last one shown, for
  * the ones before it. `{ ok, entries, cursor }`, `cursor` null at the end.
  */
 export async function listLog(env, args = {}) {
   const limit = Math.max(1, Math.min(LOG_MAX, Number(args.limit) || 100));
   const [at, seq] = String(args.before || '').split(':').map(Number);
   const before = Number.isSafeInteger(at) && Number.isSafeInteger(seq);
+  const hosts = Array.isArray(args.hosts)
+    ? JSON.stringify(args.hosts.map((h) => clean(h, 80)).filter(Boolean)) : null;
   const { results } = await env.DB.prepare(`SELECT l.*, c.name AS channel_name
     FROM integration_log l LEFT JOIN integration_customers c ON c.channel = l.channel
     WHERE (?1 IS NULL OR l.host = ?1) AND (?2 IS NULL OR l.channel = ?2)
       AND (?3 = 0 OR l.at < ?4 OR (l.at = ?4 AND l.seq < ?5))
+      AND (?7 IS NULL OR l.host IN (SELECT value FROM json_each(?7)))
     ORDER BY l.at DESC, l.seq DESC LIMIT ?6`)
     .bind(
       clean(args.host, 80) || null,
@@ -222,6 +237,7 @@ export async function listLog(env, args = {}) {
       before ? at : 0,
       before ? seq : 0,
       limit + 1,
+      hosts,
     ).all();
   const rows = results || [];
   const entries = rows.slice(0, limit).map((r) => ({

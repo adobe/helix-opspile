@@ -53,6 +53,7 @@ import {
   slackApp, slackAppNamed, slackApps, tenantOfKey,
 } from './slackapps.js';
 import { openPortalFile, portalFetch, portalFileOf } from './portalsource.js';
+import { managedApps } from './portaladmin.js';
 import { agentLabelsFor, applyAgentLabels } from './agentlabels.js';
 import { react, resolve } from './react.js';
 import {
@@ -1389,6 +1390,9 @@ async function route(request, env, url, {
       follows: await followsOf(env, me),
       // The questions thread agents asked them that wait (src/questions.js): on Inbox.
       questions: await openQuestions(env, me.email),
+      // The customer portal's apps delegated to a team they manage: the header's Portal page
+      // (src/portaladmin.js), which the admin team has for every app.
+      ...(isAdmin(me) ? {} : { portalApps: await managedApps(env, me) }),
     });
   }
   // What waits for them, on Inbox in every page's header (src/waiting.js).

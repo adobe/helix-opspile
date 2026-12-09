@@ -180,3 +180,105 @@ describe('the Portal page', () => {
     assert.deepEqual(next.entries.map((e) => e.seq), all.slice(2, 4).map((e) => e.seq));
   });
 });
+
+describe('an app delegated to a team', () => {
+  const manager = viewer(MANAGER, 'manager');
+  const post = (w, path, body, me = w.admin) => quiet(() => w.staff(me, 'POST', `/api/admin/${path}`, body));
+
+  it('is delegated by the admin team only, to a team the inbox has, and recorded', async () => {
+    const w = world();
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'agents' }, manager)).status, 403);
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'nope' })).status, 400);
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'admin' })).status, 400);
+    const set = await put(w, 'portal/host', { host: 'panel', team: 'agents' });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.equal(set.body.host.team, 'agents');
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'edge' })).status, 200);
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: '' })).status, 200);
+    assert.deepEqual(log(w).filter((e) => e.what === 'host.team').map((e) => [e.value, e.was, e.by]), [
+      ['agents', null, ADMIN.email], ['edge', 'agents', ADMIN.email], [null, 'edge', ADMIN.email],
+    ]);
+    // Taking it back leaves its managers nothing of the page.
+    assert.equal((await get(w, 'portal', manager)).status, 403);
+  });
+
+  it('is its team\'s managers\' on the Portal page: that app, its organizations and members', async () => {
+    const w = world();
+    const mill = w.handMade('panel', ORG, 'agents-mill', BO);
+    const other = w.handMade('desk', OTHER_ORG, 'agents-other', ADA);
+    // Not delegated: the page is the admin team's, and its members' are not managers'.
+    assert.equal((await get(w, 'portal', manager)).status, 403);
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'agents' })).status, 200);
+    assert.equal((await get(w, 'portal', viewer(MANAGER))).status, 403);
+    const me = await quiet(() => w.staff(manager, 'GET', '/api/me'));
+    assert.deepEqual(me.body.portalApps, ['panel']);
+
+    const { status, body } = await get(w, 'portal', manager);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual(body.apps, ['panel']);
+    assert.deepEqual(body.hosts.map((h) => h.host), ['panel']);
+    assert.deepEqual(body.channels.map((c) => c.name), ['agents-mill']);
+    assert.deepEqual(body.lobbies, []);
+    assert.ok(body.log.length && body.log.every((e) => e.host === 'panel'));
+    assert.equal((await get(w, `portal/members?channel=${mill}`, manager)).status, 200);
+    assert.equal((await get(w, `portal/members?channel=${other}`, manager)).status, 403);
+    assert.equal((await get(w, `portal/log?channel=${other}`, manager)).status, 403);
+    assert.equal((await get(w, 'portal/log?host=desk', manager)).status, 403);
+    const all = await get(w, 'portal/log', manager);
+    assert.ok(all.body.entries.every((e) => e.host === 'panel'));
+    // Routes that are no app's stay the admin team's.
+    assert.equal((await get(w, 'portal/integration/hosts', manager)).status, 403);
+
+    // Its settings, but not another app's.
+    const set = await put(w, 'portal/host', { host: 'panel', audience: 'individual' }, manager);
+    assert.deepEqual([set.status, set.body.host.settingsBy], [200, MANAGER.email]);
+    assert.equal((await put(w, 'portal/host', { host: 'desk', audience: 'individual' }, manager)).status, 403);
+    assert.equal((await put(w, 'portal/integration/host-auto', { host: 'panel', on: true }, manager)).status, 200);
+    // Its organizations' settings and members.
+    assert.equal((await put(w, 'portal/channel', { channel: mill, enabled: false }, manager)).status, 200);
+    assert.equal((await put(w, 'portal/channel', { channel: mill, enabled: true }, manager)).status, 200);
+    assert.equal((await put(w, 'portal/channel', { channel: other, enabled: false }, manager)).status, 403);
+    assert.equal((await put(w, 'portal/integration/audience-name', { channel: mill, name: 'Mill' }, manager)).status, 200);
+    assert.equal((await put(w, 'portal/integration/audience', { channel: other, audience: 'individual' }, manager)).status, 403);
+    const [{ actor }] = (await get(w, `portal/members?channel=${mill}`, manager)).body.members;
+    assert.equal((await put(w, 'portal/member', { channel: mill, actor, active: false }, manager)).status, 200);
+    assert.deepEqual(log(w).filter((e) => e.by === MANAGER.email).map((e) => e.what).toSorted(), [
+      'channel.enabled', 'channel.enabled', 'channel.shown', 'host.audience', 'host.auto', 'member.active',
+    ]);
+  });
+
+  it('files its new organizations under its team, whatever its manager asks', async () => {
+    const w = world();
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'edge' })).status, 200);
+    w.inbox.DB.sqlite.prepare("INSERT INTO team_members (team, person, role) VALUES ('edge', 2, 'manager')").run();
+    const edge = { ...MANAGER, teams: [{ slug: 'agents', role: 'manager' }, { slug: 'edge', role: 'manager' }] };
+    await quiet(() => w.list());
+    const { body } = await get(w, 'portal', edge);
+    assert.deepEqual(body.requests.map((r) => [r.hostTeam, r.suggest.team]), [['edge', 'edge']]);
+    // Another app's request is not theirs to decide.
+    assert.equal((await quiet(() => w.list({ host: 'desk' }))).status, 403);
+    const [deskRequest] = w.db.rows("SELECT id FROM integration_requests WHERE host = 'desk'");
+    assert.equal((await post(w, 'portal/integration/decline', { id: deskRequest.id }, edge)).status, 403);
+    const done = await post(w, 'portal/integration/approve', {
+      id: body.requests[0].id, team: 'agents', name: 'agents-mill', org: 'mill', person: 'Ada',
+    }, edge);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(done.body.channel.team, 'edge');
+    assert.equal(done.body.request.decidedBy.email, MANAGER.email);
+  });
+
+  it('goes with its team when the team is merged, and back to the admin team when it is deleted', async () => {
+    const w = world();
+    assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'edge' })).status, 200);
+    assert.equal((await put(w, 'portal/host', { host: 'desk', team: 'edge' })).status, 200);
+    const merged = await post(w, 'team-merge', { from: 'edge', into: 'agents' });
+    assert.equal(merged.status, 200, JSON.stringify(merged.body));
+    const teams = async () => (await get(w, 'portal')).body.hosts.map((h) => [h.host, h.team]);
+    assert.deepEqual(await teams(), [['console', null], ['desk', 'agents'], ['panel', 'agents']]);
+    w.inbox.DB.sqlite.prepare("INSERT INTO teams (slug, name) VALUES ('gone', 'Gone')").run();
+    assert.equal((await put(w, 'portal/host', { host: 'desk', team: 'gone' })).status, 200);
+    const deleted = await quiet(() => w.staff(w.admin, 'DELETE', '/api/admin/teams', { slug: 'gone' }));
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+    assert.deepEqual(await teams(), [['console', null], ['desk', null], ['panel', 'agents']]);
+  });
+});

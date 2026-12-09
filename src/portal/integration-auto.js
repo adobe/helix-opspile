@@ -135,6 +135,8 @@ function shapeChannel(c, catches, members) {
   return {
     channel: c.channel,
     host: c.host,
+    // The inbox team its host is delegated to (portal migration 0014), or null.
+    hostTeam: c.host_team || null,
     product: c.product || null,
     tenant: c.tenant,
     name: c.name,
@@ -192,7 +194,7 @@ export async function listChannels(env, args = {}, now = Date.now()) {
   const one = clean(args.channel, 20) || null;
   const sec = Math.floor(now / 1000);
   const [channels, catches, members] = await Promise.all([
-    db.prepare(`SELECT c.*, h.product, h.identity, h.suspended AS host_suspended,
+    db.prepare(`SELECT c.*, h.product, h.identity, h.suspended AS host_suspended, h.team AS host_team,
         COALESCE(ca.audience, 'shared') AS audience,
         ca.set_by AS audience_by, ca.set_at AS audience_at,
         (SELECT COUNT(*) FROM integration_members m WHERE m.channel = c.channel AND m.active = 0) AS revoked,
@@ -361,6 +363,8 @@ function shapeHost(h) {
     scopes: Array.isArray(scopes) ? scopes.map(String) : [],
     defaultAudience: h.default_audience || 'shared',
     suspended: Boolean(h.suspended),
+    // The inbox team it is delegated to (portal migration 0014), or null: the admin team's alone.
+    team: h.team || null,
     settingsBy: h.settings_by || null,
     settingsAt: iso(h.settings_at),
     autoApprove: Boolean(h.auto_approve),

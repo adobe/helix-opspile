@@ -91,7 +91,9 @@ code and docs, is the decision model that labels threads and channels.
   `npm run portal:dev` previews it (README, "Customer portal"). What people upload there (files,
   pictures, logos) is served so that a browser runs none of it (`src/portal/files.js`,
   `openThreadFile` in `src/fileview.js`): keep it so, and never serve SVG or HTML inline.
-- **The Portal page is the admin team's place for everything of the portal** (`/inbox/portal`,
+- **The Portal page is the admin team's place for everything of the portal**, and a delegated
+  app's for the managers of its team (`integration_hosts.team`, `portalScope` and `APP_ROUTES` in
+  `src/portaladmin.js`: a new route of the page that is an app's goes there) (`/inbox/portal`,
   `ui/portaladmin.html`, `ui/portaladmin.js`, `ui/spectrum-portaladmin.css`; its API
   `src/portaladmin.js` beside the `portal/integration/*` routes of `src/admin.js`; in the portal
   `src/portal/integration-admin.js`): the apps, their organizations and members, what waits, and
