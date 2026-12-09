@@ -1654,7 +1654,9 @@ const single = (id) => personal() && id === 'customer';
  */
 const whichShow = () => (personal() ? state.show : 'recent');
 const mentionsOn = () => whichShow() === 'you';
-const handOn = () => whichShow() === 'hand';
+// Only over the personal view's own data: for a moment after a switch back, `state.data` is still
+// a team's (loadInbox has not ended), and Needs a hand's rows must not be drawn over it.
+const handOn = () => whichShow() === 'hand' && Boolean(state.data) && scopeOf(state.data) === '~personal';
 const namesMe = (t) => Boolean(t.mentionedMe || t.unreadMentions > 0)
   || (t.mentioned || []).some((m) => m.person === viewerId());
 const forYou = (t) => namesMe(t) || youCount(t) > 0;
@@ -4036,8 +4038,13 @@ async function dismissHand(key) {
   toast('Taken off your Needs a hand list.', { label: 'Undo', run: () => undoHand(key, info) }, { ms: UNDO_MS });
 }
 async function undoHand(key, info) {
+  // Not while a dismissal of the entry (or this undo) is out: the answer would bring back a row
+  // that was taken off since.
+  if (hand.busy.has(key)) return;
+  hand.busy.add(key);
   const res = await request('DELETE', '/api/hand/dismiss', { thread: key })
     .catch((e) => ({ ok: false, data: { error: e.message } }));
+  hand.busy.delete(key);
   if (!res.ok) {
     toast(`Could not bring it back: ${res.data?.error || res.status}`);
     return;

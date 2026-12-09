@@ -2142,8 +2142,10 @@ into it, or when it is folded into another entry; and a member split out of a di
 was not the dismissed key, comes back as its own entry. `POST /api/hand/dismiss` resolves the given
 key to its entry and needs `mayWork` (404 otherwise, as an unknown thread, so it tells nothing);
 `DELETE` is the undo and removes the entry's or a member's row. Both are idempotent and touch only
-the viewer's own rows. There is no TLA+ model: the rows are person-keyed, idempotent and resolved at
-read time, with no lifecycle that interleaves.
+the viewer's own rows. The rows are person-keyed, idempotent and resolved at read time, so the
+interleaving is in the page: a refresh in flight while a dismissal or undo lands, answers out of
+order or for another scope, a failed load. [docs/models/HandList.tla](models/HandList.tla) models
+it (see "Needs a hand" in [STATE-MACHINES.md](STATE-MACHINES.md)).
 
 ### Attention
 

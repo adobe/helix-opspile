@@ -123,6 +123,7 @@ function load() {
     accountFor: (t) => t.source,
     request: async (method, path, body) => {
       sent.push([method, path, body]);
+      await state[{ DELETE: 'holdDelete', POST: 'holdPost' }[method]];
       return state.refuse ? { ok: false, status: 500, data: { error: 'nope' } } : { ok: true, status: 200, data: {} };
     },
     toast: (text, action) => toasts.push([text, action]),
@@ -260,7 +261,7 @@ beforeEach(() => {
     prevKeys: null,
     search: { q: '', words: [] },
     list: { grouped: null },
-    data: { threads: inbox() },
+    data: { personal: true, threads: inbox() },
   };
   load();
 });
@@ -1063,6 +1064,53 @@ describe('Needs a hand', () => {
     const n = sent.length;
     await hand.dismissHand('a1');
     assert.equal(sent.length, n);
+  });
+
+  // docs/models/HandList.tla, FixScope: switchView moves `state.sort` at once, and `state.data` is
+  // the team's until loadInbox ends; Needs a hand's rows are not drawn over it.
+  it('draws no hand rows while state.data is not the personal view\'s (Personal, team, Personal)', () => {
+    on({ a1: info(), a2: info() });
+    assert.match(rowOf('a2'), /\bhandy\b/);
+    // Back to Personal from a team: the pick is on, the data is still the team's.
+    state.data.personal = false;
+    state.data.team = 'team-x';
+    assert.equal(views.handOn(), false);
+    assert.doesNotMatch(rowOf('a2'), /handy|Not for me|Because you follow/);
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a4')), true);
+    // The personal data lands: the pick is on again.
+    state.data.personal = true;
+    assert.equal(views.handOn(), true);
+    assert.match(rowOf('a2'), /\bhandy\b/);
+  });
+
+  // docs/models/HandList.tla, FixBusy: an Undo whose DELETE is out, a refresh that lists the entry
+  // again, "Not for me" once more, then the DELETE's answer would bring back a row just taken off.
+  it('does not dismiss an entry while its undo is out, nor undo while its dismissal is', async () => {
+    on({ a1: info(), a2: info() });
+    await hand.dismissHand('a2');
+    let release;
+    state.holdDelete = new Promise((r) => {
+      release = r;
+    });
+    const undone = toasts[0][1].run();
+    // A refresh brought the entry back (the server's row is gone).
+    hand.hand.keys.set('a2', info());
+    await hand.dismissHand('a2');
+    assert.equal(sent.filter((x) => x[0] === 'POST').length, 1);
+    release();
+    await undone;
+    assert.equal(hand.hand.keys.has('a2'), true);
+    // And an undo while the dismissal's POST is out does nothing.
+    sent.length = 0;
+    let done;
+    state.holdPost = new Promise((r) => {
+      done = r;
+    });
+    const dismissing = hand.dismissHand('a1');
+    await hand.undoHand('a1', info());
+    assert.deepEqual(sent.map((x) => x[0]), ['POST']);
+    done();
+    await dismissing;
   });
 
   it('loads the list, merging entries the inbox has not loaded; a failure is an error, not an empty list', async () => {

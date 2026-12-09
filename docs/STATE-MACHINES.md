@@ -1997,6 +1997,19 @@ greater is the newer, so an older one never replaces it. Anything that is not a 
 passed to D1. The queue, the crons and the Durable Objects read and write at the primary, as
 without replication; so does everything when it is off.
 
+**Needs a hand.** idle → loading → ok, or error (`hand.status`, `hand.gen`, `hand.failed`,
+`hand.keys` in `ui/inbox.js`; src/hand.js; [docs/models/HandList.tla](models/HandList.tla)). The
+list is asked for when the pick is on and the data is the personal view's (`syncHand`, at the end
+of every render), again by a minute's timer (quiet: the rows stay), and after a dismissal, an undo
+or Try again. Every ask takes a new `gen`; an answer or a failure whose `gen` moved on is dropped,
+as is one for another scope or pick (`idle`, and the next render asks again). A dismissal or undo
+that succeeded bumps `gen` and idles a `loading` list, so an answer read before it cannot put the
+row back; the server reads `hand_dismissals` when it answers. A POST and a DELETE for one entry
+are not out together (`hand.busy`), or a slow undo would bring back a row dismissed since. Rows
+are drawn only while the pick is on and `state.data` is the personal view's (`handOn`), which lags
+`state.sort` after a switch until `loadInbox` ends. A failure (`failed`, or `error`) is the error
+with Try again, never "nothing needs a hand"; only a load that succeeded says that.
+
 **Search.** idle → loading → results or error (`state.search`). `seq` drops the answer to anything but
 the latest question.
 
