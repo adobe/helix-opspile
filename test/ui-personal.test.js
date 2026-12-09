@@ -139,6 +139,7 @@ function load() {
     },
     scopeOf: (d) => d.scope || '~personal',
     keepReads: () => {},
+    memberLast: (m) => [m.last_at, m.any_at].filter(Boolean).sort().pop() || null,
     mergeProfiles: () => {},
     inPass: (f) => f(),
     smartScore: () => 0,
@@ -1100,6 +1101,48 @@ describe('Needs a hand', () => {
     hand.hand.status = 'idle';
     hand.syncHand();
     assert.deepEqual(sent, []);
+  });
+
+  it('refreshes what an entry already in the inbox shows, and keeps the viewer\'s reads', async () => {
+    state.show = 'hand';
+    state.scores = new Map();
+    state.data.people = {};
+    const mine = state.data.threads.find((t) => t.thread === 'a1');
+    // The page's stub for overdue is `!fresh`: the old timestamp is overdue, the new is not.
+    Object.assign(mine, { fresh: false, last_at: '2020-01-01T00:00:00.000Z', unread: true });
+    // The customer wrote again, in an entry the inbox's page holds as it was yesterday.
+    const stamp = '2026-11-05T09:00Z';
+    state.answer = {
+      threads: [{
+        ...mine,
+        last_at: stamp,
+        any_at: stamp,
+        waiting_on: 'us',
+        label: { urgency: 1 },
+        signals: [{ signal: 'help', staff: 1, person: 99 }],
+        fresh: true,
+        unread: false,
+        hand: info(),
+      }],
+    };
+    const before = mine.last_at;
+    on({ a1: info() });
+    assert.equal(hand.handKeeps(mine), true);
+    hand.hand.status = 'idle';
+    await hand.syncHand();
+    await tick();
+    const now = state.data.threads.find((t) => t.thread === 'a1');
+    assert.notEqual(before, stamp);
+    assert.equal(now.last_at, stamp);
+    assert.equal(now.waiting_on, 'us');
+    assert.deepEqual(now.label, { urgency: 1 });
+    assert.equal(now.signals.length, 1);
+    // No longer overdue once refreshed; the viewer's read marks stay.
+    assert.equal(hand.handKeeps(now), false);
+    assert.equal(now.unread, true);
+    assert.equal(now.hand, undefined);
+    assert.equal(state.data.threads.filter((t) => t.thread === 'a1').length, 1);
+    assert.equal(hand.hand.keys.get('a1').help, false);
   });
 
   it('asks again once the personal data is in, when a reply came for a stale scope', async () => {

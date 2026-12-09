@@ -90,16 +90,24 @@ async function staffCounts(env, keys) {
 }
 
 /**
+ * SQL, `?1` a JSON list of entry keys: each member thread of those entries and its entry's key.
+ * Starts from the keys through the indexes on `thread` and `logical_thread` (a standalone
+ * `COALESCE(logical_thread, thread) IN (…)` would scan every thread), then maps to the key.
+ */
+export const memberSql = `SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g
+  FROM threads t
+  WHERE (t.thread IN (SELECT value FROM json_each(?1))
+    OR t.logical_thread IN (SELECT value FROM json_each(?1)))
+    AND COALESCE(t.logical_thread, t.thread) IN (SELECT value FROM json_each(?1))`;
+
+/**
  * What the reactions and resolutions of EVERY member of each entry say (`inbox` loads only the
  * root and the latest five of a re-threaded one): a Map of entry key to `{ signals, facts }`,
  * the signals as `signalFacts` and the facts as `mergeFacts` of `resolutionFacts`
  * (src/resolve.js) have them.
  */
 async function memberFacts(env, keys) {
-  const { results } = await env.DB.prepare(`SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g
-    FROM threads t
-    WHERE COALESCE(t.logical_thread, t.thread) IN (SELECT value FROM json_each(?1))`)
-    .bind(JSON.stringify(keys)).all();
+  const { results } = await env.DB.prepare(memberSql).bind(JSON.stringify(keys)).all();
   const members = new Map(keys.map((k) => [k, new Set([k])]));
   for (const r of results || []) {
     members.get(r.g).add(r.thread);

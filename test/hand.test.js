@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { IN_HAND } from '../src/experts.js';
-import { signalsOf } from '../src/hand.js';
+import { memberSql, signalsOf } from '../src/hand.js';
 import { d1 } from './d1.js';
 import { fakeBucket } from './fakes.js';
 
@@ -440,5 +440,15 @@ describe('signalsOf', () => {
     assert.deepEqual(signalsOf(t, 1), { others: false, help: false });
     assert.equal(signalsOf({ ...t, last_staff: 1 }, 1).others, true);
     assert.equal(signalsOf({ ...t, last_staff: 1 }, 2).others, false);
+  });
+});
+
+describe('member query plan', () => {
+  it('starts from the requested keys by index, not a scan of threads', () => {
+    const { DB } = env();
+    const plan = DB.sqlite.prepare(`EXPLAIN QUERY PLAN ${memberSql}`).all()
+      .map((r) => r.detail).join('\n');
+    assert.doesNotMatch(plan, /SCAN t\b/);
+    assert.match(plan, /SEARCH t USING .*INDEX/);
   });
 });

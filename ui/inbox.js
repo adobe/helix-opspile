@@ -3919,6 +3919,27 @@ function syncHand() {
   }
   if (hand.status === 'idle') loadHand();
 }
+/**
+ * What a thread row holds for the viewer alone: read marks, which `markRead` and `seeRead` set
+ * here before the server has them. A refresh of an entry never takes these from the answer.
+ */
+const LOCAL_READ = new Set([
+  'unread', 'unseen', 'mentionedMe', 'unreadMentions', 'unreadForYou', 'attention', 'readers',
+  'unseenByAdobe',
+]);
+/**
+ * Brings an entry the inbox already holds up to date from the hand's answer `next`: what decides
+ * overdue, waiting and rank (timestamps, label, waiting_on, signals, resolution, members and
+ * counts) is the answer's, the viewer's read marks stay (unless the entry has newer activity than
+ * the page knew, then the server's say so). The row stays where it is: scores are not recomputed.
+ */
+function refreshEntry(t, next) {
+  const newer = String(memberLast(next) || '') > String(memberLast(t) || '');
+  for (const [k, v] of Object.entries(next)) {
+    if (k === 'hand' || (!newer && LOCAL_READ.has(k))) continue;
+    t[k] = v;
+  }
+}
 /** Asks for the list: `quiet` keeps what is shown while it does, and keeps it when it fails. */
 async function loadHand(quiet = false) {
   if (hand.status === 'loading') return;
@@ -3959,7 +3980,12 @@ async function loadHand(quiet = false) {
     state.coPeople = coParticipants();
     inPass(() => { for (const t of added) state.scores.set(t.thread, smartScore(t)); });
   }
-  // The entries already in the inbox answer with their own `hand` too (the inbox's copy is kept).
+  // The entries already in the inbox answer with their own `hand` too, and with fresher facts
+  // than an older entry's (not on the first page, which reloads replace) holds: take those.
+  for (const t of threads) {
+    const mine = state.data.threads.find((x) => x.thread === t.thread);
+    if (mine) refreshEntry(mine, t);
+  }
   // `help`: a colleague's 🛟, as the answer's own entry says it (the inbox's copy may be older).
   hand.keys = new Map(threads.map((t) => [t.thread, { ...t.hand, help: signals(t).help }]));
   hand.status = 'ok';
