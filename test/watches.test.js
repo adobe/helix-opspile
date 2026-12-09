@@ -26,7 +26,7 @@ import { opspileExtension } from '../src/agent/tools.js';
 import { forgetGithub, pkcs8Pem } from '../src/github.js';
 import { seal } from '../src/post.js';
 import { d1 } from './d1.js';
-import { quiet } from './fakes.js';
+import { inboxPosted, quiet } from './fakes.js';
 
 // Made-up teams, orgs, channels, people, repositories, keys and tokens only.
 const NOW = new Date('2026-11-25T12:00:00.000Z');
@@ -107,6 +107,8 @@ function env() {
   thread.run(A, 'C1', '1792000000.000100', 'acme', 'helix', 'aem-acme', hour(9), hour(9), hour(9), hour(9));
   thread.run(B, 'C1', '1792000100.000100', 'acme', 'helix', 'aem-acme', hour(8), hour(8), hour(8), hour(8));
   thread.run(C, 'C3', '1792000200.000100', 'cdnco', 'edge', 'cdnco-support', hour(7), hour(7), hour(7), hour(7));
+  // Helix ops work C1 from the inbox: not a quiet channel, whatever the date.
+  inboxPosted(DB, 'C1');
   const told = [];
   return {
     DB,

@@ -63,6 +63,16 @@ export async function quiet(fn) {
   }
 }
 
+/**
+ * Someone who uses the inbox posted in channel `channelId` just now (`inbox_posts` in `db`, a D1
+ * of test/d1.js): its thread agents take their turns in either arm of the quiet experiment
+ * (src/quiet.js), whenever the tests run.
+ */
+export function inboxPosted(db, channelId, person = null) {
+  db.sqlite.prepare('INSERT INTO inbox_posts (channel_id, at, person) VALUES (?, ?, ?)')
+    .run(String(channelId), new Date().toISOString(), person);
+}
+
 // R2 gives every write a new version; unique across buckets, as R2's are.
 let versions = 0;
 const nextVersion = () => {

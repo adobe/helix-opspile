@@ -18,7 +18,7 @@ import {
 } from '../src/agent/delivery.js';
 import { processKey } from '../src/normalizer.js';
 import { d1 } from './d1.js';
-import { fakeBucket, quiet } from './fakes.js';
+import { fakeBucket, inboxPosted, quiet } from './fakes.js';
 
 const THREAD = 'slack:E1:C1:1792584000.000100';
 const ROOT = '1792584000.000100';
@@ -53,7 +53,7 @@ function clef(answer) {
 }
 
 function env(AI) {
-  return {
+  const e = {
     NORMALIZE: { send: async () => {} },
     RAW: fakeBucket(),
     CHANNELS: fakeBucket(),
@@ -80,6 +80,9 @@ function env(AI) {
     BEDROCK_API_KEY: 'made-up',
     AI,
   };
+  // Ada works C1 from the inbox: not a quiet channel, whatever the date.
+  inboxPosted(e.DB, 'C1', 7);
+  return e;
 }
 
 async function ingest(e, messages) {
