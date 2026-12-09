@@ -315,10 +315,20 @@ export async function treeFiles(env, artifact, keep = () => true) {
 
 /**
  * One file as text, with its blob hash (the `base` for a later write). Long files are cut
- * for the model; `full` reads all of it (the editor, which writes it back).
+ * for the model; `full` reads all of it (the editor, which writes it back). With `hash`, the
+ * version of the file that blob is, whole, whatever the head has now (git_read's later pages,
+ * src/agent/pages.js); `{ error }` when the repo has no such blob.
  */
-export async function readText(env, artifact, path, { full = false } = {}) {
+export async function readText(env, artifact, path, { full = false, hash = null } = {}) {
   return withRepo(env, artifact, async (repo) => {
+    if (hash) {
+      const blob = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(hash)
+        ? await repo.readBlob(hash).catch(() => null) : null;
+      if (!blob) {
+        return { error: `no version ${String(hash).slice(0, 12)} of ${cleanPath(path)}: read it again without hash` };
+      }
+      return { path: cleanPath(path), hash, text: await blob.text() };
+    }
     const head = await headOf(repo);
     const at = head && await entryAt(repo, head.treeHash, path);
     if (!at || at.type === 'tree') {

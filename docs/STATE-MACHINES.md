@@ -1018,6 +1018,20 @@ in the editor goes back to none; the inbox then draws nothing. `org_stacks` foll
 of the file (its parts, or `[]`); one missing is filled in by the cron. The inbox keeps an
 answer of `GET /api/kb/stack` for a minute (`stackOf`, `ui/inbox.js`).
 
+**Concept read and written back.** read (a page at a time) → written, or refused → read again (a
+concept of a knowledge base, `git_read` and `kb_write`: `src/agent/pages.js`, `src/agent/shrink.js`,
+`apply` in `src/agent/kbwrite.js`; docs/models/ConceptEdit.tla). Not stored: the agent holds what
+it read, and writes the concept whole from it, so what it did not read it deletes. A long file
+comes to the model in pages of whole lines of about the same size, each saying how to read on,
+and to a codemode script whole (pi bounds neither below what they hold). A later page is read by
+the blob hash the first gave, so all of them are of one version even when a colleague writes the
+file in between, and the write's `base` is that version: their write is then a conflict, and the
+agent reads again, instead of a page of theirs stitched to a page of the old one and written over
+it. An agent's change that would drop the end of its file (at least 1 KB, put back by less than
+half) or leave less than half of it is refused unless it says `shorten`, so a write from fewer
+pages than the file has (each far more than 1 KB), or from any other cut text, is refused too.
+Nothing is written when one change of a write is refused.
+
 **Customer's icon.** none → the knowledge base's → replaced (by another of its own, or by the admin
 team's) or removed (`icon.png` and its kin at the root of a customer's knowledge base, and
 `orgs.icon`; `src/orgicon.js`, docs/models/OrgIcon.tla). The file is the picture, `orgs.icon` what
