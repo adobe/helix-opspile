@@ -429,6 +429,49 @@ describe('inbox page', () => {
     assert.equal(`${location.pathname}${location.search}`, '/inbox/@helix?f.type=conversation&f.platform=Slack&f.customer=acme');
   });
 
+  it('opens the personal view on the pick last made, For you or All recent; All recent without one', () => {
+    const kept = new Map();
+    const storage = (m) => ({
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+    });
+    const localStorage = storage(kept);
+    const state = {
+      sort: 'personal', sel: {}, not: {}, mentions: false,
+    };
+    const drawn = [];
+    const { pickShow, viewFiltersBack } = piece(
+      '// ---------------------------------------------------------------- filters per view',
+      '// ---------------------------------------------------------------- URL state',
+      'pickShow, viewFiltersBack',
+      {
+        state,
+        scopeKey: () => '~personal',
+        sessionStorage: storage(new Map()),
+        localStorage,
+        render: () => drawn.push('render'),
+        toUrl: () => drawn.push('url'),
+      },
+    );
+    viewFiltersBack();
+    assert.equal(state.mentions, false);
+    pickShow(true);
+    assert.equal(state.mentions, true);
+    assert.equal(kept.get('opspile.personalshow'), 'you');
+    assert.deepEqual(drawn, ['render', 'url']);
+    // The same pick again changes nothing.
+    pickShow(true);
+    assert.deepEqual(drawn, ['render', 'url']);
+    // A new visit, in a new tab: the pick last made.
+    state.mentions = false;
+    viewFiltersBack();
+    assert.equal(state.mentions, true);
+    pickShow(false);
+    assert.equal(kept.get('opspile.personalshow'), 'recent');
+    viewFiltersBack();
+    assert.equal(state.mentions, false);
+  });
+
   it('writes the open thread into the path, its customer as soon as the inbox knows it', () => {
     const location = new URL('https://inbox.example/inbox/@helix/slack/-/E1:C1:1.1#m=1.2&at=1.0');
     const entries = [];

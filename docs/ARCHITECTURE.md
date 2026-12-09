@@ -1872,12 +1872,15 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
-  Besides its cards it has one switch, **Mentions** (the @ at the top right of the
-  customers; `mentions=1` in the URL), keeps the threads that mention you, read or not (`mentioned`, all
-  the thread's mentions, has you); with unread only, the ones with mentions of you you have not read. The
-  customers without such a thread leave the column while it is on. The red badges still count
-  the replies for you in threads you are in, so a note under the list says how many of them the @
-  hides, and its link turns the @ off (`atNote`). Team views do not have it:
+  Besides its cards it has one picker, **For you** or **All recent** (beside unread only;
+  `mentions=1` in the URL is For you, ⌘⇧M switches). All recent is the list above. For you keeps
+  what is for you: the threads that mention you, read or not (`mentioned`, all the thread's
+  mentions, has you), and every thread the red badge counts (the replies for you in threads you
+  are in, a question an agent asked you); with unread only, the unread ones. So the red badges
+  never count what For you hides. The customers without such a thread leave the column while it
+  is on. The pick last made is kept in the browser (`opspile.personalshow`) and opens the next
+  visit; without one it is All recent. An address with filters says which. Team views do not
+  have it:
   their Involves card has Me (you posted or were mentioned). Its live updates come from the rooms of your teams and of the teams those channels are
   filed under; in the rooms of other teams, only about those channels (scoped sockets,
   `src/room.js`). Someone on no team (no-team mode, `SIGNIN_DOMAINS`) has only this view.
