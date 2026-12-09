@@ -25,6 +25,7 @@ import {
   denyToolRequest, grantToolRequest, revokeToolRequest, toolRequestOf,
 } from '../toolrequests.js';
 import { denyText, grantText } from './toolrequest.js';
+import { releaseText } from './withheld.js';
 import {
   addChatMessage, chatAgentName, chatId, chatMessageId, chatMessages, chatsOf, dropChatMessage,
   isChatOf, latestChat, MAX_CHAT, waiting,
@@ -617,6 +618,77 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
   }
   await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
   return json({ request: decided, message }, 202);
+}
+
+/**
+ * POST /api/agent/release `{ thread, message }`: a person lets the thread's agent read message
+ * `message`, which its check withheld as a possible prompt injection (src/agent/withheld.js).
+ * Only who may work the thread: it is a decision to trust a message, as a tool grant is. The
+ * agent keeps the verdict as passed, with who let it; `agent_withheld` says who and when, for
+ * the inbox; and the agent is told in the sidebar, as the person's sidebar message
+ * (`releaseText`, which never quotes the message: a sidebar message is trusted), and answers it
+ * there. Answers with `released` (`{ by, at }`) and the sidebar message. Who only sees the
+ * thread (`seeing`) is told whose it is, with a 403.
+ */
+export async function releaseMessage(env, me, body, inTeam, { seeing = null } = {}) {
+  if (me.readonly) {
+    return json({ error: 'read-only while viewing as someone else' }, 403);
+  }
+  if (!env.AGENTS) {
+    return json({ error: 'agents are not configured' }, 503);
+  }
+  const t = await threadTarget(env, body && body.thread);
+  if (!t || !await inTeam(t.entry.teams, t.entry)) {
+    return t && seeing && await seeing(t.entry.teams, t.entry)
+      ? notTheirs(env, t.entry, 'release a withheld message')
+      : json({ error: 'not found' }, 404);
+  }
+  if (!t.enabled) {
+    return json({ error: 'this thread has no agent' }, 409);
+  }
+  const id = String((body && body.message) || '');
+  // Of the entry's threads only: the agent keeps verdicts of other threads it read too.
+  const row = id && await env.DB.prepare(`SELECT * FROM agent_withheld WHERE message = ?
+      AND thread IN (SELECT thread FROM threads WHERE thread = ? OR logical_thread = ?)`)
+    .bind(id, t.entry.key, t.entry.key).first();
+  if (!row) {
+    return json({ error: 'the agent does not withhold this message' }, 404);
+  }
+  const by = me.name || me.email || 'staff';
+  const agent = await agentStub(env, t.entry.key);
+  const done = await agent.release({ id, by }).catch((e) => ({ error: e.message }));
+  if (done.error) {
+    return json({ error: done.error }, done.error === 'not withheld' ? 409 : 503);
+  }
+  const claimed = await env.DB.prepare(`UPDATE agent_withheld
+      SET released_by = ?, released_by_name = ?, released_at = ?
+    WHERE thread = ? AND message = ? AND released_at IS NULL`)
+    .bind(me.id || null, by, done.released.at, row.thread, id).run();
+  const released = { by: done.released.by, at: done.released.at };
+  if (!claimed.meta || !claimed.meta.changes) {
+    // Someone let it already: the agent was told then.
+    const now = await env.DB.prepare('SELECT released_by_name, released_at FROM agent_withheld WHERE thread = ? AND message = ?')
+      .bind(row.thread, id).first();
+    const then = now && now.released_at && { by: now.released_by_name, at: now.released_at };
+    return json({ released: then || released });
+  }
+  console.log(JSON.stringify({
+    route: 'agent', action: 'release', thread: t.entry.key, message: id, p: row.p,
+  }));
+  const text = releaseText(id, row.p);
+  const message = await addSidebarMessage(env, t.entry.key, {
+    id: sidebarId(), person: me.id, name: by, text,
+  });
+  const res = await agent.sidebar({ id: message.id, by, text })
+    .catch((e) => ({ error: e.message }));
+  if (res.error) {
+    // Released all the same: the agent reads it the next time it reads the thread.
+    await env.DB.prepare('DELETE FROM sidebar_messages WHERE id = ?').bind(message.id).run();
+    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    return json({ released, error: `the agent was not told: ${res.error}` });
+  }
+  await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+  return json({ released, message }, 202);
 }
 
 /**

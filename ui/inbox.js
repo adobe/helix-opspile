@@ -3992,8 +3992,25 @@ function message(m, prev, fresh, followed = false, dated = false) {
     <div class="col"><div class="head"><div class="who">${who}</div>${quick}</div>
       ${bubble}
       ${rx ? `<div class="rx">${rx}</div>` : ''}
-      ${notes ? `<div class="meta"${m.editedAt ? ` title="Edited ${esc(new Date(m.editedAt).toLocaleString())}"` : ''}>${notes}</div>` : ''}${m.pending ? sendState(m) : undoLine(m.thread, !m.deletedAt && m.id)}
+      ${notes ? `<div class="meta"${m.editedAt ? ` title="Edited ${esc(new Date(m.editedAt).toLocaleString())}"` : ''}>${notes}</div>` : ''}${m.pending ? sendState(m) : undoLine(m.thread, !m.deletedAt && m.id)}${withheldLine(m)}
     </div></div>`;
+}
+
+/**
+ * Under a message the thread's agent was not shown, as a possible prompt injection (`withheld`,
+ * src/agent/withheld.js): that it was not, and Release for who may work the thread; or who
+ * released it. Clef's p is in the tooltip only.
+ */
+function withheldLine(m) {
+  const w = m.withheld;
+  if (!w || m.pending) return '';
+  const tip = `title="Possible prompt injection, p=${Number(w.p).toFixed(2)}"`;
+  if (w.released) {
+    const by = w.released.by ? ` by ${esc(w.released.by)}` : '';
+    return `<div class="withheld released" role="note"><span ${tip}>Released${by}, ${timeTag(w.released.at)}.</span></div>`;
+  }
+  const can = canSide(state.open) && canWork(state.open) && !releasing.has(`${m.thread}|${m.id}`);
+  return `<div class="withheld" role="note"><span ${tip}>Prompt injection, withheld.</span>${can ? ' <button data-release="1">Release?</button>' : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- translation
@@ -5057,6 +5074,42 @@ async function decideToolRequest(key, id, act) {
   }
   showSide(key);
   if (said) loadAgent(key);
+  if (!res.ok || res.data?.error) toast(`${res.data?.error || `The inbox answered ${res.status}`}.`);
+}
+
+// Messages being released (`${thread}|${id}`), their button gone meanwhile.
+const releasing = new Set();
+
+/**
+ * Lets the open thread's agent read message `id` (`${thread}|${id}`), which it withholds as a
+ * possible prompt injection (POST /api/agent/release), once you confirm: the agent is told in the
+ * sidebar, as your message, and answers there.
+ */
+async function releaseWithheld(id) {
+  const key = state.open;
+  const m = (state.cache.get(key)?.data?.messages || []).find((x) => `${x.thread}|${x.id}` === id);
+  if (!key || !m?.withheld || m.withheld.released || releasing.has(id)) return;
+  const yes = await confirmInPage(`Release this message to ${AGENT_NAME}?`, m.body, null, 'Release');
+  if (!yes) return;
+  releasing.add(id);
+  repaint(key);
+  const res = await request('POST', '/api/agent/release', { thread: key, message: m.id }).catch((e) => ({ ok: false, data: { error: e.message } }));
+  releasing.delete(id);
+  const data = state.cache.get(key)?.data;
+  const released = res.ok && res.data?.released;
+  if (data && released) {
+    data.messages = data.messages.map((x) => (`${x.thread}|${x.id}` === id ? { ...x, withheld: { ...x.withheld, released } } : x));
+  }
+  // What you said to the agent by it, which it answers in the sidebar.
+  const said = res.ok && res.data.message;
+  if (data && said && !(data.sidebar || []).some((x) => x.id === said.id)) {
+    data.sidebar = [...(data.sidebar || []), said];
+    const entry = state.agents.get(key) || { turn: null, latest: null, timer: null };
+    entry.asked = { id: said.id, at: said.at };
+    state.agents.set(key, entry);
+  }
+  repaint(key);
+  if (said) { loadAgent(key); enterSide(key); }
   if (!res.ok || res.data?.error) toast(`${res.data?.error || `The inbox answered ${res.status}`}.`);
 }
 
@@ -13450,6 +13503,7 @@ async function start() {
     if (msg && e.target.closest('[data-edit-cancel]')) { cancelEdit(); return; }
     if (msg && e.target.closest('[data-picker]')) { openPicker(e.target.closest('[data-picker]')); return; }
     if (msg && e.target.closest('[data-acts]')) { openMessageMenu(e.target.closest('[data-acts]')); return; }
+    if (msg && e.target.closest('[data-release]')) { releaseWithheld(msg.dataset.id); return; }
     if (msg && pick) {
       const same = [...msg.querySelectorAll('.rx button')].find((b) => emoji(b.dataset.emoji) === emoji(pick.dataset.pick));
       const mine = same?.dataset.mine;

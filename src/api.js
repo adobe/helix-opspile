@@ -18,8 +18,8 @@ import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
-  agentStatus, decideBash, decideTool, sawSidebar, seedAgent, staffLease, talkToAgent,
-  tellDiscarded,
+  agentStatus, decideBash, decideTool, releaseMessage, sawSidebar, seedAgent, staffLease,
+  talkToAgent, tellDiscarded,
 } from './agent/stub.js';
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
@@ -1010,7 +1010,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     link, files, { results: idx }, { results: rx }, { results: marks }, model, facts,
     anchorLabel, { results: found }, drafts, rowOrgs, { results: appPosts }, agentOn,
     { results: memberTech }, { results: rootLinks }, place, bashRequests, sidebar, toolRequests,
-    agentLabels,
+    agentLabels, { results: heldBack },
   ] = await Promise.all([
     // The first thread's root, else its first message, else (all of it deleted) the group's.
     env.DB.prepare(`SELECT permalink FROM messages
@@ -1075,7 +1075,16 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     toolRequestsFor(env, entryKeys),
     // What the agent said of the thread (src/agentlabels.js), in place of Clef's answers.
     agentLabelsFor(env.DB, [labelKey]),
+    // The messages its agent was not shown, as possible prompt injections, and who let it read
+    // one since (src/agent/withheld.js): the inbox marks them.
+    row.kind === 'channel' ? env.DB.prepare(`SELECT thread, message, p, released_by_name, released_at
+      FROM agent_withheld WHERE thread IN (SELECT value FROM json_each(?))`).bind(readKeys).all()
+      : { results: [] },
   ]);
+  const withheld = new Map((heldBack || []).map((w) => [`${w.thread}|${w.message}`, {
+    p: w.p,
+    released: w.released_at ? { by: w.released_by_name, at: w.released_at } : null,
+  }]));
   const rootLink = new Map((rootLinks || []).map((r) => [r.thread, r.permalink]));
   const asApp = new Set((appPosts || []).map((p) => `${p.thread}|${p.id}`));
   row.permalink = link ? link.permalink : null;
@@ -1111,6 +1120,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
         // Whether, and as whom, the viewer may edit it (src/edit.js).
         editable: editableAs(meta, Boolean(m.mine), asApp),
         reactions: reactionsBy.get(m.mkey) || [],
+        // Withheld from the thread's agent as a possible prompt injection: `{ p, released }`.
+        withheld: withheld.get(`${meta.thread}|${meta.id}`) || null,
       };
     })
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -1677,6 +1688,12 @@ async function route(request, env, url, {
   if (tool && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return decideTool(env, me, body, working, tool[1], { seeing });
+  }
+  // A message the thread's agent was not shown, as a possible prompt injection: a person lets
+  // it read it (src/agent/withheld.js).
+  if (url.pathname === '/api/agent/release' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return releaseMessage(env, me, body, working, { seeing });
   }
   // A command the thread's agent asked a person to run (src/agent/bashrequest.js), or a script
   // to run as themselves (src/agent/scriptrequest.js), with the inbox's tools `inboxTools` gives
