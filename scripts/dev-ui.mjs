@@ -100,7 +100,7 @@ import {
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
 import { resolution } from '../src/resolve.js';
 import { throttledRefusal } from '../src/graphretry.js';
-import { teamsAdminUrl } from '../src/post.js';
+import { TEAMS_ADMIN_URL } from '../src/post.js';
 import { isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
 import { vocab } from '../src/label.js';
@@ -3654,7 +3654,7 @@ const server = createServer(async (req, res) => {
       console.log(`[dev] notmember: /api/post answers 502 (${notMember} more)`);
       res.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
         error: 'Teams: Forbidden. You are probably not a member of the Teams team "Acme Support": join it in AEM Teams Admin, then send again',
-        join: teamsAdminUrl('00000000-0000-0000-0000-000000000000'),
+        join: TEAMS_ADMIN_URL,
       }));
       return;
     }

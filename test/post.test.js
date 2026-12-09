@@ -17,7 +17,7 @@ import {
 import {
   channelPlace, checkState, connections, finishAuth, knownMentions, learnMembers, makeState,
   keepTeamsPost, mentionable, post,
-  postableChannels, seal, slackAccounts, slackText, splitMentions, startAuth,
+  postableChannels, seal, slackAccounts, slackText, splitMentions, startAuth, TEAMS_ADMIN_URL,
   teamsMessage, unseal,
   withTypedBots, writtenMentions,
 } from '../src/post.js';
@@ -1001,7 +1001,7 @@ describe('connecting and posting', () => {
     const res = await send();
     assert.equal(res.status, 502);
     let out = await res.json();
-    assert.equal(out.join, 'https://experience.adobe.com/#/aem-teams-admin/groups/G1');
+    assert.equal(out.join, TEAMS_ADMIN_URL);
     assert.match(out.error, /^Teams: Forbidden\. You are probably not a member of this channel's Teams team/);
     e.DB.sqlite.prepare("UPDATE channels SET group_name = 'Acme Support' WHERE channel_id = '19:c'").run();
     out = await (await send()).json();
