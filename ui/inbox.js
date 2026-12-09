@@ -3795,7 +3795,7 @@ function threadRows() {
     let prev = null;
     [...list.children].forEach((c) => {
       if (keep.has(c)) { prev = c; return; }
-      if (c.classList.contains('older') || c.classList.contains('end')) return;
+      if (c.classList.contains('older') || c.classList.contains('end') || c.classList.contains('handerr')) return;
       const key = c.classList.contains('t') && !c.dataset.hit ? c.dataset.thread : null;
       if (before?.has(c) && key && !showing.has(key)) {
         leaveRow(c, timing.leave);
@@ -3834,6 +3834,18 @@ function threadRows() {
     }
     if (list.lastElementChild !== foot) list.append(foot);
   } else if (foot && !note) foot.remove();
+  // Needs a hand, a load failed while rows are shown: they stay, with a note and a retry.
+  let herr = list.querySelector(':scope > .handerr');
+  if (handOn() && hand.failed && nodes.length) {
+    const html = `<div class="empty handerr" role="alert">${handNote()}</div>`;
+    if (!herr || herr.__html !== html) {
+      const next = toNode(html);
+      next.__html = html;
+      if (herr) herr.replaceWith(next);
+      herr = next;
+    }
+    if (list.lastElementChild !== herr) list.append(herr);
+  } else if (herr) herr.remove();
   // Rows of threads that are no longer in the inbox are let go.
   const known = new Set(state.data.threads.map((t) => t.thread));
   for (const k of existing.keys()) if (!known.has(k)) existing.delete(k);
@@ -3881,7 +3893,7 @@ function tellHeader() {
  */
 const HAND_EVERY = 60000;
 const hand = {
-  status: 'idle', error: '', keys: new Map(), as: null, gen: 0, busy: new Set(), timer: 0,
+  status: 'idle', error: '', failed: false, keys: new Map(), as: null, gen: 0, busy: new Set(), timer: 0,
 };
 /** Whether Needs a hand keeps `t`: one it listed, that is overdue now. */
 const handKeeps = (t) => hand.keys.has(t.thread) && overdueOnUs(t, Date.now());
@@ -3895,14 +3907,15 @@ function handStale() {
 /** Loads, when Needs a hand is on screen and the list is not loaded; forgets it when it is not. */
 function syncHand() {
   if ((state.as || null) !== hand.as) { hand.as = state.as || null; hand.keys = new Map(); handStale(); }
-  if (!handOn() || !state.data) {
+  // Only the personal view's own data is asked about (not a team's, while it is being left).
+  if (!handOn() || !state.data || scopeOf(state.data) !== '~personal') {
     if (hand.status !== 'loading') hand.status = 'idle';
     clearInterval(hand.timer);
     hand.timer = 0;
     return;
   }
   if (!hand.timer) {
-    hand.timer = setInterval(() => { if (handOn() && !hidden() && hand.status === 'ok') loadHand(true); }, HAND_EVERY);
+    hand.timer = setInterval(() => { if (handOn() && !hidden() && state.data && scopeOf(state.data) === '~personal') loadHand(true); }, HAND_EVERY);
   }
   if (hand.status === 'idle') loadHand();
 }
@@ -3912,7 +3925,7 @@ async function loadHand(quiet = false) {
   hand.gen += 1;
   const gen = hand.gen;
   const scope = scopeOf(state.data);
-  if (!quiet) { hand.keys = new Map(); hand.error = ''; }
+  if (!quiet) hand.keys = new Map();
   hand.status = 'loading';
   if (!quiet) render();
   let p = null;
@@ -3920,14 +3933,19 @@ async function loadHand(quiet = false) {
     p = await get('/api/inbox?view=hand');
   } catch (e) {
     if (gen !== hand.gen) return;
+    // Rows already shown stay (`ok`) with a note; with none the page says the error.
     hand.status = quiet ? 'ok' : 'error';
+    hand.failed = true;
     hand.error = e.message || 'failed';
-    if (!quiet) render();
+    render();
     return;
   }
   // Superseded (a dismissal, a follow, another view): a newer ask follows from render.
   if (gen !== hand.gen || !state.data || scopeOf(state.data) !== scope || !handOn()) {
-    if (gen === hand.gen) hand.status = 'idle';
+    if (gen === hand.gen) {
+      hand.status = 'idle';
+      syncHand();
+    }
     return;
   }
   const threads = p.threads || [];
@@ -3945,6 +3963,8 @@ async function loadHand(quiet = false) {
   // `help`: a colleague's 🛟, as the answer's own entry says it (the inbox's copy may be older).
   hand.keys = new Map(threads.map((t) => [t.thread, { ...t.hand, help: signals(t).help }]));
   hand.status = 'ok';
+  hand.failed = false;
+  hand.error = '';
   render();
 }
 /** "Because you follow A, B and C": what of what they follow matched. */
@@ -4001,10 +4021,12 @@ async function undoHand(key, info) {
   hand.keys.set(key, info);
   render();
 }
+/** A failed load, said with its retry (the page's error state, and the note over rows). */
+const handNote = () => `Could not load what needs a hand${hand.error ? ` (${esc(hand.error)})` : ''}. <button type="button" class="linkish" data-handretry>Try again</button>`;
 /** What the list says when no row is shown in Needs a hand (a failure is not "nothing"). */
 function handEmpty() {
-  if (hand.status === 'error') {
-    return `<div class="empty" role="alert">Could not load what needs a hand${hand.error ? ` (${esc(hand.error)})` : ''}. <button type="button" class="linkish" data-handretry>Try again</button></div>`;
+  if (hand.status !== 'loading' && (hand.failed || hand.status === 'error')) {
+    return `<div class="empty" role="alert">${handNote()}</div>`;
   }
   if (hand.status !== 'ok') return '<div class="empty" role="status">Looking for what needs a hand…</div>';
   const find = Follow.ready() ? ' <button type="button" class="linkish" data-handfind>Find something to follow</button>' : '';

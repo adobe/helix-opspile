@@ -19,7 +19,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import {
+  afterEach, beforeEach, describe, it,
+} from 'node:test';
 import { SCRIPTS } from './ui.js';
 
 const html = SCRIPTS['inbox.js'];
@@ -110,7 +112,7 @@ function load() {
   const activityOf = (t) => String(t.last_at || t.any_at || '');
   sent = [];
   toasts = [];
-  hand = piece('// ---------------------------------------------------------------- needs a hand', '/**\n * The threads with something for you that Personal has not loaded', 'hand, handKeeps, handSort, handLine, handClass, handEmpty, dismissHand, undoHand, syncHand', {
+  hand = piece('// ---------------------------------------------------------------- needs a hand', '/**\n * The threads with something for you that Personal has not loaded', 'hand, handKeeps, handSort, handLine, handClass, handEmpty, handNote, dismissHand, undoHand, syncHand, loadHand', {
     state,
     esc,
     handOn: views.handOn,
@@ -129,12 +131,13 @@ function load() {
     hidden: () => false,
     get: async (url) => {
       sent.push(['GET', url]);
+      await state.hold;
       if (state.answer instanceof Error) {
         throw state.answer;
       }
       return state.answer || { threads: [] };
     },
-    scopeOf: () => '~personal',
+    scopeOf: (d) => d.scope || '~personal',
     keepReads: () => {},
     mergeProfiles: () => {},
     inPass: (f) => f(),
@@ -971,6 +974,11 @@ describe('Needs a hand', () => {
   const info = (o = {}) => ({
     reasons: [{ kind: 'org', target: 'acme', name: 'ACME' }], staff: 0, send: 'person', ...o,
   });
+  // Leaving the pick stops the minute's refresh, which would keep the process alive.
+  afterEach(() => {
+    state.show = 'recent';
+    hand.syncHand();
+  });
   const on = (keys) => {
     state.show = 'hand';
     hand.hand.keys = new Map(Object.entries(keys));
@@ -1092,6 +1100,85 @@ describe('Needs a hand', () => {
     hand.hand.status = 'idle';
     hand.syncHand();
     assert.deepEqual(sent, []);
+  });
+
+  it('asks again once the personal data is in, when a reply came for a stale scope', async () => {
+    state.show = 'hand';
+    state.answer = { threads: [{ ...state.data.threads[0], hand: info() }] };
+    const personal = state.data;
+    state.data = { ...personal, scope: 'platform' };
+    // Mid-switch: the team's data is still on screen, so nothing is asked.
+    hand.syncHand();
+    assert.deepEqual(sent, []);
+    // Asked on personal data, which is replaced by a team's before the reply comes.
+    state.data = personal;
+    let release;
+    state.hold = new Promise((r) => {
+      release = r;
+    });
+    hand.syncHand();
+    state.data = { ...personal, scope: 'platform' };
+    release();
+    await tick();
+    assert.equal(hand.hand.status, 'idle');
+    // The personal data comes in again; the render asks anew and the list is not left loading.
+    state.hold = null;
+    state.data = personal;
+    sent.length = 0;
+    hand.syncHand();
+    await tick();
+    assert.equal(sent.length, 1);
+    assert.equal(hand.hand.status, 'ok');
+    assert.deepEqual([...hand.hand.keys.keys()], ['a1']);
+  });
+
+  it('restarts a reply dropped for a stale scope from the render that follows', async () => {
+    state.show = 'hand';
+    state.answer = { threads: [{ ...state.data.threads[0], hand: info() }] };
+    const personal = state.data;
+    let release;
+    state.hold = new Promise((r) => {
+      release = r;
+    });
+    hand.syncHand();
+    state.data = { ...personal, scope: 'platform' };
+    release();
+    await tick();
+    state.hold = null;
+    state.data = personal;
+    await hand.syncHand();
+    await tick();
+    assert.equal(hand.hand.status, 'ok');
+  });
+
+  it('says an error, not the empty list, when a refresh fails after an empty load', async () => {
+    state.show = 'hand';
+    state.answer = { threads: [] };
+    await hand.syncHand();
+    await tick();
+    assert.match(hand.handEmpty(), /Nothing in what you follow/);
+    state.answer = Object.assign(new Error('503'), { status: 503 });
+    await hand.loadHand(true);
+    assert.equal(hand.hand.failed, true);
+    assert.match(hand.handEmpty(), /Could not load what needs a hand \(503\)\. <button[^>]*data-handretry>Try again/);
+    assert.doesNotMatch(hand.handEmpty(), /Nothing in what you follow/);
+    // A later success clears it.
+    state.answer = { threads: [] };
+    hand.hand.status = 'idle';
+    await hand.syncHand();
+    await tick();
+    assert.equal(hand.hand.failed, false);
+    assert.match(hand.handEmpty(), /Nothing in what you follow/);
+  });
+
+  it('keeps the rows, with an error note, when a refresh fails', async () => {
+    on({ a1: info() });
+    state.answer = Object.assign(new Error('503'), { status: 503 });
+    await hand.loadHand(true);
+    assert.equal(hand.hand.failed, true);
+    assert.deepEqual([...hand.hand.keys.keys()], ['a1']);
+    assert.equal(hand.hand.status, 'ok');
+    assert.match(hand.handNote(), /Could not load what needs a hand \(503\)\. <button[^>]*data-handretry>Try again/);
   });
 
   it('says a failure, with a retry, and never that nothing needs a hand', () => {

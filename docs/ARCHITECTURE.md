@@ -2123,8 +2123,12 @@ the customer column and the filters still apply. A row has a third line: "Becaus
 (the names of `reasons`), the count of Adobe replies if any, 🛟 when a colleague asked for help,
 "Connect Slack/Teams to reply" with `hand.connect`, and **Not for me** (not while viewing as
 someone): `POST /api/hand/dismiss`, the row leaves, an Undo note calls `DELETE`; if the `POST`
-fails the row stays and the error is said. A failed load is an error with Try again, never "nothing
-needs a hand"; with nothing to show it says "Nothing in what you follow needs a hand right now."
+fails the row stays and the error is said. A failed load (the first, or a refresh) is an error with Try again, never "nothing
+needs a hand": with rows shown they stay and a small error note with Try again follows the list;
+with none the error replaces the empty message, until a load succeeds. A load starts only on the
+personal view's own data (not a team's while the view changes; a reply for another scope is dropped
+and asked again once the personal data is in), and the minute's refresh skips a hidden tab and
+stops when the view is left. With nothing to show it says "Nothing in what you follow needs a hand right now."
 with a button to find something to follow (ui/followsuggest.js).
 
 Newest first, at most 100 entries: v1 has no paging. Candidates are read in rounds of 100 from at
