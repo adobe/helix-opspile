@@ -47,7 +47,7 @@ import {
   fmcScript, fromPreview, highlightScript, threeScript,
 } from './page.js';
 import {
-  ADMIN_PAGE, COGS_PAGE, INBOX_PAGE, TOPICS_PAGE,
+  ADMIN_PAGE, COGS_PAGE, INBOX_PAGE, PORTAL_ADMIN_PAGE, TOPICS_PAGE,
 } from './pages.js';
 import { slackEvents } from './slack.js';
 import { joinPublicChannels } from './autojoin.js';
@@ -221,6 +221,12 @@ const handlers = {
     if (pathname === '/inbox/cogs') {
       // What the inbox costs (admin team; the API checks), under /inbox like the others.
       return new Response(COGS_PAGE, {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
+      });
+    }
+    if (pathname === '/inbox/portal') {
+      // The customer portal's apps, organizations and requests (admin team; the API checks).
+      return new Response(PORTAL_ADMIN_PAGE, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
       });
     }

@@ -192,6 +192,7 @@ describe('the header', () => {
     assert.equal(Header.pageOf('/inbox/admin?tab=bots&bot=k'), 'teams');
     assert.equal(Header.pageOf('/inbox/admin?tab=requests'), 'teams');
     assert.equal(Header.pageOf('/inbox/cogs?range=7d'), 'cogs');
+    assert.equal(Header.pageOf('/inbox/portal?view=org&id=c0123456789ab'), 'portal');
     assert.equal(Header.pageOf('/inbox/topics?team=helix'), 'topics');
     assert.equal(Header.pageOf('/inbox/admin?tab=nope'), 'teams');
     assert.equal(Header.pageOf('https://elsewhere.example/inbox'), null);
@@ -255,9 +256,9 @@ describe('the header', () => {
     // Another site, in a new tab, with what it is in its title.
     assert.match(member.html, /<a data-page="stats" href="https:\/\/klickhaus\.example\/opspile\.html\?t=1mo" title="Statistics of all threads[^"]*klickhaus[^"]*new tab\)" target="_blank" rel="noopener">Stats/);
     assert.deepEqual(nav({ manages: ['edge'], stats }).pages, ['inbox', 'teams', 'orgs', 'topics', 'stats']);
-    assert.deepEqual(nav({ admin: true, stats }).pages, ['inbox', 'teams', 'orgs', 'topics', 'cogs', 'stats']);
+    assert.deepEqual(nav({ admin: true, stats }).pages, ['inbox', 'teams', 'orgs', 'topics', 'portal', 'cogs', 'stats']);
     const admin = nav({ admin: true });
-    assert.deepEqual(admin.pages, ['inbox', 'teams', 'orgs', 'topics', 'cogs']);
+    assert.deepEqual(admin.pages, ['inbox', 'teams', 'orgs', 'topics', 'portal', 'cogs']);
     // What waits for you is one red number on Inbox: the admin team's requests among it.
     assert.match(admin.html, /<a data-page="inbox" href="\/inbox" title="[^"]*">Inbox<span class="count waits" hidden><\/span><\/a>/);
     assert.match(nav({ teams: [{ slug: 'edge' }] }).html, /Inbox<span class="count waits" hidden><\/span><\/a>/);

@@ -68,8 +68,10 @@ describe('auto-approval of every organization of a host', () => {
 
     // The admin team sees the host's state.
     const { hosts } = (await w.staff(w.admin, 'GET', '/api/admin/portal/integration/hosts')).body;
-    assert.deepEqual(hosts.map((h) => [h.host, h.autoApprove, h.autoChannels, h.autoLastHour]), [
-      ['desk', false, 0, 0], ['panel', true, 1, 1],
+    // Every host, an assertion host too (the Portal page), each with how it signs people in.
+    const shown = hosts.map((h) => [h.host, h.mode, h.autoApprove, h.autoChannels, h.autoLastHour]);
+    assert.deepEqual(shown, [
+      ['console', 'assertion', false, 0, 0], ['desk', 'user-token', false, 0, 0], ['panel', 'user-token', true, 1, 1],
     ]);
   });
 

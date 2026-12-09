@@ -183,12 +183,13 @@ describe('individual integration channels', () => {
     const key = 'request:integration:1';
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
     const approve = thread.request.actions.find((x) => x.id === 'approve');
-    assert.equal(approve.fields.find((f) => f.name === 'individual').value, false);
+    // Who sees its threads is asked, as the host's default (shared here) until the admin says.
+    assert.equal(approve.fields.find((f) => f.name === 'audience').value, 'shared');
     const done = await quiet(() => w.staff(w.admin, 'POST', '/api/requests/resolve', {
       key,
       action: 'approve',
       values: {
-        name: 'agents-mill', org: 'mill', team: 'agents', person: 'Ada', individual: true,
+        name: 'agents-mill', org: 'mill', team: 'agents', person: 'Ada', audience: 'individual',
       },
     }));
     assert.equal(done.status, 200, JSON.stringify(done.body));
@@ -214,14 +215,14 @@ describe('individual integration channels', () => {
     assert.deepEqual([resumed.reserved, resumed.channel.audience], [false, 'individual']);
     const key = 'request:integration:1';
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
-    const field = thread.request.actions.find((x) => x.id === 'approve').fields.find((f) => f.name === 'individual');
-    assert.equal(field.value, true);
-    // Unchecked this time: the channel is shared, as the admin now sees it.
+    const field = thread.request.actions.find((x) => x.id === 'approve').fields.find((f) => f.name === 'audience');
+    assert.equal(field.value, 'individual');
+    // Shared this time: the channel is shared, as the admin now sees it.
     const done = await quiet(() => w.staff(w.admin, 'POST', '/api/requests/resolve', {
       key,
       action: 'approve',
       values: {
-        name: 'agents-mill', org: 'mill', team: 'agents', person: 'Ada', individual: false,
+        name: 'agents-mill', org: 'mill', team: 'agents', person: 'Ada', audience: 'shared',
       },
     }));
     assert.equal(done.status, 200, JSON.stringify(done.body));

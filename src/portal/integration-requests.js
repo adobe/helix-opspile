@@ -183,12 +183,15 @@ function shape(r) {
     mapping,
     // Whether the host approves every organization by itself, and who turned it on.
     hostAuto: r.h_auto ? { by: r.h_auto_by } : null,
+    // The audience a new organization's channel of the host gets (portal migration 0013).
+    hostAudience: r.h_audience || 'shared',
   };
 }
 
 // The channel each lands in, as `resolveChannel` finds it: the tenant's, an extra org ID's, else
 // the verified address's domain's.
 const SELECT = `SELECT r.*, h.product, h.auto_approve AS h_auto, h.auto_by AS h_auto_by,
+    h.default_audience AS h_audience,
     c.channel AS m_channel, c.name AS m_name, c.auto_reserved AS m_auto_reserved,
     c.customer AS m_customer, c.tenant AS m_tenant, c.enabled AS m_enabled,
     c.enabled_at AS m_enabled_at, c.approved_by AS m_approved_by, c.auto_approve AS m_auto,
@@ -271,8 +274,9 @@ const audienceOf = (db, r, by, sec, audience = 'individual') => db.prepare(`INSE
  * answered as it is (approving again finishes it); an enabled one too (`existing`), for
  * `enrollAccess`.
  * With `audience: 'individual'` a new mapping is an individual channel (portal migration 0008):
- * each member sees only their own threads. One never enabled takes `audience` as given, `shared`
- * too; without it, it keeps its own. An enabled one keeps its own.
+ * each member sees only their own threads; without `audience`, it is as its host's
+ * `default_audience` says (portal migration 0013). One never enabled takes `audience` as given,
+ * `shared` too; without it, it keeps its own. An enabled one keeps its own.
  * With `auto` (the inbox approving for a host that auto-approves every organization, portal
  * migration 0012), a new mapping is reserved only while the host is on and under its hourly cap,
  * approved by whoever turned it on, and auto-approving the organization's next members.
@@ -292,7 +296,10 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
   if (!m && !r.tenant) {
     return fail('this person signed in without an organization: list their mail domain on a channel first', 409);
   }
-  const individual = args.audience === 'individual';
+  // Who sees a new channel's threads: as the admin says, else as its host's default (portal
+  // migration 0013), which the host's own auto-approval takes too.
+  const individual = (['individual', 'shared'].includes(args.audience) ? args.audience
+    : r.hostAudience) === 'individual';
   if (m) {
     if (!m.enabled && m.resumable && ['individual', 'shared'].includes(args.audience)) {
       // Approving again what was reserved and never enabled: as the admin says now, either way.

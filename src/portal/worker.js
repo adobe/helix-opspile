@@ -35,9 +35,10 @@ import { BASE, pruneIntegration } from './integration-auth.js';
 import { deliver, pruneEvents } from './events.js';
 import { pruneFiles } from './files.js';
 import {
-  accessChannels, accessHosts, accessRequests, addThreadMember, again, audienceName, autoApprove,
-  avatar, decline, declineRequest, edit, enroll, file, hostAutoApprove, logo, open, post, react,
-  remove, reserve, setChannelAudience, typing, upload,
+  accessChannels, accessHosts, accessLog, accessMembers, accessRequests, addThreadMember, again,
+  audienceName, autoApprove, avatar, channelEnabled, decline, declineRequest, edit, enroll, file,
+  hostAutoApprove, hostSettings, logo, memberActive, open, post, react, remove, reserve,
+  setChannelAudience, typing, upload,
 } from './platform.js';
 import { refreshTech, techStale } from './tech.js';
 
@@ -220,6 +221,31 @@ export class PortalPlatform extends WorkerEntrypoint {
   /** `{ host, on, by }`: a user-token host's own auto-approval of every organization. */
   setHostAutoApprove(args) {
     return hostAutoApprove(this.env, args);
+  }
+
+  /** `{ host, product?, audience?, suspended?, by }`: a host's own settings (the Portal page). */
+  setHostSettings(args) {
+    return hostSettings(this.env, args);
+  }
+
+  /** `{ channel, enabled, by }`: suspends a channel, or resumes one enabled before. */
+  setChannelEnabled(args) {
+    return channelEnabled(this.env, args);
+  }
+
+  /** `{ channel }`: a channel's members, revoked ones too. */
+  accessMembers(args) {
+    return accessMembers(this.env, args);
+  }
+
+  /** `{ channel, actor, active, by }`: revokes a member, or restores one. */
+  setMemberActive(args) {
+    return memberActive(this.env, args);
+  }
+
+  /** `{ host?, channel?, before?, limit? }`: the record of the integration's changes. */
+  accessLog(args) {
+    return accessLog(this.env, args);
   }
 
   /** `{ channel, name, by }`: the customer's name a channel's members are told. */

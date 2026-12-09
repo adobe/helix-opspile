@@ -118,7 +118,7 @@ describe('integration access requests', () => {
     assert.ok(entries.some((e) => e.thread === key && e.request.open));
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
     const approve = thread.request.actions.find((a) => a.id === 'approve');
-    assert.deepEqual(approve.fields.map((f) => f.name), ['name', 'org', 'team', 'person', 'auto', 'individual']);
+    assert.deepEqual(approve.fields.map((f) => f.name), ['name', 'org', 'team', 'person', 'auto', 'audience']);
     const done = await quiet(() => w.staff(w.admin, 'POST', '/api/requests/resolve', {
       key,
       action: 'approve',

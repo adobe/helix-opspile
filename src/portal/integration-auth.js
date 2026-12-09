@@ -17,6 +17,8 @@ import { autoEnroll, verifiedEmail } from './integration-auto.js';
 
 export const BASE = '/integrations/portal/v1';
 export const WEEK = 7 * 24 * 60 * 60;
+/** Seconds the record of the integration's settings keeps a change (`integration_log`). */
+const LOG_KEPT = 400 * 24 * 60 * 60;
 const DAY = 24 * 60 * 60;
 /** How recently two profiles must both have verified an address to be one person. */
 export const MERGE_DAYS = 30;
@@ -150,6 +152,11 @@ export async function authorize(request, env, scope, options = {}) {
     .bind(service.common_name).first();
   if (!host) {
     invalid();
+  }
+  // A host the admin team suspended (portal migration 0013) is admitted to nothing, as one
+  // without scopes: its users are neither served nor recorded as access requests.
+  if (host.suspended) {
+    fail(403, 'not_enrolled');
   }
   const jwt = /^Bearer ([^ ]+)$/i.exec(request.headers.get('Authorization') || '')?.[1];
   const now = Math.floor((options.now ?? Date.now()) / 1000);
@@ -291,5 +298,8 @@ export async function pruneIntegration(env, now = Date.now()) {
     env.DB.prepare(`DELETE FROM integration_nonces WHERE rowid IN (SELECT rowid FROM integration_nonces
       WHERE used_at <= ? LIMIT 20000)`).bind(sec - 60),
     pruneAccess(env.DB, sec),
+    // The record of the integration's settings (portal migration 0013), 400 days.
+    env.DB.prepare(`DELETE FROM integration_log WHERE seq IN (SELECT seq FROM integration_log
+      WHERE at < ? ORDER BY seq LIMIT 5000)`).bind(sec - LOG_KEPT),
   ]);
 }
