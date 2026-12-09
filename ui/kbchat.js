@@ -342,35 +342,72 @@ globalThis.KbChat = (() => {
     if (typed && typed.dataset.repo) state.draft.set(typed.dataset.repo, typed.value);
   }
 
-  function render({ focus = false } = {}) {
+  /**
+   * Draws the panel in place: the box, what is typed in it and its focus stay, and of the rest
+   * only what changed is drawn again. The conversation stays where it was scrolled to, or at its
+   * end where it was there (a new message follows it then), or `end`: what you just said, another
+   * conversation.
+   */
+  function render({ focus = false, end = false } = {}) {
     if (!panel || !state.base) return;
     const b = state.base;
     keepDraft();
+    let box = panel.querySelector('#kbcText');
+    if (!box || box.dataset.repo !== b.repo) {
+      panel.innerHTML = `<div class="kbc-head"></div>
+        <div class="kbc-scroll"><div class="kbc-body" aria-live="polite"></div></div>
+        <form class="kbc-box" id="kbcForm"><textarea id="kbcText" rows="3" maxlength="${MAX}" aria-label="Ask the ${NAME}"></textarea>
+          <div class="kbc-foot"><span class="sub"></span><button type="submit" class="kbc-ask" id="kbcAsk">Ask</button></div></form>`;
+      box = panel.querySelector('#kbcText');
+      box.dataset.repo = b.repo;
+      box.value = state.draft.get(b.repo) || '';
+      wireBox(box);
+    }
     const scroller = panel.querySelector('.kbc-scroll');
-    const atEnd = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    panel.innerHTML = `<div class="kbc-head"><img class="kbc-av" src="${ICON}" alt="">
+    const top = scroller.scrollTop;
+    const atEnd = scroller.scrollHeight - top - scroller.clientHeight < 40;
+    const head = `<img class="kbc-av" src="${ICON}" alt="">
         <div class="kbc-what"><b>${NAME}</b><small>${esc(b.name || b.repo)}${state.write ? '' : ', read only'}</small></div>
         <button type="button" class="kbc-new" id="kbcNew" title="Start a new conversation"${!state.messages.length ? ' disabled' : ''}>New</button>
-        <button type="button" class="kbc-close" id="kbcClose" title="Close (Esc)" aria-label="Close the agent"><span class="s2-cross" aria-hidden="true"></span></button></div>
-      ${chatsPick()}
-      <div class="kbc-scroll"><div class="kbc-body" aria-live="polite">${body()}</div></div>
-      <form class="kbc-box" id="kbcForm"><textarea id="kbcText" rows="3" maxlength="${MAX}" aria-label="Ask the ${NAME}"></textarea>
-        <div class="kbc-foot"><span class="sub"></span><button type="submit" class="kbc-ask" id="kbcAsk">Ask</button></div></form>`;
-    const box = panel.querySelector('#kbcText');
-    box.dataset.repo = b.repo;
-    box.value = state.draft.get(b.repo) || '';
-    const s = panel.querySelector('.kbc-scroll');
-    if (atEnd) s.scrollTop = s.scrollHeight;
+        <button type="button" class="kbc-close" id="kbcClose" title="Close (Esc)" aria-label="Close the agent"><span class="s2-cross" aria-hidden="true"></span></button>`;
+    patch(panel.querySelector('.kbc-head'), head);
+    const pick = chatsPick();
+    let earlier = panel.querySelector('.kbc-earlier');
+    if ((earlier ? earlier.__html : '') !== pick) {
+      if (earlier) earlier.remove();
+      if (pick) {
+        scroller.insertAdjacentHTML('beforebegin', pick);
+        earlier = scroller.previousElementSibling;
+        earlier.__html = pick;
+      }
+    }
+    const list = panel.querySelector('.kbc-body');
+    // A command's field you type into keeps the focus and what is typed, as the card is drawn again.
+    const had = list.contains(document.activeElement) && document.activeElement.dataset.var
+      ? document.activeElement : null;
+    const caret = had && [had.selectionStart, had.selectionEnd];
+    if (patch(list, body()) && had) {
+      const again = list.querySelector(`[data-var="${CSS.escape(had.dataset.var)}"][data-name="${CSS.escape(had.dataset.name)}"]`);
+      if (again) {
+        again.focus({ preventScroll: true });
+        if (caret) again.setSelectionRange(...caret);
+      }
+    }
+    scroller.scrollTop = end || atEnd ? scroller.scrollHeight : top;
     wire();
     if (focus) box.focus();
   }
 
-  function wire() {
-    panel.querySelector('#kbcClose').onclick = () => close();
-    panel.querySelector('#kbcNew').onclick = () => fresh();
-    const pick = panel.querySelector('#kbcEarlier');
-    if (pick) pick.onchange = () => { if (pick.value) load({ chat: pick.value }); };
-    const box = panel.querySelector('#kbcText');
+  /** `el` gets `html` unless it has it already; whether it changed. */
+  function patch(el, html) {
+    if (el.__html === html) return false;
+    el.innerHTML = html;
+    el.__html = html;
+    return true;
+  }
+
+  /** The box, once as the panel is drawn for a knowledge base: Enter asks, Ask too. */
+  function wireBox(box) {
     box.addEventListener('keydown', (e) => {
       // On a phone's keyboard Enter is a new line; Ask asks.
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) {
@@ -379,6 +416,14 @@ globalThis.KbChat = (() => {
       }
     });
     panel.querySelector('#kbcForm').onsubmit = (e) => { e.preventDefault(); send(); };
+  }
+
+  function wire() {
+    panel.querySelector('#kbcClose').onclick = () => close();
+    panel.querySelector('#kbcNew').onclick = () => fresh();
+    const pick = panel.querySelector('#kbcEarlier');
+    if (pick) pick.onchange = () => { if (pick.value) load({ chat: pick.value }); };
+    const box = panel.querySelector('#kbcText');
     panel.querySelectorAll('[data-try]').forEach((b) => {
       b.onclick = () => {
         box.value = b.dataset.try;
@@ -478,6 +523,8 @@ globalThis.KbChat = (() => {
       return;
     }
     const before = state.messages.filter((m) => m.role === 'agent').length;
+    // Another conversation opens at its end; the same one stays where it was scrolled to.
+    const other = res.body.chat !== state.chat;
     state.error = '';
     state.chat = res.body.chat;
     state.fresh = !res.body.chat;
@@ -486,7 +533,7 @@ globalThis.KbChat = (() => {
     state.write = Boolean(res.body.write);
     state.chats = res.body.chats || [];
     state.working = res.body.working || (waiting() ? 'Reading your message' : null);
-    render();
+    render({ end: other });
     const after = state.messages.filter((m) => m.role === 'agent').length;
     if (quiet && after > before) {
       host.onAnswer(b.repo);
@@ -515,7 +562,7 @@ globalThis.KbChat = (() => {
     state.messages = [...state.messages, pending];
     state.draft.set(b.repo, '');
     box.value = '';
-    render();
+    render({ end: true });
     let res;
     try {
       const r = await fetch('/api/kb/chat', {
@@ -546,7 +593,7 @@ globalThis.KbChat = (() => {
     state.messages = [...state.messages, res.body.message];
     state.working = 'Reading your message';
     state.since = Date.now();
-    render({ focus: true });
+    render({ focus: true, end: true });
     poll();
   }
 

@@ -682,7 +682,8 @@ function faceOf(p) {
 
 /**
  * Profile cards for these identity keys, as src/profiles.js builds them from D1; with `emails`,
- * as /api/thread asks for staff, a person's full mail address too.
+ * as /api/thread asks for staff, a person's full mail address too: their person's, so a Discord
+ * account, which has no mail domain here as Discord shares no address, shows it as well.
  */
 function profiles(keys, { emails = false } = {}) {
   const out = {};
@@ -702,7 +703,7 @@ function profiles(keys, { emails = false } = {}) {
       kind: 'person',
       title: p.title || null,
       company: p.company || null,
-      domain,
+      domain: source === 'discord' ? null : domain,
       ...(emails ? { email: p.email } : {}),
       relation,
       partner: partner ? partner.name : null,

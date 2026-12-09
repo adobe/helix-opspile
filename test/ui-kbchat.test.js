@@ -14,14 +14,23 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { SCRIPTS } from './ui.js';
 
-/** An element as far as ui/kbchat.js uses one: anything it asks for inside is another. */
+/**
+ * An element as far as ui/kbchat.js uses one: what it asks for inside is another, the same one
+ * until its HTML is set again; a class or id neither its HTML nor what is inside has is not there.
+ */
 function element(tag = 'div') {
   const classes = new Set();
   const props = new Map();
+  const kids = new Map();
+  let html = '';
   const el = {
     tagName: tag.toUpperCase(),
     hidden: false,
-    innerHTML: '',
+    get innerHTML() { return html; },
+    set innerHTML(v) {
+      html = v;
+      kids.clear();
+    },
     value: '',
     dataset: {},
     offsetWidth: 400,
@@ -47,8 +56,19 @@ function element(tag = 'div') {
     contains: () => false,
     setPointerCapture: () => {},
     getBoundingClientRect: () => ({}),
-    querySelector: () => element(),
+    querySelector: (s) => {
+      const named = s.match(/^([.#])([\w-]+)$/);
+      if (named && !el.has(`${named[1] === '.' ? 'class' : 'id'}="${named[2]}`)) {
+        return null;
+      }
+      if (!kids.has(s)) {
+        kids.set(s, element());
+      }
+      return kids.get(s);
+    },
     querySelectorAll: () => [],
+    // Whether its HTML, or that of what is inside, has `text`.
+    has: (text) => html.includes(text) || [...kids.values()].some((k) => k.has(text)),
   };
   return el;
 }
@@ -149,7 +169,7 @@ describe('the knowledge base\'s sidebar (ui/kbchat.js)', () => {
     const { panel } = load({ fetch });
     await settle(10);
     assert.equal(asked, 3);
-    assert.doesNotMatch(panel.innerHTML, /kbc-err/);
+    assert.doesNotMatch(panel.querySelector('.kbc-body').innerHTML, /kbc-err/);
   });
 
   it('says the inbox is busy once it has asked enough times', async () => {
@@ -162,7 +182,53 @@ describe('the knowledge base\'s sidebar (ui/kbchat.js)', () => {
     await settle(20);
     // Once, and five times again.
     assert.equal(asked, 6);
-    assert.match(panel.innerHTML, /kbc-err[^>]*>The inbox is busy: try again in a moment\./);
+    assert.match(panel.querySelector('.kbc-body').innerHTML, /kbc-err[^>]*>The inbox is busy: try again in a moment\./);
+  });
+
+  /**
+   * The panel asked for a conversation that waits for the agent, then again (its poll) as the
+   * agent answered, scrolled `top` of 1000 px in 300 px by then.
+   */
+  async function answered(top) {
+    const said = {
+      id: 'sb_1', role: 'person', state: 'done', body: 'Is that in the knowledge base?', at: '2026-01-01T10:00:00Z',
+    };
+    const reply = {
+      id: 'sb_1:answer', role: 'agent', state: 'done', reply_to: 'sb_1', body: 'It is now.', at: '2026-01-01T10:01:00Z',
+    };
+    const answers = [[said], [said, reply]];
+    const shown = {};
+    let asked = 0;
+    const fetch = () => {
+      const messages = answers[asked];
+      asked += 1;
+      if (asked === 2) {
+        shown.scroller = shown.panel.querySelector('.kbc-scroll');
+        shown.box = shown.panel.querySelector('#kbcText');
+        Object.assign(shown.scroller, { scrollHeight: 1000, clientHeight: 300, scrollTop: top });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ chat: 'kc_1', write: true, messages }) });
+    };
+    const { panel } = load({ fetch });
+    shown.panel = panel;
+    await settle(10);
+    // Answered, it stops asking.
+    assert.equal(asked, 2);
+    assert.match(panel.querySelector('.kbc-body').innerHTML, /It is now\./);
+    return shown;
+  }
+
+  it('stays where the conversation was scrolled to as the agent answers', async () => {
+    const { panel, scroller, box } = await answered(100);
+    // Drawn in place: the same scroller, where it was, and the same box (its focus, what is typed).
+    assert.equal(panel.querySelector('.kbc-scroll'), scroller);
+    assert.equal(panel.querySelector('#kbcText'), box);
+    assert.equal(scroller.scrollTop, 100);
+  });
+
+  it('follows the conversation to its end where it was there', async () => {
+    const { scroller } = await answered(700);
+    assert.equal(scroller.scrollTop, 1000);
   });
 
   it('shows by itself where the page is wide enough, unless you closed it there', () => {

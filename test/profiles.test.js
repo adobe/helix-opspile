@@ -208,7 +208,8 @@ describe('mail addresses on the cards, through the API', () => {
     id: 2, email: 'vi@guest.example', name: 'Vi', teams: [],
   };
   const OPEN = { ...env, SIGNIN_DOMAINS: 'staff.example,guest.example' };
-  const ADDRESSES = ['a@staff.example', 'pat@agency.example', 'cy@acme.example', 'vi@guest.example'];
+  const ADDRESSES = ['a@staff.example', 'pat@agency.example', 'cy@acme.example', 'vi@guest.example',
+    'dee@acme.example', 'eli@acme.example', 'eli.old@acme.example', 'gus@acme.example'];
 
   async function fresh() {
     const DB = d1({
@@ -218,6 +219,10 @@ describe('mail addresses on the cards, through the API', () => {
           id: 1, email: 'a@staff.example', name: 'Ada', staff: 1, teams: ['helix'],
         },
         { id: 2, email: 'vi@guest.example', name: 'Vi' },
+        { id: 3, email: 'dee@acme.example', name: 'Dee' },
+        { id: 4, email: 'eli@acme.example', name: 'Eli' },
+        { id: 5, email: null, name: 'Fay' },
+        { id: 6, email: null, name: 'Gus' },
       ],
     });
     DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, email, person,
@@ -226,10 +231,19 @@ describe('mail addresses on the cards, through the API', () => {
       ('slack', 'E1', 'U2', 'person', 'Pat', 'pat@agency.example', NULL, '2026-10-21', ''),
       ('slack', 'E1', 'U3', 'person', 'Cy', 'cy@acme.example', NULL, '2026-10-21', ''),
       ('slack', 'E1', 'U4', 'person', 'Vi', 'vi@guest.example', 2, '2026-10-21', ''),
-      ('slack', 'E1', 'B1', 'bot', 'Alerts', NULL, NULL, '2026-10-21', '')`);
+      ('slack', 'E1', 'B1', 'bot', 'Alerts', NULL, NULL, '2026-10-21', ''),
+      -- No address of its own; its person has one.
+      ('slack', 'E1', 'U5', 'person', 'Dee', NULL, 3, '2026-10-21', ''),
+      -- An old address; its person has another.
+      ('slack', 'E1', 'U6', 'person', 'Eli', 'eli.old@acme.example', 4, '2026-10-21', ''),
+      -- Neither has one.
+      ('slack', 'E1', 'U7', 'person', 'Fay', NULL, 5, '2026-10-21', ''),
+      -- Only the account has one.
+      ('slack', 'E1', 'U8', 'person', 'Gus', 'gus@acme.example', 6, '2026-10-21', '')`);
     const CHANNELS = fakeBucket();
     const posts = [['U2', 'Pat', null], ['U1', 'Ada', 1], ['U3', 'Cy', null], ['U4', 'Vi', 2],
-      ['B1', 'Alerts', null]];
+      ['B1', 'Alerts', null], ['U5', 'Dee', 3], ['U6', 'Eli', 4], ['U7', 'Fay', 5],
+      ['U8', 'Gus', 6]];
     for (const [i, [user, author, person]] of posts.entries()) {
       const at = `2026-10-21T10:0${i}:00Z`;
       // eslint-disable-next-line no-await-in-loop
@@ -294,6 +308,26 @@ describe('mail addresses on the cards, through the API', () => {
     assert.equal(listed.body.profiles['slack:E1:U3'].domain, 'acme.example');
     none(listed.body.profiles);
     none((await call(e, ADA, '/api/search?team=helix&in=org:acme&q=acme')).body.profiles);
+  });
+
+  it('are the person\'s address, else the account\'s own', async () => {
+    const e = await fresh();
+    const { body } = await call(e, ADA, '/api/thread?thread=t1');
+    const card = (u) => body.profiles[`slack:E1:${u}`];
+    // An account with no address whose person has one: the person's.
+    assert.equal(card('U5').email, 'dee@acme.example');
+    assert.equal(card('U5').domain, null);
+    // An account with an address of its own, and a person with another: the person's. The mail
+    // domain, and who they are to us, stay the account's.
+    assert.equal(card('U6').email, 'eli@acme.example');
+    assert.equal(card('U6').domain, 'acme.example');
+    // A person with none: the account's.
+    assert.equal(card('U8').email, 'gus@acme.example');
+    // Neither has one: no address, the domain as before.
+    assert.ok(!('email' in card('U7')), JSON.stringify(card('U7')));
+    assert.equal(card('U7').domain, null);
+    // The list still carries none of them.
+    none((await call(e, ADA, '/api/inbox?team=helix')).body.profiles);
   });
 
   it('never come to a viewer who is not staff', async () => {
