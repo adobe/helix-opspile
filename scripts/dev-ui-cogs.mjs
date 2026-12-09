@@ -16,6 +16,7 @@ import { AGENT_EMAIL } from '../src/draftevents.js';
 import {
   assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
 } from '../src/experiments.js';
+import { periods, SNAPSHOT_KEY } from '../src/quietpast.js';
 
 /**
  * The COGS dashboard's made-up usage for `npm run ui:dev` (`/inbox/cogs`): 120 days of what the
@@ -35,7 +36,9 @@ import {
  * often. What the agents did (`agent_actions`, src/agentactions.js), a little less where the
  * wrap-up experiment gives them no wrap-up, and how that experiment's arms stood each day. The
  * quiet experiment's turns of those days (`quiet_turns`, src/quiet.js): a third of the baseline's
- * in quiet channels, which its other arm lets pass, but a few sidebar messages.
+ * in quiet channels, which its other arm lets pass, but a few sidebar messages. And the quiet
+ * experiment against its past (`seedQuietPast`, in the CHANNELS bucket, as src/quietpast.js builds
+ * it): its arms' channels lopsided before the window, one channel carrying much of an arm's cost.
  * Seeded, so every start shows the same numbers. Made-up data only.
  */
 
@@ -108,6 +111,63 @@ function seedQuietTurns(DB, rnd, today, pairs, now) {
       }
     }
   }
+}
+
+/** The made-up channels of the quiet experiment's comparison with its past, for the preview. */
+const PAST_CHANNELS = 48;
+
+/**
+ * The quiet experiment against its past, as src/quietpast.js's cron would have built it: for
+ * PAST_CHANNELS made-up channels of the customers that have agents, per period and whether the
+ * channel was quiet, the agents' turns, cost and replies. The arms fell lopsided: the `quiet`
+ * arm's channels cost more before the window, and one of them (its customer's only) carries much
+ * of its cost while quiet. In the window, the baseline goes on as before (fewer hours a day: the
+ * nights), the `quiet` arm takes a few sidebar turns while quiet and a little more once a channel
+ * wakes, reading what it let pass. Into `bucket` (the fake CHANNELS), at SNAPSHOT_KEY.
+ */
+function seedQuietPast(bucket, rnd, pairs, now) {
+  const agents = pairs.filter((p) => AGENTS.has(p.org));
+  if (!bucket || !agents.length) {
+    return;
+  }
+  const { past, window } = periods(now);
+  const days = (p) => (Date.parse(p.until) - Date.parse(p.from)) / DAY_MS;
+  const rows = [];
+  const put = (channel, org, team, inWindow, quiet, scale, turnUsd) => {
+    const turns = Math.round(scale * (0.6 + rnd() * 0.8));
+    if (turns > 0) {
+      rows.push({
+        channel,
+        org,
+        team,
+        window: inWindow,
+        quiet,
+        turns,
+        usd: turns * turnUsd * (0.7 + rnd() * 0.6),
+        replies: Math.round(turns * (quiet ? 0.02 : 0.12) * (0.5 + rnd())),
+      });
+    }
+  };
+  for (let i = 0; i < PAST_CHANNELS; i += 1) {
+    const channel = `C0PAST${String(i).padStart(3, '0')}`;
+    const { org, team } = agents[i % agents.length];
+    const arm = assignedArm(QUIET, channel).id;
+    // The busiest channel of the `quiet` arm, a customer of its own.
+    const big = arm === 'quiet' && i < 4 && !rows.some((r) => r.org === 'umbrella');
+    const who = big ? 'umbrella' : org;
+    const load = (big ? 9 : 1) * (arm === 'quiet' ? 1.4 : 1) * (0.3 + rnd() * 1.4);
+    for (const [inWindow, d] of [[false, days(past)], [true, days(window)]]) {
+      const hours = inWindow ? 0.8 : 1;
+      const quietLoad = !inWindow || arm === 'always' ? 1 : 0.06;
+      const awakeLoad = inWindow && arm === 'quiet' ? 1.12 : 1;
+      put(channel, who, team, inWindow, true, load * d * 1.1 * hours * quietLoad, 0.32);
+      put(channel, who, team, inWindow, false, load * d * 2.2 * hours * awakeLoad, 0.36);
+    }
+  }
+  const at = new Date(now).toISOString();
+  bucket.put(SNAPSHOT_KEY, JSON.stringify({
+    v: 1, at, past, window, teams: new Set(agents.map((p) => p.team)).size, failed: [], rows,
+  }), { customMetadata: { at } });
 }
 
 /** How long the agents' drafts have been counted, for the preview. */
@@ -287,7 +347,7 @@ function seedHours(DB, rnd, now, at) {
   }
 }
 
-export function seedCogs(DB, now = Date.now()) {
+export function seedCogs(DB, now = Date.now(), bucket = null) {
   const pairs = DB.sqlite.prepare(`SELECT org, team, COUNT(*) AS n FROM threads
     WHERE org != '_unassigned' GROUP BY org, team ORDER BY org, team`).all();
   if (!pairs.length) {
@@ -453,5 +513,6 @@ export function seedCogs(DB, now = Date.now()) {
   seedDrafts(DB, rnd, now);
   seedActions(DB, rnd, now);
   seedQuietTurns(DB, rnd, today, pairs, now);
+  seedQuietPast(bucket, rnd, pairs, now);
   DB.sqlite.exec('COMMIT');
 }

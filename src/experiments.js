@@ -231,7 +231,10 @@ export const WRAPUP = {
  * (`unit: 'channel'`): a channel's threads are in one arm, and its quiet is the channel's. Judged
  * by the cost per reply, with what the arms' agents did and how their threads stand beside it
  * (`states`), as the wrap-up experiment; the turns each arm took and let pass are counted too
- * (`quiet_turns`).
+ * (`quiet_turns`). A few channels carry most of the cost, and the arms' channels differed before
+ * the window, so each arm is also set against its own channels' two weeks before it, while quiet
+ * and while awake, and judged by its change over the baseline's (src/quietpast.js,
+ * src/cogs/report.js `quietPastOf`).
  */
 export const QUIET = {
   id: 'quiet',

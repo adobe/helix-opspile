@@ -1137,7 +1137,7 @@ export function createAdmin(store, {
   seedAccounts(DB, store);
   seedDiscordAccounts(DB, store);
   // What the preview costs: the COGS dashboard's made-up usage (dev-ui-cogs.mjs).
-  seedCogs(DB);
+  seedCogs(DB, Date.now(), CHANNELS);
   // The Topics page's map (dev-ui-topics.mjs).
   seedTopicMap(DB);
   seedMemberSuggestions(DB);

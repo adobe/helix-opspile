@@ -861,6 +861,18 @@ that day ended, and the window's last day's is how the window did. Two runs at o
 day's rows from the same tables, the later batch's last; nothing reads them to decide, so there is
 no model.
 
+**Quiet experiment's past.** none → built → an hour old → built again → built after the window
+closed, for good (`snapshots/quiet-past.json` in the `CHANNELS` bucket, its `at` in the object's
+custom metadata, `sweepQuietPast` in `src/quietpast.js`). The five-minute cron, in the runs that are
+not a twenty-minute one's (`offPeak`), builds it once its `at` is STALE_MS old, from when the quiet
+experiment's window opens until a build at or after SETTLE_MS past its end, which is the last; only
+where the agents' memory is set up. A build reads everything again (every team's memory as its
+user, a page at a time, and two reads of D1) and replaces the object whole: two builds at once
+write the same comparison of the same sources, the later one's last. A team whose memory could
+not be read is named in the object's `failed` and its channels are short until the next build; a
+build that fails before it writes leaves the last one. The dashboard only reads it (`readQuietPast`),
+and nothing reads it to decide, so there is no model.
+
 **Agent wake-up.** set → due → told, or dropped (`wakeups` in the agent's storage,
 `src/agent/wakeups.js`). One the agent set with `wakeup_after` is due at its time; one set with
 `wakeup_after_idle` is armed again from every later message, by `armIdle` when the wrap-up is,

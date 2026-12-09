@@ -482,7 +482,7 @@ function draftArms(x, vs) {
   return `<div class="scroll"><table>
     <thead><tr><th>Arm</th><th class="n" title="Drafts the agents of the arm's threads started">Drafts</th><th class="n" title="Of those, the drafts a person sent, as they were or edited, whenever they did">Accepted</th><th class="n" title="Drafts a person discarded, and drafts the agent withdrew itself">Discarded</th><th class="n" title="Accepted of the drafts decided: sent, discarded or withdrawn">Acceptance</th><th class="n" title="Replies the agents posted themselves">Agent posts</th>${turnHeads}<th class="n" title="The share of the arm's agents' tool calls that failed: a wrong argument, a refusal, a tool that was not there, a script that threw">Tool errors</th><th class="n" title="What the agents' model cost in this arm, in what is selected">Bedrock</th><th class="n" title="${esc(per.title)}">${per.name}</th><th class="n" title="${per.name} against the baseline">Change</th></tr></thead>
     <tbody>${rows}</tbody></table></div>
-    <p class="hint">Differences inside the intervals are not significant.</p>${actionArms(x)}`;
+    <p class="hint">Differences inside the intervals are not significant.</p>${actionArms(x)}${pastArms(x)}`;
 }
 
 /** What a follow-up of the agents' is called, in a cell's line (src/agentactions.js). */
@@ -531,6 +531,82 @@ function actionArms(x) {
     <thead><tr><th>Arm</th><th class="n" title="The arm's threads with a message in the window, in a channel with an agent: what the counts are per">Threads</th><th class="n" title="Commits to the knowledge bases (kb_write, draw_stack) per thread, against the baseline, with the 95% interval of so few">Knowledge</th><th class="n" title="Threads the agents resolved (resolve_thread) per thread, against the baseline; those taken back, and the labels corrected (label_thread)">Resolutions</th><th class="n" title="Follow-ups per thread: questions to colleagues (ask_teammate), words to whoever asked in the sidebar (sidebar_followup), wake-ups set, membership requests">Follow-ups</th>${heads}</tr></thead>
     <tbody>${rows}</tbody></table></div>
     <p class="hint">Read the cost per reply with these: an arm that does less pays less.${since}</p>`;
+}
+
+/** The channels the quiet experiment's past is split by (`past.strata`, src/cogs/report.js). */
+const PAST_STRATA = [
+  ['all', 'All their channels', 'Every turn and reply of the arm\'s channels'],
+  ['quiet', 'While quiet', 'Turns and replies while nobody who uses the inbox had posted in the channel for a week: where the arms differ'],
+  ['awake', 'While awake', 'Turns and replies while someone who uses the inbox had posted in the channel in the week before: both arms work them alike'],
+];
+
+/** A change with its 95% interval: "−12%" and "−30% to +8%" under it; "–" for none. */
+function changeHtml(c, { judged = false } = {}) {
+  if (!c) return '–';
+  const interval = c.lo === null ? 'no interval' : `${pctChange(c.lo)} to ${pctChange(c.hi)}`;
+  // Judged by cost: green or red where the interval leaves out no change, else plain.
+  let cls = '';
+  if (judged && c.hi !== null && c.hi < 0) cls = ' class="better"';
+  if (judged && c.lo !== null && c.lo > 0) cls = ' class="worse"';
+  return `<span${cls}>${pctChange(c.change)}</span><div class="sub">${esc(interval)}</div>`;
+}
+const changeCell = (c, options) => `<td class="n">${changeHtml(c, options)}</td>`;
+
+/** A customer's name, as the comparison names a channel's (none for an internal channel). */
+const customer = (slug) => (slug ? orgName(slug) : 'no customer');
+/** A share, as a whole percent. */
+const asShare = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '–');
+
+/**
+ * The quiet experiment against its past (`x.past`, src/cogs/report.js `quietPastOf`): per
+ * stratum (all of the arms' channels, while quiet, while awake), each arm's cost and turns per
+ * channel and day and its cost per reply in the window so far, what they were in the days before
+ * and how they changed, with intervals; the quiet arm's change over the baseline's (the
+ * difference in differences), and the same without each arm's largest channel. Then how much of
+ * each arm's cost while quiet its largest channel and customer carried, and what the past lacks.
+ */
+function pastArms(x) {
+  const p = x.past;
+  if (!p) return '';
+  const label = (id) => x.arms.find((a) => a.id === id)?.label || id;
+  const other = Object.keys(p.strata.all.arms).find((id) => id !== x.default);
+  const perDay = (v) => (Number.isFinite(v) ? v.toFixed(v >= 10 ? 1 : 2) : '–');
+  // The window's, what it was before, and the change.
+  const cell = (now, was, c) => `<td class="n">${now}<div class="sub">was ${esc(was)}</div><div class="sub">${c ? `${pctChange(c.change)}${c.lo === null ? '' : ` (${pctChange(c.lo)} to ${pctChange(c.hi)})`}` : '–'}</div></td>`;
+  const body = PAST_STRATA.map(([id, name, title]) => {
+    const s = p.strata[id];
+    if (!s) return '';
+    const arms = Object.entries(s.arms).map(([arm, a]) => `<tr><td>${esc(label(arm))}</td>
+        <td class="n">${num(a.channels)}</td>
+        ${cell(usd(a.window.usdPerChannelDay), usd(a.past.usdPerChannelDay), a.change.usd)}
+        ${cell(perDay(a.window.turnsPerChannelDay), perDay(a.past.turnsPerChannelDay), a.change.turns)}
+        ${cell(usd(a.window.perReply), usd(a.past.perReply), a.change.perReply)}</tr>`).join('');
+    const left = Object.entries(s.left || {}).filter(([, l]) => l)
+      .map(([arm, l]) => `${label(arm)}: ${customer(l.org)}, ${asShare(l.share)}`).join('; ');
+    return `<tr class="stratum"><th colspan="5" title="${esc(title)}">${esc(name)}</th></tr>${arms}
+      <tr class="did"><td>The difference<div class="sub">${esc(label(other))}: its change over the baseline's</div></td><td></td>
+        ${changeCell(s.did.usd, { judged: true })}${changeCell(s.did.turns)}${changeCell(s.did.perReply, { judged: true })}</tr>
+      <tr class="did"><td>Without each arm's largest channel<div class="sub">${esc(left || 'none')}</div></td><td></td>
+        ${changeCell(s.without.usd, { judged: true })}${changeCell(s.without.turns)}${changeCell(s.without.perReply, { judged: true })}</tr>`;
+  }).join('');
+  // Who carried each arm's cost while quiet, before and in the window.
+  const quiet = p.strata.quiet;
+  const carried = (q) => (q ? `${asShare(q.share)}<div class="sub">${esc(customer(q.org))}</div>` : '–');
+  const carriers = quiet ? Object.entries(quiet.arms).map(([arm, a]) => `<tr><td>${esc(label(arm))}</td>
+      <td class="n">${usd(a.past.usd)}</td><td class="n">${carried(a.past.largest)}</td><td class="n">${carried(a.past.largestOrg)}</td>
+      <td class="n">${usd(a.window.usd)}</td><td class="n">${carried(a.window.largest)}</td><td class="n">${carried(a.window.largestOrg)}</td></tr>`).join('') : '';
+  const md = (t) => esc(String(t || '').slice(5, 10));
+  const built = p.at ? ` Built ${esc(p.at.slice(0, 16).replace('T', ' '))} UTC.` : '';
+  const failed = p.failed ? ` ${num(p.failed)} of ${num(p.teams)} teams' transcripts could not be read: their channels are short.` : '';
+  return `<h3>Against their own past <span class="sub">the window so far (${md(p.window.from)} – ${md(p.window.until)}), the same channels the ${num(p.past.days)} days before</span></h3>
+    <div class="scroll"><table class="past">
+      <thead><tr><th>Arm</th><th class="n" title="The arm's channels with a turn or a reply, before or in the window: the same channels in both">Channels</th><th class="n" title="What the agents' model cost a channel a day in the window so far (pi's catalog prices), what it did before, and the change, with its 95% interval">Cost a channel a day</th><th class="n" title="What the agents were told a channel a day: their turns, from their transcripts">Turns a channel a day</th><th class="n" title="The cost per reply: a draft a person sent, or a post of the agent's own, by when it was started">Per reply</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
+    <p class="hint">Each arm against its own channels' past, then the one's change over the other's: the arms' channels differed before the experiment did anything, and a few carry most of the cost. The intervals count each channel once, both periods together.</p>
+    ${carriers ? `<h3>Who carried the cost while quiet <span class="sub">the largest channel and customer of each arm</span></h3><div class="scroll"><table class="past">
+      <thead><tr><th>Arm</th><th class="n" title="What the arm's agents cost while their channel was quiet, before the window">Before</th><th class="n" title="The share of it the arm's largest channel carried, and its customer">Largest channel</th><th class="n" title="The share of it the arm's largest customer carried">Largest customer</th><th class="n" title="What the arm's agents cost while their channel was quiet, in the window so far">In the window</th><th class="n">Largest channel</th><th class="n">Largest customer</th></tr></thead>
+      <tbody>${carriers}</tbody></table></div>` : ''}
+    <p class="hint">Turns and cost are the agents' transcripts' (the agents' memory), not the turns counted above; quiet is to the hour, from the messages and app posts of the people who use the inbox now, in both periods alike. The days before have no turns let pass, no counts of what the agents did and no thread states: those are the window's only.${built}${failed}</p>`;
 }
 
 /** The top of a chart's scale: 1, 2, 2.5 or 5 times a power of ten, at or above `v`. */

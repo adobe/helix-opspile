@@ -3513,6 +3513,40 @@ wrap-ups, 48% of the assignments, 26% of the new messages) and 29% of their mode
 channels quiet this way at the time. A reply sent from the inbox wakes its channel, so what the
 experiment asks is whether those turns make the replies after it wakes better or sooner.
 
+**How the quiet experiment is judged.** Its arms are by channel, and a few channels carry most of
+the agents' cost, so the split by hash leaves arms that differ before the experiment does anything:
+at its start the `quiet` arm had more of the channels quiet then, and twice the baseline's cost in
+them in the two weeks before; one customer had much of the first day's turns let pass. A plain
+arm-against-arm cost per reply would mostly say where those channels fell. (The hash is not at
+fault: over many salts the split of the same channels is as even as chance gives, and of random
+ids exactly half; this salt's draw is a few standard deviations off, which happens.) So each arm is
+set against its own channels' two weeks before the window (`src/quietpast.js`; a channel's arm is a
+function of its id, so it has one for the past too), and the effect is the `quiet` arm's change
+over the baseline's, a difference in differences taken as a ratio of ratios (`quietPastOf` in
+`src/cogs/report.js`): of the cost and the turns per channel and day, and of the cost per reply.
+Each comes with its 95% interval by the delta method with every channel a cluster (`logRatio`:
+a channel's window and past together, so a channel that carries much carries its weight in the
+interval), and again without each arm's largest channel by its cost. All of it three ways: over
+all of the arms' channels, while the channel was quiet (where the arms differ), and while it was
+awake (where they work alike, and the `quiet` arm's agents catch up on what they let pass), so
+that the quiet channels' effect is not diluted by the others. And how much of each arm's cost
+while quiet its largest channel and its largest customer carried, before and in the window, so
+that the card shows when one channel decides the result.
+
+No record but the agents' transcripts has what a channel's agents cost (COGS has customers and
+teams; `quiet_turns` has no channel, and none before the window), so the comparison reads them
+from the agents' memory (`src/agent/memorydb.js`, `entries`, deduplicated), as each team's user:
+per channel, customer, team and hour, the turns (what the agents were told) and what their model
+cost (pi's catalog prices). The replies come from `draft_events`, by their thread's channel, a
+draft by when it was started. Whether a channel was quiet is read from the record for both
+periods alike, to the hour: no message, nor app post, of someone who uses the inbox in the seven
+days to that hour (migration 0133's backfill, with who uses the inbox now, not then). The five-minute
+cron builds it once an hour while the window is open, between the twenty-minute runs, and once
+more an hour after it closed, into `snapshots/quiet-past.json` in `CHANNELS`; the dashboard only
+reads it. The two weeks before have no turns let pass, no counts of what the agents did
+(`agent_actions` began the day before the window) and no thread states (`experiment_states`): the card
+says so, and compares those for the window only.
+
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
 a root folded into a group pokes the group's agent, not one of its own); it reads the
@@ -4971,7 +5005,10 @@ those wait on the team. The quiet experiment
 the same, a draft, an action and a thread by its thread's channel's arm (the thread's row,
 `threads.channel_id`; a knowledge-base agent is in no arm of it), with the turns each arm took,
 those in quiet channels, those it let pass (by kind) and what the model cost after the turns
-taken in quiet channels (`turns`, from `quiet_turns`, `experimentTurns`).
+taken in quiet channels (`turns`, from `quiet_turns`, `experimentTurns`), and each arm against its
+own channels' past (`past`, `quietPastOf`, from the cron's comparison in R2; "How the quiet
+experiment is judged", above), of the customers and teams selected, the window so far whatever the
+period.
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;

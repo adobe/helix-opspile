@@ -317,6 +317,10 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
 /* An experiment's arms: cheaper than the baseline green, dearer red. */
 .spectrum .experiment .better { color: var(--spectrum-positive-visual-color); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .experiment .worse { color: var(--spectrum-negative-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+/* The quiet experiment against its past: a heading row per kind of channel, and under its arms
+   the one's change over the other's, a layer below them. */
+.spectrum .experiment .past tr.stratum th { padding-top: var(--spectrum-spacing-300); color: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-100); }
+.spectrum .experiment .past tr.did td { background: var(--spectrum-background-layer-1-color); }
 
 /* ---- the chart --------------------------------------------------------------------------- */
 
