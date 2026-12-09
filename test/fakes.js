@@ -50,7 +50,6 @@ export function fakeCtx() {
   };
 }
 
-/** Runs fn with console.log/warn/error silenced. */
 /**
  * Someone who uses the inbox posted in `channels` just now (`inbox_posts`, src/quiet.js), on the
  * `db` of test/d1.js: their thread agents take their turns in either arm of the quiet experiment
@@ -66,6 +65,7 @@ export function awakeChannels(db, channels, at = new Date().toISOString()) {
   return db;
 }
 
+/** Runs fn with console.log/warn/error silenced. */
 export async function quiet(fn) {
   const { log, warn, error } = console;
   console.log = () => {};
