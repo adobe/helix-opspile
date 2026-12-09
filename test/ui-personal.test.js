@@ -80,6 +80,7 @@ const inbox = () => [
 let state;
 let views;
 let page;
+let switcher;
 let bar;
 
 /**
@@ -95,8 +96,14 @@ function load() {
     viewerId: () => ME,
     youCount: (t) => page.youCount(t),
   });
+  switcher = piece('const SHOWS = [', '/**\n * What waits for you in a view', 'SHOWS, viewSwitch', {
+    state,
+    esc,
+    personal: views.personal,
+    viewBadge: () => '',
+  });
   const activityOf = (t) => String(t.last_at || t.any_at || '');
-  page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks, showPicker', {
+  page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
     state,
     esc,
     notButton: views.notButton,
@@ -891,15 +898,17 @@ describe('the simple personal view', () => {
       assert.deepEqual(outline(), ['# globex', 'g2']);
     });
 
-    it('is picked beside All recent, the one on screen checked', () => {
-      const checked = () => [...page.showPicker().matchAll(/aria-checked="true" tabindex="0" data-foryou="(\d)"/g)].map((m) => m[1]);
-      assert.match(page.showPicker(), /^<span class="order show" role="radiogroup" aria-label="Show">.*For you.*All recent.*<\/span>$/);
-      assert.deepEqual(checked(), ['0']);
+    it('is picked in the Personal segment, which shows the pick and opens a menu', () => {
+      const seg = () => switcher.viewSwitch().match(/<button[^>]*data-view=""[^>]*>.*?<\/button>/)[0];
+      assert.doesNotMatch(switcher.viewSwitch(), /data-foryou/);
+      assert.match(seg(), /aria-label="Personal: All recent".*<span class="vn">All recent<\/span><svg[^>]*aria-hidden="true"/);
+      assert.match(seg(), /aria-haspopup="menu"/);
       state.mentions = true;
-      assert.deepEqual(checked(), ['1']);
-      assert.match(page.simpleCustomers(), /<h3>Customers<\/h3>/);
+      assert.match(seg(), /aria-label="Personal: For you".*<span class="vn">For you<\/span>/);
+      assert.deepEqual(switcher.SHOWS.map((s) => s[1]), ['For you', 'All recent']);
       state.sort = 'team';
-      assert.equal(page.showPicker(), '');
+      assert.match(seg(), /<span class="vn">Personal<\/span>/);
+      assert.doesNotMatch(seg(), /aria-haspopup/);
     });
 
     it('filters nothing in a team\'s view', () => {

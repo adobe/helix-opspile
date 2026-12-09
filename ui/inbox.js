@@ -1815,12 +1815,6 @@ const youTitle = (n, t = null) => {
   return `Waits for you: ${n} unread ${n === 1 ? 'message' : 'messages'} for you, mentions and replies (a person's or a bot's) in threads you are in`;
 };
 const youBadge = (n) => (n ? `<b class="men" title="${esc(youTitle(n))}">${n > 99 ? '99+' : n}</b>` : '');
-/** The personal view's picker (see mentionsOn): For you, or All recent; left of unread only. */
-const SHOWS = [
-  [true, 'For you', 'Mentions of you, replies in your threads, and questions for you'],
-  [false, 'All recent', 'Every thread of your personal view, latest activity first'],
-];
-const showPicker = () => (personal() ? `<span class="order show" role="radiogroup" aria-label="Show">${SHOWS.map(([you, name, hint]) => { const on = Boolean(state.mentions) === you; return `<button role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-foryou="${you ? 1 : 0}" title="${hint}"><span class="vn">${name}</span></button>`; }).join('')}</span>` : '');
 /**
  * What the red badge counts of a thread you have not read, as Slack's does: the messages that
  * mention you, and in a thread you posted or were mentioned in, the others' since
@@ -2886,7 +2880,7 @@ function searchRows(box) {
   // And the knowledge bases' entries (kbSection), above them.
   if (!loading && kb.length) said += `, ${kb.length} ${kb.length === 1 ? 'entry' : 'entries'}`;
   // The view switch stays: a search is of the view on screen, a team's or the personal one.
-  const ctl = `<span class="lead">${filt}${showPicker()}<span class="found" aria-live="polite">${esc(said)}</span><button class="clearq" data-clearq title="Clear search (Esc)">Clear</button></span><span class="sort">${viewSwitch()}</span>`;
+  const ctl = `<span class="lead">${filt}<span class="found" aria-live="polite">${esc(said)}</span><button class="clearq" data-clearq title="Clear search (Esc)">Clear</button></span><span class="sort">${viewSwitch()}</span>`;
   const head = box.querySelector('.ctl');
   if (head.__html !== ctl) { head.innerHTML = ctl; head.__html = ctl; }
   const list = box.querySelector('.rows');
@@ -3371,6 +3365,12 @@ function noteSeen() {
 }
 let seenFrame = 0;
 const seenSoon = () => { if (!seenFrame) seenFrame = requestAnimationFrame(() => { seenFrame = 0; noteSeen(); }); };
+/** The personal view's pick (see mentionsOn): For you, or All recent; chosen in a menu on its segment. */
+const SHOWS = [
+  [true, 'For you', 'Mentions of you, replies in your threads, and questions for you'],
+  [false, 'All recent', 'Every thread of your personal view, latest activity first'],
+];
+const SHOW_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>';
 /** The personal view (the default), then each of the viewer's teams: one switch, the active one highlighted. */
 function viewSwitch() {
   const mine = personal();
@@ -3379,7 +3379,13 @@ function viewSwitch() {
   }, ...(state.teams || []).map((t) => ({
     slug: t.slug, name: t.name, on: !mine && t.slug === state.team,
   }))];
-  return `<span class="order" role="radiogroup" aria-label="Inbox">${views.map((v) => `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`).join('')}</span>`;
+  // The Personal segment, while on, shows the pick and opens its menu (openShowMenu).
+  const seg = (v) => {
+    if (v.slug || !v.on) return `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`;
+    const pick = SHOWS.find(([you]) => you === Boolean(state.mentions))[1];
+    return `<button role="radio" aria-checked="true" aria-haspopup="menu" aria-expanded="false" aria-label="Personal: ${pick}" data-view=""><span class="vn">${pick}</span>${SHOW_CHEVRON}</button>`;
+  };
+  return `<span class="order" role="radiogroup" aria-label="Inbox">${views.map(seg).join('')}</span>`;
 }
 /**
  * What waits for you in a view, its red number in the switch (not on the view on screen: its
@@ -3670,7 +3676,7 @@ function threadRows() {
   const bell = state.as ? '' : `<button class="bell" data-bell aria-pressed="${rung}" title="${rung ? 'Stop notifications for this view' : 'Notify me of new messages in this view'}" aria-label="Notifications for this view">${BELL}</button>`;
   // Start a thread (not while viewing as someone: that is read-only).
   const post = state.as ? '' : `<button class="newpost" data-compose aria-pressed="${Boolean(state.compose)}" title="Start a new thread" aria-label="Start a new thread">${COMPOSE}</button>`;
-  const count = `<span class="lead">${filt}${showPicker()}${unread}${bell}${post}</span><span class="sort">${sorter}</span>`;
+  const count = `<span class="lead">${filt}${unread}${bell}${post}</span><span class="sort">${sorter}</span>`;
   const head = box.querySelector('.ctl');
   if (head.__html !== count) { head.innerHTML = count; head.__html = count; showView(head); }
   // Patch the list instead of rebuilding it: unchanged rows keep their DOM (and images),
@@ -12239,11 +12245,61 @@ const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {
 function pickShow(you) {
   try { localStorage.setItem(PERSONAL_SHOW_KEY, you ? 'you' : 'recent'); } catch { /* storage is off */ }
   if (you === Boolean(state.mentions)) return;
-  const focused = document.activeElement?.closest?.('[data-foryou]');
   state.mentions = you;
   render();
   toUrl();
-  if (focused) document.querySelector(`#threads [data-foryou="${you ? 1 : 0}"]`)?.focus();
+}
+/** The menu under the Personal segment, while the personal view is on: For you, All recent. */
+const showMenu = { el: null, seg: null };
+function closeShowMenu(back) {
+  const { el, seg } = showMenu;
+  if (!el || el.hidden) return;
+  el.hidden = true;
+  document.removeEventListener('pointerdown', showMenu.away, true);
+  seg?.setAttribute('aria-expanded', 'false');
+  if (back) (document.querySelector('#threads [data-view=""]') || seg)?.focus();
+}
+function openShowMenu(seg) {
+  if (!showMenu.el) {
+    const el = document.createElement('div');
+    el.className = 'linkpick s2-float';
+    el.setAttribute('role', 'menu');
+    el.setAttribute('aria-label', 'Personal view shows');
+    el.hidden = true;
+    el.addEventListener('click', (e) => {
+      const item = e.target.closest('[data-show]');
+      if (!item) return;
+      closeShowMenu(true);
+      pickShow(item.dataset.show === '1');
+      document.querySelector('#threads [data-view=""]')?.focus();
+    });
+    el.addEventListener('keydown', (e) => {
+      const items = [...el.querySelectorAll('[role="menuitemradio"]')];
+      const at = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') closeShowMenu(true);
+      else if (e.key === 'ArrowDown') items[(at + 1) % items.length].focus();
+      else if (e.key === 'ArrowUp') items[(at - 1 + items.length) % items.length].focus();
+      else if (e.key === 'Tab') closeShowMenu(false);
+      else if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.key === 'Tab') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === ' ') document.activeElement?.click();
+    });
+    showMenu.away = (e) => { if (!showMenu.el.contains(e.target) && !showMenu.seg?.contains(e.target)) closeShowMenu(false); };
+    document.body.append(el);
+    showMenu.el = el;
+  }
+  const { el } = showMenu;
+  showMenu.seg = seg;
+  el.innerHTML = SHOWS.map(([you, name, hint]) => `<button type="button" role="menuitemradio" aria-checked="${Boolean(state.mentions) === you}" data-show="${you ? 1 : 0}" title="${hint}">${name}</button>`).join('');
+  el.hidden = false;
+  seg.setAttribute('aria-expanded', 'true');
+  const r = seg.getBoundingClientRect();
+  el.style.top = `${r.bottom + 6}px`;
+  el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8))}px`;
+  document.addEventListener('pointerdown', showMenu.away, true);
+  (el.querySelector('[aria-checked="true"]') || el.firstChild).focus();
 }
 const storedFilters = () => {
   try { return JSON.parse(sessionStorage.getItem(VIEW_FILTERS_KEY) || '{}') || {}; } catch { return {}; }
@@ -13399,14 +13455,6 @@ async function start() {
   $('threads').addEventListener('click', (e) => { if (e.target.closest('[data-older]')) loadOlder(); });
   $('threads').addEventListener('scroll', seenSoon, { passive: true });
   window.addEventListener('resize', seenSoon, { passive: true });
-  $('threads').addEventListener('keydown', (e) => {
-    const show = e.target.closest?.('[data-foryou]');
-    if (!show || e.altKey || e.ctrlKey || e.metaKey || e.isComposing
-      || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    pickShow(show.dataset.foryou !== '1');
-  });
   $('threads').onclick = (e) => {
     if (e.target.closest('[data-filters]')) { setFiltering(!state.filtering); return; }
     // The admin team's red number, on its view: its open requests, whatever the filters were.
@@ -13414,6 +13462,10 @@ async function start() {
     const view = e.target.closest('[data-view]');
     // A click on the view already shown sorts it afresh, without the threads unread only kept.
     if (view) {
+      if (!view.dataset.view && view.getAttribute('aria-checked') === 'true') {
+        if (showMenu.el && !showMenu.el.hidden) closeShowMenu(true); else openShowMenu(view);
+        return;
+      }
       if (view.getAttribute('aria-checked') === 'true') state.list.key = null;
       switchView(view.dataset.view || null, { allKinds: endTeam(view) });
       return;

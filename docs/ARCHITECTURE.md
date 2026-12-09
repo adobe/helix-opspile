@@ -1872,7 +1872,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
-  Besides its cards it has one picker, **For you** or **All recent** (beside unread only;
+  Besides its cards it has one choice, **For you** or **All recent**, in a dropdown on the Personal
+  segment of the view switch (a click on it while the personal view is on opens it;
   `mentions=1` in the URL is For you, ⌘⇧M switches). All recent is the list above. For you keeps
   what is for you: the threads that mention you, read or not (`mentioned`, all the thread's
   mentions, has you), and every thread the red badge counts (the replies for you in threads you

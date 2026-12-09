@@ -159,9 +159,6 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
   #threads .count .order { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   #threads .count .order::-webkit-scrollbar { display: none; }
   #threads .count .order button { flex: none; max-width: none; }
-  #threads .count .ctl { flex-wrap: wrap; }
-  #threads .count .lead:has(.order.show) { display: contents; }
-  #threads .count .order.show { order: -1; flex: 1 1 100%; margin: 0 0 var(--spectrum-spacing-75); }
 }
 /* The two sides share what the search box leaves equally, so it stays centred. */
 @container (min-width: 560px) {
@@ -169,7 +166,6 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
   #threads .count .lead { order: 0; flex: 1 1 0; min-width: max-content; }
   #threads .count > .find { order: 1; flex: 2 1 0; min-width: calc(var(--spectrum-spacing-100) * 30); max-width: calc(var(--spectrum-spacing-100) * 55); }
   #threads .count .sort { order: 2; flex: 1 1 0; min-width: max-content; justify-content: flex-end; }
-  #threads .count .order.show { flex: none; margin: 0 var(--spectrum-spacing-100); }
 }
 .find { display: flex; align-items: center; cursor: text;
  }
@@ -913,6 +909,8 @@ main.side-sliding #side { transform: translateX(calc((1 - var(--side-open)) * 10
 .linkpick { position: fixed; z-index: 21; display: flex; flex-direction: column; min-width: calc(var(--spectrum-spacing-100) * 21); padding: var(--spectrum-spacing-75);
   background: var(--card); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-700); box-shadow: 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-400) var(--spectrum-transparent-black-400); }
 .linkpick[hidden] { display: none; }
+.linkpick [aria-checked="true"] { font-weight: var(--spectrum-bold-font-weight); }
+#threads .count .order .chev { flex: none; width: var(--spectrum-workflow-icon-size-50); height: var(--spectrum-workflow-icon-size-50); }
 .linkpick :is(a, button) { color: var(--ink); text-decoration: none; font-size: var(--spectrum-font-size-75); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-400); }
 .linkpick :is(a, button):hover, .linkpick :is(a, button):focus-visible { background: var(--sel); outline: none; }
 /* A message's menu (its ⋮): its items are buttons, which copy. */
