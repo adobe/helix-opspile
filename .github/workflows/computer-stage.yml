@@ -37,6 +37,7 @@ on:
       - 'src/accounts.js'
       - 'src/adaptivecard.js'
       - 'src/address.js'
+      - 'src/adminbot.js'
       - 'src/agentactions.js'
       - 'src/agentlabels.js'
       - 'src/alertbots.js'

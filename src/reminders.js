@@ -28,6 +28,12 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Mentions of a post looked at, at most. */
 const MAX_PEOPLE = 20;
 
+/** Whether `text` has an `@Name` of `name`, as src/post.js `splitMentions` finds one. */
+const namedIn = (text, name) => new RegExp(
+  `@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`,
+  'u',
+).test(text);
+
 /** "3 weeks", "10 days", "2 months": how long ago a post was, roughly. */
 export function roughlyAgo(days) {
   if (days < 21) {
@@ -65,10 +71,11 @@ export function messageLink(t, id, domain = null) {
 
 /**
  * What a post `request` of `me` (`{ thread | channel, root?, mentions }`, as POST /api/post
- * takes it), answered by `answer` (`{ id, thread? }`), says of whom it mentions: `{ reminders,
- * permalink }`, `reminders` being `[{ id, name, why, said, days, odds }]` for those who may
- * never see it (`why`: `quiet` or `unlikely`; `said` in words; `days` since their last post,
- * null for never) and `permalink` the post's link on its platform. Nothing without mentions.
+ * takes it), answered by `answer` (`{ id, thread?, text? }`, `text` as sent), says of whom it
+ * mentions: `{ reminders, permalink }`, `reminders` being `[{ id, name, why, said, days, odds }]`
+ * for those who may never see it (`why`: `quiet` or `unlikely`; `said` in words; `days` since
+ * their last post, null for never) and `permalink` the post's link on its platform. Nothing
+ * without mentions.
  */
 export async function mentionReminders(env, me, request, answer, { now = Date.now() } = {}) {
   const ids = [...new Set((Array.isArray(request?.mentions) ? request.mentions : [])
@@ -87,7 +94,11 @@ export async function mentionReminders(env, me, request, answer, { now = Date.no
     WHERE i.source = ? AND i.tenant = ? AND i.user_id IN (SELECT value FROM json_each(?))
       AND p.staff = 1 AND i.person <> ?`)
     .bind(t.source, t.tenant, JSON.stringify(ids), me.id).all();
-  const byPerson = new Map((accounts || []).map((a) => [a.person, a]));
+  // A mention that went as text (on Teams, someone not in its team, as their mail address:
+  // src/post.js `mailOutside`) mentions nobody: nobody to remind of it.
+  const written = typeof answer.text === 'string' ? answer.text : null;
+  const byPerson = new Map((accounts || [])
+    .filter((a) => written === null || namedIn(written, a.name)).map((a) => [a.person, a]));
   const people = [...byPerson.keys()];
   if (!people.length) {
     return { reminders: [] };

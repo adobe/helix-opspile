@@ -10148,7 +10148,7 @@ function renderMentions(key) {
   if (!mention.list.length) { closeMentions(); return; }
   ul.setAttribute('aria-label', mention.kind === 'emoji' ? 'Emoji' : 'People to mention');
   ul.innerHTML = mention.list.map((p, i) => `<li role="option" id="mention-${i}" class="${i === mention.i ? 'on' : ''}" aria-selected="${i === mention.i}" data-i="${i}">
-    ${p.emoji ? emojiOption(p) : `${avatar(p.name, p.avatar)}<span>${esc(p.name)}</span>${p.kind === 'bot' ? '<span class="hint">bot</span>' : p.here ? '<span class="hint">in thread</span>' : p.member ? '<span class="hint">in channel</span>' : p.outside ? '<span class="hint" title="Not a member of this Teams team: the mention will not reach them until someone adds them">not in team</span>' : p.expert ? '<span class="hint" title="Has written about this topic">Adobe, related</span>' : p.staff ? '<span class="hint">Adobe</span>' : ''}`}</li>`).join('');
+    ${p.emoji ? emojiOption(p) : `${avatar(p.name, p.avatar)}<span>${esc(p.name)}</span>${p.kind === 'bot' ? '<span class="hint">bot</span>' : p.here ? '<span class="hint">in thread</span>' : p.member ? '<span class="hint">in channel</span>' : p.outside ? '<span class="hint" title="Not a member of this Teams team: the mention would not reach them, so it goes as their email address">not in team</span>' : p.expert ? '<span class="hint" title="Has written about this topic">Adobe, related</span>' : p.staff ? '<span class="hint">Adobe</span>' : ''}`}</li>`).join('');
   ul.hidden = false;
   box.setAttribute('aria-expanded', 'true');
   box.setAttribute('aria-activedescendant', `mention-${mention.i}`);
@@ -10268,17 +10268,25 @@ function invitedSaying(data) {
 
 /**
  * What a Teams post's answer says about the people it mentioned who are not in the Teams team
- * (`outside`, src/post.js `mentionedOutside`), with what to ask admin-bot, or ''.
+ * (`outside`, src/post.js `mentionedOutside`): those whose mention went as their mail address
+ * (`asEmail`, src/post.js `mailOutside`) and those it does not reach, with what to ask
+ * admin-bot, or ''.
  */
 function outsideSaying(outside) {
   if (!outside?.length) return '';
-  const names = outside.map((p) => p.name || 'someone').join(', ');
-  const are = outside.length > 1 ? 'are' : 'is';
+  const names = (list) => list.map((p) => p.name || 'someone').join(', ');
+  const are = (list) => (list.length > 1 ? 'are' : 'is');
+  const mailed = outside.filter((p) => p.asEmail);
+  const missed = outside.filter((p) => !p.asEmail);
   const mails = outside.map((p) => p.email).filter(Boolean);
   const ask = mails.length === outside.length
     ? `@admin-bot add ${mails.join(' ')}`
     : '@admin-bot add with their email address';
-  return `${names} ${are} not in this Teams team, so the mention does not reach them. To add them, ask ${ask}.`;
+  return [
+    mailed.length ? `${names(mailed)} ${are(mailed)} not in this Teams team, so the message has ${mailed.length > 1 ? 'their email addresses' : 'their email address'} instead of a mention.` : '',
+    missed.length ? `${names(missed)} ${are(missed)} not in this Teams team, so the mention does not reach them.` : '',
+    `To add them, ask ${ask}.`,
+  ].filter(Boolean).join(' ');
 }
 
 /** Whether a post's answer says someone mentioned will not see it: worth more than a moment. */
