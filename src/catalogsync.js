@@ -23,6 +23,8 @@ const BLOBS = 50;
  * compiled from (`knowledge_bases.catalog_commit`): a revert, a push from outside, a write whose
  * compile failed. Writes compile their own (src/agent/kbwrite.js). A knowledge base without
  * products/ leaves the team no catalog rows; one whose listing was cut short is left as it is.
+ * A knowledge base of a team that is gone (deleted, or merged into another, src/teammerge.js) is
+ * no team's catalog.
  */
 export async function syncCatalogs(env, { parallel = 4 } = {}) {
   if (!env.ARTIFACTS || !env.DB) {
@@ -32,7 +34,8 @@ export async function syncCatalogs(env, { parallel = 4 } = {}) {
       (SELECT COUNT(*) FROM tech_stack s WHERE s.team = k.slug AND s.path IS NOT NULL)
       + (SELECT COUNT(*) FROM tech_moves m WHERE m.team = k.slug)
       + (SELECT COUNT(*) FROM areas a WHERE a.team = k.slug) AS kept
-    FROM knowledge_bases k WHERE k.kind = 'team'`).all();
+    FROM knowledge_bases k WHERE k.kind = 'team'
+      AND k.slug IN (SELECT slug FROM teams)`).all();
   const out = { compiled: [], failed: 0 };
   // A directory's files, or none when it is not there; null when the listing was cut short.
   const listed = async (kb, dir) => {

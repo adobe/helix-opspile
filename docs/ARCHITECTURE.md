@@ -894,6 +894,24 @@ channels as any rule change does (`POST /api/admin/team-wizard`, `dryRun` for th
 group that is no team is dismissed (`team_prefix_dismissals`, migration 0088), with its channel
 count, and suggested again once more channels start with it.
 
+**Merging teams** (`src/teammerge.js`): the admin team folds one team into another from the Merge
+card at the foot of its Manage section (`POST /api/admin/team-merge`, tried first with `dryRun`,
+which the card shows once a team is picked). The merge is a rule change: every rule that files a
+channel under the team or shares one with it (targets `team` and `follow`) names the other team
+now, so its channels are re-filed as below, and so is a channel the rules file under a third team
+already whose threads have not moved yet. A channel something else would still file under the
+merged team (a rule that names the team from the match, `$1`) or that has no `channels` row is
+refused (409, `left`), as deleting a team with threads is. Its members join the other team,
+managers as managers (everyone, where that one is self-managed), and so do its shares by hand, the
+technologies and areas it follows, its agents' MCP servers, secrets, repositories and extraction
+rules, its requests and the agents' questions (one of the same name there stays the other's, and
+goes with the merged team). What its thread agents had switched on goes: the other team keeps its
+own. Its knowledge base's entries the other's has not are copied over as the person merging, and its
+`systemprompt.md` where the other has none (`mergeKnowledge`, as for orgs); its catalog and areas
+are then the other's, compiled from those files, and its own rows of them go. Its team row goes in
+the same batch, and its knowledge base stays in Artifacts, with what was not copied, no team's
+catalog any more (`syncCatalogs` compiles the teams that exist). A merge cannot be undone.
+
 Every rule change applies at once (the page names the channels it
 moved; the API still answers `dryRun` with what a change would move), and the page sends its
 changes one after the other, so many can be made in a row. Applied, each moved channel is **re-filed** by a `refile` job on the

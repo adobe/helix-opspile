@@ -28,6 +28,7 @@ import { AGENT_TOOLS, setToolSwitch } from './agent/agenttools.js';
 import { GLOBAL_SERVERS, setGlobalSwitch } from './agent/globals.js';
 import { isStaffDomain, loadRules, toChannel } from './lookup.js';
 import { enqueueMoves, plan } from './refile.js';
+import { mergeTeams } from './teammerge.js';
 import {
   ADMIN_TEAM, isAdmin, managedTeams, managesTeam,
 } from './roles.js';
@@ -2519,6 +2520,8 @@ async function adminRoute(request, env, url, me) {
     case 'DELETE org-partner-requests': return closePartnerRequest(env, me, body, 'withdrawn');
     case 'POST org-partner-requests/decline': return closePartnerRequest(env, me, body, 'declined');
     case 'POST org-merge': return mergeOrgs(env, me, body, { applyRules });
+    case 'POST team-merge': return body.dryRun ? mergeTeams(env, me, body, { applyRules })
+      : withAccessSync(env, 'teams merged', mergeTeams(env, me, body, { applyRules }));
     case 'DELETE org-merge': return unmergeOrg(env, me, body, { applyRules });
     case 'POST org-merge-requests': return requestMerge(env, me, body);
     case 'DELETE org-merge-requests': return closeMergeRequest(env, me, body, 'withdrawn');

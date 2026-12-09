@@ -343,6 +343,21 @@ the same batch, so there is never a chain to follow. Undoing it deletes the row 
 its `orgs` row back, kept on the merge's); its channels move back the same way. What moved with it
 (servers, secrets, follows, knowledge-base entries) stays.
 
+**Merged team.** a team ⇄ gone, its channels and people the other team's (`src/teammerge.js`). Not
+stored as a state: the merged team's row is deleted, and its rules name the other team. The merge is
+a rule change (`applyRules`, `only` the channels with threads of the merged team, wherever the
+rules file them): planned with the rewritten rules, refused when a channel of its threads would stay
+under it (`left`), then one batch (the rules rewritten, its members, shares, follows and setup
+moved, its own switches and catalog rows deleted, its row deleted), then the moves queued, so a
+failure before the batch changes nothing and one after it leaves the moves to the queue (the next
+rule change plans them again, `FixReplan` in [Refile.tla](models/Refile.tla)). Until a channel's
+job has run, its threads are filed under a team that is gone. The knowledge base is copied after
+the batch, `MAX_CHANGES` a commit: one that fails leaves the merge done and says what was not
+copied. Every statement of the batch holds only while the team it goes into still has its row, and
+the merged team's row is looked up after it: a merge into a team that another merge took away
+first changes nothing and answers 409, so no one is moved into a team that is gone
+([TeamMerge.tla](models/TeamMerge.tla), `FixHolds`). No undo.
+
 **Duplicate pair.** unasked → Clef's verdict → stale → asked again; and dismissed ⇄ not
 (`org_pairs`, src/orgmerge.js). A verdict is kept with the `fingerprint` of what Clef was shown
 (both orgs' names, channels, domains and the signals): while it holds, Clef is not asked again; once
