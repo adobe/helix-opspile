@@ -1,0 +1,166 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { inbox } from '../src/api.js';
+import {
+  PERSONAL_CHANNEL_DAYS, inPersonalInbox, inPersonalView, mayPost, mayWork,
+} from '../src/shares.js';
+import { setMark } from '../src/standing.js';
+import { indexMessage, recordMentions } from '../src/threads.js';
+import { d1 } from './d1.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const ago = (days) => new Date(Date.now() - days * DAY).toISOString();
+const ME = {
+  id: 2, email: 'dana@staff.example', name: 'Dana', teams: [],
+};
+
+// Channels of made-up customers: C-OLD last had Dana 120 days ago, C-NEW 10 days ago.
+let n = 0;
+const say = (DB, {
+  thread, channelId, org = 'acme', person = null, at,
+}) => {
+  n += 1;
+  return indexMessage(DB, {
+    source: 'slack',
+    tenant: 'E1',
+    channelId,
+    org,
+    team: 'helix',
+    kind: 'channel',
+    counted: true,
+    staff: Boolean(person),
+    person,
+    rootId: thread,
+    id: `${thread}.${n}`,
+    thread,
+    at,
+    title: thread,
+    path: `${thread}/`,
+  }).then(() => `slack:E1:${channelId}:${thread}.${n}`);
+};
+const fresh = () => d1({
+  teams: [{ slug: 'helix', name: 'Helix' }],
+  people: [{ id: 1, name: 'Sam' }, { id: 2, name: 'Dana', staff: 1 }],
+});
+const listed = async (DB) => (await inbox({ DB }, ME, null, { personal: true })).threads
+  .map((t) => t.thread).sort();
+
+/** Dana last posted in `old` long ago, in `fresh` lately; Sam's threads fill both. */
+async function seed(DB) {
+  await say(DB, {
+    thread: 'old-drive-by', channelId: 'C-OLD', person: 2, at: ago(120),
+  });
+  await say(DB, {
+    thread: 'old-sam', channelId: 'C-OLD', person: 1, at: ago(5),
+  });
+  await say(DB, {
+    thread: 'new-dana', channelId: 'C-NEW', person: 2, at: ago(10),
+  });
+  await say(DB, {
+    thread: 'new-sam', channelId: 'C-NEW', person: 1, at: ago(3),
+  });
+}
+
+describe('channels fade from the personal list', () => {
+  it('keeps recent channels, and your own threads in old ones, but not their other threads', async () => {
+    const DB = fresh();
+    await seed(DB);
+    assert.equal(PERSONAL_CHANNEL_DAYS, 90);
+    assert.deepEqual(await listed(DB), ['new-dana', 'new-sam', 'old-drive-by']);
+  });
+
+  it('keeps a thread you were mentioned in, whenever, and brings the channel back with a new one', async () => {
+    const DB = fresh();
+    await seed(DB);
+    const m = await say(DB, {
+      thread: 'old-sam2', channelId: 'C-OLD', person: 1, at: ago(100),
+    });
+    await recordMentions(DB, { thread: 'old-sam2', message: m, at: ago(100) }, [{ person: 2, via: 'id' }]);
+    assert.deepEqual(await listed(DB), ['new-dana', 'new-sam', 'old-drive-by', 'old-sam2']);
+    // A fresh mention in another thread of the old channel: all of it is back.
+    const k = await say(DB, {
+      thread: 'old-sam3', channelId: 'C-OLD', person: 1, at: ago(2),
+    });
+    await recordMentions(DB, { thread: 'old-sam3', message: k, at: ago(2) }, [{ person: 2, via: 'id' }]);
+    assert.deepEqual(await listed(DB), [
+      'new-dana', 'new-sam', 'old-drive-by', 'old-sam', 'old-sam2', 'old-sam3',
+    ]);
+  });
+
+  it('keeps what you follow in an old channel', async () => {
+    const DB = fresh();
+    await seed(DB);
+    DB.sqlite.prepare('INSERT INTO person_follows (person, tech, added_at) VALUES (2, \'xw\', ?)')
+      .run(ago(200));
+    DB.sqlite.prepare('INSERT INTO thread_tech (thread, tech, p) VALUES (\'old-sam\', \'xw\', 1)').run();
+    assert.deepEqual(await listed(DB), ['new-dana', 'new-sam', 'old-drive-by', 'old-sam']);
+  });
+
+  it('keeps the old channels of a customer you starred, and not those of one you did not', async () => {
+    const DB = fresh();
+    await seed(DB);
+    await say(DB, {
+      thread: 'other-drive-by', channelId: 'C-OTHER', org: 'other', person: 2, at: ago(150),
+    });
+    await say(DB, {
+      thread: 'other-sam', channelId: 'C-OTHER', org: 'other', person: 1, at: ago(4),
+    });
+    assert.ok(!(await listed(DB)).includes('old-sam'));
+    await setMark(DB, 2, { org: 'acme', mark: 'star' }, ago(1));
+    const after = await listed(DB);
+    assert.ok(after.includes('old-sam'));
+    assert.ok(!after.includes('other-sam'));
+    // A starred customer's channel you never posted in is not brought in.
+    await say(DB, {
+      thread: 'stranger', channelId: 'C-NEVER', person: 1, at: ago(1),
+    });
+    assert.ok(!(await listed(DB)).includes('stranger'));
+  });
+
+  it('still lets a muted customer off the list, old or recent', async () => {
+    const DB = fresh();
+    await seed(DB);
+    await setMark(DB, 2, { org: 'acme', mark: 'mute' }, ago(1));
+    assert.deepEqual(await listed(DB), []);
+  });
+
+  it('does not change who may work or post in the old channel, nor its personal view', async () => {
+    const DB = fresh();
+    await seed(DB);
+    const env = { DB };
+    const place = {
+      source: 'slack', tenant: 'E1', channel_id: 'C-OLD', thread: 'old-sam',
+    };
+    assert.equal(await mayWork(env, ME)(['ops'], place), true);
+    assert.equal(await mayPost(env, ME)(['ops'], place), true);
+    const stranger = { id: 1, email: 'sam@staff.example', teams: [] };
+    assert.equal(await mayWork(env, stranger)(['ops'], { ...place, channel_id: 'C-NEVER' }), false);
+    const { results } = await DB.prepare(`SELECT t.thread FROM threads t
+      WHERE ${inPersonalView('t', '?1')} ORDER BY t.thread`).bind(ME.id).all();
+    assert.deepEqual(results.map((r) => r.thread), [
+      'old-drive-by', 'new-dana', 'new-sam', 'old-sam',
+    ].sort());
+  });
+
+  it('is searched by index, each side of the OR', async () => {
+    const DB = fresh();
+    const plan = DB.sqlite.prepare(`EXPLAIN QUERY PLAN SELECT t.thread FROM threads t
+      WHERE ${inPersonalInbox('t', '?1')}`).all().map((r) => r.detail).join('\n');
+    assert.doesNotMatch(plan, /SCAN t\b/);
+    assert.match(plan, /MULTI-INDEX OR/);
+    assert.match(plan, /messages_person_at/);
+    assert.doesNotMatch(plan, /SCAN (messages|mentions)\b/);
+  });
+});
