@@ -60,7 +60,7 @@
      src/postkeys.js settlePost 0167d5b0
      src/postkeys.js prunePostKeys e7d3f439
      src/postkeys.js sendKeyed 7df0e139
-     src/post.js post 3459aad1
+     src/post.js post e6a50a2b
      src/post.js slackWithBlocks a966954d
      src/attach.js slackUpload 9a020132
      src/attach.js slackUnsure d2447414

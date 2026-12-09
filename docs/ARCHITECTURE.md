@@ -2699,9 +2699,10 @@ files goes in mrkdwn still: `files.completeUploadExternal` takes its comment in 
 **Not in the Teams team.** Microsoft posts a reply only from a member of the channel's Teams
 team, and the inbox's staff often are not one in a customer's tenant. Graph then refuses it with
 `403`: the answer (`502`) says the person is probably not in that team, by its name when D1 has
-it (`channels.group_name`), and carries `join`, the address of AEM Teams Admin
-(`TEAMS_ADMIN_URL` in `src/post.js`, `https://experience.adobe.com/#/aem-teams-admin/`, without an
-`@org`: Unified Shell adds the person's current IMS org, and any Adobe employee may use it). The
+it (`channels.group_name`), and carries `join`, that team's page in AEM Teams Admin
+(`teamsAdminUrl` in `src/post.js`: `https://experience.adobe.com/#/aem-teams-admin/groups/<id>`,
+the Graph team id, `channels.group_id`; without an `@org`, as Unified Shell adds the person's
+current IMS org, and any Adobe employee may use it). The page joins them in one click. The
 inbox shows it as a link beside the unsent reply or the new thread's error, opening in a new
 tab; once joined there, Retry sends it. The inbox cannot join for the person: its Microsoft app
 reads Teams only.

@@ -62,7 +62,10 @@ const TEAMS_SCOPE = 'offline_access https://graph.microsoft.com/ChannelMessage.S
 export const TEAMS_EDIT_SCOPE = 'ChannelMessage.ReadWrite';
 // AEM Teams Admin, where any Adobe person joins a customer's Teams team. Without an `@org`
 // segment: Unified Shell fills in the person's own IMS org, and any org will do.
-export const TEAMS_ADMIN_URL = 'https://experience.adobe.com/#/aem-teams-admin/';
+const TEAMS_ADMIN_URL = 'https://experience.adobe.com/#/aem-teams-admin';
+// Its page for one Teams team, by its Graph team (group) id: the route is `groups`, not `teams`.
+export const teamsAdminUrl = (groupId) => (groupId
+  ? `${TEAMS_ADMIN_URL}/groups/${encodeURIComponent(groupId)}` : TEAMS_ADMIN_URL);
 // Attaching files asks for more, once, when the person first wants to (`?files=1`): Slack's
 // `files:write`, and on Microsoft access to the channels' SharePoint files (images go inline
 // without it). Tokens keep what was granted; a Microsoft token is refreshed with it.
@@ -1228,8 +1231,8 @@ export async function keepTeamsPost(env, t, message) {
  * to the channel's workspace too). On Teams, `outside` names the people mentioned who are not
  * in its Teams team (`mentionedOutside`), with their mail address where known, for an
  * `@admin-bot add`: the mention does not reach them. When Graph refuses a Teams post (403), the
- * person is most likely not in its Teams team: `join` in the answer is AEM Teams Admin
- * (`TEAMS_ADMIN_URL`), where they add themselves before they send again.
+ * person is most likely not in its Teams team: `join` in the answer is that team's page in AEM
+ * Teams Admin (`teamsAdminUrl`), where they add themselves before they send again.
  * Emoji `:names:` go as the platform knows them (src/shortcodes.js); `text` in the answer is
  * the reply as sent. Files go with the text, in the same message. The reply then
  * arrives like any other message, through the platform's events; on Teams it is also kept as
@@ -1436,7 +1439,7 @@ export async function post(env, me, request, inTeam, files = [], {
     const team = t.group_name ? `the Teams team "${t.group_name}"` : 'this channel\'s Teams team';
     return json({
       error: `Teams: ${(data.error && data.error.code) || res.status}. You are probably not a member of ${team}: join it in AEM Teams Admin, then send again`,
-      join: TEAMS_ADMIN_URL,
+      join: teamsAdminUrl(t.group_id),
     }, 502);
   }
   if (!res.ok) {
