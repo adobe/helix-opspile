@@ -1801,10 +1801,14 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   the pick and what is excluded. The column goes by unread mentions of you, then unread, then
   the rest; within each, your **regulars** come first (with a star), then the others, then the
   **inactive** ones (faded until something is unread), by name within those, with a line between
-  two of them. Your regulars are the few customers you send most of your messages to: the fewest
-  that have four in five of your messages of the last 90 days, at most a fifth of the customers
-  you posted to, none with less than one in twenty of them (in production most people send four
-  in five of theirs to one to three customers). Inactive are those you have neither posted to
+  two of them. Your regulars are the customers you have posted in often lately, counted in
+  posting hours rather than messages (an hour you posted in a customer's channels counts once, an
+  afternoon of thirty replies as much as one of three), each halved every two weeks of its age,
+  over the last 90 days: a customer is one at about three such hours this week, or six a fortnight
+  ago; for someone who posts little, two fifths of their most involved customer's will do, but no
+  less than one and a half (`involvementOf`, `regularsOf`). So a customer you work in all day is one
+  at once, one you have worked in for months keeps it through a lull of two weeks, and a burst two
+  months ago or a drive-by post makes none. Inactive are those you have neither posted to
   nor been mentioned in for two weeks (`standing` of the personal view's first page,
   src/standing.js). A click on a regular's star takes it out of your regulars: what you posted
   there so far no longer counts toward them. The others have a mute, on hover: a muted customer
