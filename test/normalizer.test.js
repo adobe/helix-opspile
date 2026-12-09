@@ -1685,11 +1685,11 @@ describe('backfill, mentions and labels', () => {
     const key = 'slack:E1:C1:1.1';
     const row = () => e.DB.rows('SELECT title, title_by, title_wanted, title_asked FROM labels')[0];
     // The label job, through the queue, and the jobs it sends.
-    const label = async () => {
+    const label = async (force = true) => {
       e.queued.length = 0;
       await quiet(() => consume({
         messages: [{
-          body: { label: key, force: true }, attempts: 1, ack() {}, retry() {},
+          body: { label: key, force }, attempts: 1, ack() {}, retry() {},
         }],
       }, e));
       return e.queued.filter((q) => q.body.retitle);
@@ -1713,7 +1713,18 @@ describe('backfill, mentions and labels', () => {
     const invented = 'Webhook retries hit rate limit';
     fit[invented] = 0.04;
     drafts.push(invented);
-    const jobs = await label();
+    // The retitle job is sent after the label is written. Sending it failed: the label job's retry,
+    // which finds the label as it was written, sends it (docs/models/LabelTitle.tla).
+    const { send } = e.NORMALIZE;
+    e.NORMALIZE.send = async (body, options) => {
+      if (body.retitle) {
+        e.NORMALIZE.send = send;
+        throw new Error('queue down');
+      }
+      return send(body, options);
+    };
+    assert.deepEqual(await label(), []);
+    const jobs = await label(false);
     assert.deepEqual(jobs, [{ body: { retitle: key }, options: undefined }]);
     assert.equal(row().title, null);
     assert.ok(row().title_wanted);

@@ -17,7 +17,10 @@
      Write   the label's upsert: title, title_wanted and title_asked as the row is then, where it
              has the agent's title or the job writes none (CASE WHEN labels.title_by = 'agent' OR
              ?17), else the job's; a wanted one keeps the row's mark and its asked, or is a new one
-             Then a label that wants a title sends `{ retitle }` (src/normalizer.js).
+     Send    a label that wants a title sends `{ retitle }` (src/normalizer.js), or the send fails
+             and the queue delivers the label job again (at most MaxFail in all, with the others)
+     Retry   that delivery finds the label as written (`unchanged`) and sends `{ retitle }` while
+             the row wants a title, unasked
    A retitle job (delivered again, and retried) is:
      RRead   SELECT title_wanted, title_asked; the entry's agent, and its title_by: none wanted,
              asked already, the agent's title, or no agent: done, nothing marked
@@ -34,7 +37,7 @@
    Code (compared with this model; `npm run models -- --stamp LabelTitle` after comparing again):
      src/label.js titleThread e363c309
      src/label.js setTitle cb91f7f7
-     src/label.js labelThread 6b4a8f75
+     src/label.js labelThread d003abad
      src/agent/stub.js askForTitle 002f0ff2
      src/agent/retitle.js retitle bc950607
 *)
@@ -47,7 +50,8 @@ CONSTANTS NJobs,         \* label jobs
           FixKeep,       \* a failed title model writes no title, not the one the job read
           FixCheckWas,   \* on a rejection, the title it had stays only when Clef accepts it
           FixTellFirst,  \* a retitle job marks the label asked after the agent took it, not before
-          FixSkipUnmarked \* a retitle job that finds no agent marks nothing
+          FixSkipUnmarked, \* a retitle job that finds no agent marks nothing
+          FixResend      \* a label job's retry sends the retitle job while one is wanted, unasked
 
 J == 1..NJobs
 KEEP == "keep"
@@ -101,10 +105,23 @@ Write(j) == /\ pc[j] = "write"
                   /\ marks' = IF ~guarded /\ want[j] /\ row.wanted = 0 THEN marks + 1 ELSE marks
                   /\ writtenOn' = IF ~guarded /\ want[j] /\ agentOn
                                     THEN writtenOn \cup {mark} ELSE writtenOn
-            \* A label that wants a title sends its retitle job.
-            /\ rpc' = [rpc EXCEPT ![j] = IF want[j] THEN "queued" ELSE "none"]
+            /\ pc' = [pc EXCEPT ![j] = IF want[j] THEN "send" ELSE "done"]
+            /\ UNCHANGED <<agentOn, was, by, res, want, answered, rpc, rmark, fails, told>>
+
+Send(j) == /\ pc[j] = "send"
+           /\ \/ /\ rpc' = [rpc EXCEPT ![j] = "queued"] /\ pc' = [pc EXCEPT ![j] = "done"]
+                 /\ UNCHANGED fails
+              \/ /\ fails < MaxFail /\ fails' = fails + 1
+                 /\ pc' = [pc EXCEPT ![j] = "retry"] /\ UNCHANGED rpc
+           /\ UNCHANGED <<row, marks, agentOn, was, by, res, want, answered, rmark, told,
+                          writtenOn>>
+
+Retry(j) == /\ pc[j] = "retry"
+            /\ rpc' = [rpc EXCEPT ![j] = IF FixResend /\ row.wanted # 0 /\ ~row.asked
+                                           THEN "queued" ELSE rpc[j]]
             /\ pc' = [pc EXCEPT ![j] = "done"]
-            /\ UNCHANGED <<agentOn, was, by, res, want, answered, rmark, fails, told>>
+            /\ UNCHANGED <<row, marks, agentOn, was, by, res, want, answered, rmark, fails, told,
+                           writtenOn>>
 
 RRead(j) == /\ rpc[j] = "queued"
             /\ rmark' = [rmark EXCEPT ![j] = row.wanted]
@@ -150,14 +167,14 @@ TurnOn == /\ ~agentOn /\ agentOn' = TRUE
 
 Next == \/ TurnOn
         \/ SetTitle
-        \/ \E j \in J : Read(j) \/ Ask(j) \/ Write(j) \/ RRead(j) \/ RTell(j) \/ RMark(j)
-                        \/ Again(j)
+        \/ \E j \in J : Read(j) \/ Ask(j) \/ Write(j) \/ Send(j) \/ Retry(j) \/ RRead(j)
+                        \/ RTell(j) \/ RMark(j) \/ Again(j)
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ row.title \in Titles /\ row.by \in BOOLEAN /\ row.wanted \in 0..NJobs
           /\ row.asked \in BOOLEAN /\ fails \in 0..MaxFail
-          /\ pc \in [J -> {"start", "ask", "write", "done"}]
+          /\ pc \in [J -> {"start", "ask", "write", "send", "retry", "done"}]
           /\ rpc \in [J -> {"none", "queued", "tell", "mark", "markfirst", "skipmark", "done"}]
 
 Quiet == \A j \in J : pc[j] = "done" /\ rpc[j] \in {"none", "done"}

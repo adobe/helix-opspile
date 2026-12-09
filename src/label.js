@@ -877,12 +877,15 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   // Labeled through the latest message or reaction: a reaction is news for the models too.
   const rx = await threadReactions(env, key);
   const through = rx.latest && rx.latest > thread.any_at ? rx.latest : thread.any_at;
-  const done = await env.DB.prepare(`SELECT labeled_through, title, title_by FROM labels
-    WHERE thread = ?`).bind(key).first();
+  const done = await env.DB.prepare(`SELECT labeled_through, title, title_by, title_wanted,
+      title_asked FROM labels WHERE thread = ?`).bind(key).first();
   // `force`: asked again though nothing changed (`POST /api/admin/relabel`: new questions, a
   // new catalog).
   if (done && done.labeled_through === through && !force) {
-    return { result: 'unchanged' };
+    // Still wanting a title, unasked: the retitle job of the label that wanted it may not have been
+    // sent (its job died after the write, and this is its retry), so it is sent again.
+    const resend = done.title_wanted && !done.title_asked && !Number(thread.imported);
+    return { result: 'unchanged', ...(resend ? { retitle: true } : {}) };
   }
   const messages = await threadMessages(env, thread);
   if (!messages.length) {

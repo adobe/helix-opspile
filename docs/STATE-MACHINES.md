@@ -156,9 +156,11 @@ messages (`titleQuestion`, at least `TITLE_MIN`); a thread of messages that say 
 none. One it rejects is no title: the title the thread had stays when Clef accepts it, and otherwise
 the thread has none and wants one (`title_wanted`, the label's time, kept by the next rejections and
 cleared by an accepted draft or the agent's title). A label that leaves it wanting one sends `{
-retitle }`, whose job asks the entry's agent (its `retitle`, set_title in the `label` tool), once
-per mark (the operation id), and marks the label asked only after the agent took it and only while
-it still wants that mark, so a job that dies before is asked again by its retry. Not when it is
+retitle }` after its write, and the label job's retry, which finds the label unchanged, sends it
+again while it wants one unasked, so a job that died between the two loses no ask. That job asks
+the entry's agent (its `retitle`, set_title in the `label` tool), once per mark (the operation id),
+and marks the label asked only after the agent took it and only while it still wants that mark,
+so a job that dies before is asked again by its retry. Not when it is
 asked already, its entry has the agent's title, or there is no agent (turned off, `label` off, a
 quiet channel): then it keeps wanting one, untold, and keeps the title it had (one Clef accepts) or
 shows its first words, until a draft Clef accepts, or the next label once it has an agent. The
