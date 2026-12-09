@@ -24,9 +24,13 @@
  *   their threads and the customers they post for the most, as their busiest team's overview
  *   counts them (stored, `teamProfile`; docs/ARCHITECTURE.md, "Stored overviews").
  *
+ * - `invite`, for someone who does not use the inbox (src/inboxinvite.js): the address of a
+ *   Slack DM with them, which their card invites them from.
+ *
  * Names, numbers, pictures and titles only: no message text and no mail address.
  */
 
+import { invitable } from './inboxinvite.js';
 import { access } from './kbaccess.js';
 import { ADMIN_TEAM } from './roles.js';
 import { CONTACTS, personSlug } from './agent/okf.js';
@@ -39,13 +43,14 @@ export async function personCard(env, me, id, { now = new Date() } = {}) {
     return null;
   }
   const db = env.DB;
-  const [row, teams] = await Promise.all([
+  const [row, teams, invites] = await Promise.all([
     db.prepare(`SELECT p.id, ${NAME('p.id')} AS name, ${AVATAR('p.id')} AS avatar,
         ${TITLE('p.id')} AS title, p.staff FROM people p WHERE p.id = ?`).bind(id).first(),
     db.prepare(`SELECT m.team AS slug, t.name, m.role,
         (SELECT COUNT(*) FROM threads h WHERE h.team = m.team) AS threads
       FROM team_members m JOIN teams t ON t.slug = m.team WHERE m.person = ?
       ORDER BY t.name`).bind(id).all().then((r) => r.results || []),
+    invitable(env, me, [id]),
   ]);
   if (!row || (!row.staff && !teams.length)) {
     return null;
@@ -94,5 +99,6 @@ export async function personCard(env, me, id, { now = new Date() } = {}) {
     teams: teams.map((t) => ({ slug: t.slug, name: t.name, role: t.role })),
     profiles,
     work,
+    ...(invites.has(row.id) ? { invite: invites.get(row.id) } : {}),
   };
 }

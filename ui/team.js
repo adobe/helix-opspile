@@ -125,6 +125,23 @@ globalThis.TeamView = (() => {
     ], { cls: 'tv-team' });
   }
 
+  /**
+   * For a member who does not use the inbox (`invite`, src/inboxinvite.js), its invitation beside
+   * their Follow (ui/person.js): a Slack DM with them, and a message about the team's threads.
+   */
+  function invite(m, p) {
+    if (!m.invite?.slack) return '';
+    const text = Person.inviteText({
+      name: m.name,
+      team: p.team,
+      threads: m.threads,
+      weeks: p.weeks.length,
+      customers: (m.customers || []).map((c) => c.name),
+      origin: globalThis.location?.origin || '',
+    });
+    return Person.invite({ slack: m.invite.slack, name: m.name, text }, { compact: true });
+  }
+
   function person(m, p, ctx) {
     // As the inbox's profile card draws them (ui/person.js): an area is `tag:<id>` on the Topics
     // page, a technology `product:tech:<id>`, a person `person:<id>`; key customers at the foot.
@@ -142,7 +159,7 @@ globalThis.TeamView = (() => {
       profile,
       foot: keys,
       // Their Follow (ui/follow.js), where the page gives one.
-      action: ctx.follow?.({ kind: 'person', id: m.id, name: m.name }) || '',
+      action: `${ctx.follow?.({ kind: 'person', id: m.id, name: m.name }) || ''}${invite(m, p)}`,
       ctx,
       attrs: ` data-person="${esc(m.id)}"`,
     });

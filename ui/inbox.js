@@ -402,6 +402,25 @@ function cardPerson(person) {
 }
 
 /**
+ * For an Adobe person who does not use the inbox, the card's invitation to it (ui/person.js
+ * `Person.invite`): a Slack DM with them, and a message about their busiest team's threads.
+ */
+function cardInvite(person) {
+  if (!person?.invite?.slack) return '';
+  const w = person.work;
+  const team = w && person.teams.find((t) => t.slug === w.team);
+  const text = Person.inviteText({
+    name: person.name,
+    team,
+    threads: w?.threads || 0,
+    weeks: w?.weeks || 0,
+    customers: (w?.customers || []).map((c) => c.name),
+    origin: location.origin,
+  });
+  return Person.invite({ slack: person.invite.slack, name: person.name, text });
+}
+
+/**
  * Where an Adobe person's part will be while the knowledge bases are asked: as tall as it about
  * is, so that the card does not grow under the pointer, or jump above the name, once it comes.
  */
@@ -450,6 +469,7 @@ function cardHtml(p, ctx, found, key = null) {
     ${p.local ? '<div class="note">No account details known yet.</div>' : ''}
     ${found?.pending && rel === 'adobe' ? CARD_WAIT : cardPerson(person)}
     ${cardKb(found)}
+    ${cardInvite(person)}
     ${mayAskAbout(ctx.thread, p) ? `<button type="button" class="ask-about" data-ask-about title="Ask the agent in the sidebar. Nothing is posted.">${SIDE_ICON}What should I know about ${esc(p.name)}?</button>` : ''}`;
 }
 

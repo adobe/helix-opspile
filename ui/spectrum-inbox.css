@@ -1538,6 +1538,7 @@ img.emoji { display: inline-block; height: 1.3em; vertical-align: -.3em; }
 .pcard .pc-copy { flex: none; margin-inline-start: auto; font: inherit; cursor: pointer; }
 .pcard .ask-about { display: flex; align-items: center; gap: var(--spectrum-spacing-75); width: 100%; margin-top: var(--spectrum-spacing-200); font: inherit; text-align: left; cursor: pointer; }
 .pcard .ask-about .bubble-ico { position: static; flex: none; padding: 0; }
+.pcard .ps-invite { margin-top: var(--spectrum-spacing-200); }
 
 /*
  * Read and unread set apart (the thread list's design A): unread rows are white (lighter in

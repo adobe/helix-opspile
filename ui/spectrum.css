@@ -1007,6 +1007,32 @@ dialog.followsheet .fs-body { overflow: auto; }
 .spectrum a.ps-org { color: var(--link); text-decoration: none; }
 .spectrum a.ps-org:hover { text-decoration: underline; }
 .spectrum .ps-org .ico { width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
+/* An invitation to the inbox, for someone who does not use it: a quiet outline Action Button
+   (Follow's look), its icon alone where a card's name line has no room for its label; once
+   clicked, it says so in the positive color for a while. */
+.spectrum .ps-invite {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spectrum-spacing-75);
+  flex: none;
+  min-height: var(--spectrum-component-height-75);
+  padding: 0 var(--spectrum-component-edge-to-text-75);
+  border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300);
+  border-radius: var(--s2-pill);
+  color: var(--spectrum-neutral-content-color-default);
+  font-size: var(--spectrum-font-size-75);
+  font-weight: var(--spectrum-bold-font-weight);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--s2-ease), color var(--s2-ease), border-color var(--s2-ease);
+}
+.spectrum .ps-invite.compact { justify-content: center; width: var(--spectrum-component-height-75); padding: 0; }
+.spectrum .ps-invite:hover { background: var(--spectrum-gray-200); color: var(--spectrum-neutral-content-color-hover); }
+.spectrum .ps-invite:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
+.spectrum .ps-invite.done { border-color: var(--spectrum-positive-visual-color); color: var(--spectrum-green-1000); }
+.ps-inv-ico { flex: none; width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
+/* The text an invitation copies where the clipboard refuses it: selected, out of sight. */
+.ps-copying { position: fixed; inset-block-start: 0; inset-inline-start: 0; width: var(--spectrum-border-width-100); height: var(--spectrum-border-width-100); overflow: hidden; clip-path: inset(50%); }
 /* Their profile on a team: its description, and under it where it is. */
 .ps-profile { display: flex; flex-direction: column; gap: var(--spectrum-spacing-50); }
 .ps-profile p { margin: 0; }
