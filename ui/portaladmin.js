@@ -52,10 +52,11 @@ const state = {
 // ---- talking to the API ---------------------------------------------------------------------
 
 async function api(method, path, body) {
+  // Through ui/app.js's fetch: it keeps the D1 bookmark, waits out an overloaded D1 once, and
+  // says "Sign in again" when Access's session ended (it follows no redirect itself).
   const res = await fetch(`/api/admin/${path}`, {
     method,
     credentials: 'same-origin',
-    redirect: 'manual',
     headers: body ? { 'content-type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
