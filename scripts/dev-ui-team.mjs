@@ -232,6 +232,15 @@ export function seedTeamProfile(DB, now = Date.now()) {
       }
     }
   }
+  // Their Slack accounts, for an invitation to the inbox (src/inboxinvite.js): Dana and Lena use
+  // it (they opened a thread there), the others' cards invite them.
+  const slack = db.prepare(`INSERT OR IGNORE INTO identities (source, tenant, user_id, kind, name,
+      person, home, fetched_at) VALUES ('slack', 'E0FAKE', ?, 'person', ?, ?, 'T0FAKE', ?)`);
+  for (const p of STAFF) {
+    slack.run(`U0FAKE${p.id}`, db.prepare('SELECT name FROM people WHERE id = ?').get(p.id).name, p.id, at(now));
+  }
+  db.prepare(`INSERT OR IGNORE INTO watermarks (person, thread, read_at, via, updated_at)
+    SELECT id, 'dev:opened', ?1, 'open', ?1 FROM people WHERE id IN (1, 3)`).run(at(now));
   // A thread started with its first message.
   db.prepare(`UPDATE threads SET root_at = (SELECT MIN(m.at) FROM messages m WHERE m.thread = threads.thread)
     WHERE team = 'platform' AND (SELECT MIN(m.at) FROM messages m WHERE m.thread = threads.thread) < root_at`).run();

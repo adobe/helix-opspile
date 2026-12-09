@@ -77,6 +77,7 @@ on:
       - 'src/har.js'
       - 'src/http.js'
       - 'src/ico.js'
+      - 'src/inboxinvite.js'
       - 'src/inboxperson.js'
       - 'src/individual.js'
       - 'src/isolatecache.js'

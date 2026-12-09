@@ -5148,7 +5148,8 @@ the admin team; its agent's sections follow. The overview is the team's last 26 
   has counts for its threads alone; a tag of one thread only where there is nothing more. Their
   key customers are those they posted the most for, and their profile on the team, their Contact in
   its knowledge base, is under their name (for whoever may read it). Those who did not post are
-  listed after;
+  listed after. A member who does not use the inbox has an invitation to it beside their Follow
+  ("Inviting to the inbox", below);
 - its **customers** (no internal or public org) and its **collaborators** (Adobe's people not on the team,
   a person's accounts as one, no workflow or bot account), ranked by what they said in its
   threads, each with their weeks;
@@ -5164,6 +5165,25 @@ customers, the technologies and the collaborators are all counted from that. A t
 the biggest team about two thirds of a second of D1, in three rounds: they are stored, and counted
 again every hour ("Stored overviews").
 `GET /api/teams` lists every team, for the list beside it.
+
+### Inviting to the inbox
+
+An Adobe person who does not use the inbox has an invitation to it on both their cards: the
+inbox's profile card (`GET /api/person`'s `person.invite`) and their card on their team's overview
+(`members[].invite`), drawn by `Person.invite` (ui/person.js). Someone uses the inbox once it kept
+something of theirs (`USES_INBOX`, src/inboxinvite.js): a thread they opened there
+(`watermarks.via = 'open'`, as the quiet channels have it), a post from it (`app_posts`), their
+settings, a platform account they linked (`user_tokens`) or an MCP client they signed in
+(`oauth_tokens`). Only their Slack account is invited, never you, and nobody while viewing as
+someone.
+
+The invitation is the address of a Slack DM with them (`slackDm`, Slack's `app_redirect`, in your
+workspace of the Slack org you share, else theirs). Slack fills in no message from a link, so its
+click copies one first, written for them from their card (`Person.inviteText`: their first name,
+the threads of their busiest team, or the overview's, over its weeks, the customers they post for
+the most, and a link to the team's view with its tour), and then opens the DM in a new tab, to
+paste it there. It is computed on every view, never stored with the overview: whether someone
+uses the inbox is the viewer's to know now. No mail address leaves the Worker.
 
 ### Customer overview
 
