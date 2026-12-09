@@ -113,12 +113,25 @@ export function changes(prev, next) {
 }
 
 /**
+ * When the window in force at the save of version `i` (of `versions`, oldest first) opened: the
+ * code's, else the version before's (the first version's own), so that a later version that moves
+ * the start does not change what the earlier ones were.
+ */
+export function inForceFrom(versions, i, code) {
+  if (code) {
+    return Date.parse(code.from);
+  }
+  return Date.parse(versions[Math.max(0, i - 1)]?.plan.from);
+}
+
+/**
  * What an experiment's plan versions (`versions`, oldest first) say against its code (`code`, or
  * null) at `now`: the `plan` in force (the latest), `registered` (when it first was), `late`
- * (registered after its window opened), `locked` (the version in force when it opened, null
- * before), the `amendments` (versions saved after it opened: when, by whom, why, what they
- * changed), and the `deviations`, where the code does otherwise than the plan says (its window,
- * unit, arms, baseline). Null without a plan.
+ * (registered after its window opened), `opened` (its window opened: now, or before a version
+ * was saved), `locked` (the version in force when it opened, null before), the `amendments`
+ * (versions saved once it had opened, each by the window in force at its save, `inForceFrom`:
+ * when, by whom, why, what they changed), and the `deviations`, where the code does otherwise than
+ * the plan says (its window, unit, arms, baseline). Null without a plan.
  */
 export function planState(versions, code, now = Date.now()) {
   if (!versions?.length) {
@@ -126,9 +139,11 @@ export function planState(versions, code, now = Date.now()) {
   }
   const latest = versions.at(-1);
   const opens = Date.parse(effective(code, latest.plan).from);
-  const opened = Number.isFinite(opens) && now >= opens;
-  const before = versions.filter((v) => Date.parse(v.at) < opens);
-  const after = versions.filter((v) => !(Date.parse(v.at) < opens));
+  // Once a version was saved after the window in force had opened, every later one amends it.
+  const first = versions.findIndex((v, i) => !(Date.parse(v.at) < inForceFrom(versions, i, code)));
+  const opened = first >= 0 || (Number.isFinite(opens) && now >= opens);
+  const before = first >= 0 ? versions.slice(0, first) : versions;
+  const after = first >= 0 ? versions.slice(Math.max(1, first)) : [];
   const deviations = [];
   if (code) {
     const p = latest.plan;
@@ -149,9 +164,10 @@ export function planState(versions, code, now = Date.now()) {
     registered: versions[0].at,
     by: versions[0].by,
     late: !before.length,
+    opened,
     locked: opened && before.length ? before.at(-1).version : null,
     // The first version is the registration, late or not; the later ones after it opened amend.
-    amendments: (opened ? after.filter((v) => v !== versions[0]) : []).map((v) => {
+    amendments: after.map((v) => {
       const i = versions.indexOf(v);
       return {
         version: v.version,
@@ -263,12 +279,15 @@ export async function savePlan(env, me, body, now = Date.now()) {
   if (Number(body?.version || 0) !== latest) {
     return json({ error: 'the plan was saved meanwhile: load it again', version: latest }, 409);
   }
-  const { from, until } = effective(code, checked.plan);
+  // The window in force, the code's or the latest version's (the new one's for the first): a
+  // version that moves the start later is an amendment all the same.
+  const inForce = effective(code, versions.at(-1)?.plan || checked.plan);
   const why = text(body?.why, 1000);
-  if (now >= Date.parse(from) && !why) {
+  const opened = planState(versions, code, now)?.opened || now >= Date.parse(inForce.from);
+  if (opened && !why) {
     return json({ error: 'the window is open: an amendment says why' }, 400);
   }
-  if (checked.plan.outcome && now < Date.parse(until)) {
+  if (checked.plan.outcome && now < Date.parse(inForce.until)) {
     return json({ error: 'what came of it waits for the window to close' }, 400);
   }
   const at = new Date(now).toISOString();

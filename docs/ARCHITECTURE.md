@@ -5148,7 +5148,10 @@ version meet there, and the second is told to load it again), the definitions of
 names copied in, so that a later change of a metric does not change what a plan said; a metric is
 versioned the same way. A version saved before the window opened is the registration, and the
 latest of those is **locked** when it opens: one saved after it is an **amendment**, which says
-why, and the page lists each with what it changed. A plan registered after its window opened is
+why, and the page lists each with what it changed. Each version is read by the window in force
+when it was saved (the code's, else the version before's), so that an amendment that moves the
+start later does not turn the earlier ones into a registration, nor dodge its own reason
+([PlanVersions.tla](models/PlanVersions.tla)). A plan registered after its window opened is
 late, which the page says (the nine experiments that were in the code when the register came are
 registered late, from their code and this document, migration 0139, with the events of their
 windows). Where the code's window, unit, arms or baseline differ from the plan's, the page shows

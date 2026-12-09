@@ -268,7 +268,7 @@ describe('the experiments\' register', () => {
         version: 3, plan: { ...plan, secondary: ['tool_error_rate'], until: '2026-12-30T00:00:00Z' }, at: '2026-12-10T00:00:00.000Z', why: 'longer',
       },
     ];
-    const before = planState(versions, PROMPT, Date.parse(at(6)));
+    const before = planState(versions.slice(0, 2), PROMPT, Date.parse(at(6)));
     assert.equal(before.late, false);
     assert.equal(before.locked, null);
     const s = planState(versions, PROMPT, NOW);
@@ -276,6 +276,30 @@ describe('the experiments\' register', () => {
     assert.equal(s.amendments.length, 1);
     assert.deepEqual(s.amendments[0].changed, ['until']);
     assert.deepEqual(s.deviations.map((d) => d.field), ['until']);
+  });
+
+  it('reads each version by the window in force when it was saved, so moving the start keeps the record', () => {
+    const plan = (from) => ({ primary: 'waiting_share', from, until: '2027-01-31T00:00:00.000Z' });
+    // A planned experiment (no code): registered for 12-20, amended after it opened to start on
+    // 12-25, then again before that.
+    const versions = [
+      { version: 1, plan: plan('2026-12-20T00:00:00.000Z'), at: '2026-12-01T00:00:00.000Z' },
+      {
+        version: 2, plan: plan('2026-12-25T00:00:00.000Z'), at: '2026-12-21T00:00:00.000Z', why: 'later',
+      },
+      {
+        version: 3, plan: plan('2026-12-25T00:00:00.000Z'), at: '2026-12-22T00:00:00.000Z', why: 'again',
+      },
+    ];
+    const s = planState(versions, null, Date.parse('2026-12-22T12:00:00Z'));
+    assert.equal(s.late, false);
+    assert.equal(s.opened, true);
+    assert.equal(s.locked, 1);
+    assert.deepEqual(s.amendments.map((a) => [a.version, a.changed]), [[2, ['from']], [3, []]]);
+    // Registered late: the first version came after its own start.
+    const late = planState([{ version: 1, plan: plan('2026-12-20T00:00:00.000Z'), at: '2026-12-21T00:00:00.000Z' }], null, Date.parse('2026-12-22T00:00:00Z'));
+    assert.equal(late.late, true);
+    assert.deepEqual(late.amendments, []);
   });
 
   it('checks a plan against the catalog and the code', async () => {
@@ -321,6 +345,9 @@ describe('the experiments\' register', () => {
     // Once it opened: why, or nothing.
     const open = Date.parse('2026-12-21T00:00:00Z');
     assert.equal((await savePlan(env, me, body({ version: 1 }), open)).status, 400);
+    // Moving the start later is no way around it: the window in force is the saved one's.
+    const later = { ...body().plan, from: '2026-12-28T00:00:00Z' };
+    assert.equal((await savePlan(env, me, body({ version: 1, plan: later }), open)).status, 400);
     assert.equal((await savePlan(env, me, body({ version: 1, why: 'a day longer' }), open)).status, 200);
     // What came of it, only after it.
     const outcome = body({ version: 2, why: 'done', plan: { ...body().plan, outcome: 'ship', conclusion: 'Fewer wait.' } });
