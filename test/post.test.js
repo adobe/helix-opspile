@@ -875,11 +875,33 @@ describe('connecting and posting', () => {
     const reply = async (text, mentions) => (await post(e, ME, {
       thread: 'teams:T:G:19:c:5', text, mentions,
     }, inTeam, [], { learn })).json();
-    // Bob is not in the team, listed again just now: the answer says so, with his address.
+    const sentBody = () => JSON.parse(calls.filter((c) => c.u.includes('/replies')).pop().init.body);
+    // Bob is not in the team, listed again just now: the mention would not reach him, so his
+    // address goes in its place, and the answer says so.
     const out = await reply('thanks @Bob Builder and @Bea Inside', ['u-bob', 'u-bea']);
     assert.equal(out.ok, true);
-    assert.deepEqual(out.outside, [{ name: 'Bob Builder', email: 'bob@staff.example' }]);
+    assert.equal(out.text, 'thanks bob@staff.example and @Bea Inside');
+    assert.deepEqual(out.outside, [{ name: 'Bob Builder', email: 'bob@staff.example', asEmail: true }]);
     assert.equal(graphed.length, 1);
+    let sent = sentBody();
+    assert.match(sent.body.content, /bob@staff\.example/);
+    assert.doesNotMatch(sent.body.content, /Bob Builder/);
+    assert.deepEqual(sent.mentions.map((m) => m.mentioned.user?.id), ['u-bea']);
+    // `@admin-bot add @Name`: the command admin-bot takes, with his address. Nothing to say.
+    e.TEAMS_ADMIN_BOT = 'helper';
+    const asked = await reply('@helper add @Bob Builder', ['b-help', 'u-bob']);
+    assert.equal(asked.text, '@helper add bob@staff.example');
+    assert.equal(asked.outside, undefined);
+    sent = sentBody();
+    assert.equal(sent.body.content, '<at id="0">helper</at> add bob@staff.example');
+    assert.deepEqual(sent.mentions.map((m) => m.mentioned.application?.id), ['b-help']);
+    // Of no known address, he stays mentioned, and the answer says the mention misses him.
+    e.DB.sqlite.prepare("UPDATE identities SET email = NULL WHERE user_id = 'u-bob'").run();
+    const unknown = await reply('thanks @Bob Builder', ['u-bob']);
+    assert.equal(unknown.text, 'thanks @Bob Builder');
+    assert.deepEqual(unknown.outside, [{ name: 'Bob Builder' }]);
+    assert.deepEqual(sentBody().mentions.map((m) => m.mentioned.user?.id), ['u-bob']);
+    e.DB.sqlite.prepare("UPDATE identities SET email = 'bob@staff.example' WHERE user_id = 'u-bob'").run();
     // A member, or a bot of the team, is no one to tell about.
     assert.equal((await reply('thanks @Bea Inside @helper', ['u-bea', 'b-help'])).outside, undefined);
     // Added since: the list from over half a minute ago is listed again, and he is in.

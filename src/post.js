@@ -17,6 +17,7 @@ import {
   CHANNEL_PEOPLE, kept, keptAccounts, placeArgs,
 } from './accounts.js';
 import { inboxHref } from './address.js';
+import { DEFAULT_ADMIN_BOT, adminBotName } from './adminbot.js';
 import { graphFetch, refusal, throttledRefusal } from './graphretry.js';
 import { json } from './http.js';
 import { messageKey, putRaw } from './raw.js';
@@ -915,10 +916,10 @@ async function teamListed(env, t) {
 
 /**
  * Of the people `mentions` (from `knownMentions`) of a Teams post, those not in the thread's
- * Teams team, as `{ name, email? }`: they get no notice of the mention and may not see the
+ * Teams team, as `{ id, name, email? }`: they get no notice of the mention and may not see the
  * thread until someone adds them (admin-bot). A list that says someone is out is listed again
  * first when it is over `MEMBERS_MISS_AGE_MS` old, so someone just added is not called out.
- * Empty where nobody can tell, and whatever fails: the post went out.
+ * Empty where nobody can tell, and whatever fails: the mentions then go as they are.
  */
 export async function mentionedOutside(env, t, mentions, learn = {}) {
   const people = (mentions || []).filter((m) => m.kind === 'person');
@@ -950,12 +951,44 @@ export async function mentionedOutside(env, t, mentions, learn = {}) {
       .bind(t.source, t.tenant, JSON.stringify(outside.map((p) => p.id))).all();
     const mail = new Map((results || []).map((r) => [r.id, r.email]));
     return outside.map((p) => ({
-      name: p.name, ...(mail.get(p.id) ? { email: mail.get(p.id) } : {}),
+      id: p.id, name: p.name, ...(mail.get(p.id) ? { email: mail.get(p.id) } : {}),
     }));
   } catch (e) {
     console.warn(JSON.stringify({ route: 'post', action: 'outside', error: e.message }));
     return [];
   }
+}
+
+// What follows the bot's `@name` in a command to add people (src/adminreplay.js reads them).
+const ADD = /^[\s:,]+(add|invite)(?=$|[\s:,])/i;
+
+/**
+ * A Teams post's `text` and `mentions` with each mention of someone `outside` the Teams team
+ * (`mentionedOutside`) whose mail address is known written as that address instead: the mention
+ * would not reach them, and the address is what admin-bot takes, so `@admin-bot add @Name` asks
+ * for them. Someone of no known address stays mentioned. `outside` is what the answer says of
+ * them (`{ name, email?, asEmail? }`), without those written as their address in an
+ * `@admin-bot add …` (the bot `bot`): that message asks for them, nothing to tell.
+ */
+export function mailOutside(text, mentions, outside, bot = DEFAULT_ADMIN_BOT) {
+  const mail = new Map(outside.filter((p) => p.email).map((p) => [p.id, p.email]));
+  const written = mail.size
+    ? markMentions(text, mentions, (p) => (mail.has(p.id) ? mail.get(p.id) : `@${p.name}`))
+    : text;
+  const head = `@${bot}`.toLowerCase();
+  const adding = written.trimStart().slice(0, head.length).toLowerCase() === head
+    && ADD.test(written.trimStart().slice(head.length));
+  return {
+    text: written,
+    mentions: mentions.filter((m) => m.kind !== 'person' || !mail.has(m.id)),
+    outside: outside
+      .filter((p) => !(mail.has(p.id) && adding))
+      .map((p) => ({
+        name: p.name,
+        ...(p.email ? { email: p.email } : {}),
+        ...(mail.has(p.id) ? { asEmail: true } : {}),
+      })),
+  };
 }
 
 /**
@@ -1221,9 +1254,10 @@ export async function keepTeamsPost(env, t, message) {
  * first (src/invite.js): `invited` in the answer, and `uninvited` whom Slack would not add.
  * When Slack refuses the post because the person is not in the channel, the opspile app adds
  * them and it goes again, once: `joined` in the answer (`joinedWorkspace` when they were added
- * to the channel's workspace too). On Teams, `outside` names the people mentioned who are not
- * in its Teams team (`mentionedOutside`), with their mail address where known, for an
- * `@admin-bot add`: the mention does not reach them.
+ * to the channel's workspace too). On Teams, a mention of someone not in its Teams team
+ * (`mentionedOutside`) would not reach them: it goes as their mail address where that is known
+ * (`mailOutside`), so `@admin-bot add @Name` asks for them, and `outside` names them (`asEmail`
+ * for those written as their address), with the address, for an `@admin-bot add`.
  * Emoji `:names:` go as the platform knows them (src/shortcodes.js); `text` in the answer is
  * the reply as sent. Files go with the text, in the same message. The reply then
  * arrives like any other message, through the platform's events; on Teams it is also kept as
@@ -1390,7 +1424,15 @@ export async function post(env, me, request, inTeam, files = [], {
       ok: true, platform: 'slack', id: data.ts, text: sent, ...started(data.ts), ...invited,
     });
   }
-  const message = teamsMessage(sent, mentions);
+  // Whom a mention would not reach (Teams completes them from the whole tenant): their mail
+  // address goes in its place, which an `@admin-bot add` takes.
+  const mailed = mailOutside(
+    sent,
+    mentions,
+    await mentionedOutside(env, t, mentions, learn),
+    adminBotName(env),
+  );
+  const message = teamsMessage(mailed.text, mailed.mentions);
   if (files.length) {
     const att = await teamsAttachments(token, t, files, rule);
     if (att.throttled) {
@@ -1439,15 +1481,13 @@ export async function post(env, me, request, inTeam, files = [], {
   } else {
     await keeping;
   }
-  // Whom the mentions do not reach: Teams completes them from the whole tenant.
-  const outside = await mentionedOutside(env, t, mentions, learn);
   return json({
     ok: true,
     platform: 'teams',
     id: data.id,
-    text: sent,
+    text: mailed.text,
     ...started(data.id),
-    ...(outside.length ? { outside } : {}),
+    ...(mailed.outside.length ? { outside: mailed.outside } : {}),
   });
 }
 

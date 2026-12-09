@@ -12,11 +12,12 @@
    A request is these steps, each one D1 statement or one call:
      Claim      INSERT INTO post_keys … ON CONFLICT DO NOTHING RETURNING     (`claimPost`)
      Select     SELECT answer FROM post_keys: the answer again, or 409 unknown (`claimPost`)
-     Post       the D1 reads before the platform, then the platform's call     (`post`, `postApp`)
+     Post       the D1 reads before the platform, then the platform's call     (`post`, `postApp`;
+                `mentionedOutside`, on Teams, which catches its own failures, never fails it)
                 Microsoft's 429 is asked again within it (src/graphretry.js): it took nothing,
                 so it stays one call; still throttled, it is a refusal, and Retry waits for its
                 Retry-After. A post is never asked again after a 503: that says nothing
-     Tail       the D1 statements after the platform took it (`recordAppPost`, `mentionedOutside`;
+     Tail       the D1 statements after the platform took it (`recordAppPost`;
                 recordAppPost's note of the post for the quiet experiment never fails it)
      Settle     UPDATE answer, DELETE when refused, nothing when unknown       (`settlePost`)
      Answer     the page reads the answer: `sendOutcome`, `deliver`, `sendAsApp`
@@ -60,7 +61,7 @@
      src/postkeys.js settlePost 0167d5b0
      src/postkeys.js prunePostKeys e7d3f439
      src/postkeys.js sendKeyed 7df0e139
-     src/post.js post 5d686122
+     src/post.js post 7858f278
      src/post.js slackWithBlocks a966954d
      src/attach.js slackUpload 9a020132
      src/attach.js slackUnsure d2447414
@@ -293,7 +294,7 @@ Post(q) ==
                                  ![q].res = IF FixSlackUnsure THEN "unknown" ELSE "refused"]
   /\ UNCHANGED row /\ Same
 
-\* After the platform took it: `recordAppPost`'s writes, `mentionedOutside`'s reads.
+\* After the platform took it: `recordAppPost`'s writes.
 Tail(q) ==
   /\ rq[q].pc = "tail"
   /\ \/ Fault /\ Go(q, "answer", "busy") /\ maybe' = [maybe EXCEPT ![K(q)] = TRUE]

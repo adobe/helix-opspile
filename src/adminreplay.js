@@ -33,9 +33,9 @@
 
 import { fromHtml } from 'hast-util-from-html';
 import { MAX_PEOPLE } from './agent/membership.js';
+import { DEFAULT_ADMIN_BOT, adminBotName } from './adminbot.js';
 
-/** The name people address admin-bot by, unless `TEAMS_ADMIN_BOT` says another. */
-export const DEFAULT_ADMIN_BOT = 'admin-bot';
+export { DEFAULT_ADMIN_BOT, adminBotName };
 
 /** What the request says asked for it, on admin-bot's approval card. */
 export const REPLAY_VIA = 'opspile-replay';
@@ -47,10 +47,6 @@ const FILLER = new Set(['and', 'also', 'please', 'pls', 'plz', 'to', 'from', 'th
   'channel', 'thanks', 'thank', 'you', 'as', 'a', 'guest', 'guests', 'member', 'members']);
 const BLOCK = new Set(['p', 'div', 'br', 'li', 'ul', 'ol', 'tr', 'td', 'th', 'table', 'blockquote',
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre']);
-
-/** The bot's name as people write it after the @, from the deployment's vars. */
-export const adminBotName = (env) => String((env && env.TEAMS_ADMIN_BOT) || DEFAULT_ADMIN_BOT)
-  .trim().replace(/^@/, '');
 
 /**
  * The text of a Teams message body (HTML) in reading order, as runs `{ text, bold, at }`: `bold`

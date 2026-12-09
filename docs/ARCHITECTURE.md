@@ -2927,12 +2927,17 @@ which asks there; a thread agent still points out a mention of someone not in th
 On Teams the inbox cannot add anyone, and Teams itself says nothing: it completes a mention from
 the whole tenant's directory, so a name that fills in looks like a member. Once the Teams team's
 members are listed in full (a list that came back, of no shared channel, under 2000 members), the
-suggestions say "not in team" of whoever is not among them (`outside`, `GET /api/mentionable`),
-and a reply that mentions them says so (`outside` in `POST /api/post`'s answer, with their mail
-address where known, `mentionedOutside` in `src/post.js`): the page's note, which stays until it
-is dismissed, names them and what to ask admin-bot (`@admin-bot add <address>`). A list that says
-someone is out is listed again first when over half a minute old, so someone just added is not
-called out.
+suggestions say "not in team" of whoever is not among them (`outside`, `GET /api/mentionable`).
+A reply that mentions them (`mentionedOutside` in `src/post.js`, before it posts) has their mail
+address in the mention's place, where it is known (`mailOutside`): the mention would not reach
+them, and the address is what admin-bot takes, so `@admin-bot add @Name` asks it to add them.
+Someone of no known address stays mentioned, and a failed lookup leaves every mention as it is.
+The answer says so (`outside` in `POST /api/post`'s answer, with the address, `asEmail` for
+those written as it; its `text` is the reply as sent): the page's note, which stays until it is
+dismissed, names them and what to ask admin-bot (`@admin-bot add <address>`), except for those
+the reply itself asks admin-bot to add. A mention that went as an address is no mention to
+remind anyone of ("Mention reminders", below). A list that says someone is out is listed again
+first when over half a minute old, so someone just added is not called out.
 
 **Mention reminders.** A mention reaches someone only if they look: a colleague on leave, or
 one who rarely answers mentions, may never see it. So the answer to a post that mentions Adobe
