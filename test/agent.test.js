@@ -2211,7 +2211,7 @@ describe('seeds with a chosen knowledge base', () => {
     }
   });
 
-  it('follow the instructions of the teams the channel is shared with, not of the others', async () => {
+  it('names the teams the channel is shared with by their instructions, not the others', async () => {
     const e = env({
       ARTIFACTS: fakeArtifacts({
         'kb-team-helix': { 'systemprompt.md': 'Sign drafts as the Helix team.' },
@@ -2234,8 +2234,8 @@ describe('seeds with a chosen knowledge base', () => {
     };
     const staff = staffExtension({ env: e, target: async () => target });
     const render = () => staff.sections[0].render({});
-    assert.match(await render(), /## For the ops team helix\n\nSign drafts as the Helix team\.\n\n## For the ops team sites, which your channel is shared with\n\nLink the Sites runbook\.\n\n## For the customer acme\n\nAddress acme people by first name\.$/);
-    assert.doesNotMatch(await render(), /Never seen here|Admins only/);
+    assert.match(await render(), /## For the ops team helix\n\nSign drafts as the Helix team\.\n\n## For the customer acme\n\nAddress acme people by first name\.\n\n## Other teams on your thread\n\n[^\n]*\n- kb-team-sites \(Sites\): your channel is shared with it, and its people work your thread too\.$/);
+    assert.doesNotMatch(await render(), /Never seen here|Admins only|Sites runbook/);
     // The admin team's knowledge base is any other team's: read only, unless shared.
     const repos = await accessibleRepos(e, target);
     assert.deepEqual(repos.filter((r) => r.kind === 'kb').map((r) => [r.id, r.writable]), [
@@ -2243,7 +2243,7 @@ describe('seeds with a chosen knowledge base', () => {
       ['kb-team-admin', false], ['kb-team-forms', false],
     ]);
     e.DB.sqlite.exec("INSERT INTO channel_teams (source, channel_id, team, added_at) VALUES ('slack', 'C1', 'admin', '2026-10-02T00:00:00Z')");
-    assert.match(await render(), /## For the ops team admin, which your channel is shared with\n\nAdmins only\./);
+    assert.match(await render(), /- kb-team-admin \(Admin\): your channel is shared with it[^\n]*\n- kb-team-sites /);
   });
 });
 

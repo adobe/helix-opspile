@@ -1485,10 +1485,27 @@ cannot lay out in its ten seconds is answered 503, and the page draws it itself.
 Base image too, for laying out a diagram in the shell before writing it.
 
 **Agent instructions.** Each knowledge base may have a `systemprompt.md` at its root (a
-concept of type `System Prompt`). Every thread agent appends the bodies of those that apply
-to it, its team's first, then those of the teams its channel is shared with, then the customer's,
-to the end of its system prompt, read again
-before each model request; HTML comments in them are left out. Only people write them,
+concept of type `System Prompt`). A thread agent's system prompt ends with those of the knowledge
+bases it writes (`instructions-from-staff`, src/agent/staff.js), read again before each model
+request; HTML comments in them are left out. Only what is about the thread is there in full: its
+team's, then the customer's (in an individual channel, the end user's). Every other team whose
+knowledge base it writes and that has instructions gets one line, its knowledge base by name
+(`kb-team-<slug>`), its name and why it is on the thread: the channel is shared with it, or it
+follows a technology, an area or (a public thread) a customer the thread shows, by name; above the
+lines, that each team's instructions are its `systemprompt.md`, for `git_read`, before writing to
+its knowledge base and when the thread turns to its work, and that a `kb-team` in them is that
+team's, not the agent's. A shared team is a line too, though its people work the thread: its file
+is written for its own channels' threads and covers what the team's own does (drafts, escalation,
+what goes where), so in full the two would be rules of equal weight for one thread, and a share
+doubled the section (a team's file is 3,200 to 4,300 characters; in the 105 thread agents whose
+prompt was written from 2026-12-08 12:00 to 2026-12-09 11:00 UTC the section was 4,900 characters
+on average and up to 15,600, ten of them over 8,000, from up to four teams' files, most of them
+followers'). The whole section is at most `STAFF_CHARS` (6,000 characters, about 1,700 tokens):
+when it is longer, the lines go first, from the last (followers before shares), into one that
+names their knowledge bases; then the files are cut, each to an even share of what is left (one
+shorter than its share stays whole and leaves the rest to the other), at the end of a paragraph,
+with a note that the rest is in the file (test/staff.test.js has the worst case: two 16 KB files,
+two shares and 30 followers). Only people write them,
 whoever may edit the knowledge base, in its **Knowledge base** section: agents' writes to `systemprompt.md` are refused, so a
 prompt injection cannot change what later agents are told.
 
@@ -3391,7 +3408,7 @@ in src/experiments.js, from 2026-12-09 to 2026-12-23 UTC, by thread, not pinned,
 others by thread) gives half the threads one of at most 1,000 tokens (counted high, a token per
 3.5 characters; test/shortprompt.test.js with every switch on, MCP servers, 30 other teams and a
 vendor's or an individual channel), the tools' schemas and the admin team's instructions
-(`instructions-from-staff`) aside, which stay as they are (src/agent/shortprompt.js). Every
+(`instructions-from-staff`) aside, which are the same in both arms (src/agent/shortprompt.js). Every
 extension renders its sections as before; in the arm, the extension `opspile-short-prompt` wraps
 them (pi's `wrapSection`): the preamble becomes `CORE` (the role, never contacting the customer,
 what is data and what is trusted, the draft and the note, what may cross between customers, the
@@ -3411,7 +3428,19 @@ installed when Pi opens, and again before the agent is told anything once it cha
 (`syncPrompt`), so an agent changes prompt at its next input after the window opens or closes;
 its next request writes the shorter prompt to the cache. Judged by the cost per reply; beside it,
 the dashboard has each arm's share of failed tool calls ("COGS"), where a prompt that says less
-should show its mistakes.
+should show its mistakes. Two changes to both arms came in its window, deployed on 2026-12-09:
+the admin team's instructions carry in full only the team's and the customer's, the other teams'
+a line each, at most 6,000 characters ("Agent instructions"), which takes about 1,300 characters
+off the average thread's section (4,900 to 3,600) and up to 11,000 off one that several teams
+follow (the longest is about 5,000 now, from 15,600); and the bash tool's description says that
+the shell has no python, node or npm and what to use instead, which the short arm had not said
+(its agents learn the computer from `guide`), after one of them ran `python3`. Both arms changed
+at once, so they stay comparable, though not by the same share: the short arm's prompt lost about
+a sixth (about 8,400 characters with the section, on average, to 7,100), the full arm's under 2%,
+so the gap between them, and what the short arm saves, is a little larger from that day on. A
+figure of the arms is to be read as from before the change or after it, not across it. The other
+experiments' arms (the wrap-up's, the quiet channels') changed alike: a turn costs a little less
+in each of them from that day.
 
 **The wrap-up.** A day after the latest message an agent is woken once more (`IDLE_PROMPT`,
 `src/agent/delivery.js`): to file what was learned, draw the stack again, resolve a settled thread
@@ -4414,7 +4443,11 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
   HTTP goes through the kernel's transport, so the gateway puts a team's `GH_TOKEN` in; gh
   does not run without one. The agent is told to read with it, not to change anything on
   GitHub.
-- **What it does not have:** python, node (and so the AEM CLI or `aio`), and `xan`.
+- **What it does not have:** python, node (and so the AEM CLI or `aio`), and `xan`. The bash
+  tool's own description says so, with what to use instead (`NO_RUNTIMES` in
+  src/agent/tools.js: jq, yq, awk, sed, grep, coreutils, qjs), so that an agent of the prompt
+  experiment's short arm, whose prompt leaves the computer to `guide`, knows it too
+  (test/staff.test.js checks that every image but the renderer's has what it names).
 
 **Computer secrets.** API keys and tokens of a team or a customer (`agent_secrets`, migration
 0060, `src/agent/secrets.js`), kept in the Computer tool of its knowledge base by whoever edits

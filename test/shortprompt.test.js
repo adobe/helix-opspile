@@ -31,7 +31,7 @@ import {
   shortPromptExtension, shortRepositories, tokensOf, TOOL_TOPICS,
 } from '../src/agent/shortprompt.js';
 import {
-  agentToolsExtension, opspileExtension, replyGuide, staffExtension,
+  agentToolsExtension, NO_RUNTIMES, opspileExtension, replyGuide, staffExtension,
 } from '../src/agent/tools.js';
 import { d1 } from './d1.js';
 import { fakeRepo } from './fakes.js';
@@ -270,6 +270,10 @@ describe('the prompt experiment\'s short arm', () => {
         assert.equal(t.description, was.description, t.name);
       }
     }
+    // What the shell lacks is the bash tool's own, so the arm without the computer's section has
+    // it too.
+    assert.ok(full.tools.find((t) => t.name === 'bash').description.endsWith(` ${NO_RUNTIMES}`));
+    assert.match(short.tools.find((t) => t.name === 'bash').description, /There is no python, node or npm here: [^\n]*\. Read guide\("bash"\)/);
     // Every tool it names is one a thread agent may have: here, or where feedback and the
     // memory are set up.
     const offered = new Set([...names(full), 'send_feedback', 'query_memory']);
