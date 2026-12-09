@@ -1107,22 +1107,28 @@ silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `b
 posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
 `interrupted`, never run again, and the post happens before anything waits. Between reads the call
 parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
-signature, since when it has not changed, and how often it saw each reply change) and its deadline;
-every wake reads the Slack thread again and decides from that and the checkpoint alone (`settle`),
-so a wake that runs twice decides the same. A reply posted within five seconds of the question and
-not edited is a placeholder, and one the call saw change twice or more that is still 600 characters
-or less is a status line ("I am checking Jira.", which a bot at work changes every few seconds and
-then replaces with its answer); neither settles anything. The answer is the bot's replies once
-unchanged for ten seconds, and the deadline ends the wait with what there is (partial; `working`
-when it is only a placeholder or status lines) or nothing (silent). A short answer the call saw
-change twice waits for the deadline too: partial, with all of it. What a call did not wait for is in Slack, not here:
+signature, since when it has not changed, how often it saw each reply change, and the first reply
+it saw) and its deadline; every wake reads the Slack thread again and decides from that and the
+checkpoint alone (`settle`), so a wake that runs twice decides the same. A reply not edited is a
+placeholder when it was posted within five seconds of the question, or when it is short and in the
+words of a bot at work (`atWork`: a slow bot's, posted later and left for minutes), and one the
+call saw change twice or more that is still 600 characters or less is a status line ("I am
+checking Jira.", which a bot at work changes every few seconds and then replaces with its answer);
+neither settles anything. A first reply that is alone, short and not edited, in other words,
+settles once unchanged for thirty seconds (`TIMING.hold`, `unsure`), any other reply once
+unchanged for ten, and the deadline ends the wait with what there is (partial; `working` when it
+is only a placeholder or status lines, `unsure` when it is that first reply or a placeholder only
+by its words) or nothing (silent).
+A short answer the call saw change twice, or one in a bot at work's words, waits for the deadline
+too: partial, with all of it. What a call did not wait for is in Slack, not here:
 `read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
 written after the post, its `asks` counted up on each follow-up; one whose write failed is still
 in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
 asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder
-or a status line settles nothing), and no park past the deadline. It assumes what `settle` relies
-on: a bot writing its answer, or at work with a status line the call has not yet seen change twice,
-changes it again within the quiet time.
+or a status line settles nothing, nor a slow bot's late one), and no park past the deadline. It
+assumes what `settle` relies on: a bot writing its answer, or at work with a status line the call
+has not yet seen change twice, changes it again within the quiet time, and a slow bot whose late
+placeholder is not in the words of a bot at work changes it within the hold time.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the

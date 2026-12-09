@@ -28,9 +28,10 @@ import {
  *
  * The bot's answer is what it posts in that Slack thread after the question. An LLM bot answers
  * at once with a placeholder, which it edits into the answer later, or with a status line it keeps
- * changing ("I am checking Jira.") until it replaces it with the answer; so the tool parks between
- * reads of the thread (pi-durable's sleep), holding no request, and returns once the answer has
- * stopped changing (`settle`), or when the wait is over with what there is.
+ * changing ("I am checking Jira.") until it replaces it with the answer; a slow one posts its
+ * placeholder later, and may leave it for minutes. So the tool parks between reads of the thread
+ * (pi-durable's sleep), holding no request, and returns once the answer has stopped changing
+ * (`settle`), or when the wait is over with what there is.
  */
 
 /** How often the thread is read, and how long an answer is left unchanged before it counts. */
@@ -44,6 +45,12 @@ export const TIMING = {
    * the bot edits into its answer: it counts once edited or followed by another one.
    */
   placeholder: 5000,
+  /**
+   * The first reply, alone, short and not edited, when it is no placeholder by its time or its
+   * words (`atWork`): a slow bot's placeholder in words the tool does not know, or a short answer.
+   * It counts once unchanged this long, and is said to be possibly no answer yet.
+   */
+  hold: 30000,
 };
 
 /**
@@ -54,8 +61,90 @@ export const TIMING = {
  */
 export const STATUS_CHANGES = 2;
 
-/** The longest a status line is, in characters: a longer reply is an answer being written. */
+/**
+ * The longest a status line or a placeholder is, in characters (of its Markdown): a longer reply
+ * is an answer being written.
+ */
 export const STATUS_MAX = 600;
+
+/** What a bot at work says it is doing ("I am reading the logs", "Looking into it"). */
+const DOING = 'thinking|working|looking|checking|searching|investigating|researching|reading'
+  + '|reviewing|analy[sz]ing|processing|gathering|collecting|digging|pulling|fetching|querying'
+  + '|consulting|scanning|going through|drafting|writing|preparing|putting together|generating'
+  + '|compiling|figuring';
+
+/** What a bot about to work says it will do ("Let me check", "I'll look into it"). */
+const WILL = 'look|check|search|dig|think|investigate|research|find out|get back|review|pull'
+  + '|fetch|query|figure|see';
+
+/** A greeting or an acknowledgement a bot may start with ("Sure, …", "Got it."). */
+const ACK = 'sure|ok|okay|got it|thanks|thank you|great question|hi|hello|hey';
+
+/** A clause that is only a greeting or an acknowledgement. */
+const ACK_ONLY = new RegExp(String.raw`^(?:${ACK})\b[^a-z]*$`, 'i');
+
+/**
+ * A clause of a bot at work, whole, after a greeting or an acknowledgement ("Sure, …"): in the
+ * first person ("I am reading the logs", "Let me check"), as a heading with nothing after it
+ * ("Thinking", "Looking into it"), or asking for time ("One moment", "Hang tight").
+ */
+const AT_WORK = new RegExp([
+  String.raw`^(?:(?:${ACK})\b[^a-z]*)?`,
+  String.raw`(?:(?:i am|i'm|we are|we're)\s+(?:still\s+|now\s+|currently\s+|just\s+)?(?:${DOING})\b`,
+  String.raw`|(?:let me|let's|i'll|i will|we'll|we will)\s+(?:now\s+|quickly\s+|just\s+)?(?:${WILL})\b`,
+  String.raw`|(?:${DOING})(?:\s+(?:on|into|up|through|over|about|for))?`,
+  String.raw`(?:\s+(?:it|this|that|things|now|your (?:question|request|message)|the (?:question|request)))*`,
+  String.raw`[^a-z]*$`,
+  String.raw`|(?:one|just a|give me a) (?:moment|sec|second|minute|few)\b`,
+  String.raw`|(?:hang on|hang tight|hold on|please wait|bear with me|stand by|on it)\b)`,
+].join(''), 'i');
+
+/** A clause that starts with what a bot at work does: with an ellipsis, it is at work. */
+const DOING_FIRST = new RegExp(String.raw`^(?:(?:${ACK})\b[^a-z]*)?(?:${DOING})\b`, 'i');
+
+/** A clause that only promises time, after one of a bot at work ("This may take a minute."). */
+const TIME_ONLY = new RegExp([
+  String.raw`^(?:(?:this|it|that)\s+(?:may|might|could|can|will)\s+take\s+(?:(?:a|an|some|a few|a couple of|\d+)\s+)?`,
+  String.raw`(?:moment|minute|while|second|bit|little|few|couple|time)s?\b`,
+  String.raw`|(?:i'll|i will|we'll|we will)\s+(?:be\s+(?:right\s+)?back|get back to you|update this)\b`,
+  String.raw`|back\s+(?:shortly|soon|in\b)|almost\s+(?:there|done)\b`,
+  String.raw`|(?:one|just a|give me a) (?:moment|sec|second|minute|few)\b`,
+  String.raw`|(?:hang on|hang tight|hold on|please wait|bear with me|stand by)\b)`,
+].join(''), 'i');
+
+/** An hourglass, a spinner, a thinking face: the emoji of a bot at work. */
+const BUSY_EMOJI = /:(?:hourglass(?:_flowing_sand)?|[\w-]*(?:loading|spinner|typing)[\w-]*|thinking_face):|[\u{23F3}\u{231B}\u{1F914}]/u;
+
+/**
+ * Whether `markdown`, a bot's reply, reads as the bot at work rather than as its answer: one line
+ * with an hourglass or a spinner, or one whose first clause (after a greeting or an
+ * acknowledgement; a colon, a semicolon, a dash or a new sentence ends a clause) is a bot at
+ * work's (`AT_WORK`), or starts with what a bot at work does and ends in an ellipsis ("Searching
+ * the docs…"), and whose others only promise time ("This may take a minute."): any other would
+ * be the answer. Words only: `settle` asks it of a short reply the bot has not edited, never of
+ * any other, and says so when it waited for nothing else (`unsure`).
+ */
+export function atWork(markdown) {
+  const s = String(markdown || '').trim();
+  if (!s || s.includes('\n')) {
+    return false;
+  }
+  if (BUSY_EMOJI.test(s)) {
+    return true;
+  }
+  const line = s.replace(/:[\w+'-]+:|\p{Extended_Pictographic}|\uFE0F|@[\w.-]+/gu, ' ')
+    .replace(/[*_~`>#]/g, '').replace(/\u2019/g, '\'').replace(/\.{3,}/g, '\u2026')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const clauses = line.split(/[:;\u2013\u2014]|\s-\s|[.!?]\s+(?=\S)|(?<=\u2026)\s+(?=[A-Z])/)
+    .map((c) => c.trim()).filter(Boolean);
+  if (clauses.length > 1 && ACK_ONLY.test(clauses[0])) {
+    clauses.shift();
+  }
+  const [c, ...rest] = clauses;
+  return Boolean(c) && rest.every((r) => TIME_ONLY.test(r)) && (AT_WORK.test(c)
+    || (c.endsWith('\u2026') && (DOING_FIRST.test(c) || !/[a-z]/i.test(c))));
+}
 
 /** How long `ask_bot` waits for the answer, in seconds. */
 export const WAIT = { min: 10, max: 300, default: 200 };
@@ -277,32 +366,50 @@ export function changesSeen(replies, edits = {}) {
 
 /**
  * Whether the bot answered the question posted at `after` (a Slack ts), from its `replies` after
- * it and the state the last read saw: `{ sig, since, edits }` (the replies' signature, since when
- * it has not changed, ms, and how often each reply was seen to change, `changesSeen`). Returns
- * `{ done: 'answered' | 'partial' | 'silent' }` at the end, `working: true` with a `partial` that
- * is only placeholders or status lines, else `{ sig, since, edits }` for the next read. `partial`:
- * the wait is over while it may still be answering.
+ * it and the state the last read saw: `{ sig, since, edits, first }` (the replies' signature, since
+ * when it has not changed, ms, how often each reply was seen to change, `changesSeen`, and the ts
+ * of the first reply seen). Returns `{ done: 'answered' | 'partial' | 'silent' }` at the end,
+ * `working: true` with a `partial` that is only placeholders or status lines, `unsure: true` with
+ * one that may be the answer all the same (a placeholder only by its words, `atWork`) and with an
+ * answer or a `partial` that may be a placeholder still (the first reply, alone, short and not
+ * edited: TIMING.hold), else `{ sig, since, edits, first }` for the next read. `partial`: the wait
+ * is over while it may still be answering.
  */
 export function settle({
-  replies, after, sig = null, since = null, edits = null, now, deadline,
+  replies, after, sig = null, since = null, edits = null, first = null, now, deadline,
 }) {
   const next = signature(replies);
   const quietSince = next === sig && since !== null ? since : now;
   const asked = Number(after) * 1000;
   const seen = changesSeen(replies, edits);
-  // A placeholder: posted right after the question and not edited since. A status line: seen
-  // changing again and again, and short.
-  const working = (m) => (!m.edited && Number(m.ts) * 1000 - asked < TIMING.placeholder)
-    || (seen[m.ts][0] >= STATUS_CHANGES && messageMarkdown(m).length <= STATUS_MAX);
-  const provisional = replies.length > 0 && replies.every(working);
-  if (replies.length && !provisional && now - quietSince >= TIMING.quiet) {
-    return { done: 'answered' };
+  const firstSeen = first || (replies.length ? replies[0].ts : null);
+  const text = new Map(replies.map((m) => [m.ts, messageMarkdown(m)]));
+  const short = (m) => text.get(m.ts).length <= STATUS_MAX;
+  // A placeholder: not edited since it was posted, right after the question. A status line: seen
+  // changing again and again, and short. And a guess, a placeholder by its words: not edited,
+  // short and in the words of a bot at work.
+  const sure = (m) => (!m.edited && Number(m.ts) * 1000 - asked < TIMING.placeholder)
+    || (seen[m.ts][0] >= STATUS_CHANGES && short(m));
+  const worded = (m) => !m.edited && short(m) && atWork(text.get(m.ts));
+  const provisional = replies.length > 0 && replies.every((m) => sure(m) || worded(m));
+  // Neither, but alone, short, not edited, and the first the tool saw: a slow bot's placeholder in
+  // words it does not know, or a short answer. It counts later.
+  const [one] = replies;
+  const held = !provisional && replies.length === 1 && one.ts === firstSeen && !one.edited
+    && short(one);
+  // Either is said to be unsure.
+  const unsure = held || (provisional && !replies.every(sure));
+  const flags = { ...(provisional ? { working: true } : {}), ...(unsure ? { unsure: true } : {}) };
+  if (replies.length && !provisional
+    && now - quietSince >= (held ? TIMING.hold : TIMING.quiet)) {
+    return { done: 'answered', ...flags };
   }
   if (now >= deadline) {
-    return replies.length ? { done: 'partial', ...(provisional ? { working: true } : {}) }
-      : { done: 'silent' };
+    return replies.length ? { done: 'partial', ...flags } : { done: 'silent' };
   }
-  return { sig: next, since: quietSince, edits: seen };
+  return {
+    sig: next, since: quietSince, edits: seen, first: firstSeen,
+  };
 }
 
 /** The wait `ask_bot` was asked for, in ms, within bounds. */

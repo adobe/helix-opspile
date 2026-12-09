@@ -624,7 +624,9 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   new question mentioning the bot, a follow-up in its Slack thread, and waits for the answer
   without holding a request: an LLM bot's placeholder counts once it is edited and has not
   changed for ten seconds, a status line it keeps changing while it works (seen to change twice,
-  and short) never. On for every team (migration 0130) and every new one: it does nothing
+  and short) never, nor a slow bot's late placeholder in the words of a bot at work ("Looking
+  into it…"); a first reply that is short and never edited counts after thirty seconds, said to be
+  possibly a placeholder still. On for every team (migration 0130) and every new one: it does nothing
   until a bot may be messaged. The Slack app needs `chat:write`, and `channels:join` to join a
   public channel itself.
 
