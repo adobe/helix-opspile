@@ -306,6 +306,13 @@ code and docs, is the decision model that labels threads and channels.
   `memoryScope` in src/agent/agenttools.js). A column of the memory's tables is in
   `TABLES` there, which the agents' prompt names: change both.
 
+- **An experiment with `past` is judged against its own past** (src/experiments.js;
+  src/experimentpast.js, `pastOf` in src/cogs/report.js): a unit's arm is a function of its key,
+  so each arm is set against its own threads', customers' or channels' two weeks before the
+  window, read hourly by the cron from the agents' memory as each team's user, into one R2
+  object. A new experiment by thread, customer or channel gets `past: true`, and needs the
+  `MEMORY_CLICKHOUSE_*` bindings until an hour after its window closes (README, "Bindings").
+
 - **The agents ask Adobe's bots in a Slack channel, never directly** (`ask_bots`,
   `src/agent/askbot.js`): Slack lets no bot write to another, so the opspile app posts in the
   channel the admin team named in the bot's thread (`identities.askable`, `ask_channel`,

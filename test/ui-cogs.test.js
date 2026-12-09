@@ -352,85 +352,180 @@ describe('the quiet experiment\'s card', () => {
     assert.equal((late.match(/<td class="n">–<\/td>/g) || []).length, 4);
     assert.doesNotMatch(draftArms({ measure: 'replies', arms: [plain('off')] }, () => ''), /Let pass/);
   });
+});
 
-  it('sets each arm against its own past, by whether the channel was quiet, with who carried the cost', () => {
-    const { draftArms: withPast } = piece('/** The kinds of turns an arm let pass', '/** The top of a chart', 'draftArms', {
-      esc,
-      num: (v) => String(v),
-      usd: (v) => (v === null || v === undefined ? '–' : `$${v.toFixed(2)}`),
-      pctChange: (v) => (v === null ? '–' : `${Math.round(v * 100)}%`),
-      orgName: (slug) => `Customer ${slug}`,
-    });
-    const period = (usd, turns, replies, more = {}) => ({
-      usd,
-      turns,
-      replies,
-      usdPerChannelDay: usd / 10,
-      turnsPerChannelDay: turns / 10,
-      perReply: replies ? usd / replies : null,
-      largest: { org: 'big', share: 0.8 },
-      largestOrg: { org: 'big', share: 0.85 },
-      ...more,
-    });
-    const change = (c, lo = null, hi = null) => ({ change: c, lo, hi });
-    const stratum = (did) => ({
-      arms: {
-        always: {
-          channels: 4,
-          past: period(10, 20, 2),
-          window: period(5, 10, 1),
-          change: { usd: change(-0.5, -0.7, -0.2), turns: change(-0.5), perReply: null },
-        },
-        quiet: {
-          channels: 6,
-          past: period(20, 40, 2),
-          window: period(0, 0, 0, { largest: null, largestOrg: null }),
-          change: { usd: change(-1), turns: change(-1), perReply: null },
+describe('an experiment against its past', () => {
+  const { draftArms } = piece('/** The kinds of turns an arm let pass', '/** The top of a chart', 'draftArms', {
+    esc,
+    num: (v) => String(v),
+    usd: (v) => (v === null || v === undefined ? '–' : `$${v.toFixed(2)}`),
+    pctChange: (v) => (v === null ? '–' : `${Math.round(v * 100)}%`),
+    orgName: (slug) => `Customer ${slug}`,
+  });
+  const drafts = {
+    started: 4, sent: 2, edited: 0, discarded: 1, withdrawn: 1, posts: 1,
+  };
+  const plain = (id, more = {}) => ({
+    id,
+    label: id,
+    drafts,
+    accepted: 2,
+    acceptance: 0.5,
+    usd: 10,
+    perReply: 10 / 3,
+    margin: 1,
+    ...more,
+  });
+  const period = (usd, turns, replies, more = {}) => ({
+    units: 3,
+    usd,
+    turns,
+    replies,
+    accepted: replies,
+    usdPerUnitDay: usd / 10,
+    turnsPerUnitDay: turns / 10,
+    perReply: replies ? usd / replies : null,
+    perAccepted: replies ? usd / replies / 2 : null,
+    errorRate: 0.05,
+    perDay: { knowledge: 1.5, resolutions: 0.25, followups: 12 },
+    largest: { org: 'big', share: 0.8 },
+    largestOrg: { org: 'big', share: 0.85 },
+    ...more,
+  });
+  const change = (c, lo = null, hi = null) => ({ change: c, lo, hi });
+  const none = Object.fromEntries(['usd', 'turns', 'per', 'errors', 'knowledge', 'resolutions',
+    'followups'].map((k) => [k, null]));
+  const stratum = (ids, did) => ({
+    arms: {
+      [ids[0]]: {
+        units: 4,
+        past: period(10, 20, 2),
+        window: period(5, 10, 1, { units: 2 }),
+        change: {
+          ...none, usd: change(-0.5, -0.7, -0.2), turns: change(-0.5), knowledge: change(-0.25),
         },
       },
-      did,
-      without: { usd: change(-0.4, -0.9, 0.3), turns: change(-0.3, -0.8, 0.5), perReply: null },
-      left: { always: { org: 'big', share: 0.8 }, quiet: { org: '', share: 0.3 } },
-    });
-    const past = {
-      at: '2026-12-10T09:05:00.000Z',
-      past: { from: '2026-11-25T00:00:00.000Z', until: '2026-12-09T00:00:00.000Z', days: 14 },
-      window: { from: '2026-12-09T00:00:00.000Z', until: '2026-12-10T09:00:00.000Z', days: 1.375 },
-      teams: 30,
-      failed: 1,
-      strata: {
-        all: stratum({
-          usd: change(-0.6, -0.8, -0.1),
-          turns: change(-0.5, -0.9, 0.4),
-          perReply: change(0.2, 0.1, 0.4),
-        }),
-        quiet: stratum({ usd: change(-1), turns: change(-1), perReply: null }),
-        awake: stratum({
-          usd: change(0.1, -0.3, 0.6), turns: change(0, -0.4, 0.5), perReply: null,
-        }),
+      [ids[1]]: {
+        units: 6,
+        past: period(20, 40, 2),
+        window: period(0, 0, 0, { largest: null, largestOrg: null }),
+        change: { ...none, usd: change(-1), turns: change(-1) },
       },
-    };
-    const html = withPast({
-      measure: 'replies', default: 'always', arms: [plain('always'), plain('quiet')], past,
+    },
+    did: { ...none, ...did },
+    without: { ...none, usd: change(-0.4, -0.9, 0.3), turns: change(-0.3, -0.8, 0.5) },
+    left: { [ids[0]]: { org: 'big', share: 0.8 }, [ids[1]]: { org: '', share: 0.3 } },
+  });
+  const pastOf = (unit, measure, ids, strata) => ({
+    at: '2026-12-10T09:05:00.000Z',
+    unit,
+    measure,
+    judged: strata.quiet ? 'quiet' : 'all',
+    settled: false,
+    stale: false,
+    past: { from: '2026-11-25T00:00:00.000Z', until: '2026-12-09T00:00:00.000Z', days: 14 },
+    window: { from: '2026-12-09T00:00:00.000Z', until: '2026-12-10T09:00:00.000Z', days: 1.375 },
+    teams: 30,
+    failed: 1,
+    strata,
+  });
+
+  it('sets the quiet experiment\'s arms against their own past, by whether the channel was quiet, with who carried the cost', () => {
+    const ids = ['always', 'quiet'];
+    const past = pastOf('channel', 'replies', ids, {
+      all: stratum(ids, {
+        usd: change(-0.6, -0.8, -0.1),
+        turns: change(-0.5, -0.9, 0.4),
+        per: change(0.2, 0.1, 0.4),
+        knowledge: change(-0.1, -0.5, 0.6),
+      }),
+      quiet: stratum(ids, { usd: change(-1), turns: change(-1) }),
+      awake: stratum(ids, { usd: change(0.1, -0.3, 0.6), turns: change(0, -0.4, 0.5) }),
+    });
+    const html = draftArms({
+      measure: 'replies',
+      default: 'always',
+      arms: [plain('always', {
+        turns: {},
+        actions: {
+          state: {
+            day: '2026-12-10', threads: 2, open: 1, waiting: 0, openShare: 0.5, waitingShare: 0,
+          },
+        },
+      }), plain('quiet', { turns: {} })],
+      past,
     }, () => '');
     const part = html.split('<h3>Against their own past')[1];
     assert.ok(part, 'no past');
-    assert.match(part, /the window so far \(12-09 – 12-10\), the same channels the 14 days before/);
-    assert.deepEqual([...part.matchAll(/<tr class="stratum"><th colspan="5" title="[^"]*">([^<]*)</g)].map((m) => m[1]), ['All their channels', 'While quiet', 'While awake']);
+    assert.match(part, /the window so far \(12-09 – 12-10\), the arms' channels the 14 days before/);
+    assert.deepEqual([...part.matchAll(/<tr class="stratum"><th colspan="6" title="[^"]*">([^<]*)</g)].map((m) => m[1]), ['All their channels', 'While quiet', 'While awake']);
+    // How many channels each arm has, in each period.
+    assert.match(part, /<td>always<\/td>\s*<td class="n">4<div class="sub">3 before, 2 in it<\/div><\/td>/);
     // An arm's window, what it was, and the change with its interval.
     assert.match(part, /<td class="n">\$0\.50<div class="sub">was \$1\.00<\/div><div class="sub">-50% \(-70% to -20%\)<\/div><\/td>/);
     assert.match(part, /<td class="n">\$0\.00<div class="sub">was \$2\.00<\/div><div class="sub">-100%<\/div><\/td>/);
+    assert.match(part, /<td class="n">5\.0%<div class="sub">was 5\.0%<\/div><div class="sub">–<\/div><\/td>/);
     // The quiet arm's change over the baseline's: green where its interval is below none.
-    assert.match(part, /The difference<div class="sub">quiet: its change over the baseline's<\/div><\/td><td><\/td>\s*<td class="n"><span class="better">-60%<\/span><div class="sub">-80% to -10%<\/div><\/td><td class="n"><span>-50%<\/span>/);
+    assert.match(part, /The difference<div class="sub">quiet: its change over the baseline's<\/div><\/td><td><\/td><td class="n"><span class="better">-60%<\/span><div class="sub">-80% to -10%<\/div><\/td><td class="n"><span>-50%<\/span>/);
     assert.match(part, /<span class="worse">20%<\/span><div class="sub">10% to 40%<\/div>/);
     assert.match(part, /<span>-100%<\/span><div class="sub">no interval<\/div>/);
     assert.match(part, /Without each arm's largest channel<div class="sub">always: Customer big, 80%; quiet: no customer, 30%<\/div>/);
+    // What their tool calls did, a day.
+    const calls = part.split('<h3>What their tool calls did')[1];
+    assert.match(calls, /<td>always<\/td>\s*<td class="n">1\.50<div class="sub">was 1\.50<\/div><div class="sub">-25%<\/div><\/td>/);
+    assert.match(calls, /<td class="n"><span>-10%<\/span><div class="sub">-50% to 60%<\/div><\/td>/);
     // Who carried the cost while quiet: the window's quiet arm has none.
+    assert.match(part, /<h3>Who carried the cost while quiet <span class="sub">the largest channel and customer of each arm/);
     assert.match(part, /<td>always<\/td>\s*<td class="n">\$10\.00<\/td><td class="n">80%<div class="sub">Customer big<\/div><\/td><td class="n">85%<div class="sub">Customer big<\/div><\/td>/);
     assert.match(part, /<td class="n">\$0\.00<\/td><td class="n">–<\/td><td class="n">–<\/td><\/tr>/);
-    assert.match(part, /Built 2026-12-10 09:05 UTC\. 1 of 30 teams' transcripts could not be read/);
-    assert.match(part, /no turns let pass, no counts of what the agents did and no thread states/);
+    assert.match(part, /Built 2026-12-10 09:05 UTC\. 1 of 30 teams' transcripts could not be read: their channels are short/);
+    assert.match(part, /The days before have no turns let pass, no counts of what the agents did as above \(only the tool calls that stand for them\), no labels and no thread states: those/);
+    assert.match(part, /Quiet is to the hour/);
     // Without it: nothing.
-    assert.doesNotMatch(withPast({ measure: 'replies', arms: [plain('always')] }, () => ''), /own past/);
+    assert.doesNotMatch(draftArms({ measure: 'replies', arms: [plain('always')] }, () => ''), /own past/);
+  });
+
+  it('sets an experiment by thread against its threads\' past, with no strata', () => {
+    const ids = ['daily', 'none'];
+    const html = draftArms({
+      measure: 'replies',
+      default: 'daily',
+      arms: [plain('daily'), plain('none')],
+      past: pastOf('thread', 'replies', ids, { all: stratum(ids, { per: change(-0.3, -0.6, 0.2) }) }),
+    }, () => '');
+    const part = html.split('<h3>Against their own past')[1];
+    assert.match(part, /the arms' threads the 14 days before/);
+    assert.doesNotMatch(part, /class="stratum"/);
+    assert.match(part, />Threads<\/th><th class="n"[^>]*>Cost a thread a day<\/th><th class="n"[^>]*>Turns a thread a day<\/th><th class="n"[^>]*>Tool errors<\/th><th class="n"[^>]*>Per reply<\/th>/);
+    assert.match(part, /Without each arm's largest thread/);
+    assert.match(part, /<h3>Who carried the cost <span class="sub">the largest thread and customer of each arm/);
+    assert.match(part, /The days before have no counts of what the agents did as above \(only the tool calls that stand for them\) and no labels: those/);
+    assert.doesNotMatch(part, /Quiet is to the hour/);
+  });
+
+  it('judges one by customer per accepted draft, its largest unit its largest customer', () => {
+    const ids = ['off', 'dream'];
+    const html = draftArms({
+      measure: 'drafts',
+      default: 'off',
+      arms: [plain('off'), plain('dream')],
+      past: pastOf('org', 'drafts', ids, { all: stratum(ids, {}) }),
+    }, () => '');
+    const part = html.split('<h3>Against their own past')[1];
+    assert.match(part, />Customers<\/th>/);
+    assert.match(part, /title="The cost per accepted draft[^"]*">Per accepted draft<\/th>/);
+    assert.match(part, /<td class="n">\$2\.50<div class="sub">was \$2\.50<\/div>/);
+    assert.match(part, /Largest customer<\/th><th class="n"[^>]*>In the window<\/th><th class="n"[^>]*>Largest customer<\/th><\/tr>/);
+    assert.match(part, /<td>off<\/td>\s*<td class="n">\$10\.00<\/td><td class="n">80%<div class="sub">Customer big<\/div><\/td><td class="n">\$5\.00<\/td>/);
+  });
+
+  it('says why there is none, or why it is not built again', () => {
+    const card = (past) => draftArms({ measure: 'replies', arms: [plain('off')], past }, () => '');
+    assert.match(card({ missing: 'memory' }), /Not set against its past: that comparison reads the agents' transcripts in their memory \(MEMORY_CLICKHOUSE_\*\), which is not set up/);
+    assert.match(card({ missing: 'building' }), /built within the hour/);
+    const ids = ['off', 'clef'];
+    const stale = { ...pastOf('thread', 'replies', ids, { all: stratum(ids, {}) }), stale: true };
+    assert.match(card(stale), /not set up any more: this is the last build/);
+    assert.doesNotMatch(card({ ...stale, stale: false }), /not set up any more/);
   });
 });

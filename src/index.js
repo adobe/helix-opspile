@@ -69,7 +69,7 @@ import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
 import { sweepTopicMap } from './topicmap.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
-import { sweepQuietPast } from './quietpast.js';
+import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
 import { sweepPreviews } from './previews.js';
 import { sweepExports } from './clickhouse.js';
@@ -299,8 +299,8 @@ const handlers = {
  * are behind; file the agents' feedback GitHub did not take yet (src/agent/feedback.js); fit the
  * expert finder's mention model once a day and the Topics page's map once a week; and roll up
  * what the days used, for COGS. The five-minute runs between them build the search box's names
- * once an hour (src/searchnames.js), and, while its window is open, the quiet experiment's
- * comparison with its past (src/quietpast.js).
+ * once an hour (src/searchnames.js), and, while their windows are open, the experiments'
+ * comparison with their past (src/experimentpast.js).
  */
   // The five-minute cron (`WATCH_CRON`) polls what thread agents watch on GitHub, and between the
   // twenty-minute runs builds the search box's names.
@@ -319,11 +319,12 @@ const handlers = {
       ctx.waitUntil(sweepSearchNames(env)
         .then((r) => console.log(JSON.stringify({ route: 'cron', searchNames: r })))
         .catch((e) => console.error(JSON.stringify({ route: 'cron', searchNames: 'error', error: e.message }))));
-      // The quiet experiment against its past (src/quietpast.js), once it is an hour old, while
-      // its window is open: every team's agents' memory, and two reads of D1, for the dashboard.
-      ctx.waitUntil(sweepQuietPast(env)
-        .then((r) => console.log(JSON.stringify({ route: 'cron', quietPast: r })))
-        .catch((e) => console.error(JSON.stringify({ route: 'cron', quietPast: 'error', error: e.message }))));
+      // The experiments against their past (src/experimentpast.js), once it is an hour old, while
+      // a window is open and an hour after: every team's agents' memory, in pages, and three
+      // reads of D1, for the dashboard.
+      ctx.waitUntil(sweepPasts(env)
+        .then((r) => console.log(JSON.stringify({ route: 'cron', pasts: r })))
+        .catch((e) => console.error(JSON.stringify({ route: 'cron', pasts: 'error', error: e.message }))));
       return;
     }
     // What the days cost so far, for the COGS dashboard (src/cogs/rollup.js).

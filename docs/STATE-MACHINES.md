@@ -870,17 +870,24 @@ that day ended, and the window's last day's is how the window did. Two runs at o
 day's rows from the same tables, the later batch's last; nothing reads them to decide, so there is
 no model.
 
-**Quiet experiment's past.** none → built → an hour old → built again → built after the window
-closed, for good (`snapshots/quiet-past.json` in the `CHANNELS` bucket, its `at` in the object's
-custom metadata, `sweepQuietPast` in `src/quietpast.js`). The five-minute cron, in the runs that are
-not a twenty-minute one's (`offPeak`), builds it once its `at` is STALE_MS old, from when the quiet
-experiment's window opens until a build at or after SETTLE_MS past its end, which is the last; only
-where the agents' memory is set up. A build reads everything again (every team's memory as its
-user, a page at a time, and two reads of D1) and replaces the object whole: two builds at once
-write the same comparison of the same sources, the later one's last. A team whose memory could
-not be read is named in the object's `failed` and its channels are short until the next build; a
-build that fails before it writes leaves the last one. The dashboard only reads it (`readQuietPast`),
-and nothing reads it to decide, so there is no model.
+**Experiments' past.** none → built → an hour old → built again → each experiment built after its
+window closed, for good → all built for good (`snapshots/experiment-pasts.json` in the `CHANNELS`
+bucket, its `at` and, once every experiment with `past` is built for good, `done` in the object's
+custom metadata; `sweepPasts` in `src/experimentpast.js`). The five-minute cron, in the runs that are
+not a twenty-minute one's (`offPeak`), builds it once its `at` is STALE_MS old, from when the first
+window opens; only where the agents' memory is set up. A build reads the last one, keeps the
+experiments in it built for good (`settled`: SETTLE_MS after the window closed with every team read,
+or RETRY_MS after it whatever failed), reads everything again for the others (every team's memory as
+its user, a page at a time, and three reads of D1) and replaces the object whole, its metadata
+too, `done` only where every part it wrote is settled. Two builds at once write the same comparison
+of the same sources, the later one's last; one that started before an experiment's last build and
+writes after it puts back an earlier one, without `done`, which the next build an hour later
+replaces. A team whose memory could not be read is named in that experiment's `failed`, and its
+units are short until the next build; a build that fails before it writes leaves the last one. The
+dashboard only reads it (`readPasts`). [ExperimentPasts.tla](models/ExperimentPasts.tla) checks that
+once the object says `done` every part is a last build that read every team, or one from a day after
+its window: with two cron runs at once, a team failing, and done judged by the clock, kept from the
+object before, or settled whatever failed, each of which breaks it.
 
 **Agent wake-up.** set → due → told, or dropped (`wakeups` in the agent's storage,
 `src/agent/wakeups.js`). One the agent set with `wakeup_after` is due at its time; one set with

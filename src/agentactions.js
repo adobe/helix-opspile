@@ -31,6 +31,18 @@ export const ACTIONS = {
 const KNOWN = new Set(Object.values(ACTIONS).flat());
 
 /**
+ * The tools whose calls that did not fail stand for a group of the actions in the agents'
+ * transcripts, which go further back than `agent_actions` (src/experimentpast.js): a call there may
+ * have changed nothing (a write of what was there already), and resolve_thread undoes too. Not the
+ * labels: label_thread also only reads them.
+ */
+export const ACTION_TOOLS = {
+  knowledge: ['kb_write', 'draw_stack'],
+  resolutions: ['resolve_thread'],
+  followups: ['ask_teammate', 'sidebar_followup', 'wakeup_after', 'wakeup_after_idle', 'request_membership'],
+};
+
+/**
  * Records `action` (one of ACTIONS) of the agent `agent`, for its customer `org` and team `team`;
  * a commit with its knowledge base `repo` (its Artifacts repo), `sha` and the `files` it wrote or
  * deleted.

@@ -3523,33 +3523,17 @@ at its start the `quiet` arm had more of the channels quiet then, and twice the 
 them in the two weeks before; one customer had much of the first day's turns let pass. A plain
 arm-against-arm cost per reply would mostly say where those channels fell. (The hash is not at
 fault: over many salts the split of the same channels is as even as chance gives, and of random
-ids exactly half; this salt's draw is a few standard deviations off, which happens.) So each arm is
-set against its own channels' two weeks before the window (`src/quietpast.js`; a channel's arm is a
-function of its id, so it has one for the past too), and the effect is the `quiet` arm's change
-over the baseline's, a difference in differences taken as a ratio of ratios (`quietPastOf` in
-`src/cogs/report.js`): of the cost and the turns per channel and day, and of the cost per reply.
-Each comes with its 95% interval by the delta method with every channel a cluster (`logRatio`:
-a channel's window and past together, so a channel that carries much carries its weight in the
-interval), and again without each arm's largest channel by its cost. All of it three ways: over
-all of the arms' channels, while the channel was quiet (where the arms differ), and while it was
-awake (where they work alike, and the `quiet` arm's agents catch up on what they let pass), so
-that the quiet channels' effect is not diluted by the others. And how much of each arm's cost
-while quiet its largest channel and its largest customer carried, before and in the window, so
-that the card shows when one channel decides the result.
-
-No record but the agents' transcripts has what a channel's agents cost (COGS has customers and
-teams; `quiet_turns` has no channel, and none before the window), so the comparison reads them
-from the agents' memory (`src/agent/memorydb.js`, `entries`, deduplicated), as each team's user:
-per channel, customer, team and hour, the turns (what the agents were told) and what their model
-cost (pi's catalog prices). The replies come from `draft_events`, by their thread's channel, a
-draft by when it was started. Whether a channel was quiet is read from the record for both
-periods alike, to the hour: no message, nor app post, of someone who uses the inbox in the seven
-days to that hour (migration 0133's backfill, with who uses the inbox now, not then). The five-minute
-cron builds it once an hour while the window is open, between the twenty-minute runs, and once
-more an hour after it closed, into `snapshots/quiet-past.json` in `CHANNELS`; the dashboard only
-reads it. The two weeks before have no turns let pass, no counts of what the agents did
-(`agent_actions` began the day before the window) and no thread states (`experiment_states`): the card
-says so, and compares those for the window only.
+ids exactly half; this salt's draw is a few standard deviations off, which happens.) So it is
+judged by each arm against its own channels' past, as every experiment with `past` is ("How an
+experiment is set against its past", under COGS), and that comparison is split three ways for it:
+over all of the arms' channels, while the channel was quiet (where the arms differ), and while it
+was awake (where they work alike, and the `quiet` arm's agents catch up on what they let pass), so
+that the quiet channels' effect is not diluted by the others. Whether a channel was quiet is read
+from the record for both periods alike, to the hour: no message, nor app post, of someone who uses
+the inbox in the seven days to that hour (migration 0133's backfill, with who uses the inbox now,
+not then); so its memory is read by channel and hour, not by thread. Who carried its cost is shown
+while quiet. The two weeks before have no turns let pass and no thread states (`experiment_states`):
+the card says so, and compares those for the window only.
 
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
@@ -5009,10 +4993,58 @@ those wait on the team. The quiet experiment
 the same, a draft, an action and a thread by its thread's channel's arm (the thread's row,
 `threads.channel_id`; a knowledge-base agent is in no arm of it), with the turns each arm took,
 those in quiet channels, those it let pass (by kind) and what the model cost after the turns
-taken in quiet channels (`turns`, from `quiet_turns`, `experimentTurns`), and each arm against its
-own channels' past (`past`, `quietPastOf`, from the cron's comparison in R2; "How the quiet
-experiment is judged", above), of the customers and teams selected, the window so far whatever the
-period.
+taken in quiet channels (`turns`, from `quiet_turns`, `experimentTurns`). Every experiment with
+`past` has each arm against its own past (`past`, `pastOf`, from the cron's comparison in R2;
+below), of the customers and teams selected, the window so far whatever the period.
+
+**How an experiment is set against its past.** An experiment's arm is a pure function of its
+unit's key (`assignedArm` of `unitOf`: a thread's agent, a customer, a channel), so a unit has its
+arm for the days before the window too, and the arms can be compared with what their own units did
+then. That matters where a few units carry most of the cost and the hash left arms that differ
+before the experiment does anything (the quiet experiment's channels; the dream experiment's
+customers, where one carries a third of an arm's cost), and wherever something changed for
+everyone between the two periods (another experiment, the nights a window has had so far, a
+deploy): set against its own past, each arm keeps only its own change. The experiments with `past`
+(`PASTS` in `src/experimentpast.js`: the playbooks, memory, prompt, wrap-up, quiet and dream
+experiments; not the cache, model and compaction experiments, pinned or over before it) are each
+judged by the other arm's change over the baseline's, a difference in differences taken as a ratio
+of ratios (`pastOf` in `src/cogs/report.js`): of the cost and the turns per unit and day, of the
+experiment's measure (the cost per reply; per accepted draft for the dream experiment), of the
+share of tool calls that failed, and of the action tools' calls a day (below). Each comes with its
+95% interval by the delta method with every unit a cluster (`logRatio`: a unit's window and past
+together, so a unit that carries much carries its weight in the interval), and again without each
+arm's largest unit by its cost. The card says how many units each arm had before and in the
+window: a thread that began in the window has no past, and one that ended before it none in the
+window; both count, with nothing in the other period. And how much of each arm's cost its largest
+unit and its largest customer carried, before and in the window, so that it shows when one unit
+decides the result.
+
+No record but the agents' transcripts has what a thread's or a channel's agents cost (COGS has
+customers and teams, and arms only from the window on), so the comparison reads them from the
+agents' memory (`src/agent/memorydb.js`, `entries`, deduplicated), as each team's user, for both
+periods alike: the turns (what the agents were told), what their model cost (pi's catalog prices),
+their tool calls and those that failed, and the calls that did not fail of the tools that stand for
+what the agents did (`ACTION_TOOLS` in `src/agentactions.js`: kb_write and draw_stack for knowledge,
+resolve_thread, and the follow-ups'). Those are calls, not the actions `agent_actions` counts (which
+began 2026-12-08, after most of these pasts): a call may have changed nothing, resolve_thread
+undoes too, and the labels are left out, as label_thread also reads them. Each team's memory is read
+two ways, added up in ClickHouse and a page at a time (at most 200 rows, fewer where a page of
+Teams' long thread keys would pass the reader's 64 KB; a row read twice, as rows written meanwhile
+move the pages, is one): by agent and slot, the slots every period's edges, so that a row is what an
+agent did in a stretch inside one period of each experiment (the experiments by thread and by
+customer, a customer's knowledge-base agents too, which dream); and by channel and hour, for the
+quiet experiment. The replies come from `draft_events`, by thread: a draft by when it was started,
+accepted where a person sent it. The five-minute cron builds it all once an hour while a window is
+open, between the twenty-minute runs, and an experiment once more an hour after its window closed
+(again hourly for a day, where a team could not be read), after which it is kept as it is and not
+read again, into `snapshots/experiment-pasts.json` in `CHANNELS`; the dashboard only reads it, once
+for every card. On production data a build takes about 8 seconds: some 85 queries of the memory
+(the largest page 40 KB, 0.7 s), three reads of D1 (50k rows read), an object of about 0.5 MB. It
+needs the `MEMORY_CLICKHOUSE_*` bindings until an hour after the last of those windows closes (the
+dream experiment's, 2027-01-13 15:00 UTC): without them nothing is built, a card without a build says
+that its comparison needs the agents' memory, and one whose last build is from before its window
+closed shows it, with its time, and says it is not built again. The two weeks before have no counts
+of what the agents did as `agent_actions` has them, and no labels; the card says so.
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;
