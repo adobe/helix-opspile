@@ -25,7 +25,7 @@ import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durab
 import { codemodeExtension } from '../src/agent/mcp.js';
 import { opspileExtension } from '../src/agent/tools.js';
 import {
-  linesOf, MODEL_PAGE, pageOf, SCRIPT_PAGE,
+  linesOf, MODEL_PAGE, pageOf, pageText, SCRIPT_PAGE,
 } from '../src/agent/pages.js';
 import { droppedEnd, MIN_LOSS, shrinkProblem } from '../src/agent/shrink.js';
 import { d1 } from './d1.js';
@@ -106,6 +106,8 @@ describe('git_read pages', () => {
     const p = pageOf(`${'é'.repeat(30000)}\nnext\n`, { maxBytes: 1000, maxLines: 10 });
     assert.equal(p.text, 'é'.repeat(500));
     assert.deepEqual([p.to, p.next, p.whole, p.cut, p.long], [1, 2, false, true, 60001]);
+    // The model is told where the rest of it is.
+    assert.ok(pageText({ path: 'a.min.js', hash: 'h', model: p }).endsWith('\n[Line 1 is 58.6 KB, longer than a page: only its first 1.0 KB is shown. Pages go on at the next line; a codemode script gets the whole line (git_read\'s `text`). Read the rest with git_read, offset 2 and hash h, before you change the file: written back from a part, it loses the rest.]'));
   });
 });
 

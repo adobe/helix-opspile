@@ -144,7 +144,7 @@ export function pageText({ path, hash, model: p }) {
     return `${head}\n\n${p.text}`;
   }
   const shown = p.cut
-    ? `Line ${p.to} is ${kb(p.long)}, longer than a page: only its first ${kb(bytesOf(p.text))} is shown.`
+    ? `Line ${p.to} is ${kb(p.long)}, longer than a page: only its first ${kb(bytesOf(p.text))} is shown. Pages go on at the next line; a codemode script gets the whole line (git_read's \`text\`).`
     : `Lines ${p.from}-${p.to} of ${p.lines}${p.next ? '' : ', the end of the file'}.`;
   const rest = p.next
     ? ` Read the rest with git_read, offset ${p.next} and hash ${hash}, before you change the file: written back from a part, it loses the rest.`
