@@ -2882,7 +2882,7 @@ function searchRows(box) {
   // The view switch stays: a search is of the view on screen, a team's or the personal one.
   const ctl = `<span class="lead">${filt}<span class="found" aria-live="polite">${esc(said)}</span><button class="clearq" data-clearq title="Clear search (Esc)">Clear</button></span><span class="sort">${viewSwitch()}</span>`;
   const head = box.querySelector('.ctl');
-  if (head.__html !== ctl) { head.innerHTML = ctl; head.__html = ctl; }
+  if (head.__html !== ctl) { closeShowMenu(); head.innerHTML = ctl; head.__html = ctl; }
   const list = box.querySelector('.rows');
   // The inbox skips rewriting an empty list when the message matches. A search paints this
   // same list, so that memory no longer describes what is on screen.
@@ -3678,7 +3678,7 @@ function threadRows() {
   const post = state.as ? '' : `<button class="newpost" data-compose aria-pressed="${Boolean(state.compose)}" title="Start a new thread" aria-label="Start a new thread">${COMPOSE}</button>`;
   const count = `<span class="lead">${filt}${unread}${bell}${post}</span><span class="sort">${sorter}</span>`;
   const head = box.querySelector('.ctl');
-  if (head.__html !== count) { head.innerHTML = count; head.__html = count; showView(head); }
+  if (head.__html !== count) { closeShowMenu(); head.innerHTML = count; head.__html = count; showView(head); }
   // Patch the list instead of rebuilding it: unchanged rows keep their DOM (and images),
   // also rows a filter hid for a while, which are kept aside for when they show again.
   const list = box.querySelector('.rows');
@@ -12249,13 +12249,18 @@ function pickShow(you) {
   render();
   toUrl();
 }
+/** Switches to a view segment (a click, or a shortcut: never opens the Personal menu). */
+function pickView(view) {
+  if (view.getAttribute('aria-checked') === 'true') state.list.key = null;
+  return switchView(view.dataset.view || null, { allKinds: endTeam(view) });
+}
 /** The menu under the Personal segment, while the personal view is on: For you, All recent. */
 const showMenu = { el: null, seg: null };
 function closeShowMenu(back) {
   const { el, seg } = showMenu;
+  if (showMenu.away) document.removeEventListener('pointerdown', showMenu.away, true);
   if (!el || el.hidden) return;
   el.hidden = true;
-  document.removeEventListener('pointerdown', showMenu.away, true);
   seg?.setAttribute('aria-expanded', 'false');
   if (back) (document.querySelector('#threads [data-view=""]') || seg)?.focus();
 }
@@ -12279,9 +12284,8 @@ function openShowMenu(seg) {
       if (e.key === 'Escape') closeShowMenu(true);
       else if (e.key === 'ArrowDown') items[(at + 1) % items.length].focus();
       else if (e.key === 'ArrowUp') items[(at - 1 + items.length) % items.length].focus();
-      else if (e.key === 'Tab') closeShowMenu(false);
+      else if (e.key === 'Tab') closeShowMenu(true);
       else if (e.key !== 'Enter' && e.key !== ' ') return;
-      if (e.key === 'Tab') return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Enter' || e.key === ' ') document.activeElement?.click();
@@ -13326,7 +13330,7 @@ function globalKey(e) {
   if (digit && !e.altKey && !e.metaKey && e.ctrlKey && e.shiftKey !== MAC && !(writable(e.target) && formatKind(e))) {
     const views = document.querySelectorAll('#threads .order [data-view]');
     const view = views[Number(digit) - 1];
-    if (view) return run(() => view.click());
+    if (view) return run(() => pickView(view));
   }
   // ⌥↑ ⌥↓: from the thread's reply box too, which keeps what was typed; not from a new thread,
   // an edit or a menu.
@@ -13367,6 +13371,7 @@ function move(step) {
  * "filters per view"); `allKinds` drops its type filter (endTeam).
  */
 async function switchView(slug, { allKinds: every = false } = {}) {
+  closeShowMenu();
   flushPlace();
   const was = scopeKey();
   keepFilters(was);
@@ -13466,8 +13471,7 @@ async function start() {
         if (showMenu.el && !showMenu.el.hidden) closeShowMenu(true); else openShowMenu(view);
         return;
       }
-      if (view.getAttribute('aria-checked') === 'true') state.list.key = null;
-      switchView(view.dataset.view || null, { allKinds: endTeam(view) });
+      pickView(view);
       return;
     }
     const stack = e.target.closest('[data-stack]');
@@ -13595,6 +13599,7 @@ async function start() {
   });
   document.addEventListener('keydown', (e) => {
     // Every Escape the page takes is kept from the browser: on a Mac it would leave full screen.
+    if (e.key === 'Escape' && showMenu.el && !showMenu.el.hidden) { e.preventDefault(); closeShowMenu(true); return; }
     if (e.key === 'Escape' && slackMenu.el && !slackMenu.el.hidden) { e.preventDefault(); closeSlackChoice(); return; }
     if (e.key === 'Escape' && state.headOpen) { e.preventDefault(); closeHeadMenus(true); return; }
     if (headMenuKey(e)) return;

@@ -345,6 +345,7 @@ describe('inbox page', () => {
       PLATFORM: { slack: 'Slack', teams: 'Teams' },
       placeHash: () => null,
       flushPlace: () => {},
+      closeShowMenu: () => {},
       onePick: () => {},
       mentionsOn: () => personal() && state.mentions,
       setUnread: (on) => { state.unread = on; },
@@ -687,6 +688,7 @@ describe('inbox page', () => {
       mentionsOn: () => false,
       esc: (s) => s,
       viewSwitch: () => '',
+      closeShowMenu: () => {},
       toNode: () => ({}),
       row: () => '',
       kbSection: () => '',
@@ -2381,5 +2383,14 @@ describe('inbox page', () => {
       state.mentions = false;
       assert.deepEqual(shown(), ['a', 'b']);
     });
+  });
+
+  it('closes the Personal dropdown on every way the view or toolbar can change', () => {
+    assert.match(html, /async function switchView\([^)]*\) \{\s+closeShowMenu\(\);/);
+    assert.equal(html.match(/closeShowMenu\(\); head\.innerHTML = /g).length, 2);
+    assert.match(html, /e\.key === 'Tab'\) closeShowMenu\(true\)/);
+    assert.match(html, /run\(\(\) => pickView\(view\)\)/);
+    assert.doesNotMatch(html, /run\(\(\) => view\.click\(\)\)/);
+    assert.match(html, /function closeShowMenu[^]*?removeEventListener\('pointerdown'[^]*?if \(!el \|\| el\.hidden\) return/);
   });
 });
