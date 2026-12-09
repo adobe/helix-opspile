@@ -154,6 +154,35 @@ describe('channels fade from the personal list', () => {
     ].sort());
   });
 
+  it('lists the whole of a re-threaded entry you posted in one old member of', async () => {
+    const DB = fresh();
+    await seed(DB);
+    await say(DB, {
+      thread: 'old-root', channelId: 'C-OLD', person: 1, at: ago(130),
+    });
+    await say(DB, {
+      thread: 'old-mine', channelId: 'C-OLD', person: 2, at: ago(120),
+    });
+    await say(DB, {
+      thread: 'old-reply', channelId: 'C-OLD', person: 1, at: ago(1),
+    });
+    DB.sqlite.prepare(`UPDATE threads SET logical_thread = 'old-root'
+      WHERE thread IN ('old-root', 'old-mine', 'old-reply')`).run();
+    const { threads } = await inbox({ DB }, ME, null, { personal: true });
+    // One row for the entry, by its root: all three members, the latest reply's time.
+    const rows = threads.filter((t) => /^old-/.test(t.thread) && t.thread !== 'old-drive-by'
+      && t.thread !== 'old-sam');
+    assert.deepEqual(rows.map((t) => [t.thread, t.messages]), [['old-root', 3]]);
+    assert.ok(rows[0].last_at > ago(2) && rows[0].last_at < ago(0));
+    assert.ok(!threads.some((t) => t.last_at === ago(120)));
+    // Unread: her own post's mark is older than the reply, so no member is read up to it.
+    const read = DB.sqlite.prepare(`SELECT MAX(read_at) AS at FROM watermarks
+      WHERE person = 2 AND thread IN ('old-root', 'old-mine', 'old-reply')`).get().at;
+    assert.ok(!read || read < rows[0].last_at);
+    // And not counted as unread outside the personal view.
+    assert.deepEqual((await inbox({ DB }, ME, null, { personal: true })).elsewhere || [], []);
+  });
+
   it('is searched by index, each side of the OR', async () => {
     const DB = fresh();
     const plan = DB.sqlite.prepare(`EXPLAIN QUERY PLAN SELECT t.thread FROM threads t
