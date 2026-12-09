@@ -801,19 +801,28 @@ function remindersFor(entry, mentions, id) {
 }
 
 /**
- * As src/post.js `mentionedOutside` answers a Teams post: the people it mentions who are not in
- * the Teams team, where its members are listed (`CHANNELS[…].members`).
+ * As src/post.js `mentionedOutside` and `mailOutside` answer a Teams post: the people it
+ * mentions who are not in the Teams team, where its members are listed (`CHANNELS[…].members`),
+ * and the text with those of a known address as that address. An `@admin-bot add` of them asks
+ * for them: nothing to say of those.
  */
-function outsideFor(entry, mentions) {
+function outsideFor(entry, mentions, reply) {
   if (!entry || entry.row.source !== 'teams' || !entry.ch.members) {
-    return {};
+    return { text: reply, outside: {} };
   }
   const inChannel = channelMember(entry);
   const ids = new Set((mentions || []).map((m) => String(m.id || m)));
-  const outside = [...store.people.values(), ...store.members]
-    .filter((p) => ids.has(`teams-${p.key}`) && !inChannel(p))
-    .map((p) => ({ name: p.name, ...(p.email ? { email: p.email } : {}) }));
-  return outside.length ? { outside } : {};
+  const found = [...store.people.values(), ...store.members]
+    .filter((p) => ids.has(`teams-${p.key}`) && !inChannel(p));
+  let written = reply;
+  for (const p of found.filter((x) => x.email).sort((a, b) => b.name.length - a.name.length)) {
+    written = written.split(`@${p.name}`).join(p.email);
+  }
+  const command = /^@admin-bot\s+(add|invite)\b/i.test(written);
+  const outside = found
+    .filter((p) => !(p.email && command))
+    .map((p) => ({ name: p.name, ...(p.email ? { email: p.email, asEmail: true } : {}) }));
+  return { text: written, outside: outside.length ? { outside } : {} };
 }
 
 /** The channels ME may start a thread in, latest activity first, as src/post.js lists them. */
@@ -3026,9 +3035,11 @@ async function api(req, res, url) {
     // with a stand-in for Clef), and it arrives a while later, like a platform event, with
     // the platform's id, and on Slack with emoji as :shortcodes: and _italics_ as Slack
     // writes them.
-    const { text: sent } = await resolveShortcodes({ AI: DEV_CLEF }, String(reply).trim(), {
+    const { text: resolved } = await resolveShortcodes({ AI: DEV_CLEF }, String(reply).trim(), {
       source: entry.row.source,
     });
+    const { text: sent, outside } = app ? { text: resolved, outside: {} }
+      : outsideFor(entry, mentions, resolved);
     const at = new Date();
     const id = store.newId(key, at.getTime());
     const arrived = entry.row.source === 'slack'
@@ -3056,7 +3067,7 @@ async function api(req, res, url) {
       text: sent,
       ...invitedFor(entry, mentions),
       ...remindersFor(entry, mentions, id),
-      ...outsideFor(entry, mentions),
+      ...outside,
       ...(agentDraft ? postingOfferFor(entry) : {}),
     });
   }

@@ -134,6 +134,10 @@ describe('mention reminders', () => {
     e.addMessage('slack:E1:C1:new.1', 'n4', 4, (QUIET_DAYS - 1) * DAYS);
     const again = await mentionReminders(e, ME, posted(['U4']), { id: '10.1' }, { now: NOW });
     assert.deepEqual(again.reminders, []);
+    // A mention that went as text (on Teams, as the address of someone not in its team) is none.
+    const asText = (text) => mentionReminders(e, ME, posted(['U5']), { id: '10.1', text }, { now: NOW });
+    assert.deepEqual((await asText('ask @Ed')).reminders.map((r) => r.name), ['Ed']);
+    assert.deepEqual((await asText('ask ed@staff.example')).reminders, []);
   });
 
   it('names who the mention model says will likely not answer, unless they are in the thread', async () => {

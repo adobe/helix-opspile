@@ -349,8 +349,9 @@ const CHANNELS = {
     team: 'edge',
     teamId: 'TEAM-EDGE',
     // Its Teams team's members are listed (Noor since the Provisioning Agent added her): whoever
-    // else is mentioned (Mateo, say) is "not in team", and a reply that mentions them says so,
-    // with what to ask admin-bot.
+    // else is mentioned (Mateo, say) is "not in team", and a reply that mentions them has their
+    // email address instead and says so, with what to ask admin-bot (nothing, for an
+    // `@admin-bot add @Mateo Ruiz`, which then asks for him).
     members: ['kira', 'noor'],
   },
   edgeQ: {
