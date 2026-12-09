@@ -226,6 +226,12 @@ describe('an app delegated to a team', () => {
     assert.equal((await get(w, 'portal/log?host=desk', manager)).status, 403);
     const all = await get(w, 'portal/log', manager);
     assert.ok(all.body.entries.every((e) => e.host === 'panel'));
+    // A host of theirs beside another app's channel or request vouches for neither.
+    assert.equal((await get(w, `portal/members?host=panel&channel=${other}`, manager)).status, 403);
+    assert.equal((await put(w, 'portal/channel', { host: 'panel', channel: other, enabled: false }, manager)).status, 403);
+    assert.equal((await put(w, 'portal/integration/audience', { host: 'panel', channel: other, audience: 'individual' }, manager)).status, 403);
+    assert.equal((await quiet(() => w.staff(manager, 'POST', '/api/admin/portal/integration/decline', { host: 'panel', id: 'x' }))).status, 403);
+    assert.equal(w.db.rows('SELECT enabled FROM integration_customers WHERE channel = ?', other)[0].enabled, 1);
     // Routes that are no app's stay the admin team's.
     assert.equal((await get(w, 'portal/integration/hosts', manager)).status, 403);
 
@@ -259,6 +265,11 @@ describe('an app delegated to a team', () => {
     assert.equal((await quiet(() => w.list({ host: 'desk' }))).status, 403);
     const [deskRequest] = w.db.rows("SELECT id FROM integration_requests WHERE host = 'desk'");
     assert.equal((await post(w, 'portal/integration/decline', { id: deskRequest.id }, edge)).status, 403);
+    assert.equal((await post(w, 'portal/integration/decline', { host: 'panel', id: deskRequest.id }, edge)).status, 403);
+    assert.equal((await post(w, 'portal/integration/approve', {
+      host: 'panel', id: deskRequest.id, name: 'agents-desk', org: 'mill', person: 'Ada',
+    }, edge)).status, 403);
+    assert.equal(w.db.rows('SELECT status FROM integration_requests WHERE id = ?', deskRequest.id)[0].status, 'pending');
     const done = await post(w, 'portal/integration/approve', {
       id: body.requests[0].id, team: 'agents', name: 'agents-mill', org: 'mill', person: 'Ada',
     }, edge);

@@ -83,8 +83,9 @@ export async function managedApps(env, me) {
  * Whether `me` may take `route` of the Portal page, for what it names: `{ apps }`, the hosts it
  * may read and change (null: every one, the admin team's), or `{ error }`, the answer that says
  * no. The admin team takes every route. A manager of the team an app is delegated to takes
- * `APP_ROUTES` for it: a route that names a host (`host`), a channel (`channel`) or an access
- * request (`id`) when that one's host is theirs, and a read that names none of their apps only.
+ * `APP_ROUTES` for it: a route whose host (`host`), channel (`channel`) and access request
+ * (`id`) are each of an app of theirs, every one it names, and a read that names none of them
+ * is of their apps only.
  * Delegating an app (`delegates`, a host's `team`) stays the admin team's. What is not theirs is
  * refused as what is not there would be, so neither says which.
  */
@@ -109,19 +110,25 @@ export async function portalScope(env, me, route, {
   if (!apps.length) {
     return no();
   }
-  let of = null;
+  // The hosts of everything the request names, each: a handler acts on its channel or request,
+  // not on the host beside it, so naming a host of theirs vouches for nothing else.
+  const of = [];
   if (clean(host, 80)) {
-    of = clean(host, 80);
-  } else if (clean(channel, 20)) {
+    of.push(clean(host, 80));
+  }
+  if (clean(channel, 20)) {
     const res = await portalCall(env, 'accessChannels', { channel: clean(channel, 20) });
-    of = res.channel ? res.channel.host : '';
-  } else if (/^\d{1,15}$/.test(clean(id, 20))) {
-    const res = await portalCall(env, 'accessRequests', { id: Number(id) });
-    of = res.request ? res.request.host : '';
-  } else if (!route.startsWith('GET ')) {
+    of.push(res.channel ? res.channel.host : '');
+  }
+  if (id !== undefined && id !== null && id !== '') {
+    const res = /^\d{1,15}$/.test(clean(String(id), 20))
+      ? await portalCall(env, 'accessRequests', { id: Number(id) }) : {};
+    of.push(res.request ? res.request.host : '');
+  }
+  if (!of.length && !route.startsWith('GET ')) {
     return no();
   }
-  if (of !== null && !apps.includes(of)) {
+  if (of.some((h) => !apps.includes(h))) {
     return no('this app is not delegated to a team you manage');
   }
   return { apps };
