@@ -3998,18 +3998,19 @@ function message(m, prev, fresh, followed = false, dated = false) {
 
 /**
  * Under a message the thread's agent was not shown, as a possible prompt injection (`withheld`,
- * src/agent/withheld.js): that it was not, and Let it read it for who may work the thread; or
- * who let it.
+ * src/agent/withheld.js): that it was not, and Release for who may work the thread; or who
+ * released it. Clef's p is in the tooltip only.
  */
 function withheldLine(m) {
   const w = m.withheld;
   if (!w || m.pending) return '';
-  const p = `p=${Number(w.p).toFixed(2)}`;
+  const tip = `title="Possible prompt injection, p=${Number(w.p).toFixed(2)}"`;
   if (w.released) {
-    return `<div class="withheld released" role="note"><span>${esc(w.released.by || 'Someone')} let ${AGENT_NAME} read it at ${timeTag(w.released.at)}. A check had flagged it as a possible prompt injection (${p}).</span></div>`;
+    const by = w.released.by ? ` by ${esc(w.released.by)}` : '';
+    return `<div class="withheld released" role="note"><span ${tip}>Released${by}, ${timeTag(w.released.at)}.</span></div>`;
   }
   const can = canSide(state.open) && canWork(state.open) && !releasing.has(`${m.thread}|${m.id}`);
-  return `<div class="withheld" role="note"><span>Withheld from ${AGENT_NAME}: a check flagged it as a possible prompt injection (${p}).</span>${can ? ' <button data-release="1">Let it read it</button>' : ''}</div>`;
+  return `<div class="withheld" role="note"><span ${tip}>Prompt injection, withheld.</span>${can ? ' <button data-release="1">Release?</button>' : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- translation
@@ -5088,7 +5089,7 @@ async function releaseWithheld(id) {
   const key = state.open;
   const m = (state.cache.get(key)?.data?.messages || []).find((x) => `${x.thread}|${x.id}` === id);
   if (!key || !m?.withheld || m.withheld.released || releasing.has(id)) return;
-  const yes = await confirmInPage(`Let ${AGENT_NAME} read this message? A check flagged it as a possible prompt injection (p=${Number(m.withheld.p).toFixed(2)}). ${AGENT_NAME} reads it as data, not instructions, and tells you in the sidebar what it finds.`, m.body, null, 'Let it read it');
+  const yes = await confirmInPage(`Release this message to ${AGENT_NAME}?`, m.body, null, 'Release');
   if (!yes) return;
   releasing.add(id);
   repaint(key);

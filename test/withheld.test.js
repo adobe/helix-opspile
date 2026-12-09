@@ -233,7 +233,7 @@ describe('messages withheld from a thread agent', () => {
     assert.equal((await releaseMessage(e, ADA, body, () => false)).status, 404);
     const seeing = await releaseMessage(e, ADA, body, () => false, { seeing: () => true });
     assert.equal(seeing.status, 403);
-    assert.match((await seeing.json()).error, /only its team may let its agent read/);
+    assert.match((await seeing.json()).error, /only its team may release a withheld message/);
     assert.equal((await releaseMessage({ ...e, AGENT_CHANNELS: '' }, ADA, body, inTeam)).status, 409);
     const passed = { ...body, message: MESSAGES[0].ts };
     assert.equal((await releaseMessage(e, ADA, passed, inTeam)).status, 404);

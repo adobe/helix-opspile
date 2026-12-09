@@ -640,7 +640,7 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
   const t = await threadTarget(env, body && body.thread);
   if (!t || !await inTeam(t.entry.teams, t.entry)) {
     return t && seeing && await seeing(t.entry.teams, t.entry)
-      ? notTheirs(env, t.entry, 'let its agent read a withheld message')
+      ? notTheirs(env, t.entry, 'release a withheld message')
       : json({ error: 'not found' }, 404);
   }
   if (!t.enabled) {

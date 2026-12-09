@@ -1538,7 +1538,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
   });
 
   // Two messages a check withheld from the agent as possible prompt injections: one waits for
-  // someone to let it read it (Let it read it), Priya let it read the other.
+  // someone to release it (Release?), Priya released the other.
   seed({
     ch: CHANNELS.aemAcme,
     messages: [

@@ -1133,8 +1133,8 @@ body:has(dialog.lightbox[open]) .scroller { overflow: hidden; }
   border-radius: 50%; background: var(--red); color: var(--spectrum-white); font-weight: 700; font-size: var(--spectrum-font-size-50); vertical-align: var(--spectrum-border-width-100); }
 .msg .unsent button { border: 0; background: none; padding: 0; color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
 .msg .unsent button:hover { text-decoration: underline; }
-/* A message the thread's agent was not shown, as a possible prompt injection, with Let it read it;
-   or who let it. */
+/* A message the thread's agent was not shown, as a possible prompt injection, with Release; or
+   who released it. */
 .msg .withheld { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--spectrum-spacing-50) var(--spectrum-spacing-100);
   margin: var(--spectrum-spacing-75) var(--spectrum-spacing-200) 0; font-size: var(--spectrum-font-size-75); color: var(--spectrum-orange-900); }
 .msg .withheld.released { color: var(--faint); }

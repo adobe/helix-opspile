@@ -17,7 +17,7 @@
                put whatever is stored now
      Mirror    `keepWithheld`: a withholding verdict the reader holds is inserted into D1
                (`ON CONFLICT DO NOTHING`); the backfill does the same with what it lists
-   Two people press "Let it read it" (POST /api/agent/release), each a releaser q:
+   Two people press "Release?" (POST /api/agent/release), each a releaser q:
      Check     the D1 row: none, and nothing is released (404)
      Agent     `ThreadAgent.release`: the stored verdict, flagged, becomes released; one already
                released answers its `released` again; anything else is refused (409). One get
@@ -44,12 +44,12 @@
      src/agent/delivery.js verdictsOf cbab5d1b
      src/agent/withheld.js keepWithheld 390d1c16
      src/agent/withheld.js release 95b1a2b5
-     src/agent/stub.js releaseMessage 710bbac9
+     src/agent/stub.js releaseMessage bf934f97
 *)
 EXTENDS Naturals
 
 CONSTANTS Readers,      \* reads of the message by the agent, at once
-          Releasers,    \* presses of "Let it read it", at once
+          Releasers,    \* presses of "Release?", at once
           MaxDie,       \* restarts of the object, or of a releaser's request
           Recheck,      \* a reader reads the verdict again before it puts its own
           Conditional,  \* the claim of the row is conditional (`released_at IS NULL`)
