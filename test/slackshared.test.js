@@ -82,11 +82,11 @@ describe('a Slack lookup', () => {
     await getChannel(e, { source: 'slack', tenant: 'E1', channelId: 'C1' }, NOW);
     await getChannel(e, { source: 'slack', tenant: 'E1', channelId: 'C2' }, NOW);
     const topic = (id) => e.DB.sqlite.prepare('SELECT topic FROM channels WHERE channel_id = ?').get(id).topic;
-    assert.equal(topic('C1'), 'Acme & Adobe <-> the site, ask @ada');
+    assert.equal(topic('C1'), 'Acme & Adobe <-> the site (acme.example), ask @ada');
     assert.equal(topic('C2'), 'see #general && https://acme.example/');
   });
 
-  it('decodes the purposes stored before, and has the sweep look them up again', () => {
+  it('decodes the purposes stored before, and leaves when they were looked up', () => {
     const db = d1({});
     const put = db.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, shared,
         connected, topic, fetched_at, checked_at)
@@ -99,7 +99,7 @@ describe('a Slack lookup', () => {
       .map((r) => ({ ...r }));
     assert.deepEqual(rows, [
       {
-        channel_id: 'C1', topic: 'A &lt; B <-> C & D', fetched_at: '1970-01-01T00:00:00.000Z', checked_at: null,
+        channel_id: 'C1', topic: 'A &lt; B <-> C & D', fetched_at: '2026-11-19T00:00:00Z', checked_at: '2026-11-19T00:00:00Z',
       },
       {
         channel_id: 'C2', topic: 'plain', fetched_at: '2026-11-19T00:00:00Z', checked_at: '2026-11-19T00:00:00Z',
