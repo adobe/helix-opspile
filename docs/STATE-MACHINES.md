@@ -1692,6 +1692,37 @@ and finishes; turned off meanwhile, nobody is enrolled and the request waits for
 organization with an enabled channel, or a host product with no team, is left to the channel's own
 auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla).
 
+**An integration host's own settings.** (portal migration 0013, src/portal/integration-admin.js
+`setHost`, the inbox's Portal page). `default_audience`: shared ⇄ individual, the audience a new
+organization's channel is reserved with when the approval says none (`reserveAccess`), which the
+host's own auto-approval never does; a mapping reserved before keeps its own. `suspended`: no ⇄ yes,
+read by every call (`authorize`, after the host is found and before anything is recorded): a
+suspended host's calls are `403 not_enrolled`, as with no scopes, and capture no request, while its
+scopes, channels and members stay. An approval or the host's own auto-approval that ran meanwhile
+may still enroll someone; their calls are refused until it is resumed. Who and when in
+`settings_by`, `settings_at`, one plain write each.
+
+**An integration channel suspended.** enabled → suspended → enabled (`integration_customers.enabled`
+with `state_by`, `state_at`, portal migration 0013, `setChannelState`). Only a channel enabled once
+(`enabled_at`) is resumed, conditionally in the write (`WHERE … enabled_at IS NOT NULL`): one reserved
+and never enabled is finished by approving its request, which files it in the inbox first. A
+suspended channel admits none of its members, and captures none of their calls (a member row stops
+capture); a newcomer of its organization is captured, and waits (an approval refuses a suspended
+mapping) until it is resumed.
+
+**An integration member revoked.** active → revoked → active (`integration_members.active`, with
+`active_by`, `active_at`, `setMember`). Revoked, their calls are refused and not captured (a member
+row of any state stops capture); restoring them admits their next call.
+
+**The integration's record.** absent → kept (400 days) → pruned (`integration_log`, portal migration
+0013). Never written by the code: triggers on the hosts, channels, audiences, catches, members and
+requests insert a row in the transaction of the change itself, so the record cannot say what did not
+happen, nor miss what did, whoever changed it (an operator's SQL too). Who is the row's own stamp
+when the same update set it (`auto_by` with `auto_at`, `settings_by` with `settings_at`, …), or
+`integration_log_by`, which a batch of the inbox's sets first and clears last where its change has
+no such column (a catch taken off a channel, `setAuto`): one row, written and cleared in one
+transaction, so no other change reads it. Pruned by the cron, 5,000 at a time.
+
 **Channel audience.** shared ⇄ individual (`channel_audiences` in the portal, portal migration
 0008, `src/portal/store.js`). No row is shared, as every channel was before, so the migration
 changes no channel; a row says who set it and when (`set_by`, `set_at`), and setting writes it

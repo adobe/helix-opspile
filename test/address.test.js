@@ -19,8 +19,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  adminHref, fragment, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal, legacyTopics,
-  pageOf, portalHref, query, readAdmin, readInbox, readPortal, readTopics, repoHref,
+  adminHref, fragment, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal, legacyPortalAdmin,
+  legacyTopics, pageOf, portalAdminHref, portalHref, query, readAdmin, readInbox, readPortal,
+  readPortalAdmin, readTopics, repoHref,
   RESERVED_TEAMS, route, threadHref, topicsHref,
 } from '../src/address.js';
 
@@ -263,6 +264,31 @@ describe('the addresses of Topics', () => {
   });
 });
 
+describe('the addresses of the Portal page', () => {
+  it('say the view in the path, and the app or the organization picked in it', () => {
+    assert.equal(portalAdminHref(), '/inbox/portal');
+    assert.equal(portalAdminHref({ view: 'overview' }), '/inbox/portal');
+    assert.equal(portalAdminHref({ view: 'waiting' }), '/inbox/portal/waiting');
+    assert.equal(portalAdminHref({ view: 'host', id: 'panel-prod' }), '/inbox/portal/apps/panel-prod');
+    assert.equal(portalAdminHref({ view: 'org', id: 'c0123456789ab' }), '/inbox/portal/orgs/c0123456789ab');
+    // An app or an organization without its id is the overview.
+    assert.equal(portalAdminHref({ view: 'org' }), '/inbox/portal');
+    assert.deepEqual(where(readPortalAdmin('/inbox/portal/orgs/c0123456789ab')), { view: 'org', id: 'c0123456789ab' });
+    assert.deepEqual(where(readPortalAdmin('/inbox/portal/apps/panel-prod')), { view: 'host', id: 'panel-prod' });
+    assert.deepEqual(where(readPortalAdmin('/inbox/portal/activity')), { view: 'activity', id: null });
+    assert.deepEqual(where(readPortalAdmin('/inbox/portal/nope')), { view: 'overview', id: null });
+    assert.equal(readPortalAdmin('/inbox/cogs'), null);
+  });
+
+  it('send the addresses from before where they go now', () => {
+    assert.equal(legacyPortalAdmin('/inbox/portal?view=org&id=c0123456789ab'), '/inbox/portal/orgs/c0123456789ab');
+    assert.equal(legacyPortalAdmin('/inbox/portal?view=waiting'), '/inbox/portal/waiting');
+    assert.equal(legacyPortalAdmin('/inbox/portal'), null);
+    assert.equal(legacyPortalAdmin('/inbox/portal/waiting?view=org'), null);
+    assert.deepEqual(where(readPortalAdmin('/inbox/portal?view=host&id=desk')), { view: 'host', id: 'desk' });
+  });
+});
+
 describe('the customer portal\'s addresses', () => {
   it('say the channel and the thread in the path, the message in the fragment', () => {
     assert.equal(portalHref(), '/');
@@ -300,12 +326,14 @@ describe('the Worker\'s pages', () => {
       '/inbox/topics': 'topics',
       '/inbox/topics/topic:x': 'topics',
       '/inbox/cogs': 'cogs',
+      '/inbox/portal': 'portal',
+      '/inbox/portal/orgs/c0123456789ab': 'portal',
     };
     for (const [path, page] of Object.entries(pages)) {
       assert.equal(pageOf(path), page, path);
     }
     for (const path of ['/inbox/highlight.js', '/inbox/fmc.js', '/inbox/three.js', '/inbox/team', '/inbox/edge', '/inbox/@',
-      '/inbox/admin/elsewhere', '/inbox/kb', '/api/inbox', '/']) {
+      '/inbox/admin/elsewhere', '/inbox/kb', '/inbox/portals', '/api/inbox', '/']) {
       assert.equal(pageOf(path), null, path);
     }
   });
@@ -313,7 +341,7 @@ describe('the Worker\'s pages', () => {
   it('redirect an address from before to one they serve, which is none from before', () => {
     for (const before of ['/inbox?team=edge&t=slack:E1:C1:1.1&m=2', '/inbox?view=personal', '/inbox/admin?tab=teams',
       '/inbox/admin?tab=orgs&org=acme&view=kb&path=a.md', '/inbox/kb?repo=kb-team-edge', '/inbox/admin?tab=requests&request=1',
-      '/inbox/topics?sel=topic:x']) {
+      '/inbox/topics?sel=topic:x', '/inbox/portal?view=host&id=desk']) {
       const now = legacy(before);
       assert.ok(now, before);
       assert.ok(pageOf(new URL(now, 'https://x.example').pathname), `${before} → ${now}`);
@@ -343,6 +371,9 @@ describe('what real user monitoring says of an address', () => {
       '/inbox/topics': '/inbox/topics',
       '/inbox/topics/product:tech:acme': '/inbox/topics/:node',
       '/inbox/cogs': '/inbox/cogs',
+      '/inbox/portal/waiting': '/inbox/portal/waiting',
+      '/inbox/portal/apps/panel-prod': '/inbox/portal/apps/:app',
+      '/inbox/portal/orgs/c0123456789ab': '/inbox/portal/orgs/:channel',
       '/channel/ch1/r1': '/channel/:channel/:thread',
       '/api/org-icon/acme/0123': '/api/org-icon/:org/:hash',
       '/api/inbox': '/api/inbox',

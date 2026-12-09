@@ -194,12 +194,15 @@ describe('the header', () => {
     assert.equal(Header.pageOf('/inbox/admin/customers/_review/duplicates/a/b'), 'orgs');
     assert.equal(Header.pageOf('/inbox/cogs?range=7d'), 'cogs');
     assert.equal(Header.pageOf('/inbox/topics/topic:x?team=helix'), 'topics');
+    assert.equal(Header.pageOf('/inbox/portal/orgs/c0123456789ab'), 'portal');
+    assert.equal(Header.pageOf('/inbox/portal'), 'portal');
     // The addresses from before, which the Worker sends on: where they go.
     assert.equal(Header.pageOf('/inbox?team=t'), 'inbox');
     assert.equal(Header.pageOf('/inbox/kb?repo=kb-org-acme'), 'orgs');
     assert.equal(Header.pageOf('/inbox/admin?tab=teams&team=t&view=kb&path=a.md'), 'teams');
     assert.equal(Header.pageOf('/inbox/admin'), 'teams');
     assert.equal(Header.pageOf('/inbox/admin?tab=orgs&org=o'), 'orgs');
+    assert.equal(Header.pageOf('/inbox/portal?view=org&id=c0123456789ab'), 'portal');
     assert.equal(Header.pageOf('/inbox/admin?tab=nope'), 'teams');
     // The requests are threads of the admin team's inbox: no page of their own.
     assert.equal(Header.pageOf('/inbox/admin?tab=requests'), 'inbox');
@@ -268,9 +271,9 @@ describe('the header', () => {
     // Another site, in a new tab, with what it is in its title.
     assert.match(member.html, /<a data-page="stats" href="https:\/\/klickhaus\.example\/opspile\.html\?t=1mo" title="Statistics of all threads[^"]*klickhaus[^"]*new tab\)" target="_blank" rel="noopener">Stats/);
     assert.deepEqual(nav({ manages: ['edge'], stats }).pages, ['inbox', 'teams', 'orgs', 'topics', 'stats']);
-    assert.deepEqual(nav({ admin: true, stats }).pages, ['inbox', 'teams', 'orgs', 'topics', 'cogs', 'stats']);
+    assert.deepEqual(nav({ admin: true, stats }).pages, ['inbox', 'teams', 'orgs', 'topics', 'portal', 'cogs', 'stats']);
     const admin = nav({ admin: true });
-    assert.deepEqual(admin.pages, ['inbox', 'teams', 'orgs', 'topics', 'cogs']);
+    assert.deepEqual(admin.pages, ['inbox', 'teams', 'orgs', 'topics', 'portal', 'cogs']);
     // What waits for you is one red number on Inbox: the admin team's requests among it.
     assert.match(admin.html, /<a data-page="inbox" href="\/inbox\/@me" title="[^"]*">Inbox<span class="count waits" hidden><\/span><\/a>/);
     assert.match(admin.html, /<a data-page="teams" href="\/inbox\/admin\/teams" /);

@@ -315,7 +315,7 @@ const followsBy = () => {
 let trends = null;
 /** Whether a request is the admin team's, as /api/me says (Dana is, on the admin pages). */
 const adminFor = (req) => !MANAGER && !MEMBER && !NO_TEAM
-  && (ADMIN || store.me.admin || /\/inbox\/(kb|admin|cogs|topics)\b/.test(req?.headers.referer || ''));
+  && (ADMIN || store.me.admin || /\/inbox\/(kb|admin|cogs|topics|portal)\b/.test(req?.headers.referer || ''));
 /** Dana as src/following.js takes her: her teams, and their roles (and the admin team's). */
 const followMe = (req) => ({
   id: ME,
@@ -2152,7 +2152,7 @@ async function api(req, res, url) {
     // Dana is not in the admin team (unless --admin), except on the admin pages (and COGS), so
     // they can be tried; with --no-team, never, as staff on no team see them (Inbox and Topics).
     const admin = !MANAGER && !MEMBER && !NO_TEAM
-      && (ADMIN || store.me.admin || /\/inbox\/(kb|admin|cogs|topics)\b/.test(req.headers.referer || ''));
+      && (ADMIN || store.me.admin || /\/inbox\/(kb|admin|cogs|topics|portal)\b/.test(req.headers.referer || ''));
     // Fake mode: both accounts count as connected, so the composer can be tried out.
     return json(res, {
       id,
@@ -3636,7 +3636,8 @@ const server = createServer(async (req, res) => {
     const served = pageOf(url.pathname);
     if (served) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-      res.end(await uiPage(`${served}.html`));
+      // The Portal page is ui/portaladmin.html: ui/portal.html is the customer portal's own.
+      res.end(await uiPage(`${served === 'portal' ? 'portaladmin' : served}.html`));
       return;
     }
     // Buttons that try every way the inbox notifies, and open its troubleshooter.

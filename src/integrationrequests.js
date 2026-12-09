@@ -173,13 +173,14 @@ export async function integrationOpenCount(env) {
  * The channels of the integration's user-token hosts, as the portal answers them
  * (src/portal/integration-auto.js `listChannels`): each with its auto-approval, the org IDs and
  * mail domains it also catches, its members and the latest auto-approved ones, and where the
- * inbox files it (`route`). [] when the portal is not bound.
+ * inbox files it (`route`); with `every`, the assertion hosts' channels too (the Portal page).
+ * [] when the portal is not bound.
  */
-export async function listIntegrationChannels(env) {
+export async function listIntegrationChannels(env, { every = false } = {}) {
   if (!portalBound(env)) {
     return [];
   }
-  const res = await portalCall(env, 'accessChannels', {});
+  const res = await portalCall(env, 'accessChannels', every ? { every: true } : {});
   if (!res.ok) {
     throw new Error(res.error || 'the portal did not list its integration channels');
   }

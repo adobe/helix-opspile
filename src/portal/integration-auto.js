@@ -159,6 +159,16 @@ function shapeChannel(c, catches, members) {
     autoAt: iso(c.auto_at),
     // Reserved by its host's own auto-approval, not by a person (portal migration 0012).
     autoReserved: Boolean(c.auto_reserved),
+    // How its host signs people in, and whether the host is suspended (portal migration 0013).
+    mode: c.identity === null || c.identity === undefined ? 'assertion' : 'user-token',
+    hostSuspended: Boolean(c.host_suspended),
+    // Who suspended or resumed it last, in the inbox; an enabled channel that was never is
+    // approved (`approvedBy`) or set up by hand.
+    stateBy: c.state_by || null,
+    stateAt: iso(c.state_at),
+    // Never enabled, but approved: approving its request again finishes it.
+    resumable: !c.enabled && !c.enabled_at && Boolean(c.approved_by),
+    revoked: c.revoked,
     tenants: catches.filter((k) => k.kind === 'tenant').map((k) => ({ value: k.value, by: k.added_by, at: iso(k.added_at) })),
     domains: catches.filter((k) => k.kind === 'domain').map((k) => ({ value: k.value, by: k.added_by, at: iso(k.added_at) })),
     members: c.members,
@@ -173,24 +183,28 @@ function shapeChannel(c, catches, members) {
 }
 
 /**
- * `{ channel? }`: the channels of the hosts with an identity provider, with their auto-approval,
- * what else they catch, and their members (`{ ok, channels }`); with `channel` that one.
+ * `{ channel?, every? }`: the channels of the hosts with an identity provider, with their
+ * auto-approval, what else they catch, and their members (`{ ok, channels }`); with `every` those
+ * of the assertion hosts too (the Portal page); with `channel` that one, of any host.
  */
 export async function listChannels(env, args = {}, now = Date.now()) {
   const db = env.DB;
   const one = clean(args.channel, 20) || null;
   const sec = Math.floor(now / 1000);
   const [channels, catches, members] = await Promise.all([
-    db.prepare(`SELECT c.*, h.product, COALESCE(ca.audience, 'shared') AS audience,
+    db.prepare(`SELECT c.*, h.product, h.identity, h.suspended AS host_suspended,
+        COALESCE(ca.audience, 'shared') AS audience,
         ca.set_by AS audience_by, ca.set_at AS audience_at,
+        (SELECT COUNT(*) FROM integration_members m WHERE m.channel = c.channel AND m.active = 0) AS revoked,
         (SELECT COUNT(*) FROM integration_members m WHERE m.channel = c.channel AND m.active = 1) AS members,
         (SELECT COUNT(*) FROM integration_members m WHERE m.channel = c.channel AND m.auto = 1) AS auto_members,
         (SELECT COUNT(*) FROM integration_members m WHERE m.channel = c.channel AND m.auto = 1
           AND m.approved_at > ?2 - 3600) AS auto_hour
       FROM integration_customers c JOIN integration_hosts h ON h.id = c.host
       LEFT JOIN channel_audiences ca ON ca.channel = c.channel
-      WHERE h.identity IS NOT NULL AND (?1 IS NULL OR c.channel = ?1) ORDER BY c.host, c.name LIMIT 500`)
-      .bind(one, sec).all(),
+      WHERE (?1 IS NOT NULL OR ?3 OR h.identity IS NOT NULL) AND (?1 IS NULL OR c.channel = ?1)
+      ORDER BY c.host, c.name LIMIT 500`)
+      .bind(one, sec, args.every ? 1 : 0).all(),
     db.prepare(`SELECT * FROM integration_catches WHERE ?1 IS NULL OR channel = ?1
       ORDER BY kind, value`).bind(one).all(),
     db.prepare(`SELECT m.channel, m.via, m.approved_by, m.approved_at, m.active, u.name,
@@ -294,7 +308,12 @@ export async function setAuto(env, args = {}, now = Date.now()) {
   }
   if (writes.length) {
     try {
-      await db.batch(writes);
+      // Who takes a catch off, for the record (portal migration 0013): its row has nobody's name.
+      await db.batch([
+        db.prepare('UPDATE integration_log_by SET by = ? WHERE id = 1').bind(by),
+        ...writes,
+        db.prepare('UPDATE integration_log_by SET by = NULL WHERE id = 1'),
+      ]);
     } catch (e) {
       if (!/UNIQUE|tenant mapped|catch is of/i.test(String(e.message || e))) {
         throw e;
@@ -308,37 +327,78 @@ export async function setAuto(env, args = {}, now = Date.now()) {
   return listChannels(env, { channel: c.channel }, now);
 }
 
-/** A host as the admin team gets it, with its own auto-approval. */
-const shapeHost = (h) => ({
-  host: h.id,
-  product: h.product || null,
-  autoApprove: Boolean(h.auto_approve),
-  autoBy: h.auto_by || null,
-  autoAt: iso(h.auto_at),
-  channels: h.channels,
-  autoChannels: h.auto_channels,
-  autoLastHour: h.auto_hour,
-  autoHourly: HOST_AUTO_HOURLY,
-});
+/** A JSON column's value, or `fallback` when it is not JSON. */
+const parsed = (text, fallback) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+};
 
 /**
- * `{ host? }`: the hosts with an identity provider, each with whether it auto-approves every
- * organization (`{ ok, hosts }`); with `host` that one.
+ * A host as the admin team gets it (the Portal page, src/portaladmin.js): how it signs its users
+ * in (`user-token`, with its identity provider's public facts, or `assertion`, with its public
+ * keys' IDs), its scopes, its own settings (portal migration 0013) and auto-approval, and how many
+ * channels, members and waiting requests it has. No key material and no service credential.
+ */
+function shapeHost(h) {
+  const identity = h.identity === null ? null : parsed(h.identity, {});
+  const scopes = parsed(h.scopes, []);
+  return {
+    host: h.id,
+    product: h.product || null,
+    mode: identity ? 'user-token' : 'assertion',
+    provider: identity ? {
+      provider: clean(identity.provider, 40) || null,
+      environment: clean(identity.environment, 40) || null,
+      issuer: clean(identity.issuer, 200) || null,
+      clientIds: (Array.isArray(identity.clientIds) ? identity.clientIds : [])
+        .map((x) => clean(x, 120)).filter(Boolean),
+    } : null,
+    issuer: h.issuer || null,
+    keys: identity ? [] : (parsed(h.jwks, {}).keys || []).map((k) => clean(k && k.kid, 80) || '?'),
+    scopes: Array.isArray(scopes) ? scopes.map(String) : [],
+    defaultAudience: h.default_audience || 'shared',
+    suspended: Boolean(h.suspended),
+    settingsBy: h.settings_by || null,
+    settingsAt: iso(h.settings_at),
+    autoApprove: Boolean(h.auto_approve),
+    autoBy: h.auto_by || null,
+    autoAt: iso(h.auto_at),
+    channels: h.channels,
+    enabledChannels: h.enabled_channels,
+    autoChannels: h.auto_channels,
+    autoLastHour: h.auto_hour,
+    autoHourly: HOST_AUTO_HOURLY,
+    members: h.members,
+    pending: h.pending,
+  };
+}
+
+/**
+ * `{ host? }`: every host of the integration, each with its settings and whether it
+ * auto-approves every organization (`{ ok, hosts }`); with `host` that one.
  */
 export async function listHosts(env, args = {}, now = Date.now()) {
   const one = clean(args.host, 80) || null;
-  const { results } = await env.DB.prepare(`SELECT h.id, h.product, h.auto_approve, h.auto_by,
-      h.auto_at,
+  const { results } = await env.DB.prepare(`SELECT h.*,
       (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id) AS channels,
+      (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id AND c.enabled = 1)
+        AS enabled_channels,
       (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id AND c.auto_reserved = 1)
         AS auto_channels,
       (SELECT COUNT(*) FROM integration_customers c WHERE c.host = h.id AND c.auto_reserved = 1
-        AND c.approved_at > ?2 - 3600) AS auto_hour
-    FROM integration_hosts h WHERE h.identity IS NOT NULL AND (?1 IS NULL OR h.id = ?1)
+        AND c.approved_at > ?2 - 3600) AS auto_hour,
+      (SELECT COUNT(*) FROM integration_members m JOIN integration_customers c
+        ON c.channel = m.channel WHERE c.host = h.id AND m.active = 1) AS members,
+      (SELECT COUNT(*) FROM integration_requests r WHERE r.host = h.id AND r.status = 'pending')
+        AS pending
+    FROM integration_hosts h WHERE ?1 IS NULL OR h.id = ?1
     ORDER BY h.id`).bind(one, Math.floor(now / 1000)).all();
   const list = (results || []).map(shapeHost);
   if (one) {
-    return list[0] ? { ok: true, host: list[0] } : fail('no such host with an identity provider', 404);
+    return list[0] ? { ok: true, host: list[0] } : fail('no such host', 404);
   }
   return { ok: true, hosts: list };
 }

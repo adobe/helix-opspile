@@ -48,7 +48,7 @@ import {
   fmcScript, fromPreview, highlightScript, threeScript,
 } from './page.js';
 import {
-  ADMIN_PAGE, COGS_PAGE, INBOX_PAGE, TOPICS_PAGE,
+  ADMIN_PAGE, COGS_PAGE, INBOX_PAGE, PORTAL_ADMIN_PAGE, TOPICS_PAGE,
 } from './pages.js';
 import { slackEvents } from './slack.js';
 import { joinPublicChannels } from './autojoin.js';
@@ -82,7 +82,11 @@ import { pruneTranslations } from './translate.js';
 
 /** The pages by what src/address.js `pageOf` says an address is. */
 const PAGES = {
-  inbox: INBOX_PAGE, admin: ADMIN_PAGE, cogs: COGS_PAGE, topics: TOPICS_PAGE,
+  inbox: INBOX_PAGE,
+  admin: ADMIN_PAGE,
+  cogs: COGS_PAGE,
+  topics: TOPICS_PAGE,
+  portal: PORTAL_ADMIN_PAGE,
 };
 
 /** The one Discord poller object (src/poller.js). */
@@ -227,7 +231,8 @@ const handlers = {
     }
     // The pages, under /inbox, so the same Access application covers them (the API checks who
     // sees what): the inbox (your view, a team's, a thread in them), Teams and Customers (with
-    // their agents), what the inbox costs (the admin team's), and the topic map.
+    // their agents), the customer portal's apps and organizations and what the inbox costs (the
+    // admin team's), and the topic map.
     const served = PAGES[pageOf(pathname)];
     if (served) {
       return new Response(served, {

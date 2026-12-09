@@ -91,6 +91,15 @@ code and docs, is the decision model that labels threads and channels.
   `npm run portal:dev` previews it (README, "Customer portal"). What people upload there (files,
   pictures, logos) is served so that a browser runs none of it (`src/portal/files.js`,
   `openThreadFile` in `src/fileview.js`): keep it so, and never serve SVG or HTML inline.
+- **The Portal page is the admin team's place for everything of the portal** (`/inbox/portal`,
+  `ui/portaladmin.html`, `ui/portaladmin.js`, `ui/spectrum-portaladmin.css`; its API
+  `src/portaladmin.js` beside the `portal/integration/*` routes of `src/admin.js`; in the portal
+  `src/portal/integration-admin.js`): the apps, their organizations and members, what waits, and
+  the record, `integration_log`, which only the portal database's triggers write (portal
+  migration 0013). A new setting of a host, a channel or a member gets a trigger there, and its
+  sentence in `sentence` of `ui/portaladmin.js`; a new write the inbox makes with no column that
+  says who did it sets `integration_log_by` in its batch. `ui/portal.html` is the customer
+  portal's own page, not this one.
 - **A team's page and a customer's open at their overview** (`ui/team.js`, the global
   `TeamView`, from `src/teamprofile.js`; `ui/customer.js`, `CustomerView`, from
   `src/orgprofile.js`; both drawn with `ui/overview.js`, `Overview`, in

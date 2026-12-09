@@ -93,10 +93,11 @@ chat platform, email domain or channel naming convention.
    A matching email alone never authorizes anything. There is one exception, explicit and opt-in:
    a domain the admin team lists on an auto-approving channel of a user-token host
    ([Auto-approval](#auto-approval)), and only for an address the provider verified, matched
-   exactly. Change `integration_members.active` to `0` to
-   revoke, `integration_customers.enabled` to `0` to suspend, or empty a host's scopes to disable
-   it. Don't delete and reassign identities. These are configuration changes, not host-specific
-   code or deploys. Reads, retries and polls recheck enrollment.
+   exactly. Revoke a member, suspend a channel or suspend a host on the inbox's
+   [Portal page](#the-portal-page), which records who did (or with SQL: `integration_members.active`
+   to `0`, `integration_customers.enabled` to `0`, `integration_hosts.suspended` to `1`). Don't
+   delete and reassign identities. These are configuration changes, not host-specific code or
+   deploys. Reads, retries and polls recheck enrollment.
 
 ## Backend request
 
@@ -394,6 +395,34 @@ the hosts with `GET /api/admin/portal/integration/hosts` (README). An operator c
 UPDATE integration_hosts SET auto_approve = 1, auto_by = :admin_email, auto_at = unixepoch()
   WHERE id = :host;
 ```
+
+## The Portal page
+
+The inbox's **Portal** page (`/inbox/portal`, in the header for the admin team) has everything of
+the portal in one place:
+
+- **Waiting.** Each access request, with its approval and decline. Who sees a new organization's
+  threads is a choice there, set to its host's default (below), not a box left unticked. The
+  standalone portal's lobbies asking for a channel are listed too, and are decided in the admin
+  team's inbox, where the welcome message is written.
+- **An app** (a host). How it signs its people in (its identity provider, or its public keys' IDs),
+  its scopes, its organizations and its requests. Its settings: the `product` its channels are
+  named after; the **default audience** of its new organizations (`shared` or `individual`,
+  `integration_hosts.default_audience`), which an approval starts from and the host's own
+  [auto-approval](#every-organization-of-a-host) uses; approving every organization; and
+  **suspending** it (`integration_hosts.suspended`): no call of it is admitted, as with no
+  scopes, and none is recorded as a request, while its scopes, channels and members stay.
+- **An organization** (a channel). Its facts and where the inbox files it, who sees its threads,
+  the name its people are told, its auto-approval, its members (**revoke** and restore them), and
+  suspending or resuming the channel. A channel that was never enabled is finished by approving
+  its request, which files it first; the page does not enable it.
+- **Activity**, and each app's and organization's history: the record of every change of them,
+  `integration_log`. The database's triggers write it, in each change's own transaction, so it
+  holds what an operator's SQL changed too (by nobody's name) and what the portal's auto-approval
+  did. It is kept 400 days. It holds no key material and no tokens.
+
+Registering a host, its keys, its identity provider and its Access service token stays an
+operator's SQL ([Operator setup](#operator-setup)).
 
 ## Individual channels
 

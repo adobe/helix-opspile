@@ -10,7 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
-import { adminHref, threadHref } from './address.js';
+import { adminHref, portalAdminHref, threadHref } from './address.js';
 import { admin, channelLabel } from './admin.js';
 import { json } from './http.js';
 import { linkCandidates, loadAccounts } from './accountlinks.js';
@@ -457,6 +457,9 @@ const portalKind = {
   },
 };
 
+/** Where the Portal page (ui/portaladmin.js) shows a host or a channel: `{ view, id }`. */
+const portalPage = ({ view, id }) => portalAdminHref({ view, id });
+
 /** Where an integration request comes from: its host, and the product it calls its channels. */
 const hostOf = (r) => (r.product ? `${r.host} (${r.product})` : r.host);
 
@@ -479,7 +482,8 @@ const integrationKind = {
       r.tenant ? `- Organization **${md(org)}** ${code(r.tenant)}${r.orgName ? '' : ' (its name was not readable)'}` : '- Signed in without an organization (a personal profile)',
       `- ${md(person)}, ${r.email ? `${md(r.email)} (verified)` : 'no verified mail address'}, user ${code(r.subject)}`,
       `- First asked ${md(String(r.requestedAt || '').slice(0, 16).replace('T', ' '))}${r.attempts > 1 ? `, ${plural(r.attempts, 'call')} since` : ''}`,
-      into || m ? `- ${into ? 'Joins' : 'Its channel:'} ${where}` : '- New organization for this host: approving makes its channel',
+      into || m ? `- ${into ? 'Joins' : 'Its channel:'} ${where}` : `- New organization for this host: approving makes its channel, ${r.hostAudience === 'individual' ? '**individual** unless you say otherwise' : 'shared unless you say otherwise'}`,
+      `- [On the Portal page](${portalPage(m ? { view: 'org', id: m.channel } : { view: 'host', id: r.host })})`,
     ].join('\n');
     const teams = n.teams.filter((t) => t.slug !== ADMIN_TEAM);
     const first = r.suggest.team || teams[0]?.slug || '';
@@ -497,10 +501,18 @@ const integrationKind = {
     const autoField = m && m.autoApprove ? [] : [{
       name: 'auto', label: 'Auto-approve future members of this organization', type: 'check', value: false,
     }];
-    // Who sees a new channel's threads: decided before its first message (portal migration 0008).
+    // Who sees a new channel's threads: decided before its first message (portal migration 0008),
+    // and asked, not a box left unticked: as the reservation is when approving again finishes one,
+    // else as the host's default (portal migration 0013).
     const audienceField = {
-      // As the reservation is, when approving again finishes one.
-      name: 'individual', label: 'Individual customers: each person sees only their own threads', type: 'check', value: Boolean(m && m.audience === 'individual'),
+      name: 'audience',
+      label: 'Who sees its threads',
+      type: 'select',
+      value: (m && m.audience) || r.hostAudience || 'shared',
+      options: [
+        { value: 'shared', label: 'Shared: everyone of the organization sees every thread' },
+        { value: 'individual', label: 'Individual: each person sees only their own threads' },
+      ],
     };
     const fields = into ? [personField, ...autoField] : [
       {
@@ -538,7 +550,7 @@ const integrationKind = {
             person: v.person,
             auto: Boolean(v.auto),
             ...(into ? {} : {
-              name: v.name, org: v.org, team: v.team, audience: v.individual ? 'individual' : 'shared',
+              name: v.name, org: v.org, team: v.team, audience: v.audience === 'individual' ? 'individual' : 'shared',
             }),
           },
         }),
@@ -603,6 +615,7 @@ const embedKind = {
         ? `- **Individual customers**: each member sees only the threads they started, wrote in or were added to${c.audienceBy ? `, set by ${md(c.audienceBy)}${c.audienceAt ? ` ${md(c.audienceAt.slice(0, 10))}` : ''}` : ''}; the team sees them all`
         : `- Shared: every member sees every thread of the channel; they are told it is **${md(c.shownName || 'your team')}**${c.audienceName ? `, named by ${md(c.audienceNameBy || 'an admin')}` : nameSource(c)}`,
       `- Also catches organization IDs ${list(c.tenants)}; mail domains ${list(c.domains)}`,
+      `- [On the Portal page](${portalPage({ view: 'org', id: c.channel })}): its members, its history, suspending it`,
     ].join('\n');
     const events = (c.autoApproved || []).filter((x) => x.at).map((x, i) => ({
       id: `auto-${x.at}-${i}`,

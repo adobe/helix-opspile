@@ -1418,6 +1418,71 @@ export function createAdmin(store, {
     'Ask your account team for a Slack channel.',
   );
 
+  // The Portal page's other apps (ui/portaladmin.js): one whose channels are individual by
+  // default (portal migration 0013), its first organization's channel reserved by its own
+  // auto-approval when it was on (portal migration 0012), with
+  // an organization of three people, one revoked, and one more waiting; and an app that signs
+  // its own assertions, its one channel set up by an operator. The record (`integration_log`)
+  // is the triggers', written as these rows go in, at the times they stamp.
+  portalDb.sqlite.prepare(`INSERT INTO integration_hosts (id, service_id, issuer, jwks, scopes,
+      identity, product) VALUES ('assist-prod', 'made-up.assist', 'https://ims-na1.adobelogin.com',
+      '{"keys":[]}', '["threads:create","threads:read","threads:reply","changes:read"]', ?, 'assist')`)
+    .run(JSON.stringify({
+      provider: 'adobe-ims',
+      environment: 'prod',
+      issuer: 'https://ims-na1.adobelogin.com',
+      keys: 'https://ims-na1.adobelogin.com/ims/keys',
+      clientIds: ['made-up-assist'],
+      tenant: 'profile.ownerOrg',
+      subject: 'token.user_id',
+      email: 'profile.email',
+    }));
+  portalDb.sqlite.prepare(`UPDATE integration_hosts SET default_audience = 'individual',
+      settings_by = 'priya@example.com', settings_at = ? WHERE id = 'assist-prod'`).run(sec(7));
+  const { channel: initechChannel } = portalDb.sqlite.prepare(`INSERT INTO integration_customers
+      (host, tenant, customer, name, approved_by, approved_at, org_name, auto_approve, auto_by, auto_at,
+        auto_reserved) VALUES ('assist-prod', '0000000000000000000000D0@AdobeOrg', 'initech',
+      'assist-initech', 'priya@example.com', ?, 'Initech LLC', 1, 'priya@example.com', ?, 1)
+      RETURNING channel`).get(sec(6), sec(6));
+  portalDb.sqlite.prepare(`INSERT INTO channel_audiences (channel, audience, set_by, set_at)
+      VALUES (?, 'individual', 'priya@example.com', ?)`).run(initechChannel, sec(6));
+  portalDb.sqlite.prepare('UPDATE integration_customers SET enabled = 1 WHERE channel = ?').run(initechChannel);
+  for (const [i, name, auto, days] of [[1, 'Peter Gibbons', 0, 6], [2, 'Samir Nagheenanajar', 1, 4], [3, 'Milton Waddams', 1, 3]]) {
+    const { actor } = portalDb.sqlite.prepare(`INSERT INTO integration_actors (channel, name)
+      VALUES (?, ?) RETURNING actor`).get(initechChannel, name);
+    portalDb.sqlite.prepare(`INSERT INTO integration_members (channel, subject, actor, approved_by,
+        approved_at, auto) VALUES (?, ?, ?, 'priya@example.com', ?, ?)`)
+      .run(initechChannel, `00000000000000000000D00${i}@AdobeID`, actor, sec(days), auto);
+    if (i === 3) {
+      portalDb.sqlite.prepare(`UPDATE integration_members SET active = 0, active_by = 'priya@example.com',
+          active_at = ? WHERE actor = ?`).run(sec(1), actor);
+    }
+  }
+  for (const [target, value] of [['team', 'forms'], ['org', 'initech']]) {
+    DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
+      VALUES (?, 10, 'portal', 'channel_id', ?, ?, 'manual assignment')`).run(target, `^${initechChannel}$`, value);
+  }
+  portalDb.sqlite.prepare(`INSERT INTO integration_requests (host, tenant, subject, name, email,
+      org_name, status, requested_at, seen_at, attempts) VALUES ('assist-prod', ?, ?, ?, ?, ?,
+      'pending', ?, ?, 3)`).run(
+    '0000000000000000000000E0@AdobeOrg',
+    '00000000000000000000E001@AdobeID',
+    'Ada Wong',
+    'ada.wong@umbrella.example',
+    'Umbrella Corporation',
+    sec(0.6),
+    sec(0.5),
+  );
+  // Wonka's customer name, as an admin set it on its page.
+  portalDb.sqlite.prepare(`UPDATE integration_customers SET audience_name = 'Wonka',
+      audience_name_by = 'priya@example.com', audience_name_at = ? WHERE channel = ?`).run(sec(2.5), wonkaChannel);
+  portalDb.sqlite.prepare(`INSERT INTO integration_hosts (id, service_id, issuer, jwks, scopes, product)
+      VALUES ('console-stage', 'made-up.console', 'https://console.example/issuer',
+      '{"keys":[{"kty":"RSA","kid":"console-2026-01","n":"made-up","e":"AQAB"}]}',
+      '["threads:create","threads:read","threads:reply","changes:read"]', 'console')`).run();
+  portalDb.sqlite.prepare(`INSERT INTO integration_customers (host, tenant, customer, name, enabled)
+      VALUES ('console-stage', 'account-42', 'umbrella', 'console-umbrella', 1)`).run();
+
   // The knowledge bases of the fake editor (dev-ui-kb.mjs), so its channel and agent routes
   // (src/kbadmin.js) find them; agents are "configured", and on in one channel by default.
   for (const b of bases) {
@@ -1444,6 +1509,16 @@ export function createAdmin(store, {
       declineAccess: (a) => portalPlatform.declineRequest({ DB: portalDb }, a),
       accessChannels: (a) => portalPlatform.accessChannels({ DB: portalDb }, a),
       setAutoApprove: (a) => portalPlatform.autoApprove({ DB: portalDb }, a),
+      setAudience: (a) => portalPlatform.setChannelAudience({ DB: portalDb }, a),
+      setAudienceName: (a) => portalPlatform.audienceName({ DB: portalDb }, a),
+      // The Portal page's (src/portaladmin.js).
+      accessHosts: (a) => portalPlatform.accessHosts({ DB: portalDb }, a),
+      setHostAutoApprove: (a) => portalPlatform.hostAutoApprove({ DB: portalDb }, a),
+      setHostSettings: (a) => portalPlatform.hostSettings({ DB: portalDb }, a),
+      setChannelEnabled: (a) => portalPlatform.channelEnabled({ DB: portalDb }, a),
+      accessMembers: (a) => portalPlatform.accessMembers({ DB: portalDb }, a),
+      setMemberActive: (a) => portalPlatform.memberActive({ DB: portalDb }, a),
+      accessLog: (a) => portalPlatform.accessLog({ DB: portalDb }, a),
     },
     AGENT_MODEL: 'dev',
     AGENT_CHANNELS: 'C0ACMEAEM',

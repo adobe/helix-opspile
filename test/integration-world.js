@@ -132,6 +132,12 @@ export function world() {
     setHostAutoApprove: (a) => platform.hostAutoApprove(portal, a, time.now),
     setAudienceName: (a) => platform.audienceName(portal, a, time.now),
     setAudience: (a) => platform.setChannelAudience(portal, a, time.now),
+    // The Portal page's (src/portaladmin.js).
+    setHostSettings: (a) => platform.hostSettings(portal, a, time.now),
+    setChannelEnabled: (a) => platform.channelEnabled(portal, a, time.now),
+    accessMembers: (a) => platform.accessMembers(portal, a),
+    setMemberActive: (a) => platform.memberActive(portal, a, time.now),
+    accessLog: (a) => platform.accessLog(portal, a),
     addToThread: (a) => platform.addThreadMember(portal, a, time.now),
     post: (a) => platform.post(portal, a, time.now),
     typing: (a) => platform.typing(portal, a, time.now),

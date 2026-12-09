@@ -74,6 +74,9 @@ import {
   followable, setTeamFollow, teamFollows, teamFollowsBy,
 } from './follows.js';
 import { portalAuthor, portalBound, portalCall } from './portalsource.js';
+import {
+  portalLog, portalMembers, portalOverview, setPortalChannel, setPortalHost, setPortalMember,
+} from './portaladmin.js';
 import { openConflictCount, resolveConflict, techConflicts } from './techconflicts.js';
 import { ruleConflicts, settlement } from './ruleconflicts.js';
 import {
@@ -2482,6 +2485,13 @@ async function adminRoute(request, env, url, me) {
     });
     case 'PUT portal/integration/auto': return setIntegrationAuto(env, me, body);
     case 'GET portal/integration/hosts': return integrationHosts(env);
+    // The Portal page (src/portaladmin.js).
+    case 'GET portal': return portalOverview(env);
+    case 'GET portal/members': return portalMembers(env, q('channel'));
+    case 'GET portal/log': return portalLog(env, { host: q('host'), channel: q('channel'), before: q('before') });
+    case 'PUT portal/host': return setPortalHost(env, me, body);
+    case 'PUT portal/channel': return setPortalChannel(env, me, body);
+    case 'PUT portal/member': return setPortalMember(env, me, body);
     case 'PUT portal/integration/host-auto': return setIntegrationHostAuto(env, me, body);
     case 'PUT portal/integration/audience': return setIntegrationAudience(env, me, body);
     case 'PUT portal/integration/audience-name': return setIntegrationAudienceName(env, me, body);
@@ -2552,7 +2562,7 @@ async function adminRoute(request, env, url, me) {
 const DECIDING = new Set(['DELETE requests', 'POST member-requests/confirm',
   'POST member-requests/decline', 'POST portal/open', 'POST portal/decline',
   'POST portal/integration/approve', 'POST portal/integration/decline',
-  'PUT portal/integration/auto', 'PUT portal/integration/host-auto', 'PUT portal/integration/audience', 'PUT portal/integration/audience-name', 'DELETE org-merge-requests', 'POST org-merge-requests/decline', 'POST org-merge',
+  'PUT portal/integration/auto', 'PUT portal/integration/host-auto', 'PUT portal/host', 'PUT portal/channel', 'PUT portal/member', 'PUT portal/integration/audience', 'PUT portal/integration/audience-name', 'DELETE org-merge-requests', 'POST org-merge-requests/decline', 'POST org-merge',
   'DELETE org-merge', 'POST members', 'POST assign', 'DELETE assign', 'POST rules', 'PUT rules',
   'DELETE rules', 'PUT bots', 'PUT accounts', 'POST accounts/decline', 'PUT account-pairs', 'POST conflicts',
   'POST rule-conflicts']);

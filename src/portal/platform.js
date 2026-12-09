@@ -21,6 +21,9 @@ import {
   listChannels, listHosts, setAudienceName, setAuto, setHostAuto,
 } from './integration-auto.js';
 import {
+  listLog, listMembers, setChannelState, setHost, setMember,
+} from './integration-admin.js';
+import {
   addToThread, channelOf, declineLobby, deleteMessage, editMessage, ensureBot, ensureUser,
   openChannel, reactTo, resend, setAudience, setTyping, writeMessage,
 } from './store.js';
@@ -227,6 +230,18 @@ export const accessHosts = (env, args = {}, now = Date.now()) => listHosts(env, 
 export const hostAutoApprove = (env, args = {}, now = Date.now()) => setHostAuto(env, args, now);
 /** `{ channel, name, by }`: whom the channel's members are told its customer is. */
 export const audienceName = (env, args = {}, now = Date.now()) => setAudienceName(env, args, now);
+
+/**
+ * The inbox's Portal page (src/portal/integration-admin.js): `setHostSettings({ host, product?,
+ * audience?, suspended?, by })`, `setChannelEnabled({ channel, enabled, by })`, `accessMembers({
+ * channel })`, `setMemberActive({ channel, actor, active, by })` and `accessLog({ host?,
+ * channel?, before?, limit? })`, the record of every change (portal migration 0013).
+ */
+export const hostSettings = (env, args = {}, now = Date.now()) => setHost(env, args, now);
+export const channelEnabled = (env, args = {}, now = Date.now()) => setChannelState(env, args, now);
+export const accessMembers = (env, args = {}) => listMembers(env, args);
+export const memberActive = (env, args = {}, now = Date.now()) => setMember(env, args, now);
+export const accessLog = (env, args = {}) => listLog(env, args);
 
 /**
  * Individual channels (portal migration 0008): `setChannelAudience({ channel, audience, by })`

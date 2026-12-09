@@ -34,10 +34,13 @@
  *       #channel=<id>                                  the thread agents, at a channel
  *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…#open=<group>…
  *   /inbox/cogs?range=…                                COGS
+ *   /inbox/portal[/waiting|/activity|/lobbies]         Portal, the admin team's: what waits, …
+ *   /inbox/portal/apps/<host>  /inbox/portal/orgs/<channel>   an app, an organization's channel
  *   /channel/<channel>[/<thread>]#<message>            the customer portal (its own Worker)
  *
  * The addresses from before, all of the pages in the query (`/inbox?team=…&t=…&m=…`,
- * `/inbox/admin?tab=…`, `/inbox/kb?…`, `/inbox/topics?sel=…`, the portal's `/?c=…&t=…`), are
+ * `/inbox/admin?tab=…`, `/inbox/kb?…`, `/inbox/topics?sel=…`, `/inbox/portal?view=…&id=…`, the
+ * portal's `/?c=…&t=…`), are
  * redirected to these (`legacy`, `legacyPortal`); the pages read them too, where a link from
  * before is followed in them.
  *
@@ -471,9 +474,65 @@ export function readTopics(url) {
   return { sel: sel.join('/') || null, query: u.searchParams, hash: fragmentOf(u) };
 }
 
+// ---- Portal, the admin team's page of the customer portal -------------------------------------
+
+/** Its views without a subject, and those of one: an app (a host) or an organization's channel. */
+export const PORTAL_VIEWS = ['waiting', 'activity', 'lobbies'];
+const PORTAL_OF = { host: 'apps', org: 'orgs' };
+const PORTAL_VIEW = { apps: 'host', orgs: 'org' };
+
+/** An address of the Portal page: `view` (`overview`, `waiting`, …, `host`, `org`) and its `id`. */
+export function portalAdminHref({
+  view = 'overview', id = null, query: q = null, hash = null,
+} = {}) {
+  let path = '';
+  if (PORTAL_OF[view] && id) {
+    path = `/${PORTAL_OF[view]}/${segment(id)}`;
+  } else if (PORTAL_VIEWS.includes(view)) {
+    path = `/${view}`;
+  }
+  return `/inbox/portal${path}${query(q)}${fragment(hash)}`;
+}
+
+/** Whether `pathname` is the Portal page. */
+export const isPortalAdmin = (pathname) => /^\/inbox\/portal(\/|$)/.test(pathname);
+
+/** Where an address of the Portal page from before (`?view=…&id=…`) goes now, or null. */
+export function legacyPortalAdmin(url) {
+  const u = parse(url);
+  if (!u || !/^\/inbox\/portal\/?$/.test(u.pathname) || !u.searchParams.has('view')) {
+    return null;
+  }
+  const q = u.searchParams;
+  return sameOrigin(u, portalAdminHref({
+    view: q.get('view'),
+    id: q.get('id') || null,
+    query: [...q].filter(([k]) => !['view', 'id'].includes(k)),
+    hash: fragmentOf(u),
+  }));
+}
+
+/** What an address of the Portal page asks for (one from before too), or null: `view`, `id`. */
+export function readPortalAdmin(url) {
+  const was = parse(url);
+  const moved = was && legacyPortalAdmin(was);
+  const u = moved ? parse(moved) : was;
+  if (!u || !isPortalAdmin(u.pathname)) {
+    return null;
+  }
+  const [, kind = null, id = null] = segments(u.pathname).slice(1);
+  if (PORTAL_VIEW[kind] && id) {
+    return { view: PORTAL_VIEW[kind], id, query: u.searchParams };
+  }
+  return { view: PORTAL_VIEWS.includes(kind) ? kind : 'overview', id: null, query: u.searchParams };
+}
+
 // ---- the Worker -----------------------------------------------------------------------------
 
-/** The page of the inbox's Worker at `pathname`: `inbox`, `admin`, `topics`, `cogs`, or null. */
+/**
+ * The page of the inbox's Worker at `pathname`: `inbox`, `admin`, `topics`, `cogs`, `portal` (the
+ * admin team's Portal page, ui/portaladmin.html), or null.
+ */
 export function pageOf(pathname) {
   if (isInbox(pathname)) {
     return 'inbox';
@@ -487,11 +546,15 @@ export function pageOf(pathname) {
   if (pathname === '/inbox/cogs') {
     return 'cogs';
   }
+  if (isPortalAdmin(pathname)) {
+    return 'portal';
+  }
   return null;
 }
 
 /** Where an address of the inbox's pages from before goes now, or null for any other. */
-export const legacy = (url) => legacyInbox(url) || legacyAdmin(url) || legacyTopics(url);
+export const legacy = (url) => legacyInbox(url) || legacyAdmin(url) || legacyTopics(url)
+  || legacyPortalAdmin(url);
 
 // ---- the customer portal --------------------------------------------------------------------
 
@@ -559,6 +622,9 @@ export function route(pathname) {
   }
   if (p[0] === 'inbox' && p[1] === 'topics' && p[2]) {
     return '/inbox/topics/:node';
+  }
+  if (p[0] === 'inbox' && p[1] === 'portal' && PORTAL_VIEW[p[2]] && p[3]) {
+    return `/inbox/portal/${p[2]}/${p[2] === 'apps' ? ':app' : ':channel'}`;
   }
   if (p[0] === 'channel' && p[1]) {
     return join(['channel', ':channel', ...(p[2] ? [':thread'] : [])]);
