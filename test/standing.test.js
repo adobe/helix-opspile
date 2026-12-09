@@ -132,6 +132,30 @@ describe('customerStanding', () => {
       regular: ['a'], active: ['a', 'd'], score: { a: 8.08, b: 0.23, c: 0.23 },
     });
   });
+
+  it('counts an hour of only accepted drafts for half', async () => {
+    const db = d1({ people: [{ id: 1, name: 'Dana' }, { id: 3, name: 'Agent' }] });
+    db.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, team, org,
+      kind, path, updated_at) VALUES ('a:1', 'slack', 'T', 'CA', '1', 'edge', 'a', 'channel', 'a/',
+      ?), ('b:1', 'slack', 'T', 'CB', '1', 'edge', 'b', 'channel', 'b/', ?)`).run(ago(0), ago(0));
+    const post = (id, thread, at) => db.sqlite.prepare(`INSERT INTO messages (source, tenant,
+      channel_id, id, thread, at, person) VALUES ('slack', 'T', ?, ?, ?, ?, 1)`)
+      .run(thread === 'a:1' ? 'CA' : 'CB', id, thread, at);
+    const sent = (thread, at) => db.sqlite.prepare(`INSERT INTO draft_events (thread, draft, action,
+      how, person, origin, origin_agent, at) VALUES (?, 'd', 'sent', 'me', 1, 3, 1, ?)`)
+      .run(thread, at);
+    // The same hour in each: in `a` only the agent's draft she sent, in `b` that and her own.
+    const at = '2026-06-30T11:10:00.000Z';
+    const later = '2026-06-30T11:20:00.000Z';
+    post('1', 'a:1', at);
+    sent('a:1', '2026-06-30T11:10:00.500Z');
+    post('2', 'b:1', at);
+    sent('b:1', '2026-06-30T11:10:00.500Z');
+    post('3', 'b:1', later);
+    const s = await customerStanding(db, 1, NOW);
+    assert.equal(s.score.a, 0.5);
+    assert.equal(s.score.b, 1);
+  });
 });
 
 describe('customer marks', () => {

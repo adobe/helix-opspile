@@ -1827,8 +1827,10 @@ the defaults.
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
 (unread mentions of you, then unread, then the rest) since the inbox was last away; within a place,
 your regulars, the others and the inactive ones (`sectionOf`, from the `standing` of the inbox's
-first page, so a reload moves a customer between them). Something new
-moves a customer up at once; reading it moves it down only once the inbox has been away for
+first page, so a reload moves a customer between them), and within those your involvement with
+them (`standing.score`, `scoreOf`), the highest it has had too: a post of yours moves its customer up
+when the scores come again, and the others' falling as their messages age moves nobody down. Something
+new moves a customer up at once; reading it moves it down only once the inbox has been away for
 `AWAY_MS`, as the thread list does, but never the open thread's customer. Its badge and bold are
 what it has now. Another view, the expert view, viewing as someone and a reload start afresh;
 excluding a customer puts it at the end at once and drops its place.

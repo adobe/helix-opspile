@@ -55,6 +55,7 @@ on:
       - 'src/diagrams.js'
       - 'src/discord.js'
       - 'src/dot.js'
+      - 'src/drafted.js'
       - 'src/draftevents.js'
       - 'src/draftfiles.js'
       - 'src/drafts.js'

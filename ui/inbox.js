@@ -1867,9 +1867,11 @@ function partnerMarks(partners, where = 'these threads') {
 /**
  * The customers' order in the column: those the red badge counts first (youCount), most
  * first, then those with unread threads, then the rest, then the excluded ones; within each your
- * regulars, the others, then the inactive ones (`c.section`, see sectionOf); by name within those.
- * `c.name` is looked up once per customer, not in every comparison. A customer goes by its
- * place (`c.at`, see columnPlace), not by what it has unread this instant.
+ * regulars, the others, then the inactive ones (`c.section`, see sectionOf); within those by your
+ * involvement with them (`standing.score`, src/standing.js: how much you posted there lately,
+ * most first), and by name where it is the same (all are 0 before the inbox has said).
+ * `c.name` is looked up once per customer, not in every comparison. A customer goes by its place
+ * (`c.at`, see columnPlace), not by what it has unread, nor its score, this instant.
  */
 const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 /**
@@ -1899,6 +1901,8 @@ function sectionOf(v) {
   if (!s.active.includes(v)) return 2;
   return s.regular.includes(v) ? 0 : 1;
 }
+/** Your involvement with customer `v` (`standing.score`), 0 while the inbox has not said. */
+const scoreOf = (v) => Number(state.data?.standing?.score?.[v]) || 0;
 const columnPile = (c) => {
   if (c.out) return 3;
   if (c.you > 0) return 0;
@@ -1907,27 +1911,32 @@ const columnPile = (c) => {
 /** Whether place `a` is above place `b` (negative), below it (positive), or the same. */
 const placeOrder = (a, b) => a.pile - b.pile || b.you - a.you;
 const columnOrder = ([, a], [, b]) => placeOrder(a.at, b.at) || a.section - b.section
-  || byName.compare(a.name, b.name);
+  || b.at.score - a.at.score || byName.compare(a.name, b.name);
 /**
  * The column stays put while you read (`state.column`): reading the last unread thread of a
  * customer took its badge and its bold away, and moved it to the bottom under the pointer. A
  * customer's place is the highest it has had since the inbox was last away (`held`, by customer):
  * what comes in moves it up at once, what you read moves it down only once the inbox has been
  * away for `AWAY_MS` (forgetColumn), or in a new column (another view, the expert view, viewing
- * as someone, a reload). Its badge and bold are what it has now. An excluded customer goes to the
- * end at once, as you asked, and starts afresh when it is let back in.
+ * as someone, a reload). Its score (scoreOf) is held so too: the highest it has had, so that a
+ * post of yours moves its customer up at once, and the scores of the others, which fall as their
+ * messages age, move nobody down under the pointer. Its badge and bold are what it has now. An
+ * excluded customer goes to the end at once, as you asked, and starts afresh when it is let back
+ * in.
  */
 function columnPlace(v, c) {
   const as = state.data?.as || null;
   if (state.column?.as !== as) state.column = { as, held: new Map() };
   const { held } = state.column;
-  const now = { pile: columnPile(c), you: c.you };
+  const now = { pile: columnPile(c), you: c.you, score: scoreOf(v) };
   if (c.out) {
     held.delete(v);
     return now;
   }
   const was = held.get(v);
-  if (!was || placeOrder(now, was) < 0) held.set(v, now);
+  if (!was) held.set(v, now);
+  else if (placeOrder(now, was) < 0) held.set(v, { ...now, score: Math.max(now.score, was.score) });
+  else if (now.score > was.score) held.set(v, { ...was, score: now.score });
   return held.get(v);
 }
 /**

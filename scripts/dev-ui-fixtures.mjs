@@ -376,13 +376,22 @@ const CHANNELS = {
     source: 'portal', channelId: 'c0wayne0000001', name: 'wayne-enterprises', org: 'wayne', team: 'edge', tech: ['eds', 'ue', 'da'],
   },
   // Customers of Dana's personal view she has nothing unread from, for the sections of its
-  // customer column (src/standing.js): Hooli she posts to most (a regular), Stark now and then;
-  // Wonka, Tyrell and Cyberdyne have been quiet for her for more than two weeks (inactive).
+  // customer column (src/standing.js): Hooli she posts to most (a regular); Vandelay, Aperture and
+  // Stark now and then, which go by how much she posted there lately (`standing.score`), not by
+  // name: Vandelay most, yesterday; Aperture twelve days ago; Stark five days ago, but only the
+  // agent's draft she sent, which counts for half. Wonka, Tyrell and Cyberdyne have been quiet
+  // for her for more than two weeks (inactive).
   hooli: {
     source: 'slack', channelId: 'C0HOOLI001', name: 'hooli-aem', org: 'hooli', team: 'edge',
   },
   stark: {
     source: 'slack', channelId: 'C0STARK001', name: 'stark-edge', org: 'stark', team: 'edge',
+  },
+  vandelay: {
+    source: 'slack', channelId: 'C0VANDEL01', name: 'vandelay-imports', org: 'vandelay', team: 'edge',
+  },
+  aperture: {
+    source: 'slack', channelId: 'C0APERTU01', name: 'aperture-web', org: 'aperture', team: 'edge',
   },
   wonka: {
     source: 'slack', channelId: 'C0WONKA001', name: 'wonka-sites', org: 'wonka', team: 'platform',
@@ -652,6 +661,9 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
   const mentions = []; // { thread, person, at }
   // Messages the viewer posted as the opspile app (`app_posts`): `${thread}|${id}`.
   const appPosts = new Set();
+  // Messages that were drafts the viewer accepted, the agent's or a colleague's (a `sent` event of
+  // draft_events tied to the message, src/drafted.js): `${thread}|${id}`.
+  const accepted = new Set();
   const drafts = new Map(); // thread -> its shared draft, as src/drafts.js reads it from D1
   // thread -> the commands its agent asked a person to run, as src/bashrequests.js shapes them
   const bashRequests = new Map();
@@ -908,6 +920,9 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       });
       if (extra.appBy) {
         appPosts.add(`${key}|${ids[i]}`);
+      }
+      if (extra.accepted) {
+        accepted.add(`${key}|${ids[i]}`);
       }
     });
     Object.assign(entry, { row: deriveRow(entry) });
@@ -1763,9 +1778,9 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   // The customers Dana has read everything of (CHANNELS.hooli and after): one she posts to
   // most, one now and then, and three she has neither posted to nor been mentioned in for weeks.
   const DAY = 24 * 60;
-  const quiet = (ch, ago, title, reply, more = []) => seed({
+  const quiet = (ch, ago, title, reply, more = [], extra = {}) => seed({
     ch,
-    messages: [['lena', ago + 30, title], ['dana', ago, reply], ...more],
+    messages: [['lena', ago + 30, title], ['dana', ago, reply, extra], ...more],
     reads: { dana: 'latest' },
     label: {
       kind: 'question', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.9,
@@ -1782,7 +1797,11 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   quiet(CHANNELS.hooli, 6 * DAY, 'Can Hooli get a second CDN property for the campaign?', 'Yes, I set it up this morning.', [
     ['dana', 6 * DAY - 5, 'It is `campaign.hooli.example`.'],
   ]);
-  quiet(CHANNELS.stark, 5 * DAY, 'Stark\'s sitemap lists pages that are gone.', 'It is rebuilt every night: tomorrow\'s will not have them.');
+  quiet(CHANNELS.stark, 5 * DAY, 'Stark\'s sitemap lists pages that are gone.', 'It is rebuilt every night: tomorrow\'s will not have them.', [], { accepted: true });
+  quiet(CHANNELS.vandelay, DAY, 'Vandelay\'s import pages lose their hero images on mobile.', 'The image block asks for a width the CDN does not have: I added it.', [
+    ['dana', DAY - 20, 'Purged `/imports`, the heroes are back.'],
+  ]);
+  quiet(CHANNELS.aperture, 12 * DAY, 'Aperture asks how long a preview link stays valid.', 'Until the next publish of the page.');
   quiet(CHANNELS.wonka, 18 * DAY, 'Wonka\'s forms post to an endpoint that answers 404.', 'Their forms service moved: the form config needs the new URL.');
   quiet(CHANNELS.tyrell, 26 * DAY, 'Tyrell wants to know when the old author host goes away.', 'At the end of the quarter; they have a reminder.');
   seed({
@@ -2227,6 +2246,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     facts,
     mentions,
     appPosts,
+    accepted,
     drafts,
     bashRequests,
     toolRequests,

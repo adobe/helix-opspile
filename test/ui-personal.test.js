@@ -561,6 +561,41 @@ describe('the simple personal view', () => {
       state.data.as = 9;
       assert.deepEqual(column(), ['globex', 'acme', 'initech']);
     });
+
+    it('goes by your involvement within a section, then by name', () => {
+      ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
+      const active = ['acme', 'globex', 'initech'];
+      state.data.standing = { regular: [], active, score: { initech: 5, globex: 2 } };
+      assert.deepEqual(column(), ['initech', 'globex', 'acme']);
+      // A regular still comes first, an inactive one last, whatever their scores.
+      page.forgetColumn();
+      state.data.standing = {
+        regular: ['acme'], active: ['acme', 'globex'], score: { initech: 5, globex: 2, acme: 1 },
+      };
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      // The same score: by name.
+      page.forgetColumn();
+      state.data.standing = { regular: [], active, score: { initech: 2, globex: 2 } };
+      assert.deepEqual(column(), ['globex', 'initech', 'acme']);
+    });
+
+    it('holds the scores while you read: up at once, down only after a while away', () => {
+      ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
+      const scores = (score) => {
+        state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], score };
+      };
+      scores({ acme: 3, globex: 2, initech: 1 });
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      // The scores fall as the messages age, ACME's most: nobody moves under the pointer.
+      scores({ acme: 0.5, globex: 1.9, initech: 0.9 });
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      // You post at Initech: it moves up at once.
+      scores({ acme: 0.5, globex: 1.9, initech: 4 });
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
+      // Back after a while away: as they are now.
+      assert.equal(page.forgetColumn(), true);
+      assert.deepEqual(column(), ['initech', 'globex', 'acme']);
+    });
   });
 
   describe('excluding a customer', () => {
