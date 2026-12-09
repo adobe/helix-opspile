@@ -183,22 +183,35 @@ const recentChannels = (param) => `SELECT source, channel_id FROM messages
     WHERE n.person = ${param} AND n.at >= ${FADE_FROM}`;
 
 /**
+ * SQL: the entries (`COALESCE(logical_thread, thread)`) person `param`
+ * posted or was mentioned in. */
+const ownEntries = (param) => `SELECT COALESCE(x.logical_thread, x.thread) FROM threads x
+    WHERE x.thread IN (SELECT thread FROM messages WHERE person = ${param}
+      UNION SELECT thread FROM mentions WHERE person = ${param}) AND x.kind = 'channel'`;
+
+/** SQL: thread row `alias` is in a channel of person `param`'s personal view (the access). */
+const inChannels = (alias, param) => `(${alias}.source, ${alias}.channel_id) IN (
+      ${personalChannels(param)})`;
+
+/**
  * SQL: thread row `alias` is in person `param`'s personal view, as its list has it: in a channel
- * they posted or were mentioned in lately (`recentChannels`), in a thread they posted in or were
- * mentioned in themselves, in a channel of their view (`inPersonalView`) of a customer they
- * starred (src/standing.js), or in an entry they follow (src/follows.js); and not of a customer
- * they muted and have not posted in since (src/standing.js `mutedOrgs`). The access to a thread
+ * they posted or were mentioned in lately (`recentChannels`), in an entry they posted in or were
+ * mentioned in themselves (a re-threaded one's members too, those in channels of their view,
+ * `inPersonalView`, only), in a channel of their view of a customer they starred
+ * (src/standing.js), or in an entry they follow (src/follows.js); and not of a customer they
+ * muted and have not posted in since (src/standing.js `mutedOrgs`). The access to a thread
  * stays `inPersonalView`'s: a channel fading, or muting a customer, takes threads off the list
  * only. Each side of the OR is searched by index (MULTI-INDEX OR: the recent channels by channel
- * id first, as `inPersonalView`, your threads by their key, the customer by `threads_org`). The
- * mute is asked after the OR, not in it: in it, SQLite no longer searches each side of it by
- * index, and reads every thread.
+ * id first, as `inPersonalView`, your entries by the key of the member and of the entry, as
+ * `inEntries` (src/follows.js) has them, the customer by `threads_org`). The mute is asked
+ * after the OR, not in it: in it, SQLite no longer searches each side of it by index, and reads
+ * every thread.
  */
 export const inPersonalInbox = (alias, param) => `((${alias}.channel_id IN (
       SELECT channel_id FROM (${recentChannels(param)}))
     AND (${alias}.source, ${alias}.channel_id) IN (${recentChannels(param)}))
-    OR ${alias}.thread IN (SELECT thread FROM messages WHERE person = ${param}
-      UNION SELECT thread FROM mentions WHERE person = ${param})
+    OR (${alias}.thread IN (${ownEntries(param)}) AND ${inChannels(alias, param)})
+    OR (${alias}.logical_thread IN (${ownEntries(param)}) AND ${inChannels(alias, param)})
     OR (${alias}.org IN (SELECT org FROM customer_marks
         WHERE person = ${param} AND starred_at IS NOT NULL)
       AND (${inPersonalView(alias, param)}))

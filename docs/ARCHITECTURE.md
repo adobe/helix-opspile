@@ -1832,7 +1832,9 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   replying, posting and the rooms the inbox listens to keep going by the channels you ever posted
   or were mentioned in (`inPersonalView`), and the red badge and the waiting counts still count
   your mentions and replies everywhere. A new post or mention brings the whole channel back
-  (`inPersonalInbox`, `messages_person_at`, migration 0140). The list puts the
+  (`inPersonalInbox`, `messages_person_at`, migration 0140). A channel that fades while the list
+  is open keeps its threads on screen until the list is loaded afresh (another view, a reload), as
+  the list stays put: this is deliberate. The list puts the
   latest activity first (a person's last post, or for a thread only bots posted in its last
   message). For Personal, D1 selects the viewer's visible member keys once per page, groups them
   for the cursor, then reads the root (if visible) and up to five latest visible members from the

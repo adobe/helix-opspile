@@ -451,7 +451,7 @@ function myChannels() {
 
 /**
  * As src/shares.js `inPersonalInbox`'s channels: those she posted or was mentioned in during the
- * last PERSONAL_CHANNEL_DAYS, and the threads she posted in or was mentioned in at any time. The
+ * last PERSONAL_CHANNEL_DAYS, and the entries she posted in or was mentioned in at any time. The
  * access (`myChannels`) stays every channel she ever posted or was mentioned in.
  */
 function listedChannels() {
@@ -470,7 +470,8 @@ function listedChannels() {
   store.threads.forEach((e) => {
     const mine = e.messages.filter((m) => m.author.name === name).map((m) => m.at);
     if (mine.length || mentioned.has(e.key)) {
-      own.add(e.key);
+      // The entry's key, as `inEntries` (src/follows.js): all of a re-threaded entry's members.
+      own.add(e.row.logical_thread || e.key);
     }
     if ([...mine, ...(mentioned.get(e.key) || [])].some((a) => String(a) >= from)) {
       recent.add(at(e));
@@ -1072,6 +1073,7 @@ function inbox(team, before = null, personal = false, only = null, limit = null)
   const inScope = (r) => (personal
     ? r.kind !== 'alert' && !muted.has(r.org)
       && (channels.recent.has(`${r.source}:${r.channel_id}`) || channels.own.has(r.thread)
+        || channels.own.has(r.logical_thread)
         || (starred.has(r.org) && everywhere.has(`${r.source}:${r.channel_id}`))
         || followedByMe(store.threads.get(r.thread)))
     : r.team === team);
