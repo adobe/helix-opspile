@@ -14,10 +14,11 @@
  * Portal: everything of the customer portal in one place, for the admin team (src/portaladmin.js,
  * docs/PORTAL-INTEGRATION.md "The Portal page"). The sidebar (ui/sidenav.js) has what waits (the
  * access requests of the apps that embed the portal, the standalone portal's lobbies asking for a
- * channel), the apps (the integration's hosts) with their organizations' channels under each, named
- * for the customer the inbox files them under (Customers), the lobbies, and the activity, the
- * record of every change (portal migration 0013). A channel's customer and team link to their
- * pages in Customers and Teams, whose channel tables link a portal channel back here. What is picked is the page's
+ * channel), the apps (the integration's hosts), each with a chevron that opens its organizations'
+ * channels under it (as Topics' tree), named for the customer the inbox files them under
+ * (Customers), the lobbies, and the activity, the record of every change (portal migration 0013).
+ * A channel's customer and team link to their pages in Customers and Teams, whose channel tables
+ * link a portal channel back here. What is picked is the page's
  * address (`view`, `id`), which the header brings back as it was left.
  *
  * - An app: how it signs its people in, its settings (the product its channels are named after,
@@ -49,6 +50,8 @@ const state = {
   logs: new Map(),
   // The request whose decline is being written, and the apps' and channels' forms being edited.
   declining: null,
+  // The organization whose app the sidebar opened last, so that it opens it once.
+  revealed: null,
 };
 
 // ---- talking to the API ---------------------------------------------------------------------
@@ -275,12 +278,29 @@ function renderNav() {
   const waits = pending().length + openLobbies().length;
   // Each app with its organizations' channels under it, each named for the customer the inbox
   // files it under (Customers), its channel's name after it.
-  const orgRow = (c) => {
+  // A tree, as Topics' sidebar (ui/topics.js): each app a row with a chevron that opens or folds
+  // its organizations' channels under it, each named for the customer the inbox files it under
+  // (Customers), its channel's name after it. An app is open when you opened it (kept in the
+  // browser, SideNav.isOpen; opening one of its organizations opens it), or while the filter
+  // finds one of its organizations.
+  const item = ({
+    sel, depth = 0, fold = null, lead, label = '', labelHtml = null, title = '', count = '', countTitle = '', cls = '',
+  }) => {
+    const [view, id = ''] = sel.split(/:(.*)/s);
+    const here = on(view, id);
+    const chev = fold
+      ? `<button class="chev" data-fold="${esc(fold.key)}" aria-expanded="${fold.open}" aria-label="${fold.open ? 'Fold' : 'Open'} ${esc(label)}"></button>`
+      : '<span class="chev none" aria-hidden="true"></span>';
+    return `<li class="navrow d${depth}${here ? ' on' : ''}${cls ? ` ${cls}` : ''}">${chev}<button class="pick" data-sel="${esc(sel)}"${title ? ` title="${esc(title)}"` : ''}${here ? ' aria-current="page"' : ''}>
+      ${lead}<span class="nm">${labelHtml ?? esc(label)}</span>${count !== '' ? `<span class="n"${countTitle ? ` title="${esc(countTitle)}"` : ''}>${esc(count)}</span>` : ''}</button></li>`;
+  };
+  const orgRow = (c, depth = 1) => {
     const customer = customerOf(c);
-    return SideNav.row({
+    return item({
       sel: `org:${c.channel}`,
-      on: on('org', c.channel),
+      depth,
       lead: SideNav.tile(customer || c.shownName || c.name),
+      label: customer || `#${c.name}`,
       labelHtml: customer ? `${esc(customer)} <i>#${esc(c.name)}</i>` : `#${esc(c.name)} <i>no customer</i>`,
       count: c.members,
       countTitle: plural(c.members, 'member'),
@@ -302,20 +322,31 @@ function renderNav() {
   const rankOrgs = (cs) => SideNav.rank(cs, mode, {
     activity: (c) => c.members, latest: (c) => c.approvedAt || c.enabledAt, name: (c) => customerOf(c) || c.name,
   });
-  const orgsOf = (host, all) => channels().filter((c) => c.host === host && (all || channelHit(c)));
-  const sub = (rows) => (rows.length ? `<div class="navsub">${rows.map(orgRow).join('')}</div>` : '');
-  const appRows = SideNav.rank(hosts().filter((h) => hit(h.host, h.product) || orgsOf(h.host).length), mode, {
+  const orgsOf = (host) => channels().filter((c) => c.host === host);
+  const appRows = SideNav.rank(hosts().filter((h) => hit(h.host, h.product) || orgsOf(h.host).some(channelHit)), mode, {
     activity: (h) => h.members, name: (h) => h.host,
-  }).map((h) => SideNav.row({
-    sel: `host:${h.host}`,
-    on: on('host', h.host),
-    lead: SideNav.tile(h.host),
-    label: h.host,
-    count: h.channels,
-    countTitle: plural(h.channels, 'organization'),
-    title: `${h.product ? `${h.product}, ` : ''}${h.mode === 'assertion' ? 'signs its own assertions' : 'forwards its users\' tokens'}${h.suspended ? ', suspended' : ''}`,
-    cls: h.suspended ? 'pa-off' : '',
-  }) + sub(rankOrgs(orgsOf(h.host, hit(h.host, h.product))))).join('');
+  }).map((h) => {
+    const all = orgsOf(h.host);
+    // The filter shows the organizations it finds, or all of an app it finds by its name.
+    const shown = f && !hit(h.host, h.product) ? all.filter(channelHit) : all;
+    const key = `portal:${h.host}`;
+    // An organization opened (a link, the address) opens its app once; folded, it stays so.
+    if (state.q.view === 'org' && state.revealed !== state.q.id && all.some((c) => c.channel === state.q.id)) {
+      state.revealed = state.q.id;
+      SideNav.setOpen(key, true);
+    }
+    const open = SideNav.isOpen(key) || (Boolean(f) && shown.some(channelHit));
+    return item({
+      sel: `host:${h.host}`,
+      fold: all.length ? { key, open } : null,
+      lead: SideNav.tile(h.host),
+      label: h.host,
+      count: h.channels,
+      countTitle: plural(h.channels, 'organization'),
+      title: `${h.product ? `${h.product}, ` : ''}${h.mode === 'assertion' ? 'signs its own assertions' : 'forwards its users\' tokens'}${h.suspended ? ', suspended' : ''}`,
+      cls: h.suspended ? 'pa-off' : '',
+    }) + (open ? rankOrgs(shown).map((c) => orgRow(c)).join('') : '');
+  }).join('');
   // A channel of an app the portal did not list (it answered without it): on its own.
   const known = new Set(hosts().map((h) => h.host));
   const strays = rankOrgs(channels().filter((c) => !known.has(c.host) && channelHit(c)));
@@ -326,15 +357,22 @@ function renderNav() {
     SideNav.todo({ sel: 'overview', on: on('overview'), label: 'Overview' }),
     SideNav.todo({ sel: 'activity', on: on('activity'), label: 'Activity', title: 'Every change of the portal\'s settings, the latest first' }),
     SideNav.head('Apps'),
-    appRows || `<div class="navempty">${f && hosts().length ? 'None matches.' : 'No app embeds the portal.'}</div>`,
-    strays.length ? `${SideNav.head('Other organizations')}${strays.map(orgRow).join('')}` : '',
+    appRows ? `<ul class="navtree">${appRows}</ul>` : `<div class="navempty">${f && hosts().length ? 'None matches.' : 'No app embeds the portal.'}</div>`,
+    strays.length ? `${SideNav.head('Other organizations')}<ul class="navtree">${strays.map((c) => orgRow(c, 0)).join('')}</ul>` : '',
     SideNav.head('Standalone portal'),
-    SideNav.row({
-      sel: 'lobbies', on: on('lobbies'), lead: SideNav.tile('L'), label: 'Lobbies', count: lobbies().length, title: 'Companies that signed in to the portal with their mail address',
-    }),
+    `<ul class="navtree">${item({
+      sel: 'lobbies', lead: SideNav.tile('L'), label: 'Lobbies', count: lobbies().length, title: 'Companies that signed in to the portal with their mail address',
+    })}</ul>`,
   ].join('');
   $('navFoot').innerHTML = SideNav.foot('portal');
   SideNav.wire($('nav'), renderNav);
+  for (const b of $('navList').querySelectorAll('[data-fold]')) {
+    b.onclick = () => {
+      SideNav.setOpen(b.dataset.fold, b.getAttribute('aria-expanded') !== 'true');
+      renderNav();
+      $('navList').querySelector(`[data-fold="${CSS.escape(b.dataset.fold)}"]`)?.focus();
+    };
+  }
   for (const b of $('navList').querySelectorAll('[data-sel]')) {
     b.onclick = () => {
       const [view, id = ''] = b.dataset.sel.split(/:(.*)/s);
