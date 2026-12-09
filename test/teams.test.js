@@ -170,8 +170,9 @@ describe('teamsNotify', () => {
     } finally {
       Object.assign(console, { log, warn });
     }
-    const slow = lines.find((l) => l.slow);
-    assert.equal(slow.slow, 'r2');
+    // The step that hangs; on a busy machine a quick one may cross `slowMs` too.
+    const slow = lines.find((l) => l.slow === 'r2');
+    assert.ok(slow);
     assert.equal(slow.changeType, 'created');
     assert.equal(slow.resource, resource(REPLY));
     const done = lines.find((l) => l.steps);
