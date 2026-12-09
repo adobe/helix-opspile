@@ -14,8 +14,10 @@
  * Portal: everything of the customer portal in one place, for the admin team (src/portaladmin.js,
  * docs/PORTAL-INTEGRATION.md "The Portal page"). The sidebar (ui/sidenav.js) has what waits (the
  * access requests of the apps that embed the portal, the standalone portal's lobbies asking for a
- * channel), the apps (the integration's hosts), their organizations' channels, the lobbies, and
- * the activity, the record of every change (portal migration 0013). What is picked is the page's
+ * channel), the apps (the integration's hosts) with their organizations' channels under each, named
+ * for the customer the inbox files them under (Customers), the lobbies, and the activity, the
+ * record of every change (portal migration 0013). A channel's customer and team link to their
+ * pages in Customers and Teams, whose channel tables link a portal channel back here. What is picked is the page's
  * address (`view`, `id`), which the header brings back as it was left.
  *
  * - An app: how it signs its people in, its settings (the product its channels are named after,
@@ -135,6 +137,14 @@ const hostOf = (id) => hosts().find((h) => h.host === id) || null;
 const channelOf = (id) => channels().find((c) => c.channel === id) || null;
 const teamName = (slug) => (state.data?.teams || []).find((t) => t.slug === slug)?.name || slug || '';
 const orgName = (slug) => state.data?.orgs?.[slug] || slug || '';
+// Where a channel is filed in the inbox: its customer's and its team's pages in Customers and
+// Teams (ui/admin.js), so the portal's organizations and the inbox's customers are told apart.
+const customerHref = (slug) => Address.adminHref({ tab: 'orgs', sel: slug });
+const teamHref = (slug) => Address.adminHref({ tab: 'teams', sel: slug });
+const customerLink = (slug) => `<a href="${esc(customerHref(slug))}">${esc(orgName(slug))}</a>`;
+const teamLink = (slug) => `<a href="${esc(teamHref(slug))}">${esc(teamName(slug))}</a>`;
+/** A channel's customer, as the inbox names it, else the name its people are told. */
+const customerOf = (c) => (c.route?.org ? orgName(c.route.org) : '');
 
 const when = (iso) => {
   if (!iso) return '';
@@ -263,7 +273,38 @@ function renderNav() {
   const mode = SideNav.sortOf('portal') === 'name' ? 'name' : 'activity';
   const on = (view, id = '') => state.q.view === view && (state.q.id || '') === id;
   const waits = pending().length + openLobbies().length;
-  const appRows = SideNav.rank(hosts().filter((h) => hit(h.host, h.product)), mode, {
+  // Each app with its organizations' channels under it, each named for the customer the inbox
+  // files it under (Customers), its channel's name after it.
+  const orgRow = (c) => {
+    const customer = customerOf(c);
+    return SideNav.row({
+      sel: `org:${c.channel}`,
+      on: on('org', c.channel),
+      lead: SideNav.tile(customer || c.shownName || c.name),
+      labelHtml: customer ? `${esc(customer)} <i>#${esc(c.name)}</i>` : `#${esc(c.name)} <i>no customer</i>`,
+      count: c.members,
+      countTitle: plural(c.members, 'member'),
+      title: `#${c.name}: ${customer ? `customer ${customer}` : 'filed under no customer'}${c.route?.team ? `, team ${teamName(c.route.team)}` : ''}; ${c.orgName || c.tenant} signs in on ${c.host}; ${c.audience}${c.enabled ? '' : ', not enabled'}`,
+      cls: c.enabled && !c.hostSuspended ? '' : 'pa-off',
+    });
+  };
+  const channelHit = (c) => hit(
+    c.name,
+    c.host,
+    c.shownName,
+    c.orgName,
+    c.tenant,
+    c.customer,
+    customerOf(c),
+    c.route?.org,
+    teamName(c.route?.team),
+  );
+  const rankOrgs = (cs) => SideNav.rank(cs, mode, {
+    activity: (c) => c.members, latest: (c) => c.approvedAt || c.enabledAt, name: (c) => customerOf(c) || c.name,
+  });
+  const orgsOf = (host, all) => channels().filter((c) => c.host === host && (all || channelHit(c)));
+  const sub = (rows) => (rows.length ? `<div class="navsub">${rows.map(orgRow).join('')}</div>` : '');
+  const appRows = SideNav.rank(hosts().filter((h) => hit(h.host, h.product) || orgsOf(h.host).length), mode, {
     activity: (h) => h.members, name: (h) => h.host,
   }).map((h) => SideNav.row({
     sel: `host:${h.host}`,
@@ -274,19 +315,10 @@ function renderNav() {
     countTitle: plural(h.channels, 'organization'),
     title: `${h.product ? `${h.product}, ` : ''}${h.mode === 'assertion' ? 'signs its own assertions' : 'forwards its users\' tokens'}${h.suspended ? ', suspended' : ''}`,
     cls: h.suspended ? 'pa-off' : '',
-  })).join('');
-  const orgRows = SideNav.rank(channels().filter((c) => hit(c.name, c.host, c.shownName, c.orgName, c.tenant, c.customer)), mode, {
-    activity: (c) => c.members, latest: (c) => c.approvedAt || c.enabledAt, name: (c) => c.name,
-  }).map((c) => SideNav.row({
-    sel: `org:${c.channel}`,
-    on: on('org', c.channel),
-    lead: SideNav.tile(c.shownName || c.name),
-    label: `#${c.name}`,
-    count: c.members,
-    countTitle: plural(c.members, 'member'),
-    title: `${c.shownName || c.orgName || c.tenant} on ${c.host}, ${c.audience}${c.enabled ? '' : ', not enabled'}`,
-    cls: c.enabled && !c.hostSuspended ? '' : 'pa-off',
-  })).join('');
+  }) + sub(rankOrgs(orgsOf(h.host, hit(h.host, h.product))))).join('');
+  // A channel of an app the portal did not list (it answered without it): on its own.
+  const known = new Set(hosts().map((h) => h.host));
+  const strays = rankOrgs(channels().filter((c) => !known.has(c.host) && channelHit(c)));
   $('navList').innerHTML = [
     SideNav.todo({
       sel: 'waiting', on: on('waiting'), label: 'Waiting', count: waits, title: 'Access requests and lobbies that wait for the admin team',
@@ -294,9 +326,8 @@ function renderNav() {
     SideNav.todo({ sel: 'overview', on: on('overview'), label: 'Overview' }),
     SideNav.todo({ sel: 'activity', on: on('activity'), label: 'Activity', title: 'Every change of the portal\'s settings, the latest first' }),
     SideNav.head('Apps'),
-    appRows || '<div class="navempty">No app embeds the portal.</div>',
-    SideNav.head('Organizations'),
-    orgRows || `<div class="navempty">${f ? 'None matches.' : 'No organization yet.'}</div>`,
+    appRows || `<div class="navempty">${f && hosts().length ? 'None matches.' : 'No app embeds the portal.'}</div>`,
+    strays.length ? `${SideNav.head('Other organizations')}${strays.map(orgRow).join('')}` : '',
     SideNav.head('Standalone portal'),
     SideNav.row({
       sel: 'lobbies', on: on('lobbies'), lead: SideNav.tile('L'), label: 'Lobbies', count: lobbies().length, title: 'Companies that signed in to the portal with their mail address',
@@ -353,10 +384,11 @@ function hostTable(hs) {
 
 function channelTable(cs) {
   if (!cs.length) return '<p class="sub">No organization yet.</p>';
-  return `<div class="pa-scroll"><table><thead><tr><th>Channel</th><th>Organization</th><th>Filed under</th><th>Who sees threads</th><th>Auto-approval</th><th class="n">Members</th><th>Status</th></tr></thead><tbody>${cs.map((c) => `<tr>
+  return `<div class="pa-scroll"><table><thead><tr><th>Channel</th><th>Customer</th><th>Team</th><th>Signs in as</th><th>Who sees threads</th><th>Auto-approval</th><th class="n">Members</th><th>Status</th></tr></thead><tbody>${cs.map((c) => `<tr>
     <td><a href="${href('org', c.channel)}" data-go="org" data-id="${esc(c.channel)}"><b>#${esc(c.name)}</b></a></td>
-    <td>${esc(c.shownName || c.orgName || '')}<div class="sub"><code>${esc(c.tenant)}</code></div></td>
-    <td>${esc(teamName(c.route?.team))}${c.route?.org ? `<div class="sub">${esc(orgName(c.route.org))}</div>` : ''}</td>
+    <td>${c.route?.org ? customerLink(c.route.org) : '<span class="pa-err">none</span>'}</td>
+    <td>${c.route?.team ? teamLink(c.route.team) : '<span class="sub">none</span>'}</td>
+    <td>${esc(c.orgName || '')}<div class="sub"><code>${esc(c.tenant)}</code></div></td>
     <td>${audienceTag(c.audience)}</td>
     <td>${c.autoApprove ? tag('On', 'on') : tag('Off')}</td>
     <td class="n">${esc(c.members)}</td><td>${stateOf(c)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -424,13 +456,15 @@ function orgView(c) {
   const route = c.route || {};
   const facts = dl([
     ['App', `<a href="${href('host', c.host)}" data-go="host" data-id="${esc(c.host)}">${esc(c.host)}</a>${c.product ? ` <span class="sub">${esc(c.product)}</span>` : ''}`],
-    ['Organization', `${esc(c.orgName || 'its name was not readable')} <code>${esc(c.tenant)}</code>`],
-    ['Filed under', route.team || route.org ? `${route.team ? `<a href="${esc(Address.adminHref({ tab: 'teams', sel: route.team }))}">${esc(teamName(route.team))}</a>` : 'no team'}, customer ${route.org ? `<a href="${esc(Address.adminHref({ tab: 'orgs', sel: route.org }))}">${esc(orgName(route.org))}</a>` : 'none'}` : '<span class="pa-err">no rule files it: its threads land unassigned</span>'],
+    ['Customer', route.org ? `${customerLink(route.org)} <span class="sub">in Customers, where its threads are filed</span>` : '<span class="pa-err">none: no rule files it under a customer, so its threads land unassigned</span>'],
+    ['Team', route.team ? `${teamLink(route.team)} <span class="sub">works its threads</span>` : '<span class="pa-err">none: its threads land in the admin team\'s inbox</span>'],
+    ['Signs in as', `${esc(c.orgName || 'its name was not readable')} <code>${esc(c.tenant)}</code> <span class="sub">the organization of the app's identity provider</span>`],
     ['Made', c.approvedBy ? `approved by ${esc(c.approvedBy)} ${time(c.approvedAt)}${c.autoReserved ? ', by the app\'s own auto-approval' : ''}` : 'by an operator'],
     ['Channel', `<code>${esc(c.channel)}</code> · <a href="${esc(inboxOf(c))}">Its threads in the inbox</a>`],
   ]);
   const shown = c.audienceName || '';
-  return `${title(`#${c.name}`, `${esc(c.shownName || c.orgName || c.tenant)} on ${esc(c.host)}: ${plural(c.members, 'member')}${c.revoked ? `, ${c.revoked} revoked` : ''}.`, `${stateOf(c)} ${audienceTag(c.audience)}${c.autoApprove ? ` ${tag('Auto-approving', 'on')}` : ''}`)}
+  const filed = route.org ? `The channel of ${customerLink(route.org)}${route.team ? `, worked by ${teamLink(route.team)},` : ''}` : `${esc(c.shownName || c.orgName || c.tenant)}'s channel, filed under no customer,`;
+  return `${title(`#${c.name}`, `${filed} on <a href="${href('host', c.host)}" data-go="host" data-id="${esc(c.host)}">${esc(c.host)}</a>: ${plural(c.members, 'member')}${c.revoked ? `, ${c.revoked} revoked` : ''}.`, `${stateOf(c)} ${audienceTag(c.audience)}${c.autoApprove ? ` ${tag('Auto-approving', 'on')}` : ''}`)}
     <section class="card"><h2>Facts</h2>${facts}</section>
     <section class="card"><h2>Who sees its threads</h2>
       <form class="pa-form" data-form="audience" data-channel="${esc(c.channel)}">
@@ -533,7 +567,7 @@ function lobbyTable(ls) {
     <td>${(l.tech || []).map((t) => tag(t.name)).join(' ')}</td>
     <td class="n">${esc((l.members || []).length)}</td>
     <td class="nw">${esc(l.requestedBy?.name || l.requestedBy?.email || '')}<div class="sub">${time(typeof l.requestedAt === 'number' ? new Date(l.requestedAt * 1000).toISOString() : l.requestedAt)}</div></td>
-    <td>${{ open: tag('Waiting', 'open'), opened: tag('Has a channel', 'on'), declined: tag('Declined', 'off') }[l.status] || tag(l.status)}${l.channel ? `<div class="sub">${esc(teamName(l.channel.team))}${l.channel.org ? `, ${esc(orgName(l.channel.org))}` : ''}</div>` : ''}</td>
+    <td>${{ open: tag('Waiting', 'open'), opened: tag('Has a channel', 'on'), declined: tag('Declined', 'off') }[l.status] || tag(l.status)}${l.channel ? `<div class="sub">${l.channel.org ? `${customerLink(l.channel.org)}, ` : ''}${l.channel.team ? teamLink(l.channel.team) : 'no team'}</div>` : ''}</td>
     <td><a href="${esc(requestThread('portal', l.id))}">${l.status === 'open' ? 'Decide in the inbox' : 'Its thread'}</a></td></tr>`).join('')}</tbody></table></div>`;
 }
 

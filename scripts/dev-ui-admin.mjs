@@ -1369,6 +1369,19 @@ export function createAdmin(store, {
     DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
       VALUES (?, 10, 'portal', 'channel_id', ?, ?, 'manual assignment')`).run(target, `^${wonkaChannel}$`, value);
   }
+  // A thread its people started, so the channel is among Wonka's in Customers, which links it
+  // back here (`platformHtml` in ui/admin.js): an app's channel is its own tenant.
+  {
+    const tenant = `${wonkaChannel}.embed.invalid`;
+    const at = new Date(Date.now() - 2 * 86400000).toISOString();
+    DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, fetched_at)
+      VALUES ('portal', ?, ?, 'agents-wonka', ?)`).run(tenant, wonkaChannel, at);
+    DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+        kind, channel_name, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'portal', ?, ?, 'm0wonka0000001', 'wonka', 'edge', 'channel', 'agents-wonka', ?, ?, ?, ?, 1, ?)`)
+      .run(...[`portal:${tenant}:${wonkaChannel}:m0wonka0000001`, tenant, wonkaChannel,
+        `channels/wonka/edge/portal-${wonkaChannel}/m0wonka0000001/`, at, at, at, at]);
+  }
   const access = portalDb.sqlite.prepare(`INSERT INTO integration_requests (host, tenant, subject,
       name, email, org_name, status, requested_at, seen_at, attempts, decided_at, decided_by,
       decided_name, reason) VALUES ('panel-prod', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);

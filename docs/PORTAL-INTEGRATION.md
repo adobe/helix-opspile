@@ -412,7 +412,11 @@ the portal in one place:
   [auto-approval](#every-organization-of-a-host) uses; approving every organization; and
   **suspending** it (`integration_hosts.suspended`): no call of it is admitted, as with no
   scopes, and none is recorded as a request, while its scopes, channels and members stay.
-- **An organization** (a channel). Its facts and where the inbox files it, who sees its threads,
+- **An organization** (a channel), in the sidebar under its app, named for the customer the inbox
+  files it under, its channel's name after it. Its facts: the **customer** and the **team** it is
+  filed under, linked to their pages in Customers and Teams (whose channel tables link an app's
+  channel back here, and a lobby's channel to the lobbies), and the identity provider's
+  organization it signs in as. Who sees its threads,
   the name its people are told, its auto-approval, its members (**revoke** and restore them), and
   suspending or resuming the channel. A channel that was never enabled is finished by approving
   its request, which files it first; the page does not enable it.
