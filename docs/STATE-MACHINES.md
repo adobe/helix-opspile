@@ -1649,6 +1649,22 @@ uniqueness conflict) leaves a pending request instead. Off stops new ones; membe
 provider host's subject is one member per host (trigger `integration_member_host`), resolved by
 subject; a domain-caught member (`via` `domain:…`) is bound to its verified address.
 
+**Auto-approval of every organization of a host.** off ⇄ on (`integration_hosts.auto_approve`,
+who and when in `auto_by`, `auto_at`, portal migration 0012; a trigger refuses it on for a host
+without an identity provider). On, a new or retold access request (`captureAccess` tells the inbox
+again on the person's calls, every 15 minutes at most, while the host is on) is approved by the
+inbox itself (src/admin.js `autoApproveIntegration`, from `accessRequested`), as `auto_by`: the
+organization's channel is reserved only WHERE the host is still on and fewer than 10 were reserved
+so in the last hour (`integration_customers.auto_reserved`), auto-approving from then on; it is
+filed under the team of the host's product and a customer, a rule each: one the inbox knows only
+by the verified mail domain, else a new slug (`-2`, `-3` when one is taken, the channel's name with
+it); and only then the person is enrolled and the channel enabled, in one batch claimed by the
+request's `pending` AND the host on.
+A run that stops half way leaves the reservation, which the next run (or the admin team) resumes
+and finishes; turned off meanwhile, nobody is enrolled and the request waits for the admin team. An
+organization with an enabled channel, or a host product with no team, is left to the channel's own
+auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla).
+
 **Channel audience.** shared ⇄ individual (`channel_audiences` in the portal, portal migration
 0008, `src/portal/store.js`). No row is shared, as every channel was before, so the migration
 changes no channel; a row says who set it and when (`set_by`, `set_at`), and setting writes it

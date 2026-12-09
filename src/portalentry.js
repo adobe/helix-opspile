@@ -11,6 +11,7 @@
  */
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { autoApproveIntegration } from './admin.js';
 import { Meter } from './cogs/meter.js';
 import { portalTechnologies, receive } from './portalsource.js';
 import { portalStatus } from './portalstatus.js';
@@ -57,7 +58,8 @@ export class PortalSource extends WorkerEntrypoint {
    * `{ id }`: someone asked for access through a host of the integration (src/portal/
    * integration-requests.js), or asked again; `{ channel }`: someone was auto-approved into a
    * channel (src/portal/integration-auto.js). The admin team's inboxes load their requests. The
-   * request stays the portal's; nothing of it is stored here.
+   * request stays the portal's; nothing of it is stored here. A request of a host that approves
+   * every organization is approved here first (src/admin.js `autoApproveIntegration`).
    */
   async accessRequested(args) {
     const id = Number(args && args.id);
@@ -65,7 +67,13 @@ export class PortalSource extends WorkerEntrypoint {
     if (/^c[0-9a-z]{12}$/.test(channel)) {
       await announceRequest(this.env, 'embed', channel);
     } else {
-      await announceRequest(this.env, 'integration', Number.isSafeInteger(id) && id > 0 ? id : null);
+      const known = Number.isSafeInteger(id) && id > 0 ? id : null;
+      if (known) {
+        await autoApproveIntegration(this.env, known).catch((e) => console.error(JSON.stringify({
+          route: 'portal', integration: 'auto-approval failed', id: known, error: e.message,
+        })));
+      }
+      await announceRequest(this.env, 'integration', known);
     }
     return { ok: true };
   }

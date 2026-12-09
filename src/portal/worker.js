@@ -35,9 +35,9 @@ import { BASE, pruneIntegration } from './integration-auth.js';
 import { deliver, pruneEvents } from './events.js';
 import { pruneFiles } from './files.js';
 import {
-  accessChannels, accessRequests, addThreadMember, again, audienceName, autoApprove, avatar,
-  decline, declineRequest, edit, enroll, file, logo, open, post, react, remove, reserve,
-  setChannelAudience, typing, upload,
+  accessChannels, accessHosts, accessRequests, addThreadMember, again, audienceName, autoApprove,
+  avatar, decline, declineRequest, edit, enroll, file, hostAutoApprove, logo, open, post, react,
+  remove, reserve, setChannelAudience, typing, upload,
 } from './platform.js';
 import { refreshTech, techStale } from './tech.js';
 
@@ -187,12 +187,12 @@ export class PortalPlatform extends WorkerEntrypoint {
     return accessRequests(this.env, args);
   }
 
-  /** `{ id, customer, name, by }`: reserves the channel of a request's new tenant. */
+  /** `{ id, customer, name, by, audience?, auto? }`: reserves a request's new tenant's channel. */
   reserveAccess(args) {
     return reserve(this.env, args);
   }
 
-  /** `{ id, name, by, enable? }`: enrolls a request's person, and enables what was reserved. */
+  /** `{ id, name, by, enable?, auto? }`: enrolls a request's person, enables what was reserved. */
   enrollAccess(args) {
     return enroll(this.env, args);
   }
@@ -210,6 +210,16 @@ export class PortalPlatform extends WorkerEntrypoint {
   /** `{ channel, on?, tenants?, domains?, by }`: a channel's auto-approval. */
   setAutoApprove(args) {
     return autoApprove(this.env, args);
+  }
+
+  /** `{ host? }`: the user-token hosts, with their own auto-approval of every organization. */
+  accessHosts(args) {
+    return accessHosts(this.env, args);
+  }
+
+  /** `{ host, on, by }`: a user-token host's own auto-approval of every organization. */
+  setHostAutoApprove(args) {
+    return hostAutoApprove(this.env, args);
   }
 
   /** `{ channel, name, by }`: the customer's name a channel's members are told. */
