@@ -12,7 +12,9 @@
 
 /*
  * Portal: everything of the customer portal in one place, for the admin team (src/portaladmin.js,
- * docs/PORTAL-INTEGRATION.md "The Portal page"). The sidebar (ui/sidenav.js) has what waits (the
+ * docs/PORTAL-INTEGRATION.md "The Portal page"); and for the managers of a team an app is
+ * delegated to, that app's (`apps` of the page's data, `scoped`): its settings but whom it is
+ * delegated to, its organizations and members, its requests and its history, and no lobby. The sidebar (ui/sidenav.js) has what waits (the
  * access requests of the apps that embed the portal, the standalone portal's lobbies asking for a
  * channel), the apps (the integration's hosts), each with a chevron that opens its organizations'
  * channels under it (as Topics' tree), named for the customer the inbox files them under
@@ -140,6 +142,10 @@ const hostOf = (id) => hosts().find((h) => h.host === id) || null;
 const channelOf = (id) => channels().find((c) => c.channel === id) || null;
 const teamName = (slug) => (state.data?.teams || []).find((t) => t.slug === slug)?.name || slug || '';
 const orgName = (slug) => state.data?.orgs?.[slug] || slug || '';
+/** The page of a team's managers: the apps delegated to their team only, not the admin team's. */
+const scoped = () => Boolean(state.data?.apps);
+/** The teams an app may be delegated to: every one but the admin team, whose they all are. */
+const delegable = () => (state.data?.teams || []).filter((t) => t.slug !== state.data?.admin);
 // Where a channel is filed in the inbox: its customer's and its team's pages in Customers and
 // Teams (ui/admin.js), so the portal's organizations and the inbox's customers are told apart.
 const customerHref = (slug) => Address.adminHref({ tab: 'orgs', sel: slug });
@@ -204,6 +210,9 @@ function sentence(e, { here = '' } = {}) {
     case 'host.audience': return `${by} set the default audience of${app || ' the app'}'s new organizations to <b>${esc(e.value)}</b>${was}`;
     case 'host.suspended': return `${by} <b>${onOff ? 'suspended' : 'resumed'}</b>${app || ' the app'}`;
     case 'host.scopes': return `${by} changed the scopes of${app || ' the app'} to <code>${esc(e.value)}</code>`;
+    case 'host.team': return e.value
+      ? `${by} delegated${app || ' the app'} to <b>${esc(teamName(e.value))}</b>${e.was ? ` <span class="sub">(was ${esc(teamName(e.was))})</span>` : ''}`
+      : `${by} took${app || ' the app'} back to the admin team${e.was ? ` <span class="sub">(was ${esc(teamName(e.was))})</span>` : ''}`;
     case 'host.keys': return `${by} changed the signing keys of${app || ' the app'} to <code>${esc(e.value || 'none')}</code>`;
     case 'channel.reserved': return `${e.by ? by : '<b>An operator</b>'} made${ch || ' the channel'}${app ? ` on${app}` : ''} for ${esc(e.who || e.detail || 'an organization')}`;
     case 'channel.enabled': return onOff ? `${e.by ? by : '<b>An operator</b>'} <b>enabled</b>${ch || ' the channel'}` : `${by} <b>suspended</b>${ch || ' the channel'}`;
@@ -352,17 +361,20 @@ function renderNav() {
   const strays = rankOrgs(channels().filter((c) => !known.has(c.host) && channelHit(c)));
   $('navList').innerHTML = [
     SideNav.todo({
-      sel: 'waiting', on: on('waiting'), label: 'Waiting', count: waits, title: 'Access requests and lobbies that wait for the admin team',
+      sel: 'waiting', on: on('waiting'), label: 'Waiting', count: waits, title: scoped() ? 'Access requests to your team\'s apps' : 'Access requests and lobbies that wait for the admin team',
     }),
     SideNav.todo({ sel: 'overview', on: on('overview'), label: 'Overview' }),
     SideNav.todo({ sel: 'activity', on: on('activity'), label: 'Activity', title: 'Every change of the portal\'s settings, the latest first' }),
     SideNav.head('Apps'),
     appRows ? `<ul class="navtree">${appRows}</ul>` : `<div class="navempty">${f && hosts().length ? 'None matches.' : 'No app embeds the portal.'}</div>`,
     strays.length ? `${SideNav.head('Other organizations')}<ul class="navtree">${strays.map((c) => orgRow(c, 0)).join('')}</ul>` : '',
-    SideNav.head('Standalone portal'),
-    `<ul class="navtree">${item({
-      sel: 'lobbies', lead: SideNav.tile('L'), label: 'Lobbies', count: lobbies().length, title: 'Companies that signed in to the portal with their mail address',
-    })}</ul>`,
+    // The standalone portal is the admin team's.
+    ...(scoped() ? [] : [
+      SideNav.head('Standalone portal'),
+      `<ul class="navtree">${item({
+        sel: 'lobbies', lead: SideNav.tile('L'), label: 'Lobbies', count: lobbies().length, title: 'Companies that signed in to the portal with their mail address',
+      })}</ul>`,
+    ]),
   ].join('');
   $('navFoot').innerHTML = SideNav.foot('portal');
   SideNav.wire($('nav'), renderNav);
@@ -397,14 +409,17 @@ function overview() {
   const members = cs.reduce((n, c) => n + (c.members || 0), 0);
   const kpi = (n, label, view) => `<a class="pa-kpi" href="${href(view)}" data-go="${view}"><b>${esc(n)}</b><span>${esc(label)}</span></a>`;
   const waits = pending().length + openLobbies().length;
-  return `${title('Portal', 'The customer portal: the apps that embed it, their organizations and people, the standalone portal\'s lobbies, and every change of them.')}
+  const intro = scoped()
+    ? `The apps of the customer portal delegated to ${esc([...new Set(hs.map((h) => teamName(h.team)))].join(' and '))}: their organizations and people, and every change of them. Their managers change them here, as the admin team does.`
+    : 'The customer portal: the apps that embed it, their organizations and people, the standalone portal\'s lobbies, and every change of them.';
+  return `${title('Portal', intro)}
     ${state.data.portalBound ? '' : '<p class="pa-err">The customer portal is not connected to this inbox (PORTAL_WORKER): only the lobbies show.</p>'}
     <div class="pa-kpis">
       ${kpi(waits, waits === 1 ? 'waits' : 'wait', 'waiting')}
       ${kpi(hs.length, hs.length === 1 ? 'app' : 'apps', hs[0] ? 'host' : 'overview')}
       ${kpi(cs.filter((c) => c.enabled).length, 'organizations enabled', 'overview')}
       ${kpi(members, members === 1 ? 'member' : 'members', 'overview')}
-      ${kpi(lobbies().length, 'lobbies', 'lobbies')}
+      ${scoped() ? '' : kpi(lobbies().length, 'lobbies', 'lobbies')}
     </div>
     <section class="card"><h2>Apps</h2>${hostTable(hs)}</section>
     ${recordCard('all', { heading: 'Latest changes', limit: 12 })}
@@ -413,8 +428,9 @@ function overview() {
 
 function hostTable(hs) {
   if (!hs.length) return '<p class="sub">No app embeds the portal yet: an operator registers one (docs/PORTAL-INTEGRATION.md, "Operator setup").</p>';
-  return `<div class="pa-scroll"><table><thead><tr><th>App</th><th>Sign-in</th><th>New organizations</th><th class="n">Organizations</th><th class="n">Members</th><th class="n">Waiting</th></tr></thead><tbody>${hs.map((h) => `<tr>
+  return `<div class="pa-scroll"><table><thead><tr><th>App</th><th>Managed by</th><th>Sign-in</th><th>New organizations</th><th class="n">Organizations</th><th class="n">Members</th><th class="n">Waiting</th></tr></thead><tbody>${hs.map((h) => `<tr>
     <td><a href="${href('host', h.host)}" data-go="host" data-id="${esc(h.host)}"><b>${esc(h.host)}</b></a>${h.product ? ` <span class="sub">${esc(h.product)}</span>` : ''}${h.suspended ? ` ${tag('Suspended', 'off')}` : ''}</td>
+    <td>${h.team ? esc(teamName(h.team)) : '<span class="sub">The admin team</span>'}</td>
     <td>${h.mode === 'assertion' ? 'Its own assertions' : esc([h.provider?.provider, h.provider?.environment].filter(Boolean).join(' ') || 'User tokens')}</td>
     <td>${audienceTag(h.defaultAudience)} ${h.autoApprove ? tag('Auto-approved', 'on') : tag('By request')}</td>
     <td class="n">${esc(h.channels)}</td><td class="n">${esc(h.members)}</td><td class="n">${esc(h.pending || '')}</td></tr>`).join('')}</tbody></table></div>`;
@@ -454,10 +470,11 @@ function hostView(h) {
       <form class="pa-form" data-form="host" data-host="${esc(h.host)}">
         <label class="fld"><span>Product, what its channels are named after</span><input name="product" value="${esc(h.product || '')}" maxlength="30" autocomplete="off"></label>
         <fieldset class="pa-group"><legend>Who sees a new organization's threads, unless an approval says otherwise</legend>${radios('audience', h.defaultAudience, AUDIENCE)}</fieldset>
-        ${user ? `<label class="pa-check"><input type="checkbox" name="auto"${h.autoApprove ? ' checked' : ''}><span><b>Approve every organization that signs in</b><span class="sub">Its first person is enrolled at once, its channel filed under the team of the product and auto-approving the organization's next members (at most ${esc(h.autoHourly)} new organizations an hour; ${esc(h.autoLastHour || 0)} in the last).${h.autoBy ? ` Last set by ${esc(h.autoBy)} ${esc(when(h.autoAt))}.` : ''}</span></span></label>` : ''}
+        ${user ? `<label class="pa-check"><input type="checkbox" name="auto"${h.autoApprove ? ' checked' : ''}><span><b>Approve every organization that signs in</b><span class="sub">Its first person is enrolled at once, its channel filed under ${h.team ? esc(teamName(h.team)) : 'the team of the product'} and auto-approving the organization's next members (at most ${esc(h.autoHourly)} new organizations an hour; ${esc(h.autoLastHour || 0)} in the last).${h.autoBy ? ` Last set by ${esc(h.autoBy)} ${esc(when(h.autoAt))}.` : ''}</span></span></label>` : ''}
         <div class="pa-actions"><button class="primary" type="submit">Save</button>${h.settingsBy ? `<span class="sub">Last changed by ${esc(h.settingsBy)} ${time(h.settingsAt)}</span>` : ''}</div>
       </form>
     </section>
+    ${teamCard(h)}
     <section class="card"><h2>Sign-in</h2>${signIn}<p class="hint">Registered by an operator, with its public keys or its identity provider and its Access service token (docs/PORTAL-INTEGRATION.md, "Operator setup"): none of it is changed here.</p></section>
     <section class="card"><h2>Organizations</h2>${channelTable(cs)}</section>
     ${rs.length ? `<section class="card"><h2>Waiting</h2><ul class="pa-list">${rs.map((r) => `<li><a href="${href('waiting')}" data-go="waiting">${esc(r.name || r.email || 'Someone')}</a> <span class="sub">${esc(r.orgName || r.tenant || '')}, ${time(r.requestedAt)}</span></li>`).join('')}</ul></section>` : ''}
@@ -466,6 +483,32 @@ function hostView(h) {
       <div class="pa-actions">${h.suspended ? `<button data-host-suspend="${esc(h.host)}" data-on="0">Resume ${esc(h.host)}</button>` : `<button class="danger" data-host-suspend="${esc(h.host)}" data-on="1">Suspend ${esc(h.host)}</button>`}</div>
     </section>
     ${recordCard(`host:${h.host}`)}`;
+}
+
+/**
+ * Whom the app is delegated to: a team whose managers change it here too, as the admin team does,
+ * and under which its new organizations' channels are filed. The admin team picks it; the team's
+ * managers see it.
+ */
+function teamCard(h) {
+  const what = 'Its managers change the app\'s settings, its organizations and members here, and decide its access requests; its new organizations\' channels are filed under it. The admin team keeps all of it, and only it delegates.';
+  if (scoped()) {
+    return `<section class="card"><h2>Managed by</h2>${dl([['Team', `<a href="${esc(Address.adminHref({ tab: 'teams', sel: h.team }))}">${esc(teamName(h.team))}</a>`]])}
+      <p class="hint">The admin team delegated ${esc(h.host)} to ${esc(teamName(h.team))}. ${what}</p></section>`;
+  }
+  const teams = delegable();
+  const gone = h.team && !teams.some((t) => t.slug === h.team);
+  return `<section class="card"><h2>Managed by</h2>
+    <form class="pa-form" data-form="team" data-host="${esc(h.host)}">
+      <label class="fld"><span>The team it is delegated to</span><select name="team">
+        <option value=""${h.team ? '' : ' selected'}>None: the admin team's alone</option>
+        ${gone ? `<option value="${esc(h.team)}" selected>${esc(h.team)} (no such team)</option>` : ''}
+        ${teams.map((t) => `<option value="${esc(t.slug)}"${t.slug === h.team ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}
+      </select></label>
+      <p class="hint">${what}</p>
+      <div class="pa-actions"><button class="primary" type="submit">Save</button></div>
+    </form>
+  </section>`;
 }
 
 function membersOf(c) {
@@ -544,7 +587,8 @@ function requestCard(r) {
   const h = hostOf(r.host);
   const person = r.name || r.email || 'Someone';
   const org = r.orgName || r.tenant || (r.email ? r.email.split('@')[1] : 'no organization');
-  const teams = (state.data.teams || []).filter((t) => t.slug !== state.data.admin);
+  // A team's managers file a new organization under their app's team, and nowhere else.
+  const teams = scoped() ? delegable().filter((t) => t.slug === r.hostTeam) : delegable();
   const team = (m && m.route && m.route.team) || r.suggest?.team || teams[0]?.slug || '';
   let off = '';
   if (!state.data.portalBound) off = 'The customer portal is not connected to this inbox.';
@@ -560,7 +604,7 @@ function requestCard(r) {
       <div class="pa-row">
         <label class="fld grow"><span>Channel name</span><input name="name" required maxlength="80" value="${esc(m ? m.name : r.suggest?.name || '')}"></label>
         <label class="fld grow"><span>Customer${r.suggest?.known ? `: ${esc(r.suggest.orgName || r.suggest.org)}` : ' (new)'}</span><input name="org" required maxlength="63" value="${esc((m && m.route && m.route.org) || r.suggest?.org || '')}"></label>
-        <label class="fld grow"><span>Team</span><select name="team">${teams.map((t) => `<option value="${esc(t.slug)}"${t.slug === team ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+        <label class="fld grow"><span>Team</span><select name="team"${scoped() ? ' disabled' : ''}>${teams.map((t) => `<option value="${esc(t.slug)}"${t.slug === team ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       </div>
       <label class="fld"><span>Their name, as the channel shows it</span><input name="person" required maxlength="120" value="${esc(r.suggest?.person || '')}"></label>
       <fieldset class="pa-group"><legend>Who sees its threads</legend>${radios(`audience-${r.id}`, audience, AUDIENCE)}</fieldset>
@@ -581,7 +625,7 @@ function requestCard(r) {
     ${declining ? `<form class="pa-form pa-decline" data-form="decline" data-id="${esc(r.id)}">
       <label class="fld"><span>Reason, which ${esc(person)} is shown (optional)</span><input name="reason" maxlength="500"></label>
       <div class="pa-actions"><button class="danger" type="submit">Decline ${esc(person)}</button><button type="button" data-decline-cancel>Cancel</button></div></form>` : ''}
-    <p class="sub"><a href="${esc(requestThread('integration', r.id))}">Its thread in the admin team's inbox</a></p>
+    ${scoped() ? '' : `<p class="sub"><a href="${esc(requestThread('integration', r.id))}">Its thread in the admin team's inbox</a></p>`}
   </article>`;
 }
 
@@ -589,9 +633,12 @@ function waitingView() {
   const rs = pending();
   const ls = openLobbies();
   const decided = requests().filter((r) => r.status !== 'pending').slice(0, 20);
-  return `${title('Waiting', 'What the admin team decides: people asking for access through an app, and companies asking for a channel in the standalone portal.')}
+  const sub = scoped()
+    ? 'What your team decides, as the admin team does: people asking for access through its apps.'
+    : 'What the admin team decides: people asking for access through an app, and companies asking for a channel in the standalone portal.';
+  return `${title('Waiting', sub)}
     <section class="card"><h2>Access requests</h2>${rs.map(requestCard).join('') || '<p class="sub">Nobody waits for access.</p>'}</section>
-    <section class="card"><h2>Lobbies asking for a channel</h2>${ls.length ? lobbyTable(ls) : '<p class="sub">No lobby waits.</p>'}</section>
+    ${scoped() ? '' : `<section class="card"><h2>Lobbies asking for a channel</h2>${ls.length ? lobbyTable(ls) : '<p class="sub">No lobby waits.</p>'}</section>`}
     ${decided.length ? `<section class="card"><h2>Decided lately</h2><div class="pa-scroll"><table><thead><tr><th>Person</th><th>App</th><th>Decision</th><th>By</th><th>When</th></tr></thead><tbody>${decided.map((r) => `<tr>
       <td><b>${esc(r.name || r.email || 'Someone')}</b><div class="sub">${esc(r.orgName || r.tenant || '')}</div></td>
       <td>${esc(r.host)}</td>
@@ -636,7 +683,7 @@ function render() {
     waiting: waitingView,
     host: () => hostView(hostOf(id) || (!id && hosts()[0]) || null),
     org: () => orgView(channelOf(id)),
-    lobbies: lobbiesView,
+    lobbies: () => (scoped() ? overview() : lobbiesView()),
     activity: activityView,
   }[view]();
   // Keeps what is being typed in a form that is drawn again (a record that loaded meanwhile).
@@ -720,6 +767,11 @@ function wire() {
         }, `${host} is saved.`);
         break;
       }
+      case 'team': {
+        const { host } = f.dataset;
+        await change(() => api('PUT', 'portal/host', { host, team: v.team || '' }), v.team ? `${host} is delegated to ${teamName(v.team)}.` : `${host} is the admin team's alone.`);
+        break;
+      }
       case 'audience':
         await change(() => api('PUT', 'portal/integration/audience', { channel, audience: v.audience }), `#${c.name} is ${v.audience}.`);
         break;
@@ -779,8 +831,8 @@ async function load() {
   state.me = me;
   Header.user(me, Header.role(me));
   Header.init(me);
-  if (!me.admin) {
-    $('page').innerHTML = `<div class="empty">The portal's settings are the admin team's. <a href="${esc(Header.href('inbox'))}">Back to the inbox</a></div>`;
+  if (!me.admin && !me.portalApps?.length) {
+    $('page').innerHTML = `<div class="empty">The portal's settings are the admin team's, and an app's the managers' of the team it is delegated to. <a href="${esc(Header.href('inbox'))}">Back to the inbox</a></div>`;
     $('navList').innerHTML = '';
     return;
   }

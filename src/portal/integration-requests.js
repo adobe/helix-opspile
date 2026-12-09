@@ -185,13 +185,15 @@ function shape(r) {
     hostAuto: r.h_auto ? { by: r.h_auto_by } : null,
     // The audience a new organization's channel of the host gets (portal migration 0013).
     hostAudience: r.h_audience || 'shared',
+    // The inbox team the host is delegated to (portal migration 0014), or null.
+    hostTeam: r.h_team || null,
   };
 }
 
 // The channel each lands in, as `resolveChannel` finds it: the tenant's, an extra org ID's, else
 // the verified address's domain's.
 const SELECT = `SELECT r.*, h.product, h.auto_approve AS h_auto, h.auto_by AS h_auto_by,
-    h.default_audience AS h_audience,
+    h.default_audience AS h_audience, h.team AS h_team,
     c.channel AS m_channel, c.name AS m_name, c.auto_reserved AS m_auto_reserved,
     c.customer AS m_customer, c.tenant AS m_tenant, c.enabled AS m_enabled,
     c.enabled_at AS m_enabled_at, c.approved_by AS m_approved_by, c.auto_approve AS m_auto,
