@@ -59,7 +59,9 @@ export function dreamPrompt(day) {
       orphans: 'git_grep finds its path in no other concept',
       write: 'Write with kb_write, with `base` for each file you change or delete: one kb_write per'
         + ' merge or move (up to 20 files each), the merged concept and the ones it replaces'
-        + ' together, its message saying what was merged into what.',
+        + ' together, its message saying what was merged into what. Give `shorten: true` with a'
+        + ' change that leaves much less of its file on purpose (a concept condensed, or split into'
+        + ' others), or kb_write refuses it.',
       generated: '',
       index: '',
       log: 'kb_write writes index.md and log.md, and stamps `generated`, for you.',

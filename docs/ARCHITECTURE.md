@@ -3829,8 +3829,8 @@ verdict.
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
 | `search_knowledge` | the concepts of every knowledge base the agent may read (or one, `repo`) about a question or a few words, by meaning and by their words, best first, with repo, path, title, type, description and the passage that matched, for `git_read` (see "Search" under the knowledge bases); a codemode script gets them as `{ query, searched, hits }` |
-| `git_ls`, `git_read`, `git_grep`, `git_log` | the team's and the customer's knowledge base (`kb-team`, `kb-org`), every other team's (`kb-team-<slug>`), and the GitHub repositories listed for the team, the customer or everyone in `agent_repos` (to start: this repository) |
-| `kb_write` | create, replace or delete concepts in one commit, in the team's or the customer's knowledge base or that of a team the channel is shared with; the other teams' are read only |
+| `git_ls`, `git_read`, `git_grep`, `git_log` | the team's and the customer's knowledge base (`kb-team`, `kb-org`), every other team's (`kb-team-<slug>`), and the GitHub repositories listed for the team, the customer or everyone in `agent_repos` (to start: this repository). `git_read` gives the model a long file in pages of whole lines, below pi's bound on a tool's output, each saying how to read on (`offset`, and `hash`, so that every page is of the same version), and a codemode script the whole file as `{ path, hash, text, from, to, lines, whole, next }` (`src/agent/pages.js`, see "Writes" under the knowledge bases) |
+| `kb_write` | create, replace or delete concepts in one commit, in the team's or the customer's knowledge base or that of a team the channel is shared with; the other teams' are read only. A change that would drop the end of its file, or half of it, is refused unless it says `shorten` |
 | `wakeup_after`, `wakeup_after_idle` | a thread's agent only: wakes it up once with a message it writes to itself, at a time (a duration or an ISO time) or once the thread has been quiet for a while (see "When it runs") |
 | `watch_related`, `unwatch_related` | a thread's agent only, always: watches another thread of the inbox or a GitHub issue or pull request its thread waits on, and is woken with an update whenever it changes; without `url`, lists its watches (see "Watching what the thread waits on") |
 | `draw_stack` | the customer's stack drawing, `stack.md` of kb-org (see "Stack drawing"), whole: a summary, parts by layer and the flows between them. One that exists is drawn again only from its `base` |
@@ -4087,6 +4087,22 @@ Writes clone the knowledge base into memory (isomorphic-git), apply the change, 
 indexes and the log, commit and push with a short-lived write token. Many agents write the
 same team knowledge base, so a rejected push starts over from a fresh clone; a change that
 names the blob it was written from (`base`) fails instead of overwriting a newer version.
+
+An agent writes a concept whole, from what it read, so what it did not read it deletes. pi
+bounds what a tool gives the model, and what a codemode script gets of a tool without an output
+schema, to 50 KB, keeping the beginning: a concept longer than that (one may be 64 KB) lost its
+end, with only a warning, and a script that changed it and wrote it back deleted the end, its
+footnotes first. So `git_read` cuts a long file itself, into pages of whole lines of about the
+same size, below pi's bound, each ending in how to read on; a later page is read by the blob hash
+the first gave, so the pages are of one version and the write's `base` is that version's. It has
+an output schema, so a script gets its own value, which pi does not bound: the whole file, up to
+512 KB a page (`src/agent/pages.js`). And an agent's `kb_write` refuses a change that would drop
+the end of its file (at least 1 KB after the last line of its own it keeps, put back by less than
+half as much) or leave less than half of it, saying how much, unless the change says `shorten`
+(a concept condensed, merged into another or split): the safety net for any other part an agent
+writes back from (`src/agent/shrink.js`, one pass over the lines). Deleting a file is a change of
+its own; people in the editor, and the code's own writes, are not held to it. See
+docs/STATE-MACHINES.md, "Concept read and written back", and docs/models/ConceptEdit.tla.
 
 **Seeding.** Staff can teach an agent: `POST /api/agent/seed` (or the MCP tool `seed_agent`)
 with a thread hands the note to that thread's agent, and with a team and a customer slug to a
