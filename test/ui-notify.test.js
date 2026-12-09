@@ -109,7 +109,7 @@ beforeEach(() => {
 describe('a click on a notification', () => {
   it('stays in Personal for a mention a team inbox has too', async () => {
     const { openFromNote } = page();
-    await openFromNote('/inbox/team/helix/-/acme/x', [PERSONAL_VIEW, 'helix']);
+    await openFromNote('/inbox/@helix/-/acme/x', [PERSONAL_VIEW, 'helix']);
     assert.deepEqual(switched, [], 'no other view');
     assert.deepEqual(opened.map(([k, v]) => [k, v]), [['x', PERSONAL_VIEW]]);
   });
@@ -119,7 +119,7 @@ describe('a click on a notification', () => {
     state.team = 'edge';
     const { openFromNote } = page();
     const { sel } = state;
-    await openFromNote('/inbox/me/-/acme/x', [PERSONAL_VIEW, 'helix', 'edge']);
+    await openFromNote('/inbox/@me/-/acme/x', [PERSONAL_VIEW, 'helix', 'edge']);
     assert.deepEqual(switched, []);
     assert.deepEqual(opened, [['x', 'edge', sel]]);
   });
@@ -159,9 +159,9 @@ describe('a click on a notification', () => {
 
   it('reads a notification without views from its address, and stays if that is the view', async () => {
     const { openFromNote } = page();
-    await openFromNote('/inbox/me/-/acme/x');
+    await openFromNote('/inbox/@me/-/acme/x');
     assert.deepEqual(switched, []);
-    await openFromNote('/inbox/team/edge/-/-/y');
+    await openFromNote('/inbox/@edge/-/-/y');
     assert.deepEqual(switched, ['edge']);
     assert.deepEqual(opened.map(([k]) => k), ['x', 'y']);
   });
@@ -228,12 +228,12 @@ describe('a notification\'s views and address', () => {
     const { noteUrl, noteView } = page();
     const url = (views) => noteUrl(noteView(views, 'x'), 'x');
     // The thread, of its customer, in the view (src/address.js).
-    assert.equal(url([PERSONAL_VIEW, 'helix']), '/inbox/me/-/acme/x');
-    assert.equal(url(['helix']), '/inbox/team/helix/-/acme/x');
+    assert.equal(url([PERSONAL_VIEW, 'helix']), '/inbox/@me/-/acme/x');
+    assert.equal(url(['helix']), '/inbox/@helix/-/acme/x');
     state.sort = 'team';
     state.team = 'edge';
-    assert.equal(url([PERSONAL_VIEW, 'edge']), '/inbox/team/edge/-/acme/x');
-    assert.equal(url([PERSONAL_VIEW, 'helix']), '/inbox/me/-/acme/x');
+    assert.equal(url([PERSONAL_VIEW, 'edge']), '/inbox/@edge/-/acme/x');
+    assert.equal(url([PERSONAL_VIEW, 'helix']), '/inbox/@me/-/acme/x');
   });
 });
 
@@ -269,14 +269,14 @@ describe('the service worker\'s notification click', () => {
   }
 
   it('hands the views to the inbox open, which decides where it opens', async () => {
-    const data = { url: '/inbox/me/slack/acme/E1:C1:1.2', views: [PERSONAL_VIEW, 'helix'] };
+    const data = { url: '/inbox/@me/slack/acme/E1:C1:1.2', views: [PERSONAL_VIEW, 'helix'] };
     const { posted, openedWindows } = await click([
-      { url: 'https://inbox.example/inbox/teams/helix' },
-      { url: 'https://inbox.example/inbox/team/edge/teams/globex/T1:G1:19:c@thread.tacv2:1', focused: true },
+      { url: 'https://inbox.example/inbox/admin/teams/helix' },
+      { url: 'https://inbox.example/inbox/@edge/teams/globex/T1:G1:19:c@thread.tacv2:1', focused: true },
     ], data);
     assert.deepEqual(openedWindows, []);
-    assert.deepEqual(posted, [['https://inbox.example/inbox/team/edge/teams/globex/T1:G1:19:c@thread.tacv2:1', {
-      type: 'opspile:open', url: 'https://inbox.example/inbox/me/slack/acme/E1:C1:1.2', views: [PERSONAL_VIEW, 'helix'],
+    assert.deepEqual(posted, [['https://inbox.example/inbox/@edge/teams/globex/T1:G1:19:c@thread.tacv2:1', {
+      type: 'opspile:open', url: 'https://inbox.example/inbox/@me/slack/acme/E1:C1:1.2', views: [PERSONAL_VIEW, 'helix'],
     }]]);
     // An inbox at its start, and one shown before (`/inbox?…`), are inboxes too.
     const bare = await click([{ url: 'https://inbox.example/inbox' }], data);
@@ -287,9 +287,9 @@ describe('the service worker\'s notification click', () => {
 
   it('opens the notification\'s address in a new window when no inbox is open', async () => {
     const { posted, openedWindows } = await click([
-      { url: 'https://inbox.example/inbox/customers/acme' },
-    ], { url: '/inbox/team/helix/slack/acme/E1:C1:1.2', views: ['helix'] });
+      { url: 'https://inbox.example/inbox/admin/customers/acme' },
+    ], { url: '/inbox/@helix/slack/acme/E1:C1:1.2', views: ['helix'] });
     assert.deepEqual(posted, []);
-    assert.deepEqual(openedWindows, ['https://inbox.example/inbox/team/helix/slack/acme/E1:C1:1.2']);
+    assert.deepEqual(openedWindows, ['https://inbox.example/inbox/@helix/slack/acme/E1:C1:1.2']);
   });
 });

@@ -2961,19 +2961,130 @@ function holdAt(scroller, id, ms = 3000) {
 }
 /**
  * Shows message `id` of thread `thread`: where it is if the open thread has it, else opens its
- * thread at it. `linked`: a link's (`?m=`, messageHref), which says so where it is gone.
+ * thread at it. `linked`: a link's (`#m=`, messageHref), which says so where it is gone, and is
+ * the message in focus then (see "where the thread is read").
  */
 function openMessage(thread, id, { linked = false } = {}) {
-  const mid = `${thread}|${id}`;
-  const scroller = $('pane').querySelector('.scroller');
-  const el = scroller?.querySelector(`[data-id="${CSS.escape(mid)}"]`);
+  const scroller = $('pane').querySelector(':scope > .scroller');
+  // Of the open entry: any member's message of that id; of another thread, that thread's own.
+  const el = scroller && $('pane').__key === state.open
+    && messageEl(scroller, thread === state.open ? id : `${thread}|${id}`);
   if (el) {
     scroller.scrollTo({ top: messageTop(scroller, el), behavior: 'smooth' });
     markFound(el, { linked });
+    if (linked) { Object.assign(threadPlace, { key: state.open, m: ownId(el.dataset.id) }); settleUrl(); }
     return;
   }
-  state.jump = { key: thread, id: mid, linked };
+  state.jump = {
+    key: thread, id, linked, keep: linked,
+  };
   openThread(thread);
+}
+
+// ---------------------------------------------------------------- where the thread is read
+/*
+ * Where the open thread is scrolled to, and the message in focus, are in the address's fragment
+ * (README, "Addresses"), kept as the reader moves (`replaceState`, once the scrolling stops): an
+ * address copied from the browser opens the thread for whoever it is sent to where it was read,
+ * and Back and Forward find a thread where it was left. `#at=<message>` is the message at the top
+ * of the view, none at the thread's end (where a thread opens anyway); `#m=<message>` the message
+ * in focus (↑ and ↓ on the messages, a link's), as long as it is in view. A page opened at them
+ * opens the thread there, the message in focus marked (`state.jump`, `keep`). A message is named
+ * by its own id, without its thread's key: the members of a re-threaded group are of one channel,
+ * whose ids are unique in it, and the address names the group's first thread.
+ */
+/** The open thread's place: its key, the message in focus (`m`), the one at the top (`at`). */
+const threadPlace = { key: null, m: null, at: null };
+// The thread's messages: people's, and the lines a request's decisions are.
+const FEED_ITEM = ':is(.msg, .sys)';
+const FEED_MSG = `${FEED_ITEM}[data-id]`;
+/** A message's own id: of its `data-id` (`<thread>|<id>`), or the id as it is. */
+const ownId = (id) => {
+  const s = String(id ?? '');
+  return s.includes('|') ? s.slice(s.indexOf('|') + 1) : s;
+};
+/** Message `id` in the thread drawn in `root`: by `<thread>|<id>`, or by its own id in any member. */
+function messageEl(root, id) {
+  if (!root || !id) return null;
+  const s = String(id);
+  return root.querySelector(`${FEED_ITEM}[data-id="${CSS.escape(s)}"]`)
+    || (s.includes('|') ? null : root.querySelector(`${FEED_ITEM}[data-id$="${CSS.escape(`|${s}`)}"]`));
+}
+/** The message at the top of `scroller`'s view (where it opens again), or null at its end. */
+function topMessage(scroller) {
+  if (nearBottom(scroller)) return null;
+  const pad = parseFloat(getComputedStyle(scroller).paddingTop || 0);
+  // As messageTop has it: the place scrollToMessage puts a message at.
+  const line = scroller.scrollTop + scroller.offsetTop + pad + 80 + 2;
+  let top = null;
+  for (const el of scroller.querySelectorAll(FEED_MSG)) {
+    if (!el.getClientRects().length) continue;
+    if (el.offsetTop > line) break;
+    top = el;
+  }
+  return top || scroller.querySelector(FEED_MSG);
+}
+const shownIn = (scroller, el) => {
+  const r = el.getBoundingClientRect();
+  const v = scroller.getBoundingClientRect();
+  return r.bottom > v.top && r.top < v.bottom;
+};
+/** The open thread's place, in the address, as `scroller` shows it now. */
+function notePlace(scroller) {
+  const key = state.open;
+  const pane = $('pane');
+  // Not while it opens at the place the address asked for: that place is the address's still.
+  if (!key || state.compose || pane.__key !== key || scroller.parentElement !== pane || state.jump?.key === key) return;
+  if (threadPlace.key !== key) Object.assign(threadPlace, { key, m: null, at: null });
+  const top = topMessage(scroller);
+  threadPlace.at = top ? ownId(top.dataset.id) : null;
+  const focus = threadPlace.m && messageEl(scroller, threadPlace.m);
+  if (!focus || !shownIn(scroller, focus)) threadPlace.m = null;
+  settleUrl();
+}
+let placeTimer = 0;
+/** The thread scrolled: its place noted once the scrolling stops. */
+function placeSoon(scroller) {
+  clearTimeout(placeTimer);
+  placeTimer = setTimeout(() => notePlace(scroller), 250);
+}
+/** The fragment of the open thread's place: `m` and `at` (`at` left out where it is `m`). */
+function placeHash() {
+  if (!state.open || threadPlace.key !== state.open) return null;
+  return { m: threadPlace.m, at: threadPlace.at && threadPlace.at !== threadPlace.m ? threadPlace.at : null };
+}
+/**
+ * Where a thread just drawn (`key`, in `scroller`) opens: at the place its address or a link
+ * asked for (`state.jump`: `at` at the top, `id` the message in focus, marked), else at `first`
+ * (the first unread message), else at its end. A page opened at a thread draws it twice, as the
+ * workspace's emoji come (`live`) and as it is opened, in either order: the one that opens it
+ * uses the jump up, so both are there.
+ */
+function placeOpened(scroller, key, first, { live = false } = {}) {
+  const jump = state.jump?.key === key ? state.jump : null;
+  if (!live) state.jump = null;
+  const found = jump?.id ? messageEl(scroller, jump.id) : null;
+  const top = jump?.at ? messageEl(scroller, jump.at) : null;
+  const el = top || found || first;
+  if (el) scrollToMessage(scroller, el);
+  else scroller.scrollTop = scroller.scrollHeight;
+  const again = found && mark.id === found.dataset.id && performance.now() < mark.until;
+  if (found && !again) markFound(found, { linked: jump.linked });
+  // A place asked for, which the thread may still grow above (its images): kept in view.
+  const held = top || (found && (jump.linked || jump.keep) ? found : null);
+  if (held && scroller.__held !== held.dataset.id) { scroller.__held = held.dataset.id; holdAt(scroller, held.dataset.id); }
+  if (jump?.linked && jump.id && !found && !live) toast('The message the link is for is not in this thread anymore.');
+}
+/** The open thread at a place its address asks for now (Back, Forward, the fragment changed). */
+function showPlace(key, { m = null, at = null } = {}) {
+  const scroller = $('pane').querySelector(':scope > .scroller');
+  if (!scroller || $('pane').__key !== key) return;
+  const top = at && messageEl(scroller, at);
+  const focus = m && messageEl(scroller, m);
+  const el = top || focus;
+  if (el) scroller.scrollTo({ top: messageTop(scroller, el), behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+  else if (!at && !m) scroller.scrollTo({ top: scroller.scrollHeight });
+  if (focus) markFound(focus);
 }
 
 /** Opens a result at the message that matched. */
@@ -5818,7 +5929,7 @@ function fetchFailed(pane, key, e) {
   return 'shown';
 }
 
-async function openThread(key, { live = false, cached = false } = {}) {
+async function openThread(key, { live = false, cached = false, push = true } = {}) {
   const switching = state.open !== key;
   // Opened from the list, not from another thread: the entry before this one shows the list.
   const fromList = !state.open;
@@ -5830,7 +5941,12 @@ async function openThread(key, { live = false, cached = false } = {}) {
   if (switching) { prefetchAround(key); closeMessageMenu(); refetchDone(refetch.key); }
   // Another thread than a search's or a link's: not at its message later.
   if (switching && state.jump && state.jump.key !== key) state.jump = null;
-  if (switching) toUrl(true, fromList ? { list: true } : null);
+  // Its place: the one its address or a link asked for, else none yet (it opens where it does).
+  if (switching) {
+    const asked = state.jump?.key === key && state.jump.keep ? state.jump : null;
+    Object.assign(threadPlace, { key, m: asked?.id ? ownId(asked.id) : null, at: asked?.at || null });
+  }
+  if (switching) toUrl(push, push && fromList ? { list: true } : null);
   renderThreads();
   const pane = $('pane');
   const prevScroller = pane.querySelector('.scroller');
@@ -5877,6 +5993,7 @@ async function openThread(key, { live = false, cached = false } = {}) {
     state.open = entryKey;
     // A link to a message of the member: the entry opens at it.
     if (state.jump?.key === key) state.jump.key = entryKey;
+    if (threadPlace.key === key) threadPlace.key = entryKey;
     toUrl(false);
     // The group has messages the member did not: shown as opened, not as new arrivals.
     await openThread(entryKey, { cached: true });
@@ -6106,21 +6223,10 @@ async function openThread(key, { live = false, cached = false } = {}) {
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
     }
   } else {
-    // Opened from a search result or a link: at the message that matched, marked for a moment.
-    // A page opened at a thread draws it twice, as the workspace's emoji come (live) and as it
-    // is opened, in either order: the one that opens it uses the jump up, so both are at it.
-    const jump = state.jump?.key === key ? state.jump : null;
-    if (!live) state.jump = null;
-    const found = jump && scroller.querySelector(`[data-id="${CSS.escape(jump.id)}"]`);
+    // Opened at its place, from its address or a link, or from a search result at the message
+    // that matched, marked for a moment; else at the first message after where I was.
     const firstUnread = myRead && messages.find((m) => m.at > myRead && m.author?.name !== state.me.name);
-    const el = found || (firstUnread && scroller.querySelector(`[data-id="${CSS.escape(`${firstUnread.thread}|${firstUnread.id}`)}"]`));
-    if (el) scrollToMessage(scroller, el);
-    else scroller.scrollTop = scroller.scrollHeight;
-    const again = found && mark.id === jump.id && performance.now() < mark.until;
-    if (found && !again) markFound(found, { linked: jump.linked });
-    // A link's message, which the thread may still grow above (its images): kept in view.
-    if (found && !again && jump.linked) holdAt(scroller, jump.id);
-    if (jump?.linked && !found && !live) toast('The message the link is for is not in this thread anymore.');
+    placeOpened(scroller, key, firstUnread && messageEl(scroller, `${firstUnread.thread}|${firstUnread.id}`), { live });
   }
   remark(scroller);
   wireEditor(key);
@@ -6329,8 +6435,7 @@ function drawRequest(key, data, view) {
     // Where it was read up to: the first message after it, else the end (the decision card).
     const myRead = data.watermarks.filter((w) => w.person === state.me.id).map((w) => w.read_at).sort().pop() || null;
     const first = myRead && messages.find((m) => m.at > myRead && !m.mine);
-    const el = first && scroller.querySelector(`[data-id="${CSS.escape(`${first.thread}|${first.id}`)}"]`);
-    if (el) scrollToMessage(scroller, el); else scroller.scrollTop = scroller.scrollHeight;
+    placeOpened(scroller, key, first && messageEl(scroller, `${first.thread}|${first.id}`), { live: view.live });
   }
   wireRequest(key, data);
   const t = searchEntry(key);
@@ -11473,7 +11578,7 @@ function askNotifyOnce() {
 // ---------------------------------------------------------------- the tour
 // Someone new is offered a tour of the inbox (ui/tour.js), once: a toast, after the inbox is on
 // screen. Taking it, or No thanks, is kept (the `toured` setting), so it is not offered again on
-// any device; your menu's Show me around, and /inbox/me#tour, start it again. Not offered while
+// any device; your menu's Show me around, and /inbox/@me#tour, start it again. Not offered while
 // viewing as someone, whose settings are not yours.
 
 /** Whether the address asked for the tour (`#tour`), as the page was loaded. */
@@ -12032,19 +12137,25 @@ function viewFiltersBack() {
 // ---------------------------------------------------------------- URL state
 /*
  * The address (src/address.js; README, "Addresses"): the view and the thread open in it in the
- * path, `/inbox/me` or `/inbox/team/<team>`, then the thread's platform, its customer (`-` until
+ * path, `/inbox/@me` or `/inbox/@<team>`, then the thread's platform, its customer (`-` until
  * the inbox knows it: toUrl writes it in once it does) and the rest of its key; the filters, the
- * search and whom you view as in the query; the new conversation being written in the fragment
- * (`#compose`). What the fragment asks for once (`#m=<message>`, the message a link is for;
- * `#tour`, `#notify=`) is done as the page opens it, and gone from the address then.
+ * search and whom you view as in the query; in the fragment, where the open thread is read
+ * (`#m=<message>&at=<message>`, see "where the thread is read") or the new conversation being
+ * written (`#compose`). What the fragment asks for once (`#tour`, `#notify=`) is done as the page
+ * opens it, and gone from the address then.
  */
-/** The customer of thread `key` (an entry, or a member of one), as the inbox knows it, or null. */
+/**
+ * The customer of thread `key` (an entry, or a member of one), as the inbox knows it; else as the
+ * address on screen names it for that thread (a link's, before the thread is loaded); else null.
+ */
 function orgOfThread(key) {
   if (!key) return null;
   const has = (t) => t.thread === key || t.members?.some((m) => m.thread === key);
   const t = (state.data?.threads || []).find(has) || (state.search.data?.threads || []).find(has)
     || state.cache.get(key)?.data?.thread;
-  return t?.org || null;
+  if (t?.org) return t.org;
+  const here = Address.readInbox(location.href);
+  return here?.thread === key ? here.org : null;
 }
 /** Filters `sel` and `not` (by card, values as a Set or a list) and mentions, as the query has them. */
 function filterQuery(sel = {}, not = {}, mentions = false) {
@@ -12069,15 +12180,24 @@ const screenHref = () => Address.inboxHref({
   thread: state.open,
   org: orgOfThread(state.open),
   query: viewQuery(),
-  hash: state.compose ? { compose: '' } : null,
+  hash: state.compose ? { compose: '' } : placeHash(),
 });
 const hereHref = () => `${location.pathname}${location.search}${location.hash}`;
+/**
+ * The address of what is on screen: a new entry in the history (`push`, with `entry` its state),
+ * or in place of the one there, which keeps its state.
+ */
 function toUrl(push = true, entry = null) {
   keepFilters();
   const url = screenHref();
-  if (url !== hereHref()) history[push ? 'pushState' : 'replaceState'](entry, '', url);
+  if (url === hereHref()) return;
+  if (push) history.pushState(entry, '', url);
+  else history.replaceState(entry ?? history.state, '', url);
 }
-/** The address again, as the inbox knows the open thread now (its customer): the same entry. */
+/**
+ * The address again, as the inbox knows the open thread now (its customer, where it is read):
+ * the same entry.
+ */
 function settleUrl() {
   const url = screenHref();
   if (url !== hereHref()) history.replaceState(history.state, '', url);
@@ -12093,10 +12213,10 @@ function customerOnScreen() {
 const atAddress = () => Address.readInbox(location.href)
   || Address.readInbox(Address.inboxHref());
 function fromUrl() {
-  const at = atAddress();
-  const q = at.query;
-  state.team = at.team || state.me.teams[0]?.slug;
-  state.sort = at.team ? 'team' : 'personal';
+  const here = atAddress();
+  const q = here.query;
+  state.team = here.team || state.me.teams[0]?.slug;
+  state.sort = here.team ? 'team' : 'personal';
   if (!Address.hasFilters(q)) viewFiltersBack();
   else {
     state.sel = {};
@@ -12112,21 +12232,26 @@ function fromUrl() {
     }
     state.mentions = q.get('mentions') === '1';
   }
-  // A view's address cut short of its thread (`/inbox/me/slack/acme`): its platform and its
+  // A view's address cut short of its thread (`/inbox/@me/slack/acme`): its platform and its
   // customer, filtered on.
-  if (!at.thread && PLATFORM[at.platform] && at.platform !== 'request') {
-    state.sel.platform = new Set([PLATFORM[at.platform]]);
+  if (!here.thread && PLATFORM[here.platform] && here.platform !== 'request') {
+    state.sel.platform = new Set([PLATFORM[here.platform]]);
     delete state.not.platform;
   }
-  if (!at.thread && at.org) {
-    state.sel.customer = new Set([at.org]);
-    state.not.customer?.delete(at.org);
+  if (!here.thread && here.org) {
+    state.sel.customer = new Set([here.org]);
+    state.not.customer?.delete(here.org);
   }
   onePick();
   setUnread(q.get('unread') === '1');
   state.as = Number(q.get('as')) || null;
   return {
-    open: at.thread, msg: at.hash.get('m'), compose: at.hash.has('compose') && !state.as, q: q.get('q') || '', entity: (q.get('q') && q.get('in')) || null,
+    open: here.thread,
+    msg: here.hash.get('m'),
+    top: here.hash.get('at'),
+    compose: here.hash.has('compose') && !state.as,
+    q: q.get('q') || '',
+    entity: (q.get('q') && q.get('in')) || null,
   };
 }
 
@@ -12823,7 +12948,11 @@ function focusMessage(el, scroll = true) {
   el.tabIndex = -1;
   el.focus({ preventScroll: true });
   Object.assign(msgFocus, { key: state.open, id: el.dataset.id });
+  // The message in focus, in the address (see "where the thread is read").
+  if (threadPlace.key !== state.open) Object.assign(threadPlace, { key: state.open, at: null });
+  threadPlace.m = ownId(el.dataset.id);
   if (scroll) el.scrollIntoView({ block: 'nearest' });
+  settleUrl();
 }
 
 /**
@@ -13088,8 +13217,14 @@ async function start() {
   // The thread the URL opens is open from the start: settling the URL keeps it, and opening it
   // adds no history entry (Back from here leaves the inbox, to where it came from).
   state.open = initial.open || null;
-  // A message's link (messageHref): the thread opens at it.
-  if (initial.open && initial.msg) state.jump = { key: initial.open, id: `${initial.open}|${initial.msg}`, linked: true };
+  // Where the address says the thread is read (a message's link, messageHref, has `m` only): it
+  // opens there, the message in focus marked.
+  if (initial.open) Object.assign(threadPlace, { key: initial.open, m: initial.msg, at: initial.top });
+  if (initial.open && (initial.msg || initial.top)) {
+    state.jump = {
+      key: initial.open, id: initial.msg, at: initial.top, linked: Boolean(initial.msg), keep: true,
+    };
+  }
   syncReading();
   // Replies a page left behind, still on their way or not back yet (saveSending).
   restoreSending();
@@ -13302,6 +13437,12 @@ async function start() {
   wirePastedLinks();
   wireFiles();
   wireDrop();
+  // Where the open thread is read, in the address once the scrolling stops (its scroller is
+  // drawn anew with each thread: the pane hears them all).
+  $('pane').addEventListener('scroll', (e) => {
+    const s = e.target;
+    if (s.parentElement === $('pane') && s.classList?.contains('scroller')) placeSoon(s);
+  }, { capture: true, passive: true });
   window.addEventListener('popstate', async (e) => {
     // Safari's edge swipe has already slid the list or the thread into view: no second slide.
     const main = document.querySelector('main');
@@ -13310,14 +13451,26 @@ async function start() {
     // The filters of the view on screen are its own, whichever view the address goes to.
     keepFilters(scope);
     const {
-      open, msg, compose, q: query, entity,
+      open, msg, top, compose, q: query, entity,
     } = fromUrl();
     if (!compose) Object.assign(state, { compose: null, awaiting: null });
     renderUser();
     if (scope !== scopeKey()) { state.prevKeys = null; state.cache.clear(); state.search.data = null; await loadInbox(); connect(); }
     if (query !== state.search.q || entity !== state.search.entity || !state.search.data) runSearch(query, { asked: true, entity });
     render();
-    if (compose) { if (!state.compose) openCompose({ push: false }); } else if (open && msg) openMessage(open, msg, { linked: true }); else if (open && open !== state.open) openThread(open); else if (!open) { state.expertsOpen = null; state.open = null; }
+    if (compose) {
+      if (!state.compose) openCompose({ push: false });
+    } else if (open && open !== state.open) {
+      // Another thread, where it was read: it opens there, in this entry of the history.
+      state.jump = msg || top ? {
+        key: open, id: msg, at: top, linked: false, keep: true,
+      } : null;
+      openThread(open, { push: false });
+    } else if (open) {
+      // The same thread, at another place (the fragment changed): there.
+      Object.assign(threadPlace, { key: open, m: msg, at: top });
+      showPlace(open, { m: msg, at: top });
+    } else { state.expertsOpen = null; state.open = null; }
     syncReading();
     if (!compose && !open) emptyPane();
     // The styles are applied without transitions before they come back.

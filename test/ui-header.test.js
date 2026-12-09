@@ -114,7 +114,7 @@ function clickInbox(t, { count = true, asks = false } = {}) {
     dataset: { page: 'inbox' },
     target: '',
     hasAttribute: () => false,
-    getAttribute: () => '/inbox/team/edge',
+    getAttribute: () => '/inbox/@edge',
     closest: () => null,
   };
   const badge = { hidden: false, classList: { contains: (c) => asks && c === 'asks' } };
@@ -176,7 +176,7 @@ describe('the header', () => {
     assert.deepEqual([...inbox.placed[0].box.innerHTML.matchAll(/data-scheme="(\w+)"/g)].map((m) => m[1]), ['system', 'light', 'dark']);
     // A page with no keyboard section: before logging out; one with no section at all: at its end.
     const admin = menu(['logout']);
-    tab('/inbox/teams', new Map(), new Map(), { menu: admin, schemes: null });
+    tab('/inbox/admin/teams', new Map(), new Map(), { menu: admin, schemes: null });
     assert.deepEqual(admin.placed.map((p) => p.before), ['logout']);
     const bare = menu([]);
     tab('/inbox/cogs', new Map(), new Map(), { menu: bare, schemes: null });
@@ -184,14 +184,14 @@ describe('the header', () => {
   });
 
   it('knows which page an address is, on this origin only', () => {
-    const { Header } = tab('/inbox/me');
+    const { Header } = tab('/inbox/@me');
     assert.equal(Header.pageOf('/inbox'), 'inbox');
-    assert.equal(Header.pageOf('/inbox/me?f.customer=acme'), 'inbox');
-    assert.equal(Header.pageOf('/inbox/team/t/slack/acme/E1:C1:1.2#m=1.3'), 'inbox');
-    assert.equal(Header.pageOf('/inbox/teams/t/kb/a.md'), 'teams');
-    assert.equal(Header.pageOf('/inbox/teams'), 'teams');
-    assert.equal(Header.pageOf('/inbox/customers/o/manage'), 'orgs');
-    assert.equal(Header.pageOf('/inbox/customers/_review/duplicates/a/b'), 'orgs');
+    assert.equal(Header.pageOf('/inbox/@me?f.customer=acme'), 'inbox');
+    assert.equal(Header.pageOf('/inbox/@t/slack/acme/E1:C1:1.2#m=1.3'), 'inbox');
+    assert.equal(Header.pageOf('/inbox/admin/teams/t/kb/a.md'), 'teams');
+    assert.equal(Header.pageOf('/inbox/admin/teams'), 'teams');
+    assert.equal(Header.pageOf('/inbox/admin/customers/o/manage'), 'orgs');
+    assert.equal(Header.pageOf('/inbox/admin/customers/_review/duplicates/a/b'), 'orgs');
     assert.equal(Header.pageOf('/inbox/cogs?range=7d'), 'cogs');
     assert.equal(Header.pageOf('/inbox/topics/topic:x?team=helix'), 'topics');
     // The addresses from before, which the Worker sends on: where they go.
@@ -205,50 +205,52 @@ describe('the header', () => {
     assert.equal(Header.pageOf('/inbox/admin?tab=requests'), 'inbox');
     assert.equal(Header.pageOf('/inbox/team'), null);
     assert.equal(Header.pageOf('/inbox/highlight.js'), null);
-    assert.equal(Header.pageOf('https://elsewhere.example/inbox/me'), null);
+    assert.equal(Header.pageOf('https://elsewhere.example/inbox/@me'), null);
     assert.equal(Header.pageOf('/api/me'), null);
   });
 
   it('opens every page as it was left in the tab', () => {
-    const { Header, history, storage } = tab('/inbox/team/t?f.type=conversation');
-    assert.equal(Header.href('inbox'), '/inbox/team/t?f.type=conversation');
-    // Changing the address (filters, the open thread) keeps it.
-    history.replaceState(null, '', '/inbox/team/t/slack/acme/E1:C1:1.2?f.type=conversation');
+    const { Header, history, storage } = tab('/inbox/@t?f.type=conversation');
+    assert.equal(Header.href('inbox'), '/inbox/@t?f.type=conversation');
+    // Changing the address (filters, the open thread, where it is read) keeps it.
+    history.replaceState(null, '', '/inbox/@t/slack/acme/E1:C1:1.2?f.type=conversation#at=1.5');
+    assert.equal(Header.href('inbox'), '/inbox/@t/slack/acme/E1:C1:1.2?f.type=conversation#at=1.5');
+    history.replaceState(null, '', '/inbox/@t/slack/acme/E1:C1:1.2?f.type=conversation');
     // Off to Teams, a team picked there, then Customers.
-    const admin = tab('/inbox/teams', storage);
-    admin.history.replaceState(null, '', '/inbox/teams/edge');
-    admin.history.pushState(null, '', '/inbox/customers/acme');
-    assert.equal(admin.Header.href('inbox'), '/inbox/team/t/slack/acme/E1:C1:1.2?f.type=conversation');
-    assert.equal(admin.Header.href('teams'), '/inbox/teams/edge');
-    assert.equal(admin.Header.href('orgs'), '/inbox/customers/acme');
+    const admin = tab('/inbox/admin/teams', storage);
+    admin.history.replaceState(null, '', '/inbox/admin/teams/edge');
+    admin.history.pushState(null, '', '/inbox/admin/customers/acme');
+    assert.equal(admin.Header.href('inbox'), '/inbox/@t/slack/acme/E1:C1:1.2?f.type=conversation');
+    assert.equal(admin.Header.href('teams'), '/inbox/admin/teams/edge');
+    assert.equal(admin.Header.href('orgs'), '/inbox/admin/customers/acme');
     // Never opened: where it starts.
     assert.equal(admin.Header.href('cogs'), '/inbox/cogs');
     // A section of a team's page, and the file open there, too.
-    admin.history.pushState(null, '', '/inbox/teams/edge/kb/a.md');
-    assert.equal(admin.Header.href('teams'), '/inbox/teams/edge/kb/a.md');
+    admin.history.pushState(null, '', '/inbox/admin/teams/edge/kb/a.md');
+    assert.equal(admin.Header.href('teams'), '/inbox/admin/teams/edge/kb/a.md');
     // Back in the inbox, as it was.
-    assert.equal(tab('/inbox/topics', storage).Header.href('inbox'), '/inbox/team/t/slack/acme/E1:C1:1.2?f.type=conversation');
+    assert.equal(tab('/inbox/topics', storage).Header.href('inbox'), '/inbox/@t/slack/acme/E1:C1:1.2?f.type=conversation');
   });
 
   it('asks the page where a page opens that was not opened yet', () => {
-    const { Header } = tab('/inbox/team/t');
-    Header.init({ admin: true }, { count: false, fallback: { orgs: () => '/inbox/customers/acme' } });
-    assert.equal(Header.href('orgs'), '/inbox/customers/acme');
-    Header.remember('/inbox/customers/r');
-    assert.equal(Header.href('orgs'), '/inbox/customers/r');
+    const { Header } = tab('/inbox/@t');
+    Header.init({ admin: true }, { count: false, fallback: { orgs: () => '/inbox/admin/customers/acme' } });
+    assert.equal(Header.href('orgs'), '/inbox/admin/customers/acme');
+    Header.remember('/inbox/admin/customers/r');
+    assert.equal(Header.href('orgs'), '/inbox/admin/customers/r');
   });
 
   it('opens a page where the page on screen sends it, before where it was left', () => {
-    const { Header } = tab('/inbox/team/t');
+    const { Header } = tab('/inbox/@t');
     let customer = 'acme';
     Header.init({ admin: true }, {
       count: false,
-      prefer: { orgs: () => (customer ? `/inbox/customers/${customer}` : null) },
+      prefer: { orgs: () => (customer ? `/inbox/admin/customers/${customer}` : null) },
     });
-    Header.remember('/inbox/customers/r');
-    assert.equal(Header.href('orgs'), '/inbox/customers/acme');
+    Header.remember('/inbox/admin/customers/r');
+    assert.equal(Header.href('orgs'), '/inbox/admin/customers/acme');
     customer = null;
-    assert.equal(Header.href('orgs'), '/inbox/customers/r');
+    assert.equal(Header.href('orgs'), '/inbox/admin/customers/r');
   });
 
   it('shows Stats to whom /api/me gives it, a plain member too, after the other pages', () => {
@@ -270,9 +272,9 @@ describe('the header', () => {
     const admin = nav({ admin: true });
     assert.deepEqual(admin.pages, ['inbox', 'teams', 'orgs', 'topics', 'cogs']);
     // What waits for you is one red number on Inbox: the admin team's requests among it.
-    assert.match(admin.html, /<a data-page="inbox" href="\/inbox\/me" title="[^"]*">Inbox<span class="count waits" hidden><\/span><\/a>/);
-    assert.match(admin.html, /<a data-page="teams" href="\/inbox\/teams" /);
-    assert.match(admin.html, /<a data-page="orgs" href="\/inbox\/customers" /);
+    assert.match(admin.html, /<a data-page="inbox" href="\/inbox\/@me" title="[^"]*">Inbox<span class="count waits" hidden><\/span><\/a>/);
+    assert.match(admin.html, /<a data-page="teams" href="\/inbox\/admin\/teams" /);
+    assert.match(admin.html, /<a data-page="orgs" href="\/inbox\/admin\/customers" /);
     assert.match(nav({ teams: [{ slug: 'edge' }] }).html, /Inbox<span class="count waits" hidden><\/span><\/a>/);
     assert.equal([...nav({ admin: true, teams: [{ slug: 'admin' }] }).html.matchAll(/class="count/g)].length, 1);
     assert.doesNotMatch(nav({ staff: true }).html, /class="count/);
@@ -281,11 +283,11 @@ describe('the header', () => {
   it('shows the number on Inbox but in the inbox, where its views and filters say it', () => {
     const badge = () => ({ hidden: true, textContent: '', closest: () => ({}) });
     const here = [badge()];
-    const inbox = tab('/inbox/team/edge', new Map(), new Map(), {}, here);
+    const inbox = tab('/inbox/@edge', new Map(), new Map(), {}, here);
     inbox.Header.init({ teams: [{ slug: 'edge' }], questions: { open: 2, team: 'edge' } }, { count: true });
     assert.deepEqual([here[0].hidden, here[0].textContent], [true, '2']);
     const away = [badge()];
-    const teams = tab('/inbox/teams', new Map(), new Map(), {}, away);
+    const teams = tab('/inbox/admin/teams', new Map(), new Map(), {}, away);
     teams.Header.init({ teams: [{ slug: 'edge' }], questions: { open: 2, team: 'edge' } }, { count: true });
     assert.deepEqual([away[0].hidden, away[0].textContent], [false, '2']);
     // In a team's inbox only what is counted already changes: Personal has every one of them.
@@ -297,7 +299,7 @@ describe('the header', () => {
   });
 
   it('counts what waits for you as one number, and opens where it is', () => {
-    const inbox = tab('/inbox/team/edge');
+    const inbox = tab('/inbox/@edge');
     const opened = [];
     inbox.Header.init({ teams: [{ slug: 'edge' }], questions: { open: 2, team: 'helix' } }, { open: (url) => opened.push(url) });
     assert.equal(inbox.byId('pages').dataset.count, '2');
@@ -318,7 +320,7 @@ describe('the header', () => {
     assert.equal(inbox.byId('pages').dataset.count, '4');
     // They are in the personal view: the number opens it.
     assert.equal(clickInbox(inbox), true);
-    assert.deepEqual(opened, ['/inbox/me']);
+    assert.deepEqual(opened, ['/inbox/@me']);
     // An admin's requests are in the same number; with nothing else waiting, it opens them.
     inbox.Header.setCounts({ admin: 3 });
     assert.equal(inbox.byId('pages').dataset.count, '7');
@@ -331,15 +333,15 @@ describe('the header', () => {
     clickInbox(inbox);
     assert.equal(opened.length, 2);
     // Viewing as someone else (`count: false`), theirs are not counted.
-    const as = tab('/inbox/team/edge');
+    const as = tab('/inbox/@edge');
     as.Header.init({ teams: [{ slug: 'edge' }], questions: { open: 1, team: 'edge' } }, { count: false });
     assert.equal(as.byId('pages').dataset.count, '0');
   });
 
   it('opens the admin team\'s open requests from the number on Inbox', () => {
-    const requests = '/inbox/team/admin?f.type=request&f.resolved=open';
+    const requests = '/inbox/@admin?f.type=request&f.resolved=open';
     // In the inbox: the inbox opens them itself, in the tab.
-    const inbox = tab('/inbox/team/edge');
+    const inbox = tab('/inbox/@edge');
     const opened = [];
     inbox.Header.init({ admin: true }, { count: false, open: (url) => opened.push(url) });
     assert.equal(inbox.Header.REQUESTS, requests);
@@ -355,7 +357,7 @@ describe('the header', () => {
     assert.deepEqual(opened, [requests]);
 
     // A page that opens the others itself (Teams, which saves what its agent has open first).
-    const admin = tab('/inbox/teams');
+    const admin = tab('/inbox/admin/teams');
     const went = [];
     admin.Header.init({ admin: true }, { count: false, go: (id, url) => went.push([id, url]) });
     admin.Header.setCount(2);
@@ -363,7 +365,7 @@ describe('the header', () => {
     assert.deepEqual(went, [['inbox', requests]]);
     // Its name: the inbox as it was left.
     clickInbox(admin, { count: false });
-    assert.deepEqual(went, [['inbox', requests], ['inbox', '/inbox/team/edge']]);
+    assert.deepEqual(went, [['inbox', requests], ['inbox', '/inbox/@edge']]);
 
     // Any other page: the browser goes there.
     const cogs = tab('/inbox/cogs');
@@ -374,7 +376,7 @@ describe('the header', () => {
   });
 
   it('opens Stats on the org and the team the page on screen sends', () => {
-    const { Header } = tab('/inbox/team/edge');
+    const { Header } = tab('/inbox/@edge');
     let on = {};
     Header.init({ stats: { url: 'https://klickhaus.example/opspile.html' } }, {
       count: false,
@@ -409,7 +411,7 @@ describe('the header', () => {
   it('keeps nothing from another origin or another path', () => {
     const { Header, storage } = tab('/inbox');
     storage.clear();
-    Header.remember('https://elsewhere.example/inbox/team/x');
+    Header.remember('https://elsewhere.example/inbox/@x');
     Header.remember('/api/inbox');
     assert.equal(storage.size, 0);
   });

@@ -169,7 +169,7 @@ describe('MCP servers that sign in with OAuth', () => {
     assert.equal(done.status, 302);
     const to = new URL(done.location, ORIGIN);
     // The team's tools and MCP servers, in Teams (src/address.js).
-    assert.equal(to.pathname, '/inbox/teams/helix/mcp');
+    assert.equal(to.pathname, '/inbox/admin/teams/helix/mcp');
     assert.deepEqual(Object.fromEntries(to.searchParams), { mcp_connected: String(server.id) });
 
     const listed = await call(admin, 'GET', '/api/kb/mcp?repo=kb-team-helix');

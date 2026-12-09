@@ -129,7 +129,7 @@ const TEAMS = [
  * Stats on klickhaus (src/klickhaus.js), as the Worker's KLICKHAUS_URL and KLICKHAUS_TEAMS
  * would say: for Edge ops alone. Dana, a member who manages no team, sees Inbox · Agents · Stats
  * in the header; viewing as Priya (Platform ops only) shows no switch. Its rows link back to
- * `/inbox/me/<platform>/<customer>/<thread>`, which opens a thread of Dana's teams she never
+ * `/inbox/@me/<platform>/<customer>/<thread>`, which opens a thread of Dana's teams she never
  * posted in too (the checkout outage at umbrella, or an alert).
  */
 const KLICKHAUS = { KLICKHAUS_URL: 'https://klickhaus.example', KLICKHAUS_TEAMS: 'edge' };

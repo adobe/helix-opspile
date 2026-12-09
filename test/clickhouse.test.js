@@ -256,7 +256,7 @@ describe('klickhaus export', () => {
       facts_cves: ['CVE-2026-1234'],
       facts_urls: ['https://acme.example/b', 'https://acme.example/a'],
       facts_problems: ['purge fails'],
-      url: 'https://opspile.example/inbox/me/slack/acme/E1:C1:1.1',
+      url: 'https://opspile.example/inbox/@me/slack/acme/E1:C1:1.1',
       _version: NOW,
       _deleted: 0,
     });
@@ -351,7 +351,7 @@ describe('klickhaus export', () => {
       assert.equal(row['thread.messages'], 1);
       assert.equal(row['thread.waiting_on'], 'us');
     }
-    assert.equal(rows[1].url, 'https://opspile.example/inbox/me/slack/acme/E1:C1:2.1');
+    assert.equal(rows[1].url, 'https://opspile.example/inbox/@me/slack/acme/E1:C1:2.1');
     assert.equal(env.DB.rows('SELECT COUNT(*) AS n FROM threads WHERE exported_at IS NOT NULL')[0].n, 2);
   });
 

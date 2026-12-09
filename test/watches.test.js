@@ -387,12 +387,12 @@ describe('watching a GitHub issue or pull request', () => {
       owner: 'acme-labs', repo: 'site', number: 12, type: 'issue',
     });
     assert.equal(githubRef('https://github.com/acme-labs/site'), null);
-    assert.equal(inboxThread('https://opspile.example/inbox/team/helix/slack/acme/E1:C1:1.0#m=1.1'), 'slack:E1:C1:1.0');
-    assert.equal(inboxThread('https://opspile.example/inbox/me/teams/-/T1:G1:19:c@thread.tacv2:7'), 'teams:T1:G1:19:c@thread.tacv2:7');
+    assert.equal(inboxThread('https://opspile.example/inbox/@helix/slack/acme/E1:C1:1.0#m=1.1'), 'slack:E1:C1:1.0');
+    assert.equal(inboxThread('https://opspile.example/inbox/@me/teams/-/T1:G1:19:c@thread.tacv2:7'), 'teams:T1:G1:19:c@thread.tacv2:7');
     // One from before, as the Worker sends it on.
     assert.equal(inboxThread('https://opspile.example/inbox?team=helix&t=slack%3AE1%3AC1%3A1.0'), 'slack:E1:C1:1.0');
     assert.equal(inboxThread('https://opspile.example/inbox/topics?t=x'), null);
-    assert.equal(inboxThread('https://opspile.example/inbox/team/helix'), null);
+    assert.equal(inboxThread('https://opspile.example/inbox/@helix'), null);
   });
 
   it('needs the github server on in the channel, for the repository\'s account', async () => {

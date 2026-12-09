@@ -16,20 +16,21 @@
  * and the thread itself; a team or a customer, then a section of its page and a file of its
  * knowledge base. What narrows it down, and what the Worker is asked for, is the query: the
  * filters, the search, whom an admin views the inbox as. What is open on the page and nothing
- * else needs is the fragment: the new conversation being written, the message a link is for, the
- * groups opened on the map, a dialog.
+ * else needs is the fragment: where the open thread is scrolled to and the message in focus, the
+ * new conversation being written, the groups opened on the map, a dialog.
  *
- *   /inbox/me                                          your view (Personal)
- *   /inbox/team/<team>                                 a team's inbox
- *   /inbox/<view>/<platform>/<customer>/<thread>       a thread in it: its key's platform, its
+ *   /inbox/@me                                         your view (Personal)
+ *   /inbox/@<team>                                     a team's inbox (no team is `me`)
+ *   /inbox/@<view>/<platform>/<customer>/<thread>      a thread in it: its key's platform, its
  *                                                      customer (`-` where not known), the rest
  *                                                      of its key
  *       ?f.<card>=<value>|…&not.<card>=…&mentions=1    the filters (`filters=none`: none)
  *       &unread=1&q=<search>&in=<name>&as=<person>
- *       #m=<message>  #compose  #tour  #notify=help
- *   /inbox/teams[/<team>[/<section>[/<file>]]]         Teams: a team, a section of its page
- *   /inbox/customers[/<org>[/<section>[/<file>]]]      Customers, the same
- *   /inbox/{teams,customers}/_review[/<queue>[/…]]     their Review, a queue, an entry of it
+ *       #m=<message>&at=<message>                      the message in focus, the one at the top
+ *       #compose  #tour  #notify=help
+ *   /inbox/admin/teams[/<team>[/<section>[/<file>]]]   Teams: a team, a section of its page
+ *   /inbox/admin/customers[/<org>[/<section>[/…]]]     Customers, the same
+ *   /inbox/admin/{teams,customers}/_review[/<queue>[/…]]   their Review, a queue, an entry
  *       #channel=<id>                                  the thread agents, at a channel
  *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…#open=<group>…
  *   /inbox/cogs?range=…                                COGS
@@ -48,8 +49,13 @@
 /** What a thread key starts with: the platforms of src/platforms.js, and the requests. */
 export const PLATFORMS = ['slack', 'teams', 'discord', 'portal', 'request'];
 
-/** The path segment of your view. */
+/**
+ * Your view, `@me`; a team's is `@<team>`. No team slug starts with `@`, so nothing else under
+ * /inbox is a view, and no team is `me` (`RESERVED_TEAMS`, which src/admin.js refuses).
+ */
 export const ME = 'me';
+export const VIEW = '@';
+export const RESERVED_TEAMS = [ME];
 
 /** The customer of a thread whose customer is not known (yet): no org slug is `-`. */
 export const UNKNOWN = '-';
@@ -64,7 +70,8 @@ export const QUEUES = {
   orgs: ['unassigned', 'duplicates', 'partners', 'domains'],
 };
 
-/** The pages of Teams and Customers in the path, by their tab in ui/admin.js. */
+/** The pages of Teams and Customers, under /inbox/admin, by their tab in ui/admin.js. */
+const ADMIN = '/inbox/admin';
 const TAB_PATH = { teams: 'teams', orgs: 'customers' };
 const PATH_TAB = { teams: 'teams', customers: 'orgs' };
 
@@ -154,7 +161,7 @@ function splitKey(key) {
  * there, which is customer `org`'s (its slug; none where it is not known).
  */
 export function inboxPath({ team = null, thread = null, org = null } = {}) {
-  const view = team ? `/inbox/team/${segment(team)}` : `/inbox/${ME}`;
+  const view = `/inbox/${VIEW}${team ? segment(team) : ME}`;
   if (!thread) {
     return view;
   }
@@ -183,7 +190,7 @@ export function threadHref({
 
 /** Whether `pathname` is the inbox's page (`/inbox`, your view, a team's). */
 export const isInbox = (pathname) => /^\/inbox\/?$/.test(pathname)
-  || /^\/inbox\/me(\/|$)/.test(pathname) || /^\/inbox\/team\/[^/]+/.test(pathname);
+  || /^\/inbox\/(@|%40)[^/]+(\/|$)/.test(pathname);
 
 /**
  * Where an address of the inbox from before goes now, or null for any other: the view (`team`,
@@ -228,7 +235,7 @@ export function legacyInbox(url) {
 /**
  * What an address of the inbox asks for (one from before too), or null for any other: `team`
  * (null: your view), `thread` (its key), its `platform` and `org` as the path names them (a view's
- * address cut short of the thread, `/inbox/me/slack/acme`, asks for those filters), the `query`
+ * address cut short of the thread, `/inbox/@me/slack/acme`, asks for those filters), the `query`
  * and the `hash` (URLSearchParams).
  */
 export function readInbox(url) {
@@ -238,9 +245,8 @@ export function readInbox(url) {
   if (!u || !isInbox(u.pathname)) {
     return null;
   }
-  const p = segments(u.pathname).slice(1);
-  const team = p[0] === 'team' ? p[1] : null;
-  const [platform = null, org = null, ...id] = p.slice(team ? 2 : 1);
+  const [view = `${VIEW}${ME}`, platform = null, org = null, ...id] = segments(u.pathname).slice(1);
+  const team = view.slice(VIEW.length) === ME ? null : view.slice(VIEW.length);
   const known = (s) => (s && s !== UNKNOWN ? s : null);
   const rest = id.join('/');
   return {
@@ -265,7 +271,7 @@ export function readInbox(url) {
 export function adminPath({
   tab = 'teams', sel = null, section = null, path = null,
 } = {}) {
-  const page = `/inbox/${TAB_PATH[tab] || TAB_PATH.teams}`;
+  const page = `${ADMIN}/${TAB_PATH[tab] || TAB_PATH.teams}`;
   if (!sel) {
     return page;
   }
@@ -308,8 +314,9 @@ export function repoHref(repo, { section = null, path = null, ...rest } = {}) {
   });
 }
 
-/** Whether `pathname` is a page of Teams or Customers. */
-export const isAdmin = (pathname) => /^\/inbox\/(teams|customers)(\/|$)/.test(pathname);
+/** Whether `pathname` is a page of Teams or Customers (`/inbox/admin` alone: Teams). */
+export const isAdmin = (pathname) => /^\/inbox\/admin\/?$/.test(pathname)
+  || /^\/inbox\/admin\/(teams|customers)(\/|$)/.test(pathname);
 
 /** The admin team's request of the Requests page that was (`request=<id>`), as a thread. */
 function requestHref(sel) {
@@ -322,6 +329,9 @@ function requestHref(sel) {
   return inboxHref({ team: 'admin', thread: `request:${kind}:${sel.slice(prefix.length)}` });
 }
 
+/** What only the addresses of Teams and Customers from before have in their query. */
+const LEGACY_ADMIN = ['tab', 'team', 'org', 'repo', 'view', 'path', 'channel', 'request'];
+
 /**
  * Where an address of Teams and Customers from before (`/inbox/admin?tab=…&team=…&org=…&view=…
  * &path=…`, and the knowledge-base editor's that was, `/inbox/kb?repo=…`) goes now, or null for
@@ -329,7 +339,9 @@ function requestHref(sel) {
  */
 export function legacyAdmin(url) {
   const u = parse(url);
-  if (!u || !/^\/inbox\/(admin|kb)\/?$/.test(u.pathname)) {
+  const kb = u && /^\/inbox\/kb\/?$/.test(u.pathname);
+  if (!u || !(kb || (/^\/inbox\/admin\/?$/.test(u.pathname)
+    && LEGACY_ADMIN.some((k) => u.searchParams.has(k))))) {
     return null;
   }
   const q = u.searchParams;
@@ -394,7 +406,7 @@ export function readAdmin(url) {
   if (!u || !isAdmin(u.pathname)) {
     return null;
   }
-  const [page, first = null, ...rest] = segments(u.pathname).slice(1);
+  const [page = TAB_PATH.teams, first = null, ...rest] = segments(u.pathname).slice(2);
   let sel = first;
   let section = null;
   let path = null;
@@ -521,7 +533,7 @@ export function readPortal(url) {
 
 /**
  * `pathname` with what names someone or something in it (a team, a customer, a thread, a file, a
- * channel) as a placeholder, `/inbox/team/:team/slack/:customer/:thread`: what src/ui-rum.js
+ * channel) as a placeholder, `/inbox/@:team/slack/:customer/:thread`: what src/ui-rum.js
  * reports of the pages' own addresses. The rest of a path is as it is.
  */
 export function route(pathname) {
@@ -529,19 +541,18 @@ export function route(pathname) {
   const join = (parts) => `/${parts.join('/')}`;
   const thread = (rest) => [PLATFORMS.includes(rest[0]) ? rest[0] : ':platform', ':customer', ':thread']
     .slice(0, Math.min(rest.length, 3));
-  if (p[0] === 'inbox' && p[1] === ME) {
-    return join(['inbox', ME, ...thread(p.slice(2))]);
+  const view = p[0] === 'inbox' && p[1]?.startsWith(VIEW) ? p[1].slice(VIEW.length) : null;
+  if (view) {
+    return join(['inbox', `${VIEW}${view === ME ? ME : ':team'}`, ...thread(p.slice(2))]);
   }
-  if (p[0] === 'inbox' && p[1] === 'team' && p[2]) {
-    return join(['inbox', 'team', ':team', ...thread(p.slice(3))]);
+  const tab = p[0] === 'inbox' && p[1] === 'admin' && PATH_TAB[p[2]];
+  if (tab && p[3] === REVIEW) {
+    const queue = p[4] ? [QUEUES[tab].includes(p[4]) ? p[4] : ':queue'] : [];
+    return join(['inbox', 'admin', p[2], REVIEW, ...queue, ...(p.length > 5 ? [':entry'] : [])]);
   }
-  if (p[0] === 'inbox' && PATH_TAB[p[1]] && p[2] === REVIEW) {
-    const queue = p[3] ? [QUEUES[PATH_TAB[p[1]]].includes(p[3]) ? p[3] : ':queue'] : [];
-    return join(['inbox', p[1], REVIEW, ...queue, ...(p.length > 4 ? [':entry'] : [])]);
-  }
-  if (p[0] === 'inbox' && PATH_TAB[p[1]] && p[2]) {
-    const section = p[3] ? [SECTIONS.includes(p[3]) ? p[3] : ':section'] : [];
-    return join(['inbox', p[1], p[1] === 'teams' ? ':team' : ':customer', ...section, ...(p.length > 4 ? [':file'] : [])]);
+  if (tab && p[3]) {
+    const section = p[4] ? [SECTIONS.includes(p[4]) ? p[4] : ':section'] : [];
+    return join(['inbox', 'admin', p[2], tab === 'teams' ? ':team' : ':customer', ...section, ...(p.length > 5 ? [':file'] : [])]);
   }
   if (p[0] === 'inbox' && p[1] === 'topics' && p[2]) {
     return '/inbox/topics/:node';

@@ -122,7 +122,7 @@ describe('the evidence of a request', () => {
     // The partner's people in the customer's threads: each thread, opened at the message that says
     // the most, its quote and the platform's permalink.
     assert.match(body, /\*\*The Agency's people in Globex's threads \(agency\.example\)\*\*/);
-    assert.match(body, /\[Site migration\]\(\/inbox\/team\/helix\/slack\/[a-z-]+\/E1:C1:1\.1#m=m2\), #aem-globex \(Slack\), 2026-10-12 — Wile: “We migrated the site for Globex/);
+    assert.match(body, /\[Site migration\]\(\/inbox\/@helix\/slack\/[a-z-]+\/E1:C1:1\.1#m=m2\), #aem-globex \(Slack\), 2026-10-12 — Wile: “We migrated the site for Globex/);
     assert.match(body, /\(\[in Slack\]\(https:\/\/example\.slack\.com\/archives\/C1\/p2\)\)/);
     // The customer named in the partner's threads, by Adobe.
     assert.match(body, /\*\*Globex named in The Agency's threads\*\*\n- \[Go-live dates\]\([^)]*#m=m6\)[^\n]*Bo \(Adobe\): “When does Globex go live/);
@@ -257,7 +257,7 @@ describe('the evidence of a request', () => {
     const [first] = posters.items;
     assert.equal(first.seen, true);
     assert.equal(first.title, 'Site migration');
-    assert.equal(first.href, '/inbox/team/helix/slack/globex/E1:C1:1.1#m=m2');
+    assert.equal(first.href, '/inbox/@helix/slack/globex/E1:C1:1.1#m=m2');
     assert.equal(first.permalink, 'https://example.slack.com/archives/C1/p2');
     assert.match(first.preview, /^We migrated the site for Globex/);
     assert.deepEqual(a.body.people.map((p) => p.email), ['bo@staff.example', 'cy@staff.example']);
@@ -300,7 +300,7 @@ describe('the evidence of a request', () => {
     const hidden = evidenceText(await markSeen(e, someone, structuredClone(ev)), n);
     assert.equal(hidden, '**Threads**\n- A thread of **Globex** in Helix ops\'s #aem-globex (Slack), 2026-10-12');
     const shown = evidenceText(await markSeen(e, viewer(ADA), structuredClone(ev)), n);
-    assert.match(shown, /\[Site migration\]\(\/inbox\/team\/helix\/slack\/[a-z-]+\/E1:C1:1\.1#m=m2\)[^\n]*“Secret plans”/);
+    assert.match(shown, /\[Site migration\]\(\/inbox\/@helix\/slack\/[a-z-]+\/E1:C1:1\.1#m=m2\)[^\n]*“Secret plans”/);
   });
 
   it('quotes one message a thread, every kind first, without who wrote it', () => {

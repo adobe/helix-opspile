@@ -337,7 +337,7 @@ async function ruleChange(method, path, body, what = 'Rule change') {
 
 const PICK = { teams: 'a team', orgs: 'a customer' };
 /** The links to these pages, which open here (`openUrl`). */
-const HERE = 'a[href^="/inbox/teams"], a[href^="/inbox/customers"]';
+const HERE = 'a[href="/inbox/admin"], a[href^="/inbox/admin/"], a[href^="/inbox/admin?"]';
 /** The tabs whose rows have an agent: a team's, a customer's. */
 const AGENTED = ['teams', 'orgs'];
 /** A suggested team of the team wizard, picked in Teams (see "the team wizard"). */
@@ -350,8 +350,8 @@ const agented = (tab, sel) => AGENTED.includes(tab) && !isGroup(sel) && !isPair(
 
 /**
  * The address of what is picked (`sel` on `tab`), at a section of its page (`section`, none for its
- * overview) and the file open there (`path`): `/inbox/teams/<team>/<section>/<file>`,
- * `/inbox/customers/<org>`, their Review at `/_review/<queue>` (src/address.js).
+ * overview) and the file open there (`path`): `/inbox/admin/teams/<team>/<section>/<file>`,
+ * `/inbox/admin/customers/<org>`, their Review at `/_review/<queue>` (src/address.js).
  */
 function address({
   tab = state.tab, sel = state.sel, section = state.section, path = state.path,

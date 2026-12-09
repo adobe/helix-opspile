@@ -21,7 +21,7 @@
  * What it reports passes `clean` first, in the browser: what the pages show is customers'
  * (their names, their links, their messages), and none of it goes to RUM. A URL of the page's
  * own origin keeps its path only, with what names a team, a customer, a thread or a file in it
- * a placeholder (`/inbox/team/:team/slack/:customer/:thread`, src/address.js `route`; the
+ * a placeholder (`/inbox/@:team/slack/:customer/:thread`, src/address.js `route`; the
  * filters and the search are in the query), a link elsewhere is its platform's origin
  * (`PLATFORMS`) or `external`, and a click on an element that has nothing to name it by is
  * `text`, not the text it shows. The page's own address, which helix-rum-js and the enhancer

@@ -177,7 +177,7 @@ describe('a partner\'s page', () => {
   it('lists titles and links only to those who work the threads', async () => {
     const v = await partnerNumbers(seed(), 'agency', weeksTo(NOW, 26));
     const ada = partnerForViewer(as(ADA), v);
-    assert.deepEqual(ada.waiting.list.map((w) => [w.thread, w.inbox]), [['t:a2', '/inbox/team/edge/t/agency/a2']]);
+    assert.deepEqual(ada.waiting.list.map((w) => [w.thread, w.inbox]), [['t:a2', '/inbox/@edge/t/agency/a2']]);
     assert.equal(ada.waiting.hidden, 1);
     assert.equal(ada.waiting.count, 2);
     const dee = partnerForViewer(as(DEE), v);

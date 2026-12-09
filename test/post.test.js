@@ -655,7 +655,7 @@ describe('connecting and posting', () => {
     const e = env();
     const state = await makeState(e, 1, 'slack');
     const back = await finishAuth(e, ME, 'slack', new URL(`https://opspile.test/api/auth/slack/callback?code=c&state=${state}`));
-    assert.equal(back.headers.get('location'), 'https://opspile.test/inbox/me?connected=slack');
+    assert.equal(back.headers.get('location'), 'https://opspile.test/inbox/@me?connected=slack');
     assert.deepEqual(await connections(e, 1), { slack: true, teams: false, discord: false });
     assert.doesNotMatch(JSON.stringify(e.DB.rows('SELECT * FROM user_tokens')), /xoxp-ada/);
 

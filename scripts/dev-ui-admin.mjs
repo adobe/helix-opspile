@@ -39,9 +39,9 @@ import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
 
 /**
- * Teams and Customers (`/inbox/teams`, `/inbox/customers`) for `npm run ui:dev`: the real
- * src/admin.js over an in-memory D1 with the production migrations (test/d1.js), seeded from
- * the fake inbox's teams, people and threads. Re-filing jobs run at once on a fake pile 2.
+ * Teams and Customers (`/inbox/admin`) for `npm run ui:dev`: the real src/admin.js over an
+ * in-memory D1 with the production migrations (test/d1.js), seeded from the fake inbox's
+ * teams, people and threads. Re-filing jobs run at once on a fake pile 2.
  * Made-up data only.
  *
  * The agents' MCP servers (the editor's "MCP servers"): a few made-up ones answer in memory at

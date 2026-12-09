@@ -120,7 +120,7 @@ describe('customer card', () => {
     assert.equal(cardOrg('acme'), true);
     assert.equal(cardOrg('_unassigned'), false);
     assert.equal(cardOrg(null), false);
-    assert.equal(orgHref('acme'), '/inbox/customers/acme');
+    assert.equal(orgHref('acme'), '/inbox/admin/customers/acme');
     // The first element shows the card, with an empty title so the row's tooltip does not cover it.
     assert.equal(withOrg('<span class="logo">A</span>', 'acme'), '<span data-org="acme" title="" class="logo">A</span>');
     assert.equal(withOrg('<span class="logo">A</span>', '_unassigned'), '<span class="logo">A</span>');
@@ -153,7 +153,7 @@ describe('customer card', () => {
     assert.match(html, /<div class="nm">ACME Corporation<\/div>/);
     assert.match(html, /<dt>Here<\/dt><dd>1 thread<\/dd>/);
     assert.doesNotMatch(html, /ps-part|pending/);
-    assert.match(html, /<a class="oc-act primary" href="\/inbox\/customers\/acme"[^>]*>Open profile<\/a>/);
+    assert.match(html, /<a class="oc-act primary" href="\/inbox\/admin\/customers\/acme"[^>]*>Open profile<\/a>/);
   });
 
   it('finds the customer of a mail domain: the thread\'s, else one on the list whose icon it is', () => {
@@ -224,7 +224,7 @@ describe('customer card', () => {
     assert.match(html, /<span class="av ps-av small" data-hue="\d" role="img" aria-label="Sam Reyes" title="Sam Reyes, Web lead">SR<\/span>/);
     assert.match(html, /aria-label="Jordan Pike" title="Jordan Pike">JP<img src="https:\/\/pics\.example\/jp\.png"/);
     assert.match(html, /<span class="oc-more">\+2<\/span>/);
-    assert.match(html, /<a href="\/inbox\/teams\/platform" title="Open in Teams">Platform ops<\/a>/);
+    assert.match(html, /<a href="\/inbox\/admin\/teams\/platform" title="Open in Teams">Platform ops<\/a>/);
     assert.match(html, /<dl class="ps-knows"><dt>Topics<\/dt><dd><a href="\/inbox\/topics\/tag:cdn" class="ps-chip"/);
     assert.match(html, /<dt>Products<\/dt><dd><a href="\/inbox\/topics\/product:tech:fastly%2Fcdn" class="ps-chip tech"/);
     // A technology in none of its threads is only in its drawing: not the card's.

@@ -22,7 +22,7 @@ describe('installable app', () => {
     const res = get('/manifest.webmanifest');
     assert.equal(res.headers.get('content-type'), 'application/manifest+json');
     const m = await res.json();
-    assert.deepEqual([m.start_url, m.scope, m.display], ['/inbox/me', '/', 'standalone']);
+    assert.deepEqual([m.start_url, m.scope, m.display], ['/inbox/@me', '/', 'standalone']);
     assert.deepEqual([m.name, m.short_name], ['Enterprise Support', 'Support']);
     const sizes = m.icons.map((i) => `${i.sizes} ${i.purpose}`);
     assert.ok(sizes.includes('192x192 any') && sizes.includes('512x512 any') && sizes.includes('512x512 maskable'));

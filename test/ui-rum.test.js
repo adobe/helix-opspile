@@ -32,15 +32,15 @@ describe('real user monitoring', () => {
   });
 
   it('names no team, customer, thread or file a path names (src/address.js)', () => {
-    assert.equal(cleanUrl(`${ORIGIN}/inbox/team/edge/slack/acme/E1:C1:1.2?f.customer=acme#m=3`, ORIGIN), `${ORIGIN}/inbox/team/:team/slack/:customer/:thread`);
-    assert.equal(cleanUrl(`${ORIGIN}/inbox/customers/acme/kb/contacts/ada.md`, ORIGIN), `${ORIGIN}/inbox/customers/:customer/kb/:file`);
+    assert.equal(cleanUrl(`${ORIGIN}/inbox/@edge/slack/acme/E1:C1:1.2?f.customer=acme#m=3`, ORIGIN), `${ORIGIN}/inbox/@:team/slack/:customer/:thread`);
+    assert.equal(cleanUrl(`${ORIGIN}/inbox/admin/customers/acme/kb/contacts/ada.md`, ORIGIN), `${ORIGIN}/inbox/admin/customers/:customer/kb/:file`);
     assert.equal(cleanUrl(`${ORIGIN}/channel/ch1/r1#m2`, ORIGIN), `${ORIGIN}/channel/:channel/:thread`);
-    assert.equal(cleanValue(`render@${ORIGIN}/inbox/me/slack/acme/E1:C1:1.2:1204:17`, ORIGIN), `render@${ORIGIN}/inbox/me/slack/:customer/:thread:1204:17`);
+    assert.equal(cleanValue(`render@${ORIGIN}/inbox/@me/slack/acme/E1:C1:1.2:1204:17`, ORIGIN), `render@${ORIGIN}/inbox/@me/slack/:customer/:thread:1204:17`);
   });
 
   it('sends the page\'s own address in every ping as it cleans it, which RUM writes itself', () => {
-    const ping = JSON.stringify({ weight: 10, referer: `${ORIGIN}/inbox/team/edge/slack/acme/E1:C1:1.2`, checkpoint: 'top' });
-    assert.deepEqual(JSON.parse(cleanPing(ping, ORIGIN)), { weight: 10, referer: `${ORIGIN}/inbox/team/:team/slack/:customer/:thread`, checkpoint: 'top' });
+    const ping = JSON.stringify({ weight: 10, referer: `${ORIGIN}/inbox/@edge/slack/acme/E1:C1:1.2`, checkpoint: 'top' });
+    assert.deepEqual(JSON.parse(cleanPing(ping, ORIGIN)), { weight: 10, referer: `${ORIGIN}/inbox/@:team/slack/:customer/:thread`, checkpoint: 'top' });
     assert.equal(cleanPing('not json', ORIGIN), 'not json');
     assert.equal(cleanPing('{"checkpoint":"x"}', ORIGIN), '{"checkpoint":"x"}');
     // Through navigator.sendBeacon: RUM's pings only, as they are sent.
@@ -58,7 +58,7 @@ describe('real user monitoring', () => {
     const blob = { size: 3 };
     win.navigator.sendBeacon(`${ORIGIN}/.rum/10`, blob);
     win.navigator.sendBeacon(`${ORIGIN}/api/x`, ping);
-    assert.equal(JSON.parse(sent[0][1]).referer, `${ORIGIN}/inbox/team/:team/slack/:customer/:thread`);
+    assert.equal(JSON.parse(sent[0][1]).referer, `${ORIGIN}/inbox/@:team/slack/:customer/:thread`);
     assert.equal(sent[1][1], blob);
     assert.equal(sent[2][1], ping);
     // No beacons: nothing to guard.

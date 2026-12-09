@@ -13,7 +13,7 @@
 /**
  * The review page of the ground truth (scripts/truth.mjs `review`): one standalone HTML file,
  * Spectrum 2's tokens (light and dark) and its script inlined, the threads and their marks in
- * it. Each thread links into the inbox (`/inbox/team/…/<thread>`, as the inbox's own links), shows
+ * it. Each thread links into the inbox (`/inbox/@…/<thread>`, as the inbox's own links), shows
  * its marks with controls to change them and what the pipelines said, and the page exports the
  * marks as JSON: a download, else the clipboard, else a text box to copy from.
  */

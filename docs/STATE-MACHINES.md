@@ -1824,6 +1824,17 @@ default's (conversations only) if this tab has not opened it yet. An address wit
 bookmark of a view) brings back the view's own. Unread only is no view's: it goes along. A new tab
 starts at the defaults.
 
+**Where the thread is read.** none → asked → noted (`threadPlace`, `state.jump` in `ui/inbox.js`;
+the address's `#at=` and `#m=`). A thread opened from the list has no place: it opens where it does
+(the first unread message, or its end). One opened from an address with a place (a link, a reload,
+Back or Forward, `keep`) is *asked* to open there: while the jump is pending, nothing is noted,
+so the address keeps what it asked for through both draws of a page load. Once it is drawn,
+every stop of the scrolling *notes* the place (`notePlace`, 250 ms after the last scroll event):
+the message at the top, none at the end, and the message in focus kept only while it is in view;
+focusing a message notes it at once. Each note replaces the history entry's address, never adds
+one. Another thread, or none, drops the place; a re-threaded member folded into its group hands
+its place to the group's key.
+
 **Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
 (unread mentions of you, then unread, then the rest) since the inbox was last away; within a place,
@@ -1989,7 +2000,7 @@ While the tour is offered it waits: it asks once the tour is over, or on the nex
 until set). The first load of the inbox with `toured` false offers the tour (ui/tour.js) in a
 toast, after the inbox is on screen; Show me around or No thanks sets it true, on the server, so
 no device offers it again. A load whose toast is taken (an account just connected) does not
-offer it: the next one does. Your menu's Show me around, and `/inbox/me#tour`, start it whatever
+offer it: the next one does. Your menu's Show me around, and `/inbox/@me#tour`, start it whatever
 `toured` says. Not offered while viewing as someone else.
 
 **Notification welcome.** unsent → sent, for a tab and for the installed app on this device

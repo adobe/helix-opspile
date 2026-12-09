@@ -420,7 +420,7 @@ async function scenario(browser) {
 
   // Load.
   const navStart = Date.now();
-  await page.send('Page.navigate', { url: `${ORIGIN}/inbox/team/${TEAM}` });
+  await page.send('Page.navigate', { url: `${ORIGIN}/inbox/@${TEAM}` });
   await page.until(`document.querySelector('${ROW}')`, 30000);
   await sleep(3000); // the visible rows prefetch their threads
   await page.evaluate(`document.querySelector('${BANNER}')?.remove()`);

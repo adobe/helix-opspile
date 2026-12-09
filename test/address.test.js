@@ -20,8 +20,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   adminHref, fragment, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal, legacyTopics,
-  pageOf, portalHref, query, readAdmin, readInbox, readPortal, readTopics, repoHref, route,
-  threadHref, topicsHref,
+  pageOf, portalHref, query, readAdmin, readInbox, readPortal, readTopics, repoHref,
+  RESERVED_TEAMS, route, threadHref, topicsHref,
 } from '../src/address.js';
 
 const KEYS = {
@@ -37,14 +37,27 @@ const where = (read) => read && Object.fromEntries(Object.entries(read)
 
 describe('the inbox\'s addresses', () => {
   it('say whose inbox, then the open thread\'s platform, customer and the rest of its key', () => {
-    assert.equal(inboxHref(), '/inbox/me');
-    assert.equal(inboxHref({ team: 'edge' }), '/inbox/team/edge');
-    assert.equal(inboxHref({ team: 'edge', thread: KEYS.slack, org: 'acme' }), '/inbox/team/edge/slack/acme/E1:C1:1712345678.123456');
+    assert.equal(inboxHref(), '/inbox/@me');
+    assert.equal(inboxHref({ team: 'edge' }), '/inbox/@edge');
+    assert.equal(inboxHref({ team: 'edge', thread: KEYS.slack, org: 'acme' }), '/inbox/@edge/slack/acme/E1:C1:1712345678.123456');
     // Teams' channel ids keep their colons and their @; a customer not known yet is `-`.
-    assert.equal(inboxHref({ thread: KEYS.teams }), '/inbox/me/teams/-/T1:G1:19:c0ffee@thread.tacv2:1712345678901');
-    assert.equal(inboxHref({ team: 'admin', thread: KEYS.request }), '/inbox/team/admin/request/-/member:12');
+    assert.equal(inboxHref({ thread: KEYS.teams }), '/inbox/@me/teams/-/T1:G1:19:c0ffee@thread.tacv2:1712345678901');
+    assert.equal(inboxHref({ team: 'admin', thread: KEYS.request }), '/inbox/@admin/request/-/member:12');
     // What a segment cannot hold is encoded.
-    assert.equal(inboxHref({ thread: 'request:channel:a/b c' }), '/inbox/me/request/-/channel:a%2Fb%20c');
+    assert.equal(inboxHref({ thread: 'request:channel:a/b c' }), '/inbox/@me/request/-/channel:a%2Fb%20c');
+  });
+
+  it('are your view at @me, a team\'s at @<team>, and no team is me', () => {
+    assert.deepEqual(RESERVED_TEAMS, ['me']);
+    assert.equal(readInbox('/inbox/@me').team, null);
+    assert.equal(readInbox('/inbox/@edge').team, 'edge');
+    // An @ the browser encoded is read as one.
+    assert.equal(readInbox('/inbox/%40edge/slack/-/E1:C1:1.1').team, 'edge');
+    // /inbox alone is your view; nothing else under /inbox without an @ is an inbox.
+    assert.equal(readInbox('/inbox').team, null);
+    for (const url of ['/inbox/edge', '/inbox/@', '/inbox/me', '/inbox/admin', '/inbox/cogs']) {
+      assert.equal(readInbox(url), null, url);
+    }
   });
 
   it('read back what they say, for a thread of every platform', () => {
@@ -58,22 +71,22 @@ describe('the inbox\'s addresses', () => {
         }
       }
     }
-    assert.equal(readInbox('/inbox/me/request/-/channel:a%2Fb%20c').thread, 'request:channel:a/b c');
+    assert.equal(readInbox('/inbox/@me/request/-/channel:a%2Fb%20c').thread, 'request:channel:a/b c');
     // A key of no platform it knows is the key as it is.
     assert.equal(readInbox(inboxHref({ thread: 'x' })).thread, 'x');
-    assert.equal(inboxHref({ thread: 'x' }), '/inbox/me/-/-/x');
+    assert.equal(inboxHref({ thread: 'x' }), '/inbox/@me/-/-/x');
   });
 
   it('put the filters, the search and whom you view as in the query, what is open in the fragment', () => {
     const href = inboxHref({
       team: 'edge',
       query: [['f.type', 'conversation|alert'], ['not.customer', 'globex'], ['q', 'a b+c'], ['in', 'org:acme'], ['as', '7']],
-      hash: { m: '1712345678.2', compose: '' },
+      hash: { m: '1712345678.2', at: '1712345600.1', compose: '' },
     });
-    assert.equal(href, '/inbox/team/edge?f.type=conversation|alert&not.customer=globex&q=a%20b%2Bc&in=org:acme&as=7#m=1712345678.2&compose');
+    assert.equal(href, '/inbox/@edge?f.type=conversation|alert&not.customer=globex&q=a%20b%2Bc&in=org:acme&as=7#m=1712345678.2&at=1712345600.1&compose');
     const read = readInbox(href);
     assert.deepEqual([...read.query], [['f.type', 'conversation|alert'], ['not.customer', 'globex'], ['q', 'a b+c'], ['in', 'org:acme'], ['as', '7']]);
-    assert.deepEqual([read.hash.get('m'), read.hash.has('compose'), read.hash.has('tour')], ['1712345678.2', true, false]);
+    assert.deepEqual([read.hash.get('m'), read.hash.get('at'), read.hash.has('compose'), read.hash.has('tour')], ['1712345678.2', '1712345600.1', true, false]);
     assert.equal(query({
       a: null, b: false, c: true, d: '',
     }), '?c=1&d=');
@@ -84,50 +97,50 @@ describe('the inbox\'s addresses', () => {
   it('link a thread at a message, of any origin', () => {
     assert.equal(threadHref({
       team: 'edge', thread: KEYS.slack, org: 'acme', message: '1712345678.2', origin: 'https://inbox.example',
-    }), 'https://inbox.example/inbox/team/edge/slack/acme/E1:C1:1712345678.123456#m=1712345678.2');
-    assert.equal(threadHref({ thread: KEYS.discord }), '/inbox/me/discord/-/111:222:333');
+    }), 'https://inbox.example/inbox/@edge/slack/acme/E1:C1:1712345678.123456#m=1712345678.2');
+    assert.equal(threadHref({ thread: KEYS.discord }), '/inbox/@me/discord/-/111:222:333');
   });
 
   it('read a view cut short of its thread as its platform and customer', () => {
-    assert.deepEqual(where(readInbox('/inbox/me/slack/acme')), {
+    assert.deepEqual(where(readInbox('/inbox/@me/slack/acme')), {
       team: null, platform: 'slack', org: 'acme', thread: null,
     });
-    assert.deepEqual(where(readInbox('/inbox/team/edge/teams/')), {
+    assert.deepEqual(where(readInbox('/inbox/@edge/teams/')), {
       team: 'edge', platform: 'teams', org: null, thread: null,
     });
     assert.deepEqual(where(readInbox('/inbox/')), {
       team: null, platform: null, org: null, thread: null,
     });
     // No inbox's.
-    for (const url of ['/inbox/team', '/inbox/teams/edge', '/inbox/topics', '/inbox/highlight.js', '/api/inbox']) {
+    for (const url of ['/inbox/team', '/inbox/edge', '/inbox/admin/teams/edge', '/inbox/topics', '/inbox/highlight.js', '/api/inbox']) {
       assert.equal(readInbox(url), null, url);
     }
   });
 
   it('send every address from before where it goes now, with its origin', () => {
     const cases = [
-      ['/inbox?view=personal', '/inbox/me'],
-      ['/inbox?sort=recent&team=edge', '/inbox/me'],
-      ['/inbox?team=edge&view=personal&t=x', '/inbox/me/-/-/x'],
-      ['/inbox?team=edge', '/inbox/team/edge'],
-      ['/inbox?team=edge&filters=1', '/inbox/team/edge?filters=none'],
+      ['/inbox?view=personal', '/inbox/@me'],
+      ['/inbox?sort=recent&team=edge', '/inbox/@me'],
+      ['/inbox?team=edge&view=personal&t=x', '/inbox/@me/-/-/x'],
+      ['/inbox?team=edge', '/inbox/@edge'],
+      ['/inbox?team=edge&filters=1', '/inbox/@edge?filters=none'],
       ['/inbox?team=edge&filters=1&f.type=conversation&not.platform=Teams&unread=1',
-        '/inbox/team/edge?f.type=conversation&not.platform=Teams&unread=1'],
-      ['/inbox?view=personal&filters=1&mentions=1', '/inbox/me?mentions=1'],
-      [`/inbox?team=edge&t=${encodeURIComponent(KEYS.slack)}&m=1.2`, '/inbox/team/edge/slack/-/E1:C1:1712345678.123456#m=1.2'],
-      [`/inbox?t=${encodeURIComponent(KEYS.teams)}`, '/inbox/me/teams/-/T1:G1:19:c0ffee@thread.tacv2:1712345678901'],
-      ['/inbox?thread=slack:E1:C1:1.1', '/inbox/me/slack/-/E1:C1:1.1'],
-      ['/inbox?team=edge&compose=1', '/inbox/team/edge#compose'],
-      ['/inbox?tour', '/inbox/me#tour'],
-      ['/inbox?notify=help', '/inbox/me#notify=help'],
-      ['/inbox?q=purge&in=org:acme&as=7&connected=slack', '/inbox/me?q=purge&in=org:acme&as=7&connected=slack'],
+        '/inbox/@edge?f.type=conversation&not.platform=Teams&unread=1'],
+      ['/inbox?view=personal&filters=1&mentions=1', '/inbox/@me?mentions=1'],
+      [`/inbox?team=edge&t=${encodeURIComponent(KEYS.slack)}&m=1.2`, '/inbox/@edge/slack/-/E1:C1:1712345678.123456#m=1.2'],
+      [`/inbox?t=${encodeURIComponent(KEYS.teams)}`, '/inbox/@me/teams/-/T1:G1:19:c0ffee@thread.tacv2:1712345678901'],
+      ['/inbox?thread=slack:E1:C1:1.1', '/inbox/@me/slack/-/E1:C1:1.1'],
+      ['/inbox?team=edge&compose=1', '/inbox/@edge#compose'],
+      ['/inbox?tour', '/inbox/@me#tour'],
+      ['/inbox?notify=help', '/inbox/@me#notify=help'],
+      ['/inbox?q=purge&in=org:acme&as=7&connected=slack', '/inbox/@me?q=purge&in=org:acme&as=7&connected=slack'],
     ];
     for (const [before, now] of cases) {
       assert.equal(legacyInbox(before), now, before);
       assert.equal(legacyInbox(`https://inbox.example${before}`), `https://inbox.example${now}`, before);
     }
     // An address of now, the bare one too, is not one from before.
-    for (const url of ['/inbox', '/inbox/', '/inbox/me?t=x', '/inbox/team/edge?team=x', '/inbox/teams']) {
+    for (const url of ['/inbox', '/inbox/', '/inbox/@me?t=x', '/inbox/@edge?team=x', '/inbox/admin/teams']) {
       assert.equal(legacyInbox(url), null, url);
     }
     // Read as where they go.
@@ -139,20 +152,20 @@ describe('the inbox\'s addresses', () => {
 describe('the addresses of Teams and Customers', () => {
   it('say what is picked, the section of its page and the file open there', () => {
     const cases = [
-      [{ tab: 'teams' }, '/inbox/teams'],
-      [{ tab: 'orgs' }, '/inbox/customers'],
-      [{ tab: 'teams', sel: 'edge' }, '/inbox/teams/edge'],
-      [{ tab: 'teams', sel: 'edge', section: 'manage' }, '/inbox/teams/edge/manage'],
-      [{ tab: 'orgs', sel: 'acme', section: 'agents' }, '/inbox/customers/acme/agents'],
-      [{ tab: 'teams', sel: 'edge', section: 'kb' }, '/inbox/teams/edge/kb'],
+      [{ tab: 'teams' }, '/inbox/admin/teams'],
+      [{ tab: 'orgs' }, '/inbox/admin/customers'],
+      [{ tab: 'teams', sel: 'edge' }, '/inbox/admin/teams/edge'],
+      [{ tab: 'teams', sel: 'edge', section: 'manage' }, '/inbox/admin/teams/edge/manage'],
+      [{ tab: 'orgs', sel: 'acme', section: 'agents' }, '/inbox/admin/customers/acme/agents'],
+      [{ tab: 'teams', sel: 'edge', section: 'kb' }, '/inbox/admin/teams/edge/kb'],
       [{
         tab: 'teams', sel: 'edge', section: 'kb', path: 'contacts/ada lovelace.md',
-      }, '/inbox/teams/edge/kb/contacts/ada%20lovelace.md'],
-      [{ tab: 'orgs', sel: 'review:' }, '/inbox/customers/_review'],
-      [{ tab: 'orgs', sel: 'review:duplicates' }, '/inbox/customers/_review/duplicates'],
-      [{ tab: 'orgs', sel: 'pair:acme:globex' }, '/inbox/customers/_review/duplicates/acme/globex'],
-      [{ tab: 'orgs', sel: 'partner:acme:agency' }, '/inbox/customers/_review/partners/acme/agency'],
-      [{ tab: 'teams', sel: 'group:aem-' }, '/inbox/teams/_review/suggested/aem-'],
+      }, '/inbox/admin/teams/edge/kb/contacts/ada%20lovelace.md'],
+      [{ tab: 'orgs', sel: 'review:' }, '/inbox/admin/customers/_review'],
+      [{ tab: 'orgs', sel: 'review:duplicates' }, '/inbox/admin/customers/_review/duplicates'],
+      [{ tab: 'orgs', sel: 'pair:acme:globex' }, '/inbox/admin/customers/_review/duplicates/acme/globex'],
+      [{ tab: 'orgs', sel: 'partner:acme:agency' }, '/inbox/admin/customers/_review/partners/acme/agency'],
+      [{ tab: 'teams', sel: 'group:aem-' }, '/inbox/admin/teams/_review/suggested/aem-'],
     ];
     for (const [asked, href] of cases) {
       assert.equal(adminHref(asked), href, JSON.stringify(asked));
@@ -165,60 +178,67 @@ describe('the addresses of Teams and Customers', () => {
       }, href);
     }
     // The overview has no section of its own; a file only in the knowledge base.
-    assert.equal(adminHref({ tab: 'teams', sel: 'edge', section: 'overview' }), '/inbox/teams/edge');
+    assert.equal(adminHref({ tab: 'teams', sel: 'edge', section: 'overview' }), '/inbox/admin/teams/edge');
     assert.equal(adminHref({
       tab: 'teams', sel: 'edge', section: 'mcp', path: 'a.md',
-    }), '/inbox/teams/edge/mcp');
+    }), '/inbox/admin/teams/edge/mcp');
     // A flash of the page in the query, the channel the agents open at in the fragment.
     assert.equal(adminHref({
       tab: 'teams', sel: 'edge', section: 'agents', query: { mcp_connected: '3' }, hash: { channel: 'C1' },
-    }), '/inbox/teams/edge/agents?mcp_connected=3#channel=C1');
-    assert.equal(readAdmin('/inbox/teams/edge/agents#channel=C1').hash.get('channel'), 'C1');
-    assert.equal(readAdmin('/inbox/team/edge'), null);
+    }), '/inbox/admin/teams/edge/agents?mcp_connected=3#channel=C1');
+    assert.equal(readAdmin('/inbox/admin/teams/edge/agents#channel=C1').hash.get('channel'), 'C1');
+    assert.equal(readAdmin('/inbox/@edge'), null);
+    // /inbox/admin alone is Teams, as it was.
+    assert.deepEqual(where(readAdmin('/inbox/admin')), {
+      tab: 'teams', sel: null, section: null, path: null,
+    });
+    assert.equal(readAdmin('/inbox/admin/elsewhere'), null);
   });
 
   it('open a knowledge base by its name', () => {
-    assert.equal(repoHref('kb-team-edge', { section: 'kb', path: 'a.md' }), '/inbox/teams/edge/kb/a.md');
-    assert.equal(repoHref('kb-org-acme', { section: 'mcp', query: { mcp_error: 'no' } }), '/inbox/customers/acme/mcp?mcp_error=no');
-    assert.equal(repoHref(null, { section: 'mcp', query: { mcp_global_connected: 'x' } }), '/inbox/teams?mcp_global_connected=x');
+    assert.equal(repoHref('kb-team-edge', { section: 'kb', path: 'a.md' }), '/inbox/admin/teams/edge/kb/a.md');
+    assert.equal(repoHref('kb-org-acme', { section: 'mcp', query: { mcp_error: 'no' } }), '/inbox/admin/customers/acme/mcp?mcp_error=no');
+    assert.equal(repoHref(null, { section: 'mcp', query: { mcp_global_connected: 'x' } }), '/inbox/admin/teams?mcp_global_connected=x');
   });
 
   it('send every address from before where it goes now', () => {
     const cases = [
-      ['/inbox/admin', '/inbox/teams'],
-      ['/inbox/admin?tab=teams', '/inbox/teams'],
-      ['/inbox/admin?tab=orgs', '/inbox/customers'],
-      ['/inbox/admin?tab=teams&team=edge', '/inbox/teams/edge'],
-      ['/inbox/admin?tab=teams&team=edge&view=manage', '/inbox/teams/edge/manage'],
-      ['/inbox/admin?tab=teams&team=edge&view=vendors', '/inbox/teams/edge/vendors'],
-      ['/inbox/admin?tab=orgs&org=acme&view=vendors', '/inbox/customers/acme'],
-      ['/inbox/admin?tab=teams&team=edge&view=kb&path=a/b.md', '/inbox/teams/edge/kb/a/b.md'],
-      ['/inbox/admin?tab=teams&team=edge&view=file&path=a.md', '/inbox/teams/edge/kb/a.md'],
-      ['/inbox/admin?tab=teams&team=edge&view=agents&channel=C1', '/inbox/teams/edge/agents#channel=C1'],
-      ['/inbox/admin?tab=orgs&org=pair:acme:globex', '/inbox/customers/_review/duplicates/acme/globex'],
-      ['/inbox/admin?tab=orgs&org=partner:acme:agency', '/inbox/customers/_review/partners/acme/agency'],
-      ['/inbox/admin?tab=teams&team=group:aem-', '/inbox/teams/_review/suggested/aem-'],
-      ['/inbox/admin?tab=teams&view=review', '/inbox/teams/_review'],
-      ['/inbox/admin?tab=orgs&view=duplicates', '/inbox/customers/_review/duplicates'],
-      ['/inbox/admin?tab=teams&team=_unassigned', '/inbox/teams/_review/unassigned'],
-      ['/inbox/admin?tab=orgs&org=domains:', '/inbox/customers/_review/domains'],
-      ['/inbox/admin?repo=kb-team-edge&view=mcp&mcp_connected=3', '/inbox/teams/edge/mcp?mcp_connected=3'],
-      ['/inbox/admin?view=mcp&mcp_global_connected=x', '/inbox/teams?mcp_global_connected=x'],
+      ['/inbox/admin?tab=teams', '/inbox/admin/teams'],
+      ['/inbox/admin?tab=orgs', '/inbox/admin/customers'],
+      ['/inbox/admin?tab=teams&team=edge', '/inbox/admin/teams/edge'],
+      ['/inbox/admin?tab=teams&team=edge&view=manage', '/inbox/admin/teams/edge/manage'],
+      ['/inbox/admin?tab=teams&team=edge&view=vendors', '/inbox/admin/teams/edge/vendors'],
+      ['/inbox/admin?tab=orgs&org=acme&view=vendors', '/inbox/admin/customers/acme'],
+      ['/inbox/admin?tab=teams&team=edge&view=kb&path=a/b.md', '/inbox/admin/teams/edge/kb/a/b.md'],
+      ['/inbox/admin?tab=teams&team=edge&view=file&path=a.md', '/inbox/admin/teams/edge/kb/a.md'],
+      ['/inbox/admin?tab=teams&team=edge&view=agents&channel=C1', '/inbox/admin/teams/edge/agents#channel=C1'],
+      ['/inbox/admin?tab=orgs&org=pair:acme:globex', '/inbox/admin/customers/_review/duplicates/acme/globex'],
+      ['/inbox/admin?tab=orgs&org=partner:acme:agency', '/inbox/admin/customers/_review/partners/acme/agency'],
+      ['/inbox/admin?tab=teams&team=group:aem-', '/inbox/admin/teams/_review/suggested/aem-'],
+      ['/inbox/admin?tab=teams&view=review', '/inbox/admin/teams/_review'],
+      ['/inbox/admin?tab=orgs&view=duplicates', '/inbox/admin/customers/_review/duplicates'],
+      ['/inbox/admin?tab=teams&team=_unassigned', '/inbox/admin/teams/_review/unassigned'],
+      ['/inbox/admin?tab=orgs&org=domains:', '/inbox/admin/customers/_review/domains'],
+      ['/inbox/admin?repo=kb-team-edge&view=mcp&mcp_connected=3', '/inbox/admin/teams/edge/mcp?mcp_connected=3'],
+      ['/inbox/admin?view=mcp&mcp_global_connected=x', '/inbox/admin/teams?mcp_global_connected=x'],
       // The knowledge-base editor that was: a knowledge base, or the customer on screen.
-      ['/inbox/kb', '/inbox/teams'],
-      ['/inbox/kb?repo=kb-org-acme&path=stack.md', '/inbox/customers/acme/kb/stack.md'],
-      ['/inbox/kb?org=acme&team=edge', '/inbox/customers/acme'],
-      ['/inbox/kb?github=installed', '/inbox/teams?github=installed'],
+      ['/inbox/kb', '/inbox/admin/teams'],
+      ['/inbox/kb?repo=kb-org-acme&path=stack.md', '/inbox/admin/customers/acme/kb/stack.md'],
+      ['/inbox/kb?org=acme&team=edge', '/inbox/admin/customers/acme'],
+      ['/inbox/kb?github=installed', '/inbox/admin/teams?github=installed'],
       // Requests, threads of the admin team's inbox now.
-      ['/inbox/admin?tab=requests', '/inbox/team/admin'],
-      ['/inbox/admin?tab=requests&request=42', '/inbox/team/admin/request/-/channel:42'],
-      ['/inbox/admin?tab=requests&request=member:7', '/inbox/team/admin/request/-/member:7'],
-      ['/inbox/admin?tab=requests&request=orgmerge:3', '/inbox/team/admin/request/-/merge:3'],
+      ['/inbox/admin?tab=requests', '/inbox/@admin'],
+      ['/inbox/admin?tab=requests&request=42', '/inbox/@admin/request/-/channel:42'],
+      ['/inbox/admin?tab=requests&request=member:7', '/inbox/@admin/request/-/member:7'],
+      ['/inbox/admin?tab=requests&request=orgmerge:3', '/inbox/@admin/request/-/merge:3'],
     ];
     for (const [before, now] of cases) {
       assert.equal(legacyAdmin(before), now, before);
     }
-    assert.equal(legacyAdmin('/inbox/teams/edge'), null);
+    // Addresses of now: /inbox/admin alone, and with a query of its own, too.
+    for (const url of ['/inbox/admin', '/inbox/admin?github=installed', '/inbox/admin/teams/edge', '/inbox/admin/teams?tab=orgs']) {
+      assert.equal(legacyAdmin(url), null, url);
+    }
     assert.deepEqual(where(readAdmin('/inbox/admin?tab=orgs&org=acme&view=manage')), {
       tab: 'orgs', sel: 'acme', section: 'manage', path: null,
     });
@@ -268,13 +288,15 @@ describe('the Worker\'s pages', () => {
   it('are served at every address of theirs, and nothing else under /inbox', () => {
     const pages = {
       '/inbox': 'inbox',
-      '/inbox/me': 'inbox',
-      '/inbox/me/slack/acme/E1:C1:1.1': 'inbox',
-      '/inbox/team/edge': 'inbox',
-      '/inbox/team/edge/teams/-/T1:G1:19:c@thread.tacv2:1': 'inbox',
-      '/inbox/teams': 'admin',
-      '/inbox/teams/edge/kb/a/b.md': 'admin',
-      '/inbox/customers/_review/duplicates/a/b': 'admin',
+      '/inbox/@me': 'inbox',
+      '/inbox/@me/slack/acme/E1:C1:1.1': 'inbox',
+      '/inbox/@edge': 'inbox',
+      '/inbox/@edge/teams/-/T1:G1:19:c@thread.tacv2:1': 'inbox',
+      '/inbox/admin': 'admin',
+      '/inbox/admin/teams': 'admin',
+      '/inbox/admin/customers': 'admin',
+      '/inbox/admin/teams/edge/kb/a/b.md': 'admin',
+      '/inbox/admin/customers/_review/duplicates/a/b': 'admin',
       '/inbox/topics': 'topics',
       '/inbox/topics/topic:x': 'topics',
       '/inbox/cogs': 'cogs',
@@ -282,13 +304,14 @@ describe('the Worker\'s pages', () => {
     for (const [path, page] of Object.entries(pages)) {
       assert.equal(pageOf(path), page, path);
     }
-    for (const path of ['/inbox/highlight.js', '/inbox/fmc.js', '/inbox/three.js', '/inbox/team', '/inbox/admin', '/inbox/kb', '/api/inbox', '/']) {
+    for (const path of ['/inbox/highlight.js', '/inbox/fmc.js', '/inbox/three.js', '/inbox/team', '/inbox/edge', '/inbox/@',
+      '/inbox/admin/elsewhere', '/inbox/kb', '/api/inbox', '/']) {
       assert.equal(pageOf(path), null, path);
     }
   });
 
   it('redirect an address from before to one they serve, which is none from before', () => {
-    for (const before of ['/inbox?team=edge&t=slack:E1:C1:1.1&m=2', '/inbox?view=personal', '/inbox/admin',
+    for (const before of ['/inbox?team=edge&t=slack:E1:C1:1.1&m=2', '/inbox?view=personal', '/inbox/admin?tab=teams',
       '/inbox/admin?tab=orgs&org=acme&view=kb&path=a.md', '/inbox/kb?repo=kb-team-edge', '/inbox/admin?tab=requests&request=1',
       '/inbox/topics?sel=topic:x']) {
       const now = legacy(before);
@@ -297,6 +320,7 @@ describe('the Worker\'s pages', () => {
       assert.equal(legacy(now), null, `${before} → ${now}`);
     }
     assert.equal(legacy('/inbox'), null);
+    assert.equal(legacy('/inbox/admin'), null);
   });
 });
 
@@ -304,18 +328,18 @@ describe('what real user monitoring says of an address', () => {
   it('names no team, customer, thread, file or channel', () => {
     const cases = {
       '/inbox': '/inbox',
-      '/inbox/me': '/inbox/me',
-      '/inbox/me/slack/acme/E1:C1:1.1': '/inbox/me/slack/:customer/:thread',
-      '/inbox/team/edge': '/inbox/team/:team',
-      '/inbox/team/edge/teams/acme/T1:G1:19:c@thread.tacv2:1': '/inbox/team/:team/teams/:customer/:thread',
-      '/inbox/team/edge/weird/acme': '/inbox/team/:team/:platform/:customer',
-      '/inbox/teams': '/inbox/teams',
-      '/inbox/teams/edge': '/inbox/teams/:team',
-      '/inbox/teams/edge/kb/contacts/ada.md': '/inbox/teams/:team/kb/:file',
-      '/inbox/customers/acme/manage': '/inbox/customers/:customer/manage',
-      '/inbox/customers/acme/secret-thing': '/inbox/customers/:customer/:section',
-      '/inbox/customers/_review/duplicates/acme/globex': '/inbox/customers/_review/duplicates/:entry',
-      '/inbox/teams/_review/aem-': '/inbox/teams/_review/:queue',
+      '/inbox/@me': '/inbox/@me',
+      '/inbox/@me/slack/acme/E1:C1:1.1': '/inbox/@me/slack/:customer/:thread',
+      '/inbox/@edge': '/inbox/@:team',
+      '/inbox/@edge/teams/acme/T1:G1:19:c@thread.tacv2:1': '/inbox/@:team/teams/:customer/:thread',
+      '/inbox/@edge/weird/acme': '/inbox/@:team/:platform/:customer',
+      '/inbox/admin/teams': '/inbox/admin/teams',
+      '/inbox/admin/teams/edge': '/inbox/admin/teams/:team',
+      '/inbox/admin/teams/edge/kb/contacts/ada.md': '/inbox/admin/teams/:team/kb/:file',
+      '/inbox/admin/customers/acme/manage': '/inbox/admin/customers/:customer/manage',
+      '/inbox/admin/customers/acme/secret-thing': '/inbox/admin/customers/:customer/:section',
+      '/inbox/admin/customers/_review/duplicates/acme/globex': '/inbox/admin/customers/_review/duplicates/:entry',
+      '/inbox/admin/teams/_review/aem-': '/inbox/admin/teams/_review/:queue',
       '/inbox/topics': '/inbox/topics',
       '/inbox/topics/product:tech:acme': '/inbox/topics/:node',
       '/inbox/cogs': '/inbox/cogs',

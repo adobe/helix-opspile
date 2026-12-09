@@ -112,6 +112,10 @@ describe('admin: teams and members', () => {
     ]);
     assert.deepEqual(r.body.unassigned, { channels: 1, threads: 1 });
     assert.equal((await call(e, ADA, 'POST', '/api/admin/teams', { slug: 'Bad Slug', name: 'x' })).status, 400);
+    // `me` is your own view's address, /inbox/@me (src/address.js): no team's.
+    const me = await call(e, ADA, 'POST', '/api/admin/teams', { slug: 'ME', name: 'Me' });
+    assert.equal(me.status, 400);
+    assert.match(me.body.error, /\/inbox\/@me/);
     assert.equal((await call(e, ADA, 'POST', '/api/admin/teams', { slug: 'helix', name: 'Again' })).status, 409);
     r = await call(e, ADA, 'POST', '/api/admin/teams', { slug: 'search', name: 'Search ops' });
     assert.equal(r.status, 200);

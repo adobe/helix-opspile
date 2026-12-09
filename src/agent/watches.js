@@ -87,8 +87,8 @@ export function githubRef(url) {
 }
 
 /**
- * The thread key an opspile inbox address names (`…/inbox/me/slack/acme/E1:C1:1.2`, src/address.js;
- * `…/inbox?…&t=<key>` from before), or null.
+ * The thread key an opspile inbox address names (`…/inbox/@me/slack/acme/E1:C1:1.2`,
+ * src/address.js; `…/inbox?…&t=<key>` from before), or null.
  */
 export function inboxThread(url) {
   try {

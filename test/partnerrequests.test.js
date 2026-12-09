@@ -502,8 +502,8 @@ describe('partner requests', () => {
       ['slack:E1:C1:1.2', 'm4', 'Road asks Studio for the handover'],
     ]);
     const th = await call(e, ADA, 'GET', `/api/thread?thread=${encodeURIComponent(requestKey('partner', own.request.id))}`);
-    assert.match(th.body.messages[0].body, /The agent read it in \[a thread\]\(\/inbox\/team\/helix\/slack\/-\/E1:C1:1\.1\)/);
-    assert.match(th.body.messages[0].body, /- Evidence:\n {2}- \[a thread\]\(\/inbox\/team\/helix\/slack\/-\/E1:C1:1\.1\): Hank says Studio takes over the site in November — The agent of a thread in #aem-globex/);
+    assert.match(th.body.messages[0].body, /The agent read it in \[a thread\]\(\/inbox\/@helix\/slack\/-\/E1:C1:1\.1\)/);
+    assert.match(th.body.messages[0].body, /- Evidence:\n {2}- \[a thread\]\(\/inbox\/@helix\/slack\/-\/E1:C1:1\.1\): Hank says Studio takes over the site in November — The agent of a thread in #aem-globex/);
     // Asked again, its evidence goes to the request that waits, and the answer says so.
     const again = await quiet(() => requestPartnerLink(e, t, null, {
       action: 'review', partner: 'studio', note: 'Looks uncertain', evidence: [{ why: 'Hank is not sure' }],

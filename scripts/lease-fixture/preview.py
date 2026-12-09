@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as profile:
         call(session + "/timeouts", {"implicit": 10000})
         # The thread in Platform ops' inbox (src/address.js): its platform, then the rest of its key.
         platform, _, rest = thread.partition(":")
-        call(session + "/url", {"url": origin + "/inbox/team/platform/" + platform + "/-/" + quote(rest, safe=":@")})
+        call(session + "/url", {"url": origin + "/inbox/@platform/" + platform + "/-/" + quote(rest, safe=":@")})
 
         def element(selector):
             found = call(session + "/element", {"using": "css selector", "value": selector})["value"]

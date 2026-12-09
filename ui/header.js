@@ -21,9 +21,9 @@
  * COGS (what the inbox costs) too for the admin team; and Stats, klickhaus' statistics of all threads in a new tab,
  * for whom /api/me gives it (`stats`). Each page
  * opens as it was left in this browser tab: the address of every page is kept (sessionStorage)
- * whenever it changes, so the inbox comes back with its team, filters, open thread and "view
- * as", and Teams and Customers with what was picked in them, at its section and the file open
- * there. A page may send another elsewhere: the inbox sends Customers to the customer on screen,
+ * whenever it changes, so the inbox comes back with its team, filters, open thread (where it was
+ * read, the message in focus) and "view as", Teams and Customers with what was picked in them, at
+ * its section and the file open there, and Topics with its groups open. A page may send another elsewhere: the inbox sends Customers to the customer on screen,
  * Teams to the team picked, and Stats to either (`stats`). The page you
  * are on does nothing when clicked; on a phone it opens the menu of the others.
  *
@@ -150,9 +150,11 @@ window.Header = (() => {
     const id = pageOf(url);
     if (!id) return;
     const u = new URL(url, location.origin);
-    try { sessionStorage.setItem(KEY + id, `${u.pathname}${u.search}`); } catch { /* private mode */ }
+    try { sessionStorage.setItem(KEY + id, `${u.pathname}${u.search}${u.hash}`); } catch { /* private mode */ }
   }
   const kept = (id) => { try { return sessionStorage.getItem(KEY + id); } catch { return null; } };
+  /** The address on screen, as `remember` keeps it. */
+  const onScreen = () => `${location.pathname}${location.search}${location.hash}`;
   /**
    * Where a page opens: where the page on screen sends it (`prefer`: the inbox sends Customers
    * to the customer on screen, Teams to its team), else as it was left, else where the
@@ -160,7 +162,7 @@ window.Header = (() => {
    */
   function href(id) {
     if (id === 'stats') return opts.prefer.stats?.() || stats();
-    if (pageOf(location.href) === id) return `${location.pathname}${location.search}`;
+    if (pageOf(location.href) === id) return onScreen();
     return opts.prefer[id]?.() || kept(id) || opts.fallback[id]?.() || PAGES.find((p) => p.id === id).href;
   }
 
@@ -427,7 +429,7 @@ window.Header = (() => {
     }
     if (menu?.matches(':popover-open')) menu.hidePopover();
     // The logo, on the page it opens: nothing to open.
-    if (a.getAttribute('href') === `${location.pathname}${location.search}`) { e.preventDefault(); return; }
+    if (a.getAttribute('href') === onScreen()) { e.preventDefault(); return; }
     if (opts.go) {
       e.preventDefault();
       opts.go(a.dataset.page, a.getAttribute('href'));

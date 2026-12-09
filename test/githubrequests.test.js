@@ -237,7 +237,7 @@ describe('a request to install the GitHub App', () => {
     assert.deepEqual(down.request.actions.map((a) => a.id), ['dismiss', 'ask']);
     e.DB.sqlite.exec('DELETE FROM github_apps');
     const none = await threadOf(e, demos.id);
-    assert.match(none.messages[0].body, /There is no opspile GitHub App yet: create it in \[the admin team's tools and MCP servers\]\(\/inbox\/teams\/admin\/mcp\)/);
+    assert.match(none.messages[0].body, /There is no opspile GitHub App yet: create it in \[the admin team's tools and MCP servers\]\(\/inbox\/admin\/teams\/admin\/mcp\)/);
   });
 
   it('closes itself once an installation on the account is allowed, from the thread', async () => {

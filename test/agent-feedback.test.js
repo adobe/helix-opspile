@@ -168,7 +168,7 @@ describe('agent: send_feedback', () => {
     const res = await quiet(() => agentTools(e, 'sb_1')('send_feedback', { ...GOOD, kind: 'idea', title: 'The search could be faster' }));
     assert.equal(res.error, false, res.text);
     const post = calls.find((c) => c.method === 'POST');
-    assert.match(post.body.body, /\[the thread\]\(https:\/\/opspile\.example\/inbox\/me\/slack\/-\/E1:C1:1\.1\)/);
+    assert.match(post.body.body, /\[the thread\]\(https:\/\/opspile\.example\/inbox\/@me\/slack\/-\/E1:C1:1\.1\)/);
     assert.match(post.body.body, /- From: a person on the team, through the agent's sidebar/);
     assert.equal(e.DB.rows('SELECT person FROM agent_feedback')[0].person, 2);
   });
