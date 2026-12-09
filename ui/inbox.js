@@ -3997,10 +3997,15 @@ async function loadHand(quiet = false) {
   }
   // The entries already in the inbox answer with their own `hand` too, and with fresher facts
   // than an older entry's (not on the first page, which reloads replace) holds: take those.
+  const refreshed = [];
   for (const t of threads) {
     const mine = state.data.threads.find((x) => x.thread === t.thread);
+    if (mine) refreshed.push(mine);
     if (mine) refreshEntry(mine, t);
   }
+  // A read made while the request was out (`readsSent`) is newer than the answer's unread: only
+  // activity past it stays unread, as for the entries added above.
+  keepReads(refreshed);
   // `help`: a colleague's 🛟, as the answer's own entry says it (the inbox's copy may be older).
   hand.keys = new Map(threads.map((t) => [t.thread, { ...t.hand, help: signals(t).help }]));
   hand.status = 'ok';
@@ -4032,10 +4037,17 @@ function handLine(t) {
   const no = state.as ? '' : `<button type="button" class="hno" data-handno="${esc(t.thread)}" title="Take this off your Needs a hand list">Not for me</button>`;
   return `<div class="hand"><span class="hb">${because}</span>${bits.join('')}${no}</div>`;
 }
+/**
+ * Who a mutation's answer may change the list for: the viewer, whom they view as, and the scope.
+ * Taken when it starts; the answer's local effect applies only where it still holds (the server's
+ * write stays, and the next load shows it).
+ */
+const handWho = () => `${viewerId()}|${state.as || ''}|${state.data ? scopeOf(state.data) : ''}`;
 /** Not for me: the row leaves at once, and an Undo brings it back; a refusal keeps it. */
 async function dismissHand(key) {
   const info = hand.keys.get(key);
   if (state.as || !info || hand.busy.has(key)) return;
+  const who = handWho();
   hand.busy.add(key);
   const res = await request('POST', '/api/hand/dismiss', { thread: key })
     .catch((e) => ({ ok: false, data: { error: e.message } }));
@@ -4046,11 +4058,18 @@ async function dismissHand(key) {
   }
   hand.gen += 1;
   if (hand.status === 'loading') hand.status = 'idle';
+  if (who !== handWho()) {
+    // Another viewer or scope is on screen: its list is not this row's to remove. Asked anew.
+    handStale();
+    render();
+    return;
+  }
   hand.keys.delete(key);
   render();
-  toast('Taken off your Needs a hand list.', { label: 'Undo', run: () => undoHand(key, info) }, { ms: UNDO_MS });
+  toast('Taken off your Needs a hand list.', { label: 'Undo', run: () => undoHand(key, info, who) }, { ms: UNDO_MS });
 }
-async function undoHand(key, info) {
+/** `who`: the identity of the dismissal this undoes (`handWho`); the row returns only there. */
+async function undoHand(key, info, who = handWho()) {
   // Not while a dismissal of the entry (or this undo) is out: the answer would bring back a row
   // that was taken off since.
   if (hand.busy.has(key)) return;
@@ -4064,6 +4083,11 @@ async function undoHand(key, info) {
   }
   hand.gen += 1;
   if (hand.status === 'loading') hand.status = 'idle';
+  if (who !== handWho()) {
+    handStale();
+    render();
+    return;
+  }
   hand.keys.set(key, info);
   render();
 }

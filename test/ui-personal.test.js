@@ -85,6 +85,7 @@ let page;
 let switcher;
 let bar;
 let hand;
+let reads;
 let sent;
 let toasts;
 
@@ -112,6 +113,12 @@ function load() {
   const activityOf = (t) => String(t.last_at || t.any_at || '');
   sent = [];
   toasts = [];
+  const memberLast = (m) => [m.last_at, m.any_at].filter(Boolean).sort().pop() || null;
+  reads = piece('const READ_HOLD_MS', '/**\n * A read a room announced', 'readsSent, seeRead, keepReads', {
+    state,
+    memberLast,
+    lastOf: (t) => t.last_at,
+  });
   hand = piece('// ---------------------------------------------------------------- needs a hand', '/**\n * The threads with something for you that Personal has not loaded', 'hand, handKeeps, handSort, handLine, handClass, handEmpty, handNote, dismissHand, undoHand, syncHand, loadHand', {
     state,
     esc,
@@ -139,8 +146,9 @@ function load() {
       return state.answer || { threads: [] };
     },
     scopeOf: (d) => d.scope || '~personal',
-    keepReads: () => {},
-    memberLast: (m) => [m.last_at, m.any_at].filter(Boolean).sort().pop() || null,
+    keepReads: reads.keepReads,
+    memberLast,
+    viewerId: () => ME,
     mergeProfiles: () => {},
     inPass: (f) => f(),
     smartScore: () => 0,
@@ -1236,6 +1244,94 @@ describe('Needs a hand', () => {
     assert.equal(now.hand, undefined);
     assert.equal(state.data.threads.filter((t) => t.thread === 'a1').length, 1);
     assert.equal(hand.hand.keys.get('a1').help, false);
+  });
+
+  // A hand refresh whose answer read an unread reply from 11:00 while the viewer read the thread
+  // through it (markRead: `readsSent` and seeRead; the list's own timestamp stays at 10:00).
+  describe('a read made while the hand request was out', () => {
+    const reply = '2026-11-05T11:00Z';
+    const run = async (readThrough) => {
+      state.show = 'hand';
+      state.scores = new Map();
+      state.data.people = {};
+      state.me = { id: ME };
+      const mine = state.data.threads.find((t) => t.thread === 'a1');
+      Object.assign(mine, { mentionedTeam: [], readers: [] });
+      state.answer = {
+        threads: [{
+          ...mine, last_at: reply, any_at: reply, unread: true, unreadMentions: 1, hand: info(),
+        }],
+      };
+      let release;
+      state.hold = new Promise((r) => {
+        release = r;
+      });
+      on({ a1: info() });
+      hand.hand.status = 'idle';
+      hand.syncHand();
+      // Read while the request is out.
+      reads.readsSent.set('a1', { at: readThrough, until: Date.now() + 30000 });
+      reads.seeRead(mine);
+      release();
+      state.hold = null;
+      await tick();
+      return state.data.threads.find((t) => t.thread === 'a1');
+    };
+    it('stays read when the answer\'s activity is at or before the read', async () => {
+      const now = await run(reply);
+      assert.equal(now.last_at, reply);
+      assert.equal(now.unread, false);
+      assert.equal(now.unreadMentions, 0);
+    });
+    it('is unread when activity came in beyond the read', async () => {
+      const now = await run('2026-11-05T10:30Z');
+      assert.equal(now.last_at, reply);
+      assert.equal(now.unread, true);
+    });
+  });
+
+  // docs/models/HandList.tla, FixWho: a dismissal or undo answers for the identity that sent it.
+  describe('a dismissal or undo answered after the viewer changed', () => {
+    it('does not remove the entry from the list of the person viewed as', async () => {
+      on({ a1: info(), a2: info() });
+      let done;
+      state.holdPost = new Promise((r) => {
+        done = r;
+      });
+      const dismissing = hand.dismissHand('a2');
+      // Viewing as another person: their own list, which has the entry.
+      state.as = 9;
+      hand.hand.keys = new Map([['a2', info()]]);
+      done();
+      await dismissing;
+      assert.equal(hand.hand.keys.has('a2'), true);
+      assert.equal(toasts.length, 0);
+      state.holdPost = null;
+    });
+    it('does not put the entry back into the list of the person viewed as', async () => {
+      on({ a1: info(), a2: info() });
+      await hand.dismissHand('a2');
+      let release;
+      state.holdDelete = new Promise((r) => {
+        release = r;
+      });
+      const undone = toasts[0][1].run();
+      state.as = 9;
+      hand.hand.keys = new Map();
+      release();
+      await undone;
+      assert.equal(hand.hand.keys.has('a2'), false);
+      // The server's DELETE was sent all the same.
+      assert.equal(sent.at(-1)[0], 'DELETE');
+      state.holdDelete = null;
+    });
+    it('still applies for the same identity', async () => {
+      on({ a1: info(), a2: info() });
+      await hand.dismissHand('a2');
+      assert.equal(hand.hand.keys.has('a2'), false);
+      await toasts[0][1].run();
+      assert.equal(hand.hand.keys.has('a2'), true);
+    });
   });
 
   it('asks again once the personal data is in, when a reply came for a stale scope', async () => {

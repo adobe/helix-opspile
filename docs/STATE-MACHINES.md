@@ -2004,7 +2004,10 @@ of every render), again by a minute's timer (quiet: the rows stay), and after a 
 or Try again. Every ask takes a new `gen`; an answer or a failure whose `gen` moved on is dropped,
 as is one for another scope or pick (`idle`, and the next render asks again). A dismissal or undo
 that succeeded bumps `gen` and idles a `loading` list, so an answer read before it cannot put the
-row back; the server reads `hand_dismissals` when it answers. A POST and a DELETE for one entry
+row back; the server reads `hand_dismissals` when it answers. A dismissal or undo
+takes its identity (viewer, `state.as`, scope: `handWho`) when it starts and changes the list only
+where that still holds, so a late answer never edits the list of the person viewed as; the server
+write stays and the next load shows it. A POST and a DELETE for one entry
 are not out together (`hand.busy`), or a slow undo would bring back a row dismissed since. Rows
 are drawn only while the pick is on and `state.data` is the personal view's (`handOn`), which lags
 `state.sort` after a switch until `loadInbox` ends. A failure (`failed`, or `error`) is the error

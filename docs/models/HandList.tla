@@ -29,10 +29,17 @@
                    the Undo (not while a POST for the entry is out, as a POST is not while a DELETE
                    is: `hand.busy`): DELETE out, the row removed, the answer ok (`gen` up, `idle` if
                    `loading`, `keys` has it again, render) or failed
+     SwitchWho     the viewer opens another person's view (`as=`) or returns: `hand.as` differs at
+                   the next `syncHand`, which forgets `keys` and `handStale`s (`who`: A, who may
+                   dismiss, or B, viewed as); mutations and requests already out stay out
      SwitchView    `switchView`: `state.sort` moves at once and renders; `data` follows
      DataArrives   `loadInbox` ends: `state.data` is the view's, render
      Retry         the "Try again" button: `handStale`, render
      OtherDismiss  another tab inserts a dismissal row
+   A mutation's identity (`handWho`: viewer, `state.as` and the scope) is taken when its POST or
+   DELETE starts (`pw`, `dw`; an Undo carries its dismissal's) and compared when the answer comes:
+   where it differs the list is not touched (`handStale` and a render, so the next load shows the
+   server's rows); the server write stays either way.
    Timing: a request may be answered, fail or be answered in any order, and a POST or DELETE may
    take as long as it likes; the `hidden()` test of the timer is left out (a tick may not happen).
    `loadInbox` is taken to end for the view that is on (it has no check of its own).
@@ -42,20 +49,24 @@
    is drawn while `state.data` is not Personal's (NoRowsOffScope); the empty message is drawn only
    after a load that succeeded, a failure being an error with Try again (FailureNotEmpty); a list
    that is on screen and has the data is never left `idle` (SyncedOn); `loading` always has its
-   request (LoadingHasRequest); and, with fairness, `loading` ends (LoadingEnds) and an undone entry
+   request (LoadingHasRequest); a dismissal's or undo's answer changes only the list of the
+   identity that sent it (OnlyOwnIdentity, HandListWho.cfg; HandListBrokenWho.cfg has no check);
+   and, with fairness, `loading` ends (LoadingEnds) and an undone entry
    is shown again (UndoneBack, with no failure: HandListLive.cfg).
 
    Found by it (fixed with this model): `handOn` was true over a team's `state.data` after a switch
    back to Personal (FixScope), and an Undo's slow DELETE answer put back a row dismissed again
-   since (FixBusy). Left out: `as=`, a follow changing (`handStale`, the same as Retry), rows older
-   than the inbox's pages, groups and members, the overdue test (every listed entry is overdue).
+   since (FixBusy). Left out: the loadInbox between `state.as` and its render, a follow changing
+   (`handStale`, the same as Retry), rows older than the inbox's pages, the read marks an answer's
+   entries keep (`keepReads`, local to a row), groups and members, the overdue test (every listed
+   entry is overdue).
 
    Code (compared with this model; `npm run models -- --stamp HandList` after comparing again):
      ui/inbox.js syncHand 61f7f42f
-     ui/inbox.js loadHand 5ee63da4
+     ui/inbox.js loadHand 8532acbb
      ui/inbox.js handStale ef6e04b6
-     ui/inbox.js dismissHand 38c08561
-     ui/inbox.js undoHand 19c34cea
+     ui/inbox.js dismissHand d099ed71
+     ui/inbox.js undoHand 850f624b
      ui/inbox.js handEmpty ed79bf3a
      ui/inbox.js handOn 2cdd0dac
      ui/inbox.js switchView 4d7eb88e
@@ -65,21 +76,25 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Keys,       \* the entries of the list
-          MaxSwitch, MaxTick, MaxDismiss, MaxUndo, MaxRetry, MaxFail, MaxOther,
+          MaxSwitch, MaxWho, MaxTick, MaxDismiss, MaxUndo, MaxRetry, MaxFail, MaxOther,
           FixGen,     \* loadHand drops an answer when `hand.gen` moved on
           FixIdle,    \* a dismissal or undo idles a `loading` list (`hand.status = 'idle'`)
           FixScope,   \* `handOn` is false while `state.data` is not Personal's
           FixFailed,  \* a failed quiet refresh sets `hand.failed`
-          FixBusy     \* a dismissal and an undo of one entry do not overlap (`hand.busy`)
+          FixBusy,    \* a dismissal and an undo of one entry do not overlap (`hand.busy`)
+          FixWho      \* a mutation's answer changes the list only for the identity that sent it
 
 VARIABLES view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend,
           srv, post, del, dis, undone, other, applied, badApply,
+          who, pw, dw, badWho, nWho,
           nSw, nTick, nDis, nUndo, nRetry, nFail, nOther
 vars == <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend,
           srv, post, del, dis, undone, other, applied, badApply,
+          who, pw, dw, badWho, nWho,
           nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 Scopes == {"P", "T"}
+Whos == {"A", "B"}      \* the viewer (A, who may dismiss) and the person viewed as (B)
 Status == {"idle", "loading", "ok", "error"}
 Wire == {"none", "sent", "applied"}
 
@@ -96,7 +111,7 @@ Display == IF ~HandOn THEN "off"
            ELSE IF status # "ok" THEN "looking"
            ELSE "empty"
 
-NewReq(q) == [gen |-> gen + 1, scope |-> data, quiet |-> q, read |-> FALSE, snap |-> {},
+NewReq(q) == [gen |-> gen + 1, scope |-> data, who |-> who, quiet |-> q, read |-> FALSE, snap |-> {},
               seq |-> seq + 1, epoch |-> epoch]
 
 Init == /\ view = "P" /\ data = "P" /\ keys = {} /\ status = "idle" /\ failed = FALSE
@@ -104,6 +119,8 @@ Init == /\ view = "P" /\ data = "P" /\ keys = {} /\ status = "idle" /\ failed = 
         /\ rend = TRUE          \* the first render
         /\ srv = {} /\ post = [k \in Keys |-> "none"] /\ del = [k \in Keys |-> "none"]
         /\ dis = {} /\ undone = {} /\ other = {} /\ applied = "none" /\ badApply = FALSE
+        /\ who = "A" /\ pw = [k \in Keys |-> "A"] /\ dw = [k \in Keys |-> "A"]
+        /\ badWho = FALSE /\ nWho = 0
         /\ nSw = 0 /\ nTick = 0 /\ nDis = 0 /\ nUndo = 0 /\ nRetry = 0 /\ nFail = 0 /\ nOther = 0
 
 \* syncHand, at the end of a render.
@@ -112,13 +129,13 @@ Sync ==
   /\ IF ~Live
        THEN /\ status' = IF status = "loading" THEN status ELSE "idle"
             /\ timer' = FALSE
-            /\ UNCHANGED <<gen, reqs, seq, keys>>
+            /\ UNCHANGED <<who, pw, dw, badWho, nWho, gen, reqs, seq, keys>>
        ELSE /\ timer' = TRUE
             /\ IF status = "idle"
                  THEN /\ gen' = gen + 1 /\ reqs' = reqs \cup {NewReq(FALSE)} /\ seq' = seq + 1
                       /\ keys' = {} /\ status' = "loading"        \* loadHand()
-                 ELSE UNCHANGED <<gen, reqs, seq, keys, status>>
-  /\ UNCHANGED <<view, data, failed, epoch, srv, post, del, dis, undone, other, applied, badApply,
+                 ELSE UNCHANGED <<who, pw, dw, badWho, nWho, gen, reqs, seq, keys, status>>
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, failed, epoch, srv, post, del, dis, undone, other, applied, badApply,
                  nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 \* The timer: loadHand(true), which returns where a load is under way, and does not render.
@@ -127,14 +144,14 @@ Tick ==
   /\ gen' = gen + 1 /\ reqs' = reqs \cup {NewReq(TRUE)} /\ seq' = seq + 1
   /\ status' = "loading"
   /\ nTick' = nTick + 1
-  /\ UNCHANGED <<view, data, keys, failed, timer, epoch, rend, srv, post, del, dis, undone, other,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, failed, timer, epoch, rend, srv, post, del, dis, undone, other,
                  applied, badApply, nSw, nDis, nUndo, nRetry, nFail, nOther>>
 
 \* The server reads the rows (GET /api/inbox?view=hand).
 Read(r) ==
   /\ ~rend /\ r \in reqs /\ ~r.read
-  /\ reqs' = (reqs \ {r}) \cup {[r EXCEPT !.read = TRUE, !.snap = Keys \ srv]}
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, seq, epoch, rend, srv, post, del,
+  /\ reqs' = (reqs \ {r}) \cup {[r EXCEPT !.read = TRUE, !.snap = IF r.who = "A" THEN Keys \ srv ELSE Keys]}
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, seq, epoch, rend, srv, post, del,
                  dis, undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail,
                  nOther>>
 
@@ -143,14 +160,14 @@ Deliver(r) ==
   /\ ~rend /\ r \in reqs /\ r.read
   /\ reqs' = reqs \ {r}
   /\ IF FixGen /\ r.gen # gen
-       THEN UNCHANGED <<status, keys, failed, rend, applied, badApply>>
+       THEN UNCHANGED <<who, pw, dw, badWho, nWho, status, keys, failed, rend, applied, badApply>>
        ELSE IF data # r.scope \/ ~HandOn
          THEN /\ status' = "idle" /\ rend' = TRUE
-              /\ UNCHANGED <<keys, failed, applied, badApply>>
+              /\ UNCHANGED <<who, pw, dw, badWho, nWho, keys, failed, applied, badApply>>
          ELSE /\ keys' = r.snap /\ status' = "ok" /\ failed' = FALSE /\ rend' = TRUE
               /\ applied' = "ok"
               /\ badApply' = (badApply \/ r.seq # seq \/ r.epoch # epoch)
-  /\ UNCHANGED <<view, data, gen, timer, seq, epoch, srv, post, del, dis, undone, other,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, gen, timer, seq, epoch, srv, post, del, dis, undone, other,
                  nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 \* loadHand's catch: the request failed.
@@ -159,87 +176,104 @@ FailReq(r) ==
   /\ reqs' = reqs \ {r}
   /\ nFail' = nFail + 1
   /\ IF r.gen # gen
-       THEN UNCHANGED <<status, failed, rend, applied>>
+       THEN UNCHANGED <<who, pw, dw, badWho, nWho, status, failed, rend, applied>>
        ELSE /\ status' = IF r.quiet THEN "ok" ELSE "error"
             /\ failed' = (FixFailed \/ ~r.quiet)
             /\ rend' = TRUE /\ applied' = "fail"
-  /\ UNCHANGED <<view, data, keys, gen, timer, seq, epoch, srv, post, del, dis, undone, other,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, gen, timer, seq, epoch, srv, post, del, dis, undone, other,
                  badApply, nSw, nTick, nDis, nUndo, nRetry, nOther>>
 
 \* dismissHand: the POST goes out (a row on screen, none already out for it).
 DismissStart(k) ==
-  /\ ~rend /\ nDis < MaxDismiss /\ k \in Shown /\ post[k] = "none" /\ (~FixBusy \/ del[k] = "none")
-  /\ post' = [post EXCEPT ![k] = "sent"]
+  /\ ~rend /\ nDis < MaxDismiss /\ who = "A" /\ k \in Shown /\ post[k] = "none" /\ (~FixBusy \/ del[k] = "none")
+  /\ post' = [post EXCEPT ![k] = "sent"] /\ pw' = [pw EXCEPT ![k] = who]
   /\ nDis' = nDis + 1
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, del,
+  /\ UNCHANGED <<who, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, del,
                  dis, undone, other, applied, badApply, nSw, nTick, nUndo, nRetry, nFail, nOther>>
 
 \* src/hand.js dismissHand: INSERT OR IGNORE.
 PostApply(k) ==
   /\ ~rend /\ post[k] = "sent"
   /\ srv' = srv \cup {k} /\ post' = [post EXCEPT ![k] = "applied"]
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, del, dis,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, del, dis,
                  undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 PostOk(k) ==
   /\ ~rend /\ post[k] = "applied"
   /\ post' = [post EXCEPT ![k] = "none"]
   /\ gen' = gen + 1
-  /\ status' = IF FixIdle /\ status = "loading" THEN "idle" ELSE status
-  /\ keys' = keys \ {k} /\ dis' = dis \cup {k} /\ undone' = undone \ {k}
+  /\ status' = IF (FixIdle /\ status = "loading") \/ (FixWho /\ pw[k] # who) THEN "idle" ELSE status
+  /\ IF FixWho /\ pw[k] # who
+       THEN /\ keys' = keys /\ UNCHANGED badWho  \* another identity: its list is not touched
+       ELSE /\ keys' = keys \ {k} /\ badWho' = (badWho \/ pw[k] # who)
+  /\ dis' = dis \cup {k} /\ undone' = undone \ {k}
   /\ epoch' = epoch + 1 /\ rend' = TRUE
-  /\ UNCHANGED <<view, data, failed, timer, reqs, seq, srv, del, other, applied, badApply,
-                 nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
+  /\ UNCHANGED <<who, pw, dw, nWho, view, data, failed, timer, reqs, seq, srv, del, other, applied,
+                 badApply, nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 \* The request failed or was refused: the row stays; the server may or may not have it.
 PostFail(k) ==
   /\ ~rend /\ post[k] \in {"sent", "applied"} /\ nFail < MaxFail
   /\ post' = [post EXCEPT ![k] = "none"] /\ nFail' = nFail + 1
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, del,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, del,
                  dis, undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nOther>>
 
 \* The Undo note: DELETE goes out for an entry whose dismissal was ok.
 UndoStart(k) ==
   /\ ~rend /\ nUndo < MaxUndo /\ k \in dis /\ del[k] = "none" /\ (~FixBusy \/ post[k] = "none")
   /\ del' = [del EXCEPT ![k] = "sent"] /\ dis' = dis \ {k}
+  /\ dw' = [dw EXCEPT ![k] = "A"]    \* the identity of the dismissal, which the toast carries
   /\ nUndo' = nUndo + 1
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, post,
+  /\ UNCHANGED <<who, pw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, post,
                  undone, other, applied, badApply, nSw, nTick, nDis, nRetry, nFail, nOther>>
 
 \* src/hand.js undoHand: DELETE the viewer's row.
 DelApply(k) ==
   /\ ~rend /\ del[k] = "sent"
   /\ srv' = srv \ {k} /\ del' = [del EXCEPT ![k] = "applied"]
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, post, dis,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, post, dis,
                  undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 DelOk(k) ==
   /\ ~rend /\ del[k] = "applied"
   /\ del' = [del EXCEPT ![k] = "none"]
   /\ gen' = gen + 1
-  /\ status' = IF FixIdle /\ status = "loading" THEN "idle" ELSE status
-  /\ keys' = keys \cup {k} /\ undone' = undone \cup {k}
+  /\ status' = IF (FixIdle /\ status = "loading") \/ (FixWho /\ dw[k] # who) THEN "idle" ELSE status
+  /\ IF FixWho /\ dw[k] # who
+       THEN /\ keys' = keys /\ UNCHANGED badWho
+       ELSE /\ keys' = keys \cup {k} /\ badWho' = (badWho \/ dw[k] # who)
+  /\ undone' = undone \cup {k}
   /\ epoch' = epoch + 1 /\ rend' = TRUE
-  /\ UNCHANGED <<view, data, failed, timer, reqs, seq, srv, post, dis, other, applied, badApply,
-                 nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
+  /\ UNCHANGED <<who, pw, dw, nWho, view, data, failed, timer, reqs, seq, srv, post, dis, other,
+                 applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 DelFail(k) ==
   /\ ~rend /\ del[k] \in {"sent", "applied"} /\ nFail < MaxFail
   /\ del' = [del EXCEPT ![k] = "none"] /\ nFail' = nFail + 1
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, post,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, srv, post,
                  dis, undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nOther>>
 
 \* switchView: `state.sort` at once, and a render; `state.data` is the old scope's until loadInbox ends.
 SwitchView ==
   /\ ~rend /\ nSw < MaxSwitch
   /\ view' = (IF view = "P" THEN "T" ELSE "P") /\ rend' = TRUE /\ nSw' = nSw + 1
-  /\ UNCHANGED <<data, keys, status, failed, gen, timer, reqs, seq, epoch, srv, post, del, dis,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, data, keys, status, failed, gen, timer, reqs, seq, epoch, srv, post, del, dis,
                  undone, other, applied, badApply, nTick, nDis, nUndo, nRetry, nFail, nOther>>
+
+\* The viewer opens another person's view (`as=`) or returns: `state.as` moves, and the render's
+\* syncHand sees `hand.as` differ, forgets `keys` and `handStale`s. Requests and mutations already
+\* out stay out.
+SwitchWho ==
+  /\ ~rend /\ nWho < MaxWho
+  /\ who' = (IF who = "A" THEN "B" ELSE "A") /\ nWho' = nWho + 1
+  /\ keys' = {} /\ gen' = gen + 1 /\ status' = "idle" /\ rend' = TRUE
+  /\ UNCHANGED <<pw, dw, badWho, view, data, failed, timer, reqs, seq, epoch, srv, post, del, dis,
+                 undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 DataArrives ==
   /\ ~rend /\ data # view
   /\ data' = view /\ rend' = TRUE
-  /\ UNCHANGED <<view, keys, status, failed, gen, timer, reqs, seq, epoch, srv, post, del, dis,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, keys, status, failed, gen, timer, reqs, seq, epoch, srv, post, del, dis,
                  undone, other, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail, nOther>>
 
 \* The Try again button: handStale() and a render.
@@ -247,16 +281,16 @@ Retry ==
   /\ ~rend /\ nRetry < MaxRetry /\ HandOn /\ failed
   /\ gen' = gen + 1 /\ status' = IF status # "idle" THEN "idle" ELSE status
   /\ rend' = TRUE /\ nRetry' = nRetry + 1
-  /\ UNCHANGED <<view, data, keys, failed, timer, reqs, seq, epoch, srv, post, del, dis, undone,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, failed, timer, reqs, seq, epoch, srv, post, del, dis, undone,
                  other, applied, badApply, nSw, nTick, nDis, nUndo, nFail, nOther>>
 
 OtherDismiss(k) ==
   /\ ~rend /\ nOther < MaxOther /\ k \notin srv
   /\ srv' = srv \cup {k} /\ other' = other \cup {k} /\ nOther' = nOther + 1
-  /\ UNCHANGED <<view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, post, del,
+  /\ UNCHANGED <<who, pw, dw, badWho, nWho, view, data, keys, status, failed, gen, timer, reqs, seq, epoch, rend, post, del,
                  dis, undone, applied, badApply, nSw, nTick, nDis, nUndo, nRetry, nFail>>
 
-Next == \/ Sync \/ Tick \/ SwitchView \/ DataArrives \/ Retry
+Next == \/ Sync \/ Tick \/ SwitchView \/ SwitchWho \/ DataArrives \/ Retry
         \/ \E r \in reqs : Read(r) \/ Deliver(r) \/ FailReq(r)
         \/ \E k \in Keys : DismissStart(k) \/ PostApply(k) \/ PostOk(k) \/ PostFail(k)
                            \/ UndoStart(k) \/ DelApply(k) \/ DelOk(k) \/ DelFail(k)
@@ -270,7 +304,8 @@ Spec == Init /\ [][Next]_vars
         /\ \A k \in Keys : WF_vars(PostApply(k)) /\ WF_vars(PostOk(k))
                            /\ WF_vars(DelApply(k)) /\ WF_vars(DelOk(k))
 
-TypeOK == /\ view \in Scopes /\ data \in Scopes /\ keys \subseteq Keys /\ status \in Status
+TypeOK == /\ who \in Whos /\ pw \in [Keys -> Whos] /\ dw \in [Keys -> Whos]
+          /\ badWho \in BOOLEAN /\ view \in Scopes /\ data \in Scopes /\ keys \subseteq Keys /\ status \in Status
           /\ failed \in BOOLEAN /\ timer \in BOOLEAN /\ rend \in BOOLEAN
           /\ srv \subseteq Keys /\ dis \subseteq Keys /\ undone \subseteq Keys /\ other \subseteq Keys
           /\ post \in [Keys -> Wire] /\ del \in [Keys -> Wire]
@@ -281,7 +316,10 @@ TypeOK == /\ view \in Scopes /\ data \in Scopes /\ keys \subseteq Keys /\ status
 NoStaleApply == ~badApply
 
 \* A dismissal that succeeded stays off the list until it is undone.
-NotShownDismissed == \A k \in dis : k \notin Shown
+NotShownDismissed == who = "A" => \A k \in dis : k \notin Shown
+
+\* A POST's or DELETE's answer changes the list only of the identity that sent it.
+OnlyOwnIdentity == ~badWho
 
 \* Nothing of Needs a hand is drawn over another scope's data.
 NoRowsOffScope == data # "P" => Shown = {}

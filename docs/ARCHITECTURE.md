@@ -2127,7 +2127,10 @@ brings it back where it was if it had been seen, else by score. A row has a thir
 (the names of `reasons`), the count of Adobe replies if any, 🛟 when a colleague asked for help,
 "Connect Slack/Teams to reply" with `hand.connect`, and **Not for me** (not while viewing as
 someone): `POST /api/hand/dismiss`, the row leaves, an Undo note calls `DELETE`; if the `POST`
-fails the row stays and the error is said. A failed load (the first, or a refresh) is an error with Try again, never "nothing
+fails the row stays and the error is said. The answer of a Not for me or an Undo changes the
+list only for the viewer, view-as and scope that started it (else it is dropped, and the next load
+shows the server's rows). A refresh's entries the inbox holds keep a read made while it was out
+(`keepReads`, as for added ones): only activity past that read is unread. A failed load (the first, or a refresh) is an error with Try again, never "nothing
 needs a hand": with rows shown they stay and a small error note with Try again follows the list;
 with none the error replaces the empty message, until a load succeeds. A load starts only on the
 personal view's own data (not a team's while the view changes; a reply for another scope is dropped
