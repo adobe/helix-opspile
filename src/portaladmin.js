@@ -156,11 +156,15 @@ export async function moveApps(env, me, from, into = '') {
   return moving.length;
 }
 
-/** The names of the teams and customers the channels are filed under, by slug. */
-async function names(env, channels, requests) {
+/**
+ * The names of the teams and customers the channels are filed under, by slug: an app's
+ * organizations', the requests', and the standalone portal's lobbies' with a channel.
+ */
+async function names(env, channels, requests, lobbies = []) {
   const orgs = [...new Set([
     ...channels.map((c) => c.route && c.route.org),
     ...requests.map((r) => r.mapping && r.mapping.route && r.mapping.route.org),
+    ...lobbies.map((l) => l.channel && l.channel.org),
   ].filter(Boolean))];
   const [teams, known] = await Promise.all([
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY name').all(),
@@ -186,7 +190,7 @@ async function names(env, channels, requests) {
 export async function portalOverview(env, apps = null) {
   const lobbies = apps ? [] : await listPortalRequests(env, { limit: 200 });
   if (!portalBound(env)) {
-    const { teams } = await names(env, [], []);
+    const { teams, orgs } = await names(env, [], [], lobbies);
     return json({
       portalBound: false,
       hosts: [],
@@ -196,7 +200,7 @@ export async function portalOverview(env, apps = null) {
       log: [],
       cursor: null,
       teams,
-      orgs: {},
+      orgs,
       admin: ADMIN_TEAM,
       apps,
     });
@@ -215,7 +219,7 @@ export async function portalOverview(env, apps = null) {
     channels: channels.filter((c) => ours(c.host)),
     requests: requests.filter((r) => ours(r.host)),
   };
-  const named = await names(env, theirs.channels, theirs.requests);
+  const named = await names(env, theirs.channels, theirs.requests, lobbies);
   return json({
     portalBound: true,
     hosts: (hosts.hosts || []).filter((h) => ours(h.host)),

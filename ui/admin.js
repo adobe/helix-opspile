@@ -1226,6 +1226,17 @@ function channelName(c, words) {
 const plainName = (c) => (c.source === 'teams'
   ? `${c.groupName ? `${c.groupName} › ` : ''}${c.name || c.channelId}` : `#${c.name || c.channelId}`);
 const platform = (c) => ({ teams: 'Teams', discord: 'Discord', portal: 'Portal' }[c.source] || `Slack${c.shared ? ' Connect' : ''}`);
+/**
+ * A channel's platform, as the sub line under its name says it: for the admin team, a portal
+ * channel's links to it on the Portal page (ui/portaladmin.js), an app's organization by its
+ * channel (its tenant `<channel>.embed.invalid`, src/portal/integration.js), a lobby's to the lobbies.
+ */
+function platformHtml(c) {
+  if (c.source !== 'portal' || !state.me?.admin) return esc(platform(c));
+  const app = String(c.tenant || '').endsWith('.embed.invalid');
+  const to = Address.portalAdminHref(app ? { view: 'org', id: c.channelId } : { view: 'lobbies' });
+  return `<a href="${esc(to)}" title="${app ? 'Its organization on the Portal page: its app, members and settings' : 'The standalone portal\'s lobbies on the Portal page'}">${app ? 'Portal app' : 'Portal'}</a>`;
+}
 const pct = (p) => `${Math.round((p || 0) * 100)}%`;
 /** Clef's pick for a channel, as a tag. */
 function clefTag(clef, here) {
@@ -1355,7 +1366,7 @@ function renderChannels() {
   const swappable = (c) => !isHolding(c.team) && manages(c.team) && manages(state.view.value);
   const rows = channels.map((c) => {
     if (c.left) {
-      return `<tr class="left"><td>${channelName(c)}<div class="sub">${esc(platform(c))}, <span class="mono">${esc(c.channelId)}</span></div></td>
+      return `<tr class="left"><td>${channelName(c)}<div class="sub">${platformHtml(c)}, <span class="mono">${esc(c.channelId)}</span></div></td>
         <td colspan="${triage ? 5 : 4}" class="sub">${c.left.unshared ? `Removed from this team's inbox. Still filed under ${esc(teamLabel(c.left.team))}.`
   : `Moved to ${esc(teamLabel(c.left.team))} / ${esc(orgLabel(c.left.org))}${c.left.kind !== 'channel' ? ` (${esc(c.left.kind)})` : ''}. Threads are being re-filed.`}</td></tr>`;
     }
@@ -1372,7 +1383,7 @@ function renderChannels() {
     const name = movable && !sharedHere
       ? `<button class="link chan" data-move="${esc(c.channelId)}" aria-haspopup="dialog" title="Move to another team">${channelName(c)}</button>`
       : channelName(c);
-    return `<tr><td>${name}<div class="sub">${esc(platform(c))}, <span class="mono">${esc(c.channelId)}</span></div></td>
+    return `<tr><td>${name}<div class="sub">${platformHtml(c)}, <span class="mono">${esc(c.channelId)}</span></div></td>
       <td>${other === 'org' ? esc(orgLabel(c.org)) : teamCell}${c.kind !== 'channel' ? ` <span class="tag">${esc(c.kind)}</span>` : ''}${alsoTag}</td>
       <td class="n">${c.threads}</td><td class="sub">${esc(ago(c.latest))}</td>
       ${triage ? `<td class="nw">${clefTag(c.clef)}${pick ? ` <button class="link" data-give="${esc(c.channelId)}" data-source="${esc(c.source)}" data-team="${esc(pick)}"${off(assignKey(target, c.channelId, pick))} title="Assign to ${esc(teamLabel(pick))}">→ ${esc(teamLabel(pick))}</button>` : ''}</td>` : ''}
@@ -3380,7 +3391,7 @@ function renderOrgChannels() {
   const asked = (c, team) => v.requests.some((r) => r.team === team && r.channel.channelId === c.channelId && r.channel.source === c.source);
   const movable = state.me.admin && state.teams.length > 1;
   const rows = v.channels.map((c) => {
-    const where = `<div class="sub">${esc(platform(c))}, <span class="mono">${esc(c.channelId)}</span></div>`;
+    const where = `<div class="sub">${platformHtml(c)}, <span class="mono">${esc(c.channelId)}</span></div>`;
     if (c.left) {
       return `<tr class="left"><td>${channelName(c)}${where}</td><td colspan="4" class="sub">${c.left.unshared ? `Out of ${esc(teamLabel(c.left.team))}'s inbox.`
         : `Filed under ${esc(teamLabel(c.left.team))} / ${esc(orgLabel(c.left.org))} now. Threads are being re-filed.`}</td></tr>`;
@@ -3726,7 +3737,7 @@ function showUnassigned(body) {
 function renderUnassigned(v) {
   if (v !== state.view || !$('unassignedTable')) return;
   const rows = v.channels.map((c) => {
-    const where = `<div class="sub">${esc(platform(c))}, <span class="mono">${esc(c.channelId)}</span></div>`;
+    const where = `<div class="sub">${platformHtml(c)}, <span class="mono">${esc(c.channelId)}</span></div>`;
     if (c.left) {
       const again = c.again ? ` <button class="link" data-again="${esc(c.channelId)}" title="Queue its threads' move again, should its job be lost"${off(`assign:org:${c.channelId}:${c.left.org}`)}>Re-file again</button>` : '';
       return `<tr class="left"><td>${channelName(c)}${where}</td><td colspan="4" class="sub">Filed under ${esc(orgLabel(c.left.org))}. Threads are being re-filed${c.requeued ? ', queued again' : ''}.${again}</td></tr>`;

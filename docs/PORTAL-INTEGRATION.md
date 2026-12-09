@@ -423,7 +423,12 @@ have the page too, for that app only, and the header shows it to them.
   auto-approval, instead of the team of its product. The access requests stay threads of the
   admin team's inbox too. A team merged takes its apps with it; a team deleted gives them back to
   the admin team.
-- **An organization** (a channel). Its facts and where the inbox files it, who sees its threads,
+- **An organization** (a channel), in the sidebar under its app, which opens and folds as the
+  Topics page's groups do, named for the customer the inbox files it under, its channel's name
+  after it. Its facts: the **customer** and the **team** it is
+  filed under, linked to their pages in Customers and Teams (whose channel tables link an app's
+  channel back here, and a lobby's channel to the lobbies), and the identity provider's
+  organization it signs in as. Who sees its threads,
   the name its people are told, its auto-approval, its members (**revoke** and restore them), and
   suspending or resuming the channel. A channel that was never enabled is finished by approving
   its request, which files it first; the page does not enable it.
