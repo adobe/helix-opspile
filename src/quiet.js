@@ -130,10 +130,11 @@ async function count(env, t, arm, kind, quiet, taken, now) {
 /**
  * Whether the agent of thread `t` (its target: `key`, `channelId`, `org`, `team`) takes a turn of
  * `kind` now: `assigned` (its first messages), `messages`, `idle` (the wrap-up), `wakeup`,
- * `watch`, `related` or `sidebar`. Outside the quiet experiment, always, with nothing read. In it,
- * the channel is read (one D1 read) and the turn counted. In its `quiet` arm, in a quiet channel,
- * every kind but `sidebar` is let pass; one on messages the agent has not seen (`assigned`,
- * `messages`) writes its `quiet_skips` row first and reads the channel again, which then decides:
+ * `watch`, `related`, `retitle` (src/agent/retitle.js) or `sidebar`. Outside the quiet
+ * experiment, always, with nothing read. In it, the channel is read (one D1 read) and the turn
+ * counted. In its `quiet` arm, in a quiet channel, every kind but `sidebar` is let pass; one on
+ * messages the agent has not seen (`assigned`, `messages`) writes its `quiet_skips` row first
+ * and reads the channel again, which then decides:
  * a post that woke the channel before the row was written is seen by that read, and one after it
  * finds the row (`wake`; docs/models/QuietChannel.tla). A turn on messages that is taken clears
  * the row. The arm and what the channel was are kept for `quietCost`. A read or write that fails

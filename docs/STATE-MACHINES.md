@@ -143,17 +143,35 @@ checks it, with the retries, dead jobs and the sweep.
 what was labeled already is a no-op. `sweepLabels` picks up recent threads with a person's message
 after their label. `labeled_through` means that Clef read the thread, so nothing else writes it: a
 thread whose files are missing is recorded in `dead_jobs`, and the sweep leaves it for a day.
-Its title is written with every label (`titleThread`, `src/label.js`): the model's when it names
-something the messages say (`src/grounded.js`), else the one it had while they still say what that
-names, else none, and none without asking when no message says anything of its own. A title model
-that failed writes no title: the label keeps the one it has when it is written, not the one the job
-read, which another job may have replaced. So no job writes a guess, a relabel (`POST
-/api/admin/relabel`) takes one written before away, and none comes back (docs/models/LabelTitle.tla,
-with jobs at once, forced or not). A job that read fewer messages can still write after one that
-read more, its whole label with its older `labeled_through`, title and all, which the next label or
-the sweep writes again.
+Its title is written with it, below.
 A label written before migration 0059 has no `tech` (null, not `{}`): the thread view then shows no
 technologies until the thread is labeled again (`POST /api/admin/relabel`).
+
+**Thread title.** none → titled (Clef accepted the draft) | wanted → asked → the agent's
+(`labels.title`, `title_by`, `title_wanted`, `title_asked`, migration 0135; `titleThread` and
+`setTitle` in `src/label.js`, `askForTitle` in `src/agent/stub.js`, `src/agent/retitle.js`). Every
+label of a channel thread drafts a title with the title model and asks Clef whether it fits the
+messages (`titleQuestion`, at least `TITLE_MIN`); a thread of messages that say nothing
+(`saysNothing`) gets none without asking. A draft Clef accepts is the title, and the thread wants
+none. One it rejects is no title: the title the thread had stays when Clef accepts it, and otherwise
+the thread has none and wants one (`title_wanted`, the label's time, kept by the next rejections and
+cleared by an accepted draft or the agent's title). A label that leaves it wanting one sends `{
+retitle }`, whose job asks the entry's agent (its `retitle`, set_title in the `label` tool), once
+per mark (the operation id), and marks the label asked only after the agent took it and only while
+it still wants that mark, so a job that dies before is asked again by its retry. Not when it is
+asked already, its entry has the agent's title, or there is no agent (turned off, `label` off, a
+quiet channel): then it keeps wanting one, untold, and keeps the title it had (one Clef accepts) or
+shows its first words, until a draft Clef accepts, or the next label once it has an agent. The
+agent's title (set_title, any time) holds: `title_by` is `agent`, the entry's threads want none,
+and no label job writes the title again or asks the title model, until the agent sets another. The
+label's upsert leaves the title as the row has it then where it has the agent's title, and where
+the job writes none (the title model or Clef failed, or the agent's title was read), not the one
+the job read, which another job or the agent may have replaced: so no job writes over the agent's
+title, a guess written before goes with the next label whose model answered, and none comes back
+(docs/models/LabelTitle.tla, with label and retitle jobs at once, delivered again and failing, and
+the agent turned on meanwhile). A job that read fewer messages can still write after one that read
+more, its whole label with its older `labeled_through`, which the next label or the sweep writes
+again.
 
 **What a thread shows, by index.** `thread_tech` (migration 0072, `src/follows.js`) is derived from
 `labels.tech`: one row per technology, written in the same `db.batch` as the label (all of the
@@ -824,9 +842,9 @@ backfill in any order are the same rows, and there is no model.
 
 **Agent action rows.** none → recorded (`agent_actions`, migration 0132, `src/agentactions.js`). A
 tool records a row once its action took effect, by the agent's name: kb_write and draw_stack once
-their commit was pushed (one that changed nothing, or was refused, records none), resolve_thread
-and label_thread once the label is stored, ask_teammate, sidebar_followup, the wake-ups and
-request_membership once they are. A row that could not be written is lost, not tried again, and
+their commit was pushed (one that changed nothing, or was refused, records none), resolve_thread,
+label_thread and set_title once the label is stored, ask_teammate, sidebar_followup, the wake-ups
+and request_membership once they are. A row that could not be written is lost, not tried again, and
 fails nothing: what the action changed stays the record, and the rows only count, for the COGS
 dashboard, what the experiments' arms did. Nothing reads one to decide, so there is no model.
 

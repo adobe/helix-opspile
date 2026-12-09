@@ -23,7 +23,7 @@ import { resolveTech, techMoves } from './catalog.js';
 import { questionKeys } from './techid.js';
 import { areaNames, areasFor } from './areas.js';
 import { LANGUAGE_QUESTION, languageOf } from './translate.js';
-import { grounded, saysNothing } from './grounded.js';
+import { fold } from './mention-match.js';
 
 /**
  * Thread labels (Clef, a decision model) and facts (the teams' extraction rules, plus Clairic,
@@ -35,7 +35,8 @@ import { grounded, saysNothing } from './grounded.js';
 export const CLEF = '@cf/cloudflare/clef';
 export const CLAIRIC = '@cf/cloudflare/clairic';
 export const TITLER = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
-const MAX_TITLE = 90;
+/** How long a title is at most, in characters. */
+export const MAX_TITLE = 90;
 
 /** At or above this, a thread shows a technology (thread_tech); a rule's detection is 1. */
 export const TECH_MIN = 0.8;
@@ -641,27 +642,112 @@ export async function writeTitle(env, state, alert, thread) {
   return isTitle(title) ? title.slice(0, MAX_TITLE) : null;
 }
 
+const WORD = /[\p{L}\p{N}]+/gu;
 /**
- * A thread's title, from what its messages say (src/grounded.js). The model reads the messages
- * that say something of their own (`saysNothing` leaves out a mention and a caret, thanks, an
- * emoji), and is not asked when none does. Its answer is the title when it names something they
- * say (`grounded`); with nothing to go on, the model guesses a support topic. Otherwise the title
- * the thread had (`was`) stays while they still say what it names, and the thread has none, so
- * the inbox shows its first words. The model failing throws, as in `writeTitle`.
+ * The words that alone name nothing: greetings, thanks and acknowledgements, pings and pointers
+ * ("bump", "see above", "any update?"), and the little words between them.
  */
-export async function titleThread(env, thread, messages, {
-  alert = false, reactions = new Map(), was = null,
-} = {}) {
-  const said = messages.filter((m) => !m.deletedAt && !saysNothing(m.body));
-  if (!said.length) {
-    return null;
+const NOTHING = new Set(`hi hello hey hiya good morning welcome thanks thank thx ty ok okay k
+  yes yep yeah no nope sure done great cool nice perfect awesome lgtm bump ping up same see
+  above below fyi pls please cc again any update updates i you we it is the a an and or to for
+  of on in so do will can be all everyone team folks guys this that here there me us too`
+  .split(/\s+/));
+/** A mention: `@` and a name, its next words while they are capitalized (`@Lind, Ada`). */
+const MENTION = /@[\p{L}\p{N}][\p{L}\p{N}'’._-]*(?:,?[ \t]+\p{Lu}[\p{L}\p{N}'’._-]*){0,3}/gu;
+
+/**
+ * Whether a message says nothing of its own: no word is left once its mentions, emoji, pictures
+ * (whose words, a file name, the models cannot see) and `+1` are taken out, but those that alone
+ * name nothing (NOTHING). "@Ada ^", "+1", ":eyes:", "Thanks @Bo!", "bump", "?" and a picture alone
+ * say nothing; "@Ada can you check the purge" and a link do. A thread of none but such messages
+ * gets no title (`titleThread`), and a group whose first thread is one shows a member's
+ * (src/api.js `fold`).
+ */
+export function saysNothing(body) {
+  const text = String(body || '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/^\s*Attachments:\s*$/gm, ' ')
+    .replace(/:[a-z0-9_+'-]+:/gi, ' ')
+    .replace(MENTION, ' ')
+    .replace(/(^|\s)[+-]1(?=\s|$)/g, ' ');
+  return (fold(text).match(WORD) || []).every((w) => NOTHING.has(w));
+}
+
+/**
+ * At or above this, Clef accepts a title (`titleQuestion`). Measured on 470 production threads
+ * with their messages and the titles the title model had written for them: those that named a
+ * topic no message did (a guessed support topic, the example of its instructions copied) got a
+ * median of 0.04, and every one of the 51 copies of the example less than 0.42; of 289 titles that
+ * share words with their messages, 14 got less than 0.5, about half of them rightly (a product or
+ * problem the messages do not name). Asked instead whether the title is an acceptable one, naming
+ * what the messages are about and nothing else, Clef rejected more than twice as many of those
+ * at the same rate of guesses let through.
+ */
+export const TITLE_MIN = 0.5;
+
+/** Clef's question whether `title` fits the thread: asked on its own, one title per call. */
+export const titleQuestion = (title) => ({
+  title: {
+    type: 'noul',
+    instructions: `Do the messages of this thread mention what the title "${String(title)
+      .replace(/"/g, "'")}" names?`,
+  },
+});
+
+/** How sure Clef is that `title` fits the thread of `state` (`titleQuestion`); throws without. */
+async function fits(env, state, title) {
+  const { answers } = await askClef(env, state, titleQuestion(title));
+  const p = answers && answers.title && answers.title.noul;
+  if (typeof p !== 'number') {
+    throw new Error('Clef gave no answer about the title');
   }
-  const title = await writeTitle(env, stateOf(thread, said, reactions), alert, thread);
-  if (title && !grounded(title, said)) {
+  return p;
+}
+
+/**
+ * A channel thread's title (docs/STATE-MACHINES.md, "Thread title"): `{ title, wanted }`. None,
+ * without asking, when no message says anything of its own (`saysNothing`). Else the title model
+ * drafts one from `state` (`writeTitle`), and Clef is asked whether it fits (`titleQuestion`,
+ * TITLE_MIN): with nothing to go on, the title model names a plausible support topic. A draft
+ * Clef rejects is no title: the title the thread had (`was`) stays when Clef accepts it, and
+ * otherwise the thread has none and wants one (`wanted`), which its agent is asked for
+ * (src/agent/stub.js `askForTitle`). A draft of none (the model found nothing to name) wants
+ * nothing. The title model or Clef failing throws: the label keeps the title it has.
+ */
+export async function titleThread(env, thread, messages, { state, was = null }) {
+  if (messages.every((m) => m.deletedAt || saysNothing(m.body))) {
+    return { title: null, wanted: false };
+  }
+  const draft = await writeTitle(env, state, false, thread);
+  if (draft) {
+    const p = await fits(env, state, draft);
+    if (p >= TITLE_MIN) {
+      return { title: draft, wanted: false };
+    }
     // Counted in the log as the other answers that are no title (`titleBy`).
-    console.log(JSON.stringify({ route: 'title', thread: thread?.thread, dropped: 'ungrounded' }));
+    console.log(JSON.stringify({
+      route: 'title', thread: thread && thread.thread, dropped: 'unfit', p: Math.round(p * 1000) / 1000,
+    }));
   }
-  return [title, was].find((t) => t && grounded(t, said)) || null;
+  const kept = was && was !== draft && await fits(env, state, was) >= TITLE_MIN ? was : null;
+  return { title: kept, wanted: Boolean(draft) && !kept };
+}
+
+/**
+ * set_title (src/agent/tools.js): the thread's agent gives entry `key` (its first thread, whose
+ * title the inbox shows) the title `title`, which holds (`title_by`): no label job writes it again
+ * (`labelThread`). The entry's threads (`keys`) want a title no more. False when `key` has no label
+ * yet.
+ */
+export async function setTitle(db, key, keys, title) {
+  const others = JSON.stringify([...new Set(keys || [])].filter((k) => k !== key));
+  const [set] = await db.batch([
+    db.prepare(`UPDATE labels SET title = ?, title_by = 'agent', title_wanted = NULL,
+      title_asked = NULL WHERE thread = ?`).bind(title, key),
+    db.prepare(`UPDATE labels SET title_wanted = NULL, title_asked = NULL
+      WHERE thread IN (SELECT value FROM json_each(?))`).bind(others),
+  ]);
+  return Boolean(set && set.meta && set.meta.changes);
 }
 
 /**
@@ -732,7 +818,7 @@ async function labelAlert(env, thread, now) {
   }
   const found = await extract(env, await rulesFor(env, anchor.team), anchor, messages);
   await replaceFacts(env.DB, anchorKey, 'rule', found.facts);
-  const title = await titleThread(env, anchor, messages, { alert: true });
+  const title = await writeTitle(env, stateOf(anchor, messages), true, anchor);
   await env.DB.prepare(`INSERT INTO labels (thread, kind, kind_p, labeled_through, model, labeled_at, title)
     VALUES (?, 'alert', 1, ?, ?, ?, ?)
     ON CONFLICT (thread) DO UPDATE SET title = excluded.title, labeled_at = excluded.labeled_at`)
@@ -791,8 +877,8 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   // Labeled through the latest message or reaction: a reaction is news for the models too.
   const rx = await threadReactions(env, key);
   const through = rx.latest && rx.latest > thread.any_at ? rx.latest : thread.any_at;
-  const done = await env.DB.prepare('SELECT labeled_through, title FROM labels WHERE thread = ?')
-    .bind(key).first();
+  const done = await env.DB.prepare(`SELECT labeled_through, title, title_by FROM labels
+    WHERE thread = ?`).bind(key).first();
   // `force`: asked again though nothing changed (`POST /api/admin/relabel`: new questions, a
   // new catalog).
   if (done && done.labeled_through === through && !force) {
@@ -833,11 +919,13 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     env.AI.run(CLAIRIC, {
       model: 'clairic', state, fields: FIELDS, reference_date: now.toISOString().slice(0, 10),
     }),
-    // The title it had stays only while the messages say what it names (`titleThread`); a title
-    // model that failed writes none (`kept`), so the label keeps the one it has when it is
-    // written, not the one it had when it was read (docs/models/LabelTitle.tla).
-    titleThread(env, labeled, messages, { reactions: rx.by, was: (done && done.title) || null })
-      .catch(() => undefined),
+    // Drafted and checked by Clef (`titleThread`). A title the agent set holds, and the title
+    // model or Clef failing leaves the title as it is: neither writes one (`keep`), so the label
+    // keeps the one it has when it is written, not the one it had when it was read
+    // (docs/models/LabelTitle.tla).
+    done && done.title_by === 'agent' ? { keep: true }
+      : titleThread(env, labeled, messages, { state, was: (done && done.title) || null })
+        .catch(() => ({ keep: true })),
   ]);
   const a = clef.answers || {};
   const choice = (q) => {
@@ -872,15 +960,18 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   ]);
   const label = env.DB.prepare(`INSERT INTO labels (thread, next_actor, next_actor_p, kind, kind_p,
       urgency, resolved_p, labeled_through, model, labeled_at, title, topics, tech, about,
-      language, language_p)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      language, language_p, title_wanted)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ?18 THEN ?10 END)
     ON CONFLICT (thread) DO UPDATE SET next_actor = excluded.next_actor,
       next_actor_p = excluded.next_actor_p, kind = excluded.kind, kind_p = excluded.kind_p,
       urgency = excluded.urgency, resolved_p = excluded.resolved_p, topics = excluded.topics,
       tech = excluded.tech, about = excluded.about, language = excluded.language,
       language_p = excluded.language_p, labeled_through = excluded.labeled_through, model = excluded.model,
       labeled_at = excluded.labeled_at,
-      title = CASE WHEN ?17 THEN labels.title ELSE excluded.title END`)
+      title = CASE WHEN labels.title_by = 'agent' OR ?17 THEN labels.title ELSE excluded.title END,
+      title_wanted = CASE WHEN labels.title_by = 'agent' OR ?17 THEN labels.title_wanted
+        WHEN ?18 THEN COALESCE(labels.title_wanted, excluded.title_wanted) END,
+      title_asked = CASE WHEN labels.title_by = 'agent' OR ?17 OR ?18 THEN labels.title_asked END`)
     .bind(
       key,
       nextActor,
@@ -892,13 +983,14 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       through,
       `${clef.model || 'clef'}+${clairic.model || 'clairic'}`,
       now.toISOString(),
-      title ?? null,
+      title.keep ? null : title.title,
       topics ? JSON.stringify(topics) : null,
       JSON.stringify(shown),
       about ? JSON.stringify(about) : null,
       language.language,
       language.p,
-      title === undefined ? 1 : 0,
+      title.keep ? 1 : 0,
+      title.wanted ? 1 : 0,
     );
   // The label and what the thread shows by index (`thread_tech`) at once.
   await env.DB.batch([label, ...threadTechStatements(env.DB, key, shown, about || {}),
@@ -916,7 +1008,9 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     topics: topics ? Object.keys(topics) : [],
     language: language.language,
     facts: loose.length,
-    title: Boolean(title),
+    title: Boolean(title.title),
+    // Wants a title: its agent is asked for one (src/agent/stub.js askForTitle).
+    ...(title.wanted ? { retitle: true } : {}),
     // From the history import (src/history.js): nobody is told (src/normalizer.js).
     ...(Number(thread.imported) ? { imported: true } : {}),
     // What it shows, when that changed: the inboxes that follow a technology it gained or lost

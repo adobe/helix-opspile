@@ -50,6 +50,7 @@ import {
 import { setWakeup, wakeupDue } from './wakeups.js';
 import { removeWatch, setWatch, watchUpdate } from './watches.js';
 import { relatedUpdate } from './related.js';
+import { retitle } from './retitle.js';
 import { armCompact, compactIdle } from './idlecompact.js';
 import {
   COMPUTER_CWD, computerEnv, ensureCwd, KERNEL_OUTPUT_DIR, readComputerFile,
@@ -101,7 +102,8 @@ import { individualOf } from '../individual.js';
  * It is told about new messages (`deliver`, poked by the NORMALIZE queue), about a day
  * without any (`idle`, a schedule), about knowledge staff share (`seed`, in a session of its own
  * when staff chose the knowledge base: src/agent/seed.js), about a draft of its that a person
- * discarded (`discarded`), about how a command it asked a person to run ended (`runBash`,
+ * discarded (`discarded`), about a thread that wants a title (`retitle`, src/agent/retitle.js),
+ * about how a command it asked a person to run ended (`runBash`,
  * `denyBash` and their schedules: src/agent/bashrequest.js), and a script it asked a person to
  * run as themselves (`runScript`, src/agent/scriptrequest.js), and what a person on the team says
  * to it in the inbox's sidebar (`sidebar`, src/agent/sidebar.js), which it answers there, and
@@ -913,6 +915,12 @@ export class ThreadAgent extends Agent {
   async relatedUpdate(change) {
     this.meterModel();
     return relatedUpdate(this, change);
+  }
+
+  /** Its thread wants a title Clef accepts: set_title (src/agent/retitle.js). */
+  async retitle(note) {
+    this.meterModel();
+    return retitle(this, note);
   }
 
   /** A turn ended: compact after an idle hour (idlecompact.js). */

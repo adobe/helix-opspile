@@ -14,8 +14,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   askClef, clairicFacts, FIELDS, MAX_QUESTIONS, TOPIC_MIN, TOPICS,
-  garbled, isTitle, mangled, namedIn, QUESTIONS, questionsFor, stateOf, titleThread, topicList,
-  topicsOf, VENDOR_QUESTIONS, writeTitle,
+  garbled, isTitle, mangled, namedIn, QUESTIONS, questionsFor, saysNothing, stateOf, TITLE_MIN,
+  TITLER, titleQuestion, titleThread, topicList, topicsOf, VENDOR_QUESTIONS, writeTitle,
 } from '../src/label.js';
 import { quiet } from './fakes.js';
 
@@ -172,73 +172,104 @@ describe('thread titles', () => {
   });
 });
 
-describe('a thread\'s title, from what its messages say', () => {
+describe('a message that says nothing of its own', () => {
+  it('is a mention and a caret, thanks, an emoji, a ping or a picture', () => {
+    for (const body of ['@Bo Berg ^', '@Lind, Ada ^^^', '+1', ':eyes:', '👍', 'Thanks @Bo Berg!',
+      'thank you!', 'bump', '?', 'any update?', 'Hi @Ada Lind :wave:', 'ok', 'done', 'same here',
+      'cc @Ada Lind @Bo Berg', '', 'Attachments:\n![screenshot.png](https://files.acme.example/screenshot.png)']) {
+      assert.equal(saysNothing(body), true, body);
+    }
+  });
+
+  it('is not a question, an answer, a link or a file', () => {
+    for (const body of ['@Ada Lind can you check the purge?', '@Bo Berg ^ the 404 is back',
+      'Thanks, I can see the channel now.', 'https://www.acme.example/products',
+      'Attachments:\n[error-log.txt](https://files.acme.example/error-log.txt)',
+      'Danke, jetzt klappt es', 'Wednesday 3pm works for us']) {
+      assert.equal(saysNothing(body), false, body);
+    }
+  });
+});
+
+describe('a thread\'s title, drafted and checked by Clef', () => {
   const thread = {
-    source: 'slack', channel_name: 'acme-web', org: 'acme', root_at: '2026-10-21T10:00:00Z',
+    thread: 'slack:E1:C1:1.1', source: 'slack', channel_name: 'acme-web', org: 'acme', root_at: '2026-10-21T10:00:00Z',
   };
   const by = (name, staff = false) => ({ kind: 'person', name, staff });
   const message = (id, body, author) => ({
     id, at: `2026-10-21T10:0${id}:00Z`, body, author,
   });
-  const asking = (answers) => {
-    const read = [];
+  const caret = message('1', '@Bo Berg ^', by('Ada Lind', true));
+  const said = [caret, message('2', 'Thanks @Ada Lind, I can see the channel now.', by('Bo Berg')),
+    message('3', '@Bo Berg thanks for the call today, here are the notes on the launch checklist.', by('Ada Lind', true))];
+  // The title model answers `drafts`, Clef the title it is asked about from `fit`.
+  const models = (drafts, fit) => {
+    const asked = { titles: 0, clef: [] };
     return {
-      read,
+      asked,
       AI: {
-        run: async (model, { messages }) => {
-          read.push(messages[1].content);
-          return { response: answers.shift() };
+        run: async (model, input) => {
+          if (model === TITLER) {
+            asked.titles += 1;
+            return { response: drafts.shift() };
+          }
+          const { instructions } = input.questions.title;
+          asked.clef.push(instructions);
+          const title = /the title "([^"]*)"/.exec(instructions)[1];
+          return { model: 'clef', answers: { title: { type: 'noul', noul: fit[title] ?? 0.9 } } };
         },
       },
     };
   };
+  const state = stateOf(thread, said);
 
-  it('asks nothing of a thread whose messages say nothing, and has no title', async () => {
-    const env = asking(['Webhook retries hit rate limit']);
-    const messages = [
-      message('1', '@Bo Berg ^', by('Ada Lind', true)),
-      message('2', ':eyes:', by('Bo Berg')),
-      { ...message('3', 'the purge fails', by('Bo Berg')), deletedAt: '2026-10-21T10:03:00Z' },
-    ];
-    assert.equal(await titleThread(env, thread, messages, { was: 'Webhook retries hit rate limit' }), null);
-    assert.deepEqual(env.read, []);
+  it('asks nothing of a thread whose messages say nothing, and has none', async () => {
+    const env = models(['Webhook retries hit rate limit'], {});
+    const nothing = [caret, message('2', ':eyes:', by('Bo Berg')),
+      { ...message('3', 'the purge fails', by('Bo Berg')), deletedAt: '2026-10-21T10:04:00Z' }];
+    assert.deepEqual(await titleThread(env, thread, nothing, { state, was: 'Webhook retries hit rate limit' }), {
+      title: null, wanted: false,
+    });
+    assert.deepEqual([env.asked.titles, env.asked.clef.length], [0, 0]);
   });
 
-  it('titles from the messages after a first one that says nothing', async () => {
-    const messages = [
-      message('1', '@Bo Berg ^', by('Ada Lind', true)),
-      message('2', 'The 404 on /fr/ pages is back since the deploy.', by('Bo Berg')),
-    ];
-    let env = asking(['404 on /fr/ pages after deploy']);
-    assert.equal(await titleThread(env, thread, messages), '404 on /fr/ pages after deploy');
-    assert.doesNotMatch(env.read[0], /\^/);
-    // A topic they do not name is no title, and neither is the title from before that does not.
-    env = asking(['Webhook retries hit rate limit']);
-    assert.equal(await quiet(() => titleThread(env, thread, messages, { was: 'Sidekick login fails' })), null);
-    env = asking(['Webhook retries hit rate limit']);
-    assert.equal(await quiet(() => titleThread(env, thread, messages, { was: 'French pages return 404' })), 'French pages return 404');
+  it('keeps a draft Clef accepts, asked on its own', async () => {
+    const env = models(['Launch checklist notes after call'], { 'Launch checklist notes after call': 0.93 });
+    assert.deepEqual(await titleThread(env, thread, said, { state }), {
+      title: 'Launch checklist notes after call', wanted: false,
+    });
+    assert.equal(env.asked.clef.length, 1);
+    assert.equal(env.asked.clef[0], titleQuestion('Launch checklist notes after call').title.instructions);
+    assert.match(env.asked.clef[0], /^Do the messages of this thread mention what the title "[^"]+" names\?$/);
+    assert.ok(TITLE_MIN > 0 && TITLE_MIN < 1);
   });
 
-  it('titles an alert from the alert, and never with a failure it does not name', async () => {
-    const alert = [{
-      id: '1',
-      at: '2026-10-21T10:00:00Z',
-      body: ':rotating_light: [PROD] Checkout failed\nPath: /orders/preview\nStatus: 422',
-      author: { kind: 'bot', name: 'Monitor' },
-    }];
-    let env = asking(['Order preview returns 422']);
-    assert.equal(await titleThread(env, thread, alert, { alert: true }), 'Order preview returns 422');
-    env = asking(['Webhook retries hit rate limit']);
-    assert.equal(await quiet(() => titleThread(env, thread, alert, { alert: true })), null);
-    // The model failing is the job's to retry.
-    env = {
+  it('rejects an invented topic: the thread keeps a title Clef accepts, or has none and wants one', async () => {
+    const invented = 'Webhook retries hit rate limit';
+    const none = { title: null, wanted: true };
+    let env = models([invented], { [invented]: 0.04 });
+    assert.deepEqual(await quiet(() => titleThread(env, thread, said, { state })), none);
+    // The title it had, while Clef accepts it: nothing is wanted.
+    env = models([invented], { [invented]: 0.04, 'Channel access and launch notes': 0.88 });
+    assert.deepEqual(await quiet(() => titleThread(env, thread, said, { state, was: 'Channel access and launch notes' })), {
+      title: 'Channel access and launch notes', wanted: false,
+    });
+    // One it rejects too is none: an old guess goes.
+    env = models([invented], { [invented]: 0.04, 'Sidekick login fails after SSO change': 0.02 });
+    assert.deepEqual(await quiet(() => titleThread(env, thread, said, { state, was: 'Sidekick login fails after SSO change' })), none);
+    // The title model found nothing to name: none, and nothing wanted.
+    env = models(['None'], {});
+    assert.deepEqual(await titleThread(env, thread, said, { state }), { ...none, wanted: false });
+    assert.equal(env.asked.clef.length, 0);
+  });
+
+  it('fails when Clef gives no answer, so that the label keeps its title', async () => {
+    const env = {
       AI: {
-        run: async () => {
-          throw new Error('3040: capacity');
-        },
+        run: async (model) => (model === TITLER ? { response: 'Launch checklist notes' } : { model: 'clef', answers: {} }),
       },
     };
-    await assert.rejects(titleThread(env, thread, alert, { alert: true }), /capacity/);
+    await assert.rejects(titleThread(env, thread, said, { state }), /no answer/);
   });
 });
 

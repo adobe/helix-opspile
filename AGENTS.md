@@ -197,12 +197,12 @@ code and docs, is the decision model that labels threads and channels.
   `src/discordmd.js` build mdast, and `src/mdast.js` writes it. A platform's quirk goes into its
   module's tree; what every platform needs (spacing around bold, link form) into `src/mdast.js`.
 
-- **A thread's title names only what its messages say** (`titleThread` in src/label.js,
-  src/grounded.js): messages that say nothing of their own (`saysNothing`: a mention and a caret,
-  thanks, an emoji) are not read for it, and a title that shares no word with the messages
-  (`grounded`) is none. Title a thread through `titleThread`, never `writeTitle` alone, and keep
-  the example in the model's instructions one that no thread is about: it copied the one it had
-  into titles.
+- **A channel thread's title is drafted, then checked by Clef** (`titleThread` in src/label.js;
+  docs/STATE-MACHINES.md, "Thread title"): a draft Clef rejects is no title, and the thread's agent
+  is asked for one (`set_title`), whose title then holds. A thread whose messages say nothing of
+  their own (`saysNothing`) is not titled. Title a channel thread through `titleThread`, never
+  `writeTitle` alone, and keep the example in the title model's instructions one that no thread is
+  about: it copied the one it had into titles.
 
 - **The search box's suggestions ask neither the Worker nor D1 as you type** (src/searchnames.js,
   ui/searchnames.js; docs/ARCHITECTURE.md, "Search names"): every customer, channel and person is

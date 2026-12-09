@@ -31,7 +31,9 @@ import {
 import {
   findExperts, listTopics, MAX_SUGGESTED, suggestExpert, topicExperts, topicPeople,
 } from '../experts.js';
-import { QUESTIONS, TECH_MIN, threadMessages } from '../label.js';
+import {
+  garbled, isTitle, MAX_TITLE as TITLE_MAX, QUESTIONS, setTitle, TECH_MIN, threadMessages,
+} from '../label.js';
 import { entryMessages, formatMessage, screen } from './deliver.js';
 import { MAX_IMAGE_BYTES, readThreadFile } from './files.js';
 import { MAX_RAW, readRawMessage } from './rawmessage.js';
@@ -1903,7 +1905,8 @@ const LABELING = () => `The team turned on label_thread for this channel: you ma
 - \`urgency\`, which holds until a person posts again:${QUESTIONS.urgency.criteria.map((c, i) => `\n  - ${URGENCY_NAMES[i]}: ${c.replace(/^[^:]*:\s*/, '')}`).join('')}
 - \`waiting_on\`, who has to act next, which holds until a person posts again:${criteria('next_actor')}
 - Once a person posts, Clef reads the thread anew; label it again then only if Clef still has it wrong. Look at the labels when the thread changes what it is about or how urgent it is, not every turn.
-- Mention a label in your note only when it says something the team should know.`;
+- Mention a label in your note only when it says something the team should know.
+- set_title gives your thread its title in the inbox, which the team scans, searches and routes by: at most eight words naming the specific feature, error, page, task or question its messages are about, in their terms, never a topic they do not name. Leave out what the inbox shows next to it: the customer, the channel, the platform, Adobe and Edge Delivery Services. Set it when you are asked to, and again when the thread comes to be about something else; it holds until you do.`;
 
 /** A thread's labels as the agent reads them: Clef's, and its own that hold. */
 async function labelsText(env, keys) {
@@ -2687,6 +2690,32 @@ export function agentToolsExtension(ctx, tools) {
         }));
         await recordActionOf(ctx, 'label');
         return text(`Labeled in the inbox.\n${await labelsText(env, keys)}`);
+      },
+    }));
+    list.push(defineTool({
+      name: 'set_title',
+      description: 'Give your thread its title in the inbox: at most eight words naming what its messages are about, without the customer, the channel, the platform or Edge Delivery Services. It holds until you set another; nothing is posted in the channel.',
+      parameters: Type.Object({
+        title: Type.String({ minLength: 1, maxLength: TITLE_MAX, description: 'The title, in the messages\' own terms' }),
+      }),
+      executionMode: 'sequential',
+      async execute(args) {
+        const t = await ctx.target();
+        if (!(await toolsFor(env, t)).includes('label')) {
+          return fail('set_title is not available in this channel (any more).');
+        }
+        const title = String(args.title || '').replace(/\s+/g, ' ').replace(/^["'`]+|["'`.]+$/g, '').trim();
+        if (!title || title.length > TITLE_MAX || title.split(' ').length > 12 || !isTitle(title)
+          || garbled(title)) {
+          return fail(`Not a title: give one of at most eight words, and ${TITLE_MAX} characters. Nothing was changed.`);
+        }
+        if (!t.key || !await setTitle(env.DB, t.key, keysOf(t), title)) {
+          return fail('This thread is not labeled yet: nothing was changed. Try again after its next message.');
+        }
+        await announceLabel(env, t.key);
+        console.log(JSON.stringify({ route: 'agent', action: 'title', team: t.team }));
+        await recordActionOf(ctx, 'title');
+        return text(`The thread's title in the inbox is now "${title}". It holds until you set another.`);
       },
     }));
   }

@@ -17,6 +17,7 @@ import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durable';
 import { toolsFor } from '../src/agent/agenttools.js';
+import { RETITLE_TEXT, retitle } from '../src/agent/retitle.js';
 import { agentToolsExtension, opspileExtension } from '../src/agent/tools.js';
 import { agentLabelsFor, applyAgentLabels, setAgentLabels } from '../src/agentlabels.js';
 import { inbox } from '../src/api.js';
@@ -172,5 +173,103 @@ describe('resolve_thread and label_thread', () => {
       .map((r) => [r.agent, r.action, r.org, r.team]), [
       [SLACK, 'label', 'acme', 'helix'], [SLACK, 'resolve', 'acme', 'helix'], [SLACK, 'unresolve', 'acme', 'helix'],
     ]);
+  });
+});
+
+describe('set_title', () => {
+  const target = {
+    key: SLACK, team: 'helix', org: 'acme', channelId: 'C1', source: 'slack', kind: 'channel', threads: [SLACK],
+  };
+  const labelOn = (e) => e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled,
+    changed_at) VALUES ('label', 'team', 'helix', 1, '2026-10-21T10:00:00Z')`);
+
+  it('gives the thread the agent\'s title, which holds, and refuses what is no title', async () => {
+    const e = env();
+    labelOn(e);
+    e.DB.sqlite.prepare("UPDATE labels SET title = NULL, title_wanted = 'w1', title_asked = 'a1'").run();
+    const faux = fauxProvider({ provider: 'faux', models: [{ id: 'faux-model' }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const registry = createRegistry();
+    const agent = {
+      env: e, hasThread: true, target: async () => target, verdicts: async () => new Map(),
+    };
+    registry.install(opspileExtension(agent));
+    registry.install(agentToolsExtension(agent, ['label']));
+    const ctx = BACKGROUND_CONTEXT;
+    const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
+    const root = await harness.root(ctx, { agent: { model: { provider: 'faux', modelId: 'faux-model' } } });
+    const results = [];
+    let system = '';
+    const step = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' });
+    const capture = (next) => (context) => {
+      const last = context.messages[context.messages.length - 1];
+      results.push({ text: last.content.map((c) => c.text).join(''), error: last.isError });
+      return next;
+    };
+    faux.setResponses([
+      (context) => {
+        system = context.messages.filter((m) => m.role === 'system')
+          .map((m) => Object.values(m.sections || {}).join('\n\n') || m.content).join('\n');
+        return step('set_title', { title: 'None' });
+      },
+      capture(step('set_title', { title: '"Channel access and launch checklist."' })),
+      capture(fauxAssistantMessage('Titled it.')),
+    ]);
+    const sub = await root.submit({ type: 'input', content: RETITLE_TEXT }, ctx);
+    assert.equal((await quiet(() => sub.wait(ctx))).status, 'done');
+    await harness.close(ctx);
+
+    assert.match(system, /<labeling>[^]*- set_title gives your thread its title in the inbox/);
+    const [refused, set] = results;
+    assert.ok(refused.error);
+    assert.match(refused.text, /^Not a title/);
+    assert.equal(set.text, 'The thread\'s title in the inbox is now "Channel access and launch checklist". It holds until you set another.');
+    assert.deepEqual(e.DB.rows('SELECT title, title_by, title_wanted, title_asked FROM labels'), [{
+      title: 'Channel access and launch checklist', title_by: 'agent', title_wanted: null, title_asked: null,
+    }]);
+    assert.deepEqual(e.DB.rows('SELECT action FROM agent_actions'), [{ action: 'title' }]);
+    // The inbox shows it.
+    const { threads: [entry] } = await inbox(e, ME, 'helix');
+    assert.equal(entry.title, 'Channel access and launch checklist');
+  });
+
+  it('is what the agent is asked for, once per mark, where it may set one', async () => {
+    const e = {
+      ...env(),
+      AGENTS: {},
+      AGENT_CHANNELS: 'C1',
+      AI_GATEWAY_ACCOUNT: 'acct',
+      AGENT_GATEWAY: 'gw',
+      AGENT_MODEL: 'm',
+      BEDROCK_API_KEY: 'k',
+    };
+    const submitted = [];
+    const agent = {
+      env: e,
+      target: async () => target,
+      syncTools: async () => true,
+      syncMcp: async () => true,
+      harness: {
+        async submit(input, options) {
+          submitted.push([input, options]);
+          return { accepted: true };
+        },
+      },
+    };
+    // set_title is off (the `label` tool): nothing is asked.
+    assert.deepEqual(await retitle(agent, { thread: SLACK, wanted: 'w1' }), { result: 'skip', reason: 'set_title is off' });
+    labelOn(e);
+    // A channel the team posts in from the inbox: never resting (src/quiet.js).
+    e.DB.sqlite.prepare('INSERT INTO inbox_posts (channel_id, at, person) VALUES (?, ?, 1)')
+      .run('C1', new Date().toISOString());
+    assert.deepEqual(await quiet(() => retitle(agent, { thread: SLACK, wanted: 'w1' })), { result: 'told' });
+    assert.deepEqual(submitted, [[RETITLE_TEXT, { operationId: `retitle:${SLACK}:w1`, whenBusy: 'followUp' }]]);
+    assert.match(RETITLE_TEXT, /with set_title/);
+    // Turned off, or no mark: nothing.
+    const off = { ...agent, env: { ...e, AGENT_CHANNELS: '' } };
+    assert.deepEqual(await retitle(off, { thread: SLACK, wanted: 'w2' }), { result: 'skip', reason: 'no agent' });
+    assert.deepEqual(await retitle(agent, { thread: SLACK }), { result: 'skip', reason: 'no agent' });
+    assert.equal(submitted.length, 1);
   });
 });

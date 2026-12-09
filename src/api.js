@@ -95,8 +95,9 @@ import {
 } from './d1session.js';
 import { batchedDatabase, overloaded } from './d1batch.js';
 import { statsFor } from './klickhaus.js';
-import { TECH_MIN, topicList, vocab } from './label.js';
-import { saysNothing } from './grounded.js';
+import {
+  saysNothing, TECH_MIN, topicList, vocab,
+} from './label.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
@@ -372,9 +373,9 @@ const max = (xs) => xs.filter(Boolean).sort().pop() || null;
  * thread). The entry keeps the first thread's title and link, the latest activity and
  * label of any member, the most pressing attention, and the list of members. A first thread
  * whose messages are all deleted has neither title nor link: the next member's stand in. One
- * that says nothing of its own ("@Ada ^", src/grounded.js `saysNothing`) has no title of its
- * own (src/label.js `titleThread`): a member's stands in, the latest's first, as in the group's
- * own view (`thread`).
+ * that says nothing of its own ("@Ada ^", src/label.js `saysNothing`) has no title of its own
+ * (`titleThread`): a member's stands in, the latest's first, as in the group's own view
+ * (`thread`).
  */
 export function fold(threads) {
   const groups = new Map();
