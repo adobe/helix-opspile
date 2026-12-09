@@ -157,7 +157,9 @@ none. One it rejects is no title: the title the thread had stays when Clef accep
 the thread has none and wants one (`title_wanted`, the label's time, kept by the next rejections and
 cleared by an accepted draft or the agent's title). A label that leaves it wanting one sends `{
 retitle }` after its write, and the label job's retry, which finds the label unchanged, sends it
-again while it wants one unasked, so a job that died between the two loses no ask. That job asks
+again while it wants one unasked (within half an hour of the label, `RESEND_MS`: a thread without
+an agent wants one for good, and other jobs that find its label unchanged send nothing), so a job
+that died between the two loses no ask. That job asks
 the entry's agent (its `retitle`, set_title in the `label` tool), once per mark (the operation id),
 and marks the label asked only after the agent took it and only while it still wants that mark,
 so a job that dies before is asked again by its retry. Not when it is

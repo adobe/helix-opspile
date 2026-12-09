@@ -1726,6 +1726,12 @@ describe('backfill, mentions and labels', () => {
     assert.deepEqual(await label(), []);
     const jobs = await label(false);
     assert.deepEqual(jobs, [{ body: { retitle: key }, options: undefined }]);
+    // Only a retry does, soon after the label: a later job that finds it unchanged sends nothing
+    // (a thread without an agent wants a title, unasked, for good).
+    const { labeled_at: labeledAt } = e.DB.rows('SELECT labeled_at FROM labels')[0];
+    e.DB.sqlite.prepare('UPDATE labels SET labeled_at = ?').run('2026-10-21T00:00:00.000Z');
+    assert.deepEqual(await label(false), []);
+    e.DB.sqlite.prepare('UPDATE labels SET labeled_at = ?').run(labeledAt);
     assert.equal(row().title, null);
     assert.ok(row().title_wanted);
     await retitle(jobs);

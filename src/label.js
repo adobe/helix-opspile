@@ -149,6 +149,11 @@ export const TOPIC_MIN = 0.55;
 // dropped on every read.
 const RETIRED_TOPICS = { golive: 'project' };
 export const LABEL_DELAY_SECONDS = 120;
+/**
+ * How long after a label its job's retries come (five, each at most five minutes later,
+ * src/normalizer.js): an unchanged label written that recently sends its retitle job again.
+ */
+const RESEND_MS = 30 * 60 * 1000;
 export const MIN_CONFIDENCE = 0.8;
 // Free-text spans are scored lower than typed values; this is the measured working point.
 const FIELD_CONFIDENCE = { problem: 0.6 };
@@ -877,14 +882,17 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   // Labeled through the latest message or reaction: a reaction is news for the models too.
   const rx = await threadReactions(env, key);
   const through = rx.latest && rx.latest > thread.any_at ? rx.latest : thread.any_at;
-  const done = await env.DB.prepare(`SELECT labeled_through, title, title_by, title_wanted,
-      title_asked FROM labels WHERE thread = ?`).bind(key).first();
+  const done = await env.DB.prepare(`SELECT labeled_through, labeled_at, title, title_by,
+      title_wanted, title_asked FROM labels WHERE thread = ?`).bind(key).first();
   // `force`: asked again though nothing changed (`POST /api/admin/relabel`: new questions, a
   // new catalog).
   if (done && done.labeled_through === through && !force) {
     // Still wanting a title, unasked: the retitle job of the label that wanted it may not have been
-    // sent (its job died after the write, and this is its retry), so it is sent again.
-    const resend = done.title_wanted && !done.title_asked && !Number(thread.imported);
+    // sent (its job died after the write, and this is its retry), so it is sent again. Only by the
+    // queue's retries, which come within RESEND_MS: a thread without an agent wants one, unasked,
+    // for good, and the other jobs that find its label unchanged send nothing.
+    const resend = done.title_wanted && !done.title_asked && !Number(thread.imported)
+      && now - Date.parse(done.labeled_at) < RESEND_MS;
     return { result: 'unchanged', ...(resend ? { retitle: true } : {}) };
   }
   const messages = await threadMessages(env, thread);

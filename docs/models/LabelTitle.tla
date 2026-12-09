@@ -20,7 +20,8 @@
      Send    a label that wants a title sends `{ retitle }` (src/normalizer.js), or the send fails
              and the queue delivers the label job again (at most MaxFail in all, with the others)
      Retry   that delivery finds the label as written (`unchanged`) and sends `{ retitle }` while
-             the row wants a title, unasked
+             the row wants a title, unasked (a retry comes within RESEND_MS of the label; later
+             jobs that find it unchanged send nothing, and are left out)
    A retitle job (delivered again, and retried) is:
      RRead   SELECT title_wanted, title_asked; the entry's agent, and its title_by: none wanted,
              asked already, the agent's title, or no agent: done, nothing marked
@@ -37,7 +38,7 @@
    Code (compared with this model; `npm run models -- --stamp LabelTitle` after comparing again):
      src/label.js titleThread e363c309
      src/label.js setTitle cb91f7f7
-     src/label.js labelThread d003abad
+     src/label.js labelThread 9b333cd8
      src/agent/stub.js askForTitle 002f0ff2
      src/agent/retitle.js retitle bc950607
 *)
