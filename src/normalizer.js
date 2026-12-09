@@ -12,7 +12,7 @@
 
 import { replayAdminCommand } from './adminreplay.js';
 import { agentEnabled } from './agent/enabled.js';
-import { AGENT_DELAY_SECONDS, pokeAgent } from './agent/stub.js';
+import { AGENT_DELAY_SECONDS, askForTitle, pokeAgent } from './agent/stub.js';
 import { recordDead } from './deadjobs.js';
 import { requestBackfill, runBackfill } from './backfill.js';
 import { channelPath, writeMessage } from './channels.js';
@@ -739,7 +739,7 @@ export async function processKey(env, key, cache = {}) {
 /** Whom a queue job works for: its thread, where it names one (src/cogs/meter.js). */
 export function jobSubject(body) {
   const thread = body.label || body.vectorize || body.rethread || body.agent || body.files
-    || body.watched || body.link
+    || body.watched || body.link || body.retitle
     || (body.backfill && body.backfill.thread)
     || (body.export && [].concat(body.export).length === 1 && [].concat(body.export)[0]);
   return typeof thread === 'string' ? { thread } : {};
@@ -796,6 +796,7 @@ export async function consume(batch, baseEnv, meter = null) {
       || (body.agent && `agent:${body.agent}`)
       || (body.watched && `watched:${body.watched}`)
       || (body.link && `link:${body.link}`)
+      || (body.retitle && `retitle:${body.retitle}`)
       || (body.files && `files:${body.files}`)
       || (body.refile && `refile:${body.refile.source}:${body.refile.channelId}`)
       || (body.catchup && `catchup:${body.catchup.channelId}`)
@@ -861,9 +862,17 @@ export async function consume(batch, baseEnv, meter = null) {
           // eslint-disable-next-line no-await-in-loop
           await announceFollowed(env, body.label, r.tech, r.areas);
         }
+        // No title Clef accepts: its agent is asked for one (src/agent/stub.js askForTitle).
+        if (r.retitle && !r.imported) {
+          // eslint-disable-next-line no-await-in-loop
+          await env.NORMALIZE.send({ retitle: body.label });
+        }
       } else if (body.link) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await linkThread(env, body.link) };
+      } else if (body.retitle) {
+        // eslint-disable-next-line no-await-in-loop
+        r = { key, ...await askForTitle(env, body.retitle) };
       } else if (body.export) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await exportThreads(env, body.export, { at: body.at || null }) };

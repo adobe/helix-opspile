@@ -1315,7 +1315,10 @@ conversations before it, so re-threading a channel again goes oldest root first
 one entry: the first thread's title, the latest activity and the latest member's label, the most
 pressing attention of any member, and all members' messages in order. A first thread whose messages
 were all deleted after a member folded into it has no activity, title or link: the next member's
-stand in. A root is re-threaded 30 seconds after it arrives,
+stand in. A first thread that says nothing of its own (a mention and a caret, whose answer came as
+a root of its own and was folded into it) has no title (`titleThread`, the **title** below), and
+its first words say nothing: a member's title stands in, the latest member's first (`fold` in
+`src/api.js`, as the group's own view does). A root is re-threaded 30 seconds after it arrives,
 so it can be in the inbox on its own until then: a match tells the open inboxes which threads
 it folded, which take those threads' own entries off the list once the group's is there (as does
 a reload of the first page that has them in a group, should the announcement be missed), one
@@ -2163,12 +2166,34 @@ and an unchanged thread is never labeled twice):
   second answer is kept whole (the names are never cut out of a title, which leaves broken
   phrases such as "Headless options in without App Builder"). When the model finds nothing
   to name ("None", "No title available"), the thread has no title, and the inbox shows its
-  first words. Now and then an inference goes wrong and the answer is no language: the
-  replacement character, the marks of special tokens, one word three times, or text that did
-  not end within the 40 tokens a title may take (`garbled`, `cutOff` in `src/label.js`). The
-  thread is not the cause (asked again, the model answers as ever), so such an answer is asked
-  for once more, and is no title when that is no better: the thread keeps the title it had.
-  The log counts them (`route: 'title'`, `dropped`). Topic names are checked the same way.
+  first words. Asked what a thread is about, the title model names something whatever the thread
+  says: a plausible support topic for a thread whose only message was a mention and a caret ("@Ada
+  ^", pointing at a message above it), and, for thanks and greetings, the example its instructions
+  gave (one title in thirty was that example, which now names a made-up widget). It is told to name
+  nothing the messages do not, and to guess nothing from the channel's or the customer's name, and
+  Clef checks what it writes (`titleThread` in `src/label.js`; docs/STATE-MACHINES.md, "Thread
+  title"): it is asked, one title per call, whether the thread's messages mention what the draft
+  names (`titleQuestion`), and a draft below `TITLE_MIN` (0.5) is no title (the log counts them,
+  `dropped: 'unfit'`). Measured on 470 production threads with their messages, the drafts that
+  named a topic no message did got a median of 0.04, and all 51 copies of the instructions'
+  example less than 0.42; of 289 that share words with their messages, 14 were below 0.5, about
+  half of them rightly (a product or problem the thread does not name). Asked instead whether the
+  draft is an acceptable title, Clef rejected more than twice as many good ones. On a rejection the
+  title the thread had stays when Clef accepts it; otherwise the thread has none, shows its first
+  words, and wants one, which its agent is asked for: it reads the thread and sets one with
+  `set_title` (the `label` tool, below). The agent's title holds, and no label writes the title
+  again. A thread with no agent keeps wanting one until a draft Clef accepts. A thread whose
+  messages say nothing of their own (mentions, emoji, `+1`, a caret, thanks, a greeting, a picture
+  alone: `saysNothing`) gets no title, and neither the title model nor Clef is asked: of 2,000
+  production threads, 70 were such, every one titled, and Clef rejected most of those titles, each
+  of which would have woken an agent for a thread of thanks. A title model or Clef that fails
+  writes no title: the label keeps the one it has then. Now and then an inference
+  goes wrong and the answer is no language: the replacement character, the marks of special
+  tokens, one word three times, or text that did not end within the 40 tokens a title may take
+  (`garbled`, `cutOff` in `src/label.js`). The thread is not the cause (asked again, the model
+  answers as ever), so such an answer is asked for once more, and is no title when that is no
+  better: the thread keeps the title it had. The log counts them (`route: 'title'`,
+  `dropped`). Topic names are checked the same way.
 - Clef also answers yes/no questions about the **tech stack** the thread shows (Edge Delivery,
   Document Authoring, Universal Editor, the CDN, the content source, …): the technologies of
   the teams' configuration (`tech_stack`), each asked as "Does this thread show that the
@@ -4658,8 +4683,14 @@ get it (`newTeams`) and migration 0077 switched it on for the teams before.
 **`resolve` and `label`.** The agent reads every message of its thread anyway, so it says what
 Clef would otherwise guess: `resolve_thread` marks the thread resolved (see [Resolved](#resolved)),
 `label_thread` corrects Clef's kind, urgency and next actor (`waiting_on` to the agent, as the
-inbox calls it), with a reason, and without arguments shows Clef's and its own. Both write
-`agent_labels` (`src/agentlabels.js`, one row per platform thread and question, on the entry's
+inbox calls it), with a reason, and without arguments shows Clef's and its own. With `label` comes
+`set_title`: the agent gives its thread its title, on its entry's first thread (whose title the
+inbox shows), and it holds until the agent sets another: no label writes the title again
+(`setTitle`, `src/label.js`). The agent is asked for one where Clef rejected the title model's
+draft and no title it accepts was left (**title**, above): `{ retitle }` jobs ask
+`ThreadAgent.retitle` (`src/agent/retitle.js`), once per mark, where the agent is on, `label` is
+on, and the channel is not resting (`src/quiet.js`, the kind `retitle`). Resolving and labeling
+write `agent_labels` (`src/agentlabels.js`, one row per platform thread and question, on the entry's
 latest member, whose label the inbox shows), and nothing goes to the platform, so they work in
 the sidebar too. `applyAgentLabels` (`src/agentlabels.js`) puts the agent's answers in place of Clef's
 while they hold: a kind until the agent changes it (what a thread is about rarely changes, and

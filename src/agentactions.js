@@ -24,7 +24,7 @@ export const ACTIONS = {
   knowledge: ['kb_write', 'draw_stack'],
   resolutions: ['resolve'],
   takenBack: ['unresolve'],
-  labels: ['label'],
+  labels: ['label', 'title'],
   followups: ['ask_teammate', 'sidebar_followup', 'wakeup_after', 'wakeup_after_idle', 'request_membership'],
 };
 

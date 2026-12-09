@@ -213,6 +213,7 @@ export const TOOL_TOPICS = {
   list_any_channel_threads: ['any-thread', 'org-threads'],
   resolve_thread: ['resolving'],
   label_thread: ['labeling'],
+  set_title: ['labeling'],
   web_search: ['web-search'],
   query_memory: ['memory'],
   ask_bot: ['bots'],

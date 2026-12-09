@@ -611,7 +611,9 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   says when only the agent resolved a thread.
 - **`label`**: the agent corrects Clef's kind, urgency and next actor of its thread
   (`label_thread`), in the inbox only. The kind holds until the agent changes it, the urgency
-  and next actor until a person posts again.
+  and next actor until a person posts again. It also gives its thread its title (`set_title`),
+  which holds until it sets another; it is asked to where Clef rejects the title the title model
+  wrote. Where `label` is off, such a thread keeps the title it had, or shows its first words.
   `resolve` and `label` are on for every team (migration 0091) and every new one.
 - **`ask_bots`**: the agent asks Adobe's Slack bots what they know (`ask_bot`), a product
   team's assistant say, and reads its conversations with them again (`read_bot_conversation`).

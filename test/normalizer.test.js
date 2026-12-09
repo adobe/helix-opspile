@@ -19,8 +19,9 @@ import {
   requestOf, runBackfill, slackBackfillKey, sweepBackfills,
 } from '../src/backfill.js';
 import {
-  labelThread, MAX_QUESTIONS, QUESTIONS, queueRelabel,
+  labelThread, MAX_QUESTIONS, QUESTIONS, queueRelabel, setTitle, TITLER,
 } from '../src/label.js';
+import { askForTitle } from '../src/agent/stub.js';
 import { getChannel, resetSlackDomains } from '../src/lookup.js';
 import {
   consume, processKey, recordBots, teamsEventMarkdown,
@@ -1633,6 +1634,167 @@ describe('backfill, mentions and labels', () => {
     assert.deepEqual(e.DB.rows('SELECT tech, about FROM labels'), [{ tech: '{"eds":1}', about: null }]);
     assert.deepEqual(e.DB.rows('SELECT tech, about FROM thread_tech'), [{ tech: 'eds', about: null }]);
     assert.ok(logged.some((l) => /"about":"failed"/.test(l)));
+  });
+
+  it('titles a thread with a draft Clef accepts, and asks its agent when Clef rejects it', async () => {
+    const drafts = [];
+    const fit = {};
+    const read = [];
+    const AI = {
+      async run(model, input) {
+        if (model === TITLER) {
+          read.push(input.messages[1].content);
+          const answer = drafts.shift();
+          if (answer instanceof Error) {
+            throw answer;
+          }
+          return { response: (typeof answer === 'function' ? answer() : answer) ?? 'None' };
+        }
+        if (model.endsWith('/clef') && input.questions.title) {
+          const title = /the title "([^"]*)"/.exec(input.questions.title.instructions)[1];
+          return { model: 'clef', answers: { title: { type: 'noul', noul: fit[title] ?? 0.9 } } };
+        }
+        return model.endsWith('/clef') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
+      },
+    };
+    const keys = {
+      root: 'slack/E1/C1/2026/10/21/1.1-a.json',
+      r2: 'slack/E1/C1/2026/10/21/1.2-a.json',
+      r3: 'slack/E1/C1/2026/10/21/1.3-a.json',
+    };
+    const post = (user, ts, text) => event({
+      type: 'message', channel: 'C1', user, ts, text, ...(ts === '1.1' ? {} : { thread_ts: '1.1' }),
+    });
+    const told = [];
+    const AGENTS = {
+      idFromName: (name) => ({ name }),
+      get: (id) => ({
+        __unsafe_ensureInitialized: async () => true,
+        async retitle(note) {
+          told.push([id.name, note]);
+          return { result: 'told' };
+        },
+      }),
+    };
+    const e = env({
+      // A mention and a caret, pointing at a message above it that is not in the thread.
+      [keys.root]: post('U1', '1.1', '<@U2> ^'),
+      [keys.r2]: post('U2', '1.2', 'Thanks <@U1>, I can see the channel now.'),
+      [keys.r3]: post('U1', '1.3', '<@U2> thanks for the call today, here are the notes on the launch checklist.'),
+    }, { AI, AGENTS, AGENT_CHANNELS: 'C1' });
+    const key = 'slack:E1:C1:1.1';
+    const row = () => e.DB.rows('SELECT title, title_by, title_wanted, title_asked FROM labels')[0];
+    // The label job, through the queue, and the jobs it sends.
+    const label = async (force = true) => {
+      e.queued.length = 0;
+      await quiet(() => consume({
+        messages: [{
+          body: { label: key, force }, attempts: 1, ack() {}, retry() {},
+        }],
+      }, e));
+      return e.queued.filter((q) => q.body.retitle);
+    };
+    const retitle = (jobs) => quiet(() => consume({
+      messages: jobs.map((j) => ({
+        body: j.body, attempts: 1, ack() {}, retry() {},
+      })),
+    }, e));
+
+    await processKey(e, keys.root);
+    // Nothing says anything: the title model is not asked, and no agent.
+    drafts.push('Dispatcher-style made-up topic');
+    assert.deepEqual(await label(), []);
+    assert.deepEqual([read.length, row().title, row().title_wanted], [0, null, null]);
+    drafts.length = 0;
+
+    await processKey(e, keys.r2);
+    await processKey(e, keys.r3);
+    // An invented topic: Clef rejects it. No title, it wants one, and its agent is asked.
+    const invented = 'Webhook retries hit rate limit';
+    fit[invented] = 0.04;
+    drafts.push(invented);
+    // The retitle job is sent after the label is written. Sending it failed: the label job's retry,
+    // which finds the label as it was written, sends it (docs/models/LabelTitle.tla).
+    const { send } = e.NORMALIZE;
+    e.NORMALIZE.send = async (body, options) => {
+      if (body.retitle) {
+        e.NORMALIZE.send = send;
+        throw new Error('queue down');
+      }
+      return send(body, options);
+    };
+    assert.deepEqual(await label(), []);
+    const jobs = await label(false);
+    assert.deepEqual(jobs, [{ body: { retitle: key }, options: undefined }]);
+    // Only a retry does, soon after the label: a later job that finds it unchanged sends nothing
+    // (a thread without an agent wants a title, unasked, for good).
+    const { labeled_at: labeledAt } = e.DB.rows('SELECT labeled_at FROM labels')[0];
+    e.DB.sqlite.prepare('UPDATE labels SET labeled_at = ?').run('2026-10-21T00:00:00.000Z');
+    assert.deepEqual(await label(false), []);
+    e.DB.sqlite.prepare('UPDATE labels SET labeled_at = ?').run(labeledAt);
+    assert.equal(row().title, null);
+    assert.ok(row().title_wanted);
+    await retitle(jobs);
+    assert.deepEqual(told, [[key, { thread: key, wanted: row().title_wanted }]]);
+    assert.ok(row().title_asked);
+    // Asked once per mark: a job delivered again, or the next rejection's, asks nothing.
+    await retitle(jobs);
+    drafts.push(invented);
+    await retitle(await label());
+    assert.equal(told.length, 1);
+
+    // A draft Clef accepts is the title, and the thread wants none.
+    drafts.push('Launch checklist notes after call');
+    await label();
+    assert.deepEqual(row(), {
+      title: 'Launch checklist notes after call', title_by: null, title_wanted: null, title_asked: null,
+    });
+    // And stays when the next draft is rejected, as Clef accepts it still: nobody is asked.
+    drafts.push(invented);
+    assert.deepEqual(await label(), []);
+    assert.equal(row().title, 'Launch checklist notes after call');
+    // ... or when the title model fails.
+    drafts.push(new Error('3040: capacity'));
+    await label();
+    assert.equal(row().title, 'Launch checklist notes after call');
+
+    // set_title: the agent's title holds. No label job writes it again, nor asks the title model.
+    assert.equal(await setTitle(e.DB, key, [key], 'Channel access and launch checklist'), true);
+    const asked = read.length;
+    drafts.push(invented);
+    assert.deepEqual(await label(), []);
+    assert.deepEqual(row(), {
+      title: 'Channel access and launch checklist', title_by: 'agent', title_wanted: null, title_asked: null,
+    });
+    assert.equal(read.length, asked);
+    drafts.length = 0;
+    // Not even a label job that read the row before the agent set it (docs/models/LabelTitle.tla).
+    e.DB.sqlite.prepare('UPDATE labels SET title = NULL, title_by = NULL').run();
+    drafts.push(() => {
+      e.DB.sqlite.prepare("UPDATE labels SET title = 'Set by the agent meanwhile', title_by = 'agent'").run();
+      return invented;
+    });
+    await label();
+    const meanwhile = ['Set by the agent meanwhile', 'agent', null];
+    assert.deepEqual([row().title, row().title_by, row().title_wanted], meanwhile);
+    // Without a labels row there is nothing to set.
+    assert.equal(await setTitle(e.DB, 'slack:E1:C1:9.9', ['slack:E1:C1:9.9'], 'x'), false);
+  });
+
+  it('leaves a thread without an agent wanting a title, untold, until it has one', async () => {
+    const e = env({}, { AGENTS: { idFromName: () => assert.fail('no agent to ask') } });
+    const key = 'slack:E1:C1:1.1';
+    e.DB.sqlite.exec(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        channel_name, path, root_at, last_at, any_at, updated_at)
+      VALUES ('${key}', 'slack', 'E1', 'C1', '1.1', 'acme', 'helix', 'channel', 'aem-acme', 'p/',
+        '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z');
+      INSERT INTO labels (thread, labeled_through, model, labeled_at, title, title_wanted)
+      VALUES ('${key}', '2026-10-21T10:00:00Z', 'clef', '2026-10-21T10:02:00Z', 'Kept title',
+        '2026-10-21T10:02:00Z')`);
+    assert.deepEqual(await askForTitle(e, key), { result: 'skip', reason: 'no agent' });
+    assert.deepEqual(e.DB.rows('SELECT title, title_wanted, title_asked FROM labels'), [{
+      title: 'Kept title', title_wanted: '2026-10-21T10:02:00Z', title_asked: null,
+    }]);
   });
 });
 

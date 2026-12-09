@@ -63,7 +63,9 @@ import { searchProblem } from './websearch.js';
  *   the inbox only: it counts as a staff ✅ on the root (src/resolve.js). On for every team
  *   (migration 0091) and every new one.
  * - `label`: the agent corrects Clef's kind, urgency and next actor of its thread, in the inbox
- *   only (src/agentlabels.js). On for every team (migration 0091) and every new one.
+ *   only (src/agentlabels.js), and gives it its title (`set_title`, src/label.js `setTitle`),
+ *   which it is asked to where Clef rejected the title model's (src/agent/retitle.js). On for
+ *   every team (migration 0091) and every new one.
  * - `ask_bots`: the agent asks Adobe's Slack bots that the admin team said it may message, in
  *   the Slack channel it named, as the opspile app, and waits for the answer
  *   (src/agent/askbot.js); on any platform, since the bot is on Slack. On for every team
@@ -217,12 +219,15 @@ export const AGENT_TOOLS = [
   {
     tool: 'label',
     title: 'Label threads',
-    names: ['label_thread'],
+    names: ['label_thread', 'set_title'],
     description: 'The agent corrects what Clef says of its thread: its kind, its urgency, and'
-      + ' whom it waits on',
+      + ' whom it waits on; and it gives the thread its title, when Clef finds that the title'
+      + ' model\'s does not fit its messages',
     note: 'In the inbox only. The kind holds until the agent changes it; the urgency and whom it'
       + ' waits on until a person posts again, when Clef reads the thread anew. A label review'
-      + ' by the admin team wins over the agent\'s.',
+      + ' by the admin team wins over the agent\'s. A title it sets holds until it sets another.'
+      + ' Where this is off, a thread whose title Clef rejects keeps the one it had, or shows its'
+      + ' first words.',
     platforms: null,
     newTeams: true,
   },

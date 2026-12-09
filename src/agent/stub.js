@@ -425,6 +425,40 @@ export async function sawSidebar(env, me, body, canSee) {
 }
 
 /**
+ * Queue job `{ retitle: thread }`, after a label that left the thread wanting a title (src/label.js
+ * `titleThread`; docs/STATE-MACHINES.md, "Thread title"): its entry's agent is asked for one
+ * (`ThreadAgent.retitle`, src/agent/retitle.js), once per mark (`title_wanted`), and the label is
+ * marked asked (`title_asked`) only once the agent took it, and only while it still wants it, so a
+ * job that dies before is asked again by its retry (the harness takes the operation once). Not when
+ * it is asked already, no longer wants one, or its entry has the agent's title; and not where the
+ * entry has no agent: it stays wanting one, and keeps the title it had or shows its first words,
+ * until a draft Clef accepts, or a label once there is an agent.
+ */
+export async function askForTitle(env, key, now = new Date()) {
+  const label = await env.DB.prepare(`SELECT title_wanted, title_asked FROM labels
+    WHERE thread = ?`).bind(String(key)).first();
+  if (!label || !label.title_wanted || label.title_asked) {
+    return { result: 'skip', reason: 'no title wanted' };
+  }
+  const t = env.AGENTS ? await threadTarget(env, key) : null;
+  if (!t || !t.enabled) {
+    return { result: 'skip', reason: 'no agent' };
+  }
+  const entry = await env.DB.prepare('SELECT title_by FROM labels WHERE thread = ?')
+    .bind(t.entry.key).first();
+  if (entry && entry.title_by === 'agent') {
+    return { result: 'skip', reason: 'the agent titled it' };
+  }
+  const agent = await agentStub(env, t.entry.key);
+  const r = await agent.retitle({ thread: String(key), wanted: label.title_wanted });
+  if (r && r.result === 'told') {
+    await env.DB.prepare(`UPDATE labels SET title_asked = ? WHERE thread = ? AND title_wanted = ?
+      AND title_asked IS NULL`).bind(now.toISOString(), String(key), label.title_wanted).run();
+  }
+  return { agent: t.entry.key, ...r };
+}
+
+/**
  * After DELETE /api/draft (`result`: what discardDraft answered): when the draft a person
  * discarded was the agent's, the thread's agent hears who discarded it and what it said, so it
  * learns which drafts are not wanted. A draft a person saved last, or one a reply used up, is

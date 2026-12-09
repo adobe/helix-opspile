@@ -1649,4 +1649,27 @@ describe('fold', () => {
       'a', 'Report attached', 'https://example.com/b', 'request', 'the report',
     ]);
   });
+
+  it('shows a member\'s title for a first thread that says nothing of its own', () => {
+    // A mention and a caret, and the answer to it as a root of its own, folded into it: the first
+    // thread has no title (src/label.js titleThread), and its first words say nothing.
+    const t = (thread, at, extra = {}) => ({
+      thread, root_at: at, last_at: at, any_at: at, messages: 1, participants: [], ...extra,
+    });
+    const ping = t('a', '2026-10-20T10:00:00Z', { title: '@Bo Berg ^', label: { next_actor: 'customer', title: null } });
+    const answer = t('b', '2026-10-20T10:00:25Z', {
+      logical_thread: 'a',
+      title: 'Launch checklist notes after call',
+      label: { next_actor: 'nobody', title: 'Launch checklist notes after call' },
+    });
+    const [g] = fold([ping, answer]);
+    assert.deepEqual([g.thread, g.title], ['a', 'Launch checklist notes after call']);
+    // First words that say something are the group's title, as before; so is its own title.
+    const [asked] = fold([{ ...ping, title: '@Bo Berg is the purge done?' }, answer]);
+    assert.equal(asked.title, '@Bo Berg is the purge done?');
+    const titled = { ...ping, title: 'Purge status', label: { title: 'Purge status' } };
+    assert.equal(fold([titled, answer])[0].title, 'Purge status');
+    // Without a member's title, the first words stay.
+    assert.equal(fold([ping, { ...answer, label: { next_actor: 'nobody' } }])[0].title, '@Bo Berg ^');
+  });
 });
