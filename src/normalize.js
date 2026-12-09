@@ -28,6 +28,7 @@ import { ADAPTIVE_CARD, adaptiveCardMarkdown } from './adaptivecard.js';
 import { snowflakeMs } from './discord.js';
 import { mdLink, sizeTitle } from './markdown.js';
 import { parseResource } from './raw.js';
+import { slackPlain } from './slackmd.js';
 import { canonicalUrl } from './teamsfiles.js';
 import { messageHtml } from './ui-markdown.js';
 
@@ -69,16 +70,17 @@ function slackFiles(files) {
   const unseen = (files || []).filter((f) => f && !(f.permalink || f.name)
     && f.file_access === 'check_file_info')
     .map((f) => `- ${f.filetype ? `${String(f.filetype).toUpperCase()} file` : 'A file'} (shared from another workspace; opspile cannot see it)`);
-  // Images are shown inline (through the inbox's media proxy); other files are links.
+  // Images are shown inline (through the inbox's media proxy); other files are links. Slack
+  // escapes a title as it does a message's text (`Q&amp;A`): it is named as Slack shows it.
   const images = ok.filter((f) => /^image\//.test(f.mimetype || '') && f.url_private)
     .map((f) => mdLink(
-      f.title || f.name || 'image',
+      slackPlain(f.title || f.name) || 'image',
       f.url_private,
       true,
       sizeTitle(f.original_w, f.original_h),
     ));
   const links = ok.filter((f) => !(/^image\//.test(f.mimetype || '') && f.url_private))
-    .map((f) => `- ${mdLink(f.title || f.name || 'file', f.permalink)}`);
+    .map((f) => `- ${mdLink(slackPlain(f.title || f.name) || 'file', f.permalink)}`);
   return [images.join('\n'), [...links, ...unseen].join('\n')].filter(Boolean).join('\n\n');
 }
 
@@ -94,7 +96,7 @@ export function slackQuotes(attachments) {
     .map((a) => ({
       authorId: a.author_id || undefined,
       // A message posted through an app names the app, and the person as the sub-name.
-      author: a.author_subname || a.author_name || undefined,
+      author: slackPlain(a.author_subname || a.author_name) || undefined,
       at: a.ts ? iso(a.ts) : undefined,
       url: a.from_url,
       text: typeof a.text === 'string' ? a.text : '',

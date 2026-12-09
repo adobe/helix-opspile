@@ -89,6 +89,22 @@ function token(inner, names) {
   return [text(decode(`<${inner}>`))];
 }
 
+/**
+ * Slack's plain text, what it shows of a channel's purpose or topic, a file's title or an
+ * attachment's author: Slack escapes `<`, `>` and `&` in them as in a message, and writes links
+ * and mentions as its `<…>` tokens. Each token is the text it shows (a link its label, else its
+ * URL; a mention @name), the rest decoded: text, never markup, for whatever shows it to escape.
+ *
+ * @param {string} value
+ * @param {Names} [names]
+ */
+export function slackPlain(value, names = {}) {
+  const flat = (n) => n.value ?? (n.children || []).map(flat).join('');
+  return String(value ?? '').split(/<([^<>\n]+)>/)
+    .map((part, i) => (i % 2 ? token(part, names).map(flat).join('') : decode(part)))
+    .join('');
+}
+
 /** Slack's markup inside code: Slack links URLs and mentions in `text` even within backticks,
  * but shows what the person typed, so code keeps the label (or the bare URL, or @name). */
 function unlinkCode(code, names) {

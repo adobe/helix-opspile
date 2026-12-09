@@ -11,6 +11,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
@@ -71,5 +72,41 @@ describe('a Slack lookup', () => {
     const row = (id) => e.DB.sqlite.prepare('SELECT shared FROM channels WHERE channel_id = ?').get(id);
     assert.equal(row('CORG').shared, 0);
     assert.equal(row('CEXT').shared, 1);
+  });
+  it('keeps a channel\'s purpose as the text Slack shows, not its mrkdwn', async () => {
+    flags = {
+      C1: { purpose: { value: 'Acme &amp; Adobe &lt;-&gt; <https://acme.example/x?a=1&amp;b=2|the site>, ask <@U1|ada>' } },
+      C2: { topic: { value: 'see <#C9|general> &amp;&amp; <https://acme.example/>' } },
+    };
+    const e = { DB: d1({}), SLACK_BOT_TOKEN: 'xoxb-made-up' };
+    await getChannel(e, { source: 'slack', tenant: 'E1', channelId: 'C1' }, NOW);
+    await getChannel(e, { source: 'slack', tenant: 'E1', channelId: 'C2' }, NOW);
+    const topic = (id) => e.DB.sqlite.prepare('SELECT topic FROM channels WHERE channel_id = ?').get(id).topic;
+    assert.equal(topic('C1'), 'Acme & Adobe <-> the site, ask @ada');
+    assert.equal(topic('C2'), 'see #general && https://acme.example/');
+  });
+
+  it('decodes the purposes stored before, and has the sweep look them up again', () => {
+    const db = d1({});
+    const put = db.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, shared,
+        connected, topic, fetched_at, checked_at)
+      VALUES (?, 'E1', ?, 'chan', 0, '[]', ?, '2026-11-19T00:00:00Z', '2026-11-19T00:00:00Z')`);
+    put.run('slack', 'C1', 'A &amp;lt; B &lt;-&gt; C &amp; D');
+    put.run('slack', 'C2', 'plain');
+    put.run('teams', 'C3', 'A &amp; B');
+    db.sqlite.exec(readFileSync(new URL('../migrations/0135_slack_topic_text.sql', import.meta.url), 'utf8'));
+    const rows = db.sqlite.prepare('SELECT channel_id, topic, fetched_at, checked_at FROM channels ORDER BY channel_id').all()
+      .map((r) => ({ ...r }));
+    assert.deepEqual(rows, [
+      {
+        channel_id: 'C1', topic: 'A &lt; B <-> C & D', fetched_at: '1970-01-01T00:00:00.000Z', checked_at: null,
+      },
+      {
+        channel_id: 'C2', topic: 'plain', fetched_at: '2026-11-19T00:00:00Z', checked_at: '2026-11-19T00:00:00Z',
+      },
+      {
+        channel_id: 'C3', topic: 'A &amp; B', fetched_at: '2026-11-19T00:00:00Z', checked_at: '2026-11-19T00:00:00Z',
+      },
+    ]);
   });
 });
