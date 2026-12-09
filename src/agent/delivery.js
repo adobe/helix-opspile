@@ -21,6 +21,7 @@ import { playbookPick } from './playbooks.js';
 import { relatedNote } from './related.js';
 import { rearmIdle } from './wakeups.js';
 import { awake } from '../quiet.js';
+import { keepWithheld } from './withheld.js';
 
 /**
  * How a thread agent is told about messages. `agent` is the ThreadAgent (its `env`, `ctx`,
@@ -59,7 +60,13 @@ export async function verdictsOf(agent, messages) {
       if (!v || v.p === null) {
         // eslint-disable-next-line no-await-in-loop
         v = await screen(agent.env, m);
-        if (v.p !== null) {
+        // Another read checked it meanwhile, and someone may have let the agent read it since
+        // (src/agent/withheld.js `release`): theirs stands.
+        // eslint-disable-next-line no-await-in-loop
+        const since = await agent.ctx.storage.get(`verdict:${m.id}`);
+        if (since && since.p !== null && since.p !== undefined) {
+          v = since;
+        } else if (v.p !== null) {
           // eslint-disable-next-line no-await-in-loop
           await agent.ctx.storage.put(`verdict:${m.id}`, v);
         }
@@ -70,6 +77,7 @@ export async function verdictsOf(agent, messages) {
       out.set(m.id, v);
     }
   }
+  await keepWithheld(agent, checks, out);
   return out;
 }
 

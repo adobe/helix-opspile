@@ -1034,9 +1034,18 @@ flick's direction when it was quick, else by whether it was more than half out. 
 `tabSaw`: the open thread's agent as the tab last knew it (the latest turn's start and whether it
 works); a change wiggles it, the thread just opened sets it without one.
 
-**Injection verdict.** unchecked → passed or flagged (`verdict:<id>`, `src/agent/delivery.js`). A
-failed check is not a verdict: it is not stored, the queue retries the delivery, and reading the
-thread asks again.
+**Injection verdict.** unchecked → passed or flagged → released (`verdict:<id>`,
+`src/agent/delivery.js`, `src/agent/withheld.js`). A failed check is not a verdict: it is not
+stored, the queue retries the delivery, and reading the thread asks again. A check finishes by
+reading the verdict again, and a verdict stored meanwhile stands: another read's, or a release.
+A flagged message of the entry's own threads is copied into `agent_withheld` (INSERT ON CONFLICT
+DO NOTHING, once per object; the verdicts from before that, once per agent, `withheld:kept`). A
+person releases one (`POST /api/agent/release`, `releaseMessage` in `src/agent/stub.js`): the
+agent's verdict becomes passed with `released` (again: the same `released`), then the row takes
+`released_*` where it has none, and only that request tells the agent in its sidebar. A request
+that dies between the two leaves the agent reading it and the inbox still offering it; the next
+release finds it released, takes the row and tells the agent. Model:
+[WithheldRelease](models/WithheldRelease.tla).
 
 **Agent uploads.** empty → mounted → expired (`uploads`, `uploads-expiry`). The schedule is armed
 before the list is stored, so a failure tries again.

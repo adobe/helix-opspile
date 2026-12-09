@@ -42,6 +42,7 @@ import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
 } from './bashrequest.js';
 import { deliver, idle, verdictsOf } from './delivery.js';
+import { release } from './withheld.js';
 import { discarded, discardNote } from './discard.js';
 import { answered } from './question.js';
 import {
@@ -975,6 +976,11 @@ export class ThreadAgent extends Agent {
   /** A person on the team talks to the agent in the inbox's sidebar (src/agent/sidebar.js). */
   async sidebar(note) {
     return talk(this, note);
+  }
+
+  /** A person lets the agent read a message its check withheld (src/agent/withheld.js). */
+  async release(note) {
+    return release(this, note);
   }
 
   /** A person answered a question the agent asked them (src/agent/question.js). */
