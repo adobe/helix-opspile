@@ -32,6 +32,12 @@
  * thread (src/agentactions.js: knowledge, resolutions, follow-ups), and for an experiment with
  * `states`, how its arms' threads stand, counted hourly (src/experimentstates.js): not resolved,
  * waiting on the team.
+ *
+ * An experiment with `past` is also set against its own past: a unit's arm is a function of its
+ * key, so it has one for the days before the window too, and each arm is compared with its own
+ * units' two weeks before it, the experiment judged by the one arm's change over the other's (a
+ * difference in differences; src/experimentpast.js, src/cogs/report.js `pastOf`). That needs the
+ * agents' memory (MEMORY_CLICKHOUSE_*) until an hour after its window closes.
  */
 
 import { memoryEnabled } from './agent/memorydb.js';
@@ -100,6 +106,7 @@ export const DREAM = {
     { id: 'dream', label: 'Dreams after 8 quiet hours' },
   ],
   default: 'off',
+  past: true,
 };
 
 /**
@@ -147,6 +154,7 @@ export const PLAYBOOKS = {
     { id: 'clef', label: 'Relevant playbooks told' },
   ],
   default: 'off',
+  past: true,
   mixed: true,
 };
 
@@ -169,6 +177,7 @@ export const MEMORY = {
     { id: 'sql', label: 'query_memory over the team\'s log' },
   ],
   default: 'off',
+  past: true,
   mixed: true,
   applies: memoryEnabled,
 };
@@ -192,6 +201,7 @@ export const PROMPT = {
     { id: 'short', label: '1000 tokens and guide' },
   ],
   default: 'full',
+  past: true,
   mixed: true,
 };
 
@@ -218,6 +228,7 @@ export const WRAPUP = {
     { id: 'none', label: 'No wrap-up' },
   ],
   default: 'daily',
+  past: true,
   mixed: true,
   states: true,
 };
@@ -232,9 +243,8 @@ export const WRAPUP = {
  * by the cost per reply, with what the arms' agents did and how their threads stand beside it
  * (`states`), as the wrap-up experiment; the turns each arm took and let pass are counted too
  * (`quiet_turns`). A few channels carry most of the cost, and the arms' channels differed before
- * the window, so each arm is also set against its own channels' two weeks before it, while quiet
- * and while awake, and judged by its change over the baseline's (src/quietpast.js,
- * src/cogs/report.js `quietPastOf`).
+ * the window, so its comparison with its past (`past`) is split by whether the channel was quiet at
+ * the hour, and its verdict is that comparison's.
  */
 export const QUIET = {
   id: 'quiet',
@@ -248,6 +258,7 @@ export const QUIET = {
     { id: 'quiet', label: 'None after a week without the inbox' },
   ],
   default: 'always',
+  past: true,
   mixed: true,
   states: true,
 };

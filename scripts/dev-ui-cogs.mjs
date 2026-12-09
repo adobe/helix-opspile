@@ -16,7 +16,9 @@ import { AGENT_EMAIL } from '../src/draftevents.js';
 import {
   assignedArm, CACHE, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
 } from '../src/experiments.js';
-import { periods, SNAPSHOT_KEY } from '../src/quietpast.js';
+import {
+  COLUMNS, PASTS, periods, SNAPSHOT_KEY,
+} from '../src/experimentpast.js';
 
 /**
  * The COGS dashboard's made-up usage for `npm run ui:dev` (`/inbox/cogs`): 120 days of what the
@@ -36,9 +38,10 @@ import { periods, SNAPSHOT_KEY } from '../src/quietpast.js';
  * often. What the agents did (`agent_actions`, src/agentactions.js), a little less where the
  * wrap-up experiment gives them no wrap-up, and how that experiment's arms stood each day. The
  * quiet experiment's turns of those days (`quiet_turns`, src/quiet.js): a third of the baseline's
- * in quiet channels, which its other arm lets pass, but a few sidebar messages. And the quiet
- * experiment against its past (`seedQuietPast`, in the CHANNELS bucket, as src/quietpast.js builds
- * it): its arms' channels lopsided before the window, one channel carrying much of an arm's cost.
+ * in quiet channels, which its other arm lets pass, but a few sidebar messages. And the
+ * experiments against their past (`seedPasts`, in the CHANNELS bucket, as src/experimentpast.js
+ * builds it): the quiet one's arms' channels lopsided before the window, one unit carrying much of
+ * an arm's cost.
  * Seeded, so every start shows the same numbers. Made-up data only.
  */
 
@@ -113,60 +116,119 @@ function seedQuietTurns(DB, rnd, today, pairs, now) {
   }
 }
 
-/** The made-up channels of the quiet experiment's comparison with its past, for the preview. */
-const PAST_CHANNELS = 48;
+/** The made-up units of each experiment's comparison with its past, for the preview. */
+const PAST_UNITS = { channel: 48, thread: 160 };
 
 /**
- * The quiet experiment against its past, as src/quietpast.js's cron would have built it: for
- * PAST_CHANNELS made-up channels of the customers that have agents, per period and whether the
- * channel was quiet, the agents' turns, cost and replies. The arms fell lopsided: the `quiet`
- * arm's channels cost more before the window, and one of them (its customer's only) carries much
- * of its cost while quiet. In the window, the baseline goes on as before (fewer hours a day: the
- * nights), the `quiet` arm takes a few sidebar turns while quiet and a little more once a channel
- * wakes, reading what it let pass. Into `bucket` (the fake CHANNELS), at SNAPSHOT_KEY.
+ * What the arm `arm` of an experiment does in its window, against the days before, in the preview:
+ * factors of the cost, the turns, the failed tool calls, the replies and the knowledge filed.
  */
-function seedQuietPast(bucket, rnd, pairs, now) {
+const PAST_EFFECTS = {
+  playbooks: { clef: { usd: 0.94, replies: 1.05 } },
+  memory: { sql: { usd: 1.06, replies: 1.08 } },
+  prompt: { short: { usd: 0.82, errors: 1.7, replies: 0.97 } },
+  wrapup: {
+    none: {
+      usd: 0.78, turns: 0.8, knowledge: 0.6, resolutions: 0.7, replies: 0.98,
+    },
+  },
+  dream: { dream: { usd: 1.08, replies: 1.15 } },
+};
+
+/**
+ * The experiments against their past, as src/experimentpast.js's cron would have built them, into
+ * `bucket` (the fake CHANNELS) at SNAPSHOT_KEY: per experiment with `past` whose window has opened,
+ * its made-up units (threads of the customers that have agents, some of them begun in the window
+ * and some over before it; the customers themselves; channels), per period, the agents' turns,
+ * cost, replies, tool calls and the action tools' calls, a little different in the window for the
+ * other arm (PAST_EFFECTS). One thread of an arm carries much of its cost. The quiet experiment's
+ * by whether the channel was quiet too: its arms fell lopsided, the `quiet` arm's channels costing
+ * more before the window and one of them (its customer's only) much of its cost while quiet; in the
+ * window the baseline goes on as before (fewer hours a day: the nights), the `quiet` arm takes a
+ * few sidebar turns while quiet and a little more once a channel wakes, reading what it let pass.
+ */
+function seedPasts(bucket, rnd, pairs, now) {
   const agents = pairs.filter((p) => AGENTS.has(p.org));
   if (!bucket || !agents.length) {
     return;
   }
-  const { past, window } = periods(now);
-  const days = (p) => (Date.parse(p.until) - Date.parse(p.from)) / DAY_MS;
-  const rows = [];
-  const put = (channel, org, team, inWindow, quiet, scale, turnUsd) => {
-    const turns = Math.round(scale * (0.6 + rnd() * 0.8));
-    if (turns > 0) {
-      rows.push({
-        channel,
+  const at = new Date(now).toISOString();
+  const experiments = {};
+  for (const x of PASTS.filter((e) => now >= Date.parse(e.from))) {
+    const { past, window } = periods(x, now);
+    const days = (p) => (Date.parse(p.until) - Date.parse(p.from)) / DAY_MS;
+    const rows = [];
+    const put = (unit, arm, { org, team }, inWindow, quiet, scale, turnUsd) => {
+      const turns = Math.round(scale * (0.6 + rnd() * 0.8));
+      const effect = (inWindow && PAST_EFFECTS[x.id]?.[arm]) || {};
+      const f = (k) => effect[k] ?? 1;
+      const calls = Math.round(turns * 4 * (0.7 + rnd() * 0.6));
+      const replies = Math.round(turns * (quiet ? 0.02 : 0.12) * (0.5 + rnd()) * f('replies'));
+      const row = {
+        unit,
+        arm,
         org,
         team,
         window: inWindow,
         quiet,
-        turns,
-        usd: turns * turnUsd * (0.7 + rnd() * 0.6),
-        replies: Math.round(turns * (quiet ? 0.02 : 0.12) * (0.5 + rnd())),
-      });
+        turns: Math.round(turns * f('turns')),
+        usd: turns * turnUsd * (0.7 + rnd() * 0.6) * f('usd'),
+        replies,
+        accepted: Math.round(replies * 0.7),
+        calls,
+        errors: Math.round(calls * 0.03 * (0.5 + rnd()) * f('errors')),
+        knowledge: Math.round(turns * 0.08 * (0.5 + rnd()) * f('knowledge')),
+        resolutions: Math.round(turns * 0.03 * (0.5 + rnd()) * f('resolutions')),
+        followups: Math.round(turns * 0.05 * (0.5 + rnd())),
+      };
+      if (turns > 0) {
+        rows.push(COLUMNS.map((c) => (typeof row[c] === 'boolean' ? Number(row[c]) : row[c])));
+      }
+    };
+    if (x.unit === 'channel') {
+      for (let i = 0; i < PAST_UNITS.channel; i += 1) {
+        const channel = `C0PAST${String(i).padStart(3, '0')}`;
+        const arm = assignedArm(x, channel).id;
+        // The busiest channel of the `quiet` arm, a customer of its own.
+        const big = arm === 'quiet' && i < 4 && !rows.some((r) => r[2] === 'umbrella');
+        const who = big ? { ...agents[i % agents.length], org: 'umbrella' } : agents[i % agents.length];
+        const load = (big ? 9 : 1) * (arm === 'quiet' ? 1.4 : 1) * (0.3 + rnd() * 1.4);
+        for (const [inWindow, d] of [[false, days(past)], [true, days(window)]]) {
+          const hours = inWindow ? 0.8 : 1;
+          const quietLoad = !inWindow || arm === 'always' ? 1 : 0.06;
+          const awakeLoad = inWindow && arm === 'quiet' ? 1.12 : 1;
+          put(i, arm, who, inWindow, true, load * d * 1.1 * hours * quietLoad, 0.32);
+          put(i, arm, who, inWindow, false, load * d * 2.2 * hours * awakeLoad, 0.36);
+        }
+      }
+    } else {
+      // A customer's units are the customers; a thread's, made-up threads of theirs.
+      const units = x.unit === 'org'
+        ? pairs.map((p, i) => ({ key: p.org, who: p, i }))
+        : Array.from({ length: PAST_UNITS.thread }, (_, i) => ({
+          key: `${x.id}-thread-${i}`, who: agents[i % agents.length], i,
+        }));
+      let big = new Set();
+      for (const { key, who, i } of units) {
+        const arm = assignedArm(x, key).id;
+        // Threads: a third over before the window, a third begun in it. Customers: all in both.
+        const when = x.unit === 'org' ? 2 : i % 3;
+        // Turns a day: a customer's many threads, a thread's few.
+        const load = (big.has(arm) ? 1 : 8) * (0.3 + rnd() * 1.4) * (x.unit === 'org' ? 24 : 2.5);
+        big = new Set([...big, arm]);
+        for (const [inWindow, d] of [[false, days(past)], [true, days(window)]]) {
+          if (when === 2 || when === Number(inWindow)) {
+            put(units.findIndex((u) => u.key === key), arm, who, inWindow, false, load * d, 0.34);
+          }
+        }
+      }
     }
-  };
-  for (let i = 0; i < PAST_CHANNELS; i += 1) {
-    const channel = `C0PAST${String(i).padStart(3, '0')}`;
-    const { org, team } = agents[i % agents.length];
-    const arm = assignedArm(QUIET, channel).id;
-    // The busiest channel of the `quiet` arm, a customer of its own.
-    const big = arm === 'quiet' && i < 4 && !rows.some((r) => r.org === 'umbrella');
-    const who = big ? 'umbrella' : org;
-    const load = (big ? 9 : 1) * (arm === 'quiet' ? 1.4 : 1) * (0.3 + rnd() * 1.4);
-    for (const [inWindow, d] of [[false, days(past)], [true, days(window)]]) {
-      const hours = inWindow ? 0.8 : 1;
-      const quietLoad = !inWindow || arm === 'always' ? 1 : 0.06;
-      const awakeLoad = inWindow && arm === 'quiet' ? 1.12 : 1;
-      put(channel, who, team, inWindow, true, load * d * 1.1 * hours * quietLoad, 0.32);
-      put(channel, who, team, inWindow, false, load * d * 2.2 * hours * awakeLoad, 0.36);
-    }
+    experiments[x.id] = {
+      at, past, window, teams: new Set(agents.map((p) => p.team)).size, failed: [], rows,
+    };
   }
-  const at = new Date(now).toISOString();
   bucket.put(SNAPSHOT_KEY, JSON.stringify({
-    v: 1, at, past, window, teams: new Set(agents.map((p) => p.team)).size, failed: [], rows,
+    v: 1, at, columns: COLUMNS, experiments,
   }), { customMetadata: { at } });
 }
 
@@ -513,6 +575,6 @@ export function seedCogs(DB, now = Date.now(), bucket = null) {
   seedDrafts(DB, rnd, now);
   seedActions(DB, rnd, now);
   seedQuietTurns(DB, rnd, today, pairs, now);
-  seedQuietPast(bucket, rnd, pairs, now);
+  seedPasts(bucket, rnd, pairs, now);
   DB.sqlite.exec('COMMIT');
 }
