@@ -152,6 +152,7 @@ function page({ readonly = false, orgs = {} } = {}) {
     SIGNAL_HINT: {},
     pendingFiles: () => '',
     sendState: () => '',
+    undoLine: () => '',
     orgOfDomain: (d) => orgs[d] || null,
     withOrg,
   });

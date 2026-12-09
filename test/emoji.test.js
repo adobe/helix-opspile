@@ -106,6 +106,7 @@ describe('emoji names', () => {
       SIGNAL_HINT: {},
       favImg: (x) => x,
       sendState: () => '',
+      undoLine: () => '',
     });
     const author = { name: 'Ada', kind: 'person', staff: true };
     const at = '2026-10-21T10:00:00Z';

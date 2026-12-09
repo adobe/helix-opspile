@@ -2763,8 +2763,9 @@ change without `edited` (a bot's `chat.update`) that changes the text counts as 
 `src/edit.js`): your own as you (Slack `chat.delete`, Teams `softDelete` with the same
 `ChannelMessage.ReadWrite`, the portal's `remove`; not on Discord), one you posted as the app as
 the app (Slack `chat.delete` with the bot token, the Teams bot's delete activity, Discord
-`DELETE`, the portal's `remove` as its bot). It is for a send by accident: the "Sent." toast of a
-reply, as you or as the bot, and of a new thread has Undo for ten seconds, which deletes it and
+`DELETE`, the portal's `remove` as its bot). It is for a send by accident: a reply, as you or as the
+bot, has Undo under its bubble for ten seconds ("Sent", where one that failed has Retry; the toast
+has it when its thread is not in view), and a new thread's toast has it too, which deletes it and
 puts its text back in the reply box (the composer, for a new thread), and your message's ⋮ has
 Delete message, after a confirmation, as long as it is there. Before the message is back from the
 platform, the inbox does not have it yet: the post's answer in `post_keys` says it was yours (a

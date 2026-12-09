@@ -683,9 +683,9 @@ as the bot). One that did not go out (failed, unknown) is put in focus instead, 
 `internal_error`, Graph's 5xx, D1 busy after the platform may have taken it) is unknown, and keeps
 the claim. A reply as the bot keeps its key until it went out, and a tab where a reply went out
 takes no other tab's "not sent" of it (`followSending`). A reply the platform took and named can be
-taken back for ten seconds (`UNDO_MS`, the "Sent." toast's Undo, `takeBack`): sent or delivered →
-undone, which deletes it as it was sent (Message delete, below), takes it out of `state.sending` and
-puts its text and files back in the thread's reply box. It is a step after the send, on a message
+taken back for ten seconds (`UNDO_MS`, the Undo under its bubble, `undoLine`, `takeBack`): sent
+or delivered → undone, which deletes it as it was sent (Message delete, below), takes it out of
+`state.sending` and puts its text and files back in the thread's reply box. It is a step after the send, on a message
 the platform named: no key, claim or retry changes. Its model is
 [ReplySend.tla](models/ReplySend.tla); the Undo's is [MessageDelete.tla](models/MessageDelete.tla).
 
@@ -759,7 +759,7 @@ comes back, or after a minute.
 
 **Message delete.** shown → deleting → shown deleted until the platform echoes it, or shown again
 when the platform refused (`state.deleting`, `ui/inbox.js`; `remove` in `src/edit.js`). The
-message's ⋮ (Delete message, after a confirmation), the "Sent." toast's Undo and the in-page agent's
+message's ⋮ (Delete message, after a confirmation), a sent reply's Undo and the in-page agent's
 `delete_message` all take it. The overlay ends when the thread has the message deleted, or after
 five minutes. Nothing is written to the piles: the platform's deletion comes back through ingestion,
 and a tombstone is final (Message file, above), so a deletion that arrives before the message's own
