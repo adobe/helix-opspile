@@ -99,7 +99,7 @@ import { isResolved, resolution, signalOf } from '../src/resolve.js';
 import { HAND_DAYS, HAND_MAX, signalsOf } from '../src/hand.js';
 import { IN_HAND } from '../src/experts.js';
 import { throttledRefusal } from '../src/graphretry.js';
-import { isInternal } from '../src/shares.js';
+import { PERSONAL_CHANNEL_DAYS, isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
 import { vocab } from '../src/label.js';
 import { snippet, terms } from '../src/search.js';
@@ -454,6 +454,36 @@ function myChannels() {
   return new Set([...store.threads.values()]
     .filter((e) => mentioned.has(e.key) || e.messages.some((m) => m.author.name === name))
     .map(at));
+}
+
+/**
+ * As src/shares.js `inPersonalInbox`'s channels: those she posted or was mentioned in during the
+ * last PERSONAL_CHANNEL_DAYS, and the threads she posted in or was mentioned in at any time. The
+ * access (`myChannels`) stays every channel she ever posted or was mentioned in.
+ */
+function listedChannels() {
+  if (NEWCOMER) {
+    return { recent: new Set(), own: new Set() };
+  }
+  const { name } = store.people.get(ME);
+  const from = new Date(Date.now() - PERSONAL_CHANNEL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const at = (e) => `${e.ch.source}:${e.ch.channelId}`;
+  const mentioned = new Map();
+  store.mentions.filter((m) => m.person === ME).forEach((m) => {
+    mentioned.set(m.thread, [...(mentioned.get(m.thread) || []), m.at]);
+  });
+  const recent = new Set();
+  const own = new Set();
+  store.threads.forEach((e) => {
+    const mine = e.messages.filter((m) => m.author.name === name).map((m) => m.at);
+    if (mine.length || mentioned.has(e.key)) {
+      own.add(e.key);
+    }
+    if ([...mine, ...(mentioned.get(e.key) || [])].some((a) => String(a) >= from)) {
+      recent.add(at(e));
+    }
+  });
+  return { recent, own };
 }
 
 /** Dana's marks on customers (customer_marks, in the admin pages' D1): by org. */
@@ -1040,13 +1070,18 @@ function inbox(team, before = null, personal = false, only = null, limit = null)
   const size = Math.max(1, Math.min(300, Number(limit) || INBOX_PAGE));
   const latest = (r) => r.last_at || r.any_at || '';
   const mine = store.teams.filter((t) => t.members.includes(ME)).map((t) => t.slug);
-  const channels = personal ? myChannels() : null;
+  const channels = personal ? listedChannels() : null;
+  const everywhere = personal ? myChannels() : null;
+  const starred = personal ? new Set([...customerMarks().values()]
+    .filter((u) => u.starred_at).map((u) => u.org)) : null;
   const muted = personal ? new Set(mutedNow()) : null;
   // Whichever team the channels are filed under; none of a customer she muted (src/shares.js
   // `inPersonalInbox`).
   const inScope = (r) => (personal
-    ? r.kind !== 'alert' && !muted.has(r.org) && (channels.has(`${r.source}:${r.channel_id}`)
-      || followedByMe(store.threads.get(r.thread)))
+    ? r.kind !== 'alert' && !muted.has(r.org)
+      && (channels.recent.has(`${r.source}:${r.channel_id}`) || channels.own.has(r.thread)
+        || (starred.has(r.org) && everywhere.has(`${r.source}:${r.channel_id}`))
+        || followedByMe(store.threads.get(r.thread)))
     : r.team === team);
   // Paged by inbox entry, as src/api.js's: a re-threaded group counts once, by its latest member.
   const groupOf = (r) => r.logical_thread || r.thread;

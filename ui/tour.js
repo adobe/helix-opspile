@@ -68,8 +68,8 @@ globalThis.Tour = (() => {
         id: 'views',
         title: 'Your views',
         html: teams
-          ? '<p><b>Personal</b> has the threads you posted in or were mentioned in. Next to it, each of your teams has an inbox, with what needs you most first.</p>'
-          : '<p><b>Personal</b> has the threads you posted in or were mentioned in, and the ones about what you follow. Once you are in a team, the team\'s inbox shows up next to Personal.</p>',
+          ? '<p><b>Personal</b> has the threads you posted in or were mentioned in, and the channels you were active in lately. Next to it, each of your teams has an inbox, with what needs you most first.</p>'
+          : '<p><b>Personal</b> has the threads you posted in or were mentioned in, the channels you were active in lately, and the ones about what you follow. Once you are in a team, the team\'s inbox shows up next to Personal.</p>',
         at: ['#threads .order'],
       },
       {

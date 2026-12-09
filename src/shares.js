@@ -166,15 +166,42 @@ export const inPersonalView = (alias, param) => `${alias}.channel_id IN (
     SELECT channel_id FROM (${personalChannels(param)}))
   AND (${alias}.source, ${alias}.channel_id) IN (${personalChannels(param)})`;
 
+/** Days a channel stays in the personal list after the viewer last posted or was mentioned in. */
+export const PERSONAL_CHANNEL_DAYS = 90;
+
+/** SQL: the start of that window, as the stored timestamps (ISO, UTC) compare. */
+const FADE_FROM = `strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-${PERSONAL_CHANNEL_DAYS} days')`;
+
 /**
- * SQL: thread row `alias` is in person `param`'s personal view, as its list has it: in one of its
- * channels (`inPersonalView`), or in an entry they follow (src/follows.js); and not of a customer
- * they muted and have not posted in since (src/standing.js `mutedOrgs`). The access to a thread
- * stays `inPersonalView`'s: muting a customer takes its threads off the list only. The mute is
- * asked after the OR, not in it: in it, SQLite no longer searches each side of it by index
- * (MULTI-INDEX OR), and reads every thread.
+ * SQL: the channels person `param` posted or was mentioned in during the last
+ * PERSONAL_CHANNEL_DAYS, as rows of `(source, channel_id)`. By index (`messages_person_at`,
+ * migration 0140; `mentions_person`, migration 0004).
  */
-export const inPersonalInbox = (alias, param) => `((${inPersonalView(alias, param)})
+const recentChannels = (param) => `SELECT source, channel_id FROM messages
+    WHERE person = ${param} AND at >= ${FADE_FROM}
+  UNION SELECT c.source, c.channel_id FROM mentions n JOIN threads c ON c.thread = n.thread
+    WHERE n.person = ${param} AND n.at >= ${FADE_FROM}`;
+
+/**
+ * SQL: thread row `alias` is in person `param`'s personal view, as its list has it: in a channel
+ * they posted or were mentioned in lately (`recentChannels`), in a thread they posted in or were
+ * mentioned in themselves, in a channel of their view (`inPersonalView`) of a customer they
+ * starred (src/standing.js), or in an entry they follow (src/follows.js); and not of a customer
+ * they muted and have not posted in since (src/standing.js `mutedOrgs`). The access to a thread
+ * stays `inPersonalView`'s: a channel fading, or muting a customer, takes threads off the list
+ * only. Each side of the OR is searched by index (MULTI-INDEX OR: the recent channels by channel
+ * id first, as `inPersonalView`, your threads by their key, the customer by `threads_org`). The
+ * mute is asked after the OR, not in it: in it, SQLite no longer searches each side of it by
+ * index, and reads every thread.
+ */
+export const inPersonalInbox = (alias, param) => `((${alias}.channel_id IN (
+      SELECT channel_id FROM (${recentChannels(param)}))
+    AND (${alias}.source, ${alias}.channel_id) IN (${recentChannels(param)}))
+    OR ${alias}.thread IN (SELECT thread FROM messages WHERE person = ${param}
+      UNION SELECT thread FROM mentions WHERE person = ${param})
+    OR (${alias}.org IN (SELECT org FROM customer_marks
+        WHERE person = ${param} AND starred_at IS NOT NULL)
+      AND (${inPersonalView(alias, param)}))
     OR ${followedByPerson(alias, param)})
   AND COALESCE(${alias}.org, '') NOT IN (${mutedOrgs(param)})`;
 

@@ -1822,8 +1822,16 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
 - The thread list has the personal view and a view per team the viewer is in, switched above
   the list (for a member of two teams: *Personal · Admin · Helix*). **Personal**
   (`view=personal`, and the default: any address without `team=`) has the conversations in the channels you posted or
-  were mentioned in, whichever team they are filed under (all of their threads, not only the ones you are in; no alerts),
-  and the ones that show a technology you follow (see "Following technologies"), puts the
+  were mentioned in during the last 90 days (`PERSONAL_CHANNEL_DAYS`), whichever team they are filed
+  under (all of their threads, not only the ones you are in; no alerts), and the ones that show a
+  technology you follow (see "Following technologies"). A channel you last posted or were
+  mentioned in longer ago fades from the list: its threads leave it, except those you posted in or
+  were mentioned in yourself (at any time), the ones you follow, and, for a customer you starred as a
+  regular, its channels you ever posted or were mentioned in. Only the list fades: opening,
+  replying, posting and the rooms the inbox listens to keep going by the channels you ever posted
+  or were mentioned in (`inPersonalView`), and the red badge and the waiting counts still count
+  your mentions and replies everywhere. A new post or mention brings the whole channel back
+  (`inPersonalInbox`, `messages_person_at`, migration 0140). The list puts the
   latest activity first (a person's last post, or for a thread only bots posted in its last
   message). For Personal, D1 selects the viewer's visible member keys once per page, groups them
   for the cursor, then reads the root (if visible) and up to five latest visible members from the
