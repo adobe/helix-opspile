@@ -19,9 +19,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  adminHref, fragment, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal, legacyPortalAdmin,
-  legacyTopics, pageOf, portalAdminHref, portalHref, query, readAdmin, readInbox, readPortal,
-  readPortalAdmin, readTopics, repoHref,
+  adminHref, fragment, hasFilters, inboxHref, legacy, legacyAdmin, legacyInbox, legacyPortal,
+  legacyPortalAdmin, legacyTopics, pageOf, portalAdminHref, portalHref, query, readAdmin,
+  readInbox, readPortal, readPortalAdmin, readTopics, repoHref,
   RESERVED_TEAMS, route, threadHref, topicsHref,
 } from '../src/address.js';
 
@@ -116,6 +116,17 @@ describe('the inbox\'s addresses', () => {
     for (const url of ['/inbox/team', '/inbox/edge', '/inbox/admin/teams/edge', '/inbox/topics', '/inbox/highlight.js', '/api/inbox']) {
       assert.equal(readInbox(url), null, url);
     }
+  });
+
+  it('has Personal\'s pick, For you or Needs a hand, in the query, and counts it as a filter', () => {
+    const hand = inboxHref({ query: [['f.type', 'conversation'], ['hand', '1']] });
+    assert.equal(hand, '/inbox/@me?f.type=conversation&hand=1');
+    const q = readInbox(hand).query;
+    assert.equal(q.get('hand'), '1');
+    assert.equal(hasFilters(q), true);
+    assert.equal(hasFilters(readInbox('/inbox/@me?hand=1').query), true);
+    assert.equal(hasFilters(readInbox('/inbox/@me?mentions=1').query), true);
+    assert.equal(hasFilters(readInbox('/inbox/@me?unread=1').query), false);
   });
 
   it('send every address from before where it goes now, with its origin', () => {

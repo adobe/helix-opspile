@@ -24,7 +24,9 @@
  *   /inbox/@<view>/<platform>/<customer>/<thread>      a thread in it: its key's platform, its
  *                                                      customer (`-` where not known), the rest
  *                                                      of its key
- *       ?f.<card>=<value>|…&not.<card>=…&mentions=1    the filters (`filters=none`: none)
+ *       ?f.<card>=<value>|…&not.<card>=…&mentions=1    the filters (`filters=none`: none);
+ *                                                      `mentions=1` is For you, `hand=1` Needs a
+ *                                                      hand (Personal's pick; none: All recent)
  *       &unread=1&q=<search>&in=<name>&as=<person>
  *       #m=<message>&at=<message>                      the message in focus, the one at the top
  *       #compose  #tour  #notify=help
@@ -80,7 +82,7 @@ const PATH_TAB = { teams: 'teams', customers: 'orgs' };
 
 /** The query of an inbox address that are its filters (ui/inbox.js `fromUrl`). */
 export const hasFilters = (q) => [...q.keys()].some((k) => k.startsWith('f.') || k.startsWith('not.')
-  || k === 'mentions' || k === 'filters');
+  || k === 'mentions' || k === 'hand' || k === 'filters');
 
 // ---- writing --------------------------------------------------------------------------------
 

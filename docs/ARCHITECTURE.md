@@ -1872,15 +1872,16 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
-  Besides its cards it has one choice, **For you** or **All recent**, in a dropdown on the Personal
-  segment of the view switch (a click on it while the personal view is on opens it;
-  `mentions=1` in the URL is For you, ⌘⇧M switches). All recent is the list above. For you keeps
+  Besides its cards it has one choice, **For you**, **All recent** or **Needs a hand**, in a
+  dropdown on the Personal segment of the view switch (a click on it while the personal view is on
+  opens it; `mentions=1` in the URL is For you, `hand=1` Needs a hand, ⌘⇧M switches For you and
+  All recent). Needs a hand is the last paragraph below, under "Needs a hand". All recent is the list above. For you keeps
   what is for you: the threads that mention you, read or not (`mentioned`, all the thread's
   mentions, has you), and every thread the red badge counts (the replies for you in threads you
   are in, a question an agent asked you); with unread only, the unread ones. So the red badges
   never count what For you hides. The customers without such a thread leave the column while it
-  is on. The pick last made is kept in the browser (`opspile.personalshow`) and opens the next
-  visit; without one it is All recent. An address with filters says which. Team views do not
+  is on. The pick last made (`you`, `recent` or `hand`) is kept in the browser
+  (`opspile.personalshow`) and opens the next visit; without one it is All recent. An address with filters says which. Team views do not
   have it:
   their Involves card has Me (you posted or were mentioned). Its live updates come from the rooms of your teams and of the teams those channels are
   filed under; in the rooms of other teams, only about those channels (scoped sockets,
@@ -2108,6 +2109,23 @@ An entry is a candidate when, over all its members (`COALESCE(logical_thread, th
 - no colleague (not the viewer) put 👀 on it since the customer last wrote (always, when Adobe
   wrote last);
 - its last activity is within 14 days, and the viewer did not dismiss it.
+
+**The page** (`ui/inbox.js`, "needs a hand") is the personal view's third pick, **Needs a hand**
+(`hand=1`, the dropdown's hint "No Adobe answer yet, in what you follow"). It asks `GET
+/api/inbox?view=hand` when the pick is made or opened by an address, again once a minute while it
+is on screen, and when a follow changed. The entries the inbox has not loaded (older than its
+pages) are merged into its list as `fillWaiting` merges entries, the others stay as they are; the
+answer's keys with their `hand` are kept apart, and the list keeps those that are also **overdue**
+(`overdueOnUs`, the rule of the Waiting too long pile: `WAIT_US` by urgency, weekends not counting
+for normal and low, in the viewer's time zone, one function for both). They are listed flat, not by
+customer, best first by the team order's score within a pile (`baseScore`: rank and closeness);
+the customer column and the filters still apply. A row has a third line: "Because you follow …"
+(the names of `reasons`), the count of Adobe replies if any, 🛟 when a colleague asked for help,
+"Connect Slack/Teams to reply" with `hand.connect`, and **Not for me** (not while viewing as
+someone): `POST /api/hand/dismiss`, the row leaves, an Undo note calls `DELETE`; if the `POST`
+fails the row stays and the error is said. A failed load is an error with Try again, never "nothing
+needs a hand"; with nothing to show it says "Nothing in what you follow needs a hand right now."
+with a button to find something to follow (ui/followsuggest.js).
 
 Newest first, at most 100 entries: v1 has no paging. Candidates are read in rounds of 100 from at
 most 300, so what the filters drop does not end the list early. Under "view as" (`as=`) the list is

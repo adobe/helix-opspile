@@ -82,14 +82,18 @@ let views;
 let page;
 let switcher;
 let bar;
+let hand;
+let sent;
+let toasts;
 
 /**
  * The pieces, sharing `state`: which view is on screen, then the column and the list, then the
  * Customers button of narrower screens.
  */
 function load() {
-  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, mentionsOn, notButton, namesMe, facetPasses', {
+  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, whichShow, mentionsOn, handOn, notButton, namesMe, facetPasses', {
     FACETS,
+    handKeeps: (t) => hand.handKeeps(t),
     state,
     pass: null,
     keptUnread: (t) => t.unread,
@@ -100,9 +104,44 @@ function load() {
     state,
     esc,
     personal: views.personal,
+    whichShow: views.whichShow,
     viewBadge: () => '',
   });
   const activityOf = (t) => String(t.last_at || t.any_at || '');
+  sent = [];
+  toasts = [];
+  hand = piece('// ---------------------------------------------------------------- needs a hand', '/**\n * The threads with something for you that Personal has not loaded', 'hand, handKeeps, handSort, handLine, handClass, handEmpty, dismissHand, undoHand, syncHand', {
+    state,
+    esc,
+    handOn: views.handOn,
+    overdueOnUs: (t) => !t.fresh,
+    baseScore: (t) => t.score || 0,
+    signals: (t) => ({ help: Boolean(t.help) }),
+    authStart: (a) => `/api/auth/${a}/start`,
+    accountFor: (t) => t.source,
+    request: async (method, path, body) => {
+      sent.push([method, path, body]);
+      return state.refuse ? { ok: false, status: 500, data: { error: 'nope' } } : { ok: true, status: 200, data: {} };
+    },
+    toast: (text, action) => toasts.push([text, action]),
+    UNDO_MS: 10000,
+    render: () => {},
+    hidden: () => false,
+    get: async (url) => {
+      sent.push(['GET', url]);
+      if (state.answer instanceof Error) {
+        throw state.answer;
+      }
+      return state.answer || { threads: [] };
+    },
+    scopeOf: () => '~personal',
+    keepReads: () => {},
+    mergeProfiles: () => {},
+    inPass: (f) => f(),
+    smartScore: () => 0,
+    coParticipants: () => new Set(),
+    Follow: { ready: () => true },
+  });
   page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
     state,
     esc,
@@ -145,6 +184,9 @@ function load() {
     isQuestionKey: (k) => String(k).startsWith('request:question:'),
     adminRequests: () => false,
     personal: views.personal,
+    handOn: views.handOn,
+    handClass: hand.handClass,
+    handLine: hand.handLine,
   });
   bar = piece('function filtButton(on) {', '/*\n * The thread list stays put', 'filtButton', {
     state,
@@ -152,6 +194,7 @@ function load() {
     passes: views.passes,
     simple: views.simple,
     mentionsOn: views.mentionsOn,
+    whichShow: views.whichShow,
     youCount: page.youCount,
     youBadge: page.youBadge,
     badgePool: page.badgePool,
@@ -206,7 +249,7 @@ beforeEach(() => {
     sort: 'personal',
     settings: { expert: false },
     unread: false,
-    mentions: false,
+    show: 'recent',
     sel: {},
     not: {},
     open: null,
@@ -684,11 +727,11 @@ describe('the simple personal view', () => {
     it('keeps an excluded customer in the column with no thread, and a click brings it back', () => {
       exclude('initech');
       // Mentions: Initech has no such thread, and neither does a customer the inbox has none of.
-      state.mentions = true;
+      state.show = 'you';
       state.not.customer.add('umbrella');
       assert.deepEqual(column(), ['acme', 'globex', 'initech', 'umbrella']);
       assert.match(columnRow('umbrella'), /^<div class="fr off"/);
-      state.mentions = false;
+      state.show = 'recent';
       pick('umbrella');
       pick('initech');
       // A click on an excluded customer stops excluding it; it does not pick it.
@@ -838,7 +881,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps the threads that mention you, read or not, under their customers', () => {
-      state.mentions = true;
+      state.show = 'you';
       assert.equal(views.mentionsOn(), true);
       assert.deepEqual(outline(), ['# acme', 'a1', 'a3', '# globex', 'g2']);
       // The column keeps only the customers with something for you, with their badges.
@@ -848,7 +891,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps the threads with replies for you that do not mention you', () => {
-      state.mentions = true;
+      state.show = 'you';
       state.data.threads.find((t) => t.thread === 'g1').unreadForYou = 1;
       assert.deepEqual(outline(), ['# acme', 'a1', 'a3', '# globex', 'g1', 'g2']);
       const sum = [...page.simpleCustomers().matchAll(/data-v="[^"]+"[^>]*>[\s\S]*?<b class="men"[^>]*>(\d+)</g)]
@@ -858,7 +901,7 @@ describe('the simple personal view', () => {
     });
 
     it('hides nothing the red badge counts', () => {
-      state.mentions = true;
+      state.show = 'you';
       state.unread = true;
       Object.assign(state.data.threads.find((t) => t.thread === 'g1'), { unreadForYou: 1 });
       Object.assign(state.data.threads.find((t) => t.thread === 'a2'), { unreadForYou: 2 });
@@ -868,7 +911,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps a question an agent asked you', () => {
-      state.mentions = true;
+      state.show = 'you';
       state.data.threads.push({
         thread: 'request:question:1', org: 'acme', last_at: '2026-11-01T12:00Z', request: { open: true },
       });
@@ -876,7 +919,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps a thread once you read it: its mention stays in the thread', () => {
-      state.mentions = true;
+      state.show = 'you';
       Object.assign(state.data.threads.find((t) => t.thread === 'g2'), {
         unread: false,
         mentionedMe: false,
@@ -887,13 +930,13 @@ describe('the simple personal view', () => {
     });
 
     it('with unread only, keeps the unread ones', () => {
-      state.mentions = true;
+      state.show = 'you';
       state.unread = true;
       assert.deepEqual(rows(), ['a1', 'g2']);
     });
 
     it('goes with a customer picked', () => {
-      state.mentions = true;
+      state.show = 'you';
       pick('globex');
       assert.deepEqual(outline(), ['# globex', 'g2']);
     });
@@ -903,19 +946,164 @@ describe('the simple personal view', () => {
       assert.doesNotMatch(switcher.viewSwitch(), /data-foryou/);
       assert.match(seg(), /aria-label="Personal: All recent".*<span class="vn">All recent<\/span><svg[^>]*aria-hidden="true"/);
       assert.match(seg(), /aria-haspopup="menu"/);
-      state.mentions = true;
+      state.show = 'you';
       assert.match(seg(), /aria-label="Personal: For you".*<span class="vn">For you<\/span>/);
-      assert.deepEqual(switcher.SHOWS.map((s) => s[1]), ['For you', 'All recent']);
+      assert.deepEqual(switcher.SHOWS.map((s) => s[1]), ['For you', 'All recent', 'Needs a hand']);
       state.sort = 'team';
       assert.match(seg(), /<span class="vn">Personal<\/span>/);
       assert.doesNotMatch(seg(), /aria-haspopup/);
     });
 
     it('filters nothing in a team\'s view', () => {
-      state.mentions = true;
+      state.show = 'you';
       state.sort = 'team';
       assert.equal(views.mentionsOn(), false);
       assert.ok(state.data.threads.filter((t) => t.kind !== 'alert').every((t) => views.passes(t)));
     });
+  });
+});
+
+describe('Needs a hand', () => {
+  const tick = () => new Promise((r) => {
+    setTimeout(r, 0);
+  });
+  /** What the server says of an entry: why it is listed. */
+  const info = (o = {}) => ({
+    reasons: [{ kind: 'org', target: 'acme', name: 'ACME' }], staff: 0, send: 'person', ...o,
+  });
+  const on = (keys) => {
+    state.show = 'hand';
+    hand.hand.keys = new Map(Object.entries(keys));
+    hand.hand.status = 'ok';
+  };
+
+  it('keeps only the entries the server listed that are overdue', () => {
+    const [a1, g1, a2] = state.data.threads;
+    g1.fresh = true;
+    on({ a1: info(), g1: info(), a2: info() });
+    assert.equal(views.passes(a1), true);
+    // Listed, but not overdue (the page's threshold says so).
+    assert.equal(views.passes(g1), false);
+    // Overdue, but not listed.
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a4')), false);
+    assert.equal(views.passes(a2), true);
+    // In a team's view the pick filters nothing.
+    state.sort = 'team';
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a4')), true);
+  });
+
+  it('is a flat list in the simple view, with the customer on each row, best score first', () => {
+    on({ a1: info(), g1: info(), a2: info() });
+    assert.equal(page.grouped(), false);
+    state.data.threads.find((t) => t.thread === 'a2').score = 5;
+    state.data.threads.find((t) => t.thread === 'a1').score = 1;
+    const shown = state.data.threads.filter((t) => views.passes(t));
+    assert.deepEqual(hand.handSort(shown).map((t) => t.thread), ['a2', 'a1', 'g1']);
+    assert.match(rowOf('a2'), /class="cust"[^>]*>[^<]*ACME/);
+    state.show = 'recent';
+    assert.equal(page.grouped(), true);
+  });
+
+  it('says why a row is here, who answered, what to connect, and has Not for me', () => {
+    on({
+      a2: info({
+        reasons: [{ kind: 'org', target: 'acme', name: 'ACME' }, { kind: 'tech', target: 'da', name: 'Document Authoring' },
+          { kind: 'area', target: 'seo', name: 'SEO' }],
+        staff: 1,
+        connect: true,
+      }),
+      g1: info({ staff: 2, help: true, reasons: [{ kind: 'thread', target: 'g1', name: 'Thread g1' }] }),
+    });
+    let r = rowOf('a2');
+    assert.match(r, /^<div class="t [^"]*\bhandy\b/);
+    assert.match(r, /Because you follow ACME, Document Authoring and SEO/);
+    assert.match(r, /1 Adobe reply/);
+    assert.match(r, /<a class="hs hc" href="\/api\/auth\/slack\/start"[^>]*>Connect Slack to reply<\/a>/);
+    assert.match(r, /<button type="button" class="hno" data-handno="a2"[^>]*>Not for me<\/button>/);
+    r = rowOf('g1');
+    assert.match(r, /Because you follow this thread/);
+    assert.match(r, /2 Adobe replies/);
+    assert.match(r, /🛟 noted/);
+    assert.doesNotMatch(r, /Connect/);
+    // Only in Needs a hand, and not while viewing as someone.
+    state.as = 9;
+    assert.doesNotMatch(rowOf('a2'), /Not for me/);
+    state.as = null;
+    state.show = 'recent';
+    assert.doesNotMatch(rowOf('a2'), /handy|Because you follow/);
+  });
+
+  it('takes a row off with Not for me, and brings it back with its Undo; a refusal keeps it', async () => {
+    on({ a1: info(), a2: info() });
+    await hand.dismissHand('a2');
+    assert.deepEqual(sent, [['POST', '/api/hand/dismiss', { thread: 'a2' }]]);
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a2')), false);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0][1].label, 'Undo');
+    await toasts[0][1].run();
+    assert.deepEqual(sent[1], ['DELETE', '/api/hand/dismiss', { thread: 'a2' }]);
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a2')), true);
+    // Refused: the row stays, and the error is said.
+    state.refuse = true;
+    await hand.dismissHand('a1');
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a1')), true);
+    assert.match(toasts.at(-1)[0], /Could not take it off the list: nope/);
+    // Viewing as someone: nothing is sent.
+    state.refuse = false;
+    state.as = 9;
+    const n = sent.length;
+    await hand.dismissHand('a1');
+    assert.equal(sent.length, n);
+  });
+
+  it('loads the list, merging entries the inbox has not loaded; a failure is an error, not an empty list', async () => {
+    state.show = 'hand';
+    state.scores = new Map();
+    state.data.people = {};
+    const old = { ...state.data.threads[0], thread: 'old1', org: 'acme' };
+    state.answer = {
+      threads: [
+        { ...state.data.threads[0], hand: info({ staff: 1 }), help: true },
+        { ...old, hand: info() },
+      ],
+    };
+    await hand.syncHand();
+    await tick();
+    assert.deepEqual(sent[0], ['GET', '/api/inbox?view=hand']);
+    assert.equal(hand.hand.status, 'ok');
+    assert.deepEqual([...hand.hand.keys.keys()], ['a1', 'old1']);
+    assert.equal(hand.hand.keys.get('a1').staff, 1);
+    assert.equal(hand.hand.keys.get('a1').help, true);
+    assert.equal(hand.hand.keys.get('old1').help, false);
+    // Added once to the inbox's own list; the entry it already had stays as it was.
+    assert.equal(state.data.threads.filter((t) => t.thread === 'old1').length, 1);
+    assert.equal(state.data.threads.filter((t) => t.thread === 'a1').length, 1);
+    // A failure: the error state, the list is not taken for empty.
+    hand.hand.status = 'idle';
+    state.answer = Object.assign(new Error('503'), { status: 503 });
+    await hand.syncHand();
+    await tick();
+    assert.equal(hand.hand.status, 'error');
+    assert.equal(hand.hand.keys.size, 0);
+    assert.match(hand.handEmpty(), /data-handretry/);
+    // Not asked while it is another pick.
+    state.show = 'you';
+    sent.length = 0;
+    hand.hand.status = 'idle';
+    hand.syncHand();
+    assert.deepEqual(sent, []);
+  });
+
+  it('says a failure, with a retry, and never that nothing needs a hand', () => {
+    on({});
+    hand.hand.status = 'error';
+    hand.hand.error = '503';
+    assert.match(hand.handEmpty(), /Could not load what needs a hand \(503\)\. <button[^>]*data-handretry>Try again/);
+    assert.doesNotMatch(hand.handEmpty(), /Nothing in what you follow/);
+    hand.hand.status = 'loading';
+    assert.doesNotMatch(hand.handEmpty(), /Nothing in what you follow/);
+    hand.hand.status = 'ok';
+    assert.match(hand.handEmpty(), /Nothing in what you follow needs a hand right now\./);
+    assert.match(hand.handEmpty(), /data-handfind>Find something to follow/);
   });
 });

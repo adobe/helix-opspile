@@ -2112,21 +2112,29 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     ch: CHANNELS.aemGlobex,
     messages: [['mei', 310, 'Can someone look at why the preview of our new pages answers 404?']],
     label: {
-      kind: 'question', next_actor: 'us', urgency: 0.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
     },
   });
   seed({
     ch: CHANNELS.initech,
     messages: [['jonas', 700, 'The redirect for the old /shop paths loops. Is that a known issue?']],
     label: {
-      kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: {}, topics: [],
+      kind: 'question', next_actor: 'us', urgency: 1.5, resolved_p: 0.1, tech: {}, topics: [],
     },
   });
   seed({
     ch: CHANNELS.aemUmbrella,
     messages: [['ola', 1500, 'Search Console reports duplicate titles on our product pages. Where do we set them?']],
     label: {
-      kind: 'question', next_actor: 'us', urgency: 0.4, resolved_p: 0.1, tech: {}, topics: ['seo'],
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: {}, topics: ['seo'],
+    },
+  });
+  // In the other Slack org, where Dana has not connected her account: the row says to connect it.
+  seed({
+    ch: CHANNELS.edgeOther,
+    messages: [['ola', 240, 'Our sitemap lists pages that answer 404 since the migration. Who can look?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: {}, topics: ['seo'],
     },
   });
   {
@@ -2140,7 +2148,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
         ['mei', 400, 'Still the same rows after the re-save. We are stuck.'],
       ],
       label: {
-        kind: 'question', next_actor: 'us', urgency: 0.8, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+        kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
       },
     });
     threads.get(helped).reactionSeeds = [{ id: threads.get(helped).rootId, emoji: 'ring_buoy', by: 'priya' }];

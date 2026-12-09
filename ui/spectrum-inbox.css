@@ -190,12 +190,18 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 #threads .count .found { flex: none; }
 #threads .count .clearq:hover { color: var(--ink); }
 /* A search result: a third line with the message that matched, the query's words marked. */
-.t.hit { height: calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); contain-intrinsic-size: auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); }
-.t .l3 { min-width: 0; padding-left: calc(var(--spectrum-component-height-50) + 3 * var(--spectrum-spacing-100)); font-size: var(--spectrum-font-size-75); color: var(--mute); overflow: hidden;
+.t:is(.hit, .handy) { height: calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); contain-intrinsic-size: auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); }
+.t .l3, .t .hand { min-width: 0; padding-left: calc(var(--spectrum-component-height-50) + 3 * var(--spectrum-spacing-100)); font-size: var(--spectrum-font-size-75); color: var(--mute); overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; }
 .t .l3 b { color: var(--ink); font-weight: 600; }
 .t .l3 .tag { margin-right: calc(var(--spectrum-spacing-50) + var(--spectrum-border-width-100)); }
 .t .l3.dim { color: var(--faint); }
+/* Needs a hand: the third line says why the row is here, with Not for me at its end. */
+.t .hand { display: flex; align-items: center; gap: var(--spectrum-spacing-100); min-width: 0; }
+.t .hand .hb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.t .hand .hs { flex: none; }
+.t .hand .hno { flex: none; padding: 0 var(--spectrum-spacing-100); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-100); background: none; color: inherit; font: inherit; cursor: pointer; }
+.t .hand .hno:hover { background: var(--hover); color: var(--ink); }
 #threads .rows.stale { opacity: .55; transition: opacity var(--spectrum-animation-duration-200); }
 /* The knowledge bases' entries a search found, above its threads (ui/inbox.js kbSection). */
 #threads .kbhits { display: flex; flex-direction: column; padding: var(--spectrum-spacing-100) 0; border-bottom: var(--spectrum-border-width-100) solid var(--line); }
@@ -1890,8 +1896,11 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .t .title { color: var(--spectrum-neutral-content-color-default); }
 .spectrum .t.unread .title { font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .t.resolved:not(.unread) .title { color: var(--spectrum-neutral-subdued-content-color-default); }
-.spectrum .t .when, .spectrum .t .l2, .spectrum .t .l3 { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .t .when, .spectrum .t .l2, .spectrum .t .l3, .spectrum .t .hand { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .t .l3 b { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .t .hand .hno { border-color: var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); }
+.spectrum .t .hand .hno:hover { background: var(--s2-hover); color: var(--spectrum-neutral-content-color-hover); }
+.spectrum .t .hand a.hc { color: var(--spectrum-accent-content-color-default); }
 .spectrum .t .l3.dim { color: var(--spectrum-disabled-content-color); }
 .spectrum #threads .kbhits { background: var(--spectrum-background-layer-1-color); }
 .spectrum #threads .kbhits h3 { font-family: var(--s2-font); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-subdued-content-color-default); }
@@ -3314,7 +3323,7 @@ main.simple .fr.all { margin-bottom: var(--spectrum-spacing-75); }
 .t .cust .logo.cl .pm + .pm { margin-left: calc(-1 * var(--spectrum-spacing-50)); }
 .t .cust .logo.cl .av { font-size: var(--spectrum-font-size-50); }
 .t .cust .logo.cl .pm .av { font-size: 0; }
-main.simple .t .l2 { padding-left: 0; }
+main.simple .t :is(.l2, .hand) { padding-left: 0; }
 main.simple .t.dotted .l2 { padding-left: calc(var(--spectrum-spacing-300) + var(--spectrum-border-width-100)); }
 main.simple .t .cust { flex: none; }
 main.simple .t .snip:empty { flex: 1; }

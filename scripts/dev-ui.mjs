@@ -1220,6 +1220,7 @@ async function handNow(req, as) {
       && (first.ch.source === 'portal' ? mayPost(first) : mayWork(first))) {
       threads.push({
         ...t,
+        signals,
         hand: {
           reasons: handMatches(t.thread)
             .map((r) => ({ ...r, name: names[`${r.kind}:${r.target}`] || r.target })),

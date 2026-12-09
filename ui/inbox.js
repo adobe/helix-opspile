@@ -35,7 +35,7 @@ const state = {
   sel: { type: new Set(['conversation']) },
   // Facet values excluded, as klickhaus's negative filters: by facet id, like `sel`.
   not: {},
-  order: [], prevKeys: null, shownIds: null, sending: [], sort: 'team', unread: false, mentions: false, scores: new Map(),
+  order: [], prevKeys: null, shownIds: null, sending: [], sort: 'team', unread: false, show: 'recent', scores: new Map(),
   // The thread list on screen, while it stays the same list (see syncList).
   list: newList(),
   // The simple personal view's customer column: the places it holds while you read (columnPlace).
@@ -1422,6 +1422,22 @@ function statusOf(t) {
   if (!pass.status.has(t)) pass.status.set(t, computeStatus(t));
   return pass.status.get(t);
 }
+/**
+ * Whether thread `t` has waited past `limit` (ms) at `now` since its last activity: on the wall
+ * clock, and on the working-day clock where weekends stop it (WEEKDAYS_ONLY, in the viewer's time
+ * zone, see waitedFor).
+ */
+function waitedPast(t, now, limit) {
+  const since = Date.parse(lastOf(t)) || now;
+  return now - since > limit
+    && (!WEEKDAYS_ONLY.has(urgencyOf(t)) || waitedFor(since, now) > limit);
+}
+/**
+ * Whether `t` has waited on us longer than its urgency allows (WAIT_US): the rule of the Waiting
+ * too long pile (computeStatus) and of Needs a hand (`handKeeps`), in one place. Whether it
+ * waits on us at all is for the caller.
+ */
+const overdueOnUs = (t, now = Date.now()) => waitedPast(t, now, WAIT_US[urgencyOf(t)]);
 function computeStatus(t) {
   // From the history import: over before the inbox began, nobody waits on it.
   if (t.imported) return 'quiet';
@@ -1440,13 +1456,10 @@ function computeStatus(t) {
   // Resolved with ✅ by staff: nobody is waiting, whoever spoke last.
   if (!alert && mine && !checked(t) && (t.last_staff === 0 || t.mentionedMe)) return 'you';
   const now = Date.now();
-  const since = Date.parse(lastOf(t)) || now;
-  // Past the limit on the wall clock, and on the working-day clock where weekends stop it.
-  const late = (limit) => now - since > limit
-    && (!WEEKDAYS_ONLY.has(u) || waitedFor(since, now) > limit);
   const on = waitingOn(t);
-  if (!alert && !checked(t) && on === 'Us' && late(WAIT_US[u])) return 'waiting';
-  if (!alert && !checked(t) && (on === 'Customer' || on === 'Vendor') && late(WAIT_THEM[u])) return 'silent';
+  if (!alert && !checked(t) && on === 'Us' && overdueOnUs(t, now)) return 'waiting';
+  if (!alert && !checked(t) && (on === 'Customer' || on === 'Vendor')
+    && waitedPast(t, now, WAIT_THEM[u])) return 'silent';
   const team = teamIds();
   if ((t.posters || []).some((p) => team.has(p)) && !t.mentionedMe) return 'team';
   return 'quiet';
@@ -1630,15 +1643,18 @@ const viewFacets = () => {
 };
 const single = (id) => personal() && id === 'customer';
 /*
- * For you (`state.mentions`, `mentions=1` in the address, the picker's For you; All recent is
- * off): the personal view's pick past the customers, beside unread only. It keeps what is for
+ * The personal view's pick (`state.show`: 'you', 'recent' or 'hand'; the picker on its segment):
+ * For you (`mentions=1` in the address), All recent (none), or Needs a hand (`hand=1`, see
+ * `handKeeps`). For you is the pick past the customers, beside unread only. It keeps what is for
  * you: the threads that mention you, read or not (a mention you have read, too: `mentioned` has
  * everyone ever mentioned in the thread), and every thread the red badge counts (youCount: the
  * replies in the threads you are in, a question for you); with unread only, the unread ones.
  * Team views do not have it (their Involves card has "me"), so it filters nothing there. The
  * pick last made is kept for the next visit (PERSONAL_SHOW_KEY); without one it is All recent.
  */
-const mentionsOn = () => personal() && state.mentions;
+const whichShow = () => (personal() ? state.show : 'recent');
+const mentionsOn = () => whichShow() === 'you';
+const handOn = () => whichShow() === 'hand';
 const namesMe = (t) => Boolean(t.mentionedMe || t.unreadMentions > 0)
   || (t.mentioned || []).some((m) => m.person === viewerId());
 const forYou = (t) => namesMe(t) || youCount(t) > 0;
@@ -1666,6 +1682,7 @@ function valuesOf(f, t) {
 const passes = (t, except) => (!state.unread || keptUnread(t))
   && (!personal() || t.kind !== 'alert')
   && (!mentionsOn() || forYou(t))
+  && (!handOn() || handKeeps(t))
   && viewFacets().every((f) => f.id === except || facetPasses(f, t));
 /**
  * Whether `t` passes facet `f`, as in klickhaus: one of its values is picked (when any are),
@@ -2416,7 +2433,7 @@ function row(t, hit = null) {
   const p = replies && (!hit || plainHit(hit)) ? preview(t) : null;
   const said = p?.text ? `<span class="snip" title="${esc(`${p.who}: ${p.text}`)}">${p.who ? `${esc(p.who.split(' ')[0])}: ` : ''}${emojify(p.text)}</span>` : '';
   const cust = oneCustomer() ? '' : custChip(t, `${custIcon(t)}${esc(orgName(t))}`);
-  return `${rowOpen(t, hit, oneCustomer() ? ' nocust' : '')}
+  return `${rowOpen(t, hit, `${oneCustomer() ? ' nocust' : ''}${handClass(t, hit)}`)}
     <div class="l1">${statusMark(t, status)}
       <span class="title">${titleHtml(t, hit)}</span>
       <span class="when" title="${esc(activityOf(t))}">${ago(activityOf(t))}</span></div>
@@ -2424,14 +2441,14 @@ function row(t, hit = null) {
       <span class="faces">${faces}</span>
       ${count || mentions ? `<span class="replies${replies && n <= 1 ? ' re' : ''}">${count}${mentions}</span>` : ''}${said}
       <span class="tags">${sideMark(t)}${moods(t)}</span>
-    </div>${hit ? hitLine(hit) : ''}</div>`;
+    </div>${hit ? hitLine(hit) : handLine(t)}</div>`;
 }
 
 /**
  * The list by customer: the simple personal view, but for a search. With a customer picked
  * it is that customer's heading over all of its threads, and the heading leads back.
  */
-const grouped = () => simple() && !searching();
+const grouped = () => simple() && !searching() && !handOn();
 /**
  * A thread's row in the simple personal view: its title (bold while unread) and how long ago,
  * then the latest reply, and the red mark (GROUPS.mark) when it has something for you. The
@@ -2442,12 +2459,12 @@ function simpleRow(t, hit = null) {
   const n = youCount(t);
   const p = (!hit || plainHit(hit)) && Math.max(0, (t.messages || 1) - 1) ? preview(t) : null;
   const said = p?.text ? `<span class="snip" title="${esc(`${p.who}: ${p.text}`)}">${p.who ? `${esc(p.who.split(' ')[0])}: ` : ''}${emojify(p.text)}</span>` : '<span class="snip"></span>';
-  const cust = hit && !oneCustomer() ? custChip(t, esc(orgName(t))) : '';
+  const cust = (hit || handOn()) && !oneCustomer() ? custChip(t, esc(orgName(t))) : '';
   const dot = GROUPS.mark === 'dot' ? `<span class="you"${n ? ` title="${esc(youTitle(n))}"` : ''}></span>` : '';
-  return `${rowOpen(t, hit, ` simple${dot ? ' dotted' : ''}`)}
+  return `${rowOpen(t, hit, ` simple${dot ? ' dotted' : ''}${handClass(t, hit)}`)}
     <div class="l1">${dot}<span class="title">${titleHtml(t, hit)}</span>
       <span class="when" title="${esc(activityOf(t))}">${ago(activityOf(t))}</span></div>
-    <div class="l2">${cust}${linkedTag(t, { partners: !grouped() })}${said}${sideMark(t)}${GROUPS.mark === 'badge' ? youBadge(n) : ''}</div>${hit ? hitLine(hit) : ''}</div>`;
+    <div class="l2">${cust}${linkedTag(t, { partners: !grouped() })}${said}${sideMark(t)}${GROUPS.mark === 'badge' ? youBadge(n) : ''}</div>${hit ? hitLine(hit) : handLine(t)}</div>`;
 }
 /**
  * The list by customer (`shown` in the view's order, latest activity first): each customer
@@ -2868,7 +2885,7 @@ function searchRows(box) {
   const { data, loading, error, q } = state.search;
   const all = data?.hits || [];
   const hits = all.filter((h) => { const t = searchEntry(h.thread); return t && passes(t); });
-  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (state.unread ? 1 : 0) + (mentionsOn() ? 1 : 0);
+  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (state.unread ? 1 : 0) + (whichShow() !== 'recent' ? 1 : 0);
   const filt = filtButton(on);
   let said = 'Searching…';
   if (!loading && error) said = 'Search failed';
@@ -3292,7 +3309,7 @@ const keptUnread = (t) => unreadNow(t) || state.list.held.has(t.thread) || t.thr
 const setsKey = (o) => Object.entries(o).filter(([, s]) => s?.size).map(([id, s]) => [id, [...s].sort()])
   .sort((a, b) => a[0].localeCompare(b[0]));
 const listKey = () => JSON.stringify([scopeOf(state.data), state.data.as || null, state.unread,
-  mentionsOn(), setsKey(state.sel), setsKey(state.not)]);
+  whichShow(), setsKey(state.sel), setsKey(state.not)]);
 /** A new list, when what the list is of changed. */
 function syncList() {
   if (!state.data) return;
@@ -3302,9 +3319,10 @@ function syncList() {
   state.list.since = state.data.threads.reduce((m, t) => (activityOf(t) > m ? activityOf(t) : m), '');
 }
 /** A thread the list shows: one it has shown already (not an alert in the personal view), or one that passes. */
-const onList = (t) => (state.list.held.has(t.thread) && (!personal() || t.kind !== 'alert')) || passes(t);
+const onList = (t) => (!handOn() && state.list.held.has(t.thread) && (!personal() || t.kind !== 'alert')) || passes(t);
 /** The view's order: latest activity first (personal), or what needs me most (a team). */
 function viewSort(ts) {
+  if (handOn()) return handSort(ts);
   if (personal()) return ts.sort((a, b) => activityOf(b).localeCompare(activityOf(a)));
   // Scores are computed when the inbox loads, not when you read a thread.
   return ts.sort((a, b) => (state.scores.get(b.thread) ?? smartScore(b)) - (state.scores.get(a.thread) ?? smartScore(a)));
@@ -3313,7 +3331,8 @@ function viewSort(ts) {
 function placeRows(sorted) {
   const L = state.list;
   let out = sorted;
-  if (!L.fresh) {
+  // Needs a hand is in its score's order, as it is: a row that came back (Undo) takes its place.
+  if (!L.fresh && !handOn()) {
     const placed = new Set(L.order);
     const unseen = sorted.filter((t) => !L.seen.has(t.thread));
     for (const t of unseen) {
@@ -3367,8 +3386,9 @@ let seenFrame = 0;
 const seenSoon = () => { if (!seenFrame) seenFrame = requestAnimationFrame(() => { seenFrame = 0; noteSeen(); }); };
 /** The personal view's pick (see mentionsOn): For you, or All recent; chosen in a menu on its segment. */
 const SHOWS = [
-  [true, 'For you', 'Mentions of you, replies in your threads, and questions for you'],
-  [false, 'All recent', 'Every thread of your personal view, latest activity first'],
+  ['you', 'For you', 'Mentions of you, replies in your threads, and questions for you'],
+  ['recent', 'All recent', 'Every thread of your personal view, latest activity first'],
+  ['hand', 'Needs a hand', 'No Adobe answer yet, in what you follow'],
 ];
 const SHOW_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>';
 /** The personal view (the default), then each of the viewer's teams: one switch, the active one highlighted. */
@@ -3382,7 +3402,7 @@ function viewSwitch() {
   // The Personal segment, while on, shows the pick and opens its menu (openShowMenu).
   const seg = (v) => {
     if (v.slug || !v.on) return `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`;
-    const pick = SHOWS.find(([you]) => you === Boolean(state.mentions))[1];
+    const pick = SHOWS.find(([id]) => id === whichShow())[1];
     return `<button role="radio" aria-checked="true" aria-haspopup="menu" aria-expanded="false" aria-label="Personal: ${pick}" data-view=""><span class="vn">${pick}</span>${SHOW_CHEVRON}</button>`;
   };
   return `<span class="order" role="radiogroup" aria-label="Inbox">${views.map(seg).join('')}</span>`;
@@ -3522,7 +3542,7 @@ function allKinds() {
  * starts here.
  */
 function gettingStarted() {
-  if (!personal() || searching() || mentionsOn() || !Follow.ready()) return '';
+  if (!personal() || searching() || whichShow() !== 'recent' || !Follow.ready()) return '';
   if ((state.data?.threads || []).length || state.data?.page?.next) return '';
   if (viewFacets().some((f) => filterCount(f.id))) return '';
   const teams = (state.teams || []).length;
@@ -3535,7 +3555,7 @@ function gettingStarted() {
 
 function endNote() {
   if (!personal() || !state.unread || searching() || state.data?.page?.next) return '';
-  if (mentionsOn() || viewFacets().some((f) => filterCount(f.id))) return '';
+  if (whichShow() !== 'recent' || viewFacets().some((f) => filterCount(f.id))) return '';
   return endHtml(state.data?.elsewhere);
 }
 
@@ -3668,7 +3688,7 @@ function threadRows() {
   const unread = `<button class="unread" data-unread aria-pressed="${state.unread}" title="${state.unread ? 'Showing unread threads only' : 'Show unread threads only'}" aria-label="Unread only">${FUNNEL}</button>`;
   const sorter = viewSwitch();
   // Narrower screens keep the filter cards in a drawer, opened from here (see the styles).
-  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (mentionsOn() ? 1 : 0);
+  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (whichShow() !== 'recent' ? 1 : 0);
   const filt = filtButton(on);
   // Filters (narrow screens) and unread only on the left, the view switch on the right.
   // The bell: notifications for this view, with its filters (not while viewing as someone).
@@ -3756,12 +3776,12 @@ function threadRows() {
   if (!nodes.length) {
     for (const c of list.children) preload.unobserve(c);
     const said = mentionsOn() ? '<div class="empty">Nothing here waits for you. <button type="button" class="linkish" data-foryou="0">Show all recent</button></div>' : '';
-    const empty = mentionsOn() ? `${said}${note}`
+    const empty = handOn() ? handEmpty() : mentionsOn() ? `${said}${note}`
       : (note || gettingStarted() || '<div class="empty">Nothing matches these filters.</div>');
     if (list.__empty !== empty) {
       list.innerHTML = empty;
       list.__empty = empty;
-      const mount = list.querySelector('.getstarted .fs-mount');
+      const mount = list.querySelector('.getstarted:not(.handfind) .fs-mount');
       if (mount) Follow.mountSuggest(mount);
       const done = list.querySelector('.getstarted .gs-done');
       if (done) done.onclick = () => loadInbox();
@@ -3823,7 +3843,7 @@ function threadRows() {
   list.__list = state.list;
   noteSeen();
 }
-function render() { syncRail(); inPass(() => { renderFilters(); renderThreads(); }); tellHeader(); }
+function render() { syncRail(); inPass(() => { renderFilters(); renderThreads(); }); tellHeader(); syncHand(); }
 /**
  * What waits for you in the threads this page has loaded, for Inbox in the header (ui/header.js
  * `waiting`): fresher than its GET /api/waiting. Told when it changes only.
@@ -3847,6 +3867,150 @@ function tellHeader() {
   Header.waiting(known, { update: !personal() });
   fillWaiting();
 }
+// ---------------------------------------------------------------- needs a hand
+/*
+ * Needs a hand (the personal view's third pick, `hand=1`; src/hand.js, docs/ARCHITECTURE.md):
+ * GET /api/inbox?view=hand answers the personal view's own entries that wait on us in what the
+ * viewer follows, each with `hand` ({ reasons, staff, send, connect? }). The entries the inbox
+ * has not loaded (older than its pages) are merged into it as fillWaiting does, so the rows,
+ * the facets and the scores are the list's own; `hand.keys` says which of them are Needs a
+ * hand's, and the page keeps those that are overdue (`handKeeps`: the server's candidates are
+ * loose). Loaded when the pick is made or shown on load (`syncHand`, from `render`) and again
+ * once a minute while it is on screen; a failure is its own state with a retry, never an empty
+ * list. "Not for me" is POST /api/hand/dismiss, its Undo DELETE.
+ */
+const HAND_EVERY = 60000;
+const hand = {
+  status: 'idle', error: '', keys: new Map(), as: null, gen: 0, busy: new Set(), timer: 0,
+};
+/** Whether Needs a hand keeps `t`: one it listed, that is overdue now. */
+const handKeeps = (t) => hand.keys.has(t.thread) && overdueOnUs(t, Date.now());
+/** Needs a hand's order: team rank and closeness, highest first. */
+const handSort = (ts) => ts.sort((a, b) => baseScore(b) - baseScore(a));
+/** The list is asked again at the next render (a follow changed, say). */
+function handStale() {
+  hand.gen += 1;
+  if (hand.status !== 'idle') hand.status = 'idle';
+}
+/** Loads, when Needs a hand is on screen and the list is not loaded; forgets it when it is not. */
+function syncHand() {
+  if ((state.as || null) !== hand.as) { hand.as = state.as || null; hand.keys = new Map(); handStale(); }
+  if (!handOn() || !state.data) {
+    if (hand.status !== 'loading') hand.status = 'idle';
+    clearInterval(hand.timer);
+    hand.timer = 0;
+    return;
+  }
+  if (!hand.timer) {
+    hand.timer = setInterval(() => { if (handOn() && !hidden() && hand.status === 'ok') loadHand(true); }, HAND_EVERY);
+  }
+  if (hand.status === 'idle') loadHand();
+}
+/** Asks for the list: `quiet` keeps what is shown while it does, and keeps it when it fails. */
+async function loadHand(quiet = false) {
+  if (hand.status === 'loading') return;
+  hand.gen += 1;
+  const gen = hand.gen;
+  const scope = scopeOf(state.data);
+  if (!quiet) { hand.keys = new Map(); hand.error = ''; }
+  hand.status = 'loading';
+  if (!quiet) render();
+  let p = null;
+  try {
+    p = await get('/api/inbox?view=hand');
+  } catch (e) {
+    if (gen !== hand.gen) return;
+    hand.status = quiet ? 'ok' : 'error';
+    hand.error = e.message || 'failed';
+    if (!quiet) render();
+    return;
+  }
+  // Superseded (a dismissal, a follow, another view): a newer ask follows from render.
+  if (gen !== hand.gen || !state.data || scopeOf(state.data) !== scope || !handOn()) {
+    if (gen === hand.gen) hand.status = 'idle';
+    return;
+  }
+  const threads = p.threads || [];
+  const have = new Set(state.data.threads.flatMap((t) => [t.thread, ...(t.members || []).map((m) => m.thread)]));
+  const added = threads.filter((t) => !have.has(t.thread));
+  if (added.length) {
+    state.data.threads.push(...added);
+    keepReads(added);
+    mergeProfiles(p.profiles);
+    state.data.people = { ...(state.data.people || {}), ...(p.people || {}) };
+    state.coPeople = coParticipants();
+    inPass(() => { for (const t of added) state.scores.set(t.thread, smartScore(t)); });
+  }
+  // The entries already in the inbox answer with their own `hand` too (the inbox's copy is kept).
+  // `help`: a colleague's 🛟, as the answer's own entry says it (the inbox's copy may be older).
+  hand.keys = new Map(threads.map((t) => [t.thread, { ...t.hand, help: signals(t).help }]));
+  hand.status = 'ok';
+  render();
+}
+/** "Because you follow A, B and C": what of what they follow matched. */
+function handBecause(h) {
+  const names = [...new Set((h.reasons || []).map((r) => (r.kind === 'thread' ? 'this thread' : r.name || r.target)))];
+  if (!names.length) return '';
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  return `Because you follow ${esc(list)}`;
+}
+/** The class of a row that has the extras of Needs a hand (a third line). */
+const handClass = (t, hit) => (!hit && handOn() && hand.keys.has(t.thread) ? ' handy' : '');
+/** The extras of a row in Needs a hand: why it is here, who answered, and Not for me. */
+function handLine(t) {
+  const h = handOn() && hand.keys.get(t.thread);
+  if (!h) return '';
+  const because = handBecause(h);
+  const bits = [];
+  if (h.staff > 0) bits.push(`<span class="hs">${h.staff} Adobe ${h.staff === 1 ? 'reply' : 'replies'}</span>`);
+  if (h.help) bits.push('<span class="hs" title="A colleague asked for help here">🛟 noted</span>');
+  if (h.connect) {
+    const on = t.source === 'teams' ? 'Teams' : 'Slack';
+    bits.push(`<a class="hs hc" href="${esc(authStart(accountFor(t)))}" title="Your ${on} account is not connected, so you cannot reply as yourself">Connect ${on} to reply</a>`);
+  }
+  const no = state.as ? '' : `<button type="button" class="hno" data-handno="${esc(t.thread)}" title="Take this off your Needs a hand list">Not for me</button>`;
+  return `<div class="hand"><span class="hb">${because}</span>${bits.join('')}${no}</div>`;
+}
+/** Not for me: the row leaves at once, and an Undo brings it back; a refusal keeps it. */
+async function dismissHand(key) {
+  const info = hand.keys.get(key);
+  if (state.as || !info || hand.busy.has(key)) return;
+  hand.busy.add(key);
+  const res = await request('POST', '/api/hand/dismiss', { thread: key })
+    .catch((e) => ({ ok: false, data: { error: e.message } }));
+  hand.busy.delete(key);
+  if (!res.ok) {
+    toast(`Could not take it off the list: ${res.data?.error || res.status}`);
+    return;
+  }
+  hand.gen += 1;
+  if (hand.status === 'loading') hand.status = 'idle';
+  hand.keys.delete(key);
+  render();
+  toast('Taken off your Needs a hand list.', { label: 'Undo', run: () => undoHand(key, info) }, { ms: UNDO_MS });
+}
+async function undoHand(key, info) {
+  const res = await request('DELETE', '/api/hand/dismiss', { thread: key })
+    .catch((e) => ({ ok: false, data: { error: e.message } }));
+  if (!res.ok) {
+    toast(`Could not bring it back: ${res.data?.error || res.status}`);
+    return;
+  }
+  hand.gen += 1;
+  if (hand.status === 'loading') hand.status = 'idle';
+  hand.keys.set(key, info);
+  render();
+}
+/** What the list says when no row is shown in Needs a hand (a failure is not "nothing"). */
+function handEmpty() {
+  if (hand.status === 'error') {
+    return `<div class="empty" role="alert">Could not load what needs a hand${hand.error ? ` (${esc(hand.error)})` : ''}. <button type="button" class="linkish" data-handretry>Try again</button></div>`;
+  }
+  if (hand.status !== 'ok') return '<div class="empty" role="status">Looking for what needs a hand…</div>';
+  const find = Follow.ready() ? ' <button type="button" class="linkish" data-handfind>Find something to follow</button>' : '';
+  return `<div class="empty">Nothing in what you follow needs a hand right now.${find}</div><div class="getstarted handfind" hidden><div class="fs-mount"></div></div>`;
+}
+
 /**
  * The threads with something for you that Personal has not loaded (older than its pages, say),
  * asked for by entry, so that its filters add up to its number; those it does not have are not
@@ -4522,6 +4686,7 @@ function followChanged(change) {
  */
 function afterFollow() {
   if (!personal()) return;
+  handStale();
   const done = document.querySelector('#threads .getstarted .gs-done');
   if (done) done.hidden = false; else reloadSoon();
 }
@@ -12141,7 +12306,7 @@ function noteViews(th, teams) {
  * synchronous, so nothing on screen sees it.
  */
 function inBell(b, data, t) {
-  const keys = ['data', 'sort', 'team', 'sel', 'not', 'unread', 'mentions', 'list', 'coPeople'];
+  const keys = ['data', 'sort', 'team', 'sel', 'not', 'unread', 'show', 'list', 'coPeople'];
   const saved = Object.fromEntries(keys.map((k) => [k, state[k]]));
   const savedPass = pass;
   const sets = (o) => Object.fromEntries(Object.entries(o).map(([id, vs]) => [id, new Set(vs)]));
@@ -12154,7 +12319,7 @@ function inBell(b, data, t) {
       sel: sets(b.sel),
       not: sets(b.not),
       unread: false,
-      mentions: false,
+      show: 'recent',
       list: newList(),
     });
     state.coPeople = coParticipants();
@@ -12238,14 +12403,17 @@ function setUnread(on) {
 const VIEW_FILTERS_KEY = 'opspile.viewfilters';
 const PERSONAL_SHOW_KEY = 'opspile.personalshow';
 const lastShow = () => {
-  try { return localStorage.getItem(PERSONAL_SHOW_KEY) === 'you'; } catch { return false; }
+  try {
+    const kept = localStorage.getItem(PERSONAL_SHOW_KEY);
+    return ['you', 'recent', 'hand'].includes(kept) ? kept : 'recent';
+  } catch { return 'recent'; }
 };
-const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {}, mentions: lastShow() });
-/** The personal view's pick, For you (`you`) or All recent, made by the viewer: kept for the next visit. */
-function pickShow(you) {
-  try { localStorage.setItem(PERSONAL_SHOW_KEY, you ? 'you' : 'recent'); } catch { /* storage is off */ }
-  if (you === Boolean(state.mentions)) return;
-  state.mentions = you;
+const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {}, show: lastShow() });
+/** The personal view's pick (`show`: 'you', 'recent' or 'hand'), made by the viewer: kept for the next visit. */
+function pickShow(show) {
+  try { localStorage.setItem(PERSONAL_SHOW_KEY, show); } catch { /* storage is off */ }
+  if (show === state.show) return;
+  state.show = show;
   render();
   toUrl();
 }
@@ -12275,7 +12443,7 @@ function openShowMenu(seg) {
       const item = e.target.closest('[data-show]');
       if (!item) return;
       closeShowMenu(true);
-      pickShow(item.dataset.show === '1');
+      pickShow(item.dataset.show);
       document.querySelector('#threads [data-view=""]')?.focus();
     });
     el.addEventListener('keydown', (e) => {
@@ -12296,7 +12464,7 @@ function openShowMenu(seg) {
   }
   const { el } = showMenu;
   showMenu.seg = seg;
-  el.innerHTML = SHOWS.map(([you, name, hint]) => `<button type="button" role="menuitemradio" aria-checked="${Boolean(state.mentions) === you}" data-show="${you ? 1 : 0}" title="${hint}">${name}</button>`).join('');
+  el.innerHTML = SHOWS.map(([id, name, hint]) => `<button type="button" role="menuitemradio" aria-checked="${state.show === id}" data-show="${id}" title="${hint}">${name}</button>`).join('');
   el.hidden = false;
   seg.setAttribute('aria-expanded', 'true');
   const r = seg.getBoundingClientRect();
@@ -12316,14 +12484,14 @@ const toSets = (o) => Object.fromEntries(Object.entries(o || {})
 function keepFilters(scope = scopeKey()) {
   if (!scope) return;
   const all = storedFilters();
-  all[scope] = { sel: plainSets(state.sel), not: plainSets(state.not), mentions: Boolean(state.mentions) };
+  all[scope] = { sel: plainSets(state.sel), not: plainSets(state.not), show: state.show };
   try { sessionStorage.setItem(VIEW_FILTERS_KEY, JSON.stringify(all)); } catch { /* storage is off */ }
 }
 /** Puts the filters of the view on screen in place: as it was left, or the default's. */
 function viewFiltersBack() {
   const kept = storedFilters()[scopeKey()];
   Object.assign(state, kept && typeof kept === 'object'
-    ? { sel: toSets(kept.sel), not: toSets(kept.not), mentions: kept.mentions === true }
+    ? { sel: toSets(kept.sel), not: toSets(kept.not), show: kept.show || (kept.mentions === true ? 'you' : 'recent') }
     : defaultFilters());
 }
 
@@ -12351,16 +12519,17 @@ function orgOfThread(key) {
   return here?.thread === key ? here.org : null;
 }
 /** Filters `sel` and `not` (by card, values as a Set or a list) and mentions, as the query has them. */
-function filterQuery(sel = {}, not = {}, mentions = false) {
+function filterQuery(sel = {}, not = {}, show = 'recent') {
   const q = [];
   for (const [id, vs] of Object.entries(sel || {})) if (vs && [...vs].length) q.push([`f.${id}`, [...vs].join('|')]);
   for (const [id, vs] of Object.entries(not || {})) if (vs && [...vs].length) q.push([`not.${id}`, [...vs].join('|')]);
-  if (mentions) q.push(['mentions', '1']);
+  if (show === 'you') q.push(['mentions', '1']);
+  if (show === 'hand') q.push(['hand', '1']);
   return q.length ? q : [['filters', 'none']];
 }
 /** The query of the view on screen: its filters, unread only, whom you view as, the search. */
 function viewQuery() {
-  const q = filterQuery(state.sel, state.not, mentionsOn());
+  const q = filterQuery(state.sel, state.not, whichShow());
   if (state.unread) q.push(['unread', '1']);
   if (state.as) q.push(['as', String(state.as)]);
   if (state.search.q) q.push(['q', state.search.q]);
@@ -12425,7 +12594,7 @@ function fromUrl() {
       for (const x of state.not[id]) state.sel[id]?.delete(x);
       if (!state.sel[id]?.size) delete state.sel[id];
     }
-    state.mentions = q.get('mentions') === '1';
+    state.show = q.get('hand') === '1' ? 'hand' : q.get('mentions') === '1' ? 'you' : 'recent';
   }
   // A view's address cut short of its thread (`/inbox/@me/slack/acme`): its platform and its
   // customer, filtered on.
@@ -13347,7 +13516,7 @@ function globalKey(e) {
   }
   if (k === 'k' && e.shiftKey && !state.as) return run(() => { if (!state.compose) openCompose(); });
   if (k === 'a' && e.shiftKey) return run(() => { setUnread(!state.unread); render(); toUrl(); });
-  if (k === 'm' && e.shiftKey && personal() && !CHROME) return run(() => pickShow(!state.mentions));
+  if (k === 'm' && e.shiftKey && personal() && !CHROME) return run(() => pickShow(mentionsOn() ? 'recent' : 'you'));
   if (k === '.' && !e.shiftKey && state.open) {
     return run(() => { if (side.key === state.open) exitSide(); else enterSide(); });
   }
@@ -13483,12 +13652,20 @@ async function start() {
     }
     if (e.target.closest('[data-unread]')) { setUnread(!state.unread); render(); toUrl(); return; }
     const show = e.target.closest('[data-foryou]');
-    if (show) { pickShow(show.dataset.foryou === '1'); return; }
+    if (show) { pickShow(show.dataset.foryou === '1' ? 'you' : 'recent'); return; }
     if (e.target.closest('[data-bell]')) { toggleBell(); return; }
     if (e.target.closest('[data-compose]')) { if (state.compose) closeThread(); else openCompose(); return; }
     if (e.target.closest('[data-clearq]')) { clearSearch(); $('q')?.focus(); return; }
     if (e.target.closest('[data-kbmore]')) { state.search.kbAll = true; render(); return; }
-    if (e.target.closest('[data-unfilter]')) { state.sel = {}; state.not = {}; setUnread(false); state.mentions = false; render(); toUrl(); return; }
+    if (e.target.closest('[data-unfilter]')) { state.sel = {}; state.not = {}; setUnread(false); state.show = 'recent'; render(); toUrl(); return; }
+    const no = e.target.closest('[data-handno]');
+    if (no) { dismissHand(no.dataset.handno); return; }
+    if (e.target.closest('[data-handretry]')) { handStale(); render(); return; }
+    if (e.target.closest('[data-handfind]')) {
+      const box = $('threads').querySelector('.handfind');
+      if (box && box.hidden) { box.hidden = false; Follow.mountSuggest(box.querySelector('.fs-mount')); }
+      return;
+    }
     if (e.target.closest('a, .find')) return;
     const el = e.target.closest('.t');
     if (el && el.dataset.hit) openHit(el.dataset.thread);
@@ -13954,7 +14131,7 @@ const WEBMCP_TOOLS = [
       const view = args.team ? 'team' : (args.sort === 'team' || args.sort === 'personal' ? args.sort : state.sort);
       if (view === 'personal' && next.customer?.length > 1) return fail('The personal view filters on one customer at a time. Give one, or sort "team".');
       if (view !== state.sort || (args.team && args.team !== state.team)) await switchView(view === 'personal' ? null : args.team || state.team);
-      if (args.clear) { state.sel = {}; state.not = {}; setUnread(false); state.mentions = false; }
+      if (args.clear) { state.sel = {}; state.not = {}; setUnread(false); state.show = 'recent'; }
       // As on the cards, a value is picked or excluded: the one given last (excluded) wins.
       for (const [sets, others, given] of [[state.sel, state.not, next], [state.not, state.sel, nots]]) {
         for (const [arg, vals] of Object.entries(given)) {
@@ -13968,7 +14145,7 @@ const WEBMCP_TOOLS = [
       else if (args.involves_me === false) delete state.sel.involves;
       onePick();
       if (typeof args.unread_only === 'boolean') setUnread(args.unread_only);
-      if (typeof args.mentions_only === 'boolean') state.mentions = args.mentions_only;
+      if (typeof args.mentions_only === 'boolean') state.show = args.mentions_only ? 'you' : 'recent';
       render();
       toUrl();
       return out({
