@@ -115,8 +115,11 @@ async function routeOf(env, channelId) {
 async function shape(env, r) {
   const part = customerPart(r.orgName, r.email);
   const org = await knownOrg(env, r, part);
-  const team = r.product ? await env.DB.prepare('SELECT slug FROM teams WHERE slug = ?')
-    .bind(toSlug(r.product)).first() : null;
+  // The team the host is delegated to, else the one of its product's name: where the inbox has it.
+  const slugs = [r.hostTeam, r.product && toSlug(r.product)].filter(Boolean);
+  const team = slugs.length ? await env.DB.prepare(`SELECT slug FROM teams
+      WHERE slug IN (SELECT value FROM json_each(?1)) ORDER BY slug != ?2 LIMIT 1`)
+    .bind(JSON.stringify(slugs), slugs[0]).first() : null;
   const mapping = r.mapping ? { ...r.mapping, route: await routeOf(env, r.mapping.channel) } : null;
   return {
     ...r,
@@ -130,7 +133,8 @@ async function shape(env, r) {
       byDomain: Boolean(org && org.byDomain),
       // The customer part as a slug of its own, for a customer the inbox does not know.
       fresh: toSlug(part),
-      // The team of the host's product, when the inbox has one of that name.
+      // The team of the host (portal migration 0014), else the team of its product, when the
+      // inbox has one of that name.
       team: team ? team.slug : null,
       person: r.name || (r.email ? r.email.split('@')[0] : '') || 'Customer',
     },

@@ -80,7 +80,8 @@ import {
 } from './follows.js';
 import { portalAuthor, portalBound, portalCall } from './portalsource.js';
 import {
-  portalLog, portalMembers, portalOverview, setPortalChannel, setPortalHost, setPortalMember,
+  APP_ROUTES, moveApps, portalLog, portalMembers, portalOverview, portalScope, setPortalChannel,
+  setPortalHost, setPortalMember,
 } from './portaladmin.js';
 import { openConflictCount, resolveConflict, techConflicts } from './techconflicts.js';
 import { ruleConflicts, settlement } from './ruleconflicts.js';
@@ -2436,9 +2437,25 @@ async function adminRoute(request, env, url, me) {
   // a membership request is decided by its own team's managers (`openMemberRequest`).
   const anyTeam = ['GET teams', 'GET channels', 'GET requests', 'POST member-requests/confirm',
     'POST member-requests/decline'];
+  // The Portal page: an app's, for the managers of the team it is delegated to too
+  // (src/portaladmin.js `portalScope`), who file its new organizations under that team only.
+  let apps = null;
+  if (!isAdmin(me) && APP_ROUTES.includes(route)) {
+    const named = (k) => (m === 'GET' ? q(k) : body[k]);
+    const scope = await portalScope(env, me, route, {
+      host: named('host'),
+      channel: named('channel'),
+      id: body.id,
+      delegates: route === 'PUT portal/host' && body.team !== undefined,
+    });
+    if (scope.error) {
+      return scope.error;
+    }
+    ({ apps } = scope);
+    delete body.team;
   // Duplicate customers: anyone on a team sees those of the customers it owns, and asks for a
   // merge (src/orgmerge.js checks which).
-  if (!isAdmin(me) && !STAFF_ROUTES.includes(route)) {
+  } else if (!isAdmin(me) && !STAFF_ROUTES.includes(route)) {
     if (!forManagers.includes(route)) {
       return json({ error: 'for the admin team' }, 403);
     }
@@ -2451,7 +2468,9 @@ async function adminRoute(request, env, url, me) {
     case 'GET agent-memory': return agentMemory(env, url);
     case 'POST teams': return createTeam(env, me, body);
     case 'PUT teams': return updateTeam(env, body);
-    case 'DELETE teams': return withAccessSync(env, 'team deleted', deleteTeam(env, body));
+    // The apps it was delegated to are the admin team's again (src/portaladmin.js `moveApps`).
+    case 'DELETE teams': return withAccessSync(env, 'team deleted', deleteTeam(env, body)
+      .then(async (res) => (res.ok ? moveApps(env, me, clean(body.slug)).then(() => res) : res)));
     case 'GET team': return team(env, q('slug'), me);
     case 'POST members': return withAccessSync(env, 'member added', addMemberSettling(env, me, body));
     case 'PUT members': return setRole(env, body);
@@ -2495,9 +2514,11 @@ async function adminRoute(request, env, url, me) {
     case 'PUT portal/integration/auto': return setIntegrationAuto(env, me, body);
     case 'GET portal/integration/hosts': return integrationHosts(env);
     // The Portal page (src/portaladmin.js).
-    case 'GET portal': return portalOverview(env);
+    case 'GET portal': return portalOverview(env, apps);
     case 'GET portal/members': return portalMembers(env, q('channel'));
-    case 'GET portal/log': return portalLog(env, { host: q('host'), channel: q('channel'), before: q('before') });
+    case 'GET portal/log': return portalLog(env, {
+      host: q('host'), channel: q('channel'), before: q('before'), apps,
+    });
     case 'PUT portal/host': return setPortalHost(env, me, body);
     case 'PUT portal/channel': return setPortalChannel(env, me, body);
     case 'PUT portal/member': return setPortalMember(env, me, body);
@@ -2538,8 +2559,11 @@ async function adminRoute(request, env, url, me) {
     case 'DELETE org-partner-requests': return closePartnerRequest(env, me, body, 'withdrawn');
     case 'POST org-partner-requests/decline': return closePartnerRequest(env, me, body, 'declined');
     case 'POST org-merge': return mergeOrgs(env, me, body, { applyRules });
+    // The apps delegated to the team merged go with it (src/portaladmin.js `moveApps`).
     case 'POST team-merge': return body.dryRun ? mergeTeams(env, me, body, { applyRules })
-      : withAccessSync(env, 'teams merged', mergeTeams(env, me, body, { applyRules }));
+      : withAccessSync(env, 'teams merged', mergeTeams(env, me, body, { applyRules })
+        .then(async (res) => (res.ok
+          ? moveApps(env, me, clean(body.from), clean(body.into)).then(() => res) : res)));
     case 'DELETE org-merge': return unmergeOrg(env, me, body, { applyRules });
     case 'POST org-merge-requests': return requestMerge(env, me, body);
     case 'DELETE org-merge-requests': return closeMergeRequest(env, me, body, 'withdrawn');

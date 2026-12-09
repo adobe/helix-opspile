@@ -1725,13 +1725,13 @@ again on the person's calls, every 15 minutes at most, while the host is on) is 
 inbox itself (src/admin.js `autoApproveIntegration`, from `accessRequested`), as `auto_by`: the
 organization's channel is reserved only WHERE the host is still on and fewer than 10 were reserved
 so in the last hour (`integration_customers.auto_reserved`), auto-approving from then on; it is
-filed under the team of the host's product and a customer, a rule each: one the inbox knows only
+filed under the team the host is delegated to (else the team of its product) and a customer, a rule each: one the inbox knows only
 by the verified mail domain, else a new slug (`-2`, `-3` when one is taken, the channel's name with
 it); and only then the person is enrolled and the channel enabled, in one batch claimed by the
 request's `pending` AND the host on.
 A run that stops half way leaves the reservation, which the next run (or the admin team) resumes
 and finishes; turned off meanwhile, nobody is enrolled and the request waits for the admin team. An
-organization with an enabled channel, or a host product with no team, is left to the channel's own
+organization with an enabled channel, or a host with no team of its own or of its product, is left to the channel's own
 auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla).
 
 **An integration host's own settings.** (portal migration 0013, src/portal/integration-admin.js
@@ -1741,8 +1741,13 @@ host's own auto-approval never does; a mapping reserved before keeps its own. `s
 read by every call (`authorize`, after the host is found and before anything is recorded): a
 suspended host's calls are `403 not_enrolled`, as with no scopes, and capture no request, while its
 scopes, channels and members stay. An approval or the host's own auto-approval that ran meanwhile
-may still enroll someone; their calls are refused until it is resumed. Who and when in
-`settings_by`, `settings_at`, one plain write each.
+may still enroll someone; their calls are refused until it is resumed. `team`: none ⇄ a team's
+slug (portal migration 0014), the inbox team the app is delegated to, set by the admin team only:
+its managers take the app's routes of the Portal page (src/portaladmin.js `portalScope`, read
+anew from the host on every request, so taking it back holds at their next one), and its new
+organizations' channels are filed under it. The inbox moves it with a team merged and clears it
+with a team deleted (`moveApps`, after the merge or the deletion, best effort: a slug left names a
+team nobody manages). Who and when in `settings_by`, `settings_at`, one plain write each.
 
 **An integration channel suspended.** enabled → suspended → enabled (`integration_customers.enabled`
 with `state_by`, `state_at`, portal migration 0013, `setChannelState`). Only a channel enabled once
