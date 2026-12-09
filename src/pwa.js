@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { adminHref, inboxHref, isInbox } from './address.js';
 import { ICON_EDGE } from './icons.js';
 
 /**
@@ -24,7 +25,7 @@ export const MANIFEST = {
   name: 'Enterprise Support',
   short_name: 'Support',
   description: 'The ops inbox for Slack, Microsoft Teams, Discord and the customer portal',
-  start_url: '/inbox',
+  start_url: inboxHref(),
   scope: '/',
   display: 'standalone',
   // Links to the inbox open in the app, where it is installed (Chromium on the desktop), in its
@@ -47,9 +48,9 @@ export const MANIFEST = {
     },
   ],
   shortcuts: [
-    { name: 'Inbox', url: '/inbox', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
-    { name: 'Teams', url: '/inbox/admin?tab=teams', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
-    { name: 'Customers', url: '/inbox/admin?tab=orgs', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+    { name: 'Inbox', url: inboxHref(), icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+    { name: 'Teams', url: adminHref({ tab: 'teams' }), icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+    { name: 'Customers', url: adminHref({ tab: 'orgs' }), icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
   ],
 };
 
@@ -92,7 +93,9 @@ self.addEventListener('notificationclick', (e) => {
   if (url.origin !== self.location.origin) return;
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const inboxes = all.filter((c) => new URL(c.url).pathname === url.pathname);
+    // The inbox's page, whatever view and thread it is at (src/address.js, isInbox).
+    const inbox = ${isInbox};
+    const inboxes = inbox(url.pathname) ? all.filter((c) => inbox(new URL(c.url).pathname)) : [];
     const win = inboxes.find((c) => c.focused) || inboxes[0];
     if (win) {
       await win.focus();

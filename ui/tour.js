@@ -13,7 +13,7 @@
 /*
  * The inbox's tour, as the global `Tour`: a few coach marks, one after the other, that show
  * someone new around. ui/inbox.js offers it once (the `toured` setting, src/settings.js), and
- * your menu's Show me around and /inbox?tour start it again.
+ * your menu's Show me around and /inbox/@me#tour start it again.
  *
  * `steps` says what each stop says, for the inbox as it is on screen (your teams, the view, the
  * pages you have); `run` shows them as Spectrum 2's tour does: a coach mark beside what it is

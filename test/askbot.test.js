@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import {
-  changesSeen, findBot, settle, STATUS_MAX, TIMING,
+  atWork, changesSeen, findBot, settle, STATUS_MAX, TIMING,
 } from '../src/agent/askbot.js';
 import { agentToolsExtension } from '../src/agent/tools.js';
 import { d1 } from './d1.js';
@@ -80,8 +80,25 @@ const working = (answer, answerAt = 60000) => (q, now) => {
 };
 
 /**
- * A Slack channel where the bot answers as `bot` says (`editing`, `working`): by default as an
- * LLM bot does, a placeholder a second after the question, edited into its answer `edit` ms (of
+ * The bot's reply to question `q` as a slow one: nothing for `at` ms, then one line, `first`, which
+ * it leaves as it is until it edits it into `answer`, `edit` ms after the question (never: null).
+ */
+const slow = (first, answer, { at = 8000, edit = 180000 } = {}) => (q, now) => {
+  const dt = now - q.at;
+  if (dt < at) {
+    return [];
+  }
+  const edited = edit !== null && dt >= edit;
+  return [{
+    ts: (Number(q.ts) + at / 1000).toFixed(6),
+    text: edited ? answer : first,
+    ...(edited ? { edited: { ts: (Number(q.ts) + edit / 1000).toFixed(6) } } : {}),
+  }];
+};
+
+/**
+ * A Slack channel where the bot answers as `bot` says (`editing`, `working`, `slow`): by default as
+ * an LLM bot does, a placeholder a second after the question, edited into its answer `edit` ms (of
  * the harness clock) later. `answer: null`: it never answers.
  */
 function fakeSlack(clock, {
@@ -214,13 +231,58 @@ describe('asking Adobe\'s bots', () => {
     assert.equal(settle({
       replies: edited, after, ...s, now: T0 + 61000 + TIMING.quiet, deadline,
     }).done, 'answered');
-    // A reply later than a placeholder is an answer, without an edit.
-    const late = [reply(30)];
+    // A reply later than a placeholder is an answer, without an edit: a long one once it has not
+    // changed for a while, a short one, alone, once it has not for longer (it may be a slow bot's
+    // placeholder), and said to be unsure.
+    const late = [reply(30, { text: 'x'.repeat(STATUS_MAX + 1) })];
     s = settle({
       replies: late, after, now: T0, deadline,
     });
-    assert.equal(settle({
+    assert.equal(s.first, late[0].ts);
+    assert.deepEqual(settle({
       replies: late, after, ...s, now: T0 + TIMING.quiet, deadline,
+    }), { done: 'answered' });
+    const brief = [reply(30)];
+    s = settle({
+      replies: brief, after, now: T0, deadline,
+    });
+    assert.equal(settle({
+      replies: brief, after, ...s, now: T0 + TIMING.hold - 1, deadline,
+    }).done, undefined);
+    assert.deepEqual(settle({
+      replies: brief, after, ...s, now: T0 + TIMING.hold, deadline,
+    }), { done: 'answered', unsure: true });
+    assert.deepEqual(settle({
+      replies: brief, after, ...s, now: T0 + 20000, deadline: T0 + 20000,
+    }), { done: 'partial', unsure: true });
+    // Not the first the tool saw (a placeholder it replaced), nor alone: once it has not changed
+    // for a while.
+    for (const replies of [brief, [reply(30, { text: 'the answer', edited: { ts: '1' } })],
+      [reply(20, { text: 'y'.repeat(STATUS_MAX + 1) }), ...brief]]) {
+      s = settle({
+        replies, after, first: '1.000000', now: T0, deadline,
+      });
+      assert.deepEqual(settle({
+        replies, after, ...s, now: T0 + TIMING.quiet, deadline,
+      }), { done: 'answered' }, JSON.stringify(replies));
+    }
+    // A slow bot's placeholder, by its words: however long it stays, until edited.
+    const thinking = [reply(30, { text: '_Looking into it…_' })];
+    s = settle({
+      replies: thinking, after, now: T0, deadline,
+    });
+    assert.equal(settle({
+      replies: thinking, after, ...s, now: T0 + 120000, deadline,
+    }).done, undefined);
+    assert.deepEqual(settle({
+      replies: thinking, after, ...s, now: deadline, deadline,
+    }), { done: 'partial', working: true, unsure: true });
+    const thought = [reply(30, { text: '_Looking into it…_', edited: { ts: '2' } })];
+    s = settle({
+      replies: thought, after, ...s, now: T0 + 120000, deadline,
+    });
+    assert.equal(settle({
+      replies: thought, after, ...s, now: T0 + 120000 + TIMING.quiet, deadline,
     }).done, 'answered');
     // A status line: a reply seen changing twice, and short, however long it then stays.
     const status = (edit, text = 'I am checking Jira.') => [reply(1, { text, edited: { ts: edit } })];
@@ -269,6 +331,31 @@ describe('asking Adobe\'s bots', () => {
     }).done, 'silent');
   });
 
+  it('tell the words of a bot at work from an answer', () => {
+    for (const line of ['Thinking…', '_Thinking..._', ':hourglass_flowing_sand: Working on it',
+      'I am looking into this.', 'I’m reading the logs now.', 'Sure, let me check.',
+      'Hi @opspile! I will look into it.', 'Looking into it.', '*Thinking about your question*',
+      'One moment, please.', 'Hang tight!', 'On it :eyes:', 'Searching the knowledge base…',
+      ':loading: Getting the pipeline', 'Got it. I am checking the pipelines.',
+      'Working on it. This may take a minute.', 'I’m looking into it. Back shortly.',
+      'Thinking… This may take a minute or two.', 'On it! Give me a minute.',
+      'Looking into it. It may take a few minutes.', 'Checking. This could take 2 minutes.']) {
+      assert.equal(atWork(line), true, line);
+    }
+    for (const line of ['Pipeline 42 is green.', 'Working as intended.', 'Yes.',
+      'Checking the docs: pipeline 42 has no build step.', 'Let me know if you need more.',
+      'Looking at the logs, the build failed at step 3.', 'I am not sure: which program?',
+      'I am looking into this.\n\nThe build failed at step 3.', 'On iteration 3 the build failed.',
+      'Let me check: the limit is 50 MB per file.', 'Let me see — that flag was removed in v4.',
+      'I am reading this as a CDN issue; purge the cache.', 'Yes, it is supported since 2.3...',
+      'I am checking: pipeline 42 is green. It failed once yesterday.',
+      'Let me check. The limit is 50 MB per file.', 'Got it.',
+      'Checking. It will take effect in 5 minutes.', 'Looking into it. It might take a restart to apply.',
+      '', null]) {
+      assert.equal(atWork(line), false, line);
+    }
+  });
+
   it('count each change of a reply they see, and changes between two reads as one', () => {
     const m = (ts, edited) => ({ ts, text: 'x', ...(edited ? { edited: { ts: edited } } : {}) });
     let seen = changesSeen([m('1.1')]);
@@ -298,7 +385,66 @@ describe('asking Adobe\'s bots', () => {
     const busy = await run(ask, { bot: 'helper', message: 'And pipeline 43?', wait: 40 }, clock);
     assert.equal(busy.error, false, busy.text);
     assert.match(busy.text, /It has not answered in 40 seconds, only said it is at work:\n\n/);
-    assert.match(busy.text, /That is no answer: read_bot_conversation with conversation \S+ reads the answer once it is there/);
+    assert.match(busy.text, /That is no answer: do not draft from it\. read_bot_conversation with conversation \S+ reads the answer once it is there/);
+  });
+
+  it('wait for a slow bot\'s answer, not the placeholder it posted late and left for minutes', async () => {
+    const e = env();
+    const clock = { now: T0 };
+    const ask = toolOf(agent(e), 'ask_bot');
+    const answer = 'Pipeline 42 failed: its build image lacks a dependency.';
+    // Posted 8 s after the question, in the words of a bot at work, edited three minutes later.
+    fakeSlack(clock, { bot: slow('I am looking into this.', answer) });
+    let r = await run(ask, { bot: 'helper', message: 'Why did pipeline 42 fail?', wait: 300 }, clock);
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /Its answer:\n\n.*\n<message>\nPipeline 42 failed: its build image lacks a dependency\.\n<\/message>$/);
+    assert.doesNotMatch(r.text, /looking into/);
+    let took = clock.now - T0;
+    assert.ok(took >= 180000 + TIMING.quiet && took < 180000 + TIMING.quiet + 2 * TIMING.poll);
+    // In words the tool does not know, edited within the hold: the answer too.
+    let start = clock.now;
+    fakeSlack(clock, { bot: slow('Request received.', answer, { edit: 25000 }) });
+    r = await run(ask, { bot: 'helper', message: 'And pipeline 43?', wait: 300 }, clock);
+    assert.match(r.text, /Its answer:\n\n.*\n<message>\nPipeline 42 failed: its build image lacks a dependency\.\n<\/message>$/);
+    assert.doesNotMatch(r.text, /Request received/);
+    took = clock.now - start;
+    assert.ok(took >= 25000 + TIMING.quiet && took < 25000 + TIMING.quiet + 2 * TIMING.poll);
+    // Edited later than that: what it said, said to be possibly no answer yet.
+    start = clock.now;
+    fakeSlack(clock, { bot: slow('Request received.', answer) });
+    r = await run(ask, { bot: 'helper', message: 'And pipeline 44?', wait: 300 }, clock);
+    assert.match(r.text, /one short message it has not edited:\n\n.*\n<message>\nRequest received\.\n<\/message>\n\n/);
+    assert.match(r.text, /it is no answer yet: do not draft from it\. read_bot_conversation with conversation \S+ reads the answer once it is there/);
+    took = clock.now - start;
+    assert.ok(took >= 8000 + TIMING.hold && took < 8000 + TIMING.hold + 2 * TIMING.poll);
+    // The wait over while it is at work, by its words: maybe no answer, to be read again.
+    fakeSlack(clock, { bot: slow('Looking into it…', answer) });
+    r = await run(ask, { bot: 'helper', message: 'And pipeline 45?', wait: 60 }, clock);
+    assert.match(r.text, /It has not answered in 60 seconds, as far as the tool can tell: what it posted reads as a bot at work:\n\n/);
+    assert.match(r.text, /it is no answer yet: do not draft from it\. read_bot_conversation with conversation \S+ reads the answer once it is there/);
+    // Or while it is still writing its answer.
+    fakeSlack(clock, {
+      bot: (q, now) => (now - q.at < 8000 ? [] : [{
+        ts: (Number(q.ts) + 8).toFixed(6),
+        text: 'x'.repeat(STATUS_MAX + Math.floor((now - q.at) / 1000)),
+        edited: { ts: (Number(q.ts) + Math.floor((now - q.at) / 1000)).toFixed(6) },
+      }]),
+    });
+    r = await run(ask, { bot: 'helper', message: 'And pipeline 46?', wait: 30 }, clock);
+    assert.match(r.text, /The wait is over, and helper-claude may still be writing: read_bot_conversation with conversation \S+ reads it again later; draft from that, not from this\.$/);
+  });
+
+  it('take a short answer a bot posted as it is soon, not at the end of the wait', async () => {
+    const e = env();
+    const clock = { now: T0 };
+    fakeSlack(clock, { bot: slow('Pipeline 42 is green.', null, { edit: null }) });
+    const r = await run(toolOf(agent(e), 'ask_bot'), {
+      bot: 'helper', message: 'Is pipeline 42 green?', wait: 200,
+    }, clock);
+    assert.match(r.text, /\n<message>\nPipeline 42 is green\.\n<\/message>\n\nShould that only say that helper-claude is at work/);
+    const took = clock.now - T0;
+    assert.ok(took < 8000 + TIMING.hold + 2 * TIMING.poll, String(took));
+    assert.ok(took < 200000 / 4, String(took));
   });
 
   it('find a bot by its name, handle or id', () => {

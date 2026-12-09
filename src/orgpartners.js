@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { adminHref } from './address.js';
 import { isolateCache } from './isolatecache.js';
 import { readStored, writeStored } from './profilesnapshots.js';
 import {
@@ -986,9 +987,9 @@ export async function partnerEvidence(env, customer, partner, {
       head: `${P}'s knowledge base names ${C} or its sites`,
       items: kb.slice(0, 5).map((path) => ({
         text: path,
-        href: `/inbox/admin?${new URLSearchParams({
-          tab: 'orgs', org: p.slug, view: 'kb', path,
-        })}`,
+        href: adminHref({
+          tab: 'orgs', sel: p.slug, section: 'kb', path,
+        }),
       })),
       more: Math.max(0, kb.length - 5),
       threads: [],

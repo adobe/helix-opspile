@@ -259,7 +259,7 @@ describe('questions as threads of the inbox of whom they ask', () => {
     assert.match(body.messages[0].body, /^The thread's agent asks you, for a runbook it is writing:\n\n> You raised the SVG limit/);
     assert.match(body.messages[0].body, /1\. \*\*How did you set it\?\*\*\n {3}My guess: POST the site config/);
     assert.match(body.messages[0].body, /Asked while it answered Lee Lead in the thread's sidebar/);
-    assert.match(body.messages[0].body, /\[SVG file size limit\]\(\/inbox\?team=helix&t=teams%3AT1/);
+    assert.match(body.messages[0].body, /\[SVG file size limit\]\(\/inbox\/@helix\/teams\/-\/T1:/);
     assert.equal(body.request.kindName, 'Questions for you');
     assert.deepEqual(body.request.actions.map((a) => a.id), ['answer', 'pass', 'unknown']);
     const [answer] = body.request.actions;

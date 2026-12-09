@@ -1107,22 +1107,28 @@ silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `b
 posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
 `interrupted`, never run again, and the post happens before anything waits. Between reads the call
 parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
-signature, since when it has not changed, and how often it saw each reply change) and its deadline;
-every wake reads the Slack thread again and decides from that and the checkpoint alone (`settle`),
-so a wake that runs twice decides the same. A reply posted within five seconds of the question and
-not edited is a placeholder, and one the call saw change twice or more that is still 600 characters
-or less is a status line ("I am checking Jira.", which a bot at work changes every few seconds and
-then replaces with its answer); neither settles anything. The answer is the bot's replies once
-unchanged for ten seconds, and the deadline ends the wait with what there is (partial; `working`
-when it is only a placeholder or status lines) or nothing (silent). A short answer the call saw
-change twice waits for the deadline too: partial, with all of it. What a call did not wait for is in Slack, not here:
+signature, since when it has not changed, how often it saw each reply change, and the first reply
+it saw) and its deadline; every wake reads the Slack thread again and decides from that and the
+checkpoint alone (`settle`), so a wake that runs twice decides the same. A reply not edited is a
+placeholder when it was posted within five seconds of the question, or when it is short and in the
+words of a bot at work (`atWork`: a slow bot's, posted later and left for minutes), and one the
+call saw change twice or more that is still 600 characters or less is a status line ("I am
+checking Jira.", which a bot at work changes every few seconds and then replaces with its answer);
+neither settles anything. A first reply that is alone, short and not edited, in other words,
+settles once unchanged for thirty seconds (`TIMING.hold`, `unsure`), any other reply once
+unchanged for ten, and the deadline ends the wait with what there is (partial; `working` when it
+is only a placeholder or status lines, `unsure` when it is that first reply or a placeholder only
+by its words) or nothing (silent).
+A short answer the call saw change twice, or one in a bot at work's words, waits for the deadline
+too: partial, with all of it. What a call did not wait for is in Slack, not here:
 `read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
 written after the post, its `asks` counted up on each follow-up; one whose write failed is still
 in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
 asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder
-or a status line settles nothing), and no park past the deadline. It assumes what `settle` relies
-on: a bot writing its answer, or at work with a status line the call has not yet seen change twice,
-changes it again within the quiet time.
+or a status line settles nothing, nor a slow bot's late one), and no park past the deadline. It
+assumes what `settle` relies on: a bot writing its answer, or at work with a status line the call
+has not yet seen change twice, changes it again within the quiet time, and a slow bot whose late
+placeholder is not in the words of a bot at work changes it within the hold time.
 
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
@@ -1849,10 +1855,32 @@ counted, so a row's count goes down as you read, without its row moving.
 by `scopeKey`) has filters of its own: picked and excluded values, and Mentions in the personal view.
 The filters on screen are kept as the view's whenever the address is written (`toUrl`), and before
 another view takes over (`switchView`, Back and Forward); the view opened gets its own back, or the
-default's (conversations only) if this tab has not opened it yet. An address with `filters=1` (a
-link, Back, a bell) sets them for its view instead; one without (Inbox in the header, a bookmark of a
-view) brings back the view's own. Unread only is no view's: it goes along. A new tab starts at
-the defaults.
+default's (conversations only) if this tab has not opened it yet. An address with filters
+(`f.<card>=`, `not.<card>=`, `mentions=1`, or `filters=none` for none: a link, Back, a bell; README,
+"Addresses") sets them for its view instead; one without (Inbox in the header, a thread's link, a
+bookmark of a view) brings back the view's own. Unread only is no view's: it goes along. A new tab
+starts at the defaults.
+
+**Where the thread is read.** none → asked → noted (`threadPlace`, `state.jump` in `ui/inbox.js`;
+the address's `#at=` and `#m=`; [docs/models/ThreadPlace.tla](models/ThreadPlace.tla)). A thread
+opened from the list has no place: it opens where it does (the first unread message, or its end),
+and that is noted. One opened from an address with a place (a link, a reload, Back or Forward,
+`keep`) is *asked* to open there: while the jump is pending, nothing is noted, so the address
+keeps what it asked for through both draws of a page load, in either order (the live one leaves
+the jump for the open, and a live draw keeps a place another draw made since it began, `late`).
+An openThread call begun before the latest one that opened a thread draws nothing (`superseded`:
+Back before the thread was fetched), or it would take the jump from the call that should place
+it. Once it is drawn, every stop of the scrolling or of the moving between messages *notes* the
+place (`notePlace`, 250 ms after the last: Safari refuses more than 100 `replaceState` in 10 s),
+and so does the placement itself, which fires no scroll event where the thread was at its top
+already: the message at the top, none at the end, and the message in focus kept only while it is
+in view. Each note replaces the history entry's address, never adds one. Leaving the thread
+(another one, the list, the new conversation, another view, the page) makes a note still to be
+made at once, into the entry left (`flushPlace`); Back and Forward drop it instead
+(`cancelPlace`): the entry on screen is another by then, so a scroll less than 250 ms before them
+is not kept. A note of a scroller the pane no longer shows, or of another thread than the open
+one, notes nothing. Another thread, or none, drops the place; a re-threaded member folded into
+its group hands its place to the group's key.
 
 **Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
@@ -2019,7 +2047,7 @@ While the tour is offered it waits: it asks once the tour is over, or on the nex
 until set). The first load of the inbox with `toured` false offers the tour (ui/tour.js) in a
 toast, after the inbox is on screen; Show me around or No thanks sets it true, on the server, so
 no device offers it again. A load whose toast is taken (an account just connected) does not
-offer it: the next one does. Your menu's Show me around, and `/inbox?tour`, start it whatever
+offer it: the next one does. Your menu's Show me around, and `/inbox/@me#tour`, start it whatever
 `toured` says. Not offered while viewing as someone else.
 
 **Notification welcome.** unsent → sent, for a tab and for the installed app on this device

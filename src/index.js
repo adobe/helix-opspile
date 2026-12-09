@@ -11,6 +11,7 @@
  */
 
 import { accessEmail } from './access.js';
+import { legacy as legacyAddress, pageOf } from './address.js';
 import { leaseUpgrade } from './leaseroute.js';
 import { followed, Meter } from './cogs/meter.js';
 import { rollupCogs } from './cogs/rollup.js';
@@ -77,6 +78,15 @@ import { sweepBackfills } from './backfill.js';
 import { pruneExpertEvents } from './expertevents.js';
 import { prunePostKeys } from './postkeys.js';
 import { pruneTranslations } from './translate.js';
+
+/** The pages by what src/address.js `pageOf` says an address is. */
+const PAGES = {
+  inbox: INBOX_PAGE,
+  admin: ADMIN_PAGE,
+  cogs: COGS_PAGE,
+  topics: TOPICS_PAGE,
+  portal: PORTAL_ADMIN_PAGE,
+};
 
 /** The one Discord poller object (src/poller.js). */
 const poller = (env) => env.DISCORD.get(env.DISCORD.idFromName('poller'));
@@ -203,46 +213,28 @@ const handlers = {
     if (oauthResponse) {
       return oauthResponse;
     }
-    if (pathname === '/inbox/admin') {
-      // Teams and customers, with their agents (the API checks who sees what). Under /inbox,
-      // so the same Access application covers it.
-      return new Response(ADMIN_PAGE, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
-      });
-    }
-    if (pathname === '/inbox/kb') {
-      // The knowledge-base editor that was: its links (a knowledge base, a file, a view) open
-      // the same on the team's or the customer's page, which reads them (ui/admin.js `wanted`).
+    // The pages' addresses from before (src/address.js): all of a page in its query, and
+    // Teams and Customers at /inbox/admin, the knowledge-base editor that was at /inbox/kb.
+    // Moved for good, but not cached: a fix of where one goes takes at once.
+    const before = (pathname === '/inbox' || pathname.startsWith('/inbox/'))
+      && legacyAddress(`${pathname}${url.search}`);
+    if (before) {
       return new Response(null, {
-        status: 302,
-        headers: { location: `/inbox/admin${url.search}`, 'cache-control': 'no-store' },
-      });
-    }
-    if (pathname === '/inbox/cogs') {
-      // What the inbox costs (admin team; the API checks), under /inbox like the others.
-      return new Response(COGS_PAGE, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
-      });
-    }
-    if (pathname === '/inbox/portal') {
-      // The customer portal's apps, organizations and requests (admin team; the API checks).
-      return new Response(PORTAL_ADMIN_PAGE, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
-      });
-    }
-    if (pathname === '/inbox/topics') {
-      // The topic map (every internal user; the API checks), under /inbox like the others.
-      return new Response(TOPICS_PAGE, {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
+        status: 301, headers: { location: before, 'cache-control': 'no-store' },
       });
     }
     // The Spectrum 2 preview's addresses, from before it was every page's look.
     const preview = fromPreview(pathname, url.search);
     if (preview) {
-      return Response.redirect(new URL(preview, url.origin).href, 301);
+      return Response.redirect(new URL(legacyAddress(preview) || preview, url.origin).href, 301);
     }
-    if (pathname === '/inbox') {
-      return new Response(INBOX_PAGE, {
+    // The pages, under /inbox, so the same Access application covers them (the API checks who
+    // sees what): the inbox (your view, a team's, a thread in them), Teams and Customers (with
+    // their agents), the customer portal's apps and organizations and what the inbox costs (the
+    // admin team's), and the topic map.
+    const served = PAGES[pageOf(pathname)];
+    if (served) {
+      return new Response(served, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
       });
     }

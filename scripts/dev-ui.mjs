@@ -83,6 +83,7 @@ import { CHANNEL_REF } from '../src/markdown.js';
 import { ICONS } from '../src/icons.js';
 import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
+import { legacy as legacyAddress, pageOf } from '../src/address.js';
 import { cleanPick } from '../src/rankevents.js';
 import { suggestMentions } from '../src/mention-match.js';
 import {
@@ -3612,22 +3613,18 @@ const server = createServer(async (req, res) => {
       res.writeHead(302, { location: '/inbox' }).end();
       return;
     }
-    // The knowledge-base editor that was, as the Worker sends it on: to Teams or Customers.
-    if (url.pathname === '/inbox/kb') {
-      res.writeHead(302, { location: `/inbox/admin${url.search}` }).end();
+    // The pages' addresses from before, as the Worker sends them on (src/address.js).
+    const moved = url.pathname.startsWith('/inbox') && legacyAddress(`${url.pathname}${url.search}`);
+    if (moved) {
+      res.writeHead(301, { location: moved, 'cache-control': 'no-store' }).end();
       return;
     }
-    if (['/inbox/admin', '/inbox/cogs', '/inbox/topics', '/inbox/portal'].includes(url.pathname)) {
+    // The pages, at every address of theirs, as the Worker serves them.
+    const served = pageOf(url.pathname);
+    if (served) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
       // The Portal page is ui/portaladmin.html: ui/portal.html is the customer portal's own.
-      const name = url.pathname.slice('/inbox/'.length);
-      const html = await uiPage(`${name === 'portal' ? 'portaladmin' : name}.html`);
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-      res.end(html);
-      return;
-    }
-    if (url.pathname === '/inbox') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-      res.end(await uiPage('inbox.html'));
+      res.end(await uiPage(`${served === 'portal' ? 'portaladmin' : served}.html`));
       return;
     }
     // Buttons that try every way the inbox notifies, and open its troubleshooter.

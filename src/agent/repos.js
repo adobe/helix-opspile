@@ -134,6 +134,7 @@ export async function accessibleRepos(env, {
       id: artifact,
       artifact,
       team: t.slug,
+      name: t.name,
       writable: t.shared,
       kind: 'kb',
       scope: t.shared ? 'shared' : 'other',

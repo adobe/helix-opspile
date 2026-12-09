@@ -13,12 +13,14 @@
 /*
  * A message's menu (ui/inbox.js, `openMessageMenu`): the ⋮ at the end of its quick reactions,
  * as in Slack, which copies the message's links: on its platform, and in the inbox. An inbox
- * link (`?t=…&m=…`) opens the thread at the message, marked for a moment (markFound, `linked`),
- * also in the installed app (src/pwa.js, ui/app.js's Launch).
+ * link (`/inbox/<view>/<platform>/<customer>/<thread>#m=…`, src/address.js) opens the thread at
+ * the message, marked for a moment (markFound, `linked`), also in the installed app (src/pwa.js,
+ * ui/app.js's Launch).
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as Address from '../src/address.js';
 import { MANIFEST } from '../src/pwa.js';
 import { SCRIPTS } from './ui.js';
 
@@ -48,9 +50,12 @@ function links({
   team = 'ops', search = '', mine = [], deleting = [], deleted = [],
 } = {}) {
   return piece('/**\n * The inbox\'s address of message `m`', '/** The ⋮ the menu is open from', 'messageHref, messageActions', {
-    state: { team, deleting: new Map(deleting.map((id) => [id, {}])) },
+    state: { team, open: 'slack:T1:C1:100.1', deleting: new Map(deleting.map((id) => [id, {}])) },
     personal: () => !team,
-    location: { origin: 'https://inbox.example', pathname: '/inbox', search },
+    location: { origin: 'https://inbox.example', pathname: '/inbox/@ops', search },
+    Address,
+    // The open thread's customer, as the inbox knows it.
+    orgOfThread: (key) => (key === 'slack:T1:C1:100.1' ? 'acme' : null),
     PLATFORM,
     canEdit: (m) => mine.includes(m.id),
     deleteOwn: (id) => deleted.push(id),
@@ -87,19 +92,21 @@ describe('a message\'s links', () => {
 
   it('links the inbox to the message\'s thread at the message, in the view on screen, and no more', () => {
     // The view's filters, a search and whom one views as are the sender's: not in the link.
-    const { messageHref } = links({ search: '?team=ops&filters=1&f.customer=acme&q=deploy&as=7&t=x' });
-    const href = messageHref(slack);
-    const u = new URL(href);
-    assert.equal(`${u.origin}${u.pathname}`, 'https://inbox.example/inbox');
-    assert.deepEqual([...u.searchParams], [['team', 'ops'], ['t', slack.thread], ['m', slack.id]]);
+    const { messageHref } = links({ search: '?f.customer=acme&q=deploy&as=7' });
+    // The view, the thread's platform, its customer and the rest of its key; the message.
+    assert.equal(messageHref(slack), 'https://inbox.example/inbox/@ops/slack/acme/T1:C1:100.1#m=100.2');
     // From Personal, the recipient's Personal.
-    const own = new URL(links({ team: null }).messageHref(slack));
-    assert.deepEqual([...own.searchParams], [['t', slack.thread], ['m', slack.id]]);
+    assert.equal(links({ team: null }).messageHref(slack), 'https://inbox.example/inbox/@me/slack/acme/T1:C1:100.1#m=100.2');
+    // As the inbox reads it again.
+    const read = Address.readInbox(messageHref(slack));
+    assert.deepEqual([read.team, read.thread, read.hash.get('m'), [...read.query]], ['ops', slack.thread, slack.id, []]);
   });
 
   it('names the message\'s own thread, a member of a group, which the Worker always reads', () => {
     const member = { ...slack, thread: 'slack:T1:C1:200.1', id: '200.5' };
-    assert.equal(new URL(links().messageHref(member)).searchParams.get('t'), 'slack:T1:C1:200.1');
+    // Of the open entry's customer.
+    assert.equal(links().messageHref(member), 'https://inbox.example/inbox/@ops/slack/acme/T1:C1:200.1#m=200.5');
+    assert.equal(Address.readInbox(links().messageHref(member)).thread, 'slack:T1:C1:200.1');
     // The Worker reads the asked thread's messages also where a group has too many to read.
     assert.match(SCRIPTS['inbox.js'], /if \(state\.jump\?\.key === key\) state\.jump\.key = entryKey;/);
   });
@@ -290,19 +297,21 @@ function marks() {
 
 describe('a link to a message', () => {
   it('opens the thread the address names, at its message (`m`), from the start', () => {
-    assert.match(js, /open: q\.get\('t'\), msg: q\.get\('m'\),/);
-    assert.match(js, /if \(initial\.open && initial\.msg\) state\.jump = \{ key: initial\.open, id: `\$\{initial\.open\}\|\$\{initial\.msg\}`, linked: true \};/);
-    // Back and Forward, and a notification's or the app's launch, the same way.
-    assert.match(js, /else if \(open && msg\) openMessage\(open, msg, \{ linked: true \}\);/);
+    assert.match(js, /open: here\.thread,\s+msg: here\.hash\.get\('m'\),\s+top: here\.hash\.get\('at'\),/);
+    assert.match(js, /if \(initial\.open && \(initial\.msg \|\| initial\.top\)\) \{\s+state\.jump = \{\s+key: initial\.open, id: initial\.msg, at: initial\.top, linked: Boolean\(initial\.msg\), keep: true,/);
+    // Back and Forward open a thread where it was read, in their entry; a notification's or the
+    // app's launch at its message.
+    assert.match(js, /openThread\(open, \{ push: false \}\);/);
+    assert.match(js, /showPlace\(open, \{ m: msg, at: top \}\);/);
     assert.match(js, /if \(key && msg\) openMessage\(key, msg, \{ linked: true \}\);/);
     // Once the thread is drawn: scrolled to, marked, kept in view while it settles; or said gone.
     assert.match(js, /if \(found && !again\) markFound\(found, \{ linked: jump\.linked \}\);/);
-    assert.match(js, /if \(found && !again && jump\.linked\) holdAt\(scroller, jump\.id\);/);
-    assert.match(js, /if \(jump\?\.linked && !found && !live\) toast\(/);
+    assert.match(js, /holdAt\(scroller, held\.dataset\.id\);/);
+    assert.match(js, /if \(jump\?\.linked && jump\.id && !found && !live\) toast\(/);
     // Drawn twice as the page opens, in either order: both at the message. The live one keeps
     // the jump for the one that opens it, and a live one drawn after it keeps its place.
     assert.match(js, /if \(!live\) state\.jump = null;/);
-    assert.match(js, /const late = !prevScroller && live && !switching && pane\.__key === key/);
+    assert.match(js, /const late = live && !switching && drawn && drawn !== prevScroller \? drawn : null;/);
     assert.match(js, /if \(late\) scroller\.scrollTop = lateTop;/);
   });
 
@@ -340,6 +349,183 @@ describe('a link to a message', () => {
   });
 });
 
+describe('where the thread is read, in the address', () => {
+  const KEY = 'slack:E1:C1:1.0';
+  /**
+   * A thread of messages 100 px apart (`ids`, their `data-id`), scrolled to `scrollTop` in a view
+   * of 300 px, and the place pieces of the page over it.
+   */
+  function thread(ids, scrollTop = 0) {
+    const pane = { __key: KEY };
+    const scroller = {
+      scrollTop,
+      clientHeight: 300,
+      offsetTop: 0,
+      parentElement: pane,
+      __held: null,
+      getBoundingClientRect: () => ({ top: 0, bottom: 300 }),
+    };
+    const msgs = ids.map((id, i) => ({
+      dataset: { id },
+      offsetTop: i * 100,
+      getClientRects: () => [{}],
+      getBoundingClientRect: () => ({
+        top: i * 100 - scroller.scrollTop, bottom: (i + 1) * 100 - scroller.scrollTop,
+      }),
+    }));
+    scroller.scrollHeight = ids.length * 100;
+    const attr = (sel, op) => new RegExp(`\\[data-id\\${op}="([^"]*)"\\]`).exec(sel)?.[1];
+    scroller.querySelectorAll = () => msgs;
+    scroller.querySelector = (sel) => {
+      const exact = attr(sel, '');
+      const end = attr(sel, '$');
+      if (exact !== undefined) {
+        return msgs.find((m) => m.dataset.id === exact) || null;
+      }
+      if (end !== undefined) {
+        return msgs.find((m) => m.dataset.id.endsWith(end)) || null;
+      }
+      return msgs[0] || null;
+    };
+    const settled = [];
+    const marked = [];
+    const held = [];
+    const state = { open: KEY, compose: null, jump: null };
+    const fns = piece('// ---------------------------------------------------------------- where the thread is read', '/** Opens a result at the message that matched. */', 'threadPlace, ownId, messageEl, topMessage, notePlace, placeHash, placeOpened, placeSoon, flushPlace, cancelPlace', {
+      state,
+      $: () => pane,
+      CSS: { escape: (x) => x },
+      getComputedStyle: () => ({ paddingTop: '0' }),
+      nearBottom: (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80,
+      messageTop: (sc, el) => Math.max(0, el.offsetTop - sc.offsetTop - 80),
+      scrollToMessage: (sc, el) => Object.assign(sc, { scrollTop: Math.max(0, el.offsetTop - 80) }),
+      settleUrl: () => settled.push({ ...fns.threadPlace }),
+      mark: { id: null, until: 0 },
+      markFound: (el, o) => marked.push([el.dataset.id, o?.linked || false]),
+      holdAt: (sc, id) => held.push(id),
+      toast: () => {},
+      REDUCED_MOTION: { matches: true },
+    });
+    return {
+      ...fns, scroller, msgs, state, settled, marked, held,
+    };
+  }
+  const IDS = ['1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8', '1.9'].map((id) => `${KEY}|${id}`);
+
+  it('names a message by its own id, found in any member of the entry', () => {
+    const t = thread([...IDS.slice(0, 3), 'slack:E1:C1:0.9|2.5']);
+    assert.equal(t.ownId('slack:E1:C1:0.9|2.5'), '2.5');
+    assert.equal(t.ownId('2.5'), '2.5');
+    assert.equal(t.messageEl(t.scroller, '2.5'), t.msgs[3]);
+    assert.equal(t.messageEl(t.scroller, `${KEY}|1.1`), t.msgs[1]);
+    // Of another thread by its key: that thread's own only.
+    assert.equal(t.messageEl(t.scroller, 'slack:E1:C2:7.0|2.5'), null);
+  });
+
+  it('keeps the message at the top of the view, none at the thread\'s end', () => {
+    const t = thread(IDS, 420);
+    t.notePlace(t.scroller);
+    assert.deepEqual(t.settled.at(-1), { key: KEY, m: null, at: '1.5' });
+    // Opened there again, it is where it was.
+    const again = thread(IDS);
+    again.state.jump = { key: KEY, at: '1.5', keep: true };
+    again.placeOpened(again.scroller, KEY, null);
+    assert.equal(again.scroller.scrollTop, 420);
+    assert.equal(again.topMessage(again.scroller).dataset.id, `${KEY}|1.5`);
+    assert.deepEqual(again.held, [`${KEY}|1.5`]);
+    assert.deepEqual(again.marked, []);
+    // At the end: nothing to keep, where a thread opens anyway.
+    t.scroller.scrollTop = 700;
+    t.notePlace(t.scroller);
+    assert.equal(t.settled.at(-1).at, null);
+  });
+
+  it('keeps the message in focus while it is in view, and the address says each once', () => {
+    const t = thread(IDS, 420);
+    Object.assign(t.threadPlace, { key: KEY, m: '1.6' });
+    t.notePlace(t.scroller);
+    assert.deepEqual(t.placeHash(), { m: '1.6', at: '1.5' });
+    // At the top itself: `m` alone says it.
+    t.threadPlace.m = '1.5';
+    assert.deepEqual(t.placeHash(), { m: '1.5', at: null });
+    // Scrolled away from it: no message in focus.
+    t.scroller.scrollTop = 0;
+    t.notePlace(t.scroller);
+    assert.deepEqual([t.threadPlace.m, t.threadPlace.at], [null, '1.0']);
+    // Another thread open: none of this one's.
+    t.state.open = 'slack:E1:C1:2.0';
+    assert.equal(t.placeHash(), null);
+  });
+
+  it('opens at the top it was at, the message in focus marked, and notes nothing until then', () => {
+    const t = thread(IDS);
+    t.state.jump = {
+      key: KEY, id: '1.6', at: '1.4', linked: true, keep: true,
+    };
+    // A live draw first: the jump is kept for the one that opens it.
+    t.placeOpened(t.scroller, KEY, null, { live: true });
+    assert.ok(t.state.jump);
+    t.notePlace(t.scroller);
+    assert.deepEqual(t.settled, []);
+    t.placeOpened(t.scroller, KEY, null);
+    assert.equal(t.state.jump, null);
+    assert.equal(t.scroller.scrollTop, 320);
+    assert.deepEqual(t.marked.at(-1), [`${KEY}|1.6`, true]);
+    // Held once, where both draws put it.
+    assert.deepEqual(t.held, [`${KEY}|1.4`]);
+  });
+
+  it('notes where a thread opened, at its first message too, which fires no scroll event', () => {
+    // docs/models/ThreadPlace.tla, Settled (ThreadPlaceBrokenOpened.cfg): opened from the list at
+    // its first unread message, the first of the thread, its address said nothing of where.
+    const t = thread(IDS);
+    t.placeOpened(t.scroller, KEY, t.msgs[0]);
+    assert.equal(t.scroller.scrollTop, 0);
+    t.flushPlace();
+    assert.deepEqual(t.settled, [{ key: KEY, m: null, at: '1.0' }]);
+  });
+
+  it('notes a place still to be noted when the thread is left, and none once Back changed the entry', () => {
+    // ThreadPlace.tla, LeftKept (ThreadPlaceBrokenFlush.cfg): scrolled, then another thread opened
+    // before the timer: the entry left says where its thread was left.
+    const t = thread(IDS, 420);
+    t.placeSoon(t.scroller);
+    t.flushPlace();
+    assert.deepEqual(t.settled, [{ key: KEY, m: null, at: '1.5' }]);
+    // Nothing left to note: a second flush notes nothing.
+    t.flushPlace();
+    assert.equal(t.settled.length, 1);
+    // Back or Forward: the entry on screen is another; what was still to be noted is dropped.
+    t.scroller.scrollTop = 0;
+    t.placeSoon(t.scroller);
+    t.cancelPlace();
+    t.flushPlace();
+    assert.equal(t.settled.length, 1);
+  });
+
+  it('is kept by openThread and the page: a superseded call draws nothing, a late live one keeps its place', () => {
+    const open = js.slice(js.indexOf('async function openThread('), js.indexOf('\n}\n', js.indexOf('async function openThread(')));
+    // Leaving a thread notes its place into the entry left first.
+    assert.match(open, /if \(switching\) flushPlace\(\);\n {2}const opening = switching \? \+\+openings : openings;/);
+    // ThreadPlace.tla, OpensAsked (ThreadPlaceBrokenSeq.cfg): a call begun before the latest one
+    // that opened a thread (Back before it was fetched) draws nothing.
+    assert.equal(open.match(/state\.open !== key \|\| superseded\(\)/g).length, 2);
+    // OpensAsked (ThreadPlaceBrokenLate.cfg): a live call keeps a scroller drawn since it began
+    // where that draw put it, and restores its own `keepTop` only to the scroller it measured.
+    assert.match(open, /const late = live && !switching && drawn && drawn !== prevScroller \? drawn : null;/);
+    assert.match(open, /else if \(live && !switching && prevScroller && scroller === prevScroller\) \{/);
+    assert.match(open, /if \(!following\) scroller\.scrollTop = keepTop;/);
+    // Back and Forward drop what was still to be noted; leaving the page notes it.
+    assert.match(js, /window\.addEventListener\('popstate', async \(e\) => \{\n(?: {4}\/\/[^\n]*\n)*\s*cancelPlace\(\);/);
+    assert.match(js, /window\.addEventListener\('pagehide', flushPlace\);/);
+    // The focus moving notes the place once it stops, as scrolling does: Safari refuses more than
+    // 100 replaceState in 10 s, and ↑ held repeats some 30 times a second.
+    const focus = js.slice(js.indexOf('function focusMessage('), js.indexOf('\n}\n', js.indexOf('function focusMessage(')));
+    assert.match(focus, /if \(scroller\) placeSoon\(scroller\);/);
+    assert.doesNotMatch(focus, /settleUrl/);
+  });
+});
+
 describe('links in the installed app', () => {
   it('captures the inbox\'s links, in the window that is open', () => {
     assert.equal(MANIFEST.handle_links, 'preferred');
@@ -359,26 +545,26 @@ describe('links in the installed app', () => {
         },
       },
     };
-    const location = { href: 'https://inbox.example/inbox?t=a&m=1', assign: (u) => went.push(u) };
+    const location = { href: 'https://inbox.example/inbox/@me/-/-/a#m=1', assign: (u) => went.push(u) };
     // eslint-disable-next-line no-new-func
     const Launch = new Function('window', 'location', `${src.slice(a, b)}\nreturn window.Launch;`)(window, location);
     // The launch that loaded the page: shown already.
-    consumer({ targetURL: 'https://inbox.example/inbox?t=a&m=1' });
+    consumer({ targetURL: 'https://inbox.example/inbox/@me/-/-/a#m=1' });
     assert.deepEqual(went, []);
     // A page that takes none: loaded.
-    consumer({ targetURL: 'https://inbox.example/inbox/kb' });
-    assert.deepEqual(went, ['https://inbox.example/inbox/kb']);
+    consumer({ targetURL: 'https://inbox.example/inbox/admin/teams' });
+    assert.deepEqual(went, ['https://inbox.example/inbox/admin/teams']);
     // The inbox takes its own.
     const taken = [];
     Launch.take = (u) => {
       taken.push(u);
-      return u.includes('?t=');
+      return u.includes('/inbox/@me/');
     };
-    consumer({ targetURL: 'https://inbox.example/inbox?t=b&m=2' });
-    consumer({ targetURL: 'https://inbox.example/inbox/admin' });
-    assert.deepEqual(taken, ['https://inbox.example/inbox?t=b&m=2', 'https://inbox.example/inbox/admin']);
-    assert.deepEqual(went, ['https://inbox.example/inbox/kb', 'https://inbox.example/inbox/admin']);
+    consumer({ targetURL: 'https://inbox.example/inbox/@me/-/-/b#m=2' });
+    consumer({ targetURL: 'https://inbox.example/inbox/admin/customers' });
+    assert.deepEqual(taken, ['https://inbox.example/inbox/@me/-/-/b#m=2', 'https://inbox.example/inbox/admin/customers']);
+    assert.deepEqual(went, ['https://inbox.example/inbox/admin/teams', 'https://inbox.example/inbox/admin/customers']);
     // The inbox takes the inbox's addresses only (its path), as a notification's click.
-    assert.match(js, /if \(u\.origin !== location\.origin \|\| u\.pathname !== location\.pathname\) return false;\s*openFromNote\(u\.href\);/);
+    assert.match(js, /if \(u\.origin !== location\.origin \|\| !Address\.isInbox\(u\.pathname\)\) return false;\s*openFromNote\(u\.href\);/);
   });
 });

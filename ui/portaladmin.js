@@ -105,15 +105,13 @@ function ask(title, text, ok) {
 // ---- the address --------------------------------------------------------------------------
 
 function fromUrl() {
-  const p = new URLSearchParams(location.search);
-  const view = p.get('view');
-  state.q = { view: VIEWS.includes(view) ? view : 'overview', id: p.get('id') || '' };
+  // Its own (src/address.js `portalAdminHref`), or one from before (`?view=…&id=…`), as the Worker
+  // would have sent it on.
+  const r = Address.readPortalAdmin(location.href) || { view: 'overview', id: null };
+  state.q = { view: VIEWS.includes(r.view) ? r.view : 'overview', id: r.id || '' };
 }
 function toUrl({ push = true } = {}) {
-  const p = new URLSearchParams();
-  if (state.q.view !== 'overview') p.set('view', state.q.view);
-  if (state.q.id) p.set('id', state.q.id);
-  const url = `${location.pathname}${p.size ? `?${p}` : ''}`;
+  const url = Address.portalAdminHref({ view: state.q.view, id: state.q.id || null });
   if (url !== `${location.pathname}${location.search}`) history[push ? 'pushState' : 'replaceState'](null, '', url);
 }
 function go(view, id = '') {
@@ -123,7 +121,7 @@ function go(view, id = '') {
   render();
   $('page').scrollTop = 0;
 }
-const href = (view, id = '') => `?${new URLSearchParams({ view, ...(id ? { id } : {}) })}`;
+const href = (view, id = '') => Address.portalAdminHref({ view, id: id || null });
 
 // ---- what the data says -------------------------------------------------------------------
 
@@ -156,11 +154,11 @@ const stateOf = (c) => {
   return tag(c.enabledAt ? 'Suspended' : 'Not enabled', 'off');
 };
 /** The inbox's threads of a channel: a search in it (src/searchentity.js, `in=`). */
-const inboxOf = (c) => {
-  const p = new URLSearchParams({ team: c.route?.team || state.data?.admin || 'admin', q: `#${c.name}`, in: `channel:portal:${c.channel}.embed.invalid:${c.channel}` });
-  return `/inbox?${p}`;
-};
-const requestThread = (kind, id) => `/inbox?${new URLSearchParams({ team: state.data?.admin || 'admin', t: `request:${kind}:${id}` })}`;
+const inboxOf = (c) => Address.inboxHref({
+  team: c.route?.team || state.data?.admin || 'admin',
+  query: { q: `#${c.name}`, in: `channel:portal:${c.channel}.embed.invalid:${c.channel}` },
+});
+const requestThread = (kind, id) => Address.inboxHref({ team: state.data?.admin || 'admin', thread: `request:${kind}:${id}` });
 const actorOf = (by, none = 'An operator') => (by ? esc(by) : none);
 
 // ---- the record, in words --------------------------------------------------------------------
@@ -427,7 +425,7 @@ function orgView(c) {
   const facts = dl([
     ['App', `<a href="${href('host', c.host)}" data-go="host" data-id="${esc(c.host)}">${esc(c.host)}</a>${c.product ? ` <span class="sub">${esc(c.product)}</span>` : ''}`],
     ['Organization', `${esc(c.orgName || 'its name was not readable')} <code>${esc(c.tenant)}</code>`],
-    ['Filed under', route.team || route.org ? `${route.team ? `<a href="/inbox/admin?tab=teams&team=${encodeURIComponent(route.team)}">${esc(teamName(route.team))}</a>` : 'no team'}, customer ${route.org ? `<a href="/inbox/admin?tab=orgs&org=${encodeURIComponent(route.org)}">${esc(orgName(route.org))}</a>` : 'none'}` : '<span class="pa-err">no rule files it: its threads land unassigned</span>'],
+    ['Filed under', route.team || route.org ? `${route.team ? `<a href="${esc(Address.adminHref({ tab: 'teams', sel: route.team }))}">${esc(teamName(route.team))}</a>` : 'no team'}, customer ${route.org ? `<a href="${esc(Address.adminHref({ tab: 'orgs', sel: route.org }))}">${esc(orgName(route.org))}</a>` : 'none'}` : '<span class="pa-err">no rule files it: its threads land unassigned</span>'],
     ['Made', c.approvedBy ? `approved by ${esc(c.approvedBy)} ${time(c.approvedAt)}${c.autoReserved ? ', by the app\'s own auto-approval' : ''}` : 'by an operator'],
     ['Channel', `<code>${esc(c.channel)}</code> · <a href="${esc(inboxOf(c))}">Its threads in the inbox</a>`],
   ]);

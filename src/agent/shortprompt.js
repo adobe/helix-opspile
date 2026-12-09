@@ -25,9 +25,9 @@ import { CONTACTS, LAYOUT } from './okf.js';
  * section the agent names as the full prompt has it, now (the preamble cut into its topics,
  * PREAMBLE_TOPICS), and the description of every tool whose guidance was cut names it. Nothing is
  * written twice, so the arms cannot drift apart. The tools' own schemas and the admin team's
- * instructions (`instructions-from-staff`, src/agent/tools.js staffExtension) are not in the
- * budget and stay as they are. No Agents SDK imports here: test/shortprompt.test.js runs it in
- * Node.
+ * instructions (`instructions-from-staff`, src/agent/staff.js, at most STAFF_CHARS of their own)
+ * are not in the budget and are the same in both arms. No Agents SDK imports here:
+ * test/shortprompt.test.js runs it in Node.
  */
 
 /** The short arm's system prompt, at most: tool schemas and the staff's instructions aside. */

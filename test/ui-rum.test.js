@@ -18,7 +18,7 @@ import { inboxPage, page } from '../src/page.js';
 import { PORTAL_FILES, portalPage } from '../src/portal/page.js';
 import BUNDLE from '../src/ui-rum.bundle.js';
 import {
-  clean, cleanUrl, cleanValue, guard, start,
+  clean, cleanPing, cleanUrl, cleanValue, guard, guardBeacon, start,
 } from '../src/ui-rum.js';
 import { PAGES, SCRIPTS } from './ui.js';
 
@@ -29,6 +29,40 @@ describe('real user monitoring', () => {
   it('keeps the path of the page\'s own URLs, never their query or hash', () => {
     assert.equal(cleanUrl(`${ORIGIN}/inbox?thread=slack:C1:1.2&org=acme#m3`, ORIGIN), `${ORIGIN}/inbox`);
     assert.equal(cleanUrl(`${ORIGIN}/api/customers/profile?org=acme`, ORIGIN), `${ORIGIN}/api/customers/profile`);
+  });
+
+  it('names no team, customer, thread or file a path names (src/address.js)', () => {
+    assert.equal(cleanUrl(`${ORIGIN}/inbox/@edge/slack/acme/E1:C1:1.2?f.customer=acme#m=3`, ORIGIN), `${ORIGIN}/inbox/@:team/slack/:customer/:thread`);
+    assert.equal(cleanUrl(`${ORIGIN}/inbox/admin/customers/acme/kb/contacts/ada.md`, ORIGIN), `${ORIGIN}/inbox/admin/customers/:customer/kb/:file`);
+    assert.equal(cleanUrl(`${ORIGIN}/channel/ch1/r1#m2`, ORIGIN), `${ORIGIN}/channel/:channel/:thread`);
+    assert.equal(cleanValue(`render@${ORIGIN}/inbox/@me/slack/acme/E1:C1:1.2:1204:17`, ORIGIN), `render@${ORIGIN}/inbox/@me/slack/:customer/:thread:1204:17`);
+  });
+
+  it('sends the page\'s own address in every ping as it cleans it, which RUM writes itself', () => {
+    const ping = JSON.stringify({ weight: 10, referer: `${ORIGIN}/inbox/@edge/slack/acme/E1:C1:1.2`, checkpoint: 'top' });
+    assert.deepEqual(JSON.parse(cleanPing(ping, ORIGIN)), { weight: 10, referer: `${ORIGIN}/inbox/@:team/slack/:customer/:thread`, checkpoint: 'top' });
+    assert.equal(cleanPing('not json', ORIGIN), 'not json');
+    assert.equal(cleanPing('{"checkpoint":"x"}', ORIGIN), '{"checkpoint":"x"}');
+    // Through navigator.sendBeacon: RUM's pings only, as they are sent.
+    const sent = [];
+    const win = {
+      navigator: {
+        sendBeacon: (url, body) => {
+          sent.push([url, body]);
+          return true;
+        },
+      },
+    };
+    guardBeacon(win, ORIGIN);
+    assert.equal(win.navigator.sendBeacon('https://rum.hlx.page/.rum/10', ping), true);
+    const blob = { size: 3 };
+    win.navigator.sendBeacon(`${ORIGIN}/.rum/10`, blob);
+    win.navigator.sendBeacon(`${ORIGIN}/api/x`, ping);
+    assert.equal(JSON.parse(sent[0][1]).referer, `${ORIGIN}/inbox/@:team/slack/:customer/:thread`);
+    assert.equal(sent[1][1], blob);
+    assert.equal(sent[2][1], ping);
+    // No beacons: nothing to guard.
+    assert.doesNotThrow(() => guardBeacon({}, ORIGIN));
   });
 
   it('names a link elsewhere by its platform, or not at all', () => {

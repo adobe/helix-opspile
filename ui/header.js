@@ -12,7 +12,7 @@
 
 /*
  * The header of every page (its styles in ui/spectrum.css), as the global `Header`. It runs right after the
- * page's <header>, before the page's own script.
+ * page's <header> and the pages' addresses (`Address`, src/address.js), before the page's own script.
  *
  * The switch between the pages: Inbox, Teams, Customers (each with its agents, read-only but
  * where you manage them) and Topics (the topic map) for every member of a team (Inbox, Teams and
@@ -22,9 +22,9 @@
  * costs) too for the admin team; and Stats, klickhaus' statistics of all threads in a new tab,
  * for whom /api/me gives it (`stats`). Each page
  * opens as it was left in this browser tab: the address of every page is kept (sessionStorage)
- * whenever it changes, so the inbox comes back with its team, filters, open thread and "view
- * as", and Teams and Customers with what was picked in them, at its section and the file open
- * there. A page may send another elsewhere: the inbox sends Customers to the customer on screen,
+ * whenever it changes, so the inbox comes back with its team, filters, open thread (where it was
+ * read, the message in focus) and "view as", Teams and Customers with what was picked in them, at
+ * its section and the file open there, and Topics with its groups open. A page may send another elsewhere: the inbox sends Customers to the customer on screen,
  * Teams to the team picked, and Stats to either (`stats`). The page you
  * are on does nothing when clicked; on a phone it opens the menu of the others.
  *
@@ -46,18 +46,18 @@
  */
 window.Header = (() => {
   const PAGES = [
-    { id: 'inbox', label: 'Inbox', href: '/inbox', title: 'Threads with customers, partners and vendors', member: true, internal: true },
-    { id: 'teams', label: 'Teams', href: '/inbox/admin?tab=teams', title: 'Ops teams, their people, channels and agents', member: true, internal: true },
-    { id: 'orgs', label: 'Customers', href: '/inbox/admin?tab=orgs', title: 'Customers, partners and vendors', member: true, internal: true },
-    { id: 'topics', label: 'Topics', href: '/inbox/topics', title: 'What the threads are about', member: true, internal: true },
-    { id: 'portal', label: 'Portal', href: '/inbox/portal', title: 'The customer portal: its apps, organizations, people and requests', admin: true },
+    { id: 'inbox', label: 'Inbox', href: Address.inboxHref(), title: 'Threads with customers, partners and vendors', member: true, internal: true },
+    { id: 'teams', label: 'Teams', href: Address.adminHref({ tab: 'teams' }), title: 'Ops teams, their people, channels and agents', member: true, internal: true },
+    { id: 'orgs', label: 'Customers', href: Address.adminHref({ tab: 'orgs' }), title: 'Customers, partners and vendors', member: true, internal: true },
+    { id: 'topics', label: 'Topics', href: Address.topicsHref(), title: 'What the threads are about', member: true, internal: true },
+    { id: 'portal', label: 'Portal', href: Address.portalAdminHref(), title: 'The customer portal: its apps, organizations, people and requests', admin: true },
     { id: 'cogs', label: 'COGS', href: '/inbox/cogs', title: 'What the inbox costs, at list prices', admin: true },
     // On klickhaus, in a new tab: its address comes from /api/me (`stats.url`).
     { id: 'stats', label: 'Stats', href: null, title: 'Statistics of all threads in klickhaus (opens in a new tab)', external: true },
   ];
   const KEY = 'opspile.page.';
   /** The admin team's open requests: its inbox, filtered to them (ui/inbox.js, the Type card). */
-  const REQUESTS = '/inbox?team=admin&filters=1&f.type=request&f.resolved=open';
+  const REQUESTS = Address.inboxHref({ team: 'admin', query: { 'f.type': 'request', 'f.resolved': 'open' } });
   // What waits: the admin team's requests (for its members), and your questions, with the team
   // of the first one.
   const counts = {
@@ -137,27 +137,26 @@ window.Header = (() => {
   schemeMenu();
   applyScheme();
   addEventListener('storage', (e) => { if (e.key === SCHEME || e.key === null) applyScheme(); });
-  /** Which page an address on this origin is, or null. */
+  /** Which page an address on this origin is (one from before too, src/address.js), or null. */
   function pageOf(url) {
     let u;
     try { u = new URL(url, location.origin); } catch { return null; }
     if (u.origin !== location.origin) return null;
-    if (u.pathname === '/inbox') return 'inbox';
-    if (u.pathname === '/inbox/cogs') return 'cogs';
-    if (u.pathname === '/inbox/portal') return 'portal';
-    if (u.pathname === '/inbox/topics') return 'topics';
-    if (u.pathname !== '/inbox/admin') return null;
-    const tab = u.searchParams.get('tab');
-    return tab === 'orgs' ? tab : 'teams';
+    const moved = Address.legacy(u);
+    if (moved) return pageOf(moved);
+    const page = Address.pageOf(u.pathname);
+    return page === 'admin' ? Address.readAdmin(u).tab : page;
   }
   /** Keeps an address (the page's own, by default) as where its page was left. */
   function remember(url = location.href) {
     const id = pageOf(url);
     if (!id) return;
     const u = new URL(url, location.origin);
-    try { sessionStorage.setItem(KEY + id, `${u.pathname}${u.search}`); } catch { /* private mode */ }
+    try { sessionStorage.setItem(KEY + id, `${u.pathname}${u.search}${u.hash}`); } catch { /* private mode */ }
   }
   const kept = (id) => { try { return sessionStorage.getItem(KEY + id); } catch { return null; } };
+  /** The address on screen, as `remember` keeps it. */
+  const onScreen = () => `${location.pathname}${location.search}${location.hash}`;
   /**
    * Where a page opens: where the page on screen sends it (`prefer`: the inbox sends Customers
    * to the customer on screen, Teams to its team), else as it was left, else where the
@@ -165,7 +164,7 @@ window.Header = (() => {
    */
   function href(id) {
     if (id === 'stats') return opts.prefer.stats?.() || stats();
-    if (pageOf(location.href) === id) return `${location.pathname}${location.search}`;
+    if (pageOf(location.href) === id) return onScreen();
     return opts.prefer[id]?.() || kept(id) || opts.fallback[id]?.() || PAGES.find((p) => p.id === id).href;
   }
 
@@ -364,7 +363,7 @@ window.Header = (() => {
    * Where the red number on Inbox opens: the personal view while a message or a question waits
    * for you there (the inbox's red numbers say where), else the admin team's requests.
    */
-  const countHref = () => (counts.you || counts.questions || !counts.admin ? '/inbox?view=personal' : REQUESTS);
+  const countHref = () => (counts.you || counts.questions || !counts.admin ? Address.inboxHref() : REQUESTS);
 
   /** You, at the right end: your face (picture over initials), your name, `sub` under it; your menu. */
   function user(me, sub = '') {
@@ -432,7 +431,7 @@ window.Header = (() => {
     }
     if (menu?.matches(':popover-open')) menu.hidePopover();
     // The logo, on the page it opens: nothing to open.
-    if (a.getAttribute('href') === `${location.pathname}${location.search}`) { e.preventDefault(); return; }
+    if (a.getAttribute('href') === onScreen()) { e.preventDefault(); return; }
     if (opts.go) {
       e.preventDefault();
       opts.go(a.dataset.page, a.getAttribute('href'));

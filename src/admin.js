@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { RESERVED_TEAMS } from './address.js';
 import { activeSince } from './listactivity.js';
 import { memoryEnabled, provisionTeam } from './agent/memorydb.js';
 import { agentStub } from './agent/stub.js';
@@ -1739,6 +1740,10 @@ async function createTeam(env, me, body) {
   const name = clean(body.name);
   if (!SLUG.test(slug)) {
     return bad('a team slug is lowercase letters, digits and -, like edge-ops');
+  }
+  // Your own view's address is /inbox/@me, as a team's is /inbox/@<team> (src/address.js).
+  if (RESERVED_TEAMS.includes(slug)) {
+    return bad(`${slug} is the address of everyone's own view (/inbox/@${slug}): give the team another slug`);
   }
   if (!name) {
     return bad('give the team a name');

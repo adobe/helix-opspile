@@ -25,9 +25,10 @@ import { otherApps, secretNames } from './src/slackapps.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-// The inbox's markdown renderer, the knowledge-base editor, the code highlighter and the stack
-// renderer, bundled for the browser (src/ui-markdown.bundle.js, src/ui-editor.bundle.js,
-// src/ui-highlight.bundle.js and src/ui-fmc.bundle.js, not committed), and Spectrum 2's tokens
+// The pages' addresses, the inbox's markdown renderer, the knowledge-base editor, the code
+// highlighter and the stack renderer, bundled for the browser (src/ui-address.bundle.js,
+// src/ui-markdown.bundle.js, src/ui-editor.bundle.js, src/ui-highlight.bundle.js and
+// src/ui-fmc.bundle.js, not committed), and Spectrum 2's tokens
 // for the pages (src/ui-spectrum.bundle.js): built on every cf deploy and cf dev, so the pages
 // match src/ui-*.js and the pinned micromark, CodeMirror, @pierre/highlights, Graphviz
 // (@viz-js/viz) and tokens.

@@ -43,6 +43,18 @@ code and docs, is the decision model that labels threads and channels.
 - The header is every page's too: its styles in `ui/spectrum.css` and `ui/header.js`, the global
   `Header`: the switch between the pages, which keeps where each page was left in the browser
   tab, and you with your menu. Change it there, not in a page.
+- **Every page's address is written and read by `src/address.js`** (README, "Addresses"; the
+  pages' global `Address`, `address.js`, bundled from `src/ui-address.js`), and so are the links
+  the Worker writes to them and the routes it serves them at (`pageOf`). What a page shows is in
+  the path, from the largest to the smallest (whose inbox, `@me` or `@<team>`, so no team is
+  `me`; the thread's platform, customer and key; a team or customer under `/inbox/admin`, a
+  section, a file); what narrows it and what the Worker is asked for in the query (filters, the
+  search, `as`); what is open on the page and nothing else needs in the fragment (where the open
+  thread is read, `#at=` and `#m=`; `#compose`, `#open=`). Never build an address by hand: a new
+  page, part or parameter goes there, with its `read…`, and an address it replaces into its
+  `legacy…`, which the Workers redirect. A change of what is shown is `pushState`, settling the
+  address of what is on screen `replaceState`. Real user monitoring reports a path through
+  `route` there: a new segment that names someone or something gets a placeholder in it.
 - **The sidebar of Teams, Customers and Topics is one** (`ui/sidenav.js`, the global `SideNav`;
   its styles "the sidebar" in `ui/spectrum.css`): one-line rows of one height, ranked by activity
   (`recent`, the threads active in the last 30 days, `src/listactivity.js`) unless its footer's
@@ -50,7 +62,8 @@ code and docs, is the decision model that labels threads and channels.
   their rows with it: change it there.
 - **What waits in Teams and Customers is one sidebar row, Review** (`ui/review.js`, the global
   `Review`; "review" in `ui/admin.js`): its page has a tab per queue (unassigned channels,
-  duplicates, likely partners, partner domains; suggested teams), each a `view=` of its own. The
+  duplicates, likely partners, partner domains; suggested teams), each an address of its own
+  (`/inbox/admin/customers/_review/<queue>`, src/address.js). The
   row is drawn from the first paint, or not at all (`Review.shown`), and what loads later changes
   its count only: nothing is ever added above the rows of a list once it is drawn
   (`test/ui-review.test.js`). A new queue is a tab there, never a section of the sidebar.
@@ -93,7 +106,7 @@ code and docs, is the decision model that labels threads and channels.
   `ui/spectrum-overview.css`): everyone's at Adobe, as the Topics page. A person's card there and
   their profile card in the inbox are drawn by one script, `ui/person.js` (the global `Person`),
   from the same person (`src/person.js`, `src/personsql.js`): change what both show there. What
-  changes them is their second section, Manage (`own` in `ui/admin.js`, `view=manage`): a team's
+  changes them is their second section, Manage (`own` in `ui/admin.js`, `/manage`): a team's
   managers' and the admin team's, a customer's the ops teams'.
 - **The overviews are stored** (`profile_snapshots`; docs/ARCHITECTURE.md, "Stored overviews"):
   what was said is counted by the cron (`teamCore`, `orgCore`, src/profilerefresh.js), what people
@@ -107,9 +120,10 @@ code and docs, is the decision model that labels threads and channels.
 - **A team's and a customer's agent are sections of their pages** in Teams and Customers
   (`ui/admin.html`): `ui/agent.js` (the global `Agent`; thread agents, tools and MCP servers,
   extraction rules, the knowledge base and its editor) draws into the `#files` and `#editor`
-  that `ui/admin.js` makes, which keeps the address (`view=`, `path=`). Before anything replaces
-  what it shows, `ui/admin.js` awaits `Agent.leave()` (it saves, or asks). Its styles are
-  `ui/spectrum-agent.css`, all under `.agent`. `/inbox/kb`, the page it was, redirects there.
+  that `ui/admin.js` makes, which keeps the address (`/inbox/admin/teams/<team>/kb/<file>`). Before
+  anything replaces what it shows, `ui/admin.js` awaits `Agent.leave()` (it saves, or asks). Its
+  styles are `ui/spectrum-agent.css`, all under `.agent`. `/inbox/kb`, the page it was, redirects
+  there.
   Beside every section of those pages is the knowledge base's sidebar (`ui/kbchat.js`, the global
   `KbChat`, in `ui/spectrum-kbchat.css`): whoever may read the knowledge base talks there to its
   knowledge-base agent (`kb:<team>:`, `kb::<org>`), in conversations of their own, each a session
@@ -135,7 +149,7 @@ code and docs, is the decision model that labels threads and channels.
   name, team, agent step or draft text goes to the portal. `src/wait-model.js` is the estimate;
   `npm run response:waits` checks it against production before it is changed.
 - Generated files: `src/emoji.js` (from `scripts/emoji.mjs`, do not edit it by hand),
-  `src/ui-markdown.bundle.js`, `src/ui-editor.bundle.js` (CodeMirror, the knowledge-base
+  `src/ui-address.bundle.js` (every page's `Address`, src/address.js), `src/ui-markdown.bundle.js`, `src/ui-editor.bundle.js` (CodeMirror, the knowledge-base
   editor's text field) and `src/ui-highlight.bundle.js` (@pierre/highlights, the code
   highlighter the Worker serves at `/inbox/highlight.js`) and `src/ui-fmc.bundle.js` (Graphviz
   and `src/fmc.js`, the stack drawing's renderer, at `/inbox/fmc.js`) and `src/ui-three.bundle.js`

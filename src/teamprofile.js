@@ -18,7 +18,9 @@
  * - `GET /api/teams/profile?team=`: the team's last WEEKS weeks, from D1 alone:
  *   - its **members**, each with a picture, their title, how much they posted (anywhere) week by
  *     week, and what the threads they posted in are about (Clef's areas and technologies, the
- *     ones that set them apart from the rest of the team first) and for whom (customers);
+ *     ones that set them apart from the rest of the team first) and for whom (customers); and,
+ *     for whoever may invite them, whether they use the inbox (`invite`,
+ *     src/inboxinvite.js);
  *   - its **customers**, by how much was said in the team's threads of each;
  *   - its **collaborators**: Adobe's people on other teams (or none) who post in its threads;
  *   - its **technologies**: those it follows, those of its catalog (its knowledge base's
@@ -39,6 +41,7 @@ import { ADMIN_TEAM, managesTeam } from './roles.js';
 import { readStored, storedOr } from './profilesnapshots.js';
 import { activeSince } from './listactivity.js';
 import { mayRead } from './kbaccess.js';
+import { invitable } from './inboxinvite.js';
 import { mondayOf, weeksTo } from './trends.js';
 import { LAYERS, STACK_PATH } from './stack.js';
 import { AVATAR, NAME, TITLE } from './personsql.js';
@@ -623,11 +626,20 @@ export async function teamProfile(env, me, slug, { now = new Date() } = {}) {
     return { error: 'no such team', status: 404 };
   }
   const numbers = withTeamKb(core, kb);
-  const readable = numbers.kb ? await mayRead(env, me, { kind: 'team', slug: key }) : false;
+  const [readable, invites] = await Promise.all([
+    numbers.kb ? mayRead(env, me, { kind: 'team', slug: key }) : false,
+    // Who of them does not use the inbox, and may be invited to it (src/inboxinvite.js): live,
+    // not stored, as it is the viewer's too.
+    invitable(env, me, numbers.members.map((m) => m.id)),
+  ]);
   return {
     ...numbers,
     // The members' profiles are the knowledge base's: for whoever may read it.
-    members: readable ? numbers.members : numbers.members.map((m) => ({ ...m, profile: null })),
+    members: numbers.members.map((m) => ({
+      ...m,
+      ...(readable ? {} : { profile: null }),
+      ...(invites.has(m.id) ? { invite: invites.get(m.id) } : {}),
+    })),
     // The entries' titles for whoever may read the knowledge base; their number for everyone.
     kb: numbers.kb && {
       ...numbers.kb,

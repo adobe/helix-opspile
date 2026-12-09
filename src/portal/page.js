@@ -12,6 +12,7 @@
 
 import { EMOJI_ALIASES, SKIN_TONES, SLACK_EMOJI } from '../emoji.js';
 import { assemble } from '../pagecore.js';
+import ADDRESS from '../ui-address.bundle.js';
 import MARKDOWN from '../ui-markdown.bundle.js';
 import RUM from '../ui-rum.bundle.js';
 
@@ -34,7 +35,9 @@ export const PORTAL_FILES = [
  * @param {Record<string, string>} files `PORTAL_FILES`, by file name
  */
 export function portalPage(html, files) {
-  const served = assemble(html, { ...files, 'markdown.js': MARKDOWN, 'rum.js': RUM });
+  const served = assemble(html, {
+    ...files, 'address.js': ADDRESS, 'markdown.js': MARKDOWN, 'rum.js': RUM,
+  });
   if (!served.includes(PLACEHOLDER)) {
     throw new Error('ui/portal.js has no PORTAL_EMOJI placeholder');
   }

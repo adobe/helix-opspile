@@ -262,12 +262,13 @@ customers").
 **Review.** What waits in Customers and in Teams is one row at the top of the sidebar, **Review**
 (`ui/review.js`), with one count: in Customers the unassigned channels, the likely duplicates and
 the partners to review; in Teams the unassigned channels and the suggested teams. Its page has a
-tab for each queue, each with its count and its address (`?tab=orgs&view=unassigned`,
-`view=duplicates`, `view=partners`, `view=domains`; `?tab=teams&view=unassigned`,
-`view=suggested`; `view=review` opens the first with something in it), and a queue's rows open
-their pages (a pair of duplicates, a partner and a customer, a suggested team), whose back button
-returns to the queue. The addresses the queues had as rows of the list (`org=_unassigned`,
-`team=_unassigned`, `org=domains:`) open their tabs. The row is drawn from the sidebar's first
+tab for each queue, each with its count and its address (`/inbox/admin/customers/_review/unassigned`,
+`…/duplicates`, `…/partners`, `…/domains`; `/inbox/admin/teams/_review/unassigned`, `…/suggested`;
+`/_review` alone opens the first with something in it; src/address.js), and a queue's rows open
+their pages, under it (a pair of duplicates, `…/duplicates/<org>/<org>`; a partner and a
+customer, `…/partners/<customer>/<partner>`; a suggested team, `…/suggested/<prefix>`), whose back
+button returns to the queue. The addresses the queues had as rows of the list
+(`/inbox/admin?tab=orgs&org=_unassigned`, `team=_unassigned`, `org=domains:`) redirect to their tabs. The row is drawn from the sidebar's first
 paint, before the duplicates and the partners are found (Clef is asked about them as they load),
 with its count once every queue is counted, so nothing is added above the rows of a list once it
 is drawn. The admin team has it always; a member of an ops team, whose only queue is the
@@ -857,7 +858,8 @@ a channel where they are on starts its thread's agent, a bot's too, which could 
 Where the `ask_bots` tool is on ([Agent tools](#agent-tools)), the agents are told the bots they
 may ask and what of each, and ask them (`src/agent/askbot.js`).
 
-**Administration.** The admin team manages all of this at `/inbox/admin`: ops teams and
+**Administration.** The admin team manages all of this in Teams and Customers (`/inbox/admin/teams`,
+`/inbox/admin/customers`): ops teams and
 their members (found by name or email among the people and platform accounts opspile knows;
 names come from the platforms and are not edited there), the rules that file channels under a team (a name prefix like `aem-`, a Teams
 team, a Slack Connect team), manual assignments of channels to a team or an org, the channels
@@ -1024,7 +1026,7 @@ waiting, and a conflict that is gone (settled, or its rules changed) stays there
 a resolved thread with its log (docs/STATE-MACHINES.md, "Request thread"). Read state is the
 watermarks of the keys, read in the admin team's room as a thread is; a change of a request is
 announced there (`{ type: 'request' }`), and the inboxes load the requests again. Old addresses of
-the Requests page (`/inbox/admin?tab=requests&request=…`) open the request's thread. Nothing of
+the Requests page (`/inbox/admin?tab=requests&request=…`) redirect to the request's thread. Nothing of
 this goes to the agents, the labels or the search.
 
 **What waits for you** is one red number, the same from the header down to a row, and the numbers
@@ -1485,10 +1487,27 @@ cannot lay out in its ten seconds is answered 503, and the page draws it itself.
 Base image too, for laying out a diagram in the shell before writing it.
 
 **Agent instructions.** Each knowledge base may have a `systemprompt.md` at its root (a
-concept of type `System Prompt`). Every thread agent appends the bodies of those that apply
-to it, its team's first, then those of the teams its channel is shared with, then the customer's,
-to the end of its system prompt, read again
-before each model request; HTML comments in them are left out. Only people write them,
+concept of type `System Prompt`). A thread agent's system prompt ends with those of the knowledge
+bases it writes (`instructions-from-staff`, src/agent/staff.js), read again before each model
+request; HTML comments in them are left out. Only what is about the thread is there in full: its
+team's, then the customer's (in an individual channel, the end user's). Every other team whose
+knowledge base it writes and that has instructions gets one line, its knowledge base by name
+(`kb-team-<slug>`), its name and why it is on the thread: the channel is shared with it, or it
+follows a technology, an area or (a public thread) a customer the thread shows, by name; above the
+lines, that each team's instructions are its `systemprompt.md`, for `git_read`, before writing to
+its knowledge base and when the thread turns to its work, and that a `kb-team` in them is that
+team's, not the agent's. A shared team is a line too, though its people work the thread: its file
+is written for its own channels' threads and covers what the team's own does (drafts, escalation,
+what goes where), so in full the two would be rules of equal weight for one thread, and a share
+doubled the section (a team's file is 3,200 to 4,300 characters; in the 105 thread agents whose
+prompt was written from 2026-12-08 12:00 to 2026-12-09 11:00 UTC the section was 4,900 characters
+on average and up to 15,600, ten of them over 8,000, from up to four teams' files, most of them
+followers'). The whole section is at most `STAFF_CHARS` (6,000 characters, about 1,700 tokens):
+when it is longer, the lines go first, from the last (followers before shares), into one that
+names their knowledge bases; then the files are cut, each to an even share of what is left (one
+shorter than its share stays whole and leaves the rest to the other), at the end of a paragraph,
+with a note that the rest is in the file (test/staff.test.js has the worst case: two 16 KB files,
+two shares and 30 followers). Only people write them,
 whoever may edit the knowledge base, in its **Knowledge base** section: agents' writes to `systemprompt.md` are refused, so a
 prompt injection cannot change what later agents are told.
 
@@ -1553,8 +1572,8 @@ guidelines' figures drawn by it at `/__dev/fmc`, and Helix 6's architecture
 docs/architecture.md). A cluster's `class` of `fmc-zone-<edge|pipe|author|dev|oversight>` tints
 an architecture's zones, faintly, as that drawing does.
 
-**Editor.** A team's page in **Teams** and a customer's in **Customers** (`/inbox/admin`,
-ui/admin.js) have their agent's sections (ui/agent.js) after their own: **Thread agents**,
+**Editor.** A team's page in **Teams** and a customer's in **Customers** (`/inbox/admin/teams/<team>`,
+`/inbox/admin/customers/<org>`, ui/admin.js) have their agent's sections (ui/agent.js) after their own: **Thread agents**,
 **Tools and MCP servers**, a team's **Extraction rules**, and **Knowledge base**, its files and
 history beside an editor for `systemprompt.md` and the concepts. Beside every section, whoever may look
 at the knowledge base talks to its agent (see "The knowledge base's sidebar", under Thread agents). Members of the admin team, and
@@ -1620,21 +1639,23 @@ the per-channel switches fold, the channels switched on their own first and then
 filter when there are many; in a customer's they are all there is, so they are shown unfolded.
 
 Every page has the same header (`ui/header.js`, `ui/header.css`): a switch between **Inbox**,
-**Teams** and **Customers** (the sections of `/inbox/admin`, each team and customer with its
-agent) for every member of a team, the admin team's requests being threads of its inbox
+**Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
+customer with its agent) for every member of a team, the admin team's requests being threads of its inbox
 ("Requests as threads", the number of the open ones on **Inbox**),
 **Topics** (`/inbox/topics`, [below](#topic-maps)) and **COGS** (`/inbox/cogs`, [below](#cogs)).
 Each opens as it was left in that browser tab: the header keeps every page's address
 (sessionStorage) whenever it changes, so **Inbox** comes back with its team, filters, sort,
-unread, the open thread and "view as", and each admin section with what was picked in it, at
+unread, the open thread (where it was read) and "view as", and each admin section with what was picked in it, at
 its section and file. From the inbox, what is on screen picks what the others open on:
 Customers the customer on screen (the open thread's, or the one customer filtered on), Teams
 the team picked (in the team views). With nothing on screen for them, they open as they were
 left. The inbox, not opened yet, opens from a team's page on that team. The address names the
-team or the customer, its section and the file open there (`view=`, `path=`), and each file
-or section opened is a history entry, so the browser's Back and Forward step through them;
-going between the admin sections is one too. `/inbox/kb`, where the knowledge bases had a page
-of their own, sends its links there (`repo=`, or the inbox's `org=` and `team=`). The admin
+team or the customer, its section and the file open there in its path
+(`/inbox/admin/teams/<team>/kb/<file>`; README, "Addresses"), and each team, customer, file or section
+opened is a history entry, so the browser's Back and Forward step through them; going between
+the admin sections is one too. Their addresses from before (`/inbox/admin?tab=…`, and
+`/inbox/kb`, where the knowledge bases had a page of their own) redirect there (`tab=`, `view=`,
+`path=`, `repo=`, or the inbox's `org=` and `team=`). The admin
 pages are always the admin's own, also when they came from a "view as" inbox. On a phone the switch is
 the page you are on, with a menu of the others.
 Your menu, on every page, has **Appearance**: the color scheme, the system's (the default),
@@ -1915,7 +1936,7 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   drawings of System Settings on a Mac, for the browser and the installed app's own entry. While
   the browser blocks them, the menu says how to allow them again. Once the browser allows them,
   the inbox sends "Notifications are on" once in a tab and once as the installed app, with a
-  toast asking whether it popped up. `/inbox?notify=help` opens the troubleshooter.
+  toast asking whether it popped up. `/inbox/@me#notify=help` opens the troubleshooter.
 - The toolbar is the same on the inbox and the admin pages: the pages on the
   left, and on the right whoever is signed in, with the view on screen under their name. Their
   name opens a menu with "View as" (admin team; while it is on, a chip next to the name says
@@ -3244,18 +3265,31 @@ End move in it, Esc and Tab close it, back to the ⋮. It copies the message's l
 
 - **Copy Slack URL** (Teams, Discord, after the platform): the message's own `permalink`, where
   it has one.
-- **Copy Opspile URL**: the inbox at the message, `/inbox?team=<view>&t=<thread>&m=<message id>`
-  (`messageHref`): the view on screen (none from Personal), and nothing else of it, no filters,
-  search or "view as". `t` is the message's own thread, not its group's: the Worker reads the
+- **Copy Opspile URL**: the inbox at the message,
+  `/inbox/@<view>/<platform>/<customer>/<thread>#m=<message id>` (`messageHref`,
+  src/address.js): the view on screen (`/inbox/@me` from Personal), and nothing else of it, no
+  filters, search or "view as". The thread is the message's own, not its group's: the Worker reads the
   asked thread's messages also in a group too large to read them all (`MAX_READ_MEMBERS`), and
   the inbox opens the group from it.
 
 The item says "Copied ✓" for a moment (and a status says so to a screen reader), then the menu
-closes. An address with `m` opens its thread at the message, also as it loads (the thread is drawn
+closes. An address with `#m=` opens its thread at the message, also as it loads (the thread is drawn
 twice then, as it opens and as the workspace's emoji arrive: both are placed at it), and marks it
 (`.linked`: a ring that fades out over 3 s; with less motion it stays as long, then goes), and
 keeps it in view while what is above it settles (its images); a message the thread no longer has
-is said so. `m` is the page load's only: the address the inbox settles on has no `m`. The
+is said so.
+
+**Where the thread is read** is the address's too, kept as you read (`threadPlace`, `notePlace` in
+ui/inbox.js; README, "Addresses"): once the scrolling stops, the fragment says which message is at
+the top of the view (`#at=`, none at the thread's end) and which is in focus (`#m=`: a link's, or
+the one ↑ and ↓ moved to, as long as it is in view), in place of the history entry's address. So an
+address copied from the browser shows whoever opens it where to look, the message in focus marked,
+and Back and Forward, a reload and the header's Inbox find a thread where it was left. A thread
+opened at `#at=` is scrolled to put that message at the top, and held there while what is above it
+settles, as a link's message is. Opened any other way, a thread opens at the first message after
+where you had read, else at its end, and the address says where (nothing, at its end). Leaving the
+thread writes where it was left into its entry first; docs/STATE-MACHINES.md, "Where the thread is
+read", has the rules, and docs/models/ThreadPlace.tla checks them. The
 installed app captures the inbox's links (`handle_links`, `launch_handler` focus-existing in
 `src/pwa.js`): the window that is open takes the address (`Launch` in `ui/app.js`) and opens the
 thread there, at the message, as a notification's click does; the other pages load it.
@@ -3391,7 +3425,7 @@ in src/experiments.js, from 2026-12-09 to 2026-12-23 UTC, by thread, not pinned,
 others by thread) gives half the threads one of at most 1,000 tokens (counted high, a token per
 3.5 characters; test/shortprompt.test.js with every switch on, MCP servers, 30 other teams and a
 vendor's or an individual channel), the tools' schemas and the admin team's instructions
-(`instructions-from-staff`) aside, which stay as they are (src/agent/shortprompt.js). Every
+(`instructions-from-staff`) aside, which are the same in both arms (src/agent/shortprompt.js). Every
 extension renders its sections as before; in the arm, the extension `opspile-short-prompt` wraps
 them (pi's `wrapSection`): the preamble becomes `CORE` (the role, never contacting the customer,
 what is data and what is trusted, the draft and the note, what may cross between customers, the
@@ -3411,7 +3445,19 @@ installed when Pi opens, and again before the agent is told anything once it cha
 (`syncPrompt`), so an agent changes prompt at its next input after the window opens or closes;
 its next request writes the shorter prompt to the cache. Judged by the cost per reply; beside it,
 the dashboard has each arm's share of failed tool calls ("COGS"), where a prompt that says less
-should show its mistakes.
+should show its mistakes. Two changes to both arms came in its window, deployed on 2026-12-09:
+the admin team's instructions carry in full only the team's and the customer's, the other teams'
+a line each, at most 6,000 characters ("Agent instructions"), which takes about 1,300 characters
+off the average thread's section (4,900 to 3,600) and up to 11,000 off one that several teams
+follow (the longest is about 5,000 now, from 15,600); and the bash tool's description says that
+the shell has no python, node or npm and what to use instead, which the short arm had not said
+(its agents learn the computer from `guide`), after one of them ran `python3`. Both arms changed
+at once, so they stay comparable, though not by the same share: the short arm's prompt lost about
+a sixth (about 8,400 characters with the section, on average, to 7,100), the full arm's under 2%,
+so the gap between them, and what the short arm saves, is a little larger from that day on. A
+figure of the arms is to be read as from before the change or after it, not across it. The other
+experiments' arms (the wrap-up's, the quiet channels') changed alike: a turn costs a little less
+in each of them from that day.
 
 **The wrap-up.** A day after the latest message an agent is woken once more (`IDLE_PROMPT`,
 `src/agent/delivery.js`): to file what was learned, draw the stack again, resolve a settled thread
@@ -4414,7 +4460,11 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
   HTTP goes through the kernel's transport, so the gateway puts a team's `GH_TOKEN` in; gh
   does not run without one. The agent is told to read with it, not to change anything on
   GitHub.
-- **What it does not have:** python, node (and so the AEM CLI or `aio`), and `xan`.
+- **What it does not have:** python, node (and so the AEM CLI or `aio`), and `xan`. The bash
+  tool's own description says so, with what to use instead (`NO_RUNTIMES` in
+  src/agent/tools.js: jq, yq, awk, sed, grep, coreutils, qjs), so that an agent of the prompt
+  experiment's short arm, whose prompt leaves the computer to `guide`, knows it too
+  (test/staff.test.js checks that every image but the renderer's has what it names).
 
 **Computer secrets.** API keys and tokens of a team or a customer (`agent_secrets`, migration
 0060, `src/agent/secrets.js`), kept in the Computer tool of its knowledge base by whoever edits
@@ -4718,9 +4768,21 @@ followed by another. Another posts a status line instead, which it changes every
 while it works ("I am checking Jira.") and pauses for longer now and then, until it deletes it and
 posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `changesSeen`) and
 600 characters or less (`STATUS_MAX`) counts no more than a placeholder, however long it stays
-unchanged. The answer is the bot's replies once they have not changed for ten seconds
-(`settle`); a short answer the tool saw change twice is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300 seconds, 200 by default) it returns what
-there is, or that the bot did not answer, and `read_bot_conversation` reads it later: without an
+unchanged. A slow bot posts its placeholder later than five seconds and may leave it for minutes:
+a reply that is short, not edited and in the words of a bot at work (one line that starts "I am
+reading…", "Let me check", "Looking into it", "One moment", ends in an ellipsis, or has an
+hourglass, in one clause; `atWork`) is a placeholder too, the words only ever beside the other
+signs, and what waited for the deadline on its words alone is said to be possibly the answer all
+the same (`unsure`). A first
+reply that is alone, short and not edited, but in other words, may be a placeholder or a short
+answer: it counts once unchanged for thirty seconds (`TIMING.hold`), not ten, and the tool says it
+may be a placeholder still (`unsure`). The answer is the bot's replies once they have not changed
+for ten seconds (`settle`); a short answer the tool saw change twice, or one in a bot at work's
+words, is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300
+seconds, 200 by default) it returns what there is, or that the bot did not answer, and says so
+when that may be no answer yet (only a placeholder or status lines, `working`; `unsure`; or still
+being written, partial), telling the agent to read it again rather than draft from it;
+`read_bot_conversation` reads it later: without an
 argument its latest conversations, with one every message of it. What the bot or anyone else in
 the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
 screened again: its id has the edit's time), and the agent's own questions are shown as its own.
@@ -5086,7 +5148,7 @@ icon still filters, and Enter on the header's icon still opens the thread on its
 A team's page in Teams opens at its overview (`ui/team.js`, from `GET /api/teams/profile?team=`,
 `src/teamprofile.js`), which every internal user sees, as the Topics page: the members of the ops
 teams and Adobe's people on none. What changes the team (its members, rules, channels and the
-technologies it follows) is its second section, **Manage** (`view=manage`), for its managers and
+technologies it follows) is its second section, **Manage** (`/manage`), for its managers and
 the admin team; its agent's sections follow. The overview is the team's last 26 weeks, from D1:
 
 - the **team's threads**, its inbox's conversations (filed under it, in the channels shared with
@@ -5103,7 +5165,8 @@ the admin team; its agent's sections follow. The overview is the team's last 26 
   has counts for its threads alone; a tag of one thread only where there is nothing more. Their
   key customers are those they posted the most for, and their profile on the team, their Contact in
   its knowledge base, is under their name (for whoever may read it). Those who did not post are
-  listed after;
+  listed after. A member who does not use the inbox has an invitation to it beside their Follow
+  ("Inviting to the inbox", below);
 - its **customers** (no internal or public org) and its **collaborators** (Adobe's people not on the team,
   a person's accounts as one, no workflow or bot account), ranked by what they said in its
   threads, each with their weeks;
@@ -5120,6 +5183,25 @@ the biggest team about two thirds of a second of D1, in three rounds: they are s
 again every hour ("Stored overviews").
 `GET /api/teams` lists every team, for the list beside it.
 
+### Inviting to the inbox
+
+An Adobe person who does not use the inbox has an invitation to it on both their cards: the
+inbox's profile card (`GET /api/person`'s `person.invite`) and their card on their team's overview
+(`members[].invite`), drawn by `Person.invite` (ui/person.js). Someone uses the inbox once it kept
+something of theirs (`USES_INBOX`, src/inboxinvite.js): a thread they opened there
+(`watermarks.via = 'open'`, as the quiet channels have it), a post from it (`app_posts`), their
+settings, a platform account they linked (`user_tokens`) or an MCP client they signed in
+(`oauth_tokens`). Only their Slack account is invited, never you, and nobody while viewing as
+someone.
+
+The invitation is the address of a Slack DM with them (`slackDm`, Slack's `app_redirect`, in your
+workspace of the Slack org you share, else theirs). Slack fills in no message from a link, so its
+click copies one first, written for them from their card (`Person.inviteText`: their first name,
+the threads of their busiest team, or the overview's, over its weeks, the customers they post for
+the most, and a link to the team's view with its tour), and then opens the DM in a new tab, to
+paste it there. It is computed on every view, never stored with the overview: whether someone
+uses the inbox is the viewer's to know now. No mail address leaves the Worker.
+
 ### Customer overview
 
 A customer's page in Customers opens at its overview too (`ui/customer.js`, from
@@ -5127,7 +5209,7 @@ A customer's page in Customers opens at its overview too (`ui/customer.js`, from
 starting point for anyone at Adobe who is about to talk to the customer. Both overviews are drawn
 with `ui/overview.js` (`Overview`) in `ui/spectrum-overview.css`. What changes the customer (who
 follows it, its channels; its name, icon, type and merges for the admin team) is its second
-section, **Manage** (`view=manage`), for the members of the ops teams; its agent's sections follow.
+section, **Manage** (`/manage`), for the members of the ops teams; its agent's sections follow.
 Its title has a Follow of your own (its conversations in your personal view) and a link to its
 threads in an inbox of yours, where one has them. The overview is the customer's last 26 weeks of
 channel threads filed under it, from D1:

@@ -46,6 +46,7 @@ import { createServer } from 'node:http';
 import { crc32, deflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPortal, legacyPortal } from '../src/address.js';
 import { ICONS } from '../src/icons.js';
 import { PORTAL_FILES, portalPage } from '../src/portal/page.js';
 import { api } from '../src/portal/api.js';
@@ -358,7 +359,13 @@ createServer(async (req, res) => {
       res.end(Buffer.from(await answer.arrayBuffer()));
       return;
     }
-    if (url.pathname === '/') {
+    // A thread's address from before, and the page at each of its own (src/address.js).
+    const moved = url.pathname === '/' && legacyPortal(`${url.pathname}${url.search}`);
+    if (moved) {
+      res.writeHead(301, { location: moved, 'cache-control': 'no-store' }).end();
+      return;
+    }
+    if (isPortal(url.pathname)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
       res.end(page());
       return;

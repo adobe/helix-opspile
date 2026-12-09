@@ -31,6 +31,7 @@
  * No message text leaves the Worker.
  */
 
+import { threadHref } from './address.js';
 import { agentLabelsFor, applyAgentLabels } from './agentlabels.js';
 import { underlying } from './d1batch.js';
 import { TECH_MIN } from './label.js';
@@ -92,7 +93,7 @@ const viewTeam = (me, row) => {
 
 /** A thread row as a list shows it, for `me`: its title and link only where they work it. */
 export const shown = (me) => (row) => ({
-  ...row, inbox: `/inbox?${new URLSearchParams({ team: viewTeam(me, row), t: row.thread })}`,
+  ...row, inbox: threadHref({ team: viewTeam(me, row), thread: row.thread, org: row.org }),
 });
 
 /**

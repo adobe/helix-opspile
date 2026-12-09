@@ -16,6 +16,7 @@ import {
 import {
   CHANNEL_PEOPLE, kept, keptAccounts, placeArgs,
 } from './accounts.js';
+import { inboxHref } from './address.js';
 import { graphFetch, refusal, throttledRefusal } from './graphretry.js';
 import { json } from './http.js';
 import { messageKey, putRaw } from './raw.js';
@@ -439,7 +440,7 @@ const CALLBACK = { slack: slackCallback, teams: teamsCallback, discord: discordC
 
 /** GET /api/auth/<platform>/callback: store the token, back to the inbox. */
 export async function finishAuth(env, me, platform, url) {
-  const back = new URL(`${origin(env)}/inbox`);
+  const back = new URL(`${origin(env)}${inboxHref()}`);
   try {
     if (url.searchParams.get('error')) {
       throw new Error(url.searchParams.get('error_description') || url.searchParams.get('error'));

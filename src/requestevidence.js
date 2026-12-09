@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { threadHref } from './address.js';
 import { isAdmin } from './roles.js';
 import { maySee, teamsOf } from './shares.js';
 
@@ -299,7 +300,9 @@ export async function markSeen(env, me, ev) {
 }
 
 /** The inbox's link to a message: its thread, opened at it, in the team it is filed under. */
-export const messageHref = (m) => `/inbox?${new URLSearchParams({ team: m.team, t: m.thread, ...(m.id ? { m: m.id } : {}) })}`;
+export const messageHref = (m) => threadHref({
+  team: m.team, thread: m.thread, org: m.org, message: m.id || null,
+});
 
 /** A one-line quote of a message's preview, in markdown. */
 const quoted = (s) => `“${md(String(s || '').replace(/\s+/g, ' ').trim())}”`;

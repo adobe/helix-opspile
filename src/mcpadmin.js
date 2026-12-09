@@ -26,6 +26,7 @@ import {
   appManifest, approveInstallation, createApp, currentApp, forgetGithub, installationsWithApprovals,
   manifestAction, shownApp,
 } from './github.js';
+import { repoHref } from './address.js';
 import { closeInstalled } from './githubrequests.js';
 import { json, text } from './http.js';
 import { checkState, makeState, seal } from './post.js';
@@ -598,7 +599,7 @@ async function globalCallback(env, me, url, row) {
   const back = (repo, q) => new Response(null, {
     status: 302,
     headers: {
-      location: `/inbox/admin?${new URLSearchParams({ ...(repo ? { repo } : {}), view: 'mcp', ...q })}`,
+      location: repoHref(repo, { section: 'mcp', query: q }),
       'cache-control': 'no-store',
     },
   });
@@ -979,7 +980,7 @@ async function oauthCallback(env, me, url) {
   const back = (q) => new Response(null, {
     status: 302,
     headers: {
-      location: `/inbox/admin?${new URLSearchParams({ repo: repoName(row.scope, row.slug), view: 'mcp', ...q })}`,
+      location: repoHref(repoName(row.scope, row.slug), { section: 'mcp', query: q }),
       'cache-control': 'no-store',
     },
   });

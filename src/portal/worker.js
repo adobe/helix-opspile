@@ -26,6 +26,7 @@
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { accessEmail } from '../access.js';
+import { isPortal, legacyPortal } from '../address.js';
 import { json, text } from '../http.js';
 import { ICONS } from '../icons.js';
 import { PORTAL_PAGE as PAGE } from './pages.js';
@@ -85,7 +86,16 @@ export default {
         return json({ error: 'the portal failed; try again' }, 500);
       }
     }
-    if (pathname === '/') {
+    // A thread's address from before (`/?c=<channel>&t=<thread>`, src/address.js), as the
+    // messages' permalinks in the inbox have it: the browser keeps the message, its fragment.
+    const moved = pathname === '/' && legacyPortal(`${pathname}${url.search}`);
+    if (moved) {
+      return new Response(null, {
+        status: 301, headers: { location: moved, 'cache-control': 'no-store' },
+      });
+    }
+    // The page: the channels, one of them, a thread of it (`/channel/<channel>/<thread>`).
+    if (isPortal(pathname)) {
       return new Response(PAGE, {
         headers: {
           'content-type': 'text/html; charset=utf-8',

@@ -63,6 +63,8 @@ export default [
       sourceType: 'module',
       globals: {
         ...globals.browser,
+        // The pages' addresses, src/address.js, bundled (`address.js` in every page).
+        Address: 'readonly',
         // The markdown renderer, src/ui-markdown.js, bundled (`markdown.js` in the page).
         Markdown: 'readonly',
         // The knowledge-base editor's text field, src/ui-editor.js, bundled (`editor.js`).
