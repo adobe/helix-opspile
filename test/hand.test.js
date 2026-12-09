@@ -213,6 +213,34 @@ describe('needs a hand', () => {
     assert.deepEqual((await keys(e)).sort(), [early, mine].sort());
   });
 
+  it('reads the reactions of every member, also those the inbox leaves out', async () => {
+    const e = env();
+    follow(e, 1);
+    // Root plus seven members: the inbox loads the root and the latest five only.
+    const entry = (root, days) => {
+      const k = add(e, root, { last: 9, staff: days });
+      const old = [];
+      for (let i = 1; i <= 7; i += 1) {
+        old.push(add(e, `${root}-m${i}`, { last: 9 - i, group: k, staff: 0 }));
+      }
+      return { k, old };
+    };
+    const seen = entry('1.1', 0);
+    react(e, seen.old[0], 'eyes', 'UB', ago(0.5));
+    const buoy = entry('2.1', 0);
+    // Staff messages on the root's own thread and on an omitted member: three in all.
+    [1, 2, 3].forEach((n) => e.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id,
+      id, thread, at, staff, counted, author_key) VALUES ('slack', 'E1', 'C1', ?, ?, ?, 1, 1,
+      'slack:E1:UB')`).run(`b${n}`, buoy.old[0], ago(8)));
+    const plain = await keys(e);
+    assert.equal(plain.includes(seen.k), false);
+    assert.equal(plain.includes(buoy.k), false);
+    react(e, buoy.old[1], 'ring_buoy');
+    const res = await keys(e);
+    assert.equal(res.includes(buoy.k), true);
+    assert.equal(res.includes(seen.k), false);
+  });
+
   it('says which follows matched', async () => {
     const e = env();
     follow(e, 1);
@@ -347,6 +375,16 @@ describe('dismissing needs a hand', () => {
     // A follow of a product it shows lets them work it.
     follow(e, 3);
     assert.equal((await dismiss(e, asMe(SOLO), k)).status, 200);
+  });
+
+  it('does not tell an unauthorized undo the entry of a member key', async () => {
+    const e = env();
+    const root = add(e, '1.1');
+    const member = add(e, '1.2', { group: root });
+    const res = await dismiss(e, asMe(SOLO), member, 'DELETE');
+    assert.equal(res.status, 404);
+    assert.equal(JSON.stringify(res.body).includes(root), false);
+    assert.deepEqual(res.body, (await dismiss(e, asMe(SOLO), 'slack:E1:C1:nope', 'DELETE')).body);
   });
 
   it('refuses a dismissal made while viewing as someone', async () => {

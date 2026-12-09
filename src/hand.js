@@ -23,8 +23,11 @@ import { IN_HAND, STAFF_COUNTED } from './experts.js';
 import { PUBLIC_NOW, followedByPerson } from './follows.js';
 import { followState } from './following.js';
 import { json } from './http.js';
-import { isResolved } from './resolve.js';
+import {
+  isResolved, mergeFacts, resolution, resolutionFacts, signalFacts,
+} from './resolve.js';
 import { inPersonalInbox, mayPost, mayWork } from './shares.js';
+import { waitingOn } from './threads.js';
 
 /** The list reaches back this many days from the entry's last activity. */
 export const HAND_DAYS = 14;
@@ -82,6 +85,32 @@ async function staffCounts(env, keys) {
       AND COALESCE(t.logical_thread, t.thread) IN (SELECT value FROM json_each(?1))
     GROUP BY g`).bind(list).all();
   return new Map((results || []).map((r) => [r.g, r.n]));
+}
+
+/**
+ * What the reactions and resolutions of EVERY member of each entry say (`inbox` loads only the
+ * root and the latest five of a re-threaded one): a Map of entry key to `{ signals, facts }`,
+ * the signals as `signalFacts` and the facts as `mergeFacts` of `resolutionFacts`
+ * (src/resolve.js) have them.
+ */
+async function memberFacts(env, keys) {
+  const { results } = await env.DB.prepare(`SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g
+    FROM threads t
+    WHERE COALESCE(t.logical_thread, t.thread) IN (SELECT value FROM json_each(?1))`)
+    .bind(JSON.stringify(keys)).all();
+  const members = new Map(keys.map((k) => [k, new Set([k])]));
+  for (const r of results || []) {
+    members.get(r.g).add(r.thread);
+  }
+  const all = [...new Set([...members.values()].flatMap((m) => [...m]))];
+  const [signals, facts] = await Promise.all([signalFacts(env, all), resolutionFacts(env, all)]);
+  return new Map(keys.map((k) => {
+    const list = [...members.get(k)];
+    return [k, {
+      signals: list.flatMap((m) => signals.get(m) || []),
+      facts: mergeFacts(list.map((m) => facts.get(m))),
+    }];
+  }));
 }
 
 /**
@@ -163,11 +192,22 @@ export async function handView(env, me, inbox, now = Date.now()) {
     base = base || page;
     Object.assign(people, page.people);
     Object.assign(cards, page.profiles);
-    const loose = (page.threads || []).filter((t) => t.waiting_on === 'us'
-      && t.kind !== 'alert' && t.kind !== 'ignore' && !Number(t.imported) && t.source !== 'discord'
+    const pool = (page.threads || []).filter((t) => t.kind !== 'alert' && t.kind !== 'ignore'
+      && !Number(t.imported) && t.source !== 'discord'
+      && Date.parse(t.last_at || t.any_at) >= Date.parse(since));
+    // eslint-disable-next-line no-await-in-loop
+    const whole = pool.length ? await memberFacts(env, pool.map((t) => t.thread)) : new Map();
+    // The entries as all their members show them, not as the page's few do.
+    const loose = pool.map((t) => {
+      const w = whole.get(t.thread);
+      return w ? {
+        ...t,
+        signals: w.signals,
+        resolution: resolution(w.facts, t.label, me.id),
+      } : t;
+    }).filter((t) => waitingOn(t) === 'us'
       && !isResolved(t.resolution && t.resolution.verdict, t.label)
-      && Date.parse(t.last_at || t.any_at) >= Date.parse(since)
-      && !signalsOf(t, me.id).others);
+      && !signalsOf(t, me.id).others).map((t) => ({ ...t, waiting_on: 'us' }));
     if (loose.length) {
       const list = loose.map((t) => t.thread);
       // eslint-disable-next-line no-await-in-loop
@@ -237,7 +277,8 @@ export async function dismissHand(env, me, body, now = new Date()) {
 
 /**
  * DELETE /api/hand/dismiss `{ thread }`: the undo. Removes the viewer's dismissal of the entry,
- * by its key or a member's. Idempotent; only the viewer's own rows are ever touched.
+ * by its key or a member's, where they may work it (else 404, as POST). Idempotent; only the
+ * viewer's own rows are ever touched.
  */
 export async function undoHand(env, me, body) {
   if (me.readonly) {
@@ -248,8 +289,10 @@ export async function undoHand(env, me, body) {
     return no('thread is required', 400);
   }
   const entry = await entryOf(env, key);
-  const keys = entry ? entry.keys : [key];
+  if (!entry || !await (entry.source === 'portal' ? mayPost : mayWork)(env, me)(entry.teams, entry)) {
+    return no('no such thread', 404);
+  }
   await env.DB.prepare(`DELETE FROM hand_dismissals WHERE person = ?1
-    AND thread IN (SELECT value FROM json_each(?2))`).bind(me.id, JSON.stringify(keys)).run();
-  return json({ ok: true, thread: entry ? entry.key : key });
+    AND thread IN (SELECT value FROM json_each(?2))`).bind(me.id, JSON.stringify(entry.keys)).run();
+  return json({ ok: true, thread: entry.key });
 }
