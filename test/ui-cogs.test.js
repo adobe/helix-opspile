@@ -352,4 +352,85 @@ describe('the quiet experiment\'s card', () => {
     assert.equal((late.match(/<td class="n">–<\/td>/g) || []).length, 4);
     assert.doesNotMatch(draftArms({ measure: 'replies', arms: [plain('off')] }, () => ''), /Let pass/);
   });
+
+  it('sets each arm against its own past, by whether the channel was quiet, with who carried the cost', () => {
+    const { draftArms: withPast } = piece('/** The kinds of turns an arm let pass', '/** The top of a chart', 'draftArms', {
+      esc,
+      num: (v) => String(v),
+      usd: (v) => (v === null || v === undefined ? '–' : `$${v.toFixed(2)}`),
+      pctChange: (v) => (v === null ? '–' : `${Math.round(v * 100)}%`),
+      orgName: (slug) => `Customer ${slug}`,
+    });
+    const period = (usd, turns, replies, more = {}) => ({
+      usd,
+      turns,
+      replies,
+      usdPerChannelDay: usd / 10,
+      turnsPerChannelDay: turns / 10,
+      perReply: replies ? usd / replies : null,
+      largest: { org: 'big', share: 0.8 },
+      largestOrg: { org: 'big', share: 0.85 },
+      ...more,
+    });
+    const change = (c, lo = null, hi = null) => ({ change: c, lo, hi });
+    const stratum = (did) => ({
+      arms: {
+        always: {
+          channels: 4,
+          past: period(10, 20, 2),
+          window: period(5, 10, 1),
+          change: { usd: change(-0.5, -0.7, -0.2), turns: change(-0.5), perReply: null },
+        },
+        quiet: {
+          channels: 6,
+          past: period(20, 40, 2),
+          window: period(0, 0, 0, { largest: null, largestOrg: null }),
+          change: { usd: change(-1), turns: change(-1), perReply: null },
+        },
+      },
+      did,
+      without: { usd: change(-0.4, -0.9, 0.3), turns: change(-0.3, -0.8, 0.5), perReply: null },
+      left: { always: { org: 'big', share: 0.8 }, quiet: { org: '', share: 0.3 } },
+    });
+    const past = {
+      at: '2026-12-10T09:05:00.000Z',
+      past: { from: '2026-11-25T00:00:00.000Z', until: '2026-12-09T00:00:00.000Z', days: 14 },
+      window: { from: '2026-12-09T00:00:00.000Z', until: '2026-12-10T09:00:00.000Z', days: 1.375 },
+      teams: 30,
+      failed: 1,
+      strata: {
+        all: stratum({
+          usd: change(-0.6, -0.8, -0.1),
+          turns: change(-0.5, -0.9, 0.4),
+          perReply: change(0.2, 0.1, 0.4),
+        }),
+        quiet: stratum({ usd: change(-1), turns: change(-1), perReply: null }),
+        awake: stratum({
+          usd: change(0.1, -0.3, 0.6), turns: change(0, -0.4, 0.5), perReply: null,
+        }),
+      },
+    };
+    const html = withPast({
+      measure: 'replies', default: 'always', arms: [plain('always'), plain('quiet')], past,
+    }, () => '');
+    const part = html.split('<h3>Against their own past')[1];
+    assert.ok(part, 'no past');
+    assert.match(part, /the window so far \(12-09 – 12-10\), the same channels the 14 days before/);
+    assert.deepEqual([...part.matchAll(/<tr class="stratum"><th colspan="5" title="[^"]*">([^<]*)</g)].map((m) => m[1]), ['All their channels', 'While quiet', 'While awake']);
+    // An arm's window, what it was, and the change with its interval.
+    assert.match(part, /<td class="n">\$0\.50<div class="sub">was \$1\.00<\/div><div class="sub">-50% \(-70% to -20%\)<\/div><\/td>/);
+    assert.match(part, /<td class="n">\$0\.00<div class="sub">was \$2\.00<\/div><div class="sub">-100%<\/div><\/td>/);
+    // The quiet arm's change over the baseline's: green where its interval is below none.
+    assert.match(part, /The difference<div class="sub">quiet: its change over the baseline's<\/div><\/td><td><\/td>\s*<td class="n"><span class="better">-60%<\/span><div class="sub">-80% to -10%<\/div><\/td><td class="n"><span>-50%<\/span>/);
+    assert.match(part, /<span class="worse">20%<\/span><div class="sub">10% to 40%<\/div>/);
+    assert.match(part, /<span>-100%<\/span><div class="sub">no interval<\/div>/);
+    assert.match(part, /Without each arm's largest channel<div class="sub">always: Customer big, 80%; quiet: no customer, 30%<\/div>/);
+    // Who carried the cost while quiet: the window's quiet arm has none.
+    assert.match(part, /<td>always<\/td>\s*<td class="n">\$10\.00<\/td><td class="n">80%<div class="sub">Customer big<\/div><\/td><td class="n">85%<div class="sub">Customer big<\/div><\/td>/);
+    assert.match(part, /<td class="n">\$0\.00<\/td><td class="n">–<\/td><td class="n">–<\/td><\/tr>/);
+    assert.match(part, /Built 2026-12-10 09:05 UTC\. 1 of 30 teams' transcripts could not be read/);
+    assert.match(part, /no turns let pass, no counts of what the agents did and no thread states/);
+    // Without it: nothing.
+    assert.doesNotMatch(withPast({ measure: 'replies', arms: [plain('always')] }, () => ''), /own past/);
+  });
 });

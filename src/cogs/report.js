@@ -21,6 +21,7 @@ import { draftCounts, draftsSince, openDrafts } from '../draftevents.js';
 import { TOOL_CALLS, TOOL_ERRORS, TOOL_METRICS } from '../agent/toolcount.js';
 import { ACTIONS } from '../agentactions.js';
 import { windowThreads } from '../experimentstates.js';
+import { readQuietPast } from '../quietpast.js';
 
 /*
  * The COGS dashboard's numbers (`GET /api/admin/cogs`, the admin team): what the days from `from`
@@ -618,9 +619,10 @@ export async function experimentTurns(env, { from, to }, pick = () => true) {
  * count (`state`, with the shares open and waiting on the team); and since when the actions were
  * counted, where the first one recorded is later than the window and the period
  * (`actionsSince`). The cost alone does not say which arm is better: one that does less pays less.
- * An experiment that counts its turns (`turns`, `experimentTurns`) has them on each arm.
+ * An experiment that counts its turns (`turns`, `experimentTurns`) has them on each arm, and one
+ * set against its past (`pasts`, by experiment: the quiet one's, `quietPastOf`) has it (`past`).
  */
-export function experimentsOf(rows, drafts = {}, done = {}, turns = {}) {
+export function experimentsOf(rows, drafts = {}, done = {}, turns = {}, pasts = {}) {
   const found = new Map();
   const armIn = (experiment, arm) => {
     if (!found.has(experiment)) {
@@ -755,6 +757,7 @@ export function experimentsOf(rows, drafts = {}, done = {}, turns = {}) {
       // Whether its arms run models of their own: more than one in an arm is then a fallback.
       models: Boolean(def?.arms.some((a) => a.model)),
       actionsSince: did?.since || null,
+      ...(pasts[id] ? { past: pasts[id] } : {}),
       arms: list.map((a) => {
         const v = score(a);
         return {
@@ -887,6 +890,245 @@ export function compare(a, b) {
   }
   return {
     was: a.r, now: b.r, change: a.r ? b.r / a.r - 1 : null, direction,
+  };
+}
+
+/*
+ * The quiet experiment against its past (`quietPastOf`, from src/quietpast.js's comparison): its
+ * arms are by channel, and a few channels carry most of the cost, so its arms differed before it
+ * did anything. Each arm is set against its own channels' PAST_DAYS before the window, and the
+ * experiment's effect is the `quiet` arm's change over the baseline's: a difference in
+ * differences, as a ratio of ratios (`diffInDiff`). Each with its 95% interval by the delta
+ * method, the channels as clusters (`logRatio`): a channel is a draw of the arm's, both its periods
+ * together, so that a channel that carries much carries its weight in the interval too.
+ */
+
+/**
+ * A product of sums over `units` (one vector of quantities each: a channel's), `terms` its factors
+ * (`[index, power]`, ±1): `{ l, v, n }`, its log and the log's variance by the delta method, each
+ * unit a cluster (`n/(n−1)` times the sum of the squares of each unit's influence, Σ power·x/S,
+ * off its mean). `l` is −Infinity where a sum above is 0 (no variance); null where one below is.
+ */
+export function logRatio(units, terms) {
+  const sums = terms.map(([k]) => units.reduce((n, u) => n + (u[k] || 0), 0));
+  if (terms.some(([, p], i) => p < 0 && !(sums[i] > 0))) {
+    return null;
+  }
+  const n = units.length;
+  if (terms.some(([, p], i) => p > 0 && !(sums[i] > 0))) {
+    return { l: -Infinity, v: null, n };
+  }
+  const l = terms.reduce((acc, [, p], i) => acc + p * Math.log(sums[i]), 0);
+  if (n < 2) {
+    return { l, v: null, n };
+  }
+  const mean = terms.reduce((acc, [, p]) => acc + p, 0) / n;
+  const ss = units.reduce((acc, u) => {
+    const z = terms.reduce((a, [k, p], i) => a + (p * (u[k] || 0)) / sums[i], 0) - mean;
+    return acc + z * z;
+  }, 0);
+  return { l, v: (n / (n - 1)) * ss, n };
+}
+
+/** `t`'s ratio over `c`'s (`logRatio`s), for the difference in differences; null without. */
+export function diffInDiff(t, c) {
+  if (!t || !c || c.l === -Infinity) {
+    return null;
+  }
+  return {
+    l: t.l - c.l,
+    v: t.v === null || c.v === null ? null : t.v + c.v,
+    n: t.n + c.n,
+    df: t.n + c.n - 2,
+  };
+}
+
+/**
+ * A `logRatio` (times `factor`) as a change: `{ change, lo, hi }`, its 95% interval by Student's t
+ * (`df`, or the units less one); none where it has no variance. Null for none.
+ */
+export function asChange(r, factor = 1) {
+  if (!r) {
+    return null;
+  }
+  if (r.l === -Infinity) {
+    return { change: -1, lo: null, hi: null };
+  }
+  const l = r.l + Math.log(factor);
+  const df = r.df ?? r.n - 1;
+  const half = r.v === null || df < 1 ? null : critical(df) * Math.sqrt(r.v);
+  return {
+    change: Math.exp(l) - 1,
+    lo: half === null ? null : Math.exp(l - half) - 1,
+    hi: half === null ? null : Math.exp(l + half) - 1,
+  };
+}
+
+/** A channel's quantities, as `quietPastOf` adds them up: what it cost, its turns, its replies. */
+const PAST_USD = 0;
+const WINDOW_USD = 1;
+const PAST_TURNS = 2;
+const WINDOW_TURNS = 3;
+const PAST_REPLIES = 4;
+const WINDOW_REPLIES = 5;
+/** What the comparison changes: the cost and the turns per channel and day, the cost per reply. */
+const PAST_TERMS = {
+  usd: [[WINDOW_USD, 1], [PAST_USD, -1]],
+  turns: [[WINDOW_TURNS, 1], [PAST_TURNS, -1]],
+  perReply: [[WINDOW_USD, 1], [WINDOW_REPLIES, -1], [PAST_USD, -1], [PAST_REPLIES, 1]],
+};
+/** The channels compared: all, while quiet (as the experiment has it), while awake. */
+const STRATA = {
+  all: () => true,
+  quiet: (r) => Boolean(r.quiet),
+  awake: (r) => !r.quiet,
+};
+
+/** The largest of `by` (a key's cost) and the share of `total` it carries: `{ key, share }`. */
+function largest(by, total) {
+  let top = null;
+  for (const [key, usd] of by) {
+    if (!top || usd > top.usd || (usd === top.usd && String(key) < String(top.key))) {
+      top = { key, usd };
+    }
+  }
+  return top && total > 0 ? { key: top.key, share: top.usd / total } : null;
+}
+
+const sumOf = (values) => values.reduce((a, b) => a + b, 0);
+
+/**
+ * A stratum's channels of each arm (`armIds`), from `rows`: per channel its quantities (`x`, by
+ * PAST_TERMS' indexes), its cost by customer (`orgUsd`) and its customer (`org`, the one it cost
+ * the most for: its rows may name another).
+ */
+function channelsOf(rows, armIds) {
+  const channels = Object.fromEntries(armIds.map((a) => [a, new Map()]));
+  for (const r of rows) {
+    const arm = assignedArm(QUIET, r.channel)?.id;
+    if (channels[arm]) {
+      const u = channels[arm].get(r.channel) || channels[arm].set(r.channel, {
+        x: [0, 0, 0, 0, 0, 0], first: r.org, orgUsd: [new Map(), new Map()],
+      }).get(r.channel);
+      const w = r.window ? 1 : 0;
+      u.x[PAST_USD + w] += r.usd;
+      u.x[PAST_TURNS + w] += r.turns;
+      u.x[PAST_REPLIES + w] += r.replies;
+      u.orgUsd[w].set(r.org, (u.orgUsd[w].get(r.org) || 0) + r.usd);
+    }
+  }
+  for (const arm of armIds) {
+    for (const u of channels[arm].values()) {
+      const both = new Map(u.orgUsd[0]);
+      for (const [org, usd] of u.orgUsd[1]) {
+        both.set(org, (both.get(org) || 0) + usd);
+      }
+      u.org = largest(both, sumOf([...both.values()]))?.key ?? u.first;
+    }
+  }
+  return channels;
+}
+
+/**
+ * The quiet experiment against its past, from the comparison the cron built (`built`,
+ * src/quietpast.js), of what `pick` selects (customer and team): per stratum (`all`, `quiet`,
+ * `awake`: the channel was quiet at the hour, or not) and arm, its channels (those with a turn or a
+ * reply in the stratum, either period: the same in both), and per period (`past`, `window`) the
+ * turns, cost and replies, per channel and day, per reply, and how much of the cost the largest
+ * channel and the largest customer carried (`largest`, `largestOrg`); its `change` from the past,
+ * with intervals; the `did`, the `quiet` arm's change over the baseline's; and the same without
+ * each arm's largest channel by its cost in the stratum, both periods (`without`; `left`, its
+ * customer and share). Null without it.
+ */
+export function quietPastOf(built, pick = () => true) {
+  if (!built || !Array.isArray(built.rows)) {
+    return null;
+  }
+  const daysOf = (p) => Math.max(0, (Date.parse(p.until) - Date.parse(p.from)) / DAY_MS);
+  const pastDays = daysOf(built.past);
+  const windowDays = daysOf(built.window);
+  // The cost and the turns per day: the window has fewer days so far.
+  const perDay = windowDays && pastDays ? pastDays / windowDays : 1;
+  const rows = built.rows.filter(pick);
+  const armIds = QUIET.arms.map((a) => a.id);
+  const base = QUIET.default;
+  const other = armIds.find((a) => a !== base);
+  const strata = {};
+  for (const [stratum, inIt] of Object.entries(STRATA)) {
+    const channels = channelsOf(rows.filter(inIt), armIds);
+    const units = (arm, leave = null) => [...channels[arm]].filter(([id]) => id !== leave)
+      .map(([, u]) => u.x);
+    const ratios = (arm, leave) => Object.fromEntries(Object.entries(PAST_TERMS)
+      .map(([k, terms]) => [k, logRatio(units(arm, leave), terms)]));
+    const arms = {};
+    for (const arm of armIds) {
+      const n = channels[arm].size;
+      const of = (w, days) => {
+        const [usd, turns, replies] = [PAST_USD, PAST_TURNS, PAST_REPLIES]
+          .map((k) => sumOf(units(arm).map((x) => x[k + w])));
+        const byOrg = new Map();
+        for (const u of channels[arm].values()) {
+          for (const [org, v] of u.orgUsd[w]) {
+            byOrg.set(org, (byOrg.get(org) || 0) + v);
+          }
+        }
+        const byChannel = new Map([...channels[arm]].map(([id, u]) => [id, u.x[PAST_USD + w]]));
+        const top = largest(byChannel, usd);
+        const topOrg = largest(byOrg, usd);
+        return {
+          days,
+          usd,
+          turns,
+          replies,
+          usdPerChannelDay: n && days ? usd / n / days : null,
+          turnsPerChannelDay: n && days ? turns / n / days : null,
+          perReply: replies ? usd / replies : null,
+          largest: top && { org: channels[arm].get(top.key).org, share: top.share },
+          largestOrg: topOrg && { org: topOrg.key, share: topOrg.share },
+        };
+      };
+      const r = ratios(arm);
+      arms[arm] = {
+        channels: n,
+        past: of(0, pastDays),
+        window: of(1, windowDays),
+        change: {
+          usd: asChange(r.usd, perDay),
+          turns: asChange(r.turns, perDay),
+          perReply: asChange(r.perReply),
+        },
+      };
+    }
+    // The channel of each arm that carried the most of the stratum's cost, both periods together.
+    const left = Object.fromEntries(armIds.map((arm) => {
+      const by = new Map([...channels[arm]]
+        .map(([id, u]) => [id, u.x[PAST_USD] + u.x[WINDOW_USD]]));
+      const top = largest(by, sumOf([...by.values()]));
+      return [arm, top && { channel: top.key, share: top.share }];
+    }));
+    const effect = (leave = {}) => {
+      const t = ratios(other, leave[other]?.channel);
+      const c = ratios(base, leave[base]?.channel);
+      return Object.fromEntries(Object.keys(PAST_TERMS)
+        .map((k) => [k, asChange(diffInDiff(t[k], c[k]))]));
+    };
+    strata[stratum] = {
+      arms,
+      did: effect(),
+      without: effect(left),
+      // Which channels were left out: their customer and share, not their id.
+      left: Object.fromEntries(Object.entries(left).map(([arm, l]) => [arm, l && {
+        org: channels[arm].get(l.channel).org, share: l.share,
+      }])),
+    };
+  }
+  return {
+    at: built.at || null,
+    past: { ...built.past, days: pastDays },
+    window: { ...built.window, days: windowDays },
+    teams: built.teams || 0,
+    failed: (built.failed || []).length,
+    strata,
   };
 }
 
@@ -1230,6 +1472,11 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
       experimentDrafts(env, { from, to }, pick),
       experimentActions(env, { from, to }, pick),
       experimentTurns(env, { from, to }, pick),
+      // The quiet experiment against its past: the cron's comparison, from R2 (src/quietpast.js).
+      readQuietPast(env).then((built) => {
+        const past = quietPastOf(built, pick);
+        return past ? { [QUIET.id]: past } : {};
+      }),
     ])),
     chart: { unit, by, columns: chartColumns },
     orgs: group('org').map((g) => ({
