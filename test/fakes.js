@@ -51,6 +51,21 @@ export function fakeCtx() {
 }
 
 /** Runs fn with console.log/warn/error silenced. */
+/**
+ * Someone who uses the inbox posted in `channels` just now (`inbox_posts`, src/quiet.js), on the
+ * `db` of test/d1.js: their thread agents take their turns in either arm of the quiet experiment
+ * (QUIET in src/experiments.js), on whatever day the tests run. Without it, a channel's agents
+ * rest while the experiment runs wherever the channel falls in its `quiet` arm.
+ */
+export function awakeChannels(db, channels, at = new Date().toISOString()) {
+  const put = db.sqlite.prepare(`INSERT INTO inbox_posts (channel_id, at, person) VALUES (?, ?, NULL)
+    ON CONFLICT (channel_id) DO UPDATE SET at = excluded.at`);
+  for (const c of channels) {
+    put.run(String(c), at);
+  }
+  return db;
+}
+
 export async function quiet(fn) {
   const { log, warn, error } = console;
   console.log = () => {};

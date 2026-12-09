@@ -18,7 +18,7 @@ import {
 } from '../src/agent/delivery.js';
 import { processKey } from '../src/normalizer.js';
 import { d1 } from './d1.js';
-import { fakeBucket, quiet } from './fakes.js';
+import { awakeChannels, fakeBucket, quiet } from './fakes.js';
 
 const THREAD = 'slack:E1:C1:1792584000.000100';
 const ROOT = '1792584000.000100';
@@ -57,7 +57,9 @@ function env(AI) {
     NORMALIZE: { send: async () => {} },
     RAW: fakeBucket(),
     CHANNELS: fakeBucket(),
-    DB: d1({
+    // C1 is in the quiet experiment's `quiet` arm: awake, its agent takes its turns whatever the
+    // day (the experiment's own tests are test/quiet.test.js).
+    DB: awakeChannels(d1({
       rules: [
         {
           id: 1, target: 'org', priority: 100, source: null, field: 'name', pattern: '^aem-(.+)$', value: '$1',
@@ -70,7 +72,7 @@ function env(AI) {
         id: 7, email: 'ada@staff.example', name: 'Ada Staff', staff: 1, teams: ['helix'],
       }],
       teams: [{ slug: 'helix', name: 'Helix' }],
-    }),
+    }), ['C1']),
     SLACK_BOT_TOKEN: 'xoxb-made-up',
     STAFF_DOMAINS: 'staff.example',
     AGENTS: {},

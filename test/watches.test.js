@@ -26,7 +26,7 @@ import { opspileExtension } from '../src/agent/tools.js';
 import { forgetGithub, pkcs8Pem } from '../src/github.js';
 import { seal } from '../src/post.js';
 import { d1 } from './d1.js';
-import { quiet } from './fakes.js';
+import { awakeChannels, quiet } from './fakes.js';
 
 // Made-up teams, orgs, channels, people, repositories, keys and tokens only.
 const NOW = new Date('2026-11-25T12:00:00.000Z');
@@ -101,6 +101,9 @@ after(() => {
  */
 function env() {
   const DB = d1({ teams: [{ slug: 'helix', name: 'Helix ops' }, { slug: 'edge', name: 'Edge ops' }] });
+  // Both channels are in the quiet experiment's `quiet` arm: awake, their agents are told what
+  // they watch whatever the day (the experiment's own tests are test/quiet.test.js).
+  awakeChannels(DB, ['C1', 'C3']);
   const thread = DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id,
     org, team, kind, channel_name, path, root_at, last_at, any_at, messages, updated_at)
     VALUES (?, 'slack', 'E1', ?, ?, ?, ?, 'channel', ?, 'p/', ?, ?, ?, 1, ?)`);
