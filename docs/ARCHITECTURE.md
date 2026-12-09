@@ -3270,7 +3270,9 @@ address copied from the browser shows whoever opens it where to look, the messag
 and Back and Forward, a reload and the header's Inbox find a thread where it was left. A thread
 opened at `#at=` is scrolled to put that message at the top, and held there while what is above it
 settles, as a link's message is. Opened any other way, a thread opens at the first message after
-where you had read, else at its end, and the address says nothing until you scroll. The
+where you had read, else at its end, and the address says where (nothing, at its end). Leaving the
+thread writes where it was left into its entry first; docs/STATE-MACHINES.md, "Where the thread is
+read", has the rules, and docs/models/ThreadPlace.tla checks them. The
 installed app captures the inbox's links (`handle_links`, `launch_handler` focus-existing in
 `src/pwa.js`): the window that is open takes the address (`Launch` in `ui/app.js`) and opens the
 thread there, at the message, as a notification's click does; the other pages load it.

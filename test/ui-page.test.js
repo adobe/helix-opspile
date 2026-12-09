@@ -344,6 +344,7 @@ describe('inbox page', () => {
       Address,
       PLATFORM: { slack: 'Slack', teams: 'Teams' },
       placeHash: () => null,
+      flushPlace: () => {},
       onePick: () => {},
       mentionsOn: () => personal() && state.mentions,
       setUnread: (on) => { state.unread = on; },

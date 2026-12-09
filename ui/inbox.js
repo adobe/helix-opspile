@@ -1122,6 +1122,7 @@ const channelNames = (s) => String(s || '').replace(Markdown.CHANNEL_REF, (m, be
 });
 /** A channel link in a message (`a[data-inbox]`): the inbox, with its filters, in this tab. */
 function openInbox(href) {
+  flushPlace();
   // The thread closes first: loading the other view must not write it into the new address.
   state.open = null;
   history.pushState(null, '', Address.legacyInbox(href) || href);
@@ -2984,9 +2985,13 @@ function openMessage(thread, id, { linked = false } = {}) {
 // ---------------------------------------------------------------- where the thread is read
 /*
  * Where the open thread is scrolled to, and the message in focus, are in the address's fragment
- * (README, "Addresses"), kept as the reader moves (`replaceState`, once the scrolling stops): an
- * address copied from the browser opens the thread for whoever it is sent to where it was read,
- * and Back and Forward find a thread where it was left. `#at=<message>` is the message at the top
+ * (README, "Addresses"), kept as the reader moves (`replaceState`, once the scrolling or the
+ * moving between messages stops: Safari refuses more than 100 in 10 s): an address copied from
+ * the browser opens the thread for whoever it is sent to where it was read, and Back and Forward
+ * find a thread where it was left. Leaving the thread (another one, the list, the new
+ * conversation, another view, another page) notes a place still to be noted first, into the
+ * entry left (`flushPlace`); Back and Forward cannot, as the entry has changed by then
+ * (`cancelPlace`). docs/STATE-MACHINES.md, "Where the thread is read"; docs/models/ThreadPlace.tla. `#at=<message>` is the message at the top
  * of the view, none at the thread's end (where a thread opens anyway); `#m=<message>` the message
  * in focus (↑ and ↓ on the messages, a link's), as long as it is in view. A page opened at them
  * opens the thread there, the message in focus marked (`state.jump`, `keep`). A message is named
@@ -3043,10 +3048,29 @@ function notePlace(scroller) {
   settleUrl();
 }
 let placeTimer = 0;
-/** The thread scrolled: its place noted once the scrolling stops. */
+/** The scroller whose place is still to be noted, or null. */
+let placeDue = null;
+/** The thread scrolled (or the focus moved in it): its place noted once that stops. */
 function placeSoon(scroller) {
   clearTimeout(placeTimer);
-  placeTimer = setTimeout(() => notePlace(scroller), 250);
+  placeDue = scroller;
+  placeTimer = setTimeout(() => {
+    placeDue = null;
+    notePlace(scroller);
+  }, 250);
+}
+/** A place still to be noted, noted now, into the entry on screen: before the thread is left. */
+function flushPlace() {
+  if (!placeDue) return;
+  const scroller = placeDue;
+  clearTimeout(placeTimer);
+  placeDue = null;
+  notePlace(scroller);
+}
+/** A place still to be noted, not: the entry on screen is another one already (Back, Forward). */
+function cancelPlace() {
+  clearTimeout(placeTimer);
+  placeDue = null;
 }
 /** The fragment of the open thread's place: `m` and `at` (`at` left out where it is `m`). */
 function placeHash() {
@@ -3074,6 +3098,9 @@ function placeOpened(scroller, key, first, { live = false } = {}) {
   const held = top || (found && (jump.linked || jump.keep) ? found : null);
   if (held && scroller.__held !== held.dataset.id) { scroller.__held = held.dataset.id; holdAt(scroller, held.dataset.id); }
   if (jump?.linked && jump.id && !found && !live) toast('The message the link is for is not in this thread anymore.');
+  // Where it opened, in the address: a thread placed where it already was (at its first message)
+  // fires no scroll event to say so (docs/models/ThreadPlace.tla, `Settled`).
+  placeSoon(scroller);
 }
 /** The open thread at a place its address asks for now (Back, Forward, the fragment changed). */
 function showPlace(key, { m = null, at = null } = {}) {
@@ -5929,8 +5956,18 @@ function fetchFailed(pane, key, e) {
   return 'shown';
 }
 
+/**
+ * The calls of openThread that opened a thread (`switching`), counted: a call begun before the
+ * latest of them draws nothing, though its thread is the one open again (Back before it was
+ * fetched): the latest draws it, at its place (docs/models/ThreadPlace.tla, `OpensAsked`).
+ */
+let openings = 0;
 async function openThread(key, { live = false, cached = false, push = true } = {}) {
   const switching = state.open !== key;
+  // The thread left: where it was read, into its entry first.
+  if (switching) flushPlace();
+  const opening = switching ? ++openings : openings;
+  const superseded = () => opening !== openings;
   // Opened from the list, not from another thread: the entry before this one shows the list.
   const fromList = !state.open;
   state.open = key;
@@ -6006,14 +6043,14 @@ async function openThread(key, { live = false, cached = false, push = true } = {
   if (hit && !cached && Date.now() - hit.at > 5000) setTimeout(() => { if (state.open === key) openThread(key, { live: true }); }, 0);
   // One of the admin team's requests: its own thread view (see "the admin team's requests").
   if (data.request) {
-    if (state.open !== key) return;
+    if (state.open !== key || superseded()) return;
     drawRequest(key, data, {
       live, switching, prevScroller, keepTop, keepHeight, wasNear,
     });
     return;
   }
   const { thread, members = [], messages, watermarks, facts, resolution } = data;
-  if (state.open !== key) return;
+  if (state.open !== key || superseded()) return;
   const group = members.length > 1;
   const t = searchEntry(key) || {};
   // Where I was: the last time I had read any member of this entry.
@@ -6190,9 +6227,11 @@ async function openThread(key, { live = false, cached = false, push = true } = {
   const reply = sideInline(key) ? sideComposer(key, thread)
     : composer(thread, resolveButton(thread, resolution), key);
   // Drawn meanwhile by another call (a page opened at a thread draws it twice at once, as it
-  // opens and as the workspace's emoji come): a live one keeps it where that one put it.
-  const late = !prevScroller && live && !switching && pane.__key === key
-    ? pane.querySelector(':scope > .scroller') : null;
+  // opens and as the workspace's emoji come; Back draws it anew while a room's update is
+  // fetched): a live one keeps it where that one put it, not where the pane was when it began
+  // (docs/models/ThreadPlace.tla, `OpensAsked`).
+  const drawn = pane.__key === key ? pane.querySelector(':scope > .scroller') : null;
+  const late = live && !switching && drawn && drawn !== prevScroller ? drawn : null;
   const lateTop = late ? late.scrollTop : 0;
   renderPane(pane, key, {
     head, items, reply, patch: !switching,
@@ -6211,13 +6250,13 @@ async function openThread(key, { live = false, cached = false, push = true } = {
   // Shown for the first time (a fresh page, where the first render is a live one, for the
   // workspace's emoji): placed where it opens, not scrolled down from the top.
   if (late) scroller.scrollTop = lateTop;
-  else if (live && !switching && prevScroller) {
+  else if (live && !switching && prevScroller && scroller === prevScroller) {
     // New messages scroll up into view if I was at the bottom; otherwise stay put. Nothing new
     // (the same thread again, as the workspace's emoji arrive): it stays where it was, also
     // when that was the first unread message, a little above the bottom.
     // Shown again while it scrolls there (what you asked in the sidebar, then its answer), it
     // goes on to the bottom, not back to where it set out from.
-    if (!following || scroller !== prevScroller) scroller.scrollTop = keepTop;
+    if (!following) scroller.scrollTop = keepTop;
     if (wasNear && (scroller.scrollHeight > keepHeight || following)) {
       scroller.__follow = performance.now() + 1000;
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
@@ -9115,6 +9154,7 @@ async function openCompose({ push = true } = {}) {
   const c = {
     channel: null, all: [], options: [], i: 0, posting: false, error: null,
   };
+  flushPlace();
   Object.assign(state, { open: null, compose: c, awaiting: null });
   syncReading();
   toUrl(push, push ? { list: true } : null);
@@ -12200,7 +12240,9 @@ function toUrl(push = true, entry = null) {
  */
 function settleUrl() {
   const url = screenHref();
-  if (url !== hereHref()) history.replaceState(history.state, '', url);
+  if (url === hereHref()) return;
+  // Only settling: one the browser refuses (too many at once) is made by the next.
+  try { history.replaceState(history.state, '', url); } catch { /* the next one */ }
 }
 /** The customer on screen: the open thread's, else the one filtered on. */
 function customerOnScreen() {
@@ -12289,6 +12331,7 @@ const syncReading = () => {
 /** Back to the list: the browser's Back when the list is the entry before, so Forward reopens the thread. */
 function closeThread() {
   state.expertsOpen = null;
+  flushPlace();
   if (history.state?.list) { history.back(); return; }
   Object.assign(state, { open: null, compose: null, awaiting: null });
   side.key = null;
@@ -12948,11 +12991,12 @@ function focusMessage(el, scroll = true) {
   el.tabIndex = -1;
   el.focus({ preventScroll: true });
   Object.assign(msgFocus, { key: state.open, id: el.dataset.id });
-  // The message in focus, in the address (see "where the thread is read").
+  // The message in focus, in the address once the moving stops (see "where the thread is read").
   if (threadPlace.key !== state.open) Object.assign(threadPlace, { key: state.open, at: null });
   threadPlace.m = ownId(el.dataset.id);
   if (scroll) el.scrollIntoView({ block: 'nearest' });
-  settleUrl();
+  const scroller = el.closest('.scroller');
+  if (scroller) placeSoon(scroller);
 }
 
 /**
@@ -13174,6 +13218,7 @@ function move(step) {
  * "filters per view"); `allKinds` drops its type filter (endTeam).
  */
 async function switchView(slug, { allKinds: every = false } = {}) {
+  flushPlace();
   const was = scopeKey();
   keepFilters(was);
   if (slug) state.team = slug;
@@ -13437,6 +13482,8 @@ async function start() {
   wirePastedLinks();
   wireFiles();
   wireDrop();
+  // Another page, or the tab closed: where the thread was read, kept for the header and Back.
+  window.addEventListener('pagehide', flushPlace);
   // Where the open thread is read, in the address once the scrolling stops (its scroller is
   // drawn anew with each thread: the pane hears them all).
   $('pane').addEventListener('scroll', (e) => {
@@ -13444,6 +13491,9 @@ async function start() {
     if (s.parentElement === $('pane') && s.classList?.contains('scroller')) placeSoon(s);
   }, { capture: true, passive: true });
   window.addEventListener('popstate', async (e) => {
+    // The entry on screen is another already: a place still to be noted is not its (see "where
+    // the thread is read").
+    cancelPlace();
     // Safari's edge swipe has already slid the list or the thread into view: no second slide.
     const main = document.querySelector('main');
     main.classList.toggle('instant', Boolean(e.hasUAVisualTransition));

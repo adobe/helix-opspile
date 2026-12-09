@@ -351,7 +351,10 @@ export function legacyAdmin(url) {
   let tab = q.get('tab');
   let sel = null;
   if (!tab) {
-    // A knowledge base by its name, or the customer (and the team) on screen in the inbox.
+    // A knowledge base by its name, or the customer (and the team) on screen in the inbox: the
+    // customer's page, as the editor these links opened had it where the customer had a
+    // knowledge base. Its page is there whether it has one or not (its overview), so a customer
+    // named goes there, though a team is named too.
     const repo = /^kb-(team|org)-([a-z0-9][a-z0-9-]*)$/.exec(q.get('repo') || '');
     if (repo) {
       tab = repo[1] === 'org' ? 'orgs' : 'teams';

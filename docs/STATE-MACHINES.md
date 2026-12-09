@@ -1825,15 +1825,25 @@ bookmark of a view) brings back the view's own. Unread only is no view's: it goe
 starts at the defaults.
 
 **Where the thread is read.** none → asked → noted (`threadPlace`, `state.jump` in `ui/inbox.js`;
-the address's `#at=` and `#m=`). A thread opened from the list has no place: it opens where it does
-(the first unread message, or its end). One opened from an address with a place (a link, a reload,
-Back or Forward, `keep`) is *asked* to open there: while the jump is pending, nothing is noted,
-so the address keeps what it asked for through both draws of a page load. Once it is drawn,
-every stop of the scrolling *notes* the place (`notePlace`, 250 ms after the last scroll event):
-the message at the top, none at the end, and the message in focus kept only while it is in view;
-focusing a message notes it at once. Each note replaces the history entry's address, never adds
-one. Another thread, or none, drops the place; a re-threaded member folded into its group hands
-its place to the group's key.
+the address's `#at=` and `#m=`; [docs/models/ThreadPlace.tla](models/ThreadPlace.tla)). A thread
+opened from the list has no place: it opens where it does (the first unread message, or its end),
+and that is noted. One opened from an address with a place (a link, a reload, Back or Forward,
+`keep`) is *asked* to open there: while the jump is pending, nothing is noted, so the address
+keeps what it asked for through both draws of a page load, in either order (the live one leaves
+the jump for the open, and a live draw keeps a place another draw made since it began, `late`).
+An openThread call begun before the latest one that opened a thread draws nothing (`superseded`:
+Back before the thread was fetched), or it would take the jump from the call that should place
+it. Once it is drawn, every stop of the scrolling or of the moving between messages *notes* the
+place (`notePlace`, 250 ms after the last: Safari refuses more than 100 `replaceState` in 10 s),
+and so does the placement itself, which fires no scroll event where the thread was at its top
+already: the message at the top, none at the end, and the message in focus kept only while it is
+in view. Each note replaces the history entry's address, never adds one. Leaving the thread
+(another one, the list, the new conversation, another view, the page) makes a note still to be
+made at once, into the entry left (`flushPlace`); Back and Forward drop it instead
+(`cancelPlace`): the entry on screen is another by then, so a scroll less than 250 ms before them
+is not kept. A note of a scroller the pane no longer shows, or of another thread than the open
+one, notes nothing. Another thread, or none, drops the place; a re-threaded member folded into
+its group hands its place to the group's key.
 
 **Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had

@@ -311,7 +311,7 @@ describe('a link to a message', () => {
     // Drawn twice as the page opens, in either order: both at the message. The live one keeps
     // the jump for the one that opens it, and a live one drawn after it keeps its place.
     assert.match(js, /if \(!live\) state\.jump = null;/);
-    assert.match(js, /const late = !prevScroller && live && !switching && pane\.__key === key/);
+    assert.match(js, /const late = live && !switching && drawn && drawn !== prevScroller \? drawn : null;/);
     assert.match(js, /if \(late\) scroller\.scrollTop = lateTop;/);
   });
 
@@ -391,7 +391,7 @@ describe('where the thread is read, in the address', () => {
     const marked = [];
     const held = [];
     const state = { open: KEY, compose: null, jump: null };
-    const fns = piece('// ---------------------------------------------------------------- where the thread is read', '/** Opens a result at the message that matched. */', 'threadPlace, ownId, messageEl, topMessage, notePlace, placeHash, placeOpened', {
+    const fns = piece('// ---------------------------------------------------------------- where the thread is read', '/** Opens a result at the message that matched. */', 'threadPlace, ownId, messageEl, topMessage, notePlace, placeHash, placeOpened, placeSoon, flushPlace, cancelPlace', {
       state,
       $: () => pane,
       CSS: { escape: (x) => x },
@@ -473,6 +473,56 @@ describe('where the thread is read, in the address', () => {
     assert.deepEqual(t.marked.at(-1), [`${KEY}|1.6`, true]);
     // Held once, where both draws put it.
     assert.deepEqual(t.held, [`${KEY}|1.4`]);
+  });
+
+  it('notes where a thread opened, at its first message too, which fires no scroll event', () => {
+    // docs/models/ThreadPlace.tla, Settled (ThreadPlaceBrokenOpened.cfg): opened from the list at
+    // its first unread message, the first of the thread, its address said nothing of where.
+    const t = thread(IDS);
+    t.placeOpened(t.scroller, KEY, t.msgs[0]);
+    assert.equal(t.scroller.scrollTop, 0);
+    t.flushPlace();
+    assert.deepEqual(t.settled, [{ key: KEY, m: null, at: '1.0' }]);
+  });
+
+  it('notes a place still to be noted when the thread is left, and none once Back changed the entry', () => {
+    // ThreadPlace.tla, LeftKept (ThreadPlaceBrokenFlush.cfg): scrolled, then another thread opened
+    // before the timer: the entry left says where its thread was left.
+    const t = thread(IDS, 420);
+    t.placeSoon(t.scroller);
+    t.flushPlace();
+    assert.deepEqual(t.settled, [{ key: KEY, m: null, at: '1.5' }]);
+    // Nothing left to note: a second flush notes nothing.
+    t.flushPlace();
+    assert.equal(t.settled.length, 1);
+    // Back or Forward: the entry on screen is another; what was still to be noted is dropped.
+    t.scroller.scrollTop = 0;
+    t.placeSoon(t.scroller);
+    t.cancelPlace();
+    t.flushPlace();
+    assert.equal(t.settled.length, 1);
+  });
+
+  it('is kept by openThread and the page: a superseded call draws nothing, a late live one keeps its place', () => {
+    const open = js.slice(js.indexOf('async function openThread('), js.indexOf('\n}\n', js.indexOf('async function openThread(')));
+    // Leaving a thread notes its place into the entry left first.
+    assert.match(open, /if \(switching\) flushPlace\(\);\n {2}const opening = switching \? \+\+openings : openings;/);
+    // ThreadPlace.tla, OpensAsked (ThreadPlaceBrokenSeq.cfg): a call begun before the latest one
+    // that opened a thread (Back before it was fetched) draws nothing.
+    assert.equal(open.match(/state\.open !== key \|\| superseded\(\)/g).length, 2);
+    // OpensAsked (ThreadPlaceBrokenLate.cfg): a live call keeps a scroller drawn since it began
+    // where that draw put it, and restores its own `keepTop` only to the scroller it measured.
+    assert.match(open, /const late = live && !switching && drawn && drawn !== prevScroller \? drawn : null;/);
+    assert.match(open, /else if \(live && !switching && prevScroller && scroller === prevScroller\) \{/);
+    assert.match(open, /if \(!following\) scroller\.scrollTop = keepTop;/);
+    // Back and Forward drop what was still to be noted; leaving the page notes it.
+    assert.match(js, /window\.addEventListener\('popstate', async \(e\) => \{\n(?: {4}\/\/[^\n]*\n)*\s*cancelPlace\(\);/);
+    assert.match(js, /window\.addEventListener\('pagehide', flushPlace\);/);
+    // The focus moving notes the place once it stops, as scrolling does: Safari refuses more than
+    // 100 replaceState in 10 s, and ↑ held repeats some 30 times a second.
+    const focus = js.slice(js.indexOf('function focusMessage('), js.indexOf('\n}\n', js.indexOf('function focusMessage(')));
+    assert.match(focus, /if \(scroller\) placeSoon\(scroller\);/);
+    assert.doesNotMatch(focus, /settleUrl/);
   });
 });
 
