@@ -200,13 +200,22 @@ who may no longer sign in (off every team, outside `SIGNIN_DOMAINS`) keeps the r
 nothing, as nothing of theirs is asked for, and `entryFollowers` leaves them out. A relabel's room event names the technologies it gained or lost (`tech`), so
 a person whose thread no longer shows what they follow still hears of it, and their inbox lets it go.
 
-**Customer marks.** none → unstarred and/or muted → (undone, or acted on) none (`customer_marks`,
-migration 0099, `setMark` in `src/standing.js`). One row per person and customer, each mark the time
-it was last set: setting it again moves it on, an undo puts back the time it answered (`was`), an
-unmute (`PUT /api/follows { mute: false }`) clears it, and a row with neither left goes. Nothing is
-cleared by what happens later; what a mark does is worked out from its time each time.
-`unstarred_at`: their messages there before it do not count toward their regulars (they may become
-one again by what they post after). `muted_at`: the mute holds until they act on the customer, a
+**Customer marks.** none → starred, unstarred and/or muted → (undone, or acted on) none
+(`customer_marks`, migrations 0099 and 0137, `setMark` in `src/standing.js`). One row per person and
+customer, each mark the time it was last set: setting it again moves it on, an undo puts back the
+time it answered (`was`), an unmute (`PUT /api/follows { mute: false }`) clears it, and a row with
+none left goes. Nothing is cleared by what happens later; what a mark does is worked out from its
+time each time. `starred_at`: the customer is one of their regulars whatever their posting hours
+say, and in the column's first section even when inactive (`withStarred`, added after `standingOf`
+has worked out the regulars). `unstarred_at`: their messages there before it do not count toward
+their regulars (they may become one again by what they post after). Unstarring is the one mark that
+changes two: it sets `unstarred_at` and clears `starred_at` in one write, so a starred customer that
+is a regular by its posting hours too leaves the regulars as well; one that is a regular by its star
+alone (by its hours as the unstar reads them) only loses the star, `unstarred_at` left as it was, so
+its hours keep counting and a little more posting makes it a regular, as it would have before it was
+starred. It answers the star it cleared (`starred`), and its undo puts back both (`at` and
+`starred`; without `starred` the star stays as it is). A mute leaves the star: the customer's
+threads leave the list all the same, and once the mute is lifted it is a regular again. `muted_at`: the mute holds until they act on the customer, a
 message of theirs in any of its threads after it (`mutedOrgs`); while it holds, none of the
 customer's threads are in their personal view's list, neither by their channels nor by what they
 follow (`inPersonalInbox` in `src/shares.js`), whoever else posts or mentions them. Their messages
@@ -1854,8 +1863,9 @@ its group hands its place to the group's key.
 **Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
 `ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
 (unread mentions of you, then unread, then the rest) since the inbox was last away; within a place,
-your regulars, the others and the inactive ones (`sectionOf`, from the `standing` of the inbox's
-first page, so a reload moves a customer between them), and within those your involvement with
+your regulars (those you starred among them, active or not), the others and the inactive ones
+(`sectionOf`, from the `standing` of the inbox's first page, and of each star's answer, so a reload
+or a star moves a customer between them), and within those your involvement with
 them (`standing.score`, `scoreOf`), the highest it has had too: a post of yours moves its customer up
 when the scores come again, and the others' falling as their messages age moves nobody down. Something
 new moves a customer up at once; reading it moves it down only once the inbox has been away for

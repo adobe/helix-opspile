@@ -110,7 +110,7 @@ import {
 } from '../src/api.js';
 import { stackParts, storeOrgStack } from '../src/orgstacks.js';
 import {
-  REGULAR_DAYS, QUIET_DAYS, setMark, standingOf,
+  REGULAR_DAYS, QUIET_DAYS, setMark, standingOf, withStarred,
 } from '../src/standing.js';
 import { halveDrafted } from '../src/drafted.js';
 import { parseStack, STACK_PATH, stackView } from '../src/stack.js';
@@ -136,7 +136,7 @@ import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
   AGENT, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture, OTHER_SLACK_TENANT,
-  TRANSLATIONS,
+  STARRED, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
@@ -293,6 +293,11 @@ if (!NO_TEAM) {
       VALUES ('edge', 'area', ?, ?, ?)`).run(area.id, store.me.email, followAt);
   }
 }
+// The customers Dana starred (STARRED), as `setMark` keeps them.
+for (const org of NEWCOMER ? [] : STARRED) {
+  fdb.prepare(`INSERT OR IGNORE INTO customer_marks (person, org, starred_at)
+    VALUES (?, ?, ?)`).run(ME, org, followAt);
+}
 /** The technologies Dana follows. */
 const follows = () => fdb.prepare('SELECT tech FROM person_follows WHERE person = ? ORDER BY tech').all(ME)
   .map((r) => r.tech);
@@ -444,7 +449,8 @@ function myChannels() {
 }
 
 /** Dana's marks on customers (customer_marks, in the admin pages' D1): by org. */
-const customerMarks = () => new Map(fdb.prepare(`SELECT org, unstarred_at, muted_at FROM customer_marks
+const customerMarks = () => new Map(fdb.prepare(`SELECT org, unstarred_at, muted_at, starred_at
+  FROM customer_marks
   WHERE person = ?`).all(ME).map((r) => [r.org, r]));
 const mutedAt = (org) => customerMarks().get(org)?.muted_at || '';
 /**
@@ -927,7 +933,8 @@ function waitingThreads() {
 
 /**
  * Dana's standing with the customers (src/standing.js): her posting hours of the last REGULAR_DAYS
- * by customer, and the customers of the mentions of her of the last QUIET_DAYS.
+ * by customer, and the customers of the mentions of her of the last QUIET_DAYS, with those she
+ * starred.
  */
 function standing() {
   const { name } = store.people.get(ME);
@@ -959,7 +966,8 @@ function standing() {
   // An hour of only drafts she accepted counts for half (src/drafted.js `halveDrafted`).
   const rows = [...posted.values()];
   const drafted = rows.map((r) => ({ org: r.org, hour: r.hour, n: r.drafted }));
-  return standingOf(halveDrafted(rows, drafted), named);
+  const starred = [...marks.values()].filter((u) => u.starred_at).map((u) => u.org);
+  return withStarred(standingOf(halveDrafted(rows, drafted), named), starred);
 }
 
 /**
@@ -2266,7 +2274,7 @@ async function api(req, res, url) {
     // As src/api.js, src/standing.js `setMark`: her star and mute on a customer, or their undo.
     const r = await setMark(adminApi.env.DB, ME, await readJson(req));
     return r.error ? json(res, { error: r.error }, r.status)
-      : json(res, { was: r.was, standing: standing() });
+      : json(res, { ...r, standing: standing() });
   }
   if (url.pathname === '/api/follows') {
     // As src/api.js: what Dana follows and mutes, and her teams (src/following.js).

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { inbox } from '../src/api.js';
 import {
-  customerStanding, involvementOf, mutedOf, regularsOf, setMark, standingOf,
+  customerStanding, involvementOf, mutedOf, regularsOf, setMark, standingOf, withStarred,
 } from '../src/standing.js';
 import { indexMessage, recordMentions } from '../src/threads.js';
 import { d1 } from './d1.js';
@@ -92,6 +92,16 @@ describe('standingOf', () => {
   });
 });
 
+describe('withStarred', () => {
+  it('adds what you starred to your regulars, after those of your messages', () => {
+    const s = { regular: ['b', 'a'], active: ['a'] };
+    assert.deepEqual(withStarred(s, ['d', 'a', 'c', 'd', null]), {
+      regular: ['b', 'a', 'c', 'd'], active: ['a'], starred: ['a', 'c', 'd'],
+    });
+    assert.deepEqual(withStarred(s, []), { ...s, starred: [] });
+  });
+});
+
 describe('customerStanding', () => {
   it('counts your messages of the last 90 days by customer, and your mentions of two weeks', async () => {
     const db = d1({ people: [{ id: 1, name: 'Dana' }, { id: 2, name: 'Sam' }] });
@@ -129,7 +139,7 @@ describe('customerStanding', () => {
       VALUES ('d:1', 'm', 1, ?, 'id'), ('c:1', 'n', 1, ?, 'id')`).run(ago(5), ago(40));
     const s = await customerStanding(db, 1, NOW);
     assert.deepEqual(s, {
-      regular: ['a'], active: ['a', 'd'], score: { a: 8.08, b: 0.23, c: 0.23 },
+      regular: ['a'], active: ['a', 'd'], score: { a: 8.08, b: 0.23, c: 0.23 }, starred: [],
     });
   });
 
@@ -177,12 +187,14 @@ describe('customer marks', () => {
   it('leaves out of your regulars what you posted before you took a customer out of them', async () => {
     const db = await marked();
     assert.deepEqual((await customerStanding(db, 1, NOW)).regular, ['a']);
-    assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar' }, ago(1)), { was: null });
+    assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar' }, ago(1)), { was: null, starred: null });
     const s = await customerStanding(db, 1, NOW);
     // Still active: you posted there lately.
-    assert.deepEqual(s, { regular: [], active: ['a', 'c'], score: {} });
+    assert.deepEqual(s, {
+      regular: [], active: ['a', 'c'], score: {}, starred: [],
+    });
     // Undone, the row goes.
-    assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar', at: null }, ago(0)), { was: ago(1) });
+    assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar', at: null }, ago(0)), { was: ago(1), starred: null });
     assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM customer_marks').get().n, 0);
     assert.deepEqual((await customerStanding(db, 1, NOW)).regular, ['a']);
   });
@@ -191,12 +203,87 @@ describe('customer marks', () => {
     const db = await marked();
     await setMark(db, 1, { org: 'a', mark: 'mute' }, ago(1));
     await setMark(db, 1, { org: 'c', mark: 'mute' }, ago(1));
-    assert.deepEqual(await customerStanding(db, 1, NOW), { regular: [], active: [], score: {} });
+    assert.deepEqual(await customerStanding(db, 1, NOW), {
+      regular: [], active: [], score: {}, starred: [],
+    });
   });
 
-  it('takes a mark of unstar or mute, and a time before now to undo it', async () => {
+  it('makes what you starred a regular, active or not, until you unstar it', async () => {
+    const db = await marked();
+    // `c` has no message of yours, `z` neither a message nor a mention.
+    assert.deepEqual(await setMark(db, 1, { org: 'c', mark: 'star' }, ago(1)), { was: null });
+    await setMark(db, 1, { org: 'z', mark: 'star' }, ago(1));
+    assert.deepEqual(await customerStanding(db, 1, NOW), {
+      regular: ['a', 'c', 'z'], active: ['a', 'c'], score: { a: 8.08 }, starred: ['c', 'z'],
+    });
+    // Unstarring a starred regular takes it out of your regulars: the star goes, and so do its
+    // messages so far.
+    assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'star' }, ago(1)), { was: null });
+    assert.deepEqual(await setMark(db, 1, { org: 'a', mark: 'unstar' }, ago(0.5)), { was: null, starred: ago(1) });
+    assert.deepEqual((await customerStanding(db, 1, NOW)).regular, ['c', 'z']);
+    const row = db.sqlite.prepare('SELECT * FROM customer_marks WHERE org = ?').get('a');
+    assert.deepEqual([row.starred_at, row.unstarred_at], [null, ago(0.5)]);
+    // Its undo puts back both: the star, and no unstar.
+    await setMark(db, 1, {
+      org: 'a', mark: 'unstar', at: null, starred: ago(1),
+    }, ago(0));
+    assert.deepEqual(await customerStanding(db, 1, NOW), {
+      regular: ['a', 'c', 'z'], active: ['a', 'c'], score: { a: 8.08 }, starred: ['a', 'c', 'z'],
+    });
+    // An undo of a star leaves no row behind.
+    assert.deepEqual(await setMark(db, 1, { org: 'z', mark: 'star', at: null }, ago(0)), { was: ago(1) });
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM customer_marks WHERE org = ?').get('z').n, 0);
+    // An undo of an unstar that names no star leaves the star as it is.
+    await setMark(db, 1, { org: 'c', mark: 'unstar', at: null }, ago(0));
+    assert.deepEqual((await customerStanding(db, 1, NOW)).starred, ['a', 'c']);
+  });
+
+  it('only takes the star off a customer that is a regular by it alone', async () => {
+    // Besides `a` (the bar is three posting hours), three hours in `j`'s channel five days ago:
+    // not yet a regular by them.
+    const db = await marked();
+    db.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, team, org,
+      kind, path, updated_at) VALUES ('j:1', 'slack', 'T', 'CJ', '1', 'edge', 'j', 'channel', 'j/',
+      ?)`).run(ago(0));
+    const post = (id, at) => db.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id,
+      id, thread, at, person) VALUES ('slack', 'T', 'CJ', ?, 'j:1', ?, 1)`).run(id, at);
+    for (let i = 0; i < 3; i += 1) {
+      post(`j${i}`, ago(5 + i / 24));
+    }
+    const standing = () => customerStanding(db, 1, NOW);
+    assert.deepEqual([(await standing()).regular, (await standing()).score.j], [['a'], 2.34]);
+    await setMark(db, 1, { org: 'j', mark: 'star' }, ago(1));
+    assert.deepEqual((await standing()).regular, ['a', 'j']);
+    assert.deepEqual(await setMark(db, 1, { org: 'j', mark: 'unstar' }, ago(0.5)), { was: null, starred: ago(1) });
+    assert.deepEqual((await standing()).regular, ['a']);
+    assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM customer_marks').get().n, 0);
+    // Its hours keep counting: one more makes it a regular, as it would have before the star.
+    // Had the unstar discounted them, that hour alone would be far from the bar.
+    post('j3', ago(0.25));
+    assert.deepEqual([(await standing()).regular, (await standing()).score.j], [['a', 'j'], 3.33]);
+    // Undone, it is starred again.
+    await setMark(db, 1, {
+      org: 'j', mark: 'unstar', at: null, starred: ago(1),
+    }, ago(0));
+    assert.deepEqual((await standing()).starred, ['j']);
+  });
+
+  it('leaves a star when you mute the customer, and its threads leave the list all the same', async () => {
+    const db = await marked();
+    await setMark(db, 1, { org: 'c', mark: 'star' }, ago(2));
+    await setMark(db, 1, { org: 'c', mark: 'mute' }, ago(1));
+    assert.deepEqual(await mutedOf(db, 1), ['c']);
+    await setMark(db, 1, { org: 'c', mark: 'mute', at: null }, ago(0));
+    assert.deepEqual((await customerStanding(db, 1, NOW)).starred, ['c']);
+  });
+
+  it('takes a mark of star, unstar or mute, and a time before now to undo it', async () => {
     const db = d1({ people: [{ id: 1, name: 'Dana' }] });
-    assert.equal((await setMark(db, 1, { org: 'a', mark: 'star' })).status, 400);
+    assert.equal((await setMark(db, 1, { org: 'a', mark: 'pin' })).status, 400);
+    assert.equal((await setMark(db, 1, { org: 'a', mark: 'toString' })).status, 400);
+    assert.equal((await setMark(db, 1, {
+      org: 'a', mark: 'unstar', at: null, starred: 'later',
+    })).status, 400);
     assert.equal((await setMark(db, 1, { org: '', mark: 'mute' })).status, 400);
     assert.equal((await setMark(db, 1, { org: 'a', mark: 'mute', at: 'later' })).status, 400);
     assert.equal((await setMark(db, 1, { org: 'a', mark: 'mute', at: '2999-01-01T00:00:00Z' })).status, 400);
