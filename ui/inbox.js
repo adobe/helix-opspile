@@ -1874,12 +1874,12 @@ function partnerMarks(partners, where = 'these threads') {
 const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 /**
  * Where a customer is in your column's sections, from the first page of the personal view
- * (`standing`, src/standing.js): 0 a regular, one of the few you send most of your messages to;
+ * (`standing`, src/standing.js): 0 a regular, one you have posted in often lately;
  * 2 inactive, where you have neither posted nor been mentioned in two weeks; 1 the others. All
  * are 1 while the inbox has not said.
  */
 const SECTIONS = [
-  { cls: 'regular', title: 'Regular: you send most of your messages here' },
+  { cls: 'regular', title: 'Regular: you have posted here often lately' },
   { cls: '', title: '' },
   { cls: 'quiet', title: 'Inactive for two weeks' },
 ];

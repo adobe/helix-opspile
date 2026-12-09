@@ -924,7 +924,7 @@ function waitingThreads() {
 }
 
 /**
- * Dana's standing with the customers (src/standing.js): her messages of the last REGULAR_DAYS
+ * Dana's standing with the customers (src/standing.js): her posting hours of the last REGULAR_DAYS
  * by customer, and the customers of the mentions of her of the last QUIET_DAYS.
  */
 function standing() {
@@ -937,13 +937,15 @@ function standing() {
   for (const e of store.threads.values()) {
     for (const m of e.row.org ? e.messages : []) {
       const mark = marks.get(e.row.org) || {};
-      if (m.author.name === name && !m.deletedAt && m.at >= since && m.at > (mark.muted_at || '')) {
-        const r = posted.get(e.row.org) || { org: e.row.org, n: 0, last: '' };
-        r.n += m.at > (mark.unstarred_at || '') ? 1 : 0;
-        if (m.at > r.last) {
-          r.last = m.at;
-        }
-        posted.set(e.row.org, r);
+      if (m.author.name === name && !m.deletedAt && m.at >= since) {
+        const hour = m.at.slice(0, 13);
+        const r = posted.get(`${e.row.org} ${hour}`) || {
+          org: e.row.org, hour, n: 0, w: 0, seen: 0,
+        };
+        r.n += 1;
+        r.w = Math.max(r.w, m.at > (mark.unstarred_at || '') && m.at > (mark.muted_at || '') ? 1 : 0);
+        r.seen = Math.max(r.seen, m.at > (mark.muted_at || '') ? 1 : 0);
+        posted.set(`${e.row.org} ${hour}`, r);
       }
     }
   }
