@@ -1800,6 +1800,8 @@ async function suggestNow(q) {
     map.set(id, { ...was, [field]: was[field] + 1 });
   };
   const mine = myChannels();
+  const replied = { tech: new Map(), area: new Map(), org: new Map() };
+  const { name: me } = store.people.get(ME);
   // Conversations, one an entry (a re-threaded group as its first thread).
   const entries = [...store.threads.values()]
     .filter((e) => !['alert', 'ignore'].includes(e.row.kind) && !e.row.logical_thread);
@@ -1810,6 +1812,12 @@ async function suggestNow(q) {
       const field = at >= split ? 'recent' : 'before';
       tech.forEach((t) => add(trend.tech, t, field));
       areas.forEach((a) => add(trend.area, a, field));
+    }
+    // Where she replied: the entries she posted in, in her channels.
+    if (mine.has(`${e.ch.source}:${e.ch.channelId}`) && e.messages.some((m) => m.author.name === me)) {
+      tech.forEach((t) => replied.tech.set(t, (replied.tech.get(t) || 0) + 1));
+      areas.forEach((a) => replied.area.set(a, (replied.area.get(a) || 0) + 1));
+      replied.org.set(e.row.org, (replied.org.get(e.row.org) || 0) + 1);
     }
     if (mine.has(`${e.ch.source}:${e.ch.channelId}`)) {
       tech.forEach((t) => own.tech.set(t, (own.tech.get(t) || 0) + 1));
@@ -1842,9 +1850,11 @@ async function suggestNow(q) {
     areaTeams,
     trend,
     own,
+    replied,
     followed: follows(),
     followedBy: followsBy(),
-    orgs: query ? slugs.filter((o) => o.includes(low)) : [...own.org.keys()],
+    orgs: query ? slugs.filter((o) => o.includes(low))
+      : [...new Set([...replied.org.keys(), ...own.org.keys()])],
     names: new Map(),
   });
 }

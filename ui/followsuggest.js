@@ -33,10 +33,11 @@ globalThis.FollowSuggest = (() => {
   /** Talked about more than before: at least 3 threads lately, half again as many as before. */
   const rising = (x) => (x.recent || 0) >= 3 && x.before > 0 && x.recent > 1.5 * x.before;
 
-  /** Why it is suggested, in a few words: your channels, how much it is talked about, its teams. */
+  /** Why it is suggested, in a few words: where you replied, your channels, how much it is talked about, its teams. */
   function why(kind, x, days = 30) {
     const out = [];
-    if (x.mine) out.push(`${threads(x.mine)} in your channels`);
+    if (x.replied) out.push(`You replied in ${threads(x.replied)} about this`);
+    else if (x.mine) out.push(`${threads(x.mine)} in your channels`);
     if (kind !== 'org' && x.recent) out.push(`${threads(x.recent)} in ${days} days${rising(x) ? ', rising' : ''}`);
     if (x.teams?.length) out.push(`followed by ${and(x.teams)}`);
     return out.join(', ');

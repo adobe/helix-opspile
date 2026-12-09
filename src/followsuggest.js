@@ -19,10 +19,11 @@ import { inPersonalView } from './shares.js';
 /**
  * What to follow, suggested (GET /api/follows/suggest; docs/ARCHITECTURE.md, "Following"):
  * products (the tech stack's technologies), topics (areas) and customers, for anyone signed in,
- * on a team or not. Without a query, what the channels of their personal view were about lately
- * (MINE_DAYS), then what is trending everywhere (TREND_DAYS, against the TREND_DAYS before),
- * leaving out what they follow already; customers only from their own channels. With a query
- * (`q`), what matches it by name, followed or not.
+ * on a team or not. Without a query, first what they replied in themselves (`yours`: the
+ * conversations they posted in over MINE_DAYS), then what the channels of their personal view were
+ * about lately (MINE_DAYS), then what is trending everywhere (TREND_DAYS, against the TREND_DAYS
+ * before), leaving out what they follow already; customers only from their own channels. With a
+ * query (`q`), what matches it by name, followed or not.
  *
  * Only names and counts: no thread, channel or message of anyone else's is in the answer, and a
  * customer is suggested only from the channels the person is in. The trending counts are every
@@ -90,6 +91,32 @@ async function mine(env, me, now) {
     count('JOIN thread_tech g ON g.thread = t.thread', 'g.tech'),
     count('JOIN thread_areas g ON g.thread = t.thread', 'g.area'),
     count('', 't.org'),
+  ]);
+  const byId = (rows) => new Map((rows || []).map((r) => [r.id, r.n]));
+  return { tech: byId(tech), area: byId(area), org: byId(org) };
+}
+
+/**
+ * The entries (`COALESCE(logical_thread, thread)`) person `me` replied in over the last MINE_DAYS
+ * (their counted, undeleted posts, accepted drafts too: they sent them; by `messages_person_at`),
+ * with the tech, areas and customer of each entry's threads, as `{ tech, area, org }` of Maps
+ * from id to the number of those entries. A customer only from a channel of their personal view.
+ */
+async function yours(env, me, now) {
+  const from = since(now, MINE_DAYS);
+  const count = (join, col, where = '') => env.DB.prepare(`WITH e AS (
+      SELECT DISTINCT COALESCE(x.logical_thread, x.thread) AS k FROM messages m
+        JOIN threads x ON x.thread = m.thread
+      WHERE m.person = ?1 AND m.at >= ?2 AND m.counted = 1 AND m.deleted = 0
+        AND x.kind = 'channel')
+    SELECT ${col} AS id, COUNT(DISTINCT e.k) AS n FROM e
+      JOIN threads t ON t.thread = e.k OR t.logical_thread = e.k ${join}
+    WHERE t.kind = 'channel' ${where} GROUP BY ${col}`).bind(me.id, from).all();
+  const [{ results: tech }, { results: area }, { results: org }] = await Promise.all([
+    count('JOIN thread_tech g ON g.thread = t.thread', 'g.tech'),
+    count('JOIN thread_areas g ON g.thread = t.thread', 'g.area'),
+    count('', 't.org', `AND t.org IS NOT NULL AND t.org NOT LIKE '\\_%' ESCAPE '\\'
+      AND ${inPersonalView('t', '?1')}`),
   ]);
   const byId = (rows) => new Map((rows || []).map((r) => [r.id, r.n]));
   return { tech: byId(tech), area: byId(area), org: byId(org) };
@@ -188,11 +215,16 @@ const matches = (q) => {
  */
 export function suggestionsOf({
   query = '', techs, areaList, teams, areaTeams = new Map(), trend, own, followed, followedBy, orgs,
-  names,
+  names, replied = { tech: new Map(), area: new Map(), org: new Map() },
 }) {
   const counts = (kind, id) => {
     const t = trend[kind].get(id);
-    return { mine: own[kind].get(id) || 0, recent: t ? t.recent : 0, before: t ? t.before : 0 };
+    return {
+      replied: replied[kind].get(id) || 0,
+      mine: own[kind].get(id) || 0,
+      recent: t ? t.recent : 0,
+      before: t ? t.before : 0,
+    };
   };
   const tech = techs.map((t) => ({
     id: t.tech, name: t.name, product: t.product, ...counts('tech', t.tech), teams: teams.get(t.tech) || [],
@@ -200,9 +232,12 @@ export function suggestionsOf({
   const area = areaList.map((a) => ({
     id: a.id, name: a.name, ...counts('area', a.id), teams: areaTeams.get(a.id) || [],
   }));
-  const org = orgs.map((s) => ({ ...orgOf(names, s), mine: own.org.get(s) || 0 }));
-  // Theirs first, then what is talked about most.
-  const order = (a, b) => b.mine - a.mine || (b.recent || 0) - (a.recent || 0)
+  const org = orgs.map((s) => ({
+    ...orgOf(names, s), replied: replied.org.get(s) || 0, mine: own.org.get(s) || 0,
+  }));
+  // Where they replied first, then their channels', then what is talked about most.
+  const order = (a, b) => b.replied - a.replied || b.mine - a.mine
+    || (b.recent || 0) - (a.recent || 0)
     || a.name.localeCompare(b.name);
   const done = { max: MAX_FOLLOWS, days: TREND_DAYS };
   if (query) {
@@ -215,11 +250,18 @@ export function suggestionsOf({
       ...done,
     };
   }
+  const whyOf = (x) => {
+    if (x.replied > 0) {
+      return 'replied';
+    }
+    return x.mine > 0 ? 'channels' : 'trending';
+  };
   const suggested = (list, kind) => {
     const already = new Set((kind === 'tech' ? followed : followedBy[kind] || []).map(String));
     return list.filter((x) => !already.has(String(x.id)))
-      .filter((x) => x.mine > 0 || (x.recent || 0) >= MIN_TRENDING)
-      .sort(order).slice(0, SUGGEST[kind]);
+      .filter((x) => x.replied > 0 || x.mine > 0 || (x.recent || 0) >= MIN_TRENDING)
+      .sort(order).slice(0, SUGGEST[kind])
+      .map((x) => ({ ...x, why: whyOf(x) }));
   };
   return {
     q: null, tech: suggested(tech, 'tech'), area: suggested(area, 'area'), org: suggested(org, 'org'), ...done,
@@ -231,22 +273,35 @@ export const cleanQuery = (q) => String(q || '').replace(/\s+/g, ' ').trim().sli
 
 /**
  * Suggestions for `me` (`{ id }`), or the matches of query `q`: `{ q, tech, area, org }`, each a
- * list of `{ id, name, mine, recent, before }` (a technology or an area with the `teams` that
- * follow it, a technology with its `product`, a customer with its `icon`). `mine` counts the
+ * list of `{ id, name, replied, mine, recent, before }` (plus `why` in the suggestions:
+ * `replied`, `channels` or `trending`; a technology or an area with the `teams` that
+ * follow it, a technology with its `product`, a customer with its `icon`). `replied` counts the
+ * conversations they posted in, `mine` the
  * conversations of their own channels, `recent` and `before` every team's (none for customers).
  */
 export async function suggestFollows(env, me, { q = '', now = Date.now() } = {}) {
   const query = cleanQuery(q);
   const [
-    techs, areaList, teams, areaTeams, trend, own, followed, followedBy, found,
+    techs, areaList, teams, areaTeams, trend, own, replied, followed, followedBy, found,
   ] = await Promise.all([
     followable(env), areas(env), teamsByTech(env), teamsByArea(env), trending(env, now),
-    mine(env, me, now), personFollows(env, me.id), personFollowsBy(env, me.id),
+    mine(env, me, now), yours(env, me, now), personFollows(env, me.id), personFollowsBy(env, me.id),
     query ? orgsMatching(env, query) : null,
   ]);
-  const orgs = found || [...own.org.keys()];
+  const orgs = found || [...new Set([...replied.org.keys(), ...own.org.keys()])];
   const names = await orgNames(env, orgs);
   return suggestionsOf({
-    query, techs, areaList, teams, areaTeams, trend, own, followed, followedBy, orgs, names,
+    query,
+    techs,
+    areaList,
+    teams,
+    areaTeams,
+    trend,
+    own,
+    replied,
+    followed,
+    followedBy,
+    orgs,
+    names,
   });
 }

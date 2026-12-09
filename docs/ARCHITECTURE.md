@@ -199,9 +199,12 @@ channel of their team back to the admin team (`POST /api/admin/release`) or take
 team's inbox where it is shared by hand, and asks for one of another team's (a request with `move`).
 
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
-(technologies), topics (areas) and customers, for everyone signed in. Without a query, what the
-channels of their personal view were about in the last 180 days (`thread_tech`, `thread_areas` and
-the customers of those channels' conversations), then the products and topics of the most
+(technologies), topics (areas) and customers, for everyone signed in. Without a query, first what they
+replied in (`why: 'replied'`: the tech, areas and customers of the entries they posted in over the
+last 180 days, counted human posts, not deleted, accepted drafts too; `replied` is the number of
+distinct entries, by `messages_person_at`; a customer only from a channel of their personal view),
+then what the channels of their personal view were about in the same time (`why: 'channels'`:
+`thread_tech`, `thread_areas` and the customers of those channels' conversations), then the products and topics of the most
 conversations of every team in the last 30 days, with the 30 days before to say what is rising,
 less what they follow already; customers only from their own channels. With `q`, every product,
 topic and customer whose name has its words. Names and counts only, never a thread; the trending
