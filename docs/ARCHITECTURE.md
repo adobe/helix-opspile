@@ -1839,12 +1839,16 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   at once, one you have worked in for months keeps it through a lull of two weeks, and a burst two
   months ago or a drive-by post makes none. Inactive are those you have neither posted to
   nor been mentioned in for two weeks (`standing` of the personal view's first page,
-  src/standing.js). A click on a regular's star takes it out of your regulars: what you posted
-  there so far no longer counts toward them. The others have a mute, on hover: a muted customer
-  leaves your personal view until you post or are mentioned in one of its channels again (that
+  src/standing.js). A customer you star is one of your regulars too, whatever your posting hours
+  say and whether you have been active there or not, until you unstar it (`starred_at`, added to
+  the regulars after they are worked out from your hours). A regular's star is filled, and a click
+  on it takes it out of your regulars: its star goes, and what you posted there so far no longer
+  counts toward them (unless it was a regular by its star alone: then only the star goes, and its
+  hours keep counting). The others have, on hover, a star's outline, which stars them, and a mute:
+  a muted customer leaves your personal view until you post or are mentioned in one of its channels again (that
   channel comes back, with its threads), or a thread of it you follow has activity again; what came
-  before the mute no longer counts (`POST /api/standing`, `customer_marks`). Both can be undone
-  from the note they leave; neither changes what you may see or work.
+  before the mute no longer counts (`POST /api/standing`, `customer_marks`). Each can be undone
+  from the note it leaves; none changes what you may see or work.
   Beside each customer's heading in the list by customer are the key parts of its **stack**:
   the first part of each layer of its [stack drawing](#3-knowledge-bases), top to bottom, Other's
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a

@@ -598,6 +598,37 @@ describe('the simple personal view', () => {
     });
   });
 
+  describe('your regulars', () => {
+    const column = () => [...page.simpleCustomers().matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
+    beforeEach(() => {
+      state.data.threads.forEach((t) => read(t.thread));
+      // ACME by your messages, Initech starred though you have been quiet there.
+      state.data.standing = { regular: ['acme', 'initech'], active: ['acme', 'globex'], starred: ['initech'] };
+    });
+
+    it('puts what you starred among them, active or not, with a filled star that unstars it', () => {
+      assert.deepEqual(column(), ['acme', 'initech', 'globex']);
+      for (const v of ['acme', 'initech']) {
+        assert.match(columnRow(v), /^<div class="fr regular"/);
+        assert.match(columnRow(v), /<button class="mk star" type="button" data-mark="unstar" aria-pressed="true" title="Regular. Click to remove from your regulars" aria-label="Regular"><span class="wf wf-star-filled"/);
+      }
+    });
+
+    it('gives the others a star\'s outline that stars them, beside the mute', () => {
+      assert.match(columnRow('globex'), /^<div class="fr( cut)?" /);
+      assert.match(columnRow('globex'), /<span class="fmk"><button class="mk star" type="button" data-mark="star" aria-pressed="false" title="Add to your regulars" aria-label="Regular"><span class="wf wf-star"[^>]*><\/span><\/button><button class="mk mute" type="button" data-mark="mute"/);
+      // Inactive ones too.
+      state.data.standing.starred = [];
+      assert.match(columnRow('initech'), /^<div class="fr quiet[^"]*"[\s\S]*data-mark="star"/);
+    });
+
+    it('shows a regular\'s star, and nothing to click, for someone you view as', () => {
+      state.as = 9;
+      assert.doesNotMatch(page.simpleCustomers(), /data-mark/);
+      assert.match(columnRow('initech'), /<span class="wf wf-star-filled" aria-hidden="true"><\/span>/);
+    });
+  });
+
   describe('excluding a customer', () => {
     const column = () => [...page.simpleCustomers().matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
     const heads = () => outline().filter((x) => x.startsWith('#'));

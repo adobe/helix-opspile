@@ -28,7 +28,9 @@ import { draftedHours, halveDrafted } from './drafted.js';
  *   months keeps it, a burst of two months ago or a drive-by post does not;
  * - inactives: where the viewer has neither posted nor been mentioned in the last QUIET_DAYS;
  * - all others.
- * What the viewer took out of their regulars, or muted, starts afresh there (`setMark`).
+ * What the viewer took out of their regulars, or muted, starts afresh there (`setMark`); what they
+ * starred is one of their regulars whatever their messages say, until they unstar it
+ * (`withStarred`, added after the regulars are worked out, not part of it).
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -102,19 +104,25 @@ export function standingOf(posted, named, now = Date.now()) {
 }
 
 /**
- * Person `person`'s standing with customers, as of `now` (epoch ms; see standingOf). Both by
- * index: the person's messages (messages_person, migration 0030) and mentions
- * (mentions_person, migration 0004), the messages as one row per customer and UTC hour (`n`
- * its messages; what they posted as the app is not theirs here), an hour of only accepted drafts
- * at half its weight (src/drafted.js, by index too). Their
- * marks (customer_marks, migration 0099) keep what came before them out: toward their regulars,
- * no message before they took a customer out of them or muted it; toward being active, no message
- * or mention before they muted it.
+ * Standing `s` (standingOf) with the customers the viewer starred, `starred` (org slugs): those
+ * are regulars too, whatever their messages say, and are listed as `starred`.
  */
-export async function customerStanding(db, person, now = Date.now()) {
+export function withStarred(s, starred) {
+  const pinned = [...new Set((starred || []).filter(Boolean))].sort();
+  const regular = [...s.regular, ...pinned.filter((o) => !s.regular.includes(o))];
+  return { ...s, regular, starred: pinned };
+}
+
+/**
+ * The parts of customerStanding: `counted`, the standing by messages and mentions (standingOf),
+ * and `starred`, the org slugs the person starred.
+ */
+async function standingParts(db, person, now) {
   const since = new Date(now - REGULAR_DAYS * DAY).toISOString();
   const quiet = new Date(now - QUIET_DAYS * DAY).toISOString();
-  const [{ results: posted }, { results: named }, drafted] = await Promise.all([
+  const [
+    { results: posted }, { results: named }, drafted, { results: starred },
+  ] = await Promise.all([
     db.prepare(`SELECT t.org, substr(m.at, 1, 13) AS hour, COUNT(*) AS n,
         MAX(m.at > COALESCE(u.unstarred_at, '') AND m.at > COALESCE(u.muted_at, '')) AS w,
         MAX(m.at > COALESCE(u.muted_at, '')) AS seen
@@ -127,8 +135,28 @@ export async function customerStanding(db, person, now = Date.now()) {
       WHERE n.person = ?1 AND n.at >= ?2 AND t.org IS NOT NULL
         AND n.at > COALESCE(u.muted_at, '')`).bind(person, quiet).all(),
     draftedHours(db, person, since),
+    db.prepare('SELECT org FROM customer_marks WHERE person = ?1 AND starred_at IS NOT NULL')
+      .bind(person).all(),
   ]);
-  return standingOf(halveDrafted(posted, drafted), (named || []).map((r) => r.org), now);
+  return {
+    counted: standingOf(halveDrafted(posted, drafted), (named || []).map((r) => r.org), now),
+    starred: (starred || []).map((r) => r.org),
+  };
+}
+
+/**
+ * Person `person`'s standing with customers, as of `now` (epoch ms; see standingOf), with the
+ * customers they starred (withStarred). By index: the person's messages (messages_person,
+ * migration 0030) and mentions (mentions_person, migration 0004), the messages as one row per
+ * customer and UTC hour (`n` its messages; what they posted as the app is not theirs here), an
+ * hour of only accepted drafts at half its weight (src/drafted.js, by index too), and their marks
+ * (customer_marks, by its key). The marks keep what came before them out: toward their regulars,
+ * no message before they took a customer out of them or muted it; toward being active, no message
+ * or mention before they muted it.
+ */
+export async function customerStanding(db, person, now = Date.now()) {
+  const { counted, starred } = await standingParts(db, person, now);
+  return withStarred(counted, starred);
 }
 
 /**
@@ -149,33 +177,60 @@ export async function mutedOf(db, person) {
 }
 
 /** The marks a person may set on a customer, by the column that keeps each. */
-export const MARKS = { unstar: 'unstarred_at', mute: 'muted_at' };
+export const MARKS = { star: 'starred_at', unstar: 'unstarred_at', mute: 'muted_at' };
+
+const badTime = (t, now) => t !== null
+  && (typeof t !== 'string' || Number.isNaN(Date.parse(t)) || t > now);
 
 /**
  * Sets person `person`'s mark `mark` (MARKS) on customer `org`: to `now` (an ISO time), or with
- * `at` given (null, or an earlier time) back to what it was, for an undo. A row with neither mark
- * left goes. Returns `{ was }`, the mark's time before, or `{ error, status }`.
+ * `at` given (null, or an earlier time) back to what it was, for an undo. `star` puts it among
+ * their regulars; `unstar` takes it out of them, so it also clears the star, and its undo puts
+ * that back as `starred` (the `starred` it answered) says. A starred customer that is not a
+ * regular by its posting hours only loses its star: its hours keep counting, so that a little more
+ * posting makes it one again, as it would have before it was starred. A row with no mark left
+ * goes. Returns `{ was }`, the mark's time before (and for `unstar`, `starred`, the star's), or
+ * `{ error, status }`.
  */
-export async function setMark(db, person, { org, mark, at }, now = new Date().toISOString()) {
-  const column = MARKS[mark];
+export async function setMark(db, person, {
+  org, mark, at, starred,
+}, now = new Date().toISOString()) {
+  const column = Object.hasOwn(MARKS, mark) ? MARKS[mark] : null;
   if (!column) {
-    return { error: 'mark is unstar or mute', status: 400 };
+    return { error: 'mark is star, unstar or mute', status: 400 };
   }
   if (typeof org !== 'string' || !org.trim() || org.length > 200) {
     return { error: 'org: a customer', status: 400 };
   }
-  const to = at === undefined ? now : at;
-  if (to !== null && (typeof to !== 'string' || Number.isNaN(Date.parse(to)) || to > now)) {
+  const undo = at !== undefined;
+  const to = undo ? at : now;
+  if (badTime(to, now)) {
     return { error: 'at: null, or a time before now', status: 400 };
   }
-  const row = await db.prepare(`SELECT ${column} AS was FROM customer_marks
+  // Unstarring clears the star; its undo puts back the one it answered, if it is given.
+  const unstar = mark === 'unstar' && (!undo || starred !== undefined);
+  const star = undo ? starred : null;
+  if (unstar && badTime(star, now)) {
+    return { error: 'starred: null, or a time before now', status: 400 };
+  }
+  const row = await db.prepare(`SELECT ${column} AS was, starred_at FROM customer_marks
     WHERE person = ?1 AND org = ?2`).bind(person, org).first();
+  // A regular only by its star: the unstar leaves `unstarred_at` as it was.
+  const starOnly = unstar && !undo && row?.starred_at
+    && !(await standingParts(db, person, Date.parse(now))).counted.regular.includes(org);
+  const value = starOnly ? row.was ?? null : to;
+  const set = unstar ? `${column} = excluded.${column}, starred_at = ?4`
+    : `${column} = excluded.${column}`;
   await db.batch([
-    db.prepare(`INSERT INTO customer_marks (person, org, ${column}) VALUES (?1, ?2, ?3)
-      ON CONFLICT (person, org) DO UPDATE SET ${column} = excluded.${column}`)
-      .bind(person, org, to),
+    db.prepare(`INSERT INTO customer_marks (person, org, ${column}${unstar ? ', starred_at' : ''})
+      VALUES (?1, ?2, ?3${unstar ? ', ?4' : ''})
+      ON CONFLICT (person, org) DO UPDATE SET ${set}`)
+      .bind(person, org, value, ...(unstar ? [star] : [])),
     db.prepare(`DELETE FROM customer_marks WHERE person = ?1 AND org = ?2
-      AND unstarred_at IS NULL AND muted_at IS NULL`).bind(person, org),
+      AND unstarred_at IS NULL AND muted_at IS NULL AND starred_at IS NULL`).bind(person, org),
   ]);
-  return { was: row?.was ?? null };
+  return {
+    was: row?.was ?? null,
+    ...(mark === 'unstar' ? { starred: row?.starred_at ?? null } : {}),
+  };
 }

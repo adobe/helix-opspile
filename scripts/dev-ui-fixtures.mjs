@@ -158,6 +158,12 @@ const SYSTEM = {
 export const AGENT = { id: 900, name: 'opspile agent' };
 
 /**
+ * The customers Dana starred in her customer column (customer_marks.starred_at, src/standing.js
+ * `withStarred`): regulars whatever her messages say. Tyrell she has not posted to in weeks.
+ */
+export const STARRED = ['tyrell'];
+
+/**
  * The knowledge base's sidebar (ui/kbchat.js) of kb-team-platform, as GET /api/kb/chat answers:
  * a conversation of yours, the agent's answer with what it changed, and an earlier one; and of
  * kb-org-acme, a customer's icon that showed a partner's logo, which its agent set right
@@ -380,7 +386,8 @@ const CHANNELS = {
   // Stark now and then, which go by how much she posted there lately (`standing.score`), not by
   // name: Vandelay most, yesterday; Aperture twelve days ago; Stark five days ago, but only the
   // agent's draft she sent, which counts for half. Wonka, Tyrell and Cyberdyne have been quiet
-  // for her for more than two weeks (inactive).
+  // for her for more than two weeks (inactive), but Tyrell she starred, so it is one of her
+  // regulars all the same (STARRED).
   hooli: {
     source: 'slack', channelId: 'C0HOOLI001', name: 'hooli-aem', org: 'hooli', team: 'edge',
   },
@@ -1776,7 +1783,8 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   });
 
   // The customers Dana has read everything of (CHANNELS.hooli and after): one she posts to
-  // most, one now and then, and three she has neither posted to nor been mentioned in for weeks.
+  // most, one now and then, and three she has neither posted to nor been mentioned in for weeks,
+  // one of which she starred (STARRED).
   const DAY = 24 * 60;
   const quiet = (ch, ago, title, reply, more = [], extra = {}) => seed({
     ch,

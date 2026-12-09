@@ -1899,28 +1899,30 @@ function partnerMarks(partners, where = 'these threads') {
 const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 /**
  * Where a customer is in your column's sections, from the first page of the personal view
- * (`standing`, src/standing.js): 0 a regular, one you have posted in often lately;
- * 2 inactive, where you have neither posted nor been mentioned in two weeks; 1 the others. All
- * are 1 while the inbox has not said.
+ * (`standing`, src/standing.js): 0 a regular, one you have posted in often lately, or one you
+ * starred (active or not); 2 inactive, where you have neither posted nor been mentioned in two
+ * weeks; 1 the others. All are 1 while the inbox has not said.
  */
 const SECTIONS = [
-  { cls: 'regular', title: 'Regular: you have posted here often lately' },
+  { cls: 'regular', title: 'Regular: you have posted here often lately, or starred it' },
   { cls: '', title: '' },
   { cls: 'quiet', title: 'Inactive for two weeks' },
 ];
 /**
- * A customer's mark in the column (markCustomer): a regular's star, which takes it out of your
- * regulars, and on the others, shown on hover, the mute, which takes it out of your inbox.
+ * A customer's mark in the column (markCustomer): a regular's star, filled, which takes it out of
+ * your regulars, and on the others, shown on hover, a star's outline, which puts it among them,
+ * and the mute, which takes it out of your inbox.
  */
 const markButton = (section) => {
-  if (!state.data?.standing || state.as) return section === 0 ? wf('star') : '';
+  if (!state.data?.standing || state.as) return section === 0 ? wf('star-filled') : '';
   return section === 0
-    ? `<button class="mk star" type="button" data-mark="unstar" title="Regular. Click to remove from your regulars" aria-label="Remove from your regulars">${wf('star')}</button>`
-    : `<button class="mk mute" type="button" data-mark="mute" title="Mute until you post or are mentioned here" aria-label="Mute">${wf('volume-off')}</button>`;
+    ? `<button class="mk star" type="button" data-mark="unstar" aria-pressed="true" title="Regular. Click to remove from your regulars" aria-label="Regular">${wf('star-filled')}</button>`
+    : `<span class="fmk"><button class="mk star" type="button" data-mark="star" aria-pressed="false" title="Add to your regulars" aria-label="Regular">${wf('star')}</button><button class="mk mute" type="button" data-mark="mute" title="Mute until you post or are mentioned here" aria-label="Mute">${wf('volume-off')}</button></span>`;
 };
 function sectionOf(v) {
   const s = state.data?.standing;
   if (!s) return 1;
+  if (s.starred?.includes(v)) return 0;
   if (!s.active.includes(v)) return 2;
   return s.regular.includes(v) ? 0 : 1;
 }
@@ -4452,12 +4454,13 @@ function headMenu(name, { button, main = '', label, list }) {
 const hmSection = (title, rows) => (rows.length ? `<div class="hms"><div class="hmh">${esc(title)}</div>${rows.join('')}</div>` : '');
 
 /**
- * Sets your mark `kind` on customer `org`: `unstar` (POST /api/standing, src/standing.js, or with
- * `at` its undo) takes a regular out of your regulars, its messages so far no longer counted
+ * Sets your mark `kind` on customer `org` (POST /api/standing, src/standing.js, or with `at` its
+ * undo, an unstar's with `starred` too): `star` puts it among your regulars, whatever your messages
+ * say; `unstar` takes a regular out of them, its star and its messages so far no longer counted
  * toward them; `mute` is the customer's Mute (ui/follow.js, as on its page), your own: its threads
  * leave your personal view until you post in one of them, or follow it (`afterMute`).
  */
-async function markCustomer(org, kind, at) {
+async function markCustomer(org, kind, at, starred) {
   if (state.as || !personal()) return;
   const name = customerName(org);
   if (kind === 'mute') {
@@ -4465,7 +4468,9 @@ async function markCustomer(org, kind, at) {
     return;
   }
   const undo = at !== undefined;
-  const res = await request('POST', '/api/standing', { org, mark: kind, ...(undo ? { at } : {}) })
+  const res = await request('POST', '/api/standing', {
+    org, mark: kind, ...(undo ? { at } : {}), ...(undo && starred !== undefined ? { starred } : {}),
+  })
     .catch((e) => ({ ok: false, data: { error: e.message } }));
   if (!res.ok) {
     toast(`Could not change ${name}: ${res.data?.error || res.status}`);
@@ -4473,7 +4478,9 @@ async function markCustomer(org, kind, at) {
   }
   if (state.data) state.data.standing = res.data.standing;
   render();
-  if (!undo) toast(`${name} is no longer one of your regulars.`, { label: 'Undo', run: () => markCustomer(org, kind, res.data.was) });
+  if (undo) return;
+  const said = kind === 'star' ? `${name} is one of your regulars now.` : `${name} is no longer one of your regulars.`;
+  toast(said, { label: 'Undo', run: () => markCustomer(org, kind, res.data.was, res.data.starred) });
 }
 
 /**

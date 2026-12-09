@@ -1495,7 +1495,8 @@ async function route(request, env, url, {
   }
   if (url.pathname === '/api/standing') {
     // The star and the mute of the personal view's customer column (src/standing.js): `{ org,
-    // mark: unstar | mute }` sets it now, with `at` (null or the `was` it answered) undoes it.
+    // mark: star | unstar | mute }` sets it now, with `at` (null or the `was` it answered) undoes
+    // it, an unstar's with `starred` (the `starred` it answered) too.
     if (request.method !== 'POST') {
       return json({ error: 'POST' }, 405);
     }
@@ -1503,7 +1504,7 @@ async function route(request, env, url, {
     if (res.error) {
       return json({ error: res.error }, res.status);
     }
-    return json({ was: res.was, standing: await customerStanding(env.DB, me.id) });
+    return json({ ...res, standing: await customerStanding(env.DB, me.id) });
   }
   if (url.pathname === '/api/follows/suggest') {
     // What to follow (src/followsuggest.js): for anyone signed in, on a team or not; names and
