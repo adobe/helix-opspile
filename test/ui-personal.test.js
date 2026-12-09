@@ -1066,6 +1066,51 @@ describe('Needs a hand', () => {
     assert.equal(sent.length, n);
   });
 
+  it('keeps the order and the row when the open thread is read (the list stays put)', () => {
+    const [a1, , a2] = state.data.threads;
+    on({ a1: info(), a2: info() });
+    a1.score = 1;
+    a2.score = 5;
+    const L = piece(
+      '/*\n * The thread list stays put',
+      '/**\n * Unread only, after a while away',
+      'newList, syncList, onList, viewSort, placeRows',
+      {
+        state,
+        scopeOf: () => '~personal',
+        whichShow: views.whichShow,
+        handOn: views.handOn,
+        personal: views.personal,
+        passes: views.passes,
+        handSort: hand.handSort,
+        hand: hand.hand,
+        activityOf: (t) => String(t.last_at || t.any_at || ''),
+        statusOf: () => 'open',
+        sideCount: () => 0,
+      },
+    );
+    const order = () => L.placeRows(L.viewSort(state.data.threads.filter(L.onList)))
+      .map((t) => t.thread);
+    L.syncList();
+    assert.deepEqual(order(), ['a2', 'a1']);
+    state.list.seen.add('a2');
+    state.list.seen.add('a1');
+    // As markRead leaves the open thread: read marks go, and the closeness with them.
+    a2.unread = false;
+    a2.unseenByAdobe = false;
+    a1.mentionedMe = true;
+    a1.score = 9;
+    assert.deepEqual(order(), ['a2', 'a1']);
+    // Not for me takes a seen row off; its Undo puts it back where it was.
+    hand.hand.keys.delete('a2');
+    assert.deepEqual(order(), ['a1']);
+    hand.hand.keys.set('a2', info());
+    assert.deepEqual(order(), ['a2', 'a1']);
+    // Re-picking sorts afresh.
+    state.list = L.newList(state.list.key);
+    assert.deepEqual(order(), ['a1', 'a2']);
+  });
+
   // docs/models/HandList.tla, FixScope: switchView moves `state.sort` at once, and `state.data` is
   // the team's until loadInbox ends; Needs a hand's rows are not drawn over it.
   it('draws no hand rows while state.data is not the personal view\'s (Personal, team, Personal)', () => {

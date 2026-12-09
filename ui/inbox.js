@@ -3321,7 +3321,8 @@ function syncList() {
   state.list.since = state.data.threads.reduce((m, t) => (activityOf(t) > m ? activityOf(t) : m), '');
 }
 /** A thread the list shows: one it has shown already (not an alert in the personal view), or one that passes. */
-const onList = (t) => (!handOn() && state.list.held.has(t.thread) && (!personal() || t.kind !== 'alert')) || passes(t);
+const onList = (t) => (state.list.held.has(t.thread) && (!personal() || t.kind !== 'alert')
+  && (!handOn() || hand.keys.has(t.thread))) || passes(t);
 /** The view's order: latest activity first (personal), or what needs me most (a team). */
 function viewSort(ts) {
   if (handOn()) return handSort(ts);
@@ -3332,9 +3333,9 @@ function viewSort(ts) {
 /** The threads of the list (`sorted`, in the view's order), in the order the list shows them. */
 function placeRows(sorted) {
   const L = state.list;
+  const prev = L.order;
   let out = sorted;
-  // Needs a hand is in its score's order, as it is: a row that came back (Undo) takes its place.
-  if (!L.fresh && !handOn()) {
+  if (!L.fresh) {
     const placed = new Set(L.order);
     const unseen = sorted.filter((t) => !L.seen.has(t.thread));
     for (const t of unseen) {
@@ -3350,6 +3351,18 @@ function placeRows(sorted) {
   }
   L.fresh = false;
   L.order = out.map((t) => t.thread);
+  // Needs a hand: a seen row that left (Not for me) keeps its place in the order, so its Undo
+  // brings it back there. Unseen ones come back by score.
+  if (handOn()) {
+    const live = new Set(L.order);
+    const keys = [...L.order];
+    let at = 0;
+    for (const k of prev) {
+      if (live.has(k)) at = keys.indexOf(k) + 1;
+      else if (L.seen.has(k)) keys.splice(at++, 0, k);
+    }
+    L.order = keys;
+  }
   for (const k of L.order) L.held.add(k);
   return out;
 }

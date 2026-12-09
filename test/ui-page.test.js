@@ -2303,6 +2303,7 @@ describe('inbox page', () => {
         whichShow: () => (personal ? state.show || 'recent' : 'recent'),
         handOn: () => personal && state.show === 'hand',
         handSort: (ts) => ts.sort((a, b) => b.score - a.score),
+        hand: { keys: { has: (k) => !state.gone?.has(k) } },
         scopeOf: (d) => d.team,
         activityOf: (t) => String(t.last_at || t.any_at || ''),
         smartScore: (t) => t.score,

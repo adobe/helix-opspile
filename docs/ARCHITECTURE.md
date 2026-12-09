@@ -2119,7 +2119,11 @@ answer's keys with their `hand` are kept apart, and the list keeps those that ar
 (`overdueOnUs`, the rule of the Waiting too long pile: `WAIT_US` by urgency, weekends not counting
 for normal and low, in the viewer's time zone, one function for both). They are listed flat, not by
 customer, best first by the team order's score within a pile (`baseScore`: rank and closeness);
-the customer column and the filters still apply. A row has a third line: "Because you follow …"
+the customer column and the filters still apply. The list stays put as the others do (see "The
+list stays put"): reading a thread neither moves nor hides its row, a row once shown stays while
+the list is the same, threads that come in since arrive at the top as in the personal view, and
+re-picking Needs a hand sorts it afresh; a row taken off with Not for me leaves, and its Undo
+brings it back where it was if it had been seen, else by score. A row has a third line: "Because you follow …"
 (the names of `reasons`), the count of Adobe replies if any, 🛟 when a colleague asked for help,
 "Connect Slack/Teams to reply" with `hand.connect`, and **Not for me** (not while viewing as
 someone): `POST /api/hand/dismiss`, the row leaves, an Undo note calls `DELETE`; if the `POST`
