@@ -161,6 +161,19 @@ describe('normalize (slack)', () => {
     assert.match(message.files, /- \[a\.txt\]\(https:\/\/files\.example\/a\)$/);
   });
 
+  it('names a file by the title Slack shows, not its escaped one', () => {
+    const { message } = normalize(SKEY, slack({
+      type: 'message',
+      subtype: 'file_share',
+      channel: 'C1',
+      user: 'U1',
+      ts: '1.3',
+      text: 'log',
+      files: [{ name: 'a.gsheet', title: 'Q&amp;A &lt;draft&gt;', permalink: 'https://files.example/a' }],
+    }));
+    assert.match(message.files, /- \[Q&A <draft>\]\(https:\/\/files\.example\/a\)$/);
+  });
+
   it('keeps the messages a Slack message quotes apart from its text', () => {
     const { message } = normalize(SKEY, slack({
       type: 'message',

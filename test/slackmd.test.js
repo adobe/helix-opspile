@@ -13,7 +13,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  blockUsers, slackAttachmentsToMarkdown, slackBlocksToMarkdown, slackLabels, slackToMarkdown,
+  blockUsers, slackAttachmentsToMarkdown, slackBlocksToMarkdown, slackLabels, slackPlain,
+  slackToMarkdown,
 } from '../src/slackmd.js';
 
 const names = { U1: 'Ada' };
@@ -286,5 +287,17 @@ describe('slackAttachmentsToMarkdown', () => {
     assert.equal(slackAttachmentsToMarkdown([{ color: 'good' }]), null);
     assert.equal(slackAttachmentsToMarkdown([]), null);
     assert.equal(slackAttachmentsToMarkdown(undefined), null);
+  });
+});
+
+describe('slackPlain', () => {
+  it('is the text Slack shows: entities decoded, tokens as their labels, no markup', () => {
+    assert.equal(slackPlain('Acme &amp; Adobe &lt;-&gt; Q&amp;A'), 'Acme & Adobe <-> Q&A');
+    assert.equal(slackPlain('&amp;lt;b&amp;gt; is a tag'), '&lt;b&gt; is a tag');
+    assert.equal(slackPlain('<https://www.a.example/?x=1&amp;y=2|the site> or <https://b.example/>'), 'the site (a.example) or https://b.example/');
+    assert.equal(slackPlain('<http://a.example|a.example> and <mailto:x@a.example|x@a.example>'), 'a.example and x@a.example');
+    assert.equal(slackPlain('ask <@U1> or <@U2|bo> in <#C1|general>, <!here>', { user }), 'ask @Ada or @bo in #general, @here');
+    assert.equal(slackPlain('*not bold* _nor this_'), '*not bold* _nor this_');
+    assert.equal(slackPlain(null), '');
   });
 });

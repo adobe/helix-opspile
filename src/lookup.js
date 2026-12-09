@@ -15,6 +15,7 @@ import { cachedGraph } from './graph.js';
 import { gravatar } from './raw.js';
 import { mergeRule } from './rules.js';
 import { slackApps, slackToken } from './slackapps.js';
+import { slackPlain } from './slackmd.js';
 
 /** The Slack Connect teams of a channel (a conversation object): every team but its own. */
 export const connectedTeams = (c) => [...new Set([
@@ -168,7 +169,8 @@ async function fetchSlackChannel(env, tenant, channelId, now) {
     group_name: null,
     shared: slackShared(c) ? 1 : 0,
     connected: JSON.stringify(connected),
-    topic: (c.purpose && c.purpose.value) || (c.topic && c.topic.value) || null,
+    // Slack's mrkdwn (`&amp;`, `<url|label>`), kept as the text Slack shows of it.
+    topic: slackPlain((c.purpose && c.purpose.value) || (c.topic && c.topic.value) || '') || null,
     domain: team ? await slackDomain(env, tenant, team, now) : '',
     archived: Boolean(c.is_archived),
   };

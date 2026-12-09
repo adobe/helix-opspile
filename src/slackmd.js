@@ -89,6 +89,37 @@ function token(inner, names) {
   return [text(decode(`<${inner}>`))];
 }
 
+/** A link's host, without `www.`, or null for one that has none (`mailto:`). */
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '') || null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Slack's plain text, what it shows of a channel's purpose or topic, a file's title or an
+ * attachment's author: Slack escapes `<`, `>` and `&` in them as in a message, and writes links
+ * and mentions as its `<…>` tokens. Each token is the text it shows (a mention @name, a link its
+ * URL, or its label with the link's host beside it when the label does not name it, since a
+ * domain in a channel's purpose says whose it is to Clef too), the rest decoded: text, never
+ * markup, for whatever shows it to escape.
+ *
+ * @param {string} value
+ * @param {Names} [names]
+ */
+export function slackPlain(value, names = {}) {
+  const flat = (n) => {
+    const shown = n.value ?? (n.children || []).map(flat).join('');
+    const host = n.type === 'link' && shown !== n.url && hostOf(n.url);
+    return host && !shown.toLowerCase().includes(host) ? `${shown} (${host})` : shown;
+  };
+  return String(value ?? '').split(/<([^<>\n]+)>/)
+    .map((part, i) => (i % 2 ? token(part, names).map(flat).join('') : decode(part)))
+    .join('');
+}
+
 /** Slack's markup inside code: Slack links URLs and mentions in `text` even within backticks,
  * but shows what the person typed, so code keeps the label (or the bare URL, or @name). */
 function unlinkCode(code, names) {
