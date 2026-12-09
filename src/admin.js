@@ -28,6 +28,7 @@ import { AGENT_TOOLS, setToolSwitch } from './agent/agenttools.js';
 import { GLOBAL_SERVERS, setGlobalSwitch } from './agent/globals.js';
 import { isStaffDomain, loadRules, toChannel } from './lookup.js';
 import { enqueueMoves, plan } from './refile.js';
+import { mergeTeams } from './teammerge.js';
 import {
   ADMIN_TEAM, isAdmin, managedTeams, managesTeam,
 } from './roles.js';
@@ -1814,6 +1815,10 @@ async function deleteTeam(env, body) {
     env.DB.prepare('DELETE FROM agent_tool_switches WHERE scope = \'team\' AND target = ?').bind(slug),
     env.DB.prepare('DELETE FROM agent_tool_options WHERE team = ?').bind(slug),
     env.DB.prepare('DELETE FROM mcp_global_switches WHERE scope = \'team\' AND target = ?').bind(slug),
+    // And its agents' servers, secrets and extraction rules, which name it by slug alone.
+    env.DB.prepare('DELETE FROM mcp_servers WHERE scope = \'team\' AND slug = ?').bind(slug),
+    env.DB.prepare('DELETE FROM agent_secrets WHERE scope = \'team\' AND slug = ?').bind(slug),
+    env.DB.prepare('DELETE FROM extraction_rules WHERE team = ?').bind(slug),
   ]);
   const { meta } = await env.DB.prepare('DELETE FROM teams WHERE slug = ?').bind(slug).run();
   return meta.changes ? json({ ok: true }) : json({ error: 'no such team' }, 404);
@@ -2529,6 +2534,8 @@ async function adminRoute(request, env, url, me) {
     case 'DELETE org-partner-requests': return closePartnerRequest(env, me, body, 'withdrawn');
     case 'POST org-partner-requests/decline': return closePartnerRequest(env, me, body, 'declined');
     case 'POST org-merge': return mergeOrgs(env, me, body, { applyRules });
+    case 'POST team-merge': return body.dryRun ? mergeTeams(env, me, body, { applyRules })
+      : withAccessSync(env, 'teams merged', mergeTeams(env, me, body, { applyRules }));
     case 'DELETE org-merge': return unmergeOrg(env, me, body, { applyRules });
     case 'POST org-merge-requests': return requestMerge(env, me, body);
     case 'DELETE org-merge-requests': return closeMergeRequest(env, me, body, 'withdrawn');

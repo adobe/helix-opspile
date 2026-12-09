@@ -936,24 +936,28 @@ async function allFiles(env, repo) {
 
 /**
  * Copies the entries of `from`'s knowledge base that `into`'s has not (by path) into `into`'s,
- * as `me`, `MAX_CHANGES` a commit. A path both have with other content is left in `from`'s
- * (`kept`), for the knowledge-base agent's dream or a person to reconcile. `write` is
- * `writeKnowledge` (tests give their own).
+ * as `me`, `MAX_CHANGES` a commit: two orgs' (`kind`), or two teams' (src/teammerge.js), and the
+ * files of `also` (paths that are no entries, a team's system prompt) as entries. A path both
+ * have with other content is left in `from`'s (`kept`), for the knowledge-base agent's dream or a
+ * person to reconcile. `write` is `writeKnowledge` (tests give their own).
  */
-export async function mergeKnowledge(env, me, from, into, { write = writeKnowledge } = {}) {
-  const src = repoName('org', from);
-  const dst = repoName('org', into);
+export async function mergeKnowledge(env, me, from, into, {
+  write = writeKnowledge, kind = 'org', also = [],
+} = {}) {
+  const src = repoName(kind, from);
+  const dst = repoName(kind, into);
   const row = src && await env.DB.prepare('SELECT entries FROM knowledge_bases WHERE repo = ?').bind(src).first();
-  if (!row || row.entries === 0 || !env.ARTIFACTS) {
+  if (!row || (row.entries === 0 && !also.length) || !env.ARTIFACTS) {
     return { copied: 0, kept: [] };
   }
-  await ensureKnowledgeBase(env, 'org', into);
+  await ensureKnowledgeBase(env, kind, into);
   const [a, b] = await Promise.all([allFiles(env, src), allFiles(env, dst)]);
   if (a.error) {
     return { copied: 0, kept: [], error: a.error };
   }
   const there = new Map(b.files.map((e) => [e.path, e.hash]));
-  const entries = a.files.filter((e) => isEntry(e.path) && there.get(e.path) !== e.hash);
+  const entries = a.files.filter((e) => (isEntry(e.path) || also.includes(e.path))
+    && there.get(e.path) !== e.hash);
   const copy = entries.filter((e) => !there.has(e.path));
   const kept = entries.filter((e) => there.has(e.path)).map((e) => e.path);
   let copied = 0;
@@ -971,7 +975,7 @@ export async function mergeKnowledge(env, me, from, into, { write = writeKnowled
         message: `Merge ${from} into ${into}\n\nOpspile-Editor: ${who}`,
         by: `human:${me.email}`,
         author: { name: who, email: me.email },
-        logEntry: `**Merge**: ${changes.length} entries of ${src}, merged into this customer (${who})`,
+        logEntry: `**Merge**: ${changes.length} entries of ${src}, merged into this ${kind === 'team' ? 'team' : 'customer'} (${who})`,
         staff: true,
       }).catch((e) => ({ error: e.message }));
       if (res.error || res.conflict) {

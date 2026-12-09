@@ -2322,7 +2322,8 @@ async function showTeam(slug) {
     ${real && (!admin || v.requests.length) ? '<div class="card"><h2>Requests</h2><div id="requestsTable"></div></div>' : ''}
     ${real && v.portal.length ? '<div class="card"><h2>Customers in the portal</h2><div id="portalTable"></div></div>' : ''}
     ${suggestions ? `<div class="card"><h2>Suggested channels</h2>
-      <div id="suggestTable"></div></div>` : ''}`;
+      <div id="suggestTable"></div></div>` : ''}
+    ${real && admin && team.slug !== 'admin' ? teamMergeCard(team) : ''}`;
   showStatus();
   tabInView();
   renderChannels();
@@ -2367,6 +2368,7 @@ async function showTeam(slug) {
     status('ok', 'Renamed.');
     renderList();
   };
+  wireTeamMerge(v);
   if ($('tDelete')) {
     // Only a team without rules or threads can be deleted (the API refuses the others), and
     // only once you have said so: its members and their roles go with it.
@@ -2381,6 +2383,124 @@ async function showTeam(slug) {
       if (state.tab === 'teams' && state.sel === slug) switchTab('teams'); else renderList();
     });
   }
+}
+
+// ---- merging teams --------------------------------------------------------------------------
+//
+// The admin team merges a team into another (src/teammerge.js): the Merge card at the foot of
+// its Manage section. Picking the team it goes into asks for the merge's dry run, which says what
+// moves; the merge deletes the team, and the page opens the one it went into.
+
+/** The card: which team it goes into, what that moves, and the button. */
+function teamMergeCard(team) {
+  const others = state.teams.filter((t) => t.slug !== team.slug && t.slug !== 'admin')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return `<div class="card"><h2>Merge into another team</h2>
+    <form class="form" id="tMergeForm"><label class="fld grow"><span>Merge ${esc(team.name)} into</span>
+      <select id="tMergeInto"><option value="">Pick a team</option>${others.map((t) => `<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join('')}</select></label>
+      <button type="submit" class="danger" id="tMerge" disabled${off(`teammerge:${team.slug}`)}>Merge</button></form>
+    <div class="preview" id="tMergePreview" aria-live="polite"></div>
+    <p class="hint">Its channels, members, follows, agent setup and knowledge base go to the team you pick, and ${esc(team.name)} is deleted. A merge cannot be undone.</p></div>`;
+}
+
+const nOf = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** What the merge's dry run `pr` says it moves, from `v`'s team into `into`. */
+function teamMergeText(v, into, pr) {
+  if (!pr) return '<span class="sub">Checking…</span>';
+  const name = teamLabel(into);
+  if (!pr.ok) {
+    const left = pr.body.left || [];
+    return `<span class="err">${esc(pr.body.error || `failed (${pr.status})`)}</span>${left.length ? `<ul>${left.slice(0, 6).map((c) => `<li>${esc(plainName(c))}: ${esc(nOf(c.threads, 'thread'))}</li>`).join('')}</ul>` : ''}`;
+  }
+  const {
+    moves = [], members = {}, rules = 0, moved = {}, kb = {},
+  } = pr.body;
+  const what = {
+    mcp_servers: ['MCP server', 'MCP servers'],
+    agent_secrets: ['secret', 'secrets'],
+    agent_repos: ['repository', 'repositories'],
+    extraction_rules: ['extraction rule', 'extraction rules'],
+    channel_requests: ['channel request', 'channel requests'],
+    member_requests: ['membership request', 'membership requests'],
+    portal_requests: ['portal lobby', 'portal lobbies'],
+    questions: ['agent question', 'agent questions'],
+    knowledge_bases: ['individual knowledge base', 'individual knowledge bases'],
+    tech_stack: ['technology', 'technologies'],
+  };
+  const along = Object.entries(moved).map(([k, n]) => `${n} ${(what[k] || [k, k])[n === 1 ? 0 : 1]}`);
+  const threadsOf = (list) => list.reduce((n, m) => n + m.from.reduce((x, f) => x + f.threads, 0), 0);
+  const names = (list) => `${list.slice(0, 6).map((m) => esc(plainName(m.channel))).join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`;
+  const here = moves.filter((m) => m.to.team === into);
+  // A channel the rules file under a third team already, whose threads have not moved yet.
+  const elsewhere = moves.filter((m) => m.to.team !== into);
+  return `<ul>
+    <li>${here.length ? `Re-files ${esc(nOf(here.length, 'channel'))} (${esc(nOf(threadsOf(here), 'thread'))}) under ${esc(name)}: ${names(here)}.` : 'No channels to re-file.'}</li>
+    ${elsewhere.length ? `<li>Re-files ${esc(nOf(elsewhere.length, 'channel'))} where the rules file ${elsewhere.length === 1 ? 'it' : 'them'} already: ${elsewhere.slice(0, 6).map((m) => `${esc(plainName(m.channel))} under ${esc(teamLabel(m.to.team))}`).join(', ')}.</li>` : ''}
+    ${rules ? `<li>Points ${esc(nOf(rules, 'rule'))} at ${esc(name)}.</li>` : ''}
+    ${members.all ? `<li>Adds ${esc(nOf(members.new, 'member'))} to ${esc(name)}${members.all > members.new ? ` (${members.all - members.new} on it already)` : ''}; managers stay managers.</li>` : ''}
+    ${along.length ? `<li>Moves ${esc(along.join(', '))} to ${esc(name)}.</li>` : ''}
+    ${kb.entries ? `<li>Copies those of its ${esc(nOf(kb.entries, 'knowledge-base entry', 'knowledge-base entries'))} that ${esc(name)} does not have.</li>` : ''}
+    <li>Keeps the name and the thread agents' settings of ${esc(name)}, and its system prompt where it has one.</li>
+  </ul>`;
+}
+
+function wireTeamMerge(v) {
+  const form = $('tMergeForm');
+  if (!form) return;
+  const from = v.team.slug;
+  const preview = { into: null, pr: null };
+  const draw = () => {
+    if (v !== state.view || !$('tMergePreview')) return;
+    $('tMergePreview').innerHTML = preview.into ? teamMergeText(v, preview.into, preview.pr) : '';
+    $('tMerge').disabled = !(preview.pr && preview.pr.ok);
+  };
+  $('tMergeInto').onchange = async () => {
+    const into = $('tMergeInto').value;
+    Object.assign(preview, { into: into || null, pr: null });
+    draw();
+    if (!into) return;
+    const pr = await call('/api/admin/team-merge', 'POST', { from, into, dryRun: true }, { parallel: true, idempotent: true });
+    if (preview.into !== into) return;
+    preview.pr = pr;
+    draw();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const { into } = preview;
+    if (!into || !preview.pr?.ok) return;
+    hold($('tMerge'), `teammerge:${from}`, async () => {
+      const ok = await confirmFirst(
+        `Merge ${v.team.name} into ${teamLabel(into)}?`,
+        `Its channels, members and setup go to ${teamLabel(into)}, and ${v.team.name} is deleted. This cannot be undone.`,
+        'Merge',
+      );
+      if (!ok) return;
+      status('', `Merging ${v.team.name} into ${teamLabel(into)}…`);
+      const res = await call('/api/admin/team-merge', 'POST', { from, into });
+      if (!res.ok) { failed('Merge', res); return; }
+      const { moves = [], kb = {} } = res.body;
+      // The lists without it, and with the counts the merge changed.
+      const [teamsNow, directory] = await Promise.all([call('/api/admin/teams'), call('/api/teams')]);
+      if (teamsNow.ok) {
+        state.teams = teamsNow.body.teams;
+        state.names = teamsNow.body.names || state.names;
+      } else {
+        state.teams = state.teams.filter((t) => t.slug !== from);
+      }
+      state.directory = directory.ok ? directory.body.teams || [] : state.directory.filter((t) => t.slug !== from);
+      const copied = kb.copied ? `, ${nOf(kb.copied, 'knowledge-base entry', 'knowledge-base entries')} copied` : '';
+      const kept = kb.kept?.length ? `, ${nOf(kb.kept.length, 'entry', 'entries')} both had left in kb-team-${from}` : '';
+      const said = `Merged ${v.team.name} into ${teamLabel(into)}: re-filing ${nOf(moves.length, 'channel')}${copied}${kept}${kb.error ? `; the knowledge base was not copied: ${kb.error}` : ''}.`;
+      if (state.tab !== 'teams' || state.sel !== from) { renderList(); return; }
+      state.sel = into;
+      state.section = 'own';
+      toUrl();
+      renderList();
+      await showTeam(into);
+      status(kb.error || kb.failed?.length ? 'warn' : 'ok', said);
+    });
+  };
 }
 
 // ---- the team wizard ----------------------------------------------------------------------
