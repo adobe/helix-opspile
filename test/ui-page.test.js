@@ -459,9 +459,11 @@ describe('inbox page', () => {
     assert.equal(state.mentions, true);
     assert.equal(kept.get('opspile.personalshow'), 'you');
     assert.deepEqual(drawn, ['render', 'url']);
-    // The same pick again changes nothing.
+    // The same pick again draws nothing, but is kept: a link may have opened it.
+    kept.set('opspile.personalshow', 'recent');
     pickShow(true);
     assert.deepEqual(drawn, ['render', 'url']);
+    assert.equal(kept.get('opspile.personalshow'), 'you');
     // A new visit, in a new tab: the pick last made.
     state.mentions = false;
     viewFiltersBack();

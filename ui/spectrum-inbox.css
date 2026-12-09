@@ -159,6 +159,9 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
   #threads .count .order { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   #threads .count .order::-webkit-scrollbar { display: none; }
   #threads .count .order button { flex: none; max-width: none; }
+  #threads .count .ctl { flex-wrap: wrap; }
+  #threads .count .lead:has(.order.show) { display: contents; }
+  #threads .count .order.show { order: -1; flex: 1 1 100%; margin: 0 0 var(--spectrum-spacing-75); }
 }
 /* The two sides share what the search box leaves equally, so it stays centred. */
 @container (min-width: 560px) {
@@ -166,6 +169,7 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
   #threads .count .lead { order: 0; flex: 1 1 0; min-width: max-content; }
   #threads .count > .find { order: 1; flex: 2 1 0; min-width: calc(var(--spectrum-spacing-100) * 30); max-width: calc(var(--spectrum-spacing-100) * 55); }
   #threads .count .sort { order: 2; flex: 1 1 0; min-width: max-content; justify-content: flex-end; }
+  #threads .count .order.show { flex: none; margin: 0 var(--spectrum-spacing-100); }
 }
 .find { display: flex; align-items: center; cursor: text;
  }
@@ -3365,9 +3369,6 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 .spectrum #threads .rows > .grp .back { font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); }
 .spectrum #threads .rows > .grp-more:hover { text-decoration: underline; }
 .spectrum #threads .rows > .grp-quiet { color: var(--spectrum-neutral-subdued-content-color-default); }
-/* The personal view's picker, For you or All recent: the view switch's segments, apart from the
-   Customers button. */
-.spectrum #threads .count .order.show { flex: none; margin: 0 var(--spectrum-spacing-100); }
 
 /* ==== The app frame ============================================================================
    Spectrum 2's app frame (ui/spectrum.css): the header and the filters, which navigate, are on

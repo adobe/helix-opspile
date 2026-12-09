@@ -12237,9 +12237,9 @@ const lastShow = () => {
 const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {}, mentions: lastShow() });
 /** The personal view's pick, For you (`you`) or All recent, made by the viewer: kept for the next visit. */
 function pickShow(you) {
+  try { localStorage.setItem(PERSONAL_SHOW_KEY, you ? 'you' : 'recent'); } catch { /* storage is off */ }
   if (you === Boolean(state.mentions)) return;
   state.mentions = you;
-  try { localStorage.setItem(PERSONAL_SHOW_KEY, you ? 'you' : 'recent'); } catch { /* storage is off */ }
   render();
   toUrl();
 }
