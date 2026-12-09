@@ -95,7 +95,9 @@ import {
   askClef, candidates, rankEmoji, resolveShortcodes,
 } from '../src/shortcodes.js';
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
-import { resolution } from '../src/resolve.js';
+import { isResolved, resolution, signalOf } from '../src/resolve.js';
+import { HAND_DAYS, HAND_MAX, signalsOf } from '../src/hand.js';
+import { IN_HAND } from '../src/experts.js';
 import { throttledRefusal } from '../src/graphretry.js';
 import { isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
@@ -288,6 +290,11 @@ if (!NO_TEAM) {
     fdb.prepare(`INSERT OR IGNORE INTO person_follows_by (person, kind, target, added_at)
       VALUES (?, 'person', ?, ?)`).run(ME, String(colleague.id), followAt);
   }
+  // A customer and a topic of her own, for the "Needs a hand" list's reasons.
+  for (const [kind, target] of [['org', 'initech'], ['area', 'seo']]) {
+    fdb.prepare(`INSERT OR IGNORE INTO person_follows_by (person, kind, target, added_at)
+      VALUES (?, ?, ?, ?)`).run(ME, kind, target, followAt);
+  }
   const area = fdb.prepare('SELECT id FROM areas WHERE enabled = 1 ORDER BY id LIMIT 1').get();
   if (area && store.teams.some((t) => t.slug === 'edge')) {
     fdb.prepare(`INSERT OR IGNORE INTO team_follows_by (team, kind, target, added_by, added_at)
@@ -472,7 +479,8 @@ const inTeam = (team) => store.teams.some((t) => t.slug === team && t.members.in
 function showsOf(e) {
   const label = store.labels.get(e.row.thread);
   return {
-    tech: label?.tech ? Object.keys(label.tech) : (e.ch.tech || []),
+    // labels.tech is JSON, as the fixtures keep it.
+    tech: label?.tech ? Object.keys(JSON.parse(label.tech)) : (e.ch.tech || []),
     areas: label?.topics || [],
   };
 }
@@ -1134,6 +1142,93 @@ function inbox(team, before = null, personal = false, only = null, limit = null)
     ...(personal && !only && !page.next ? { elsewhere: elsewhereCounts() } : {}),
     ...(personal && !only && !before ? { standing: standing() } : {}),
   };
+}
+
+// Entries Dana dismissed from "Needs a hand" (POST /api/hand/dismiss; src/hand.js): entry key to
+// when. Kept in memory: a restart brings them back.
+const handDismissed = new Map();
+
+/** The keys of the entry `g` (a group's key, or a thread's): its members', and its own. */
+const handMembers = (g) => [...new Set([g, ...[...store.threads.values()]
+  .filter((e) => e.row.logical_thread === g).map((e) => e.key)])];
+
+/** Which of Dana's follows entry `g`'s members match, as src/hand.js `matches` finds them. */
+function handMatches(g) {
+  const by = followsBy();
+  const mine = follows();
+  const out = new Map();
+  const add = (kind, target) => out.set(`${kind}:${target}`, { kind, target: String(target) });
+  for (const key of handMembers(g)) {
+    const e = store.threads.get(key);
+    const { tech, areas } = showsOf(e);
+    tech.filter((t) => mine.includes(t)).forEach((t) => add('tech', t));
+    if (by.org.includes(e.row.org)) {
+      add('org', e.row.org);
+    }
+    areas.filter((a) => by.area.includes(a)).forEach((a) => add('area', a));
+    for (const id of by.person) {
+      if (e.messages.some((m) => store.people.get(id)?.name === m.author.name)) {
+        add('person', id);
+      }
+    }
+    if (by.thread.includes(e.row.thread)) {
+      add('thread', e.row.thread);
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * GET /api/inbox?view=hand as src/hand.js answers it: Dana's personal view's entries that wait on
+ * us in what she follows, with `hand` (what matched, and how often Adobe answered). The overdue
+ * threshold is the page's.
+ */
+async function handNow(req, as) {
+  const since = Date.now() - HAND_DAYS * 24 * 60 * 60 * 1000;
+  const groupOf = (r) => r.logical_thread || r.thread;
+  const keys = new Set();
+  for (const e of store.threads.values()) {
+    const { row } = e;
+    const active = Date.parse(row.last_at || row.any_at);
+    if (!['alert', 'ignore'].includes(row.kind) && !row.imported && e.ch.source !== 'discord'
+      && followedByMe(e) && active >= since
+      && !handMembers(groupOf(row)).some((k) => handDismissed.has(k))) {
+      keys.add(groupOf(row));
+    }
+  }
+  const view = inbox(null, null, true, keys, 300);
+  const names = (await followsNow(req)).names || {};
+  const threads = [];
+  for (const t of view.threads) {
+    const group = handMembers(t.thread).map((k) => store.threads.get(k)).filter(Boolean);
+    const signals = group.flatMap((e) => e.messages
+      .flatMap((m) => reactions.get(`${e.key}|${m.id}`) || []))
+      .map((r) => ({
+        signal: signalOf(r.emoji),
+        person: r.person,
+        staff: Boolean(store.people.get(r.person)?.staff),
+        at: r.at,
+      }))
+      .filter((x) => x.signal);
+    const entry = { ...t, signals };
+    const staff = group.reduce((n, e) => n + e.messages.filter((m) => m.author.kind === 'person'
+      && m.author.staff && !m.deletedAt).length, 0);
+    const sig = signalsOf(entry, as ? as.id : ME);
+    const first = store.threads.get(t.thread);
+    if (t.waiting_on === 'us' && !t.imported && !isResolved(t.resolution?.verdict, t.label)
+      && !sig.others && (staff < IN_HAND || sig.help)
+      && (first.ch.source === 'portal' ? mayPost(first) : mayWork(first))) {
+      threads.push({
+        ...t,
+        hand: {
+          reasons: handMatches(t.thread)
+            .map((r) => ({ ...r, name: names[`${r.kind}:${r.target}`] || r.target })),
+          staff,
+        },
+      });
+    }
+  }
+  return { ...view, threads: threads.slice(0, HAND_MAX) };
 }
 
 /**
@@ -2341,6 +2436,32 @@ async function api(req, res, url) {
   if (url.pathname === '/api/people') {
     // The fake user is not in the admin team, so "View as" answers as it does for her.
     return json(res, { error: 'viewing as someone is for the admin team' }, 403);
+  }
+  if (url.pathname === '/api/inbox' && url.searchParams.get('view') === 'hand') {
+    const view = await handNow(req, as);
+    return json(res, as ? { ...view, me: { id: as.id, name: as.name, readonly: true } } : view);
+  }
+  if (url.pathname === '/api/hand/dismiss') {
+    // As src/hand.js: the entry's key, where she may work it; read-only while viewing as someone.
+    if (as) {
+      return json(res, { error: 'read-only while viewing as someone else' }, 403);
+    }
+    const body = await readJson(req);
+    const entry = store.threads.get(String(body.thread || ''));
+    if (req.method === 'POST') {
+      if (!entry || !mayWork(entry)) {
+        return json(res, { error: 'no such thread' }, 404);
+      }
+      const key = entry.row.logical_thread || entry.key;
+      handDismissed.set(key, handDismissed.get(key) || new Date().toISOString());
+      return json(res, { ok: true, thread: key });
+    }
+    if (req.method === 'DELETE') {
+      const key = entry ? entry.row.logical_thread || entry.key : String(body.thread || '');
+      handMembers(key).forEach((k) => handDismissed.delete(k));
+      return json(res, { ok: true, thread: key });
+    }
+    return json(res, { error: 'POST or DELETE' }, 405);
   }
   if (url.pathname === '/api/inbox' && url.searchParams.get('view') === 'personal') {
     // `g`: those entries only, as src/api.js has them.

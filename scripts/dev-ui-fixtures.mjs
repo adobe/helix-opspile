@@ -2103,6 +2103,70 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
   });
 
+  // "Needs a hand" (GET /api/inbox?view=hand): conversations in what Dana follows that wait on
+  // us, with different reasons: a followed product (Document Authoring), a followed customer
+  // (Initech) and a followed topic (SEO). Then the ones the list leaves out: three of Adobe's
+  // people have answered already (listed again with a colleague's 🛟), and a colleague has put
+  // 👀 on it since the customer wrote.
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [['mei', 310, 'Can someone look at why the preview of our new pages answers 404?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+    },
+  });
+  seed({
+    ch: CHANNELS.initech,
+    messages: [['jonas', 700, 'The redirect for the old /shop paths loops. Is that a known issue?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: {}, topics: [],
+    },
+  });
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [['ola', 1500, 'Search Console reports duplicate titles on our product pages. Where do we set them?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.4, resolved_p: 0.1, tech: {}, topics: ['seo'],
+    },
+  });
+  {
+    const helped = seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [
+        ['mei', 2000, 'Our sheet does not publish: the preview shows the old rows.'],
+        ['priya', 1900, 'Looking into it.'],
+        ['lena', 1800, 'The sheet needs the new header row; can you re-save it?'],
+        ['priya', 1700, 'Did the re-save work?'],
+        ['mei', 400, 'Still the same rows after the re-save. We are stuck.'],
+      ],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.8, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    threads.get(helped).reactionSeeds = [{ id: threads.get(helped).rootId, emoji: 'ring_buoy', by: 'priya' }];
+    seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [
+        ['mei', 1200, 'The language selector is gone from the docs header.'],
+        ['priya', 1100, 'Checking.'],
+        ['lena', 1000, 'It was in the old header block; we are restoring it.'],
+        ['priya', 900, 'Restored on the preview, please confirm.'],
+        ['mei', 450, 'It is there now, but the German label is missing.'],
+      ],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    const looked = seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [['mei', 500, 'Does the Document Authoring editor support our custom blocks?']],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    threads.get(looked).reactionSeeds = [{ id: threads.get(looked).rootId, emoji: 'eyes', by: 'lena' }];
+  }
+
   // A follow-up posted as a new root, folded into the thread it continues (re-threading): one
   // inbox entry, "2 posts folded into one thread". The live case, a root folded after it was
   // in the list, is `POST /__dev/rethread` (scripts/dev-ui.mjs).

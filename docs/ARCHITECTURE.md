@@ -2077,6 +2077,47 @@ card has Us, Customer, Vendor and Nobody. In a vendor's thread (see "Vendors") t
 the vendor: one that waits on someone outside Adobe waits on the vendor, whatever its label
 calls them. Admins can look at the inbox as another person, read-only.
 
+### Needs a hand
+
+`GET /api/inbox?view=hand` (`src/hand.js`) lists the entries of the viewer's personal view they
+could help with: unanswered conversations in what they follow. It answers with the personal view's
+own entries (the same shape, so the page reuses its rows), each with `hand: { reasons, staff }`.
+The server picks loose candidates; the page applies the exact overdue threshold (`WAIT_US`, with
+weekends not counting for normal and low urgency, see "Status piles"), as it has the viewer's time
+zone.
+
+An entry is a candidate when, over all its members (`COALESCE(logical_thread, thread)`):
+
+- it is in the viewer's personal inbox (`inPersonalInbox`) **and** one of their follows matches it
+  (`followedByPerson`): a channel they only posted in or sit in is not enough. `reasons` says
+  which follows matched (`tech`, `area`, `org`, `person`, `account`, `thread`, with the name
+  `GET /api/follows` gives it), by a query over the page's entry keys modelled on `followersOf`;
+- it waits on us (`waitingOn`, `us`), is not resolved (`isResolved` of the entry's `resolution`
+  verdict and label), not imported, not an alert or ignored, and not on Discord, where people
+  cannot post. A portal entry only where the viewer may post (`mayPost`); any other where they
+  may work it (`mayWork`, which their follow grants);
+- fewer than `IN_HAND` (3) counted staff messages (`staff = 1 AND counted = 1 AND deleted = 0`,
+  `STAFF_COUNTED`, as the expert finder's `inHand` counts them) across its members, unless a
+  colleague (not the viewer) put 🛟 on it: `hand.staff` is that count. The signals are read as the
+  page's `signals(t)` reads them (`signalsOf`);
+- no colleague (not the viewer) put 👀 on it since the customer last wrote (always, when Adobe
+  wrote last);
+- its last activity is within 14 days, and the viewer did not dismiss it.
+
+Newest first, at most 100 entries: v1 has no paging. Candidates are read in rounds of 100 from at
+most 300, so what the filters drop does not end the list early. Under "view as" (`as=`) the list is
+the person looked at's, read-only, as the personal view's is; dismissing is refused (403) there.
+
+**Dismissals** (`hand_dismissals`, migration 0139) are `(person, thread)` rows keyed by the entry's
+key when the person dismissed it, matched at read time against the entry's key **or any member's**
+(the expansion `inEntries` uses). So a dismissed entry stays dismissed when another thread is folded
+into it, or when it is folded into another entry; and a member split out of a dismissed group, that
+was not the dismissed key, comes back as its own entry. `POST /api/hand/dismiss` resolves the given
+key to its entry and needs `mayWork` (404 otherwise, as an unknown thread, so it tells nothing);
+`DELETE` is the undo and removes the entry's or a member's row. Both are idempotent and touch only
+the viewer's own rows. There is no TLA+ model: the rows are person-keyed, idempotent and resolved at
+read time, with no lifecycle that interleaves.
+
 ### Attention
 
 Read state answers "who has seen this"; attention ranks what that means for the person
