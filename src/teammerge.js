@@ -34,7 +34,7 @@ import { UNASSIGNED } from './rules.js';
  *   dismissed from its suggestions (`MOVED`, `UNION`);
  * - its agents' MCP servers, secrets, repositories and extraction rules, and its requests (of
  *   channels, people, portal lobbies) and the agents' questions, where `into` has none of the same
- *   (a server of the same name stays `from`'s, and goes with it);
+ *   (a server or secret of a name `into` uses is deleted with `from`, `GONE`);
  * - its knowledge base's entries `into`'s has not (src/orgmerge.js `mergeKnowledge`), and its
  *   system prompt where `into` has none. Its catalog and areas are compiled from those files
  *   into `into`'s; `from`'s rows of them go, and so does what its agents had switched on: `into`
@@ -66,7 +66,7 @@ const UNION = [
   ['member_suggestion_dismissals', 'email, why, dismissed_by, dismissed_at'],
 ];
 
-/** What `from` had of its own that goes with it: `into` keeps its own of each. */
+/** What `from` had of its own that goes with it, after MOVED: `into` keeps its own of each. */
 const GONE = [
   ['agent_teams', 'team', '1 = 1'],
   ['agent_tool_switches', 'target', "scope = 'team'"],
@@ -77,7 +77,12 @@ const GONE = [
   ['tech_moves', 'team', '1 = 1'],
   ['areas', 'team', '1 = 1'],
   ['profile_snapshots', 'slug', "kind = 'team'"],
+  // What MOVED left behind, a name `into` has already: it goes with the team, credentials and
+  // all, so that a team made later with its slug does not get them back.
   ['agent_repos', 'slug', "scope = 'team'"],
+  ['mcp_servers', 'slug', "scope = 'team'"],
+  ['agent_secrets', 'slug', "scope = 'team'"],
+  ['extraction_rules', 'team', '1 = 1'],
 ];
 
 const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);

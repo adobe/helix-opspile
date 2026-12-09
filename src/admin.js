@@ -1812,6 +1812,10 @@ async function deleteTeam(env, body) {
     env.DB.prepare('DELETE FROM agent_tool_switches WHERE scope = \'team\' AND target = ?').bind(slug),
     env.DB.prepare('DELETE FROM agent_tool_options WHERE team = ?').bind(slug),
     env.DB.prepare('DELETE FROM mcp_global_switches WHERE scope = \'team\' AND target = ?').bind(slug),
+    // And its agents' servers, secrets and extraction rules, which name it by slug alone.
+    env.DB.prepare('DELETE FROM mcp_servers WHERE scope = \'team\' AND slug = ?').bind(slug),
+    env.DB.prepare('DELETE FROM agent_secrets WHERE scope = \'team\' AND slug = ?').bind(slug),
+    env.DB.prepare('DELETE FROM extraction_rules WHERE team = ?').bind(slug),
   ]);
   const { meta } = await env.DB.prepare('DELETE FROM teams WHERE slug = ?').bind(slug).run();
   return meta.changes ? json({ ok: true }) : json({ error: 'no such team' }, 404);

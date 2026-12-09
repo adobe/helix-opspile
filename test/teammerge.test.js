@@ -159,9 +159,10 @@ describe('merging teams', () => {
     ]);
     assert.deepEqual(e.DB.rows('SELECT channel_id, team FROM channel_teams'), [{ channel_id: 'C3', team: 'platform' }]);
     assert.deepEqual(e.DB.rows("SELECT tech FROM team_follows WHERE team = 'platform' ORDER BY tech").map((x) => x.tech), ['eds', 'fastly']);
-    // A server the other has of the same name stays the merged team's; its own setup goes.
-    assert.deepEqual(e.DB.rows('SELECT slug, name FROM mcp_servers ORDER BY slug, name'), [
-      { slug: 'edge', name: 'tracker' }, { slug: 'platform', name: 'tracker' }, { slug: 'platform', name: 'wiki' },
+    // A server of a name the other has goes with the merged team; its own setup goes too.
+    assert.deepEqual(e.DB.rows('SELECT slug, name, url FROM mcp_servers ORDER BY slug, name'), [
+      { slug: 'platform', name: 'tracker', url: 'https://mcp.example/platform' },
+      { slug: 'platform', name: 'wiki', url: 'https://mcp.example/wiki' },
     ]);
     assert.deepEqual(e.DB.rows('SELECT team, enabled FROM agent_teams'), [{ team: 'platform', enabled: 0 }]);
     assert.equal(e.DB.rows("SELECT * FROM tech_stack WHERE team = 'edge'").length, 0);

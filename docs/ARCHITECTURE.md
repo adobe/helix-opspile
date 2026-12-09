@@ -904,8 +904,8 @@ merged team (a rule that names the team from the match, `$1`) or that has no `ch
 refused (409, `left`), as deleting a team with threads is. Its members join the other team,
 managers as managers (everyone, where that one is self-managed), and so do its shares by hand, the
 technologies and areas it follows, its agents' MCP servers, secrets, repositories and extraction
-rules, its requests and the agents' questions (one of the same name there stays the other's, and
-goes with the merged team). What its thread agents had switched on goes: the other team keeps its
+rules, its requests and the agents' questions (one of a name the other has already is the other's,
+and the merged team's is deleted with it, credentials and all). What its thread agents had switched on goes: the other team keeps its
 own. Its knowledge base's entries the other's has not are copied over as the person merging, and its
 `systemprompt.md` where the other has none (`mergeKnowledge`, as for orgs); its catalog and areas
 are then the other's, compiled from those files, and its own rows of them go. Its team row goes in
