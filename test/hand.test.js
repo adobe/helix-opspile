@@ -272,7 +272,7 @@ describe('needs a hand', () => {
   });
 
   it('leaves out the portal where the viewer may not post, and keeps it where they may', async () => {
-    const e = env();
+    const e = { ...env(), PORTAL: {} };
     follow(e, 1);
     const k = add(e, '1.1', { source: 'portal', channel: 'P1', team: 'ew' });
     assert.deepEqual(await keys(e), []);
@@ -280,6 +280,32 @@ describe('needs a hand', () => {
       counted, person, author_key) VALUES ('portal', 'E1', 'P1', '9.9', ?, ?, 1, 1, 1, 'portal:E1:UA')`)
       .run(k, ago(5));
     assert.deepEqual(await keys(e), [k]);
+  });
+
+  it('leaves out the portal where it is not bound, and says how a bound one is sent', async () => {
+    const e = env();
+    follow(e, 1);
+    const k = add(e, '1.1', { source: 'portal', channel: 'P1', team: 'helix' });
+    assert.deepEqual(await keys(e), []);
+    e.PORTAL = {};
+    const [t] = (await hand(e)).threads;
+    assert.equal(t.thread, k);
+    assert.equal(t.hand.send, 'portal');
+    assert.equal(t.hand.connect, undefined);
+  });
+
+  it('says to connect the account where the viewer has none for Slack', async () => {
+    const e = env();
+    follow(e, 1);
+    add(e, '1.1');
+    const [before] = (await hand(e)).threads;
+    assert.equal(before.hand.send, 'person');
+    assert.equal(before.hand.connect, true);
+    e.DB.sqlite.prepare(`INSERT INTO user_tokens (person, platform, user_id, access_token, updated_at)
+      VALUES (1, 'slack', 'UA', 'x', ?)`).run(ago(1));
+    const [after] = (await hand(e)).threads;
+    assert.equal(after.hand.send, 'person');
+    assert.equal(after.hand.connect, undefined);
   });
 
   it('reads as the person looked at, read-only, under view as', async () => {

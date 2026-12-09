@@ -1224,6 +1224,10 @@ async function handNow(req, as) {
           reasons: handMatches(t.thread)
             .map((r) => ({ ...r, name: names[`${r.kind}:${r.target}`] || r.target })),
           staff,
+          send: first.ch.source === 'portal' ? 'portal' : 'person',
+          // The made-up Dana has both accounts connected, except the other Slack org's.
+          ...(first.ch.source === 'slack' && first.ch.tenant === OTHER_SLACK_TENANT
+            ? { connect: true } : {}),
         },
       });
     }

@@ -2081,7 +2081,7 @@ calls them. Admins can look at the inbox as another person, read-only.
 
 `GET /api/inbox?view=hand` (`src/hand.js`) lists the entries of the viewer's personal view they
 could help with: unanswered conversations in what they follow. It answers with the personal view's
-own entries (the same shape, so the page reuses its rows), each with `hand: { reasons, staff }`.
+own entries (the same shape, so the page reuses its rows), each with `hand: { reasons, staff, send, connect? }`.
 The server picks loose candidates; the page applies the exact overdue threshold (`WAIT_US`, with
 weekends not counting for normal and low urgency, see "Status piles"), as it has the viewer's time
 zone.
@@ -2095,7 +2095,12 @@ An entry is a candidate when, over all its members (`COALESCE(logical_thread, th
 - it waits on us (`waitingOn`, `us`), is not resolved (`isResolved` of the entry's `resolution`
   verdict and label), not imported, not an alert or ignored, and not on Discord, where people
   cannot post. A portal entry only where the viewer may post (`mayPost`); any other where they
-  may work it (`mayWork`, which their follow grants);
+  may work it (`mayWork`, which their follow grants). "Can reply" is that authorization **and** a
+  send path (`sendPath`, `src/post.js`): Slack and Teams send as the person (`hand.send:
+  'person'`), the portal through its Worker (`'portal'`), only where bound; Discord and an
+  unbound portal have none, so are left out. For `person`, `hand.connect: true` says the viewer
+  has not connected that platform's account (`connections`, read once per request), so the page
+  can say "connect your account to reply";
 - fewer than `IN_HAND` (3) counted staff messages (`staff = 1 AND counted = 1 AND deleted = 0`,
   `STAFF_COUNTED`, as the expert finder's `inHand` counts them) across its members, unless a
   colleague (not the viewer) put 🛟 on it: `hand.staff` is that count. The signals are read as the

@@ -23,10 +23,12 @@ import { IN_HAND, STAFF_COUNTED } from './experts.js';
 import { PUBLIC_NOW, followedByPerson } from './follows.js';
 import { followState } from './following.js';
 import { json } from './http.js';
+import { connections, sendPath, slackAccounts } from './post.js';
 import {
   isResolved, mergeFacts, resolution, resolutionFacts, signalFacts,
 } from './resolve.js';
 import { inPersonalInbox, mayPost, mayWork } from './shares.js';
+import { tenantOfKey } from './slackapps.js';
 import { waitingOn } from './threads.js';
 
 /** The list reaches back this many days from the entry's last activity. */
@@ -170,11 +172,14 @@ async function mayHelp(env, me, entry) {
 
 /**
  * The entries `me` could help with, as the personal inbox shapes them (`inbox`, src/api.js, for
- * `personal` with `groups`), each with `hand: { reasons: [{ kind, target, name }], staff }`, latest
- * first: waiting on us, not resolved, and not in hand (fewer than IN_HAND counted staff
- * messages, unless a colleague asked for help with 🛟), nobody else on it (no colleague's 👀 since
- * the customer wrote), where they may work it. For `me`, which under "view as" is the person
- * looked at (read-only, as the personal inbox is); never anyone else's dismissals.
+ * `personal` with `groups`), each with `hand: { reasons: [{ kind, target, name }], staff, send,
+ * connect? }`, latest first (`send`: how the viewer would reply, `person` as themselves through
+ * their account or `portal`; `connect: true` when that account is not connected yet; entries the
+ * inbox cannot send in at all, `sendPath`, are left out): waiting on us, not resolved, and not in
+ * hand (fewer than IN_HAND counted staff messages, unless a colleague asked for help with 🛟),
+ * nobody else on it (no colleague's 👀 since the customer wrote), where they may work it. For
+ * `me`, which under "view as" is the person looked at (read-only, as the personal inbox is);
+ * never anyone else's dismissals.
  *
  * @param {Function} inbox src/api.js `inbox` (passed in: it imports this module)
  */
@@ -186,6 +191,7 @@ export async function handView(env, me, inbox, now = Date.now()) {
   const people = {};
   const cards = {};
   let names = null;
+  let linked = null;
   for (let i = 0; i < keys.length && out.length < HAND_MAX; i += CHUNK) {
     // eslint-disable-next-line no-await-in-loop
     const page = await inbox(env, me, null, { personal: true, groups: keys.slice(i, i + CHUNK) });
@@ -193,7 +199,7 @@ export async function handView(env, me, inbox, now = Date.now()) {
     Object.assign(people, page.people);
     Object.assign(cards, page.profiles);
     const pool = (page.threads || []).filter((t) => t.kind !== 'alert' && t.kind !== 'ignore'
-      && !Number(t.imported) && t.source !== 'discord'
+      && !Number(t.imported) && sendPath(env, t.source)
       && Date.parse(t.last_at || t.any_at) >= Date.parse(since));
     // eslint-disable-next-line no-await-in-loop
     const whole = pool.length ? await memberFacts(env, pool.map((t) => t.thread)) : new Map();
@@ -221,6 +227,12 @@ export async function handView(env, me, inbox, now = Date.now()) {
         names = (await followState(env, me)).names;
       }
       const called = names || {};
+      if (!linked && loose.some((t) => sendPath(env, t.source) === 'person')) {
+        // eslint-disable-next-line no-await-in-loop
+        linked = await connections(env, me.id);
+      }
+      const accounts = slackAccounts(env);
+      const have = linked;
       loose.forEach((t, j) => {
         const staff = counts.get(t.thread) || 0;
         if (!may[j] || (staff >= IN_HAND && !signalsOf(t, me.id).help)) {
@@ -233,6 +245,10 @@ export async function handView(env, me, inbox, now = Date.now()) {
               kind: r.kind, target: r.target, name: called[`${r.kind}:${r.target}`] || r.target,
             })),
             staff,
+            send: sendPath(env, t.source),
+            ...(sendPath(env, t.source) === 'person' && have
+              && !have[t.source === 'slack' ? accounts[tenantOfKey(t.thread)] || 'slack' : t.source]
+              ? { connect: true } : {}),
           },
         });
       });
