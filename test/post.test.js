@@ -17,7 +17,8 @@ import {
 import {
   channelPlace, checkState, connections, finishAuth, knownMentions, learnMembers, makeState,
   keepTeamsPost, mentionable, post,
-  postableChannels, seal, slackAccounts, slackText, splitMentions, startAuth, teamsMessage, unseal,
+  postableChannels, seal, slackAccounts, slackText, splitMentions, startAuth, TEAMS_ADMIN_URL,
+  teamsMessage, unseal,
   withTypedBots, writtenMentions,
 } from '../src/post.js';
 import { htmlToMarkdown } from '../src/html.js';
@@ -987,6 +988,25 @@ describe('connecting and posting', () => {
     const res = await quiet(() => post(e, ME, { thread: 'teams:T:G:19:c:5', text: 'x' }, inTeam));
     assert.equal(res.status, 200);
     assert.equal(await keepTeamsPost(e, { tenant: 'T' }, { id: '7' }), null);
+  });
+
+  it('links to AEM Teams Admin when Teams refuses a post from someone not in its team', async () => {
+    const e = env();
+    await finishAuth(e, ME, 'teams', new URL(`https://opspile.test/api/auth/teams/callback?code=c&state=${await makeState(e, 1, 'teams')}`));
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).includes('/replies')
+      ? Response.json({ error: { code: 'Forbidden' } }, { status: 403 })
+      : inner(url, init));
+    const send = () => post(e, ME, { thread: 'teams:T:G:19:c:5', text: 'x' }, inTeam);
+    const res = await send();
+    assert.equal(res.status, 502);
+    let out = await res.json();
+    assert.equal(out.join, TEAMS_ADMIN_URL);
+    assert.match(out.error, /^Teams: Forbidden\. You are probably not a member of this channel's Teams team/);
+    e.DB.sqlite.prepare("UPDATE channels SET group_name = 'Acme Support' WHERE channel_id = '19:c'").run();
+    out = await (await send()).json();
+    assert.match(out.error, /not a member of the Teams team "Acme Support"/);
+    assert.equal(out.connect, undefined);
   });
 
   it('starts no thread without a channel, or in one that is not a conversation', async () => {

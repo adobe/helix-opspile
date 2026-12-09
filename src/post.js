@@ -60,6 +60,9 @@ const TEAMS_SCOPE = 'offline_access https://graph.microsoft.com/ChannelMessage.S
 // Editing one's own Teams messages needs `ChannelMessage.ReadWrite`, which takes the tenant's
 // admin consent; it is asked for once TEAMS_EDITS says the tenant has given it.
 export const TEAMS_EDIT_SCOPE = 'ChannelMessage.ReadWrite';
+// AEM Teams Admin, where any Adobe person joins a customer's Teams team. Without an `@org`
+// segment: Unified Shell fills in the person's own IMS org, and any org will do.
+export const TEAMS_ADMIN_URL = 'https://experience.adobe.com/#/aem-teams-admin/';
 // Attaching files asks for more, once, when the person first wants to (`?files=1`): Slack's
 // `files:write`, and on Microsoft access to the channels' SharePoint files (images go inline
 // without it). Tokens keep what was granted; a Microsoft token is refreshed with it.
@@ -678,7 +681,7 @@ const BOTS = `FROM identities i JOIN bot_teams b ON b.source = i.source AND b.te
 
 /** The latest platform thread of an inbox entry: replies go there. */
 export async function target(env, key) {
-  const { results } = await env.DB.prepare(`SELECT t.*, c.group_id FROM threads t
+  const { results } = await env.DB.prepare(`SELECT t.*, c.group_id, c.group_name FROM threads t
     LEFT JOIN channels c ON c.source = t.source AND c.tenant = t.tenant AND c.channel_id = t.channel_id
     WHERE t.thread = ? OR t.logical_thread = ? ORDER BY t.any_at DESC LIMIT 1`).bind(key, key).all();
   return results && results[0];
@@ -711,7 +714,8 @@ export async function channelPlace(env, ref) {
   if (!id.length) {
     return null;
   }
-  return env.DB.prepare(`SELECT t.source, t.tenant, t.channel_id, t.team, c.group_id FROM threads t
+  return env.DB.prepare(`SELECT t.source, t.tenant, t.channel_id, t.team, c.group_id, c.group_name
+    FROM threads t
     LEFT JOIN channels c ON c.source = t.source AND c.tenant = t.tenant AND c.channel_id = t.channel_id
     WHERE t.channel_id = ? AND t.source = ? AND t.tenant = ? AND t.kind = 'channel'
     ORDER BY t.any_at DESC LIMIT 1`).bind(id.join(':'), source, tenant).first();
@@ -1223,7 +1227,9 @@ export async function keepTeamsPost(env, t, message) {
  * them and it goes again, once: `joined` in the answer (`joinedWorkspace` when they were added
  * to the channel's workspace too). On Teams, `outside` names the people mentioned who are not
  * in its Teams team (`mentionedOutside`), with their mail address where known, for an
- * `@admin-bot add`: the mention does not reach them.
+ * `@admin-bot add`: the mention does not reach them. When Graph refuses a Teams post (403), the
+ * person is most likely not in its Teams team: `join` in the answer is AEM Teams Admin
+ * (`TEAMS_ADMIN_URL`), where they add themselves before they send again.
  * Emoji `:names:` go as the platform knows them (src/shortcodes.js); `text` in the answer is
  * the reply as sent. Files go with the text, in the same message. The reply then
  * arrives like any other message, through the platform's events; on Teams it is also kept as
@@ -1424,6 +1430,15 @@ export async function post(env, me, request, inTeam, files = [], {
     return refusal('post', throttled);
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403) {
+    // Graph lets only the team's members post in its channels: Adobe people join the customer
+    // Teams teams themselves, in AEM Teams Admin.
+    const team = t.group_name ? `the Teams team "${t.group_name}"` : 'this channel\'s Teams team';
+    return json({
+      error: `Teams: ${(data.error && data.error.code) || res.status}. You are probably not a member of ${team}: join it in AEM Teams Admin, then send again`,
+      join: TEAMS_ADMIN_URL,
+    }, 502);
+  }
   if (!res.ok) {
     return json({
       error: `Teams: ${(data.error && data.error.code) || res.status}`,

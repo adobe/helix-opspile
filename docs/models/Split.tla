@@ -79,7 +79,7 @@
      src/rethread.js splittable 1f16222f
      src/rethread.js rethread 5c26029e
      src/rethread.js sweepRethreads 96757eca
-     src/post.js target c2bf5092
+     src/post.js target 4f38834a
      src/post.js routeReply 54ea9eef
 *)
 EXTENDS Naturals

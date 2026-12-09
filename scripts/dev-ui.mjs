@@ -41,6 +41,9 @@
  * `/api/post`) answer as the Worker does once Microsoft Teams still throttles after its retries
  * (429, `Retry-After` of `after` s, 8 by default, `throttled`; src/graphretry.js); `&status=503`
  * as when Teams is unavailable.
+ * `POST /__dev/notmember?n=<count>` has the next `count` (1 by default) `POST /api/post` answer
+ * as the Worker does when Teams refuses the post (403) because the person is not in its Teams
+ * team: the reply says so, with a link to join it in AEM Teams Admin (`join`).
  *
  * For scripts/perf-ui.mjs, `POST /__dev/simulate?thread=<key>` posts a message into a thread
  * (a random one without `thread`) and sends the live update, as the simulation does; with
@@ -97,6 +100,7 @@ import {
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
 import { resolution } from '../src/resolve.js';
 import { throttledRefusal } from '../src/graphretry.js';
+import { TEAMS_ADMIN_URL } from '../src/post.js';
 import { isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
 import { vocab } from '../src/label.js';
@@ -3584,6 +3588,8 @@ let busyThread = null;
 let busyPath = '/api/thread';
 // Throttled (POST /__dev/throttle): the next writes to a path answer as Microsoft's "not now".
 let throttle = { n: 0 };
+// Not a member (POST /__dev/notmember): the next posts answer as Teams' 403.
+let notMember = 0;
 const SIGNIN_HOST = `127.0.0.1:${PORT}`;
 const SIGNIN_PAGE = (back) => `<!doctype html><meta charset="utf-8"><title>Sign in</title>
 <body style="font:15px system-ui;display:grid;place-items:center;height:90vh">
@@ -3636,6 +3642,20 @@ const server = createServer(async (req, res) => {
       }));
       res.writeHead(r.status, { 'content-type': 'application/json', 'retry-after': String(r.throttled.retryAfter) })
         .end(JSON.stringify({ error: r.error, throttled: r.throttled }));
+      return;
+    }
+    if (url.pathname === '/__dev/notmember' && req.method === 'POST') {
+      notMember = Number(url.searchParams.get('n')) || 1;
+      res.writeHead(204).end();
+      return;
+    }
+    if (notMember > 0 && url.pathname === '/api/post' && req.method === 'POST') {
+      notMember -= 1;
+      console.log(`[dev] notmember: /api/post answers 502 (${notMember} more)`);
+      res.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
+        error: 'Teams: Forbidden. You are probably not a member of the Teams team "Acme Support": join it in AEM Teams Admin, then send again',
+        join: TEAMS_ADMIN_URL,
+      }));
       return;
     }
     if (url.pathname === '/__dev/access-login') {

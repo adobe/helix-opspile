@@ -2696,6 +2696,16 @@ and all, with the mrkdwn as its `text` (`slackBlocks` in `src/post.js`); where S
 block (`invalid_blocks`, `block_mismatch`), it goes once more as the text alone. A reply with
 files goes in mrkdwn still: `files.completeUploadExternal` takes its comment in mrkdwn.
 
+**Not in the Teams team.** Microsoft posts a reply only from a member of the channel's Teams
+team, and the inbox's staff often are not one in a customer's tenant. Graph then refuses it with
+`403`: the answer (`502`) says the person is probably not in that team, by its name when D1 has
+it (`channels.group_name`), and carries `join`, the address of AEM Teams Admin
+(`TEAMS_ADMIN_URL` in `src/post.js`, `https://experience.adobe.com/#/aem-teams-admin/`, without an
+`@org`: Unified Shell adds the person's current IMS org, and any Adobe employee may use it). The
+inbox shows it as a link beside the unsent reply or the new thread's error, opening in a new
+tab; once joined there, Retry sends it. The inbox cannot join for the person: its Microsoft app
+reads Teams only.
+
 **Who may reply.** Whoever may work the thread (`mayWork` in `src/shares.js`; `can_work` on
 `GET /api/thread`, which shows the reply box): the members of its teams, anyone whose personal
 view has its channel (they posted or were mentioned there), anyone who follows what it shows

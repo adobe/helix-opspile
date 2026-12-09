@@ -8245,7 +8245,7 @@ function sendState(p, now = Date.now()) {
     // Microsoft's "not now": Retry waits for when it said, counting down (`tickRetries`).
     const wait = p.retryAt > now ? Math.ceil((p.retryAt - now) / 1000) : 0;
     const why = p.throttled ? THROTTLED_WHY[p.throttled] || THROTTLED_WHY[429] : esc(p.error);
-    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>
+    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>${joinLink(p.join)}
       ${gone ? '' : `<button data-retry="${esc(p.id)}"${wait ? ` data-retry-at="${p.retryAt}" disabled` : ''}>${wait ? `Retry in ${waitSaying(wait)}` : 'Retry'}</button>`}<button data-unsend="${esc(p.id)}">Discard</button></div>`;
   }
   if (p.postedId && sendLate(p, now)) {
@@ -8256,6 +8256,12 @@ function sendState(p, now = Date.now()) {
   if (p.status !== 'sending' && p.status !== 'sent') return undoLine(p.thread, p.postedId);
   return `<div class="sendbar" data-send="${esc(p.id)}" role="progressbar" aria-label="Sending" aria-valuemin="0" aria-valuemax="100"><i></i></div>`;
 }
+
+/**
+ * Where to join the Teams team a post was refused in (`join` of POST /api/post: AEM Teams
+ * Admin), in a new tab, so the reply waits here to be sent again.
+ */
+const joinLink = (url) => (url ? `<a class="join" href="${esc(url)}" target="_blank" rel="noopener">Join in AEM Teams Admin ↗</a>` : '');
 
 /** Why a reply Microsoft throttled did not go, by its status (src/graphretry.js). */
 const THROTTLED_WHY = {
@@ -8402,6 +8408,7 @@ async function deliver(p) {
     // The Worker says the first try did not finish: only the person can decide to send it again.
     p.asked = Boolean(data.unknown);
     p.error = data.error || (res?.status ? `could not send (${res.status})` : 'could not reach the inbox');
+    p.join = data.join || null;
     if (data.throttled) {
       p.throttled = data.throttled.status;
       p.retryAt = Date.now() + Math.max(1, Number(data.throttled.retryAfter) || 1) * 1000;
@@ -9130,9 +9137,11 @@ function composeHead({ channel }) {
   return `<div class="ph newthread">${close}<h2>New thread ${shut}</h2>${where}</div>`;
 }
 
-function composeFeed({ channel, error, unsure, lost }) {
+function composeFeed({
+  channel, error, unsure, lost, join,
+}) {
   const said = channel ? `Your message starts a new thread in ${esc(channel.name)}, posted as you.` : 'Pick a channel above to post.';
-  return `<div class="scroller"><div class="feed">${error ? `<div class="compose-error" role="alert">${unsure ? 'May have been posted' : (lost ? 'Not sure it was posted' : 'Not posted')}: ${esc(error)}</div>` : ''}<div class="empty">${said}</div></div></div>`;
+  return `<div class="scroller"><div class="feed">${error ? `<div class="compose-error" role="alert">${unsure ? 'May have been posted' : (lost ? 'Not sure it was posted' : 'Not posted')}: ${esc(error)} ${joinLink(join)}</div>` : ''}<div class="empty">${said}</div></div></div>`;
 }
 
 function composeBox({ channel, posting, unsure }) {
@@ -9457,6 +9466,7 @@ async function postNew() {
   closeMentions();
   c.posting = true;
   c.error = null;
+  c.join = null;
   const { channel } = c;
   const mentions = mentionsIn(NEW, text);
   const picked = mention.picked.get(NEW);
@@ -9495,6 +9505,7 @@ async function postNew() {
     // The answer was lost: posting again is a safe retry, but that it did not go out is not known.
     c.lost = sendOutcome(res) === 'unknown';
     c.error = data.error || (res.status ? `could not post (${res.status})` : 'could not reach the inbox');
+    c.join = data.join || null;
     if (data.connect) state.me.connected = { ...state.me.connected, [data.connect]: false };
     const again = data.files && (data.reconnect || data.connect);
     if (again) toast(c.error, { label: 'Connect again', href: authStart(again, true) });
