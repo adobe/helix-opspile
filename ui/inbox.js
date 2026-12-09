@@ -3821,7 +3821,7 @@ function message(m, prev, fresh, followed = false, dated = false) {
     <div class="col"><div class="head"><div class="who">${who}</div>${quick}</div>
       ${bubble}
       ${rx ? `<div class="rx">${rx}</div>` : ''}
-      ${notes ? `<div class="meta"${m.editedAt ? ` title="Edited ${esc(new Date(m.editedAt).toLocaleString())}"` : ''}>${notes}</div>` : ''}${m.pending ? sendState(m) : undoLine(!m.deletedAt && m.id)}
+      ${notes ? `<div class="meta"${m.editedAt ? ` title="Edited ${esc(new Date(m.editedAt).toLocaleString())}"` : ''}>${notes}</div>` : ''}${m.pending ? sendState(m) : undoLine(m.thread, !m.deletedAt && m.id)}
     </div></div>`;
 }
 
@@ -8016,7 +8016,7 @@ function sendState(p, now = Date.now()) {
     return `<div class="unsent late" role="status"><span class="why">Sent. Waiting for ${esc(PLATFORM[p.source] || 'the platform')}</span>
       <button data-unsend="${esc(p.id)}">Hide</button></div>`;
   }
-  if (p.status !== 'sending' && p.status !== 'sent') return undoLine(p.postedId);
+  if (p.status !== 'sending' && p.status !== 'sent') return undoLine(p.thread, p.postedId);
   return `<div class="sendbar" data-send="${esc(p.id)}" role="progressbar" aria-label="Sending" aria-valuemin="0" aria-valuemax="100"><i></i></div>`;
 }
 
@@ -8310,8 +8310,10 @@ const DELETE_TRIES = 3;
 const DELETE_AGAIN_MS = 1500;
 // The replies whose Undo is being asked here, by id: once each, also when a reload resumed one.
 const takingBack = new Set();
-// The replies just sent whose Undo is under their bubble, by the id the platform gave them: the
-// reply, and until when. Its message has it too once it is back in place of the bubble.
+// The replies just sent whose Undo is under their bubble, by the reply's own id (`pending-…`): the
+// reply, and until when. Its message has it too once it is back in place of the bubble; a message
+// is the reply's only in the reply's thread, with the id the platform gave it (another thread's,
+// a channel's of another workspace, may have the same id).
 const undoOffers = new Map();
 
 /**
@@ -8320,34 +8322,43 @@ const undoOffers = new Map();
  */
 function offerUndo(p) {
   if (!unsendable(p)) return false;
-  const id = String(p.postedId);
   const until = Date.now() + UNDO_MS;
-  undoOffers.set(id, { p, until });
+  undoOffers.set(p.id, { p, until });
   setTimeout(() => {
-    if (undoOffers.get(id)?.until !== until) return;
-    undoOffers.delete(id);
+    if (undoOffers.get(p.id)?.until !== until) return;
+    undoOffers.delete(p.id);
     showSending(p.thread);
   }, UNDO_MS);
   return true;
 }
 
-/** The line under message (or reply being sent) `id` while its Undo is offered, or ''. */
-function undoLine(id) {
-  const o = id && undoOffers.get(String(id));
-  if (!o || o.until <= Date.now() || o.p.undoing) return '';
+/** The offer of Undo for message `id` of thread `thread` (or a reply being sent there), or null. */
+function undoOfferFor(thread, id) {
+  if (!thread || !id) return null;
+  const now = Date.now();
+  for (const o of undoOffers.values()) {
+    if (o.p.thread === thread && String(o.p.postedId) === String(id) && o.until > now && !o.p.undoing) return o;
+  }
+  return null;
+}
+
+/** The line under message `id` of `thread` (or a reply being sent) while its Undo is offered, or ''. */
+function undoLine(thread, id) {
+  const o = undoOfferFor(thread, id);
+  if (!o) return '';
   return `<div class="unsent sent" role="status"><span class="why">${o.p.app ? 'Sent as the bot' : 'Sent'}</span>
-      <button data-undo-send="${esc(String(id))}" title="Delete it, and put its text back in the reply box">Undo</button></div>`;
+      <button data-undo-send="${esc(o.p.id)}" title="Delete it, and put its text back in the reply box">Undo</button></div>`;
 }
 
 /** Takes reply `p` back from its Undo, under its bubble or in a toast: once, the line gone. */
 function undoSend(p) {
-  undoOffers.delete(String(p.postedId));
+  undoOffers.delete(p.id);
   takeBack(p);
 }
 
-/** The Undo under message `id` pressed, while it is offered. */
+/** The Undo of reply `id` (its own, `pending-…`) pressed, while it is offered. */
 function undoOffered(id) {
-  const o = undoOffers.get(String(id));
+  const o = undoOffers.get(id);
   if (!o) return;
   undoSend(o.p);
   showSending(o.p.thread);

@@ -276,17 +276,20 @@ describe('Undo under a reply just sent', () => {
     const sent = await code.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
     assert.equal(sent.undo, undefined);
     assert.deepEqual(toasts, []);
-    assert.match(code.undoLine('1.9'), /Sent as the bot<\/span>[\s\S]*data-undo-send="1\.9"[^>]*>Undo</);
-    assert.equal(code.undoLine('1.8'), '');
+    const [p] = state.sending;
+    assert.match(code.undoLine(THREAD, '1.9'), new RegExp(`Sent as the bot</span>[\\s\\S]*data-undo-send="${p.id}"[^>]*>Undo<`));
+    assert.equal(code.undoLine(THREAD, '1.8'), '');
+    // The same id in another thread (another channel's message) is not this reply.
+    assert.equal(code.undoLine('slack:E1:C2:1.1', '1.9'), '');
 
     // Pressed: it is taken back, and offered no more.
-    code.undoOffered('1.9');
-    code.undoOffered('1.9');
+    code.undoOffered(p.id);
+    code.undoOffered(p.id);
     await new Promise((done) => {
       setImmediate(done);
     });
     assert.deepEqual(taken, [{ thread: THREAD, id: '1.9' }]);
-    assert.equal(code.undoLine('1.9'), '');
+    assert.equal(code.undoLine(THREAD, '1.9'), '');
   });
 
   it('takes Undo away once the time is up', async () => {
@@ -296,11 +299,11 @@ describe('Undo under a reply just sent', () => {
       setTimeout: (fn, ms) => later.push({ fn, ms }),
     });
     await code.sendAsApp(THREAD, 'On it.', null, { mentions: [] });
-    assert.notEqual(code.undoLine('1.9'), '');
+    assert.notEqual(code.undoLine(THREAD, '1.9'), '');
     const up = later.find((t) => t.ms === 10000);
     assert.ok(up);
     up.fn();
-    assert.equal(code.undoLine('1.9'), '');
+    assert.equal(code.undoLine(THREAD, '1.9'), '');
   });
 });
 
