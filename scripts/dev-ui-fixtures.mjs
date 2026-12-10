@@ -267,6 +267,37 @@ const SYSTEM = {
   kind: 'system', name: 'Microsoft Teams', org: null, staff: false,
 };
 
+/**
+ * The cases of the page that connects an agent (src/oauth.js, `consentResponse`), by name, for
+ * `GET /__dev/consent` of scripts/dev-ui.mjs: an agent on a site, one on your own computer, and
+ * one whose name and address are long enough to wrap. Made-up clients and addresses only.
+ */
+export function consentCases() {
+  const consent = (name, redirect) => ({
+    client: { id: 'preview-client', name },
+    redirect,
+    params: {
+      client_id: 'preview-client',
+      redirect_uri: redirect,
+      response_type: 'code',
+      code_challenge: 'preview-challenge',
+      code_challenge_method: 'S256',
+      state: 'preview-state',
+      scope: 'opspile',
+      resource: '',
+    },
+    nonce: 'preview-nonce',
+  });
+  return {
+    remote: consent('Example Agent', 'https://agent.example.com/oauth/callback'),
+    local: consent('Example Desktop Agent', 'http://127.0.0.1:33418/callback'),
+    long: consent(
+      'Example Agent Platform for Enterprise Support Workflows',
+      'https://a-rather-long-tenant-name.agents.region-one.example.com/oauth/callback',
+    ),
+  };
+}
+
 /** The thread agent, which saves shared drafts as this person (src/agent/tools.js). */
 export const AGENT = { id: 900, name: 'opspile agent' };
 

@@ -66,6 +66,9 @@ import spectrumCogsCss from '../ui/spectrum-cogs.css' with { type: 'text' };
 import spectrumExperimentsCss from '../ui/spectrum-experiments.css' with { type: 'text' };
 import spectrumTopicsCss from '../ui/spectrum-topics.css' with { type: 'text' };
 import spectrumPortalAdminCss from '../ui/spectrum-portaladmin.css' with { type: 'text' };
+// The look of the page that connects an agent (src/oauth.js), which is not a page of ui/.
+import spectrumConsentCss from '../ui/spectrum-consent.css' with { type: 'text' };
+import { consentHead } from './oauth.js';
 import { inboxPage, page } from './page.js';
 
 /** ui/*.js and ui/*.css by file name, as src/page.js takes them. */
@@ -121,3 +124,12 @@ export const EXPERIMENTS_PAGE = page(experimentsHtml, SCRIPTS);
 export const TOPICS_PAGE = page(topicsHtml, SCRIPTS);
 /** The Portal page, the admin team's (ui/portaladmin.js), at /inbox/portal. */
 export const PORTAL_ADMIN_PAGE = page(portalAdminHtml, SCRIPTS);
+/**
+ * The head of the page that connects an agent (src/oauth.js, `consentPage`), its stylesheets
+ * inlined: Spectrum 2's, as every page has them, and its own.
+ */
+export const CONSENT_HEAD = consentHead({
+  'spectrum-fonts.css': spectrumFontsCss,
+  'spectrum.css': spectrumCss,
+  'spectrum-consent.css': spectrumConsentCss,
+});

@@ -20,9 +20,10 @@ import {
 } from '../src/agent/mcpoauth.js';
 import { api, personById } from '../src/api.js';
 import { mcp } from '../src/mcp.js';
-import { oauth } from '../src/oauth.js';
+import { consentHead, oauth } from '../src/oauth.js';
 import { d1, overloadOnce } from './d1.js';
 import { quiet } from './fakes.js';
+import { SCRIPTS } from './ui.js';
 
 // The MCP server here is opspile's own `/mcp`, with its own OAuth: opspile connecting to itself.
 // Made-up origin, people, teams and orgs only.
@@ -68,7 +69,7 @@ async function worker(input, init) {
     return mcp(request, current);
   }
   const who = async () => personById(current, consenting);
-  const res = await oauth(request, current, url, { who });
+  const res = await oauth(request, current, url, { who, head: consentHead(SCRIPTS) });
   if (changeMetadata && res && url.pathname === '/.well-known/oauth-authorization-server') {
     const { registration_endpoint: _, ...metadata } = await res.json();
     return Response.json(changeMetadata(metadata));
