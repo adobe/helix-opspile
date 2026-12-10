@@ -892,26 +892,31 @@ function dropCard(d, label) {
   const plans = (u) => (u.named ? `${num(u.named)} plan${u.named === 1 ? '' : 's'} name it${u.open ? `, ${num(u.open)} not ended: they keep their copy` : ''}` : 'no plan names it');
   const leans = (u) => (u.primary ? `the primary metric of ${num(u.primary)} plan${u.primary === 1 ? '' : 's'}` : `named by ${num(u.named)} plan${u.named === 1 ? '' : 's'}`);
   const items = list.map(([id, v]) => {
-    const keep = v.keep && v.with.find((w) => w.id === v.keep);
+    // Its own link into the group it measures the same as (`via`), and the one the group keeps.
+    const via = v.via && v.with.find((w) => w.id === v.via);
     const k = v.keep && r[v.keep];
+    const through = v.via && v.via !== v.keep ? `, which measures what ${esc(label(v.keep))} does` : '';
     let why = '';
     if (v.status === 'duplicate') {
-      why = `is ${esc(label(v.keep))} by definition: the same ratio of the same counts. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}.`;
+      why = `is ${esc(label(v.via))} by definition: the same ratio of the same counts${through}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}.`;
     } else if (v.status === 'redundant') {
-      why = `measures what ${esc(label(v.keep))} does: what an experiment estimates of the two moves together, ρ ${rhoText(keep.rho)} (at least ${rhoText(keep.least)}), over ${esc(sourceText(keep))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${plusMinus(k.mde.median)} where this finds ${plusMinus(v.mde.median)}` : ''}.`;
+      why = `measures what ${esc(label(v.via))} does${through}: what an experiment estimates of the two moves together, ρ ${rhoText(via.rho)} (at least ${rhoText(via.least)}), over ${esc(sourceText(via))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${plusMinus(k.mde.median)} where this finds ${plusMinus(v.mde.median)}` : ''}.`;
     } else if (v.status === 'noisy') {
-      why = `finds no change smaller than ${plusMinus(v.mde.median)} in the median experiment (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than any plan naming it means to find. Count it over more, or keep it as context only.`;
+      const lean = v.uses.primary ? ` It is the primary metric of ${num(v.uses.primary)} plan${v.uses.primary === 1 ? '' : 's'}: their windows are too short for what they mean to find, or their units too few.` : ' Count it over more, or keep it as context only.';
+      why = `finds no change smaller than ${plusMinus(v.mde.median)} in the median experiment (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than the plans naming it mean to find.${lean}`;
     } else {
       why = `is named by no plan${Number.isFinite(v.mde.median) ? `, though it would find ${plusMinus(v.mde.median)}: a candidate for the next plan, or for retiring` : ''}.`;
     }
-    const button = state.confirm === `retire:${id}`
+    // A primary metric too noisy for its plans wants longer windows, not retiring.
+    let button = state.confirm === `retire:${id}`
       ? `<button type="button" class="danger" data-retire="${esc(id)}">Retire ${esc(label(id))}</button> <button type="button" data-ask="">Cancel</button>`
       : `<button type="button" class="link" data-ask="retire:${esc(id)}">Retire</button>`;
+    if (v.status === 'noisy' && v.uses.primary) button = '';
     return `<li class="drop"><div>${badge(REVIEW[v.status][0], REVIEW[v.status][1])} <b>${esc(label(id))}</b> ${why} <span class="sub">${esc(plans(v.uses))}.</span></div><div class="act">${button}</div></li>`;
   }).join('');
   return `<div class="card"><h2>What to drop <span class="sub">a metric that says what another does, or nothing, only lengthens the scorecards</span></h2>
     <ul class="plain drops">${items}</ul>
-    <p class="hint">Redundant: the two metrics' estimated changes correlate at |ρ| ${rhoText(d.thresholds.redundant)} or more at the near end of the 95% interval, per unit (the comparison with the past) where both are counted per unit, else per day. Too noisy: the smallest change it could find is over what the plans naming it mean to find (${plusMinus(d.thresholds.noisy)} where none says). A retired metric stays in the plans that named it; new plans are not offered it.</p></div>`;
+    <p class="hint">Redundant: the two metrics' estimated changes correlate at |ρ| ${rhoText(d.thresholds.redundant)} or more at the near end of the 95% interval, per unit (the comparison with the past) where both are counted per unit, else per day. Too noisy: the smallest change it could find is over the largest of what the plans naming it mean to find (${plusMinus(d.thresholds.noisy)} where none says). Of metrics that measure the same, through one another too, one is kept. A retired metric stays in the plans that named it; new plans are not offered it.</p></div>`;
 }
 
 /** How the metrics move together: a matrix of every pair's correlation, the strong ones shaded. */

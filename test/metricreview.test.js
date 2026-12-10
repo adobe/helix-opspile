@@ -148,6 +148,51 @@ describe('which metrics are worth keeping', () => {
     assert.ok(!pairs.some((p) => p.a === 'old' || p.b === 'old'));
   });
 
+  it('holds a metric to the smallest effects its plans mean to find, ±50% only where none says', () => {
+    const cost = metric('cost', 'bedrock_usd', 'replies');
+    // Finds ±30% (a standard error that 80% power and 95% turn into it).
+    const se = Math.log(1.3) / 2.801585;
+    const half = Math.exp(1.959964 * se) - 1;
+    const counts = { one: { cost: { change: 0, lo: Math.exp(-1.959964 * se) - 1, hi: half } } };
+    const of = (plans) => reviewMetrics({ metrics: { cost }, counts, plans }).metrics.cost;
+    // A plan that means to find ±20%: too noisy for it, though under ±50%.
+    const strict = of([{ primary: 'cost', mde: 0.2, status: 'running' }]);
+    assert.ok(Math.abs(strict.mde.median - 0.3) < 1e-9, `mde ${strict.mde.median}`);
+    assert.equal(strict.status, 'noisy');
+    // The largest of its plans': one that means ±40% is content.
+    assert.equal(of([{ primary: 'cost', mde: 0.2 }, { primary: 'cost', mde: 0.4 }]).status, 'useful');
+    // None says: ±50%.
+    assert.equal(of([{ primary: 'cost' }]).status, 'useful');
+    // A guardrail is held to its margin, not to the plan's smallest effect.
+    const guard = (margin) => of([{ primary: 'other', mde: 0.1, guardrails: [{ metric: 'cost', margin }] }]);
+    assert.equal(guard(0.25).status, 'noisy');
+    assert.equal(guard(0.35).status, 'useful');
+  });
+
+  it('keeps one of every group that measures the same, through one another too', () => {
+    // A measures what B does, B what C does, A and C less: one kept for all three.
+    const a = metric('a_cost', 'bedrock_usd', 'replies');
+    const b = metric('b_cost', 'bedrock_usd', 'drafts_accepted');
+    const c = metric('c_cost', 'bedrock_usd', 'turns');
+    const rho = { 'a_cost|b_cost': 0.97, 'b_cost|c_cost': 0.97, 'a_cost|c_cost': 0.8 };
+    // The pairs' correlations given, as `reviewMetrics` would read them from the units.
+    const { metrics: r } = reviewMetrics({
+      metrics: { a_cost: a, b_cost: b, c_cost: c },
+      plans: [{ primary: 'c_cost', secondary: ['a_cost', 'b_cost'], status: 'running' }],
+      pairOf: (p, q) => ({
+        rho: rho[`${p}|${q}`], n: 2000, of: 1, source: 'units',
+      }),
+    });
+    assert.equal(r.c_cost.status, 'useful');
+    assert.equal(r.c_cost.keep, null);
+    assert.equal(r.b_cost.keep, 'c_cost');
+    assert.equal(r.b_cost.via, 'c_cost');
+    // A is kept for nothing, dropped for C, through B.
+    assert.equal(r.a_cost.status, 'redundant');
+    assert.equal(r.a_cost.keep, 'c_cost');
+    assert.equal(r.a_cost.via, 'b_cost');
+  });
+
   it('judges a metric by its counts where its units are not counted, and says when nothing did', () => {
     const acceptance = metric('acceptance', 'drafts_accepted', 'drafts_decided', {
       type: 'proportion', better: 'higher',

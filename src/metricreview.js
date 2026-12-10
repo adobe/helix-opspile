@@ -29,11 +29,12 @@
  *   over every running or ended experiment's days. Both are pooled over the experiments by
  *   Fisher's z, each weighted by its points less three. Two metrics whose |ρ| is at least REDUNDANT
  *   at the near end of its 95% interval (`leastOf`) measure the same, at least OVERLAPS they
- *   largely overlap; the one to keep is the one the plans lean on (primary first, then named),
- *   then the more sensitive, then the older.
+ *   largely overlap; of every group that measures the same (A as B, B as C), one is kept, the one
+ *   the plans lean on (primary first, then named), then the more sensitive, then the older.
  * - **Too noisy** (`noisy`): the smallest change it could find (`mdeOf`: 80% power, 95% both
  *   sided, the units' or the counts' standard error) in the median experiment is above the
- *   largest smallest effect worth finding of the plans that name it (NOISY where none says one).
+ *   largest of what the plans that name it mean to find with it (a guardrail's margin, else the
+ *   plan's smallest effect worth finding; NOISY where none says one).
  * - **Unused**: no plan names it. **Unknown**: nothing has measured it yet.
  *
  * Retired metrics (a version with `retired`, src/experimentplans.js `saveMetric`) are kept for the
@@ -221,14 +222,16 @@ export function pooled(rs) {
  * from the counts (`counts`: `{ [experiment]: { [metric]: change } }`, for the metrics the units do
  * not have), and the plans (`plans`: the latest of each, with `status` and `mde`). Per metric:
  * `status` (`duplicate`, `redundant`, `noisy`, `unused`, `unknown`, `useful`, `retired`), `keep`
- * (the one to keep in its place), `with` (the others it overlaps, `{ id, rho, least, n, of,
+ * (the one to keep in its place: one for every group that measures the same, through one another
+ * too), `via` (its own closest link into that group: the one kept, or one that measures what it
+ * does), `with` (the others it overlaps, `{ id, rho, least, n, of,
  * source, same }`, `least` at least OVERLAPS, the most first), `mde` (`{ median, by:
  * { [experiment]: mde }, source }`), `uses` (`{ primary, named, open }`: plans naming it as
  * primary, at all, and those not ended). And the `pairs`, every pair's correlation where there
- * is one, for the matrix.
+ * is one, for the matrix. `pairOf(a, b)`, where given, is a pair's correlation instead (a test's).
  */
 export function reviewMetrics({
-  metrics, units = {}, pos, days = {}, counts = {}, plans = [],
+  metrics, units = {}, pos, days = {}, counts = {}, plans = [], pairOf = null,
 }) {
   const list = Object.values(metrics).sort((a, b) => a.id.localeCompare(b.id));
   const live = list.filter((m) => !m.retired);
@@ -273,9 +276,9 @@ export function reviewMetrics({
   // Every pair's correlation: per unit where both are counted per unit, else per day.
   const pairs = [];
   live.forEach((a, i) => live.slice(i + 1).forEach((b) => {
-    let r = null;
-    let source = null;
-    if (isPast(a) && isPast(b)) {
+    let r = pairOf ? pairOf(a.id, b.id) : null;
+    let source = r?.source || null;
+    if (!r && isPast(a) && isPast(b)) {
       r = pooled(Object.values(units).map((u) => unitCorrelation(a, b, u.arms, pos)));
       source = 'units';
     }
@@ -300,36 +303,63 @@ export function reviewMetrics({
     return String(a.at || '') <= String(b.at || '');
   };
   const byId = Object.fromEntries(list.map((m) => [m.id, m]));
+  const linksOf = (id) => pairs.filter((p) => p.a === id || p.b === id).map((p) => ({
+    id: p.a === id ? p.b : p.a,
+    rho: p.rho ?? null,
+    n: p.n ?? 0,
+    of: p.of ?? 0,
+    source: p.source || null,
+    same: p.same,
+    least: leastOf(p.rho, p.n),
+  }));
+  // By what the data say at least: a few days of one experiment that happen to move together
+  // are no reason to drop either.
+  const links = Object.fromEntries(live.map((m) => [m.id, linksOf(m.id)
+    .filter((p) => p.same || p.least >= OVERLAPS)
+    .sort((p, q) => Number(q.same) - Number(p.same) || q.least - p.least)]));
+  const measuresSame = (p) => p.same || p.least >= REDUNDANT;
+  // The groups of metrics that measure the same (through one another too), each with the one to
+  // keep: so that no metric is kept for one and dropped for another.
+  const keeper = {};
+  for (const m of live) {
+    if (!(m.id in keeper)) {
+      const group = [m.id];
+      for (let i = 0; i < group.length; i += 1) {
+        for (const p of links[group[i]].filter(measuresSame)) {
+          if (!group.includes(p.id)) {
+            group.push(p.id);
+          }
+        }
+      }
+      const best = group.map((id) => byId[id])
+        .reduce((k, x) => (before(x, k) && !before(k, x) ? x : k));
+      for (const id of group) {
+        keeper[id] = best.id;
+      }
+    }
+  }
   const out = {};
   for (const m of list) {
-    const mine = pairs.filter((p) => p.a === m.id || p.b === m.id).map((p) => ({
-      id: p.a === m.id ? p.b : p.a,
-      rho: p.rho ?? null,
-      n: p.n ?? 0,
-      of: p.of ?? 0,
-      source: p.source || null,
-      same: p.same,
-      least: leastOf(p.rho, p.n),
-    }));
-    // By what the data say at least: a few days of one experiment that happen to move together
-    // are no reason to drop either.
-    const close = mine.filter((p) => p.same || p.least >= OVERLAPS)
-      .sort((p, q) => Number(q.same) - Number(p.same) || q.least - p.least);
-    // The one this gives way to: a duplicate or a redundant one the plans lean on more.
-    const yields = close.filter((p) => (p.same || p.least >= REDUNDANT)
-      && before(byId[p.id], m));
-    // Too noisy for what it is to find: the largest smallest effect of the plans that name it, or
-    // NOISY where none says one.
-    const asked = Math.max(NOISY, ...plans.filter((p) => named(p).has(m.id) && p.mde > 0)
-      .map((p) => p.mde));
-    const noisy = mde[m.id]?.median > asked;
+    const close = m.retired ? linksOf(m.id).filter((p) => p.same) : links[m.id];
+    const keep = m.retired || keeper[m.id] === m.id ? null : keeper[m.id];
+    // Its own link into its group: to the one to keep where it has one, else its closest.
+    const via = keep ? close.find((p) => p.id === keep && measuresSame(p))
+      || close.find((p) => measuresSame(p) && keeper[p.id] === keep) : null;
+    // Too noisy for what it is to find: the largest of what the plans that name it mean to find
+    // with it (as a guardrail its margin, else the plan's smallest effect), NOISY where none says.
+    const asked = plans.filter((p) => named(p).has(m.id)).map((p) => {
+      const guard = (p.guardrails || []).find((g) => g.metric === m.id);
+      const judged = p.primary === m.id || (p.secondary || []).includes(m.id);
+      return guard && !judged ? guard.margin : p.mde;
+    }).filter((v) => v > 0);
+    const noisy = mde[m.id]?.median > (asked.length ? Math.max(...asked) : NOISY);
     const measured = Number.isFinite(mde[m.id]?.median) || close.some((p) => !p.same);
     let status = 'useful';
     if (m.retired) {
       status = 'retired';
-    } else if (yields.some((p) => p.same)) {
+    } else if (via?.same) {
       status = 'duplicate';
-    } else if (yields.length) {
+    } else if (keep) {
       status = 'redundant';
     } else if (noisy) {
       status = 'noisy';
@@ -340,7 +370,8 @@ export function reviewMetrics({
     }
     out[m.id] = {
       status,
-      keep: m.retired ? null : yields[0]?.id || null,
+      keep,
+      via: via ? via.id : null,
       with: close,
       mde: mde[m.id] || { median: null, by: {}, source: null },
       uses: uses[m.id],
