@@ -17,6 +17,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/valida
 import { unseal } from '../post.js';
 import { globalConnection, globalServersFor } from './globals.js';
 import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
+import { REFERER, threadReferer } from './referer.js';
 
 /**
  * The MCP servers configured for a team or an org (`mcp_servers`, migration 0023), and the
@@ -26,11 +27,39 @@ import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
  * the thread agents (src/agent/mcp.js) and by the knowledge-base editor's check
  * (src/mcpadmin.js).
  *
+ * A call from a thread's agent tells a server of `mcp_servers` which thread it is for: the
+ * runtime sets `Referer: <the thread's address in the inbox>` (src/agent/referer.js) last, over
+ * the headers the team configured (a copy of theirs is dropped), never from what the model gives,
+ * so a server can keep each thread to its own data. Not to global servers, nor in the editor's
+ * check or from a knowledge-base agent, which work for no thread.
+ *
  * No standing connection: the client's GET stream for server-sent notifications is answered
  * with 405 (no stream) right here, so a Durable Object with a client is not kept awake by it.
  */
 
 export const CLIENT_INFO = { name: 'opspile-agent', version: '1.0.0' };
+
+/**
+ * `headers` (a server's own) with REFERER set to thread `thread`'s address (threadReferer), or
+ * without one for no thread: a configured one in any case is dropped, as fetch would join it to
+ * ours. Throws when the thread cannot be named (no PUBLIC_ORIGIN, or a key that is not one), so
+ * the call fails rather than go without it.
+ */
+export function withThread(env, headers, thread, server) {
+  const own = Object.fromEntries(Object.entries(headers || {})
+    .filter(([name]) => name.toLowerCase() !== REFERER.toLowerCase()));
+  if (!thread) {
+    return own;
+  }
+  let referer;
+  try {
+    referer = threadReferer(env, thread);
+  } catch (e) {
+    throw new Error(`not calling ${server || 'the MCP server'}: ${e.message}`);
+  }
+  return { ...own, [REFERER]: referer };
+}
+
 export const MAX_TOOLS = 200;
 const CONNECT_TIMEOUT_MS = 15_000;
 // How long a tool call may go without a word from its server (a progress notification is one),
@@ -70,7 +99,8 @@ export async function serversFor(env, {
  * that gives the transport its tokens; null when it is gone or off: in channel `channelId` (its
  * own switch, else the server's) and not granted to the agent's thread (`thread`), or, with
  * `anywhere` (the editor's check), in every channel. Throws for an OAuth server nobody
- * connected, or whose grant stopped working.
+ * connected, or whose grant stopped working. With `thread`, and not `anywhere`, its headers end
+ * with REFERER, the thread's address (withThread).
  */
 export async function serverWithHeaders(env, id, {
   fetch: fetchFn, channelId, thread, anywhere = false,
@@ -89,17 +119,19 @@ export async function serverWithHeaders(env, id, {
   if (!row) {
     return null;
   }
+  const from = anywhere ? null : thread;
   if (row.auth === 'oauth') {
     if (!row.oauth_by || row.oauth_error) {
       throw new Error(row.oauth_error || NOT_CONNECTED);
     }
     return {
       ...row,
-      headers: {},
+      headers: withThread(env, {}, from, row.name),
       authProvider: oauthAuthProvider(env, row.id, fetchFn ? { fetch: fetchFn } : {}),
     };
   }
-  return { ...row, headers: row.headers ? JSON.parse(await unseal(env, row.headers)) : {} };
+  const own = row.headers ? JSON.parse(await unseal(env, row.headers)) : {};
+  return { ...row, headers: withThread(env, own, from, row.name) };
 }
 
 /** The tool names a server's `allow` lets agents call; null for all of them. */

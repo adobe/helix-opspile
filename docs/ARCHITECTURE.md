@@ -1710,7 +1710,9 @@ that team's or customer's threads may call from code mode (see [Thread agents](#
 Whoever may edit the knowledge base adds, checks, edits, switches and deletes them. A server is a
 name, an `https://` URL, what it is for (the agents are told), request headers for its
 credentials (sent once, sealed with `TOKEN_KEY`, then shown by name only) and optionally the
-only tools agents may call. Adding or changing one connects to it and lists its tools. Above
+only tools agents may call. Opspile sets `Referer` itself, the address of the thread an agent
+calls for (see "The calling thread" in [Thread agents](#thread-agents)), so it cannot be one of
+the headers. Adding or changing one connects to it and lists its tools. Above
 them are the [global servers](#global-mcp-servers), with a switch for the team (in a team's
 knowledge base) and one per channel the knowledge base learns from. In a team's knowledge base
 the per-channel switches fold, the channels switched on their own first and then by name, with a
@@ -4105,6 +4107,41 @@ A global server's tools it names `slow` may go those 280 s without a word; a scr
 `timeout_ms` of less ends them sooner, which is why FluffyJaws' guide says to set none. A call that runs out of
 time is cancelled at the server, and the script gets an error that says it was opspile that
 stopped waiting, so the agent does not tell people the server failed.
+
+**The calling thread.** A server of `mcp_servers` (a team's or a customer's, not a global one)
+is told which thread an agent calls it for, in the standard `Referer` header: every request of
+the agent's client, listing tools as well as calling them, carries the thread's address in the
+inbox, the absolute URL a person would open there (`threadReferer`,
+[src/agent/referer.js](../src/agent/referer.js), with `threadHref` of
+[src/address.js](../src/address.js); see "Addresses" in the [README](../README.md#addresses)):
+`<PUBLIC_ORIGIN>/inbox/@me/<platform>/-/<the rest of the key>`, such as
+`https://opspile.example/inbox/@me/slack/-/E1:C1:1712345678.123456` or
+`https://opspile.example/inbox/@me/request/-/tech:name:object%20storage`. The key is that of
+the thread's inbox entry (`slack:…`, `teams:…`, `discord:…` or `portal:…`, see "thread key" in
+[Channel folders](#2-channel-folders); `request:<kind>:<id>` for a request of the admin team).
+A server reads it back as `readInbox` (src/address.js) does: the path starts with `/inbox/@`
+(or `/inbox/%40`); split it at `/`, dropping empty segments, and percent-decode each; after
+`inbox` come the view, the platform and the customer, then the rest, and the key is
+`<platform>:<the rest>`, its segments joined with `/` (the address writes a `/` of the key as
+`%2F`, so the rest is one segment). The view (`@me`, your own) and the customer (`-`, not named) are no team's and no
+customer's: skip them. The query and the fragment are empty. The root message's id is what
+follows the key's last `:` (the parts before it may hold `:` themselves, as a Teams channel's id
+does); a request's id is all that follows `request:<kind>:`, colons and spaces included. The
+address is ASCII whatever the key holds: a space is `%20`, a character beyond ASCII its UTF-8 in
+`%XX`, and only `:` and `@` are kept as they are.
+
+The runtime sets it (`withThread`, [src/agent/mcpclient.js](../src/agent/mcpclient.js)) after
+the team's own headers and drops a configured `Referer` in any case (the editor refuses one), and
+the model never names it: a script calls a tool with its arguments only. So a server can keep
+each thread to its own data (a support ticket's, say), and the credential it gave the team tells
+it the request is opspile's. It fails closed: without `PUBLIC_ORIGIN`, or for a key that is not
+one of these forms or whose address does not read back as it or is longer than 4,096
+characters, the call fails instead of going without; and a client is used only for the thread
+it was opened for. The editor's check, a knowledge-base agent (its chat and its dreams, which
+work for no thread) and the global servers send none, so a request of opspile's without a
+`Referer` is for no thread. It is always on, with no switch per server: a server that reads no
+`Referer` is not changed by one, and the address tells a server less than what an agent asks
+it. A token opspile signs could later prove the thread to servers that want more.
 
 **Memory (experiment).** Can an agent remember better by searching the raw log of what it did
 than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of

@@ -51,6 +51,8 @@ function env() {
 // Every request to ORIGIN goes to the Worker's own handlers; `seen` records the token requests.
 let current;
 let seen = [];
+// The Referer of each request to `/mcp` (null without one).
+let referers = [];
 let consenting = ADA.id;
 // When set, what the authorization server's metadata becomes (it has no registration then).
 let changeMetadata = null;
@@ -65,6 +67,7 @@ async function worker(input, init) {
     seen.push(Object.fromEntries(new URLSearchParams(await request.clone().text())).grant_type);
   }
   if (url.pathname === '/mcp') {
+    referers.push(request.headers.get('referer'));
     return mcp(request, current);
   }
   const who = async () => personById(current, consenting);
@@ -187,10 +190,15 @@ describe('MCP servers that sign in with OAuth', () => {
     assert.equal(r.oauth_pending, null);
 
     const agent = new AgentMcp(current, { get: async () => undefined, put: async () => {} });
-    const { catalog } = await agent.refresh({ team: 'helix' });
+    referers = [];
+    const key = 'slack:E1:C1:1.0';
+    const { catalog } = await agent.refresh({ team: 'helix', key });
     assert.equal(catalog.servers[0].error, null);
     const res = await agent.call(catalog.servers[0], 'whoami', {});
     assert.equal(res.structuredContent.name, 'Ada');
+    // The grant's token and the thread the agent works for, on every request.
+    const referer = `${ORIGIN}/inbox/@me/slack/-/E1:C1:1.0`;
+    assert.ok(referers.length && referers.every((v) => v === referer), JSON.stringify(referers));
   });
 
   it('refreshes an expiring token once, however many agents ask at the same time', async () => {
