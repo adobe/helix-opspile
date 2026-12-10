@@ -2988,6 +2988,23 @@ themselves, so this puts no customer anywhere. The answer has `joined` (and `joi
 and the page says so in a toast; when the app cannot add them, the error says why, with Slack's
 reason, and nothing went out.
 
+**Request to join a Teams team.** Teams lets a person post only in a team they are in too, and
+opspile has no Graph permission to add anyone to one: admin-bot (teams-admin-agent, `TEAMS_ADMIN`)
+does, once its admins approve in their Slack channel (`src/join.js`). Where the viewer is known
+not to be in the thread's Teams team (`team_join: 'out'` on `GET /api/thread`: the team's
+standard channels are listed in full, `channel_members`, and neither their mail address nor an
+account linked to them is among them), the reply box has **Request to join** in place of Send,
+and the draft line no Send as me. A team never listed is listed in the background as the thread
+opens, so the next look can tell; where nobody can tell (a private or shared channel, a list
+Graph refused), Send stays, and a post Teams refuses with 403 has `join` on its answer: its
+failed bubble offers Request to join too. `POST /api/join` asks admin-bot to add the signed-in
+colleague, by the mail address they signed in with (staff only, so no customer), with `quiet`:
+admin-bot answers nobody in the thread, which would show the customer who asked. The page says
+it instead, disables the button, and asks `GET /api/join` every half minute for up to an hour,
+which lists the team again when that is over five minutes old; Teams' own notice that they were
+added (`src/membernotices.js`) usually says it within seconds. Once they are in, Send comes back.
+opspile keeps nothing of a request (admin-bot has it): a reload or another tab may ask again.
+
 The suggestions that open with the `@` bring along everything they are picked from (`pool` of
 `GET /api/mentionable`: the accounts of the workspace, one a person, each marked as in the thread, in the
 channel or by its affinity, and the bots), and the page ranks what is typed after it itself,

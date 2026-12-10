@@ -357,6 +357,18 @@ const CHANNELS = {
   edgeQ: {
     source: 'slack', channelId: 'C0EDGEQ01', name: 'edge-questions', org: 'opspile', team: 'edge',
   },
+  // A customer's Teams team Dana is not in (src/join.js): the reply box has Request to join in
+  // place of Send, which asks admin-bot to add her, and Send comes back once she is in.
+  initechTeams: {
+    source: 'teams',
+    channelId: 'CH-INITECH-WEB',
+    name: 'Main',
+    groupName: 'Initech Web',
+    org: 'initech',
+    team: 'platform',
+    teamId: 'TEAM-INITECH-WEB',
+    notInTeam: true,
+  },
   // In another Slack org, with an opspile app of its own: Dana has not connected her account
   // there, so its composer asks her to (`slack_accounts` of /api/me, scripts/dev-ui.mjs).
   edgeOther: {
@@ -1665,6 +1677,17 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       kind: 'request', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.9,
     },
     mentioned: ['tom'],
+  });
+
+  seed({
+    ch: CHANNELS.initechTeams,
+    messages: [
+      ['jonas', 300, 'We would like to put our own CDN in front of the managed one. Is there a guideline for that?', { subject: 'Own CDN in front of the managed CDN' }],
+      ['jonas', 120, 'The idea is to keep the managed CDN for caching, and ours only for security.'],
+    ],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.05, topics: ['cdn'],
+    },
   });
 
   seed({

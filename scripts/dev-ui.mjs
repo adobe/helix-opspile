@@ -184,6 +184,13 @@ const ORG_NAMES = {
 const SESSION_FILE = join(root, '.dev-ui-session.json');
 const VALIDATE_MS = 60 * 1000;
 
+// Request to join (src/join.js): when Dana asked admin-bot for a Teams team, by channel, and how
+// long its admins take to approve it here.
+const joinAsked = new Map();
+const JOIN_APPROVED_MS = 60 * 1000;
+const joinedTeam = (ch) => joinAsked.has(ch.channelId)
+  && Date.now() - joinAsked.get(ch.channelId) >= JOIN_APPROVED_MS;
+
 const store = createStore(Date.now(), {
   big: process.argv.includes('--big'), admin: ADMIN,
 });
@@ -1685,6 +1692,8 @@ function thread(asked) {
     can_work: mayWork(entry),
     // As src/api.js: whether she replies in it as herself (not in the portal by a follow alone).
     can_post: mayWork(entry) && (entry.row.source !== 'portal' || mayPost(entry)),
+    // As src/join.js: Dana is known not to be in the thread's Teams team.
+    ...(ch?.notInTeam && mayWork(entry) && !joinedTeam(ch) ? { team_join: 'out' } : {}),
     sidebar: store.sidebars.get(key) || [],
   };
 }
@@ -3114,6 +3123,23 @@ async function api(req, res, url) {
       ...outside,
       ...(agentDraft ? postingOfferFor(entry) : {}),
     });
+  }
+  // As src/join.js: asking admin-bot to add Dana to a Teams team she is not in. Here the admins
+  // approve it a minute later (`JOIN_APPROVED_MS`), and GET /api/join says she is in then.
+  if (url.pathname === '/api/join') {
+    const key = req.method === 'POST' ? (await readJson(req)).thread : url.searchParams.get('thread');
+    const entry = store.threads.get(key);
+    const ch = entry && entry.ch;
+    if (!entry || !mayWork(entry)) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    if (req.method === 'POST') {
+      if (ch.notInTeam) {
+        joinAsked.set(ch.channelId, Date.now());
+      }
+      return json(res, ch.notInTeam ? { ok: true, requested: true } : { ok: true, member: true });
+    }
+    return json(res, { member: ch.notInTeam ? (joinedTeam(ch) && 'in') || 'out' : null });
   }
   // Writing a reply in a customer portal's thread: the portal is told, which is not here.
   if (url.pathname === '/api/typing' && req.method === 'POST') {

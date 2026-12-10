@@ -51,7 +51,7 @@
      ui/inbox.js cancelPlace 17677c9a
      ui/inbox.js placeOpened 1a57c035
      ui/inbox.js showPlace a66eebce
-     ui/inbox.js openThread 0297e14b
+     ui/inbox.js openThread 8c640963
      ui/inbox.js toUrl 7c9a3d8b
      ui/inbox.js settleUrl f91795cc
 *)
