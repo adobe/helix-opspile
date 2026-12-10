@@ -1860,8 +1860,10 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   the rest; within each, your **regulars** come first (with a star), then the others, then the
   **inactive** ones (faded until something is unread), with a line between two of them; within
   those by your **involvement** with each customer (`standing.score`, the same score as below),
-  most first, then by name. While you read, the column holds its places (`columnPlace`): a score
-  that rises moves its customer up, one that falls moves it only after a while away. Your
+  most first, then by name. While the pointer is on it, the column holds its places
+  (`columnPlace`): what comes in, or a score that rises, moves its customer up; what you read, or a
+  score that falls, moves it only once the pointer has left the column (or after a while away).
+  With the pointer elsewhere it is in its order as it is, but for the open thread's customer. Your
   regulars are the customers you have posted in often lately, counted in
   posting hours rather than messages (an hour you posted in a customer's channels counts once, an
   afternoon of thirty replies as much as one of three; an hour whose messages were all drafts you
