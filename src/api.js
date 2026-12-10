@@ -450,6 +450,53 @@ export function fold(threads) {
 }
 
 /**
+ * The reactions of a thread's messages (rows of `reactions` with their reactor's identity and
+ * person, oldest first), by message key: one entry per emoji, with its count, whether the viewer
+ * gave it (`mine`), and who did (`who`: each one's name as `toAuthor` gives it, whether they are
+ * Adobe's, a bot, or the viewer; `names`, the names alone). A reactor with no account known yet is
+ * counted but not named: `count` may be more than `who`.
+ */
+function messageReactions(env, rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const list = by.get(r.message) || [];
+    let e = list.find((x) => x.emoji === r.emoji);
+    if (!e) {
+      e = {
+        emoji: r.emoji, count: 0, names: [], who: [], mine: false,
+      };
+      list.push(e);
+    }
+    e.count += 1;
+    e.mine = e.mine || Boolean(r.mine);
+    const a = r.kind || r.name || r.person_name ? toAuthor(env, r) : null;
+    if (a && a.name) {
+      e.names.push(a.name);
+      e.who.push({
+        name: a.name, staff: a.staff, ...(a.kind === 'bot' ? { bot: true } : {}), ...(r.mine ? { me: true } : {}),
+      });
+    }
+    by.set(r.message, list);
+  }
+  return by;
+}
+
+/**
+ * The reactions of threads `keys` (JSON) as `messageReactions` gives them, for viewer `me`; the
+ * thread view's, which only asks for threads they may read.
+ */
+export async function threadReactions(env, me, keys) {
+  const { results } = await env.DB.prepare(`SELECT r.message, r.emoji, i.kind, i.name, i.email,
+      i.staff, i.ours, i.display_name, p.name AS person_name, p.staff AS person_staff,
+      i.person = ? AS mine
+    FROM reactions r
+    LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +r.user_key
+    LEFT JOIN people p ON p.id = i.person
+    WHERE r.thread IN (SELECT value FROM json_each(?)) ORDER BY r.at`).bind(me.id, keys).all();
+  return messageReactions(env, results);
+}
+
+/**
  * Unread threads in the viewer's team inboxes that the personal view does not already show
  * (a channel they posted or were mentioned in; alerts are never in it). One count per team,
  * of inbox entries: a re-threaded group counts once, and a shared channel counts for every
@@ -1018,7 +1065,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   // Everything below depends only on the group: ask D1 and R2 at once, not one by one
   // (opening a thread waited for some fifteen round trips in a row).
   const [
-    link, files, { results: idx }, { results: rx }, { results: marks }, model, facts,
+    link, files, { results: idx }, reactionsBy, { results: marks }, model, facts,
     anchorLabel, { results: found }, drafts, rowOrgs, { results: appPosts }, agentOn,
     { results: memberTech }, { results: rootLinks }, place, bashRequests, sidebar, toolRequests,
     agentLabels, { results: heldBack }, joining,
@@ -1038,12 +1085,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
       FROM messages m ${identityJoin} LEFT JOIN people ap ON ap.id = i.person
       WHERE m.thread IN (SELECT value FROM json_each(?))`)
       .bind(me.id, readKeys).all(),
-    env.DB.prepare(`SELECT r.message, r.emoji, r.user_key,
-        COALESCE(p.name, i.name) AS name, i.person = ? AS mine
-      FROM reactions r
-      LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +r.user_key
-      LEFT JOIN people p ON p.id = i.person
-      WHERE r.thread IN (SELECT value FROM json_each(?)) ORDER BY r.at`).bind(me.id, readKeys).all(),
+    threadReactions(env, me, readKeys),
     env.DB.prepare(`SELECT w.person, w.thread, w.read_at, w.via
       FROM watermarks w JOIN team_members m ON m.person = w.person AND m.team = ?
       WHERE w.thread IN (SELECT value FROM json_each(?))`).bind(readers, keys).all(),
@@ -1103,23 +1145,6 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   const asApp = new Set((appPosts || []).map((p) => `${p.thread}|${p.id}`));
   row.permalink = link ? link.permalink : null;
   const byId = new Map((idx || []).map((m) => [`${m.thread}|${m.id}`, m]));
-  const reactionsBy = new Map();
-  for (const r of rx || []) {
-    const list = reactionsBy.get(r.message) || [];
-    let e = list.find((x) => x.emoji === r.emoji);
-    if (!e) {
-      e = {
-        emoji: r.emoji, count: 0, names: [], mine: false,
-      };
-      list.push(e);
-    }
-    e.count += 1;
-    e.mine = e.mine || Boolean(r.mine);
-    if (r.name) {
-      e.names.push(r.name);
-    }
-    reactionsBy.set(r.message, list);
-  }
   const messages = files.filter(Boolean)
     .map(({ meta, body }) => {
       const m = byId.get(`${meta.thread}|${meta.id}`) || {};
