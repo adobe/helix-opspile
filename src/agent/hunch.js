@@ -12,6 +12,7 @@
 
 import { entryOf } from '../drafts.js';
 import { getHunch, listHunches, shownHunch } from '../hunches.js';
+import { agentScopes, episodeText } from '../signals.js';
 import { platformName } from '../platforms.js';
 import { awake } from '../quiet.js';
 import { agentEnabled } from './enabled.js';
@@ -49,8 +50,14 @@ const HUB_GUIDE = 'Your thread is a hub of this hunch (a vendor\'s case or Adobe
   + ' tell_thread_agent, one message each, in general terms, without any other customer\'s name or'
   + ' words. They draft for their own team.';
 
-/** A thread of a hunch the agent may read, in a line. */
+/** How agent `t` reads a hunch: as Adobe's, the signals of its own scopes only. */
+const agentView = async (env, t) => ({ internal: true, scopes: await agentScopes(env, t) });
+
+/** A thread of a hunch the agent may read (or a feed's item of it), in a line. */
 function line(r) {
+  if (r.signal) {
+    return `- ${r.source_name} (${r.scope}) | ${one(r.title) || '(untitled)'} | ${r.last_at}${r.url ? ` | ${r.url}` : ''}`;
+  }
   const where = `${r.org_name || r.org}'s ${platformName(r.source)} channel #${r.channel_name || 'unknown'}`;
   return `- ${r.thread} | ${one(r.title) || '(untitled)'} | ${where}${r.hub ? ' | hub' : ''} | last ${r.last_at || 'unknown'}${r.p != null ? ` | Clef ${pct(r.p)}` : ''}`;
 }
@@ -84,13 +91,13 @@ export async function hunchText(env, t, view) {
     }
   }
   const facts = view.facts.filter((f) => f.value).map((f) => `${f.field} ${f.value}`);
-  const changes = (view.changes || []).map((c) => `  - ${c.at} | ${c.source}/${c.kind} | ${c.service} | ${one(c.title)}${c.url ? ` | ${c.url}` : ''}`);
+  const signals = (view.signals || []).map((e) => `  - ${one(episodeText(e))}${e.url ? ` | ${e.url}` : ''}`);
   return [
-    `Hunch ${view.id} (${view.status}${view.via === 'cause' ? ', found by the problems Clef wrote' : ''}): ${view.count} threads of ${view.orgs} customers since ${String(view.first_at).slice(0, 16)}, last ${String(view.last_at).slice(0, 16)}; Clef ${view.p != null ? pct(view.p) : 'not asked'} that they report one problem.`,
+    `Hunch ${view.id} (${view.status}${view.via === 'cause' ? ', found by the problems Clef wrote' : ''}${view.alerts ? ', found from alerts before customers wrote in' : ''}): ${view.count} ${view.alerts ? `alerts, incidents and threads of ${view.orgs} teams and customers` : `threads of ${view.orgs} customers`} since ${String(view.first_at).slice(0, 16)}, last ${String(view.last_at).slice(0, 16)}; Clef ${view.p != null ? pct(view.p) : 'not asked'} that they report one problem.`,
     facts.length ? `Named by several of them and by few threads before: ${facts.join('; ')}.` : null,
     may.length ? `Its threads you may read (read_any_thread):\n${may.map(line).join('\n')}` : null,
     not ? `${not} more in channels you may not read: the team sees ${not === 1 ? 'it' : 'them'} in the inbox.` : null,
-    changes.length ? `What the change feed had just before it started (query_changes for more):\n${changes.join('\n')}` : null,
+    signals.length ? `Signals that started about then (query_signals for more):\n${signals.join('\n')}` : null,
     hub ? HUB_GUIDE : null,
   ].filter(Boolean).join('\n');
 }
@@ -109,7 +116,7 @@ export async function hunchNote(env, t) {
   const parts = [];
   for (const { hunch } of ids) {
     // eslint-disable-next-line no-await-in-loop
-    const view = await getHunch(env, hunch, agentSees(env, t), { internal: true });
+    const view = await getHunch(env, hunch, agentSees(env, t), await agentView(env, t));
     if (view && (view.shown || view.status === 'resolved')) {
       // eslint-disable-next-line no-await-in-loop
       parts.push(await hunchText(env, t, view));
@@ -129,7 +136,7 @@ export async function hunchUpdate(agent, change) {
   if (!t.key || t.kind !== 'channel' || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
     return { result: 'skip', reason: 'no agent' };
   }
-  const view = await getHunch(env, change.hunch, agentSees(env, t), { internal: true });
+  const view = await getHunch(env, change.hunch, agentSees(env, t), await agentView(env, t));
   if (!view || !view.shown) {
     return { result: 'skip', reason: 'not shown' };
   }
@@ -158,7 +165,7 @@ export async function hunchesText(env, t, { all = false } = {}) {
   if (!all) {
     return (await hunchNote(env, t)) || 'Your thread is in no hunch.';
   }
-  const list = await listHunches(env, agentSees(env, t), { internal: true });
+  const list = await listHunches(env, agentSees(env, t), await agentView(env, t));
   if (!list.length) {
     return 'No hunch is shown now.';
   }
@@ -296,7 +303,7 @@ export async function toldByAgent(agent, msg) {
     ? 'The agent of a knowledge base of your team, for a person on the team,'
     : `The agent of a hub of hunch ${msg.hunch} (a vendor's or Adobe's own thread about the problem your thread seems to share with other customers)`;
   const view = msg.hunch
-    ? await getHunch(env, msg.hunch, agentSees(env, t), { internal: true }) : null;
+    ? await getHunch(env, msg.hunch, agentSees(env, t), await agentView(env, t)) : null;
   const about = view ? `\n\n${await hunchText(env, t, view)}` : '';
   await agent.syncTools();
   await agent.syncMcp();

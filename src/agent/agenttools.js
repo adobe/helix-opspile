@@ -248,16 +248,16 @@ export const AGENT_TOOLS = [
   {
     tool: 'hunches',
     title: 'Hunch Engineering',
-    names: ['list_hunches', 'query_changes', 'tell_thread_agent'],
-    description: 'The agent reads the hunches its thread is in (several customers\' threads that seem'
-      + ' to report one problem, which Clef agreed with), and the change feed of a time: releases,'
-      + ' CDN changes, alerts, the status page\'s incidents and the Fastly account\'s events, with SQL'
-      + ' where ClickHouse is set up. In a hub\'s thread (a vendor\'s or Adobe\'s own) it tells the'
-      + ' agents of the hunch\'s threads what it knows',
+    names: ['list_hunches', 'query_signals', 'tell_thread_agent'],
+    description: 'The agent reads the hunches its thread is in (several customers\' threads, or'
+      + ' alert channels and status feeds, that seem to report one problem, which Clef agreed with),'
+      + ' and with SQL the signals of its team and customer: their alert channels\' alerts, status'
+      + ' pages\' incidents and feeds\' posts. In a hub\'s thread (a vendor\'s or Adobe\'s own) it'
+      + ' tells the agents of the hunch\'s threads what it knows',
     note: 'Other customers\' threads are counted, never named, unless the agent may read them. A'
       + ' hub\'s messages to other agents may not name another of the hunch\'s customers, at most 20'
-      + ' an hour, and are kept (agent_tells). The change feed is Adobe\'s own: releases, alerts and'
-      + ' incidents, no customer\'s data.',
+      + ' an hour, and are kept (agent_tells). Its SQL reads only the signals database, and in it only'
+      + ' the signals of the team and the customer of its thread.',
     platforms: null,
     newTeams: true,
   },

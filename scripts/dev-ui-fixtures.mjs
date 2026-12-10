@@ -2588,12 +2588,13 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     {
       field: 'cloud_region', value: 'somewhere east', w: 0.7, entries: [vendorCase],
     }],
-    changes: [{
-      at: new Date(now - 330 * 60 * 1000).toISOString(), source: 'clickhouse', kind: 'release', service: 'helix-admin', title: 'v12.152.0', url: 'https://github.com/adobe/helix-admin/releases/tag/v12.152.0', ref: 'helix-admin@v12.152.0',
+    // The signals of the teams' and customers' feeds that started about then (src/signals.js).
+    signals: [{
+      source: 'sig_fx_status', scope: 'team:platform', source_name: 'status.example', source_kind: 'statuspage', kind: 'incident', grp: 'signal:sig_fx_status:inc1', start: new Date(now - 320 * 60 * 1000).toISOString(), count: 1, usual: null, title: 'Stage authors slow after maintenance', url: 'https://status.example/incidents/inc1',
     }, {
-      at: new Date(now - 320 * 60 * 1000).toISOString(), source: 'aemstatus', kind: 'incident', service: 'publishing', title: 'Stage authors slow after maintenance', url: 'https://www.aemstatus.net/details.html?incident=AEM-fixture', ref: 'AEM-fixture',
+      source: 'sig_fx_alerts', scope: 'team:platform', source_name: '#alerts-platform', source_kind: 'channel', grp: storm, start: new Date(now - 14 * 60 * 60 * 1000).toISOString(), count: 12, usual: 1.5, title: '[FIRING] Origin errors above 1% on www', url: '',
     }],
-    changes_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    signals_at: new Date(now - 100 * 60 * 1000).toISOString(),
     updated_at: new Date(now - 100 * 60 * 1000).toISOString(),
     members: [
       {
@@ -2609,6 +2610,45 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
         entry: vendorCase, hub: true, score: 0.55, p: 0.8,
       },
     ],
+  }, {
+    // An alert hunch: the team's alert channel bursting and a Statuspage's incident, before any
+    // customer wrote in; Umbrella's thread joined it later.
+    id: 'h_fixture2',
+    via: 'burst',
+    alerts: true,
+    status: 'open',
+    p: 0.76,
+    central: storm,
+    first_at: new Date(now - 14 * 60 * 60 * 1000).toISOString(),
+    last_at: new Date(now - 125 * 60 * 1000).toISOString(),
+    orgs: 2,
+    facts: [],
+    signals: [{
+      source: 'sig_fx_alerts', scope: 'team:platform', source_name: '#alerts-platform', source_kind: 'channel', grp: storm, start: new Date(now - 14 * 60 * 60 * 1000).toISOString(), count: 12, usual: 1.5, title: '[FIRING] Origin errors above 1% on www', url: '',
+    }, {
+      source: 'sig_fx_status', scope: 'team:platform', source_name: 'status.example', source_kind: 'statuspage', kind: 'incident', grp: 'signal:sig_fx_status:inc2', start: new Date(now - 13 * 60 * 60 * 1000).toISOString(), count: 1, usual: null, title: 'Elevated origin errors in one region', url: 'https://status.example/incidents/inc2',
+    }],
+    signals_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+    updated_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    members: [
+      {
+        entry: storm, hub: true, score: null, p: 0.76, scope: 'team:platform',
+      },
+      {
+        entry: 'signal:sig_fx_status:inc2', hub: true, score: null, p: 0.76, scope: 'team:platform',
+      },
+      {
+        entry: umbrellaAuthor, hub: false, score: 0.44, p: 0.68, scope: 'org:umbrella',
+      },
+    ],
+  }];
+  // The teams' and customers' signal sources (src/signals.js), for their pages' Signals card.
+  const signalSources = [{
+    id: 'sig_fx_alerts', scope: 'team:platform', kind: 'channel', name: '#alerts-platform', url: null, channel: 'slack:T-FAKE:C0ALERTS01', include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 7 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 412, last_at: new Date(now - 6 * 60 * 1000).toISOString(),
+  }, {
+    id: 'sig_fx_status', scope: 'team:platform', kind: 'statuspage', name: 'status.example', url: 'https://status.example', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 4 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 8, last_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+  }, {
+    id: 'sig_fx_acme', scope: 'org:acme', kind: 'rss', name: 'Acme status history', url: 'https://status.acme.example/history.atom', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 30 * 60 * 1000).toISOString(), failed_at: new Date(now - 9 * 60 * 1000).toISOString(), error: 'HTTP 503', items: 3, last_at: new Date(now - 3 * 86400 * 1000).toISOString(),
   }];
   const threadLinks = [{
     a: agencyMove, b: preview503, score: 0.87, p: 0.81, via: ['owner', 'clef'],
@@ -2643,6 +2683,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     threadOrgs,
     threadLinks,
     hunches,
+    signalSources,
     people,
     members: MEMBERS,
     threads,

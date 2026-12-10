@@ -20,8 +20,8 @@ import {
   decideHunch, dismissMember, getHunch, listHunches, STATUSES,
 } from './hunches.js';
 import {
-  feedSources, MAX_DAYS as CHANGE_DAYS, queryChanges, recentChanges,
-} from './changes.js';
+  listSources, MAX_ROWS as SIGNAL_ROWS, querySignals, recentSignals, signalsOn,
+} from './signals.js';
 import { entryRows, vectorOf } from './expertise.js';
 import { similarAnywhere } from './threadlinks.js';
 import {
@@ -1188,7 +1188,7 @@ const DRAFT_ARG = { type: 'string', description: 'The `version` of the shared dr
 const TEXT_ITEMS = (values) => ({ type: 'array', items: { type: 'string', enum: values } });
 const CUSTOMER_ARG = { type: 'array', items: { type: 'string' }, description: 'Customer names as list_threads shows them; case does not matter' };
 
-// ---- Hunch Engineering (src/hunches.js, src/changes.js) -----------------------------------------
+// ---- Hunch Engineering (src/hunches.js, src/signals.js) -----------------------------------------
 
 const NOT_INTERNAL = { error: 'Only for Adobe\'s people.' };
 const seer = (env, me) => (k) => canSeeThread(env, me, k);
@@ -1219,7 +1219,8 @@ function hunchOut(v) {
     })),
     threads_you_may_not_see: v.threads.filter((t) => !t.can_see && t.shown).length,
     facts: v.facts.map((f) => (f.value ? `${f.field} ${f.value}` : f.field)),
-    ...(v.changes ? { changes_before: v.changes } : {}),
+    ...(v.signals ? { signals_before: v.signals } : {}),
+    alerts: v.alerts,
     version: v.version,
   };
 }
@@ -1307,18 +1308,24 @@ async function relatedThreadsTool(env, me, args) {
   return { data: out };
 }
 
-async function queryChangesTool(env, me, args) {
+async function querySignalsTool(env, me, args) {
   if (!isInternal(env, me)) {
     return NOT_INTERNAL;
   }
-  if (!feedSources(env).length) {
-    return { error: 'No change feed is set up in this deployment.' };
+  if (!signalsOn(env)) {
+    return { error: 'Signals are not set up in this deployment.' };
   }
-  if (args.sql) {
-    const res = await queryChanges(env, args);
-    return res.error ? { error: res.error, data: { errors: res.errors } } : { data: res };
+  const res = args.sql ? await querySignals(env, { sql: args.sql })
+    : await recentSignals(env, { days: args.days, query: args.query, limit: args.limit });
+  return res.error ? { error: res.error } : { data: res };
+}
+
+async function listSignalSourcesTool(env, me, args) {
+  if (!isInternal(env, me)) {
+    return NOT_INTERNAL;
   }
-  return { data: await recentChanges(env, args) };
+  const scope = args.scope ? [String(args.scope)] : null;
+  return { data: { sources: await listSources(env, scope) } };
 }
 
 /** Tool definitions, in a fixed order (the spec asks for a deterministic tools/list). */
@@ -1519,27 +1526,35 @@ export const TOOLS = [
     run: updateHunchTool,
   },
   {
-    name: 'query_changes',
-    title: 'Query the change feed',
-    description: `The change feed of a time window: what changed and what broke (releases of the Edge Delivery services, the certificate rotation's DNS, TLS and CDN changes, alerts that fired, the status page's incidents, the Fastly account's events), read where they are kept. Without \`sql\`, the changes newest first (\`source\`, \`kind\`, \`query\` narrow them); with \`sql\`, one ClickHouse SELECT over the table \`changes\` (at, source, kind, service, title, body, url, ref) of the window. ${CHANGE_DAYS} days at most. A backend that failed is in \`errors\`: no answer, not "nothing changed". Adobe's people only.`,
+    name: 'query_signals',
+    title: 'Query the signals',
+    description: `The signals the teams and customers declared (src/signals.js): their alert channels' messages (kind alert), their Atlassian Statuspages' incidents (incident), their RSS and Atom feeds' posts (post), kept 90 days. With \`sql\`, one SQLite SELECT over the views \`signals\` (at, ends_at, scope, source, source_name, source_kind, kind, grp, service, title, body, url, ref; \`grp\` an alert thread, whose every firing is a row) and \`signal_sources\` (id, scope, kind, name, url, channel, include, enabled, polled_at, failed_at, error), up to ${SIGNAL_ROWS} rows; without it, the latest of the last \`days\`, narrowed by \`query\` words. Times are ISO strings in UTC. Adobe's people only.`,
     inputSchema: {
       type: 'object',
       properties: {
-        since: { type: 'string', description: 'ISO 8601 time the window starts' },
-        until: { type: 'string', description: 'ISO 8601 time it ends (default now)' },
+        sql: { type: 'string', description: 'One SELECT over `signals` and `signal_sources` (SQLite)' },
         days: {
-          type: 'integer', minimum: 1, maximum: CHANGE_DAYS, description: 'Days back from `until` (default 7)',
+          type: 'integer', minimum: 1, maximum: 90, description: 'Without `sql`: how many days back (default 7)',
         },
-        source: { type: 'array', items: { type: 'string' }, description: 'Only these backends: clickhouse, aemstatus, fastly' },
-        kind: { type: 'string', description: 'Kinds that start with it: release, cdn-change, fastly-version, alert, incident, tls., version.activate' },
-        query: { type: 'string', description: 'Words all in the change' },
-        limit: { type: 'integer', minimum: 1, maximum: 100 },
-        sql: { type: 'string', description: 'One SELECT over `changes` (ClickHouse SQL), where ClickHouse is set up' },
+        query: { type: 'string', description: 'Without `sql`: words all in the signal' },
+        limit: { type: 'integer', minimum: 1, maximum: SIGNAL_ROWS },
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-    run: queryChangesTool,
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    run: querySignalsTool,
+  },
+  {
+    name: 'list_signal_sources',
+    title: 'List signal sources',
+    description: 'The signal sources the teams and customers declared: alert channels, Statuspages, RSS and Atom feeds, each with its scope (team:<slug>, org:<slug>), when it was last polled, its error if the last poll failed, and how many items it has. `scope` for one team\'s or customer\'s. Adobe\'s people only.',
+    inputSchema: {
+      type: 'object',
+      properties: { scope: { type: 'string', description: 'team:<slug> or org:<slug>' } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    run: listSignalSourcesTool,
   },
   {
     name: 'post_draft',

@@ -1104,8 +1104,30 @@ function hunchesOf(keys) {
   return (store.hunches || []).filter((h) => h.members.some((m) => keys.includes(m.entry)))
     .map((h) => {
       const seen = new Set();
+      const episodeOf = new Map((h.signals || []).map((e) => [e.grp, e]));
       const threads = h.members.map((m) => {
         const other = store.threads.get(m.entry);
+        const e = episodeOf.get(m.entry);
+        if (!other && e) {
+          return {
+            thread: m.entry,
+            signal: true,
+            hub: true,
+            score: m.score,
+            p: m.p,
+            shown: !m.dismissed && m.p >= 0.5,
+            dismissed: Boolean(m.dismissed),
+            team: null,
+            org_type: 'signal',
+            source: e.source_kind,
+            last_at: e.start,
+            can_see: true,
+            title: e.title,
+            source_name: e.source_name,
+            scope: e.scope,
+            url: e.url || null,
+          };
+        }
         if (!other) {
           return null;
         }
@@ -1116,6 +1138,7 @@ function hunchesOf(keys) {
         }
         return {
           thread: m.entry,
+          ...(e ? { alert: true, count: e.count, usual: e.usual } : {}),
           hub: m.hub,
           score: m.score,
           p: m.p,
@@ -1139,6 +1162,7 @@ function hunchesOf(keys) {
       return {
         id: h.id,
         via: h.via,
+        alerts: Boolean(h.alerts),
         status: h.status,
         shown: h.status === 'confirmed' || (h.status === 'open' && h.p >= 0.5),
         p: h.p,
@@ -1151,8 +1175,9 @@ function hunchesOf(keys) {
         unseen: threads.filter((t) => t.shown && !t.can_see).length,
         facts: h.facts.map((f) => (f.entries.some((e) => seen.has(e))
           ? { field: f.field, value: f.value, w: f.w } : { field: f.field, w: f.w })),
-        changes: h.changes,
-        changes_at: h.changes_at,
+        // An alert hunch's signals are its threads; another's, what started about then.
+        signals: h.alerts ? [] : h.signals,
+        signals_at: h.signals_at,
         version: h.updated_at,
       };
     });
@@ -3527,6 +3552,42 @@ async function api(req, res, url) {
     found.dismissed = !body.undo;
     broadcast(entry.row.team, { type: 'thread', thread: body.thread });
     return json(res, { ok: true, thread: body.thread, dismissed: !body.undo });
+  }
+  // As src/api.js's /api/signals/…: the fixtures' signal sources of a team or a customer.
+  if (url.pathname.startsWith('/api/signals/')) {
+    const sources = store.signalSources || [];
+    const body = req.method === 'POST' ? await readJson(req) : {};
+    const scope = req.method === 'POST' ? (sources.find((x) => x.id === body.id)?.scope || body.scope) : url.searchParams.get('scope');
+    const listed = () => sources.filter((x) => x.scope === scope);
+    if (url.pathname === '/api/signals/channels') {
+      const [kind, slug] = String(scope || '').split(':');
+      const channels = [...new Map([...store.threads.values()].map((t) => t.row)
+        .filter((r) => (kind === 'team' ? r.team : r.org) === slug)
+        .map((r) => [`${r.source}:${r.tenant}:${r.channel_id}`, { channel: `${r.source}:${r.tenant}:${r.channel_id}`, name: r.channel_name || r.channel_id, platform: r.source }])).values()];
+      return json(res, { channels });
+    }
+    if (url.pathname === '/api/signals/sources' && req.method === 'GET') {
+      return json(res, { sources: listed(), may: true });
+    }
+    if (url.pathname === '/api/signals/sources' && req.method === 'POST') {
+      if (body.kind !== 'channel' && !/^https:\/\/[^/]+\.[^/]+/.test(String(body.url || ''))) {
+        return json(res, { error: 'Give the feed\'s https address (a public host name).' }, 400);
+      }
+      sources.push({
+        id: `sig_fx_${sources.length + 1}`, scope: body.scope, kind: body.kind, name: body.name || body.url || body.channel, url: body.url || null, channel: body.channel || null, include: body.include || 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: null, failed_at: null, error: null, items: 0, last_at: null,
+      });
+      return json(res, { ok: true, sources: listed() });
+    }
+    const x = sources.find((y) => y.id === body.id);
+    if (!x) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    if (url.pathname === '/api/signals/sources/remove') {
+      sources.splice(sources.indexOf(x), 1);
+    } else {
+      x.enabled = Boolean(body.enabled);
+    }
+    return json(res, { ok: true, sources: listed() });
   }
   // As src/api.js's /api/hunch…: the fixtures' hunches decided, a thread taken out, drafts.
   if (url.pathname.startsWith('/api/hunch') && req.method === 'POST') {
