@@ -53,6 +53,7 @@ import {
   armRows, countDraft, csv, noDrafts, pastPos, pastUnits, periodExperiments,
 } from './report.js';
 import { VOLUME } from './prices.js';
+import { powerOf } from '../experimentpower.js';
 import {
   NOISY, OVERLAPS, REDUNDANT, reviewMetrics,
 } from '../metricreview.js';
@@ -288,6 +289,18 @@ export function scorecardOf(x, summary, named, defs, past, {
       by: fromUnits?.adjusted ? 'cuped' : 'counts',
       verdict: role === 'guardrail' ? null : verdictOf(judged, def.better),
       guard: role === 'guardrail' ? guardOf(judged, def.better, margin) : null,
+      // Whether the window lets it find what the plan means to (a guardrail its margin), from its
+      // noise alone (src/experimentpower.js).
+      power: powerOf({
+        change: judged,
+        target: role === 'guardrail' ? margin : named.mde,
+        better: def.better,
+        from: x.from,
+        until: x.until,
+        now,
+        unit: x.unit || 'thread',
+        horizon,
+      }),
     };
   };
   return [
@@ -353,12 +366,18 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
           primary: state.plan.primary,
           secondary: state.plan.secondary || [],
           guardrails: state.plan.guardrails || [],
+          mde: state.plan.mde || null,
         },
         defs: state.plan.metrics || {},
       };
     }
     const primary = BY_MEASURE[x.measure] || BY_MEASURE.replies;
-    return { named: { primary, secondary: [], guardrails: [] }, defs: register.metrics };
+    return {
+      named: {
+        primary, secondary: [], guardrails: [], mde: null,
+      },
+      defs: register.metrics,
+    };
   };
   const experiments = all.map((x) => {
     const versions = register.plans[x.id] || [];
@@ -395,6 +414,10 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
       released: x.released || null,
       holding: Boolean(x.pinned && holding(x, now) && status === 'ended'),
       measure: x.measure || null,
+      // An extension the plan registered that the code does not have yet: the plan's end, later
+      // than the code's, which the agents follow (src/experiments.js).
+      extension: !x.planned && state?.plan?.until
+        && Date.parse(state.plan.until) > Date.parse(x.until) ? state.plan.until : null,
       plan: state,
       scorecard,
       series: status === 'running' || status === 'ended'

@@ -458,14 +458,20 @@ function seedRegister(DB, today) {
   const playbooks = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
     WHERE experiment = 'playbooks' AND version = 2`).get().plan);
   const outcomes = ['answered_day', 'resolved_week', 'engagement_share', 'engaged_replied_share'];
+  // It means to find 12%: more than its window lets the cost per reply find, so it can be extended.
   add.run('playbooks', 3, JSON.stringify({
     ...playbooks,
+    mde: 0.12,
     secondary: [...outcomes, ...playbooks.secondary],
     metrics: {
       ...playbooks.metrics,
       ...Object.fromEntries(outcomes.map((m) => [m, metrics[m]])),
     },
   }), 'The outcomes beside the cost: answered, resolved, and the engagement that leads there.', at(0), 'dana@example.com');
+  // The wrap-up experiment extended for power in its plan, which the code does not have yet.
+  const wrapup = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
+    WHERE experiment = 'wrapup' AND version = 1`).get().plan);
+  add.run('wrapup', 2, JSON.stringify({ ...wrapup, until: at(24) }), 'Extended for power: the cost per reply would find −45% by the end, and the plan means to find 20%.', at(0), 'dana@example.com');
   add.run('digest', 1, JSON.stringify({
     title: 'A morning digest of the threads waiting on the team',
     hypothesis: 'A digest of what waits each morning leaves fewer threads waiting on the team, at no more cost per reply.',

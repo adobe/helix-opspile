@@ -143,3 +143,37 @@ describe('the Experiments page\'s forms', () => {
     }
   });
 });
+
+describe('the scorecard\'s power', () => {
+  it('says what each metric finds by the window\'s end against the plan\'s effect or its margin', async () => {
+    const { scorecardOf } = await import('../src/cogs/experiments.js');
+    const x = {
+      id: 'prompt', default: 'full', arms: [{ id: 'full' }, { id: 'short' }], from: PROMPT.from, until: PROMPT.until,
+    };
+    const arm = (id, usd, replies) => ({
+      id,
+      usd,
+      accepted: replies,
+      replies,
+      drafts: { started: replies, posts: 0 },
+      toolCalls: 1000,
+      toolErrors: 40,
+    });
+    const summary = { arms: [arm('full', 100, 40), arm('short', 80, 40)] };
+    const defs = {
+      cost_per_reply: {
+        num: 'bedrock_usd', den: 'replies', type: 'ratio', better: 'lower', label: 'C', level: 'value',
+      },
+      tool_error_rate: {
+        num: 'tool_errors', den: 'tool_calls', type: 'proportion', better: 'lower', label: 'E', level: 'guardrail',
+      },
+    };
+    const [c, g] = scorecardOf(x, summary, {
+      primary: 'cost_per_reply', guardrails: [{ metric: 'tool_error_rate', margin: 0.25 }], mde: 0.2,
+    }, defs, null, { now: Date.parse('2026-12-12T00:00:00Z') });
+    assert.equal(c.power.target, 0.2);
+    assert.equal(c.power.enough, false);
+    assert.ok(Date.parse(c.power.until) > Date.parse(PROMPT.until));
+    assert.equal(g.power.target, 0.25);
+  });
+});
