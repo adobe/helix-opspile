@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { personSaid } from '../kbchat.js';
 import { LIKELY } from '../orgpartners.js';
 import { askOrAdd, markActive } from '../partnerrequests.js';
 import { linkedMessage } from './history.js';
@@ -27,6 +28,13 @@ import { readable } from './watches.js';
  * inbox knows of the two. For the person in its sidebar, or in a knowledge base's conversation, it
  * files it as theirs. A request of the pair that waits takes the evidence instead of a second one
  * (src/partnerrequests.js `askOrAdd`).
+ *
+ * Where it asks from (`from`): a thread's agent, by default, cites what it may read (`readable`,
+ * its own thread always); a knowledge base's agent, in a conversation of its page (`from.chat`,
+ * src/agent/kbchat.js `chatOf`, with `current`, the message its turn answers), what it may read
+ * there (`from.reads`: read_any_thread's rule, src/agent/tools.js `kbChatExtension`), and, for
+ * an item without `ref` or with a message id of that conversation (`sb_…`), what the person told
+ * it there: their words as they wrote them, never the agent's.
  */
 
 const MAX_ITEMS = 10;
@@ -40,21 +48,53 @@ export function agentName(t) {
 }
 
 /**
- * An item of evidence (`{ ref?, why }`) as the request keeps it, `{ thread, message, link, why }`,
- * or `{ error }`: `ref` is a thread key, a thread key and a message id (`<thread>|<id>`, as
- * get_thread and read_thread name messages), or a link to a message; none is the agent's own
- * thread. Only what the agent may read (`readable`, its own thread always) is evidence.
+ * What the person of conversation `chat` (`{ chat, repo, person, current }`) told the agent there,
+ * as an item of evidence: their message `id`, or without one the message the turn answers
+ * (`current`), or where that is a line the inbox wrote for them (how a command ended), their latest
+ * one before it. Their words as they wrote them, when and on which knowledge base's page; nothing
+ * of the agent's, and nothing else of the conversation, which is theirs alone.
  */
-export async function evidenceItem(env, t, item) {
+async function saidItem(env, chat, id, why) {
+  if (!id && !chat.current) {
+    return { error: 'which of their messages says so is not known: give its id (`sb_…`) as `ref`' };
+  }
+  const m = await personSaid(env, chat, id ? { id } : { upTo: chat.current });
+  if (!m) {
+    return {
+      error: id ? `no message of theirs in this conversation has the id ${id}`
+        : 'no message of theirs in this conversation to cite: give a thread as `ref`',
+    };
+  }
+  return {
+    thread: null, message: m.id, link: null, why, said: { text: m.body, at: m.at, in: chat.repo },
+  };
+}
+
+/**
+ * An item of evidence (`{ ref?, why }`) as the request keeps it, `{ thread, message, link, why }`,
+ * `{ said, why }` (a person's words in a knowledge base's conversation), or `{ error }`: `ref` is
+ * a thread key, a thread key and a message id (`<thread>|<id>`, as get_thread and read_thread name
+ * messages), or a link to a message; none is the agent's own thread, or in a conversation
+ * (`from.chat`) what its person said there (`saidItem`), as is a message id of it. Only what the
+ * agent may read is evidence: `from.reads(row)` of the thread's row (`{ thread, entry }`) where
+ * given, else `readable` (its own thread always).
+ */
+export async function evidenceItem(env, t, item, from = {}) {
   const why = String((item && item.why) || '').trim();
   if (!why) {
     return { error: 'say `why` of every item of evidence' };
   }
   const ref = String((item && item.ref) || '').trim();
+  if (from.chat && (!ref || /^sb_/.test(ref))) {
+    return saidItem(env, from.chat, ref, why);
+  }
+  if (!ref && !t.key) {
+    return { error: 'you have no thread of your own: give `ref`, a thread you may read' };
+  }
   let thread = null;
   let message = null;
   if (!ref) {
-    thread = t.key || null;
+    thread = t.key;
   } else if (ref.includes('|') && !/^https?:/.test(ref)) {
     [thread, message] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
   } else if (/^https?:/.test(ref)) {
@@ -70,7 +110,8 @@ export async function evidenceItem(env, t, item) {
     return { error: `no thread has the key or link ${ref || '(your thread)'}` };
   }
   const own = t.key && (row.thread === t.key || row.entry === t.key);
-  if (!own && !await readable(env, t, row.entry).catch(() => null)) {
+  const reads = from.reads || ((r) => readable(env, t, r.entry));
+  if (!own && !await Promise.resolve(reads(row)).catch(() => null)) {
     return { error: `you may not read ${ref}: cite only threads you may read` };
   }
   const link = message
@@ -88,11 +129,12 @@ export async function evidenceItem(env, t, item) {
 /**
  * Files the request, or adds its evidence to one that waits: `t` is the agent's target (its
  * thread, customer, channel), `asker` the person it asks for (`{ email, name }`, from its sidebar
- * or conversation) or null (its own), `args` the tool's. The customer and the partner default to
- * the thread's org, by its type. `{ request, added? }`, `{ active }` for `active`, or `{ error,
- * request? }` (the open one that asks the same).
+ * or conversation) or null (its own), `args` the tool's, and `from` where it asks from
+ * (`evidenceItem`'s). The customer and the partner default to the thread's org, by its type.
+ * `{ request, added? }`, `{ active }` for `active`, or `{ error, request? }` (the open one that
+ * asks the same).
  */
-export async function requestPartnerLink(env, t, asker, args) {
+export async function requestPartnerLink(env, t, asker, args, from = {}) {
   const own = String(t.org || '').startsWith('_') ? '' : String(t.org || '');
   const theirs = t.orgType === 'partner';
   const customer = String(args.customer || (theirs ? '' : own)).trim().toLowerCase();
@@ -106,12 +148,13 @@ export async function requestPartnerLink(env, t, asker, args) {
   }
   const items = [].concat(args.evidence || []).slice(0, MAX_ITEMS);
   if (!items.length) {
-    return { error: 'give `evidence`: the thread or messages that show it, each with why (`ref` left out is your thread)' };
+    const none = from.chat ? 'what they told you here' : 'your thread';
+    return { error: `give \`evidence\`: the thread or messages that show it, each with why (\`ref\` left out is ${none})` };
   }
   const evidence = [];
   for (const item of items) {
     // eslint-disable-next-line no-await-in-loop
-    const e = await evidenceItem(env, t, item);
+    const e = await evidenceItem(env, t, item, from);
     if (e.error) {
       return { error: e.error };
     }

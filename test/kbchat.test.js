@@ -23,10 +23,11 @@ import { insertRequest } from '../src/bashrequests.js';
 import { accessibleRepos } from '../src/agent/repos.js';
 import { customerTeams } from '../src/shares.js';
 import { seedPin } from '../src/agent/seed.js';
+import { currentSidebar } from '../src/agent/sidebar.js';
 import { sidebarOf } from '../src/sidebar.js';
 import {
-  addChatMessage, chatAgentName, chatId, chatMessageId, chatMessages, chatNote, chatsOf, isChatId,
-  isChatOf, keepChatAnswer, latestChat, waiting,
+  addChatMessage, chatAgentName, chatEventLine, chatId, chatMessageId, chatMessages, chatNote,
+  chatsOf, isChatId, isChatOf, isEventLine, keepChatAnswer, latestChat, personSaid, waiting,
 } from '../src/kbchat.js';
 import { api } from '../src/api.js';
 import { d1 } from './d1.js';
@@ -282,6 +283,58 @@ describe('the knowledge base\'s sidebar', () => {
     assert.match(input, /<sidebar-message>\nAda ran it: ok\n<\/sidebar-message>$/);
     assert.deepEqual(options, { operationId: 'bash:r1', session: 's1', whenBusy: 'followUp' });
     assert.deepEqual(await tellChat(agent, { id: 'r2', chat: chatId() }, { status: 'denied' }, 'x'), { result: 'skip', reason: 'no conversation' });
+  });
+
+  it('gives a person\'s own words in their conversation, never a line the inbox wrote for them', async () => {
+    // Every line of how a command ended is the inbox's, not theirs.
+    for (const outcome of [{ status: 'denied' }, { status: 'expired' }, { status: 'failed' },
+      { status: 'timeout' }, { status: 'done', exitCode: 2 }, { status: 'done' }]) {
+      assert.equal(isEventLine(chatEventLine({ id: 'r1' }, outcome)), true, outcome.status);
+    }
+    assert.equal(isEventLine('I ran the command myself, and it worked.'), false);
+    const e = env();
+    const chat = chatId();
+    const who = { chat, repo: REPO, person: ADA.id };
+    const said = await addChatMessage(e, {
+      id: chatMessageId(), repo: REPO, chat, person: ADA.id, text: 'Studio runs the site.',
+    });
+    const ran = await addChatMessage(e, {
+      id: chatMessageId(), repo: REPO, chat, person: ADA.id, text: chatEventLine({ id: 'r1' }, { status: 'denied' }),
+    });
+    await keepChatAnswer(e, chat, {
+      state: 'done', sidebar: said.id, text: 'Noted.', endedAt: new Date().toISOString(),
+    });
+    assert.equal((await personSaid(e, who, { upTo: said.id })).body, 'Studio runs the site.');
+    assert.equal((await personSaid(e, who, { upTo: ran.id })).id, said.id);
+    assert.equal((await personSaid(e, who, { id: said.id })).id, said.id);
+    // Not the inbox's line, nor the agent's answer, nor anyone else's, nor one never named.
+    assert.equal(await personSaid(e, who, { id: ran.id }), null);
+    assert.equal(await personSaid(e, who, { id: `${said.id}:answer` }), null);
+    assert.equal(await personSaid(e, { ...who, person: BO.id }, { id: said.id }), null);
+    assert.equal(await personSaid(e, { ...who, chat: chatId() }, { upTo: said.id }), null);
+    assert.equal(await personSaid(e, who, {}), null);
+    assert.equal(await personSaid(e, who, { upTo: 'sb_nope' }), null);
+    // The message a turn of the conversation's session answers, from that session's transcript.
+    const asked = [];
+    const agent = {
+      harness: {
+        messages: async (...args) => {
+          asked.push(args);
+          return [{
+            kind: 'pi.user',
+            model: [{
+              role: 'user',
+              content: chatNote({
+                id: said.id, by: 'Ada', text: 'x', kb: 'team', repo: REPO,
+              }),
+            }],
+          }];
+        },
+      },
+    };
+    assert.equal(await currentSidebar(agent, 's1'), said.id);
+    assert.equal(await currentSidebar(agent), said.id);
+    assert.deepEqual(asked, [[{ session: 's1' }], []]);
   });
 
   it('is for who sees the knowledge base; its team has it changed, each in their own conversations', async () => {

@@ -10,7 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
-import { adminHref, portalAdminHref, threadHref } from './address.js';
+import {
+  adminHref, portalAdminHref, repoHref, threadHref,
+} from './address.js';
 import { admin, channelLabel } from './admin.js';
 import { json } from './http.js';
 import { linkCandidates, loadAccounts } from './accountlinks.js';
@@ -789,20 +791,30 @@ function pairNow(r) {
 
 /**
  * What says so, as a partner request's thread lists it: each item linked (the thread in the inbox,
- * and the message where people open it), with why and who added it; Clef's own request lists its
- * signals the same way.
+ * and the message where people open it), with why and who added it; what a person told a knowledge
+ * base's agent in their conversation on its page, in their words, with when and which page (the
+ * conversation is theirs alone: nothing else of it); Clef's own request lists its signals the
+ * same way.
  */
 function evidenceLines(r) {
   const items = (r.evidence || []).map((e) => {
     const inbox = e.thread
       ? threadHref({ team: e.threadTeam || ADMIN_TEAM, thread: e.thread }) : null;
     const what = e.message ? 'a message' : 'the thread';
+    const by = e.addedBy.kind === 'person' ? md(e.addedBy.name || e.addedBy.email) : md(e.addedBy.name);
+    const still = e.kind === 'active' ? 'still working together: ' : '';
+    const s = e.said;
+    if (s) {
+      // Their words, on one line; when and where they wrote them, and the agent's why after.
+      const words = md(String(s.text || '').replace(/\s+/g, ' ').trim());
+      const when = s.at ? ` at ${String(s.at).slice(0, 16).replace('T', ' ')} UTC` : '';
+      const page = `[the page of ${md(s.in || 'a knowledge base')}](${repoHref(s.in, { section: 'kb' })})`;
+      return `  - ${by} told the agent on ${page}${when}: “${words}” (${still}${md(e.why)}) — ${by}, ${dayOf(e.addedAt)}`;
+    }
     const where = [
       inbox ? `[${md(e.title ? `“${e.title}”` : 'a thread')}](${inbox})` : '',
       e.link ? `[${what}](${e.link})` : '',
     ].filter(Boolean).join(', ');
-    const by = e.addedBy.kind === 'person' ? md(e.addedBy.name || e.addedBy.email) : md(e.addedBy.name);
-    const still = e.kind === 'active' ? 'still working together: ' : '';
     return `  - ${where ? `${where}: ` : ''}${still}${md(e.why)} — ${by}, ${dayOf(e.addedAt)}`;
   });
   if (r.requestedBy.kind === 'clef' && r.pair && r.pair.signals && r.pair.signals.length) {
