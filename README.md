@@ -485,7 +485,12 @@ Sign-in is OAuth 2.1, served by the Worker itself (`src/oauth.js`): discovery
 dynamic client registration (`/oauth/register`, any https redirect URI or localhost), and
 `/oauth/token` (PKCE S256, refresh tokens rotated). There is no list of allowed clients:
 `/oauth/authorize` (public) signs the request into the path of the consent page `/api/oauth/consent/…`, behind Access like the rest of `/api` (Access keeps the path through a Slack or Microsoft login but drops the query); it shows who
-asks and, in large type, the host the grant goes to, and the person decides. Codes and
+asks and, in large type, the host the grant goes to, and the person decides. The page is in
+Spectrum 2's look as the others are (see "Spectrum 2"): `src/pages.js` builds its head once,
+`CONSENT_HEAD`, with `ui/spectrum-fonts.css`, the tokens, `ui/spectrum.css` and
+`ui/spectrum-consent.css` inlined; it runs no script, and its CSP loads only those typefaces
+(`font-src https://use.typekit.net`). It follows the browser's color scheme, not the one picked
+in your menu, which takes a script. `npm run ui:dev` shows it at `/__dev/consent`. Codes and
 tokens are stored hashed in D1 (`oauth_*`, migration 0015); an access token lives an hour.
 `/mcp` itself is **not** behind Access; it takes these tokens (or an Access assertion, for
 `cloudflared access curl`). Connect a client to `<origin>/mcp`.

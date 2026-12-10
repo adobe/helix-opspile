@@ -50,7 +50,7 @@ import {
   fmcScript, fromPreview, highlightScript, threeScript,
 } from './page.js';
 import {
-  ADMIN_PAGE, COGS_PAGE, EXPERIMENTS_PAGE, INBOX_PAGE, PORTAL_ADMIN_PAGE, TOPICS_PAGE,
+  ADMIN_PAGE, COGS_PAGE, CONSENT_HEAD, EXPERIMENTS_PAGE, INBOX_PAGE, PORTAL_ADMIN_PAGE, TOPICS_PAGE,
 } from './pages.js';
 import { slackEvents } from './slack.js';
 import { joinPublicChannels } from './autojoin.js';
@@ -217,6 +217,7 @@ const handlers = {
     // OAuth for MCP clients: discovery, registration and tokens are public; the consent page
     // is under /api, behind Access.
     const oauthResponse = await oauth(request, env, url, {
+      head: CONSENT_HEAD,
       who: async (r) => {
         const email = await accessEmail(r, env);
         return email ? personByEmail(env, email) : null;

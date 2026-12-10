@@ -47,6 +47,8 @@
  * `&mention=1` the message mentions Dana, who gets a notification (once the browser allows it).
  * `GET /__dev/card?case=<name>[&level=brief]` is a thread's link preview card, the page Browser
  * Run takes the picture of (src/card.js; its cases are `cardCases` of dev-ui-fixtures.mjs).
+ * `GET /__dev/consent?case=<name>[&scheme=light|dark]` is the page that connects an agent
+ * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs).
  * `GET /__dev/notify` has a button for each way the inbox notifies (the page's own, the service
  * worker's, a mention in the inbox) and opens the inbox's notification troubleshooter.
  * `POST /__dev/rethread?into=<key>&after=<ms>` starts a thread in the channel of `into` and
@@ -85,6 +87,7 @@ import { CHANNEL_REF } from '../src/markdown.js';
 import { ICONS } from '../src/icons.js';
 import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
+import { consentHead, consentResponse } from '../src/oauth.js';
 import { releaseText } from '../src/agent/withheld.js';
 import { legacy as legacyAddress, pageOf } from '../src/address.js';
 import { cleanPick } from '../src/rankevents.js';
@@ -141,7 +144,7 @@ import { trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
-  AGENT, cardCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
+  AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import {
@@ -3868,19 +3871,24 @@ const RAIL_CLIENT = `<div id="dev-rail" style="position:fixed;right:8px;bottom:c
   width(); apply();
 })();</script>`;
 
+/**
+ * A page in color scheme `scheme` (UI_SCHEME=light or dark), whatever the browser prefers (for
+ * screenshots of both); in the browser's without one.
+ */
+function schemed(served, scheme = process.env.UI_SCHEME) {
+  if (scheme !== 'light' && scheme !== 'dark') {
+    return served;
+  }
+  const other = scheme === 'light' ? 'dark' : 'light';
+  return served.replaceAll(`(prefers-color-scheme: ${scheme})`, 'all')
+    .replaceAll(`(prefers-color-scheme: ${other})`, 'not all')
+    .replace('</head>', `<style>:root { color-scheme: ${scheme} !important; }</style>\n</head>`);
+}
+
 /** ui/<name>.html as the Worker serves it, with the banner and live reload. */
 async function uiPage(name) {
   const html = await readFile(join(uiDir, name), 'utf8');
-  let served = (name === 'inbox.html' ? servedInbox : servedPage)(html, await scripts());
-  // UI_SCHEME=light or dark: the pages in that color scheme, whatever the browser prefers
-  // (for screenshots of both).
-  const scheme = process.env.UI_SCHEME;
-  if (scheme === 'light' || scheme === 'dark') {
-    const other = scheme === 'light' ? 'dark' : 'light';
-    served = served.replaceAll(`(prefers-color-scheme: ${scheme})`, 'all')
-      .replaceAll(`(prefers-color-scheme: ${other})`, 'not all')
-      .replace('</head>', `<style>:root { color-scheme: ${scheme} !important; }</style>\n</head>`);
-  }
+  const served = schemed((name === 'inbox.html' ? servedInbox : servedPage)(html, await scripts()));
   const rail = name === 'inbox.html' ? RAIL_CLIENT : '';
   return served.replace('</body>', `${banner()}${rail}${RELOAD_CLIENT}\n</body>`);
 }
@@ -4127,6 +4135,24 @@ const server = createServer(async (req, res) => {
       const images = await cardImages(f, level, { cache: null });
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
       res.end(cardDocument(f, level, css, images));
+      return;
+    }
+    // The page that connects an agent (src/oauth.js), with its headers, CSP too: `?case=` one of
+    // `consentCases` (dev-ui-fixtures.mjs), `&scheme=light` or `dark` over UI_SCHEME. Its
+    // buttons post to /api/oauth/authorize, which the preview does not have.
+    if (url.pathname === '/__dev/consent') {
+      const cases = consentCases();
+      const name = url.searchParams.get('case') || 'remote';
+      if (!cases[name]) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+          .end(`no consent case ${name}: ${Object.keys(cases).join(', ')}\n`);
+        return;
+      }
+      const head = consentHead(await scripts());
+      const page = consentResponse({ ...cases[name], head, person: store.me });
+      const scheme = url.searchParams.get('scheme') || undefined;
+      const html = schemed(await page.text(), scheme);
+      res.writeHead(page.status, Object.fromEntries(page.headers)).end(html);
       return;
     }
     // The FMC gallery: the guidelines' figures and the stacks, as the inbox draws them.
