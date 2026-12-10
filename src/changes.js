@@ -328,6 +328,10 @@ export function readQuery(sql) {
   if (!/^(?:select|with)\b/i.test(bare)) {
     return { error: 'Only a SELECT (or WITH … SELECT) over `changes`.' };
   }
+  // A query's own SETTINGS would lift the feed's limits (time, rows) for it.
+  if (/\bsettings\b/i.test(bare)) {
+    return { error: 'No SETTINGS: the feed\'s limits hold for every query.' };
+  }
   if (/\b(?:into\s+outfile|system|insert|alter|drop|create|truncate|rename|optimize|kill|grant|revoke|attach|detach)\b/i.test(bare)
     || /\b(?:url|s3|s3cluster|remote|remotesecure|file|mysql|postgresql|hdfs|executable|azureblobstorage|input)\s*\(/i.test(bare)) {
     return { error: 'Only reading the change feed: no table functions that reach elsewhere, no writes.' };

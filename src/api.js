@@ -1176,13 +1176,15 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // issue in theirs (src/threadlinks.js): those the viewer may not see without their words.
     entryLinks(env, [...new Set(entryKeys)], (k) => canSee(env, me, k)),
   ]);
-  // The hunches it is in (src/hunches.js): its threads the viewer may not see are counted.
-  const hunches = await hunchesOf(env, [...new Set(entryKeys)], (k) => canSee(env, me, k), {
-    internal: isInternal(env, me),
-  }).catch((e) => {
-    console.log(JSON.stringify({ route: 'thread', hunches: 'failed', error: e.message }));
-    return [];
-  });
+  // The hunches it is in (src/hunches.js), for Adobe's people only, as /api/hunch is: its
+  // threads the viewer may not see are counted.
+  const hunches = isInternal(env, me)
+    ? await hunchesOf(env, [...new Set(entryKeys)], (k) => canSee(env, me, k), { internal: true })
+      .catch((e) => {
+        console.log(JSON.stringify({ route: 'thread', hunches: 'failed', error: e.message }));
+        return [];
+      })
+    : [];
   return {
     thread: {
       ...row,

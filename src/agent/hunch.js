@@ -55,7 +55,21 @@ function line(r) {
   return `- ${r.thread} | ${one(r.title) || '(untitled)'} | ${where}${r.hub ? ' | hub' : ''} | last ${r.last_at || 'unknown'}${r.p != null ? ` | Clef ${pct(r.p)}` : ''}`;
 }
 
-/** A hunch for agent `t`: what it is, its threads it may read, the others counted. */
+/**
+ * What agent `t` may see of a hunch's threads, as the `canSee` its view is built with: a thread
+ * agent its own and those it may read (`readable`); a knowledge base's agent, in a conversation
+ * of its page, every thread (it reads any with read_any_thread there). A fact's value is in the
+ * view only where a thread so seen names it.
+ */
+export function agentSees(env, t) {
+  if (!t || !t.key) {
+    return async () => true;
+  }
+  const mine = new Set(keysOf(t));
+  return async (k) => mine.has(k) || Boolean(await readable(env, t, k));
+}
+
+/** A hunch for agent `t` (its view by `agentSees`): the threads it may read, the others counted. */
 export async function hunchText(env, t, view) {
   const mine = new Set(keysOf(t));
   const hub = view.threads.some((x) => mine.has(x.thread) && x.hub && x.shown);
@@ -63,8 +77,7 @@ export async function hunchText(env, t, view) {
   const may = [];
   let not = 0;
   for (const x of others) {
-    // eslint-disable-next-line no-await-in-loop
-    if (x.can_see && await readable(env, t, x.thread)) {
+    if (x.can_see) {
       may.push(x);
     } else {
       not += 1;
@@ -96,7 +109,7 @@ export async function hunchNote(env, t) {
   const parts = [];
   for (const { hunch } of ids) {
     // eslint-disable-next-line no-await-in-loop
-    const view = await getHunch(env, hunch, async () => true, { internal: true });
+    const view = await getHunch(env, hunch, agentSees(env, t), { internal: true });
     if (view && (view.shown || view.status === 'resolved')) {
       // eslint-disable-next-line no-await-in-loop
       parts.push(await hunchText(env, t, view));
@@ -116,7 +129,7 @@ export async function hunchUpdate(agent, change) {
   if (!t.key || t.kind !== 'channel' || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
     return { result: 'skip', reason: 'no agent' };
   }
-  const view = await getHunch(env, change.hunch, async () => true, { internal: true });
+  const view = await getHunch(env, change.hunch, agentSees(env, t), { internal: true });
   if (!view || !view.shown) {
     return { result: 'skip', reason: 'not shown' };
   }
@@ -145,7 +158,7 @@ export async function hunchesText(env, t, { all = false } = {}) {
   if (!all) {
     return (await hunchNote(env, t)) || 'Your thread is in no hunch.';
   }
-  const list = await listHunches(env, async () => true, { internal: true });
+  const list = await listHunches(env, agentSees(env, t), { internal: true });
   if (!list.length) {
     return 'No hunch is shown now.';
   }
@@ -283,7 +296,7 @@ export async function toldByAgent(agent, msg) {
     ? 'The agent of a knowledge base of your team, for a person on the team,'
     : `The agent of a hub of hunch ${msg.hunch} (a vendor's or Adobe's own thread about the problem your thread seems to share with other customers)`;
   const view = msg.hunch
-    ? await getHunch(env, msg.hunch, async () => true, { internal: true }) : null;
+    ? await getHunch(env, msg.hunch, agentSees(env, t), { internal: true }) : null;
   const about = view ? `\n\n${await hunchText(env, t, view)}` : '';
   await agent.syncTools();
   await agent.syncMcp();

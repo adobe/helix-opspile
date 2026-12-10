@@ -114,6 +114,8 @@ describe('the change feed', () => {
     assert.ok(readQuery("SELECT * FROM url('https://elsewhere.example/', JSONEachRow)").error);
     assert.ok(readQuery("SELECT * FROM s3('bucket')").error);
     assert.ok(readQuery('').error);
+    // Its own SETTINGS would lift the feed's limits.
+    assert.ok(readQuery('SELECT * FROM changes SETTINGS max_result_rows = 0').error);
   });
 
   it('runs the agent\'s SQL over one table of every backend, as the read-only user, with limits', async () => {

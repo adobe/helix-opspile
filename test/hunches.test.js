@@ -16,6 +16,7 @@ import {
   burstFacts, centred, cluster, decideHunch, dismissMember, GROUP_QUESTION, getHunch, HUNCH_P,
   lease, listHunches, MEMBER_QUESTION, sweepHunches, workableThreads,
 } from '../src/hunches.js';
+import { api } from '../src/api.js';
 import { forgetHubs } from '../src/threadlinks.js';
 import { threadVectorId } from '../src/vectors.js';
 import { d1 } from './d1.js';
@@ -295,6 +296,8 @@ describe('what people see and decide', () => {
     assert.equal(other.title, undefined);
     assert.equal(other.org, undefined);
     assert.equal(h.changes, undefined, 'the change feed is Adobe\'s people\'s only');
+    assert.equal(h.note, undefined, 'so is what people wrote of it');
+    assert.equal(h.decided_by, undefined);
     // Nobody sees a hunch none of whose threads they may see.
     assert.equal((await listHunches(e, async () => false)).length, 0);
   });
@@ -309,5 +312,30 @@ describe('what people see and decide', () => {
     assert.equal(ok.ok, true);
     assert.equal((await decideHunch(e, me, { id: h.id, status: 'nope', version: ok.version })).status, 400);
     assert.deepEqual((await workableThreads(e, h.id, async (k) => k === 'slack:E1:CA:1.1')), ['slack:E1:CA:1.1']);
+  });
+
+  it('answers Adobe\'s people only, over the API', async () => {
+    const e = { ...world(), STAFF_DOMAINS: 'staff.example' };
+    await sweepHunches(e, NOW);
+    const call = async (me, method, path, body) => {
+      const url = new URL(`https://opspile.example${path}`);
+      const init = { method, ...(body ? { body: JSON.stringify(body) } : {}) };
+      const res = await api(new Request(url, init), e, url, { viewer: me });
+      return { status: res.status, body: await res.json() };
+    };
+    const outsider = {
+      id: 9, email: 'x@partner.example', name: 'X', teams: [],
+    };
+    const ada = {
+      id: 1, email: 'ada@staff.example', name: 'Ada', staff: 1, teams: [{ slug: 'helix' }],
+    };
+    assert.equal((await call(outsider, 'GET', '/api/hunches')).status, 404);
+    const listed = await call(ada, 'GET', '/api/hunches');
+    assert.equal(listed.status, 200);
+    const [h] = listed.body.hunches;
+    assert.equal((await call(outsider, 'GET', `/api/hunch?id=${h.id}`)).status, 404);
+    assert.equal((await call(outsider, 'POST', '/api/hunch', { id: h.id, status: 'dismissed', version: h.version })).status, 404);
+    const decided = await call(ada, 'POST', '/api/hunch', { id: h.id, status: 'confirmed', version: h.version });
+    assert.equal(decided.body.hunch.status, 'confirmed');
   });
 });

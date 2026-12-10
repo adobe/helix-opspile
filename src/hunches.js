@@ -955,10 +955,15 @@ export async function hunchView(env, h, canSee, { internal = false } = {}) {
     count: threads.filter((t) => t.shown).length,
     unseen: threads.filter((t) => t.shown && !t.can_see).length,
     facts,
-    ...(internal ? { changes: parse(h.changes, []), changes_at: h.changes_at || null } : {}),
-    decided_by: h.decided_by || null,
+    // The change feed and what people wrote of it (a note may name any of its customers):
+    // Adobe's people only.
+    ...(internal ? {
+      changes: parse(h.changes, []),
+      changes_at: h.changes_at || null,
+      decided_by: h.decided_by || null,
+      note: h.note || null,
+    } : {}),
     decided_at: h.decided_at || null,
-    note: h.note || null,
     version: h.updated_at,
   };
 }

@@ -143,6 +143,23 @@ describe('what a thread agent hears of its hunch', () => {
     assert.ok(note.endsWith(HUNCH_GUIDE));
   });
 
+  it('never names a fact that only threads it may not read name', async () => {
+    const e = world();
+    e.DB.sqlite.prepare('UPDATE hunches SET facts = ? WHERE id = \'h_1\'').run(JSON.stringify([
+      {
+        field: 'url', value: 'https://secret.example/only-theirs', w: 0.9, entries: [GLOBEX, INITECH],
+      },
+      {
+        field: 'ip', value: '203.0.113.7', w: 0.8, entries: [ACME, GLOBEX],
+      },
+    ]));
+    const note = await hunchNote(e, {
+      key: ACME, threads: [ACME], team: 'helix', org: 'acme', channelId: 'CA', source: 'slack', tenant: 'E1',
+    });
+    assert.doesNotMatch(note, /secret\.example/);
+    assert.match(note, /ip 203\.0\.113\.7/, 'a fact its own thread names is named');
+  });
+
   it('hears what another agent told it as a colleague\'s note', async () => {
     const e = world();
     const submitted = [];

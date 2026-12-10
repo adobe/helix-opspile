@@ -117,7 +117,7 @@ import {
   recentChanges, sqlOn,
 } from '../changes.js';
 import {
-  hunchesText, hunchText, MAX_TELL, tellThreadAgent,
+  agentSees, hunchesText, hunchText, MAX_TELL, tellThreadAgent,
 } from './hunch.js';
 import { getHunch } from '../hunches.js';
 import { addSidebarFollowup } from '../sidebar.js';
@@ -721,7 +721,7 @@ function hunchTools(ctx, { from, all = false, refused = async () => null }) {
       }
       const t = await ctx.target();
       if (all && args.hunch) {
-        const v = await getHunch(env, args.hunch, async () => true, { internal: true });
+        const v = await getHunch(env, args.hunch, agentSees(env, t), { internal: true });
         return v ? text(await hunchText(env, t, v)) : fail('No such hunch.');
       }
       return text(await hunchesText(env, t, { all }));
