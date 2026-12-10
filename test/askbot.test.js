@@ -573,6 +573,22 @@ describe('asking Adobe\'s bots', () => {
     assert.equal(posts.length, 2);
   });
 
+  it('tell a knowledge base\'s conversation to write nothing from an answer not done yet', async () => {
+    const e = env();
+    const clock = { now: T0 };
+    fakeSlack(clock, { bot: working('Done.', null) });
+    const api = { conversationId: 'sess-1' };
+    const r = await runIn(toolOf(kbAgent(e), 'ask_bot'), { bot: 'helper', message: 'Limits?', wait: 20 }, clock, api);
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /That is no answer: do not write it into the knowledge base\./);
+    assert.match(r.text, /when the person writes next: tell them it is pending/);
+    assert.doesNotMatch(r.text, /draft|wakeup_after/);
+    // A thread's agent drafts, and is woken.
+    fakeSlack(clock, { bot: working('Done.', null) });
+    const t = await run(toolOf(agent(e), 'ask_bot'), { bot: 'helper', message: 'Limits?', wait: 20 }, clock);
+    assert.match(t.text, /do not draft from it\. .*wakeup_after brings you back to it/);
+  });
+
   it('ask in the bot\'s channel, as the app, and wait for its answer between reads, holding nothing', async () => {
     const e = env();
     const clock = { now: T0 };

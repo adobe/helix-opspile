@@ -2149,8 +2149,10 @@ async function botNames(env, keys) {
  * agent's one of its sidebar's conversations (`kbAsker`), so that a conversation follows up in
  * and reads only the bot conversations it started itself.
  */
-function askBotTools(ctx, asker = async () => ({ agent: ctx.name })) {
+function askBotTools(ctx, asker = async () => ({ agent: ctx.name }), { kb = false } = {}) {
   const { env } = ctx;
+  // What an answer not done yet must not become: a thread's draft, a knowledge base's concept.
+  const dont = kb ? 'do not write it into the knowledge base' : 'do not draft from it';
   // Parks until the next read of the conversation, holding no request meanwhile.
   const park = (checkpoint, now) => ({ kind: 'sleep', until: now + TIMING.poll, checkpoint });
   const link = (cp) => `conversation ${cp.root}${cp.permalink ? ` (${cp.permalink})` : ''}`;
@@ -2181,12 +2183,13 @@ function askBotTools(ctx, asker = async () => ({ agent: ctx.name })) {
     }
     const shown = await show({ name: cp.name }, cp.channel, replies);
     const waited = Math.round((cp.deadline - cp.asked) / 1000);
-    // Read it again later, rather than draft from this.
-    const again = `read_bot_conversation with conversation ${cp.root} reads the answer once it is there (wakeup_after brings you back to it); do not ask again at once.`;
+    // Read it again later, rather than draft from this. A knowledge base's conversation has no
+    // wakeup_after: it reads it again when the person writes next.
+    const again = `read_bot_conversation with conversation ${cp.root} reads the answer once it is there (${kb ? 'when the person writes next: tell them it is pending' : 'wakeup_after brings you back to it'}); do not ask again at once.`;
     if (working && !unsure) {
-      return text(`${head} It has not answered in ${waited} seconds, only said it is at work:\n\n${shown.join('\n\n')}\n\nThat is no answer: do not draft from it. ${again}${more}`);
+      return text(`${head} It has not answered in ${waited} seconds, only said it is at work:\n\n${shown.join('\n\n')}\n\nThat is no answer: ${dont}. ${again}${more}`);
     }
-    const maybe = `Should that only say that ${cp.name} is at work, as a placeholder does, it is no answer yet: do not draft from it. ${again}${more}`;
+    const maybe = `Should that only say that ${cp.name} is at work, as a placeholder does, it is no answer yet: ${dont}. ${again}${more}`;
     if (working) {
       return text(`${head} It has not answered in ${waited} seconds, as far as the tool can tell: what it posted reads as a bot at work:\n\n${shown.join('\n\n')}\n\n${maybe}`);
     }
@@ -2195,7 +2198,7 @@ function askBotTools(ctx, asker = async () => ({ agent: ctx.name })) {
       return text(`${head}${over} Its answer, so far one short message it has not edited:\n\n${shown.join('\n\n')}\n\n${maybe}`);
     }
     const tail = done === 'partial'
-      ? `\n\nThe wait is over, and ${cp.name} may still be writing: read_bot_conversation with conversation ${cp.root} reads it again later; draft from that, not from this.` : '';
+      ? `\n\nThe wait is over, and ${cp.name} may still be writing: read_bot_conversation with conversation ${cp.root} reads it again later; ${kb ? 'write' : 'draft'} from that, not from this.` : '';
     return text(`${head} Its answer:\n\n${shown.join('\n\n')}${tail}${more}`);
   };
   // One read of the conversation, after a park: its answer, or another park.
@@ -2869,7 +2872,7 @@ export function agentToolsExtension(ctx, tools) {
         return { refused: no };
       }
       return { agent: kbAsker(ctx.name, (await chatIn(api.conversationId)).chat) };
-    } : undefined));
+    } : undefined, { kb }));
   }
   return defineExtension({ name: 'opspile-tools', sections, tools: list });
 }

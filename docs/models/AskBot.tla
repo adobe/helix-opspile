@@ -79,7 +79,7 @@
      src/agent/askbot.js postQuestion f7bb5482
      src/agent/askbot.js recordAsk bacd9fdf
      src/agent/askbot.js settle 85897beb
-     src/agent/tools.js askBotTools 97d8c44e
+     src/agent/tools.js askBotTools 255aa76b
 *)
 EXTENDS Integers
 

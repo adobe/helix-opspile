@@ -37,15 +37,14 @@
    between a deadline passing and the landing of a decision taken just before it: without that,
    a grant taken a millisecond before the deadline lands after a new request of the tool, and
    two are open.
-   Left out: a knowledge-base agent's tools (no thread: KB_AGENT_TOOLS and its team's
-   `ask_bots` switch, `kbAsksBots`, never a grant), the revoke's own syncTools (an input syncs anyway), the sidebar message of a
-   decision (deleted when the agent cannot be told; the decision stands), requestTool's other
-   checks (what is requestable, MAX_OPEN, read before the insert and not with it), the memory
-   experiment's `memory` (an arm of the thread's key and the clock, and where it reads, never
-   a grant), the prompt experiment's arm (`syncPrompt`, first in syncTools: the clock and the
-   thread's key, no read, and it installs no tool a grant gives), MCP servers
-   (`syncMcp` keeps the catalog on a failed read; `serverWithHeaders` asks for the grant again as
-   it connects).
+   Left out: a knowledge-base agent's tools (no thread: KB_AGENT_TOOLS and its team's `ask_bots`
+   switch, `kbAsksBots`, never a grant), the revoke's own syncTools (an input syncs anyway), the
+   sidebar message of a decision (deleted when the agent cannot be told; the decision stands),
+   requestTool's other checks (what is requestable, MAX_OPEN, read before the insert and not with
+   it), the memory experiment's `memory` (an arm of the thread's key and the clock, and where it
+   reads, never a grant), the prompt experiment's arm (`syncPrompt`, first in syncTools: the clock
+   and the thread's key, no read, and it installs no tool a grant gives), MCP servers (`syncMcp`
+   keeps the catalog on a failed read; `serverWithHeaders` asks for the grant again as it connects).
 
    Promises: one request of the tool is open at a time; of two decisions, or a decision at the
    deadline, one wins; a person who revokes a grant leaves the thread without the tool; a turn
