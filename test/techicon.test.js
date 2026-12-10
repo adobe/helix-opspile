@@ -144,6 +144,17 @@ describe('a product\'s icon: its file', () => {
     assert.equal(res.headers.get('content-security-policy'), "default-src 'none'");
     assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
     assert.deepEqual(asked, ['kb-team-rockets']);
+    // Kept in the data center's cache, it is none there too once the catalog has it no more.
+    const kept = new Map();
+    const cache = {
+      match: async (k) => kept.get(k)?.clone() || null,
+      put: async (k, r) => { kept.set(k, r); },
+    };
+    assert.equal((await techIconResponse(env, 'rockets', hash, { cache })).status, 200);
+    assert.equal(kept.size, 1);
+    DB.sqlite.prepare("DELETE FROM tech_icons WHERE tech = 'acme'").run();
+    assert.equal((await techIconResponse(env, 'rockets', hash, { cache })).status, 404);
+    DB.sqlite.prepare("INSERT INTO tech_icons (team, tech, hash) VALUES ('rockets', 'acme', ?)").run(hash);
     // An SVG, a picture that is no icon of the catalog, another team's, or no slug: none.
     for (const [team, h] of [['rockets', H('b')], ['rockets', H('c')], ['other', hash], ['../x', hash]]) {
       // eslint-disable-next-line no-await-in-loop
