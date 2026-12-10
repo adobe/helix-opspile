@@ -27,9 +27,11 @@ export function d1({
 } = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  // D1's limit, where this Node can set it: a longer LIKE pattern fails there, "too complex".
+  // D1's limits, where this Node can set them: a longer LIKE pattern fails there, "too complex",
+  // and a compound SELECT of more than five terms, "too many terms in compound SELECT".
   if (db.limits) {
     db.limits.likePatternLength = 50;
+    db.limits.compoundSelect = 5;
   }
   for (const file of readdirSync(migrations).filter((f) => f.endsWith('.sql')).sort()) {
     db.exec(readFileSync(new URL(file, migrations), 'utf8'));

@@ -127,14 +127,15 @@ async function memberFacts(env, keys) {
  * Which of `person`'s follows match each entry: `[{ g, kind, target }]`, one row per follow, over
  * the members of the entries `keys` as `followersOf` (src/follows.js) reads them: a technology
  * a member shows, its customer (or, in a public thread, one whose people posted), an area Clef
- * puts it in, a person or an account who posted in it, a conversation followed itself.
+ * puts it in, a person or an account who posted in it, a conversation followed itself. D1 allows
+ * a compound SELECT five terms at most: the seven are two compounds, one of their unions.
  */
 async function matches(env, person, keys) {
   const { results } = await env.DB.prepare(`WITH k(g) AS (SELECT value FROM json_each(?1)),
       x AS (SELECT k.g, t.thread, t.org FROM k
         JOIN threads t ON (t.thread = k.g OR t.logical_thread = k.g) WHERE t.kind = 'channel'),
       f AS (SELECT kind, target FROM person_follows_by WHERE person = ?2)
-    SELECT x.g, 'tech' AS kind, p.tech AS target FROM x
+    SELECT g, kind, target FROM (SELECT x.g, 'tech' AS kind, p.tech AS target FROM x
       JOIN thread_tech s ON s.thread = x.thread
       JOIN person_follows p ON p.tech = s.tech AND p.person = ?2
     UNION SELECT x.g, 'org', f.target FROM x JOIN f ON f.kind = 'org' AND f.target = x.org
@@ -143,14 +144,14 @@ async function matches(env, person, keys) {
         AND ${PUBLIC_NOW('o')}
       JOIN f ON f.kind = 'org' AND f.target = o.org
     UNION SELECT x.g, 'area', f.target FROM x JOIN thread_areas a ON a.thread = x.thread
-      JOIN f ON f.kind = 'area' AND f.target = a.area
-    UNION SELECT x.g, 'person', f.target FROM x
+      JOIN f ON f.kind = 'area' AND f.target = a.area)
+    UNION SELECT g, kind, target FROM (SELECT x.g, 'person' AS kind, f.target AS target FROM x
       JOIN messages m ON m.thread = x.thread AND m.deleted = 0 AND m.person IS NOT NULL
       JOIN f ON f.kind = 'person' AND CAST(f.target AS INTEGER) = m.person
     UNION SELECT x.g, 'account', f.target FROM x
       JOIN messages m ON m.thread = x.thread AND m.deleted = 0
       JOIN f ON f.kind = 'account' AND f.target = m.author_key
-    UNION SELECT x.g, 'thread', f.target FROM x JOIN f ON f.kind = 'thread' AND f.target = x.thread
+    UNION SELECT x.g, 'thread', f.target FROM x JOIN f ON f.kind = 'thread' AND f.target = x.thread)
     ORDER BY 1, 2, 3`).bind(JSON.stringify(keys), person).all();
   return results || [];
 }

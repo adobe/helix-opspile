@@ -10,7 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
-import { messageVectorId } from './vectors.js';
+import { messageVectorId, vectorsByIds } from './vectors.js';
 
 /**
  * The follow model's signals (src/followmodel.js), the same for the suggestions of one person
@@ -238,7 +238,7 @@ export async function meaningOf(env, me, from, to) {
       return out;
     }
     const ids = await Promise.all(own.map((m) => messageVectorId(`${m.source}:${m.tenant}:${m.channel_id}:${m.id}`)));
-    const found = await env.CONTENT.getByIds(ids);
+    const found = await vectorsByIds(env.CONTENT, ids);
     const values = (found || []).map((v) => v && v.values && [...v.values])
       .filter((v) => v && v.length);
     if (!values.length) {
