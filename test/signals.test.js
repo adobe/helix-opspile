@@ -1,0 +1,265 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+
+import assert from 'node:assert/strict';
+import { afterEach, describe, it } from 'node:test';
+import {
+  addSource, agentScopes, episodes, feedUrl, GLOBAL, leaseSource, listSources, mayManage,
+  pollSignals, pollSource, querySignals, recentSignals, scopeChannels, signalsAround,
+} from '../src/signals.js';
+import { d1 } from './d1.js';
+
+// Made-up teams, customers, channels, bots and feeds only.
+const SIGNALS = new URL('../signals/migrations/', import.meta.url);
+const NOW = new Date(Date.UTC(2026, 11, 10, 12));
+const ago = (hours) => new Date(NOW.getTime() - hours * 3600 * 1000).toISOString();
+const ALERTS = 'slack:E1:CAL:1.1';
+const CHAT = 'slack:E1:CAL:1.2';
+const OTHER = 'slack:E1:COT:2.1';
+const MANAGER = {
+  id: 1, email: 'ada@staff.example', teams: [{ slug: 'helix', role: 'manager' }],
+};
+const MEMBER = {
+  id: 2, email: 'bo@staff.example', teams: [{ slug: 'helix', role: 'member' }],
+};
+
+function world() {
+  const DB = d1({ teams: [{ slug: 'helix', name: 'Helix ops' }, { slug: 'edge', name: 'Edge ops' }] });
+  const sql = DB.sqlite;
+  const thread = (key, org, team, title, kind = 'channel') => {
+    const [, , channel, root] = key.split(':');
+    sql.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        channel_name, title, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'slack', 'E1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
+      .run(
+        key,
+        channel,
+        root,
+        org,
+        team,
+        kind,
+        `${org}-alerts`,
+        title,
+        `channels/${org}/${team}/x/${root}/`,
+        ago(200),
+        ago(1),
+        ago(1),
+        ago(1),
+      );
+  };
+  thread(ALERTS, 'acme', 'helix', 'Checkout fails', 'alert');
+  thread(CHAT, 'acme', 'helix', 'Who looks at this?');
+  thread(OTHER, 'globex', 'edge', 'Globex alert', 'alert');
+  let n = 0;
+  const message = (key, at, kind = 'bot', text = 'Checkout fails: 500') => {
+    n += 1;
+    const [, , channel] = key.split(':');
+    sql.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, staff, counted,
+        deleted, author_kind, preview, permalink) VALUES ('slack', 'E1', ?, ?, ?, ?, 0, ?, 0, ?, ?, ?)`)
+      .run(
+        channel,
+        `m${String(n).padStart(4, '0')}`,
+        key,
+        at,
+        kind === 'person' ? 1 : 0,
+        kind,
+        text,
+        `https://chat.example/${n}`,
+      );
+  };
+  return {
+    DB, SIGNALS: d1({ migrations: SIGNALS }), message, sql,
+  };
+}
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+describe('who reads and changes which signals', () => {
+  it('gives an agent its thread\'s team and customer, a knowledge base its team or customer, and the admin team\'s', async () => {
+    const e = world();
+    assert.deepEqual((await agentScopes(e, { key: ALERTS, team: 'helix', org: 'acme' })).sort(), [GLOBAL, 'org:acme', 'team:helix'].sort());
+    // An individual channel's agent: its team's only.
+    assert.deepEqual((await agentScopes(e, {
+      key: ALERTS, team: 'helix', org: 'acme', individual: { accounts: [] },
+    })).sort(), [GLOBAL, 'team:helix']);
+    assert.deepEqual((await agentScopes(e, { key: null, team: 'helix', org: null })).sort(), ['org:acme', GLOBAL, 'team:helix'].sort());
+    assert.deepEqual((await agentScopes(e, { key: null, team: null, org: 'globex' })).sort(), ['org:globex', GLOBAL, 'team:edge'].sort());
+  });
+
+  it('lets a team\'s managers change its signals and its customers\', and nobody else', async () => {
+    const e = world();
+    assert.equal(await mayManage(e, MANAGER, 'team:helix'), true);
+    assert.equal(await mayManage(e, MANAGER, 'org:acme'), true, 'helix owns acme');
+    assert.equal(await mayManage(e, MANAGER, 'org:globex'), false);
+    assert.equal(await mayManage(e, MEMBER, 'team:helix'), false);
+    assert.equal(await mayManage(e, { ...MANAGER, readonly: true }, 'team:helix'), false);
+    assert.equal(await mayManage(e, { id: 9, teams: [{ slug: 'admin' }] }, 'org:globex'), true);
+    assert.equal(await mayManage(e, MANAGER, 'nonsense'), false);
+  });
+});
+
+describe('sources', () => {
+  it('takes only a channel of the scope\'s own, and a public https address', async () => {
+    const e = world();
+    assert.deepEqual((await scopeChannels(e, 'org:acme')).map((c) => c.channel), ['slack:E1:CAL']);
+    assert.equal((await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:COT' })).status, 400);
+    const ok = await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:CAL' });
+    assert.equal(ok.source.name, '#acme-alerts');
+    assert.equal((await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:CAL' })).status, 409);
+    for (const bad of ['http://status.example/', 'https://localhost/feed', 'https://10.0.0.1/feed',
+      'https://status.internal/x', 'https://user:pw@status.example/', 'not a url']) {
+      assert.equal(feedUrl(bad), null, bad);
+    }
+    assert.equal(feedUrl('https://status.example/history.atom#x'), 'https://status.example/history.atom');
+    assert.equal((await addSource(e, MANAGER, { scope: 'team:helix', kind: 'rss', url: 'https://status.example/rss' })).source.name, 'status.example');
+    assert.equal((await addSource(e, MANAGER, { scope: 'team:helix', kind: 'rss', url: 'http://status.example/rss' })).status, 400);
+  });
+});
+
+describe('polling', () => {
+  it('reads a channel\'s bots\' messages after its cursor, once each', async () => {
+    const e = world();
+    e.message(ALERTS, ago(3));
+    e.message(CHAT, ago(2.5), 'person', 'I will look');
+    e.message(CHAT, ago(2), 'bot', 'Checkout fails again');
+    e.message(CHAT, ago(1.5), 'system', 'joined');
+    const { source } = await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:CAL' });
+    const r = await pollSignals(e, NOW);
+    assert.equal(r.polled, 1);
+    let rows = e.SIGNALS.sqlite.prepare('SELECT ref, grp, kind FROM items ORDER BY at').all().map((x) => ({ ...x }));
+    assert.deepEqual(rows.map((x) => x.grp), [ALERTS, CHAT], 'the person\'s and the system\'s are left out');
+    assert.deepEqual(rows.map((x) => x.kind), ['alert', 'alert']);
+    e.message(ALERTS, ago(0.5));
+    // Due again only after POLL_MS.
+    assert.equal((await pollSignals(e, NOW)).due, 0);
+    await pollSignals(e, new Date(NOW.getTime() + 16 * 60 * 1000));
+    rows = e.SIGNALS.sqlite.prepare('SELECT ref FROM items').all();
+    assert.equal(rows.length, 3);
+    // With every message, the person's comes too, from the start.
+    const all = await addSource(e, MANAGER, {
+      scope: 'team:helix', kind: 'channel', channel: 'slack:E1:CAL', include: 'all',
+    });
+    await pollSource(e, { ...all.source, include: 'all' }, await leaseSource(e, all.source.id, NOW), NOW);
+    assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(source.id).n, 3);
+    assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(all.source.id).n, 4);
+  });
+
+  it('polls a feed under its lease, keeps its validators, and keeps what it had when it fails', async () => {
+    const e = world();
+    const { source } = await addSource(e, MANAGER, { scope: 'team:helix', kind: 'statuspage', url: 'https://status.example' });
+    let answer = () => Response.json({
+      incidents: [{
+        id: 'i1', name: 'Errors', status: 'investigating', started_at: ago(1), incident_updates: [],
+      }],
+    }, { headers: { etag: '"v1"' } });
+    const asked = [];
+    globalThis.fetch = async (url, init) => {
+      asked.push({ url: String(url), headers: init.headers });
+      return answer();
+    };
+    const lease = await leaseSource(e, source.id, NOW);
+    assert.ok(lease);
+    assert.equal(await leaseSource(e, source.id, NOW), null, 'one poll at a time');
+    await pollSource(e, await e.SIGNALS.prepare('SELECT * FROM sources WHERE id = ?').bind(source.id).first(), lease, NOW);
+    assert.equal(asked[0].url, 'https://status.example/api/v2/incidents.json');
+    let row = e.SIGNALS.sqlite.prepare('SELECT * FROM sources WHERE id = ?').get(source.id);
+    assert.equal(row.etag, '"v1"');
+    assert.equal(row.lease, null);
+    // Unchanged: a 304, the validators sent and kept.
+    answer = () => new Response(null, { status: 304 });
+    const later = new Date(NOW.getTime() + 20 * 60 * 1000);
+    await pollSignals(e, later);
+    assert.equal(asked[1].headers['if-none-match'], '"v1"');
+    // Failing: the error kept, the items and the validators too.
+    answer = () => new Response('down', { status: 503 });
+    const r = await pollSignals(e, new Date(later.getTime() + 20 * 60 * 1000));
+    assert.equal(r.failed, 1);
+    row = e.SIGNALS.sqlite.prepare('SELECT * FROM sources WHERE id = ?').get(source.id);
+    assert.equal(row.error, 'HTTP 503');
+    assert.equal(row.etag, '"v1"');
+    assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items').get().n, 1);
+    // A poll that lost its lease writes nothing.
+    await pollSource(e, row, 'not-mine', later);
+    assert.equal(e.SIGNALS.sqlite.prepare('SELECT error FROM sources WHERE id = ?').get(source.id).error, 'HTTP 503');
+    // Something that is no Statuspage is said so.
+    answer = () => new Response('<html></html>');
+    const l2 = await leaseSource(e, source.id, later);
+    assert.match((await pollSource(e, row, l2, later)).error, /not a Statuspage/);
+  });
+});
+
+describe('episodes', () => {
+  async function fed(e, scope, channel, times) {
+    const { source } = await addSource(e, MANAGER, { scope, kind: 'channel', channel });
+    for (const [i, at] of times.entries()) {
+      e.SIGNALS.sqlite.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
+        VALUES (?, ?, ?, ?, 'alert', 'Checkout fails', ?)`).run(source.id, `r${i}`, ALERTS, at, at);
+    }
+    return source;
+  }
+
+  it('finds an alert thread\'s burst, not its usual rate, and a feed\'s item as an event', async () => {
+    const e = world();
+    await fed(e, 'org:acme', 'slack:E1:CAL', [ago(5), ago(4), ago(3), ago(2)]);
+    // Chatty: as many every six hours for two weeks.
+    const chatty = Array.from({ length: 14 * 4 * 4 }, (_, i) => ago(6 + i * 1.5))
+      .concat([ago(5), ago(3), ago(2), ago(1)]);
+    await fed(e, 'team:helix', 'slack:E1:CAL', chatty);
+    const { source } = await addSource(e, MANAGER, { scope: 'team:helix', kind: 'rss', url: 'https://status.example/rss' });
+    e.SIGNALS.sqlite.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
+      VALUES (?, 'p1', 'p1', ?, 'post', 'Region degraded', ?)`).run(source.id, ago(2), ago(2));
+    const list = await episodes(e, { now: NOW });
+    assert.deepEqual(list.map((x) => [x.scope, x.source_kind, x.count]), [['org:acme', 'channel', 4], ['team:helix', 'rss', 1]]);
+    assert.equal(list[0].start, ago(5));
+    assert.equal(list[1].grp, `signal:${source.id}:p1`);
+    // Scoped: another scope's are none of an agent's.
+    assert.deepEqual((await episodes(e, { now: NOW, scopes: ['team:helix'] })).map((x) => x.scope), ['team:helix']);
+    const around = await signalsAround(e, ago(1));
+    assert.equal(around.error, null);
+    assert.equal(around.signals.length, 2);
+  });
+});
+
+describe('SQL over the signals', () => {
+  it('reads only the scopes it is given, through its views', async () => {
+    const e = world();
+    const a = await addSource(e, MANAGER, { scope: 'org:acme', kind: 'rss', url: 'https://a.example/rss' });
+    const g = await addSource(e, { id: 9, teams: [{ slug: 'admin' }] }, { scope: 'org:globex', kind: 'rss', url: 'https://g.example/rss' });
+    for (const [s, title] of [[a.source.id, 'Acme post'], [g.source.id, 'Globex post']]) {
+      e.SIGNALS.sqlite.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
+        VALUES (?, 'x', 'x', ?, 'post', ?, ?)`).run(s, ago(1), title, ago(1));
+    }
+    const mine = await querySignals(e, { sql: 'SELECT title, scope FROM signals ORDER BY title', scopes: ['org:acme'] });
+    assert.deepEqual(mine.rows, [{ title: 'Acme post', scope: 'org:acme' }]);
+    const sources = await querySignals(e, { sql: 'SELECT name FROM signal_sources', scopes: ['org:acme'] });
+    assert.deepEqual(sources.rows, [{ name: 'a.example' }]);
+    const everything = await querySignals(e, { sql: 'WITH n AS (SELECT COUNT(*) AS c FROM signals) SELECT c FROM n' });
+    assert.deepEqual(everything.rows, [{ c: 2 }]);
+    assert.match((await querySignals(e, { sql: 'SELECT * FROM items', scopes: ['org:acme'] })).error, /Only the tables/);
+    assert.match((await querySignals(e, { sql: 'SELECT nope FROM signals', scopes: ['org:acme'] })).error, /^D1:/);
+    assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post' })).rows.map((r) => r.title), ['Globex post']);
+    assert.deepEqual((await listSources(e, ['org:acme'])).map((x) => x.items), [1]);
+    assert.match((await querySignals({}, { sql: 'SELECT 1' })).error, /not set up/);
+  });
+
+  it('forgets what is older than KEEP_DAYS', async () => {
+    const e = world();
+    const { source } = await addSource(e, MANAGER, { scope: 'org:acme', kind: 'rss', url: 'https://a.example/rss' });
+    e.SIGNALS.sqlite.prepare('INSERT INTO items (source, ref, grp, at, kind, seen_at) VALUES (?, \'old\', \'old\', ?, \'post\', ?)')
+      .run(source.id, ago(24 * 91), ago(24 * 91));
+    e.SIGNALS.sqlite.prepare('UPDATE sources SET enabled = 0').run();
+    assert.equal((await pollSignals(e, NOW)).pruned, 1);
+  });
+});

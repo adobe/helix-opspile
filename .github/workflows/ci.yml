@@ -126,13 +126,6 @@ jobs:
       # ClickHouse Cloud's bill in COGS (optional; off while it is empty; src/cogs/clickhousecloud.js).
       CLICKHOUSE_CLOUD_ORG: ${{ secrets.CLICKHOUSE_CLOUD_ORG }}
       CLICKHOUSE_CLOUD_SERVICES: ${{ secrets.CLICKHOUSE_CLOUD_SERVICES }}
-      # Hunch Engineering's change feed (optional; each backend off while its settings are empty;
-      # src/changes.js): klickhaus as a read-only user, the status page, the Fastly account's events.
-      CHANGES_CLICKHOUSE_URL: ${{ secrets.CHANGES_CLICKHOUSE_URL }}
-      CHANGES_CLICKHOUSE_DATABASE: ${{ secrets.CHANGES_CLICKHOUSE_DATABASE }}
-      CHANGES_CLICKHOUSE_USER: ${{ secrets.CHANGES_CLICKHOUSE_USER }}
-      AEMSTATUS_ORIGIN: ${{ secrets.AEMSTATUS_ORIGIN }}
-      FASTLY_CUSTOMER_ID: ${{ secrets.FASTLY_CUSTOMER_ID }}
       # The header's Stats link to klickhaus (optional; off while either is empty; src/klickhaus.js).
       KLICKHAUS_URL: ${{ secrets.KLICKHAUS_URL }}
       KLICKHAUS_TEAMS: ${{ secrets.KLICKHAUS_TEAMS }}
@@ -189,18 +182,26 @@ jobs:
           # ClickHouse Cloud's API key, for its bill in COGS (optional).
           CLICKHOUSE_CLOUD_KEY_ID: ${{ secrets.CLICKHOUSE_CLOUD_KEY_ID }}
           CLICKHOUSE_CLOUD_KEY_SECRET: ${{ secrets.CLICKHOUSE_CLOUD_KEY_SECRET }}
-          # The change feed's read-only ClickHouse password and Fastly token (optional).
-          CHANGES_CLICKHOUSE_PASSWORD: ${{ secrets.CHANGES_CLICKHOUSE_PASSWORD }}
-          FASTLY_EVENTS_TOKEN: ${{ secrets.FASTLY_EVENTS_TOKEN }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
           node -e '
             const out = {};
-            for (const name of ["WEBIQ_API_KEY", "FEEDBACK_GITHUB_TOKEN", "MEMORY_CLICKHOUSE_PASSWORD", "MEMORY_CLICKHOUSE_TEAM_KEY", "CLICKHOUSE_CLOUD_KEY_ID", "CLICKHOUSE_CLOUD_KEY_SECRET", "CHANGES_CLICKHOUSE_PASSWORD", "FASTLY_EVENTS_TOKEN"]) if (process.env[name]) out[name] = process.env[name];
+            for (const name of ["WEBIQ_API_KEY", "FEEDBACK_GITHUB_TOKEN", "MEMORY_CLICKHOUSE_PASSWORD", "MEMORY_CLICKHOUSE_TEAM_KEY", "CLICKHOUSE_CLOUD_KEY_ID", "CLICKHOUSE_CLOUD_KEY_SECRET"]) if (process.env[name]) out[name] = process.env[name];
             require("fs").writeFileSync(process.argv[1], JSON.stringify(out), { mode: 0o600 });
           ' "$secrets"
           npx cf deploy --mode prod --message "ci ${GITHUB_SHA::7}" --secrets-file "$secrets"
           rm -f "$secrets"
+      # The signals database (src/signals.js, signals/migrations): the deploy creates it the first
+      # time, so its migrations run after. Until they have, the cron's signals find no tables and
+      # say so; nothing else reads them.
+      - name: Apply the signals database's migrations
+        run: |
+          id=$(npx cf d1 list | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0));
+            const db = (Array.isArray(d) ? d : d.result || []).find((x) => x.name === "helix-opspile-signals");
+            if (!db) { console.error("database helix-opspile-signals not found"); process.exit(1); }
+            console.log(db.uuid);')
+          npx cf d1 migrations apply "$id" --dir signals/migrations
       # The images of the agents' computers on the SLICC kernel (scripts/computer-images.mjs),
       # into the bucket the deploy made: only what changed since the last upload.
       - name: Upload computer images

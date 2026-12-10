@@ -77,6 +77,7 @@ import { sweepTrends } from './trends.js';
 import { sweepPreviews } from './previews.js';
 import { sweepExports } from './clickhouse.js';
 import { sweepHunches } from './hunches.js';
+import { pollSignals } from './signals.js';
 import { pruneRankEvents } from './rankevents.js';
 import { pruneDraftUndo } from './draftevents.js';
 import { sweepBackfills } from './backfill.js';
@@ -498,6 +499,11 @@ const handlers = {
     ctx.waitUntil(sweepFeedback(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', feedback: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', feedback: 'error', error: e.message }))));
+    // The teams' and customers' signal sources that are due (src/signals.js): their alert
+    // channels' new messages, their Statuspages and feeds.
+    ctx.waitUntil(pollSignals(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', signals: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', signals: 'error', error: e.message }))));
     // Hunch Engineering (src/hunches.js): several customers' threads about one problem, at most
     // once an hour, one run at a time.
     ctx.waitUntil(sweepHunches(env)
