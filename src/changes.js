@@ -314,6 +314,9 @@ export async function recentChanges(env, {
   };
 }
 
+/** What a query's lexer reads past: string literals, quoted names, comments (src/changes.js). */
+const LEXEMES = /'(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.|"")*"?|`(?:[^`\\]|\\.|``)*`?|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
+
 /**
  * Whether `sql` is one read: a SELECT (or WITH … SELECT), no second statement. The read-only
  * user's grants and `readonly` keep it to reading; this keeps it to one query over the feed.
@@ -326,23 +329,29 @@ export function readQuery(sql) {
   if (s.length > 20000) {
     return { error: 'The query is too long.' };
   }
-  // A semicolon outside a string literal is a second statement.
-  const bare = s.replace(/'(?:[^'\\]|\\.|'')*'/g, "''");
-  if (bare.includes(';')) {
+  // The query's code, lexed left to right in one pass, so that none of these hides another: a
+  // string literal is '', a quoted name "_", a comment a space.
+  const code = s.replace(LEXEMES, (m) => {
+    if (m[0] === "'") {
+      return "''";
+    }
+    return m[0] === '"' || m[0] === '`' ? '"_"' : ' ';
+  });
+  // A semicolon in the code is a second statement.
+  if (code.includes(';')) {
     return { error: 'One query only.' };
   }
-  if (!/^(?:select|with)\b/i.test(bare)) {
+  if (!/^\s*(?:select|with)\b/i.test(code)) {
     return { error: 'Only a SELECT (or WITH … SELECT) over `changes`.' };
   }
-  // A query's own SETTINGS clause (`SETTINGS name = value`, the name quoted or not, comments
-  // between them as whitespace) would lift the feed's limits (time, rows) for it: the clause,
-  // outside string literals, not the word. The read-only user's profile constraints hold anyway.
-  const code = bare.replace(/\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g, ' ');
-  if (/\bsettings\s+(?:[a-z_][a-z0-9_]*|`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*")\s*=/i.test(code)) {
+  // A query's own SETTINGS clause (`SETTINGS name = value`, the name quoted or not) would lift
+  // the feed's limits (time, rows) for it: the clause, not the word. The read-only user's profile
+  // constraints hold anyway.
+  if (/\bsettings\s+(?:[a-z_][a-z0-9_]*|"_")\s*=/i.test(code)) {
     return { error: 'No SETTINGS: the feed\'s limits hold for every query.' };
   }
-  if (/\b(?:into\s+outfile|system|insert|alter|drop|create|truncate|rename|optimize|kill|grant|revoke|attach|detach)\b/i.test(bare)
-    || /\b(?:url|s3|s3cluster|remote|remotesecure|file|mysql|postgresql|hdfs|executable|azureblobstorage|input)\s*\(/i.test(bare)) {
+  if (/\b(?:into\s+outfile|system|insert|alter|drop|create|truncate|rename|optimize|kill|grant|revoke|attach|detach)\b/i.test(code)
+    || /\b(?:url|s3|s3cluster|remote|remotesecure|file|mysql|postgresql|hdfs|executable|azureblobstorage|input)\s*\(/i.test(code)) {
     return { error: 'Only reading the change feed: no table functions that reach elsewhere, no writes.' };
   }
   return { sql: s };

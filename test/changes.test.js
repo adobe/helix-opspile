@@ -121,13 +121,20 @@ describe('the change feed', () => {
       'SELECT * FROM changes SETTINGS "max_execution_time" = 600',
       'SELECT * FROM changes SETTINGS/**/max_result_rows=0',
       'SELECT * FROM changes SETTINGS max_result_rows/**/=0',
-      'SELECT * FROM changes SETTINGS -- a comment\n max_result_rows = 0']) {
+      'SELECT * FROM changes SETTINGS -- a comment\n max_result_rows = 0',
+      // A comment's start in a quoted name, or a quote in a comment, hides nothing.
+      'SELECT 1 AS "x#" FROM changes SETTINGS max_execution_time = 600',
+      'SELECT 1 AS `x--` FROM changes SETTINGS max_result_rows = 0',
+      "SELECT 1 AS 'a#b' FROM changes SETTINGS max_result_rows = 0",
+      'SELECT 1 /* " */ FROM changes SETTINGS max_result_rows = 0',
+      'SELECT * FROM url/**/(\'https://elsewhere.example/\', JSONEachRow)']) {
       assert.ok(readQuery(q).error, q);
     }
     // The word is no clause: in a literal, a quoted name, or a name of its own.
     assert.ok(readQuery("SELECT * FROM changes WHERE title ILIKE '%settings%'").sql);
     assert.ok(readQuery('SELECT title AS `settings = 1` FROM changes').sql);
     assert.ok(readQuery('SELECT count() AS settings FROM changes').sql);
+    assert.ok(readQuery('SELECT 1 AS "drop" FROM changes -- a; comment').sql);
   });
 
   it('runs the agent\'s SQL over one table of every backend, as the read-only user, with limits', async () => {
