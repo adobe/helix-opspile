@@ -4514,7 +4514,6 @@ function message(m, prev, fresh, followed = false, dated = false) {
     const toggles = can && (r.mine || !m.mine);
     let how = '';
     if (toggles) how = r.mine ? 'Click to remove yours' : 'Click to add yours';
-    else if (can) how = 'Your own message: add one from its quick reactions';
     // The count once more than one has left it: a single one is just the emoji.
     const chip = `${emojiChip(r.emoji, m.source)}${r.count > 1 ? ` ${r.count}` : ''}`;
     const attrs = `class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" data-tip="${esc(reactionTip(r, m.source, how))}" aria-label="${esc(reactionLabel(r, how))}"`;

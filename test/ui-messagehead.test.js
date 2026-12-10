@@ -311,7 +311,8 @@ describe('message reactions', () => {
     const [plus, mine] = chips(html);
     // Others' +1 on it names them, and a click does nothing.
     assert.deepEqual([plus.pressed, plus.disabled], [null, 'true']);
-    assert.equal(plus.label, ':+1: 3: Priya Nair, Sam Reyes and 1 more. Your own message: add one from its quick reactions');
+    assert.equal(plus.label, ':+1: 3: Priya Nair, Sam Reyes and 1 more');
+    assert.doesNotMatch(plus.tip, /class="how"/);
     // Your own one on it still comes off with a click.
     assert.deepEqual([mine.pressed, mine.disabled], ['true', null]);
     // The quick reactions still add one, on purpose.
