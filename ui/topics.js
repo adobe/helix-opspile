@@ -100,6 +100,8 @@ const state = {
   teams: {},
   // The teams each Adobe person is on (GET /api/topics), for their team bubbles.
   members: null,
+  // The products' icons (GET /api/topics, src/techicon.js): by technology, and by product name.
+  icons: { tech: {}, product: {} },
   q: {
     team: '', hide: [], sel: '', open: [], tl: '', only: '',
   },
@@ -318,7 +320,7 @@ function relatedList(sel, type) {
   const shown = rows.slice(0, 12);
   return `<section><h3>${esc(RELATED.find((r) => r.id === type).label)} <span class="sub">${rows.length}</span></h3>
     <ul class="rel">${shown.map((r) => `<li><button class="pickr" data-sel="${esc(r.id)}" data-type="${type}">
-      <span class="dot" data-type="${dotType(r.node)}"></span><span class="nm">${esc(r.node.label)}</span>
+      ${nodeMark(r.node)}<span class="nm">${esc(r.node.label)}</span>
       <span class="meter"><span class="fill" data-w="${Math.round((100 * r.n) / max)}"></span></span>
       <span class="n">${r.n}${of(r)}</span></button></li>`).join('')}</ul>
     ${rows.length > shown.length ? `<div class="sub more">and ${rows.length - shown.length} more</div>` : ''}</section>`;
@@ -392,7 +394,7 @@ function navRows() {
       ? `<button class="chev" data-fold="${esc(n.id)}" aria-expanded="${Boolean(n.open)}" aria-label="${n.open ? 'Fold' : 'Open'} ${esc(n.label)}"></button>`
       : '<span class="chev none" aria-hidden="true"></span>';
     return `<li class="navrow d${depth}${state.q.sel === n.id ? ' on' : ''}">${chev}<button class="pick" data-sel="${esc(n.id)}" title="${esc(title)}"${state.q.sel === n.id ? ' aria-current="true"' : ''}>
-      <span class="dot" data-type="${dotType(n)}"${n.gap ? ' data-gap' : ''}></span><span class="nm">${esc(n.label)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span>
+      ${nodeMark(n)}<span class="nm">${esc(n.label)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span>
       ${trendMark(it)}<span class="n">${share}</span></button></li>`;
   };
   const tree = (roots) => order(roots).map((n) => row(n, 0) + (shows(n) && n.open
@@ -519,7 +521,7 @@ function childList(n) {
   const what = { tag: 'Topics', team: 'People', org: 'People' }[n.type] || 'Features';
   return `<section><h3>${what} <span class="sub">${rows.length}</span></h3>
     <ul class="rel">${rows.map((c) => `<li><button class="pickr" data-sel="${esc(c.id)}" data-type="${c.type}">
-      <span class="dot" data-type="${dotType(c)}"${c.gap ? ' data-gap' : ''}></span><span class="nm">${esc(c.label)}</span>
+      ${nodeMark(c)}<span class="nm">${esc(c.label)}</span>
       <span class="meter"><span class="fill" data-w="${Math.round((100 * c.threads.length) / max)}"></span></span>
       <span class="n">${c.threads.length}</span></button></li>`).join('')}</ul></section>`;
 }
@@ -951,6 +953,21 @@ function productSections(n) {
   return `${gap}${catalogSection(n, info, asks)}${knowledgeSection(n, info, asks)}${rules}${whoSection(info)}`;
 }
 
+/** A product node's icon (src/techicon.js): a technology's, or the product a group is; or none. */
+function iconOf(n) {
+  if (n?.type !== 'product' || n.gap) return null;
+  const url = n.key.startsWith('tech:') ? state.icons.tech?.[n.key.slice(5)]
+    : n.key.startsWith('group:') && state.icons.product?.[n.key.slice(6)];
+  return /^\/api\/tech-icon\/[a-z0-9-]+\/[0-9a-f]{40}$/.test(url || '') ? url : null;
+}
+
+/** A node's mark in the lists: its type's dot, or a product's icon where it has one. */
+function nodeMark(n) {
+  const url = iconOf(n);
+  if (url) return `<img class="dot pico" src="${esc(url)}" alt="" loading="lazy" data-type="product">`;
+  return `<span class="dot" data-type="${dotType(n)}"${n.gap ? ' data-gap' : ''}></span>`;
+}
+
 function details(n) {
   const m = map();
   const topic = n.type === 'topic' ? m.topics[Number(n.key)] : null;
@@ -973,7 +990,8 @@ function details(n) {
   const teamSlug = n.type === 'team' ? n.key : (n.type === 'person' && parent?.type === 'team' ? parent.key : null);
   const teamLink = teamSlug && !teamSlug.startsWith('_')
     ? `<p class="sub facts"><a href="${esc(adminHref('team', teamSlug))}">${esc(n.type === 'team' ? 'The team\'s overview in Teams' : `${teamLabel(teamSlug)}'s overview in Teams`)}</a></p>` : '';
-  return `<div class="head"><span class="dot" data-type="${dotType(n)}"></span><div>
+  const head = iconOf(n) ? `<img class="pico big" src="${esc(iconOf(n))}" alt="">` : `<span class="dot" data-type="${dotType(n)}"></span>`;
+  return `<div class="head">${head}<div>
       <h2>${esc(n.label)}</h2></div><button class="close" id="unpick" aria-label="Back to the topics" title="Back to the topics">✕</button></div>
     ${followButton(followOf(n), n.label) || foldButton(n) || team || askButton(n) ? `<div class="acts">${followButton(followOf(n), n.label)}${foldButton(n)}${team ? `<button data-edit-area="${esc(team)}|${esc(area.id)}">Change</button>` : ''}${askButton(n)}</div>` : ''}
     ${area && state.editArea && !state.editArea.new && state.editArea.id === area.id ? areaForm() : ''}
@@ -1223,6 +1241,7 @@ async function load() {
     state.may = body.may || state.may;
     state.teams = body.teams || {};
     state.members = body.members || null;
+    state.icons = body.icons || { tech: {}, product: {} };
     state.error = '';
   } catch (e) {
     state.error = e.message;

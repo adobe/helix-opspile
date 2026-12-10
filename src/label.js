@@ -21,6 +21,7 @@ import { LAYERS } from './stack.js';
 import { threadAreaStatements, threadTechStatements } from './follows.js';
 import { resolveTech, techMoves } from './catalog.js';
 import { questionKeys } from './techid.js';
+import { iconMaps } from './techicon.js';
 import { areaNames, areasFor } from './areas.js';
 import { LANGUAGE_QUESTION, languageOf } from './translate.js';
 import { fold } from './mention-match.js';
@@ -357,15 +358,18 @@ export const FIELD_LABELS = {
 /**
  * The names the inbox shows for tech stack and topic ids, and for the fields of facts
  * (`facts`: the labels of the extraction rules that write them, src/extract.js `factLabels`,
- * and Clairic's, FIELD_LABELS), the layer of the stack each technology is in (`layers`), and
- * the layers, top to bottom (`stack`, src/stack.js).
+ * and Clairic's, FIELD_LABELS), the layer of the stack each technology is in (`layers`), the
+ * layers, top to bottom (`stack`, src/stack.js), and the icon each technology shows (`icons`:
+ * its catalog's, its product's or its vendor's, src/techicon.js; none without one).
  */
 export const vocab = async (env, team = null) => {
-  const [tech, layers, topics, labels] = await Promise.all([
+  const [tech, layers, topics, labels, icons] = await Promise.all([
     techNames(env, team), techLayerMap(env, team), areaNamesOf(env), factLabels(env, team),
+    iconMaps(env).catch(() => ({ tech: {} })),
   ]);
   return {
     tech,
+    icons: icons.tech,
     topics,
     facts: { ...FIELD_LABELS, ...labels },
     layers,

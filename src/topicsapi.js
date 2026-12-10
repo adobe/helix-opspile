@@ -37,6 +37,7 @@ import { underlying } from './d1batch.js';
 import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
+import { iconMaps } from './techicon.js';
 import {
   assignPending, matchTerm, trendsData, trendThreads,
 } from './trends.js';
@@ -78,10 +79,11 @@ async function allAreas(env) {
 
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
-  const [latest, areas, teams, names, memberships] = await Promise.all([
+  const [latest, areas, teams, names, memberships, icons] = await Promise.all([
     latestTopicMap(env), allAreas(env), areaTeams(env, me),
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY slug').all(),
     env.DB.prepare('SELECT person, team FROM team_members ORDER BY person, team').all(),
+    iconMaps(env).catch(() => ({ tech: {}, product: {} })),
   ]);
   const members = {};
   for (const m of memberships.results || []) {
@@ -95,6 +97,8 @@ export async function topicsPage(env, me, follows) {
     teams: Object.fromEntries((names.results || []).map((t) => [t.slug, t.name || t.slug])),
     // The teams each Adobe person is on now, so a person is in a team bubble only when on it.
     members,
+    // The icons of the products (src/techicon.js): by technology, and by the product a group is.
+    icons,
     follows,
     may: { areas: teams, rebuild: teams.length > 0 },
   });

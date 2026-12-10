@@ -71,6 +71,7 @@ import { activeSince } from './listactivity.js';
 import { AVATAR, NAME, TITLE } from './personsql.js';
 import { sameAccounts, sameLinks } from './accountpairs.js';
 import { VENDOR, vendorForViewer, vendorNumbers } from './vendors.js';
+import { iconMaps, withIcons } from './techicon.js';
 import {
   byWeek, CATALOG_TYPES, distinctive, MAX_ENTRIES, techNames, UNASSIGNED, WEEK, WEEKS, windowWeek,
   zeros,
@@ -878,15 +879,19 @@ export async function orgProfile(env, me, slug, { now = new Date() } = {}) {
     return { error: 'no such customer', status: 404 };
   }
   const numbers = withOrgKb(core, kb);
-  const readable = await mayRead(env, me, { kind: 'org', slug: key });
+  const [readable, icons] = await Promise.all([
+    mayRead(env, me, { kind: 'org', slug: key }),
+    iconMaps(env).catch(() => ({ tech: {} })),
+  ]);
   return {
     ...numbers,
     people: numbers.people.map((p) => ({
       ...p, profile: readable && numbers.kb ? p.profile : null,
     })),
-    // What its stack drawing has is its knowledge base's: what Clef sees is everyone's.
-    tech: readable ? numbers.tech : numbers.tech.filter((t) => t.tech && t.threads)
-      .map((t) => ({ ...t, stack: false })),
+    // What its stack drawing has is its knowledge base's: what Clef sees is everyone's. Each
+    // with its icon as it is now (src/techicon.js), not as the overview was stored.
+    tech: withIcons(readable ? numbers.tech : numbers.tech.filter((t) => t.tech && t.threads)
+      .map((t) => ({ ...t, stack: false })), icons),
     stack: readable && numbers.stack,
     kb: numbers.kb && {
       ...numbers.kb,

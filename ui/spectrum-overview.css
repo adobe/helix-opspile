@@ -198,6 +198,9 @@
 .ov .tv-layer .tv-line { display: flex; align-items: center; gap: var(--spectrum-spacing-75); min-width: 0; }
 .ov .tv-layer .tv-line > a, .ov .tv-layer .tv-line > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov .tv-layer .tv-line .tag { flex: none; }
+/* A technology's icon, a logo (src/techicon.js): whole, beside its name. */
+.ov .tv-layer .tv-line .tv-ico { flex: none; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); object-fit: contain;
+  box-sizing: border-box; padding: var(--spectrum-border-width-200); background: var(--spectrum-white); border-radius: var(--spectrum-corner-radius-75); }
 .ov .tv-layer .tv-name > .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The knowledge base, under the technologies: a tile per type of entry, as many across as fit. */

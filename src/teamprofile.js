@@ -45,6 +45,7 @@ import { invitable } from './inboxinvite.js';
 import { mondayOf, weeksTo } from './trends.js';
 import { LAYERS, STACK_PATH } from './stack.js';
 import { AVATAR, NAME, TITLE } from './personsql.js';
+import { iconMaps, withIcons } from './techicon.js';
 import { CONTACTS, personSlug } from './agent/okf.js';
 
 /** The weeks an overview counts, up to this one. */
@@ -626,14 +627,17 @@ export async function teamProfile(env, me, slug, { now = new Date() } = {}) {
     return { error: 'no such team', status: 404 };
   }
   const numbers = withTeamKb(core, kb);
-  const [readable, invites] = await Promise.all([
+  const [readable, invites, icons] = await Promise.all([
     numbers.kb ? mayRead(env, me, { kind: 'team', slug: key }) : false,
     // Who of them does not use the inbox, and may be invited to it (src/inboxinvite.js): live,
     // not stored, as it is the viewer's too.
     invitable(env, me, numbers.members.map((m) => m.id)),
+    iconMaps(env).catch(() => ({ tech: {} })),
   ]);
   return {
     ...numbers,
+    // Each technology with its icon as it is now (src/techicon.js), not as it was stored.
+    tech: withIcons(numbers.tech, icons),
     // The members' profiles are the knowledge base's: for whoever may read it.
     members: numbers.members.map((m) => ({
       ...m,

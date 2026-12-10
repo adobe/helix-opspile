@@ -64,7 +64,9 @@ function load(listStacks = {}) {
     hmSection: (title, rows) => (rows.length ? `<h>${title}</h>${rows.join('')}` : ''),
     Follow: { button: () => '' },
     pct: (p) => `${Math.round(p * 100)}%`,
-    headMenu: (name, { list }) => `<menu ${name}>${list}</menu>`,
+    headMenu: (name, { list, button }) => `<menu ${name}>${button}${list}</menu>`,
+    techIcon: (id, data) => data?.vocab?.icons?.[id] || null,
+    favImg: (src, { cls }) => `<img class="${cls}" src="${src}">`,
   });
 }
 
@@ -104,5 +106,15 @@ describe('the thread header\'s stack drawing', () => {
     assert.doesNotMatch(page.techMenu(thread('_unassigned', PARTS)), /class="hmi foot"/);
     // Opening the dropdown focuses its first link, not the one at its foot.
     assert.match(html, /\.hmpop a\.hmi:not\(\.foot\)`\)\?\.focus\(\)/);
+  });
+
+  it('shows a technology with its catalog\'s icon, in the list and on the pill', () => {
+    const page = load();
+    assert.doesNotMatch(page.techMenu(thread('acme', PARTS)), /<img/);
+    const icon = `/api/tech-icon/admin/${'a'.repeat(40)}`;
+    const data = thread('acme', PARTS);
+    const menu = page.techMenu({ ...data, vocab: { ...VOCAB, icons: { 'akamai/cdn': icon } } });
+    assert.match(menu, /^<menu tech><img class="fav tkico" src="\/api\/tech-icon\/admin\/a{40}"><span class="lb">Akamai<\/span>/);
+    assert.match(menu, /<div class="hmi tk"><img class="fav tkico" src="\/api\/tech-icon\/admin\/a{40}"><span>Akamai<\/span>/);
   });
 });

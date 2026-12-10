@@ -431,10 +431,10 @@ export function fakeIcon() {
 }
 
 /**
- * A made-up product's logo, drawn here: three white bars rising on an orange rounded square, 64
+ * A made-up product's logo, drawn here: three white bars rising on a rounded square of `rgb`, 64
  * pixels a side, as a product's icon file is kept (`products/<id>.png`, src/techicon.js).
  */
-export function fakeLogo() {
+export function fakeLogo(rgb = [234, 88, 12]) {
   const n = 64;
   const rgba = new Uint8Array(n * n * 4);
   for (let y = 0; y < n; y += 1) {
@@ -446,7 +446,7 @@ export function fakeLogo() {
       // Three bars, each taller than the one before.
       const bar = [14, 28, 42].findIndex((x0) => x >= x0 && x < x0 + 8);
       const white = bar >= 0 && y < 50 && y > 38 - bar * 12;
-      const [r, g, b] = white ? [255, 255, 255] : [234, 88, 12];
+      const [r, g, b] = white ? [255, 255, 255] : rgb;
       rgba.set(square ? [r, g, b, 255] : [0, 0, 0, 0], i);
     }
   }
@@ -466,9 +466,9 @@ export async function createKnowledgeBases() {
       // eslint-disable-next-line no-await-in-loop
       changes.push({ path: 'icon.png', bytes: await fakeIcon() });
     }
-    for (const path of PRODUCT_ICONS[repo] || []) {
+    for (const [path, rgb] of PRODUCT_ICONS[repo] || []) {
       // eslint-disable-next-line no-await-in-loop
-      changes.push({ path, bytes: await fakeLogo() });
+      changes.push({ path, bytes: await fakeLogo(rgb) });
     }
     if (changes.length) {
       // eslint-disable-next-line no-await-in-loop

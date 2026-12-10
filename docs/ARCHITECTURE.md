@@ -2493,9 +2493,18 @@ and an unchanged thread is never labeled twice):
   no icon, and one left behind by a move of its concept is not moved with it: set it again.
   `GET /api/tech-icon/<team>/<hash>` serves it to anyone signed in to the inbox, by what its
   bytes are, under `nosniff` and `default-src 'none'`, kept a year (a new picture is a new
-  hash), only while `tech_icons` has that hash of that team (src/orgicon.js `pictureResponse`,
-  which a customer's icon is served with too). `followable` (src/follows.js) gives each
-  technology its `icon`, which the suggestions of what to follow show on its card.
+  hash), only while `tech_icons` has that hash of that team, the data center's cached copy too
+  (src/orgicon.js `pictureResponse`, which a customer's icon is served with too). Where the
+  pages show it: `iconMaps` resolves every technology's (`tech`, moved ids too) and every
+  product's by the name tech_stack groups it under (`product`: a feature's product's file, an
+  Adobe product's own, another company's vendor's), read live, never stored with an overview.
+  The inbox has it in `vocab.icons` (src/label.js): a thread's tech menu, each technology a line
+  with its icon and the pill with the first one's, the Tech stack filter's rows and the
+  Following card's; the suggestions of what to follow by `followable` (src/follows.js); the
+  customers' and teams' overviews on each row of their products and technologies
+  (`withIcons`, src/orgprofile.js, src/teamprofile.js); and the Topics page (`icons` of `GET
+  /api/topics`) beside a product or a group of features in its lists and at the head of its
+  panel, in place of the type's dot. Without one, each shows what it did: an initial or a dot.
   **Conflicts** between the teams' technologies are the admin team's to settle, in their threads
   of its inbox ("Requests as threads", counted with the other requests) and with the MCP server's `list_tech_conflicts`
   and `resolve_tech_conflict` (src/techconflicts.js). They are computed from `tech_stack` each
