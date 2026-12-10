@@ -19,6 +19,7 @@
 import inboxHtml from '../ui/inbox.html';
 import adminHtml from '../ui/admin.html';
 import cogsHtml from '../ui/cogs.html';
+import experimentsHtml from '../ui/experiments.html';
 import topicsHtml from '../ui/topics.html';
 import portalAdminHtml from '../ui/portaladmin.html';
 // The pages' scripts, as text (src/page.js inlines them).
@@ -26,6 +27,7 @@ import inboxJs from '../ui/inbox.js' with { type: 'text' };
 import adminJs from '../ui/admin.js' with { type: 'text' };
 import agentJs from '../ui/agent.js' with { type: 'text' };
 import cogsJs from '../ui/cogs.js' with { type: 'text' };
+import experimentsJs from '../ui/experiments.js' with { type: 'text' };
 import topicsJs from '../ui/topics.js' with { type: 'text' };
 import portalAdminJs from '../ui/portaladmin.js' with { type: 'text' };
 import appJs from '../ui/app.js' with { type: 'text' };
@@ -61,6 +63,7 @@ import spectrumAgentCss from '../ui/spectrum-agent.css' with { type: 'text' };
 import spectrumKbchatCss from '../ui/spectrum-kbchat.css' with { type: 'text' };
 import spectrumOverviewCss from '../ui/spectrum-overview.css' with { type: 'text' };
 import spectrumCogsCss from '../ui/spectrum-cogs.css' with { type: 'text' };
+import spectrumExperimentsCss from '../ui/spectrum-experiments.css' with { type: 'text' };
 import spectrumTopicsCss from '../ui/spectrum-topics.css' with { type: 'text' };
 import spectrumPortalAdminCss from '../ui/spectrum-portaladmin.css' with { type: 'text' };
 import { inboxPage, page } from './page.js';
@@ -71,6 +74,7 @@ export const SCRIPTS = {
   'admin.js': adminJs,
   'agent.js': agentJs,
   'cogs.js': cogsJs,
+  'experiments.js': experimentsJs,
   'topics.js': topicsJs,
   'portaladmin.js': portalAdminJs,
   'app.js': appJs,
@@ -105,12 +109,15 @@ export const SCRIPTS = {
   'spectrum-kbchat.css': spectrumKbchatCss,
   'spectrum-overview.css': spectrumOverviewCss,
   'spectrum-cogs.css': spectrumCogsCss,
+  'spectrum-experiments.css': spectrumExperimentsCss,
   'spectrum-topics.css': spectrumTopicsCss,
   'spectrum-portaladmin.css': spectrumPortalAdminCss,
 };
 export const INBOX_PAGE = inboxPage(inboxHtml, SCRIPTS);
 export const ADMIN_PAGE = page(adminHtml, SCRIPTS);
 export const COGS_PAGE = page(cogsHtml, SCRIPTS);
+/** COGS' Experiments (ui/experiments.js), at /inbox/cogs/experiments. */
+export const EXPERIMENTS_PAGE = page(experimentsHtml, SCRIPTS);
 export const TOPICS_PAGE = page(topicsHtml, SCRIPTS);
 /** The Portal page, the admin team's (ui/portaladmin.js), at /inbox/portal. */
 export const PORTAL_ADMIN_PAGE = page(portalAdminHtml, SCRIPTS);

@@ -25,6 +25,7 @@ import {
 } from '../areas.js';
 import { storeOrgStack } from '../orgstacks.js';
 import { indexWrite, isConcept } from '../kbindex.js';
+import { shrinkProblem } from './shrink.js';
 import { STACK_PATH } from '../stack.js';
 import {
   checkCatalog, compileCatalog, inCatalog, movesOf, storeCatalog, withMovedFrom,
@@ -209,9 +210,10 @@ async function rewriteIndexes(fs, dirs) {
 
 /**
  * Applies `changes` to the clone in `fs`. Returns an error message for a change whose
- * `base` no longer matches, or null.
+ * `base` no longer matches, or null. With `guard` (an agent's write), also for a change that
+ * replaces a file with much less of it and does not say `shorten` (src/agent/shrink.js).
  */
-async function apply(fs, changes, { by, at }) {
+async function apply(fs, changes, { by, at, guard = false }) {
   for (const c of changes) {
     const abs = `${DIR}/${c.path}`;
     // eslint-disable-next-line no-await-in-loop
@@ -245,6 +247,13 @@ async function apply(fs, changes, { by, at }) {
         continue;
       }
       const content = c.path === SYSTEM_PROMPT ? asSystemPrompt(c.content) : String(c.content);
+      // Against the file as it is: with a `base`, the version it was written from.
+      const lost = guard && present && !c.shorten
+        // eslint-disable-next-line no-await-in-loop
+        ? shrinkProblem(c.path, await fs.promises.readFile(abs, 'utf8'), content) : null;
+      if (lost) {
+        return lost;
+      }
       // A diagram has no frontmatter to stamp: its commit says who wrote it and when.
       const text = isDiagram(c.path) ? content : stampGenerated(content, by, at);
       // eslint-disable-next-line no-await-in-loop
@@ -293,12 +302,14 @@ async function keepMoves(fs, changes) {
 /**
  * Commits `changes` to the clone in `fs` (already cloned or initialised at `DIR`). Exported
  * for tests, which run it without a remote. `catalog`: a team's knowledge base, whose moved
- * catalog files keep their ids.
+ * catalog files keep their ids. `guard`: refuse a change that drops much of its file unsaid.
  */
 export async function commitChanges(fs, changes, {
-  message, by, at, logEntry, author = AGENT_AUTHOR, catalog = false,
+  message, by, at, logEntry, author = AGENT_AUTHOR, catalog = false, guard = false,
 }) {
-  const conflict = await apply(fs, catalog ? await keepMoves(fs, changes) : changes, { by, at });
+  const conflict = await apply(fs, catalog ? await keepMoves(fs, changes) : changes, {
+    by, at, guard,
+  });
   if (conflict) {
     return { conflict };
   }
@@ -420,12 +431,14 @@ async function storeIcon(env, artifact, before, at) {
  * Writes `changes` (`{ path, content }`, `{ path, delete: true }`, each with an optional
  * `base` blob hash) to the Artifacts repo `artifact`. `by` is the OKF actor stamped into
  * `generated`, `author` the commit author (default: the agent), and `staff` allows changes
- * to `systemprompt.md`.
+ * to `systemprompt.md`. `guard` (an agent's kb_write) refuses a change that replaces a file
+ * with much less of it, its end or half of it gone, unless the change says `shorten`: people in
+ * the editor, and the code's own writes, write what they mean.
  *
  * @returns {Promise<{ commit?: string, conflict?: string, unchanged?: boolean, files?: string[] }>}
  */
 export async function writeKnowledge(env, artifact, changes, {
-  message, by, at = new Date().toISOString(), logEntry, author, staff = false,
+  message, by, at = new Date().toISOString(), logEntry, author, staff = false, guard = false,
 }) {
   const invalid = checkChanges(changes, { staff, kind: kindOf(artifact) })
     || await checkDiagrams(env, changes);
@@ -458,7 +471,7 @@ export async function writeKnowledge(env, artifact, changes, {
       const fs = await cloneOrInit(remote, headers, empty);
       // eslint-disable-next-line no-await-in-loop
       const result = await commitChanges(fs, changes, {
-        message, by, at, logEntry, author, catalog: kindOf(artifact) === 'team',
+        message, by, at, logEntry, author, catalog: kindOf(artifact) === 'team', guard,
       });
       if (!result.commit) {
         return result;

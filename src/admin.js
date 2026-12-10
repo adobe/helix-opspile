@@ -15,6 +15,10 @@ import { activeSince } from './listactivity.js';
 import { memoryEnabled, provisionTeam } from './agent/memorydb.js';
 import { agentStub } from './agent/stub.js';
 import { cogsReport } from './cogs/report.js';
+import { experimentsReport } from './cogs/experiments.js';
+import {
+  addEvent, deleteEvent, saveMetric, savePlan,
+} from './experimentplans.js';
 import { rollupCogs } from './cogs/rollup.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
 import { queueRelabel } from './label.js';
@@ -2577,6 +2581,12 @@ async function adminRoute(request, env, url, me) {
     case 'POST accounts/decline': return declineProposal(env, me, body);
     case 'PUT account-pairs': return decideAccountPair(env, me, body);
     case 'GET cogs': return json(await cogsReport(env, url));
+    // The Experiments page (src/cogs/experiments.js) and its register (src/experimentplans.js).
+    case 'GET cogs/experiments': return json(await experimentsReport(env, url));
+    case 'PUT cogs/experiments/plans': return savePlan(env, me, body);
+    case 'PUT cogs/experiments/metrics': return saveMetric(env, me, body);
+    case 'POST cogs/experiments/events': return addEvent(env, me, body);
+    case 'DELETE cogs/experiments/events': return deleteEvent(env, body);
     case 'POST cogs/rollup': return json(await rollupCogs(env));
     case 'GET topics': return json({
       latest: await latestTopicMap(env), available: Boolean(env.CONTENT && env.AI),

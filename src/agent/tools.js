@@ -56,6 +56,9 @@ import {
 import { findChannels, MAX_CHANNELS, resolveChannel } from './channelfind.js';
 import { writeKnowledge } from './kbwrite.js';
 import {
+  pageText, READ_RESULT, readPages, scriptValue,
+} from './pages.js';
+import {
   KNOWLEDGE_RESULT, knowledgeText, MAX_KNOWLEDGE_HITS, searchKnowledge,
 } from './kbsearch.js';
 import { MAX_WAKEUP_MESSAGE, MAX_WAKEUPS, wakeupLine } from './wakeups.js';
@@ -822,19 +825,23 @@ export function opspileExtension(ctx) {
     }),
     defineTool({
       name: 'git_read',
-      description: 'Read a file from a repository. Returns its text and its blob hash, which kb_write takes as `base` when you change the file.',
+      description: 'Read a file from a repository: its text and its blob hash, which kb_write takes as `base` when you change the file. A long file comes in pages of whole lines, each saying how to read on (`offset`, and `hash` for the same version); a codemode script gets the whole file as `text`, `whole` true.',
       parameters: Type.Object({
         repo: Type.String(),
         path: Type.String(),
+        offset: Type.Optional(Type.Integer({ minimum: 1, description: 'The line to start at (1 is the first): where the page before said to read on' })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, description: 'At most this many lines' })),
+        hash: Type.Optional(Type.String({ description: 'The hash the first page gave: the rest of that version, even when the file has changed since' })),
       }),
+      structuredOutputSchema: READ_RESULT,
       replay: 'safe',
       async execute(args) {
         const r = await repo(args.repo);
-        const res = await readText(env, r.artifact, args.path);
+        const res = await readPages(env, r.artifact, args);
         if (res.error) {
           return fail(res.error);
         }
-        return text(`path: ${res.path}\nhash: ${res.hash}\n\n${res.text}`);
+        return { output: [{ type: 'text', text: pageText(res) }], structuredOutput: scriptValue(res) };
       },
     }),
     defineTool({
@@ -886,6 +893,7 @@ export function opspileExtension(ctx) {
           content: Type.Optional(Type.String({ description: 'The whole file: frontmatter first for a concept, the DOT for a diagram' })),
           delete: Type.Optional(Type.Boolean()),
           base: Type.Optional(Type.String({ description: 'Blob hash the change was written from' })),
+          shorten: Type.Optional(Type.Boolean({ description: 'true when the change is meant to remove much of the file (merged into another, condensed, split): without it, a change that drops the end of its file or half of it is refused' })),
         }), { minItems: 1, maxItems: 20 }),
       }),
       executionMode: 'sequential',
@@ -925,6 +933,7 @@ export function opspileExtension(ctx) {
           message: `${message}\n\n${trailers}Opspile-Agent: ${by()}`,
           by: by(),
           logEntry: `**Update**: ${message} (${from})`,
+          guard: true,
         });
         if (res.error || res.conflict) {
           return fail(res.error || res.conflict);
@@ -2821,7 +2830,7 @@ function kbChatGuide({
     : '';
   return `This conversation is on the page of ${repo}, ${place}, in the inbox. ${who}; you answer each at the end of its turn, only they see it, and nothing of it is posted. It is about the knowledge base itself: what it says, what is missing, out of date or wrong, and how it is organised. kb-${kb} is the only knowledge base you can write here; the others are read only.${teams} You have no thread and no draft here: what is said above of your thread, the draft, your note to the team, the wrap-up and suggesting colleagues does not apply.
 - Look things up with everything you have: the knowledge bases (search_knowledge finds their concepts by meaning and by words, git_grep an exact string); every thread of the inbox (search_threads, find_channels, list_any_channel_threads, read_any_thread) and the files attached to them (read_file, with the thread); who knows what (list_topics, list_experts for a thread); and, where you have them, the web (web_search) and your computer (bash).
-- Do what they ask: answer from the knowledge bases, add or correct concepts, merge duplicates, move misfiled ones, split one that mixes things, draw a diagram. Read before you write (index.md, git_ls, git_read), extend an existing concept rather than make a near-duplicate, keep every source, footnote and alias of what you merge, and give \`base\` for every file you change.${record}
+- Do what they ask: answer from the knowledge bases, add or correct concepts, merge duplicates, move misfiled ones, split one that mixes things, draw a diagram. Read before you write (index.md, git_ls, git_read), extend an existing concept rather than make a near-duplicate, keep every source, footnote and alias of what you merge, and give \`base\` for every file you change (and \`shorten: true\` for one you mean to cut down: condensed, or split into others).${record}
 - Back up what you write. What ${by} tells you themselves is a source of its own (author: human:${by}, the time of their message). For anything else, find the threads that say it and cite them: search_threads searches every thread of the inbox, of every team and customer; find_channels finds a customer's channels, list_any_channel_threads lists a channel's conversations, and read_any_thread reads one. Cite a thread by the permalink of its message, with who said it and when. Never write what no source says.
 - ${scope}
 - Before a change that removes or rewrites much they did not ask for, ask first, and say what you would change. systemprompt.md is people's to write: you cannot change it, but you may suggest a wording.

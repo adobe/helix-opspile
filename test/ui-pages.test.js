@@ -74,6 +74,7 @@ const WORKERS = [
       'inbox.html': inbox.INBOX_PAGE,
       'admin.html': inbox.ADMIN_PAGE,
       'cogs.html': inbox.COGS_PAGE,
+      'experiments.html': inbox.EXPERIMENTS_PAGE,
       'topics.html': inbox.TOPICS_PAGE,
       'portaladmin.html': inbox.PORTAL_ADMIN_PAGE,
     },

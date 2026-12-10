@@ -456,7 +456,9 @@ export function fold(threads) {
  * last.
  */
 async function unreadElsewhere(env, me) {
-  const outside = `NOT (t.kind != 'alert' AND ${inPersonalInbox('t', '?1')})`;
+  // COALESCEd: for a thread outside the list, `inPersonalInbox` may be null rather than false
+  // (an IN on a null column), and NOT null would leave the thread out of both.
+  const outside = `NOT COALESCE(t.kind != 'alert' AND ${inPersonalInbox('t', '?1')}, 0)`;
   const { results } = await env.DB.prepare(`WITH mine AS (
       SELECT m.team, t.name,
         (SELECT COUNT(*) FROM team_members c WHERE c.team = m.team) AS members
@@ -564,10 +566,12 @@ async function teamPage(db, team, params) {
  * One statement and one visibility check for Personal. Group only visible members, page the
  * groups, then rank just that page's members. A system-only member cannot put a group on the
  * page or add to its totals, but can be among its displayed members, as in the team listing.
+ * `fade: false` (personal search) keeps the channels that faded from the list
+ * (src/shares.js `inPersonalInbox`).
  */
 async function personalPage(db, person, params) {
   const {
-    only, beforeAt, beforeG, size,
+    only, beforeAt, beforeG, size, fade,
   } = params;
   // A targeted read starts from the root and logical_thread indexes, then intersects visibility.
   const targets = only ? `AND t.thread IN (SELECT value FROM json_each(?5) UNION ALL
@@ -576,8 +580,8 @@ async function personalPage(db, person, params) {
   const { results } = await db.prepare(`WITH visible AS MATERIALIZED (
       SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g, t.messages,
         COALESCE(t.last_at, t.any_at) AS activity, ${hasPost('t')} AS shown
-      FROM threads t WHERE t.kind NOT IN ('alert', 'ignore') AND ${inPersonalInbox('t', '?1')}
-        ${targets}),
+      FROM threads t WHERE t.kind NOT IN ('alert', 'ignore')
+        AND ${inPersonalInbox('t', '?1', { fade })} ${targets}),
     pg AS MATERIALIZED (SELECT g, COUNT(*) AS n, SUM(messages) AS total, MAX(activity) AS latest
       FROM visible WHERE shown GROUP BY g
       HAVING ?2 IS NULL OR latest < ?2 OR (latest = ?2 AND g < ?3)
@@ -617,10 +621,11 @@ async function personalPage(db, person, params) {
  * `before` is the `next` cursor of the previous page (`<latest>|<group>`): the groups whose
  * latest activity comes after it in the newest-first order. With `groups` (inbox entry keys,
  * as search finds them), those entries of the inbox instead, and no page: a key that is not
- * in it is left out.
+ * in it is left out. With `fade: false` (search), the personal view's channels that faded from
+ * its list (src/shares.js `inPersonalInbox`) are in it still.
  */
 export async function inbox(env, me, team, {
-  before = null, limit = INBOX_PAGE, personal = false, groups: only = null,
+  before = null, limit = INBOX_PAGE, personal = false, groups: only = null, fade = true,
 } = {}) {
   const scope = inboxTeams(me, team, personal);
   const size = Math.max(1, Math.min(MAX_PAGE, Number(limit) || INBOX_PAGE));
@@ -641,7 +646,7 @@ export async function inbox(env, me, team, {
   membersP.catch(() => {});
   roomsP.catch(() => {});
   const params = {
-    only, before, beforeAt: only ? null : beforeAt, beforeG, size,
+    only, before, beforeAt: only ? null : beforeAt, beforeG, size, fade,
   };
   const {
     threads, sizes, page, more,
@@ -883,8 +888,10 @@ export async function searchInbox(env, me, team, q, {
       page: { next: null },
     };
   }
+  // Personal search finds threads in every channel of the view, those that faded from its list
+  // too (src/shares.js `inPersonalInbox`), as before channels faded.
   const data = await inbox(env, me, team, {
-    personal, groups: found.hits.map((h) => h.thread),
+    personal, groups: found.hits.map((h) => h.thread), fade: false,
   });
   const shown = new Set(data.threads.map((t) => t.thread));
   const hits = found.hits.filter((h) => shown.has(h.thread)).slice(0, n);

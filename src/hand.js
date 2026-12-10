@@ -15,7 +15,7 @@
  * follows that wait on us and that they could help with. The server picks loose candidates; the
  * browser applies the overdue threshold (WAIT_US, weekends). GET /api/inbox?view=hand answers
  * `handView`, POST and DELETE /api/hand/dismiss are `dismissHand` and `undoHand`. Nothing here
- * is stored but the dismissals (`hand_dismissals`, migration 0139): the rest is read.
+ * is stored but the dismissals (`hand_dismissals`, migration 0142): the rest is read.
  */
 
 import { entryOf } from './drafts.js';

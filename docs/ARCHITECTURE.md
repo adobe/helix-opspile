@@ -1709,7 +1709,8 @@ Every page has the same header (`ui/header.js`, `ui/header.css`): a switch betwe
 **Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
 customer with its agent) for every member of a team, the admin team's requests being threads of its inbox
 ("Requests as threads", the number of the open ones on **Inbox**),
-**Topics** (`/inbox/topics`, [below](#topic-maps)) and **COGS** (`/inbox/cogs`, [below](#cogs)).
+**Topics** (`/inbox/topics`, [below](#topic-maps)) and **COGS** (`/inbox/cogs`, its Experiments
+at `/inbox/cogs/experiments`, [below](#cogs)).
 Each opens as it was left in that browser tab: the header keeps every page's address
 (sessionStorage) whenever it changes, so **Inbox** comes back with its team, filters, sort,
 unread, the open thread (where it was read) and "view as", and each admin section with what was picked in it, at
@@ -1873,16 +1874,21 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   (`view=personal`, and the default: any address without `team=`) has the conversations in the channels you posted or
   were mentioned in during the last 90 days (`PERSONAL_CHANNEL_DAYS`), whichever team they are filed
   under (all of their threads, not only the ones you are in; no alerts), and the ones that show a
-  technology you follow (see "Following technologies"). A channel you last posted or were
-  mentioned in longer ago fades from the list: its threads leave it, except those you posted in or
-  were mentioned in yourself (at any time), the ones you follow, and, for a customer you starred as a
-  regular, its channels you ever posted or were mentioned in. Only the list fades: opening,
-  replying, posting and the rooms the inbox listens to keep going by the channels you ever posted
-  or were mentioned in (`inPersonalView`), and the red badge and the waiting counts still count
-  your mentions and replies everywhere. A new post or mention brings the whole channel back
-  (`inPersonalInbox`, `messages_person_at`, migration 0140). A channel that fades while the list
-  is open keeps its threads on screen until the list is loaded afresh (another view, a reload), as
-  the list stays put: this is deliberate. The list puts the
+  technology you follow (see "Following technologies"). A post that was a draft you accepted (the
+  agent's or a colleague's, sent as it was or edited; src/drafted.js, as your involvement with a
+  customer counts it for half) keeps a channel for half as long, 45 days
+  (`PERSONAL_DRAFTED_DAYS`); a post in your own words, or a mention of you, for 90. A channel you
+  last posted or were mentioned in longer ago fades from the list: its threads leave it, except
+  those you posted in or were mentioned in yourself (at any time), the ones you follow, and, for a
+  customer you starred as a regular, its channels you ever posted or were mentioned in. Only the
+  list fades: opening, replying, posting, the rooms the inbox listens to and personal search keep
+  going by the channels you ever posted or were mentioned in (`inPersonalView`;
+  `inPersonalInbox`'s `fade: false` for search), and the red badge and the waiting counts still
+  count your mentions and replies everywhere. An unread thread of a faded channel counts in
+  `elsewhere` for the teams whose inboxes have it. A new post or mention brings the whole channel
+  back (`inPersonalInbox`, `messages_person_at`, migration 0140). A channel that fades while the
+  list is open keeps its threads on screen until the list is loaded afresh (another view, a
+  reload), as the list stays put: this is deliberate. The list puts the
   latest activity first (a person's last post, or for a thread only bots posted in its last
   message). For Personal, D1 selects the viewer's visible member keys once per page, groups them
   for the cursor, then reads the root (if visible) and up to five latest visible members from the
@@ -2215,7 +2221,7 @@ Newest first, at most 100 entries: v1 has no paging. Candidates are read in roun
 most 300, so what the filters drop does not end the list early. Under "view as" (`as=`) the list is
 the person looked at's, read-only, as the personal view's is; dismissing is refused (403) there.
 
-**Dismissals** (`hand_dismissals`, migration 0139) are `(person, thread)` rows keyed by the entry's
+**Dismissals** (`hand_dismissals`, migration 0142) are `(person, thread)` rows keyed by the entry's
 key when the person dismissed it, matched at read time against the entry's key **or any member's**
 (the expansion `inEntries` uses). So a dismissed entry stays dismissed when another thread is folded
 into it, or when it is folded into another entry; and a member split out of a dismissed group, that
@@ -3983,8 +3989,8 @@ verdict.
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
 | `search_knowledge` | the concepts of every knowledge base the agent may read (or one, `repo`) about a question or a few words, by meaning and by their words, best first, with repo, path, title, type, description and the passage that matched, for `git_read` (see "Search" under the knowledge bases); a codemode script gets them as `{ query, searched, hits }` |
-| `git_ls`, `git_read`, `git_grep`, `git_log` | the team's and the customer's knowledge base (`kb-team`, `kb-org`), every other team's (`kb-team-<slug>`), and the GitHub repositories listed for the team, the customer or everyone in `agent_repos` (to start: this repository) |
-| `kb_write` | create, replace or delete concepts in one commit, in the team's or the customer's knowledge base or that of a team the channel is shared with; the other teams' are read only |
+| `git_ls`, `git_read`, `git_grep`, `git_log` | the team's and the customer's knowledge base (`kb-team`, `kb-org`), every other team's (`kb-team-<slug>`), and the GitHub repositories listed for the team, the customer or everyone in `agent_repos` (to start: this repository). `git_read` gives the model a long file in pages of whole lines, below pi's bound on a tool's output, each saying how to read on (`offset`, and `hash`, so that every page is of the same version), and a codemode script the whole file as `{ path, hash, text, from, to, lines, whole, next }` (`src/agent/pages.js`, see "Writes" under the knowledge bases) |
+| `kb_write` | create, replace or delete concepts in one commit, in the team's or the customer's knowledge base or that of a team the channel is shared with; the other teams' are read only. A change that would drop the end of its file, or half of it, is refused unless it says `shorten` |
 | `wakeup_after`, `wakeup_after_idle` | a thread's agent only: wakes it up once with a message it writes to itself, at a time (a duration or an ISO time) or once the thread has been quiet for a while (see "When it runs") |
 | `watch_related`, `unwatch_related` | a thread's agent only, always: watches another thread of the inbox or a GitHub issue or pull request its thread waits on, and is woken with an update whenever it changes; without `url`, lists its watches (see "Watching what the thread waits on") |
 | `draw_stack` | the customer's stack drawing, `stack.md` of kb-org (see "Stack drawing"), whole: a summary, parts by layer and the flows between them. One that exists is drawn again only from its `base` |
@@ -4241,6 +4247,22 @@ Writes clone the knowledge base into memory (isomorphic-git), apply the change, 
 indexes and the log, commit and push with a short-lived write token. Many agents write the
 same team knowledge base, so a rejected push starts over from a fresh clone; a change that
 names the blob it was written from (`base`) fails instead of overwriting a newer version.
+
+An agent writes a concept whole, from what it read, so what it did not read it deletes. pi
+bounds what a tool gives the model, and what a codemode script gets of a tool without an output
+schema, to 50 KB, keeping the beginning: a concept longer than that (one may be 64 KB) lost its
+end, with only a warning, and a script that changed it and wrote it back deleted the end, its
+footnotes first. So `git_read` cuts a long file itself, into pages of whole lines of about the
+same size, below pi's bound, each ending in how to read on; a later page is read by the blob hash
+the first gave, so the pages are of one version and the write's `base` is that version's. It has
+an output schema, so a script gets its own value, which pi does not bound: the whole file, up to
+512 KB a page (`src/agent/pages.js`). And an agent's `kb_write` refuses a change that would drop
+the end of its file (at least 1 KB after the last line of its own it keeps, put back by less than
+half as much) or leave less than half of it, saying how much, unless the change says `shorten`
+(a concept condensed, merged into another or split): the safety net for any other part an agent
+writes back from (`src/agent/shrink.js`, one pass over the lines). Deleting a file is a change of
+its own; people in the editor, and the code's own writes, are not held to it. See
+docs/STATE-MACHINES.md, "Concept read and written back", and docs/models/ConceptEdit.tla.
 
 **Seeding.** Staff can teach an agent: `POST /api/agent/seed` (or the MCP tool `seed_agent`)
 with a thread hands the note to that thread's agent, and with a team and a customer slug to a
@@ -5152,7 +5174,10 @@ over the agents' drafts a person sent) and per agent reply (over those and the a
 count from the first whole day of the drafts' events as well (`drafts.estimate`), so that a period
 before they were recorded does not divide by none; a service's per accepted draft is its own flow,
 so Bedrock's is what the agents' model cost per accepted draft. Costs are at the margin: the
-allowances of a plan are listed with the prices, not subtracted. An experiment's arms are set side
+allowances of a plan are listed with the prices, not subtracted. The experiments are on a page of
+their own ("The Experiments page", below), each over its own window; the report has their arms in
+the period only when asked (`experiments=arms`), and their names and arms' for the metrics'
+details otherwise (`arms`). An experiment's arms are set side
 by side (`experiments`, of what is selected, the newest first): per arm, the Bedrock tokens, cost
 and models, and what the experiment is judged by. The cache experiment by what the prompt (input,
 cache reads and writes, which a cache policy does not change) cost per million tokens, which
@@ -5240,6 +5265,109 @@ dream experiment's, 2027-01-13 15:00 UTC): without them nothing is built, a card
 that its comparison needs the agents' memory, and one whose last build is from before its window
 closed shows it, with its time, and says it is not built again. The two weeks before have no counts
 of what the agents did as `agent_actions` has them, and no labels; the card says so.
+
+**The Experiments page** (`/inbox/cogs/experiments`, `ui/experiments.js`, `GET
+/api/admin/cogs/experiments`, `src/cogs/experiments.js`; the admin team's). COGS has two views
+beside each other in its toolbar, the costs and the experiments, and a card on the costs that says
+which experiments run and opens them. Every experiment is read over its own window, whatever the
+costs' period (the customers and teams picked come along, as a filter): the agents' tagged rows of
+`cogs_usage` from the first window on (`armRows`), their drafts, what their agents did, the quiet
+experiment's turns and the comparison with the past, as `experimentsOf` sets them side by side,
+each clamped to its window. The page has:
+
+- a **timeline** (a Gantt chart): a row an experiment, its window a bar by its status (running,
+  scheduled, planned, ended, or by what came of it), the days before it that it is set against
+  outlined, a pinned experiment's threads held in their arm after it until it was released, its
+  amendments as diamonds, a dot where the code does otherwise than its plan; the events, what
+  changed for every arm at once, as dashed lines across every row, and today. It shows at a
+  glance which experiments ran at once and what fell into their windows or their pre-periods;
+- the running experiments' **scorecards**: per experiment its primary metric's change against
+  the baseline as a forest plot's row (the 95% interval a bar, the estimate a tick, no change in
+  the middle, one scale for all), green or red only where the interval leaves out no change, its
+  guardrails as badges (held, breached, unclear), and its registration (pre-registered, late,
+  amended, the code differs);
+- which experiments **ran at once**, as a matrix (below, "Experiments that overlap");
+- the ended experiments with what came of them, and the events, which the admin team adds and
+  removes there.
+
+An experiment's own page (`/inbox/cogs/experiments/<id>`) has its plan with every amendment and
+deviation, a scorecard of every metric its plan names (each arm's value, the change, how it was
+estimated, what it says; an `exploratory` metric, one the plan did not name when the window
+opened, is judged by nothing), its primary metric day by day as the window added up (where its
+facts are counted by day: what an estimate that has not settled looks like), each experiment it
+crossed (the 2×2 of their units, what each cell cost and replied, the split's χ², and the
+interaction both ways), the days before it (were the arms alike, how many of the window's units
+were there before, what changed and what else ran in them), and, folded, the arms' tables as the
+dashboard had them, the comparison with the past's difference in differences among them. The
+metrics' catalog is `/inbox/cogs/experiments/_metrics`.
+
+**Experiments' plans and metrics** (`src/experimentplans.js`, `src/experimentmetrics.js`,
+migration 0139). What an experiment is judged by is data in D1, not code. A **metric**
+(`experiment_metrics`) is a ratio of two **facts**, the numbers the code counts per arm (`FACTS`:
+Bedrock's cost and tokens, the tool calls and those that failed, the drafts started, accepted and
+decided, the agents' posts and replies, the threads with a message in the window, the knowledge
+commits, resolutions and follow-ups, the threads open and waiting at the latest hourly count, the
+quiet experiment's turns), times a `scale`, with which way is better and how it is shown; a
+`proportion` counts a part of its denominator. `cost_per_reply` is `bedrock_usd` over `replies`. A
+new fact needs code (where it is counted); a new metric of those facts does not. Each arm's value
+has its interval from the counts in it: a count is as uncertain as a Poisson count of its size, so
+a ratio's log varies by one over each count in it (a share's by the binomial's), and dollars,
+tokens and an arm's units are taken as measured; the change against the baseline adds both arms'.
+That is what the window's totals can say. A **plan** (`experiment_plans`) says, per experiment,
+its hypothesis, its primary metric, its secondary metrics, its guardrails (each a metric and how
+much worse it may get), the smallest effect worth finding and the decision rule; its window, unit
+and arms (the code's for an experiment in `src/experiments.js`; its own for one not in the code
+yet, which shows as planned); and once its window closed, what came of it (shipped, dropped, a tie,
+extended) and why. Every save is a new version with its number as the key (two saves of one
+version meet there, and the second is told to load it again), the definitions of the metrics it
+names copied in, so that a later change of a metric does not change what a plan said; a metric is
+versioned the same way. A version saved before the window opened is the registration, and the
+latest of those is **locked** when it opens: one saved after it is an **amendment**, which says
+why, and the page lists each with what it changed. Each version is read by the window in force
+when it was saved (the code's, else the version before's), so that an amendment that moves the
+start later does not turn the earlier ones into a registration, nor dodge its own reason
+([PlanVersions.tla](models/PlanVersions.tla)). A plan registered after its window opened is
+late, which the page says (the nine experiments that were in the code when the register came are
+registered late, from their code and this document, migration 0139, with the events of their
+windows). Where the code's window, unit, arms or baseline differ from the plan's, the page shows
+the **deviation**: the agents follow the code, so a plan cannot move an experiment, but a
+difference is not lost either. The admin team writes all of it on the page (`PUT
+/api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
+
+**Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
+hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
+once cross: every unit of both is in one of the four cells of a 2×2. For every such pair, over the
+finest of their two units (threads, channels, customers) of the threads with a message while either
+ran: whether the arms crossed as chance would (`balance`, Pearson's χ²; a split that did not, the
+FNV-1a parity `mixed` avoids, would make one experiment's arms the other's), and whether one's
+effect on its primary metric depends on the other's arm (`interaction`): the metric in each cell
+(the agents' cost and tool rows carry every arm they are in, `#prompt=short#wrapup=none`, and
+their drafts are in both arms by their thread), the effect within each arm of the other, and the
+ratio of the two, with its interval from the cells' counts. The page flags one only where that
+interval, Bonferroni-corrected for the number of tests (two a pair), leaves out none: interactions
+are rare (Kohavi et al., "A/B interactions: a call to relax", Microsoft, 2023), and most pairs say
+none. A pinned experiment (the model experiment) is not crossed: its arms are its threads' pins,
+not their hash. A metric whose facts are not counted by cell (what the agents did, how threads
+stood) has no interaction.
+
+**The past, rethought.** The difference in differences above sets each arm against its own units'
+past. That works where the units persist (a channel, a customer), and adds little but noise where
+they do not: an experiment by thread has most of its window's threads new in it, with no past, so
+its two periods are different threads. The page keeps it, folded, and reads the units' numbers
+three other ways (`pastEstimates`, from the same rows, `pastUnits`): **before** the window, the
+other arm against the baseline when the experiment did nothing yet, which says how alike the split
+made them (by chance, or a few large units); **within** the window alone, each unit a cluster
+(`clustered`, the delta method), what the experiment did as uncertain as its units make it; and
+**adjusted** for each unit's own past by CUPED (Deng et al., 2013; `cuped`, with the delta method
+for a ratio metric: each unit's linearized window value against its linearized past, the slope
+from both arms together, every unit's past the same function in both arms), which is what a
+metric is judged by where it is there. CUPED cannot widen the interval (the page says by how much
+it narrowed it), a unit without a past is in it with none and adjusts nothing, and a past that
+differs between the arms by chance is taken out rather than carried, as the plain comparison would.
+The page says how many of the window's units had a past, and calls the difference in differences
+unreliable where fewer than half did. The pre-period is drawn on the timeline, and the page lists
+what changed in it and what else ran then: the comparison is only as good as those days are like
+the window's.
 
 The big numbers have their trends (`trends`): each against the same days a period earlier, shifted
 by the period's length so that a week's weekdays meet theirs, whole days only (today is not over;

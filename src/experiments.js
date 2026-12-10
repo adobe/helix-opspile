@@ -22,7 +22,9 @@
  * What an agent in an arm uses is counted for COGS with the arm in the metric's detail
  * (`us.anthropic.claude-sonnet-5-5#model=sonnet`, `armTags`), so the dashboard can set the arms
  * side by side (src/cogs/report.js) and the prices still find the model (`untagged`). What an
- * experiment is judged by is its `measure`: `prompt`, the cost per million prompt tokens (which
+ * experiment is judged by is its plan's metrics, in D1 (src/experimentplans.js, the Experiments
+ * page, src/cogs/experiments.js); its `measure` is what its arms' tables count, and the primary
+ * metric of an experiment without a plan: `prompt`, the cost per million prompt tokens (which
  * the arms do not change), `drafts`, the model's cost per accepted draft (src/draftevents.js),
  * or `replies`, its cost per reply (an accepted draft or a post of the agent's own), the drafts
  * and posts counted by the arm their thread is pinned to. A `pinned` experiment keeps each

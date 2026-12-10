@@ -20,6 +20,7 @@
 import { isStaffDomain } from './lookup.js';
 import { ADMIN_TEAM } from './roles.js';
 import { UNASSIGNED } from './rules.js';
+import { acceptedDrafts } from './drafted.js';
 import { mutedOrgs } from './standing.js';
 import {
   followedByPerson, followersOf, followersOfAreas, followersOfTech, followingTeams, followsEntry,
@@ -166,25 +167,44 @@ export const inPersonalView = (alias, param) => `${alias}.channel_id IN (
     SELECT channel_id FROM (${personalChannels(param)}))
   AND (${alias}.source, ${alias}.channel_id) IN (${personalChannels(param)})`;
 
-/** Days a channel stays in the personal list after the viewer last posted or was mentioned in. */
+/**
+ * Days a channel stays in the personal list after the viewer last posted there in their own
+ * words, or was mentioned there.
+ */
 export const PERSONAL_CHANNEL_DAYS = 90;
 
-/** SQL: the start of that window, as the stored timestamps (ISO, UTC) compare. */
-const FADE_FROM = `strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-${PERSONAL_CHANNEL_DAYS} days')`;
+/**
+ * Days it stays after a post that was a draft the viewer accepted (src/drafted.js: the agent's or
+ * a colleague's, sent as they were or edited): half, as such a post counts for half of one they
+ * wrote in their involvement with a customer (src/standing.js).
+ */
+export const PERSONAL_DRAFTED_DAYS = PERSONAL_CHANNEL_DAYS / 2;
+
+/** SQL: the start of a window of `days`, as the stored timestamps (ISO, UTC) compare. */
+const windowFrom = (days) => `strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-${days} days')`;
+const FADE_FROM = windowFrom(PERSONAL_CHANNEL_DAYS);
+const DRAFTED_FROM = windowFrom(PERSONAL_DRAFTED_DAYS);
 
 /**
- * SQL: the channels person `param` posted or was mentioned in during the last
- * PERSONAL_CHANNEL_DAYS, as rows of `(source, channel_id)`. By index (`messages_person_at`,
- * migration 0140; `mentions_person`, migration 0004).
+ * SQL: the channels person `param` posted or was mentioned in lately, as rows of
+ * `(source, channel_id)`: a post in their own words or a mention in the last
+ * PERSONAL_CHANNEL_DAYS, or any post (an accepted draft too) in the last PERSONAL_DRAFTED_DAYS.
+ * By index (`messages_person_at`, migration 0140; `mentions_person`, migration 0004; the drafts
+ * by `draft_events_sent`, migration 0136, asked once per query, not per message). The NOT IN's
+ * list leaves out the events no message ties to: a null in it would make it null, not true, for
+ * every other message.
  */
 const recentChannels = (param) => `SELECT source, channel_id FROM messages
-    WHERE person = ${param} AND at >= ${FADE_FROM}
+    WHERE person = ${param} AND at >= ${FADE_FROM} AND (at >= ${DRAFTED_FROM}
+      OR rowid NOT IN (WITH tied AS MATERIALIZED (${acceptedDrafts(param, FADE_FROM)})
+        SELECT id FROM tied WHERE id IS NOT NULL))
   UNION SELECT c.source, c.channel_id FROM mentions n JOIN threads c ON c.thread = n.thread
     WHERE n.person = ${param} AND n.at >= ${FADE_FROM}`;
 
 /**
- * SQL: the entries (`COALESCE(logical_thread, thread)`) person `param`
- * posted or was mentioned in. */
+ * SQL: the entries (`COALESCE(logical_thread, thread)`) person `param` posted or was mentioned
+ * in, at any time.
+ */
 const ownEntries = (param) => `SELECT COALESCE(x.logical_thread, x.thread) FROM threads x
     WHERE x.thread IN (SELECT thread FROM messages WHERE person = ${param}
       UNION SELECT thread FROM mentions WHERE person = ${param}) AND x.kind = 'channel'`;
@@ -195,28 +215,34 @@ const inChannels = (alias, param) => `(${alias}.source, ${alias}.channel_id) IN 
 
 /**
  * SQL: thread row `alias` is in person `param`'s personal view, as its list has it: in a channel
- * they posted or were mentioned in lately (`recentChannels`), in an entry they posted in or were
- * mentioned in themselves (a re-threaded one's members too, those in channels of their view,
- * `inPersonalView`, only), in a channel of their view of a customer they starred
- * (src/standing.js), or in an entry they follow (src/follows.js); and not of a customer they
- * muted and have not posted in since (src/standing.js `mutedOrgs`). The access to a thread
- * stays `inPersonalView`'s: a channel fading, or muting a customer, takes threads off the list
- * only. Each side of the OR is searched by index (MULTI-INDEX OR: the recent channels by channel
- * id first, as `inPersonalView`, your entries by the key of the member and of the entry, as
- * `inEntries` (src/follows.js) has them, the customer by `threads_org`). The mute is asked
- * after the OR, not in it: in it, SQLite no longer searches each side of it by index, and reads
- * every thread.
+ * they posted or were mentioned in lately (`recentChannels`: 90 days, 45 when their only posts
+ * there since were accepted drafts), in an entry they posted in or were mentioned in themselves
+ * (a re-threaded one's members too, those in channels of their view, `inPersonalView`, only), in
+ * a channel of their view of a customer they starred (src/standing.js), or in an entry they
+ * follow (src/follows.js); and not of a customer they muted and have not posted in since
+ * (src/standing.js `mutedOrgs`). With `fade: false` (personal search), every channel of their
+ * view (`inPersonalView`) instead of the first three: a faded channel's threads are still found.
+ * The access to a thread stays `inPersonalView`'s: a channel fading, or muting a customer, takes
+ * threads off the list only. Each side of the OR is searched by index (MULTI-INDEX OR: the recent
+ * channels by channel id first, as `inPersonalView`, your entries by the key of the member and of
+ * the entry, as `inEntries` (src/follows.js) has them, the customer's by channel id). The mute is
+ * asked after the OR, not in it: in it, SQLite no longer searches each side of it by index, and
+ * reads every thread. For a thread outside it, it may be null rather than false (an IN on a null
+ * `logical_thread` or `org`, here and in `followedByPerson`): a negation COALESCEs it first.
  */
-export const inPersonalInbox = (alias, param) => `((${alias}.channel_id IN (
+export function inPersonalInbox(alias, param, { fade = true } = {}) {
+  const channels = fade ? `(${alias}.channel_id IN (
       SELECT channel_id FROM (${recentChannels(param)}))
     AND (${alias}.source, ${alias}.channel_id) IN (${recentChannels(param)}))
     OR (${alias}.thread IN (${ownEntries(param)}) AND ${inChannels(alias, param)})
     OR (${alias}.logical_thread IN (${ownEntries(param)}) AND ${inChannels(alias, param)})
     OR (${alias}.org IN (SELECT org FROM customer_marks
         WHERE person = ${param} AND starred_at IS NOT NULL)
-      AND (${inPersonalView(alias, param)}))
+      AND (${inPersonalView(alias, param)}))` : `(${inPersonalView(alias, param)})`;
+  return `(${channels}
     OR ${followedByPerson(alias, param)})
   AND COALESCE(${alias}.org, '') NOT IN (${mutedOrgs(param)})`;
+}
 
 /**
  * Which of `people` (ids) posted or were mentioned in channel `place` (`source`, `channel_id`):

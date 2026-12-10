@@ -36,6 +36,7 @@
  *       #channel=<id>                                  the thread agents, at a channel
  *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…#open=<group>…
  *   /inbox/cogs?range=…                                COGS
+ *   /inbox/cogs/experiments[/<id>|/_metrics]?org=…     its Experiments: the list, one, the metrics
  *   /inbox/portal[/waiting|/activity|/lobbies]         Portal, the admin team's: what waits, …
  *   /inbox/portal/apps/<host>  /inbox/portal/orgs/<channel>   an app, an organization's channel
  *   /channel/<channel>[/<thread>]#<message>            the customer portal (its own Worker)
@@ -529,11 +530,47 @@ export function readPortalAdmin(url) {
   return { view: PORTAL_VIEWS.includes(kind) ? kind : 'overview', id: null, query: u.searchParams };
 }
 
+// ---- the Experiments page --------------------------------------------------------------------
+
+/** The Experiments page's views beside the list and an experiment's: the metrics' catalog. */
+export const EXPERIMENT_VIEWS = ['_metrics'];
+
+/**
+ * An address of the Experiments page (ui/experiments.js), under COGS: the list, an experiment
+ * (`id`), or the metrics (`view: '_metrics'`), with the customers and teams picked (`query`).
+ */
+export function experimentsHref({ id = null, view = null, query: q = null } = {}) {
+  let path = '';
+  if (EXPERIMENT_VIEWS.includes(view)) {
+    path = `/${view}`;
+  } else if (id) {
+    path = `/${segment(id)}`;
+  }
+  return `/inbox/cogs/experiments${path}${query(q)}`;
+}
+
+/** Whether `pathname` is the Experiments page. */
+export const isExperiments = (pathname) => /^\/inbox\/cogs\/experiments(\/[^/]+)?\/?$/.test(pathname);
+
+/** What an address of the Experiments page asks for, or null: `view`, `id`, `query`. */
+export function readExperiments(url) {
+  const u = parse(url);
+  if (!u || !isExperiments(u.pathname)) {
+    return null;
+  }
+  const [, , part = null] = segments(u.pathname).slice(1);
+  if (EXPERIMENT_VIEWS.includes(part)) {
+    return { view: part, id: null, query: u.searchParams };
+  }
+  return { view: part ? 'experiment' : 'list', id: part, query: u.searchParams };
+}
+
 // ---- the Worker -----------------------------------------------------------------------------
 
 /**
- * The page of the inbox's Worker at `pathname`: `inbox`, `admin`, `topics`, `cogs`, `portal` (the
- * admin team's Portal page, ui/portaladmin.html), or null.
+ * The page of the inbox's Worker at `pathname`: `inbox`, `admin`, `topics`, `cogs`,
+ * `experiments` (COGS' Experiments, ui/experiments.html), `portal` (the admin team's Portal page,
+ * ui/portaladmin.html), or null.
  */
 export function pageOf(pathname) {
   if (isInbox(pathname)) {
@@ -547,6 +584,9 @@ export function pageOf(pathname) {
   }
   if (pathname === '/inbox/cogs') {
     return 'cogs';
+  }
+  if (isExperiments(pathname)) {
+    return 'experiments';
   }
   if (isPortalAdmin(pathname)) {
     return 'portal';
