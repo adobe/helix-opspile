@@ -234,6 +234,9 @@ export function seriesOf(x, def, rows, drafts, last) {
   return out;
 }
 
+/** The direction a metric gets worse in: a rise where lower is better, a fall where higher is. */
+const worseOf = (better) => (better === 'higher' ? 'lower' : 'higher');
+
 /**
  * An experiment's scorecard: per metric its plan names (`named`: `{ primary, secondary,
  * guardrails }`, the definitions in `defs`), each arm's value, the change against the baseline
@@ -289,12 +292,13 @@ export function scorecardOf(x, summary, named, defs, past, {
       by: fromUnits?.adjusted ? 'cuped' : 'counts',
       verdict: role === 'guardrail' ? null : verdictOf(judged, def.better),
       guard: role === 'guardrail' ? guardOf(judged, def.better, margin) : null,
-      // Whether the window lets it find what the plan means to (a guardrail its margin), from its
-      // noise alone (src/experimentpower.js).
+      // Whether the window lets it find what the plan means to, from its noise alone
+      // (src/experimentpower.js): a guardrail that it got worse by its margin, the others that
+      // they got better by the plan's smallest effect.
       power: powerOf({
         change: judged,
         target: role === 'guardrail' ? margin : named.mde,
-        better: def.better,
+        better: role === 'guardrail' ? worseOf(def.better) : def.better,
         from: x.from,
         until: x.until,
         now,

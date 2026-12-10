@@ -879,7 +879,7 @@ function powerCard(x) {
     const action = m.role === 'primary' && !p.enough && p.reachable && x.status === 'running' && !x.extension
       ? `<button type="button" class="link" data-extend>Extend to ${esc(md(lastDay(p.until)))}</button>` : '';
     return `<tr><td>${esc(m.label)}<div class="badges">${badge({ primary: 'Primary', secondary: 'Secondary', guardrail: 'Guardrail' }[m.role])} ${levelBadge(m)}</div></td>
-      <td class="n">${findsText(p.finds, m.better)}</td><td class="n">${findsText(p.target, m.better)}<div class="sub">${m.role === 'guardrail' ? 'its margin' : 'the plan\'s smallest effect'}</div></td>
+      <td class="n">${findsText(p.finds, p.seeks)}</td><td class="n">${findsText(p.target, p.seeks)}<div class="sub">${m.role === 'guardrail' ? 'worse, its margin' : 'the plan\'s smallest effect'}</div></td>
       <td class="n">${needs}</td><td>${action}</td></tr>`;
   }).join('');
   const units = rows.some((m) => m.power.units)
@@ -1185,10 +1185,10 @@ function planOf(form, x) {
     outcome: f.get('outcome') || null,
     conclusion: f.get('conclusion') || '',
   };
-  // An experiment of the code: its plan's end where the form extends it, else the end its plan
-  // has (an extension pending stays).
   if (x && x.status !== 'planned') {
-    const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.plan?.plan?.until;
+    // Only an end the form sets, or an extension pending: else the code's, as checkPlan fills it,
+    // so that a save brings a stale end back in line with the code rather than call it pending.
+    const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.extension;
     if (until) plan.until = until;
   }
   if (!x || x.status === 'planned') {
@@ -1309,7 +1309,7 @@ function wire() {
           id: x.id,
           extend: {
             until: m.power.until,
-            why: `Extended for power: ${m.label}, its primary metric, would find ${findsText(m.power.finds, m.better)} by the window's end, and the plan means to find ${Math.round(m.power.target * 100)}%. At the rate its data come, that needs ${m.power.needs} days, to ${md(lastDay(m.power.until))} (UTC). Decided from the metric's noise, not from what it shows.`,
+            why: `Extended for power: ${m.label}, its primary metric, would find ${findsText(m.power.finds, m.power.seeks)} by the window's end, and the plan means to find ${Math.round(m.power.target * 100)}%. At the rate its data come, that needs ${m.power.needs} days, to ${md(lastDay(m.power.until))} (UTC). Decided from the metric's noise, not from what it shows.`,
           },
         };
         state.formError = '';

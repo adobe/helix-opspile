@@ -67,7 +67,8 @@ const dayAfter = (ms) => {
 /**
  * What a metric's window gives it (`change`: its interval so far; `target`: what the plan means to
  * find with it; `better`; `from`, `until`: the window; `now`; `unit`: what the arms split;
- * `horizon`: the days an outcome's threads wait to be counted): `{ finds, target, enough, needs,
+ * `horizon`: the days an outcome's threads wait to be counted; `better`: the direction sought, a
+ * guardrail's the one it gets worse in): `{ finds, seeks, target, enough, needs,
  * until, factor, reachable, units }`: what it finds by the window's end, whether that is enough,
  * the window's length it needs in days and where that window ends (a midnight UTC), how many
  * times the window that is, whether an extension within MAX_FACTOR and MAX_DAYS reaches it, and
@@ -93,6 +94,8 @@ export function powerOf({
   const days = Math.ceil(needs);
   return {
     finds: findsOf(atEnd, better),
+    // The direction sought: a fall (`lower`) or a rise (`higher`).
+    seeks: better,
     target,
     enough,
     needs: days,

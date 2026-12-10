@@ -56,6 +56,22 @@ describe('extending for power', () => {
     assert.equal(p.reachable, true);
   });
 
+  it('seeks a rise as a rise and a fall as a fall: 25% up needs more than 25% down', () => {
+    // The reviewer's case: log σ 0.09 after 14 days of a 14-day window.
+    const args = {
+      change: interval(0.09), target: 0.25, from: FROM, until: UNTIL, now: at(14),
+    };
+    const fall = powerOf({ ...args, better: 'lower' });
+    const rise = powerOf({ ...args, better: 'higher' });
+    assert.equal(fall.seeks, 'lower');
+    assert.equal(rise.seeks, 'higher');
+    // ln(1/0.75) = 0.288 against ln(1.25) = 0.223: a fall of 25% within the 14 days, a rise not.
+    assert.equal(fall.enough, true);
+    assert.equal(fall.needs, 11);
+    assert.equal(rise.enough, false);
+    assert.equal(rise.needs, 18);
+  });
+
   it('says when the window is enough, and when no extension reaches it', () => {
     const enough = powerOf({
       change: interval(seFor(0.2) / 2), target: 0.2, from: FROM, until: UNTIL, now: at(7),

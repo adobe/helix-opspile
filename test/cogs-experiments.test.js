@@ -175,5 +175,40 @@ describe('the scorecard\'s power', () => {
     assert.equal(c.power.enough, false);
     assert.ok(Date.parse(c.power.until) > Date.parse(PROMPT.until));
     assert.equal(g.power.target, 0.25);
+    // A guardrail is to find that it got worse: tool errors, lower is better, sought as a rise.
+    assert.equal(g.power.seeks, 'higher');
+    assert.equal(c.power.seeks, 'lower');
+  });
+});
+
+describe('the plan form\'s end', () => {
+  let js;
+  // eslint-disable-next-line no-return-assign
+  const load = async () => (js ||= (await import('./ui.js')).SCRIPTS['experiments.js']);
+  /** ui/experiments.js's `planOf`, with a form of `fields` (FormData stubbed). */
+  async function planOf(fields, x) {
+    await load();
+    const a = js.indexOf('function planOf(form, x) {');
+    const b = js.indexOf('\nfunction metricForm', a);
+    class FormData {
+      constructor(f) { this.f = f; }
+
+      get(k) { return this.f[k] ?? null; }
+
+      getAll(k) { return [].concat(this.f[k] ?? []); }
+    }
+    // eslint-disable-next-line no-new-func
+    return new Function('FormData', `${js.slice(a, b)}\nreturn planOf;`)(FormData)(fields, x);
+  }
+  const x = (extension = null) => ({
+    id: 'prompt', status: 'running', extension, plan: { version: 2, plan: { until: '2026-12-30T00:00:00Z' } },
+  });
+
+  it('sends an end only where the form sets one or an extension is pending, else leaves the code\'s', async () => {
+    const until = async (fields, ext) => (await planOf(fields, x(ext))).plan.until;
+    assert.equal(await until({ primary: 'cost_per_reply' }), undefined);
+    const pending = '2027-01-06T00:00:00.000Z';
+    assert.equal(await until({ primary: 'cost_per_reply' }, pending), pending);
+    assert.equal(await until({ primary: 'cost_per_reply', until: '2027-01-10' }), '2027-01-10T00:00:00Z');
   });
 });
