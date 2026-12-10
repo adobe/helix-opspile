@@ -40,7 +40,8 @@ export const IDLE_PROMPT = 'Nothing has been posted in the thread for a day. Loo
   + ' team owes the customer an answer or a follow-up, make sure the draft has it; if someone'
   + ' said they would do something (add a person, send a fix, answer a question) and nothing'
   + ' shows it done, check (find_member, the thread) and follow up: do it yourself where your'
-  + ' tools can, or ask them with ask_teammate; otherwise change nothing.';
+  + ' tools can, else say in your note what still waits (never remind them with ask_teammate);'
+  + ' otherwise change nothing.';
 
 /**
  * The version of a message a verdict is of: its latest edit's time, or null as it was posted. A

@@ -11,9 +11,10 @@
  */
 
 /**
- * Questions a thread agent asks a person on its thread's teams (migration 0104): what the
- * knowledge bases and the thread do not say, for a runbook, a reply or a fact, one to three
- * questions with the agent's best guess at each, so that most can be answered by confirming it.
+ * Questions a thread agent asks a person on its thread's teams (migration 0104): what only a
+ * person can tell, for a reply or a runbook the team needs now (a fact alone is refused,
+ * src/agent/question.js), one to three questions with the agent's best guess at each, so that most
+ * can be answered by confirming it.
  * The agent asks with `ask_teammate` (src/agent/question.js); the person sees the question as a
  * thread of their inbox (src/requestthreads.js, kind `question`), as the admin team sees its
  * requests, and answers it, passes it to someone who knows, or says they do not know. The agent is
@@ -27,6 +28,7 @@
  * This module keeps the rows.
  */
 
+/** What a question may be for: an agent's only a reply or a runbook, an admin's a fact. */
 export const PURPOSES = ['runbook', 'reply', 'fact'];
 export const MAX_ITEMS = 3;
 export const MAX_CHOICES = 4;

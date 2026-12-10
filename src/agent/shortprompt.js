@@ -145,7 +145,7 @@ const ABOUT = {
   repositories: 'the repositories and knowledge bases you can read or write',
   'channel-assignment': 'which team your channel is filed under, and moving it',
   'team-membership': 'asking for someone to be added to an ops team',
-  'ask-teammate': 'asking a colleague what only they know',
+  'ask-teammate': 'asking a colleague, only when the team needs the answer now',
   'partner-links': 'which partner works for which customer',
   'account-links': 'whose an account of Adobe\'s is',
   'tool-requests': 'asking for a tool your channel does not have',
