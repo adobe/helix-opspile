@@ -432,6 +432,10 @@ the `message` they posted, which `delete_message` takes back (`POST /api/delete`
 platform has delivered it, as it went: as the person, or as the app.
 `get_thread` returns its messages whole; past 40,000 characters together, the longest are cut
 to the same length and marked `truncated`, and `get_message` returns one of them whole.
+The tools that take a `thread` take its inbox link too, and its key without the platform (the
+link's last segment) where one platform's thread of that key is the person's to read; those
+that take a `message`, the link of the message (`#m=`). An id without its platform that is no
+thread they may read is answered alike, there or not.
 
 The admin team gets more tools, which nobody else sees in `tools/list` (for them it is
 `cacheScope: private`) or can call (an unknown tool):
