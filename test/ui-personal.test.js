@@ -169,7 +169,7 @@ function load() {
     coParticipants: () => new Set(),
     Follow: { ready: () => true },
   });
-  page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
+  page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, pointerOnColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
     state,
     esc,
     notButton: views.notButton,
@@ -246,9 +246,13 @@ function load() {
     FollowSuggest: suggestStub,
     get: async (url) => {
       sent.push(['GET', url]);
+      await state.suggestHold;
+      if (state.suggestFail) {
+        throw new Error('down');
+      }
       return state.suggestions || { tech: [], area: [], org: [] };
     },
-    renderFilters: () => {},
+    renderFilters: () => sent.push(['render']),
   });
   bar = piece('function filtButton(on) {', '/*\n * The thread list stays put', 'filtButton', {
     state,
@@ -308,6 +312,7 @@ const exclude = (v) => views.toggleFilter('customer', v, true);
 
 beforeEach(() => {
   followed = {};
+  sent = [];
   state = {
     sort: 'personal',
     settings: { expert: false },
@@ -621,6 +626,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps a customer where it is while you read it, and moves it down only after a while away', () => {
+      page.pointerOnColumn(true);
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
       // You read ACME's last unread threads: its badge and bold go, its place does not.
       read('a1');
@@ -638,6 +644,7 @@ describe('the simple personal view', () => {
     });
 
     it('moves a customer up at once when something comes in', () => {
+      page.pointerOnColumn(true);
       column();
       read('a1');
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
@@ -650,6 +657,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps the open thread\'s customer where it is when it lets go of the others', () => {
+      page.pointerOnColumn(true);
       state.open = 'a1';
       column();
       ['a1', 'a2', 'x1', 'g2'].forEach(read);
@@ -675,6 +683,7 @@ describe('the simple personal view', () => {
     });
 
     it('starts afresh for someone you view as', () => {
+      page.pointerOnColumn(true);
       column();
       read('a1');
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
@@ -700,6 +709,7 @@ describe('the simple personal view', () => {
     });
 
     it('holds the scores while you read: up at once, down only after a while away', () => {
+      page.pointerOnColumn(true);
       ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
       const scores = (score) => {
         state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], score };
@@ -715,6 +725,44 @@ describe('the simple personal view', () => {
       // Back after a while away: as they are now.
       assert.equal(page.forgetColumn(), true);
       assert.deepEqual(column(), ['initech', 'globex', 'acme']);
+    });
+
+    it('puts your regulars first once you have read the others, when the pointer is not on it', () => {
+      // Initech, a regular you posted in all day, has nothing unread; ACME and Globex had, and
+      // you read them from the list (adobe/helix-opspile-feedback#10).
+      state.data.standing = {
+        regular: ['initech'], active: ['acme', 'globex', 'initech'], score: { initech: 9 },
+      };
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
+      // Not below the customers that had something unread when the column came: they have
+      // nothing now, so the regular goes first, then by score and by name.
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
+      assert.match(columnRow('initech'), /^<div class="fr regular"/);
+      assert.match(columnRow('acme'), /^<div class="fr cut"/);
+      // But the open thread's customer stays where it was.
+      Object.assign(state.data.threads.find((t) => t.thread === 'g1'), { unread: true });
+      state.open = 'g1';
+      column();
+      read('g1');
+      assert.deepEqual(column(), ['globex', 'initech', 'acme']);
+    });
+
+    it('holds its places while the pointer is on it, and lets go of them when it leaves', () => {
+      state.data.standing = {
+        regular: ['initech'], active: ['acme', 'globex', 'initech'], score: { initech: 9 },
+      };
+      page.pointerOnColumn(true);
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
+      // Under the pointer, nothing moves down.
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      // Gone from it: the column lets go (and renders, as it had places to let go of).
+      assert.equal(page.pointerOnColumn(false), true);
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
+      // Back on it: nothing moves, nothing to render.
+      assert.equal(page.pointerOnColumn(true), false);
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
     });
   });
 
@@ -962,6 +1010,20 @@ describe('the simple personal view', () => {
         .reduce((n, m) => n + Number(m[1]), 0);
       assert.equal(badge(columnRow('')), '4');
       assert.equal(sum, 4);
+      // Every thread a badge counts is in the list: no badge is over threads the @ hides.
+      const shown = new Set(rows());
+      assert.ok(page.badgePool().every((t) => shown.has(t.thread)));
+    });
+
+    it('keeps a thread you posted in, read or not', () => {
+      state.show = 'you';
+      Object.assign(state.data.threads.find((t) => t.thread === 'a4'), { posters: [ME] });
+      Object.assign(state.data.threads.find((t) => t.thread === 'i1'), { posters: [8] });
+      assert.deepEqual(rows(), ['a1', 'a3', 'a4', 'g2']);
+      state.unread = true;
+      assert.deepEqual(rows(), ['a1', 'g2']);
+      Object.assign(state.data.threads.find((t) => t.thread === 'a2'), { posters: [ME], unreadForYou: 2 });
+      assert.deepEqual(rows(), ['a1', 'a2', 'g2']);
     });
 
     it('hides nothing the red badge counts', () => {
@@ -1104,6 +1166,63 @@ describe('Following, the personal view\'s card of what you follow', () => {
     assert.equal(cards.suggestMark(), '');
     await cards.loadSuggested(true);
     assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 2);
+  });
+});
+
+describe('the suggestions of what to follow, asked', () => {
+  const asks = () => sent.filter(([, u]) => u === '/api/follows/suggest').length;
+  const renders = () => sent.filter(([w]) => w === 'render').length;
+  beforeEach(() => {
+    Object.assign(cards.suggested, {
+      data: null, at: 0, busy: false, again: false, fails: 0, retryAt: 0,
+    });
+  });
+
+  it('waits after a failure, longer with each in a row, and keeps the last answer', async () => {
+    state.suggestions = { fresh: ['tech:xw'] };
+    await cards.loadSuggested();
+    assert.equal(asks(), 1);
+    cards.suggested.at = 0;
+    state.suggestFail = true;
+    await cards.loadSuggested();
+    assert.equal(asks(), 2);
+    // A failure draws nothing, and the renders that follow do not ask again.
+    assert.equal(renders(), 1);
+    for (let i = 0; i < 5; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await cards.loadSuggested();
+    }
+    assert.equal(asks(), 2);
+    assert.deepEqual(cards.suggested.data, { fresh: ['tech:xw'] });
+    const first = cards.suggested.retryAt - Date.now();
+    cards.suggested.retryAt = 0;
+    await cards.loadSuggested();
+    assert.equal(asks(), 3);
+    assert.ok(cards.suggested.retryAt - Date.now() > first);
+    // Back: the waiting ends with it.
+    state.suggestFail = false;
+    cards.suggested.retryAt = 0;
+    await cards.loadSuggested();
+    assert.equal(asks(), 4);
+    assert.deepEqual([cards.suggested.fails, cards.suggested.retryAt], [0, 0]);
+  });
+
+  it('asks again once it is back when a follow changed while it was out', async () => {
+    let release;
+    state.suggestHold = new Promise((r) => {
+      release = r;
+    });
+    const out = cards.loadSuggested();
+    await cards.loadSuggested(true);
+    assert.equal(asks(), 1);
+    state.suggestHold = null;
+    release();
+    await out;
+    await new Promise((r) => {
+      setTimeout(r, 0);
+    });
+    assert.equal(asks(), 2);
+    assert.equal(cards.suggested.again, false);
   });
 });
 

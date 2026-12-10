@@ -1702,14 +1702,16 @@ const viewFacets = () => {
 };
 const single = (id) => personal() && id === 'customer';
 /*
- * The personal view's pick (`state.show`: 'you', 'recent' or 'hand'; the picker on its segment):
+ * The personal view's pick (`state.show`: 'you', 'recent' or 'hand'; its Show card, showsCard):
  * For you (`mentions=1` in the address), All recent (none), or Needs a hand (`hand=1`, see
- * `handKeeps`). For you is the pick past the customers, beside unread only. It keeps what is for
- * you: the threads that mention you, read or not (a mention you have read, too: `mentioned` has
- * everyone ever mentioned in the thread), and every thread the red badge counts (youCount: the
- * replies in the threads you are in, a question for you); with unread only, the unread ones.
- * Team views do not have it (their Involves card has "me"), so it filters nothing there. The
- * pick last made is kept for the next visit (PERSONAL_SHOW_KEY); without one it is All recent.
+ * `handKeeps`). For you keeps what the red badges count, as Slack's do: the threads that mention
+ * you and the threads you are in (you posted or were mentioned in them, src/threads.js
+ * inboxReadFacts), read or not (a mention you have read, too: `mentioned` has everyone ever
+ * mentioned in the thread, `posters` everyone who posted), and any other thread the badge counts
+ * (youCount: a question asked of you); with unread only, the unread ones of them, so a badge is
+ * never over a list without the threads it counts. Team views do not have it (their Involves card
+ * has "me"), so it filters nothing there. The pick last made is kept for the next visit
+ * (PERSONAL_SHOW_KEY); without one it is All recent.
  */
 const whichShow = () => (personal() ? state.show : 'recent');
 const mentionsOn = () => whichShow() === 'you';
@@ -1718,7 +1720,7 @@ const mentionsOn = () => whichShow() === 'you';
 const handOn = () => whichShow() === 'hand' && Boolean(state.data) && scopeOf(state.data) === '~personal';
 const namesMe = (t) => Boolean(t.mentionedMe || t.unreadMentions > 0)
   || (t.mentioned || []).some((m) => m.person === viewerId());
-const forYou = (t) => namesMe(t) || youCount(t) > 0;
+const forYou = (t) => namesMe(t) || (t.posters || []).includes(viewerId()) || youCount(t) > 0;
 /** Into the personal view: one customer stays picked, the open thread's if it is one of them. */
 function onePick() {
   const set = state.sel.customer;
@@ -2016,24 +2018,28 @@ const placeOrder = (a, b) => a.pile - b.pile || b.you - a.you;
 const columnOrder = ([, a], [, b]) => placeOrder(a.at, b.at) || a.section - b.section
   || b.at.score - a.at.score || byName.compare(a.name, b.name);
 /**
- * The column stays put while you read (`state.column`): reading the last unread thread of a
- * customer took its badge and its bold away, and moved it to the bottom under the pointer. A
- * customer's place is the highest it has had since the inbox was last away (`held`, by customer):
- * what comes in moves it up at once, what you read moves it down only once the inbox has been
- * away for `AWAY_MS` (forgetColumn), or in a new column (another view, the expert view, viewing
- * as someone, a reload). Its score (scoreOf) is held so too: the highest it has had, so that a
- * post of yours moves its customer up at once, and the scores of the others, which fall as their
- * messages age, move nobody down under the pointer. Its badge and bold are what it has now. An
- * excluded customer goes to the end at once, as you asked, and starts afresh when it is let back
- * in.
+ * The column stays put while you read (`state.column`) with the pointer on it: reading the last
+ * unread thread of a customer took its badge and its bold away, and moved it to the bottom under
+ * the pointer. A customer's place is the highest it has had since the pointer came onto the column
+ * (pointerOnColumn): what comes in moves it up at once, what you read moves it down only once the
+ * pointer has left the column, or the inbox has been away for `AWAY_MS` (forgetColumn), or in a
+ * new column (another view, the expert view, viewing as someone, a reload). Its score (scoreOf)
+ * is held so too: the highest it has had, so that a post of yours moves its customer up at once,
+ * and the scores of the others, which fall as their messages age, move nobody down under the
+ * pointer. With the pointer elsewhere, nothing is held but the open thread's customer's place: the
+ * column is in its order as it is now, so that the customers you read from the list do not stay
+ * above your regulars all day, which reads as a column by name with the regulars at its end
+ * (adobe/helix-opspile-feedback#10). Its badge and bold are what it has now. An excluded customer
+ * goes to the end at once, as you asked, and starts afresh when it is let back in.
  */
-function columnPlace(v, c) {
+function columnPlace(v, c, open) {
   const as = state.data?.as || null;
   if (state.column?.as !== as) state.column = { as, held: new Map() };
   const { held } = state.column;
   const now = { pile: columnPile(c), you: c.you, score: scoreOf(v) };
-  if (c.out) {
-    held.delete(v);
+  if (c.out || (!columnPointer.on && v !== open)) {
+    if (c.out) held.delete(v);
+    else held.set(v, now);
     return now;
   }
   const was = held.get(v);
@@ -2042,14 +2048,31 @@ function columnPlace(v, c) {
   else if (now.score > was.score) held.set(v, { ...was, score: now.score });
   return held.get(v);
 }
+/** The open thread's customer, or null. */
+const openCustomer = () => (state.open && state.data?.threads.find((t) => t.thread === state.open)?.org) || null;
 /**
- * After a while away (`AWAY_MS`): the column lets go of the places it held, so the customers you
- * read go down; the open thread's customer stays where it is. Whether it held others to let go of.
+ * Whether the pointer is on the filter column (`#filters`: a mouse over it, or the last touch in
+ * it), as pointerOnColumn last heard. Off until it says otherwise.
+ */
+const columnPointer = { on: false };
+/**
+ * The pointer came onto the column (`on`), or left it: from then on the column holds its places,
+ * or lets go of them (forgetColumn). Whether it let go of any, so that the column renders again.
+ */
+function pointerOnColumn(on) {
+  if (columnPointer.on === on) return false;
+  columnPointer.on = on;
+  return !on && forgetColumn();
+}
+/**
+ * After a while away (`AWAY_MS`), or once the pointer has left the column (pointerOnColumn): the
+ * column lets go of the places it held, so the customers you read go down; the open thread's
+ * customer stays where it is. Whether it held others to let go of.
  */
 function forgetColumn() {
   const held = state.column?.held;
   if (!held?.size) return false;
-  const open = state.open && state.data?.threads.find((t) => t.thread === state.open)?.org;
+  const open = openCustomer();
   const kept = open && held.get(open);
   if (kept && held.size === 1) return false;
   held.clear();
@@ -2075,17 +2098,19 @@ function simpleCustomers() {
     if (!c.out) c.unread ||= Boolean(t.unread);
     by.set(t.org, c);
   }
-  // What waits for you, by customer, over the whole view (badgePool), an excluded customer's and
-  // one the @ leaves out too: the column adds up to Personal's number.
+  // What waits for you, by customer, over the whole view (badgePool), an excluded customer's too
+  // (For you leaves none out: it keeps what the badge counts): the column adds up to Personal's
+  // number.
   for (const t of badgePool()) {
     const c = by.get(t.org) || { unread: Boolean(t.unread), you: 0 };
     c.you += viewCount(t);
     by.set(t.org, c);
   }
   for (const v of on) if (!by.has(v)) by.set(v, { unread: false, you: 0 });
+  const open = openCustomer();
   for (const [v, c] of by) {
     c.name = customerName(v);
-    c.at = columnPlace(v, c);
+    c.at = columnPlace(v, c, open);
     c.section = c.out ? 1 : sectionOf(v);
   }
   // A line goes between two sections of one place (the same pile and badge): where a customer's
@@ -2112,7 +2137,7 @@ function simpleCustomers() {
  * whose title has the mark of new suggestions of what to follow (suggestMark).
  */
 const SHOWS = [
-  ['you', 'For you', 'Mentions of you, replies in your threads, and questions for you', 'user'],
+  ['you', 'For you', 'Mentions of you, threads you are in, and questions for you', 'user'],
   ['hand', 'Needs a hand', 'No Adobe answer yet, in what you follow', 'hand'],
   ['recent', 'All recent', 'Every thread of your personal view, latest activity first', 'clock'],
 ];
@@ -2171,21 +2196,44 @@ function simpleFollows() {
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js): asked once the
  * personal view is on screen, again after a follow changes and every SUGGEST_EVERY; never while
  * viewing as someone (the suggestions are the viewer's). The mark on Following counts those on a
- * signal of yours that no suggestions list has shown you yet (FollowSuggest.unseen); a failed
- * ask keeps the last answer, or none: no mark, never a wrong one.
+ * signal of yours that no suggestions list has shown you yet (FollowSuggest.unseen). A failed ask
+ * keeps the last answer, or none (no mark, never a wrong one), and is not asked again before
+ * `retryAt`: SUGGEST_RETRY, doubling with each failure in a row up to SUGGEST_EVERY, as every
+ * render asks. A forced ask (a follow changed) while one is out is made once that one is back:
+ * the answer on its way was read before the change.
  */
 const SUGGEST_EVERY = 30 * 60 * 1000;
-const suggested = { data: null, at: 0, busy: false, as: null };
+const SUGGEST_RETRY = 30 * 1000;
+const suggested = {
+  data: null, at: 0, busy: false, again: false, fails: 0, retryAt: 0,
+};
 async function loadSuggested(force = false) {
-  if (state.as || !personal() || suggested.busy || !Follow.ready()) return;
-  if (!force && suggested.at && Date.now() - suggested.at < SUGGEST_EVERY) return;
+  if (state.as || !personal() || !Follow.ready()) return;
+  if (suggested.busy) {
+    if (force) suggested.again = true;
+    return;
+  }
+  const now = Date.now();
+  if (!force && (suggested.retryAt > now || (suggested.at && now - suggested.at < SUGGEST_EVERY))) return;
   suggested.busy = true;
+  let ok = false;
   try {
-    const data = await get('/api/follows/suggest');
-    suggested.data = data;
+    suggested.data = await get('/api/follows/suggest');
     suggested.at = Date.now();
-  } catch { /* the last answer stays */ } finally { suggested.busy = false; }
-  if (personal()) renderFilters();
+    suggested.fails = 0;
+    suggested.retryAt = 0;
+    ok = true;
+  } catch {
+    // The last answer stays; the next ask waits.
+    suggested.fails += 1;
+    suggested.retryAt = Date.now() + Math.min(SUGGEST_EVERY, SUGGEST_RETRY * 2 ** (suggested.fails - 1));
+  } finally {
+    suggested.busy = false;
+  }
+  if (suggested.again) {
+    suggested.again = false;
+    loadSuggested(true);
+  } else if (ok && personal()) renderFilters();
 }
 /** The mark of new suggestions on Following's title, a button that opens them (Follow.suggest). */
 function suggestMark() {
@@ -3933,7 +3981,7 @@ function threadRows() {
   const note = endNote();
   if (!nodes.length) {
     for (const c of list.children) preload.unobserve(c);
-    const said = mentionsOn() ? '<div class="empty">Nothing here waits for you. <button type="button" class="linkish" data-foryou="0">Show all recent</button></div>' : '';
+    const said = mentionsOn() ? '<div class="empty">Nothing here mentions you or has you in it. <button type="button" class="linkish" data-foryou="0">Show all recent</button></div>' : '';
     const empty = handOn() ? handEmpty() : mentionsOn() ? `${said}${note}`
       : (note || gettingStarted() || '<div class="empty">Nothing matches these filters.</div>');
     if (list.__empty !== empty) {
@@ -13379,7 +13427,7 @@ const SHORTCUTS = [
   ['Views', [
     ['Personal, then your teams, as they are listed', MAC ? '⌃1…9' : '⌘⇧1…9'],
     ['Unread threads only, or all again', '⌘⇧A'],
-    ...(CHROME ? [] : [['For you or All recent (your own view)', '⌘⇧M']]),
+    ...(CHROME ? [] : [['For you (mentions and threads you are in) or All recent (your own view)', '⌘⇧M']]),
     ['Start a new thread', '⌘⇧K'],
     ['Exclude a filter value', '⇧ click'],
     ['Mark every thread in the list read', '⇧Esc'],
@@ -13805,6 +13853,11 @@ async function start() {
   };
   // Shift-click excludes: it should not select the labels it passes over.
   $('filters').addEventListener('mousedown', (e) => { if (e.shiftKey && e.target.closest('.fr')) e.preventDefault(); });
+  // The customer column holds its places while the pointer is on it, and lets go once it leaves
+  // (pointerOnColumn): the window, for a mouse or a pen; a touch, once another lands elsewhere.
+  const onColumn = (on) => { if (pointerOnColumn(on)) renderFilters(); };
+  document.addEventListener('pointerover', (e) => onColumn(Boolean(e.target.closest?.('#filters'))), { passive: true });
+  document.addEventListener('pointerout', (e) => { if (!e.relatedTarget && e.pointerType !== 'touch') onColumn(false); }, { passive: true });
   wireOffView();
   wirePinColumns();
   // A row under the pointer is about to be opened: fetch it first.
@@ -14295,7 +14348,7 @@ const WEBMCP_TOOLS = [
         involves_me: { type: 'boolean', description: 'Only threads the viewer posted in or was mentioned in' },
         sort: { type: 'string', enum: ['team', 'personal'], description: 'team: the inbox of a team (`team`, else the last one shown), what needs the viewer most first, with every filter; personal: the channels the viewer posted or was mentioned in, whichever team they belong to, latest activity first, filtered on one customer at most and on platform (the other filters do not apply there, and alerts are not shown)' },
         unread_only: { type: 'boolean', description: 'Only threads the viewer has not read (a thread read while the list is shown stays in it)' },
-        mentions_only: { type: 'boolean', description: 'The personal view only: For you (true) or All recent (false). For you is what is for the viewer: threads that mention them, read or not, and those with unread replies in threads they are in or a question for them (with unread_only, the unread ones)' },
+        mentions_only: { type: 'boolean', description: 'The personal view only: For you (true) or All recent (false). For you is what the red badges count: threads that mention the viewer or that they are in (posted or were mentioned in), read or not, and a question for them (with unread_only, the unread ones)' },
         team: { type: 'string', description: 'Ops team slug from get_inbox_state: shows that team\'s inbox (sort "team"); switching the view closes the open thread' },
       },
     },

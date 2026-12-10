@@ -195,7 +195,8 @@ describe('the follow signals', () => {
       throw new Error('down');
     };
     const broken = { getByIds: down, query: async () => ({}) };
-    assert.equal((await meaningOf({ ...w.env, CONTENT: broken }, 1, ago(30), ago(0))).tech.size, 0);
+    // A failure is no answer: null, not "nothing is like it".
+    assert.equal(await meaningOf({ ...w.env, CONTENT: broken }, 1, ago(30), ago(0)), null);
     assert.ok(await threadVectorId('x'));
   });
 
@@ -264,6 +265,24 @@ describe('the follow model, fit and kept', () => {
     // Trending at the cut, so a candidate for everyone: da, which Cy took up after it.
     assert.equal(of(3, 'tech', 'da').y, 1);
     assert.equal(of(3, 'tech', 'da').x[FEATURES.indexOf('replied')], 0);
+  });
+
+  it('keeps no fit when a meaning lookup fails, so the next cron run fits again', async () => {
+    const w = history();
+    const down = async () => {
+      throw new Error('down');
+    };
+    const CONTENT = { getByIds: down, query: down };
+    await assert.rejects(buildFollowModel({ ...w.env, CONTENT }, NOW), /meaning lookup failed/);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM follow_models').get().n, 0);
+    await assert.rejects(sweepFollowModel({ ...w.env, CONTENT }, NOW), /meaning lookup failed/);
+    // The suggestions take it as a signal less, and answer.
+    forgetTrends();
+    const s = await suggestFollows({ ...w.env, CONTENT }, { id: 1, teams: ['helix'], staff: 1 }, { now: NOW });
+    assert.ok(s.tech.length > 0);
+    // Without the index there is nothing to fail: meaning says nothing, and it fits.
+    await buildFollowModel(w.env, NOW);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM follow_models').get().n, 1);
   });
 
   it('keeps a fit in D1 once a day, too little as null, and the suggestions read the prior then', async () => {

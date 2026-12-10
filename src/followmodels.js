@@ -16,7 +16,7 @@ import {
 import { repliedBy, signalsOf } from './followsignals.js';
 
 /**
- * The follow model (src/followmodel.js) in D1, `follow_models` (migration 0141): fit by the cron
+ * The follow model (src/followmodel.js) in D1, `follow_models` (migration 0143): fit by the cron
  * once the newest is STALE_HOURS old, read by the suggestions, which keep it per isolate for
  * KEEP_MS. As the mention model (src/mentionmodels.js): one run fits and writes one row, the
  * newest KEPT are kept, and two runs at once both write one, the newer used.
@@ -63,7 +63,9 @@ export async function followExamples(env, now = Date.now()) {
     return [];
   }
   const [{ signals, trend }, after] = await Promise.all([
-    signalsOf(env, people, from, cut, { trendDays: TREND_DAYS }),
+    // Strict: a fit that learnt from a Vectorize outage would say meaning counts for nothing, and
+    // be kept a day. It throws instead, and the next cron run fits again.
+    signalsOf(env, people, from, cut, { trendDays: TREND_DAYS, strict: true }),
     repliedBy(env, people, cut, iso(now)),
   ]);
   const top = (kind) => [...trend[kind]].sort((a, b) => b[1].recent - a[1].recent)

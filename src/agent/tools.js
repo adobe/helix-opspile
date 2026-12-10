@@ -421,7 +421,8 @@ const ACCOUNT_LINKS = 'Some of Adobe\'s accounts say nothing of who uses them: a
 const ACCOUNT_TOOL = 'Proposes to the admin team that an account of your thread that is Adobe\'s by itself (a Discord account with a staff role, the Teams tenant\'s admin accounts) and that nobody linked is a colleague\'s: a proposal in the account\'s thread of its inbox, with your note and your thread, which it confirms or declines. For the person in your sidebar when they said so, else your own. Nothing changes until the admin team decides.';
 
 const PARTNER_TOOL = 'Asks the admin team about a pair of a customer and a partner (an agency, a system integrator), with your evidence: that the partner works for the customer (`link`, since `since`), no longer does (`end`, until `until`), or that they look at a pair that seems wrong or uncertain (`review`); or records that a quiet pair still works together (`active`), which withdraws Clef\'s request to end it and decides nothing. A request in its inbox, with your note, the thread, your evidence and what the inbox knows of the two; where one of the pair waits already, your evidence is added to it. The customer and the partner default to your thread\'s org, by its type: give the other one\'s slug. For the person in your sidebar when they asked for it, else your own. Nothing changes until the admin team decides.';
-const PARTNER_PARAMS = Type.Object({
+/** request_partner_link's parameters, `ref` as the agent's session takes it. */
+const partnerParams = (ref) => Type.Object({
   action: Type.Union([Type.Literal('link'), Type.Literal('end'), Type.Literal('review'), Type.Literal('active')], { description: 'link: the partner works for the customer; end: it no longer does; review: the pair looks wrong or uncertain, please look; active: a quiet pair still works together' }),
   partner: Type.Optional(Type.String({ description: 'The partner\'s org slug; your thread\'s when it is a partner\'s' })),
   customer: Type.Optional(Type.String({ description: 'The customer\'s org slug; your thread\'s when it is a customer\'s' })),
@@ -429,10 +430,14 @@ const PARTNER_PARAMS = Type.Object({
   until: Type.Optional(Type.String({ description: 'For end: until when, as 2026-10 or 2026-10-24, when the thread says' })),
   note: Type.String({ description: 'Why, for the admin team, in a sentence or two (up to 1000 characters): what was said, by whom and when' }),
   evidence: Type.Array(Type.Object({
-    ref: Type.Optional(Type.String({ description: 'A thread key, `<thread>|<message id>` (as get_thread and read_thread name messages), or a link to a message; left out, your own thread. Only what you may read' })),
+    ref: Type.Optional(Type.String({ description: ref })),
     why: Type.String({ description: 'What it shows, in your words, in a sentence (up to 500 characters)' }),
   }), { minItems: 1, maxItems: 10, description: 'What shows it: at least one thread or message, each with why' }),
 });
+const PARTNER_PARAMS = partnerParams('A thread key, `<thread>|<message id>` (as get_thread and read_thread name messages), or a link to a message; left out, your own thread. Only what you may read');
+/** In a conversation of a knowledge base's page: a thread read_any_thread reads, or the person. */
+const KB_PARTNER_PARAMS = partnerParams('A thread of the inbox you may read here (by its key or a link to one of its messages, as read_any_thread takes them), or `<thread>|<message id>`; or the id of a message of the person\'s in this conversation (`sb_…`, as its sidebar message names it). Left out: what they told you here, their message this turn answers, which the admin team reads in their words');
+const KB_PARTNER_TOOL = `${PARTNER_TOOL} Here, always for the person you talk to, in a conversation of the page only; on a customer's page, the customer is the default. Cite any thread of the inbox you may read here, or leave out \`ref\` to cite what the person told you in this conversation: the admin team reads their message in their words, who wrote it and when, and nothing else of the conversation.`;
 
 /** What request_partner_link answers. */
 function partnerAnswer(res, asker) {
@@ -1975,6 +1980,21 @@ async function announceLabel(env, key) {
 }
 
 /**
+ * The thread entry `ref` (a thread key or a link to one of its messages) names, where `scope`
+ * (readTools') says the agent reads for tool `name`: `{ t, key }`, or `{ error }`. What
+ * read_any_thread reads, and the one rule for what else cites a thread it may read
+ * (request_partner_link in a knowledge base's conversation).
+ */
+async function anyThread(env, scope, name, api, ref) {
+  const { t, org, error } = await scope(name, api);
+  if (error) {
+    return { error };
+  }
+  const found = await resolveAnyThread(env, ref, { org });
+  return found.error ? found : { t, key: found.key };
+}
+
+/**
  * read_any_thread, find_channels and list_any_channel_threads: in the whole inbox where `wide`
  * (`any_thread`), else in the channels of the agent's customer only (`org_threads`). Each call
  * asks again where the agent may read (`readScope`): the tools an agent has are only as new as
@@ -2006,14 +2026,11 @@ function readTools(ctx, wide, scopeOf = null) {
     }),
     replay: 'safe',
     async execute(args, api) {
-      const { t, org, error } = await scope('read_any_thread', api);
-      if (error) {
-        return fail(error);
-      }
-      const found = await resolveAnyThread(env, args.thread, { org });
+      const found = await anyThread(env, scope, 'read_any_thread', api, args.thread);
       if (found.error) {
         return fail(found.error);
       }
+      const { t } = found;
       const entry = await entryMessages(env, found.key);
       if (!entry || !entry.messages.length) {
         return text('(no messages)');
@@ -2823,7 +2840,7 @@ function kbChatGuide({
     : `${by}, who is not on its team, talks to you there in sidebar messages: they may read it and ask, but not have it changed, so kb_write, draw_stack, ${kb === 'org' ? 'customer_icon\'s set and remove, ' : ''}bash, request_bash and the extraction rules' and tech stack's saves and deletes are refused in this conversation. Answer what they ask, and say what you would change, for someone on the team`;
   // A customer's record, which its agent corrects where the person says it is wrong.
   const record = kb === 'org'
-    ? `\n- When ${by} says something here is wrong, or asks you to check, correct the record: what the knowledge base says (kb_write) and the stack drawing (draw_stack); the customer's icon, which the inbox shows beside its name everywhere (customer_icon: show says where it comes from, and without an icon of its own the customer has the favicon of the domain most of its people write from, a partner's logo where a partner's people write most; find looks for the customer's own; set makes one its icon, from a domain, an https address of a picture ${by} gives you, or a picture on your computer; remove goes back to the favicon); and a partner that works for the customer or no longer does (request_partner_link, which the admin team decides). Its name, type and channels are the admin team's to change: say so, and what to change.`
+    ? `\n- When ${by} says something here is wrong, or asks you to check, correct the record: what the knowledge base says (kb_write) and the stack drawing (draw_stack); the customer's icon, which the inbox shows beside its name everywhere (customer_icon: show says where it comes from, and without an icon of its own the customer has the favicon of the domain most of its people write from, a partner's logo where a partner's people write most; find looks for the customer's own; set makes one its icon, from a domain, an https address of a picture ${by} gives you, or a picture on your computer; remove goes back to the favicon); and a partner that works for the customer or no longer does (request_partner_link, which the admin team decides: cite any thread you may read here, or leave out \`ref\` to cite what ${by} told you in this conversation, which the admin team reads in their words). Its name, type and channels are the admin team's to change: say so, and what to change.`
     : '';
   const teams = owners.length
     ? ` The customer works with the ops teams ${owners.join(', ')}: their knowledge bases (kb-team-<slug>, under repositories) are where what holds for every customer of theirs is, read only here.`
@@ -3203,8 +3220,8 @@ export function kbChatExtension(ctx) {
     },
   }), defineTool({
     name: 'request_partner_link',
-    description: `${PARTNER_TOOL} Here, always for the person you talk to, in a conversation of the page only.`,
-    parameters: PARTNER_PARAMS,
+    description: KB_PARTNER_TOOL,
+    parameters: KB_PARTNER_PARAMS,
     executionMode: 'sequential',
     async execute(args, api) {
       const c = await chatIn(api);
@@ -3216,7 +3233,13 @@ export function kbChatExtension(ctx) {
       if (!asker || !asker.email) {
         return fail('The person you talk to has no address the inbox knows: nothing was requested.');
       }
-      const res = await requestPartnerLink(env, await ctx.target(), asker, args);
+      // Evidence: what read_any_thread reads here, or what the person told it, by the message
+      // its turn answers (the session's transcript: not one sent since, which it has not read).
+      const reads = async (row) => Boolean((await anyThread(env, scope, 'request_partner_link', api, row.thread)).key);
+      const current = ctx.sidebarMessage ? await ctx.sidebarMessage(api.conversationId) : null;
+      const res = await requestPartnerLink(env, await ctx.target(), asker, args, {
+        reads, chat: { ...c, current },
+      });
       return partnerAnswer(res, asker);
     },
   })];

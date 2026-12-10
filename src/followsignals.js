@@ -220,8 +220,9 @@ function mean(vectors) {
  * of their latest OWN_VECTORS messages before `to`, and the conversations closest to it begun
  * before `to`, of threads they did not post in. Each tag's share of how much closer than the
  * weakest that still counts those threads are (0 to 1), as `{ tech, area, org }`; all empty
- * without the index, without messages with vectors, or when Vectorize fails: a signal less,
- * never an answer.
+ * without the index or without messages with vectors (it says nothing), null when Vectorize or
+ * D1 fails (it does not know): the suggestions take that as a signal less, the daily fit as no
+ * fit (`signalsOf`'s `strict`), as a failure is not an answer.
  */
 export async function meaningOf(env, me, from, to) {
   const out = empty();
@@ -285,7 +286,7 @@ export async function meaningOf(env, me, from, to) {
     return out;
   } catch (e) {
     console.error(JSON.stringify({ route: 'followsignals', meaning: 'error', error: e.message }));
-    return empty();
+    return null;
   }
 }
 
@@ -293,12 +294,17 @@ export async function meaningOf(env, me, from, to) {
 export const NEAR_AT_ONCE = 6;
 
 /** `meaningOf` of each of `people`, NEAR_AT_ONCE at a time: `[[person, signal]]`. */
-async function nearBy(env, people, from, to) {
+async function nearBy(env, people, from, to, strict) {
   const out = [];
   for (let i = 0; i < people.length; i += NEAR_AT_ONCE) {
     // eslint-disable-next-line no-await-in-loop
-    out.push(...await Promise.all(people.slice(i, i + NEAR_AT_ONCE)
-      .map((p) => meaningOf(env, p, from, to).then((m) => [p, m]))));
+    const batch = await Promise.all(people.slice(i, i + NEAR_AT_ONCE)
+      .map((p) => meaningOf(env, p, from, to).then((m) => [p, m])));
+    // Strict, the first lookup that failed ends it: the rest would only be asked in vain.
+    if (strict && batch.some(([, m]) => m === null)) {
+      throw new Error('a meaning lookup failed');
+    }
+    out.push(...batch.filter(([, m]) => m !== null));
   }
   return out;
 }
@@ -308,9 +314,10 @@ async function nearBy(env, people, from, to) {
  * counts as src/followmodel.js `inputsOf` takes them, `trend` the same for everyone. `orgWhere`
  * narrows the customers of `replied` and `channels` (see `repliedBy`); `meaning` is asked for
  * the people of `vectors` only (each is two Vectorize calls). `trend`, given, is not asked again.
+ * `strict`: a meaning lookup that fails throws, instead of being a signal less (the daily fit).
  */
 export async function signalsOf(env, people, from, to, {
-  orgWhere = null, vectors = people, trendDays = 30, trend: given = null,
+  orgWhere = null, vectors = people, trendDays = 30, trend: given = null, strict = false,
 } = {}) {
   const [replied, channels, peers, team, trend, meaning] = await Promise.all([
     repliedBy(env, people, from, to, { orgWhere }),
@@ -318,7 +325,7 @@ export async function signalsOf(env, people, from, to, {
     peersBy(env, people, from, to),
     teamBy(env, people),
     given || trendAt(env, to, trendDays),
-    nearBy(env, vectors, from, to),
+    nearBy(env, vectors, from, to, strict),
   ]);
   const near = new Map(meaning);
   const out = new Map();
