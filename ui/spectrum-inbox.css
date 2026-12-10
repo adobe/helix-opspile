@@ -38,7 +38,6 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 #filters { padding: var(--spectrum-spacing-200) var(--spectrum-spacing-200) calc(var(--spectrum-spacing-200) + var(--safe-bottom)); background: var(--bg); display: flex; flex-direction: column; gap: var(--spectrum-spacing-200); }
 .card { background: var(--card); }
 .card h3 { display: flex; align-items: center; margin: 0 0 var(--spectrum-spacing-100); }
-.card h3::before { content: ""; border-radius: 50%; }
 .card h3 .clear { margin-left: auto; cursor: pointer; }
 .card h3 .clear:hover { color: var(--ink); }
 .fr { display: grid; grid-template-columns: var(--spectrum-spacing-75) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)) 1fr auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-600)); align-items: center;
@@ -1788,12 +1787,6 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
   font-weight: var(--spectrum-bold-font-weight);
   color: var(--spectrum-heading-color);
 }
-/* The card's light: a StatusLight's dot, positive. */
-.spectrum .card h3::before {
-  width: var(--spectrum-status-light-dot-size-medium);
-  height: var(--spectrum-status-light-dot-size-medium);
-  background: var(--spectrum-positive-visual-color);
-}
 .spectrum .card h3 .clear {
   padding: 0 var(--spectrum-spacing-75);
   border-radius: var(--spectrum-corner-radius-100);
@@ -3308,7 +3301,6 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 main.simple .fr { grid-template-columns: var(--spectrum-spacing-300) 1fr auto auto; gap: var(--spectrum-spacing-100); }
 main.simple .fr .lab, main.simple .fr .not { grid-column: 2; }
 main.simple .fr.all { margin-bottom: var(--spectrum-spacing-75); }
-.spectrum main.simple .card.simple h3::before { display: none; }
 /* A logo: the icon over the customer's initial, which shows where there is none. */
 .logo { position: relative; flex: none; width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
 .logo > * { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -3420,10 +3412,8 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 @media (max-width: 699px) {
   .spectrum main { background: var(--content); border-radius: var(--content-radius) var(--content-radius) 0px 0px; }
 }
-/* A group's title stands alone: no light before it, which said nothing. Its values are written
-   as they are stored (critical, high); here they start with a capital, as every label does. A
-   customer's name is its own. */
-.spectrum .card h3::before { display: none; }
+/* A group's title stands alone. Its values are written as they are stored (critical, high);
+   here they start with a capital, as every label does. A customer's name is its own. */
 .spectrum .card:not([data-f="customer"]) .fr .lab::first-letter { text-transform: uppercase; }
 
 /* ==== Workflow icons ===========================================================================

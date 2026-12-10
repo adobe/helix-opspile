@@ -723,14 +723,16 @@ globalThis.TopicView = (() => {
     return 1e4;
   }
 
-  /** The glows of what is trending: around their bubbles, breathing. */
-  function breathe(now) {
-    const breath = 0.75 + 0.25 * Math.sin(now / 700);
+  /**
+   * The glows of what is trending: around their bubbles, steady. Trending is how the weeks
+   * stand, not something under way, so it does not pulse.
+   */
+  function glowAround() {
     for (const o of v.objs.values()) {
       if (o.glow) {
         o.glow.position.copy(o.pos);
         o.glow.scale.setScalar(o.s * o.puff * 3.2);
-        o.glow.material.opacity = (o.dim ? 0.2 : 0.85) * breath;
+        o.glow.material.opacity = o.dim ? 0.15 : 0.65;
       }
     }
   }
@@ -785,7 +787,7 @@ globalThis.TopicView = (() => {
     }
     v.controls.update();
     labels(v.tick % 6 === 0);
-    breathe(now);
+    glowAround();
     if (v.tick % 10 === 0) v.focusTo = focusDepth();
     v.focus += ((v.focusTo ?? v.focus) - v.focus) * kp;
     v.bokeh.uniforms.focus.value = v.focus;

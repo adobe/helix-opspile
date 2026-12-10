@@ -866,7 +866,7 @@ function renderStatus() {
   if (line) {
     const e = s.estimate;
     const parts = [];
-    if (s.listening) parts.push(`<span class="live" aria-hidden="true"></span>${s.listening === 1 ? '1 person at Adobe is' : `${s.listening} people at Adobe are`} listening`);
+    if (s.listening) parts.push(`${s.listening === 1 ? '1 person at Adobe is' : `${s.listening} people at Adobe are`} listening`);
     // An estimate is for a wait that is still within it: past twice the usual (a "thank you"
     // nobody answers, a thread Adobe resolved), there is nothing honest left to estimate.
     const waited = e && e.asked ? (Date.now() - Date.parse(e.asked)) / 60000 : 0;
@@ -874,7 +874,7 @@ function renderStatus() {
     else if (e && e.asked && !state.thread?.resolved && waited <= Math.max(2 * e.minutes, 30)) parts.push(`Usually answered in ${about(e.minutes)}`);
     else if (e && !e.asked) parts.push(`A reply now is usually answered in ${about(e.minutes)}`);
     line.hidden = !parts.length;
-    line.innerHTML = parts.join('. ');
+    line.textContent = parts.join('. ');
   }
   const now = $('activity');
   if (!now) return;
