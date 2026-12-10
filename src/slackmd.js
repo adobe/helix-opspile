@@ -279,7 +279,7 @@ function plain(e, names) {
       : `:${e.name}:${e.skin_tone ? `:skin-tone-${e.skin_tone}:` : ''}`;
     case 'date': return dateText(e);
     case 'color': return e.value || '';
-    default: return e.text || '';
+    default: return e.text || e.url || '';
   }
 }
 
@@ -291,7 +291,9 @@ function element(e, names) {
       ...(i ? [{ type: 'break' }] : []), ...(l ? [{ type: 'inlineCode', value: l }] : []),
     ]), style);
   }
-  if (e.type === 'link') {
+  // A link to a message (`message_mention`: Slack makes one of a permalink it was sent, and the
+  // element has no text) is its address.
+  if (e.type === 'link' || e.type === 'message_mention') {
     // The blocks Slack makes of mrkdwn an app sent (a reply from the inbox) keep its entities in
     // a link's URL (`&amp;`), not in its label. A label Slack shortened (`truncated`, an app's
     // markdown block) is not the address: the address is.

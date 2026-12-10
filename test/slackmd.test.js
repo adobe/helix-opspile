@@ -161,6 +161,19 @@ describe('slackBlocksToMarkdown', () => {
     assert.equal(slackToMarkdown('&amp;copy; and &amp;#38; but a&amp;b'), '\\&copy; and \\&#38; but a&b');
   });
 
+  it('writes a permalink Slack made a message mention of as its address', () => {
+    // An app posts a bare permalink; Slack edits the post into a `message_mention`, without text.
+    const url = 'https://example.slack.com/archives/C1/p1700000000000100';
+    const mention = {
+      type: 'message_mention', message_ts: '1700000000.000100', channel_id: 'C1', url,
+    };
+    const blocks = [{ type: 'rich_text', elements: [section(t('The thread: '), mention)] }];
+    assert.equal(slackBlocksToMarkdown(blocks), `The thread: [${url}](${url})`);
+    assert.equal(slackBlocksToMarkdown([{
+      type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [mention] }],
+    }]), `\`\`\`\n${url}\n\`\`\``);
+  });
+
   it('writes what apps send: headers, sections, fields, context, dividers and markdown', () => {
     assert.equal(
       slackBlocksToMarkdown([
