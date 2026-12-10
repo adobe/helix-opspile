@@ -127,7 +127,12 @@ describe('the change feed', () => {
       'SELECT 1 AS `x--` FROM changes SETTINGS max_result_rows = 0',
       "SELECT 1 AS 'a#b' FROM changes SETTINGS max_result_rows = 0",
       'SELECT 1 /* " */ FROM changes SETTINGS max_result_rows = 0',
-      'SELECT * FROM url/**/(\'https://elsewhere.example/\', JSONEachRow)']) {
+      'SELECT * FROM url/**/(\'https://elsewhere.example/\', JSONEachRow)',
+      // A quote in a heredoc literal, or one left open.
+      "SELECT $$'$$ AS a FROM changes SETTINGS max_result_rows = 0",
+      "SELECT $t$'$t$ AS a FROM changes SETTINGS max_result_rows = 0",
+      "SELECT 'open FROM changes SETTINGS max_result_rows = 0",
+      'SELECT 1 /* open FROM changes']) {
       assert.ok(readQuery(q).error, q);
     }
     // The word is no clause: in a literal, a quoted name, or a name of its own.
@@ -135,6 +140,7 @@ describe('the change feed', () => {
     assert.ok(readQuery('SELECT title AS `settings = 1` FROM changes').sql);
     assert.ok(readQuery('SELECT count() AS settings FROM changes').sql);
     assert.ok(readQuery('SELECT 1 AS "drop" FROM changes -- a; comment').sql);
+    assert.ok(readQuery("SELECT $$settings = 1$$, 'it''s', 'a\\'b', \"x\"\"y\" FROM changes").sql);
   });
 
   it('runs the agent\'s SQL over one table of every backend, as the read-only user, with limits', async () => {

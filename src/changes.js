@@ -314,8 +314,28 @@ export async function recentChanges(env, {
   };
 }
 
-/** What a query's lexer reads past: string literals, quoted names, comments (src/changes.js). */
-const LEXEMES = /'(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.|"")*"?|`(?:[^`\\]|\\.|``)*`?|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
+/**
+ * What a query's lexer reads past (src/changes.js `readQuery`): heredoc literals (`$$…$$`,
+ * `$tag$…$tag$`), string literals, quoted names, comments. One left unclosed matches to the end,
+ * and the query is refused: ClickHouse would not run it either.
+ */
+const LEXEMES = /\$([A-Za-z_]\w*)?\$[\s\S]*?(?:\$\1\$|$)|'(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.|"")*"?|`(?:[^`\\]|\\.|``)*`?|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
+
+/** Whether lexeme `m` (of LEXEMES) is closed. */
+function closed(m, tag) {
+  if (m[0] === '$') {
+    const end = `$${tag || ''}$`;
+    return m.length >= end.length * 2 && m.endsWith(end);
+  }
+  if (m[0] === "'" || m[0] === '"' || m[0] === '`') {
+    // Closed where it ends in its quote, not one escaped or doubled before the end.
+    const inner = m.slice(1);
+    const q = m[0];
+    const rest = inner.replace(q === "'" ? /\\.|''/g : new RegExp(`\\\\.|${q === '`' ? '``' : '""'}`, 'g'), '');
+    return m.length >= 2 && rest.endsWith(q) && rest.indexOf(q) === rest.length - 1;
+  }
+  return m[0] !== '/' || m.endsWith('*/');
+}
 
 /**
  * Whether `sql` is one read: a SELECT (or WITH … SELECT), no second statement. The read-only
@@ -331,12 +351,17 @@ export function readQuery(sql) {
   }
   // The query's code, lexed left to right in one pass, so that none of these hides another: a
   // string literal is '', a quoted name "_", a comment a space.
-  const code = s.replace(LEXEMES, (m) => {
-    if (m[0] === "'") {
+  let open = false;
+  const code = s.replace(LEXEMES, (m, tag) => {
+    open = open || !closed(m, tag);
+    if (m[0] === "'" || m[0] === '$') {
       return "''";
     }
     return m[0] === '"' || m[0] === '`' ? '"_"' : ' ';
   });
+  if (open) {
+    return { error: 'A string, quoted name or comment is not closed.' };
+  }
   // A semicolon in the code is a second statement.
   if (code.includes(';')) {
     return { error: 'One query only.' };
