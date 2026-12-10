@@ -117,6 +117,13 @@ describe('the change feed', () => {
     // Its own SETTINGS would lift the feed's limits.
     assert.ok(readQuery('SELECT * FROM changes SETTINGS max_result_rows = 0').error);
     assert.ok(readQuery('SELECT * FROM changes settings\n  max_execution_time=600').error);
+    for (const q of ['SELECT * FROM changes SETTINGS `max_result_rows` = 0',
+      'SELECT * FROM changes SETTINGS "max_execution_time" = 600',
+      'SELECT * FROM changes SETTINGS/**/max_result_rows=0',
+      'SELECT * FROM changes SETTINGS max_result_rows/**/=0',
+      'SELECT * FROM changes SETTINGS -- a comment\n max_result_rows = 0']) {
+      assert.ok(readQuery(q).error, q);
+    }
     // The word is no clause: in a literal, a quoted name, or a name of its own.
     assert.ok(readQuery("SELECT * FROM changes WHERE title ILIKE '%settings%'").sql);
     assert.ok(readQuery('SELECT title AS `settings = 1` FROM changes').sql);

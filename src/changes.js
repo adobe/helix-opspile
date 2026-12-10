@@ -46,6 +46,8 @@ const MAX_BACKEND = 2000;
 export const MAX_LIST = 100;
 export const MAX_ROWS = 200;
 const BODY = 2000;
+/** The most of a ClickHouse answer the Worker reads. */
+const MAX_BODY = 4 * 1024 * 1024;
 const TIMEOUT_MS = 10000;
 const FASTLY_PAGES = 5;
 /** The Fastly events worth a change: the account's TLS, its versions, purges and backends. */
@@ -168,6 +170,10 @@ async function clickhouse(env, sql, { rows = MAX_BACKEND } = {}) {
     body: sql,
   });
   const body = await res.text();
+  // However it got so big, an answer the Worker should not hold.
+  if (body.length > MAX_BODY) {
+    throw new Error(`ClickHouse answered more than ${MAX_BODY} characters: ask for fewer rows or columns.`);
+  }
   if (!res.ok) {
     // ClickHouse's own message: what the agent wrote wrong, never a credential.
     throw new Error(`ClickHouse ${res.status}: ${body.replace(/\s+/g, ' ').slice(0, 300)}`);
@@ -328,10 +334,11 @@ export function readQuery(sql) {
   if (!/^(?:select|with)\b/i.test(bare)) {
     return { error: 'Only a SELECT (or WITH … SELECT) over `changes`.' };
   }
-  // A query's own SETTINGS clause (`SETTINGS name = value`) would lift the feed's limits (time,
-  // rows) for it: the clause, outside string literals and quoted names, not the word.
-  const names = bare.replace(/"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
-  if (/\bsettings\s+[a-z_][a-z0-9_]*\s*=/i.test(names)) {
+  // A query's own SETTINGS clause (`SETTINGS name = value`, the name quoted or not, comments
+  // between them as whitespace) would lift the feed's limits (time, rows) for it: the clause,
+  // outside string literals, not the word. The read-only user's profile constraints hold anyway.
+  const code = bare.replace(/\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g, ' ');
+  if (/\bsettings\s+(?:[a-z_][a-z0-9_]*|`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*")\s*=/i.test(code)) {
     return { error: 'No SETTINGS: the feed\'s limits hold for every query.' };
   }
   if (/\b(?:into\s+outfile|system|insert|alter|drop|create|truncate|rename|optimize|kill|grant|revoke|attach|detach)\b/i.test(bare)
@@ -397,7 +404,7 @@ export async function queryChanges(env, {
   try {
     const res = await clickhouse(env, full, { rows: MAX_ROWS });
     return {
-      ...w, columns: res.meta.map((m) => m.name), rows: res.rows, errors,
+      ...w, columns: res.meta.map((m) => m.name), rows: res.rows.slice(0, MAX_ROWS), errors,
     };
   } catch (e) {
     return { error: String(e.message || e), errors };

@@ -216,7 +216,7 @@ Nothing below is committed; set it on the Worker.
 | `CLICKHOUSE_CLOUD_KEY_SECRET` | secret | That key's secret, as above |
 | `CHANGES_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the ClickHouse HTTP interface that has klickhaus' `releases`, `incidents` and `alerts`: Hunch Engineering's change feed (`src/changes.js`, "Hunch Engineering" in docs/ARCHITECTURE.md), which also runs the agents' SQL over the feed. Off unless all four `CHANGES_CLICKHOUSE_*` are set |
 | `CHANGES_CLICKHOUSE_DATABASE` | var | The database of those tables |
-| `CHANGES_CLICKHOUSE_USER` | var | A read-only ClickHouse user, with `SELECT` on those three tables only (the agents' queries run as it, with `readonly`); best with `max_execution_time` and `max_result_rows` as `<constraints>` of its profile too, so that no query lifts them |
+| `CHANGES_CLICKHOUSE_USER` | var | A read-only ClickHouse user, with `SELECT` on those three tables only (the agents' queries run as it, with `readonly`); its profile must have `max_execution_time` (10) and `max_result_rows` (200) as `<constraints>` with `max`, and `readonly` as `const`, so that no query lifts them whatever the Worker checks |
 | `CHANGES_CLICKHOUSE_PASSWORD` | secret | That user's password, sent in `X-ClickHouse-Key`. A repository secret: CI's deploy uploads it with the version |
 | `AEMSTATUS_ORIGIN` | var | Optional: the status page whose `/incidents/index.json` the change feed reads; `https://www.aemstatus.net` when unset, `off` for none |
 | `FASTLY_CUSTOMER_ID` | var | Optional: the Fastly account whose event log (TLS, versions, purges, backends) the change feed reads, with the secret below |
