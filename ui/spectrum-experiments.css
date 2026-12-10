@@ -160,3 +160,23 @@
 .spectrum form.form fieldset.checks { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-300); margin: 0; padding: 0; border: 0; }
 .spectrum form.form fieldset.checks legend { margin-bottom: var(--spectrum-spacing-75); color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
 .spectrum td.when { width: 1%; white-space: nowrap; color: var(--spectrum-neutral-subdued-content-color-default); font-variant-numeric: tabular-nums; }
+
+/* ---- the metrics' review --------------------------------------------------------------------
+   What to drop: a list, each its badge, what it says and its action at the end; the pairs a
+   heat map, shaded by how much even the near end of the interval overlaps. */
+.spectrum ul.drops { padding-left: 0; list-style: none; }
+.spectrum ul.drops li.drop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spectrum-spacing-300);
+  padding: var(--spectrum-spacing-200) 0;
+  border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
+}
+.spectrum ul.drops li.drop:last-child { border-bottom: 0; }
+.spectrum ul.drops li.drop .act { flex: none; display: flex; gap: var(--spectrum-spacing-100); }
+.spectrum table.heat td { font-variant-numeric: tabular-nums; }
+.spectrum table.heat td sub { margin-left: var(--spectrum-spacing-50); color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-50); }
+.spectrum table.heat td.h1 { background: var(--spectrum-gray-100); }
+.spectrum table.heat td.h2 { background: var(--spectrum-notice-subtle-background-color-default); }
+.spectrum table.heat td.h3 { background: var(--spectrum-negative-subtle-background-color-default); font-weight: var(--spectrum-bold-font-weight); }

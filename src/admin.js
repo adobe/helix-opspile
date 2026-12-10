@@ -15,7 +15,7 @@ import { activeSince } from './listactivity.js';
 import { memoryEnabled, provisionTeam } from './agent/memorydb.js';
 import { agentStub } from './agent/stub.js';
 import { cogsReport } from './cogs/report.js';
-import { experimentsReport } from './cogs/experiments.js';
+import { experimentsReport, metricsReview } from './cogs/experiments.js';
 import {
   addEvent, deleteEvent, saveMetric, savePlan,
 } from './experimentplans.js';
@@ -2583,6 +2583,7 @@ async function adminRoute(request, env, url, me) {
     case 'GET cogs': return json(await cogsReport(env, url));
     // The Experiments page (src/cogs/experiments.js) and its register (src/experimentplans.js).
     case 'GET cogs/experiments': return json(await experimentsReport(env, url));
+    case 'GET cogs/experiments/metrics': return json(await metricsReview(env, url));
     case 'PUT cogs/experiments/plans': return savePlan(env, me, body);
     case 'PUT cogs/experiments/metrics': return saveMetric(env, me, body);
     case 'POST cogs/experiments/events': return addEvent(env, me, body);

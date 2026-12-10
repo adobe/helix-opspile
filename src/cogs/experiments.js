@@ -52,6 +52,9 @@ import {
   armRows, countDraft, csv, noDrafts, pastPos, pastUnits, periodExperiments,
 } from './report.js';
 import { VOLUME } from './prices.js';
+import {
+  NOISY, OVERLAPS, REDUNDANT, reviewMetrics,
+} from '../metricreview.js';
 import { TOOL_CALLS, TOOL_ERRORS } from '../agent/toolcount.js';
 
 const DAY_MS = 86400000;
@@ -143,22 +146,17 @@ function addRow(c, r) {
 }
 
 /** An arm's sums with its accepted drafts and replies, for `armFacts`. */
-const settled = (c) => {
+export const settled = (c) => {
   const accepted = c.drafts.sent + c.drafts.edited;
   return { ...c, accepted, replies: accepted + c.drafts.posts };
 };
 
 /**
- * The primary metric (`def`) of an unpinned experiment `x`, day by day, as it added up from its
- * window's first day to `last`: per day `{ day, change, lo, hi }` of the first arm that is not
- * the baseline, against it. Empty where its facts are not counted by day.
+ * An experiment's sums by day and arm (`Map(day → { [arm]: sums })`, as `experimentsOf`'s arms
+ * have them once `settled`): its agents' tagged rows of the day (`armRows`), and the drafts
+ * started and posts posted that day in its window, by their thread's arm.
  */
-export function seriesOf(x, def, rows, drafts, last) {
-  if (!def || !isDaily(def) || x.pinned) {
-    return [];
-  }
-  const base = x.default;
-  const other = x.arms.find((a) => a.id !== base)?.id;
+export function dailySums(x, rows, drafts) {
   const days = new Map();
   const at = (day, arm) => {
     const d = days.get(day) || days.set(day, {}).get(day);
@@ -184,6 +182,21 @@ export function seriesOf(x, def, rows, drafts, last) {
       }
     }
   }
+  return days;
+}
+
+/**
+ * The primary metric (`def`) of an unpinned experiment `x`, day by day, as it added up from its
+ * window's first day to `last`: per day `{ day, change, lo, hi }` of the first arm that is not
+ * the baseline, against it. Empty where its facts are not counted by day.
+ */
+export function seriesOf(x, def, rows, drafts, last) {
+  if (!def || !isDaily(def) || x.pinned) {
+    return [];
+  }
+  const base = x.default;
+  const other = x.arms.find((a) => a.id !== base)?.id;
+  const days = dailySums(x, rows, drafts);
   const out = [];
   const sums = { [base]: emptySums(), [other]: emptySums() };
   const add = (into, c) => {
@@ -464,5 +477,90 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
       id, label: f.label, kind: f.kind, daily: Boolean(f.daily), past: Boolean(f.past),
     })),
     ...(only && register.plans[only] ? { versions: register.plans[only] } : {}),
+  };
+}
+
+/**
+ * The metrics' review (`GET /api/admin/cogs/experiments/metrics`, src/metricreview.js): every
+ * metric of the catalog against the others and against the effects worth finding, from every
+ * experiment that ran (its units in the comparison with the past, its days, its arms' totals), of
+ * what the customers and teams picked select; and the plans that name each.
+ */
+export async function metricsReview(env, url, { now = Date.now() } = {}) {
+  const orgs = csv(url.searchParams.get('org'));
+  const teams = csv(url.searchParams.get('team'));
+  const pick = (r) => (!orgs.length || orgs.includes(r.org))
+    && (!teams.length || teams.includes(r.team));
+  const register = await readRegister(env);
+  const ran = EXPERIMENTS.filter((x) => Date.parse(x.from) <= now && !x.pinned);
+  const first = ran.map((x) => Date.parse(x.from)).sort((a, b) => a - b)[0] ?? now;
+  const from = dayOf(first);
+  const to = dayOf(now);
+  const [rows, built, drafts] = await Promise.all([
+    armRows(env, from, to).then((rs) => rs.filter(pick)),
+    readPasts(env),
+    draftRows(env, `${from}T00:00:00.000Z`, new Date(now).toISOString()).then((rs) => rs.filter(pick)),
+  ]);
+  const summaries = new Map((await periodExperiments(env, { from, to }, pick, rows, now, built))
+    .map((s) => [s.id, s]));
+  const units = {};
+  const days = {};
+  const counts = {};
+  for (const x of ran) {
+    const base = x.default;
+    const other = x.arms.find((a) => a.id !== base)?.id;
+    const u = built ? pastUnits(x, built, pick) : null;
+    if (u) {
+      units[x.id] = { arms: u.units, base, other };
+    }
+    const d = dailySums(x, rows, drafts);
+    if (d.size) {
+      days[x.id] = {
+        base,
+        other,
+        days: new Map([...d].map(([day, arms]) => [day, Object.fromEntries(Object.entries(arms)
+          .map(([arm, sums]) => [arm, armFacts(settled(sums))]))])),
+      };
+    }
+    const s = summaries.get(x.id);
+    if (s) {
+      const f = (id) => {
+        const a = s.arms.find((arm) => arm.id === id);
+        return a ? armFacts(a) : null;
+      };
+      counts[x.id] = Object.fromEntries(Object.values(register.metrics).map((m) => [m.id,
+        versus(metricValue(m, f(other)), metricValue(m, f(base)))]));
+    }
+  }
+  const plans = Object.entries(register.plans).map(([id, versions]) => {
+    const code = codeOf(id);
+    const { plan } = versions.at(-1);
+    return { ...plan, id, status: statusOf(code || plannedOf(id, plan), env, now) };
+  });
+  const review = reviewMetrics({
+    metrics: register.metrics, units, pos: pastPos, days, counts, plans,
+  });
+  return {
+    now: new Date(now).toISOString(),
+    filters: { org: orgs, team: teams },
+    thresholds: { redundant: REDUNDANT, overlaps: OVERLAPS, noisy: NOISY },
+    experiments: ran.map((x) => ({
+      id: x.id, title: x.title, unit: x.unit || 'thread', units: Boolean(units[x.id]),
+    })),
+    metrics: Object.values(register.metrics),
+    facts: Object.entries(FACTS).map(([id, f]) => ({
+      id, label: f.label, kind: f.kind, daily: Boolean(f.daily), past: Boolean(f.past),
+    })),
+    plans: plans.map((p) => ({
+      id: p.id,
+      title: p.title,
+      status: p.status,
+      primary: p.primary,
+      secondary: p.secondary || [],
+      guardrails: p.guardrails || [],
+      mde: p.mde || null,
+    })),
+    review: review.metrics,
+    pairs: review.pairs,
   };
 }
