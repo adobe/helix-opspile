@@ -208,8 +208,8 @@ none left goes. Nothing is cleared by what happens later; what a mark does is wo
 time each time. `starred_at`: the customer is one of their regulars whatever their posting hours
 say, and first in the column, above those with unread threads, even when inactive (`withStarred`,
 added after `standingOf` has worked out the regulars). `unstarred_at`: their messages there before
-it do not count toward their regulars (they may become one again by what they post after). Unstarring is the one mark that
-changes two: it sets `unstarred_at` and clears `starred_at` in one write, so a starred customer that
+it do not count toward their regulars (they may become one again by what they post after).
+Unstarring is the one mark that changes two: it sets `unstarred_at` and clears `starred_at` in one write, so a starred customer that
 is a regular by its posting hours too leaves the regulars as well; one that is a regular by its star
 alone (by its hours as the unstar reads them) only loses the star, `unstarred_at` left as it was, so
 its hours keep counting and a little more posting makes it a regular, as it would have before it was
