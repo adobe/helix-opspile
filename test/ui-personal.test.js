@@ -596,34 +596,32 @@ describe('the simple personal view', () => {
   describe('the customer column', () => {
     const column = () => [...page.simpleCustomers().matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
 
-    it('puts the customers with unread mentions first, then the unread ones, then the rest', () => {
+    it('puts the customers with unread threads first, then the rest', () => {
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
-      // ACME has unread threads still, Globex a mention (once the column lets go: see below).
+      // ACME has unread threads still, without a mention: as unread as Globex, so by name.
       read('a1');
-      page.forgetColumn();
-      assert.deepEqual(column(), ['globex', 'acme', 'initech']);
-      // Both unread, no mentions: by name.
-      read('g2');
       page.forgetColumn();
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
       read('a2');
+      read('x1');
       page.forgetColumn();
       assert.deepEqual(column(), ['globex', 'acme', 'initech']);
+      assert.match(columnRow('acme'), /^<div class="fr cut"/);
       read('g1');
+      read('g2');
       page.forgetColumn();
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      assert.doesNotMatch(page.simpleCustomers(), / cut"/);
     });
 
-    it('puts the most mentions first, and goes by name, not by latest activity, within a pile', () => {
+    it('goes by your involvement, then by name, within the unread ones: not by mentions or activity', () => {
       const i1 = state.data.threads.find((t) => t.thread === 'i1');
       Object.assign(i1, { unread: true, unreadMentions: 5, mentionedMe: true });
-      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
-      i1.unreadMentions = 2;
-      page.forgetColumn();
-      // ACME and Initech have two each: by name.
-      assert.deepEqual(column(), ['acme', 'initech', 'globex']);
-      state.data.threads.find((t) => t.thread === 'g1').last_at = '2026-11-06T10:00Z';
-      assert.deepEqual(column(), ['acme', 'initech', 'globex']);
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], score: { initech: 2, globex: 1 } };
+      assert.deepEqual(column(), ['initech', 'globex', 'acme']);
+      state.data.threads.find((t) => t.thread === 'a1').last_at = '2026-11-06T10:00Z';
+      assert.deepEqual(column(), ['initech', 'globex', 'acme']);
     });
 
     it('keeps a customer where it is while you read it, and moves it down only after a while away', () => {
@@ -645,11 +643,13 @@ describe('the simple personal view', () => {
     });
 
     it('moves a customer up at once when something comes in', () => {
+      state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], score: { initech: 3 } };
       page.pointerOnColumn(true);
       column();
-      read('a1');
+      ['a1', 'a2', 'x1'].forEach(read);
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
-      // Initech had nothing unread: a mention of you moves it to the top, past the held places.
+      // Initech had nothing unread: a mention of you moves it among the unread ones at once,
+      // first by your involvement, past the held places.
       Object.assign(state.data.threads.find((t) => t.thread === 'i1'), { unread: true, unreadMentions: 3, mentionedMe: true });
       assert.deepEqual(column(), ['initech', 'acme', 'globex']);
       // Read, it stays there.
@@ -686,13 +686,13 @@ describe('the simple personal view', () => {
     it('starts afresh for someone you view as', () => {
       page.pointerOnColumn(true);
       column();
-      read('a1');
+      ['a1', 'a2', 'x1'].forEach(read);
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
       state.data.as = 9;
       assert.deepEqual(column(), ['globex', 'acme', 'initech']);
     });
 
-    it('goes by your involvement within a section, then by name', () => {
+    it('goes by your involvement within a block, then by name', () => {
       ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
       const active = ['acme', 'globex', 'initech'];
       state.data.standing = { regular: [], active, score: { initech: 5, globex: 2 } };
@@ -767,6 +767,79 @@ describe('the simple personal view', () => {
     });
   });
 
+  describe('the column\'s blocks', () => {
+    const column = () => [...page.simpleCustomers().matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
+    /** The column in words: its customers, `|` where a line goes between two blocks. */
+    const blocks = () => [...page.simpleCustomers().matchAll(/class="fr([^"]*)" data-f="customer" data-v="([^"]+)"/g)]
+      .flatMap(([, cls, v]) => (/ cut\b/.test(cls) ? ['|', v] : [v]));
+    /** A thread of customer `org`, read unless `more` says otherwise. */
+    const add = (thread, org, more = {}) => state.data.threads.push({
+      ...state.data.threads.find((t) => t.thread === 'a4'), thread, org, org_name: org, customerDomain: null, ...more,
+    });
+
+    it('goes starred, unread, regulars, the others, then the inactive ones', () => {
+      // Initech starred, inactive and read; Globex unread; Umbrella a regular, unread; ACME a
+      // regular by your posting hours, read, quiet for two weeks; Wayne read; Soylent inactive.
+      state.data.threads.forEach((t) => read(t.thread));
+      Object.assign(state.data.threads.find((t) => t.thread === 'g1'), { unread: true });
+      add('u1', 'umbrella', { unread: true });
+      add('w1', 'wayne');
+      add('s1', 'soylent');
+      state.data.standing = {
+        regular: ['acme', 'umbrella', 'initech'],
+        active: ['globex', 'umbrella', 'wayne'],
+        starred: ['initech'],
+        score: { umbrella: 4, acme: 2 },
+      };
+      assert.deepEqual(blocks(), ['initech', '|', 'umbrella', 'globex', '|', 'acme', '|', 'wayne', '|', 'soylent']);
+      // A regular keeps its star through a lull: filled, wherever it is.
+      for (const v of ['initech', 'umbrella', 'acme']) {
+        assert.match(columnRow(v), /data-mark="unstar"/);
+      }
+      for (const v of ['globex', 'wayne', 'soylent']) {
+        assert.match(columnRow(v), /data-mark="star"/);
+      }
+      assert.match(columnRow('soylent'), /^<div class="fr quiet cut"/);
+      assert.doesNotMatch(columnRow('acme'), /quiet/);
+      // Something unread at the starred customer: it stays first, where it was.
+      Object.assign(state.data.threads.find((t) => t.thread === 'i1'), { unread: true });
+      assert.deepEqual(column(), ['initech', 'umbrella', 'globex', 'acme', 'wayne', 'soylent']);
+      // Read the regular's threads: it goes back among the regulars, before ACME by its score.
+      read('u1');
+      assert.deepEqual(blocks(), ['initech', '|', 'globex', '|', 'umbrella', 'acme', '|', 'wayne', '|', 'soylent']);
+    });
+
+    it('puts a starred customer first after you read the others under the pointer (feedback#10)', () => {
+      // The report: the column held the customers you read where they were while they were
+      // unread, and a starred one, read, came last, below them, with its filled star.
+      read('i1');
+      state.data.standing = { regular: ['initech'], active: ['acme'], starred: ['initech'] };
+      page.pointerOnColumn(true);
+      assert.deepEqual(blocks(), ['initech', '|', 'acme', 'globex']);
+      state.data.threads.forEach((t) => read(t.thread));
+      // Under the pointer, ACME and Globex stay among the unread ones, below the star.
+      assert.deepEqual(blocks(), ['initech', '|', 'acme', 'globex']);
+      assert.match(columnRow('initech'), /data-mark="unstar"/);
+      // Gone from it: Globex, inactive, goes last.
+      assert.equal(page.pointerOnColumn(false), true);
+      assert.deepEqual(blocks(), ['initech', '|', 'acme', '|', 'globex']);
+    });
+
+    it('moves a customer you star up at once, and one you unstar down once the pointer has left', () => {
+      state.data.threads.forEach((t) => read(t.thread));
+      state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], starred: [] };
+      page.pointerOnColumn(true);
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      state.data.standing = { regular: ['initech'], active: ['acme', 'globex', 'initech'], starred: ['initech'] };
+      assert.deepEqual(blocks(), ['initech', '|', 'acme', 'globex']);
+      state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], starred: [] };
+      assert.deepEqual(blocks(), ['initech', '|', 'acme', 'globex']);
+      assert.match(columnRow('initech'), /data-mark="star"/);
+      assert.equal(page.pointerOnColumn(false), true);
+      assert.deepEqual(blocks(), ['acme', 'globex', 'initech']);
+    });
+  });
+
   describe('your regulars', () => {
     const column = () => [...page.simpleCustomers().matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
     beforeEach(() => {
@@ -775,10 +848,10 @@ describe('the simple personal view', () => {
       state.data.standing = { regular: ['acme', 'initech'], active: ['acme', 'globex'], starred: ['initech'] };
     });
 
-    it('puts what you starred among them, active or not, with a filled star that unstars it', () => {
-      assert.deepEqual(column(), ['acme', 'initech', 'globex']);
+    it('puts what you starred first, active or not, then the others, with a filled star that unstars it', () => {
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
       for (const v of ['acme', 'initech']) {
-        assert.match(columnRow(v), /^<div class="fr regular"/);
+        assert.match(columnRow(v), /^<div class="fr regular( cut)?"/);
         assert.match(columnRow(v), /<button class="mk star" type="button" data-mark="unstar" aria-pressed="true" title="Regular. Click to remove from your regulars" aria-label="Regular"><span class="wf wf-star-filled"/);
       }
     });
@@ -787,7 +860,7 @@ describe('the simple personal view', () => {
       assert.match(columnRow('globex'), /^<div class="fr( cut)?" /);
       assert.match(columnRow('globex'), /<span class="fmk"><button class="mk star" type="button" data-mark="star" aria-pressed="false" title="Add to your regulars" aria-label="Regular"><span class="wf wf-star"[^>]*><\/span><\/button><button class="mk mute" type="button" data-mark="mute"/);
       // Inactive ones too.
-      state.data.standing.starred = [];
+      state.data.standing = { regular: ['acme'], active: ['acme', 'globex'], starred: [] };
       assert.match(columnRow('initech'), /^<div class="fr quiet[^"]*"[\s\S]*data-mark="star"/);
     });
 

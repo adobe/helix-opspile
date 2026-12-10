@@ -3657,9 +3657,9 @@ main.simple #facets > .card + .card { margin-top: var(--spectrum-spacing-300); }
 .spectrum .card h3 .fsugg.new { font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-accent-content-color-default); background: var(--spectrum-blue-100); }
 .spectrum .card h3 .fsugg.new:hover { background: var(--spectrum-blue-200); }
 .spectrum .card h3 .fsugg .dot { width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); border-radius: 50%; background: var(--spectrum-accent-visual-color); }
-/* The customer column's sections (sectionOf in ui/inbox.js), within each of its piles: your
-   regulars first, with a star, then the others, then the inactive ones, faded until they have
-   something unread. A line goes between two sections of the same place. */
+/* The customer column's blocks (blockOf in ui/inbox.js): starred, unread, your regulars, the
+   others, the inactive ones, faded until they have something unread. A line goes between two
+   blocks. */
 main.simple .fr.cut { margin-top: var(--spectrum-spacing-200); }
 main.simple .fr.cut::before { content: ""; position: absolute; left: var(--spectrum-spacing-75); right: var(--spectrum-spacing-75);
   top: calc(var(--spectrum-spacing-100) * -1 - var(--spectrum-border-width-100) / 2); pointer-events: none; }

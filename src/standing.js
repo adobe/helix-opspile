@@ -86,7 +86,7 @@ export function regularsOf(scores) {
  * last QUIET_DAYS), as of `now` (epoch ms): `regular`, the org slugs of their regulars (see
  * regularsOf), `active`, those they posted in or were mentioned in in the last QUIET_DAYS, and
  * `score`, org → their involvement, to two places. A customer in neither is inactive; a regular
- * that is not active is too.
+ * that is not active stays a regular (it keeps that through a lull).
  */
 export function standingOf(posted, named, now = Date.now()) {
   const quiet = now - QUIET_DAYS * DAY;

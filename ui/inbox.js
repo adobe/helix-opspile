@@ -1977,67 +1977,84 @@ function partnerMarks(partners, where = 'these threads') {
   return `<span class="pms" role="img" aria-label="${esc(say)}" title="${esc(say)}">${marks}</span>`;
 }
 /**
- * The customers' order in the column: those the red badge counts first (youCount), most
- * first, then those with unread threads, then the rest, then the excluded ones; within each your
- * regulars, the others, then the inactive ones (`c.section`, see sectionOf); within those by your
- * involvement with them (`standing.score`, src/standing.js: how much you posted there lately,
- * most first), and by name where it is the same (all are 0 before the inbox has said).
- * `c.name` is looked up once per customer, not in every comparison. A customer goes by its place
- * (`c.at`, see columnPlace), not by what it has unread, nor its score, this instant.
+ * The customers' order in the column, by block (`c.at.block`, see blockOf and columnPlace): the
+ * customers you starred, whatever they have unread; then those with unread threads (or something
+ * that waits for you, youCount); then your regulars by posting hours; then the others; then the
+ * inactive ones; then the excluded ones. Within a block by your involvement with them
+ * (`standing.score`, src/standing.js: how much you posted there lately, most first), and by name
+ * where it is the same (all are 0 before the inbox has said). `c.name` is looked up once per
+ * customer, not in every comparison. A customer goes by its place (`c.at`, see columnPlace), not
+ * by what it has unread, nor its score, this instant.
  */
 const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 /**
- * Where a customer is in your column's sections, from the first page of the personal view
- * (`standing`, src/standing.js): 0 a regular, one you have posted in often lately, or one you
- * starred (active or not); 2 inactive, where you have neither posted nor been mentioned in two
- * weeks; 1 the others. All are 1 while the inbox has not said.
+ * What a customer is to you, from the first page of the personal view (`standing`,
+ * src/standing.js, and each star's answer): 'starred', one you starred (active or not);
+ * 'regular', one you have posted in often lately (active or not: a regular keeps it through a
+ * lull of two weeks); 'inactive', where you have neither posted nor been mentioned in two weeks;
+ * 'other'. All are 'other' while the inbox has not said.
  */
-const SECTIONS = [
-  { cls: 'regular', title: 'Regular: you have posted here often lately, or starred it' },
-  { cls: '', title: '' },
-  { cls: 'quiet', title: 'Inactive for two weeks' },
-];
+function standingWith(v) {
+  const s = state.data?.standing;
+  if (!s) return 'other';
+  if (s.starred?.includes(v)) return 'starred';
+  if (s.regular?.includes(v)) return 'regular';
+  return s.active?.includes(v) ? 'other' : 'inactive';
+}
+/** A customer's row by what it is to you (standingWith): its class and what its tooltip adds. */
+const STANDINGS = {
+  starred: { cls: 'regular', title: 'Starred: one of your regulars, first in the column' },
+  regular: { cls: 'regular', title: 'Regular: you have posted here often lately' },
+  other: { cls: '', title: '' },
+  inactive: { cls: 'quiet', title: 'Inactive for two weeks' },
+};
 /**
- * A customer's mark in the column (markCustomer): a regular's star, filled, which takes it out of
- * your regulars, and on the others, shown on hover, a star's outline, which puts it among them,
- * and the mute, which takes it out of your inbox.
+ * The column's blocks, in its order: a line goes between two of them (`.cut`), but for the
+ * excluded ones. Starred, then unread, then regulars, the others, the inactive ones, and the
+ * excluded ones at the end.
  */
-const markButton = (section) => {
-  if (!state.data?.standing || state.as) return section === 0 ? wf('star-filled') : '';
-  return section === 0
+const BLOCK = {
+  starred: 0, unread: 1, regular: 2, other: 3, inactive: 4, out: 5,
+};
+/**
+ * The block of customer `v` with the column's facts `c` (its `out`, `unread` and `you`, see
+ * simpleCustomers): excluded, starred, unread, or by what it is to you (standingWith).
+ */
+function blockOf(v, c) {
+  if (c.out) return BLOCK.out;
+  const standing = standingWith(v);
+  if (standing === 'starred') return BLOCK.starred;
+  if (c.unread || c.you > 0) return BLOCK.unread;
+  return BLOCK[standing];
+}
+/**
+ * A customer's mark in the column (markCustomer): a regular's star (one you starred, or one by
+ * your posting hours), filled, which takes it out of your regulars, and on the others, shown on
+ * hover, a star's outline, which puts it among them, and the mute, which takes it out of your
+ * inbox.
+ */
+const markButton = (standing) => {
+  const regular = standing === 'starred' || standing === 'regular';
+  if (!state.data?.standing || state.as) return regular ? wf('star-filled') : '';
+  return regular
     ? `<button class="mk star" type="button" data-mark="unstar" aria-pressed="true" title="Regular. Click to remove from your regulars" aria-label="Regular">${wf('star-filled')}</button>`
     : `<span class="fmk"><button class="mk star" type="button" data-mark="star" aria-pressed="false" title="Add to your regulars" aria-label="Regular">${wf('star')}</button><button class="mk mute" type="button" data-mark="mute" title="Mute until you post or are mentioned here" aria-label="Mute">${wf('volume-off')}</button></span>`;
 };
-function sectionOf(v) {
-  const s = state.data?.standing;
-  if (!s) return 1;
-  if (s.starred?.includes(v)) return 0;
-  if (!s.active.includes(v)) return 2;
-  return s.regular.includes(v) ? 0 : 1;
-}
 /** Your involvement with customer `v` (`standing.score`), 0 while the inbox has not said. */
 const scoreOf = (v) => Number(state.data?.standing?.score?.[v]) || 0;
-const columnPile = (c) => {
-  if (c.out) return 3;
-  if (c.you > 0) return 0;
-  return c.unread ? 1 : 2;
-};
-/** Whether place `a` is above place `b` (negative), below it (positive), or the same. */
-const placeOrder = (a, b) => a.pile - b.pile || b.you - a.you;
-const columnOrder = ([, a], [, b]) => placeOrder(a.at, b.at) || a.section - b.section
+const columnOrder = ([, a], [, b]) => a.at.block - b.at.block
   || b.at.score - a.at.score || byName.compare(a.name, b.name);
 /**
  * The column stays put while you read (`state.column`) with the pointer on it: reading the last
- * unread thread of a customer took its badge and its bold away, and moved it to the bottom under
- * the pointer. A customer's place is the highest it has had since the pointer came onto the column
- * (pointerOnColumn): what comes in moves it up at once, what you read moves it down only once the
- * pointer has left the column, or the inbox has been away for `AWAY_MS` (forgetColumn), or in a
- * new column (another view, the expert view, viewing as someone, a reload). Its score (scoreOf)
- * is held so too: the highest it has had, so that a post of yours moves its customer up at once,
- * and the scores of the others, which fall as their messages age, move nobody down under the
- * pointer. With the pointer elsewhere, nothing is held but the open thread's customer's place: the
- * column is in its order as it is now, so that the customers you read from the list do not stay
- * above your regulars all day, which reads as a column by name with the regulars at its end
+ * unread thread of a customer took its badge and its bold away, and moved it down under the
+ * pointer. A customer's place (`{ block, score }`) is the highest it has had since the pointer
+ * came onto the column (pointerOnColumn): its block the first it has been in (blockOf), its score
+ * (scoreOf) the highest. What comes in, a star or a post of yours moves it up at once; what you
+ * read, an unstar, or a score that falls as its messages age moves it down only once the pointer
+ * has left the column, or the inbox has been away for `AWAY_MS` (forgetColumn), or in a new column
+ * (another view, the expert view, viewing as someone, a reload). With the pointer elsewhere,
+ * nothing is held but the open thread's customer's place: the column is in its order as it is now,
+ * so that the customers you read from the list do not stay above your regulars all day
  * (adobe/helix-opspile-feedback#10). Its badge and bold are what it has now. An excluded customer
  * goes to the end at once, as you asked, and starts afresh when it is let back in.
  */
@@ -2045,7 +2062,7 @@ function columnPlace(v, c, open) {
   const as = state.data?.as || null;
   if (state.column?.as !== as) state.column = { as, held: new Map() };
   const { held } = state.column;
-  const now = { pile: columnPile(c), you: c.you, score: scoreOf(v) };
+  const now = { block: blockOf(v, c), score: scoreOf(v) };
   if (c.out || (!columnPointer.on && v !== open)) {
     if (c.out) held.delete(v);
     else held.set(v, now);
@@ -2053,7 +2070,7 @@ function columnPlace(v, c, open) {
   }
   const was = held.get(v);
   if (!was) held.set(v, now);
-  else if (placeOrder(now, was) < 0) held.set(v, { ...now, score: Math.max(now.score, was.score) });
+  else if (now.block < was.block) held.set(v, { ...now, score: Math.max(now.score, was.score) });
   else if (now.score > was.score) held.set(v, { ...was, score: now.score });
   return held.get(v);
 }
@@ -2120,18 +2137,18 @@ function simpleCustomers() {
   for (const [v, c] of by) {
     c.name = customerName(v);
     c.at = columnPlace(v, c, open);
-    c.section = c.out ? 1 : sectionOf(v);
+    c.standing = standingWith(v);
   }
-  // A line goes between two sections of one place (the same pile and badge): where a customer's
-  // differs from the one above.
+  // A line goes between two blocks: where a customer's differs from the one above. The excluded
+  // ones, struck through, need none.
   let above = null;
   const rows = [...by].sort(columnOrder).map(([v, c]) => {
-    const { cls, title } = SECTIONS[c.section];
-    const cut = above && !placeOrder(above.at, c.at) && above.section !== c.section;
+    const { cls, title } = c.out ? STANDINGS.other : STANDINGS[c.standing];
+    const cut = above && !c.out && above.at.block !== c.at.block;
     above = c;
     const why = c.out ? ' (excluded)' : (title && `. ${title}`);
     return `<div class="fr${on.has(v) ? ' on' : ''}${c.out ? ' off' : ''}${cls ? ` ${cls}` : ''}${cut ? ' cut' : ''}" data-f="customer" data-v="${esc(v)}" title="${esc(c.name)}${esc(why)}">
-      ${logo(v, all)}<span class="lab${c.unread ? ' new' : ''}">${esc(c.name)}</span>${notButton(Boolean(c.out))}${c.out ? '' : markButton(c.section)}${youBadge(c.you)}</div>`;
+      ${logo(v, all)}<span class="lab${c.unread ? ' new' : ''}">${esc(c.name)}</span>${notButton(Boolean(c.out))}${c.out ? '' : markButton(c.standing)}${youBadge(c.you)}</div>`;
   }).join('');
   const you = [...by.values()].reduce((n, c) => n + c.you, 0);
   return `<div class="card simple" data-f="customer"><h3>Customers</h3>

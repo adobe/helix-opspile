@@ -528,13 +528,14 @@ const CHANNELS = {
   portal: {
     source: 'portal', channelId: 'c0wayne0000001', name: 'wayne-enterprises', org: 'wayne', team: 'edge', tech: ['eds', 'ue', 'da'],
   },
-  // Customers of Dana's personal view she has nothing unread from, for the sections of its
+  // Customers of Dana's personal view she has nothing unread from, for the blocks of its
   // customer column (src/standing.js): Hooli she posts to most (a regular); Vandelay, Aperture and
   // Stark now and then, which go by how much she posted there lately (`standing.score`), not by
   // name: Vandelay most, yesterday; Aperture twelve days ago; Stark five days ago, but only the
   // agent's draft she sent, which counts for half. Wonka, Tyrell and Cyberdyne have been quiet
   // for her for more than two weeks (inactive), but Tyrell she starred, so it is one of her
-  // regulars all the same (STARRED).
+  // regulars all the same, and first in the column, above the customers with unread threads
+  // (STARRED).
   hooli: {
     source: 'slack', channelId: 'C0HOOLI001', name: 'hooli-aem', org: 'hooli', team: 'edge',
   },
