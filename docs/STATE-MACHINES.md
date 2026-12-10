@@ -860,6 +860,18 @@ end, unless the experiment skipped it, which it does only while its window is op
 `BrokenArm` configuration reads the arm when the wrap-up is armed instead, and leaves one out
 after the window).
 
+**Edits told to a thread agent.** told as posted → edited → told as edited (`edits` in storage, by
+message id, the version told; `tell` in `src/agent/delivery.js`). A person's edit is written to
+pile 2 and pokes the agent as a message does; the delivery tells each message whose `editedAt` is
+later than the version `edits` keeps for it, then keeps the versions with the mark in one
+`storage.put`. One watermark for every edit would lose an edit that lands after a later one was
+told; the operation id (`edits:<id>@<editedAt>,…`) names the versions, so a delivery told again
+after it failed is dropped by the harness, and one with an edit more is not. An agent from before
+`edits` takes what its messages say then as what it was told, once.
+[EditDelivery.tla](models/EditDelivery.tla) checks that what `edits` says was told was, and that
+every edit is told in the end, with edits landing out of order, a submit that throws before or
+after it took effect, and a put that fails.
+
 **Memory rows.** held → inserted, or dropped (`MemoryLog` in `src/agent/memorylog.js`). An agent
 holds the rows of what pi stored and of its traces in memory, and inserts them `FLUSH_DELAY_MS`
 after the first; a failed insert, an eviction before it and past `MAX_HELD` drop them, and are
@@ -1088,6 +1100,8 @@ works); a change wiggles it, the thread just opened sets it without one.
 `src/agent/delivery.js`, `src/agent/withheld.js`). A failed check is not a verdict: it is not
 stored, the queue retries the delivery, and reading the thread asks again. A check finishes by
 reading the verdict again, and a verdict stored meanwhile stands: another read's, or a release.
+A verdict is of a version of the message (`edited`, its `editedAt`): an edit is checked again,
+and the new verdict replaces the old one; a release stands for the edits after it.
 A flagged message of the entry's own threads is copied into `agent_withheld` (INSERT ON CONFLICT
 DO NOTHING, once per object; the verdicts from before that, once per agent, `withheld:kept`). A
 person releases one (`POST /api/agent/release`, `releaseMessage` in `src/agent/stub.js`): the
