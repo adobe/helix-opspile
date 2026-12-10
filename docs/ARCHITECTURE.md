@@ -1192,7 +1192,8 @@ is left out.
 root message is `<rootId>/<rootId>.md`). Message bodies are markdown themselves, converted
 through a syntax tree: each platform's body is read into mdast (Teams HTML in `src/html.js`,
 and the Adaptive Cards bots post there, where their `<attachment>` tag is, in
-`src/adaptivecard.js`; Slack's blocks, `rich_text` first, tables and data tables too, and its
+`src/adaptivecard.js`; Slack's blocks, `rich_text` first (a permalink Slack edited into a
+`message_mention` is its link), tables and data tables too, and its
 mrkdwn where there are none in `src/slackmd.js`; Discord's flavor of markdown in
 `src/discordmd.js`, a Components V2 message's from its text displays, its pictures and link
 buttons after them, `discordComponents` in `src/normalize.js`; the portal's is markdown as its
