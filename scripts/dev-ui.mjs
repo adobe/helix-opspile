@@ -662,12 +662,18 @@ function reactionsOn(key, id) {
     let e = out.find((x) => x.emoji === r.emoji);
     if (!e) {
       e = {
-        emoji: r.emoji, count: 0, names: [], mine: false,
+        emoji: r.emoji, count: 0, names: [], who: [], mine: false,
       };
       out.push(e);
     }
+    // As src/api.js's `threadReactions`: each one's name, side and whether it is the viewer.
+    const p = store.people.get(r.person);
     e.count += 1;
-    e.names.push(store.people.get(r.person)?.name || '?');
+    if (p) {
+      e.names.push(p.name);
+      const me = r.person === ME ? { me: true } : {};
+      e.who.push({ name: p.name, staff: Boolean(p.staff), ...me });
+    }
     e.mine = e.mine || r.person === ME;
   }
   return out;

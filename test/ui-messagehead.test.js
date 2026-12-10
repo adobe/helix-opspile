@@ -148,6 +148,7 @@ function page({ readonly = false, orgs = {} } = {}) {
     canReact: (m) => !readonly && !m.pending && m.author?.kind !== 'system',
     canEdit: (m) => !readonly && Boolean(m.editable),
     emojiChip: emoji,
+    emojiBare: (n) => String(n).replace(/^:|:$/g, ''),
     QUICK: ['white_check_mark', 'eyes'],
     SIGNAL_HINT: {},
     pendingFiles: () => '',
@@ -237,6 +238,94 @@ describe('message header', () => {
     assert.match(js, /<div class="post"><span>new post \$\{timeTag\(m\.at\)\}<\/span><\/div>/);
     // The sidebar's messages too.
     assert.equal(js.match(/<div class="who"><b>[^<]*<\/b> \$\{(?:m\.pending \? 'sending…' : )?timeTag\(m\.at\)\}<\/div>/g).length, 2);
+  });
+});
+
+const UNESC = {
+  quot: '"', lt: '<', gt: '>', '#39': "'", amp: '&',
+};
+/** The reaction chips of message `html`: each one's attributes, and its tooltip as HTML. */
+function chips(html) {
+  return [...html.matchAll(/<button ([^>]*data-tip[^>]*)>/g)].map(([, attrs]) => {
+    const attr = (n) => {
+      const m = attrs.match(new RegExp(`(?:^| )${n}="([^"]*)"`));
+      return m ? m[1].replace(/&(quot|lt|gt|#39|amp);/g, (_, e) => UNESC[e]) : null;
+    };
+    return {
+      emoji: attr('data-emoji'), pressed: attr('aria-pressed'), disabled: attr('aria-disabled'), label: attr('aria-label'), tip: attr('data-tip'),
+    };
+  });
+}
+
+describe('message reactions', () => {
+  const plusOne = {
+    emoji: '+1',
+    count: 3,
+    mine: false,
+    names: ['Priya Nair', 'Sam Reyes'],
+    who: [{ name: 'Priya Nair', staff: true }, { name: 'Sam Reyes', staff: false }],
+  };
+  const eyes = {
+    emoji: 'eyes', count: 1, mine: true, names: ['Dana Ops'], who: [{ name: 'Dana Ops', staff: true, me: true }],
+  };
+
+  it('names who left each, with their side, for the pointer and the keyboard', () => {
+    const [chip] = chips(page().message(msg({ reactions: [plusOne] }), null, false));
+    assert.equal(chip.label, ':+1: 3: Priya Nair, Sam Reyes and 1 more. Click to add yours');
+    assert.equal(chip.tip, '<div class="em">:+1: <span class="nm">:+1:</span></div><ul>'
+      + '<li><span class="who">Priya Nair</span><span class="side adobe">Adobe</span></li>'
+      + '<li><span class="who">Sam Reyes</span><span class="side customer">Customer</span></li></ul>'
+      + '<p class="more">and 1 more</p><p class="how">Click to add yours</p>');
+    // The tooltip is the page's (wireReactionTips), not the browser's slow one.
+    assert.doesNotMatch(page().message(msg({ reactions: [plusOne] }), null, false), /<div class="rx">.*title=/s);
+  });
+
+  it('says "You" for the viewer, a bot as a bot, and counts those it cannot name', () => {
+    const { message } = page();
+    const [mine, bot, nobody] = chips(message(msg({
+      reactions: [eyes, {
+        emoji: '🎉', count: 1, mine: false, names: ['Ops Helper'], who: [{ name: 'Ops Helper', staff: true, bot: true }],
+      }, {
+        emoji: 'pray', count: 2, mine: false, names: [], who: [],
+      }],
+    }), null, false));
+    assert.equal(mine.label, ':eyes: 1: You. Click to remove yours');
+    assert.match(mine.tip, /<span class="who">You<\/span><span class="side adobe">Adobe<\/span>/);
+    // A character is its own name.
+    assert.match(bot.tip, /^<div class="em">:🎉:<\/div><ul><li><span class="who">Ops Helper<\/span><span class="side bot">Bot<\/span>/);
+    assert.equal(nobody.label, ':pray: 2: 2 people. Click to add yours');
+    assert.match(nobody.tip, /<\/div><p class="more">2 people<\/p>/);
+  });
+
+  it('adds yours with a click on someone else\'s message, or takes it off', () => {
+    const [plus, mine] = chips(page().message(msg({ reactions: [plusOne, eyes] }), null, false));
+    assert.deepEqual([plus.pressed, plus.disabled], ['false', null]);
+    assert.deepEqual([mine.pressed, mine.disabled], ['true', null]);
+  });
+
+  it('adds none with a click on your own message: it only takes yours off there', () => {
+    const own = msg({
+      mine: true, author: { kind: 'person', name: 'Dana Ops', staff: true }, reactions: [plusOne, eyes],
+    });
+    const html = page().message(own, null, false);
+    const [plus, mine] = chips(html);
+    // Others' +1 on it names them, and a click does nothing.
+    assert.deepEqual([plus.pressed, plus.disabled], [null, 'true']);
+    assert.equal(plus.label, ':+1: 3: Priya Nair, Sam Reyes and 1 more. Your own message: add one from its quick reactions');
+    // Your own one on it still comes off with a click.
+    assert.deepEqual([mine.pressed, mine.disabled], ['true', null]);
+    // The quick reactions still add one, on purpose.
+    assert.match(html, /<button data-pick="eyes" aria-pressed="true"/);
+    // A click goes only to the chips that may take it.
+    assert.match(js, /const chip = e\.target\.closest\('\.rx button:not\(\[aria-disabled="true"\]\)'\);/);
+  });
+
+  it('names them where one may not react, without a click', () => {
+    const looking = page({ readonly: true });
+    const [chip] = chips(looking.message(msg({ reactions: [plusOne] }), null, false));
+    assert.deepEqual([chip.pressed, chip.disabled], [null, 'true']);
+    assert.equal(chip.label, ':+1: 3: Priya Nair, Sam Reyes and 1 more');
+    assert.doesNotMatch(chip.tip, /class="how"/);
   });
 });
 
