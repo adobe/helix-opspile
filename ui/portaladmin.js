@@ -475,7 +475,7 @@ function hostView(h) {
       </form>
     </section>
     ${teamCard(h)}
-    <section class="card"><h2>Sign-in</h2>${signIn}<p class="hint">Registered by an operator, with its public keys or its identity provider and its Access service token (docs/PORTAL-INTEGRATION.md, "Operator setup"): none of it is changed here.</p></section>
+    <section class="card"><h2>Sign-in</h2>${signIn}<p class="hint">Registered by an operator, with its public keys or its identity provider and its Access service token: none of it is changed here.</p></section>
     <section class="card"><h2>Organizations</h2>${channelTable(cs)}</section>
     ${rs.length ? `<section class="card"><h2>Waiting</h2><ul class="pa-list">${rs.map((r) => `<li><a href="${href('waiting')}" data-go="waiting">${esc(r.name || r.email || 'Someone')}</a> <span class="sub">${esc(r.orgName || r.tenant || '')}, ${time(r.requestedAt)}</span></li>`).join('')}</ul></section>` : ''}
     <section class="card"><h2>${h.suspended ? 'Suspended' : 'Suspend'}</h2>

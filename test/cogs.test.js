@@ -915,11 +915,12 @@ describe('cogs: report', () => {
     assert.equal(x.measure, 'drafts');
     const [o, s] = x.arms;
     assert.deepEqual([o.id, s.id], ['opus', 'sonnet']);
+    // `changed`: how much of the sent drafts' text a person changed, added up.
     assert.deepEqual(o.drafts, {
-      started: 2, sent: 1, edited: 1, discarded: 0, withdrawn: 0, posts: 0,
+      started: 2, sent: 1, edited: 1, discarded: 0, withdrawn: 0, posts: 0, changed: 0.2,
     });
     assert.deepEqual(s.drafts, {
-      started: 3, sent: 1, edited: 0, discarded: 1, withdrawn: 1, posts: 1,
+      started: 3, sent: 1, edited: 0, discarded: 1, withdrawn: 1, posts: 1, changed: 0,
     });
     assert.equal(o.accepted, 2);
     assert.equal(o.acceptance, 1);

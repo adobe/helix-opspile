@@ -2978,7 +2978,7 @@ function drawPortalRequest(r, forTeam = null) {
       ${open ? '' : `<label>Answer</label><span>${statusTag(r)} by ${who(r.decidedBy)} ${esc(ago(r.decidedAt))}${r.reason ? `: <span class="note">${esc(r.reason)}</span>` : ''}</span>`}
     </div></div>
     ${r.status === 'declined' ? '' : `<div class="card"><h2>${c ? 'Opening another channel' : 'Opening a channel'}</h2>
-      ${state.portalBound ? '' : '<p class="hint lead">The customer portal is not connected (PORTAL_WORKER).</p>'}
+      ${state.portalBound ? '' : '<p class="hint lead">The customer portal is not connected.</p>'}
       <form class="form portalopen" id="pqForm">
         <label class="fld"><span>Channel name</span><input id="pqName" maxlength="80" value="${esc(c ? '' : r.suggest.name)}" required></label>
         ${admin ? `<label class="fld"><span>Customer${r.suggest.known ? `: ${esc(r.suggest.orgName || r.suggest.org)}` : ' (new)'}</span><input id="pqOrg" class="mono" maxlength="63" value="${esc(c ? c.org : r.suggest.org)}" required></label>` : ''}

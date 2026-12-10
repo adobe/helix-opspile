@@ -30,7 +30,8 @@ still answer.
 
 | Route | Purpose |
 | --- | --- |
-| `POST /slack/events`, `POST /slack/events/<name>` | Slack Events API request URL: of the first Slack app, and of the app of another Slack org named `<name>` in `SLACK_APPS` ([Slack orgs](#slack-orgs)), each verified with its own signing secret. Rejects requests without a valid signature (401). Answers `url_verification`; stores every event callback in pile 1 (without Slack's verification `token`) before acknowledging it, and answers 500 if that fails so Slack retries. |
+| `POST /slack/events`, `POST /slack/events/<name>` | Slack Events API request URL: of the first Slack app, and of the app of another Slack org named `<name>` in `SLACK_APPS` ([Slack orgs](#slack-orgs)), each verified with its own signing secret. Rejects requests without a valid signature (401). Answers `url_verification`; stores every event callback in pile 1 (without Slack's verification `token`) before acknowledging it, and answers 500 if that fails so Slack retries. A `link_shared` event (a message with a link to a thread of the inbox) is answered with `chat.unfurl` after that: the thread's card and a line under it, when whoever shared it may see it; the full card in a conversation whose every member is Adobe's, the brief one where Slack does not say who is in it (or it is too large to know), nothing in one with anyone outside Adobe, a guest who never wrote too (`src/unfurl.js`, see "Link previews" in docs/ARCHITECTURE.md). |
+| `GET /card/<token>.png` | A thread's link preview card (`src/card.js`): a 1200×630 PNG of its key facts, the customer's icon and (the full card only) the faces of who wrote in it, which Browser Run draws (`BROWSER_RUN_TOKEN`) and the data center keeps for as long as nothing on it changes. Public, outside Access: the token, signed with a key of `TOKEN_KEY`'s, names the thread and the level (`full` for Slack's unfurls in conversations of Adobe's people only, for 30 days; `brief` for Teams' previews and the Slack conversations whose members the app cannot know), and only the unfurls and the preview pages carry one. 404 for any other token, 503 where Browser Run drew nothing. |
 | `POST /teams/notify` | Microsoft Graph change-notification URL. Echoes `validationToken`. Drops notifications whose `clientState` is not `GRAPH_CLIENT_STATE`, stores the rest in pile 1, answers 202, then fetches and stores the message. Its log line has how long each step took (`steps`: `body`, `hash`, `r2`, `queue`) and in all (`ms`); a step over 1.5 s is logged while it runs (`slow`, with the notification's resource), since Graph cancels a notification it has had no answer to within seconds. |
 | `POST /teams/lifecycle` | Graph lifecycle-notification URL. Stores lifecycle notifications the same way, then renews (`reauthorizationRequired`) or recreates (`subscriptionRemoved`) the subscription. `missed` starts a catch-up of the last two hours. |
 | `GET /` | Redirects to `/inbox`. |
@@ -149,7 +150,7 @@ Nothing below is committed; set it on the Worker.
 | `DIAG_TOKEN` | secret | Random value required in `x-opspile-diag` for `/diag/*` |
 | `GRAPH_CLIENT_STATE` | secret | Random value our Graph subscriptions carry as `clientState`; notifications without it are dropped |
 | `SLACK_CLIENT_SECRET` | secret | Client secret of the opspile Slack app (people connecting their Slack account) |
-| `TOKEN_KEY` | secret | 32 random bytes (base64url): encrypts people's OAuth tokens, the agents' MCP server credentials (headers, OAuth grants and client secrets, and the FluffyJaws grant) and their computers' secrets, and signs OAuth state |
+| `TOKEN_KEY` | secret | 32 random bytes (base64url): encrypts people's OAuth tokens, the agents' MCP server credentials (headers, OAuth grants and client secrets, and the FluffyJaws grant) and their computers' secrets, and signs OAuth state and the link preview cards' tokens (`GET /card/…`) |
 | `ACCESS_ACCOUNT_ID`, `ACCESS_APP_ID`, `ACCESS_POLICY_ID` | var | Optional: the Cloudflare account, Access application and allow policy of `/inbox` and `/api`. With them, the policy's email list follows the ops teams (staff members only), after every membership change and on the cron |
 | `ACCESS_API_TOKEN` | secret | API token with *Access: Apps and Policies Write*, for that sync. Required when `ACCESS_APP_ID` is set. With *Access: Audit Logs Read* too, the COGS rollup counts the account's Access seats (`ACCESS_ACCOUNT_ID`; see "COGS") |
 | `SIGNIN_DOMAINS` | var | Optional, comma-separated mail domains (usually the staff domains): **no-team mode**. Anyone with an email there may sign in without being on an ops team, and has the personal view (see "Inbox and Access"). The sync above adds an email-domain include for each to the policy (and never takes one off: remove it in Access after unsetting this) |
@@ -191,7 +192,7 @@ Nothing below is committed; set it on the Worker.
 | `PORTAL` | service | Optional: the `PortalPlatform` entrypoint of the [customer portal](#customer-portal)'s Worker, on the same account; the deploy binds it when `PORTAL_WORKER` names the Worker (`helix-opspile-portal`). With it the inbox posts, edits, reacts, uploads files and opens channels in the portal, and shows the files and pictures the portal keeps; without it, portal threads have no reply box |
 | `MEMBERSHIP_SLACK_CHANNEL` | var | Optional: the Slack channel where membership requests are posted for the relay (its #general) |
 | `MEMBERSHIP_SLACK_BOT` | var | Optional: the relay's bot user id, which those posts mention |
-| `BROWSER_RUN_TOKEN` | secret | Account API token with *Browser Run Write* only, for the computers' browser (the `browser` image: `playwright-cli` over CDP to Browser Run, `src/agent/browser.js`). Required when `AGENT_MODEL` is set |
+| `BROWSER_RUN_TOKEN` | secret | Account API token with *Browser Run Write* only, for the computers' browser (the `browser` image: `playwright-cli` over CDP to Browser Run, `src/agent/browser.js`), and for drawing the link preview cards (its `/screenshot`, `src/card.js`; without it a Slack unfurl has no card, and `GET /card/…` answers 503). Required when `AGENT_MODEL` is set |
 | `BROWSER_RUN_ACCOUNT` | var | Optional: the account of that token, for the computers' browser; the deploy fills in `CLOUDFLARE_ACCOUNT_ID`. Without either, the `browser` image has no browser (its programs are answered 503) |
 | `FLUFFYJAWS_ISSUER` | var | Optional: FluffyJaws' Okta authorization server (its issuer, `https://<okta org>/oauth2/<server id>`), for the global `fluffyjaws` MCP server. Without it the server is not set up |
 | `FLUFFYJAWS_CLIENT_ID` | var | Optional: opspile's Okta client there, a native (public) OIDC app with authorization code, PKCE and refresh tokens, whose sign-in redirect URI is `<PUBLIC_ORIGIN>/api/kb/mcp/oauth/callback`; it asks for `openid profile email offline_access`. With it, a member of the admin team **connects** FluffyJaws in the editor, and the agents act as them there |
@@ -286,6 +287,18 @@ At the end of that view's unread list, once every page is loaded and no customer
 filter is narrowing it, the page names the teams that still have unread threads the view does
 not already show. Fewer members come first, and the admin team last. A team's name opens its
 inbox with unread still on, and without the type filter, so an alert in the count is on screen.
+
+**Teams' link previews.** Microsoft's link preview service (user agent `SkypeUriPreview`) calls
+from Teams' addresses, `52.112.0.0/14` and `52.122.0.0/15` (Microsoft 365's endpoints for Teams),
+with no sign-in. The application has a **Bypass** policy for exactly those ranges ("Teams link
+previews"), so the service reaches the Worker, which checks the address again (`TEAMS_PREVIEW_RANGES`
+in `src/card.js`) and, for a request without an Access sign-in, answers a page of the inbox with
+Open Graph tags only: a thread's brief card (the customer, the platform, the team, what it waits
+on, its kind and urgency, how many messages, when; no title, name or text), the inbox's name for
+any other page. The service says neither who shares the link nor where, so Teams gets no more.
+`/api` stays the Worker's to refuse, as for every request without a verified sign-in. Slack's link
+expander has no published addresses (it calls from AWS's, changing); Slack's previews come from
+the opspile app's unfurls instead ("Link previews" in docs/ARCHITECTURE.md).
 
 Access returns to the requested path after a Slack or Microsoft login, but without its query
 string; pages that need parameters across a sign-in carry them in the path (see the OAuth
@@ -667,7 +680,7 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
 - **`resolve`**: the agent marks its thread resolved (`resolve_thread`) once its issue or
   request is settled, or when someone asks it to in the sidebar, and takes that back. It counts
   as a staff ✅ on the first message, in the inbox only: nothing is posted or reacted in the
-  channel. A customer's next message opens the thread again, and so does the ✅ button, which
+  channel. A customer's next message opens the thread again, and so does the Resolve button, which
   says when only the agent resolved a thread.
 - **`label`**: the agent corrects Clef's kind, urgency and next actor of its thread
   (`label_thread`), in the inbox only. The kind holds until the agent changes it, the urgency
@@ -844,7 +857,9 @@ Slack app needs the user scopes `chat:write`, `reactions:write` and `files:write
 asked for only when someone first attaches a file to a reply) and the redirect URLs
 `<origin>/api/auth/slack/callback` and Access's callback (Sign in with Slack asks for
 `openid`, `email` and `profile` itself); the bot needs `team:read` for the workspace that links to
-Slack open in (`team.info`), `reactions:read` for the reaction
+Slack open in (`team.info`), `links:read` and `links:write` for the unfurls of links to
+threads (the bot event `link_shared`, and `PUBLIC_ORIGIN`'s host as its **App unfurl domain**;
+adding the domain asks the org's admins to install the app again), `reactions:read` for the reaction
 events, `emoji:read` for the workspace's custom emoji (`emoji.list`, so a custom `:name:` in a
 reply stays as typed and the inbox shows its image; without it Clef replaces no name on Slack
 that is not a standard one, since it may be a custom emoji, and the inbox shows them by name),

@@ -42,7 +42,7 @@
  */
 
 import {
-  checkMetric, FACTS, isDaily, isPast, metricValue, pastEstimates,
+  checkMetric, FACTS, isDaily, isPast, LEVELS, metricValue, pastEstimates,
 } from './experimentmetrics.js';
 
 /** |ρ| at or above which two metrics measure the same; and the "largely" of it. */
@@ -94,19 +94,19 @@ export const seOf = (c) => (c && Number.isFinite(c.lo) && Number.isFinite(c.hi) 
  */
 export const CANDIDATES = [
   {
-    id: 'cost_per_turn', label: 'Cost per turn', num: 'bedrock_usd', den: 'turns', format: 'usd', better: 'lower', description: 'Bedrock per turn the agents took: what a turn costs, whatever came of it.',
+    id: 'cost_per_turn', label: 'Cost per turn', num: 'bedrock_usd', den: 'turns', format: 'usd', better: 'lower', level: 'leading', description: 'Bedrock per turn the agents took: what a turn costs, whatever came of it.',
   },
   {
-    id: 'cost_per_thread', label: 'Cost per thread', num: 'bedrock_usd', den: 'threads', format: 'usd', better: 'lower', description: 'Bedrock per thread (or customer, or channel) of the arm: what a unit costs over the window.',
+    id: 'cost_per_thread', label: 'Cost per thread', num: 'bedrock_usd', den: 'threads', format: 'usd', better: 'lower', level: 'guardrail', description: 'Bedrock per thread (or customer, or channel) of the arm: what a unit costs over the window.',
   },
   {
-    id: 'turns_per_thread', label: 'Turns per thread', num: 'turns', den: 'threads', format: 'number', better: 'lower', description: 'Turns the agents took per unit of the arm.',
+    id: 'turns_per_thread', label: 'Turns per thread', num: 'turns', den: 'threads', format: 'number', better: 'lower', level: 'leading', description: 'Turns the agents took per unit of the arm.',
   },
   {
-    id: 'replies_per_thread', label: 'Replies per thread', num: 'replies', den: 'threads', format: 'number', better: 'higher', description: 'Replies (accepted drafts and agent posts) per unit of the arm.',
+    id: 'replies_per_thread', label: 'Replies per thread', num: 'replies', den: 'threads', format: 'number', better: 'higher', level: 'value', description: 'Replies (accepted drafts and agent posts) per unit of the arm.',
   },
   {
-    id: 'calls_per_turn', label: 'Tool calls per turn', num: 'tool_calls', den: 'turns', format: 'number', better: 'lower', description: 'Tool calls per turn the agents took.',
+    id: 'calls_per_turn', label: 'Tool calls per turn', num: 'tool_calls', den: 'turns', format: 'number', better: 'lower', level: 'leading', description: 'Tool calls per turn the agents took.',
   },
 ];
 
@@ -345,8 +345,11 @@ export function reviewMetrics({
     });
   }));
   // Which of a pair to keep: the one the plans lean on, then the more sensitive, then the older.
-  const weight = (id) => [byId[id].candidate ? 0 : 1, uses[id].primary, uses[id].named,
-    -(mde[id].median ?? Infinity)];
+  // Of two that measure the same: the catalog's, then the one nearer the outcome (LEVELS), then
+  // the one the plans lean on, then the more sensitive.
+  const nearer = (id) => -Math.max(0, LEVELS.indexOf(byId[id].level || 'leading'));
+  const weight = (id) => [byId[id].candidate ? 0 : 1, nearer(id), uses[id].primary,
+    uses[id].named, -(mde[id].median ?? Infinity)];
   const before = (a, b) => {
     const [x, y] = [weight(a.id), weight(b.id)];
     for (let k = 0; k < x.length; k += 1) {
@@ -430,6 +433,7 @@ export function reviewMetrics({
     }
     out[m.id] = {
       status,
+      level: m.level || 'leading',
       keep,
       via: via ? via.id : null,
       with: close,

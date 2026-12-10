@@ -228,9 +228,9 @@ deletes the follow, in the same request; the Undo of either puts back both.
 `src/resolve.js` works it out from the staff ✅ on the root, the thread agent's resolution (an
 `agent_labels` row, which counts as a ✅ from its `at`), the latest customer message and
 `labeled_through`. A reopened thread stays open until Clef has read that message. `isResolved` is the
-rule for everyone but the page, which has its own copy. The ✅ button's undo deletes the agent's
-row as well as the person's ✅, so a thread only the agent resolved can be opened again by anyone
-on the team.
+rule for everyone but the page, which has its own copy. The Resolve button's undo deletes the
+agent's row as well as the person's ✅, so a thread only the agent resolved can be opened again by
+anyone on the team.
 
 **The agent's labels.** none → set → no longer held (`agent_labels`, `src/agentlabels.js`): one
 row per platform thread and question, replaced by the agent's next answer, never stored as

@@ -15,7 +15,8 @@
  *   share of the busiest) and a sparkline.
  * - the technologies: Tabs (quiet, compact) over a list per layer of a stack; a followed one a
  *   Badge in the accent color.
- * - the knowledge base: a grid of Cards, one per type of entry, with its count and its entries.
+ * - the knowledge base: a column per type of entry, as many across as fit, its count over a rule
+ *   and its entries, as the technologies' layers.
  * - a vendor's cases and a team's vendors: ListViews of rows, who has a thread's next move a Badge.
  */
 
@@ -96,11 +97,12 @@
 .ov .tv-legend span { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75); }
 .ov .tv-legend span::before { content: ""; width: var(--spectrum-spacing-200); height: var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-small-size-medium); }
 
-/* A customer's top (ui/customer.js): its numbers on a card, three across (its answers and Adobe's
-   people two across, under them), over the chart of its weeks with the focus it is broken down
-   by above it; two across where its page is narrow. */
+/* A customer's top (ui/customer.js): its numbers, three across (its answers and Adobe's people two
+   across, under them), as a team's are, on the page and not on a card of their own, over the
+   chart of its weeks with the focus it is broken down by above it; two across where its page is
+   narrow. */
 .ov .cv-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spectrum-spacing-600); }
-.ov .cv-hero .tv-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--spectrum-spacing-500); padding: var(--spectrum-spacing-400); }
+.ov .cv-hero .tv-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--spectrum-spacing-500); }
 .ov .cv-hero .tv-stat { grid-column: span 2; }
 .ov .cv-hero .tv-stat.w3 { grid-column: span 3; }
 .ov .cv-hero .tv-stat.w4 { grid-column: span 4; }
@@ -203,8 +205,9 @@
   box-sizing: border-box; padding: var(--spectrum-border-width-200); background: var(--spectrum-white); border-radius: var(--spectrum-corner-radius-75); }
 .ov .tv-layer .tv-name > .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* The knowledge base, under the technologies: a tile per type of entry, as many across as fit. */
-.ov .tv-kb { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18em), 1fr)); gap: var(--spectrum-spacing-300); }
+/* The knowledge base, under the technologies: a column per type of entry, as many across as fit,
+   apart by space alone, as the layers' are. */
+.ov .tv-kb { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18em), 1fr)); gap: var(--spectrum-spacing-500) var(--spectrum-spacing-600); }
 .ov .tv-kbtype { display: flex; flex-direction: column; gap: var(--spectrum-spacing-100); min-width: 0; }
 .ov .tv-kbtype h3 { display: flex; align-items: baseline; gap: var(--spectrum-spacing-100); margin: 0; }
 .ov .tv-kbtype ul { display: flex; flex-direction: column; gap: var(--spectrum-spacing-75); margin: 0; padding: 0; list-style: none; }
@@ -254,7 +257,6 @@
 /* Faces apart by a ring of what is behind them; a partner's in fuchsia, as the chart has them,
    and on its line. */
 .spectrum .ov .tv-pile .ps-av { box-shadow: 0 0 0 var(--spectrum-border-width-200) var(--pile-bg, var(--content)); }
-.spectrum .ov .cv-hero { --pile-bg: var(--card); }
 .spectrum .ov .tv-pile .ps-av.partner { box-shadow: 0 0 0 var(--spectrum-border-width-200) var(--pile-bg, var(--content)), 0 0 0 calc(2 * var(--spectrum-border-width-200)) var(--spectrum-fuchsia-visual-color); }
 .spectrum .ov .tv-partner-k::before { content: ""; display: inline-block; width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); margin-inline-end: var(--spectrum-spacing-75); border-radius: 50%; background: var(--spectrum-fuchsia-visual-color); }
 .spectrum .ov .tv-pmore { color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-200); border-radius: var(--s2-pill); box-shadow: 0 0 0 var(--spectrum-border-width-200) var(--pile-bg, var(--content)); font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-bold-font-weight); }
@@ -324,9 +326,6 @@
 .spectrum .ov .tv-tip { padding: var(--spectrum-spacing-100) var(--spectrum-spacing-200); background: var(--spectrum-neutral-background-color-default); color: var(--spectrum-gray-25);
   border-radius: var(--s2-radius); font-size: var(--spectrum-font-size-75); box-shadow: var(--s2-elevated); }
 .spectrum .ov .tv-tip b { font-weight: var(--spectrum-bold-font-weight); }
-
-/* A customer's numbers: one card on layer 2, a row each, divided. */
-.spectrum .ov .cv-hero .tv-stats { background: var(--card); border-radius: var(--spectrum-corner-radius-large-default); box-shadow: var(--content-shadow); }
 
 /* The stacked bars: each part its color (`data-series`), the week and the part under the pointer
    lit, the others subdued; the legend's part under the pointer bold. Who said it has a color per
@@ -429,9 +428,8 @@
 .spectrum .ov .tag.tv-us { flex: none; color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-negative-subtle-background-color-default); border-color: transparent; }
 .spectrum .ov .ps-spark.status polyline { stroke: var(--spectrum-purple-visual-color); }
 
-/* The knowledge base's tiles, on layer 2. */
-.spectrum .ov .tv-kbtype { padding: var(--spectrum-spacing-300); background: var(--card); border-radius: var(--spectrum-corner-radius-large-default); box-shadow: var(--content-shadow); }
-.spectrum .ov .tv-kbtype h3 { color: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-regular-font-weight); }
+/* The knowledge base's columns: the count over a rule, as a layer's name is. */
+.spectrum .ov .tv-kbtype h3 { padding-bottom: var(--spectrum-spacing-75); border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200); color: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-regular-font-weight); }
 .spectrum .ov .tv-kbtype h3 b { color: var(--spectrum-heading-color); font-size: var(--spectrum-font-size-500); font-weight: var(--spectrum-extra-bold-font-weight); }
 .spectrum .ov .tv-kbtype li { font-size: var(--spectrum-font-size-75); }
 .spectrum .ov .tv-kbtype a { color: var(--link); text-decoration: none; }
