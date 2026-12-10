@@ -43,9 +43,22 @@ export const IDLE_PROMPT = 'Nothing has been posted in the thread for a day. Loo
   + ' tools can, or ask them with ask_teammate; otherwise change nothing.';
 
 /**
+ * The version of a message a verdict is of: its latest edit's time, or null as it was posted. A
+ * verdict kept without `edited` is of the message as posted.
+ */
+const versionOf = (m) => m.editedAt || null;
+
+/**
+ * Whether verdict `v` stands for message `m` as it is now: one of this version, or one a person
+ * let the agent read (`released`), which stands for the message's later edits too.
+ */
+const standsFor = (v, m) => Boolean(v) && v.p !== null && v.p !== undefined
+  && (Boolean(v.released) || (v.edited || null) === versionOf(m));
+
+/**
  * Clef verdicts for the untrusted ones among `messages`, by message id. A verdict is kept, so a
- * message is checked once. A check that failed is not a verdict: the message is withheld for
- * now, and asked about again the next time it is read.
+ * version of a message is checked once: an edit is checked again. A check that failed is not a
+ * verdict: the message is withheld for now, and asked about again the next time it is read.
  */
 export async function verdictsOf(agent, messages) {
   const out = new Map();
@@ -56,17 +69,18 @@ export async function verdictsOf(agent, messages) {
     const stored = await agent.ctx.storage.get(batch.map((m) => `verdict:${m.id}`));
     for (const m of batch) {
       let v = stored.get(`verdict:${m.id}`);
-      // Kept before this was so: not a verdict either.
-      if (!v || v.p === null) {
+      // Kept before this was so, or of a version before an edit: not this one's verdict.
+      if (!standsFor(v, m)) {
         // eslint-disable-next-line no-await-in-loop
         v = await screen(agent.env, m);
-        // Another read checked it meanwhile, and someone may have let the agent read it since
-        // (src/agent/withheld.js `release`): theirs stands.
+        // Another read checked this version meanwhile, and someone may have let the agent read
+        // it since (src/agent/withheld.js `release`): theirs stands.
         // eslint-disable-next-line no-await-in-loop
         const since = await agent.ctx.storage.get(`verdict:${m.id}`);
-        if (since && since.p !== null && since.p !== undefined) {
+        if (standsFor(since, m)) {
           v = since;
         } else if (v.p !== null) {
+          v = versionOf(m) ? { ...v, edited: versionOf(m) } : v;
           // eslint-disable-next-line no-await-in-loop
           await agent.ctx.storage.put(`verdict:${m.id}`, v);
         }
@@ -127,6 +141,18 @@ export function idle(agent, payload) {
   return orLater(agent, 'idle', payload, () => wrapUp(agent, payload));
 }
 
+/** The versions of the edited ones among `messages`, by id: what `edits` keeps. */
+const editsOf = (messages) => Object.fromEntries(messages.filter((m) => m.editedAt)
+  .map((m) => [String(m.id), m.editedAt]));
+
+/**
+ * Whether a person edited message `m` since the agent was told it (`told`, its `edits`). A bot's
+ * edits are not told: a status line or a placeholder is edited again and again (ask_bot reads a
+ * bot's answer the agent waits for).
+ */
+const editedSince = (m, told) => Boolean(m.editedAt) && Boolean(m.author)
+  && m.author.kind === 'person' && m.editedAt > (told[String(m.id)] || '');
+
 /**
  * How new messages join what the agent is doing: steered into a run, as the latest input of its
  * turn, except while a sidebar message is pending (src/agent/sidebar.js). Steered into its turn,
@@ -160,15 +186,25 @@ async function tell(agent, { retry }) {
     agent.forgetTarget();
   }
   const mark = await storage.get('mark');
-  const unseen = (entry ? entry.messages : []).filter((m) => !mark || markOf(m) > mark);
+  const all = entry ? entry.messages : [];
+  const unseen = all.filter((m) => !mark || markOf(m) > mark);
   // Its own posts (post_message) come back as messages; it is not told about them.
   const own = new Set((await storage.get('posted')) || []);
   const fresh = unseen.filter((m) => !own.has(String(m.id)));
-  if (!unseen.length) {
+  // The version it was told of each message it was told, edited by then (`edits`). An agent
+  // told before this was kept takes what its messages say now as what it was told, once.
+  const kept = await storage.get('edits');
+  const told = kept || (mark ? editsOf(all.filter((m) => markOf(m) <= mark)) : {});
+  if (!kept && mark) {
+    await storage.put('edits', told);
+  }
+  const edited = mark ? all.filter((m) => markOf(m) <= mark && editedSince(m, told)
+    && !own.has(String(m.id))) : [];
+  if (!unseen.length && !edited.length) {
     return { result: 'unchanged' };
   }
-  const last = markOf(unseen[unseen.length - 1]);
-  if (!fresh.length) {
+  const last = unseen.length ? markOf(unseen[unseen.length - 1]) : mark;
+  if (!fresh.length && !edited.length) {
     // The wrap-up counts from the latest message, its own too, and looks for this mark. Armed
     // first: a retry finds nothing unseen once the mark has moved, and would not arm it again.
     await armIdle(agent, last);
@@ -176,11 +212,17 @@ async function tell(agent, { retry }) {
     return { result: 'unchanged', own: unseen.length };
   }
   // In a quiet channel of the quiet experiment's arm (src/quiet.js), the messages wait, unseen,
-  // until someone who uses the inbox posts there and wakes the agent.
+  // until someone who uses the inbox posts there and wakes the agent. So do the edits.
   if (!await awake(agent, t, mark ? 'messages' : 'assigned')) {
-    return { result: 'skip', reason: 'quiet channel', messages: fresh.length };
+    return {
+      result: 'skip',
+      reason: 'quiet channel',
+      messages: fresh.length,
+      ...(edited.length ? { edited: edited.length } : {}),
+    };
   }
-  const verdicts = await agent.verdicts(fresh);
+  // An edit is checked again, as a new message is: a verdict is of one version (`verdictsOf`).
+  const verdicts = await agent.verdicts([...fresh, ...edited]);
   // Before the mark moves past them: the queue asks again, a while later. With Clef's reason,
   // so that a rate limit backs off as the queue's rate limits do.
   const failed = [...verdicts.values()].find((v) => v.p === null);
@@ -191,7 +233,7 @@ async function tell(agent, { retry }) {
     mentionedOutside(
       env,
       entry,
-      fresh.filter((m) => !(verdicts.get(m.id) && verdicts.get(m.id).flagged)),
+      [...fresh, ...edited].filter((m) => !(verdicts.get(m.id) && verdicts.get(m.id).flagged)),
     ).catch((e) => {
       console.log(JSON.stringify({ route: 'agent', members: 'failed', error: e.message }));
       return null;
@@ -205,21 +247,33 @@ async function tell(agent, { retry }) {
     playbookPick(agent, t, entry, verdicts),
   ]);
   const input = deliveryText(entry, fresh, verdicts, {
-    first: !mark, outside, related, playbooks: playbooks.text,
+    first: !mark, outside, related, playbooks: playbooks.text, edited,
   });
   await agent.syncTools();
   await agent.syncMcp();
   await agent.syncUploads(entry);
+  // The harness takes an operation id once: one told again after a failure (the mark or the
+  // edits not kept) is the same one, and one with an edit more is not.
+  const versions = edited.map((m) => `${m.id}@${m.editedAt}`).join(',');
   const receipt = await agent.harness.submit(input, {
-    operationId: `messages:${last}`,
+    operationId: [
+      ...(fresh.length ? [`messages:${last}`] : []), ...(edited.length ? [`edits:${versions}`] : []),
+    ].join(';'),
     whenBusy: await whenBusy(agent),
   });
   await playbooks.keep();
-  await armIdle(agent, last);
-  await storage.put('mark', last);
+  if (unseen.length) {
+    await armIdle(agent, last);
+  }
+  // One write: the mark and the versions it was told move together.
+  await storage.put({ mark: last, edits: { ...told, ...editsOf([...fresh, ...edited]) } });
   const flagged = [...verdicts.values()].filter((v) => v.flagged).length;
   return {
-    result: 'delivered', messages: fresh.length, flagged, accepted: receipt.accepted,
+    result: 'delivered',
+    messages: fresh.length,
+    ...(edited.length ? { edited: edited.length } : {}),
+    flagged,
+    accepted: receipt.accepted,
   };
 }
 

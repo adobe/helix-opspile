@@ -27,6 +27,10 @@
      Deliver  harness.submit and the mark: the messages Read had are told. One that throws is
               delivered again by the queue (MaxFail in all)
 
+   A person's edit of a message the agent was told is one more message here: it pokes the agent,
+   Read finds it (`edits`, EditDelivery.tla), and it waits in a quiet channel, or is told, as a
+   message is.
+
    Promise: once no job is queued or running, an agent whose thread has messages it was not told
    is in a quiet channel, and has its row, so that the next post wakes it.
 
@@ -41,7 +45,7 @@
      src/quiet.js noteInboxPost 6094c67f
      src/quiet.js stateOf 7cbcc1dd
      src/quiet.js awake 173a5766
-     src/agent/delivery.js tell be3ffdc5
+     src/agent/delivery.js tell bc101c93
      src/normalizer.js processKey 7b33a3ec
 *)
 EXTENDS Naturals, FiniteSets

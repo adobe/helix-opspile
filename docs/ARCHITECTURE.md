@@ -3964,7 +3964,13 @@ the card says so, and compares those for the window only.
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
 a root folded into a group pokes the group's agent, not one of its own); it reads the
-messages after its watermark from pile 2 and gets them as one input, the whole thread on first contact. A new message
+messages after its watermark from pile 2 and gets them as one input, the whole thread on first contact. A person's
+edit of a message it was told pokes it too, and it gets the message as it is now, after the new
+ones ("A message you were told was edited since"): `edits` in its storage keeps the version
+(`editedAt`) it was told of each, kept with the watermark in one write, and the operation id names
+the versions, so an edit is told once and one more edit is told again
+([EditDelivery.tla](models/EditDelivery.tla)). Bots' edits are not told (a status line, a
+placeholder: `ask_bot` waits for a bot's answer). A new message
 during a run joins that run. A day after the latest message, its own posts included, a schedule
 wakes it once more to wrap up: file what was learned, or put a follow-up in the draft (but in the
 wrap-up experiment's `none` arm, "The wrap-up", below). It is also
@@ -4182,7 +4188,9 @@ It covers the transcript since the agent's last reset; long text is clipped.
 (customers, partners, bots), Clef answers one yes/no question: does it try to instruct or
 reconfigure an AI that reads it? A message at or above p = 0.5, or one the check could not
 answer, is withheld: the agent only learns that it exists. Verdicts are kept per message in
-the agent's storage, so each message is checked once. A check that could not answer is not a
+the agent's storage, with the version they are of (`edited`), so each version of a message is
+checked once: an edit is checked again, wherever the agent reads it. A message a person let it
+read stays readable when it is edited. A check that could not answer is not a
 verdict: the queue tries the delivery again a few times before the agent is told the message is
 withheld, and reading the thread asks again. Text the agent does see is fenced and labelled as
 written by people outside its control.
