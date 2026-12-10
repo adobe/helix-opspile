@@ -45,6 +45,8 @@
  * For scripts/perf-ui.mjs, `POST /__dev/simulate?thread=<key>` posts a message into a thread
  * (a random one without `thread`) and sends the live update, as the simulation does; with
  * `&mention=1` the message mentions Dana, who gets a notification (once the browser allows it).
+ * `GET /__dev/card?case=<name>[&level=brief]` is a thread's link preview card, the page Browser
+ * Run takes the picture of (src/card.js; its cases are `cardCases` of dev-ui-fixtures.mjs).
  * `GET /__dev/notify` has a button for each way the inbox notifies (the page's own, the service
  * worker's, a mention in the inbox) and opens the inbox's notification troubleshooter.
  * `POST /__dev/rethread?into=<key>&after=<ms>` starts a thread in the channel of `into` and
@@ -141,9 +143,12 @@ import { trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
-  AGENT, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture, OTHER_SLACK_TENANT,
-  COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
+  AGENT, cardCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
+  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
+import {
+  briefOf, cardCss, cardDocument, cardImages,
+} from '../src/card.js';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
 import { followable, followsOfTeams } from '../src/follows.js';
@@ -4019,6 +4024,28 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/__dev/notify') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
       res.end(await readFile(join(dirname(fileURLToPath(import.meta.url)), 'dev-notify.html')));
+      return;
+    }
+    // A thread's link preview card (src/card.js), the page Browser Run takes its picture of:
+    // `?case=` one of `cardCases` (dev-ui-fixtures.mjs), `&level=brief` Teams' brief card. At
+    // 600 by 315 CSS pixels, twice over, it is the picture Slack and Teams show.
+    if (url.pathname === '/__dev/card') {
+      const cases = cardCases();
+      const name = url.searchParams.get('case') || 'incident';
+      const level = url.searchParams.get('level') === 'brief' ? 'brief' : 'full';
+      if (!cases[name]) {
+        res.writeHead(404, { 'content-type': 'text/plain' }).end(`no card case ${name}: ${Object.keys(cases).join(', ')}\n`);
+        return;
+      }
+      const css = cardCss(
+        await readFile(join(uiDir, 'spectrum-fonts.css'), 'utf8'),
+        await readFile(join(uiDir, 'spectrum-card.css'), 'utf8'),
+      );
+      const f = level === 'brief' ? briefOf(cases[name]) : cases[name];
+      // Its pictures fetched as the Worker does, so the page is the one Browser Run is given.
+      const images = await cardImages(f, level, { cache: null });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+      res.end(cardDocument(f, level, css, images));
       return;
     }
     // The FMC gallery: the guidelines' figures and the stacks, as the inbox draws them.

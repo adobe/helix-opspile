@@ -740,7 +740,8 @@ function scorecardCard(x) {
       ? `${esc(GUARD[m.guard])}<div class="sub">at most ${Math.round((m.margin || 0) * 100)}% worse</div>`
       : esc(VERDICT[m.verdict]);
     const past = m.past ? `<tr class="past-row"><td></td><td colspan="6"><span class="sub">Before the window</span> ${changeText(m.past.before)} <span class="sub">· in it, per unit</span> ${changeText(m.past.within)} <span class="sub">· adjusted for each unit's past</span> ${changeText(m.past.adjusted)}${m.past.adjusted?.reduction ? ` <span class="sub">(the variance ${Math.round(m.past.adjusted.reduction * 100)}% less)</span>` : ''} <span class="sub">· counts</span> ${changeText(m.counts)}</td></tr>` : '';
-    return `<tr><td>${esc(m.label)}<div class="badges">${badge(role[m.role])}${m.exploratory ? ` ${badge('Exploratory', 'warn')}` : ''}</div></td>
+    const final = m.final ? ` ${badge(`Final ${md(m.final)}`, 'warn')}` : '';
+    return `<tr><td>${esc(m.label)}<div class="badges">${badge(role[m.role])} ${levelBadge(m)}${m.exploratory ? ` ${badge('Exploratory', 'warn')}` : ''}${final}</div></td>
       <td class="n">${val(x.baseline)}</td><td class="n">${val(other)}</td>
       <td class="plot">${forest(m.judged, m.exploratory ? 'unclear' : toneOf(m), reach)}</td>
       <td class="n">${changeText(m.judged)}<div class="sub">${esc(judgedBy(m))}</div></td>
@@ -860,6 +861,19 @@ function experimentView() {
 
 // ---- the metrics ----------------------------------------------------------------------------
 
+/**
+ * The levels of the hierarchy (src/experimentmetrics.js LEVELS), as the page names them, and what
+ * each is for.
+ */
+const LEVEL = {
+  outcome: ['Outcome', 'What became of the threads: decide by it where the experiment is large enough'],
+  value: ['Agent value', 'What the agent\'s work came to: close to the outcome, and noisier'],
+  leading: ['Leading', 'What moves first and often: it checks the mechanism, and decides nothing'],
+  guardrail: ['Guardrail', 'Clear-cut: it vetoes, whatever the primary metric says'],
+};
+const levelOf = (m) => (LEVEL[m?.level] ? m.level : 'leading');
+const levelBadge = (m) => `<span class="badge lv-${levelOf(m)}" title="${esc(LEVEL[levelOf(m)][1])}">${esc(LEVEL[levelOf(m)][0])}</span>`;
+
 /** What the review says of a metric (src/metricreview.js), as a badge. */
 const REVIEW = {
   useful: ['Useful', 'good'],
@@ -950,7 +964,8 @@ function dropCard(d, label, defs) {
     } else if (v.status === 'redundant') {
       why = `measures what ${esc(label(v.via))} does${through}: what an experiment estimates of the two moves together, ρ ${rhoText(via.rho)} (at least ${rhoText(via.least)}), over ${esc(sourceText(via))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${finds(k.mde.median, defs[v.keep]?.better)} where this finds ${finds(v.mde.median, defs[id]?.better)}` : ''}.`;
     } else if (v.status === 'noisy') {
-      const lean = v.uses.primary ? ` It is the primary metric of ${num(v.uses.primary)} plan${v.uses.primary === 1 ? '' : 's'}: their windows are too short for what they mean to find, or their units too few.` : ' Count it over more, or keep it as context only.';
+      const outcome = v.level === 'outcome' ? ' Outcomes are noisy: keep it, read it as context where the experiment is too small, and judge such experiments by the agent\'s value.' : '';
+      const lean = outcome || (v.uses.primary ? ` It is the primary metric of ${num(v.uses.primary)} plan${v.uses.primary === 1 ? '' : 's'}: their windows are too short for what they mean to find, or their units too few.` : ' Count it over more, or keep it as context only.');
       const instead = insteadOf(d, id);
       why = `finds no change smaller than ${finds(v.mde.median, defs[id]?.better)} in the median experiment by its window's end (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than the plans naming it mean to find.${lean}${instead ? ` ${esc(instead.label)} would find ${finds(instead.mde.median, instead.better)}, below.` : ''}`;
     } else {
@@ -960,7 +975,7 @@ function dropCard(d, label, defs) {
     let button = state.confirm === `retire:${id}`
       ? `<button type="button" class="danger" data-retire="${esc(id)}">Retire ${esc(label(id))}</button> <button type="button" data-ask="">Cancel</button>`
       : `<button type="button" class="link" data-ask="retire:${esc(id)}">Retire</button>`;
-    if (v.status === 'noisy' && v.uses.primary) button = '';
+    if (v.status === 'noisy' && (v.uses.primary || v.level === 'outcome')) button = '';
     return `<li class="drop"><div>${badge(REVIEW[v.status][0], REVIEW[v.status][1])} <b>${esc(label(id))}</b> ${why} <span class="sub">${esc(plans(v.uses))}.</span></div><div class="act">${button}</div></li>`;
   }).join('');
   return `<div class="card"><h2>What to drop <span class="sub">a metric that says what another does, or nothing, only lengthens the scorecards</span></h2>
@@ -999,8 +1014,10 @@ function metricsView(d) {
   const review = d.review || {};
   const ORDER = ['duplicate', 'redundant', 'noisy', 'unused', 'unknown', 'useful'];
   const rank = (m) => ORDER.indexOf(review[m.id]?.status ?? 'useful');
+  const order = Object.keys(LEVEL);
   const live = d.metrics.filter((m) => !m.retired)
-    .sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+    .sort((a, b) => order.indexOf(levelOf(a)) - order.indexOf(levelOf(b)) || rank(a) - rank(b)
+      || a.label.localeCompare(b.label));
   const retired = d.metrics.filter((m) => m.retired);
   const row = (m) => {
     const v = review[m.id];
@@ -1016,6 +1033,11 @@ function metricsView(d) {
     <td class="n">v${num(m.version)}<div class="sub">${esc(md(m.at))}${m.by ? ` ${esc(m.by)}` : ''}</div></td>
     <td class="n">${m.retired ? `<button type="button" class="link" data-restore="${esc(m.id)}">Restore</button>` : `<button type="button" class="link" data-edit-metric="${esc(m.id)}">Edit</button>`}</td></tr>`;
   };
+  // The catalog by level, a heading row each: from the outcomes down.
+  const grouped = order.map((lv) => {
+    const of = live.filter((m) => levelOf(m) === lv);
+    return of.length ? `<tr class="stratum"><th colspan="8" title="${esc(LEVEL[lv][1])}">${esc(LEVEL[lv][0])} <span class="sub">${esc(LEVEL[lv][1])}</span></th></tr>${of.map(row).join('')}` : '';
+  }).join('');
   const head = '<thead><tr><th>Metric</th><th>Useful?</th><th class="n" title="The smallest change it could find in the median experiment by the end of its window (and so far): 80% power, 95% both sided, a fall where lower is better">Finds</th><th class="n" title="Plans naming it as their primary metric, and at all">Plans</th><th>Ratio</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead>';
   return `${state.edit?.kind === 'metric' ? metricForm(d) : ''}
     ${state.formError && state.edit?.kind !== 'metric' ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
@@ -1023,8 +1045,8 @@ function metricsView(d) {
     ${d.review ? dropCard(d, label, defs) : ''}
     ${d.candidates?.length ? candidatesCard(d, label) : ''}
     <div class="card"><h2 class="split"><span>Metrics <span class="sub">what the plans judge by, each a ratio of what the code counts</span></span><button type="button" class="link" data-edit-metric="">New metric</button></h2>
-    <div class="scroll"><table class="score">${head}<tbody>${live.map(row).join('')}</tbody></table></div>
-    <p class="hint">A save is a new version; a plan keeps the definitions it was saved with, so a change here does not change what a plan said. A share (proportion) counts a part of its denominator.</p></div>
+    <div class="scroll"><table class="score levels">${head}<tbody>${grouped}</tbody></table></div>
+    <p class="hint">A plan's primary metric is the highest of these the experiment is large enough for, its finds against the effect it means to find: an outcome where it can, else the agent's value. Its leading metrics check how it got there, and its guardrails veto. A save is a new version; a plan keeps the definitions it was saved with, so a change here does not change what a plan said. A share (proportion) counts a part of its denominator.</p></div>
     ${d.review ? matrixCard(d, label) : ''}
     ${retired.length ? `<div class="card"><h2>Retired <span class="sub">kept for the plans that name them, offered to no new one</span></h2><div class="scroll"><table class="score">${head}<tbody>${retired.map(row).join('')}</tbody></table></div></div>` : ''}
     <div class="card"><h2>What the code counts <span class="sub">per arm</span></h2><div class="scroll"><table><tbody>${d.facts.map((f) => `<tr><td>${esc(f.label)}<div class="sub">${esc(f.id)}</div></td><td>${esc({ count: 'a count', usd: 'dollars', tokens: 'tokens', units: 'the arm\'s units' }[f.kind] || f.kind)}</td><td class="sub">${f.daily ? 'by day' : ''}</td><td class="sub">${f.past ? 'per unit, before and in the window' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
@@ -1041,6 +1063,7 @@ const definitionOf = (m, retired) => ({
   better: m.better,
   format: m.format,
   scale: m.scale,
+  level: m.level,
   retired,
 });
 
@@ -1076,7 +1099,10 @@ function planForm(x) {
     <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label></div>
     ${window}
     <div class="row"><label class="fld grow"><span>Hypothesis</span><textarea name="hypothesis" rows="2" maxlength="2000">${esc(p.hypothesis || '')}</textarea></label></div>
-    <div class="row"><label class="fld"><span>Primary metric</span><select name="primary" required>${opt('', '–', !p.primary)}${metrics.map((m) => opt(m.id, m.label, m.id === p.primary)).join('')}</select></label>
+    <div class="row"><label class="fld"><span>Primary metric</span><select name="primary" required>${opt('', '–', !p.primary)}${Object.entries(LEVEL).map(([lv, [name]]) => {
+  const of = metrics.filter((m) => levelOf(m) === lv);
+  return of.length ? `<optgroup label="${esc(name)}">${of.map((m) => opt(m.id, m.label, m.id === p.primary)).join('')}</optgroup>` : '';
+}).join('')}</select></label>
       <label class="fld"><span>Smallest effect worth finding (%)</span><input type="number" name="mde" min="1" max="500" step="1" value="${p.mde ? Math.round(p.mde * 100) : ''}"></label></div>
     <fieldset class="checks"><legend>Secondary metrics</legend>${metrics.map((m) => `<label class="check"><input type="checkbox" name="secondary" value="${esc(m.id)}"${(p.secondary || []).includes(m.id) ? ' checked' : ''}> ${esc(m.label)}</label>`).join('')}</fieldset>
     <div class="row">${guards.map((g, i) => `<label class="fld"><span>Guardrail ${i + 1}</span><select name="guard${i}">${opt('', '–', !g.metric)}${metrics.map((m) => opt(m.id, m.label, m.id === g.metric)).join('')}</select></label><label class="fld"><span>May get worse by (%)</span><input type="number" name="margin${i}" min="0" max="1000" step="1" value="${g.margin === '' ? '' : Math.round(g.margin * 100)}"></label>`).join('')}</div>
@@ -1130,6 +1156,7 @@ function metricForm(d) {
       <label class="fld"><span>Times</span><input type="number" name="scale" min="0" step="any" value="${esc(m.scale ?? 1)}"></label></div>
     <div class="row"><label class="fld"><span>Type</span><select name="type">${opt('ratio', 'a ratio', m.type !== 'proportion')}${opt('proportion', 'a share of it', m.type === 'proportion')}</select></label>
       <label class="fld"><span>Better</span><select name="better">${opt('lower', 'lower', m.better !== 'higher')}${opt('higher', 'higher', m.better === 'higher')}</select></label>
+      <label class="fld"><span>Level</span><select name="level">${Object.entries(LEVEL).map(([v, [name]]) => opt(v, name, levelOf(m) === v)).join('')}</select></label>
       <label class="fld"><span>Shown as</span><select name="format">${['usd', 'pct', 'number'].map((v) => opt(v, { usd: 'dollars', pct: 'a percentage', number: 'a number' }[v], (m.format || 'number') === v)).join('')}</select></label></div>
     <div class="row"><label class="fld grow"><span>What it is</span><textarea name="description" rows="2" maxlength="500">${esc(m.description || '')}</textarea></label></div>
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
@@ -1277,7 +1304,7 @@ function wire() {
       const f = new FormData(form);
       const old = state.data.metrics.find((m) => m.id === f.get('id'));
       save('PUT', 'metrics', {
-        metric: Object.fromEntries(['id', 'label', 'num', 'den', 'type', 'better', 'format', 'scale', 'description'].map((k) => [k, f.get(k)])),
+        metric: Object.fromEntries(['id', 'label', 'num', 'den', 'type', 'better', 'format', 'scale', 'description', 'level'].map((k) => [k, f.get(k)])),
         version: old && state.edit?.id ? old.version : 0,
       });
     } else if (form.getAttribute('id') === 'eventForm') {

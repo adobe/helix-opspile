@@ -3559,6 +3559,68 @@ installed app captures the inbox's links (`handle_links`, `launch_handler` focus
 `src/pwa.js`): the window that is open takes the address (`Launch` in `ui/app.js`) and opens the
 thread there, at the message, as a notification's click does; the other pages load it.
 
+### Link previews
+
+A link to a thread of the inbox, shared in Slack or Teams, shows a card of its key facts: a
+1200 by 630 PNG (`src/card.js`), which Browser Run draws from a page of its own
+(`cardDocument`, styled by `ui/spectrum-card.css`; `npm run ui:dev` shows it at
+`/__dev/card?case=<name>[&level=brief]`) and `GET /card/<token>.png` serves without a sign-in.
+The token names the thread, the card's level and when it was made, signed with a key derived
+from `TOKEN_KEY`; the card says what the thread is now, to whoever has its address, so a full
+card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then answers 404, the brief one's for
+as long as the thread is there. Slack keeps its own copy of an unfurl's picture. The data center keeps each picture by the hash of its page, so a
+card is drawn once for as long as nothing on it changes (some 150 ms of browser time,
+`browser_run` in COGS).
+
+A card has two levels, each with its own token, so the brief card's token never opens the full one:
+
+- **full**: the customer with its icon, the platform, the channel, the team, the title, what it
+  waits on (`waitingOn`, or resolved), its kind and urgency, up to two technologies, the faces of
+  the latest five who wrote in it (their pictures, else their initials; Adobe's ringed in the
+  accent, `+N` for the rest), how many messages, and who wrote last, when;
+- **brief**: what the link's address says already (the customer with its icon, the platform, the
+  team) and what is nobody's words, name or face: what it waits on, its kind and urgency, how many
+  messages and people, whether Adobe or the customer wrote last, when. No title, channel, name,
+  picture of anyone or technology (`briefOf`).
+
+The pictures are fetched by the Worker (`cardImages`: the customer's icon as `GET /api/favicon`
+has it, the faces' from their addresses, raster images of at most 256 KB, never an SVG) and put
+in the page as `data:` addresses, so Browser Run's page asks nobody for anything and a picture
+that is gone (a Gravatar of nobody answers 404) is left out, not drawn broken. A picture is kept
+by its page with the pictures' addresses, not their bytes: a new picture at the same address shows
+once the thread changes.
+
+Neither platform's own link expander can read the inbox: Access sends them to its sign-in page.
+
+**Slack** (`src/unfurl.js`). The opspile app has `PUBLIC_ORIGIN`'s host as its App unfurl domain.
+For a sent message with a link to a thread, Slack sends it `link_shared` (to every app's own
+`/slack/events/<name>`). The app answers with `chat.unfurl`, after the event is acknowledged
+(`waitUntil`; nothing is stored and nothing is retried). It unfurls only a link that the person
+who shared it may see (`maySee`, a person of D1 by their account or its mail address, never a
+guest or bot), and draws the card before it posts, so that Slack finds it at once. What the
+conversation gets depends on who is in it (`audienceOf`):
+
+| conversation | card |
+| --- | --- |
+| a channel shared with no other org (`slackShared`), or a direct message, whose every member (`conversations.members`, every page) is Adobe's, besides apps and deactivated accounts: staff and no guest by D1's word (`identities`), else Slack's (`users.info`, a full member with a mail address of `STAFF_DOMAINS`) | full |
+| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`): a direct message between people, a private channel it is not in; one of more than 300 members (`MAX_MEMBERS`), or with more than 40 members D1 does not know (`MAX_LOOKUPS`); one of apps only | brief |
+| Slack Connect, a channel where someone outside Adobe wrote, or one with a member outside Adobe, a guest who never wrote too | none |
+| the composer (which an Enterprise Grid org never sends), or Slack did not answer | none |
+
+The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how
+many messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without
+a card (Browser Run did not draw one), it is the title as the link and where the thread is, in
+text. An unfurl does not change after it is posted, and Slack keeps its copy of the picture.
+
+**Teams** (`teamsPreview`). Microsoft's link preview service (`SkypeUriPreview`) calls from Teams'
+addresses (`TEAMS_PREVIEW_RANGES`: `52.112.0.0/14`, `52.122.0.0/15`) and says neither who shared
+the link nor where. The Access application has a Bypass policy for exactly those ranges (README,
+"Inbox and Access"). For a GET of a page of the inbox from there without an Access sign-in, the
+Worker answers Open Graph tags instead of the page: the brief card, its kind, urgency, messages and
+time as the description; for any other page, only the inbox's name. A person signed in from
+there gets the page. `/api` refuses every request without a verified sign-in, so the bypass opens
+nothing else.
+
 ### Steering reactions
 
 Resting the pointer on a message's bubble for 300 ms shows the quick reactions ✅ 👀 🙏 👍 😀 🚀 🛟,
@@ -5510,6 +5572,40 @@ and per thread, the turns and replies per thread, tool calls per turn), each wit
 find in the same experiments against what the plans mean to find and what of the catalog it
 measures the same as, with **Add**, which opens the new metric's form filled in; nothing is added
 until it is saved.
+
+**The hierarchy of metrics** (`LEVELS` in `src/experimentmetrics.js`, migration 0145). Every
+metric has a level, from what an experiment wants to what tells how it gets there:
+
+- **outcome**, what became of the threads (`src/experimentoutcomes.js`): *resolved within a week*
+  (of the threads the customer wrote in during the window, a week old, those resolved within the
+  week of it by a staff ✅ on the root or the agent's resolution; Clef's label has no time and does
+  not count), *answered within a day* (a day old, and answered within it by our side: a person's
+  post, a draft sent, the agent's own post), and *cost per resolved thread*. Per thread, so they
+  count hundreds where the drafts count dozens; decide by them where the experiment is large
+  enough;
+- **value**, what the agent's work came to: *acceptance*, *cost per accepted draft*, *cost per
+  reply*, and *engaged, then answered* (of the threads where someone engaged the agent, in its
+  sidebar or by a decision on its draft, those where that person answered the customer within the
+  day of it; a draft they sent is that answer). The last is conditional on the engagement, which the arm may change (a better agent
+  draws in colleagues who answer less), so it explains an arm's outcome and judges nothing: the
+  outcome to compare is *answered within a day*, over every thread;
+- **leading**, what moves first and often, the mechanism: *agent engagement* (of the threads two
+  days old, those where someone engaged the agent within the day after the customer wrote), *text changed in sent drafts* (how close the agent came), *agent
+  actions per thread* (knowledge, resolutions and follow-ups together: each too rare alone), the
+  cost per turn and the prompt's; it decides nothing, but an outcome that moved where these did not
+  is suspect;
+- **guardrail**, clear-cut, which vetoes: tool errors, threads left open, waiting on us.
+
+A plan's primary metric is the highest the experiment is large enough for, as the Metrics view's
+review says (what it finds against what the plan means to find): an outcome where it can, else the
+agent's value. The Metrics view groups the catalog by level, the scorecards and the plan form
+show each metric's, and of two that measure the same the review keeps the one nearer the outcome.
+A thread counts in an outcome only once it is old enough (`horizon`): a day for answered, two for
+engagement, a week for resolved. Where its threads' events could not be read (D1 not answering),
+the outcomes are left out, not counted as none, and the rest of the page stands. So a running experiment's outcomes are of its older threads, and an ended one's grow
+for a week after its window closes; the scorecard marks such a metric *final* on the day the last
+of its threads is old enough. A metric whose plan was saved before there were levels takes the
+catalog's; the levels came as new versions of the metrics, so the plans keep what they copied.
 
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at

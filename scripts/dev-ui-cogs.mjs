@@ -451,8 +451,21 @@ function seedRegister(DB, today) {
       put.run(JSON.stringify(p), at(0), 'Registered after its window opened, from src/experiments.js and docs/ARCHITECTURE.md.', experiment);
     }
   }
-  const metrics = Object.fromEntries(DB.sqlite.prepare('SELECT id, def FROM experiment_metrics').all()
-    .map((m) => [m.id, { ...JSON.parse(m.def), version: 1 }]));
+  const metrics = Object.fromEntries(DB.sqlite.prepare(`SELECT id, version, def FROM experiment_metrics
+    ORDER BY id, version`).all().map((m) => [m.id, { ...JSON.parse(m.def), version: m.version }]));
+  // The playbooks experiment amended again, to read its threads' outcomes beside its cost (the
+  // hierarchy of metrics): exploratory, as they came after its window opened.
+  const playbooks = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
+    WHERE experiment = 'playbooks' AND version = 2`).get().plan);
+  const outcomes = ['answered_day', 'resolved_week', 'engagement_share', 'engaged_replied_share'];
+  add.run('playbooks', 3, JSON.stringify({
+    ...playbooks,
+    secondary: [...outcomes, ...playbooks.secondary],
+    metrics: {
+      ...playbooks.metrics,
+      ...Object.fromEntries(outcomes.map((m) => [m, metrics[m]])),
+    },
+  }), 'The outcomes beside the cost: answered, resolved, and the engagement that leads there.', at(0), 'dana@example.com');
   add.run('digest', 1, JSON.stringify({
     title: 'A morning digest of the threads waiting on the team',
     hypothesis: 'A digest of what waits each morning leaves fewer threads waiting on the team, at no more cost per reply.',

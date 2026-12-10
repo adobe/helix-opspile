@@ -216,6 +216,32 @@ describe('which metrics are worth keeping', () => {
     assert.ok(!again.candidates.some((c) => c.id === 'cost_per_turn'));
   });
 
+  it('keeps, of two that measure the same, the one nearer the outcome, before the plans\' favourite', () => {
+    const outcome = metric('cost_per_resolved', 'bedrock_usd', 'resolved', { level: 'outcome' });
+    const value = metric('cost_per_reply', 'bedrock_usd', 'replies', { level: 'value' });
+    const { metrics: r } = reviewMetrics({
+      metrics: { cost_per_resolved: outcome, cost_per_reply: value },
+      // The value metric is the primary of two plans, the outcome of none.
+      plans: [{ primary: 'cost_per_reply', secondary: ['cost_per_resolved'], status: 'running' },
+        { primary: 'cost_per_reply', status: 'running' }],
+      candidates: [],
+      pairOf: () => ({
+        rho: 0.98, n: 2000, of: 1, source: 'units',
+      }),
+    });
+    assert.equal(r.cost_per_resolved.keep, null);
+    assert.equal(r.cost_per_reply.status, 'redundant');
+    assert.equal(r.cost_per_reply.keep, 'cost_per_resolved');
+    assert.equal(r.cost_per_resolved.level, 'outcome');
+    // A metric saved without a level is a leading one.
+    assert.equal(checkMetric({
+      id: 'xy', label: 'x', num: 'replies', den: 'threads',
+    }).level, 'leading');
+    assert.equal(checkMetric({
+      id: 'xy', label: 'x', num: 'replies', den: 'threads', level: 'nope',
+    }).level, 'leading');
+  });
+
   it('drops no metric of the catalog for a candidate, and keeps a candidate only for the catalog', () => {
     // A and B (the catalog) each measure what candidate T does, not each other; U what T does.
     const a = metric('a_cost', 'bedrock_usd', 'replies');

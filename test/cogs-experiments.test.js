@@ -104,6 +104,35 @@ describe('the Experiments page', () => {
   });
 });
 
+describe('a scorecard\'s levels', () => {
+  it('has each metric\'s level, the catalog\'s for a plan saved without, and when an outcome is final', async () => {
+    const { scorecardOf } = await import('../src/cogs/experiments.js');
+    const x = {
+      id: 'prompt', default: 'full', arms: [{ id: 'full' }, { id: 'short' }], from: PROMPT.from, until: PROMPT.until,
+    };
+    const defs = {
+      resolved_week: {
+        num: 'resolved', den: 'resolve_threads', type: 'proportion', better: 'higher', label: 'R', level: 'outcome',
+      },
+      // Copied by a plan before there were levels.
+      cost_per_reply: {
+        num: 'bedrock_usd', den: 'replies', type: 'ratio', better: 'lower', label: 'C',
+      },
+    };
+    const card = scorecardOf(x, null, { primary: 'resolved_week', secondary: ['cost_per_reply'] }, defs, null, {
+      catalog: { cost_per_reply: { level: 'value' } }, now: Date.parse('2026-12-24T00:00:00Z'),
+    });
+    const [r, c] = card;
+    assert.equal(r.level, 'outcome');
+    // Final a week after the window: its last threads' week.
+    assert.equal(r.final, '2026-12-30T00:00:00.000Z');
+    assert.equal(c.level, 'value');
+    assert.equal(c.final, undefined);
+    const later = scorecardOf(x, null, { primary: 'resolved_week' }, defs, null, { now: Date.parse('2027-01-01T00:00:00Z') });
+    assert.equal(later[0].final, undefined);
+  });
+});
+
 describe('the Experiments page\'s forms', () => {
   it('know a form by its id attribute, not `form.id`, which a field named id shadows', async () => {
     const { SCRIPTS } = await import('./ui.js');

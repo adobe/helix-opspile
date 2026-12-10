@@ -38,6 +38,119 @@ export function linkPreviewFixture(url) {
 }
 
 const MIN = 60 * 1000;
+
+/**
+ * The link preview cards' cases (src/card.js `cardFacts`), by name, for `GET /__dev/card` of
+ * scripts/dev-ui.mjs: a busy incident, a long title in another script, one that is resolved, an
+ * alert, one nobody labeled yet. Placeholders all, as every fixture here.
+ */
+export function cardCases(now = Date.now()) {
+  const at = (min) => new Date(now - min * MIN).toISOString();
+  // Generated patterns (Gravatar's identicons of made-up hashes), never anyone's picture; the last
+  // is nobody's at all (404), which the card draws as initials.
+  const face = (n, initials, adobe) => ({
+    avatar: `https://www.gravatar.com/avatar/${String(n).repeat(32).slice(0, 32)}?s=96&d=${n === 0 ? '404' : 'identicon'}`,
+    initials,
+    adobe,
+  });
+  const faces = [face(1, 'PE', false), face(2, 'DE', true), face(3, 'KE', false), face(0, 'RE', true)];
+  const base = {
+    icon: 'wikipedia.org',
+    faces,
+    thread: 'teams:T-FAKE:G1:C1:1',
+    platform: 'teams',
+    team: 'edge',
+    org: { slug: 'acme', name: 'Acme Corp', type: 'customer' },
+    channel: 'General',
+    group: 'acme-support',
+    startedAt: at(240),
+    place: null,
+  };
+  const cases = {
+    incident: {
+      ...base,
+      title: 'Page properties do not save in the author environment on all tiers',
+      kind: 'incident',
+      urgency: 'high',
+      waiting: 'us',
+      resolved: false,
+      messages: 7,
+      people: 4,
+      lastAt: at(3),
+      lastStaff: false,
+      lastAuthor: 'Pat Example',
+      tech: ['Cloud Service', 'Universal Editor'],
+    },
+    long: {
+      ...base,
+      platform: 'slack',
+      channel: 'acme-japan-press-releases-and-other-very-long-channel-names',
+      group: null,
+      title: 'プレスリリースのバナーが公開環境で更新されない問題について、至急ご確認をお願いできますでしょうか。明日の朝に公開予定です 🙏',
+      kind: 'question',
+      urgency: 'critical',
+      waiting: 'customer',
+      resolved: false,
+      messages: 42,
+      people: 9,
+      lastAt: at(90),
+      lastStaff: true,
+      lastAuthor: 'Dana Example',
+      tech: ['Edge Delivery Services'],
+    },
+    resolved: {
+      ...base,
+      title: 'Access to the staging environment for a new developer',
+      kind: 'access',
+      urgency: 'normal',
+      waiting: 'nobody',
+      resolved: true,
+      messages: 3,
+      people: 2,
+      lastAt: at(60 * 26),
+      lastStaff: true,
+      lastAuthor: 'Dana Example',
+      tech: [],
+    },
+    alert: {
+      ...base,
+      platform: 'slack',
+      org: { slug: 'acme', name: 'Acme Corp', type: 'customer' },
+      channel: 'acme-alerts',
+      group: null,
+      title: 'Origin 5xx rate above 2% for www.example.com',
+      kind: 'alert',
+      urgency: null,
+      waiting: 'nobody',
+      resolved: false,
+      messages: 1,
+      people: 1,
+      lastAt: at(12),
+      lastStaff: null,
+      lastAuthor: 'Monitor',
+      tech: [],
+    },
+    unlabeled: {
+      ...base,
+      org: null,
+      team: null,
+      title: null,
+      kind: null,
+      urgency: null,
+      waiting: 'us',
+      resolved: false,
+      messages: 1,
+      people: 1,
+      lastAt: at(1),
+      lastStaff: false,
+      lastAuthor: 'Pat Example',
+      tech: [],
+    },
+  };
+  // As many faces as people, at most four.
+  return Object.fromEntries(Object.entries(cases)
+    .map(([k, c]) => [k, { ...c, faces: c.faces.slice(0, Math.min(c.people, 4)) }]));
+}
 const TENANT = 'T-FAKE';
 // Another Slack org's tenant, which has an opspile app of its own (src/slackapps.js): the
 // composer of its threads asks for an account there, besides the one Dana connected.
