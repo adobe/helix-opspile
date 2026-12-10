@@ -295,7 +295,9 @@ describe('a muted customer in the personal view', () => {
     id: 2, email: 'dana@staff.example', name: 'Dana', teams: [],
   };
   let n = 0;
-  const minute = (m) => `2026-10-21T10:${String(m).padStart(2, '0')}:00.000Z`;
+  // Yesterday, so that the channels stay within the personal list's window (PERSONAL_CHANNEL_DAYS).
+  const day = new Date(Date.now() - DAY).toISOString().slice(0, 10);
+  const minute = (m) => `${day}T10:${String(m).padStart(2, '0')}:00.000Z`;
   const say = (DB, {
     thread, channelId, org = 'acme', person = null, at,
   }) => {

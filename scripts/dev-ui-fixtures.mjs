@@ -410,6 +410,13 @@ const CHANNELS = {
   cyberdyne: {
     source: 'slack', channelId: 'C0CYBER001', name: 'cyberdyne-cdn', org: 'cyberdyne', team: 'edge',
   },
+  // A channel Dana last posted in 120 days ago in her own words (one drive-by thread), and 60 days
+  // ago a draft of the agent's she accepted, which keeps a channel for 45 days only: it has faded
+  // from her personal list (src/shares.js PERSONAL_CHANNEL_DAYS, PERSONAL_DRAFTED_DAYS), so only
+  // those two threads of hers are in it, not the two threads others posted in lately.
+  piedpiper: {
+    source: 'slack', channelId: 'C0PIPER001', name: 'piedpiper-cdn', org: 'piedpiper', team: 'edge',
+  },
   // A customer only Forms ops works, which Dana is not on: she sees its page in Customers, reads
   // its knowledge base and talks to its agent there, which changes nothing for her. Its threads
   // open for her from a link (src/shares.js `maySee`: she is internal): the one Priya answered
@@ -1838,6 +1845,18 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   quiet(CHANNELS.aperture, 12 * DAY, 'Aperture asks how long a preview link stays valid.', 'Until the next publish of the page.');
   quiet(CHANNELS.wonka, 18 * DAY, 'Wonka\'s forms post to an endpoint that answers 404.', 'Their forms service moved: the form config needs the new URL.');
   quiet(CHANNELS.tyrell, 26 * DAY, 'Tyrell wants to know when the old author host goes away.', 'At the end of the quarter; they have a reminder.');
+  const old = (ago, title, who, reply, extra = {}) => seed({
+    ch: CHANNELS.piedpiper,
+    messages: [['tom', ago + 30, title], [who, ago, reply, extra]],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'question', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.9,
+    },
+  });
+  old(120 * DAY, 'Pied Piper asks where the old compression settings went.', 'dana', 'They moved into the config sheet.');
+  old(60 * DAY, 'Pied Piper asks whether previews expire.', 'dana', 'They do not: a preview stays until the page is published again.', { accepted: true });
+  old(5 * DAY, 'Pied Piper\'s uploads stall at 99 percent.', 'tom', 'A proxy timeout: raised it, retry now.');
+  old(30, 'Pied Piper wants a second preview host.', 'tom', 'Added; it is `preview2` on their zone.');
   seed({
     ch: CHANNELS.massive,
     messages: [
