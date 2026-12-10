@@ -82,7 +82,8 @@ import { DEFAULTS, readSettings, saveSettings } from './settings.js';
 import { logPost, sendKeyed } from './postkeys.js';
 import { postingOffer } from './postoffer.js';
 import {
-  ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, readState, waitingOn,
+  ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, permalinkStatement,
+  readState, waitingOn,
 } from './threads.js';
 import {
   cleanQuery, find, MAX_RESULTS, queryVector, terms, withSnippets,
@@ -117,6 +118,9 @@ import { notifyRoom } from './notify.js';
 import {
   aboutThreads, dismissAbout, dismissLink, entryLinks, linkedOrgsOf,
 } from './threadlinks.js';
+import {
+  decideHunch, dismissMember, getHunch, hunchesOf, listHunches, workableThreads,
+} from './hunches.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
 import { openAsked, waitingFor } from './waiting.js';
@@ -344,6 +348,9 @@ async function canSee(env, me, key) {
   return Boolean(row) && maySee(env, me)(await teamsOf(env, row), row);
 }
 
+/** `canSee`, for the MCP server's tools (src/mcp-tools.js). */
+export const canSeeThread = (env, me, key) => canSee(env, me, key);
+
 /**
  * Whose inbox it is, as SQL: `team_members.team` (or any column of team slugs) is in it with
  * `in(column)`, bound to `value`: the team, or for the personal view the viewer's teams.
@@ -446,6 +453,53 @@ export function fold(threads) {
       members: byRoot.map((m) => ({ thread: m.thread, last_at: m.last_at, any_at: m.any_at })),
     };
   }).sort((a, b) => String(b.last_at || b.any_at).localeCompare(String(a.last_at || a.any_at)));
+}
+
+/**
+ * The reactions of a thread's messages (rows of `reactions` with their reactor's identity and
+ * person, oldest first), by message key: one entry per emoji, with its count, whether the viewer
+ * gave it (`mine`), and who did (`who`: each one's name as `toAuthor` gives it, whether they are
+ * Adobe's, a bot, or the viewer; `names`, the names alone). A reactor with no account known yet is
+ * counted but not named: `count` may be more than `who`.
+ */
+function messageReactions(env, rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const list = by.get(r.message) || [];
+    let e = list.find((x) => x.emoji === r.emoji);
+    if (!e) {
+      e = {
+        emoji: r.emoji, count: 0, names: [], who: [], mine: false,
+      };
+      list.push(e);
+    }
+    e.count += 1;
+    e.mine = e.mine || Boolean(r.mine);
+    const a = r.kind || r.name || r.person_name ? toAuthor(env, r) : null;
+    if (a && a.name) {
+      e.names.push(a.name);
+      e.who.push({
+        name: a.name, staff: a.staff, ...(a.kind === 'bot' ? { bot: true } : {}), ...(r.mine ? { me: true } : {}),
+      });
+    }
+    by.set(r.message, list);
+  }
+  return by;
+}
+
+/**
+ * The reactions of threads `keys` (JSON) as `messageReactions` gives them, for viewer `me`; the
+ * thread view's, which only asks for threads they may read.
+ */
+export async function threadReactions(env, me, keys) {
+  const { results } = await env.DB.prepare(`SELECT r.message, r.emoji, i.kind, i.name, i.email,
+      i.staff, i.ours, i.display_name, p.name AS person_name, p.staff AS person_staff,
+      i.person = ? AS mine
+    FROM reactions r
+    LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +r.user_key
+    LEFT JOIN people p ON p.id = i.person
+    WHERE r.thread IN (SELECT value FROM json_each(?)) ORDER BY r.at`).bind(me.id, keys).all();
+  return messageReactions(env, results);
 }
 
 /**
@@ -1037,16 +1091,13 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   // Everything below depends only on the group: ask D1 and R2 at once, not one by one
   // (opening a thread waited for some fifteen round trips in a row).
   const [
-    link, files, { results: idx }, { results: rx }, { results: marks }, model, facts,
+    link, files, { results: idx }, reactionsBy, { results: marks }, model, facts,
     anchorLabel, { results: found }, drafts, rowOrgs, { results: appPosts }, agentOn,
     { results: memberTech }, { results: rootLinks }, place, bashRequests, sidebar, toolRequests,
     agentLabels, { results: heldBack }, joining,
   ] = await Promise.all([
     // The first thread's root, else its first message, else (all of it deleted) the group's.
-    env.DB.prepare(`SELECT permalink FROM messages
-      WHERE thread IN (SELECT value FROM json_each(?1)) AND deleted = 0 AND permalink IS NOT NULL
-      ORDER BY (thread = ?2 AND id = ?3) DESC, (thread = ?2) DESC, at LIMIT 1`)
-      .bind(keys, key, row.root_id).first(),
+    permalinkStatement(env.DB, keys, key, row.root_id).first(),
     Promise.all(read.map((m) => folderFiles(env.CHANNELS, m.path, { waitUntil })))
       .then((lists) => lists.flat()),
     env.DB.prepare(`SELECT m.thread, m.id, m.source || ':' || m.tenant
@@ -1057,12 +1108,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
       FROM messages m ${identityJoin} LEFT JOIN people ap ON ap.id = i.person
       WHERE m.thread IN (SELECT value FROM json_each(?))`)
       .bind(me.id, readKeys).all(),
-    env.DB.prepare(`SELECT r.message, r.emoji, r.user_key,
-        COALESCE(p.name, i.name) AS name, i.person = ? AS mine
-      FROM reactions r
-      LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +r.user_key
-      LEFT JOIN people p ON p.id = i.person
-      WHERE r.thread IN (SELECT value FROM json_each(?)) ORDER BY r.at`).bind(me.id, readKeys).all(),
+    threadReactions(env, me, readKeys),
     env.DB.prepare(`SELECT w.person, w.thread, w.read_at, w.via
       FROM watermarks w JOIN team_members m ON m.person = w.person AND m.team = ?
       WHERE w.thread IN (SELECT value FROM json_each(?))`).bind(readers, keys).all(),
@@ -1122,23 +1168,6 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   const asApp = new Set((appPosts || []).map((p) => `${p.thread}|${p.id}`));
   row.permalink = link ? link.permalink : null;
   const byId = new Map((idx || []).map((m) => [`${m.thread}|${m.id}`, m]));
-  const reactionsBy = new Map();
-  for (const r of rx || []) {
-    const list = reactionsBy.get(r.message) || [];
-    let e = list.find((x) => x.emoji === r.emoji);
-    if (!e) {
-      e = {
-        emoji: r.emoji, count: 0, names: [], mine: false,
-      };
-      list.push(e);
-    }
-    e.count += 1;
-    e.mine = e.mine || Boolean(r.mine);
-    if (r.name) {
-      e.names.push(r.name);
-    }
-    reactionsBy.set(r.message, list);
-  }
   const messages = files.filter(Boolean)
     .map(({ meta, body }) => {
       const m = byId.get(`${meta.thread}|${meta.id}`) || {};
@@ -1189,6 +1218,15 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // issue in theirs (src/threadlinks.js): those the viewer may not see without their words.
     entryLinks(env, [...new Set(entryKeys)], (k) => canSee(env, me, k)),
   ]);
+  // The hunches it is in (src/hunches.js), for Adobe's people only, as /api/hunch is: its
+  // threads the viewer may not see are counted.
+  const hunches = isInternal(env, me)
+    ? await hunchesOf(env, [...new Set(entryKeys)], (k) => canSee(env, me, k), { internal: true })
+      .catch((e) => {
+        console.log(JSON.stringify({ route: 'thread', hunches: 'failed', error: e.message }));
+        return [];
+      })
+    : [];
   return {
     thread: {
       ...row,
@@ -1226,6 +1264,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     links,
     linked: { about: joined.about, with: joined.with },
     related: joined.related,
+    hunches,
     watermarks: marks || [],
     label,
     model,
@@ -1785,6 +1824,67 @@ async function route(request, env, url, {
     }
     await notifyRoom(env, await teamsOf(env, t), { type: 'thread', thread: res.thread });
     return json(res);
+  }
+  // Hunch Engineering (src/hunches.js): Adobe's people read the hunches whose threads they may
+  // see, and decide them; the others' threads are counted.
+  if (url.pathname === '/api/hunches' && request.method === 'GET') {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    return json({
+      hunches: await listHunches(env, (k) => canSee(env, me, k), {
+        status: url.searchParams.get('status') || 'shown',
+        since: url.searchParams.get('since'),
+        limit: Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 20)),
+        internal: true,
+      }),
+    });
+  }
+  if (url.pathname === '/api/hunch' || url.pathname.startsWith('/api/hunch/')) {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+    const id = request.method === 'POST' ? body.id : url.searchParams.get('id');
+    const view = await getHunch(env, id, (k) => canSee(env, me, k), { internal: true });
+    if (!view) {
+      return json({ error: 'not found' }, 404);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/hunch') {
+      return json({ hunch: view });
+    }
+    if (request.method !== 'POST' || me.readonly) {
+      return json({ error: 'not allowed' }, 405);
+    }
+    const workable = async (k) => {
+      const e = await entryOf(env, k);
+      return e ? working(e.teams, e) : false;
+    };
+    let res;
+    if (url.pathname === '/api/hunch') {
+      res = await decideHunch(env, me, body);
+    } else if (url.pathname === '/api/hunch/thread') {
+      res = await dismissMember(env, me, body);
+    } else if (url.pathname === '/api/hunch/drafts') {
+      // One update for every thread of the hunch the viewer may work, where none has a draft.
+      const list = await workableThreads(env, id, workable);
+      const out = { drafted: [], kept: [] };
+      for (const k of list || []) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await saveDraft(env, me, { thread: k, text: body.text, base: null }, working);
+        (r.ok ? out.drafted : out.kept).push(k);
+      }
+      res = { ok: true, ...out };
+    } else if (url.pathname === '/api/hunch/workable') {
+      res = { ok: true, threads: await workableThreads(env, id, workable) };
+    } else {
+      return json({ error: 'not found' }, 404);
+    }
+    if (res.error) {
+      return json({ error: res.error }, res.status || 400);
+    }
+    const now = await getHunch(env, id, (k) => canSee(env, me, k), { internal: true });
+    return json({ ...res, hunch: now });
   }
   if (url.pathname === '/api/resolve' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));

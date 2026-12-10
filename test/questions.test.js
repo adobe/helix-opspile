@@ -16,9 +16,10 @@ import { api } from '../src/api.js';
 import { opspileExtension } from '../src/agent/tools.js';
 import { answered, answerNote } from '../src/agent/question.js';
 import { requestKey } from '../src/requestkeys.js';
+import { requestEntries, requestThread } from '../src/requestthreads.js';
 import { cleanItems, DEADLINE_MS } from '../src/questions.js';
 import { d1 } from './d1.js';
-import { quiet } from './fakes.js';
+import { fakeBucket, quiet } from './fakes.js';
 
 // Made-up people, channels and slugs only.
 const ADA = {
@@ -93,11 +94,11 @@ function env() {
 }
 
 /** The agent's tools, answering sidebar message `sidebar` (null: a turn on the messages). */
-function agentTools(e, sidebar = null) {
+function agentTools(e, sidebar = null, target = TARGET) {
   const tools = Object.fromEntries(opspileExtension({
     env: e,
     hasThread: true,
-    target: async () => TARGET,
+    target: async () => target,
     verdicts: async () => new Map(),
     sidebarMessage: async () => sidebar,
   }).tools.map((t) => [t.name, t]));
@@ -369,6 +370,108 @@ describe('questions as threads of the inbox of whom they ask', () => {
     assert.equal(res.status, 200);
     assert.match(res.body.done, /The agent was not told \(agents are not configured\): tell it in the thread's sidebar\./);
     assert.equal(e.DB.rows('SELECT told_at FROM questions')[0].told_at, null);
+  });
+});
+
+describe('a question\'s card: the thread it comes from, on its platform too', () => {
+  const SLACK = 'slack:E1:C0ACME1:1700000000.000100';
+  const PORTAL = 'portal:P1:c0acme00000001:m00000000a000001';
+  const SLACK_LINK = 'https://acme-example.slack.com/archives/C0ACME1/p1700000000000100';
+  const TEAMS_LINK = 'https://teams.microsoft.com/l/message/19:c1@thread.tacv2/1700000000000?groupId=G1';
+  // Should a portal message ever have a link, it is to the portal's pages, the customer's own.
+  const PORTAL_LINK = 'https://portal.example/channel/c0acme00000001/m00000000a000001';
+
+  /** Thread `key`'s root and a reply after it, in D1, with their links on the platform. */
+  function links(e, key, { source, tenant, channel }, [root, reply]) {
+    const id = key.split(':').pop();
+    const row = e.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread,
+      at, staff, counted, deleted, permalink) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 0, ?)`);
+    // The reply first in D1's order, and later in the thread's: the root's link is the thread's.
+    row.run(source, tenant, channel, `${id}-reply`, key, '2026-11-25T11:00:00Z', reply);
+    row.run(source, tenant, channel, id, key, AT, root);
+  }
+  /** Thread `key` of Helix ops on `source`, with `links` (`links`); the agent's target there. */
+  function threadOn(e, key, source, pair) {
+    const [, tenant, channel, id] = key.split(':');
+    e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org,
+      team, kind, channel_name, path, title, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'acme', 'helix', 'channel', 'acme', 'p/2/', 'Purge does not clear',
+        ?, ?, ?, 2, ?)`).run(key, source, tenant, channel, id, AT, AT, AT, AT);
+    links(e, key, { source, tenant, channel }, pair);
+    return {
+      ...TARGET, key, source, tenant, channelId: channel, threads: [key],
+    };
+  }
+  const view = (e, who, key) => as(who, e, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`);
+
+  it('links a Slack thread\'s root on Slack beside the inbox\'s link, as its view does', async () => {
+    const e = env();
+    const target = threadOn(e, SLACK, 'slack', [SLACK_LINK, `${SLACK_LINK}?thread_ts=1700000000.000100`]);
+    assert.equal((await agentTools(e, null, target)('ask_teammate', RUNBOOK)).error, false);
+    const [{ id }] = e.DB.rows('SELECT id FROM questions');
+    const key = requestKey('question', id);
+    const { body } = await view(e, RAY, key);
+    assert.match(body.messages[0].body, /\n- From \[Purge does not clear\]\(\/inbox\/@helix\/slack\/[^)]+\) \(\[in Slack\]\(https:\/\/acme-example\.slack\.com\/archives\/C0ACME1\/p1700000000000100\)\)\n/);
+    // The link the thread's own view has, for its header.
+    e.CHANNELS = fakeBucket();
+    const thread = await view(e, RAY, SLACK);
+    assert.equal(thread.body.thread.permalink, SLACK_LINK);
+    assert.deepEqual(body.request.origin, { source: 'slack', permalink: SLACK_LINK });
+    // In Ray's list too, in Personal and his team's inbox: what a notification of it opens.
+    const [t] = (await as(RAY, e, 'GET', '/api/requests?mine=1')).body.threads;
+    assert.deepEqual(t.request, {
+      kind: 'question', status: 'asked', open: true, origin: { source: 'slack', permalink: SLACK_LINK },
+    });
+  });
+
+  it('links a Teams thread on Teams, and keeps it once the question is answered', async () => {
+    const e = env();
+    links(e, KEY, { source: 'teams', tenant: 'T1', channel: '19:c1@thread.tacv2' }, [TEAMS_LINK, null]);
+    const key = await asked(e);
+    const { body } = await view(e, RAY, key);
+    assert.ok(body.messages[0].body.includes(`) ([in Teams](${TEAMS_LINK}))\n`), body.messages[0].body);
+    assert.deepEqual(body.request.origin, { source: 'teams', permalink: TEAMS_LINK });
+    const done = await as(RAY, e, 'POST', '/api/requests/resolve', { key, action: 'unknown', values: {} });
+    assert.equal(done.status, 200);
+    assert.ok(done.body.thread.messages[0].body.includes(`([in Teams](${TEAMS_LINK}))`));
+  });
+
+  it('has no platform\'s link for a thread of the customer portal, only the inbox\'s', async () => {
+    const e = env();
+    const target = threadOn(e, PORTAL, 'portal', [PORTAL_LINK, `${PORTAL_LINK}#m2`]);
+    assert.equal((await agentTools(e, null, target)('ask_teammate', RUNBOOK)).error, false);
+    const [{ id }] = e.DB.rows('SELECT id FROM questions');
+    const key = requestKey('question', id);
+    const { body } = await view(e, RAY, key);
+    assert.match(body.messages[0].body, /\n- From \[Purge does not clear\]\(\/inbox\/@helix\/portal\/[^)]+\)\n/);
+    assert.doesNotMatch(body.messages[0].body, /portal\.example|\(\[in /);
+    assert.equal(body.request.origin, undefined);
+    const [t] = (await as(RAY, e, 'GET', '/api/requests?mine=1')).body.threads;
+    assert.deepEqual(t.request, { kind: 'question', status: 'asked', open: true });
+  });
+
+  it('gives the link only to whoever may see the thread', async () => {
+    const e = env();
+    threadOn(e, SLACK, 'slack', [SLACK_LINK, null]);
+    // A question of someone the inbox does not let see the thread (not Adobe's, on no team, not in
+    // its channel): theirs to answer, without the thread's words or link.
+    e.DB.sqlite.exec(`INSERT INTO people (id, email, name, staff) VALUES (9, 'pat@partner.example', 'Pat', 0);
+      INSERT INTO questions (id, thread, team, title, email, name, purpose, why, items, asked_at,
+        deadline) VALUES ('0a0b0c0d0e0f', '${SLACK}', 'helix', 'Purge does not clear',
+        'pat@partner.example', 'Pat', 'fact', 'Why', '[{"text":"Q?"}]', '${AT}', '2099-01-01T00:00:00Z')`);
+    const pat = {
+      id: 9, email: 'pat@partner.example', name: 'Pat', staff: 0, teams: [],
+    };
+    const key = requestKey('question', '0a0b0c0d0e0f');
+    const thread = await requestThread(e, pat, key);
+    assert.match(thread.messages[0].body, /- From \[Purge does not clear\]/);
+    assert.doesNotMatch(thread.messages[0].body, /slack\.com|in Slack/);
+    assert.equal(thread.request.origin, undefined);
+    const { threads } = await requestEntries(e, pat, { mine: true });
+    assert.deepEqual(threads.map((t) => [t.thread, t.request.origin]), [[key, undefined]]);
+    // On the thread's team, they may: the link is theirs too.
+    const member = await requestThread(e, { ...pat, teams: [{ slug: 'helix', role: 'member' }] }, key);
+    assert.deepEqual(member.request.origin, { source: 'slack', permalink: SLACK_LINK });
   });
 });
 

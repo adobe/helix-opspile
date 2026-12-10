@@ -89,6 +89,17 @@ export const RELATED_P = 0.5;
 /** New candidates Clef is asked about per job, and the vectors asked for. */
 export const RELATED_ASK = 3;
 const RELATED_K = 50;
+/**
+ * Hubs: a vendor's thread (a CDN's case) and Adobe's own (an internal incident channel) are about
+ * many customers at once. An incident of theirs is looked for in every customer's and partner's
+ * channels by meaning, and a customer's incident in the hubs' (Hunch Engineering). Clef is asked
+ * about HUB_ASK of the new ones a job.
+ */
+export const HUB_TYPES = new Set(['vendor', 'internal']);
+export const HUB_ASK = 3;
+/** An incident, or a thread at least this urgent (Clef's 0 low … 3 critical), looks for hubs. */
+export const HUB_URGENCY = 1.5;
+const HUBS_MS = 10 * 60 * 1000;
 /** From this weight of the facts two threads share (src/factweights.js `combined`), a candidate. */
 export const FACTS_MIN = SPECIFIC;
 /** The days a thread that shares facts was active in. */
@@ -566,6 +577,73 @@ export async function similarIn(env, vector, orgs, {
   return out.sort((a, b) => b.score - a.score);
 }
 
+// ---- hubs ------------------------------------------------------------------------------------
+
+const hubCache = isolateCache(HUBS_MS);
+
+/** The orgs whose threads are hubs: vendors and Adobe's own (`HUB_TYPES`), kept a while. */
+export async function hubOrgs(env) {
+  return hubCache.get(env, async (e) => (await rows(
+    e,
+    'SELECT slug FROM orgs WHERE type IN (SELECT value FROM json_each(?)) ORDER BY slug',
+    JSON.stringify([...HUB_TYPES]),
+  )).map((r) => r.slug));
+}
+
+/** Forgets the hub orgs this isolate keeps (tests, and an org retyped). */
+export const forgetHubs = () => hubCache.forget();
+
+/** Whether an entry (its keys) is an incident, or urgent enough, by Clef's labels. */
+export async function incidentish(env, keys) {
+  const r = await env.DB.prepare(`SELECT 1 AS yes FROM labels WHERE thread IN (SELECT value FROM json_each(?1))
+    AND (kind = 'incident' OR urgency >= ?2) LIMIT 1`).bind(JSON.stringify(keys), HUB_URGENCY).first();
+  return Boolean(r);
+}
+
+/**
+ * Threads of the last `days` in any customer's or partner's channel whose thread vectors are like
+ * `vector`, by inbox entry, best first: `[{ key, score, org }]`, as `similarIn`, for a hub's
+ * thread, whose incident may be any customer's.
+ */
+export async function similarAnywhere(env, vector, {
+  skip = [], days = RELATED_DAYS, min = RELATED_MIN, now = new Date(),
+} = {}) {
+  if (!env.CONTENT || !vector) {
+    return [];
+  }
+  const found = await env.CONTENT.query(vector, {
+    topK: RELATED_K, filter: { type: 'thread' }, returnMetadata: 'all',
+  });
+  const matches = ((found && found.matches) || [])
+    .filter((m) => m.metadata && m.metadata.thread && m.score >= min);
+  if (!matches.length) {
+    return [];
+  }
+  const since = new Date(now.getTime() - days * 86400 * 1000).toISOString();
+  const list = await rows(
+    env,
+    `SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS g, t.org, t.kind, t.last_at,
+      COALESCE(o.type, 'customer') AS org_type
+    FROM threads t LEFT JOIN orgs o ON o.slug = t.org WHERE t.thread IN (SELECT value FROM json_each(?))`,
+    JSON.stringify([...new Set(matches.map((m) => m.metadata.thread))]),
+  );
+  const byKey = new Map(list.map((r) => [r.thread, r]));
+  const skipped = new Set(skip);
+  const best = new Map();
+  for (const m of matches) {
+    const r = byKey.get(m.metadata.thread);
+    if (r && r.kind === 'channel' && r.last_at && r.last_at >= since
+      && ['customer', 'partner'].includes(r.org_type) && !String(r.org).startsWith('_')
+      && !skipped.has(r.g) && !skipped.has(r.thread)) {
+      const was = best.get(r.g);
+      if (!was || m.score > was.score) {
+        best.set(r.g, { key: r.g, score: Math.round(m.score * 1000) / 1000, org: r.org });
+      }
+    }
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score);
+}
+
 // ---- shared facts ----------------------------------------------------------------------------
 
 /**
@@ -751,7 +829,7 @@ const cosine = (a, b) => {
 };
 
 /** An entry as Clef is shown it: where it is, its title and facts, its first and latest words. */
-async function describeEntry(env, letter, key) {
+export async function describeEntry(env, letter, key) {
   const t = await env.DB.prepare(`SELECT t.*, COALESCE(l.title, t.title) AS shown_title, o.name AS org_name,
       COALESCE(o.type, 'customer') AS org_type
     FROM threads t LEFT JOIN labels l ON l.thread = t.thread LEFT JOIN orgs o ON o.slug = t.org
@@ -769,7 +847,8 @@ async function describeEntry(env, letter, key) {
     && String(m.body || '').replace(/!?\[[^\]]*\]\([^)]*\)|https?:\S+/g, '').trim().length >= MIN_SAID);
   const shown = said.length > SHOWN_MESSAGES
     ? [said[0], ...said.slice(-(SHOWN_MESSAGES - 1))] : said;
-  const who = t.org_type === 'partner' ? 'a partner' : 'a customer';
+  const who = t.org_type === 'partner' ? 'a partner'
+    : (t.org_type === 'vendor' && 'a vendor of Adobe\'s') || (t.org_type === 'internal' && 'Adobe\'s own') || 'a customer';
   return [
     `Thread ${letter}, in a channel of ${t.org_name || t.org} (${who}) on ${platformName(t.source)},`
       + ` #${t.channel_name || t.channel_id}: ${t.shown_title || '(no title)'}`,
@@ -806,16 +885,21 @@ export const SAME_QUESTION = 'Would someone working thread A want to know about 
  * specific facts both name (`shared`, `[{ field, value }]`), and for two customers' threads
  * (`cross`) that they are no partners of each other.
  */
-export async function sameState(env, a, b, { shared = [], cross = false } = {}) {
+export async function sameState(env, a, b, { shared = [], cross = false, hub = false } = {}) {
   const [da, db] = await Promise.all([describeEntry(env, 'A', a), describeEntry(env, 'B', b)]);
   if (!da || !db) {
     return null;
   }
-  const lead = cross
+  let lead = cross
     ? 'Two threads of an ops inbox at Adobe, in the channels of two of Adobe\'s customers, two'
       + ' organizations that do not work together as far as the inbox knows.'
     : 'Two threads of an ops inbox at Adobe, in the channels of two organizations that work'
       + ' together: a customer and a partner (an agency or system integrator) that works for it.';
+  if (hub) {
+    lead = 'Two threads of an ops inbox at Adobe: one in a channel with a vendor of Adobe\'s (a CDN,'
+      + ' a cloud) or in Adobe\'s own internal channel, about an incident that may reach many'
+      + ' customers; the other in a customer\'s or a partner\'s channel.';
+  }
   const both = shared.length
     ? `\n\nBoth threads name these, which few other threads do: ${shared.slice(0, SHARED_KEPT)
       .map((x) => `${x.field} ${x.value}`).join('; ')}.` : '';
@@ -838,17 +922,19 @@ async function askSame(env, a, b, opts = {}) {
 /**
  * Whether a link is shown: both name the same owner (a site, a repository few customers have)
  * and the vectors are alike, Clef said so, or it was not asked and the vectors are that alike.
- * The facts both name make a candidate (`facts`), never a link by themselves.
+ * The facts both name make a candidate (`facts`), never a link by themselves; nor do the vectors
+ * of a hub's thread and a customer's (`hub`), which only Clef links.
  */
 export const shownLink = (l) => !l.dismissed_at && (Boolean(l.owner)
-  || (l.p == null ? l.score >= RELATED_SURE : l.p >= RELATED_P));
+  || (l.p == null ? !l.hub && l.score >= RELATED_SURE : l.p >= RELATED_P));
 
 /**
  * What says a link is shown, for the inbox: `owner`, `clef`, `vector`; and `facts` where the
  * specific facts both name made it a candidate.
  */
 export const linkVia = (l) => [l.owner && 'owner', l.p != null && l.p >= RELATED_P && 'clef',
-  l.p == null && l.score >= RELATED_SURE && 'vector', l.facts != null && l.facts >= FACTS_MIN && 'facts']
+  l.p == null && !l.hub && l.score >= RELATED_SURE && 'vector',
+  l.facts != null && l.facts >= FACTS_MIN && 'facts', Boolean(l.hub) && 'hub']
   .filter(Boolean);
 
 /** A link's shared facts as kept (`thread_links.shared`): `[{ field, value, w }]`. */
@@ -877,7 +963,10 @@ async function relate(env, {
   const byFacts = await factCandidates(env, {
     entry, anchor, type, linked: orgs, now,
   });
-  if ((!orgs.length && !byFacts.length) || !env.CONTENT) {
+  // A hub's incident is looked for anywhere, a customer's or partner's in the hubs' channels.
+  const hubbed = HUB_TYPES.has(type) || ['customer', 'partner'].includes(type);
+  const hubSearch = hubbed && env.CONTENT && await incidentish(env, entry.keys);
+  if ((!orgs.length && !byFacts.length && !hubSearch) || !env.CONTENT) {
     return {
       orgs: orgs.length, candidates: 0, facts: 0, asked: 0, fresh: [],
     };
@@ -886,6 +975,19 @@ async function relate(env, {
   const found = orgs.length ? await similarIn(env, vector, orgs, {
     skip: entry.keys, customer: type === 'customer' ? anchor.org : null, now,
   }) : [];
+  if (hubSearch) {
+    const near = HUB_TYPES.has(type)
+      ? await similarAnywhere(env, vector, { skip: entry.keys, now })
+      : await similarIn(env, vector, (await hubOrgs(env)).filter((o) => o !== anchor.org), {
+        skip: entry.keys, now,
+      });
+    const seen = new Set(found.map((f) => f.key));
+    for (const f of near) {
+      if (!seen.has(f.key)) {
+        found.push({ ...f, hub: true });
+      }
+    }
+  }
   // The threads found by their facts alone: alike enough by their own vectors, compared.
   const seen = new Set(found.map((f) => f.key));
   for (const m of byFacts) {
@@ -913,6 +1015,7 @@ async function relate(env, {
   const fresh = [];
   let asked = 0;
   let askedFacts = 0;
+  let askedHubs = 0;
   for (const f of found) {
     const [a, b] = pairOf(entry.key, f.key);
     const was = keptBy.get(`${a}\n${b}`);
@@ -921,20 +1024,25 @@ async function relate(env, {
     const shared = m ? m.shared.slice(0, SHARED_KEPT) : sharedOf(was || {});
     let p = was ? was.p : null;
     let checked = was ? was.checked_at : null;
-    const room = f.alone ? askedFacts < FACTS_ASK : asked < RELATED_ASK;
+    let room = f.alone ? askedFacts < FACTS_ASK : asked < RELATED_ASK;
+    if (f.hub) {
+      room = askedHubs < HUB_ASK;
+    }
     if (env.AI && p == null && room && !(was && was.dismissed_at)) {
-      if (f.alone) {
+      if (f.hub) {
+        askedHubs += 1;
+      } else if (f.alone) {
         askedFacts += 1;
       } else {
         asked += 1;
       }
       // eslint-disable-next-line no-await-in-loop
-      p = await askSame(env, entry.key, f.key, { shared, cross });
+      p = await askSame(env, entry.key, f.key, { shared, cross, hub: Boolean(f.hub) });
       checked = p == null ? checked : at;
     }
     // The same rare owner says so between a partner and its customer, not between two customers.
     let owner = Number(Boolean(was && was.owner));
-    if (!owner && !cross) {
+    if (!owner && !cross && !f.hub) {
       // eslint-disable-next-line no-await-in-loop
       owner = Number(await sharedOwner(env, entry.keys, [f.key]));
     }
@@ -953,16 +1061,18 @@ async function relate(env, {
       owner,
       facts,
       shared: sharedText,
+      hub: Number(Boolean(f.hub || (was && was.hub))),
       dismissed_at: was ? was.dismissed_at : null,
     };
     if (!was || was.score !== link.score || was.p !== p || Number(was.owner) !== owner
-      || (was.facts ?? null) !== link.facts || (was.shared ?? null) !== link.shared) {
+      || (was.facts ?? null) !== link.facts || (was.shared ?? null) !== link.shared
+      || Number(was.hub || 0) !== link.hub) {
       // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare(`INSERT INTO thread_links (a, b, score, p, owner, facts, shared, found_at,
-          checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (a, b) DO UPDATE SET score = excluded.score,
-          p = excluded.p, owner = excluded.owner, facts = excluded.facts, shared = excluded.shared,
-          checked_at = excluded.checked_at`)
-        .bind(a, b, link.score, p, owner, link.facts, link.shared, at, checked).run();
+      await env.DB.prepare(`INSERT INTO thread_links (a, b, score, p, owner, facts, shared, hub,
+          found_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (a, b) DO UPDATE SET
+          score = excluded.score, p = excluded.p, owner = excluded.owner, facts = excluded.facts,
+          shared = excluded.shared, hub = excluded.hub, checked_at = excluded.checked_at`)
+        .bind(a, b, link.score, p, owner, link.facts, link.shared, link.hub, at, checked).run();
     }
     if (shownLink(link) && !(was && shownLink(was))) {
       fresh.push(link);
@@ -972,7 +1082,7 @@ async function relate(env, {
     orgs: orgs.length,
     candidates: found.length,
     facts: byFacts.length,
-    asked: asked + askedFacts,
+    asked: asked + askedFacts + askedHubs,
     fresh,
   };
 }
@@ -1027,6 +1137,23 @@ export async function linkThread(env, key, now = new Date()) {
   const own = ROLES[type] || [];
   await env.DB.prepare(`DELETE FROM thread_orgs WHERE thread = ? AND dismissed_at IS NULL
     AND role NOT IN (SELECT value FROM json_each(?))`).bind(entry.key, JSON.stringify(own)).run();
+  if (HUB_TYPES.has(type) && await incidentish(env, entry.keys)) {
+    // A hub links no orgs: its incident is looked for in every customer's channels.
+    const rel = await relate(env, {
+      entry, anchor, type, now,
+    });
+    return {
+      result: 'linked',
+      role: 'hub',
+      orgs: 0,
+      linked: 0,
+      candidates: rel.candidates,
+      facts: 0,
+      asked: rel.asked || 0,
+      related: rel.fresh.length,
+      told: await tellAgents(env, rel.fresh),
+    };
+  }
   if (!own.length) {
     return { result: 'skip', reason: type };
   }

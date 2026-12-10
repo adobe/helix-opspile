@@ -228,9 +228,9 @@ deletes the follow, in the same request; the Undo of either puts back both.
 `src/resolve.js` works it out from the staff ✅ on the root, the thread agent's resolution (an
 `agent_labels` row, which counts as a ✅ from its `at`), the latest customer message and
 `labeled_through`. A reopened thread stays open until Clef has read that message. `isResolved` is the
-rule for everyone but the page, which has its own copy. The ✅ button's undo deletes the agent's
-row as well as the person's ✅, so a thread only the agent resolved can be opened again by anyone
-on the team.
+rule for everyone but the page, which has its own copy. The Resolve button's undo deletes the
+agent's row as well as the person's ✅, so a thread only the agent resolved can be opened again by
+anyone on the team.
 
 **The agent's labels.** none → set → no longer held (`agent_labels`, `src/agentlabels.js`): one
 row per platform thread and question, replaced by the agent's next answer, never stored as
@@ -1525,6 +1525,22 @@ version it names, and that a page shows only the translation of the draft text i
 between: the cron or Rebuild builds one in a single request, a row when it is done, and the newest
 five are kept. A build that fails (too few threads, no index) writes nothing and leaves the last map
 on the page; two at once both write a row, and the newer is shown.
+
+**Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
+resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in
+docs/ARCHITECTURE.md). The cron's run holds a lease (`hunch_runs`: `UPDATE … WHERE leased_until <
+now AND finished_at < an hour ago`), given back as the run that holds it only; a run that dies
+keeps it until it lapses, a quarter of an hour, by when it is surely dead. A run reads the hunches
+outside any transaction, then writes: a new hunch only with an answer Clef gave (a failure keeps
+nothing, rule 2, and the next run asks again), a thread added only `WHERE EXISTS` the hunch with
+status open or confirmed now (a person's dismissal or resolution, written after the run read it,
+wins), `ON CONFLICT DO NOTHING` (a thread people took out, `hunch_threads.dismissed_at`, stays
+out). A person decides from the version they read (`updated_at`): another write meanwhile is a 409.
+A thread's Clef answer (`hunch_threads.p`) is written `WHERE p IS NULL`; its agents are told before
+`told_at` is written (rule 1), so a run that dies in between tells them again, which the agent's
+operation id drops. The change feed's read is kept with `changes_at` only once every backend
+answered. [Hunch.tla](models/Hunch.tla) checks that two runs never make two hunches of one group,
+that a dismissed or resolved hunch never grows, and that every hunch kept has an answer Clef gave.
 
 **Mention model.** none → fit → a day old → fit again (`mention_models`, `src/mentionmodels.js`).
 The cron fits one in a single run and writes a row when it is done; the newest three are kept. A

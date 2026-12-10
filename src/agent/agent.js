@@ -51,6 +51,7 @@ import {
 import { setWakeup, wakeupDue } from './wakeups.js';
 import { removeWatch, setWatch, watchUpdate } from './watches.js';
 import { relatedUpdate } from './related.js';
+import { hunchUpdate, toldByAgent } from './hunch.js';
 import { retitle } from './retitle.js';
 import { armCompact, compactIdle } from './idlecompact.js';
 import {
@@ -917,6 +918,18 @@ export class ThreadAgent extends Agent {
   async relatedUpdate(change) {
     this.meterModel();
     return relatedUpdate(this, change);
+  }
+
+  /** Its thread is in a hunch, or one joined the hunch it is a hub of (src/agent/hunch.js). */
+  async hunchUpdate(change) {
+    this.meterModel();
+    return hunchUpdate(this, change);
+  }
+
+  /** A hub's or a knowledge base's agent told this one something (src/agent/hunch.js). */
+  async toldByAgent(msg) {
+    this.meterModel();
+    return toldByAgent(this, msg);
   }
 
   /** Its thread wants a title Clef accepts: set_title (src/agent/retitle.js). */

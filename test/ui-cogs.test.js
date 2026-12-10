@@ -523,7 +523,7 @@ describe('an experiment against its past', () => {
 
   it('says why there is none, or why it is not built again', () => {
     const card = (past) => draftArms({ measure: 'replies', arms: [plain('off')], past }, () => '');
-    assert.match(card({ missing: 'memory' }), /Not set against its past: that comparison reads the agents' transcripts in their memory \(MEMORY_CLICKHOUSE_\*\), which is not set up/);
+    assert.match(card({ missing: 'memory' }), /Not set against its past: that comparison reads the agents' transcripts in their memory, which is not set up/);
     assert.match(card({ missing: 'building' }), /built within the hour/);
     const ids = ['off', 'clef'];
     const stale = { ...pastOf('thread', 'replies', ids, { all: stratum(ids, {}) }), stale: true };

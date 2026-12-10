@@ -762,7 +762,10 @@ function hideCardSoon() {
   card.hideTimer = setTimeout(hideCard, 160);
 }
 /** After a re-render: a card whose name or avatar is gone goes too. */
-function cardGone() { if (card.target && (!card.target.isConnected || card.target.closest?.('.leaving'))) hideCard(); }
+function cardGone() {
+  if (card.target && (!card.target.isConnected || card.target.closest?.('.leaving'))) hideCard();
+  reactionTipGone();
+}
 
 /** What a card shows on: a person's name or picture, a customer's icon or name. */
 const CARD_ON = '[data-p], [data-org]';
@@ -4351,19 +4354,22 @@ const canReact = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt 
 const canEdit = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt
   && (m.editable === 'app' || (m.editable === 'user' && Boolean(state.me?.edit?.[accountFor(m)])));
 
-/** Whether the open thread's ✅ button takes a resolution back: yours, or only its agent's. */
+/** Whether the open thread's Resolve button takes a resolution back: yours, or only its agent's. */
 const undoable = (r) => r?.state === 'resolved' && (r.mine || r.agent);
 
-/** The ✅ button: resolve, or take your ✅ (or the agent's resolution, in the inbox only) off again. */
+/**
+ * The Resolve button: resolve, or take your ✅ (or the agent's resolution, in the inbox only) off
+ * again.
+ */
 function resolveButton(thread, r) {
   if (state.data?.me?.readonly) return '';
   const agent = r?.state === 'resolved' && r.agent && !r.mine;
   // Without the first message there is nothing to put the ✅ on; the agent's needs none.
   if (!agent && (!thread.root_at || (thread.kind === 'alert' && !r) || thread.source === 'discord')) return '';
   const mine = undoable(r);
-  const undo = agent ? '✅ Resolved by the agent, reopen' : '✅ Resolved, undo';
+  const undo = agent ? 'Resolved by the agent, reopen' : 'Resolved, undo';
   const title = agent ? 'Reopen' : 'Undo resolve';
-  return `<button class="resolve" id="resolve" aria-pressed="${Boolean(mine)}" aria-keyshortcuts="e" data-mine="${mine ? '1' : ''}" data-undo="${esc(undo)}" title="${mine ? title : 'Resolve'} (e)">${mine ? undo : '✅ Resolve'}</button>`;
+  return `<button class="resolve" id="resolve" aria-pressed="${Boolean(mine)}" aria-keyshortcuts="e" data-mine="${mine ? '1' : ''}" data-undo="${esc(undo)}" title="${mine ? title : 'Resolve'} (e)">${mine ? undo : 'Resolve'}</button>`;
 }
 
 /** Whether `m` goes on from `prev`: same author, same post and day, within five minutes. */
@@ -4385,6 +4391,109 @@ function authorBadge(domain, key) {
   const org = orgOfDomain(domain, key);
   return org ? withOrg(favImg(domain, { cls: 'badge-ico' }), org) : favImg(domain, { cls: 'badge-ico', title: domain });
 }
+// ---------------------------------------------------------------- who reacted
+// A reaction's chip names who left it, as Slack's and Teams' do: a tooltip on pointing at it or
+// focusing it, the people oldest first, each said to be Adobe's, a customer's or a bot. Those
+// without an account the inbox knows yet are counted, not named.
+const reactorSide = (w) => (w.bot ? 'bot' : (w.staff ? 'adobe' : 'customer'));
+const SIDE_LABEL = { adobe: 'Adobe', customer: 'Customer', bot: 'Bot' };
+/** Who left reaction `r`, as words: "You, Priya Nair and 2 more". */
+function reactorNames(r) {
+  const who = r.who || (r.names || []).map((name) => ({ name }));
+  const names = who.map((w) => (w.me ? 'You' : w.name));
+  const more = Math.max(0, (r.count || 0) - names.length);
+  if (more) names.push(`${more} ${names.length ? 'more' : (more === 1 ? 'person' : 'people')}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
+}
+/** The chip's accessible name: the emoji, who left it and what a click does (`how`). */
+function reactionLabel(r, how) {
+  return `${emoji(r.emoji)} ${r.count}: ${reactorNames(r)}${how ? `. ${how}` : ''}`;
+}
+/** The tooltip of reaction `r` (of a message of `source`), as HTML: who left it, and `how`. */
+function reactionTip(r, source, how) {
+  const who = r.who || (r.names || []).map((name) => ({ name }));
+  const bare = emojiBare(r.emoji);
+  const said = /^\p{Extended_Pictographic}/u.test(bare) ? '' : ` <span class="nm">:${esc(bare)}:</span>`;
+  const rows = who.map((w) => {
+    const side = reactorSide(w);
+    return `<li><span class="who">${esc(w.me ? 'You' : w.name)}</span><span class="side ${side}">${SIDE_LABEL[side]}</span></li>`;
+  }).join('');
+  const more = Math.max(0, (r.count || 0) - who.length);
+  const rest = more ? `<p class="more">${who.length ? `and ${more} more` : `${more} ${more === 1 ? 'person' : 'people'}`}</p>` : '';
+  return `<div class="em">${emojiChip(r.emoji, source)}${said}</div>${rows ? `<ul>${rows}</ul>` : ''}${rest}${how ? `<p class="how">${esc(how)}</p>` : ''}`;
+}
+
+const rxTip = { el: null, target: null, timer: null };
+function rxTipEl() {
+  if (rxTip.el) return rxTip.el;
+  const el = document.createElement('div');
+  el.id = 'rxtip';
+  el.className = 'rxtip s2-float';
+  el.setAttribute('role', 'tooltip');
+  el.hidden = true;
+  document.body.append(el);
+  rxTip.el = el;
+  return el;
+}
+/** Shows who left the reaction of `chip`, above it, or below where there is no room. */
+function showReactionTip(chip) {
+  clearTimeout(rxTip.timer);
+  if (!chip.isConnected || !chip.dataset.tip) return;
+  const el = rxTipEl();
+  setHtml(el, chip.dataset.tip);
+  rxTip.target = chip;
+  const r = chip.getBoundingClientRect();
+  measureFloat(el, ({ w, h }) => {
+    let top = r.top - h - 6;
+    const up = top >= 8;
+    if (!up) top = Math.min(r.bottom + 6, window.innerHeight - h - 8);
+    el.classList.toggle('s2-up', up);
+    el.style.top = `${top}px`;
+    el.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8))}px`;
+  });
+}
+function hideReactionTip() {
+  clearTimeout(rxTip.timer);
+  if (rxTip.el) rxTip.el.hidden = true;
+  rxTip.target = null;
+}
+/** After a re-render: the tooltip of a chip that is gone goes too. */
+function reactionTipGone() { if (rxTip.target && !rxTip.target.isConnected) hideReactionTip(); }
+const RX_CHIP = '.rx button[data-tip]';
+function wireReactionTips() {
+  const hovering = (e) => e.pointerType === 'mouse' || e.pointerType === 'pen';
+  document.addEventListener('pointerover', (e) => {
+    if (!hovering(e)) return;
+    const chip = e.target.closest?.(RX_CHIP);
+    if (!chip || chip === rxTip.target) return;
+    clearTimeout(rxTip.timer);
+    // Quick from one chip to the next, a short rest before the first.
+    rxTip.timer = setTimeout(() => showReactionTip(chip), rxTip.target ? 0 : 250);
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (!hovering(e)) return;
+    const chip = e.target.closest?.(RX_CHIP);
+    if (!chip || (e.relatedTarget && chip.contains(e.relatedTarget))) return;
+    clearTimeout(rxTip.timer);
+    if (rxTip.target === chip) hideReactionTip();
+  });
+  document.addEventListener('focusin', (e) => {
+    const chip = e.target.closest?.(RX_CHIP);
+    if (chip && chip.matches(':focus-visible')) showReactionTip(chip);
+  });
+  document.addEventListener('focusout', (e) => { if (rxTip.target && e.target === rxTip.target) hideReactionTip(); });
+  // A tap on a chip that does nothing on a click (your own message's) shows who left it.
+  document.addEventListener('click', (e) => {
+    const chip = e.target.closest?.(RX_CHIP);
+    if (chip?.getAttribute('aria-disabled') === 'true') {
+      if (rxTip.target !== chip) showReactionTip(chip);
+    } else if (rxTip.target) hideReactionTip();
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && rxTip.target) hideReactionTip(); });
+  document.addEventListener('scroll', hideReactionTip, true);
+  window.addEventListener('resize', hideReactionTip);
+}
+
 // A message's ⋮ (its menu): three dots, drawn, so every system shows the same.
 const KEBAB = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="8" cy="3" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="13" r="1.5"/></svg>';
 function message(m, prev, fresh, followed = false, dated = false) {
@@ -4400,15 +4509,20 @@ function message(m, prev, fresh, followed = false, dated = false) {
   const key = authorCardKey(m);
   const who = `<b data-p="${esc(key)}" role="button" tabindex="0">${esc(a.name || 'unknown')}</b>${a.kind === 'bot' && !m.unnamed ? ' bot' : ''} ${timeTag(m.at, dated)}`;
   const face = `<span class="face">${avatar(a.name || '?', m.avatar, '', { key })}${!adobe && a.org ? authorBadge(a.org, m.thread) : ''}</span>`;
-  // Reactions, on the bubble's bottom edge: who reacted on hover; a click adds yours, or takes
-  // it off again.
+  // Reactions, on the bubble's bottom edge: who reacted shows on pointing at one or focusing it
+  // (wireReactionTips); a click adds yours, or takes it off again. On your own message a click
+  // only takes yours off: a +1 on what others agreed with would be you agreeing with yourself,
+  // by a slip. The quick reactions still add one, on purpose.
   const can = canReact(m);
   const rx = (m.reactions || []).map((r) => {
-    const tip = esc(`${r.names.join(', ') || r.emoji}${can ? (r.mine ? '. Click to remove yours' : '. Click to add yours') : ''}`);
+    const toggles = can && (r.mine || !m.mine);
+    let how = '';
+    if (toggles) how = r.mine ? 'Click to remove yours' : 'Click to add yours';
     // The count once more than one has left it: a single one is just the emoji.
     const chip = `${emojiChip(r.emoji, m.source)}${r.count > 1 ? ` ${r.count}` : ''}`;
-    return can ? `<button class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" aria-pressed="${Boolean(r.mine)}" title="${tip}">${chip}</button>`
-      : `<span title="${tip}">${chip}</span>`;
+    const attrs = `class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" data-tip="${esc(reactionTip(r, m.source, how))}" aria-label="${esc(reactionLabel(r, how))}"`;
+    return toggles ? `<button ${attrs} aria-pressed="${Boolean(r.mine)}">${chip}</button>`
+      : `<button ${attrs} aria-disabled="true">${chip}</button>`;
   }).join('');
   const editing = state.editing?.id === id;
   // Your own messages: ✎ edits them in place, as they were sent (as you, or as the app).
@@ -5115,6 +5229,98 @@ function linkedMenu(data, key) {
     label: tag ? `${tag.title}${related.length ? `, and ${related.length} possibly about the same issue` : ''}` : `${related.length} possibly about the same issue`,
     list,
   });
+}
+
+const HUNCH_STATUS = {
+  open: 'Possible', confirmed: 'Confirmed', dismissed: 'Not one problem', resolved: 'Resolved',
+};
+/**
+ * The header's dropdown of the thread's hunches (src/hunches.js): several customers' threads
+ * about one problem. Each with how sure Clef is, its threads (one the viewer may not see by its
+ * team only, and counted), the facts that are news among them, what changed just before it
+ * started, and what the team can do: confirm, dismiss or resolve it, take a thread out, draft one
+ * update to every thread of it they work, and resolve those once it is over.
+ */
+function hunchMenu(data, key) {
+  const list = (data.hunches || []).filter((h) => h.shown || h.status !== 'open');
+  if (!list.length) return '';
+  const [top] = list;
+  const one = (h) => {
+    const status = HUNCH_STATUS[h.status] || h.status;
+    const sure = h.p != null ? `Clef ${pct(h.p)}` : '';
+    const head = `<div class="hmi hunch-head"><span>${esc(`${h.count} threads of ${h.orgs} customers`)}</span><small>${esc([status, sure, h.first_at ? `since ${ago(h.first_at)}` : ''].filter(Boolean).join(' · '))}</small></div>`;
+    const acts = state.as ? '' : `<div class="hmi hunch-acts">${['confirmed', 'dismissed', 'resolved', 'open']
+      .filter((s) => s !== h.status && !(s === 'open' && h.status === 'open'))
+      .map((s) => `<button type="button" class="linkish" data-hunch-status="${s}" data-hunch="${esc(h.id)}" data-version="${esc(h.version)}" data-key="${esc(key)}">${esc({
+        confirmed: 'Confirm', dismissed: 'Not one problem', resolved: 'Resolved', open: 'Open again',
+      }[s])}</button>`).join('')}</div>`;
+    const memberRow = (t) => {
+      const where = t.can_see ? [t.org_name || t.org, t.channel_name ? `#${t.channel_name}` : platform(t)].filter(Boolean).join(' · ') : `${t.team}'s inbox`;
+      const meta = `<small>${esc([where, t.hub ? 'hub' : '', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
+      const no = t.dismissed ? 'Part of it after all' : 'Not part of it';
+      const x = state.as || t.thread === key ? '' : `<button type="button" class="lkx" data-hunch-thread="${esc(t.thread)}" data-hunch="${esc(h.id)}" data-undo="${t.dismissed ? '1' : ''}" data-key="${esc(key)}" title="${esc(no)}" aria-label="${esc(no)}"><span class="s2-cross" aria-hidden="true"></span></button>`;
+      const body = t.can_see
+        ? `<a class="lkt" href="${esc(pileHref(t.thread, t.org))}" data-thread="${esc(t.thread)}"><span>${emojify(channelNames(t.title) || '(no text)')}</span>${meta}</a>`
+        : `<span class="lkt"><span>A thread in ${esc(t.team)}'s inbox</span>${meta}</span>`;
+      return `<div class="hmi lkrel">${favImg(t.org_icon, { cls: 'fav', fallback: '<span class="fav"></span>' })}${body}${x}</div>`;
+    };
+    const shown = h.threads.filter((t) => t.shown || t.dismissed);
+    const facts = (h.facts || []).filter((f) => f.value).map((f) => `<div class="hmi"><span>${esc(f.value)}</span><small>${esc(f.field)}</small></div>`);
+    const changes = (h.changes || []).map((c) => (c.url
+      ? `<a class="hmi link" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(c.title)}</span><small>${esc(`${c.source}/${c.kind} · ${ago(c.at)}`)}</small></a>`
+      : `<div class="hmi"><span>${esc(c.title)}</span><small>${esc(`${c.source}/${c.kind} · ${ago(c.at)}`)}</small></div>`));
+    const update = state.as || h.status === 'dismissed' ? [] : [`<div class="hmi hunch-update"><label class="fld"><span>One update for every thread of it you work, without any customer's name</span><textarea rows="3" data-hunch-text="${esc(h.id)}"></textarea></label><button type="button" class="linkish" data-hunch-drafts="${esc(h.id)}" data-key="${esc(key)}">Draft it in each</button></div>`,
+      ...(h.status === 'resolved' ? [`<div class="hmi hunch-acts"><button type="button" class="linkish" data-hunch-close="${esc(h.id)}" data-key="${esc(key)}">Resolve the threads of it you work</button></div>`] : [])];
+    return hmSection(list.length > 1 ? `Hunch ${h.id}` : 'Hunch', [head, acts].filter(Boolean))
+      + hmSection('Its threads', shown.map(memberRow))
+      + hmSection('News among them', facts)
+      + hmSection('Changed just before', changes)
+      + hmSection('Update them', update);
+  };
+  const n = top.orgs ? `<span class="n">· ${top.orgs} customers</span>` : '';
+  return headMenu('hunch', {
+    button: `<span class="wf wf-layers" aria-hidden="true"></span><span class="lb">${esc(top.status === 'resolved' ? 'Resolved hunch' : 'Hunch')}</span>${n}`,
+    label: `Part of ${list.length === 1 ? 'a hunch' : `${list.length} hunches`}: ${top.count} threads of ${top.orgs} customers that seem to report one problem`,
+    list: list.map(one).join(''),
+  });
+}
+
+/**
+ * What a button of the hunch dropdown does (POST /api/hunch, /api/hunch/thread,
+ * /api/hunch/drafts, then /api/resolve for each thread it may work): the thread shows again with
+ * what the inbox has now.
+ */
+async function hunchAction(el) {
+  const key = el.dataset.key;
+  const id = el.dataset.hunch || el.dataset.hunchDrafts || el.dataset.hunchClose;
+  let res;
+  if (el.dataset.hunchStatus) {
+    res = await request('POST', '/api/hunch', { id, status: el.dataset.hunchStatus, version: el.dataset.version });
+  } else if (el.dataset.hunchThread) {
+    res = await request('POST', '/api/hunch/thread', { id, thread: el.dataset.hunchThread, undo: Boolean(el.dataset.undo) });
+  } else if (el.dataset.hunchDrafts) {
+    const text = document.querySelector(`[data-hunch-text="${CSS.escape(id)}"]`)?.value.trim();
+    if (!text) { toast('Write the update first.'); return; }
+    res = await request('POST', '/api/hunch/drafts', { id, text });
+    if (res.ok) toast(`Drafted in ${res.data.drafted.length} ${res.data.drafted.length === 1 ? 'thread' : 'threads'}${res.data.kept.length ? `; ${res.data.kept.length} had a draft already, kept` : ''}.`);
+  } else if (el.dataset.hunchClose) {
+    const found = await request('POST', '/api/hunch/workable', { id });
+    const threads = found.ok ? found.data.threads : [];
+    let done = 0;
+    for (const t of threads) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await request('POST', '/api/resolve', { thread: t }).catch(() => ({ ok: false }));
+      if (r.ok) done += 1;
+    }
+    res = found;
+    if (found.ok) toast(`Resolved ${done} of ${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}.`);
+  }
+  if (!res || !res.ok) {
+    toast(`Could not change it: ${res?.data?.error || res?.status || 'no answer'}`);
+    return;
+  }
+  closeHeadMenus();
+  openThread(key, { live: true });
 }
 
 /**
@@ -6381,7 +6587,7 @@ function composer(thread, resolve = '', key = thread.thread) {
   return `<div class="composer"><ul class="mentions s2-float s2-up" id="mention-list" role="listbox" hidden></ul>
     <div class="tray" id="tray" hidden></div>${attachButton(thread)}${agent}
     <textarea id="reply" rows="1" role="combobox" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="mention-list" aria-expanded="false"></textarea>
-    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">✎ Save draft</button>${resolve}</span>${sendButton(key)}</span>${LINES}</div>`;
+    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">Save draft</button>${resolve}</span>${sendButton(key)}</span>${LINES}</div>`;
 }
 
 // ---------------------------------------------------------------- request to join
@@ -6930,7 +7136,7 @@ async function openThread(key, { live = false, cached = false, push = true } = {
     ? Follow.button({ kind: 'thread', id: key, name: thread.title || 'this thread' }) : '';
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}${follow ? `<span class="ph-follow">${follow}</span>` : ''}</div>
-      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${expertsHtml(key)}</div></div>`;
+      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${hunchMenu(data, key)}${expertsHtml(key)}</div></div>`;
   const reply = sideInline(key) ? sideComposer(key, thread)
     : composer(thread, resolveButton(thread, resolution), key);
   // Drawn meanwhile by another call (a page opened at a thread draws it twice at once, as it
@@ -7154,6 +7360,19 @@ function rqComposer(key) {
 }
 
 /**
+ * A request's icon, line 1 of its header. That of an agent's question from a thread on Slack,
+ * Teams or Discord (`req.origin`, src/requestthreads.js `originOf`) opens the thread there, with
+ * the platform's badge on it, as a thread's own icon does (headSource).
+ */
+function rqSource(req) {
+  const icon = wf(KIND_ICON.request);
+  const p = req.origin && PLATFORM[req.origin.source];
+  if (!p || !/^https:\/\//.test(req.origin.permalink || '')) return `<span class="src rqsrc" title="${esc(req.kindName)}">${icon}</span>`;
+  const title = `Open the thread it comes from in ${p}`;
+  return `<a class="src rqsrc" href="${esc(req.origin.permalink)}" target="_blank" rel="noopener" title="${esc(title)}" aria-label="${esc(title)}">${icon}${favImg(PLATFORM_SITE[p], { cls: 'plat' })}</a>`;
+}
+
+/**
  * Shows request `key`'s thread in the pane (see openThread, whose `view` it gets: how the pane
  * was before): the request and its log as messages, the decision card, the log's box.
  */
@@ -7174,7 +7393,7 @@ function drawRequest(key, data, view) {
     prev = m;
   });
   items.push({ html: rqCard(key, req) });
-  const lead = `<div class="lead"><span class="src rqsrc" title="${esc(req.kindName)}">${wf(KIND_ICON.request)}</span>${headWhat(thread.title, req.kindName)}</div>`;
+  const lead = `<div class="lead">${rqSource(req)}${headWhat(thread.title, req.kindName)}</div>`;
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}</div><div class="l2"></div></div>`;
   renderPane(pane, key, {
@@ -7363,7 +7582,7 @@ function wireRequest(key, data) {
 }
 
 // Keeping the pointer on Send for a second (or pressing it for a second on touch) shows
-// more ways to send above it: ✎ save the text as the thread's draft, and ✅ resolve (with
+// more ways to send above it: Save draft (the text as the thread's draft), and Resolve (with
 // text, it sends the reply first).
 const sendHold = { timer: null, hide: null, held: false };
 function wireHoldMenu(key, thread) {
@@ -7376,10 +7595,10 @@ function wireHoldMenu(key, thread) {
     const text = $('reply')?.value.trim();
     const d = state.cache.get(key)?.data?.draft;
     save.hidden = !text;
-    save.textContent = d ? '✎ Update draft' : '✎ Save draft';
+    save.textContent = d ? 'Update draft' : 'Save draft';
     if (!btn) return;
     if (btn.dataset.mine) btn.textContent = btn.dataset.undo;
-    else btn.textContent = text ? 'Send and ✅ resolve' : '✅ Resolve';
+    else btn.textContent = text ? 'Send and resolve' : 'Resolve';
   };
   const show = () => { label(); menu.hidden = save.hidden && !btn; };
   const hide = () => { menu.hidden = true; };
@@ -11170,17 +11389,21 @@ async function write(path, body, how) {
  */
 function withReaction(reactions, name, remove, who) {
   const glyph = emoji(name);
-  const list = (reactions || []).map((r) => ({ ...r, names: [...(r.names || [])] }));
+  const list = (reactions || []).map((r) => ({ ...r, names: [...(r.names || [])], who: [...(r.who || [])] }));
   const same = list.filter((r) => emoji(r.emoji) === glyph);
   const r = same.find((x) => x.mine) || same[0];
   if (remove) {
     if (!r?.mine) return list;
-    Object.assign(r, { count: r.count - 1, mine: false, names: r.names.filter((n) => n !== who) });
+    Object.assign(r, {
+      count: r.count - 1, mine: false, names: r.names.filter((n) => n !== who), who: r.who.filter((w) => !w.me),
+    });
     return r.count > 0 ? list : list.filter((x) => x !== r);
   }
   if (r?.mine) return list;
-  if (r) Object.assign(r, { count: r.count + 1, mine: true, names: [...r.names, who].filter(Boolean) });
-  else list.push({ emoji: name, count: 1, names: who ? [who] : [], mine: true });
+  // Only Adobe's people react from here.
+  const you = who ? [{ name: who, staff: true, me: true }] : [];
+  if (r) Object.assign(r, { count: r.count + 1, mine: true, names: [...r.names, who].filter(Boolean), who: [...r.who, ...you] });
+  else list.push({ emoji: name, count: 1, names: who ? [who] : [], who: you, mine: true });
   return list;
 }
 
@@ -11207,7 +11430,7 @@ async function react(id, emojiName, remove) {
 
 async function resolveThread(key, undo) {
   const btn = state.open === key && $('resolve');
-  if (btn) { btn.disabled = true; btn.textContent = undo ? 'Taking ✅ off…' : 'Resolving…'; }
+  if (btn) { btn.disabled = true; btn.textContent = undo ? 'Reopening…' : 'Resolving…'; }
   const res = await write('/api/resolve', { thread: key, undo }, {
     what: undo ? 'Your ✅ was not taken off' : 'The thread was not resolved',
     again: () => resolveThread(key, undo),
@@ -12541,7 +12764,10 @@ async function deliverNote(title, opts) {
   }
   let n;
   try {
-    n = new Notification(title, opts);
+    // Buttons are the service worker's only: a page's own notification with them is refused.
+    const own = { ...opts };
+    delete own.actions;
+    n = new Notification(title, own);
   } catch (e) {
     // Where only the service worker may show them (Android), its reason is the one to tell.
     throw refused || e;
@@ -12710,10 +12936,12 @@ async function noteFace(name, url) {
 /**
  * Shows one, unless the thread is on screen in a focused window or this message was shown.
  * `author` and `avatar`: who wrote it, whose face is its picture. A newer message in a thread
- * replaces the thread's notification, and alerts again (`renotify`).
+ * replaces the thread's notification, and alerts again (`renotify`). `origin`: the thread an
+ * agent's question comes from on its platform (`{ source, permalink }`), which a button of the
+ * notification opens there ("Open in Slack", src/pwa.js), beside the click that opens it here.
  */
 async function showNote({
-  thread, at, title, body, views, author, avatar: face,
+  thread, at, title, body, views, author, avatar: face, origin = null,
 }) {
   const id = `${thread}@${at}`;
   if (!notifying() || watch.noted.has(id)) return;
@@ -12722,6 +12950,7 @@ async function showNote({
   // The address is the view on screen, when it can show the thread, else the closest: what a new
   // window opens. A click in an inbox open decides afresh, from `views` (openFromNote).
   const url = noteUrl(noteView(views, thread), thread);
+  const there = origin && PLATFORM[origin.source] && /^https:\/\//.test(origin.permalink || '') ? origin : null;
   const opts = {
     body,
     tag: `opspile:${thread}`,
@@ -12730,7 +12959,8 @@ async function showNote({
     badge: '/icon-192.png',
     timestamp: Date.parse(at) || Date.now(),
     silent: true,
-    data: { url, views },
+    ...(there ? { actions: [{ action: 'platform', title: `Open in ${PLATFORM[there.source]}` }] } : {}),
+    data: { url, views, ...(there ? { platform: there.permalink } : {}) },
   };
   playChime();
   await deliverNote(title, opts);
@@ -12868,6 +13098,8 @@ function checkBells(scope, data) {
       avatar: (t.participants || []).find((x) => x.name === author)?.avatar,
       // The bell's view, then the inbox of the team it is filed under, if it is yours.
       views: [...new Set([scope, ...(t.team && yourView(t.team) ? [t.team] : [])])],
+      // An agent's question: the thread it comes from, on its platform.
+      origin: t.request?.origin || null,
     });
   }
 }
@@ -14192,6 +14424,8 @@ async function start() {
     if (hm) { toggleHeadMenu(hm.dataset.hmToggle); return; }
     const un = e.target.closest('.ph [data-unlink]');
     if (un) { unlink(un); return; }
+    const hu = e.target.closest('.ph :is([data-hunch-status], [data-hunch-thread], [data-hunch-drafts], [data-hunch-close])');
+    if (hu) { hunchAction(hu); return; }
     // A link picked from a dropdown opens in a new tab; the dropdown closes.
     if (e.target.closest('.ph .hmpop a')) closeHeadMenus();
     if (followLink(e)) return;
@@ -14205,7 +14439,7 @@ async function start() {
     if (undoSent) { undoOffered(undoSent.dataset.undoSend); return; }
     const msg = e.target.closest('.msg');
     const pick = e.target.closest('[data-pick]');
-    const chip = e.target.closest('.rx button');
+    const chip = e.target.closest('.rx button:not([aria-disabled="true"])');
     if (msg && e.target.closest('[data-edit]')) { startEdit(msg.dataset.id); return; }
     if (msg && e.target.closest('[data-edit-save]')) { saveEdit(); return; }
     if (msg && e.target.closest('[data-edit-cancel]')) { cancelEdit(); return; }
@@ -15307,6 +15541,7 @@ async function registerTools() {
 }
 
 wireCards();
+wireReactionTips();
 start();
 // Signed in again (app.js): what could not be loaded is, and live updates start again.
 window.addEventListener('opspile:signedin', () => {

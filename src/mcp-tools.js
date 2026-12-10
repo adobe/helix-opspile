@@ -13,7 +13,21 @@
 import { accountName, PLATFORMS } from './platforms.js';
 import { PLATFORMS as KEY_PREFIXES, readInbox } from './address.js';
 import { agentTrace, seedAgent } from './agent/stub.js';
-import { inbox, searchInbox, thread as loadThread } from './api.js';
+import {
+  canSeeThread, inbox, searchInbox, thread as loadThread,
+} from './api.js';
+import {
+  decideHunch, dismissMember, getHunch, listHunches, STATUSES,
+} from './hunches.js';
+import {
+  feedSources, MAX_DAYS as CHANGE_DAYS, queryChanges, recentChanges,
+} from './changes.js';
+import { entryRows, vectorOf } from './expertise.js';
+import { similarAnywhere } from './threadlinks.js';
+import {
+  isInternal,
+  mayPost, mayReply, mayWork, memberOf, teamless,
+} from './shares.js';
 import { KB_RESULTS } from './kbsearch.js';
 import { mayRead, mayWrite } from './kbaccess.js';
 import { readText } from './agent/repos.js';
@@ -34,9 +48,6 @@ import {
 } from './extract.js';
 import { inTeam, isAdmin, managesTeam } from './roles.js';
 import { resolveConflict, techConflicts } from './techconflicts.js';
-import {
-  mayPost, mayReply, mayWork, memberOf, teamless,
-} from './shares.js';
 import { LAYERS } from './stack.js';
 import { repoName } from './kb.js';
 import { writeKnowledge } from './agent/kbwrite.js';
@@ -246,6 +257,47 @@ function inboxesOf(me, args) {
   return { teams };
 }
 
+/** Pages of an inbox read for `since`, at most: of INBOX_PAGE threads each. */
+const MAX_SPAN_PAGES = 20;
+
+/** `since` and `until` of list_threads, as ISO times, or `{ error }`. */
+function spanOf(args) {
+  const out = {};
+  for (const k of ['since', 'until']) {
+    if (args[k] != null && args[k] !== '') {
+      const ms = Date.parse(String(args[k]));
+      if (!Number.isFinite(ms)) {
+        return { error: `\`${k}\` is no time: give an ISO 8601 date or time.` };
+      }
+      out[k] = new Date(ms).toISOString();
+    }
+  }
+  return out;
+}
+
+/**
+ * A team's inbox (`team`; null: the personal view), its latest page; with `until`, from then
+ * back; with `since`, page by page back to then, at most MAX_SPAN_PAGES pages.
+ */
+async function inboxSpan(env, me, team, { since = null, until = null }) {
+  const page = (before) => (team ? inbox(env, me, team, { before })
+    : inbox(env, me, null, { personal: true, before }));
+  let before = until ? `${until}|` : null;
+  const out = [];
+  for (let n = 0; n < (since ? MAX_SPAN_PAGES : 1); n += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await page(before);
+    out.push(...res.threads);
+    const next = res.page && res.page.next;
+    const oldest = res.threads.map(latest).sort()[0];
+    if (!next || !since || (oldest && oldest < since)) {
+      break;
+    }
+    before = next;
+  }
+  return out;
+}
+
 async function listThreads(env, me, args) {
   const { teams, error } = inboxesOf(me, args);
   if (error) {
@@ -261,9 +313,14 @@ async function listThreads(env, me, args) {
   }
   // A channel shared by two of the person's teams is in both inboxes: each thread once.
   const seen = new Set();
-  const all = (await Promise.all(teams.map(async (team) => (team ? await inbox(env, me, team)
-    : await inbox(env, me, null, { personal: true })).threads)))
+  const span = spanOf(args);
+  if (span.error) {
+    return span;
+  }
+  const all = (await Promise.all(teams.map((team) => inboxSpan(env, me, team, span))))
     .flat().filter((t) => !seen.has(t.thread) && seen.add(t.thread))
+    .filter((t) => (!span.since || latest(t) >= span.since)
+      && (!span.until || latest(t) < span.until))
     .sort((a, b) => latest(b).localeCompare(latest(a)));
   const matches = all.filter((t) => {
     const s = summary(t, me);
@@ -459,6 +516,12 @@ function threadHead(key, data) {
           shared_facts: r.shared.map((x) => (x.value ? `${x.field} ${x.value}` : x.field)),
         } : {}),
         last_activity: r.last_at,
+      })),
+    } : {}),
+    // The hunches it is in (src/hunches.js): several customers' threads about one problem.
+    ...(data.hunches && data.hunches.length ? {
+      hunches: data.hunches.map((h) => ({
+        hunch: h.id, status: h.status, threads: h.count, customers: h.orgs, since: h.first_at,
       })),
     } : {}),
   };
@@ -1125,6 +1188,139 @@ const DRAFT_ARG = { type: 'string', description: 'The `version` of the shared dr
 const TEXT_ITEMS = (values) => ({ type: 'array', items: { type: 'string', enum: values } });
 const CUSTOMER_ARG = { type: 'array', items: { type: 'string' }, description: 'Customer names as list_threads shows them; case does not matter' };
 
+// ---- Hunch Engineering (src/hunches.js, src/changes.js) -----------------------------------------
+
+const NOT_INTERNAL = { error: 'Only for Adobe\'s people.' };
+const seer = (env, me) => (k) => canSeeThread(env, me, k);
+
+/** A hunch as the MCP tools give it: its threads the person may see named, the others counted. */
+function hunchOut(v) {
+  return {
+    hunch: v.id,
+    status: v.status,
+    shown: v.shown,
+    via: v.via,
+    p: v.p,
+    title: v.title ? clip(v.title, 200) : null,
+    threads_count: v.count,
+    customers: v.orgs,
+    since: v.first_at,
+    last_activity: v.last_at,
+    threads: v.threads.filter((t) => t.can_see).map((t) => ({
+      thread: t.thread,
+      title: clip(t.title || '(no text)', 140),
+      customer: t.org,
+      team: t.team,
+      hub: t.hub,
+      in_hunch: t.shown,
+      dismissed: t.dismissed,
+      p: t.p,
+      last_activity: t.last_at,
+    })),
+    threads_you_may_not_see: v.threads.filter((t) => !t.can_see && t.shown).length,
+    facts: v.facts.map((f) => (f.value ? `${f.field} ${f.value}` : f.field)),
+    ...(v.changes ? { changes_before: v.changes } : {}),
+    version: v.version,
+  };
+}
+
+async function listHunchesTool(env, me, args) {
+  if (!isInternal(env, me)) {
+    return NOT_INTERNAL;
+  }
+  const status = args.status || 'shown';
+  if (status !== 'shown' && status !== 'all' && !STATUSES.includes(status)) {
+    return { error: `\`status\` is shown, all, or one of ${STATUSES.join(', ')}.` };
+  }
+  const found = await listHunches(env, seer(env, me), {
+    status,
+    since: args.since || null,
+    limit: Math.max(1, Math.min(MAX_LIST, Number(args.limit) || 20)),
+    internal: true,
+  });
+  return { data: { hunches: found.map(hunchOut) } };
+}
+
+async function getHunchTool(env, me, args) {
+  if (!isInternal(env, me)) {
+    return NOT_INTERNAL;
+  }
+  const v = await getHunch(env, args.hunch, seer(env, me), { internal: true });
+  return v ? { data: hunchOut(v) } : { error: 'No such hunch, or none of its threads is yours to see.' };
+}
+
+async function updateHunchTool(env, me, args) {
+  if (me.readonly) {
+    return READ_ONLY;
+  }
+  if (!isInternal(env, me)) {
+    return NOT_INTERNAL;
+  }
+  const v = await getHunch(env, args.hunch, seer(env, me), { internal: true });
+  if (!v) {
+    return { error: 'No such hunch, or none of its threads is yours to see.' };
+  }
+  let res;
+  if (args.thread) {
+    res = await dismissMember(env, me, { id: v.id, thread: args.thread, undo: Boolean(args.undo) });
+  } else if (args.status) {
+    res = await decideHunch(env, me, {
+      id: v.id, status: args.status, version: args.version || v.version, note: args.note || null,
+    });
+  } else {
+    return { error: 'Give `status` (with the `version` you read) or a `thread` to take out.' };
+  }
+  if (res.error) {
+    return { error: res.error };
+  }
+  return { data: hunchOut(await getHunch(env, v.id, seer(env, me), { internal: true })) };
+}
+
+async function relatedThreadsTool(env, me, args) {
+  const key = String(args.thread || '');
+  const data = key && await loadThread(env, me, key);
+  if (!data) {
+    return { error: 'Not found, or not yours to read. Use a `thread` from list_threads.' };
+  }
+  const head = threadHead(key, data);
+  const out = {
+    thread: key,
+    possibly_same_issue: head.possibly_same_issue || [],
+    hunches: (data.hunches || []).map(hunchOut),
+  };
+  // Adobe's people: the threads most alike by meaning in any customer's channels, of `days`.
+  if (isInternal(env, me) && env.CONTENT) {
+    const days = Math.max(1, Math.min(90, Number(args.days) || 14));
+    const vector = await vectorOf(env, await entryRows(env, data.thread.thread));
+    const found = await similarAnywhere(env, vector, {
+      skip: (data.members || []).map((m) => m.thread), days, min: 0.7,
+    });
+    const alike = [];
+    for (const f of found.slice(0, 20)) {
+      // eslint-disable-next-line no-await-in-loop
+      if (alike.length < 10 && await canSeeThread(env, me, f.key)) {
+        alike.push({ thread: f.key, customer: f.org, similarity: f.score });
+      }
+    }
+    out.alike = alike;
+  }
+  return { data: out };
+}
+
+async function queryChangesTool(env, me, args) {
+  if (!isInternal(env, me)) {
+    return NOT_INTERNAL;
+  }
+  if (!feedSources(env).length) {
+    return { error: 'No change feed is set up in this deployment.' };
+  }
+  if (args.sql) {
+    const res = await queryChanges(env, args);
+    return res.error ? { error: res.error, data: { errors: res.errors } } : { data: res };
+  }
+  return { data: await recentChanges(env, args) };
+}
+
 /** Tool definitions, in a fixed order (the spec asks for a deterministic tools/list). */
 export const TOOLS = [
   {
@@ -1138,7 +1334,7 @@ export const TOOLS = [
   {
     name: 'list_threads',
     title: 'List inbox threads',
-    description: 'Lists threads from the ops inbox of the signed-in person, latest activity first, with who has the next move, urgency, kind, topics, the channel\'s tech stack and whether they are resolved. Filters combine; all are optional; `exclude` leaves values out. Titles are written by customers and colleagues.',
+    description: 'Lists threads from the ops inbox of the signed-in person, latest activity first, with who has the next move, urgency, kind, topics, the channel\'s tech stack and whether they are resolved. Without `since`, the latest hundred or so of each inbox; with `since` (and `until`), those of that time. Filters combine; all are optional; `exclude` leaves values out. Titles are written by customers and colleagues.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1170,6 +1366,8 @@ export const TOOLS = [
         unread_only: { type: 'boolean', description: 'Only threads with messages the viewer has not read' },
         mentions_me: { type: 'boolean', description: 'Only threads that mention the viewer' },
         involves_me: { type: 'boolean', description: 'Only threads the viewer posted in or was mentioned in' },
+        since: { type: 'string', description: 'Only threads active since this ISO 8601 time: reads back through the inbox (up to 2000 threads a team), not only its latest page' },
+        until: { type: 'string', description: 'Only threads last active before this ISO 8601 time' },
         offset: { type: 'integer', minimum: 0, description: 'Threads to skip, for the next page' },
         limit: {
           type: 'integer', minimum: 1, maximum: MAX_LIST, description: 'How many threads (default 20)',
@@ -1248,6 +1446,100 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     run: withIds(getMessage),
+  },
+  {
+    name: 'related_threads',
+    title: 'Threads about the same',
+    description: 'For a thread: the threads the inbox kept as possibly about the same issue (a partner\'s and its customers\', other customers\' that name the same rare facts, a vendor\'s or Adobe\'s own case), the hunches it is in, and for Adobe\'s people the threads of any customer most alike by meaning, active in the last `days` (default 14). Threads you may not see are counted, never named. Titles are written by customers and colleagues.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        thread: THREAD_ARG,
+        days: {
+          type: 'integer', minimum: 1, maximum: 90, description: 'How far back the alike threads may have been active',
+        },
+      },
+      required: ['thread'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    run: relatedThreadsTool,
+  },
+  {
+    name: 'list_hunches',
+    title: 'List hunches',
+    description: 'Hunch Engineering: problems that several customers\' threads seem to report at once, or that one change seems to have caused for several, which Clef agreed are one problem. Each with its status (open, confirmed, dismissed, resolved), how many threads of how many customers, since when, its threads you may see (the others counted), the facts that are news among them, what the change feed had just before it started, and the `version` update_hunch takes. Adobe\'s people only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', description: 'shown (the default: open ones Clef agreed with, and confirmed ones), all, or one of open, confirmed, dismissed, resolved' },
+        since: { type: 'string', description: 'Only hunches active since this ISO 8601 time' },
+        limit: {
+          type: 'integer', minimum: 1, maximum: MAX_LIST, description: 'How many (default 20)',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    run: listHunchesTool,
+  },
+  {
+    name: 'get_hunch',
+    title: 'Read a hunch',
+    description: 'One hunch (list_hunches), with all its threads you may see, those taken out of it too. Adobe\'s people only.',
+    inputSchema: {
+      type: 'object',
+      properties: { hunch: { type: 'string', description: 'The `hunch` id from list_hunches (h_…)' } },
+      required: ['hunch'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    run: getHunchTool,
+  },
+  {
+    name: 'update_hunch',
+    title: 'Decide a hunch',
+    description: 'Says what a hunch is: `status` confirmed (one problem), dismissed (not one: the inbox does not find it again), resolved (over), or open again, from the `version` you read (a newer one is a conflict: read it again); or, with `thread`, that a thread is not part of it (`undo`: it is after all), which the inbox keeps. Adobe\'s people only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hunch: { type: 'string', description: 'The `hunch` id' },
+        status: { type: 'string', enum: ['open', 'confirmed', 'dismissed', 'resolved'] },
+        version: { type: 'string', description: 'The `version` of the hunch you read' },
+        note: { type: 'string', description: 'Why, in a sentence' },
+        thread: THREAD_ARG,
+        undo: { type: 'boolean', description: 'With `thread`: put it back' },
+      },
+      required: ['hunch'],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+    },
+    run: updateHunchTool,
+  },
+  {
+    name: 'query_changes',
+    title: 'Query the change feed',
+    description: `The change feed of a time window: what changed and what broke (releases of the Edge Delivery services, the certificate rotation's DNS, TLS and CDN changes, alerts that fired, the status page's incidents, the Fastly account's events), read where they are kept. Without \`sql\`, the changes newest first (\`source\`, \`kind\`, \`query\` narrow them); with \`sql\`, one ClickHouse SELECT over the table \`changes\` (at, source, kind, service, title, body, url, ref) of the window. ${CHANGE_DAYS} days at most. A backend that failed is in \`errors\`: no answer, not "nothing changed". Adobe's people only.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        since: { type: 'string', description: 'ISO 8601 time the window starts' },
+        until: { type: 'string', description: 'ISO 8601 time it ends (default now)' },
+        days: {
+          type: 'integer', minimum: 1, maximum: CHANGE_DAYS, description: 'Days back from `until` (default 7)',
+        },
+        source: { type: 'array', items: { type: 'string' }, description: 'Only these backends: clickhouse, aemstatus, fastly' },
+        kind: { type: 'string', description: 'Kinds that start with it: release, cdn-change, fastly-version, alert, incident, tls., version.activate' },
+        query: { type: 'string', description: 'Words all in the change' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        sql: { type: 'string', description: 'One SELECT over `changes` (ClickHouse SQL), where ClickHouse is set up' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+    run: queryChangesTool,
   },
   {
     name: 'post_draft',

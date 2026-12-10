@@ -96,7 +96,6 @@ body.open main > section { min-height: 0; min-width: 0; display: flex; flex-dire
 .activity, .listening { display: flex; flex-wrap: wrap; align-items: center; margin: 0; }
 .dots { display: inline-flex; align-items: center; flex: none; }
 .dots i { display: block; border-radius: 50%; }
-.listening .live { flex: none; border-radius: 50%; }
 .reactions { display: flex; flex-wrap: wrap; align-items: center; position: relative; }
 /* A message's files: its images side by side, each as large as its size says before it has
    loaded, and the others as cards. */
@@ -175,7 +174,7 @@ dialog.confirm { max-width: calc(var(--spectrum-spacing-1000) * 5); }
 .spectrum h2, .spectrum h3 { margin: 0; line-height: var(--spectrum-heading-line-height); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum input:not([type="checkbox"]), .spectrum select { min-height: var(--s2-ctl); padding: 0 var(--spectrum-component-edge-to-text-100); }
 .spectrum textarea { padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100); line-height: var(--spectrum-line-height-200); }
-.spectrum button:not(.primary, .danger, .link, .row, .chip, .item, .tool, .shot, #user, .x, .back) {
+.spectrum button:not(.primary, .danger, .link, .row, .chip, .item, .tool, .send, .shot, #user, .x, .back) {
   min-height: var(--s2-ctl);
   padding: 0 var(--spectrum-component-edge-to-text-100);
   font-weight: var(--spectrum-medium-font-weight);
@@ -297,10 +296,8 @@ dialog.confirm { max-width: calc(var(--spectrum-spacing-1000) * 5); }
 .spectrum .dots i { width: var(--spectrum-spacing-75); height: var(--spectrum-spacing-75); background: currentColor; animation: dot var(--spectrum-animation-duration-2000) ease-in-out infinite; }
 .spectrum .dots i:nth-child(2) { animation-delay: var(--spectrum-animation-duration-300); }
 .spectrum .dots i:nth-child(3) { animation-delay: var(--spectrum-animation-duration-600); }
-/* Who listens: a quiet line, its dot the green of what is on. */
+/* Who listens: a quiet line, without a light: a count of whose inbox it is in, not who is here. */
 .spectrum .composer .over { gap: var(--spectrum-spacing-50) var(--spectrum-spacing-200); margin-bottom: var(--spectrum-spacing-75); color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-100); }
-.spectrum .listening { gap: var(--spectrum-spacing-75); }
-.spectrum .listening .live { width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); background: var(--spectrum-positive-visual-color); }
 .spectrum .body .mention { color: var(--spectrum-accent-content-color-default); font-weight: var(--spectrum-medium-font-weight); }
 /* A mention of you: marked, and its message with it. */
 .spectrum .body .mention.me { padding: 0 var(--spectrum-spacing-50); color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-notice-subtle-background-color-default); border-radius: var(--spectrum-corner-radius-75); }
@@ -355,8 +352,9 @@ dialog.confirm { max-width: calc(var(--spectrum-spacing-1000) * 5); }
 .spectrum .rich { min-height: var(--spectrum-component-height-200); padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100); }
 .spectrum .rich.tall { min-height: calc(var(--spectrum-component-height-200) * 4); }
 .spectrum .rich a { color: var(--spectrum-accent-content-color-default); }
-/* The toolbar: quiet ActionButtons, each on while the caret is in what it makes; then Send. */
-.spectrum .tools { gap: var(--spectrum-spacing-50); padding: var(--spectrum-spacing-75); }
+/* The toolbar: quiet ActionButtons, each on while the caret is in what it makes; then Send, as
+   far inside the field's right edge as its bottom one, which keeps it off the corner's curve. */
+.spectrum .tools { gap: var(--spectrum-spacing-50); padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100) var(--spectrum-spacing-100); }
 .spectrum .tools .gap { width: var(--spectrum-spacing-200); }
 .spectrum .tool {
   min-width: var(--spectrum-component-height-75);

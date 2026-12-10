@@ -1342,15 +1342,24 @@ describe('inbox page', () => {
       emoji: (n) => glyphs[n] || `:${n}:`,
     });
     const list = [{
-      emoji: '+1', count: 1, names: ['Ann'], mine: false,
+      emoji: '+1', count: 1, names: ['Ann'], who: [{ name: 'Ann', staff: false }], mine: false,
     }];
-    // Added to someone else's, under the name the thread has it.
+    // Added to someone else's, under the name the thread has it; you are named as you, Adobe's
+    // (only they react from here), until the thread has it.
     assert.deepEqual(withReaction(list, 'thumbsup', false, 'Me'), [{
-      emoji: '+1', count: 2, names: ['Ann', 'Me'], mine: true,
+      emoji: '+1',
+      count: 2,
+      names: ['Ann', 'Me'],
+      who: [{ name: 'Ann', staff: false }, { name: 'Me', staff: true, me: true }],
+      mine: true,
+    }]);
+    assert.deepEqual(withReaction([], 'eyes', false, 'Me'), [{
+      emoji: 'eyes', count: 1, names: ['Me'], who: [{ name: 'Me', staff: true, me: true }], mine: true,
     }]);
     // A new one goes last; the thread's list is left as it was.
     assert.deepEqual(withReaction(list, 'eyes', false, 'Me').map((r) => [r.emoji, r.count, r.mine]), [['+1', 1, false], ['eyes', 1, true]]);
     assert.equal(list[0].count, 1);
+    assert.equal(list[0].who.length, 1);
     // Taken off: one fewer, or gone when it was the only one; nothing to take off, no change.
     const mine = withReaction(list, 'pray', false, 'Me');
     assert.deepEqual(withReaction(mine, 'pray', true, 'Me'), list);

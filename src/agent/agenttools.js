@@ -212,7 +212,7 @@ export const AGENT_TOOLS = [
       + ' asks it to in the sidebar, and takes that back',
     note: 'In the inbox only, as a person\'s ✅ on the first message counts: nothing is'
       + ' posted or reacted in the channel. A customer\'s next message opens the thread again,'
-      + ' and anyone on the team does with the ✅ button.',
+      + ' and anyone on the team does with the Resolve button.',
     platforms: null,
     newTeams: true,
   },
@@ -242,6 +242,22 @@ export const AGENT_TOOLS = [
       + ' team named for it, which only Adobe is in and whose members read along. The agents are'
       + ' told to put in only what the question needs, no secrets and no personal data of the'
       + ' customer\'s people, and to check what the bot answers.',
+    platforms: null,
+    newTeams: true,
+  },
+  {
+    tool: 'hunches',
+    title: 'Hunch Engineering',
+    names: ['list_hunches', 'query_changes', 'tell_thread_agent'],
+    description: 'The agent reads the hunches its thread is in (several customers\' threads that seem'
+      + ' to report one problem, which Clef agreed with), and the change feed of a time: releases,'
+      + ' CDN changes, alerts, the status page\'s incidents and the Fastly account\'s events, with SQL'
+      + ' where ClickHouse is set up. In a hub\'s thread (a vendor\'s or Adobe\'s own) it tells the'
+      + ' agents of the hunch\'s threads what it knows',
+    note: 'Other customers\' threads are counted, never named, unless the agent may read them. A'
+      + ' hub\'s messages to other agents may not name another of the hunch\'s customers, at most 20'
+      + ' an hour, and are kept (agent_tells). The change feed is Adobe\'s own: releases, alerts and'
+      + ' incidents, no customer\'s data.',
     platforms: null,
     newTeams: true,
   },

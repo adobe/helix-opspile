@@ -277,6 +277,41 @@ export const AGENT = { id: 900, name: 'opspile agent' };
 export const STARRED = ['tyrell'];
 
 /**
+ * Questions thread agents asked Dana (src/questions.js), each a thread of her inbox, Personal and
+ * the inbox of the team of the thread it comes from (`thread`, that thread's title here;
+ * scripts/dev-ui-admin.mjs files them, with the Teams one there). A card says where its question
+ * comes from: the thread in the inbox, and beside it the thread on its platform ("in Slack", and
+ * the header's icon opens it there, src/requestthreads.js `originOf`). One from the customer
+ * portal has no platform of its own: only the inbox's link. `ago` in days, `answers` for one
+ * answered (`decided` days ago).
+ */
+export const QUESTIONS = [
+  {
+    id: 'b7c8d9e0f1a2',
+    thread: 'Is there an issue with the Sidekick right now? We are running into errors.',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Mei asks whether the Sidekick has an issue right now. Neither the status page nor kb-team says so, and the errors could be their own login.',
+    items: [
+      { text: 'Is there a known Sidekick issue right now?', guess: 'No, nothing known', choices: ['No, nothing known', 'Yes, being fixed'] },
+      { text: 'What should Mei try first?', guess: 'Sign out of the Sidekick and in again', choices: ['Sign out of the Sidekick and in again', 'Clear the browser cache'] },
+    ],
+    ago: 0.04,
+  },
+  {
+    id: 'c8d9e0f1a2b3',
+    thread: 'Universal Editor shows a blank canvas for our press releases',
+    team: 'edge',
+    purpose: 'fact',
+    why: 'Lucius says /press has a component filter of its own since last week. kb-org does not say whether a folder\'s filter replaces the site\'s.',
+    items: [{ text: 'Does a folder\'s own component filter replace the site\'s?', guess: 'Yes, it replaces it', choices: ['Yes, it replaces it', 'No, they are merged'] }],
+    ago: 0.02,
+    answers: [{ pick: 'Yes, it replaces it', text: 'So it has to list the blocks of the site\'s too.' }],
+    decided: 0.01,
+  },
+];
+
+/**
  * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
  * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo in the color given).
  * Fastly has one, so its card in what to follow, a thread's tech menu and the overviews show it;
@@ -2293,7 +2328,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     const noon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - n, 12);
     return Math.round((now - noon.getTime()) / MIN);
   };
-  seed({
+  const hashedNames = seed({
     ch: CHANNELS.aemUmbrella,
     messages: [
       ['ola', noonBefore(430), 'Could the image CDN keep the original file names in its URLs? Our analytics group by them.'],
@@ -2309,6 +2344,18 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       kind: 'question', next_actor: 'nobody', urgency: 0.4, resolved_p: 0.7, topics: ['publishing'],
     },
   });
+  {
+    // Two +1s on Dana's own message, a colleague's and the customer's: pointing at the chip
+    // names them, each with their side; a click on it adds no +1 of her own. Her 👀 on it comes
+    // off with a click.
+    const entry = threads.get(hashedNames);
+    const putBack = entry.messages.find((m) => m.body.startsWith('It was not'));
+    entry.reactionSeeds = [
+      { id: putBack.id, emoji: '+1', by: 'priya' },
+      { id: putBack.id, emoji: '+1', by: 'ola' },
+      { id: putBack.id, emoji: 'eyes', by: 'dana' },
+    ];
+  }
 
   // "Needs a hand" (GET /api/inbox?view=hand): conversations in what Dana follows that wait on
   // us, with different reasons: a followed product (Document Authoring), a followed customer
@@ -2582,6 +2629,56 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
     facts: [['aemcs_env', 'p4242-e1717'], ['url', 'https://github.com/umbrella-web/site/pull/42']],
   });
+  // Hunch Engineering (src/hunches.js): the vendor's case about the stage author's outage, the
+  // hub of a hunch the three customers' threads above are in.
+  const vendorCase = seed({
+    ch: CHANNELS.initech,
+    messages: [
+      ['jonas', 160, 'Requests to the stage authors from one region get no answer since the maintenance window.'],
+      ['priya', 140, 'We see it from three customers. Can you share which edge serves that region?'],
+    ],
+    label: {
+      kind: 'incident', next_actor: 'vendor', urgency: 2.4, resolved_p: 0.1, tech: { cloudflare: 1 },
+    },
+    facts: [['cloud_region', 'somewhere east']],
+  });
+  const hunches = [{
+    id: 'h_fixture1',
+    via: 'burst',
+    status: 'open',
+    p: 0.83,
+    central: umbrellaAuthor,
+    first_at: new Date(now - 300 * 60 * 1000).toISOString(),
+    last_at: new Date(now - 125 * 60 * 1000).toISOString(),
+    orgs: 3,
+    facts: [{
+      field: 'aemcs_env', value: 'p4242-e1717', w: 0.9, entries: [umbrellaAuthor, hooliAuthor, globexAuthor],
+    },
+    {
+      field: 'cloud_region', value: 'somewhere east', w: 0.7, entries: [vendorCase],
+    }],
+    changes: [{
+      at: new Date(now - 330 * 60 * 1000).toISOString(), source: 'clickhouse', kind: 'release', service: 'helix-admin', title: 'v12.152.0', url: 'https://github.com/adobe/helix-admin/releases/tag/v12.152.0', ref: 'helix-admin@v12.152.0',
+    }, {
+      at: new Date(now - 320 * 60 * 1000).toISOString(), source: 'aemstatus', kind: 'incident', service: 'publishing', title: 'Stage authors slow after maintenance', url: 'https://www.aemstatus.net/details.html?incident=AEM-fixture', ref: 'AEM-fixture',
+    }],
+    changes_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    updated_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    members: [
+      {
+        entry: umbrellaAuthor, hub: false, score: 0.62, p: 0.83,
+      },
+      {
+        entry: hooliAuthor, hub: false, score: 0.58, p: 0.83,
+      },
+      {
+        entry: globexAuthor, hub: false, score: 0.41, p: 0.74,
+      },
+      {
+        entry: vendorCase, hub: true, score: 0.55, p: 0.8,
+      },
+    ],
+  }];
   const threadLinks = [{
     a: agencyMove, b: preview503, score: 0.87, p: 0.81, via: ['owner', 'clef'],
   }, {
@@ -2614,6 +2711,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     partners: PARTNERS,
     threadOrgs,
     threadLinks,
+    hunches,
     people,
     members: MEMBERS,
     threads,

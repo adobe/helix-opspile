@@ -344,6 +344,7 @@ function trendCtx() {
     map: map(),
     mapId: state.latest?.id,
     team: state.q.team,
+    teamName: teamLabel,
     sel: state.q.sel,
     toUrl: () => toUrl(),
     pick,
@@ -1140,7 +1141,7 @@ function renderBar() {
   $('rebuild').disabled = state.building || !state.available;
   $('rebuild').title = state.available
     ? 'Rebuild the topic map (about 30 s)'
-    : 'A topic map needs the CONTENT index and Workers AI';
+    : 'Topic maps are not set up for this inbox';
   $('rebuild').textContent = state.building ? 'Building…' : (built ? 'Rebuild' : 'Build');
   $('rebuild').classList.toggle('primary', !built);
 }
@@ -1164,7 +1165,7 @@ function render({ refit = false } = {}) {
   if (!map()) {
     body.innerHTML = state.available
       ? '<div class="empty">No topic map yet.</div>'
-      : '<div class="empty">Topic maps need the CONTENT index and Workers AI.</div>';
+      : '<div class="empty">Topic maps are not set up for this inbox.</div>';
     renderBar();
     renderNav();
     return;

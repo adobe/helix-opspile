@@ -865,7 +865,7 @@ function renderAgents(note) {
     let by = '';
     if (a.set && a.by) by = `Turned ${a.enabled ? 'on' : 'off'} by ${esc(a.by)}, ${esc(ago(a.at))}`;
     else if (a.via === 'team') by = `On by default for ${esc(c.teamName)}`;
-    else if (a.enabled) by = 'On by default (AGENT_CHANNELS)';
+    else if (a.enabled) by = 'On by default';
     const why = alert ? 'Alert channels have no thread agents.'
       : c.may ? `Turn the agent ${a.enabled ? 'off' : 'on'}` : `Only the admin team and the managers of ${c.teamName} can change this.`;
     return `<div class="ch" data-row="${esc(c.channelId)}">
@@ -1176,7 +1176,7 @@ const megabytes = (bytes) => `${Math.round(bytes / 1024 / 1024)} MB`;
 function shellBlock(t) {
   if (!t.image) return '';
   const b = base();
-  if (!t.images.length) return '<div class="shell"><div class="sub err">No images uploaded yet (npm run computer:images). Commands fail until one is.</div></div>';
+  if (!t.images.length) return '<div class="shell"><div class="sub err">No computer images yet. Commands fail until there is one.</div></div>';
   const now = t.images.find((i) => i.name === t.image.image);
   const options = t.images.map((i) => `<option value="${esc(i.name)}"${i === now ? ' selected' : ''}>${esc(i.title)}</option>`).join('');
   const gone = now ? '' : `<option value="" selected>${esc(t.image.image)} (not there)</option>`;
@@ -1303,7 +1303,7 @@ const TOOL_CONFIRM = {
     off: (where) => `Agents of ${where} stop changing extraction rules. The rules they saved stay.`,
   },
   computer: {
-    on: (where) => `Agents of ${where} have a bash shell with a working directory of their own per thread (Cloudflare Computer), and curl, which reaches the internet without a filter.`,
+    on: (where) => `Agents of ${where} have a bash shell with a working directory of their own per thread, and curl, which reaches the internet without a filter.`,
     off: (where) => `Agents of ${where} lose their shell. The files they made stay in their threads.`,
   },
   org_threads: {
@@ -1323,7 +1323,7 @@ const TOOL_CONFIRM = {
     off: (where) => `Agents of ${where} stop searching the web.`,
   },
   resolve: {
-    on: (where) => `Agents of ${where} can mark their threads resolved in the inbox, as a ✅ on the first message counts, without anything posted in the channel. A customer's next message opens a thread again, and so does the ✅ button.`,
+    on: (where) => `Agents of ${where} can mark their threads resolved in the inbox, as a ✅ on the first message counts, without anything posted in the channel. A customer's next message opens a thread again, and so does the Resolve button.`,
     off: (where) => `Agents of ${where} stop resolving threads. Threads they resolved stay resolved until a customer writes again.`,
   },
   label: {
@@ -1718,7 +1718,7 @@ function githubSetup(g) {
       <span class="what">Create a read-only GitHub App. Without an organization, the app belongs to your account. The name must be unique on GitHub.</span>
       <label class="fld"><span>Organization (optional)</span><input id="ghOrg" class="mono"></label>
       <label class="fld"><span>App name</span><input id="ghName"></label>
-      <button class="primary"${gh.configured ? '' : ' disabled title="TOKEN_KEY and PUBLIC_ORIGIN must be set"'}>Create on GitHub</button>
+      <button class="primary"${gh.configured ? '' : ' disabled title="Not set up for this inbox"'}>Create on GitHub</button>
     </form>`;
   }
   const rows = gh.installations.map((i) => `<div class="row2"><span title="${esc(i.approved ? `Allowed by ${i.approvedBy}, ${ago(i.approvedAt)}` : 'Agents cannot read this installation until it is allowed')}">${esc(i.account)}
@@ -2637,8 +2637,8 @@ async function showHistory({ force = false, nav = 'push' } = {}) {
   $('editor').innerHTML = '<div class="empty">Loading…</div>';
   const { ok, body } = await call(`/api/kb/log?repo=${encodeURIComponent(state.repo)}`);
   if (!ok) { $('editor').innerHTML = `<div class="empty">${esc(body.error || 'Could not read the history.')}</div>`; return true; }
-  $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="path">History of ${esc(state.repo)}</span></div>
-    <div class="log">${body.commits.map((c) => `<div class="c"><div class="h">${esc(c.hash)}, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
+  $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="heading">History of ${esc(base()?.name || 'the knowledge base')}</span></div>
+    <div class="log">${body.commits.map((c) => `<div class="c"><div class="h"><span class="mono">${esc(c.hash)}</span>, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
       <div class="m">${esc(c.message)}</div></div>`).join('') || '<div class="empty">No commits yet.</div>'}</div>`;
   return true;
 }
