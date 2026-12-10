@@ -19,6 +19,7 @@ import {
 import {
   audienceOf, MAX_LOOKUPS, MAX_MEMBERS, unfurlOnEvent,
 } from '../src/unfurl.js';
+import { seal } from '../src/post.js';
 import { d1 } from './d1.js';
 
 const ORIGIN = 'https://inbox.example';
@@ -57,9 +58,14 @@ function world() {
     VALUES ('teams', 'T1', 'b', 'person', 'Dana Example', 1, ?)`).run(at(0));
   db.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_name, fetched_at)
     VALUES ('teams', 'T1', 'G1:C1', 'General', ?, ?)`).run(CHANNEL, at(0));
-  for (const [id, author, staff] of [['100', 'teams:T1:a', 0], ['101', 'teams:T1:b', 1], ['102', 'teams:T1:a', 0]]) {
+  const posts = [
+    ['100', 'teams:T1:a', AUTHOR, 0, 50], ['101', 'teams:T1:b', 'Dana Example', 1, 30],
+    ['102', 'teams:T1:a', AUTHOR, 0, 5],
+  ];
+  for (const [id, key, author, staff, min] of posts) {
     db.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, author_key,
-        staff, counted) VALUES ('teams', 'T1', 'G1:C1', ?, ?, ?, ?, ?, 1)`).run(id, KEY, at(30), author, staff);
+        author, staff, counted) VALUES ('teams', 'T1', 'G1:C1', ?, ?, ?, ?, ?, ?, 1)`)
+      .run(id, KEY, at(min), key, author, staff);
   }
   // Slack: Dana's account (staff), a guest's, and a channel a customer wrote in.
   const identity = (user, person, staff, guest, email) => db.sqlite.prepare(`INSERT INTO identities
@@ -97,7 +103,8 @@ function fakeFetch(slack = {}) {
       return new Response(PNG, { headers: { 'content-type': 'image/png', 'x-browser-ms-used': '120' } });
     }
     const method = u.pathname.replace('/api/', '');
-    const answer = typeof slack[method] === 'function' ? slack[method](u.searchParams) : slack[method];
+    const auth = new Headers(init.headers || {}).get('authorization') || '';
+    const answer = typeof slack[method] === 'function' ? slack[method](u.searchParams, auth) : slack[method];
     return Response.json(answer || { ok: false, error: 'unexpected' });
   };
   return { fetch, calls };
@@ -142,6 +149,7 @@ describe('cardFacts', () => {
     assert.equal(f.resolved, false);
     assert.equal(f.messages, 3);
     assert.equal(f.people, 2);
+    assert.equal(f.lastAt, '2026-12-10T14:25:00.000Z');
     assert.equal(f.lastStaff, false);
     assert.equal(f.lastAuthor, AUTHOR);
     assert.equal(f.place.channel_id, 'G1:C1');
@@ -150,6 +158,45 @@ describe('cardFacts', () => {
       [null, 'DE', true], ['https://pics.example/a.png', 'PE', false],
     ]);
     assert.equal(await cardFacts({ DB: world() }, 'teams:nope'), null);
+  });
+
+  it('counts the agent\'s posts, as the inbox shows them, and says an open thread is open', async () => {
+    const db = world();
+    // The agent answered last, after Adobe's own person: nobody's turn, and the thread is open.
+    db.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, author_key,
+        author, staff, counted, author_kind) VALUES ('teams', 'T1', 'G1:C1', '103', ?, ?, 'teams:T1:bot',
+        'opspile agent', 1, 0, 'bot')`).run(KEY, '2026-12-10T14:29:00Z');
+    db.sqlite.prepare("UPDATE threads SET last_staff = 1, last_author = 'Dana Example' WHERE thread = ?").run(KEY);
+    db.sqlite.prepare("UPDATE labels SET kind = 'request' WHERE thread = ?").run(KEY);
+    const f = await cardFacts({ DB: db }, KEY);
+    assert.equal(f.waiting, 'nobody');
+    assert.equal(f.people, 3);
+    assert.equal(f.lastAuthor, 'opspile agent');
+    assert.equal(f.lastAt, '2026-12-10T14:29:00Z');
+    const brief = cardDocument(briefOf(f), 'brief', '');
+    assert.match(brief, /<h1 class="title state">Open request<\/h1>/);
+    assert.doesNotMatch(brief, /Nothing pending/);
+    assert.doesNotMatch(brief, /k-request/);
+    assert.match(brief, /last from Adobe, Dec 10, 14:29 UTC/);
+    assert.match(cardDocument(f, 'full', ''), /<span class="badge state">Open<\/span>/);
+    assert.match(previewPage(briefOf(f)), /<meta property="og:title" content="Acme Corp: Open request">/);
+  });
+
+  it('leaves platform notices out, and calls a bot that is not Adobe\'s a bot', async () => {
+    const db = world();
+    const post = (id, at, key, author, kind) => db.sqlite.prepare(`INSERT INTO messages (source, tenant,
+        channel_id, id, thread, at, author_key, author, staff, counted, author_kind)
+      VALUES ('teams', 'T1', 'G1:C1', ?, ?, ?, ?, ?, 0, 0, ?)`).run(id, KEY, at, key, author, kind);
+    post('103', '2026-12-10T14:28:00Z', 'teams:T1:other', 'Build Bot', 'bot');
+    // A meeting that ended, after it: no author, no participant, not the last message.
+    post('104', '2026-12-10T14:29:00Z', null, 'Microsoft Teams', 'system');
+    const f = await cardFacts({ DB: db }, KEY);
+    assert.equal(f.lastAuthor, 'Build Bot');
+    assert.equal(f.lastAt, '2026-12-10T14:28:00Z');
+    assert.equal(f.people, 3);
+    assert.ok(!f.faces.some((p) => p.initials === 'MT'));
+    assert.match(cardDocument(f, 'full', ''), /last from Build Bot \(bot\)/);
+    assert.match(cardDocument(briefOf(f), 'brief', ''), /last from a bot,/);
   });
 
   it('keeps out of the brief card what anyone wrote or is called', async () => {
@@ -359,12 +406,12 @@ describe('Slack unfurls', () => {
     'chat.unfurl': { ok: true },
     ...over,
   });
-  const run = async (payload, answers = slack(), extra = {}) => {
+  const run = async (payload, answers = slack(), extra = {}, { db = world() } = {}) => {
     const { fetch, calls } = fakeFetch(answers);
     const saved = globalThis.fetch;
     globalThis.fetch = fetch;
     try {
-      return { result: await unfurlOnEvent(envOf(world(), extra), payload, { fetch, css: 'css', cache: null }), calls };
+      return { result: await unfurlOnEvent(envOf(db, extra), payload, { fetch, css: 'css', cache: null }), calls };
     } finally {
       globalThis.fetch = saved;
     }
@@ -439,6 +486,39 @@ describe('Slack unfurls', () => {
     // Apps alone, nobody to read it as Adobe's: brief too.
     const apps = slack({ 'conversations.members': members(['UOURBOT']) });
     assert.deepEqual((await run(event(), apps)).result, { unfurled: 1, level: 'brief' });
+  });
+
+  it('ask who is in a direct message the app may not read as the person who shared the link', async () => {
+    // Slack answers the app nothing about it; Dana, who is in it, connected her account with
+    // im:read and mpim:read.
+    const dm = (user) => slack({
+      'conversations.info': (q, auth) => (auth === 'Bearer xoxp-dana'
+        ? { ok: true, channel: { id: 'D2', is_im: true, user } } : { ok: false, error: 'channel_not_found' }),
+    });
+    const withToken = async (scope) => {
+      const db = world();
+      db.sqlite.prepare(`INSERT INTO user_tokens (person, platform, user_id, access_token, scope, updated_at)
+        VALUES (1, 'slack', 'UDANA', ?, ?, '2026-12-10T00:00:00Z')`).run(await seal(envOf(null), 'xoxp-dana'), scope);
+      return db;
+    };
+    const both = await withToken('chat:write,im:read,mpim:read');
+    assert.deepEqual((await run(event({ channel: 'D2' }), dm('UNEW'), {}, { db: both })).result, { unfurled: 1, level: 'full' });
+    assert.deepEqual((await run(event({ channel: 'D2' }), dm('UKIM'), {}, { db: await withToken('chat:write,im:read,mpim:read') })).result, { skipped: 'outside' });
+    // Their account answers with an error of its own (revoked since): the brief card, as before.
+    const revoked = slack({
+      'conversations.info': (q, auth) => (auth === 'Bearer xoxp-dana'
+        ? { ok: false, error: 'token_revoked' } : { ok: false, error: 'channel_not_found' }),
+    });
+    assert.deepEqual((await run(event({ channel: 'D2' }), revoked, {}, { db: await withToken('chat:write,im:read,mpim:read') })).result, { unfurled: 1, level: 'brief' });
+    const group = slack({
+      'conversations.info': (q, auth) => (auth === 'Bearer xoxp-dana'
+        ? { ok: true, channel: { id: 'G2', is_mpim: true } } : { ok: false, error: 'channel_not_found' }),
+      'conversations.members': (q, auth) => (auth === 'Bearer xoxp-dana' ? { ok: false, error: 'invalid_auth' } : { ok: false, error: 'channel_not_found' }),
+    });
+    assert.deepEqual((await run(event({ channel: 'G2' }), group, {}, { db: await withToken('chat:write,im:read,mpim:read') })).result, { unfurled: 1, level: 'brief' });
+    // A token that may not read it, or none: the brief card, as before.
+    assert.deepEqual((await run(event({ channel: 'D2' }), dm('UNEW'), {}, { db: await withToken('chat:write') })).result, { unfurled: 1, level: 'brief' });
+    assert.deepEqual((await run(event({ channel: 'D2' }), dm('UNEW'))).result, { unfurled: 1, level: 'brief' });
   });
 
   it('unfurl in a direct message only between Adobe\'s people', async () => {

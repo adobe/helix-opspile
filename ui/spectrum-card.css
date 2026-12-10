@@ -29,7 +29,8 @@ body {
 }
 /* Nothing on the card shrinks: the title has three lines at most, the badges two. */
 .card > * { flex: none; }
-/* The state colors the card's edge and its first badge: who it waits on, or that it is done. */
+/* The state colors the card's edge and its first badge: who it waits on, or that it is done;
+   an open thread nobody waits on keeps the neutral gray. */
 .card.s-us { --card-state: var(--spectrum-orange-800); --card-state-fill: var(--spectrum-orange-100); --card-state-ink: var(--spectrum-orange-1100); }
 .card.s-customer, .card.s-vendor { --card-state: var(--spectrum-blue-800); --card-state-fill: var(--spectrum-blue-100); --card-state-ink: var(--spectrum-blue-1100); }
 .card.s-resolved { --card-state: var(--spectrum-green-800); --card-state-fill: var(--spectrum-green-100); --card-state-ink: var(--spectrum-green-1100); }
