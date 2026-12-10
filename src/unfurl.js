@@ -21,11 +21,13 @@
  * and in an Enterprise Grid org does not ask at all), and as what the conversation's audience may
  * read (`audienceOf`):
  *
- * - `adobe`: a conversation shared with no other org (src/lookup.js `slackShared`) where nobody
- *   outside Adobe ever wrote, as far as opspile knows: the full card;
+ * - `adobe`: a conversation shared with no other org (src/lookup.js `slackShared`) whose every
+ *   member (besides apps) is Adobe's, by D1's word or Slack's: the full card;
  * - `unknown`: one Slack does not describe to the app (a direct message between people, a private
- *   channel it is not in): the brief card, as Teams' previews have it (src/card.js);
- * - `outside`: one Slack Connect shares, or where someone outside Adobe wrote: nothing.
+ *   channel it is not in), or too large to know every member of: the brief card, as Teams'
+ *   previews have it (src/card.js);
+ * - `outside`: one Slack Connect shares, or with a member outside Adobe (a guest too, who never
+ *   wrote): nothing.
  *
  * Nothing is stored: a failure is logged, and the link stays a link.
  */
@@ -42,8 +44,13 @@ import { slackToken } from './slackapps.js';
 /** At most this many of a message's links unfurl (each is a card to look up and draw). */
 export const MAX_UNFURLS = 5;
 
-/** The people of a group direct message opspile looks up, at most (Slack's are nine). */
-const MAX_DM_PEOPLE = 20;
+/**
+ * The members of a conversation opspile reads, at most: one with more is too large to know every
+ * member of, and gets the brief card. Of those, at most MAX_LOOKUPS that D1 does not know yet are
+ * looked up in Slack (users.info), else the brief card too.
+ */
+export const MAX_MEMBERS = 300;
+export const MAX_LOOKUPS = 40;
 
 const sameOrigin = (url, origin) => {
   try {
@@ -85,57 +92,124 @@ export async function sharerOf(env, tenant, user, slack) {
   return admitted(env, person) ? person : null;
 }
 
-/** Whether Slack account `user` is one of Adobe's people: staff, and a full member. */
-async function adobes(env, tenant, user, slack) {
-  const known = await identityOf(env, tenant, user);
-  if (known && known.kind === 'person' && known.staff != null) {
-    if (!Number(known.staff) || Number(known.guest)) {
-      return false;
-    }
-    if (known.guest != null) {
-      return true;
-    }
+/**
+ * Who Slack account `u` (users.info's) is to a card: `bot` (an app, Slackbot), `gone`
+ * (deactivated), `adobe` (a full member with a mail address of STAFF_DOMAINS) or `outside`.
+ */
+function kindOf(env, u) {
+  if (!u) {
+    return 'outside';
   }
-  const { user: u } = await slack('users.info', { user });
-  return fullMember(u) && isStaffDomain(env, u.profile && u.profile.email);
+  if (u.is_bot || u.id === 'USLACKBOT') {
+    return 'bot';
+  }
+  if (u.deleted) {
+    return 'gone';
+  }
+  return fullMember(u) && isStaffDomain(env, u.profile && u.profile.email) ? 'adobe' : 'outside';
+}
+
+/**
+ * Who each of Slack accounts `users` is (`kindOf`), D1's word first (a person it knows as staff,
+ * and not a guest, or as someone else; a bot), Slack's for the rest. Null where more than
+ * MAX_LOOKUPS are not known: too many to ask Slack about.
+ */
+async function kindsOf(env, tenant, users, slack) {
+  const { results } = await env.DB.prepare(`SELECT user_id, kind, staff, guest FROM identities
+    WHERE source = 'slack' AND tenant = ? AND user_id IN (SELECT value FROM json_each(?))`)
+    .bind(tenant, JSON.stringify(users)).all();
+  const known = new Map((results || []).map((r) => [r.user_id, r]));
+  const word = (r) => {
+    if (!r) {
+      return null;
+    }
+    if (r.kind === 'bot') {
+      return 'bot';
+    }
+    if (r.kind !== 'person' || r.staff == null || r.guest == null) {
+      return null;
+    }
+    return Number(r.staff) && !Number(r.guest) ? 'adobe' : 'outside';
+  };
+  const ask = users.filter((u) => !word(known.get(u)));
+  if (ask.length > MAX_LOOKUPS) {
+    return null;
+  }
+  const asked = await Promise.all(ask.map(async (user) => {
+    const { user: u } = await slack('users.info', { user });
+    return [user, kindOf(env, u)];
+  }));
+  const told = new Map(asked);
+  return users.map((u) => word(known.get(u)) || told.get(u));
+}
+
+/** The members of Slack conversation `channel`, every page of them; null past MAX_MEMBERS. */
+async function membersOf(channel, slack) {
+  const out = [];
+  let cursor = '';
+  do {
+    // eslint-disable-next-line no-await-in-loop
+    const r = await slack('conversations.members', { channel, limit: 200, ...(cursor ? { cursor } : {}) });
+    out.push(...(r.members || []));
+    if (out.length > MAX_MEMBERS) {
+      return null;
+    }
+    cursor = (r.response_metadata && r.response_metadata.next_cursor) || '';
+  } while (cursor);
+  return out;
 }
 
 /** What Slack answers about a conversation the app may not read: whoever is in it is unknown. */
 const UNREADABLE = new Set(['channel_not_found', 'not_in_channel', 'missing_scope', 'method_not_supported_for_channel_type']);
 
 /**
- * Who is in Slack conversation `channel`: `adobe` (Adobe's people only), `outside` (someone else
- * too) or `unknown` (Slack does not say). Throws where Slack did not answer (a failure is not an
- * answer: nothing unfurls).
+ * Who is in Slack conversation `channel` (a channel, or a direct message of one or several
+ * people): `adobe` (Adobe's people only, besides apps), `outside` (someone else too: a guest who
+ * never wrote as well) or `unknown` (Slack does not say, or it is too large to know). Every member
+ * counts, not only who wrote. Throws where Slack did not answer (a failure is not an answer:
+ * nothing unfurls).
  */
 export async function audienceOf(env, tenant, channel, slack) {
-  let c;
-  try {
-    ({ channel: c } = await slack('conversations.info', { channel }));
-  } catch (e) {
+  const unreadable = (e) => {
     if (UNREADABLE.has(e.code)) {
       return 'unknown';
     }
     throw e;
+  };
+  let c;
+  try {
+    ({ channel: c } = await slack('conversations.info', { channel }));
+  } catch (e) {
+    return unreadable(e);
   }
   if (!c || slackShared(c)) {
     return 'outside';
   }
-  if (c.is_im || c.is_mpim) {
-    const people = c.is_im ? [c.user]
-      : ((await slack('conversations.members', { channel, limit: MAX_DM_PEOPLE })).members || []);
-    if (!people.length || people.length >= MAX_DM_PEOPLE) {
-      return 'outside';
-    }
-    const ours = await Promise.all(people.map((u) => adobes(env, tenant, u, slack)));
-    return ours.every(Boolean) ? 'adobe' : 'outside';
-  }
-  // A channel of Adobe's org where someone outside Adobe wrote (a guest, a customer's channel
-  // that is not Slack Connect): they would read the card.
-  const outside = await env.DB.prepare(`SELECT 1 AS one FROM messages
+  // Someone outside Adobe wrote there (a customer's channel that is not Slack Connect): no need
+  // to ask Slack who else is in it.
+  const wrote = !c.is_im && await env.DB.prepare(`SELECT 1 AS one FROM messages
     WHERE source = 'slack' AND tenant = ? AND channel_id = ? AND staff = 0 AND counted = 1
       AND COALESCE(author_kind, 'person') = 'person' LIMIT 1`).bind(tenant, channel).first();
-  return outside ? 'outside' : 'adobe';
+  if (wrote) {
+    return 'outside';
+  }
+  let people;
+  try {
+    people = c.is_im ? [c.user] : await membersOf(channel, slack);
+  } catch (e) {
+    return unreadable(e);
+  }
+  if (!people || !people.length) {
+    return 'unknown';
+  }
+  const kinds = await kindsOf(env, tenant, people, slack);
+  if (!kinds) {
+    return 'unknown';
+  }
+  if (kinds.includes('outside')) {
+    return 'outside';
+  }
+  return kinds.includes('adobe') ? 'adobe' : 'unknown';
 }
 
 /**

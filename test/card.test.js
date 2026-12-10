@@ -16,7 +16,9 @@ import {
   briefOf, cardDocument, cardFacts, cardImages, cardPng, cardResponse, cardToken, initialsOf,
   inRanges, previewPage, readCardToken, teamsPreview, TEAMS_PREVIEW_RANGES, unfurlBlocks,
 } from '../src/card.js';
-import { audienceOf, unfurlOnEvent } from '../src/unfurl.js';
+import {
+  audienceOf, MAX_LOOKUPS, MAX_MEMBERS, unfurlOnEvent,
+} from '../src/unfurl.js';
 import { d1 } from './d1.js';
 
 const ORIGIN = 'https://inbox.example';
@@ -114,6 +116,17 @@ describe('card tokens', () => {
     assert.equal(await readCardToken(env, `${body}.x`), null);
     assert.equal(await readCardToken(env, ''), null);
     await assert.rejects(cardToken(env, KEY, 'secret'), /no card level/);
+  });
+
+  it('show a full card for 30 days, a brief one for as long as the thread is there', async () => {
+    const env = envOf(null);
+    const then = Date.parse('2026-12-01T00:00:00Z');
+    const day = 24 * 60 * 60 * 1000;
+    const full = await cardToken(env, KEY, 'full', then);
+    assert.deepEqual(await readCardToken(env, full, then + 29 * day), { thread: KEY, level: 'full' });
+    assert.equal(await readCardToken(env, full, then + 31 * day), null);
+    const brief = await cardToken(env, KEY, 'brief', then);
+    assert.deepEqual(await readCardToken(env, brief, then + 365 * day), { thread: KEY, level: 'brief' });
   });
 });
 
@@ -320,8 +333,29 @@ describe('Slack unfurls', () => {
     },
   });
   const internal = { channel: { id: 'CINTERNAL', is_channel: true } };
+  // Slack's word on accounts D1 does not know: an app, a colleague, someone else, a guest.
+  const users = (q) => {
+    const id = q.get('user');
+    const user = {
+      UOURBOT: { id, is_bot: true },
+      UNEW: { id, profile: { email: 'new@adobe.example' } },
+      USTRANGER: { id, profile: { email: 'x@else.example' } },
+      USILENT: { id, is_restricted: true, profile: { email: 's@else.example' } },
+      UGONE: { id, deleted: true, profile: { email: 'g@adobe.example' } },
+    }[id] || { id, profile: { email: `${id}@adobe.example` } };
+    return { ok: true, user };
+  };
+  const members = (list, page = list.length) => (q) => {
+    const at = Number(q.get('cursor') || 0);
+    const next = at + page < list.length ? String(at + page) : '';
+    return {
+      ok: true, members: list.slice(at, at + page), response_metadata: { next_cursor: next },
+    };
+  };
   const slack = (over = {}) => ({
     'conversations.info': { ok: true, ...internal },
+    'conversations.members': members(['UDANA', 'UOURBOT', 'UNEW', 'UGONE']),
+    'users.info': users,
     'chat.unfurl': { ok: true },
     ...over,
   });
@@ -385,17 +419,35 @@ describe('Slack unfurls', () => {
     await assert.rejects(run(event(), slack({ 'conversations.info': { ok: false, error: 'ratelimited' } })), /ratelimited/);
   });
 
+  it('unfurl nothing in a channel with a guest who never wrote there', async () => {
+    // Not Slack Connect, and nobody outside Adobe ever wrote: still a guest is a member.
+    const guests = (list) => slack({ 'conversations.members': members(list, 2) });
+    const { result, calls } = await run(event(), guests(['UDANA', 'UOURBOT', 'UNEW', 'USILENT']));
+    assert.deepEqual(result, { skipped: 'outside' });
+    assert.ok(!calls.some((c) => c.url.pathname === '/api/chat.unfurl'));
+    // Every page of members counts.
+    assert.deepEqual((await run(event(), guests(['UDANA', 'UNEW', 'UOURBOT', 'UGONE', 'UGUEST']))).result, { skipped: 'outside' });
+    assert.deepEqual((await run(event(), guests(['UDANA', 'UNEW', 'UOURBOT', 'UGONE']))).result, { unfurled: 1, level: 'full' });
+  });
+
+  it('unfurl the brief card where a conversation is too large to know every member of', async () => {
+    const many = (n, prefix) => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+    const big = slack({ 'conversations.members': members(['UDANA', ...many(MAX_MEMBERS, 'U')], 200) });
+    assert.deepEqual((await run(event(), big)).result, { unfurled: 1, level: 'brief' });
+    const unknown = slack({ 'conversations.members': members(['UDANA', ...many(MAX_LOOKUPS + 1, 'UX')]) });
+    assert.deepEqual((await run(event(), unknown)).result, { unfurled: 1, level: 'brief' });
+    // Apps alone, nobody to read it as Adobe's: brief too.
+    const apps = slack({ 'conversations.members': members(['UOURBOT']) });
+    assert.deepEqual((await run(event(), apps)).result, { unfurled: 1, level: 'brief' });
+  });
+
   it('unfurl in a direct message only between Adobe\'s people', async () => {
     const dm = (user) => slack({ 'conversations.info': { ok: true, channel: { id: 'D1', is_im: true, user } } });
     assert.deepEqual((await run(event({ channel: 'D1' }), dm('UDANA'))).result, { unfurled: 1, level: 'full' });
     assert.deepEqual((await run(event({ channel: 'D1' }), dm('UKIM'))).result, { skipped: 'outside' });
-    const group = (members) => slack({
+    const group = (list) => slack({
       'conversations.info': { ok: true, channel: { id: 'G1', is_mpim: true } },
-      'conversations.members': { ok: true, members },
-      'users.info': (q) => ({
-        ok: true,
-        user: { id: q.get('user'), profile: { email: q.get('user') === 'USTRANGER' ? 'x@else.example' : 'y@adobe.example' } },
-      }),
+      'conversations.members': members(list),
     });
     assert.deepEqual((await run(event({ channel: 'G1' }), group(['UDANA', 'UNEW']))).result, { unfurled: 1, level: 'full' });
     assert.deepEqual((await run(event({ channel: 'G1' }), group(['UDANA', 'USTRANGER']))).result, { skipped: 'outside' });
@@ -416,7 +468,8 @@ describe('Slack unfurls', () => {
 
   it('read a conversation\'s audience from Slack', async () => {
     const env = envOf(world());
-    const slackCall = async () => ({ channel: { id: 'C', is_shared: true, is_org_shared: true } });
+    const slackCall = async (method) => (method === 'conversations.info'
+      ? { channel: { id: 'C', is_shared: true, is_org_shared: true } } : { members: ['UDANA'] });
     assert.equal(await audienceOf(env, 'E1', 'CINTERNAL', slackCall), 'adobe');
   });
 });

@@ -3549,8 +3549,10 @@ A link to a thread of the inbox, shared in Slack or Teams, shows a card of its k
 1200 by 630 PNG (`src/card.js`), which Browser Run draws from a page of its own
 (`cardDocument`, styled by `ui/spectrum-card.css`; `npm run ui:dev` shows it at
 `/__dev/card?case=<name>[&level=brief]`) and `GET /card/<token>.png` serves without a sign-in.
-The token names the thread and the card's level, signed with a key derived from `TOKEN_KEY`; the
-card says what the thread is now. The data center keeps each picture by the hash of its page, so a
+The token names the thread, the card's level and when it was made, signed with a key derived
+from `TOKEN_KEY`; the card says what the thread is now, to whoever has its address, so a full
+card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then answers 404, the brief one's for
+as long as the thread is there. Slack keeps its own copy of an unfurl's picture. The data center keeps each picture by the hash of its page, so a
 card is drawn once for as long as nothing on it changes (some 150 ms of browser time,
 `browser_run` in COGS).
 
@@ -3584,9 +3586,9 @@ conversation gets depends on who is in it (`audienceOf`):
 
 | conversation | card |
 | --- | --- |
-| a channel shared with no other org (`slackShared`) where nobody outside Adobe ever wrote as far as opspile knows, or a direct message of Adobe's people only | full |
-| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`): a direct message between people, a private channel it is not in | brief |
-| Slack Connect, or a channel where someone outside Adobe wrote (a guest, a customer's channel of Adobe's org) | none |
+| a channel shared with no other org (`slackShared`), or a direct message, whose every member (`conversations.members`, every page) is Adobe's, besides apps and deactivated accounts: staff and no guest by D1's word (`identities`), else Slack's (`users.info`, a full member with a mail address of `STAFF_DOMAINS`) | full |
+| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`): a direct message between people, a private channel it is not in; one of more than 300 members (`MAX_MEMBERS`), or with more than 40 members D1 does not know (`MAX_LOOKUPS`); one of apps only | brief |
+| Slack Connect, a channel where someone outside Adobe wrote, or one with a member outside Adobe, a guest who never wrote too | none |
 | the composer (which an Enterprise Grid org never sends), or Slack did not answer | none |
 
 The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how

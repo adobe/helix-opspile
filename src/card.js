@@ -72,18 +72,30 @@ async function macKey(env) {
   return crypto.subtle.importKey('raw', enc.encode(`card|${env.TOKEN_KEY}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
-/** The token of thread `thread`'s card at `level` (of LEVELS): its key and level, signed. */
-export async function cardToken(env, thread, level) {
+/**
+ * How long a full card's token shows the card: it shows the thread as it is now, to whoever has
+ * the address, so it is not forever. Slack keeps its own copy of the picture it unfurled.
+ */
+export const FULL_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * The token of thread `thread`'s card at `level` (of LEVELS): its key, level and when it was made
+ * (seconds), signed.
+ */
+export async function cardToken(env, thread, level, now = Date.now()) {
   if (!LEVELS.includes(level)) {
     throw new Error(`no card level ${level}`);
   }
-  const body = b64u(enc.encode(JSON.stringify({ t: thread, l: level })));
+  const body = b64u(enc.encode(JSON.stringify({ t: thread, l: level, i: Math.floor(now / 1000) })));
   const mac = await crypto.subtle.sign('HMAC', await macKey(env), enc.encode(body));
   return `${body}.${b64u(mac)}`;
 }
 
-/** What a card's token is of, `{ thread, level }`, or null for one not signed here. */
-export async function readCardToken(env, token) {
+/**
+ * What a card's token is of, `{ thread, level }`, or null for one not signed here, and for a full
+ * card's older than FULL_MAX_AGE_MS.
+ */
+export async function readCardToken(env, token, now = Date.now()) {
   const m = /^([\w-]{1,2000})\.([\w-]{43})$/.exec(String(token || ''));
   if (!m || !env || !env.TOKEN_KEY) {
     return null;
@@ -93,8 +105,11 @@ export async function readCardToken(env, token) {
     if (!ok) {
       return null;
     }
-    const { t, l } = JSON.parse(new TextDecoder().decode(unb64u(m[1])));
-    return typeof t === 'string' && LEVELS.includes(l) ? { thread: t, level: l } : null;
+    const { t, l, i } = JSON.parse(new TextDecoder().decode(unb64u(m[1])));
+    if (typeof t !== 'string' || !LEVELS.includes(l) || !Number.isFinite(i)) {
+      return null;
+    }
+    return l === 'full' && now - i * 1000 > FULL_MAX_AGE_MS ? null : { thread: t, level: l };
   } catch {
     return null;
   }
