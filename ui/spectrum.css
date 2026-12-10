@@ -773,9 +773,10 @@ dialog.followsheet form { display: flex; flex-direction: column; max-height: 86v
 dialog.followsheet .fs-body { overflow: auto; }
 .fs { display: flex; flex-direction: column; gap: var(--spectrum-spacing-300); }
 .fs-list { display: flex; flex-direction: column; gap: var(--spectrum-spacing-400); }
-/* Each suggestion a card: its icon, name and Follow on one line, then why, where it is busy and
-   who follows it, as chips and faces (the names in their tooltips). Two columns where they fit. */
-.fs-kind ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--spectrum-spacing-200);
+/* Each suggestion a row: its icon, name and Follow on one line, then why, where it is busy and
+   who follows it, as chips and faces (the names in their tooltips). Two columns where they fit,
+   the rows parted by rules rather than each in a box of its own. */
+.fs-kind ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0 var(--spectrum-spacing-400);
   grid-template-columns: repeat(auto-fill, minmax(calc(var(--spectrum-spacing-100) * 40), 1fr)); }
 .fs-card { display: grid; grid-template-columns: auto minmax(0px, 1fr) auto; align-items: center;
   column-gap: var(--spectrum-spacing-200); row-gap: var(--spectrum-spacing-100); }
@@ -794,18 +795,17 @@ dialog.followsheet .fs-body { overflow: auto; }
    dark one). Above the theme's background of the faces, below. */
 .spectrum .av.fs-av.logo img { background: var(--spectrum-white); }
 .av.fs-av.big { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); }
-.spectrum dialog.followsheet { color: var(--ink); background: var(--spectrum-background-layer-2-color); border: 0; border-radius: var(--spectrum-corner-radius-extra-large-default); box-shadow: var(--s2-elevated); }
+/* The faces of a stack are ringed in what is behind them: the dialog's layer, or the list's. */
+.spectrum dialog.followsheet { --fs-bg: var(--spectrum-background-layer-2-color); color: var(--ink); background: var(--spectrum-background-layer-2-color); border: 0; border-radius: var(--spectrum-corner-radius-extra-large-default); box-shadow: var(--s2-elevated); }
 .spectrum dialog.followsheet::backdrop { background: var(--spectrum-overlay-color); }
 .spectrum dialog.followsheet .top { padding: var(--spectrum-spacing-400) var(--spectrum-spacing-400) var(--spectrum-spacing-200); }
 .spectrum dialog.followsheet h2 { margin: 0; font-size: var(--spectrum-font-size-300); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum dialog.followsheet .close { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); border-radius: var(--s2-radius); color: var(--spectrum-neutral-content-color-default); background: transparent; }
 .spectrum dialog.followsheet .close:hover { background: var(--spectrum-gray-200); }
 .spectrum dialog.followsheet .fs-body { padding: 0 var(--spectrum-spacing-400) var(--spectrum-spacing-400); }
-.spectrum .fs-card { padding: var(--spectrum-spacing-200) var(--spectrum-spacing-300); border-radius: var(--spectrum-corner-radius-large-default);
-  background: var(--spectrum-background-layer-1-color); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-200); }
-.spectrum .fs-card:hover { border-color: var(--spectrum-gray-300); }
+.spectrum .fs-card { padding: var(--spectrum-spacing-200) 0; border-top: var(--spectrum-border-width-100) solid var(--spectrum-gray-200); }
 .spectrum .fs-av { font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-gray-25);
-  border-radius: 50%; box-shadow: 0px 0px 0px var(--spectrum-border-width-200) var(--spectrum-background-layer-1-color); }
+  border-radius: 50%; box-shadow: 0px 0px 0px var(--spectrum-border-width-200) var(--fs-bg, var(--content)); }
 .spectrum .fs-av.sq { border-radius: var(--spectrum-corner-radius-75); }
 .spectrum .fs-av.big { font-size: var(--spectrum-font-size-200); border-radius: var(--spectrum-corner-radius-100); box-shadow: none; }
 .spectrum .fs-av img { background: var(--spectrum-background-layer-2-color); }
