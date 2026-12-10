@@ -5175,6 +5175,30 @@ the **deviation**: the agents follow the code, so a plan cannot move an experime
 difference is not lost either. The admin team writes all of it on the page (`PUT
 /api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
 
+**Which metrics are worth keeping** (`src/metricreview.js`, `GET
+/api/admin/cogs/experiments/metrics`, the Metrics view). A metric is worth its place in a plan
+when it tells something the others do not; one that moves with another in every experiment, or
+whose interval is wider than any effect worth finding, only lengthens the scorecards. The Metrics
+view reviews the catalog against every experiment that ran (unpinned, of the customers and teams
+picked) and says, per metric, what it is: a **duplicate** (another's numerator, denominator, type
+and scale), **redundant** (what an experiment estimates of it moves with what it estimates of
+another), **too noisy** (the smallest change it could find in the median experiment, at 80% power
+and 95% both sided, is above the largest smallest effect worth finding of the plans that name it,
+or ±50% where none says one), **unused** (no plan names it), **not measured yet**, or **useful**. How
+much two metrics move together is the correlation of their estimated changes, not of their levels:
+per unit where both are counted per unit, by the delta method over the units of the comparison with
+the past in the window, the two arms' covariances added, pooled over the experiments by Fisher's z;
+else per day, the correlation of their daily changes (the other arm's over the baseline's) over the
+experiments' days. Two are redundant where even the near end of that correlation's 95% interval is
+0.9 or more (0.7: they largely overlap), so that a few days that happen to move together drop
+nothing. Of two that measure the same, the view keeps the one the plans lean on (their primary
+metric first, then named at all), then the more sensitive, then the older, and its first card,
+**What to drop**, says why for each of the others, with the plans that name it and a button that
+retires it; a matrix of every pair's correlation (shaded by the near end) shows how they all move
+together. A **retired** metric is a version with `retired` (`saveMetric`): the plans that copied it
+keep it and are judged by it, a plan that names it still offers it, and no other plan does; it
+comes back with **Restore**, a version without.
+
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
 once cross: every unit of both is in one of the four cells of a 2×2. For every such pair, over the

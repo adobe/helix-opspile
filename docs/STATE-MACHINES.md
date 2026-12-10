@@ -895,7 +895,8 @@ else the version before's: `inForceFrom`, `planState`), so that a later version 
 start does not change what the earlier ones were: before it, the registration (the latest of those
 locked once it opens); once it opened, an amendment, and every later version too, which needs a
 reason (`savePlan` judges it by the window in force, not by the start the save says), and an
-outcome only after the window's end. A save reads the versions, checks the form's version against
+outcome only after the window's end. A metric is retired and restored the same way, by a version
+with `retired` or without. A save reads the versions, checks the form's version against
 the latest, and inserts the next: two tabs can interleave those steps.
 [PlanVersions.tla](models/PlanVersions.tla) checks that a version is written once, each from the
 one before, and that every version saved once the window had opened gives its reason: with two

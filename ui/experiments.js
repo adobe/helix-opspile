@@ -384,18 +384,24 @@ function fromUrl() {
   state.q.team = csv(r.query.get('team'));
 }
 
+/** Which answer a view reads: the metrics' review, or the experiments. */
+const kindOf = (view) => (view === '_metrics' ? 'metrics' : 'experiments');
+
 /** The answer for the view on screen (an experiment's every table with `id`). */
 async function load() {
   const p = new URLSearchParams();
   if (state.q.org.length) p.set('org', state.q.org.join(','));
   if (state.q.team.length) p.set('team', state.q.team.join(','));
   if (state.view === 'experiment' && state.id) p.set('id', state.id);
+  // The metrics' view has its review (src/metricreview.js), the others the experiments.
+  const kind = kindOf(state.view);
   $('body').classList.add('busy');
   try {
-    const res = await fetch(`/api/admin/cogs/experiments?${p}`, { credentials: 'same-origin' });
+    const res = await fetch(`/api/admin/cogs/experiments${kind === 'metrics' ? '/metrics' : ''}?${p}`, { credentials: 'same-origin' });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-    state.data = body;
+    if (kindOf(state.view) !== kind) return;
+    state.data = { ...body, kind };
     state.error = '';
   } catch (e) {
     state.error = `Could not load the experiments: ${e.message}`;
@@ -854,20 +860,133 @@ function experimentView() {
 
 // ---- the metrics ----------------------------------------------------------------------------
 
+/** What the review says of a metric (src/metricreview.js), as a badge. */
+const REVIEW = {
+  useful: ['Useful', 'good'],
+  duplicate: ['Duplicate', 'bad'],
+  redundant: ['Redundant', 'bad'],
+  noisy: ['Too noisy', 'warn'],
+  unused: ['Unused', ''],
+  unknown: ['Not measured yet', ''],
+  retired: ['Retired', ''],
+};
+const rhoText = (v) => (Number.isFinite(v) ? v.toFixed(2).replace('-', '−') : '–');
+const plusMinus = (v) => (Number.isFinite(v) ? `±${Math.round(v * 100)}%` : '–');
+const sourceText = (w) => (w.source === 'units'
+  ? `${num(w.n)} units of ${num(w.of)} experiment${w.of === 1 ? '' : 's'}`
+  : `${num(w.n)} days of ${num(w.of)} experiment${w.of === 1 ? '' : 's'}`);
+
+/**
+ * What to drop, and why: the duplicates and the redundant first (each with the one to keep, how
+ * much they move together and over what), then the too noisy, then the unused; a button retires
+ * each. Nothing where every metric says something the others do not.
+ */
+function dropCard(d, label) {
+  const r = d.review || {};
+  const order = ['duplicate', 'redundant', 'noisy', 'unused'];
+  const list = Object.entries(r).filter(([, v]) => order.includes(v.status))
+    .sort(([a, p], [b, q]) => order.indexOf(p.status) - order.indexOf(q.status) || a.localeCompare(b));
+  if (!list.length) {
+    return '<div class="card"><h2>What to drop</h2><p class="empty">Nothing: every metric tells something the others do not.</p></div>';
+  }
+  const plans = (u) => (u.named ? `${num(u.named)} plan${u.named === 1 ? '' : 's'} name it${u.open ? `, ${num(u.open)} not ended: they keep their copy` : ''}` : 'no plan names it');
+  const leans = (u) => (u.primary ? `the primary metric of ${num(u.primary)} plan${u.primary === 1 ? '' : 's'}` : `named by ${num(u.named)} plan${u.named === 1 ? '' : 's'}`);
+  const items = list.map(([id, v]) => {
+    const keep = v.keep && v.with.find((w) => w.id === v.keep);
+    const k = v.keep && r[v.keep];
+    let why = '';
+    if (v.status === 'duplicate') {
+      why = `is ${esc(label(v.keep))} by definition: the same ratio of the same counts. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}.`;
+    } else if (v.status === 'redundant') {
+      why = `measures what ${esc(label(v.keep))} does: what an experiment estimates of the two moves together, ρ ${rhoText(keep.rho)} (at least ${rhoText(keep.least)}), over ${esc(sourceText(keep))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${plusMinus(k.mde.median)} where this finds ${plusMinus(v.mde.median)}` : ''}.`;
+    } else if (v.status === 'noisy') {
+      why = `finds no change smaller than ${plusMinus(v.mde.median)} in the median experiment (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than any plan naming it means to find. Count it over more, or keep it as context only.`;
+    } else {
+      why = `is named by no plan${Number.isFinite(v.mde.median) ? `, though it would find ${plusMinus(v.mde.median)}: a candidate for the next plan, or for retiring` : ''}.`;
+    }
+    const button = state.confirm === `retire:${id}`
+      ? `<button type="button" class="danger" data-retire="${esc(id)}">Retire ${esc(label(id))}</button> <button type="button" data-ask="">Cancel</button>`
+      : `<button type="button" class="link" data-ask="retire:${esc(id)}">Retire</button>`;
+    return `<li class="drop"><div>${badge(REVIEW[v.status][0], REVIEW[v.status][1])} <b>${esc(label(id))}</b> ${why} <span class="sub">${esc(plans(v.uses))}.</span></div><div class="act">${button}</div></li>`;
+  }).join('');
+  return `<div class="card"><h2>What to drop <span class="sub">a metric that says what another does, or nothing, only lengthens the scorecards</span></h2>
+    <ul class="plain drops">${items}</ul>
+    <p class="hint">Redundant: the two metrics' estimated changes correlate at |ρ| ${rhoText(d.thresholds.redundant)} or more at the near end of the 95% interval, per unit (the comparison with the past) where both are counted per unit, else per day. Too noisy: the smallest change it could find is over what the plans naming it mean to find (${plusMinus(d.thresholds.noisy)} where none says). A retired metric stays in the plans that named it; new plans are not offered it.</p></div>`;
+}
+
+/** How the metrics move together: a matrix of every pair's correlation, the strong ones shaded. */
+function matrixCard(d, label) {
+  const ids = Object.entries(d.review || {}).filter(([, v]) => v.status !== 'retired').map(([id]) => id).sort();
+  if (ids.length < 2) return '';
+  const pair = (a, b) => d.pairs.find((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a));
+  const cell = (a, b) => {
+    if (a === b) return '<td class="self"></td>';
+    const p = pair(a, b);
+    if (p?.same) return `<td class="h3" title="${esc(`${label(a)} and ${label(b)}: the same definition`)}">=</td>`;
+    if (!Number.isFinite(p?.rho)) return '<td class="none">·</td>';
+    const w = d.review[a].with.find((x) => x.id === b);
+    const least = w?.least ?? 0;
+    let level = '';
+    if (least >= d.thresholds.redundant) level = 'h3';
+    else if (least >= d.thresholds.overlaps) level = 'h2';
+    else if (Math.abs(p.rho) >= d.thresholds.overlaps) level = 'h1';
+    return `<td class="${level}" title="${esc(`${label(a)} and ${label(b)}: ρ ${rhoText(p.rho)} over ${sourceText(p)}`)}">${rhoText(p.rho)}<sub>${p.source === 'units' ? 'u' : 'd'}</sub></td>`;
+  };
+  return `<div class="card"><h2>How they move together <span class="sub">the correlation of what an experiment estimates of each two</span></h2>
+    <div class="scroll"><table class="matrix heat"><thead><tr><th></th>${ids.map((c) => `<th class="n" title="${esc(label(c))}">${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${ids.map((r) => `<tr><th title="${esc(label(r))}">${esc(r)}</th>${ids.map((c) => cell(r, c)).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="hint">u: per unit, over the units of the comparison with the past; d: per day, over the experiments' days (fewer points: a high one may be chance, which the shade discounts). Shaded where even the near end of the interval overlaps (dark: redundant), lightly where only the estimate does; a dot where the two are not counted alike.</p></div>`;
+}
+
 function metricsView(d) {
   const facts = Object.fromEntries(d.facts.map((f) => [f.id, f]));
-  const rows = [...d.metrics].sort((a, b) => a.id.localeCompare(b.id)).map((m) => `<tr>
+  const defs = Object.fromEntries(d.metrics.map((m) => [m.id, m]));
+  const label = (id) => defs[id]?.label || id;
+  const review = d.review || {};
+  const ORDER = ['duplicate', 'redundant', 'noisy', 'unused', 'unknown', 'useful'];
+  const rank = (m) => ORDER.indexOf(review[m.id]?.status ?? 'useful');
+  const live = d.metrics.filter((m) => !m.retired)
+    .sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+  const retired = d.metrics.filter((m) => m.retired);
+  const row = (m) => {
+    const v = review[m.id];
+    const overlaps = (v?.with || []).slice(0, 2).map((w) => `${esc(label(w.id))} ${w.same ? '=' : rhoText(w.rho)}`).join(', ');
+    const u = v?.uses;
+    return `<tr>
     <td>${esc(m.label)}<div class="sub">${esc(m.id)}</div></td>
-    <td>${esc(facts[m.num]?.label || m.num)} <span class="sub">over</span> ${esc(facts[m.den]?.label || m.den)}${m.scale !== 1 ? ` <span class="sub">× ${num(m.scale)}</span>` : ''}</td>
-    <td>${esc(m.type)}</td><td>${esc(m.better)}</td><td class="wrap sub">${esc(m.description)}</td>
+    <td>${v ? badge(REVIEW[v.status][0], REVIEW[v.status][1]) : ''}${overlaps ? `<div class="sub">with ${overlaps}</div>` : ''}</td>
+    <td class="n">${plusMinus(v?.mde?.median)}<div class="sub">${v?.mde?.source === 'units' ? 'per unit' : v?.mde?.source ? 'from counts' : ''}</div></td>
+    <td class="n">${u ? `${num(u.primary)} / ${num(u.named)}` : '–'}</td>
+    <td>${esc(facts[m.num]?.label || m.num)} <span class="sub">over</span> ${esc(facts[m.den]?.label || m.den)}${m.scale !== 1 ? ` <span class="sub">× ${num(m.scale)}</span>` : ''}<div class="sub">${esc(m.type)}, ${esc(m.better)} is better</div></td>
+    <td class="wrap sub">${esc(m.description)}</td>
     <td class="n">v${num(m.version)}<div class="sub">${esc(md(m.at))}${m.by ? ` ${esc(m.by)}` : ''}</div></td>
-    <td class="n"><button type="button" class="link" data-edit-metric="${esc(m.id)}">Edit</button></td></tr>`).join('');
+    <td class="n">${m.retired ? `<button type="button" class="link" data-restore="${esc(m.id)}">Restore</button>` : `<button type="button" class="link" data-edit-metric="${esc(m.id)}">Edit</button>`}</td></tr>`;
+  };
+  const head = '<thead><tr><th>Metric</th><th>Useful?</th><th class="n" title="The smallest change it could find in the median experiment: 80% power, 95% both sided">Finds</th><th class="n" title="Plans naming it as their primary metric, and at all">Plans</th><th>Ratio</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead>';
   return `${state.edit?.kind === 'metric' ? metricForm(d) : ''}
+    ${state.formError && state.edit?.kind !== 'metric' ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
+    ${d.review ? dropCard(d, label) : ''}
     <div class="card"><h2 class="split"><span>Metrics <span class="sub">what the plans judge by, each a ratio of what the code counts</span></span><button type="button" class="link" data-edit-metric="">New metric</button></h2>
-    <div class="scroll"><table><thead><tr><th>Metric</th><th>Ratio</th><th>Type</th><th>Better</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="scroll"><table class="score">${head}<tbody>${live.map(row).join('')}</tbody></table></div>
     <p class="hint">A save is a new version; a plan keeps the definitions it was saved with, so a change here does not change what a plan said. A share (proportion) counts a part of its denominator.</p></div>
+    ${d.review ? matrixCard(d, label) : ''}
+    ${retired.length ? `<div class="card"><h2>Retired <span class="sub">kept for the plans that name them, offered to no new one</span></h2><div class="scroll"><table class="score">${head}<tbody>${retired.map(row).join('')}</tbody></table></div></div>` : ''}
     <div class="card"><h2>What the code counts <span class="sub">per arm</span></h2><div class="scroll"><table><tbody>${d.facts.map((f) => `<tr><td>${esc(f.label)}<div class="sub">${esc(f.id)}</div></td><td>${esc({ count: 'a count', usd: 'dollars', tokens: 'tokens', units: 'the arm\'s units' }[f.kind] || f.kind)}</td><td class="sub">${f.daily ? 'by day' : ''}</td><td class="sub">${f.past ? 'per unit, before and in the window' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
+
+/** A metric's definition, to save a version of it as it is but `retired`. */
+const definitionOf = (m, retired) => ({
+  id: m.id,
+  label: m.label,
+  description: m.description,
+  num: m.num,
+  den: m.den,
+  type: m.type,
+  better: m.better,
+  format: m.format,
+  scale: m.scale,
+  retired,
+});
 
 // ---- the forms --------------------------------------------------------------------------------
 
@@ -878,7 +997,10 @@ const dateOf = (t) => (t ? new Date(Date.parse(t)).toISOString().slice(0, 10) : 
 function planForm(x) {
   const p = x?.plan?.plan || {};
   const d = state.data;
-  const metrics = [...d.metrics].sort((a, b) => a.label.localeCompare(b.label));
+  // A retired metric only where the plan names it already (src/metricreview.js).
+  const named = new Set([p.primary, ...(p.secondary || []), ...(p.guardrails || []).map((g) => g.metric)]);
+  const metrics = [...d.metrics].filter((m) => !m.retired || named.has(m.id))
+    .sort((a, b) => a.label.localeCompare(b.label));
   const inCode = x && x.status !== 'planned';
   const now = Date.parse(d.now);
   const open = x && now >= Date.parse(x.from);
@@ -991,9 +1113,15 @@ function render() {
     return;
   }
   if (!d) return;
-  let html = listView(d);
+  // The answer of another view, until this one's comes.
+  if (d.kind !== kindOf(state.view)) {
+    $('body').innerHTML = '<div class="empty">Loading…</div>';
+    return;
+  }
+  let html;
   if (state.view === 'experiment') html = experimentView();
-  if (state.view === '_metrics') html = metricsView(d);
+  else if (state.view === '_metrics') html = metricsView(d);
+  else html = listView(d);
   $('body').innerHTML = `${state.error ? `<p class="hint err">${esc(state.error)}</p>` : ''}${html}`;
   drawTimeline();
   drawSeries();
@@ -1036,6 +1164,13 @@ function wire() {
       state.edit = null;
       state.formError = '';
       render();
+      return;
+    }
+    const retire = e.target.closest('[data-retire], [data-restore]');
+    if (retire) {
+      const id = retire.dataset.retire || retire.dataset.restore;
+      const m = state.data.metrics.find((x) => x.id === id);
+      if (m) save('PUT', 'metrics', { metric: definitionOf(m, Boolean(retire.dataset.retire)), version: m.version });
       return;
     }
     const ask = e.target.closest('[data-ask]');

@@ -473,6 +473,18 @@ function seedRegister(DB, today) {
   }), null, at(0), 'dana@example.com');
   DB.sqlite.prepare(`INSERT INTO experiment_events (at, title, note, created_at, by)
     VALUES (?, ?, ?, ?, ?)`).run(at(-2), 'A deploy: the agents read threads in pages of 50', 'Both arms of every experiment.', at(0), 'dana@example.com');
+  // The metrics' review (src/metricreview.js): one that is another by definition, one that
+  // measures what another does, and one long retired.
+  const metric = DB.sqlite.prepare(`INSERT INTO experiment_metrics (id, version, def, at, by)
+    VALUES (?, 1, ?, ?, ?)`);
+  const def = (d) => JSON.stringify({
+    description: '', type: 'ratio', better: 'lower', format: 'usd', scale: 1, ...d,
+  });
+  metric.run('spend_per_reply', def({ label: 'Spend per reply', num: 'bedrock_usd', den: 'replies' }), at(-3), 'dana@example.com');
+  metric.run('cost_per_turn', def({ label: 'Cost per turn', num: 'bedrock_usd', den: 'turns' }), at(-2), 'dana@example.com');
+  metric.run('calls_per_turn', def({
+    label: 'Tool calls per turn', num: 'tool_calls', den: 'turns', format: 'number', retired: true,
+  }), at(-9), 'dana@example.com');
 }
 
 export function seedCogs(DB, now = Date.now(), bucket = null) {
