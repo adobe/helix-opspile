@@ -1930,13 +1930,15 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   the cards (`not.customer=` in the URL, and in a bell on the view): its threads leave the list,
   and it stays at the end of the column, struck through and out of the red badge of **All
   customers**, with or without threads, until a click brings it back. **All customers** drops
-  the pick and what is excluded. The column goes by unread mentions of you, then unread, then
-  the rest; within each, your **regulars** come first (with a star), then the others, then the
-  **inactive** ones (faded until something is unread), with a line between two of them; within
-  those by your **involvement** with each customer (`standing.score`, the same score as below),
-  most first, then by name. While the pointer is on it, the column holds its places
-  (`columnPlace`): what comes in, or a score that rises, moves its customer up; what you read, or a
-  score that falls, moves it only once the pointer has left the column (or after a while away).
+  the pick and what is excluded. The column goes by blocks, with a line between two of them: the
+  customers you **starred** first, whatever they have unread; then those with **unread** threads
+  (or something that waits for you); then your **regulars** by posting hours (with a star, active
+  or not); then the others; then the **inactive** ones (faded until something is unread). Within
+  each block by your **involvement** with each customer (`standing.score`, the same score as
+  below), most first, then by name. While the pointer is on it, the column holds its places
+  (`columnPlace`): what comes in, a star, or a score that rises, moves its customer up; what you
+  read, an unstar, or a score that falls, moves it only once the pointer has left the column (or
+  after a while away).
   With the pointer elsewhere it is in its order as it is, but for the open thread's customer. Your
   regulars are the customers you have posted in often lately, counted in
   posting hours rather than messages (an hour you posted in a customer's channels counts once, an
@@ -1947,7 +1949,7 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   ago; for someone who posts little, two fifths of their most involved customer's will do, but no
   less than one and a half (`involvementOf`, `regularsOf`). So a customer you work in all day is one
   at once, one you have worked in for months keeps it through a lull of two weeks, and a burst two
-  months ago or a drive-by post makes none. Inactive are those you have neither posted to
+  months ago or a drive-by post makes none. Inactive are the others you have neither posted to
   nor been mentioned in for two weeks (`standing` of the personal view's first page,
   src/standing.js). A customer you star is one of your regulars too, whatever your posting hours
   say and whether you have been active there or not, until you unstar it (`starred_at`, added to

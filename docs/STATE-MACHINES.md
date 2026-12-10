@@ -206,16 +206,17 @@ customer, each mark the time it was last set: setting it again moves it on, an u
 time it answered (`was`), an unmute (`PUT /api/follows { mute: false }`) clears it, and a row with
 none left goes. Nothing is cleared by what happens later; what a mark does is worked out from its
 time each time. `starred_at`: the customer is one of their regulars whatever their posting hours
-say, and in the column's first section even when inactive (`withStarred`, added after `standingOf`
-has worked out the regulars). `unstarred_at`: their messages there before it do not count toward
-their regulars (they may become one again by what they post after). Unstarring is the one mark that
-changes two: it sets `unstarred_at` and clears `starred_at` in one write, so a starred customer that
-is a regular by its posting hours too leaves the regulars as well; one that is a regular by its star
-alone (by its hours as the unstar reads them) only loses the star, `unstarred_at` left as it was, so
-its hours keep counting and a little more posting makes it a regular, as it would have before it was
-starred. It answers the star it cleared (`starred`), and its undo puts back both (`at` and
-`starred`; without `starred` the star stays as it is). A mute leaves the star: the customer's
-threads leave the list all the same, and once the mute is lifted it is a regular again. `muted_at`: the mute holds until they act on the customer, a
+say, and first in the column, above those with unread threads, even when inactive (`withStarred`,
+added after `standingOf` has worked out the regulars). `unstarred_at`: their messages there before
+it do not count toward their regulars (they may become one again by what they post after).
+Unstarring is the one mark that changes two: it sets `unstarred_at` and clears `starred_at` in one
+write, so a starred customer that is a regular by its posting hours too leaves the regulars as well;
+one that is a regular by its star alone (by its hours as the unstar reads them) only loses the star,
+`unstarred_at` left as it was, so its hours keep counting and a little more posting makes it a
+regular, as it would have before it was starred. It answers the star it cleared (`starred`), and its
+undo puts back both (`at` and `starred`; without `starred` the star stays as it is). A mute leaves
+the star: the customer's threads leave the list all the same, and once the mute is lifted it is a
+regular again. `muted_at`: the mute holds until they act on the customer, a
 message of theirs in any of its threads after it (`mutedOrgs`); while it holds, none of the
 customer's threads are in their personal view's list, neither by their channels nor by what they
 follow (`inPersonalInbox` in `src/shares.js`), whoever else posts or mentions them. Their messages
@@ -2006,20 +2007,25 @@ one, notes nothing. Another thread, or none, drops the place; a re-threaded memb
 its group hands its place to the group's key.
 
 **Customer column.** placed → held → let go (`state.column`, `columnPlace`, `pointerOnColumn` and
-`forgetColumn` in `ui/inbox.js`). The simple personal view's customers go by their place: unread
-mentions of you, then unread, then the rest; within a place, your regulars (those you starred among
-them, active or not), the others and the inactive ones (`sectionOf`, from the `standing` of the
-inbox's first page, and of each star's answer, so a reload or a star moves a customer between them),
-and within those your involvement with them (`standing.score`, `scoreOf`), then by name. While the
-pointer is on the column (a mouse over `#filters`, or the last touch in it), a place is held: the
-highest it has had since the pointer came, and the highest score too, so something new or a post of
-yours moves a customer up at once, and reading it, or the others' scores falling as their messages
-age, moves nobody down under the pointer. Once the pointer leaves, or the inbox has been away for
-`AWAY_MS` (as the thread list), the column lets go; with the pointer elsewhere nothing is held, so
-the customers read from the list do not stay above your regulars
-(adobe/helix-opspile-feedback#10). The open thread's customer is held all the same, and never let go
-of. Its badge and bold are what it has now. Another view, the expert view, viewing as someone and a
-reload start afresh; excluding a customer puts it at the end at once and drops its place.
+`forgetColumn` in `ui/inbox.js`; [docs/models/CustomerColumn.tla](models/CustomerColumn.tla)). The
+simple personal view's customers go by block (`blockOf`): the ones you starred, whatever they have
+unread; then those with unread threads (or something that waits for you); then your regulars by
+posting hours, active or not; then the others; then the inactive ones; the excluded ones at the end
+(`standingWith`, from the `standing` of the inbox's first page, and of each star's answer, so a
+reload or a star moves a customer between them). A line goes between two blocks. Within a block,
+your involvement with them (`standing.score`, `scoreOf`), then by name. A customer's place is its
+block and its score. While the pointer is on the column (a mouse over `#filters`, or the last touch
+in it), a place is held: the highest block it has had since the pointer came, and the highest score
+too, so something new, a star or a post of yours moves a customer up at once, and reading it, an
+unstar, or the others' scores falling as their messages age, moves nobody down under the pointer. A
+held block is a block of the same order, so a starred customer is above every held one
+(adobe/helix-opspile-feedback#10: with the place held by pile first and by section only within it, a
+starred customer you had read came last, below those you read under the pointer). Once the pointer
+leaves, or the inbox has been away for `AWAY_MS` (as the thread list), the column lets go; with the
+pointer elsewhere nothing is held, so the customers read from the list do not stay above your
+regulars. The open thread's customer is held all the same, and never let go of. Its badge and bold
+are what it has now. Another view, the expert view, viewing as someone and a reload start afresh;
+excluding a customer puts it at the end at once and drops its place.
 
 **List row.** shown → leaving → kept aside, or shown again (`.leaving` and `__leave` on the row's
 node, `leaveRow` in `ui/inbox.js`). While the list is the same (`state.list`), a row on screen whose
