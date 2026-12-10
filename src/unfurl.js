@@ -39,7 +39,8 @@ import {
 import { admitted, personWhere } from './inboxperson.js';
 import { isStaffDomain, slackApi, slackShared } from './lookup.js';
 import { maySee, teamsOf } from './shares.js';
-import { slackToken } from './slackapps.js';
+import { personalToken } from './post.js';
+import { accountKey, slackToken } from './slackapps.js';
 
 /** At most this many of a message's links unfurl (each is a card to look up and draw). */
 export const MAX_UNFURLS = 5;
@@ -168,19 +169,33 @@ const UNREADABLE = new Set(['channel_not_found', 'not_in_channel', 'missing_scop
  * never wrote as well) or `unknown` (Slack does not say, or it is too large to know). Every member
  * counts, not only who wrote. Throws where Slack did not answer (a failure is not an answer:
  * nothing unfurls).
+ *
+ * The app reads no direct message between people. `asSharer` is Slack as the person who shared
+ * the link (`sharerSlack`), who is in it: what the app may not read, it asks them for, who is in
+ * the conversation only.
  */
-export async function audienceOf(env, tenant, channel, slack) {
+export async function audienceOf(env, tenant, channel, slack, { asSharer = null } = {}) {
   const unreadable = (e) => {
     if (UNREADABLE.has(e.code)) {
       return 'unknown';
     }
     throw e;
   };
+  // Which of the two reads the conversation: the app, else the person who shared the link.
+  let reader = slack;
   let c;
   try {
     ({ channel: c } = await slack('conversations.info', { channel }));
   } catch (e) {
-    return unreadable(e);
+    if (!asSharer || !UNREADABLE.has(e.code)) {
+      return unreadable(e);
+    }
+    try {
+      ({ channel: c } = await asSharer('conversations.info', { channel }));
+      reader = asSharer;
+    } catch (again) {
+      return unreadable(again);
+    }
   }
   if (!c || slackShared(c)) {
     return 'outside';
@@ -195,7 +210,7 @@ export async function audienceOf(env, tenant, channel, slack) {
   }
   let people;
   try {
-    people = c.is_im ? [c.user] : await membersOf(channel, slack);
+    people = c.is_im ? [c.user] : await membersOf(channel, reader);
   } catch (e) {
     return unreadable(e);
   }
@@ -210,6 +225,29 @@ export async function audienceOf(env, tenant, channel, slack) {
     return 'outside';
   }
   return kinds.includes('adobe') ? 'adobe' : 'unknown';
+}
+
+/**
+ * Slack as person `person` (one of the inbox, by their connected account in the app's org), for
+ * reading who is in a conversation: `(method, params)`, as `slackApi`'s. Null where they connected
+ * none, or one without `im:read` and `mpim:read`, which a direct message's members take.
+ */
+export async function sharerSlack(env, person, tenant, { fetch = globalThis.fetch } = {}) {
+  const t = await personalToken(env, person.id, accountKey(env, 'slack', tenant)).catch(() => null);
+  const scopes = String((t && t.scope) || '').split(/[,\s]+/);
+  if (!t || !scopes.includes('im:read') || !scopes.includes('mpim:read')) {
+    return null;
+  }
+  return async (method, params) => {
+    const res = await fetch(`https://slack.com/api/${method}?${new URLSearchParams(params)}`, {
+      headers: { authorization: `Bearer ${t.token}` },
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      throw Object.assign(new Error(`slack ${method}: ${data.error}`), { code: data.error });
+    }
+    return data;
+  };
 }
 
 /**
@@ -246,7 +284,18 @@ export async function unfurlOnEvent(env, payload, {
   if (!sharer) {
     return { skipped: 'sharer' };
   }
-  const audience = await audienceOf(env, tenant, event.channel, slack);
+  // As the person who shared it, asked for only where the app may not read the conversation.
+  let theirs;
+  const asSharer = async (method, params) => {
+    if (theirs === undefined) {
+      theirs = await sharerSlack(env, sharer, tenant, { fetch });
+    }
+    if (!theirs) {
+      throw Object.assign(new Error('no account of theirs to ask with'), { code: 'not_in_channel' });
+    }
+    return theirs(method, params);
+  };
+  const audience = await audienceOf(env, tenant, event.channel, slack, { asSharer });
   if (audience === 'outside') {
     return { skipped: audience };
   }

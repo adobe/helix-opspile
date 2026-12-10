@@ -143,7 +143,15 @@ const WAITING = {
   us: 'Waiting on Adobe',
   customer: 'Waiting on the customer',
   vendor: 'Waiting on the vendor',
-  nobody: 'Nothing pending',
+};
+/** What the card's headline calls a thread of a kind (`Open request`), where it has a word. */
+const NOUN = {
+  incident: 'incident',
+  security: 'security issue',
+  question: 'question',
+  request: 'request',
+  access: 'access request',
+  meeting: 'meeting',
 };
 
 /** How many of the people who wrote in a thread the full card shows, the latest first. */
@@ -199,23 +207,29 @@ export async function cardFacts(env, key) {
   const latest = latestMember(group);
   const last = [...group].sort((a, b) => String(b.last_at || '').localeCompare(String(a.last_at || '')))[0];
   const [
-    label, firstLabel, org, channel, people, resolved, signals, names, { results: faces },
+    label, firstLabel, org, channel, people, resolved, signals, names, latestPost,
+    { results: faces },
   ] = await Promise.all([
     env.DB.prepare('SELECT * FROM labels WHERE thread = ?').bind(latest.thread).first(),
     env.DB.prepare('SELECT title FROM labels WHERE thread = ?').bind(first.thread).first(),
     first.org ? env.DB.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(first.org).first() : null,
     env.DB.prepare(`SELECT name, group_name FROM channels
       WHERE source = ? AND tenant = ? AND channel_id = ?`).bind(first.source, first.tenant, first.channel_id).first(),
+    // Everyone who wrote in it, its agent and bots too, as the inbox shows them.
     env.DB.prepare(`SELECT COUNT(DISTINCT author_key) AS n FROM messages
-      WHERE thread IN (SELECT value FROM json_each(?)) AND deleted = 0 AND counted = 1`).bind(list).first(),
+      WHERE thread IN (SELECT value FROM json_each(?)) AND deleted = 0`).bind(list).first(),
     resolutionFacts(env, keys),
     signalFacts(env, keys),
     techNames(env, first.team),
+    // Its latest message, whoever wrote it (the agent's too), for when it last moved.
+    env.DB.prepare(`SELECT author, staff, at FROM messages
+      WHERE thread IN (SELECT value FROM json_each(?)) AND deleted = 0
+      ORDER BY at DESC LIMIT 1`).bind(list).first(),
     // Who wrote in it lately, with their pictures: the card's faces.
     env.DB.prepare(`SELECT m.author_key, MAX(m.at) AS at, MAX(m.staff) AS staff,
         COALESCE(i.display_avatar, i.avatar) AS avatar, COALESCE(i.display_name, i.name, m.author) AS name
       FROM messages m LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
-      WHERE m.thread IN (SELECT value FROM json_each(?)) AND m.deleted = 0 AND m.counted = 1
+      WHERE m.thread IN (SELECT value FROM json_each(?)) AND m.deleted = 0
         AND m.author_key IS NOT NULL
       GROUP BY m.author_key ORDER BY at DESC LIMIT ?`).bind(list, MAX_FACES).all(),
   ]);
@@ -254,9 +268,9 @@ export async function cardFacts(env, key) {
     messages: group.reduce((n, m) => n + (Number(m.messages) || 0), 0),
     people: (people && people.n) || 0,
     startedAt: first.root_at || null,
-    lastAt: last.last_at || last.any_at || null,
-    lastStaff: last.last_staff == null ? null : Boolean(Number(last.last_staff)),
-    lastAuthor: last.last_author || null,
+    lastAt: (latestPost && latestPost.at) || last.last_at || last.any_at || null,
+    lastStaff: latestPost ? Boolean(Number(latestPost.staff)) : null,
+    lastAuthor: (latestPost && latestPost.author) || null,
     icon: iconOf(org && org.icon),
     faces: (faces || []).map((p) => ({
       avatar: /^https:\/\//.test(p.avatar || '') ? p.avatar : null,
@@ -300,7 +314,11 @@ export function briefOf(f) {
   };
 }
 
-/** What a card's facts say a thread waits on, or that it is done: `{ id, text }`. */
+/**
+ * What a card's facts say of a thread: `{ id, text }`, who it waits on where it waits on someone
+ * (`waitingOn`), else that it is open (Adobe wrote last, or everyone in it is Adobe's: a turn is
+ * nobody's, but the thread is not done) or resolved. Never more than the inbox says.
+ */
 export function stateOf(f) {
   if (f.resolved) {
     return { id: 'resolved', text: 'Resolved' };
@@ -308,7 +326,14 @@ export function stateOf(f) {
   if (f.kind === 'alert') {
     return { id: 'alert', text: 'Alert' };
   }
-  return { id: f.waiting || 'nobody', text: WAITING[f.waiting] || WAITING.nobody };
+  return WAITING[f.waiting] ? { id: f.waiting, text: WAITING[f.waiting] } : { id: 'open', text: 'Open' };
+}
+
+/** The brief card's headline: who it waits on, else `Open request`, `Resolved incident`. */
+export function headlineOf(f) {
+  const state = stateOf(f);
+  const noun = NOUN[f.kind];
+  return (state.id === 'open' || state.id === 'resolved') && noun ? `${state.text} ${noun}` : state.text;
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -347,7 +372,7 @@ export function factsLine(f, level, { people = true } = {}) {
   const lastly = when && `last ${who ? `from ${who}, ` : ''}${when}`;
   return [
     plural(f.messages || 0, 'message'),
-    people && plural(f.people || 0, 'person', 'people'),
+    people && plural(f.people || 0, 'participant'),
     lastly,
   ].filter(Boolean).join(' · ');
 }
@@ -397,7 +422,9 @@ export function cardDocument(f, level, css, images = null) {
   const titled = level === 'full' && f.title;
   const badges = [
     titled && h('span.badge.state', state.text),
-    f.kind && f.kind !== 'alert' && h(`span.badge.k-${f.kind}`, KIND[f.kind]),
+    // Its kind, unless the headline names it already (`Open request`).
+    f.kind && f.kind !== 'alert' && (titled || headlineOf(f) === stateOf(f).text)
+      && h(`span.badge.k-${f.kind}`, KIND[f.kind]),
     URGENT[f.urgency] && h(`span.badge.u-${f.urgency}`, URGENT[f.urgency]),
     ...(level === 'full' ? (f.tech || []) : []).map((t) => h('span.badge.tech', t)),
   ].filter(Boolean);
@@ -406,7 +433,7 @@ export function cardDocument(f, level, css, images = null) {
     h('body', [
       h(`main.card.s-${state.id}`, [
         h('p.where', where),
-        titled ? h('h1.title', f.title) : h('h1.title.state', state.text),
+        titled ? h('h1.title', f.title) : h('h1.title.state', headlineOf(f)),
         badges.length ? h('p.badges', badges) : null,
         h('p.foot', [
           faces.length ? h('span.faces', faces) : null,
@@ -438,7 +465,7 @@ export function unfurlBlocks(f, { url, image = null, level = 'full' }) {
   const at = Math.floor(Date.parse(f.lastAt || '') / 1000);
   const when = Number.isFinite(at)
     ? ` · last message <!date^${at}^{date_short_pretty} at {time}|${mrkdwn(cardTime(f.lastAt))}>` : '';
-  const line = `${mrkdwn(state.text)} · ${mrkdwn(plural(f.messages || 0, 'message'))}${when}`;
+  const line = `${mrkdwn(headlineOf(f))} · ${mrkdwn(plural(f.messages || 0, 'message'))}${when}`;
   const where = whereOf(f, level).map((w) => w.text);
   if (!image) {
     return [
@@ -477,8 +504,7 @@ export function inRanges(ip, ranges) {
  * of brief card facts `f` (none: the inbox's name only) with the card's `image`.
  */
 export function previewPage(f, { image = null } = {}) {
-  const state = f && stateOf(f);
-  const title = f ? [f.org && f.org.name, state.text].filter(Boolean).join(': ') : 'opspile';
+  const title = f ? [f.org && f.org.name, headlineOf(f)].filter(Boolean).join(': ') : 'opspile';
   const description = f ? [
     f.kind && f.kind !== 'alert' ? KIND[f.kind] : null,
     URGENT[f.urgency] || null,

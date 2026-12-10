@@ -3584,12 +3584,15 @@ card is drawn once for as long as nothing on it changes (some 150 ms of browser 
 
 A card has two levels, each with its own token, so the brief card's token never opens the full one:
 
-- **full**: the customer with its icon, the platform, the channel, the team, the title, what it
-  waits on (`waitingOn`, or resolved), its kind and urgency, up to two technologies, the faces of
+- **full**: the customer with its icon, the platform, the channel, the team, the title, its state
+  (`stateOf`: who it waits on as `waitingOn` says, else *Open*, or *Resolved*: a thread where
+  Adobe wrote last, or only Adobe's people are, is nobody's turn but not done), its kind and urgency, up to two technologies, the faces of
   the latest five who wrote in it (their pictures, else their initials; Adobe's ringed in the
-  accent, `+N` for the rest), how many messages, and who wrote last, when;
+  accent, `+N` for the rest), how many messages, and who wrote last, when. Messages, participants
+  and the last message are every one the inbox shows, its agent's and bots' too;
 - **brief**: what the link's address says already (the customer with its icon, the platform, the
-  team) and what is nobody's words, name or face: what it waits on, its kind and urgency, how many
+  team) and what is nobody's words, name or face: its state as its headline (`headlineOf`:
+  *Waiting on Adobe*, *Open request*, *Resolved incident*), its kind and urgency, how many
   messages and people, whether Adobe or the customer wrote last, when. No title, channel, name,
   picture of anyone or technology (`briefOf`).
 
@@ -3613,9 +3616,15 @@ conversation gets depends on who is in it (`audienceOf`):
 | conversation | card |
 | --- | --- |
 | a channel shared with no other org (`slackShared`), or a direct message, whose every member (`conversations.members`, every page) is Adobe's, besides apps and deactivated accounts: staff and no guest by D1's word (`identities`), else Slack's (`users.info`, a full member with a mail address of `STAFF_DOMAINS`) | full |
-| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`): a direct message between people, a private channel it is not in; one of more than 300 members (`MAX_MEMBERS`), or with more than 40 members D1 does not know (`MAX_LOOKUPS`); one of apps only | brief |
+| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`), nor the person who shared the link: a direct message between people, a private channel it is not in; one of more than 300 members (`MAX_MEMBERS`), or with more than 40 members D1 does not know (`MAX_LOOKUPS`); one of apps only | brief |
 | Slack Connect, a channel where someone outside Adobe wrote, or one with a member outside Adobe, a guest who never wrote too | none |
 | the composer (which an Enterprise Grid org never sends), or Slack did not answer | none |
+
+A direct message between people, or a private channel the app is not in, the app may not read.
+There it asks with the account of the person who shared the link, who is in it, where they
+connected one that may (`sharerSlack`: a Slack user token with `im:read` and `mpim:read`), and only
+who is in it: `conversations.info` and `conversations.members`. A direct message between Adobe's
+people then gets the full card; one with someone else, none.
 
 The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how
 many messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without
