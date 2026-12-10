@@ -1889,11 +1889,12 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
   Besides its cards it has one switch, **Mentions** (the @ at the top right of the
-  customers; `mentions=1` in the URL), keeps the threads that mention you, read or not (`mentioned`, all
-  the thread's mentions, has you); with unread only, the ones with mentions of you you have not read. The
-  customers without such a thread leave the column while it is on. The red badges still count
-  the replies for you in threads you are in, so a note under the list says how many of them the @
-  hides, and its link turns the @ off (`atNote`). Team views do not have it:
+  customers; `mentions=1` in the URL), keeps what the red badges count, as Slack's do: the
+  threads that mention you and the threads you are in (you posted or were mentioned in them),
+  read or not (`mentioned`, all the thread's mentions, or `posters` has you), and a question an
+  agent asked you (`forMe`); with unread only, the unread ones of them. The customers without
+  such a thread leave the column while it is on, and no badge counts a thread the @ hides.
+  Team views do not have it:
   their Involves card has Me (you posted or were mentioned). Its live updates come from the rooms of your teams and of the teams those channels are
   filed under; in the rooms of other teams, only about those channels (scoped sockets,
   `src/room.js`). Someone on no team (no-team mode, `SIGNIN_DOMAINS`) has only this view.

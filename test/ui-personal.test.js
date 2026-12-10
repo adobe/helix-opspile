@@ -86,8 +86,13 @@ let bar;
  * Customers button of narrower screens.
  */
 function load() {
-  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, mentionsOn, notButton, namesMe, facetPasses', {
-    FACETS, state, pass: null, keptUnread: (t) => t.unread, viewerId: () => ME,
+  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, mentionsOn, notButton', {
+    FACETS,
+    state,
+    pass: null,
+    keptUnread: (t) => t.unread,
+    viewerId: () => ME,
+    youCount: (t) => page.youCount(t),
   });
   const activityOf = (t) => String(t.last_at || t.any_at || '');
   page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
@@ -834,42 +839,28 @@ describe('the simple personal view', () => {
       assert.equal(badge(columnRow('')), '3');
     });
 
-    it('leaves the column adding up: a reply for you is counted though the @ hides its thread', () => {
+    it('keeps what the red badges count: the replies for you in a thread you are in', () => {
       state.mentions = true;
       state.data.threads.find((t) => t.thread === 'g1').unreadForYou = 1;
+      assert.deepEqual(outline(), ['# acme', 'a1', 'a3', '# globex', 'g1', 'g2']);
       const sum = [...page.simpleCustomers().matchAll(/data-v="[^"]+"[^>]*>[\s\S]*?<b class="men"[^>]*>(\d+)</g)]
         .reduce((n, m) => n + Number(m[1]), 0);
       assert.equal(badge(columnRow('')), '4');
       assert.equal(sum, 4);
+      // Every thread a badge counts is in the list: no badge is over threads the @ hides.
+      const shown = new Set(rows());
+      assert.ok(page.badgePool().every((t) => shown.has(t.thread)));
     });
 
-    it('says what the @ hides that waits for you, and turns it off to show it', () => {
-      const note = () => piece('function hiddenByAt() {', '/** Shown once the personal', 'atNote', {
-        mentionsOn: views.mentionsOn,
-        searching: () => Boolean(state.search.q),
-        badgePool: page.badgePool,
-        viewCount: page.viewCount,
-        namesMe: views.namesMe,
-        viewFacets: views.viewFacets,
-        facetPasses: views.facetPasses,
-      }).atNote();
-      state.unread = true;
-      Object.assign(state.data.threads.find((t) => t.thread === 'g1'), { unreadForYou: 1 });
-      Object.assign(state.data.threads.find((t) => t.thread === 'a2'), { unreadForYou: 2 });
-      // Without the @, nothing is hidden: the list has them.
-      assert.equal(note(), '');
+    it('keeps a thread you posted in, read or not', () => {
       state.mentions = true;
-      assert.match(note(), /^<div class="end" role="status">3 more messages wait for you in threads you are in that do not mention you\. <button type="button" class="linkish" data-atoff>Show them<\/button><\/div>$/);
-      // Only what passes the other filters: a customer picked counts its own.
-      pick('globex');
-      assert.match(note(), /^<div class="end" role="status">1 more message waits for you[^<]*<button[^>]*>Show it</);
-      // A thread that mentions you is in the list, its replies with it.
-      pick('globex');
-      Object.assign(state.data.threads.find((t) => t.thread === 'a1'), { unreadForYou: 5 });
-      assert.match(note(), /^<div class="end" role="status">3 more /);
-      read('g1');
-      read('a2');
-      assert.equal(note(), '');
+      Object.assign(state.data.threads.find((t) => t.thread === 'a4'), { posters: [ME] });
+      Object.assign(state.data.threads.find((t) => t.thread === 'i1'), { posters: [8] });
+      assert.deepEqual(rows(), ['a1', 'a3', 'a4', 'g2']);
+      state.unread = true;
+      assert.deepEqual(rows(), ['a1', 'g2']);
+      Object.assign(state.data.threads.find((t) => t.thread === 'a2'), { posters: [ME], unreadForYou: 2 });
+      assert.deepEqual(rows(), ['a1', 'a2', 'g2']);
     });
 
     it('keeps a thread once you read it: its mention stays in the thread', () => {
@@ -883,7 +874,7 @@ describe('the simple personal view', () => {
       assert.deepEqual(rows(), ['a1', 'a3', 'g2']);
     });
 
-    it('with unread only, keeps the unread mentions of you', () => {
+    it('with unread only, keeps what the red badge counts', () => {
       state.mentions = true;
       state.unread = true;
       assert.deepEqual(rows(), ['a1', 'g2']);
@@ -896,9 +887,9 @@ describe('the simple personal view', () => {
     });
 
     it('is the @ at the top right of the customers, filled while it filters', () => {
-      assert.match(page.simpleCustomers(), /<h3>Customers<button class="atme" type="button" data-atme aria-pressed="false" title="Show only threads that mention you"/);
+      assert.match(page.simpleCustomers(), /<h3>Customers<button class="atme" type="button" data-atme aria-pressed="false" title="Show only threads that mention you or that you are in"/);
       state.mentions = true;
-      assert.match(page.simpleCustomers(), /<h3>Customers<button class="atme" type="button" data-atme aria-pressed="true" title="Showing only threads that mention you"/);
+      assert.match(page.simpleCustomers(), /<h3>Customers<button class="atme" type="button" data-atme aria-pressed="true" title="Showing only threads that mention you or that you are in"/);
     });
 
     it('filters nothing in a team\'s view', () => {

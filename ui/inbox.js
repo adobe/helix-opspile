@@ -1631,16 +1631,18 @@ const viewFacets = () => {
 const single = (id) => personal() && id === 'customer';
 /*
  * Mentions (`state.mentions`, `mentions=1` in the address): the personal view's one switch past
- * the customers, beside unread only. It keeps the threads that mention you, read or not (a
- * mention you have read, too: `mentioned` has everyone ever mentioned in the thread); with
- * unread only, the ones with unread mentions of you (the red badge also counts what is new in
- * the threads you are in, which this does not keep: a note under the list counts those, and its
- * link turns the @ off, atNote). It is not a card, and team views do not have it
- * (their Involves card has "me"), so it filters nothing there.
+ * the customers, beside unread only. It keeps what the red badges count, as Slack's do: the
+ * threads that mention you and the threads you are in (you posted or were mentioned in them,
+ * src/threads.js inboxReadFacts), read or not (a mention you have read, too: `mentioned` has
+ * everyone ever mentioned in the thread, `posters` everyone who posted), and any other thread
+ * the badge counts (youCount: a question asked of you); with unread only, the unread ones of them,
+ * so a customer's badge is never over a list without the threads it counts. It is not a card,
+ * and team views do not have it (their Involves card has "me"), so it filters nothing there.
  */
 const mentionsOn = () => personal() && state.mentions;
 const namesMe = (t) => Boolean(t.mentionedMe || t.unreadMentions > 0)
   || (t.mentioned || []).some((m) => m.person === viewerId());
+const forMe = (t) => namesMe(t) || (t.posters || []).includes(viewerId()) || youCount(t) > 0;
 /** Into the personal view: one customer stays picked, the open thread's if it is one of them. */
 function onePick() {
   const set = state.sel.customer;
@@ -1664,7 +1666,7 @@ function valuesOf(f, t) {
 // row does not vanish when you, or you elsewhere, read it.
 const passes = (t, except) => (!state.unread || keptUnread(t))
   && (!personal() || t.kind !== 'alert')
-  && (!mentionsOn() || namesMe(t))
+  && (!mentionsOn() || forMe(t))
   && viewFacets().every((f) => f.id === except || facetPasses(f, t));
 /**
  * Whether `t` passes facet `f`, as in klickhaus: one of its values is picked (when any are),
@@ -1815,7 +1817,9 @@ const youTitle = (n, t = null) => {
 };
 const youBadge = (n) => (n ? `<b class="men" title="${esc(youTitle(n))}">${n > 99 ? '99+' : n}</b>` : '');
 /** Mentions (see mentionsOn): an @ at the top right of the customers, filled while it filters. */
-const atButton = () => `<button class="atme" type="button" data-atme aria-pressed="${state.mentions}" title="${state.mentions ? 'Showing only threads that mention you' : 'Show only threads that mention you'}" aria-label="Mentions of me">${AT}</button>`;
+const AT_ON = 'Showing only threads that mention you or that you are in';
+const AT_OFF = 'Show only threads that mention you or that you are in';
+const atButton = () => `<button class="atme" type="button" data-atme aria-pressed="${state.mentions}" title="${state.mentions ? AT_ON : AT_OFF}" aria-label="Mentions and threads of mine">${AT}</button>`;
 /**
  * What the red badge counts of a thread you have not read, as Slack's does: the messages that
  * mention you, and in a thread you posted or were mentioned in, the others' since
@@ -1997,8 +2001,9 @@ function simpleCustomers() {
     if (!c.out) c.unread ||= Boolean(t.unread);
     by.set(t.org, c);
   }
-  // What waits for you, by customer, over the whole view (badgePool), an excluded customer's and
-  // one the @ leaves out too: the column adds up to Personal's number.
+  // What waits for you, by customer, over the whole view (badgePool), an excluded customer's too
+  // (the @ leaves none out: it keeps what the badge counts): the column adds up to Personal's
+  // number.
   for (const t of badgePool()) {
     const c = by.get(t.org) || { unread: Boolean(t.unread), you: 0 };
     c.you += viewCount(t);
@@ -3255,7 +3260,7 @@ function renderThreads() { inPass(threadRows); }
 function filtButton(on) {
   if (!simple()) return `<button class="filt" data-filters aria-controls="filters" aria-expanded="${state.filtering}" title="Show the filters">${SLIDERS}<span class="word">Filters</span>${on ? `<b>${on}</b>` : ''}</button>`;
   const you = badgePool().reduce((n, t) => n + viewCount(t), 0);
-  const at = mentionsOn() ? `<span class="at" title="Showing only threads that mention you">${AT}</span>` : '';
+  const at = mentionsOn() ? `<span class="at" title="${AT_ON}">${AT}</span>` : '';
   return `<button class="filt" data-filters aria-controls="filters" aria-expanded="${state.filtering}" title="Show the customers">${SLIDERS}<span class="word">Customers</span>${at}${youBadge(you)}</button>`;
 }
 
@@ -3507,24 +3512,6 @@ function allKinds() {
   delete state.sel.type;
   delete state.not.type;
 }
-/**
- * What the @ hides of what waits for you (mentionsOn): the messages for you in threads that pass
- * the other filters but do not mention you, replies in a thread you are in. The red badges count
- * them (they add up to Personal's number), so without this a customer's badge said 12 over a list
- * that said nobody mentions you, and nothing led to them. The note's link turns the @ off.
- */
-function hiddenByAt() {
-  if (!mentionsOn() || searching()) return 0;
-  return badgePool()
-    .filter((t) => !namesMe(t) && viewFacets().every((f) => facetPasses(f, t)))
-    .reduce((n, t) => n + viewCount(t), 0);
-}
-function atNote() {
-  const n = hiddenByAt();
-  if (!n) return '';
-  const what = n === 1 ? 'message waits' : 'messages wait';
-  return `<div class="end" role="status">${n} more ${what} for you in threads you are in that do not mention you. <button type="button" class="linkish" data-atoff>Show ${n === 1 ? 'it' : 'them'}</button></div>`;
-}
 /** Shown once the personal unread list has nowhere left to scroll, and no facet is filtering it. */
 /**
  * An empty personal view, before any filter or search: what comes into it, and what to follow
@@ -3544,8 +3531,6 @@ function gettingStarted() {
 }
 
 function endNote() {
-  const at = atNote();
-  if (at) return at;
   if (!personal() || !state.unread || searching() || state.data?.page?.next) return '';
   if (mentionsOn() || viewFacets().some((f) => filterCount(f.id))) return '';
   return endHtml(state.data?.elsewhere);
@@ -3767,8 +3752,7 @@ function threadRows() {
   const note = endNote();
   if (!nodes.length) {
     for (const c of list.children) preload.unobserve(c);
-    const said = mentionsOn() ? '<div class="empty">No thread here mentions you.</div>' : '';
-    const empty = mentionsOn() ? `${said}${note}`
+    const empty = mentionsOn() ? '<div class="empty">No thread here mentions you or has you in it.</div>'
       : (note || gettingStarted() || '<div class="empty">Nothing matches these filters.</div>');
     if (list.__empty !== empty) {
       list.innerHTML = empty;
@@ -12969,7 +12953,7 @@ const SHORTCUTS = [
   ['Views', [
     ['Personal, then your teams, as they are listed', MAC ? '⌃1…9' : '⌘⇧1…9'],
     ['Unread threads only, or all again', '⌘⇧A'],
-    ...(CHROME ? [] : [['Only threads that mention you (your own view)', '⌘⇧M']]),
+    ...(CHROME ? [] : [['Only threads that mention you or you are in (your own view)', '⌘⇧M']]),
     ['Start a new thread', '⌘⇧K'],
     ['Exclude a filter value', '⇧ click'],
     ['Mark every thread in the list read', '⇧Esc'],
@@ -13423,7 +13407,6 @@ async function start() {
       render(); toUrl(); $('threads').scrollTop = 0; return;
     }
     if (e.target.closest('[data-unread]')) { setUnread(!state.unread); render(); toUrl(); return; }
-    if (e.target.closest('[data-atoff]')) { state.mentions = false; render(); toUrl(); return; }
     if (e.target.closest('[data-bell]')) { toggleBell(); return; }
     if (e.target.closest('[data-compose]')) { if (state.compose) closeThread(); else openCompose(); return; }
     if (e.target.closest('[data-clearq]')) { clearSearch(); $('q')?.focus(); return; }
@@ -13875,7 +13858,7 @@ const WEBMCP_TOOLS = [
         involves_me: { type: 'boolean', description: 'Only threads the viewer posted in or was mentioned in' },
         sort: { type: 'string', enum: ['team', 'personal'], description: 'team: the inbox of a team (`team`, else the last one shown), what needs the viewer most first, with every filter; personal: the channels the viewer posted or was mentioned in, whichever team they belong to, latest activity first, filtered on one customer at most and on platform (the other filters do not apply there, and alerts are not shown)' },
         unread_only: { type: 'boolean', description: 'Only threads the viewer has not read (a thread read while the list is shown stays in it)' },
-        mentions_only: { type: 'boolean', description: 'The personal view only: only threads that mention the viewer, read or not (with unread_only, the unread mentions)' },
+        mentions_only: { type: 'boolean', description: 'The personal view only: only threads that mention the viewer or that they are in (posted or were mentioned in), read or not, what the red badges count (with unread_only, the unread ones)' },
         team: { type: 'string', description: 'Ops team slug from get_inbox_state: shows that team\'s inbox (sort "team"); switching the view closes the open thread' },
       },
     },
