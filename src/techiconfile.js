@@ -13,7 +13,11 @@
 import { listFiles } from './agent/repos.js';
 import { PRODUCT_ICON } from './agent/okf.js';
 import { repoName } from './kb.js';
-import { blobHash, iconImage, pictureResponse } from './orgicon.js';
+import {
+  blobHash, fetchIcon, iconImage, pictureResponse,
+} from './orgicon.js';
+import { DOMAIN, siteIcons } from './favicons.js';
+import { imageSize } from './agent/images.js';
 import {
   BLOB, iconableId, PRODUCTS, SLUG,
 } from './techicon.js';
@@ -136,4 +140,61 @@ export async function teamsWithConcept(env, tech) {
     WHERE path IS NOT NULL AND (tech = ?1 OR SUBSTR(tech, 1, LENGTH(?1) + 1) = ?1 || '/')
     ORDER BY team = 'admin' DESC, team`).bind(id).all();
   return (results || []).map((r) => r.team);
+}
+
+/** The most hosts `findProductIcons` looks on, and the candidates it reads. */
+const MAX_FIND_HOSTS = 4;
+const MAX_FIND = 12;
+/** What Google's favicon service is asked for a product's site: the largest it has. */
+export const FAVICON_SIZE = 256;
+
+/**
+ * The domains a product's site may be on: `given` (domains or addresses someone named), then its
+ * vendor's, from its catalog id (`github/github`: github.com). Not its product's name: a product
+ * is rarely its own `.com` (target.com, cdn.com are others'). `[domain]`, at most MAX_FIND_HOSTS.
+ */
+export function productDomains(tech, given = []) {
+  const out = [];
+  const add = (d) => {
+    const h = String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '')
+      .replace(/[/?#].*$/, '')
+      .replace(/^www\./, '');
+    if (DOMAIN.test(h) && !out.includes(h)) {
+      out.push(h);
+    }
+  };
+  given.forEach(add);
+  const [vendor] = String(tech || '').split('/');
+  if (vendor && vendor !== 'categories') {
+    add(`${vendor.replace(/[^a-z0-9-]/g, '')}.com`);
+  }
+  return out.slice(0, MAX_FIND_HOSTS);
+}
+
+/**
+ * The icons that could be a product's (`domains`, productDomains'), biggest first: what the
+ * sites name (`<link rel="icon">`, `apple-touch-icon`, the web app manifest's icons, often
+ * 512 px), Google's favicon at its largest and icon.horse's, each read and measured, as
+ * `[{ icon, from, width, height }]`: `icon` what `set` takes. SVGs and pages are left out (no
+ * icon can be one), and the same picture twice is one.
+ */
+export async function findProductIcons(domains, { fetchImpl = fetch } = {}) {
+  const sites = await Promise.all(domains.map((d) => siteIcons(d).catch(() => ({ icons: [] }))));
+  const urls = [
+    ...sites.flatMap((s) => s.icons || []),
+    ...domains.map((d) => `https://icon.horse/icon/${d}`),
+  ];
+  const candidates = [...domains.map((d) => ({ icon: d, from: `Google's favicon of ${d}` })),
+    ...[...new Set(urls)].map((u) => ({ icon: u, from: new URL(u).host }))].slice(0, MAX_FIND);
+  const seen = new Set();
+  const read = await Promise.all(candidates.map(async (c) => {
+    const got = await fetchIcon(c.icon, { fetchImpl, size: FAVICON_SIZE });
+    const img = got.error ? null : await iconImage(got.bytes);
+    const size = img && !img.error ? imageSize(img.bytes) : null;
+    return size ? { ...c, ...size, hash: await blobHash(img.bytes) } : null;
+  }));
+  return read.filter((c) => c && !seen.has(c.hash) && seen.add(c.hash))
+    // eslint-disable-next-line no-unused-vars
+    .map(({ hash, ...c }) => c)
+    .sort((a, b) => Math.min(b.width, b.height) - Math.min(a.width, a.height));
 }

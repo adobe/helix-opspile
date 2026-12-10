@@ -2478,11 +2478,18 @@ and an unchanged thread is never labeled twice):
   themselves. The inbox shows a technology with its own, else its product's, else its vendor's
   (`iconFor`), of any team's catalog, the admin team's first where two have one; a category has
   its own only; without one, its initial, as before. A team's knowledge-base agent sets it in a
-  conversation of the team's page (`product_icon`, src/agent/tools.js: `show`, `set` from a
-  domain's favicon, an https image URL or a picture on its computer, `remove`), for those who
-  may write kb-team (`mayWrite`); and so does anyone who may with the MCP server's
+  conversation of the team's page (`product_icon`, src/agent/tools.js: `show`, `find`, `set`
+  from a domain's favicon, an https image URL or a picture on its computer, `remove`), for those
+  who may write kb-team (`mayWrite`). `find` (src/techiconfile.js `findProductIcons`) lists the
+  icons the product's websites have (the ones given, else its vendor's `.com`), each read and
+  measured, the biggest first: what the pages name, their web app manifests' icons (a site's
+  512 px app icon is often the best there is; src/favicons.js reads the manifest for the
+  customers' icons too, and a page's first 256 KB, where a large home page has its head),
+  Google's favicon asked at 256 px (it answers the largest it has, an apple-touch-icon's 180)
+  and icon.horse's; a domain `set` takes is asked at 256 px too; and so does anyone who may with the MCP server's
   `set_tech_icon` (a domain, an https URL or the picture in base64; without `team`, the first
-  team they may write whose catalog has the concept), as themselves. Either is a write of the
+  team they may write whose catalog has the concept; `find: true` lists what `find` does and
+  writes nothing), as themselves. Either is a write of the
   knowledge base as any (src/agent/kbwrite.js: a commit, a `log.md` line), only a PNG, JPEG,
   WebP or GIF by its bytes, at most 256 KB (an `.ico` as the PNG of its largest bitmap; an SVG
   or a page is refused, as a customer's icon is), and the editor shows it as a picture and

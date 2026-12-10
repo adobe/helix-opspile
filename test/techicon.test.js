@@ -24,7 +24,10 @@ import {
   iconFor, iconMaps, iconSource, productIdOf, techIcons, techIconUrl, withIcons,
 } from '../src/techicon.js';
 import { vocab } from '../src/label.js';
-import { techIconResponse } from '../src/techiconfile.js';
+import {
+  findProductIcons, productDomains, techIconResponse,
+} from '../src/techiconfile.js';
+import { manifestIcons, manifestUrl, pageIcons } from '../src/favicons.js';
 import { TOOLS } from '../src/mcp-tools.js';
 import { d1 } from './d1.js';
 import { fakeRepo, quiet } from './fakes.js';
@@ -191,6 +194,60 @@ describe('a product\'s icon: its file', () => {
     for (const [team, h] of [['rockets', H('b')], ['rockets', H('c')], ['other', hash], ['../x', hash]]) {
       // eslint-disable-next-line no-await-in-loop
       assert.equal((await techIconResponse(env, team, h, { cache: null })).status, 404, `${team} ${h}`);
+    }
+  });
+});
+
+describe('a product\'s icon: found on its websites', () => {
+  it('reads the icons of a page\'s web app manifest, the largest first', () => {
+    const base = new URL('https://www.acme.example/');
+    const html = '<link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/touch.png"><link rel="manifest" href="/app.webmanifest">';
+    assert.equal(manifestUrl(html, base), 'https://www.acme.example/app.webmanifest');
+    assert.equal(manifestUrl('<link rel="icon" href="/a.png">', base), null);
+    const more = manifestIcons({
+      icons: [{ src: 'icons/512.png', sizes: '512x512' }, { src: '/logo.svg', type: 'image/svg+xml' }, { src: 'http://x.example/a.png', sizes: '64x64' }],
+    }, new URL('https://www.acme.example/app.webmanifest'));
+    assert.deepEqual(more, [{ url: 'https://www.acme.example/icons/512.png', size: 512 }, { url: 'https://www.acme.example/logo.svg', size: -1 }]);
+    assert.deepEqual(pageIcons(html, base, more), [
+      'https://www.acme.example/icons/512.png', 'https://www.acme.example/touch.png',
+      'https://www.acme.example/favicon.ico', 'https://www.acme.example/logo.svg',
+    ]);
+  });
+
+  it('guesses the vendor\'s site from the catalog id, after those given', () => {
+    assert.deepEqual(productDomains('acme/rockets/fins'), ['acme.com']);
+    assert.deepEqual(productDomains('acme/rockets', ['https://www.rockets.example/x', 'nope']), ['rockets.example', 'acme.com']);
+    assert.deepEqual(productDomains('categories/cdn'), []);
+  });
+
+  it('lists every icon the sites have, measured, the biggest first, once each and no SVG', async () => {
+    const rgba = new Uint8Array(512 * 512 * 4).fill(9);
+    const big = await encodePng({ width: 512, height: 512, rgba });
+    const small = await png();
+    const pages = {
+      'https://acme.example/': '<link rel="manifest" href="/m.json"><link rel="icon" href="/logo.svg"><link rel="apple-touch-icon" href="/touch.png">',
+      'https://acme.example/m.json': JSON.stringify({ icons: [{ src: '/512.png', sizes: '512x512' }] }),
+      'https://acme.example/512.png': big,
+      'https://acme.example/touch.png': small,
+      'https://acme.example/logo.svg': SVG,
+      'https://www.google.com/s2/favicons?domain=acme.example&sz=256': small,
+    };
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const body = pages[String(url?.url || url)];
+      const html = typeof body === 'string' && body.startsWith('<');
+      return body ? new Response(body, { status: 200, headers: { 'content-type': html ? 'text/html' : 'application/octet-stream' } })
+        : new Response('no', { status: 404 });
+    };
+    try {
+      const found = await findProductIcons(['acme.example']);
+      // The touch icon is the same picture as Google's favicon: once.
+      assert.deepEqual(found.map((c) => [c.icon, c.width]), [
+        ['https://acme.example/512.png', 512], ['acme.example', 2],
+      ]);
+      assert.equal(found[1].from, 'Google\'s favicon of acme.example');
+    } finally {
+      globalThis.fetch = real;
     }
   });
 });

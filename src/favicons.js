@@ -29,8 +29,12 @@ import { domainList } from './lookup.js';
  * globe for a domain it knows no favicon of; those are not candidates.
  */
 
-/** Google's favicon service, 64 px: 200 with the favicon, 404 with a globe when it has none. */
-export const googleFavicon = (domain) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+/**
+ * Google's favicon service, 64 px (or `size`: it answers the largest it has up to it, 180 px
+ * where the site has an apple-touch-icon): 200 with the favicon, 404 with a globe when it has
+ * none.
+ */
+export const googleFavicon = (domain, size = 64) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=${size}`;
 
 /** A domain an icon can be: letters, digits, dots and dashes, ending in a TLD. */
 export const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/i;
@@ -189,6 +193,37 @@ async function image(url, again = true) {
   }
 }
 
+/**
+ * The first `max` bytes of a page, at most: its icons are in its head, and a large home page
+ * (a megabyte of a code host's) still has them in its first bytes. The rest is not read.
+ */
+async function startOf(res, max) {
+  if (!res.body?.getReader) {
+    const b = new Uint8Array(await res.arrayBuffer());
+    return b.slice(0, max);
+  }
+  const reader = res.body.getReader();
+  const parts = [];
+  let n = 0;
+  while (n < max) {
+    // eslint-disable-next-line no-await-in-loop
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    parts.push(value);
+    n += value.length;
+  }
+  await reader.cancel().catch(() => {});
+  const out = new Uint8Array(Math.min(n, max));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p.subarray(0, out.length - at), at);
+    at += Math.min(p.length, out.length - at);
+  }
+  return out;
+}
+
 /** An https URL of `href` on the page at `base`, or null. */
 function httpsUrl(href, base) {
   try {
@@ -199,12 +234,37 @@ function httpsUrl(href, base) {
   }
 }
 
+/** The largest side `sizes` names (`"192x192 512x512"`, `any`), or 0. */
+const sizeOf = (sizes) => Math.max(0, ...String(sizes || '').split(/\s+/).map((x) => parseInt(x, 10) || 0));
+
+/** The address of the web app manifest a page names (`<link rel="manifest">`), or null. */
+export function manifestUrl(html, base) {
+  for (const [tag] of String(html).matchAll(/<link\b[^>]*>/gi)) {
+    const rel = (/\brel\s*=\s*["']?([^"'\s>]+)/i.exec(tag) || [])[1];
+    const href = (/\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag) || []).slice(2).find((v) => v !== undefined);
+    if (/^manifest$/i.test(rel || '') && href) {
+      return httpsUrl(href, base)?.href || null;
+    }
+  }
+  return null;
+}
+
 /**
- * The icons a page names (`<link rel="icon">`, `shortcut icon`, `apple-touch-icon`), as
- * absolute https URLs: the large ones first, SVGs (which Clef does not read) after the others.
+ * The icons of a web app manifest (`json`, read from `base`), `[{ url, size }]`: an app's icons,
+ * often 512 px, larger than any the page names. SVGs at -1, as pageIcons ranks them.
  */
-export function pageIcons(html, base) {
-  const out = [];
+export function manifestIcons(json, base) {
+  const list = Array.isArray(json?.icons) ? json.icons : [];
+  return list.map((i) => {
+    const url = typeof i?.src === 'string' && httpsUrl(i.src, base);
+    const svg = /svg/i.test(i?.type || '') || /\.svg(\?|#|$)/i.test(i?.src || '');
+    return url && { url: url.href, size: svg ? -1 : sizeOf(i.sizes) };
+  }).filter(Boolean);
+}
+
+/** The icons of a page as pageIcons finds them, `[{ url, size }]`, largest first. */
+export function pageIconSizes(html, base, more = []) {
+  const out = [...more];
   for (const [tag] of String(html).matchAll(/<link\b[^>]*>/gi)) {
     const attr = (k) => (new RegExp(`\\b${k}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag) || [])
       .slice(2).find((v) => v !== undefined);
@@ -214,12 +274,33 @@ export function pageIcons(html, base) {
     const svg = icon && (/svg/i.test(attr('type') || '') || /\.svg(\?|#|$)/i.test(href));
     const url = icon && httpsUrl(href, base);
     if (url) {
-      const size = Math.max(0, ...String(attr('sizes') || '').split(/\s+/).map((x) => parseInt(x, 10) || 0));
-      out.push({ url: url.href, size: svg ? -1 : size || (rel.includes('apple') ? 180 : 0) });
+      out.push({ url: url.href, size: svg ? -1 : sizeOf(attr('sizes')) || (rel.includes('apple') ? 180 : 0) });
     }
   }
-  return [...new Map(out.map((x) => [x.url, x])).values()].sort((a, b) => b.size - a.size)
-    .map((x) => x.url);
+  return [...new Map(out.map((x) => [x.url, x])).values()].sort((a, b) => b.size - a.size);
+}
+
+/**
+ * The icons a page names (`<link rel="icon">`, `shortcut icon`, `apple-touch-icon`), and those of
+ * its manifest (`more`, manifestIcons'), as absolute https URLs: the large ones first, SVGs
+ * (which Clef does not read) after the others.
+ */
+export const pageIcons = (html, base, more = []) => pageIconSizes(html, base, more)
+  .map((x) => x.url);
+
+/** The icons of the manifest a page names, `[{ url, size }]`, or none where it has none. */
+async function manifestOf(html, base) {
+  const url = manifestUrl(html, base);
+  if (!url) {
+    return [];
+  }
+  try {
+    const res = await get(url, 'application/manifest+json,application/json;q=0.9,*/*;q=0.5');
+    const b = res.ok ? await bytesOf(res, MAX_HTML_BYTES) : null;
+    return b ? manifestIcons(JSON.parse(new TextDecoder().decode(b)), res.url || url) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** A page's `<title>`, in one line of at most 120 characters, or null. */
@@ -234,18 +315,18 @@ export function pageTitle(html) {
 
 /**
  * What the site at `host` is (after redirects): its address, its title (a parked domain says
- * it is for sale there) and the icons it names, or nothing.
+ * it is for sale there) and the icons it and its manifest name, largest first, or nothing.
  */
-async function siteIcons(host) {
+export async function siteIcons(host) {
   try {
     const res = await get(`https://${host}/`, ACCEPT.html);
     if (!res.ok || !/html/i.test(res.headers.get('content-type') || '')) {
       return { host, icons: [] };
     }
-    const b = await bytesOf(res, MAX_HTML_BYTES);
+    const b = await startOf(res, MAX_HTML_BYTES);
     const at = new URL(res.url || `https://${host}/`);
     const html = b ? new TextDecoder().decode(b) : '';
-    const icons = pageIcons(html, at);
+    const icons = pageIcons(html, at, await manifestOf(html, at));
     icons.push(new URL('/favicon.ico', at).href);
     return {
       host,

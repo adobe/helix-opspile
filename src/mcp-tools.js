@@ -41,7 +41,8 @@ import { repoName } from './kb.js';
 import { writeKnowledge } from './agent/kbwrite.js';
 import { fetchIcon, MAX_FETCH_BYTES } from './orgicon.js';
 import {
-  removeProductIcon, setProductIcon, teamsWithConcept,
+  FAVICON_SIZE, findProductIcons, productDomains, removeProductIcon, setProductIcon,
+  teamsWithConcept,
 } from './techiconfile.js';
 
 /**
@@ -802,10 +803,16 @@ function givenPicture(data) {
  * `mayWrite`). Without `team`, the first team you may write whose catalog has the concept.
  */
 async function setTechIconTool(env, me, args) {
+  const tech = String(args.tech || '').trim().replace(/^products\//, '').replace(/\.md$/, '');
+  if (args.find) {
+    // Reads only: the icons the product's websites have, for anyone.
+    const domains = productDomains(tech, String(args.domain || '').split(','));
+    return domains.length ? { data: { domains, icons: await findProductIcons(domains) } }
+      : { error: 'Give the `domain` of the product\'s website, or its `tech`.' };
+  }
   if (me.readonly) {
     return READ_ONLY;
   }
-  const tech = String(args.tech || '').trim().replace(/^products\//, '').replace(/\.md$/, '');
   let team = String(args.team || '').trim();
   if (!team) {
     const may = [];
@@ -843,7 +850,8 @@ async function setTechIconTool(env, me, args) {
   if (Boolean(args.icon) === Boolean(args.data)) {
     return { error: 'Give the picture as `icon` (a domain or an https:// address) or as `data` (base64), one of them.' };
   }
-  const got = args.icon ? await fetchIcon(args.icon) : givenPicture(args.data);
+  const got = args.icon ? await fetchIcon(args.icon, { size: FAVICON_SIZE })
+    : givenPicture(args.data);
   const r = await setProductIcon(env, {
     team, tech, got, message, write,
   });
@@ -1383,7 +1391,7 @@ export const TOOLS = [
   {
     name: 'set_tech_icon',
     title: 'Set a product\'s icon',
-    description: 'Sets or removes the icon of a product, technology or vendor of an ops team\'s catalog, which the inbox shows beside its name (what to follow, …): a picture beside its concept, products/<tech>.png (or .jpg, .webp, .gif) beside products/<tech>.md of the team\'s knowledge base, written as you with a commit and a log entry. A technology without an icon of its own shows its product\'s (adobe/aem-sites for adobe/aem-sites/edge-delivery), else its vendor\'s (github for github/github). The picture is `icon`, a domain (its favicon) or an https:// address of a PNG, JPEG, WebP, GIF or .ico picture, or `data`, one in base64; at most 256 KB, an SVG or a page is refused. `remove: true` deletes it. For the people on the team and the admin team.',
+    description: 'Sets or removes the icon of a product, technology or vendor of an ops team\'s catalog, which the inbox shows beside its name (what to follow, …): a picture beside its concept, products/<tech>.png (or .jpg, .webp, .gif) beside products/<tech>.md of the team\'s knowledge base, written as you with a commit and a log entry. A technology without an icon of its own shows its product\'s (adobe/aem-sites for adobe/aem-sites/edge-delivery), else its vendor\'s (github for github/github). The picture is `icon`, a domain (its favicon) or an https:// address of a PNG, JPEG, WebP, GIF or .ico picture, or `data`, one in base64; at most 256 KB, an SVG or a page is refused. `remove: true` deletes it. `find: true` writes nothing and lists the icons the product\'s websites have (`domain`, else guessed from `tech`), biggest first with their sizes: the pages\' and their web app manifests\' icons (often 512 px), Google\'s favicon at its largest and icon.horse\'s; each `icon` is what to set. For the people on the team and the admin team.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1392,6 +1400,8 @@ export const TOOLS = [
         icon: { type: 'string', description: 'A domain (its favicon), or an https:// address of a picture' },
         data: { type: 'string', description: 'The picture in base64, instead of icon' },
         remove: { type: 'boolean', description: 'Delete its icon instead' },
+        find: { type: 'boolean', description: 'List the icons its websites have instead, and change nothing' },
+        domain: { type: 'string', description: 'For find: the product\'s or its vendor\'s website, comma-separated for several' },
         message: { type: 'string', description: 'Why, in one line, for the knowledge base\'s log' },
       },
       required: ['tech'],

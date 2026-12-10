@@ -420,7 +420,7 @@ tech stack of a team (`list_extraction_rules`, `test_extraction_rule`, `save_ext
 `delete_extraction_rule`, `save_tech`, `delete_tech`; the changes for the admin team and the
 team's managers), so an agent can be asked to update the rules; and `set_tech_icon`, a product's
 icon beside its file of a team's catalog (a domain's favicon, an https image URL or a picture in
-base64, or `remove`), for those who may write that team's knowledge base, as them
+base64, or `remove`; `find` lists the icons the product's websites have, biggest first, and writes nothing), for those who may write that team's knowledge base, as them
 (src/techiconfile.js; docs/ARCHITECTURE.md, "A product's icon"). A thread
 is answered three ways, as in the inbox: `post_draft` saves its shared draft (`PUT /api/draft`;
 `base` names the version it replaces), which the team sees and sends, with the `sources` it

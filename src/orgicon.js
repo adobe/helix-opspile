@@ -139,17 +139,17 @@ async function bodyOf(res, max) {
 
 /**
  * The picture an icon is to be made from: `icon`, a domain (its favicon, from Google's service)
- * or an https URL of an image; as `{ bytes, from }` (`from`: what it is, for the log), or
- * `{ error }`. Asked as a browser would ask (many sites answer a bot's user agent with an error
- * page), at most `MAX_FETCH_BYTES`.
+ * (`size`: the largest Google has up to it) or an https URL of an image; as `{ bytes, from }`
+ * (`from`: what it is, for the log), or `{ error }`. Asked as a browser would ask (many sites
+ * answer a bot's user agent with an error page), at most `MAX_FETCH_BYTES`.
  */
-export async function fetchIcon(icon, { fetchImpl = fetch } = {}) {
+export async function fetchIcon(icon, { fetchImpl = fetch, size = 64 } = {}) {
   const given = String(icon || '').trim();
   const domain = given.replace(/^https?:\/\/(?=[^/]+\/?$)/i, '').replace(/\/$/, '').toLowerCase();
   let url;
   let from;
   if (DOMAIN.test(domain)) {
-    url = googleFavicon(domain);
+    url = googleFavicon(domain, size);
     from = `the favicon of ${domain}`;
   } else {
     try {
