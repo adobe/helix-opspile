@@ -327,7 +327,7 @@ describe('inbox page', () => {
       sort: 'team',
       sel: { type: new Set(['conversation']) },
       not: {},
-      mentions: false,
+      show: 'recent',
       unread: false,
       search: { q: '' },
       cache: new Map(),
@@ -345,8 +345,10 @@ describe('inbox page', () => {
       PLATFORM: { slack: 'Slack', teams: 'Teams' },
       placeHash: () => null,
       flushPlace: () => {},
+      closeShowMenu: () => {},
       onePick: () => {},
-      mentionsOn: () => personal() && state.mentions,
+      whichShow: () => (personal() ? state.show : 'recent'),
+      mentionsOn: () => personal() && state.show === 'you',
       setUnread: (on) => { state.unread = on; },
     };
     const urls = piece(
@@ -388,15 +390,28 @@ describe('inbox page', () => {
     assert.deepEqual(sets(state.sel), { type: ['conversation'] });
     assert.deepEqual(state.not, {});
     state.sel.customer = new Set(['globex']);
-    state.mentions = true;
+    state.show = 'you';
     urls.toUrl();
     assert.equal(location.pathname, '/inbox/@me');
     assert.match(location.search, /f\.type=conversation&f\.customer=globex&mentions=1/);
+    // Needs a hand is `hand=1`, not `mentions=1`, and an address with it opens it.
+    state.show = 'hand';
+    urls.toUrl();
+    assert.match(location.search, /f\.type=conversation&f\.customer=globex&hand=1$/);
+    assert.doesNotMatch(location.search, /mentions/);
+    state.show = 'recent';
+    urls.fromUrl();
+    assert.equal(state.show, 'hand');
+    location.href = 'https://inbox.example/inbox/@me?f.type=conversation&f.customer=globex&mentions=1';
+    urls.fromUrl();
+    assert.equal(state.show, 'you');
+    state.show = 'you';
+    urls.toUrl();
     // Back to helix: its own, as left; the personal view's customer is not among them.
     await switchView('helix');
     assert.deepEqual(sets(state.sel), { type: ['conversation'], platform: ['Teams'] });
     assert.deepEqual(sets(state.not), { customer: ['acme'] });
-    assert.equal(state.mentions, false);
+    assert.equal(state.show, 'recent');
     assert.equal(location.pathname, '/inbox/@helix');
     assert.doesNotMatch(location.search, /globex|mentions/);
     // Another team starts at the default; from the end line, without the type filter.
@@ -408,7 +423,7 @@ describe('inbox page', () => {
     location.href = 'https://inbox.example/inbox/@me';
     urls.fromUrl();
     assert.deepEqual(sets(state.sel), { type: ['conversation'], customer: ['globex'] });
-    assert.equal(state.mentions, true);
+    assert.equal(state.show, 'you');
     // One with filters sets them, for its view.
     location.href = 'https://inbox.example/inbox/@helix?f.resolved=open';
     urls.fromUrl();
@@ -427,6 +442,67 @@ describe('inbox page', () => {
     assert.deepEqual(sets(state.sel), { type: ['conversation'], platform: ['Slack'], customer: ['acme'] });
     urls.toUrl(false);
     assert.equal(`${location.pathname}${location.search}`, '/inbox/@helix?f.type=conversation&f.platform=Slack&f.customer=acme');
+  });
+
+  it('keeps the view switch over search results, which it filters too', () => {
+    const rows = html.slice(html.indexOf('function searchRows(box) {'));
+    assert.match(rows.slice(0, rows.indexOf('\n}')), /<span class="lead">\$\{filt\}<span class="found".*<span class="sort">\$\{viewSwitch\(\)\}<\/span>/);
+  });
+
+  it('opens the personal view on the pick last made, For you or All recent; All recent without one', () => {
+    const kept = new Map();
+    const storage = (m) => ({
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+    });
+    const localStorage = storage(kept);
+    const state = {
+      sort: 'personal', sel: {}, not: {}, show: 'recent',
+    };
+    const drawn = [];
+    const { pickShow, viewFiltersBack } = piece(
+      '// ---------------------------------------------------------------- filters per view',
+      '// ---------------------------------------------------------------- URL state',
+      'pickShow, viewFiltersBack',
+      {
+        state,
+        scopeKey: () => '~personal',
+        sessionStorage: storage(new Map()),
+        localStorage,
+        document: { activeElement: null, querySelector: () => null },
+        render: () => drawn.push('render'),
+        toUrl: () => drawn.push('url'),
+      },
+    );
+    viewFiltersBack();
+    assert.equal(state.show, 'recent');
+    pickShow('you');
+    assert.equal(state.show, 'you');
+    assert.equal(kept.get('opspile.personalshow'), 'you');
+    assert.deepEqual(drawn, ['render', 'url']);
+    // The same pick again draws nothing, but is kept: a link may have opened it.
+    kept.set('opspile.personalshow', 'recent');
+    pickShow('you');
+    assert.deepEqual(drawn, ['render', 'url']);
+    assert.equal(kept.get('opspile.personalshow'), 'you');
+    // A new visit, in a new tab: the pick last made.
+    state.show = 'recent';
+    viewFiltersBack();
+    assert.equal(state.show, 'you');
+    pickShow('recent');
+    assert.equal(kept.get('opspile.personalshow'), 'recent');
+    viewFiltersBack();
+    assert.equal(state.show, 'recent');
+    // Needs a hand is the third pick, kept the same way; a stored word it does not know is none.
+    pickShow('hand');
+    assert.equal(state.show, 'hand');
+    assert.equal(kept.get('opspile.personalshow'), 'hand');
+    state.show = 'recent';
+    viewFiltersBack();
+    assert.equal(state.show, 'hand');
+    kept.set('opspile.personalshow', 'bogus');
+    viewFiltersBack();
+    assert.equal(state.show, 'recent');
   });
 
   it('writes the open thread into the path, its customer as soon as the inbox knows it', () => {
@@ -449,7 +525,7 @@ describe('inbox page', () => {
       sort: 'team',
       sel: { type: new Set(['conversation']) },
       not: {},
-      mentions: false,
+      show: 'recent',
       unread: false,
       search: { q: '' },
       cache: new Map(),
@@ -471,6 +547,7 @@ describe('inbox page', () => {
         keepFilters: () => {},
         viewFiltersBack: () => {},
         onePick: () => {},
+        whichShow: () => 'recent',
         mentionsOn: () => false,
         setUnread: (on) => { state.unread = on; },
         placeHash: () => (state.open && where.key === state.open
@@ -633,9 +710,11 @@ describe('inbox page', () => {
       viewFacets: () => [],
       filterCount: () => 0,
       filtButton: () => '',
+      whichShow: () => 'recent',
       mentionsOn: () => false,
       esc: (s) => s,
       viewSwitch: () => '',
+      closeShowMenu: () => {},
       toNode: () => ({}),
       row: () => '',
       kbSection: () => '',
@@ -1751,7 +1830,7 @@ describe('inbox page', () => {
     assert.equal(rowLabel({ label: { open: 'Unresolved' } }, 'open'), 'Unresolved');
     assert.equal(rowLabel({}, 'Slack'), 'Slack');
     const rows = html.slice(html.indexOf('function facetRows'), html.indexOf('const mentionBadge'));
-    assert.match(rows, /title="\$\{esc\(\(f\.hint && f\.hint\[v\]\) \|\| label\)\}/);
+    assert.match(rows, /title="\$\{esc\(\(f\.hintOf && f\.hintOf\(v\)\) \|\| \(f\.hint && f\.hint\[v\]\) \|\| label\)\}/);
   });
 
   it('counts what is unread still on the filter cards in unread only, the rows staying put', () => {
@@ -2125,7 +2204,7 @@ describe('inbox page', () => {
     // Local times, so the test holds in any time zone. 6 November 2026 is a Friday.
     const at = (day, h, m = 0) => new Date(2026, 10, day, h, m).getTime();
     const H = 3600000;
-    const { waitedFor, computeStatus } = piece('const MIN = 60000;', 'const STATUS_ORDER', 'waitedFor, computeStatus', {
+    const { waitedFor, computeStatus, overdueOnUs } = piece('const MIN = 60000;', 'const STATUS_ORDER', 'waitedFor, computeStatus, overdueOnUs', {
       viewerId: () => 'me',
       urgencyOf: (t) => t.urgency,
       signals: () => ({}),
@@ -2161,6 +2240,15 @@ describe('inbox page', () => {
       assert.equal(computeStatus(t({ on: 'Customer', last: at(6, 10) })), 'silent');
       // A vendor that has not answered for as long has gone silent too: chase it.
       assert.equal(computeStatus(t({ on: 'Vendor', last: at(6, 10) })), 'silent');
+      // Needs a hand asks the waiting pile's own question: overdue on us, weekends as there.
+      for (const [now, o] of [
+        [at(9, 1), {}], [at(9, 1), { last: at(6, 20) }], [at(9, 1), { urgency: 'high' }],
+        [at(9, 1), { urgency: 'critical', last: at(9, 0, 50) }], [at(9, 4), { urgency: 'low' }],
+        [at(9, 11), { urgency: 'low', last: at(6, 10) }],
+      ]) {
+        Date.now = () => now;
+        assert.equal(overdueOnUs(t(o), now), computeStatus(t(o)) === 'waiting', JSON.stringify(o));
+      }
     } finally {
       Date.now = real;
     }
@@ -2204,14 +2292,18 @@ describe('inbox page', () => {
         scores: new Map(),
       };
       const passes = (t) => (!state.unread || api.keptUnread(t))
-        && (!state.mentions || t.mentionedMe)
+        && (state.show !== 'you' || t.mentionedMe)
+        && !state.gone?.has(t.thread)
         && (!state.sel.customer?.size || state.sel.customer.has(t.org));
       const names = 'newList, keptUnread, syncList, onList, viewSort, placeRows, forgetRead';
       api = piece('function newList(', '/** The rows in view', names, {
         state,
         passes,
         personal: () => personal,
-        mentionsOn: () => personal && Boolean(state.mentions),
+        whichShow: () => (personal ? state.show || 'recent' : 'recent'),
+        handOn: () => personal && state.show === 'hand',
+        handSort: (ts) => ts.sort((a, b) => b.score - a.score),
+        hand: { keys: { has: (k) => !state.gone?.has(k) } },
         scopeOf: (d) => d.team,
         activityOf: (t) => String(t.last_at || t.any_at || ''),
         smartScore: (t) => t.score,
@@ -2231,6 +2323,20 @@ describe('inbox page', () => {
     }
     const thread = (key, o = {}) => ({
       thread: key, org: 'acme', unread: true, last_at: '2026-01-01T10:00:00Z', score: 1, ...o,
+    });
+
+    it('lists Needs a hand by score, and a row taken off and brought back takes its place again', () => {
+      const { state, shown, see } = list({ personal: true });
+      state.show = 'hand';
+      state.data.threads = [thread('a', { score: 1 }), thread('b', { score: 3 }), thread('c', { score: 2 })];
+      assert.deepEqual(shown(), ['b', 'c', 'a']);
+      see('a', 'b', 'c');
+      // Not for me on c: it leaves, the seen rows stay as they are.
+      state.gone = new Set(['c']);
+      assert.deepEqual(shown(), ['b', 'a']);
+      // Undo: c is in its place, though the list had seen it.
+      state.gone = new Set();
+      assert.deepEqual(shown(), ['b', 'c', 'a']);
     });
 
     it('keeps a read row where it was, in a team view and in unread only', () => {
@@ -2325,10 +2431,18 @@ describe('inbox page', () => {
       assert.deepEqual(shown(), ['a', 'b']);
       see('a', 'b');
       // The rows the list has shown would stay; Mentions starts it afresh, with only b.
-      state.mentions = true;
+      state.show = 'you';
       assert.deepEqual(shown(), ['b']);
-      state.mentions = false;
+      state.show = 'recent';
       assert.deepEqual(shown(), ['a', 'b']);
     });
+  });
+
+  it('picks what Personal shows in its Show card, not in a menu on the view switch', () => {
+    assert.doesNotMatch(html, /closeShowMenu|openShowMenu|aria-haspopup="menu" aria-expanded="false" aria-label="Personal/);
+    assert.match(html, /run\(\(\) => pickView\(view\)\)/);
+    assert.match(html, /const show = e\.target\.closest\('\[data-show\]'\);\s+if \(show\) \{ pickShow\(show\.dataset\.show\); return; \}/);
+    // A click on the view on screen sorts it afresh, Personal too.
+    assert.match(html, /if \(view\) \{ pickView\(view\); return; \}/);
   });
 });

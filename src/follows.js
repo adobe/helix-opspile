@@ -40,7 +40,7 @@ const COUNTED_PERSON_FOLLOWS = 'SELECT person, tech FROM person_follows';
 const COUNTED_FOLLOWS_BY = 'SELECT person, kind, target FROM person_follows_by';
 
 /** SIGNIN_DOMAINS, as src/lookup.js `domainList` reads it. */
-const signInDomains = (env) => String(env.SIGNIN_DOMAINS || '').toLowerCase().split(',')
+export const signInDomains = (env) => String(env.SIGNIN_DOMAINS || '').toLowerCase().split(',')
   .map((d) => d.trim())
   .filter(Boolean);
 
@@ -48,7 +48,7 @@ const signInDomains = (env) => String(env.SIGNIN_DOMAINS || '').toLowerCase().sp
  * SQL, `?2` the mail domains of SIGNIN_DOMAINS (a JSON list): person `p` may sign in, on an ops
  * team or from one of those domains (src/api.js `admitted`).
  */
-const ADMITTED = `(EXISTS (SELECT 1 FROM team_members m WHERE m.person = p.id)
+export const ADMITTED = `(EXISTS (SELECT 1 FROM team_members m WHERE m.person = p.id)
     OR lower(substr(p.email, instr(p.email, '@') + 1)) IN (SELECT value FROM json_each(?2)))`;
 
 /**

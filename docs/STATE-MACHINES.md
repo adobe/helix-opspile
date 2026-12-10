@@ -1516,6 +1516,18 @@ An isolate keeps the newest it read for an hour, so a new fit reaches the finder
 it; two cron runs at once both write a row, and the newer is
 used.
 
+**Follow model.** none → fit → a day old → fit again (`follow_models`, `src/followmodels.js`).
+As the mention model: the cron fits one in a single run and writes a row when it is done; the
+newest three are kept (by `built_at`, then `id`). A fit with too little to learn from writes
+`null`, so the next runs wait a day too, and the suggestions use the model by hand (`PRIOR`) while
+it is the newest. A fit whose meaning lookups fail (Vectorize down) writes nothing: the lookups are
+strict there (`signalsOf`'s `strict`, `nearBy` stops at the first batch that failed), so the next
+cron run fits again instead of a day of a model that learnt meaning counts for nothing. A D1 read
+that fails is no model, never a kept one: that request uses the prior, the next reads again. An
+isolate keeps the newest it read for an hour; two cron runs at once both write a row, and the newer
+is used. [FollowModel.tla](models/FollowModel.tla) checks that no row is fit from a failed lookup,
+that a failed read is never kept, and that pruning never takes the newest row.
+
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
 cron builds them, in the runs that are not also a twenty-minute one's (`offPeak`), once they are
@@ -2031,6 +2043,22 @@ in `localStorage`, for every tab: bookmarks are hex fields of fixed width, and o
 greater is the newer, so an older one never replaces it. Anything that is not a bookmark is not
 passed to D1. The queue, the crons and the Durable Objects read and write at the primary, as
 without replication; so does everything when it is off.
+
+**Needs a hand.** idle → loading → ok, or error (`hand.status`, `hand.gen`, `hand.failed`,
+`hand.keys` in `ui/inbox.js`; src/hand.js; [docs/models/HandList.tla](models/HandList.tla)). The
+list is asked for when the pick is on and the data is the personal view's (`syncHand`, at the end
+of every render), again by a minute's timer (quiet: the rows stay), and after a dismissal, an undo
+or Try again. Every ask takes a new `gen`; an answer or a failure whose `gen` moved on is dropped,
+as is one for another scope or pick (`idle`, and the next render asks again). A dismissal or undo
+that succeeded bumps `gen` and idles a `loading` list, so an answer read before it cannot put the
+row back; the server reads `hand_dismissals` when it answers. A dismissal or undo
+takes its identity (viewer, `state.as`, scope: `handWho`) when it starts and changes the list only
+where that still holds, so a late answer never edits the list of the person viewed as; the server
+write stays and the next load shows it. A POST and a DELETE for one entry
+are not out together (`hand.busy`), or a slow undo would bring back a row dismissed since. Rows
+are drawn only while the pick is on and `state.data` is the personal view's (`handOn`), which lags
+`state.sort` after a switch until `loadInbox` ends. A failure (`failed`, or `error`) is the error
+with Try again, never "nothing needs a hand"; only a load that succeeded says that.
 
 **Search.** idle → loading → results or error (`state.search`). `seq` drops the answer to anything but
 the latest question.

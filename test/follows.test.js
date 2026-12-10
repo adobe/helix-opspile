@@ -366,6 +366,8 @@ describe('following technologies', () => {
     const s = await suggestFollows(e, SOLO, { now });
     assert.deepEqual(s.tech.map((t) => [t.id, t.mine, t.recent]), [['da', 1, 1], ['xw', 0, 2]]);
     assert.deepEqual(s.tech[1].teams, ['Helix']);
+    // da is where Solo replied (the group's entry), xw only trending.
+    assert.deepEqual(s.tech.map((t) => [t.why, t.replied]), [['replied', 1], ['trending', 0]]);
     assert.deepEqual(s.area.map((a) => a.id), ['seo']);
     assert.deepEqual(s.org.map((o) => [o.id, o.mine]), [['globex', 1]]);
     // Not what they follow already.
@@ -382,6 +384,96 @@ describe('following technologies', () => {
     const r = await call(e, asMe(SOLO), 'GET', '/api/follows/suggest?q=workspace');
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.tech.map((t) => t.id), ['xw']);
+  });
+
+  it('suggests where the person replied first, then their channels, then trending', async () => {
+    const e = { ...env(), SIGNIN_DOMAINS: 'staff.example' };
+    forgetTrends();
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.parse(AT) + day;
+    const db = e.DB.sqlite;
+    const post = (channel, root, id, at, person, counted = 1, deleted = 0) => db.prepare(`INSERT INTO
+      messages (source, tenant, channel_id, id, thread, at, staff, counted, deleted, person)
+      VALUES ('slack', 'E1', ?, ?, ?, ?, 0, ?, ?, ?)`)
+      .run(channel, id, key(channel, root), at, counted, deleted, person);
+    const addThread = (channel, root, org) => db.prepare(`INSERT INTO threads (thread, source, tenant,
+        channel_id, root_id, org, team, kind, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'slack', 'E1', ?, ?, ?, 'helix', 'channel', ?, ?, ?, ?, 1, ?)`)
+      .run(key(channel, root), channel, root, org, `p/${root}/`, AT, AT, AT, AT);
+    db.exec(`INSERT INTO areas (team, id, name, what, path) VALUES
+      ('admin', 'seo', 'SEO', 'SEO', 'areas/seo.md'), ('admin', 'cdn', 'CDN', 'CDN', 'areas/cdn.md'),
+      ('admin', 'dns', 'DNS', 'DNS', 'areas/dns.md'), ('admin', 'perf', 'Speed', 'S', 'areas/p.md')`);
+    const area = (k, id) => e.DB.batch(threadAreaStatements(e.DB, k, { [id]: 0.9 }));
+    // Replied, twice in the group's first thread (one entry): the entry 3.1 + 4.1 shows seo and
+    // da, of globex, in her channel C2.
+    post('C2', '3.1', 'r2', AT, SOLO.id);
+    post('C2', '3.1', 'r3', AT, SOLO.id);
+    db.prepare('UPDATE messages SET person = ? WHERE thread = ? AND id = ?')
+      .run(SOLO.id, key('C2', '3.1'), '3.1');
+    await area(key('C2', '4.1'), 'seo');
+    // In the same group, a post of C9, a channel she is not in: its cdn is hers to follow, its
+    // customer (initech) is not suggested.
+    addThread('C9', '8.1', 'initech');
+    db.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?')
+      .run(key('C2', '3.1'), key('C9', '8.1'));
+    await area(key('C9', '8.1'), 'cdn');
+    // Her channel's, not replied: dns, in C2, with a bot's post and a deleted one of hers.
+    addThread('C2', '6.1', 'globex');
+    addThread('C2', '7.1', 'globex');
+    post('C2', '7.1', 'bot', AT, SOLO.id, 0);
+    post('C2', '7.1', 'gone', AT, SOLO.id, 1, 1);
+    await area(key('C2', '6.1'), 'dns');
+    await area(key('C2', '7.1'), 'dns');
+    // Trending in C1, which she never posted in: perf.
+    addThread('C1', '9.1', 'acme');
+    await area(key('C1', '9.1'), 'perf');
+    db.prepare('INSERT INTO thread_tech (thread, tech, p) VALUES (?, ?, ?)')
+      .run(key('C1', '9.1'), 'xw', 0.8);
+    await area(key('C1', '1.1'), 'perf');
+    const s = await suggestFollows(e, SOLO, { now });
+    assert.deepEqual(s.area.map((a) => [a.id, a.why, a.replied, a.mine]), [
+      ['seo', 'replied', 1, 1], ['cdn', 'replied', 1, 0], ['dns', 'channels', 0, 2],
+      ['perf', 'trending', 0, 0],
+    ]);
+    assert.deepEqual(s.tech.map((t) => [t.id, t.why, t.replied]), [
+      ['da', 'replied', 1], ['xw', 'trending', 0],
+    ]);
+    // A customer only from a channel in her view: globex, not initech nor acme.
+    assert.deepEqual(s.org.map((o) => [o.id, o.replied, o.mine]), [['globex', 1, 3]]);
+    // Only names and counts: no thread, channel or message in the answer.
+    const text = JSON.stringify(s);
+    assert.doesNotMatch(text, /slack:E1|C1|C2|about |"thread"|"channel(_id|_name)?"/);
+    for (const x of [...s.tech, ...s.area, ...s.org]) {
+      assert.deepEqual(Object.keys(x).filter((k) => !['id', 'name', 'product', 'icon', 'teams',
+        'replied', 'mine', 'recent', 'before', 'why', 'meaning', 'peers', 'team', 'score',
+        'customers', 'customerCount', 'followers', 'followerCount'].includes(k)), []);
+    }
+    // What she follows is left out, whatever the reason.
+    followPerson(e, SOLO.id, 'da');
+    db.prepare('INSERT INTO person_follows_by (person, kind, target, added_at) VALUES (?, ?, ?, ?)')
+      .run(SOLO.id, 'area', 'seo', AT);
+    const f = await suggestFollows(e, SOLO, { now });
+    assert.deepEqual(f.tech.map((t) => t.id), ['xw']);
+    assert.deepEqual(f.area.map((a) => a.id), ['cdn', 'dns', 'perf']);
+    // Someone who replied nowhere gets the trending ones only, and no customer.
+    const other = await suggestFollows(e, { id: EW.id }, { now });
+    assert.deepEqual(other.area.map((a) => a.why), ['trending', 'trending']);
+    assert.deepEqual(other.org, []);
+  });
+
+  it('searches a person\'s replies by index', () => {
+    const e = env();
+    const plan = e.DB.sqlite.prepare(`EXPLAIN QUERY PLAN WITH e AS (
+        SELECT DISTINCT COALESCE(x.logical_thread, x.thread) AS k FROM messages m
+          JOIN threads x ON x.thread = m.thread
+        WHERE m.person = ?1 AND m.at >= ?2 AND m.counted = 1 AND m.deleted = 0
+          AND x.kind = 'channel')
+      SELECT g.area, COUNT(DISTINCT e.k) FROM e
+        JOIN threads t ON t.thread = e.k OR t.logical_thread = e.k
+        JOIN thread_areas g ON g.thread = t.thread WHERE t.kind = 'channel' GROUP BY g.area`)
+      .all(1, AT).map((r) => r.detail).join('\n');
+    assert.match(plan, /messages_person_at/);
+    assert.doesNotMatch(plan, /SCAN (m|messages|t|x|threads)\b/);
   });
 
   it('tells a follower that a thread stopped showing what they follow, so it can go', async () => {
