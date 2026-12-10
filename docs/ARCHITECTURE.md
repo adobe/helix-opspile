@@ -199,15 +199,64 @@ channel of their team back to the admin team (`POST /api/admin/release`) or take
 team's inbox where it is shared by hand, and asks for one of another team's (a request with `move`).
 
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
-(technologies), topics (areas) and customers, for everyone signed in. Without a query, what the
-channels of their personal view were about in the last 180 days (`thread_tech`, `thread_areas` and
-the customers of those channels' conversations), then the products and topics of the most
-conversations of every team in the last 30 days, with the 30 days before to say what is rising,
-less what they follow already; customers only from their own channels. With `q`, every product,
-topic and customer whose name has its words. Names and counts only, never a thread; the trending
-counts are the same for everyone, and an isolate keeps them an hour. The inbox shows them in place of
-an empty personal view (where someone on no team starts), and in a dialog from the Following
-section of the menu on every page (`ui/followsuggest.js`), each with its Follow button.
+(technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow
+model** (`src/followmodel.js`): the odds that they work on it next month (reply in a conversation
+that shows it). Its signals are of the last 180 days (`src/followsignals.js`), each a number for
+each product, topic and customer:
+
+- `replied`: the entries they replied in (counted human posts, not deleted, accepted drafts too;
+  distinct entries, by `messages_person_at`);
+- `channels` (`mine` in the answer): the conversations of the channels they posted in;
+- `meaning`: like their work, of threads they were not in. The mean of the `CONTENT` vectors of
+  their latest 24 messages is the query; the 50 closest thread vectors (of threads begun before
+  the window ends, the person's own left out) each count for how much closer than the weakest
+  that still counts they are (0.5, or 0.15 under the closest), and a tag's share of that is its
+  number (0 to 1). Two Vectorize calls; without the index, nothing; when they fail, a signal less
+  for the suggestions, and no fit at all for the daily fit (below), never an answer;
+- `peers`: what the colleagues they post with most (ten Adobe people, by the threads they both
+  posted in) follow themselves, each colleague weighted by those threads (0 to 1);
+- `team`: one of their teams follows it (`team_follows`, `team_follows_by`, a follow rule of
+  field `org`);
+- `trend`: every team's conversations about it in the last 30 days (the 30 before say what is
+  rising);
+- and whether it is a topic or a customer.
+
+The model is a logistic regression with a ridge over those (log counts, shares, ones), fit once a
+day by the cron (`src/followmodels.js`, `follow_models`, migration 0143) on the Adobe people who
+replied at least five times in the 180 days before a cut 30 days ago and once since (the 60 who
+replied most): every product, topic and customer a signal of theirs named before the cut, and the
+eight products and topics most talked about then, is an example, a yes when they replied in it
+after the cut. One in five people (by id, the same every day) is held out to test a fit
+(`tested.auc`, and the prior's on the same people); then it is fit on everyone. Fewer than 20
+yeses or noes keep no model (a row of `null`), and until there is one, and whenever D1 cannot say,
+the model by hand stands in (`PRIOR`: where you replied, then what is like your work and your
+colleagues' follows, then your channels and your team's, then trending), so the order before the
+first fit is the one the suggestions had. An isolate keeps the newest model an hour, and a
+person's signals ten minutes. Weights, means and spreads only are kept, nothing of anyone.
+
+Each suggestion says which signal the model owes it most to (`why`: `replied`, `channels`,
+`similar`, `peers`, `team` or `trending`; the inbox says "You replied in 3 threads", "Like what you
+work on", "Your colleagues follow it" …) and its odds (`score`). Without a query, the six products,
+six topics and five customers with the best odds, less what they follow already, on a signal of
+theirs or trending (two threads or more); two of each kind's places are kept for what is new to them
+(a signal, but none of their replies or channels), when there is any, so that someone who replied in
+many things also sees what lies beyond them. With `q`, every product, topic and customer whose name
+has its words, in the same order.
+
+Who sees what: a customer is suggested only from the viewer's own channels (`replied` and
+`channels` narrowed to `inPersonalView`), and from every signal for an internal viewer
+(`isInternal`, who sees every thread). A product or a topic names the customers at work in it lately
+(`customers`: in the last 30 days, the three busiest, customers only, not Adobe's own nor public
+channels; `customerCount` all of them), for an internal viewer any, as the Topics page does, and
+for anyone else only those in their personal view (the others are counted). Each has who else
+follows it (`followers`: the four latest of the people who may still sign in, with their name and
+picture, for an internal viewer only; `followerCount` for everyone), and the names of the teams
+that follow it. Never a thread, a channel or a message.
+
+The inbox shows them in place of an empty personal view (where someone on no team starts), in a
+dialog from the Following section of the menu on every page and from the Following card of the
+personal view (`ui/followsuggest.js`): a card each, with its icon, its Follow button, why as a chip,
+the customers' logos and the followers' faces (their names in the tooltips).
 
 An org is a slug. What it is called, its icon (a domain, whose favicon is shown, or an image
 URL) and whether it is a customer, a partner, a vendor, Adobe's own (`internal`) or public
@@ -1899,14 +1948,33 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
-  Besides its cards it has one switch, **Mentions** (the @ at the top right of the
-  customers; `mentions=1` in the URL), keeps what the red badges count, as Slack's do: the
-  threads that mention you and the threads you are in (you posted or were mentioned in them),
-  read or not (`mentioned`, all the thread's mentions, or `posters` has you), and a question an
-  agent asked you (`forMe`); with unread only, the unread ones of them. The customers without
-  such a thread leave the column while it is on, and no badge counts a thread the @ hides.
-  Team views do not have it:
-  their Involves card has Me (you posted or were mentioned). Its live updates come from the rooms of your teams and of the teams those channels are
+  Its first card, **Show**, is one choice, **For you**, **Needs a hand** or **All recent**, a row
+  each (`showsCard` in ui/inbox.js; `mentions=1` in the URL is For you, `hand=1` Needs a hand,
+  ⌘⇧M switches For you and All recent). In the expert view each row counts what it would keep with the
+  other filters, Needs a hand once its list was loaded. Needs a hand is the last paragraph below,
+  under "Needs a hand". All recent is the list above. For you keeps what the red badges count,
+  as Slack's do: the threads that mention you and the threads you are in (you posted or were
+  mentioned in them), read or not (`mentioned`, all the thread's mentions, or `posters` has you),
+  and a question an agent asked you (`forYou`); with unread only, the unread ones of them. So the
+  red badges never count what For you hides. The customers without such a thread leave the column while it
+  is on. The pick last made (`you`, `recent` or `hand`) is kept in the browser
+  (`opspile.personalshow`) and opens the next visit; without one it is All recent. An address with filters says which. Team views do not
+  have it:
+  their Involves card has Me (you posted or were mentioned).
+  Its second card, **Following**, is what you follow yourself (ui/follow.js's state: products,
+  topics, customers, people and threads), a row each, with or without threads: a thread has the
+  follows it matches (a product it shows, a topic Clef put it in, its customer, someone who posted
+  in it, the thread itself; `followKeys`), and a click keeps the threads of the follows picked
+  (`f.follow=tech:da|org:acme`), ≠ leaves one out, as on every card. A thread that came in another
+  way (your channels, a mention) matches none. Its title has **Find more**, or, while the
+  suggestions of what to follow (below, "What to follow, suggested") have some on a signal of
+  yours that no list of them has shown you yet, an accent dot and how many are new (`suggestMark`;
+  shown ones are kept in the browser, `opspile.followseen`): a click opens them in a dialog. The
+  inbox asks for them when the personal view shows, again after a follow changes (once the ask on
+  its way is back, if one is) and every half hour, never while viewing as someone; a failed ask
+  leaves the last answer, or no mark, and the next waits 30 s, doubling with each failure in a row
+  up to the half hour. Team views do not have this card: a team's follows are its page's.
+  Its live updates come from the rooms of your teams and of the teams those channels are
   filed under; in the rooms of other teams, only about those channels (scoped sockets,
   `src/room.js`). Someone on no team (no-team mode, `SIGNIN_DOMAINS`) has only this view.
   A **team's** view
@@ -2100,6 +2168,82 @@ API sends it as `waiting_on` (`us`, `customer`, `vendor`, `nobody`), and the inb
 card has Us, Customer, Vendor and Nobody. In a vendor's thread (see "Vendors") the other side is
 the vendor: one that waits on someone outside Adobe waits on the vendor, whatever its label
 calls them. Admins can look at the inbox as another person, read-only.
+
+### Needs a hand
+
+`GET /api/inbox?view=hand` (`src/hand.js`) lists the entries of the viewer's personal view they
+could help with: unanswered conversations in what they follow. It answers with the personal view's
+own entries (the same shape, so the page reuses its rows), each with `hand: { reasons, staff, send, connect? }`.
+The server picks loose candidates; the page applies the exact overdue threshold (`WAIT_US`, with
+weekends not counting for normal and low urgency, see "Status piles"), as it has the viewer's time
+zone.
+
+An entry is a candidate when, over all its members (`COALESCE(logical_thread, thread)`):
+
+- it is in the viewer's personal inbox (`inPersonalInbox`) **and** one of their follows matches it
+  (`followedByPerson`): a channel they only posted in or sit in is not enough. `reasons` says
+  which follows matched (`tech`, `area`, `org`, `person`, `account`, `thread`, with the name
+  `GET /api/follows` gives it), by a query over the page's entry keys modelled on `followersOf`;
+- it waits on us (`waitingOn`, `us`), is not resolved (`isResolved` of the entry's `resolution`
+  verdict and label), not imported, not an alert or ignored, and not on Discord, where people
+  cannot post. A portal entry only where the viewer may post (`mayPost`); any other where they
+  may work it (`mayWork`, which their follow grants). "Can reply" is that authorization **and** a
+  send path (`sendPath`, `src/post.js`): Slack and Teams send as the person (`hand.send:
+  'person'`), the portal through its Worker (`'portal'`), only where bound; Discord and an
+  unbound portal have none, so are left out. For `person`, `hand.connect: true` says the viewer
+  has not connected that platform's account (`connections`, read once per request), so the page
+  can say "connect your account to reply";
+- fewer than `IN_HAND` (3) counted staff messages (`staff = 1 AND counted = 1 AND deleted = 0`,
+  `STAFF_COUNTED`, as the expert finder's `inHand` counts them) across its members, unless a
+  colleague (not the viewer) put 🛟 on it: `hand.staff` is that count. The signals are read as the
+  page's `signals(t)` reads them (`signalsOf`);
+- no colleague (not the viewer) put 👀 on it since the customer last wrote (always, when Adobe
+  wrote last);
+- its last activity is within 14 days, and the viewer did not dismiss it.
+
+**The page** (`ui/inbox.js`, "needs a hand") is the personal view's third pick, **Needs a hand**
+(`hand=1`, the dropdown's hint "No Adobe answer yet, in what you follow"). It asks `GET
+/api/inbox?view=hand` when the pick is made or opened by an address, again once a minute while it
+is on screen, and when a follow changed. The entries the inbox has not loaded (older than its
+pages) are merged into its list as `fillWaiting` merges entries, the others stay as they are; the
+answer's keys with their `hand` are kept apart, and the list keeps those that are also **overdue**
+(`overdueOnUs`, the rule of the Waiting too long pile: `WAIT_US` by urgency, weekends not counting
+for normal and low, in the viewer's time zone, one function for both). They are listed flat, not by
+customer, best first by the team order's score within a pile (`baseScore`: rank and closeness);
+the customer column and the filters still apply. The list stays put as the others do (see "The
+list stays put"): reading a thread neither moves nor hides its row, a row once shown stays while
+the list is the same, threads that come in since arrive at the top as in the personal view, and
+re-picking Needs a hand sorts it afresh; a row taken off with Not for me leaves, and its Undo
+brings it back where it was if it had been seen, else by score. A row has a third line: "Because you follow …"
+(the names of `reasons`), the count of Adobe replies if any, 🛟 when a colleague asked for help,
+"Connect Slack/Teams to reply" with `hand.connect`, and **Not for me** (not while viewing as
+someone): `POST /api/hand/dismiss`, the row leaves, an Undo note calls `DELETE`; if the `POST`
+fails the row stays and the error is said. The answer of a Not for me or an Undo changes the
+list only for the viewer, view-as and scope that started it (else it is dropped, and the next load
+shows the server's rows). A refresh's entries the inbox holds keep a read made while it was out
+(`keepReads`, as for added ones): only activity past that read is unread. A failed load (the first, or a refresh) is an error with Try again, never "nothing
+needs a hand": with rows shown they stay and a small error note with Try again follows the list;
+with none the error replaces the empty message, until a load succeeds. A load starts only on the
+personal view's own data (not a team's while the view changes; a reply for another scope is dropped
+and asked again once the personal data is in), and the minute's refresh skips a hidden tab and
+stops when the view is left. With nothing to show it says "Nothing in what you follow needs a hand right now."
+with a button to find something to follow (ui/followsuggest.js).
+
+Newest first, at most 100 entries: v1 has no paging. Candidates are read in rounds of 100 from at
+most 300, so what the filters drop does not end the list early. Under "view as" (`as=`) the list is
+the person looked at's, read-only, as the personal view's is; dismissing is refused (403) there.
+
+**Dismissals** (`hand_dismissals`, migration 0142) are `(person, thread)` rows keyed by the entry's
+key when the person dismissed it, matched at read time against the entry's key **or any member's**
+(the expansion `inEntries` uses). So a dismissed entry stays dismissed when another thread is folded
+into it, or when it is folded into another entry; and a member split out of a dismissed group, that
+was not the dismissed key, comes back as its own entry. `POST /api/hand/dismiss` resolves the given
+key to its entry and needs `mayWork` (404 otherwise, as an unknown thread, so it tells nothing);
+`DELETE` is the undo and removes the entry's or a member's row. Both are idempotent and touch only
+the viewer's own rows. The rows are person-keyed, idempotent and resolved at read time, so the
+interleaving is in the page: a refresh in flight while a dismissal or undo lands, answers out of
+order or for another scope, a failed load. [docs/models/HandList.tla](models/HandList.tla) models
+it (see "Needs a hand" in [STATE-MACHINES.md](STATE-MACHINES.md)).
 
 ### Attention
 
@@ -2866,8 +3010,9 @@ change without `edited` (a bot's `chat.update`) that changes the text counts as 
 the app (Slack `chat.delete` with the bot token, the Teams bot's delete activity, Discord
 `DELETE`, the portal's `remove` as its bot). It is for a send by accident: a reply, as you or as the
 bot, has Undo under its bubble for ten seconds ("Sent", where one that failed has Retry; the toast
-has it when its thread is not in view), and a new thread's toast has it too, which deletes it and
-puts its text back in the reply box (the composer, for a new thread), and your message's ⋮ has
+has it when its thread is not in view), and so has a new thread's first message ("Posted"), which
+deletes it and puts its text back in the reply box (the composer, for a new thread), and your
+message's ⋮ has
 Delete message, after a confirmation, as long as it is there. Before the message is back from the
 platform, the inbox does not have it yet: the post's answer in `post_keys` says it was yours (a
 reply posted from the MCP server, `post_as_user`, is keyed too, and names the message it posted,
@@ -3771,7 +3916,10 @@ conversation itself shows depends on the room (`ui/inbox.js`,
   conversation of the thread, each under when it started, the agent working on its answer, and
   a box of its own, so the thread keeps its reply box and can be read and answered meanwhile.
   A line in the thread opens the panel at its conversation, also for someone who may not talk
-  to the agent (viewing as someone else): they read there, without a box.
+  to the agent (viewing as someone else): they read there, without a box. It opens where you
+  left off in that conversation (the latest one, opened from no line): at what you said last,
+  with the agent's answers you have not seen under it (`sideResume`); at the conversation's
+  start if you did not talk in it, or at its end, opened from no line.
 - **In the thread**, on a narrower screen: a line unfolds its conversation where it is, the one
   you are in stays open at the bottom, with the agent working on its answer, and the reply box
   turns into the sidebar's.
@@ -5219,6 +5367,31 @@ windows). Where the code's window, unit, arms or baseline differ from the plan's
 the **deviation**: the agents follow the code, so a plan cannot move an experiment, but a
 difference is not lost either. The admin team writes all of it on the page (`PUT
 /api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
+
+**Which metrics are worth keeping** (`src/metricreview.js`, `GET
+/api/admin/cogs/experiments/metrics`, the Metrics view). A metric is worth its place in a plan
+when it tells something the others do not; one that moves with another in every experiment, or
+whose interval is wider than any effect worth finding, only lengthens the scorecards. The Metrics
+view reviews the catalog against every experiment that ran (unpinned, of the customers and teams
+picked) and says, per metric, what it is: a **duplicate** (another's numerator, denominator, type
+and scale), **redundant** (what an experiment estimates of it moves with what it estimates of
+another), **too noisy** (the smallest change it could find in the median experiment, at 80% power
+and 95% both sided, is above the largest of what the plans that name it mean to find with it: a
+guardrail's margin, else the plan's smallest effect worth finding, ±50% where none says one), **unused** (no plan names it), **not measured yet**, or **useful**. How
+much two metrics move together is the correlation of their estimated changes, not of their levels:
+per unit where both are counted per unit, by the delta method over the units of the comparison with
+the past in the window, the two arms' covariances added, pooled over the experiments by Fisher's z;
+else per day, the correlation of their daily changes (the other arm's over the baseline's) over the
+experiments' days. Two are redundant where even the near end of that correlation's 95% interval is
+0.9 or more (0.7: they largely overlap), so that a few days that happen to move together drop
+nothing. Of every group that measures the same, through one another too (A as B, B as C), the view
+keeps one, the one the plans lean on (their primary metric first, then named at all), then the
+more sensitive, then the older, so that none is kept for one and dropped for another; its first card,
+**What to drop**, says why for each of the others, with the plans that name it and a button that
+retires it (but a primary metric too noisy for its plans, whose windows are what is short); a matrix of every pair's correlation (shaded by the near end) shows how they all move
+together. A **retired** metric is a version with `retired` (`saveMetric`): the plans that copied it
+keep it and are judged by it, a plan that names it still offers it, and no other plan does; it
+comes back with **Restore**, a version without.
 
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at

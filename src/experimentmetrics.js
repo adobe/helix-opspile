@@ -115,7 +115,7 @@ export const METRIC_ID = /^[a-z][a-z0-9_]{1,47}$/;
 
 /**
  * A metric's definition as stored, checked: `{ id, label, description, num, den, type, better,
- * format, scale }`, or `{ error }` saying what is wrong with it.
+ * format, scale }` and `retired` where it is, or `{ error }` saying what is wrong with it.
  */
 export function checkMetric(input) {
   const m = input || {};
@@ -148,6 +148,8 @@ export function checkMetric(input) {
     better: BETTER.includes(m.better) ? m.better : 'lower',
     format: FORMATS.includes(m.format) ? m.format : 'number',
     scale,
+    // Retired (src/metricreview.js): kept for the plans that name it, offered to no new one.
+    ...(m.retired === true || m.retired === 'true' ? { retired: true } : {}),
   };
 }
 

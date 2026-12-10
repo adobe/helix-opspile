@@ -243,6 +243,19 @@ export async function attachable(env, person) {
   };
 }
 
+/**
+ * Whether the inbox can send in a source's threads at all in this deployment, and how: `person`
+ * (Slack and Teams, as the person through their connected account, which is per person: see
+ * `connections`), `portal` (through the portal's Worker, where it is bound) or null (Discord
+ * never, an unbound portal not at all).
+ */
+export function sendPath(env, source) {
+  if (source === 'portal') {
+    return portalBound(env) ? 'portal' : null;
+  }
+  return source === 'slack' || source === 'teams' ? 'person' : null;
+}
+
 export async function connections(env, person) {
   const { results } = await env.DB.prepare('SELECT platform FROM user_tokens WHERE person = ?')
     .bind(person).all();

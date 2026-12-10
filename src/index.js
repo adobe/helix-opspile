@@ -67,6 +67,7 @@ import { teamsNotify } from './teams.js';
 import { teamsBot } from './teamsbot.js';
 import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
+import { sweepFollowModel } from './followmodels.js';
 import { sweepTopicMap } from './topicmap.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
@@ -443,6 +444,10 @@ const handlers = {
     ctx.waitUntil(sweepMentionModel(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', mentionModel: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', mentionModel: 'error', error: e.message }))));
+    // The follow suggestions' model (src/followmodels.js), once it is a day old.
+    ctx.waitUntil(sweepFollowModel(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', followModel: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', followModel: 'error', error: e.message }))));
     // The Topics page's map (src/topicmap.js), once it is a week old.
     ctx.waitUntil(sweepTopicMap(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))

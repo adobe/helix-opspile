@@ -55,7 +55,7 @@ describe('the tour', () => {
     assert.match(text(empty, 'follow'), /These are suggested/);
     // Viewing as someone, there is nothing to follow.
     assert.ok(!ids(Tour.steps({ follow: false })).includes('follow'));
-    assert.match(text(simple, 'filters'), /Pick a customer/);
+    assert.match(text(simple, 'filters'), /Show.* what is for you.*what you follow or a customer/);
     assert.match(text(simple, 'threads'), /the latest first/);
     const team = Tour.steps({ teams: 1, pages: ['inbox', 'agents', 'teams', 'orgs', 'stats'] });
     assert.match(text(team, 'views'), /each of your teams has an inbox/);

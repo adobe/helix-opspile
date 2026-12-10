@@ -36,6 +36,7 @@ import { refreshAttachment } from './discord.js';
 import { edit, remove } from './edit.js';
 import { expertEvents, recordExpertEvent } from './expertevents.js';
 import { experts } from './experts.js';
+import { dismissHand, handView, undoHand } from './hand.js';
 import { cachedGraph } from './graph.js';
 import { joinFields, joinState, requestJoin } from './join.js';
 import {
@@ -1825,6 +1826,19 @@ async function route(request, env, url, {
       limit: url.searchParams.get('limit'),
       groups: only.length ? only : null,
     }));
+  }
+  if (url.pathname === '/api/inbox' && url.searchParams.get('view') === 'hand') {
+    // Needs a hand (src/hand.js): the personal view's entries the viewer could help with. Under
+    // "view as" it is the person looked at's, read-only, as the personal view above.
+    return json(await handView(env, me, inbox));
+  }
+  if (url.pathname === '/api/hand/dismiss') {
+    const body = await request.json().catch(() => ({}));
+    if (request.method === 'POST') {
+      return dismissHand(env, me, body);
+    }
+    return request.method === 'DELETE' ? undoHand(env, me, body)
+      : json({ error: 'POST or DELETE' }, 405);
   }
   if (url.pathname === '/api/inbox') {
     if (!inTeam(me, team)) {

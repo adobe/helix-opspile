@@ -164,6 +164,15 @@ export const AGENT = { id: 900, name: 'opspile agent' };
 export const STARRED = ['tyrell'];
 
 /**
+ * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what
+ * Dana's colleagues follow themselves (person id, technology), for "Your colleagues follow it" and
+ * the faces of who follows a suggestion; and what the preview says is like her work by meaning
+ * (`[kind, id, share]`: it has no vectors), in channels she is not in.
+ */
+export const COLLEAGUE_FOLLOWS = [[2, 'xw'], [3, 'xw'], [4, 'xw'], [2, 'aemcs']];
+export const LIKE_HER_WORK = [['tech', 'xw', 0.5], ['area', 'errors', 0.4]];
+
+/**
  * The knowledge base's sidebar (ui/kbchat.js) of kb-team-platform, as GET /api/kb/chat answers:
  * a conversation of yours, the agent's answer with what it changed, and an earlier one; and of
  * kb-org-acme, a customer's icon that showed a partner's logo, which its agent set right
@@ -1623,6 +1632,31 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
   });
 
+  // A long sidebar conversation of Dana's, read up to her last question, whose answer waits for
+  // her: the panel opens at that question, the answer under it, not at the conversation's start.
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [
+      ['ola', 400, 'Our sitemap still lists the pages we unpublished last week. Search keeps finding them.', { subject: 'Unpublished pages stay in the sitemap' }],
+      ['dana', 380, 'Looking into it. Which sitemap do you submit to search, the index or the language ones?'],
+      ['ola', 360, 'The index, `/sitemap-index.xml`.'],
+    ],
+    reads: { dana: 'latest' },
+    sidebar: [
+      ['dana', 370, 'How is their sitemap built?'],
+      ['agent', 369, 'From the query index: `helix-sitemap.yaml` names `/query-index.json` as its source, with one sitemap per language, and `/sitemap-index.xml` lists those.\n\nEvery page in the index gets a `<url>` entry with its `lastmod`, taken from when it was last published. Pages under `/drafts/` are left out by the index\'s own filter, so they never reach the sitemap.'],
+      ['dana', 355, 'And when is the query index updated?'],
+      ['agent', 354, 'On publish and on unpublish, page by page: an unpublished page leaves the index once its unpublish is processed, which takes a minute or so.\n\nThe sitemap is not updated with it. It is built from the index when the sitemap itself is published, and stays as it was until then. Search reads the sitemap, not the index.'],
+      ['dana', 340, 'So the sitemap is only as fresh as its last publish?'],
+      ['agent', 339, 'Yes. Until someone publishes it again, it lists the pages that were in the index when it was last built, unpublished ones too, with their old `lastmod`.\n\nSome sites publish it from a scheduled job after each release. Umbrella\'s knowledge base does not say whether they have one.'],
+      ['dana', 330, 'Can you see when it was last published?'],
+      ['agent', 329, 'Nine days ago, before they unpublished the pages: that is why the sitemap still lists them. Nothing published it since, so there is no scheduled job, or it has stopped.\n\nPublishing `/sitemap-index.xml` again builds it from the index as it is now, and the pages are gone from it within a few minutes. Search drops them once it reads the sitemap again, which can take a few days.\n\nI put both in the draft, and asked whether they want a job that publishes it after each release. Nothing went to the channel.', { unseen: true }],
+    ],
+    label: {
+      kind: 'request', next_actor: 'us', urgency: 0.8, resolved_p: 0.1,
+    },
+  });
+
   // Moved to Forms ops at Dana's asking, in the sidebar: not in her inbox any more, and she still
   // sees it (from a link, ?t=…) and talks to its agent, though she may not work it. The sidebar
   // says who sees it; the reply box is not hers.
@@ -2033,8 +2067,8 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   });
 
   // No mention, but Dana asked: the two replies since she read it are hers to read, and the red
-  // badge counts them, as Slack's does (src/threads.js unreadInYours), and Mentions (the @ of the
-  // personal view) keeps the thread, as it keeps every thread the badge counts.
+  // badge counts them, as Slack's does (src/threads.js unreadInYours), and For you (the personal
+  // view's Show card) keeps the thread, as it keeps every thread the badge counts.
   seed({
     ch: CHANNELS.aemUmbrella,
     messages: [
@@ -2145,6 +2179,78 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       kind: 'question', next_actor: 'nobody', urgency: 0.4, resolved_p: 0.7, topics: ['publishing'],
     },
   });
+
+  // "Needs a hand" (GET /api/inbox?view=hand): conversations in what Dana follows that wait on
+  // us, with different reasons: a followed product (Document Authoring), a followed customer
+  // (Initech) and a followed topic (SEO). Then the ones the list leaves out: three of Adobe's
+  // people have answered already (listed again with a colleague's 🛟), and a colleague has put
+  // 👀 on it since the customer wrote.
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [['mei', 310, 'Can someone look at why the preview of our new pages answers 404?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+    },
+  });
+  seed({
+    ch: CHANNELS.initech,
+    messages: [['jonas', 700, 'The redirect for the old /shop paths loops. Is that a known issue?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.5, resolved_p: 0.1, tech: {}, topics: [],
+    },
+  });
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [['ola', 1500, 'Search Console reports duplicate titles on our product pages. Where do we set them?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: {}, topics: ['seo'],
+    },
+  });
+  // In the other Slack org, where Dana has not connected her account: the row says to connect it.
+  seed({
+    ch: CHANNELS.edgeOther,
+    messages: [['ola', 240, 'Our sitemap lists pages that answer 404 since the migration. Who can look?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: {}, topics: ['seo'],
+    },
+  });
+  {
+    const helped = seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [
+        ['mei', 2000, 'Our sheet does not publish: the preview shows the old rows.'],
+        ['priya', 1900, 'Looking into it.'],
+        ['lena', 1800, 'The sheet needs the new header row; can you re-save it?'],
+        ['priya', 1700, 'Did the re-save work?'],
+        ['mei', 400, 'Still the same rows after the re-save. We are stuck.'],
+      ],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    threads.get(helped).reactionSeeds = [{ id: threads.get(helped).rootId, emoji: 'ring_buoy', by: 'priya' }];
+    seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [
+        ['mei', 1200, 'The language selector is gone from the docs header.'],
+        ['priya', 1100, 'Checking.'],
+        ['lena', 1000, 'It was in the old header block; we are restoring it.'],
+        ['priya', 900, 'Restored on the preview, please confirm.'],
+        ['mei', 450, 'It is there now, but the German label is missing.'],
+      ],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    const looked = seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [['mei', 500, 'Does the Document Authoring editor support our custom blocks?']],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    threads.get(looked).reactionSeeds = [{ id: threads.get(looked).rootId, emoji: 'eyes', by: 'lena' }];
+  }
 
   // A follow-up posted as a new root, folded into the thread it continues (re-threading): one
   // inbox entry, "2 posts folded into one thread". The live case, a root folded after it was

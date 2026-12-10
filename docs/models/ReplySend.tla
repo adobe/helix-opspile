@@ -70,7 +70,7 @@
      src/agent/posting.js postAsApp defbe992
      ui/inbox.js sendOutcome 85c53e23
      ui/inbox.js sendDecides 4b6283be
-     ui/inbox.js deliver 66eef9ac
+     ui/inbox.js deliver e486a3ab
      ui/inbox.js retrySend ac6bcc4e
      ui/inbox.js sendAsApp 572b56bc
      ui/inbox.js restoredReply 1d76925c

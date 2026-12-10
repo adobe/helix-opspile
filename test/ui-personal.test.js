@@ -13,12 +13,15 @@
 /*
  * The simple personal view (ui/inbox.js, `simple` and GROUPS): the customer column, the list
  * by customer, picking a customer and going back to all of them, excluding one (≠), the red
- * badge as threads are read, Mentions (the @ switch), and the switch to the expert view. The
- * page's own code, in pieces, run in Node with what they need of the rest of the page stubbed.
+ * badge as threads are read, For you or All recent (the picker), and the switch to the expert
+ * view. The page's own code, in pieces, run in Node with what they need of the rest of the page
+ * stubbed.
  */
 
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import {
+  afterEach, beforeEach, describe, it,
+} from 'node:test';
 import { SCRIPTS } from './ui.js';
 
 const html = SCRIPTS['inbox.js'];
@@ -42,6 +45,9 @@ const ICONS = { acme: 'acme.example', globex: 'globex.example' };
 const FACETS = [
   { id: 'customer', value: (t) => t.org },
   { id: 'platform', value: (t) => t.source },
+  {
+    id: 'follow', value: (t) => t.follows || [], multi: true, personal: true,
+  },
 ];
 
 /** The viewer's person id. */
@@ -79,22 +85,90 @@ const inbox = () => [
 let state;
 let views;
 let page;
+let switcher;
+let follows;
+let cards;
+/** What Follow.state() answers (ui/follow.js): what the viewer follows, and its names. */
+let followed = {};
+const followState = {
+  state: () => ({ me: followed }),
+  name: (kind, id) => ({ 'tech:da': 'Document Authoring', 'org:globex': 'Globex', 'area:seo': 'SEO' })[`${kind}:${id}`] || id,
+  ready: () => true,
+};
+/** FollowSuggest's unseen (ui/followsuggest.js): the suggestions not seen yet. */
+const suggestStub = { unseen: (data) => (data ? data.fresh || [] : []) };
 let bar;
+let hand;
+let reads;
+let sent;
+let toasts;
 
 /**
  * The pieces, sharing `state`: which view is on screen, then the column and the list, then the
  * Customers button of narrower screens.
  */
 function load() {
-  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, mentionsOn, notButton', {
+  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, whichShow, mentionsOn, handOn, notButton, namesMe, forYou, facetPasses', {
     FACETS,
+    handKeeps: (t) => hand.handKeeps(t),
     state,
     pass: null,
     keptUnread: (t) => t.unread,
     viewerId: () => ME,
     youCount: (t) => page.youCount(t),
   });
+  switcher = piece('/** The personal view (the default), then each', '/**\n * What waits for you in a view', 'viewSwitch', {
+    state,
+    esc,
+    personal: views.personal,
+    whichShow: views.whichShow,
+    viewBadge: () => '',
+  });
   const activityOf = (t) => String(t.last_at || t.any_at || '');
+  sent = [];
+  toasts = [];
+  const memberLast = (m) => [m.last_at, m.any_at].filter(Boolean).sort().pop() || null;
+  reads = piece('const READ_HOLD_MS', '/**\n * A read a room announced', 'readsSent, seeRead, keepReads', {
+    state,
+    memberLast,
+    lastOf: (t) => t.last_at,
+  });
+  hand = piece('// ---------------------------------------------------------------- needs a hand', '/**\n * The threads with something for you that Personal has not loaded', 'hand, handKeeps, handSort, handLine, handClass, handEmpty, handNote, dismissHand, undoHand, syncHand, loadHand', {
+    state,
+    esc,
+    handOn: views.handOn,
+    overdueOnUs: (t) => !t.fresh,
+    baseScore: (t) => t.score || 0,
+    signals: (t) => ({ help: Boolean(t.help) }),
+    authStart: (a) => `/api/auth/${a}/start`,
+    accountFor: (t) => t.source,
+    request: async (method, path, body) => {
+      sent.push([method, path, body]);
+      await state[{ DELETE: 'holdDelete', POST: 'holdPost' }[method]];
+      return state.refuse ? { ok: false, status: 500, data: { error: 'nope' } } : { ok: true, status: 200, data: {} };
+    },
+    toast: (text, action) => toasts.push([text, action]),
+    UNDO_MS: 10000,
+    render: () => {},
+    hidden: () => false,
+    get: async (url) => {
+      sent.push(['GET', url]);
+      await state.hold;
+      if (state.answer instanceof Error) {
+        throw state.answer;
+      }
+      return state.answer || { threads: [] };
+    },
+    scopeOf: (d) => d.scope || '~personal',
+    keepReads: reads.keepReads,
+    memberLast,
+    viewerId: () => ME,
+    mergeProfiles: () => {},
+    inPass: (f) => f(),
+    smartScore: () => 0,
+    coParticipants: () => new Set(),
+    Follow: { ready: () => true },
+  });
   page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, pointerOnColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
     state,
     esc,
@@ -137,6 +211,48 @@ function load() {
     isQuestionKey: (k) => String(k).startsWith('request:question:'),
     adminRequests: () => false,
     personal: views.personal,
+    handOn: views.handOn,
+    handClass: hand.handClass,
+    handLine: hand.handLine,
+  });
+  follows = piece('/*\n * Following, the personal view', '// The cards in this order', 'FOLLOW_KINDS, FOLLOW_NOUN, myFollows, followKeys, followLabel, followSplit, followFace', {
+    state,
+    Follow: followState,
+    techOf: (t) => t.tech || [],
+    topicsOf: (t) => t.label?.topics || [],
+    orgIcon: (t) => t.customerDomain,
+    favImg: (d, { fallback }) => (d ? `<img src="${d}">` : fallback),
+    tile: (name) => `<span class="ico av">${esc(name[0])}</span>`,
+    avatar: (name) => `<span class="av">${esc(name)}</span>`,
+  });
+  cards = piece('// ---------------------------------------------------------------- Show and Following', 'function renderFilters()', 'showsCard, simpleFollows, suggestMark, loadSuggested, suggested', {
+    state,
+    esc,
+    ...follows,
+    listed: () => state.data.threads,
+    passes: views.passes,
+    forYou: views.forYou,
+    whichShow: views.whichShow,
+    simple: views.simple,
+    personal: views.personal,
+    notButton: views.notButton,
+    hand: hand.hand,
+    handKeeps: hand.handKeeps,
+    badgePool: page.badgePool,
+    viewCount: page.viewCount,
+    youBadge: page.youBadge,
+    byName: new Intl.Collator(undefined, { sensitivity: 'base' }),
+    Follow: followState,
+    FollowSuggest: suggestStub,
+    get: async (url) => {
+      sent.push(['GET', url]);
+      await state.suggestHold;
+      if (state.suggestFail) {
+        throw new Error('down');
+      }
+      return state.suggestions || { tech: [], area: [], org: [] };
+    },
+    renderFilters: () => sent.push(['render']),
   });
   bar = piece('function filtButton(on) {', '/*\n * The thread list stays put', 'filtButton', {
     state,
@@ -144,6 +260,7 @@ function load() {
     passes: views.passes,
     simple: views.simple,
     mentionsOn: views.mentionsOn,
+    whichShow: views.whichShow,
     youCount: page.youCount,
     youBadge: page.youBadge,
     badgePool: page.badgePool,
@@ -194,18 +311,20 @@ const pick = (v) => views.toggleFilter('customer', v, false);
 const exclude = (v) => views.toggleFilter('customer', v, true);
 
 beforeEach(() => {
+  followed = {};
+  sent = [];
   state = {
     sort: 'personal',
     settings: { expert: false },
     unread: false,
-    mentions: false,
+    show: 'recent',
     sel: {},
     not: {},
     open: null,
     prevKeys: null,
     search: { q: '', words: [] },
     list: { grouped: null },
-    data: { threads: inbox() },
+    data: { personal: true, threads: inbox() },
   };
   load();
 });
@@ -214,14 +333,15 @@ describe('the simple personal view', () => {
   describe('the expert view', () => {
     it('is the personal view unless the expert setting is on; team views are as they were', () => {
       assert.equal(views.simple(), true);
-      assert.deepEqual(views.viewFacets().map((f) => f.id), ['customer']);
+      assert.deepEqual(views.viewFacets().map((f) => f.id), ['customer', 'follow']);
       state.settings.expert = true;
       assert.equal(views.simple(), false);
-      assert.deepEqual(views.viewFacets().map((f) => f.id), ['customer', 'platform']);
+      assert.deepEqual(views.viewFacets().map((f) => f.id), ['follow', 'customer', 'platform']);
       state.settings.expert = false;
       state.sort = 'team';
       assert.equal(views.simple(), false);
-      assert.deepEqual(views.viewFacets(), FACETS);
+      // What you follow yourself is Personal's filter only.
+      assert.deepEqual(views.viewFacets(), FACETS.slice(0, 2));
       // Without settings yet (they come with /api/me), it is the simple one.
       state.sort = 'personal';
       state.settings = null;
@@ -719,11 +839,11 @@ describe('the simple personal view', () => {
     it('keeps an excluded customer in the column with no thread, and a click brings it back', () => {
       exclude('initech');
       // Mentions: Initech has no such thread, and neither does a customer the inbox has none of.
-      state.mentions = true;
+      state.show = 'you';
       state.not.customer.add('umbrella');
       assert.deepEqual(column(), ['acme', 'globex', 'initech', 'umbrella']);
       assert.match(columnRow('umbrella'), /^<div class="fr off"/);
-      state.mentions = false;
+      state.show = 'recent';
       pick('umbrella');
       pick('initech');
       // A click on an excluded customer stops excluding it; it does not pick it.
@@ -864,26 +984,26 @@ describe('the simple personal view', () => {
     });
   });
 
-  describe('mentions', () => {
+  describe('for you', () => {
     const rows = () => outline().filter((x) => !x.startsWith('#'));
 
-    it('is off unless asked for: every thread, every customer', () => {
+    it('is All recent unless asked for: every thread, every customer', () => {
       assert.equal(views.mentionsOn(), false);
       assert.deepEqual(rows(), ['a1', 'a2', 'a3', 'a4', 'g1', 'g2', 'i1']);
     });
 
     it('keeps the threads that mention you, read or not, under their customers', () => {
-      state.mentions = true;
+      state.show = 'you';
       assert.equal(views.mentionsOn(), true);
       assert.deepEqual(outline(), ['# acme', 'a1', 'a3', '# globex', 'g2']);
-      // The column keeps only the customers that mention you, with their badges.
+      // The column keeps only the customers with something for you, with their badges.
       const col = page.simpleCustomers();
       assert.deepEqual([...col.matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]), ['acme', 'globex']);
       assert.equal(badge(columnRow('')), '3');
     });
 
-    it('keeps what the red badges count: the replies for you in a thread you are in', () => {
-      state.mentions = true;
+    it('keeps the threads with replies for you that do not mention you', () => {
+      state.show = 'you';
       state.data.threads.find((t) => t.thread === 'g1').unreadForYou = 1;
       assert.deepEqual(outline(), ['# acme', 'a1', 'a3', '# globex', 'g1', 'g2']);
       const sum = [...page.simpleCustomers().matchAll(/data-v="[^"]+"[^>]*>[\s\S]*?<b class="men"[^>]*>(\d+)</g)]
@@ -896,7 +1016,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps a thread you posted in, read or not', () => {
-      state.mentions = true;
+      state.show = 'you';
       Object.assign(state.data.threads.find((t) => t.thread === 'a4'), { posters: [ME] });
       Object.assign(state.data.threads.find((t) => t.thread === 'i1'), { posters: [8] });
       assert.deepEqual(rows(), ['a1', 'a3', 'a4', 'g2']);
@@ -906,8 +1026,26 @@ describe('the simple personal view', () => {
       assert.deepEqual(rows(), ['a1', 'a2', 'g2']);
     });
 
+    it('hides nothing the red badge counts', () => {
+      state.show = 'you';
+      state.unread = true;
+      Object.assign(state.data.threads.find((t) => t.thread === 'g1'), { unreadForYou: 1 });
+      Object.assign(state.data.threads.find((t) => t.thread === 'a2'), { unreadForYou: 2 });
+      const counted = page.badgePool().filter((t) => page.viewCount(t) > 0);
+      assert.ok(counted.length);
+      assert.ok(counted.every((t) => views.passes(t)));
+    });
+
+    it('keeps a question an agent asked you', () => {
+      state.show = 'you';
+      state.data.threads.push({
+        thread: 'request:question:1', org: 'acme', last_at: '2026-11-01T12:00Z', request: { open: true },
+      });
+      assert.ok(rows().includes('request:question:1'));
+    });
+
     it('keeps a thread once you read it: its mention stays in the thread', () => {
-      state.mentions = true;
+      state.show = 'you';
       Object.assign(state.data.threads.find((t) => t.thread === 'g2'), {
         unread: false,
         mentionedMe: false,
@@ -917,29 +1055,624 @@ describe('the simple personal view', () => {
       assert.deepEqual(rows(), ['a1', 'a3', 'g2']);
     });
 
-    it('with unread only, keeps what the red badge counts', () => {
-      state.mentions = true;
+    it('with unread only, keeps the unread ones', () => {
+      state.show = 'you';
       state.unread = true;
       assert.deepEqual(rows(), ['a1', 'g2']);
     });
 
     it('goes with a customer picked', () => {
-      state.mentions = true;
+      state.show = 'you';
       pick('globex');
       assert.deepEqual(outline(), ['# globex', 'g2']);
     });
 
-    it('is the @ at the top right of the customers, filled while it filters', () => {
-      assert.match(page.simpleCustomers(), /<h3>Customers<button class="atme" type="button" data-atme aria-pressed="false" title="Show only threads that mention you or that you are in"/);
-      state.mentions = true;
-      assert.match(page.simpleCustomers(), /<h3>Customers<button class="atme" type="button" data-atme aria-pressed="true" title="Showing only threads that mention you or that you are in"/);
+    it('is picked in the Show card, and the Personal segment says Personal only', () => {
+      const seg = () => switcher.viewSwitch().match(/<button[^>]*data-view=""[^>]*>.*?<\/button>/)[0];
+      assert.match(seg(), /<span class="vn">Personal<\/span>/);
+      assert.doesNotMatch(seg(), /aria-haspopup|<svg/);
+      const rowsOf = () => [...cards.showsCard().matchAll(/<div class="fr( on)?" role="radio" aria-checked="(true|false)" data-show="(\w+)"/g)]
+        .map((m) => `${m[3]}${m[1] ? '*' : ''}`);
+      assert.deepEqual(rowsOf(), ['you', 'hand', 'recent*']);
+      state.show = 'you';
+      assert.deepEqual(rowsOf(), ['you*', 'hand', 'recent']);
+      // For you carries what waits for you; its rows are bold with unread threads.
+      assert.equal(badge(cards.showsCard()), '3');
+      assert.match(cards.showsCard(), /data-show="you"[^>]*>.*<span class="lab new">For you/);
+    });
+
+    it('counts what each pick keeps in the expert view, Needs a hand once it was loaded', () => {
+      state.settings.expert = true;
+      const n = (id) => (new RegExp(`data-show="${id}"[\\s\\S]*?<span class="n">(\\d*)</span>`).exec(cards.showsCard()) || [])[1];
+      // Alerts are no thread of Personal; the other seven are, three of them for you.
+      assert.deepEqual([n('you'), n('hand'), n('recent')], ['3', '', '7']);
+      // The counts are of the filters' other picks: a customer picked counts its own.
+      pick('acme');
+      assert.deepEqual([n('you'), n('recent')], ['2', '4']);
+      hand.hand.keys = new Map([['a4', {}]]);
+      assert.equal(n('hand'), '1');
+      hand.hand.keys = new Map();
     });
 
     it('filters nothing in a team\'s view', () => {
-      state.mentions = true;
+      state.show = 'you';
       state.sort = 'team';
       assert.equal(views.mentionsOn(), false);
       assert.ok(state.data.threads.filter((t) => t.kind !== 'alert').every((t) => views.passes(t)));
     });
+  });
+});
+
+describe('Following, the personal view\'s card of what you follow', () => {
+  beforeEach(() => {
+    followed = { tech: ['da'], org: ['globex'], area: ['seo'] };
+    const [a1, g1] = state.data.threads;
+    a1.tech = ['da'];
+    g1.label = { topics: ['seo'] };
+  });
+
+  it('gives a thread the values of what it matches of your follows, and every follow a row', () => {
+    const [a1, g1, a2] = state.data.threads;
+    assert.deepEqual(follows.followKeys(a1), ['tech:da']);
+    assert.deepEqual(follows.followKeys(g1), ['area:seo', 'org:globex']);
+    assert.deepEqual(follows.followKeys(a2), []);
+    assert.deepEqual(follows.myFollows(), ['tech:da', 'area:seo', 'org:globex']);
+    assert.equal(follows.followLabel('tech:da'), 'Document Authoring');
+    // A thread you follow, by its title; a person by their id while no name is known.
+    followed = { thread: ['a3'], person: [8] };
+    state.data.threads[4].posters = [8];
+    assert.deepEqual(follows.followKeys(state.data.threads[4]), ['person:8', 'thread:a3']);
+    assert.equal(follows.followLabel('thread:a3'), 'Thread a3');
+  });
+
+  it('lists each follow, bold with unread threads and with the red badge of what waits there', () => {
+    const card = cards.simpleFollows();
+    const rowsOf = [...card.matchAll(/data-f="follow" data-v="([^"]+)"/g)].map((m) => m[1]);
+    // Products, then topics, then customers.
+    assert.deepEqual(rowsOf, ['tech:da', 'area:seo', 'org:globex']);
+    const row = (v) => new RegExp(`data-v="${v}"[\\s\\S]*?</div>`).exec(card)[0];
+    assert.match(row('tech:da'), /<span class="lab new">Document Authoring<\/span>/);
+    assert.equal(badge(row('tech:da')), '2');
+    assert.equal(badge(row('org:globex')), '1');
+    assert.equal(badge(row('area:seo')), null);
+  });
+
+  it('filters by what is picked, several at once', () => {
+    state.data.threads = state.data.threads.map((t) => ({ ...t, follows: follows.followKeys(t) }));
+    views.toggleFilter('follow', 'tech:da', false);
+    views.toggleFilter('follow', 'org:globex', false);
+    const shown = state.data.threads.filter((t) => views.passes(t)).map((t) => t.thread);
+    assert.deepEqual(shown, ['a1', 'g1', 'g2']);
+    assert.match(cards.simpleFollows(), /<span class="clear" data-clear="1">Clear<\/span>/);
+  });
+
+  it('offers to find something to follow where you follow nothing', () => {
+    followed = {};
+    assert.match(cards.simpleFollows(), /data-fsugg><span class="logo"><\/span><span class="lab dim">Follow products, topics and customers/);
+  });
+
+  it('marks new suggestions on its title, asks for them once, and never while viewing as someone', async () => {
+    assert.match(cards.suggestMark(), /class="fsugg" data-fsugg[^>]*>Find more</);
+    state.suggestions = { fresh: ['tech:xw', 'area:dns'] };
+    await cards.loadSuggested();
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 1);
+    assert.match(cards.suggestMark(), /class="fsugg new"[^>]*title="2 new suggestions[^"]*"[^>]*><span class="dot"[^>]*><\/span>2 new</);
+    // Asked again only after a while, or when a follow changed.
+    await cards.loadSuggested();
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 1);
+    await cards.loadSuggested(true);
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 2);
+    state.as = 'someone@staff.example';
+    assert.equal(cards.suggestMark(), '');
+    await cards.loadSuggested(true);
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 2);
+  });
+});
+
+describe('the suggestions of what to follow, asked', () => {
+  const asks = () => sent.filter(([, u]) => u === '/api/follows/suggest').length;
+  const renders = () => sent.filter(([w]) => w === 'render').length;
+  beforeEach(() => {
+    Object.assign(cards.suggested, {
+      data: null, at: 0, busy: false, again: false, fails: 0, retryAt: 0,
+    });
+  });
+
+  it('waits after a failure, longer with each in a row, and keeps the last answer', async () => {
+    state.suggestions = { fresh: ['tech:xw'] };
+    await cards.loadSuggested();
+    assert.equal(asks(), 1);
+    cards.suggested.at = 0;
+    state.suggestFail = true;
+    await cards.loadSuggested();
+    assert.equal(asks(), 2);
+    // A failure draws nothing, and the renders that follow do not ask again.
+    assert.equal(renders(), 1);
+    for (let i = 0; i < 5; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await cards.loadSuggested();
+    }
+    assert.equal(asks(), 2);
+    assert.deepEqual(cards.suggested.data, { fresh: ['tech:xw'] });
+    const first = cards.suggested.retryAt - Date.now();
+    cards.suggested.retryAt = 0;
+    await cards.loadSuggested();
+    assert.equal(asks(), 3);
+    assert.ok(cards.suggested.retryAt - Date.now() > first);
+    // Back: the waiting ends with it.
+    state.suggestFail = false;
+    cards.suggested.retryAt = 0;
+    await cards.loadSuggested();
+    assert.equal(asks(), 4);
+    assert.deepEqual([cards.suggested.fails, cards.suggested.retryAt], [0, 0]);
+  });
+
+  it('asks again once it is back when a follow changed while it was out', async () => {
+    let release;
+    state.suggestHold = new Promise((r) => {
+      release = r;
+    });
+    const out = cards.loadSuggested();
+    await cards.loadSuggested(true);
+    assert.equal(asks(), 1);
+    state.suggestHold = null;
+    release();
+    await out;
+    await new Promise((r) => {
+      setTimeout(r, 0);
+    });
+    assert.equal(asks(), 2);
+    assert.equal(cards.suggested.again, false);
+  });
+});
+
+describe('Needs a hand', () => {
+  const tick = () => new Promise((r) => {
+    setTimeout(r, 0);
+  });
+  /** What the server says of an entry: why it is listed. */
+  const info = (o = {}) => ({
+    reasons: [{ kind: 'org', target: 'acme', name: 'ACME' }], staff: 0, send: 'person', ...o,
+  });
+  // Leaving the pick stops the minute's refresh, which would keep the process alive.
+  afterEach(() => {
+    state.show = 'recent';
+    hand.syncHand();
+  });
+  const on = (keys) => {
+    state.show = 'hand';
+    hand.hand.keys = new Map(Object.entries(keys));
+    hand.hand.status = 'ok';
+  };
+
+  it('keeps only the entries the server listed that are overdue', () => {
+    const [a1, g1, a2] = state.data.threads;
+    g1.fresh = true;
+    on({ a1: info(), g1: info(), a2: info() });
+    assert.equal(views.passes(a1), true);
+    // Listed, but not overdue (the page's threshold says so).
+    assert.equal(views.passes(g1), false);
+    // Overdue, but not listed.
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a4')), false);
+    assert.equal(views.passes(a2), true);
+    // In a team's view the pick filters nothing.
+    state.sort = 'team';
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a4')), true);
+  });
+
+  it('is a flat list in the simple view, with the customer on each row, best score first', () => {
+    on({ a1: info(), g1: info(), a2: info() });
+    assert.equal(page.grouped(), false);
+    state.data.threads.find((t) => t.thread === 'a2').score = 5;
+    state.data.threads.find((t) => t.thread === 'a1').score = 1;
+    const shown = state.data.threads.filter((t) => views.passes(t));
+    assert.deepEqual(hand.handSort(shown).map((t) => t.thread), ['a2', 'a1', 'g1']);
+    assert.match(rowOf('a2'), /class="cust"[^>]*>[^<]*ACME/);
+    state.show = 'recent';
+    assert.equal(page.grouped(), true);
+  });
+
+  it('says why a row is here, who answered, what to connect, and has Not for me', () => {
+    on({
+      a2: info({
+        reasons: [{ kind: 'org', target: 'acme', name: 'ACME' }, { kind: 'tech', target: 'da', name: 'Document Authoring' },
+          { kind: 'area', target: 'seo', name: 'SEO' }],
+        staff: 1,
+        connect: true,
+      }),
+      g1: info({ staff: 2, help: true, reasons: [{ kind: 'thread', target: 'g1', name: 'Thread g1' }] }),
+    });
+    let r = rowOf('a2');
+    assert.match(r, /^<div class="t [^"]*\bhandy\b/);
+    assert.match(r, /Because you follow ACME, Document Authoring and SEO/);
+    assert.match(r, /1 Adobe reply/);
+    assert.match(r, /<a class="hs hc" href="\/api\/auth\/slack\/start"[^>]*>Connect Slack to reply<\/a>/);
+    assert.match(r, /<button type="button" class="hno" data-handno="a2"[^>]*>Not for me<\/button>/);
+    r = rowOf('g1');
+    assert.match(r, /Because you follow this thread/);
+    assert.match(r, /2 Adobe replies/);
+    assert.match(r, /🛟 noted/);
+    assert.doesNotMatch(r, /Connect/);
+    // Only in Needs a hand, and not while viewing as someone.
+    state.as = 9;
+    assert.doesNotMatch(rowOf('a2'), /Not for me/);
+    state.as = null;
+    state.show = 'recent';
+    assert.doesNotMatch(rowOf('a2'), /handy|Because you follow/);
+  });
+
+  it('takes a row off with Not for me, and brings it back with its Undo; a refusal keeps it', async () => {
+    on({ a1: info(), a2: info() });
+    await hand.dismissHand('a2');
+    assert.deepEqual(sent, [['POST', '/api/hand/dismiss', { thread: 'a2' }]]);
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a2')), false);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0][1].label, 'Undo');
+    await toasts[0][1].run();
+    assert.deepEqual(sent[1], ['DELETE', '/api/hand/dismiss', { thread: 'a2' }]);
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a2')), true);
+    // Refused: the row stays, and the error is said.
+    state.refuse = true;
+    await hand.dismissHand('a1');
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a1')), true);
+    assert.match(toasts.at(-1)[0], /Could not take it off the list: nope/);
+    // Viewing as someone: nothing is sent.
+    state.refuse = false;
+    state.as = 9;
+    const n = sent.length;
+    await hand.dismissHand('a1');
+    assert.equal(sent.length, n);
+  });
+
+  it('keeps the order and the row when the open thread is read (the list stays put)', () => {
+    const [a1, , a2] = state.data.threads;
+    on({ a1: info(), a2: info() });
+    a1.score = 1;
+    a2.score = 5;
+    const L = piece(
+      '/*\n * The thread list stays put',
+      '/**\n * Unread only, after a while away',
+      'newList, syncList, onList, viewSort, placeRows',
+      {
+        state,
+        scopeOf: () => '~personal',
+        whichShow: views.whichShow,
+        handOn: views.handOn,
+        personal: views.personal,
+        passes: views.passes,
+        handSort: hand.handSort,
+        hand: hand.hand,
+        activityOf: (t) => String(t.last_at || t.any_at || ''),
+        statusOf: () => 'open',
+        sideCount: () => 0,
+      },
+    );
+    const order = () => L.placeRows(L.viewSort(state.data.threads.filter(L.onList)))
+      .map((t) => t.thread);
+    L.syncList();
+    assert.deepEqual(order(), ['a2', 'a1']);
+    state.list.seen.add('a2');
+    state.list.seen.add('a1');
+    // As markRead leaves the open thread: read marks go, and the closeness with them.
+    a2.unread = false;
+    a2.unseenByAdobe = false;
+    a1.mentionedMe = true;
+    a1.score = 9;
+    assert.deepEqual(order(), ['a2', 'a1']);
+    // Not for me takes a seen row off; its Undo puts it back where it was.
+    hand.hand.keys.delete('a2');
+    assert.deepEqual(order(), ['a1']);
+    hand.hand.keys.set('a2', info());
+    assert.deepEqual(order(), ['a2', 'a1']);
+    // Re-picking sorts afresh.
+    state.list = L.newList(state.list.key);
+    assert.deepEqual(order(), ['a1', 'a2']);
+  });
+
+  // docs/models/HandList.tla, FixScope: switchView moves `state.sort` at once, and `state.data` is
+  // the team's until loadInbox ends; Needs a hand's rows are not drawn over it.
+  it('draws no hand rows while state.data is not the personal view\'s (Personal, team, Personal)', () => {
+    on({ a1: info(), a2: info() });
+    assert.match(rowOf('a2'), /\bhandy\b/);
+    // Back to Personal from a team: the pick is on, the data is still the team's.
+    state.data.personal = false;
+    state.data.team = 'team-x';
+    assert.equal(views.handOn(), false);
+    assert.doesNotMatch(rowOf('a2'), /handy|Not for me|Because you follow/);
+    assert.equal(views.passes(state.data.threads.find((t) => t.thread === 'a4')), true);
+    // The personal data lands: the pick is on again.
+    state.data.personal = true;
+    assert.equal(views.handOn(), true);
+    assert.match(rowOf('a2'), /\bhandy\b/);
+  });
+
+  // docs/models/HandList.tla, FixBusy: an Undo whose DELETE is out, a refresh that lists the entry
+  // again, "Not for me" once more, then the DELETE's answer would bring back a row just taken off.
+  it('does not dismiss an entry while its undo is out, nor undo while its dismissal is', async () => {
+    on({ a1: info(), a2: info() });
+    await hand.dismissHand('a2');
+    let release;
+    state.holdDelete = new Promise((r) => {
+      release = r;
+    });
+    const undone = toasts[0][1].run();
+    // A refresh brought the entry back (the server's row is gone).
+    hand.hand.keys.set('a2', info());
+    await hand.dismissHand('a2');
+    assert.equal(sent.filter((x) => x[0] === 'POST').length, 1);
+    release();
+    await undone;
+    assert.equal(hand.hand.keys.has('a2'), true);
+    // And an undo while the dismissal's POST is out does nothing.
+    sent.length = 0;
+    let done;
+    state.holdPost = new Promise((r) => {
+      done = r;
+    });
+    const dismissing = hand.dismissHand('a1');
+    await hand.undoHand('a1', info());
+    assert.deepEqual(sent.map((x) => x[0]), ['POST']);
+    done();
+    await dismissing;
+  });
+
+  it('loads the list, merging entries the inbox has not loaded; a failure is an error, not an empty list', async () => {
+    state.show = 'hand';
+    state.scores = new Map();
+    state.data.people = {};
+    const old = { ...state.data.threads[0], thread: 'old1', org: 'acme' };
+    state.answer = {
+      threads: [
+        { ...state.data.threads[0], hand: info({ staff: 1 }), help: true },
+        { ...old, hand: info() },
+      ],
+    };
+    await hand.syncHand();
+    await tick();
+    assert.deepEqual(sent[0], ['GET', '/api/inbox?view=hand']);
+    assert.equal(hand.hand.status, 'ok');
+    assert.deepEqual([...hand.hand.keys.keys()], ['a1', 'old1']);
+    assert.equal(hand.hand.keys.get('a1').staff, 1);
+    assert.equal(hand.hand.keys.get('a1').help, true);
+    assert.equal(hand.hand.keys.get('old1').help, false);
+    // Added once to the inbox's own list; the entry it already had stays as it was.
+    assert.equal(state.data.threads.filter((t) => t.thread === 'old1').length, 1);
+    assert.equal(state.data.threads.filter((t) => t.thread === 'a1').length, 1);
+    // A failure: the error state, the list is not taken for empty.
+    hand.hand.status = 'idle';
+    state.answer = Object.assign(new Error('503'), { status: 503 });
+    await hand.syncHand();
+    await tick();
+    assert.equal(hand.hand.status, 'error');
+    assert.equal(hand.hand.keys.size, 0);
+    assert.match(hand.handEmpty(), /data-handretry/);
+    // Not asked while it is another pick.
+    state.show = 'you';
+    sent.length = 0;
+    hand.hand.status = 'idle';
+    hand.syncHand();
+    assert.deepEqual(sent, []);
+  });
+
+  it('refreshes what an entry already in the inbox shows, and keeps the viewer\'s reads', async () => {
+    state.show = 'hand';
+    state.scores = new Map();
+    state.data.people = {};
+    const mine = state.data.threads.find((t) => t.thread === 'a1');
+    // The page's stub for overdue is `!fresh`: the old timestamp is overdue, the new is not.
+    Object.assign(mine, { fresh: false, last_at: '2020-01-01T00:00:00.000Z', unread: true });
+    // The customer wrote again, in an entry the inbox's page holds as it was yesterday.
+    const stamp = '2026-11-05T09:00Z';
+    state.answer = {
+      threads: [{
+        ...mine,
+        last_at: stamp,
+        any_at: stamp,
+        waiting_on: 'us',
+        label: { urgency: 1 },
+        signals: [{ signal: 'help', staff: 1, person: 99 }],
+        fresh: true,
+        unread: false,
+        hand: info(),
+      }],
+    };
+    const before = mine.last_at;
+    on({ a1: info() });
+    assert.equal(hand.handKeeps(mine), true);
+    hand.hand.status = 'idle';
+    await hand.syncHand();
+    await tick();
+    const now = state.data.threads.find((t) => t.thread === 'a1');
+    assert.notEqual(before, stamp);
+    assert.equal(now.last_at, stamp);
+    assert.equal(now.waiting_on, 'us');
+    assert.deepEqual(now.label, { urgency: 1 });
+    assert.equal(now.signals.length, 1);
+    // No longer overdue once refreshed; the viewer's read marks stay.
+    assert.equal(hand.handKeeps(now), false);
+    assert.equal(now.unread, true);
+    assert.equal(now.hand, undefined);
+    assert.equal(state.data.threads.filter((t) => t.thread === 'a1').length, 1);
+    assert.equal(hand.hand.keys.get('a1').help, false);
+  });
+
+  // A hand refresh whose answer read an unread reply from 11:00 while the viewer read the thread
+  // through it (markRead: `readsSent` and seeRead; the list's own timestamp stays at 10:00).
+  describe('a read made while the hand request was out', () => {
+    const reply = '2026-11-05T11:00Z';
+    const run = async (readThrough) => {
+      state.show = 'hand';
+      state.scores = new Map();
+      state.data.people = {};
+      state.me = { id: ME };
+      const mine = state.data.threads.find((t) => t.thread === 'a1');
+      Object.assign(mine, { mentionedTeam: [], readers: [] });
+      state.answer = {
+        threads: [{
+          ...mine, last_at: reply, any_at: reply, unread: true, unreadMentions: 1, hand: info(),
+        }],
+      };
+      let release;
+      state.hold = new Promise((r) => {
+        release = r;
+      });
+      on({ a1: info() });
+      hand.hand.status = 'idle';
+      hand.syncHand();
+      // Read while the request is out.
+      reads.readsSent.set('a1', { at: readThrough, until: Date.now() + 30000 });
+      reads.seeRead(mine);
+      release();
+      state.hold = null;
+      await tick();
+      return state.data.threads.find((t) => t.thread === 'a1');
+    };
+    it('stays read when the answer\'s activity is at or before the read', async () => {
+      const now = await run(reply);
+      assert.equal(now.last_at, reply);
+      assert.equal(now.unread, false);
+      assert.equal(now.unreadMentions, 0);
+    });
+    it('is unread when activity came in beyond the read', async () => {
+      const now = await run('2026-11-05T10:30Z');
+      assert.equal(now.last_at, reply);
+      assert.equal(now.unread, true);
+    });
+  });
+
+  // docs/models/HandList.tla, FixWho: a dismissal or undo answers for the identity that sent it.
+  describe('a dismissal or undo answered after the viewer changed', () => {
+    it('does not remove the entry from the list of the person viewed as', async () => {
+      on({ a1: info(), a2: info() });
+      let done;
+      state.holdPost = new Promise((r) => {
+        done = r;
+      });
+      const dismissing = hand.dismissHand('a2');
+      // Viewing as another person: their own list, which has the entry.
+      state.as = 9;
+      hand.hand.keys = new Map([['a2', info()]]);
+      done();
+      await dismissing;
+      assert.equal(hand.hand.keys.has('a2'), true);
+      assert.equal(toasts.length, 0);
+      state.holdPost = null;
+    });
+    it('does not put the entry back into the list of the person viewed as', async () => {
+      on({ a1: info(), a2: info() });
+      await hand.dismissHand('a2');
+      let release;
+      state.holdDelete = new Promise((r) => {
+        release = r;
+      });
+      const undone = toasts[0][1].run();
+      state.as = 9;
+      hand.hand.keys = new Map();
+      release();
+      await undone;
+      assert.equal(hand.hand.keys.has('a2'), false);
+      // The server's DELETE was sent all the same.
+      assert.equal(sent.at(-1)[0], 'DELETE');
+      state.holdDelete = null;
+    });
+    it('still applies for the same identity', async () => {
+      on({ a1: info(), a2: info() });
+      await hand.dismissHand('a2');
+      assert.equal(hand.hand.keys.has('a2'), false);
+      await toasts[0][1].run();
+      assert.equal(hand.hand.keys.has('a2'), true);
+    });
+  });
+
+  it('asks again once the personal data is in, when a reply came for a stale scope', async () => {
+    state.show = 'hand';
+    state.answer = { threads: [{ ...state.data.threads[0], hand: info() }] };
+    const personal = state.data;
+    state.data = { ...personal, scope: 'platform' };
+    // Mid-switch: the team's data is still on screen, so nothing is asked.
+    hand.syncHand();
+    assert.deepEqual(sent, []);
+    // Asked on personal data, which is replaced by a team's before the reply comes.
+    state.data = personal;
+    let release;
+    state.hold = new Promise((r) => {
+      release = r;
+    });
+    hand.syncHand();
+    state.data = { ...personal, scope: 'platform' };
+    release();
+    await tick();
+    assert.equal(hand.hand.status, 'idle');
+    // The personal data comes in again; the render asks anew and the list is not left loading.
+    state.hold = null;
+    state.data = personal;
+    sent.length = 0;
+    hand.syncHand();
+    await tick();
+    assert.equal(sent.length, 1);
+    assert.equal(hand.hand.status, 'ok');
+    assert.deepEqual([...hand.hand.keys.keys()], ['a1']);
+  });
+
+  it('restarts a reply dropped for a stale scope from the render that follows', async () => {
+    state.show = 'hand';
+    state.answer = { threads: [{ ...state.data.threads[0], hand: info() }] };
+    const personal = state.data;
+    let release;
+    state.hold = new Promise((r) => {
+      release = r;
+    });
+    hand.syncHand();
+    state.data = { ...personal, scope: 'platform' };
+    release();
+    await tick();
+    state.hold = null;
+    state.data = personal;
+    await hand.syncHand();
+    await tick();
+    assert.equal(hand.hand.status, 'ok');
+  });
+
+  it('says an error, not the empty list, when a refresh fails after an empty load', async () => {
+    state.show = 'hand';
+    state.answer = { threads: [] };
+    await hand.syncHand();
+    await tick();
+    assert.match(hand.handEmpty(), /Nothing in what you follow/);
+    state.answer = Object.assign(new Error('503'), { status: 503 });
+    await hand.loadHand(true);
+    assert.equal(hand.hand.failed, true);
+    assert.match(hand.handEmpty(), /Could not load what needs a hand \(503\)\. <button[^>]*data-handretry>Try again/);
+    assert.doesNotMatch(hand.handEmpty(), /Nothing in what you follow/);
+    // A later success clears it.
+    state.answer = { threads: [] };
+    hand.hand.status = 'idle';
+    await hand.syncHand();
+    await tick();
+    assert.equal(hand.hand.failed, false);
+    assert.match(hand.handEmpty(), /Nothing in what you follow/);
+  });
+
+  it('keeps the rows, with an error note, when a refresh fails', async () => {
+    on({ a1: info() });
+    state.answer = Object.assign(new Error('503'), { status: 503 });
+    await hand.loadHand(true);
+    assert.equal(hand.hand.failed, true);
+    assert.deepEqual([...hand.hand.keys.keys()], ['a1']);
+    assert.equal(hand.hand.status, 'ok');
+    assert.match(hand.handNote(), /Could not load what needs a hand \(503\)\. <button[^>]*data-handretry>Try again/);
+  });
+
+  it('says a failure, with a retry, and never that nothing needs a hand', () => {
+    on({});
+    hand.hand.status = 'error';
+    hand.hand.error = '503';
+    assert.match(hand.handEmpty(), /Could not load what needs a hand \(503\)\. <button[^>]*data-handretry>Try again/);
+    assert.doesNotMatch(hand.handEmpty(), /Nothing in what you follow/);
+    hand.hand.status = 'loading';
+    assert.doesNotMatch(hand.handEmpty(), /Nothing in what you follow/);
+    hand.hand.status = 'ok';
+    assert.match(hand.handEmpty(), /Nothing in what you follow needs a hand right now\./);
+    assert.match(hand.handEmpty(), /data-handfind>Find something to follow/);
   });
 });

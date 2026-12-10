@@ -190,12 +190,18 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 #threads .count .found { flex: none; }
 #threads .count .clearq:hover { color: var(--ink); }
 /* A search result: a third line with the message that matched, the query's words marked. */
-.t.hit { height: calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); contain-intrinsic-size: auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); }
-.t .l3 { min-width: 0; padding-left: calc(var(--spectrum-component-height-50) + 3 * var(--spectrum-spacing-100)); font-size: var(--spectrum-font-size-75); color: var(--mute); overflow: hidden;
+.t:is(.hit, .handy) { height: calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); contain-intrinsic-size: auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); }
+.t .l3, .t .hand { min-width: 0; padding-left: calc(var(--spectrum-component-height-50) + 3 * var(--spectrum-spacing-100)); font-size: var(--spectrum-font-size-75); color: var(--mute); overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; }
 .t .l3 b { color: var(--ink); font-weight: 600; }
 .t .l3 .tag { margin-right: calc(var(--spectrum-spacing-50) + var(--spectrum-border-width-100)); }
 .t .l3.dim { color: var(--faint); }
+/* Needs a hand: the third line says why the row is here, with Not for me at its end. */
+.t .hand { display: flex; align-items: center; gap: var(--spectrum-spacing-100); min-width: 0; }
+.t .hand .hb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.t .hand .hs { flex: none; }
+.t .hand .hno { flex: none; padding: 0 var(--spectrum-spacing-100); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-100); background: none; color: inherit; font: inherit; cursor: pointer; }
+.t .hand .hno:hover { background: var(--hover); color: var(--ink); }
 #threads .rows.stale { opacity: .55; transition: opacity var(--spectrum-animation-duration-200); }
 /* The knowledge bases' entries a search found, above its threads (ui/inbox.js kbSection). */
 #threads .kbhits { display: flex; flex-direction: column; padding: var(--spectrum-spacing-100) 0; border-bottom: var(--spectrum-border-width-100) solid var(--line); }
@@ -909,6 +915,8 @@ main.side-sliding #side { transform: translateX(calc((1 - var(--side-open)) * 10
 .linkpick { position: fixed; z-index: 21; display: flex; flex-direction: column; min-width: calc(var(--spectrum-spacing-100) * 21); padding: var(--spectrum-spacing-75);
   background: var(--card); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-700); box-shadow: 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-400) var(--spectrum-transparent-black-400); }
 .linkpick[hidden] { display: none; }
+.linkpick [aria-checked="true"] { font-weight: var(--spectrum-bold-font-weight); }
+#threads .count .order .chev { flex: none; width: var(--spectrum-workflow-icon-size-50); height: var(--spectrum-workflow-icon-size-50); }
 .linkpick :is(a, button) { color: var(--ink); text-decoration: none; font-size: var(--spectrum-font-size-75); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-400); }
 .linkpick :is(a, button):hover, .linkpick :is(a, button):focus-visible { background: var(--sel); outline: none; }
 /* A message's menu (its ⋮): its items are buttons, which copy. */
@@ -1888,8 +1896,11 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .t .title { color: var(--spectrum-neutral-content-color-default); }
 .spectrum .t.unread .title { font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .t.resolved:not(.unread) .title { color: var(--spectrum-neutral-subdued-content-color-default); }
-.spectrum .t .when, .spectrum .t .l2, .spectrum .t .l3 { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .t .when, .spectrum .t .l2, .spectrum .t .l3, .spectrum .t .hand { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .t .l3 b { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .t .hand .hno { border-color: var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); }
+.spectrum .t .hand .hno:hover { background: var(--s2-hover); color: var(--spectrum-neutral-content-color-hover); }
+.spectrum .t .hand a.hc { color: var(--spectrum-accent-content-color-default); }
 .spectrum .t .l3.dim { color: var(--spectrum-disabled-content-color); }
 .spectrum #threads .kbhits { background: var(--spectrum-background-layer-1-color); }
 .spectrum #threads .kbhits h3 { font-family: var(--s2-font); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-subdued-content-color-default); }
@@ -3312,7 +3323,7 @@ main.simple .fr.all { margin-bottom: var(--spectrum-spacing-75); }
 .t .cust .logo.cl .pm + .pm { margin-left: calc(-1 * var(--spectrum-spacing-50)); }
 .t .cust .logo.cl .av { font-size: var(--spectrum-font-size-50); }
 .t .cust .logo.cl .pm .av { font-size: 0; }
-main.simple .t .l2 { padding-left: 0; }
+main.simple .t :is(.l2, .hand) { padding-left: 0; }
 main.simple .t.dotted .l2 { padding-left: calc(var(--spectrum-spacing-300) + var(--spectrum-border-width-100)); }
 main.simple .t .cust { flex: none; }
 main.simple .t .snip:empty { flex: 1; }
@@ -3365,21 +3376,6 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 .spectrum #threads .rows > .grp .back { font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); }
 .spectrum #threads .rows > .grp-more:hover { text-decoration: underline; }
 .spectrum #threads .rows > .grp-quiet { color: var(--spectrum-neutral-subdued-content-color-default); }
-/* Mentions, at the top right of the personal view's customers: a quiet ActionButton, in its
-   selected state while it filters. On narrower screens the Customers button shows it is on. */
-.spectrum .card h3 .atme {
-  display: grid; place-items: center; margin-left: auto; padding: 0;
-  width: var(--spectrum-component-height-75); height: var(--spectrum-component-height-75);
-  color: var(--spectrum-neutral-content-color-default); background: transparent; border: 0;
-  border-radius: var(--s2-radius); cursor: pointer;
-  transition: background-color var(--s2-ease), color var(--s2-ease);
-}
-.spectrum .card h3 .atme svg { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
-.spectrum .card h3 .atme:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--spectrum-gray-200); }
-.spectrum .card h3 .atme[aria-pressed="true"] { color: var(--spectrum-gray-25); background: var(--spectrum-neutral-background-color-selected-default); }
-.spectrum .card h3 .atme[aria-pressed="true"]:hover { background: var(--spectrum-neutral-background-color-selected-hover); }
-.spectrum .card h3 .clear + .atme { margin-left: var(--spectrum-spacing-75); }
-.spectrum #threads .count .filt .at { display: inline-grid; margin-left: var(--spectrum-spacing-75); }
 
 /* ==== The app frame ============================================================================
    Spectrum 2's app frame (ui/spectrum.css): the header and the filters, which navigate, are on
@@ -3636,6 +3632,23 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 .spectrum .wf-bell.ringed { --wf: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNOS41NyAxLjUyTDEwLjQ4IDEuNTJMMTEuMSAxLjU5TDExLjk0IDEuNzhMMTIuNTYgMi4wMUwxMy4yNyAyLjM2TDEzLjc3IDIuNjdMMTQuMzcgMy4xNUwxNS4wMiAzLjgxTDE1LjQgNC4zMUwxNS43NCA0Ljg1TDE2LjAyIDUuNEwxNi4yMSA1LjlMMTYuNDkgNy4xTDE2LjU3IDguMjdMMTYuNjggOC43N0wxNy4wNiA5LjU2TDE3LjgyIDEwLjk0TDE4LjAzIDExLjUyTDE4LjE1IDEyLjE5TDE4LjEzIDEzLjMxTDE4IDEzLjg1TDE3LjgyIDE0LjMxTDE3LjM1IDE1LjFMMTYuNiAxNS44NkwxNi4wMiAxNi4yNUwxNS42NSAxNi40M0wxNS4xOSAxNi41OEwxNC40OCAxNi43M0wxMy42OSAxNi43NEwxMy4wNiAxNy40NkwxMi42IDE3LjgzTDEyLjE3IDE4LjFMMTEuMzUgMTguNDZMMTAuNzMgMTguNkwxMC4zNSAxOC42NUw5LjQ0IDE4LjYzTDguNDggMTguNEw3LjkgMTguMTRMNy4zNSAxNy44TDYuODMgMTcuMzVMNi4zMSAxNi43NEw1LjU2IDE2LjczTDQuOTQgMTYuNjJMNC4zMSAxNi40MUwzLjc0IDE2LjFMMy4yMyAxNS43MUwyLjczIDE1LjJMMi40NyAxNC44NUwyLjIzIDE0LjQ0TDIuMDMgMTMuOTRMMS45IDEzLjQ0TDEuODUgMTMuMDZMMS44NiAxMi4wNkwyLjAxIDExLjM1TDIuMyAxMC42OUwzLjE5IDkuMTVMMy40IDguNjlMMy41NSA4LjA2TDMuNjMgNi45OEwzLjgzIDYuMUw0LjIzIDUuMUw0LjczIDQuMjdMNS4xIDMuNzlMNS44NSAzLjA0TDYuMjcgMi43Mkw2Ljk0IDIuM0w3LjQ4IDIuMDNMOC4xOSAxLjc4TDguNzMgMS42NFpNOS42MyAyLjc3TDEwLjQgMi43NkwxMC45IDIuODJMMTEuNiAyLjk4TDEyLjEgMy4xN0wxMi43MSAzLjQ4TDEzLjIzIDMuODJMMTMuNzMgNC4yN0wxNC4yMiA0LjgxTDE0LjY2IDUuNDhMMTQuODkgNS45NEwxNS4wNiA2LjRMMTUuMjcgNy4zNUwxNS4yOCA3Ljk4TDE1LjM2IDguNjVMMTUuNTIgOS4yM0wxNS45NyAxMC4xOUwxNi42NiAxMS40TDE2LjgyIDExLjgxTDE2LjkgMTIuMjdMMTYuODkgMTMuMUwxNi44MSAxMy40OEwxNi42OCAxMy44MUwxNi4zNSAxNC4zNUwxNS43NyAxNC45M0wxNS4yMyAxNS4yNEwxNC43MyAxNS40MUwxNC4zMSAxNS40OEwxMy4yMyAxNS40OUwxMy4wMiAxNS41NEwxMi44NSAxNS42OEwxMi42MiAxNi4wNkwxMi4zMiAxNi40NEwxMS44MiAxNi44NUwxMS40IDE3LjFMMTEuMDIgMTcuMjVMMTAuMjcgMTcuNEw5LjY5IDE3LjRMOS4zMSAxNy4zNEw4Ljk0IDE3LjI0TDguNDggMTcuMDRMOC4xMiAxNi44MUw3LjczIDE2LjQ4TDcuNCAxNi4wOUw3LjEgMTUuNjNMNi45NCAxNS41Mkw2Ljc3IDE1LjQ5TDUuNTYgMTUuNDdMNC45IDE1LjI5TDQuNDggMTUuMUw0LjE0IDE0Ljg1TDMuNTYgMTQuMjNMMy4zNiAxMy45TDMuMjIgMTMuNTZMMy4xIDEyLjk4TDMuMSAxMi4xOUwzLjIxIDExLjczTDMuNDIgMTEuMjNMNC4yOCA5Ljc3TDQuNjUgOC45NEw0LjggOC4xOUw0Ljg2IDcuMTlMNS4wMSA2LjUyTDUuMzQgNS42OUw1LjYgNS4yM0w1Ljk4IDQuNjlMNi42NSA0LjAyTDcuMzEgMy41M0w3LjkgMy4yMUw4LjQ4IDNMOC45NCAyLjg3WiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwIDEwKSBzY2FsZSgwLjcpIHRyYW5zbGF0ZSgtMTAgLTEwKSI+PHBhdGggZD0ibTE3Ljc4NjEzLDEyLjY3NTc4Yy0uMTY4NDYtLjMwODU5LS4zNDA4Mi0uNjA3NDItLjUxMTIzLS45MDIzNC0uODI2NjYtMS40MzQ1Ny0xLjU0MTAyLTIuNjcyODUtMS41NDEwMi00LjYyMDEyLDAtMy4xMTkxNC0yLjUzNzYtNS42NTcyMy01LjY1NzIzLTUuNjU3MjNzLTUuNjU3MjMsMi41MzgwOS01LjY1NzIzLDUuNjU3MjNjMCwxLjc2NjYtLjc1ODc5LDMuMDQ4ODMtMS41NjIwMSw0LjQwNTI3LS4yMjAyMS4zNzIwNy0uNDQxNDEuNzQ2MDktLjY0OTQxLDEuMTMwODYtLjM3NTk4LjY5NjI5LS4zNTY5MywxLjUyMDUxLjA1MDc4LDIuMjA0MS40MTIxMS42OTA0MywxLjEzNjcyLDEuMTAyNTQsMS45Mzg0OCwxLjEwMjU0aDMuMDUyMjVjMCwxLjUxNjYsMS4yMzM0LDIuNzUsMi43NSwyLjc1czIuNzUtMS4yMzM0LDIuNzUtMi43NWgzLjA1NTE4Yy44MDMyMiwwLDEuNTI3ODMtLjQxMzA5LDEuOTM4OTYtMS4xMDU0Ny40MDc3MS0uNjg3NS40MjM4My0xLjUxNTYyLjA0MjQ4LTIuMjE0ODRabS03Ljc4NjYyLDQuNTcwMzFjLS42ODk0NSwwLTEuMjUtLjU2MDU1LTEuMjUtMS4yNWgyLjVjMCwuNjg5NDUtLjU2MDU1LDEuMjUtMS4yNSwxLjI1Wm02LjQ1NDEtMy4xMjEwOWMtLjA2NjQxLjExMTMzLS4yNjIyMS4zNzEwOS0uNjQ4OTMuMzcxMDlINC4xOTcyN2MtLjI2ODU1LDAtLjUxMTcyLS4xMzg2Ny0uNjUwMzktLjM3MTA5LS4wNjQ0NS0uMTA4NC0uMTk1MzEtLjM5NTUxLS4wMTg1NS0uNzIyNjYuMTk4MjQtLjM2ODE2LjQwOTY3LS43MjQ2MS42MTk2My0xLjA3OTEuODcxMDktMS40NzA3LDEuNzcxNDgtMi45OTIxOSwxLjc3MTQ4LTUuMTY5OTIsMC0yLjI1MzkxLDEuOTAzODEtNC4xNTcyMyw0LjE1NzIzLTQuMTU3MjNzNC4xNTcyMywxLjkwMzMyLDQuMTU3MjMsNC4xNTcyM2MwLDIuMzQ4NjMuODg1MjUsMy44ODM3OSwxLjc0MTcsNS4zNjkxNC4xNjQ1NS4yODUxNi4zMzA1Ny41NzMyNC40OTM2NS44NzIwNy4xODA2Ni4zMzEwNS4wNDkzMi42MjEwOS0uMDE1NjIuNzMwNDdaIi8+PC9nPjwvc3ZnPg=="); }
 .spectrum .wf-comment.ringed { --wf: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNS43MyAxLjlMMTQuMDYgMS44OUwxNC40NCAxLjkyTDE1LjA2IDIuMDVMMTUuNTIgMi4xOUwxNi4xOSAyLjUxTDE2Ljk0IDMuMDFMMTcuNjUgMy43MUwxOC4xMyA0LjRMMTguMzUgNC44MUwxOC42NCA1LjU2TDE4Ljc5IDYuMzFMMTguODIgNi42OUwxOC44MiAxMS4zNUwxOC43NyAxMS43M0wxOC42MiAxMi4zNUwxOC40NSAxMi44NUwxOC4yMyAxMy4zMUwxNy43NyAxNC4wMkwxNy4xMiAxNC43M0wxNi42OSAxNS4wN0wxNi4xNSAxNS40MUwxNS40NCAxNS43M0wxNC44MSAxNS45MkwxNC4wNiAxNi4wM0wxMS41MiAxNi4wNEw5LjI3IDE4LjE5TDguNjUgMTguNTZMOC4xNSAxOC43NEw3LjczIDE4LjgxTDcuMTUgMTguODJMNi43NyAxOC43OEw2LjQ0IDE4LjY5TDUuNjUgMTguMzFMNS4zNSAxOC4wOEw1LjAyIDE3Ljc0TDQuNzMgMTcuMzRMNC40OSAxNi44MUw0LjMzIDE2LjE5TDQuMyAxNS42NUwzLjczIDE1LjM0TDMuMyAxNS4wNkwyLjg4IDE0LjczTDIuNTQgMTQuNEwyLjE5IDEzLjk3TDEuODkgMTMuNTJMMS40OSAxMi42OUwxLjI5IDEyLjAyTDEuMTggMTEuMzVMMS4xOCA2LjU2TDEuMzUgNS42TDEuNjMgNC44NUwxLjkgNC4zNkwyLjQ0IDMuNjJMMy4xIDIuOThMMy45IDIuNDZMNC4zNSAyLjI0TDQuODEgMi4wOFpNNS43OSAzLjE1TDE0LjE5IDMuMTRMMTQuNzcgMy4yNkwxNS4yMyAzLjQyTDE1Ljg1IDMuNzZMMTYuMjMgNC4wNkwxNi43MyA0LjU3TDE3LjE0IDUuMTlMMTcuNDMgNS45TDE3LjU3IDYuNjVMMTcuNTUgMTEuNDRMMTcuNDMgMTEuOThMMTcuMjcgMTIuNDNMMTcuMDMgMTIuOUwxNi41MyAxMy41NkwxNi4wMiAxNC4wMUwxNS42MyAxNC4yN0wxNC45OCAxNC41N0wxNC41MiAxNC43TDE0LjAyIDE0Ljc4TDExLjIzIDE0Ljc4TDExLjAyIDE0LjgzTDEwLjE5IDE1LjU2TDguNTIgMTcuMTlMOC4zMSAxNy4zM0w3Ljk0IDE3LjVMNy41NiAxNy41N0w2Ljk0IDE3LjU0TDYuNDQgMTcuMzNMNi4xNSAxNy4xMUw1Ljg1IDE2Ljc3TDUuNjUgMTYuMzVMNS41NiAxNS45TDUuNTUgMTUuMDZMNS40OCAxNC44MUw1LjI3IDE0LjY2TDQuNzMgMTQuNDVMNC4zMSAxNC4yNEwzLjczIDEzLjgxTDMuNCAxMy40OEwyLjk3IDEyLjlMMi43MSAxMi40TDIuNTYgMTEuOTRMMi40MyAxMS4yN0wyLjQzIDYuNkwyLjU2IDUuOTRMMi43OCA1LjM1TDIuOTMgNS4wNkwzLjI3IDQuNTZMMy44MSA0LjAyTDQuMDggMy44MUw0Ljg1IDMuMzlMNS4yMyAzLjI2WiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwIDEwKSBzY2FsZSgwLjcpIHRyYW5zbGF0ZSgtMTAgLTEwKSI+PHBhdGggZD0ibTYuMjUsMTljLS4wOTkxMiwwLS4xOTg3My0uMDE5NTMtLjI5MzQ2LS4wNTk1Ny0uMjc2ODYtLjExODE2LS40NTY1NC0uMzg5NjUtLjQ1NjU0LS42OTA0M3YtMy4yNWgtLjc1Yy0yLjA2Nzg3LDAtMy43NS0xLjY4MjYyLTMuNzUtMy43NXYtNS41YzAtMi4wNjczOCwxLjY4MjEzLTMuNzUsMy43NS0zLjc1aDEwLjVjMi4wNjc4NywwLDMuNzUsMS42ODI2MiwzLjc1LDMuNzV2NS41YzAsMi4wNjczOC0xLjY4MjEzLDMuNzUtMy43NSwzLjc1aC00LjU0Mjk3bC0zLjkzNzAxLDMuNzkwMDRjLS4xNDI1OC4xMzc3LS4zMjk1OS4yMDk5Ni0uNTIwMDIuMjA5OTZabS0xLjUtMTUuNWMtMS4yNDA3MiwwLTIuMjUsMS4wMDk3Ny0yLjI1LDIuMjV2NS41YzAsMS4yNDAyMywxLjAwOTI4LDIuMjUsMi4yNSwyLjI1aDEuNWMuNDE0MDYsMCwuNzUuMzM1OTQuNzUuNzV2Mi4yMzczbDIuODg0NzctMi43NzczNGMuMTM5NjUtLjEzNDc3LjMyNjE3LS4yMDk5Ni41MjAwMi0uMjA5OTZoNC44NDUyMWMxLjI0MDcyLDAsMi4yNS0xLjAwOTc3LDIuMjUtMi4yNXYtNS41YzAtMS4yNDAyMy0xLjAwOTI4LTIuMjUtMi4yNS0yLjI1SDQuNzVaIi8+PC9nPjwvc3ZnPg=="); }
 /* End of the ringed kinds. */
+/* The personal view's Show and Following cards (showCard, simpleFollows in ui/inbox.js), over
+   its customers: Show's picks one at a time, Following's follows as the customers are, and on
+   Following's title the mark of new suggestions of what to follow, an accent dot and how many. */
+.logo.sh { display: grid; place-items: center; }
+.logo.sh > .wf { position: static; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); }
+.spectrum .logo.sh { color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .fr.on .logo.sh { color: var(--spectrum-accent-content-color-default); }
+main.simple #facets > .card + .card { margin-top: var(--spectrum-spacing-300); }
+.card h3 .fsugg { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75); margin-left: auto; cursor: pointer; border: 0; background: none; font: inherit; }
+.card h3 .clear + .fsugg { margin-left: var(--spectrum-spacing-75); }
+.spectrum .card h3 .fsugg { padding: 0px var(--spectrum-spacing-75); min-height: var(--spectrum-component-height-50); border-radius: var(--spectrum-corner-radius-100);
+  font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); color: var(--spectrum-neutral-subdued-content-color-default);
+  transition: background-color var(--s2-ease), color var(--s2-ease); }
+.spectrum .card h3 .fsugg:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-hover); }
+.spectrum .card h3 .fsugg.new { font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-accent-content-color-default); background: var(--spectrum-blue-100); }
+.spectrum .card h3 .fsugg.new:hover { background: var(--spectrum-blue-200); }
+.spectrum .card h3 .fsugg .dot { width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); border-radius: 50%; background: var(--spectrum-accent-visual-color); }
 /* The customer column's sections (sectionOf in ui/inbox.js), within each of its piles: your
    regulars first, with a star, then the others, then the inactive ones, faded until they have
    something unread. A line goes between two sections of the same place. */
