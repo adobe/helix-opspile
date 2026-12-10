@@ -3626,7 +3626,8 @@ A direct message between people, or a private channel the app is not in, the app
 There it asks with the account of the person who shared the link, who is in it, where they
 connected one that may (`sharerSlack`: a Slack user token with `im:read` and `mpim:read`), and only
 who is in it: `conversations.info` and `conversations.members`. A direct message between Adobe's
-people then gets the full card; one with someone else, none.
+people then gets the full card; one with someone else, none. Whatever error their account answers
+with (revoked, expired, busy) says nothing about who is in it: the brief card, as without one.
 
 The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how
 many messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without

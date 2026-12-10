@@ -504,6 +504,18 @@ describe('Slack unfurls', () => {
     const both = await withToken('chat:write,im:read,mpim:read');
     assert.deepEqual((await run(event({ channel: 'D2' }), dm('UNEW'), {}, { db: both })).result, { unfurled: 1, level: 'full' });
     assert.deepEqual((await run(event({ channel: 'D2' }), dm('UKIM'), {}, { db: await withToken('chat:write,im:read,mpim:read') })).result, { skipped: 'outside' });
+    // Their account answers with an error of its own (revoked since): the brief card, as before.
+    const revoked = slack({
+      'conversations.info': (q, auth) => (auth === 'Bearer xoxp-dana'
+        ? { ok: false, error: 'token_revoked' } : { ok: false, error: 'channel_not_found' }),
+    });
+    assert.deepEqual((await run(event({ channel: 'D2' }), revoked, {}, { db: await withToken('chat:write,im:read,mpim:read') })).result, { unfurled: 1, level: 'brief' });
+    const group = slack({
+      'conversations.info': (q, auth) => (auth === 'Bearer xoxp-dana'
+        ? { ok: true, channel: { id: 'G2', is_mpim: true } } : { ok: false, error: 'channel_not_found' }),
+      'conversations.members': (q, auth) => (auth === 'Bearer xoxp-dana' ? { ok: false, error: 'invalid_auth' } : { ok: false, error: 'channel_not_found' }),
+    });
+    assert.deepEqual((await run(event({ channel: 'G2' }), group, {}, { db: await withToken('chat:write,im:read,mpim:read') })).result, { unfurled: 1, level: 'brief' });
     // A token that may not read it, or none: the brief card, as before.
     assert.deepEqual((await run(event({ channel: 'D2' }), dm('UNEW'), {}, { db: await withToken('chat:write') })).result, { unfurled: 1, level: 'brief' });
     assert.deepEqual((await run(event({ channel: 'D2' }), dm('UNEW'))).result, { unfurled: 1, level: 'brief' });

@@ -193,8 +193,10 @@ export async function audienceOf(env, tenant, channel, slack, { asSharer = null 
     try {
       ({ channel: c } = await asSharer('conversations.info', { channel }));
       reader = asSharer;
-    } catch (again) {
-      return unreadable(again);
+    } catch {
+      // Whatever their account answers (revoked, expired, refused, busy) says nothing about who
+      // is in it: the app's answer stands.
+      return 'unknown';
     }
   }
   if (!c || slackShared(c)) {
@@ -212,7 +214,7 @@ export async function audienceOf(env, tenant, channel, slack, { asSharer = null 
   try {
     people = c.is_im ? [c.user] : await membersOf(channel, reader);
   } catch (e) {
-    return unreadable(e);
+    return reader === asSharer ? 'unknown' : unreadable(e);
   }
   if (!people || !people.length) {
     return 'unknown';
