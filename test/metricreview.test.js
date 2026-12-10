@@ -99,7 +99,10 @@ describe('which metrics are worth keeping', () => {
     assert.ok(leastOf(0.79, 15) < 0.5);
     assert.equal(leastOf(0.1, 20), 0);
     assert.equal(leastOf(null, 20), 0);
-    close(mdeOf(0.1), Math.exp(2.801585 * 0.1) - 1, 1e-6);
+    // A fall for a metric whose lower is better, a rise for one whose higher is.
+    close(mdeOf(0.1), 1 - Math.exp(-2.801585 * 0.1), 1e-6);
+    close(mdeOf(0.1, 'higher'), Math.exp(2.801585 * 0.1) - 1, 1e-6);
+    close(mdeOf(0.5), 0.7535, 1e-3);
     assert.equal(mdeOf(0), null);
   });
 
@@ -150,8 +153,8 @@ describe('which metrics are worth keeping', () => {
 
   it('holds a metric to the smallest effects its plans mean to find, ±50% only where none says', () => {
     const cost = metric('cost', 'bedrock_usd', 'replies');
-    // Finds ±30% (a standard error that 80% power and 95% turn into it).
-    const se = Math.log(1.3) / 2.801585;
+    // Finds a fall of 30% (a standard error that 80% power and 95% turn into it).
+    const se = -Math.log(0.7) / 2.801585;
     const half = Math.exp(1.959964 * se) - 1;
     const counts = { one: { cost: { change: 0, lo: Math.exp(-1.959964 * se) - 1, hi: half } } };
     const of = (plans) => reviewMetrics({ metrics: { cost }, counts, plans }).metrics.cost;
@@ -167,6 +170,50 @@ describe('which metrics are worth keeping', () => {
     const guard = (margin) => of([{ primary: 'other', mde: 0.1, guardrails: [{ metric: 'cost', margin }] }]);
     assert.equal(guard(0.25).status, 'noisy');
     assert.equal(guard(0.35).status, 'useful');
+  });
+
+  it('reads a running experiment at its window\'s end: its error shrinks with its days', () => {
+    const cost = metric('cost', 'bedrock_usd', 'replies');
+    const se = 0.4;
+    const z = 1.959964 * se;
+    const interval = { change: 0, lo: Math.exp(-z) - 1, hi: Math.exp(z) - 1 };
+    const counts = { one: { cost: interval } };
+    const r = (share) => reviewMetrics({ metrics: { cost }, counts, share }).metrics.cost.mde;
+    close(r({ one: 1 }).median, 1 - Math.exp(-2.801585 * se), 1e-6);
+    // A quarter of its window: half the error by its end.
+    close(r({ one: 0.25 }).median, 1 - Math.exp(-2.801585 * se * 0.5), 1e-6);
+    close(r({ one: 0.25 }).now, 1 - Math.exp(-2.801585 * se), 1e-6);
+  });
+
+  it('offers the candidates that would find what the plans mean to, and not those the catalog has', () => {
+    const rnd = random(21);
+    // Turns come in tens a unit, replies in ones: the cost per turn finds far smaller changes.
+    const many = (n) => Array.from({ length: n }, () => {
+      const size = Math.exp(0.5 * gauss(rnd));
+      const turns = Math.round(40 * size);
+      return [turns * 0.05 * Math.exp(0.1 * gauss(rnd)), rnd() < 0.2 ? 1 : 0, 0, turns, 0, 0, 0];
+    });
+    const units = { one: { arms: { off: many(300), on: many(300) }, base: 'off', other: 'on' } };
+    const r = reviewMetrics({
+      metrics: { cost_per_reply: COST },
+      units,
+      pos,
+      plans: [{ primary: 'cost_per_reply', mde: 0.2, status: 'running' }],
+    });
+    assert.equal(r.metrics.cost_per_reply.status, 'noisy');
+    const turn = r.candidates.find((c) => c.id === 'cost_per_turn');
+    assert.equal(turn.status, 'useful');
+    assert.ok(turn.mde.median < 0.2, `mde ${turn.mde.median}`);
+    assert.equal(turn.target, 0.2);
+    // Best first (those nothing measured last), and never in the catalog's pairs.
+    const found = r.candidates.map((c) => c.mde.median).filter(Number.isFinite);
+    assert.deepEqual(found, [...found].sort((a, b) => a - b));
+    const last = r.candidates.at(-1).mde.median;
+    assert.ok(last === null || found.length === r.candidates.length);
+    assert.ok(!r.pairs.some((p) => p.a === 'cost_per_turn' || p.b === 'cost_per_turn'));
+    // One the catalog has, by its definition, is not offered.
+    const again = reviewMetrics({ metrics: { cost_per_reply: COST, mine: { ...TURN, id: 'mine' } }, units, pos });
+    assert.ok(!again.candidates.some((c) => c.id === 'cost_per_turn'));
   });
 
   it('keeps one of every group that measures the same, through one another too', () => {
