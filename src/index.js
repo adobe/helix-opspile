@@ -32,6 +32,8 @@ import { discordEnabled } from './discord.js';
 import { runDreams } from './dreams.js';
 import { keepExperimentStates } from './experimentstates.js';
 import { json, text } from './http.js';
+import { cardResponse, teamsPreview } from './card.js';
+import { CARD_CSS } from './cardstyle.js';
 import { ICONS } from './icons.js';
 import { SOUNDS } from './sound.js';
 import { pwa } from './pwa.js';
@@ -128,11 +130,17 @@ const handlers = {
     }
 
     if (request.method === 'POST' && pathname === '/slack/events') {
-      return slackEvents(request, env, ctx);
+      return slackEvents(request, env, ctx, '', { cardCss: CARD_CSS });
     }
     if (request.method === 'POST' && pathname.startsWith('/slack/events/')) {
       // Another Slack org's app (src/slackapps.js): its events, verified with its own secret.
-      return slackEvents(request, env, ctx, pathname.slice('/slack/events/'.length));
+      return slackEvents(request, env, ctx, pathname.slice('/slack/events/'.length), { cardCss: CARD_CSS });
+    }
+    // A thread's link preview card (src/card.js): public, outside Access; its token says which.
+    if (pathname.startsWith('/card/')) {
+      return await cardResponse(request, env, url, CARD_CSS, {
+        waitUntil: ctx && ((p) => ctx.waitUntil(p)),
+      }) || text('not found\n', 404);
     }
     if (request.method === 'POST' && (pathname === '/teams/notify' || pathname === '/teams/lifecycle')) {
       return teamsNotify(request, url, env, ctx);
@@ -236,6 +244,12 @@ const handlers = {
     // their agents), the customer portal's apps and organizations and what the inbox costs (the
     // admin team's), and the topic map.
     const served = PAGES[pageOf(pathname)];
+    // Teams' link preview service, which the Access application lets through by its addresses:
+    // a thread's brief card in Open Graph tags (src/card.js), not the page.
+    const previewed = served && await teamsPreview(request, env, url);
+    if (previewed) {
+      return previewed;
+    }
     if (served) {
       return new Response(served, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
