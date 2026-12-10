@@ -407,6 +407,7 @@ describe('what real user monitoring says of an address', () => {
       '/inbox/portal/orgs/c0123456789ab': '/inbox/portal/orgs/:channel',
       '/channel/ch1/r1': '/channel/:channel/:thread',
       '/api/org-icon/acme/0123': '/api/org-icon/:org/:hash',
+      '/api/tech-icon/helix/0123': '/api/tech-icon/:team/:hash',
       '/api/inbox': '/api/inbox',
     };
     for (const [path, said] of Object.entries(cases)) {

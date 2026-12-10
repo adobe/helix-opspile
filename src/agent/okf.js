@@ -121,11 +121,23 @@ export const ICON_FILES = {
 export const isIcon = (path) => Object.values(ICON_FILES).includes(String(path));
 
 /**
+ * A product's icon in a team's knowledge base (kb-team only): a picture beside a catalog concept
+ * of `products/` (src/catalog.js), `products/<id>.png` (or `.jpg`, `.webp`, `.gif`) beside
+ * `products/<id>.md`, which the inbox shows beside the product's name (src/techicon.js). No
+ * concept either: the team's agent sets it with `product_icon`.
+ */
+export const PRODUCT_ICON = /^products\/([a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*){0,2})\.(png|jpg|webp|gif)$/;
+/** Whether `path` is a product's icon (`PRODUCT_ICON`). */
+export const isProductIcon = (path) => PRODUCT_ICON.test(String(path));
+/** Whether `path` is a picture a knowledge base keeps: a customer's icon or a product's. */
+export const isPicture = (path) => isIcon(path) || isProductIcon(path);
+
+/**
  * Whether a file of a knowledge base is one of its entries: what the agents and people filed,
  * not the index, the log, the system prompt or the customer's icon. The editor ranks knowledge
  * bases by them, and a merge copies them (src/orgmerge.js).
  */
-export const isEntry = (path) => path !== SYSTEM_PROMPT && !isIcon(path)
+export const isEntry = (path) => path !== SYSTEM_PROMPT && !isPicture(path)
   && !RESERVED.has(String(path).split('/').pop());
 
 /** A system prompt with frontmatter, as a concept; text without frontmatter gets some. */

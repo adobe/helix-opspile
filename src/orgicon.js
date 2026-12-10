@@ -72,23 +72,31 @@ export async function blobHash(bytes) {
 /** Whether `bytes` start as a page or markup does (`<`, after any blank and byte order mark). */
 const markup = (bytes) => /^\s*</.test(new TextDecoder().decode(bytes.slice(0, 256)).replace(/^\uFEFF/, ''));
 
+/** The extension a kept icon's file has, by its kind: `icon.png`, `products/<id>.webp`. */
+export const ICON_EXT = {
+  png: 'png', jpeg: 'jpg', webp: 'webp', gif: 'gif',
+};
+
 /**
- * Why `bytes` cannot be the icon file `path` (`ICON_FILES`), or null: they are its kind's, by
- * their bytes, and at most `MAX_ICON_BYTES`. src/agent/kbwrite.js holds every write of one to it.
+ * Why `bytes` cannot be the icon file `path` (a customer's, `ICON_FILES`, or a product's,
+ * src/agent/okf.js `PRODUCT_ICON`), or null: they are the kind its extension names, by their
+ * bytes, and at most `MAX_ICON_BYTES`. src/agent/kbwrite.js holds every write of one to it.
  */
 export function checkIcon(path, bytes) {
   if (!(bytes instanceof Uint8Array)) {
-    return 'the customer\'s icon is a picture, set with the knowledge base agent\'s customer_icon, not written as text';
+    return 'an icon is a picture, set with the knowledge base agent\'s customer_icon or product_icon, not written as text';
   }
   const type = sniff(bytes);
-  if (!ICON_TYPE[type] || ICON_FILES[type] !== path) {
-    return `not the ${String(path).split('.').pop().toUpperCase()} picture it is named for`;
+  const ext = String(path).split('.').pop();
+  if (!ICON_TYPE[type] || ICON_EXT[type] !== ext) {
+    return `not the ${ext.toUpperCase()} picture it is named for`;
   }
   return bytes.length > MAX_ICON_BYTES ? `an icon is at most ${kb(MAX_ICON_BYTES)}` : null;
 }
 
 /**
- * `bytes` as the customer's icon: `{ type, bytes, path }`, an .ico of bitmaps as the PNG of its
+ * `bytes` as an icon: `{ type, bytes, path, ext }` (`path` the customer's icon file, `ext` its
+ * extension, a product's icon's too), an .ico of bitmaps as the PNG of its
  * largest (src/ico.js), or `{ error }` for anything but a PNG, JPEG, WebP or GIF picture of at
  * most `MAX_ICON_BYTES`: an SVG or a page would run in a browser.
  */
@@ -114,7 +122,9 @@ export async function iconImage(bytes) {
   if (b.length > MAX_ICON_BYTES) {
     return { error: `the picture is ${kb(b.length)}; an icon is at most ${kb(MAX_ICON_BYTES)}` };
   }
-  return { type, bytes: b, path: ICON_FILES[type] };
+  return {
+    type, bytes: b, path: ICON_FILES[type], ext: ICON_EXT[type],
+  };
 }
 
 /** A response's body, or null when it is longer than `max`. */
@@ -297,26 +307,27 @@ function answer(icon, hash, request) {
 }
 
 /**
- * GET /api/org-icon/<slug>/<hash>: the picture `hash` (a blob) of the customer's knowledge base,
- * for anyone signed in to the inbox (it is the customer's icon, which every page shows), as
- * what its bytes are and only a PNG, JPEG, WebP or GIF one: an SVG, a page or a concept of the
- * knowledge base is no icon (404). A blob never changes, so the browser keeps it a year and the
- * data center's cache (the Cache API) too.
+ * The picture `hash` (a blob) of knowledge base `repo`, as an icon: as what its bytes are and
+ * only a PNG, JPEG, WebP or GIF one, else a 404 (an SVG, a page or a concept is no icon). A blob
+ * never changes, so the browser keeps it a year and the data center's cache (the Cache API, by
+ * `key`) too. `allowed`, asked before the blob is read where the cache has none, says whether it
+ * is an icon the inbox shows at all.
  */
-export async function orgIconResponse(env, slug, hash, {
-  request = null, cache, waitUntil = null,
+export async function pictureResponse(env, repo, hash, {
+  key, request = null, cache, waitUntil = null, allowed = null,
 } = {}) {
-  const repo = SLUG.test(String(slug)) && BLOB.test(String(hash)) ? repoName('org', slug) : null;
-  if (!repo || !env.ARTIFACTS) {
+  if (!repo || !BLOB.test(String(hash)) || !env.ARTIFACTS) {
     return none();
   }
   const store = cache === undefined ? (typeof caches !== 'undefined' && caches.default) || null : cache;
-  const key = `https://opspile.cache/org-icon/v1/${repo}/${hash}`;
   const hit = store && await store.match(key).catch(() => null);
   if (hit) {
     return answer({
       bytes: new Uint8Array(await hit.arrayBuffer()), type: hit.headers.get('content-type'),
     }, hash, request);
+  }
+  if (allowed && !await allowed().catch(() => false)) {
+    return none();
   }
   const bytes = await readBlobBytes(env, repo, hash).catch(() => null);
   const type = bytes && ICON_TYPE[sniff(bytes)];
@@ -334,4 +345,16 @@ export async function orgIconResponse(env, slug, hash, {
     }
   }
   return answer({ bytes, type }, hash, request);
+}
+
+/**
+ * GET /api/org-icon/<slug>/<hash>: the picture `hash` (a blob) of the customer's knowledge base,
+ * for anyone signed in to the inbox (it is the customer's icon, which every page shows), as
+ * `pictureResponse` answers it.
+ */
+export async function orgIconResponse(env, slug, hash, opts = {}) {
+  const repo = SLUG.test(String(slug)) && BLOB.test(String(hash)) ? repoName('org', slug) : null;
+  return pictureResponse(env, repo, hash, {
+    ...opts, key: `https://opspile.cache/org-icon/v1/${repo}/${hash}`,
+  });
 }

@@ -183,9 +183,12 @@ function diagramTemplate(path) {
     + '  site -> content [dir=back];\n}\n';
 }
 const isDiagram = (path) => /\.dot$/.test(String(path || ''));
-// The customer's icon in its knowledge base (src/agent/okf.js `ICON_FILES`): a picture, shown as
-// one, never read or edited as text. Its agent sets it (`customer_icon`, src/agent/tools.js).
-const isIcon = (path) => /^icon\.(png|jpg|webp|gif)$/.test(String(path || ''));
+// The customer's icon in its knowledge base (src/agent/okf.js `ICON_FILES`), and a product's
+// beside its file of a team's catalog (`PRODUCT_ICON`): pictures, shown as such, never read or
+// edited as text. Their agents set them (`customer_icon`, `product_icon`, src/agent/tools.js).
+const isOrgIcon = (path) => /^icon\.(png|jpg|webp|gif)$/.test(String(path || ''));
+const isProductIcon = (path) => /^products\/[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){0,2}\.(png|jpg|webp|gif)$/.test(String(path || ''));
+const isIcon = (path) => isOrgIcon(path) || isProductIcon(path);
 
 function conceptTemplate(path) {
   if (isDiagram(path)) return diagramTemplate(path);
@@ -513,7 +516,7 @@ function reveal(path) {
 function fileRow(f, depth) {
   const name = baseName(f.path);
   const on = state.file?.path === f.path;
-  const tags = `${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${isIcon(f.path) ? '<span class="tag">customer\'s icon</span>' : ''}`;
+  const tags = `${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${isOrgIcon(f.path) ? '<span class="tag">customer\'s icon</span>' : ''}${isProductIcon(f.path) ? '<span class="tag">product\'s icon</span>' : ''}`;
   return `<li><div class="node d${depth}${on ? ' on' : ''}"><button class="pick" data-path="${esc(f.path)}" title="${esc(f.path)}"${on ? ' aria-current="true"' : ''}>
     <span class="chev none"></span><span class="ic" aria-hidden="true"></span><span class="nm">${esc(name)}</span>${tags}</button></div></li>`;
 }
@@ -2284,16 +2287,22 @@ async function newFile() {
 const PATH = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*\.(md|dot)$/;
 const AUTOSAVE_MS = 1200;
 
-/** The customer's icon, open: the picture, what it is, and Delete for who may write it. */
+/** An icon, open (the customer's or a product's): the picture, what it is, and Delete for who may write it. */
 function renderPicture(f) {
   const b = base();
   state.editor = null;
+  const product = isProductIcon(f.path);
   const what = f.readonly ? `Read-only. Only ${esc(whoWrites(f.path))} can change it.`
-    : 'Delete it, and the inbox shows the favicon of the customer\'s usual mail domain again.';
+    : (product ? 'Delete it, and the inbox shows its product\'s or its vendor\'s icon again, or its initial.'
+      : 'Delete it, and the inbox shows the favicon of the customer\'s usual mail domain again.');
+  const about = product
+    ? `The icon of ${esc(f.path.replace(/\.[a-z]+$/, '.md'))}, which the inbox shows beside the product's name, and beside its features' that have none. The team's agent sets it: ask it in its sidebar.`
+    : 'The customer\'s icon, which the inbox shows beside its name. Its knowledge base\'s agent sets it: ask it in its sidebar.';
+  const src = `/api/${product ? 'tech-icon' : 'org-icon'}/${encodeURIComponent(b?.slug || '')}/${esc(f.hash)}`;
   $('editor').innerHTML = `
     <div class="bar">${up('files', 'Files')}<span class="path">${esc(f.path)}</span><span class="hash" id="hash"></span></div>
-    <div class="note" id="note">The customer's icon, which the inbox shows beside its name. Its knowledge base's agent sets it: ask it in its sidebar. ${what}</div>
-    <div class="picture"><img class="kbicon" src="/api/org-icon/${encodeURIComponent(b?.slug || '')}/${esc(f.hash)}" alt="${esc(`The customer's icon, ${f.path}`)}"></div>
+    <div class="note" id="note">${about} ${what}</div>
+    <div class="picture"><img class="kbicon" src="${src}" alt="${esc(`${product ? 'The product\'s' : 'The customer\'s'} icon, ${f.path}`)}"></div>
     ${f.readonly ? '' : '<div class="foot"><span class="fill"></span><button id="delete" class="danger">Delete</button></div>'}`;
   showHash();
   if ($('delete')) $('delete').onclick = remove;

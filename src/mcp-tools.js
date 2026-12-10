@@ -14,7 +14,7 @@ import { accountName, PLATFORMS } from './platforms.js';
 import { agentTrace, seedAgent } from './agent/stub.js';
 import { inbox, searchInbox, thread as loadThread } from './api.js';
 import { KB_RESULTS } from './kbsearch.js';
-import { mayRead } from './kbaccess.js';
+import { mayRead, mayWrite } from './kbaccess.js';
 import { readText } from './agent/repos.js';
 import { discardDraft, saveDraft } from './drafts.js';
 import { isResolved } from './resolve.js';
@@ -37,6 +37,12 @@ import {
   mayPost, mayReply, mayWork, memberOf, teamless,
 } from './shares.js';
 import { LAYERS } from './stack.js';
+import { repoName } from './kb.js';
+import { writeKnowledge } from './agent/kbwrite.js';
+import { fetchIcon, MAX_FETCH_BYTES } from './orgicon.js';
+import {
+  removeProductIcon, setProductIcon, teamsWithConcept,
+} from './techiconfile.js';
 
 /**
  * The tools of the MCP server (src/mcp.js). Each one runs as the signed-in person, through
@@ -777,6 +783,80 @@ async function saveTechTool(env, me, args) {
   return error ? { error } : fromExtract(await saveTech(env, team, args, byName(me)), 'tech');
 }
 
+/** A picture given as base64 (`data` of set_tech_icon): `{ bytes, from }`, or `{ error }`. */
+function givenPicture(data) {
+  const b64 = String(data || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+  if (b64.length > Math.ceil(MAX_FETCH_BYTES / 3) * 4) {
+    return { error: `the picture is larger than ${MAX_FETCH_BYTES / 1024} KB` };
+  }
+  try {
+    return { bytes: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), from: 'a picture given to the MCP server' };
+  } catch {
+    return { error: '`data` is no base64' };
+  }
+}
+
+/**
+ * set_tech_icon: a product's icon in a team's catalog (src/techiconfile.js), written as you, as
+ * the editor writes, for whoever may write that team's knowledge base (src/kbaccess.js
+ * `mayWrite`). Without `team`, the first team you may write whose catalog has the concept.
+ */
+async function setTechIconTool(env, me, args) {
+  if (me.readonly) {
+    return READ_ONLY;
+  }
+  const tech = String(args.tech || '').trim().replace(/^products\//, '').replace(/\.md$/, '');
+  let team = String(args.team || '').trim();
+  if (!team) {
+    const may = [];
+    for (const t of await teamsWithConcept(env, tech)) {
+      // eslint-disable-next-line no-await-in-loop
+      if (await mayWrite(env, me, { kind: 'team', slug: t })) {
+        may.push(t);
+      }
+    }
+    if (!may.length) {
+      return { error: `No team's catalog you may write has ${tech || 'that'}: give its \`team\`, whose knowledge base has products/${tech || '<id>'}.md.` };
+    }
+    [team] = may;
+  } else if (!await mayWrite(env, me, { kind: 'team', slug: team })) {
+    return { error: `Only the people on ${team} and the admin team change its knowledge base.` };
+  }
+  const who = me.name || me.email;
+  const write = (changes, message) => writeKnowledge(env, repoName('team', team), changes, {
+    message: `${message}\n\nOpspile-Editor: ${who}`,
+    by: `human:${me.email}`,
+    author: { name: who, email: me.email },
+    logEntry: `**Update**: ${message} (${who})`,
+  }).catch((e) => ({ error: e.message }));
+  const message = String(args.message || '').split('\n')[0].trim().slice(0, 200);
+  if (args.remove) {
+    const r = await removeProductIcon(env, {
+      team, tech, message, write,
+    });
+    return r.error ? { error: `${r.error}. Nothing was changed.` } : {
+      data: {
+        ok: true, team, tech, removed: r.removed, commit: r.commit || null,
+      },
+    };
+  }
+  if (Boolean(args.icon) === Boolean(args.data)) {
+    return { error: 'Give the picture as `icon` (a domain or an https:// address) or as `data` (base64), one of them.' };
+  }
+  const got = args.icon ? await fetchIcon(args.icon) : givenPicture(args.data);
+  const r = await setProductIcon(env, {
+    team, tech, got, message, write,
+  });
+  if (r.error) {
+    return { error: `${r.error}. Nothing was changed.` };
+  }
+  return {
+    data: {
+      ok: true, team, tech, path: r.path, commit: r.commit || null, unchanged: Boolean(r.same),
+    },
+  };
+}
+
 async function listConflictsTool(env) {
   const conflicts = await techConflicts(env);
   return { data: { open: conflicts.filter((c) => !c.kept).length, conflicts } };
@@ -1299,6 +1379,28 @@ export const TOOLS = [
       readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
     },
     run: deleteTechTool,
+  },
+  {
+    name: 'set_tech_icon',
+    title: 'Set a product\'s icon',
+    description: 'Sets or removes the icon of a product, technology or vendor of an ops team\'s catalog, which the inbox shows beside its name (what to follow, …): a picture beside its concept, products/<tech>.png (or .jpg, .webp, .gif) beside products/<tech>.md of the team\'s knowledge base, written as you with a commit and a log entry. A technology without an icon of its own shows its product\'s (adobe/aem-sites for adobe/aem-sites/edge-delivery), else its vendor\'s (github for github/github). The picture is `icon`, a domain (its favicon) or an https:// address of a PNG, JPEG, WebP, GIF or .ico picture, or `data`, one in base64; at most 256 KB, an SVG or a page is refused. `remove: true` deletes it. For the people on the team and the admin team.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tech: { type: 'string', description: 'The concept\'s id: its path under products/ without .md, such as github/github, adobe/aem-sites/edge-delivery, adobe/aem-sites or github' },
+        team: { type: 'string', description: 'The team whose catalog has it; left out, the first you may write whose catalog does (the admin team\'s first)' },
+        icon: { type: 'string', description: 'A domain (its favicon), or an https:// address of a picture' },
+        data: { type: 'string', description: 'The picture in base64, instead of icon' },
+        remove: { type: 'boolean', description: 'Delete its icon instead' },
+        message: { type: 'string', description: 'Why, in one line, for the knowledge base\'s log' },
+      },
+      required: ['tech'],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true,
+    },
+    run: setTechIconTool,
   },
   {
     name: 'list_tech_conflicts',

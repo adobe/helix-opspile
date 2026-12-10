@@ -11,6 +11,7 @@
  */
 
 import { MAX_TECH_ID } from './techid.js';
+import { iconFor, techIcons } from './techicon.js';
 
 /**
  * Following technologies (migration 0072). A team follows technologies of the tech stack, and so
@@ -470,16 +471,26 @@ export async function followsOfTeams(env, teams) {
 /**
  * Every technology one may follow: the tech stack of every team, by id, each with the name and
  * product that `team`'s own entry gives it, else the admin team's, else another team's (as
- * `techNames`). Those turned off everywhere are left out. `[{ tech, name, product }]`, by name.
+ * `techNames`), and its icon (src/techicon.js `iconFor`: its own, its product's or its
+ * vendor's; null for none). Those turned off everywhere are left out. `[{ tech, name, product,
+ * icon }]`, by name.
  */
 export async function followable(env, team = null) {
-  const { results } = await env.DB.prepare(`SELECT tech, name, product, enabled FROM tech_stack
-    ORDER BY team = ? DESC, team = 'admin' DESC, team`).bind(team || 'admin').all();
+  const [{ results }, icons] = await Promise.all([
+    env.DB.prepare(`SELECT tech, name, product, enabled FROM tech_stack
+      ORDER BY team = ? DESC, team = 'admin' DESC, team`).bind(team || 'admin').all(),
+    techIcons(env),
+  ]);
   const by = new Map();
   const on = new Set();
   for (const r of results || []) {
     if (!by.has(r.tech)) {
-      by.set(r.tech, { tech: r.tech, name: r.name || r.tech, product: r.product || null });
+      by.set(r.tech, {
+        tech: r.tech,
+        name: r.name || r.tech,
+        product: r.product || null,
+        icon: iconFor(r.tech, icons),
+      });
     }
     if (r.enabled) {
       on.add(r.tech);

@@ -255,7 +255,8 @@ that follow it. Never a thread, a channel or a message.
 
 The inbox shows them in place of an empty personal view (where someone on no team starts), in a
 dialog from the Following section of the menu on every page and from the Following card of the
-personal view (`ui/followsuggest.js`): a card each, with its icon, its Follow button, why as a chip,
+personal view (`ui/followsuggest.js`): a card each, with its icon (a product's from its catalog,
+"A product's icon"; its initial without one), its Follow button, why as a chip,
 the customers' logos and the followers' faces (their names in the tooltips).
 
 An org is a slug. What it is called, its icon (a domain, whose favicon is shown, or an image
@@ -1505,6 +1506,7 @@ directories are the ones the agents had settled on most:
 | Vendor, Product, Feature, Category | `products/` | kb-team only: the team's catalog of products (see "Labels and facts") |
 | Stack Drawing | `stack.md` at the root | kb-org only, one per customer, written with `draw_stack` (below) |
 | the customer's icon | `icon.png` (`.jpg`, `.webp`, `.gif`) at the root | kb-org only, a picture and no concept, set with `customer_icon` ("A customer's own icon") |
+| a product's icon | `products/<id>.png` (`.jpg`, `.webp`, `.gif`) beside `products/<id>.md` | kb-team only, a picture and no concept, set with `product_icon` ("A product's icon") |
 
 A type of its own goes in a directory named after it. The agents' prompt lists the table, and
 `kb_write` refuses an agent's concept of one of these types anywhere but its directory, a type
@@ -2469,6 +2471,31 @@ and an unchanged thread is never labeled twice):
   rewrote (`route: 'catalog'`, `action: 'move'`), so one nobody meant can be traced. Files (a
   stack drawing's Tech) and labels from before are read through the map (src/catalog.js
   `techMoves`), and their technologies keep a name.
+  **A product's icon** (src/techicon.js, src/techiconfile.js, migration 0144) is a picture beside
+  its concept, `products/<id>.png` (or `.jpg`, `.webp`, `.gif`) beside `products/<id>.md`, of
+  Adobe's products and other companies' alike, and of a vendor (`products/github.png`) or a
+  product that only groups features (`products/adobe/aem-sites.png`), which are no technology
+  themselves. The inbox shows a technology with its own, else its product's, else its vendor's
+  (`iconFor`), of any team's catalog, the admin team's first where two have one; a category has
+  its own only; without one, its initial, as before. A team's knowledge-base agent sets it in a
+  conversation of the team's page (`product_icon`, src/agent/tools.js: `show`, `set` from a
+  domain's favicon, an https image URL or a picture on its computer, `remove`), for those who
+  may write kb-team (`mayWrite`); and so does anyone who may with the MCP server's
+  `set_tech_icon` (a domain, an https URL or the picture in base64; without `team`, the first
+  team they may write whose catalog has the concept), as themselves. Either is a write of the
+  knowledge base as any (src/agent/kbwrite.js: a commit, a `log.md` line), only a PNG, JPEG,
+  WebP or GIF by its bytes, at most 256 KB (an `.ico` as the PNG of its largest bitmap; an SVG
+  or a page is refused, as a customer's icon is), and the editor shows it as a picture and
+  deletes it. The catalog's compile keeps the icons with the rest, from the same tree and in the
+  same batch (`tech_icons`: team, id and blob hash; `storeCatalog`), so the write's compile, the
+  cron's after a revert or a push from outside, and a delete all land as the catalog's other
+  changes do, and no lifecycle of its own interleaves with them. A picture beside no concept is
+  no icon, and one left behind by a move of its concept is not moved with it: set it again.
+  `GET /api/tech-icon/<team>/<hash>` serves it to anyone signed in to the inbox, by what its
+  bytes are, under `nosniff` and `default-src 'none'`, kept a year (a new picture is a new
+  hash), only while `tech_icons` has that hash of that team (src/orgicon.js `pictureResponse`,
+  which a customer's icon is served with too). `followable` (src/follows.js) gives each
+  technology its `icon`, which the suggestions of what to follow show on its card.
   **Conflicts** between the teams' technologies are the admin team's to settle, in their threads
   of its inbox ("Requests as threads", counted with the other requests) and with the MCP server's `list_tech_conflicts`
   and `resolve_tech_conflict` (src/techconflicts.js). They are computed from `tech_stack` each
@@ -4011,6 +4038,7 @@ verdict.
 | `watch_related`, `unwatch_related` | a thread's agent only, always: watches another thread of the inbox or a GitHub issue or pull request its thread waits on, and is woken with an update whenever it changes; without `url`, lists its watches (see "Watching what the thread waits on") |
 | `draw_stack` | the customer's stack drawing, `stack.md` of kb-org (see "Stack drawing"), whole: a summary, parts by layer and the flows between them. One that exists is drawn again only from its `base` |
 | `customer_icon` | a customer's knowledge-base agent's, in the conversations of its page only: the customer's icon, what it is and where it comes from, icons found for it, and, for who may write kb-org, setting or removing its picture there (see "A customer's own icon") |
+| `product_icon` | a team's knowledge-base agent's, in the conversations of its page only: the icons of the concepts of its catalog, which have one and which show their product's or vendor's, and, for who may write kb-team, setting or removing a picture beside a concept (see "A product's icon") |
 | `send_feedback` | only where `FEEDBACK_REPO` and `FEEDBACK_GITHUB_TOKEN` are set: feedback to the people who build opspile, about opspile itself (a tool that failed or misled, something the agent needed, instructions that did not fit, or what a person asked it in the sidebar to pass on), as a GitHub issue labelled `agent-feedback` in that repository, or a comment on an open one about the same thing (`issue`); without `title`, the open ones (`src/agent/feedback.js`). The repository may be public, so the text is refused when it names the case: the customer, the channel, a person of the thread or who asked (by their whole name, or a word of it as it is written: a first name), an email address, a link, a host name on any ending (but files', `stack.md`, and the platforms' and tools' own, `api.github.com`), or a Slack, Teams, Discord or thread id; the thread, the team and who asked stay in `agent_feedback` (migration 0101), and only a private repository's issue links to the thread. Kept before it is filed; the cron files what GitHub did not take. Three a thread and forty in all a day |
 | `codemode` | a JavaScript script that calls the tools above, and the team's and the customer's MCP servers, as `await tools.<name>(args)`; only what the script outputs reaches the model |
 
@@ -4324,8 +4352,8 @@ for a customer's, and the admin team) has the agent change the knowledge base an
 for anyone else (another team's members, on a team's page or on a customer's their teams do not
 own, and Adobe's people on no team), the agent answers but refuses to: each message tells it which (`write`, kept with
 the session as of the latest message, `chat-of:<session>`), and `kb_write`, `draw_stack`,
-`customer_icon`'s set and remove, `bash`, `request_bash` and the extraction rules' and tech
-stack's saves and deletes check it at every call.
+`customer_icon`'s and `product_icon`'s set and remove, `bash`, `request_bash` and the extraction
+rules' and tech stack's saves and deletes check it at every call.
 
 **Who reads through it.** What the agent reads there (below: every thread of the inbox, every
 knowledge base) it reads for whoever talks to it, whatever they see in the inbox themselves:
@@ -4344,7 +4372,8 @@ a dream's, and are not in their prompt):
   is on; `read_file`, a file of a message of any thread (`thread` and `file`);
 - who knows what: `list_topics` (with `topic`, the colleagues who worked its threads lately,
   `topicPeople` in src/experts.js) and `list_experts` for a thread (`thread`, `about`);
-- a customer's agent, the customer's icon (`customer_icon`, "A customer's own icon");
+- a customer's agent, the customer's icon (`customer_icon`, "A customer's own icon"); a team's,
+  its products' icons (`product_icon`, "A product's icon");
 - its switchable tools, whatever the switches say, as they are for a person's conversation and not
   a channel (`KB_AGENT_TOOLS`, src/agent/agenttools.js): the `computer` (`bash`, and `request_bash`,
   which asks the conversation's person: a card in the conversation with Run and Deny, `POST

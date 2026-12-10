@@ -75,6 +75,7 @@ const GONE = [
   ['lease_policy_versions', 'target', "scope = 'team'"],
   ['tech_stack', 'team', '1 = 1'],
   ['tech_moves', 'team', '1 = 1'],
+  ['tech_icons', 'team', '1 = 1'],
   ['areas', 'team', '1 = 1'],
   ['profile_snapshots', 'slug', "kind = 'team'"],
   // What MOVED left behind, a name `into` has already: it goes with the team, credentials and

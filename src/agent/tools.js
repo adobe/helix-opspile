@@ -78,7 +78,7 @@ import { requestAccountLink } from './accountlink.js';
 import { askTeammate } from './question.js';
 import { teamMembers, teamMembersText } from './teammembers.js';
 import {
-  CONTACTS, isIcon, LAYOUT, splitFrontmatter,
+  CONTACTS, isIcon, isProductIcon, LAYOUT, PRODUCT_ICON, splitFrontmatter,
 } from './okf.js';
 import { staffInstructions } from './staff.js';
 import { writtenMentions } from '../post.js';
@@ -105,7 +105,9 @@ import {
   checkStack, FLOW_KINDS, LAYERS, MAX_FLOWS, MAX_PARTS, PART_KINDS, parseStack, STACK_PATH,
   stackFile,
 } from '../stack.js';
-import { resolveTech, techMoves } from '../catalog.js';
+import {
+  catalogId, inCatalog, resolveTech, techMoves,
+} from '../catalog.js';
 import {
   AGENT_ANSWERS, agentLabelsFor, clearAgentLabel, holds, labelThreadOf, setAgentLabels, URGENCY,
 } from '../agentlabels.js';
@@ -126,6 +128,8 @@ import {
   blobHash, fetchIcon, iconImage, iconUrl, isKbIcon, MAX_FETCH_BYTES,
 } from '../orgicon.js';
 import { mailDomains } from '../orgmerge.js';
+import { iconSource, techIcons } from '../techicon.js';
+import { removeProductIcon, setProductIcon } from '../techiconfile.js';
 import { confirmedPairs } from '../orgpartners.js';
 import { partnerDomains, withoutPartners } from '../partners.js';
 
@@ -2837,11 +2841,12 @@ function kbChatGuide({
     : 'Threads of other customers are about them, not this one: read what the question needs, and write only what is this customer\'s.';
   const who = write
     ? `${by}, who is on its team, talks to you there in sidebar messages`
-    : `${by}, who is not on its team, talks to you there in sidebar messages: they may read it and ask, but not have it changed, so kb_write, draw_stack, ${kb === 'org' ? 'customer_icon\'s set and remove, ' : ''}bash, request_bash and the extraction rules' and tech stack's saves and deletes are refused in this conversation. Answer what they ask, and say what you would change, for someone on the team`;
+    : `${by}, who is not on its team, talks to you there in sidebar messages: they may read it and ask, but not have it changed, so kb_write, draw_stack, ${kb === 'org' ? 'customer_icon\'s set and remove, ' : 'product_icon\'s set and remove, '}bash, request_bash and the extraction rules' and tech stack's saves and deletes are refused in this conversation. Answer what they ask, and say what you would change, for someone on the team`;
   // A customer's record, which its agent corrects where the person says it is wrong.
   const record = kb === 'org'
     ? `\n- When ${by} says something here is wrong, or asks you to check, correct the record: what the knowledge base says (kb_write) and the stack drawing (draw_stack); the customer's icon, which the inbox shows beside its name everywhere (customer_icon: show says where it comes from, and without an icon of its own the customer has the favicon of the domain most of its people write from, a partner's logo where a partner's people write most; find looks for the customer's own; set makes one its icon, from a domain, an https address of a picture ${by} gives you, or a picture on your computer; remove goes back to the favicon); and a partner that works for the customer or no longer does (request_partner_link, which the admin team decides: cite any thread you may read here, or leave out \`ref\` to cite what ${by} told you in this conversation, which the admin team reads in their words). Its name, type and channels are the admin team's to change: say so, and what to change.`
-    : '';
+    // A team's catalog: the products' icons, which the inbox shows beside their names.
+    : `\n- The products of the catalog (products/) have icons, which the inbox shows beside their names (what to follow, …): product_icon. show says which have one; set puts a picture beside a concept, of Adobe's products and other companies' alike, from a domain (its favicon, right for a company's own product), an https address of a logo (one ${by} gives you, or one you find with web_search on the product's own site or its press kit) or a picture on your computer; a product's icon is its features' too, and a vendor's its products', where they have none of their own. Check that a picture is the product's own logo, not a look-alike's or a reseller's, before you set it; remove takes it away.`;
   const teams = owners.length
     ? ` The customer works with the ops teams ${owners.join(', ')}: their knowledge bases (kb-team-<slug>, under repositories) are where what holds for every customer of theirs is, read only here.`
     : '';
@@ -3075,6 +3080,138 @@ function customerIconTool(ctx, chatIn) {
   });
 }
 
+/** The most concepts `product_icon`'s `show` lists. */
+const MAX_ICON_LINES = 120;
+
+/**
+ * What the products of team knowledge base `artifact` show as their icons (`product_icon`'s
+ * `show`): each concept of its catalog, with its own icon file, the icon it shows instead (its
+ * product's or vendor's, of any team's catalog, src/techicon.js `iconSource`), or none.
+ */
+async function productIconsText(env, artifact, only = null) {
+  const res = await listFiles(env, artifact, 'products', { recursive: true }).catch((e) => ({ error: e.message }));
+  if (res.error) {
+    return /no such path/.test(res.error) ? `${artifact} has no catalog (products/) yet.` : `The catalog could not be read: ${res.error}`;
+  }
+  const files = (res.entries || []).filter((e) => e.type !== 'tree');
+  const icons = await techIcons(env);
+  const own = new Map(files.filter((e) => isProductIcon(e.path))
+    .map((e) => [PRODUCT_ICON.exec(e.path)[1], e.path]));
+  const ids = files.filter((e) => inCatalog(e.path)).map((e) => catalogId(e.path))
+    .filter((id) => !only || id === only || id.startsWith(`${only}/`) || only.startsWith(`${id}/`));
+  if (!ids.length) {
+    return only ? `${artifact}'s catalog has no products/${only}.md.` : `${artifact}'s catalog has no concepts yet.`;
+  }
+  const line = (id) => {
+    if (own.has(id)) {
+      return `- ${id}: its own icon, ${own.get(id)}`;
+    }
+    const from = iconSource(id, icons);
+    return from ? `- ${id}: no icon of its own; shows ${from}'s` : `- ${id}: no icon; the inbox shows its initial`;
+  };
+  const shown = ids.slice(0, MAX_ICON_LINES).map(line);
+  const more = ids.length > shown.length ? `\n(${ids.length - shown.length} more; ask with tech for one)` : '';
+  return `The icons of ${artifact}'s catalog (a technology without one shows its product's, else its vendor's, of any team's catalog):\n${shown.join('\n')}${more}${res.truncated ? '\n(The listing was cut short.)' : ''}`;
+}
+
+/**
+ * `product_icon`: the icons of the products of a team's catalog, in a conversation of a team's
+ * knowledge base's page (`kb:<team>:`, src/agent/kbchat.js): which have one, and, for someone on
+ * the team (`write`, src/kbaccess.js `mayWrite`), setting one beside a concept of products/
+ * (src/techicon.js), kept in kb-team as every change of it, or removing it.
+ */
+function productIconTool(ctx, chatIn) {
+  const { env } = ctx;
+  const by = () => `opspile-agent/${env.AGENT_MODEL || 'unknown'}`;
+  return defineTool({
+    name: 'product_icon',
+    description: 'The icons of the products in your team\'s catalog (products/ of kb-team), which the inbox shows beside a product\'s name (what to follow, …): Adobe\'s products and other companies\' alike. An icon goes beside its concept, products/<id>.png (or .jpg, .webp, .gif) beside products/<id>.md, of a technology, a product that groups features (products/adobe/aem-sites: every feature without one of its own shows it) or a vendor (products/github: each of its products without one shows it). `show`: each concept with its icon, the one it shows instead, or none (`tech` for one). `set`: makes a picture the icon of `tech`, with a commit and a log entry, as any change: `icon`, a domain (its favicon: right for a company\'s own product, such as github.com) or an https:// address of a PNG, JPEG, WebP, GIF or .ico picture (a product\'s logo you found with web_search, or one the person gave you), or `file`, a picture on your computer. A logo of a few hundred pixels, square, on a transparent or plain background shows best; an SVG or a page is refused: a browser could run it. `remove`: deletes it. set and remove only for someone on the team.',
+    parameters: Type.Object({
+      action: Type.Union(['show', 'set', 'remove'].map((a) => Type.Literal(a))),
+      tech: Type.Optional(Type.String({ description: 'The concept\'s id: its path under products/ without .md, such as github/github, adobe/aem-sites/edge-delivery, adobe/aem-sites or github' })),
+      icon: Type.Optional(Type.String({ description: 'For set: a domain (its favicon), or an https:// address of a picture' })),
+      file: Type.Optional(Type.String({ description: 'For set: a picture on your computer, by its path, instead of icon' })),
+      message: Type.Optional(Type.String({ description: 'For set and remove: why, in one line, for the knowledge base\'s log' })),
+    }),
+    executionMode: 'sequential',
+    async execute(args, api) {
+      const c = await chatIn(api);
+      if (!c) {
+        return fail('product_icon is only for a conversation on the knowledge base\'s page.');
+      }
+      const t = await ctx.target();
+      const r = c.kb === 'team' && t.team
+        ? (await accessibleRepos(env, t)).find((x) => x.id === 'kb-team' && x.writable && x.artifact) : null;
+      if (!r) {
+        return fail('product_icon is only for a team\'s knowledge base: this conversation is about another.');
+      }
+      const action = String(args.action || '');
+      const tech = String(args.tech || '').trim().replace(/^products\//, '').replace(/\.md$/, '');
+      console.log(JSON.stringify({ route: 'agent', action: 'product_icon', what: action }));
+      if (action === 'show') {
+        return text(await productIconsText(env, r.artifact, tech || null));
+      }
+      if (!['set', 'remove'].includes(action)) {
+        return fail('Give an action: show, set or remove.');
+      }
+      if (!tech) {
+        return fail('Give the tech whose icon it is: its path under products/ without .md. Nothing was changed.');
+      }
+      if (!c.write) {
+        return fail(NOT_ON_TEAM);
+      }
+      const asked = `asked by ${c.by} on the knowledge base's page`;
+      const line = (m) => String(m || '').split('\n')[0].trim().slice(0, 200);
+      const write = async (changes, message) => {
+        try {
+          return await writeKnowledge(env, r.artifact, changes, {
+            message: `${message}\n\nOpspile-Agent: ${by()}`,
+            by: by(),
+            logEntry: `**Update**: ${message} (${asked})`,
+          });
+        } catch (e) {
+          return { error: e.message };
+        }
+      };
+      if (action === 'remove') {
+        const res = await removeProductIcon(env, {
+          team: t.team, tech, message: line(args.message), write,
+        });
+        if (res.error) {
+          return fail(`${res.error}. Nothing was changed.`);
+        }
+        if (!res.removed.length) {
+          return text(`products/${tech} has no icon of its own to remove.\n${await productIconsText(env, r.artifact, tech)}`);
+        }
+        return text(`committed ${String(res.commit || '').slice(0, 12)} to kb-team: deleted ${res.removed.join(', ')}.\n${await productIconsText(env, r.artifact, tech)}`);
+      }
+      if (Boolean(args.icon) === Boolean(args.file)) {
+        return fail('Give the picture as icon (a domain or an https:// address) or as file (a picture on your computer), one of them. Nothing was changed.');
+      }
+      let got;
+      if (args.file) {
+        const f = ctx.computerFile
+          ? await ctx.computerFile(String(args.file), { max: MAX_FETCH_BYTES })
+          : { error: 'you have no computer here' };
+        got = f.error ? f : { bytes: f.bytes, from: `${f.name || f.path}, a picture on the agent's computer` };
+      } else {
+        got = await fetchIcon(args.icon);
+      }
+      const res = await setProductIcon(env, {
+        team: t.team, tech, got, message: line(args.message), write,
+      });
+      if (res.error) {
+        console.log(JSON.stringify({ route: 'agent', action: 'product_icon', refused: res.error.slice(0, 80) }));
+        return fail(`${res.error}. Nothing was changed.`);
+      }
+      if (res.same) {
+        return text(`That picture is the icon of ${tech} already (${res.path} of kb-team).`);
+      }
+      return text(`committed ${String(res.commit || '').slice(0, 12)} to kb-team: ${res.path}, from ${got.from}. The inbox shows it beside ${tech}'s name now, and beside those of its features and products that have none of their own.`);
+    },
+  });
+}
+
 /**
  * The knowledge-base agent's tools for the conversations of its knowledge base's sidebar
  * (src/kbchat.js, src/agent/kbchat.js): what it is told there (`kb-chat`), and the tools that
@@ -3243,9 +3380,11 @@ export function kbChatExtension(ctx) {
       return partnerAnswer(res, asker);
     },
   })];
-  // A customer's knowledge-base agent keeps its icon too.
+  // A customer's knowledge-base agent keeps its icon too, a team's its products' icons.
   if (String(ctx.name || '').startsWith('kb::')) {
     tools.push(customerIconTool(ctx, chatIn));
+  } else if (String(ctx.name || '').startsWith('kb:')) {
+    tools.push(productIconTool(ctx, chatIn));
   }
   return defineExtension({ name: 'opspile-kb-chat', sections, tools });
 }

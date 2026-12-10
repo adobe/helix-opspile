@@ -15,6 +15,7 @@ import {
 } from './catalog.js';
 import { AREAS, compileAreas, isArea } from './areas.js';
 import { listFiles, readBlobs } from './agent/repos.js';
+import { isProductIcon } from './agent/okf.js';
 
 const BLOBS = 50;
 
@@ -33,7 +34,8 @@ export async function syncCatalogs(env, { parallel = 4 } = {}) {
   const { results } = await env.DB.prepare(`SELECT k.repo, k.slug, k.catalog_commit AS done,
       (SELECT COUNT(*) FROM tech_stack s WHERE s.team = k.slug AND s.path IS NOT NULL)
       + (SELECT COUNT(*) FROM tech_moves m WHERE m.team = k.slug)
-      + (SELECT COUNT(*) FROM areas a WHERE a.team = k.slug) AS kept
+      + (SELECT COUNT(*) FROM areas a WHERE a.team = k.slug)
+      + (SELECT COUNT(*) FROM tech_icons i WHERE i.team = k.slug) AS kept
     FROM knowledge_bases k WHERE k.kind = 'team'
       AND k.slug IN (SELECT slug FROM teams)`).all();
   const out = { compiled: [], failed: 0 };
@@ -81,9 +83,11 @@ export async function syncCatalogs(env, { parallel = 4 } = {}) {
         throw new Error(`${unread.length} of ${blobs.length} catalog files could not be read`);
       }
       const files = blobs.map((b) => ({ path: b.path, text: texts[b.hash] }));
+      // The products' icons by the listing's hashes: their bytes are not read.
+      const icons = products.entries.filter((e) => e.type === 'blob' && isProductIcon(e.path));
       const where = { team: kb.slug, repo: kb.repo, commit };
       await storeCatalog(env, where, {
-        ...compileCatalog(files.filter((f) => inCatalog(f.path))),
+        ...compileCatalog(files.filter((f) => inCatalog(f.path)), icons),
         areas: compileAreas(files.filter((f) => isArea(f.path))),
       });
       out.compiled.push(kb.slug);

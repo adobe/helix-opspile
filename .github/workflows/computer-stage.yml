@@ -147,6 +147,8 @@ on:
       - 'src/teamprofile.js'
       - 'src/teamsbot.js'
       - 'src/teamsfiles.js'
+      - 'src/techicon.js'
+      - 'src/techiconfile.js'
       - 'src/techid.js'
       - 'src/threadfiles.js'
       - 'src/threadlinks.js'

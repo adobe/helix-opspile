@@ -13,7 +13,8 @@
 import git from 'isomorphic-git';
 import { checkChanges, commitChanges } from '../src/agent/kbwrite.js';
 import { memfs } from '../src/agent/memfs.js';
-import { isEntry, SYSTEM_PROMPT } from '../src/agent/okf.js';
+import { isEntry, isProductIcon, SYSTEM_PROMPT } from '../src/agent/okf.js';
+import { PRODUCT_ICONS } from './dev-ui-fixtures.mjs';
 import { encodePng } from '../src/ico.js';
 import { inCatalog } from '../src/catalog.js';
 import { areaFile, isArea } from '../src/areas.js';
@@ -429,6 +430,29 @@ export function fakeIcon() {
   return encodePng({ width: n, height: n, rgba });
 }
 
+/**
+ * A made-up product's logo, drawn here: three white bars rising on an orange rounded square, 64
+ * pixels a side, as a product's icon file is kept (`products/<id>.png`, src/techicon.js).
+ */
+export function fakeLogo() {
+  const n = 64;
+  const rgba = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) {
+      const i = (y * n + x) * 4;
+      const cx = Math.max(0, Math.abs(x - n / 2 + 0.5) - 20);
+      const cy = Math.max(0, Math.abs(y - n / 2 + 0.5) - 20);
+      const square = cx * cx + cy * cy <= 144;
+      // Three bars, each taller than the one before.
+      const bar = [14, 28, 42].findIndex((x0) => x >= x0 && x < x0 + 8);
+      const white = bar >= 0 && y < 50 && y > 38 - bar * 12;
+      const [r, g, b] = white ? [255, 255, 255] : [234, 88, 12];
+      rgba.set(square ? [r, g, b, 255] : [0, 0, 0, 0], i);
+    }
+  }
+  return encodePng({ width: n, height: n, rgba });
+}
+
 export async function createKnowledgeBases() {
   const repos = new Map();
   for (const [repo, seed] of Object.entries(SEED)) {
@@ -441,6 +465,10 @@ export async function createKnowledgeBases() {
     if (seed.icon) {
       // eslint-disable-next-line no-await-in-loop
       changes.push({ path: 'icon.png', bytes: await fakeIcon() });
+    }
+    for (const path of PRODUCT_ICONS[repo] || []) {
+      // eslint-disable-next-line no-await-in-loop
+      changes.push({ path, bytes: await fakeLogo() });
     }
     if (changes.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -514,6 +542,12 @@ export async function createKnowledgeBases() {
       const invalid = checkChanges(changes, { staff: true, kind });
       return invalid ? { error: invalid }
         : commitChanges(repos.get(repo).fs, changes, { ...options, catalog: kind === 'team' });
+    },
+    /** The products' icons of a team's knowledge base, `[{ path, hash }]` (src/techicon.js). */
+    async icons(repo) {
+      const r = repos.get(repo);
+      const paths = (await tracked(r)).filter(isProductIcon);
+      return Promise.all(paths.map(async (path) => ({ path, hash: await blobHash(r.fs, path) })));
     },
     /** The catalog files of a team's knowledge base, `[{ path, text }]` (src/catalog.js). */
     async catalog(repo) {

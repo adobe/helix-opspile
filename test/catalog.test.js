@@ -144,7 +144,9 @@ describe('a compiled catalog', () => {
       INSERT INTO portal_requests (portal, domain, tech, requested_at) VALUES ('p', 'acme.example', '["eds","da"]', 'x')`);
     const env = { DB };
     const r = await storeCatalog(env, { team: 'helix', repo: 'kb-team-helix', commit: 'c1' }, compileCatalog(files()));
-    assert.deepEqual(r, { rows: 5, moves: 2, rewritten: 2 });
+    assert.deepEqual(r, {
+      rows: 5, moves: 2, rewritten: 2, icons: 0,
+    });
     assert.deepEqual(DB.rows("SELECT team, tech FROM tech_stack WHERE tech IN ('eds', 'fastly')"), []);
     assert.deepEqual(DB.rows('SELECT tech FROM team_follows'), [{ tech: 'adobe/aem-sites/edge-delivery' }]);
     assert.deepEqual(DB.rows('SELECT tech FROM thread_tech ORDER BY tech'), [{ tech: 'adobe/aem-sites/edge-delivery' }, { tech: 'akamai' }]);

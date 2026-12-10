@@ -29,10 +29,15 @@
  * A file that was moved lists the ids it had in `moved_from` (code adds them on a move): the
  * compile rewrites what D1 stores under an old id once (`tech_moves`), and `stack.md` is read
  * through the map.
+ *
+ * A concept may have an icon beside it, `products/<id>.png` (or .jpg, .webp, .gif;
+ * src/agent/okf.js `PRODUCT_ICON`): compiled into `tech_icons` with the rest (src/techicon.js).
  */
 
 import { LAYER_IDS } from './stack.js';
-import { scalar, splitFrontmatter, strings } from './agent/okf.js';
+import {
+  PRODUCT_ICON, scalar, splitFrontmatter, strings,
+} from './agent/okf.js';
 import { isTechId } from './techid.js';
 import { areaStatements } from './areas.js';
 
@@ -153,14 +158,37 @@ export function parseEntry(path, text) {
   };
 }
 
+/** The order an id's icons are taken in, where a tree has more than one of them. */
+const ICON_ORDER = ['png', 'webp', 'jpg', 'gif'];
+
 /**
- * A team's catalog files (`[{ path, text }]`) as tech_stack rows and moves: `{ rows, moves,
- * skipped }`. A Feature is part of its Product (its name, and its layer when it has none); a
- * Product of Adobe's is a product of its own, another company's is its vendor's; a Category is
- * one of its own. A Product with features is asked only with `asked: true`. What the portal
- * offers is Adobe's (`portal`).
+ * The icons of a team's catalog (`icons`, `[{ path, hash }]` of the pictures under products/):
+ * `[{ tech, hash }]`, one per id that is a concept of the catalog (`ids`), a vendor's and a
+ * product's that only groups features among them; a picture beside nothing is no icon.
  */
-export function compileCatalog(files) {
+function iconsOf(icons, ids) {
+  const best = new Map();
+  for (const f of icons || []) {
+    const m = PRODUCT_ICON.exec(String(f.path || ''));
+    if (m && ids.has(m[1]) && /^[0-9a-f]{40}$/.test(String(f.hash || ''))) {
+      const had = best.get(m[1]);
+      if (!had || ICON_ORDER.indexOf(m[2]) < ICON_ORDER.indexOf(had.ext)) {
+        best.set(m[1], { ext: m[2], hash: f.hash });
+      }
+    }
+  }
+  return [...best].map(([tech, { hash }]) => ({ tech, hash }))
+    .sort((a, b) => a.tech.localeCompare(b.tech));
+}
+
+/**
+ * A team's catalog files (`[{ path, text }]`) as tech_stack rows and moves, and its icons
+ * (`icons`, `[{ path, hash }]`, iconsOf): `{ rows, moves, skipped, icons }`. A Feature is part
+ * of its Product (its name, and its layer when it has none); a Product of Adobe's is a product
+ * of its own, another company's is its vendor's; a Category is one of its own. A Product with
+ * features is asked only with `asked: true`. What the portal offers is Adobe's (`portal`).
+ */
+export function compileCatalog(files, icons = []) {
   const entries = [];
   const skipped = [];
   for (const f of files || []) {
@@ -208,7 +236,9 @@ export function compileCatalog(files) {
     e.moved.forEach((old) => moves.push({ old, tech: e.id }));
   }
   rows.sort((a, b) => a.tech.localeCompare(b.tech));
-  return { rows, moves, skipped };
+  return {
+    rows, moves, skipped, icons: iconsOf(icons, new Set(entries.map((e) => e.id))),
+  };
 }
 
 /**
@@ -310,7 +340,9 @@ function rewrites(db, old, tech) {
  * its catalog rows of tech_stack and its moves replaced, the moves that are new rewritten (one
  * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch.
  */
-export async function storeCatalog(env, kb, { rows, moves, areas = null }, now = new Date()) {
+export async function storeCatalog(env, kb, {
+  rows, moves, areas = null, icons = [],
+}, now = new Date()) {
   const { team, repo, commit = null } = kb;
   const db = env.DB;
   const at = now.toISOString();
@@ -351,6 +383,10 @@ export async function storeCatalog(env, kb, { rows, moves, areas = null }, now =
     db.prepare('DELETE FROM tech_moves WHERE team = ?').bind(team),
     ...moves.map((m) => db.prepare('INSERT OR IGNORE INTO tech_moves (team, old, tech) VALUES (?, ?, ?)')
       .bind(team, m.old, m.tech)),
+    // Its products' icons (src/techicon.js), from the same commit.
+    db.prepare('DELETE FROM tech_icons WHERE team = ?').bind(team),
+    ...(icons || []).map((i) => db.prepare('INSERT OR IGNORE INTO tech_icons (team, tech, hash) VALUES (?, ?, ?)')
+      .bind(team, i.tech, i.hash)),
   ];
   let cursor = statements.length;
   const each = fresh.map((m) => rewrites(db, m.old, m.tech));
@@ -371,7 +407,9 @@ export async function storeCatalog(env, kb, { rows, moves, areas = null }, now =
       route: 'catalog', action: 'move', team, repo, commit, old: m.old, tech: m.tech, changed,
     }));
   }
-  return { rows: rows.length, moves: moves.length, rewritten: fresh.length };
+  return {
+    rows: rows.length, moves: moves.length, rewritten: fresh.length, icons: (icons || []).length,
+  };
 }
 
 /**

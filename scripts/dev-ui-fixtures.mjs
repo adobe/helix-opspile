@@ -164,6 +164,13 @@ export const AGENT = { id: 900, name: 'opspile agent' };
 export const STARRED = ['tyrell'];
 
 /**
+ * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
+ * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo). Edge ops' Fastly has
+ * one, so its card in what to follow shows it; the others, short ids of D1, their initial.
+ */
+export const PRODUCT_ICONS = { 'kb-team-edge': ['products/fastly/cdn.png'] };
+
+/**
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what
  * Dana's colleagues follow themselves (person id, technology), for "Your colleagues follow it" and
  * the faces of who follows a suggestion; and what the preview says is like her work by meaning
