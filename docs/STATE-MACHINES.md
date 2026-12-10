@@ -1484,6 +1484,14 @@ An isolate keeps the newest it read for an hour, so a new fit reaches the finder
 it; two cron runs at once both write a row, and the newer is
 used.
 
+**Follow model.** none → fit → a day old → fit again (`follow_models`, `src/followmodels.js`).
+As the mention model: the cron fits one in a single run and writes a row when it is done; the
+newest three are kept. A fit with too little to learn from writes `null`, so the next runs wait a
+day too, and the suggestions use the model by hand (`PRIOR`) while it is the newest. A D1 read that
+fails is no model, never a stored one: that request uses the prior, the next reads again. An
+isolate keeps the newest it read for an hour; two cron runs at once both write a row, and the newer
+is used.
+
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
 cron builds them, in the runs that are not also a twenty-minute one's (`offPeak`), once they are

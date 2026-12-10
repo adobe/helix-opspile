@@ -445,7 +445,8 @@ describe('following technologies', () => {
     assert.doesNotMatch(text, /slack:E1|C1|C2|about |"thread"|"channel(_id|_name)?"/);
     for (const x of [...s.tech, ...s.area, ...s.org]) {
       assert.deepEqual(Object.keys(x).filter((k) => !['id', 'name', 'product', 'icon', 'teams',
-        'replied', 'mine', 'recent', 'before', 'why'].includes(k)), []);
+        'replied', 'mine', 'recent', 'before', 'why', 'meaning', 'peers', 'team', 'score',
+        'customers', 'customerCount', 'followers', 'followerCount'].includes(k)), []);
     }
     // What she follows is left out, whatever the reason.
     followPerson(e, SOLO.id, 'da');
