@@ -175,7 +175,7 @@ dialog.confirm { max-width: calc(var(--spectrum-spacing-1000) * 5); }
 .spectrum h2, .spectrum h3 { margin: 0; line-height: var(--spectrum-heading-line-height); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum input:not([type="checkbox"]), .spectrum select { min-height: var(--s2-ctl); padding: 0 var(--spectrum-component-edge-to-text-100); }
 .spectrum textarea { padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100); line-height: var(--spectrum-line-height-200); }
-.spectrum button:not(.primary, .danger, .link, .row, .chip, .item, .tool, .shot, #user, .x, .back) {
+.spectrum button:not(.primary, .danger, .link, .row, .chip, .item, .tool, .send, .shot, #user, .x, .back) {
   min-height: var(--s2-ctl);
   padding: 0 var(--spectrum-component-edge-to-text-100);
   font-weight: var(--spectrum-medium-font-weight);
@@ -355,8 +355,9 @@ dialog.confirm { max-width: calc(var(--spectrum-spacing-1000) * 5); }
 .spectrum .rich { min-height: var(--spectrum-component-height-200); padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100); }
 .spectrum .rich.tall { min-height: calc(var(--spectrum-component-height-200) * 4); }
 .spectrum .rich a { color: var(--spectrum-accent-content-color-default); }
-/* The toolbar: quiet ActionButtons, each on while the caret is in what it makes; then Send. */
-.spectrum .tools { gap: var(--spectrum-spacing-50); padding: var(--spectrum-spacing-75); }
+/* The toolbar: quiet ActionButtons, each on while the caret is in what it makes; then Send, as
+   far inside the field's right edge as its bottom one, which keeps it off the corner's curve. */
+.spectrum .tools { gap: var(--spectrum-spacing-50); padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100) var(--spectrum-spacing-100); }
 .spectrum .tools .gap { width: var(--spectrum-spacing-200); }
 .spectrum .tool {
   min-width: var(--spectrum-component-height-75);
