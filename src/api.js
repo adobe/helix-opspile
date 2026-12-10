@@ -82,7 +82,8 @@ import { DEFAULTS, readSettings, saveSettings } from './settings.js';
 import { logPost, sendKeyed } from './postkeys.js';
 import { postingOffer } from './postoffer.js';
 import {
-  ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, readState, waitingOn,
+  ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, permalinkStatement,
+  readState, waitingOn,
 } from './threads.js';
 import {
   cleanQuery, find, MAX_RESULTS, queryVector, terms, withSnippets,
@@ -1024,10 +1025,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     agentLabels, { results: heldBack }, joining,
   ] = await Promise.all([
     // The first thread's root, else its first message, else (all of it deleted) the group's.
-    env.DB.prepare(`SELECT permalink FROM messages
-      WHERE thread IN (SELECT value FROM json_each(?1)) AND deleted = 0 AND permalink IS NOT NULL
-      ORDER BY (thread = ?2 AND id = ?3) DESC, (thread = ?2) DESC, at LIMIT 1`)
-      .bind(keys, key, row.root_id).first(),
+    permalinkStatement(env.DB, keys, key, row.root_id).first(),
     Promise.all(read.map((m) => folderFiles(env.CHANNELS, m.path, { waitUntil })))
       .then((lists) => lists.flat()),
     env.DB.prepare(`SELECT m.thread, m.id, m.source || ':' || m.tenant

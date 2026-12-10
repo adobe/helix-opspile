@@ -224,6 +224,24 @@ describe('a notification\'s views and address', () => {
     assert.deepEqual(shown[0].views, ['edge', 'helix']);
   });
 
+  it('a bell on an agent\'s question: the thread it comes from, for its button', () => {
+    state.settings.bells = [{ view: PERSONAL_VIEW, sel: {}, not: {} }];
+    const { checkBells } = page();
+    const origin = { source: 'slack', permalink: 'https://acme-example.slack.com/archives/C0ACME1/p1700000000000100' };
+    checkBells(PERSONAL_VIEW, {
+      threads: [{
+        thread: 'request:question:abc',
+        team: 'helix',
+        unread: true,
+        last_at: '2026-11-05T10:00Z',
+        request: { kind: 'question', open: true, origin },
+      }, {
+        thread: 'y', team: 'helix', unread: true, last_at: '2026-11-05T10:00Z',
+      }],
+    });
+    assert.deepEqual(shown.map((n) => [n.thread, n.origin]), [['request:question:abc', origin], ['y', null]]);
+  });
+
   it('the address a new window opens: the view on screen if it can show it, else the closest', () => {
     const { noteUrl, noteView } = page();
     const url = (views) => noteUrl(noteView(views, 'x'), 'x');
@@ -238,8 +256,11 @@ describe('a notification\'s views and address', () => {
 });
 
 describe('the service worker\'s notification click', () => {
-  /** The worker, run on a fake `self` with `windows` open; a click on a notification of `data`. */
-  async function click(windows, data) {
+  /**
+   * The worker, run on a fake `self` with `windows` open; a click on a notification of `data`, on
+   * its button `action` if given.
+   */
+  async function click(windows, data, action = '') {
     const on = {};
     const posted = [];
     const openedWindows = [];
@@ -259,6 +280,7 @@ describe('the service worker\'s notification click', () => {
     new Function('self', SERVICE_WORKER)(self);
     let done;
     on.notificationclick({
+      action,
       notification: { data, close: () => {} },
       waitUntil: (p) => {
         done = p;
@@ -283,6 +305,17 @@ describe('the service worker\'s notification click', () => {
     assert.equal(bare.posted.length, 1);
     const before = await click([{ url: 'https://inbox.example/inbox?team=edge' }], { url: '/inbox?team=helix&t=x' });
     assert.equal(before.posted.length, 1);
+  });
+
+  it('opens the thread on its platform from its button, an agent\'s question\'s', async () => {
+    const link = 'https://acme-example.slack.com/archives/C0ACME1/p1700000000000100';
+    const data = { url: '/inbox/@me/-/-/request:question:abc', views: [PERSONAL_VIEW], platform: link };
+    const inbox = [{ url: 'https://inbox.example/inbox', focused: true }];
+    assert.deepEqual(await click(inbox, data, 'platform'), { posted: [], openedWindows: [link] });
+    // Only a link of its own platform's (https), never another scheme.
+    assert.deepEqual(await click(inbox, { ...data, platform: 'data:text/html,hi' }, 'platform'), { posted: [], openedWindows: [] });
+    // The notification itself still opens the question in the inbox.
+    assert.equal((await click(inbox, data)).posted.length, 1);
   });
 
   it('opens the notification\'s address in a new window when no inbox is open', async () => {

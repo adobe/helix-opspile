@@ -277,6 +277,41 @@ export const AGENT = { id: 900, name: 'opspile agent' };
 export const STARRED = ['tyrell'];
 
 /**
+ * Questions thread agents asked Dana (src/questions.js), each a thread of her inbox, Personal and
+ * the inbox of the team of the thread it comes from (`thread`, that thread's title here;
+ * scripts/dev-ui-admin.mjs files them, with the Teams one there). A card says where its question
+ * comes from: the thread in the inbox, and beside it the thread on its platform ("in Slack", and
+ * the header's icon opens it there, src/requestthreads.js `originOf`). One from the customer
+ * portal has no platform of its own: only the inbox's link. `ago` in days, `answers` for one
+ * answered (`decided` days ago).
+ */
+export const QUESTIONS = [
+  {
+    id: 'b7c8d9e0f1a2',
+    thread: 'Is there an issue with the Sidekick right now? We are running into errors.',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Mei asks whether the Sidekick has an issue right now. Neither the status page nor kb-team says so, and the errors could be their own login.',
+    items: [
+      { text: 'Is there a known Sidekick issue right now?', guess: 'No, nothing known', choices: ['No, nothing known', 'Yes, being fixed'] },
+      { text: 'What should Mei try first?', guess: 'Sign out of the Sidekick and in again', choices: ['Sign out of the Sidekick and in again', 'Clear the browser cache'] },
+    ],
+    ago: 0.04,
+  },
+  {
+    id: 'c8d9e0f1a2b3',
+    thread: 'Universal Editor shows a blank canvas for our press releases',
+    team: 'edge',
+    purpose: 'fact',
+    why: 'Lucius says /press has a component filter of its own since last week. kb-org does not say whether a folder\'s filter replaces the site\'s.',
+    items: [{ text: 'Does a folder\'s own component filter replace the site\'s?', guess: 'Yes, it replaces it', choices: ['Yes, it replaces it', 'No, they are merged'] }],
+    ago: 0.02,
+    answers: [{ pick: 'Yes, it replaces it', text: 'So it has to list the blocks of the site\'s too.' }],
+    decided: 0.01,
+  },
+];
+
+/**
  * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
  * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo in the color given).
  * Fastly has one, so its card in what to follow, a thread's tech menu and the overviews show it;

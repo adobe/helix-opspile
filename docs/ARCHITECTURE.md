@@ -1060,6 +1060,13 @@ with the red badge until they answer, counted on **Inbox** in the header with ev
 that waits for them ("What waits for you"). A personal listing has none of the admin team's kinds, and leaves what
 `request_threads` tracks of them alone. Its card answers instead of deciding: **Answer** (a choice for each
 guess, preset to it, and the person's own words), **Ask someone else** (whom) or **I don't know**.
+It says where the question comes from: the thread in the inbox, and beside it, for a thread on
+Slack, Teams or Discord, the thread there ("in Slack": the link the thread's own view opens it
+there with, `permalinkStatement` in `src/threads.js`; `originOf` in `src/requestthreads.js`), so
+that they can answer the customer there themselves. The question's header icon opens it there
+too, with the platform's badge, as a thread's does, and a bell's notification of it has a button
+that does (see "Notifications"). Only for whoever may see the thread (`maySee`, as its view); a
+thread of the customer portal has the inbox's link alone.
 The agent is told as an input of its own, trusted as the person's, with what it asked the answer for
 (write the runbook, update the draft, file the fact) and, when it asked while answering someone in the
 sidebar, to tell them with `sidebar_followup`. Nothing reaches the customer, and a question can be
@@ -2047,6 +2054,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   that mentions you notifies as a mention), and a **bell** on a view. The bell above the
   thread list turns notifications on for the view on screen with its filters (picked and
   excluded); a thread of that view that gets a message you have not read then notifies you.
+  One of an agent's question has a button, **Open in Slack** (Teams, Discord), that opens the
+  thread it comes from there (`origin`, src/pwa.js); browsers without buttons have the click.
   The inbox listens to the rooms of the teams its notifications need (all of yours, for
   mentions, your threads and Personal), checks a bell on the inbox on screen when it reloads,
   and fetches the first page of a belled view that is
