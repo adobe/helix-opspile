@@ -5671,6 +5671,26 @@ for a week after its window closes; the scorecard marks such a metric *final* on
 of its threads is old enough. A metric whose plan was saved before there were levels takes the
 catalog's; the levels came as new versions of the metrics, so the plans keep what they copied.
 
+**Extending for power** (`src/experimentpower.js`, the Power card of an experiment's page). An
+experiment's window is set from how uncertain its metrics are, never from what they show: running
+until the interval leaves out no change, looking every day, finds an effect where there is none far
+more often than the 5% the interval promises. A metric's interval so far is its log's standard
+error σ; its data grow with the days, so σ shrinks as one over the square root of them, and by the
+window's end it finds what σ·√(elapsed/length) finds (80% power, 95% both sided). The window that
+finds what the plan means to find (`mde`; a guardrail its margin) is elapsed·(σ/σ_d)² days long.
+The Power card has, per metric the plan names, what it finds by the end, what the plan means to
+find, and the window it needs: enough, a date, or more than four times the window (90 days at
+most), past which no extension is offered and the card says to aim for a larger effect or a
+metric that finds it. An outcome's data are its threads old enough (its horizon). Split by
+customer or channel, more days add less than that, as the units' own differences do not shrink;
+the card says so. For a running experiment's primary metric that needs more, **Extend** opens the
+plan with the end that reaches it and the reason (what it finds, what it means to, the days it
+needs, decided from the noise), as an amendment. The agents follow the window in
+`src/experiments.js`, so a registered extension is pending until the code has it: the card, the
+list's badges and the timeline (the extension dashed after the window) say so, with the line to
+change, and it is not counted as a deviation meanwhile. The list marks a running experiment whose
+primary metric is underpowered, with the date it needs.
+
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
 once cross: every unit of both is in one of the four cells of a 2×2. For every such pair, over the

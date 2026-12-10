@@ -538,12 +538,13 @@ function drawTimeline() {
     g.push(`<rect class="row" x="0" y="${y}" width="${width}" height="${rowH}"/>`);
     if (x.pre) g.push(`<rect class="pre" x="${X(x.pre.from)}" y="${y + 7}" width="${Math.max(1, X(x.pre.until) - X(x.pre.from))}" height="${rowH - 14}"><title>The ${esc(String(Math.round((Date.parse(x.pre.until) - Date.parse(x.pre.from)) / DAY_MS)))} days it is set against</title></rect>`);
     g.push(`<rect class="win ${cls}" x="${X(x.from)}" y="${y + 6}" width="${Math.max(2, X(x.until) - X(x.from))}" height="${rowH - 12}" rx="3"><title>${esc(x.title)}: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</title></rect>`);
+    if (x.extension) g.push(`<rect class="ext" x="${X(x.until)}" y="${y + 6}" width="${Math.max(1, X(x.extension) - X(x.until))}" height="${rowH - 12}" rx="3"><title>Extended to ${esc(md(lastDay(x.extension)))} in its plan, waiting for the code</title></rect>`);
     if (x.pinned && x.released && x.released > x.until) g.push(`<rect class="held" x="${X(x.until)}" y="${y + 6}" width="${Math.max(1, X(x.released) - X(x.until))}" height="${rowH - 12}"><title>Its threads kept their arm until ${esc(md(x.released))}</title></rect>`);
     for (const a of x.plan?.amendments || []) {
       const cx = X(a.at);
       g.push(`<path class="amend" d="M${cx} ${y + 3} l4 4 l-4 4 l-4 -4 z"><title>Amended ${esc(md(a.at))}: ${esc(a.why)}</title></path>`);
     }
-    if (x.plan?.deviations?.length) g.push(`<circle class="dev" cx="${label - 8}" cy="${y + rowH / 2}" r="3"><title>The code does otherwise than its plan</title></circle>`);
+    if (x.plan?.deviations?.some((v) => !(x.extension && v.field === 'until'))) g.push(`<circle class="dev" cx="${label - 8}" cy="${y + rowH / 2}" r="3"><title>The code does otherwise than its plan</title></circle>`);
     g.push(`<text class="name" x="6" y="${y + rowH / 2 + 4}">${esc(fit(x.title, label - 20))}</text>`);
     parts.push(`<g class="exp" data-go="${esc(x.id)}" tabindex="0" role="link" aria-label="${esc(x.title)}">${g.join('')}</g>`);
   });
@@ -570,7 +571,14 @@ function registration(x) {
   if (!p) return badge('Not registered', 'warn');
   const out = [p.late ? badge('Registered late', 'warn') : badge('Pre-registered', 'good')];
   if (p.amendments.length) out.push(badge(`${p.amendments.length} amendment${p.amendments.length > 1 ? 's' : ''}`));
-  if (p.deviations.length) out.push(badge(`Code differs: ${p.deviations.map((v) => v.field).join(', ')}`, 'bad'));
+  // An extension the plan registered and the code does not have yet is not a deviation of its own.
+  const differs = p.deviations.filter((v) => !(x.extension && v.field === 'until'));
+  if (x.extension) out.push(badge(`Extension to ${md(lastDay(x.extension))} pending`, 'warn'));
+  if (differs.length) out.push(badge(`Code differs: ${differs.map((v) => v.field).join(', ')}`, 'bad'));
+  const primary = x.scorecard?.find((m) => m.role === 'primary');
+  if (!x.extension && x.status === 'running' && primary?.power && !primary.power.enough) {
+    out.push(badge(primary.power.reachable ? `Underpowered: needs until ${md(lastDay(primary.power.until))}` : 'Underpowered: no extension reaches it', 'warn'));
+  }
   return out.join(' ');
 }
 
@@ -670,7 +678,7 @@ function eventsCard(d) {
 function listView(d) {
   return `${state.edit?.kind === 'plan' ? planForm(null) : ''}
     <div class="card"><h2>Timeline <span class="sub">each window, the days before it that it is set against outlined, the events that changed every arm dashed</span></h2><div class="timeline" id="timeline"></div>
-      <p class="hint legend"><span class="key s-running"></span>running <span class="key o-ship"></span>shipped <span class="key o-drop"></span>dropped <span class="key s-ended"></span>ended <span class="key s-planned"></span>planned <span class="key held"></span>threads held in their arm <span class="key pre"></span>the days before <span class="key amend"></span>amended</p></div>
+      <p class="hint legend"><span class="key s-running"></span>running <span class="key o-ship"></span>shipped <span class="key o-drop"></span>dropped <span class="key s-ended"></span>ended <span class="key s-planned"></span>planned <span class="key held"></span>threads held in their arm <span class="key ext"></span>extension pending <span class="key pre"></span>the days before <span class="key amend"></span>amended</p></div>
     ${runningCard(d)}
     ${overlapsCard(d)}
     ${endedCard(d)}
@@ -844,6 +852,50 @@ function totalsCard(x) {
   return `<details class="card experiment"><summary>The arms' totals, what the agents did, and the difference in differences</summary>${armsTables({ ...x.summary, default: x.baseline })}</details>`;
 }
 
+/** The change a metric finds, the way it is sought: "−18%" for a fall, "+18%" for a rise. */
+const findsText = (v, better) => (Number.isFinite(v) ? `${better === 'higher' ? '+' : '−'}${Math.round(v * 100)}%` : '–');
+
+/**
+ * Whether the window lets each metric find what the plan means to (src/experimentpower.js), from
+ * its noise, never from what it shows: what it finds by the window's end, what the plan means to
+ * find (a guardrail its margin), and the window it needs. For the primary metric of a running
+ * experiment that has too short a one, **Extend** opens the plan with the end that reaches it and
+ * its reason; an extension the plan has and the code does not yet says the line to change.
+ */
+function powerCard(x) {
+  const rows = x.scorecard.filter((m) => m.power);
+  if (!rows.length && !x.extension) return '';
+  const days = (n) => `${num(n)} day${n === 1 ? '' : 's'}`;
+  const length = Math.round((Date.parse(x.until) - Date.parse(x.from)) / DAY_MS);
+  const ended = x.status !== 'running' && x.status !== 'scheduled';
+  const body = rows.map((m) => {
+    const p = m.power;
+    let needs = `<span class="better">enough</span><div class="sub">${esc(days(p.needs))} of ${esc(days(length))}</div>`;
+    if (!p.enough) {
+      needs = p.reachable
+        ? `${esc(days(p.needs))}<div class="sub">to ${esc(md(lastDay(p.until)))}, ${p.factor.toFixed(1)}× the window</div>`
+        : `<span class="worse">more than ${num(Math.min(4 * length, 90))} days</span><div class="sub">${p.factor.toFixed(1)}× the window</div>`;
+    }
+    const action = m.role === 'primary' && !p.enough && p.reachable && x.status === 'running' && !x.extension
+      ? `<button type="button" class="link" data-extend>Extend to ${esc(md(lastDay(p.until)))}</button>` : '';
+    return `<tr><td>${esc(m.label)}<div class="badges">${badge({ primary: 'Primary', secondary: 'Secondary', guardrail: 'Guardrail' }[m.role])} ${levelBadge(m)}</div></td>
+      <td class="n">${findsText(p.finds, p.seeks)}</td><td class="n">${findsText(p.target, p.seeks)}<div class="sub">${m.role === 'guardrail' ? 'worse, its margin' : 'the plan\'s smallest effect'}</div></td>
+      <td class="n">${needs}</td><td>${action}</td></tr>`;
+  }).join('');
+  const units = rows.some((m) => m.power.units)
+    ? `<p class="hint warn">Split by ${esc(unitWords[x.unit][1])}: more days add less than these say, as the ${esc(unitWords[x.unit][1])}' own differences do not shrink. More ${esc(unitWords[x.unit][1])}, or a larger effect, help more.</p>` : '';
+  const primary = x.scorecard.find((m) => m.role === 'primary');
+  const tooFar = primary?.power && !primary.power.enough && !primary.power.reachable
+    ? '<p class="hint warn">No extension within four times the window (90 days at most) lets its primary metric find what the plan means to: aim for a larger effect, or judge by a metric that finds it (Metrics).</p>' : '';
+  const pending = x.extension
+    ? `<div class="pending"><b>Extension to ${esc(md(lastDay(x.extension)))} registered, waiting for the code.</b> The agents follow the window in <code>src/experiments.js</code>: set this experiment's <code>until: '${esc(x.extension.replace('.000Z', 'Z'))}'</code> there and deploy. Until then it ends ${esc(md(lastDay(x.until)))}.</div>` : '';
+  return `<div class="card"><h2>Power <span class="sub">${ended ? 'what its window let each metric find' : 'whether its window will let each metric find what the plan means to, by its end'}</span></h2>
+    ${pending}
+    ${rows.length ? `<div class="scroll"><table class="score"><thead><tr><th>Metric</th><th class="n" title="The smallest change it finds by the window's end, at 80% power and 95% both sided, from its noise so far">Finds by the end</th><th class="n">Means to find</th><th class="n" title="The window it needs to find that, at the rate its data come">Needs</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` : ''}
+    ${units}${tooFar}
+    <p class="hint">From each metric's noise so far, which shrinks with the square root of its days, never from what it shows: an extension decided this way keeps the 95% the interval promises, where running until the interval leaves out no change, looking every day, does not. An extension is an amendment of the plan, with its reason.</p></div>`;
+}
+
 function experimentView() {
   const x = byId(state.id);
   if (!x) return `<div class="empty">No experiment ${esc(state.id)}. <a href="${esc(hrefOf())}">All the experiments</a></div>`;
@@ -853,6 +905,7 @@ function experimentView() {
     <div class="card"><h2 class="split"><span>${esc(x.title)} ${statusBadge(x)}</span><span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))} (UTC), split by ${esc(many)}${x.pinned ? ', pinned' : ''}</span></h2><p>${arms}</p></div>
     ${state.edit?.kind === 'plan' ? planForm(x) : planCard(x)}
     ${scorecardCard(x)}
+    ${powerCard(x)}
     ${seriesCard(x)}
     ${crossCard(x)}
     ${preCard(x)}
@@ -1086,8 +1139,11 @@ function planForm(x) {
   const closed = x && now >= Date.parse(x.until);
   const arms = p.arms || x?.arms || [{ id: 'off', label: '' }, { id: 'on', label: '' }];
   const guards = [...(p.guardrails || []), { metric: '', margin: '' }, { metric: '', margin: '' }].slice(0, Math.max(2, (p.guardrails || []).length + 1));
+  // Extending for power: the plan's new end, which the code then follows (powerCard).
+  const extend = state.edit?.extend;
+  const ends = extend ? `<div class="row"><label class="fld"><span>Ends (UTC), the day after its last</span><input type="date" name="until" value="${esc(dateOf(extend.until))}" min="${esc(dateOf(x.until))}" required></label></div>` : '';
   const window = inCode
-    ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.</p>`
+    ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.${x.extension ? ` Its plan extends it to ${esc(md(lastDay(x.extension)))}.` : ''}</p>${ends}`
     : `<div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(x?.id || '')}" pattern="[a-z][a-z0-9-]{1,31}" required${x ? ' readonly' : ''}></label>
       <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${esc(dateOf(p.from))}" required></label>
       <label class="fld"><span>Until (UTC)</span><input type="date" name="until" value="${esc(dateOf(p.until))}" required></label>
@@ -1109,7 +1165,7 @@ function planForm(x) {
     <div class="row"><label class="fld grow"><span>Decision rule</span><textarea name="decision" rows="2" maxlength="1000">${esc(p.decision || '')}</textarea></label></div>
     ${closed ? `<div class="row"><label class="fld"><span>What came of it</span><select name="outcome">${opt('', '–', !p.outcome)}${Object.entries(OUTCOME).map(([k, v]) => opt(k, v, p.outcome === k)).join('')}</select></label>
       <label class="fld grow"><span>Conclusion</span><textarea name="conclusion" rows="2" maxlength="2000">${esc(p.conclusion || '')}</textarea></label></div>` : ''}
-    ${open ? '<div class="row"><label class="fld grow"><span>Why it is amended</span><textarea name="why" rows="2" maxlength="1000" required></textarea></label></div>' : ''}
+    ${open ? `<div class="row"><label class="fld grow"><span>Why it is amended</span><textarea name="why" rows="2" maxlength="1000" required>${esc(extend?.why || '')}</textarea></label></div>` : ''}
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
     <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>Save version ${num((x?.plan?.version || 0) + 1)}</button><button type="button" data-cancel>Cancel</button></div></form>`;
 }
@@ -1129,6 +1185,12 @@ function planOf(form, x) {
     outcome: f.get('outcome') || null,
     conclusion: f.get('conclusion') || '',
   };
+  if (x && x.status !== 'planned') {
+    // Only an end the form sets, or an extension pending: else the code's, as checkPlan fills it,
+    // so that a save brings a stale end back in line with the code rather than call it pending.
+    const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.extension;
+    if (until) plan.until = until;
+  }
   if (!x || x.status === 'planned') {
     const arms = [0, 1, 2, 3].filter((i) => f.get(`arm${i}`)).map((i) => ({ id: f.get(`arm${i}`), label: f.get(`label${i}`) }));
     Object.assign(plan, {
@@ -1235,6 +1297,25 @@ function wire() {
       state.formError = '';
       render();
       $('planForm')?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const ext = e.target.closest('[data-extend]');
+    if (ext) {
+      const x = byId(state.id);
+      const m = x?.scorecard.find((s) => s.role === 'primary');
+      if (x && m?.power) {
+        state.edit = {
+          kind: 'plan',
+          id: x.id,
+          extend: {
+            until: m.power.until,
+            why: `Extended for power: ${m.label}, its primary metric, would find ${findsText(m.power.finds, m.power.seeks)} by the window's end, and the plan means to find ${Math.round(m.power.target * 100)}%. At the rate its data come, that needs ${m.power.needs} days, to ${md(lastDay(m.power.until))} (UTC). Decided from the metric's noise, not from what it shows.`,
+          },
+        };
+        state.formError = '';
+        render();
+        $('planForm')?.scrollIntoView({ block: 'start' });
+      }
       return;
     }
     const add = e.target.closest('[data-add-metric]');

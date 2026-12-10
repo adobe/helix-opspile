@@ -187,3 +187,15 @@
 .spectrum .badge.lv-leading { background: var(--spectrum-seafoam-subtle-background-color-default); }
 .spectrum .badge.lv-guardrail { background: var(--spectrum-neutral-subtle-background-color-default); }
 .spectrum table.levels tr.stratum th { padding-top: var(--spectrum-spacing-300); color: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-100); }
+
+/* ---- extending for power: the extension on the timeline, and the note of what the code lacks */
+.spectrum .timeline .ext { fill: var(--spectrum-notice-subtle-background-color-default); stroke: var(--spectrum-notice-visual-color); stroke-width: var(--spectrum-border-width-100); stroke-dasharray: 4 3; }
+.spectrum .pending {
+  margin: 0 0 var(--spectrum-spacing-200);
+  padding: var(--spectrum-spacing-200) var(--spectrum-spacing-300);
+  background: var(--spectrum-notice-subtle-background-color-default);
+  border-radius: var(--spectrum-corner-radius-100);
+  line-height: var(--spectrum-line-height-200);
+}
+.spectrum .pending code { font-family: var(--spectrum-code-font-family-stack); font-size: var(--spectrum-font-size-75); }
+.spectrum .legend .key.ext { background: var(--spectrum-notice-subtle-background-color-default); border: var(--spectrum-border-width-100) dashed var(--spectrum-notice-visual-color); }
