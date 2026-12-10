@@ -17,6 +17,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/valida
 import { unseal } from '../post.js';
 import { globalConnection, globalServersFor } from './globals.js';
 import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
+import { REFERER, threadReferer } from './referer.js';
 
 /**
  * The MCP servers configured for a team or an org (`mcp_servers`, migration 0023), and the
@@ -27,50 +28,38 @@ import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
  * (src/mcpadmin.js).
  *
  * A call from a thread's agent tells a server of `mcp_servers` which thread it is for: the
- * runtime sets `Opspile-Thread: <thread key>` last, over the headers the team configured (a copy
- * of theirs is dropped), never from what the model gives, so a server can keep each thread to
- * its own data. Not to global servers, nor in the editor's check or from a knowledge-base agent,
- * which work for no thread.
+ * runtime sets `Referer: <the thread's address in the inbox>` (src/agent/referer.js) last, over
+ * the headers the team configured (a copy of theirs is dropped), never from what the model gives,
+ * so a server can keep each thread to its own data. Not to global servers, nor in the editor's
+ * check or from a knowledge-base agent, which work for no thread.
  *
  * No standing connection: the client's GET stream for server-sent notifications is answered
  * with 405 (no stream) right here, so a Durable Object with a client is not kept awake by it.
  */
 
 export const CLIENT_INFO = { name: 'opspile-agent', version: '1.0.0' };
-export const THREAD_HEADER = 'Opspile-Thread';
-const MAX_THREAD_KEY = 1024;
-// The fewest `:`-separated parts of a thread key, by its source (docs/ARCHITECTURE.md "thread
-// key"): inner parts may be empty or hold `:` themselves (a Teams channel id), the last never.
-const KEY_PARTS = new Map([['slack', 4], ['teams', 5], ['discord', 4], ['portal', 4],
-  ['request', 3]]);
 
 /**
- * Whether `key` is a thread key that can go in a request header as it is: printable ASCII, with
- * spaces only inside (a tech conflict's request, `request:tech:name:<name>`).
+ * `headers` (a server's own) with REFERER set to thread `thread`'s address (threadReferer), or
+ * without one for no thread: a configured one in any case is dropped, as fetch would join it to
+ * ours. Throws when the thread cannot be named (no PUBLIC_ORIGIN, or a key that is not one), so
+ * the call fails rather than go without it.
  */
-export function threadKeyOk(key) {
-  const s = typeof key === 'string' ? key : '';
-  const parts = s.split(':');
-  return s.length <= MAX_THREAD_KEY && /^[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?$/.test(s)
-    && parts.length >= (KEY_PARTS.get(parts[0]) || Infinity) && parts[parts.length - 1] !== '';
-}
-
-/**
- * `headers` (a server's own) with THREAD_HEADER set to `thread`, or without it for no thread:
- * a configured one in any case is dropped, as fetch would join it to ours. Throws for a thread
- * key that is not one, so the call fails rather than go without it.
- */
-export function withThread(headers, thread, server) {
+export function withThread(env, headers, thread, server) {
   const own = Object.fromEntries(Object.entries(headers || {})
-    .filter(([name]) => name.toLowerCase() !== THREAD_HEADER.toLowerCase()));
+    .filter(([name]) => name.toLowerCase() !== REFERER.toLowerCase()));
   if (!thread) {
     return own;
   }
-  if (!threadKeyOk(thread)) {
-    throw new Error(`not calling ${server || 'the MCP server'}: this thread's key cannot be sent`);
+  let referer;
+  try {
+    referer = threadReferer(env, thread);
+  } catch (e) {
+    throw new Error(`not calling ${server || 'the MCP server'}: ${e.message}`);
   }
-  return { ...own, [THREAD_HEADER]: thread };
+  return { ...own, [REFERER]: referer };
 }
+
 export const MAX_TOOLS = 200;
 const CONNECT_TIMEOUT_MS = 15_000;
 // How long a tool call may go without a word from its server (a progress notification is one),
@@ -111,7 +100,7 @@ export async function serversFor(env, {
  * own switch, else the server's) and not granted to the agent's thread (`thread`), or, with
  * `anywhere` (the editor's check), in every channel. Throws for an OAuth server nobody
  * connected, or whose grant stopped working. With `thread`, and not `anywhere`, its headers end
- * with THREAD_HEADER (withThread).
+ * with REFERER, the thread's address (withThread).
  */
 export async function serverWithHeaders(env, id, {
   fetch: fetchFn, channelId, thread, anywhere = false,
@@ -137,12 +126,12 @@ export async function serverWithHeaders(env, id, {
     }
     return {
       ...row,
-      headers: withThread({}, from, row.name),
+      headers: withThread(env, {}, from, row.name),
       authProvider: oauthAuthProvider(env, row.id, fetchFn ? { fetch: fetchFn } : {}),
     };
   }
   const own = row.headers ? JSON.parse(await unseal(env, row.headers)) : {};
-  return { ...row, headers: withThread(own, from, row.name) };
+  return { ...row, headers: withThread(env, own, from, row.name) };
 }
 
 /** The tool names a server's `allow` lets agents call; null for all of them. */

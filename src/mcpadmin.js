@@ -14,7 +14,8 @@ import {
   GLOBAL_SERVERS, globalConnection, globalServer, instancesOf, isGlobalServer, setGlobalSwitch,
   storedTools, storeTools, usableTools,
 } from './agent/globals.js';
-import { probe, serverWithHeaders, THREAD_HEADER } from './agent/mcpclient.js';
+import { probe, serverWithHeaders } from './agent/mcpclient.js';
+import { REFERER } from './agent/referer.js';
 import {
   beginConnect, disconnectGrant, finishConnect, fluffyView, grantForState,
 } from './agent/fluffyjaws.js';
@@ -79,8 +80,9 @@ import { isAdmin, managesTeam } from './roles.js';
 
 const NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const HEADER = /^[A-Za-z0-9-]{1,64}$/;
+// The thread an agent calls for is named in the Referer, by opspile (src/agent/referer.js).
 const RESERVED = new Set(['host', 'content-length', 'content-type', 'accept', 'mcp-session-id',
-  'mcp-protocol-version', 'connection', 'cookie', THREAD_HEADER.toLowerCase()]);
+  'mcp-protocol-version', 'connection', 'cookie', REFERER.toLowerCase()]);
 const MAX_HEADERS = 10;
 const MAX_VALUE = 4096;
 const MAX_TEXT = 500;

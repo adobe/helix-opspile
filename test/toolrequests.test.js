@@ -69,6 +69,8 @@ function env() {
   const notified = [];
   return {
     DB,
+    // An agent's thread is named to its team's servers by its address there (src/agent/referer.js).
+    PUBLIC_ORIGIN: 'https://opspile.example',
     notified,
     ROOMS: {
       idFromName: (n) => n,

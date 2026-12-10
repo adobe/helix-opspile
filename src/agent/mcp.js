@@ -359,8 +359,8 @@ export class AgentMcp {
    * (a GitHub installation token) is replaced by a fresh one first. A global server's slow tool
    * (`slow` in src/agent/globals.js) may go MAX_CALL_MS without a word, any other CALL_TIMEOUT_MS
    * (src/agent/mcpclient.js). A client is only used for the thread it was opened for: its
-   * headers name that thread (THREAD_HEADER), so another one (the thread moved into another
-   * group) gets a client of its own.
+   * headers name that thread (its Referer, src/agent/referer.js), so another one (the thread
+   * moved into another group) gets a client of its own.
    */
   async call(server, name, args, signal) {
     const { channelId, key } = await this.where();

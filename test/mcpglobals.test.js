@@ -395,7 +395,7 @@ describe('global MCP servers in thread agents', () => {
     assert.equal(res.content[0].text, 'site/README.md: hello');
     assert.ok(GITHUB.mcpHeaders.every((h) => h['x-mcp-readonly'] === 'true' && h['x-mcp-lockdown'] === 'true'));
     // The thread is for the servers a team configured, not for global ones.
-    assert.ok(GITHUB.mcpHeaders.every((h) => !('opspile-thread' in h)));
+    assert.ok(GITHUB.mcpHeaders.every((h) => !('referer' in h)));
 
     // Near its expiry, the client is replaced, with a token minted anew.
     const [pending] = mcp.clients.values();
