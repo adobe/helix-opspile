@@ -444,7 +444,7 @@ describe('inbox page', () => {
     assert.equal(`${location.pathname}${location.search}`, '/inbox/@helix?f.type=conversation&f.platform=Slack&f.customer=acme');
   });
 
-  it('keeps the view switch, with the For you menu, over search results, which it filters too', () => {
+  it('keeps the view switch over search results, which it filters too', () => {
     const rows = html.slice(html.indexOf('function searchRows(box) {'));
     assert.match(rows.slice(0, rows.indexOf('\n}')), /<span class="lead">\$\{filt\}<span class="found".*<span class="sort">\$\{viewSwitch\(\)\}<\/span>/);
   });
@@ -1830,7 +1830,7 @@ describe('inbox page', () => {
     assert.equal(rowLabel({ label: { open: 'Unresolved' } }, 'open'), 'Unresolved');
     assert.equal(rowLabel({}, 'Slack'), 'Slack');
     const rows = html.slice(html.indexOf('function facetRows'), html.indexOf('const mentionBadge'));
-    assert.match(rows, /title="\$\{esc\(\(f\.hint && f\.hint\[v\]\) \|\| label\)\}/);
+    assert.match(rows, /title="\$\{esc\(\(f\.hintOf && f\.hintOf\(v\)\) \|\| \(f\.hint && f\.hint\[v\]\) \|\| label\)\}/);
   });
 
   it('counts what is unread still on the filter cards in unread only, the rows staying put', () => {
@@ -2438,12 +2438,11 @@ describe('inbox page', () => {
     });
   });
 
-  it('closes the Personal dropdown on every way the view or toolbar can change', () => {
-    assert.match(html, /async function switchView\([^)]*\) \{\s+closeShowMenu\(\);/);
-    assert.equal(html.match(/closeShowMenu\(\); head\.innerHTML = /g).length, 2);
-    assert.match(html, /e\.key === 'Tab'\) closeShowMenu\(true\)/);
+  it('picks what Personal shows in its Show card, not in a menu on the view switch', () => {
+    assert.doesNotMatch(html, /closeShowMenu|openShowMenu|aria-haspopup="menu" aria-expanded="false" aria-label="Personal/);
     assert.match(html, /run\(\(\) => pickView\(view\)\)/);
-    assert.doesNotMatch(html, /run\(\(\) => view\.click\(\)\)/);
-    assert.match(html, /function closeShowMenu[^]*?removeEventListener\('pointerdown'[^]*?if \(!el \|\| el\.hidden\) return/);
+    assert.match(html, /const show = e\.target\.closest\('\[data-show\]'\);\s+if \(show\) \{ pickShow\(show\.dataset\.show\); return; \}/);
+    // A click on the view on screen sorts it afresh, Personal too.
+    assert.match(html, /if \(view\) \{ pickView\(view\); return; \}/);
   });
 });

@@ -199,18 +199,64 @@ channel of their team back to the admin team (`POST /api/admin/release`) or take
 team's inbox where it is shared by hand, and asks for one of another team's (a request with `move`).
 
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
-(technologies), topics (areas) and customers, for everyone signed in. Without a query, first what they
-replied in (`why: 'replied'`: the tech, areas and customers of the entries they posted in over the
-last 180 days, counted human posts, not deleted, accepted drafts too; `replied` is the number of
-distinct entries, by `messages_person_at`; a customer only from a channel of their personal view),
-then what the channels of their personal view were about in the same time (`why: 'channels'`:
-`thread_tech`, `thread_areas` and the customers of those channels' conversations), then the products and topics of the most
-conversations of every team in the last 30 days, with the 30 days before to say what is rising,
-less what they follow already; customers only from their own channels. With `q`, every product,
-topic and customer whose name has its words. Names and counts only, never a thread; the trending
-counts are the same for everyone, and an isolate keeps them an hour. The inbox shows them in place of
-an empty personal view (where someone on no team starts), and in a dialog from the Following
-section of the menu on every page (`ui/followsuggest.js`), each with its Follow button.
+(technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow
+model** (`src/followmodel.js`): the odds that they work on it next month (reply in a conversation
+that shows it). Its signals are of the last 180 days (`src/followsignals.js`), each a number for
+each product, topic and customer:
+
+- `replied`: the entries they replied in (counted human posts, not deleted, accepted drafts too;
+  distinct entries, by `messages_person_at`);
+- `channels` (`mine` in the answer): the conversations of the channels they posted in;
+- `meaning`: like their work, of threads they were not in. The mean of the `CONTENT` vectors of
+  their latest 24 messages is the query; the 50 closest thread vectors (of threads begun before
+  the window ends, the person's own left out) each count for how much closer than the weakest
+  that still counts they are (0.5, or 0.15 under the closest), and a tag's share of that is its
+  number (0 to 1). Two Vectorize calls; without the index, or when it fails, nothing (a signal
+  less, never an answer);
+- `peers`: what the colleagues they post with most (ten Adobe people, by the threads they both
+  posted in) follow themselves, each colleague weighted by those threads (0 to 1);
+- `team`: one of their teams follows it (`team_follows`, `team_follows_by`, a follow rule of
+  field `org`);
+- `trend`: every team's conversations about it in the last 30 days (the 30 before say what is
+  rising);
+- and whether it is a topic or a customer.
+
+The model is a logistic regression with a ridge over those (log counts, shares, ones), fit once a
+day by the cron (`src/followmodels.js`, `follow_models`, migration 0141) on the Adobe people who
+replied at least five times in the 180 days before a cut 30 days ago and once since (the 60 who
+replied most): every product, topic and customer a signal of theirs named before the cut, and the
+eight products and topics most talked about then, is an example, a yes when they replied in it
+after the cut. One in five people (by id, the same every day) is held out to test a fit
+(`tested.auc`, and the prior's on the same people); then it is fit on everyone. Fewer than 20
+yeses or noes keep no model (a row of `null`), and until there is one, and whenever D1 cannot say,
+the model by hand stands in (`PRIOR`: where you replied, then what is like your work and your
+colleagues' follows, then your channels and your team's, then trending), so the order before the
+first fit is the one the suggestions had. An isolate keeps the newest model an hour, and a
+person's signals ten minutes. Weights, means and spreads only are kept, nothing of anyone.
+
+Each suggestion says which signal the model owes it most to (`why`: `replied`, `channels`,
+`similar`, `peers`, `team` or `trending`; the inbox says "You replied in 3 threads", "Like what you
+work on", "Your colleagues follow it" …) and its odds (`score`). Without a query, the six products,
+six topics and five customers with the best odds, less what they follow already, on a signal of
+theirs or trending (two threads or more); two of each kind's places are kept for what is new to them
+(a signal, but none of their replies or channels), when there is any, so that someone who replied in
+many things also sees what lies beyond them. With `q`, every product, topic and customer whose name
+has its words, in the same order.
+
+Who sees what: a customer is suggested only from the viewer's own channels (`replied` and
+`channels` narrowed to `inPersonalView`), and from every signal for an internal viewer
+(`isInternal`, who sees every thread). A product or a topic names the customers at work in it lately
+(`customers`: in the last 30 days, the three busiest, customers only, not Adobe's own nor public
+channels; `customerCount` all of them), for an internal viewer any, as the Topics page does, and
+for anyone else only those in their personal view (the others are counted). Each has who else
+follows it (`followers`: the four latest of the people who may still sign in, with their name and
+picture, for an internal viewer only; `followerCount` for everyone), and the names of the teams
+that follow it. Never a thread, a channel or a message.
+
+The inbox shows them in place of an empty personal view (where someone on no team starts), in a
+dialog from the Following section of the menu on every page and from the Following card of the
+personal view (`ui/followsuggest.js`): a card each, with its icon, its Follow button, why as a chip,
+the customers' logos and the followers' faces (their names in the tooltips).
 
 An org is a slug. What it is called, its icon (a domain, whose favicon is shown, or an image
 URL) and whether it is a customer, a partner, a vendor, Adobe's own (`internal`) or public
@@ -1885,10 +1931,11 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
-  Besides its cards it has one choice, **For you**, **All recent** or **Needs a hand**, in a
-  dropdown on the Personal segment of the view switch (a click on it while the personal view is on
-  opens it; `mentions=1` in the URL is For you, `hand=1` Needs a hand, ⌘⇧M switches For you and
-  All recent). Needs a hand is the last paragraph below, under "Needs a hand". All recent is the list above. For you keeps
+  Its first card, **Show**, is one choice, **For you**, **Needs a hand** or **All recent**, a row
+  each (`showsCard` in ui/inbox.js; `mentions=1` in the URL is For you, `hand=1` Needs a hand,
+  ⌘⇧M switches For you and All recent). In the expert view each row counts what it would keep with the
+  other filters, Needs a hand once its list was loaded. Needs a hand is the last paragraph below,
+  under "Needs a hand". All recent is the list above. For you keeps
   what is for you: the threads that mention you, read or not (`mentioned`, all the thread's
   mentions, has you), and every thread the red badge counts (the replies for you in threads you
   are in, a question an agent asked you); with unread only, the unread ones. So the red badges
@@ -1896,7 +1943,20 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   is on. The pick last made (`you`, `recent` or `hand`) is kept in the browser
   (`opspile.personalshow`) and opens the next visit; without one it is All recent. An address with filters says which. Team views do not
   have it:
-  their Involves card has Me (you posted or were mentioned). Its live updates come from the rooms of your teams and of the teams those channels are
+  their Involves card has Me (you posted or were mentioned).
+  Its second card, **Following**, is what you follow yourself (ui/follow.js's state: products,
+  topics, customers, people and threads), a row each, with or without threads: a thread has the
+  follows it matches (a product it shows, a topic Clef put it in, its customer, someone who posted
+  in it, the thread itself; `followKeys`), and a click keeps the threads of the follows picked
+  (`f.follow=tech:da|org:acme`), ≠ leaves one out, as on every card. A thread that came in another
+  way (your channels, a mention) matches none. Its title has **Find more**, or, while the
+  suggestions of what to follow (below, "What to follow, suggested") have some on a signal of
+  yours that no list of them has shown you yet, an accent dot and how many are new (`suggestMark`;
+  shown ones are kept in the browser, `opspile.followseen`): a click opens them in a dialog. The
+  inbox asks for them when the personal view shows, again after a follow changes and every half
+  hour, never while viewing as someone; a failed ask leaves the last answer, or no mark. Team views
+  do not have this card: a team's follows are its page's.
+  Its live updates come from the rooms of your teams and of the teams those channels are
   filed under; in the rooms of other teams, only about those channels (scoped sockets,
   `src/room.js`). Someone on no team (no-team mode, `SIGNIN_DOMAINS`) has only this view.
   A **team's** view

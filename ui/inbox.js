@@ -1581,6 +1581,59 @@ const techOf = (t) => t.tech || [];
 const topicsOf = (t) => t.label?.topics || [];
 const colorOf = (map) => (v) => map[v] || 'c-none';
 
+/*
+ * Following, the personal view's card of what you follow (ui/follow.js `Follow.state()`): each
+ * product, topic, customer, person and thread you follow is a value (`<kind>:<id>`), and a thread
+ * has the values of what it matches: a product it shows, a topic Clef put it in, its customer,
+ * someone who posted in it, or the thread itself. A thread that came into Personal another way
+ * (your channels, a mention) has none. Every follow is a row, with no thread too.
+ */
+const FOLLOW_KINDS = ['tech', 'area', 'org', 'person', 'account', 'thread'];
+function myFollows() {
+  const me = Follow.state()?.me;
+  return me ? FOLLOW_KINDS.flatMap((k) => (me[k] || []).map((id) => `${k}:${id}`)) : [];
+}
+function followKeys(t) {
+  const me = Follow.state()?.me;
+  if (!me) return [];
+  const has = (k) => new Set((me[k] || []).map(String));
+  const out = [];
+  const tech = has('tech');
+  for (const x of techOf(t)) if (tech.has(String(x))) out.push(`tech:${x}`);
+  const area = has('area');
+  for (const x of topicsOf(t)) if (area.has(String(x))) out.push(`area:${x}`);
+  if (t.org && has('org').has(String(t.org))) out.push(`org:${t.org}`);
+  const person = has('person');
+  for (const p of new Set(t.posters || [])) if (person.has(String(p))) out.push(`person:${p}`);
+  const account = has('account');
+  for (const p of t.participants || []) if (p.key && account.has(p.key)) out.push(`account:${p.key}`);
+  const thread = has('thread');
+  for (const k of [t.thread, ...(t.members || []).map((m) => m.thread)]) if (thread.has(k)) { out.push(`thread:${t.thread}`); break; }
+  return [...new Set(out)];
+}
+const followSplit = (v) => { const i = String(v).indexOf(':'); return [v.slice(0, i), v.slice(i + 1)]; };
+function followLabel(v) {
+  const [kind, id] = followSplit(v);
+  if (kind === 'thread') return state.data?.threads.find((t) => t.thread === id)?.title || Follow.name(kind, id) || 'A thread';
+  return Follow.name(kind, id) || id;
+}
+const FOLLOW_NOUN = {
+  tech: 'Product', area: 'Topic', org: 'Customer', person: 'Person', account: 'Person', thread: 'Thread',
+};
+function followFace(v) {
+  const [kind, id] = followSplit(v);
+  if (kind === 'org') {
+    const t = (state.data?.threads || []).find((x) => x.org === id && orgIcon(x));
+    const fb = tile(followLabel(v));
+    return t ? favImg(orgIcon(t), { cls: 'ico', fallback: fb }) : fb;
+  }
+  if (kind === 'person' || kind === 'account') return avatar(followLabel(v), null, 'ico round').replace(/ title="[^"]*"/, ' aria-hidden="true"');
+  return tile(followLabel(v));
+}
+function followColor(v) {
+  return { tech: 'c-blue', area: 'c-green', org: 'c-customer', thread: 'c-none' }[followSplit(v)[0]] || 'c-team';
+}
+
 // The cards in this order. A facet with `into` is shown in that facet's card, below its own
 // rows, and still filters on its own (both must match).
 const customerName = (v) => { const t = [...listed(), ...(state.data?.threads || [])].find((x) => x.org === v); return t ? orgName(t) : v; };
@@ -1616,29 +1669,35 @@ const FACETS = [
   { id: 'platform', title: 'Platform', value: platform, order: ['Slack', 'Teams', 'Discord', 'Portal'],
     icon: (v) => PLATFORM_SITE[v],
     color: colorOf({ Slack: 'c-slack', Teams: 'c-msteams', Discord: 'c-discord', Portal: 'c-portal' }) },
+  // The personal view's only (`personal`): what you follow, yourself.
+  { id: 'follow', title: 'Following', value: followKeys, multi: true, personal: true, labelFn: followLabel,
+    limit: 12, order: myFollows, face: followFace, color: followColor,
+    hintOf: (v) => `${FOLLOW_NOUN[followSplit(v)[0]] || 'Following'}: ${followLabel(v)}` },
 ];
 // The views: the inbox of one of the viewer's teams (`state.team`), or the personal view
 // (`state.sort` is 'personal'), the threads of the channels they posted or were mentioned in,
-// whichever team they are filed under. The personal view (latest activity first) keeps the customer and platform
-// cards only, and picks one customer at a time; it shows conversations, not alerts. A team's
-// view has every card. Each view has filters of its own ("filters per view", below), and those
+// whichever team they are filed under. The personal view (latest activity first) has its Show
+// and Following cards (showsCard, simpleFollows), then the customer and platform cards only, and
+// picks one customer at a time; it shows conversations, not alerts. A team's view has every card
+// but Following (yours, not the team's). Each view has filters of its own ("filters per view", below), and those
 // on the cards a view does not show (the expert view's, in the simple one) do not apply in it.
-const PERSONAL_FACETS = FACETS.filter((f) => f.id === 'customer' || f.id === 'platform');
+const PERSONAL_FACETS = ['follow', 'customer', 'platform'].map((id) => FACETS.find((f) => f.id === id)).filter(Boolean);
+const TEAM_FACETS = FACETS.filter((f) => !f.personal);
 const personal = () => state.sort === 'personal';
 /*
  * The personal view is simple unless you turn the expert view on (the user menu, the `expert`
  * setting): the expert view is the personal view as it was, with every card and each thread's
- * status, people and reactions. The simple one filters by customer only (SIMPLE_FACETS), and
- * `main.simple` is set while it is on screen (see syncRail).
+ * status, people and reactions. The simple one filters by what it shows, what you follow and
+ * customer only (SIMPLE_FACETS), and `main.simple` is set while it is on screen (see syncRail).
  */
 const expertOn = () => state.settings?.expert === true;
 const simple = () => personal() && !expertOn();
-const SIMPLE_FACETS = FACETS.filter((f) => f.id === 'customer');
+const SIMPLE_FACETS = FACETS.filter((f) => f.id === 'customer' || f.id === 'follow');
 /** Which inbox is on screen (or `data` is of): a team's slug, or `~personal`. */
 const scopeKey = () => (personal() ? '~personal' : state.team);
 const scopeOf = (data) => (data.personal ? '~personal' : data.team);
 const viewFacets = () => {
-  if (!personal()) return FACETS;
+  if (!personal()) return TEAM_FACETS;
   return simple() ? SIMPLE_FACETS : PERSONAL_FACETS;
 };
 const single = (id) => personal() && id === 'customer';
@@ -1681,10 +1740,11 @@ function valuesOf(f, t) {
 }
 // Unread only keeps every thread the list has shown since it was opened (see syncList), so a
 // row does not vanish when you, or you elsewhere, read it.
+// `except` leaves one filter out: a facet's id, or `show` (the Show card counts what it would keep).
 const passes = (t, except) => (!state.unread || keptUnread(t))
   && (!personal() || t.kind !== 'alert')
-  && (!mentionsOn() || forYou(t))
-  && (!handOn() || handKeeps(t))
+  && (except === 'show' || !mentionsOn() || forYou(t))
+  && (except === 'show' || !handOn() || handKeeps(t))
   && viewFacets().every((f) => f.id === except || facetPasses(f, t));
 /**
  * Whether `t` passes facet `f`, as in klickhaus: one of its values is picked (when any are),
@@ -1797,7 +1857,7 @@ function facetRows(f) {
     group = g;
     const out = off.has(v);
     const label = rowLabel(f, v);
-    return `${head}<div class="fr ${on.has(v) ? 'on' : ''}${out ? 'off' : ''}" data-f="${f.id}" data-v="${esc(v)}" title="${esc((f.hint && f.hint[v]) || label)}${out ? ' (excluded)' : ''}">
+    return `${head}<div class="fr ${on.has(v) ? 'on' : ''}${out ? 'off' : ''}" data-f="${f.id}" data-v="${esc(v)}" title="${esc((f.hintOf && f.hintOf(v)) || (f.hint && f.hint[v]) || label)}${out ? ' (excluded)' : ''}">
       <span class="ind ${v === '(none)' ? 'c-none' : color}"></span>
       ${f.id === 'customer' ? withOrg(ic ? favImg(ic, { cls: 'ico', fallback: withOrg(tile(customerName(v)), v) }) : face, v) || '<span></span>' : (ic ? favImg(ic, { cls: 'ico', fallback: '<span></span>' }) : (face || (em ? `<span class="ico wf wf-${em}" aria-hidden="true"></span>` : '<span></span>')))}
       <span class="lw"><span class="lab${v === '(none)' ? ' dim' : ''}${unread.has(v) ? ' new' : ''}"${unread.has(v) ? ' aria-description="unread threads"' : ''}>${esc(label)}</span>${mentionBadge(mentions.get(v))}</span>
@@ -2044,12 +2104,104 @@ function simpleCustomers() {
     <div class="fr all${on.size ? '' : ' on'}" data-clear="1"><span class="logo"></span><span class="lab">All customers</span>${youBadge(you)}</div>${rows}</div>`;
 }
 
+// ---------------------------------------------------------------- Show and Following
+/*
+ * The personal view's own cards, above its customers (and, in the expert view, above its other
+ * cards): Show, which of its picks is on (whichShow: For you, Needs a hand or All recent; one at a
+ * time, kept for the next visit, pickShow), and Following, what you follow (the `follow` facet),
+ * whose title has the mark of new suggestions of what to follow (suggestMark).
+ */
+const SHOWS = [
+  ['you', 'For you', 'Mentions of you, replies in your threads, and questions for you', 'user'],
+  ['hand', 'Needs a hand', 'No Adobe answer yet, in what you follow', 'hand'],
+  ['recent', 'All recent', 'Every thread of your personal view, latest activity first', 'clock'],
+];
+function showsCard() {
+  const pool = listed().filter((t) => passes(t, 'show'));
+  const known = hand.keys.size > 0;
+  const of = {
+    you: pool.filter(forYou), hand: known ? pool.filter(handKeeps) : [], recent: pool,
+  };
+  const n = { you: of.you.length, hand: known ? of.hand.length : null, recent: of.recent.length };
+  // The red badge: what waits for you, whatever the filters (as the customers' add up to it).
+  const waits = badgePool().reduce((k, t) => k + viewCount(t), 0);
+  const max = Math.max(1, n.recent);
+  const rows = SHOWS.map(([id, name, say, icon]) => {
+    const on = whichShow() === id;
+    const bold = of[id].some((t) => t.unread) ? ' new' : '';
+    const badge = id === 'you' ? youBadge(waits) : '';
+    const head = `<div class="fr${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-show="${id}" title="${esc(say)}">`;
+    if (simple()) return `${head}<span class="logo sh"><span class="wf wf-${icon}" aria-hidden="true"></span></span><span class="lab${bold}">${esc(name)}</span>${badge}</div>`;
+    const count = n[id] === null ? '' : String(n[id]);
+    const meter = n[id] === null ? '<span></span>' : `<span class="bar c-accent" style="width:${Math.max(2, Math.round((n[id] / max) * 100))}%"></span>`;
+    return `${head}<span class="ind c-accent"></span><span class="ico wf wf-${icon}" aria-hidden="true"></span><span class="lw"><span class="lab${bold}">${esc(name)}</span>${badge}</span><span class="n">${count}</span>${meter}</div>`;
+  });
+  return `<div class="card show${simple() ? ' simple' : ''}" data-f="show" role="radiogroup" aria-label="Personal shows"><h3>Show</h3>${rows.join('')}</div>`;
+}
+/** Find something to follow, as a row: where you follow nothing yet. */
+const findRow = () => (Follow.ready() ? '<div class="fr all" data-fsugg><span class="logo"></span><span class="lab dim">Follow products, topics and customers</span></div>' : '');
+/**
+ * The simple view's Following: each follow by its picture and name, bold with unread threads,
+ * with the red badge of what waits for you there; a click filters by it (several at once), ≠
+ * leaves it out. The first FOLLOWS_SHOWN, then the rest behind "N more".
+ */
+const FOLLOWS_SHOWN = 8;
+function simpleFollows() {
+  const all = listed().filter((t) => passes(t, 'follow'));
+  const on = state.sel.follow || new Set();
+  const off = state.not.follow || new Set();
+  const by = new Map(myFollows().map((v) => [v, { unread: false, you: 0 }]));
+  for (const v of [...on, ...off]) if (!by.has(v)) by.set(v, { unread: false, you: 0 });
+  for (const t of all) for (const v of followKeys(t)) { const c = by.get(v); if (c) c.unread ||= Boolean(t.unread); }
+  for (const t of badgePool()) for (const v of followKeys(t)) { const c = by.get(v); if (c) c.you += viewCount(t); }
+  const order = [...by].map(([v, c]) => [v, { ...c, name: followLabel(v) }])
+    .sort(([a, x], [b, y]) => FOLLOW_KINDS.indexOf(followSplit(a)[0]) - FOLLOW_KINDS.indexOf(followSplit(b)[0]) || byName.compare(x.name, y.name));
+  const open = state.followsOpen || order.length <= FOLLOWS_SHOWN + 1;
+  const rows = order.filter(([v], i) => open || i < FOLLOWS_SHOWN || on.has(v) || off.has(v)).map(([v, c]) => {
+    const out = off.has(v);
+    return `<div class="fr${on.has(v) ? ' on' : ''}${out ? ' off' : ''}" data-f="follow" data-v="${esc(v)}" title="${esc(`${FOLLOW_NOUN[followSplit(v)[0]]}: ${c.name}${out ? ' (excluded)' : ''}`)}">
+      <span class="logo">${followFace(v)}</span><span class="lab${c.unread ? ' new' : ''}">${esc(c.name)}</span>${notButton(out)}${out ? '' : youBadge(c.you)}</div>`;
+  });
+  const more = open ? '' : `<div class="fr all" data-follows-more><span class="logo"></span><span class="lab dim">${order.length - FOLLOWS_SHOWN} more</span></div>`;
+  const clear = on.size || off.size ? '<span class="clear" data-clear="1">Clear</span>' : '';
+  return `<div class="card simple follows${clear ? ' active' : ''}" data-f="follow"><h3>Following${clear}${suggestMark()}</h3>${rows.join('') || findRow()}${more}</div>`;
+}
+
+/*
+ * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js): asked once the
+ * personal view is on screen, again after a follow changes and every SUGGEST_EVERY; never while
+ * viewing as someone (the suggestions are the viewer's). The mark on Following counts those on a
+ * signal of yours that no suggestions list has shown you yet (FollowSuggest.unseen); a failed
+ * ask keeps the last answer, or none: no mark, never a wrong one.
+ */
+const SUGGEST_EVERY = 30 * 60 * 1000;
+const suggested = { data: null, at: 0, busy: false, as: null };
+async function loadSuggested(force = false) {
+  if (state.as || !personal() || suggested.busy || !Follow.ready()) return;
+  if (!force && suggested.at && Date.now() - suggested.at < SUGGEST_EVERY) return;
+  suggested.busy = true;
+  try {
+    const data = await get('/api/follows/suggest');
+    suggested.data = data;
+    suggested.at = Date.now();
+  } catch { /* the last answer stays */ } finally { suggested.busy = false; }
+  if (personal()) renderFilters();
+}
+/** The mark of new suggestions on Following's title, a button that opens them (Follow.suggest). */
+function suggestMark() {
+  if (state.as || !Follow.ready()) return '';
+  const n = FollowSuggest.unseen(suggested.data).length;
+  const say = n ? `${n} new ${n === 1 ? 'suggestion' : 'suggestions'} of what to follow, picked for you` : 'Find something to follow';
+  return `<button type="button" class="fsugg${n ? ' new' : ''}" data-fsugg title="${esc(say)}" aria-label="${esc(say)}">${n ? `<span class="dot" aria-hidden="true"></span>${n} new` : 'Find more'}</button>`;
+}
+
 function renderFilters() { inPass(filterCards); keepFiltersAt(); }
 function filterCards() {
   syncList();
   offViewSoon();
+  if (personal()) loadSuggested();
   if (simple()) {
-    const html = simpleCustomers();
+    const html = `${showsCard()}${simpleFollows()}${simpleCustomers()}`;
     const box = $('facets');
     if (box.__html !== html) { setHtml(box, html); box.__html = html; }
     return;
@@ -2060,9 +2212,11 @@ function filterCards() {
   const cards = viewFacets().filter((f) => !f.into).map((f) => {
     const parts = cardFacets(f.id);
     const on = parts.some((x) => filterCount(x.id));
-    return `<div class="card${on ? ' active' : ''}" data-f="${f.id}"><h3>${esc(f.title)}${on ? '<span class="clear" data-clear="1">Clear</span>' : ''}</h3>
-      ${parts.map((x) => `${x === f ? '' : `<div class="fg">${esc(x.title)}</div>`}${facetRows(x)}`).join('')}</div>`;
+    const rows = f.id === 'follow' && !myFollows().length && !on ? findRow() : null;
+    return `<div class="card${on ? ' active' : ''}" data-f="${f.id}"><h3>${esc(f.title)}${on ? '<span class="clear" data-clear="1">Clear</span>' : ''}${f.id === 'follow' ? suggestMark() : ''}</h3>
+      ${rows ?? parts.map((x) => `${x === f ? '' : `<div class="fg">${esc(x.title)}</div>`}${facetRows(x)}`).join('')}</div>`;
   });
+  if (personal()) cards.unshift(showsCard());
   // Only the cards whose counts or selection changed are rebuilt. They are in `#facets`, which
   // flows them into as many columns as the filters' width has room for (ui/spectrum-inbox.css).
   // Their counts' column is as wide as the most any value can have: every thread listed.
@@ -2901,7 +3055,7 @@ function searchRows(box) {
   // The view switch stays: a search is of the view on screen, a team's or the personal one.
   const ctl = `<span class="lead">${filt}<span class="found" aria-live="polite">${esc(said)}</span><button class="clearq" data-clearq title="Clear search (Esc)">Clear</button></span><span class="sort">${viewSwitch()}</span>`;
   const head = box.querySelector('.ctl');
-  if (head.__html !== ctl) { closeShowMenu(); head.innerHTML = ctl; head.__html = ctl; }
+  if (head.__html !== ctl) { head.innerHTML = ctl; head.__html = ctl; }
   const list = box.querySelector('.rows');
   // The inbox skips rewriting an empty list when the message matches. A search paints this
   // same list, so that memory no longer describes what is on screen.
@@ -3399,13 +3553,6 @@ function noteSeen() {
 }
 let seenFrame = 0;
 const seenSoon = () => { if (!seenFrame) seenFrame = requestAnimationFrame(() => { seenFrame = 0; noteSeen(); }); };
-/** The personal view's pick (see mentionsOn): For you, or All recent; chosen in a menu on its segment. */
-const SHOWS = [
-  ['you', 'For you', 'Mentions of you, replies in your threads, and questions for you'],
-  ['recent', 'All recent', 'Every thread of your personal view, latest activity first'],
-  ['hand', 'Needs a hand', 'No Adobe answer yet, in what you follow'],
-];
-const SHOW_CHEVRON = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>';
 /** The personal view (the default), then each of the viewer's teams: one switch, the active one highlighted. */
 function viewSwitch() {
   const mine = personal();
@@ -3414,12 +3561,8 @@ function viewSwitch() {
   }, ...(state.teams || []).map((t) => ({
     slug: t.slug, name: t.name, on: !mine && t.slug === state.team,
   }))];
-  // The Personal segment, while on, shows the pick and opens its menu (openShowMenu).
-  const seg = (v) => {
-    if (v.slug || !v.on) return `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`;
-    const pick = SHOWS.find(([id]) => id === whichShow())[1];
-    return `<button role="radio" aria-checked="true" aria-haspopup="menu" aria-expanded="false" aria-label="Personal: ${pick}" data-view=""><span class="vn">${pick}</span>${SHOW_CHEVRON}</button>`;
-  };
+  // What Personal shows (For you, Needs a hand, All recent) is its Show filter's (showsCard).
+  const seg = (v) => `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`;
   return `<span class="order" role="radiogroup" aria-label="Inbox">${views.map(seg).join('')}</span>`;
 }
 /**
@@ -3713,7 +3856,7 @@ function threadRows() {
   const post = state.as ? '' : `<button class="newpost" data-compose aria-pressed="${Boolean(state.compose)}" title="Start a new thread" aria-label="Start a new thread">${COMPOSE}</button>`;
   const count = `<span class="lead">${filt}${unread}${bell}${post}</span><span class="sort">${sorter}</span>`;
   const head = box.querySelector('.ctl');
-  if (head.__html !== count) { closeShowMenu(); head.innerHTML = count; head.__html = count; showView(head); }
+  if (head.__html !== count) { head.innerHTML = count; head.__html = count; showView(head); }
   // Patch the list instead of rebuilding it: unchanged rows keep their DOM (and images),
   // also rows a filter hid for a while, which are kept aside for when they show again.
   const list = box.querySelector('.rows');
@@ -4779,6 +4922,7 @@ function followChanged(change) {
 function afterFollow() {
   if (!personal()) return;
   handStale();
+  loadSuggested(true);
   const done = document.querySelector('#threads .getstarted .gs-done');
   if (done) done.hidden = false; else reloadSoon();
 }
@@ -12509,61 +12653,10 @@ function pickShow(show) {
   render();
   toUrl();
 }
-/** Switches to a view segment (a click, or a shortcut: never opens the Personal menu). */
+/** Switches to a view segment (a click, or a shortcut). */
 function pickView(view) {
   if (view.getAttribute('aria-checked') === 'true') state.list.key = null;
   return switchView(view.dataset.view || null, { allKinds: endTeam(view) });
-}
-/** The menu under the Personal segment, while the personal view is on: For you, All recent. */
-const showMenu = { el: null, seg: null };
-function closeShowMenu(back) {
-  const { el, seg } = showMenu;
-  if (showMenu.away) document.removeEventListener('pointerdown', showMenu.away, true);
-  if (!el || el.hidden) return;
-  el.hidden = true;
-  seg?.setAttribute('aria-expanded', 'false');
-  if (back) (document.querySelector('#threads [data-view=""]') || seg)?.focus();
-}
-function openShowMenu(seg) {
-  if (!showMenu.el) {
-    const el = document.createElement('div');
-    el.className = 'linkpick s2-float';
-    el.setAttribute('role', 'menu');
-    el.setAttribute('aria-label', 'Personal view shows');
-    el.hidden = true;
-    el.addEventListener('click', (e) => {
-      const item = e.target.closest('[data-show]');
-      if (!item) return;
-      closeShowMenu(true);
-      pickShow(item.dataset.show);
-      document.querySelector('#threads [data-view=""]')?.focus();
-    });
-    el.addEventListener('keydown', (e) => {
-      const items = [...el.querySelectorAll('[role="menuitemradio"]')];
-      const at = items.indexOf(document.activeElement);
-      if (e.key === 'Escape') closeShowMenu(true);
-      else if (e.key === 'ArrowDown') items[(at + 1) % items.length].focus();
-      else if (e.key === 'ArrowUp') items[(at - 1 + items.length) % items.length].focus();
-      else if (e.key === 'Tab') closeShowMenu(true);
-      else if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === 'Enter' || e.key === ' ') document.activeElement?.click();
-    });
-    showMenu.away = (e) => { if (!showMenu.el.contains(e.target) && !showMenu.seg?.contains(e.target)) closeShowMenu(false); };
-    document.body.append(el);
-    showMenu.el = el;
-  }
-  const { el } = showMenu;
-  showMenu.seg = seg;
-  el.innerHTML = SHOWS.map(([id, name, hint]) => `<button type="button" role="menuitemradio" aria-checked="${state.show === id}" data-show="${id}" title="${hint}">${name}</button>`).join('');
-  el.hidden = false;
-  seg.setAttribute('aria-expanded', 'true');
-  const r = seg.getBoundingClientRect();
-  el.style.top = `${r.bottom + 6}px`;
-  el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8))}px`;
-  document.addEventListener('pointerdown', showMenu.away, true);
-  (el.querySelector('[aria-checked="true"]') || el.firstChild).focus();
 }
 const storedFilters = () => {
   try { return JSON.parse(sessionStorage.getItem(VIEW_FILTERS_KEY) || '{}') || {}; } catch { return {}; }
@@ -13632,7 +13725,6 @@ function move(step) {
  * "filters per view"); `allKinds` drops its type filter (endTeam).
  */
 async function switchView(slug, { allKinds: every = false } = {}) {
-  closeShowMenu();
   flushPlace();
   const was = scopeKey();
   keepFilters(was);
@@ -13695,6 +13787,10 @@ async function start() {
   $('filters').onclick = (e) => {
     const el = e.target.closest('.card');
     if (!el) return;
+    const show = e.target.closest('[data-show]');
+    if (show) { pickShow(show.dataset.show); return; }
+    if (e.target.closest('[data-fsugg]')) { Follow.suggest(); return; }
+    if (e.target.closest('[data-follows-more]')) { state.followsOpen = true; renderFilters(); return; }
     if (e.target.closest('[data-clear]')) {
       for (const f of cardFacets(el.dataset.f)) { delete state.sel[f.id]; delete state.not[f.id]; }
       render(); toUrl(); return;
@@ -13727,14 +13823,7 @@ async function start() {
     if (e.target.closest('[data-waits="admin"]')) { openInbox(Header.REQUESTS); return; }
     const view = e.target.closest('[data-view]');
     // A click on the view already shown sorts it afresh, without the threads unread only kept.
-    if (view) {
-      if (!view.dataset.view && view.getAttribute('aria-checked') === 'true') {
-        if (showMenu.el && !showMenu.el.hidden) closeShowMenu(true); else openShowMenu(view);
-        return;
-      }
-      pickView(view);
-      return;
-    }
+    if (view) { pickView(view); return; }
     const stack = e.target.closest('[data-stack]');
     if (stack) { showStack(stack.dataset.stack, stack); return; }
     const group = e.target.closest('[data-group]');
@@ -13868,7 +13957,6 @@ async function start() {
   });
   document.addEventListener('keydown', (e) => {
     // Every Escape the page takes is kept from the browser: on a Mac it would leave full screen.
-    if (e.key === 'Escape' && showMenu.el && !showMenu.el.hidden) { e.preventDefault(); closeShowMenu(true); return; }
     if (e.key === 'Escape' && slackMenu.el && !slackMenu.el.hidden) { e.preventDefault(); closeSlackChoice(); return; }
     if (e.key === 'Escape' && state.headOpen) { e.preventDefault(); closeHeadMenus(true); return; }
     if (headMenuKey(e)) return;
@@ -14010,6 +14098,8 @@ async function start() {
     say: (text, undo) => toast(text, undo ? { label: 'Undo', run: undo } : null),
   });
   Follow.on(followChanged);
+  // What a suggestions list showed is seen: the mark on Following goes (suggestMark).
+  addEventListener('opspile-followseen', () => { if (personal()) renderFilters(); });
   // A search in the address is asked for alongside the inbox.
   if (initial.q) runSearch(initial.q, { entity: initial.entity });
   await loadInbox(early);

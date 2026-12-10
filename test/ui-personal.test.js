@@ -45,6 +45,9 @@ const ICONS = { acme: 'acme.example', globex: 'globex.example' };
 const FACETS = [
   { id: 'customer', value: (t) => t.org },
   { id: 'platform', value: (t) => t.source },
+  {
+    id: 'follow', value: (t) => t.follows || [], multi: true, personal: true,
+  },
 ];
 
 /** The viewer's person id. */
@@ -83,6 +86,17 @@ let state;
 let views;
 let page;
 let switcher;
+let follows;
+let cards;
+/** What Follow.state() answers (ui/follow.js): what the viewer follows, and its names. */
+let followed = {};
+const followState = {
+  state: () => ({ me: followed }),
+  name: (kind, id) => ({ 'tech:da': 'Document Authoring', 'org:globex': 'Globex', 'area:seo': 'SEO' })[`${kind}:${id}`] || id,
+  ready: () => true,
+};
+/** FollowSuggest's unseen (ui/followsuggest.js): the suggestions not seen yet. */
+const suggestStub = { unseen: (data) => (data ? data.fresh || [] : []) };
 let bar;
 let hand;
 let reads;
@@ -94,7 +108,7 @@ let toasts;
  * Customers button of narrower screens.
  */
 function load() {
-  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, whichShow, mentionsOn, handOn, notButton, namesMe, facetPasses', {
+  views = piece('const PERSONAL_FACETS', "/**\n * A facet row's bar", 'personal, expertOn, simple, viewFacets, passes, toggleFilter, whichShow, mentionsOn, handOn, notButton, namesMe, forYou, facetPasses', {
     FACETS,
     handKeeps: (t) => hand.handKeeps(t),
     state,
@@ -103,7 +117,7 @@ function load() {
     viewerId: () => ME,
     youCount: (t) => page.youCount(t),
   });
-  switcher = piece('const SHOWS = [', '/**\n * What waits for you in a view', 'SHOWS, viewSwitch', {
+  switcher = piece('/** The personal view (the default), then each', '/**\n * What waits for you in a view', 'viewSwitch', {
     state,
     esc,
     personal: views.personal,
@@ -201,6 +215,41 @@ function load() {
     handClass: hand.handClass,
     handLine: hand.handLine,
   });
+  follows = piece('/*\n * Following, the personal view', '// The cards in this order', 'FOLLOW_KINDS, FOLLOW_NOUN, myFollows, followKeys, followLabel, followSplit, followFace', {
+    state,
+    Follow: followState,
+    techOf: (t) => t.tech || [],
+    topicsOf: (t) => t.label?.topics || [],
+    orgIcon: (t) => t.customerDomain,
+    favImg: (d, { fallback }) => (d ? `<img src="${d}">` : fallback),
+    tile: (name) => `<span class="ico av">${esc(name[0])}</span>`,
+    avatar: (name) => `<span class="av">${esc(name)}</span>`,
+  });
+  cards = piece('// ---------------------------------------------------------------- Show and Following', 'function renderFilters()', 'showsCard, simpleFollows, suggestMark, loadSuggested, suggested', {
+    state,
+    esc,
+    ...follows,
+    listed: () => state.data.threads,
+    passes: views.passes,
+    forYou: views.forYou,
+    whichShow: views.whichShow,
+    simple: views.simple,
+    personal: views.personal,
+    notButton: views.notButton,
+    hand: hand.hand,
+    handKeeps: hand.handKeeps,
+    badgePool: page.badgePool,
+    viewCount: page.viewCount,
+    youBadge: page.youBadge,
+    byName: new Intl.Collator(undefined, { sensitivity: 'base' }),
+    Follow: followState,
+    FollowSuggest: suggestStub,
+    get: async (url) => {
+      sent.push(['GET', url]);
+      return state.suggestions || { tech: [], area: [], org: [] };
+    },
+    renderFilters: () => {},
+  });
   bar = piece('function filtButton(on) {', '/*\n * The thread list stays put', 'filtButton', {
     state,
     listed: () => state.data.threads,
@@ -258,6 +307,7 @@ const pick = (v) => views.toggleFilter('customer', v, false);
 const exclude = (v) => views.toggleFilter('customer', v, true);
 
 beforeEach(() => {
+  followed = {};
   state = {
     sort: 'personal',
     settings: { expert: false },
@@ -278,14 +328,15 @@ describe('the simple personal view', () => {
   describe('the expert view', () => {
     it('is the personal view unless the expert setting is on; team views are as they were', () => {
       assert.equal(views.simple(), true);
-      assert.deepEqual(views.viewFacets().map((f) => f.id), ['customer']);
+      assert.deepEqual(views.viewFacets().map((f) => f.id), ['customer', 'follow']);
       state.settings.expert = true;
       assert.equal(views.simple(), false);
-      assert.deepEqual(views.viewFacets().map((f) => f.id), ['customer', 'platform']);
+      assert.deepEqual(views.viewFacets().map((f) => f.id), ['follow', 'customer', 'platform']);
       state.settings.expert = false;
       state.sort = 'team';
       assert.equal(views.simple(), false);
-      assert.deepEqual(views.viewFacets(), FACETS);
+      // What you follow yourself is Personal's filter only.
+      assert.deepEqual(views.viewFacets(), FACETS.slice(0, 2));
       // Without settings yet (they come with /api/me), it is the simple one.
       state.sort = 'personal';
       state.settings = null;
@@ -954,17 +1005,31 @@ describe('the simple personal view', () => {
       assert.deepEqual(outline(), ['# globex', 'g2']);
     });
 
-    it('is picked in the Personal segment, which shows the pick and opens a menu', () => {
+    it('is picked in the Show card, and the Personal segment says Personal only', () => {
       const seg = () => switcher.viewSwitch().match(/<button[^>]*data-view=""[^>]*>.*?<\/button>/)[0];
-      assert.doesNotMatch(switcher.viewSwitch(), /data-foryou/);
-      assert.match(seg(), /aria-label="Personal: All recent".*<span class="vn">All recent<\/span><svg[^>]*aria-hidden="true"/);
-      assert.match(seg(), /aria-haspopup="menu"/);
-      state.show = 'you';
-      assert.match(seg(), /aria-label="Personal: For you".*<span class="vn">For you<\/span>/);
-      assert.deepEqual(switcher.SHOWS.map((s) => s[1]), ['For you', 'All recent', 'Needs a hand']);
-      state.sort = 'team';
       assert.match(seg(), /<span class="vn">Personal<\/span>/);
-      assert.doesNotMatch(seg(), /aria-haspopup/);
+      assert.doesNotMatch(seg(), /aria-haspopup|<svg/);
+      const rowsOf = () => [...cards.showsCard().matchAll(/<div class="fr( on)?" role="radio" aria-checked="(true|false)" data-show="(\w+)"/g)]
+        .map((m) => `${m[3]}${m[1] ? '*' : ''}`);
+      assert.deepEqual(rowsOf(), ['you', 'hand', 'recent*']);
+      state.show = 'you';
+      assert.deepEqual(rowsOf(), ['you*', 'hand', 'recent']);
+      // For you carries what waits for you; its rows are bold with unread threads.
+      assert.equal(badge(cards.showsCard()), '3');
+      assert.match(cards.showsCard(), /data-show="you"[^>]*>.*<span class="lab new">For you/);
+    });
+
+    it('counts what each pick keeps in the expert view, Needs a hand once it was loaded', () => {
+      state.settings.expert = true;
+      const n = (id) => (new RegExp(`data-show="${id}"[\\s\\S]*?<span class="n">(\\d*)</span>`).exec(cards.showsCard()) || [])[1];
+      // Alerts are no thread of Personal; the other seven are, three of them for you.
+      assert.deepEqual([n('you'), n('hand'), n('recent')], ['3', '', '7']);
+      // The counts are of the filters' other picks: a customer picked counts its own.
+      pick('acme');
+      assert.deepEqual([n('you'), n('recent')], ['2', '4']);
+      hand.hand.keys = new Map([['a4', {}]]);
+      assert.equal(n('hand'), '1');
+      hand.hand.keys = new Map();
     });
 
     it('filters nothing in a team\'s view', () => {
@@ -973,6 +1038,72 @@ describe('the simple personal view', () => {
       assert.equal(views.mentionsOn(), false);
       assert.ok(state.data.threads.filter((t) => t.kind !== 'alert').every((t) => views.passes(t)));
     });
+  });
+});
+
+describe('Following, the personal view\'s card of what you follow', () => {
+  beforeEach(() => {
+    followed = { tech: ['da'], org: ['globex'], area: ['seo'] };
+    const [a1, g1] = state.data.threads;
+    a1.tech = ['da'];
+    g1.label = { topics: ['seo'] };
+  });
+
+  it('gives a thread the values of what it matches of your follows, and every follow a row', () => {
+    const [a1, g1, a2] = state.data.threads;
+    assert.deepEqual(follows.followKeys(a1), ['tech:da']);
+    assert.deepEqual(follows.followKeys(g1), ['area:seo', 'org:globex']);
+    assert.deepEqual(follows.followKeys(a2), []);
+    assert.deepEqual(follows.myFollows(), ['tech:da', 'area:seo', 'org:globex']);
+    assert.equal(follows.followLabel('tech:da'), 'Document Authoring');
+    // A thread you follow, by its title; a person by their id while no name is known.
+    followed = { thread: ['a3'], person: [8] };
+    state.data.threads[4].posters = [8];
+    assert.deepEqual(follows.followKeys(state.data.threads[4]), ['person:8', 'thread:a3']);
+    assert.equal(follows.followLabel('thread:a3'), 'Thread a3');
+  });
+
+  it('lists each follow, bold with unread threads and with the red badge of what waits there', () => {
+    const card = cards.simpleFollows();
+    const rowsOf = [...card.matchAll(/data-f="follow" data-v="([^"]+)"/g)].map((m) => m[1]);
+    // Products, then topics, then customers.
+    assert.deepEqual(rowsOf, ['tech:da', 'area:seo', 'org:globex']);
+    const row = (v) => new RegExp(`data-v="${v}"[\\s\\S]*?</div>`).exec(card)[0];
+    assert.match(row('tech:da'), /<span class="lab new">Document Authoring<\/span>/);
+    assert.equal(badge(row('tech:da')), '2');
+    assert.equal(badge(row('org:globex')), '1');
+    assert.equal(badge(row('area:seo')), null);
+  });
+
+  it('filters by what is picked, several at once', () => {
+    state.data.threads = state.data.threads.map((t) => ({ ...t, follows: follows.followKeys(t) }));
+    views.toggleFilter('follow', 'tech:da', false);
+    views.toggleFilter('follow', 'org:globex', false);
+    const shown = state.data.threads.filter((t) => views.passes(t)).map((t) => t.thread);
+    assert.deepEqual(shown, ['a1', 'g1', 'g2']);
+    assert.match(cards.simpleFollows(), /<span class="clear" data-clear="1">Clear<\/span>/);
+  });
+
+  it('offers to find something to follow where you follow nothing', () => {
+    followed = {};
+    assert.match(cards.simpleFollows(), /data-fsugg><span class="logo"><\/span><span class="lab dim">Follow products, topics and customers/);
+  });
+
+  it('marks new suggestions on its title, asks for them once, and never while viewing as someone', async () => {
+    assert.match(cards.suggestMark(), /class="fsugg" data-fsugg[^>]*>Find more</);
+    state.suggestions = { fresh: ['tech:xw', 'area:dns'] };
+    await cards.loadSuggested();
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 1);
+    assert.match(cards.suggestMark(), /class="fsugg new"[^>]*title="2 new suggestions[^"]*"[^>]*><span class="dot"[^>]*><\/span>2 new</);
+    // Asked again only after a while, or when a follow changed.
+    await cards.loadSuggested();
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 1);
+    await cards.loadSuggested(true);
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 2);
+    state.as = 'someone@staff.example';
+    assert.equal(cards.suggestMark(), '');
+    await cards.loadSuggested(true);
+    assert.deepEqual(sent.filter(([, u]) => u === '/api/follows/suggest').length, 2);
   });
 });
 

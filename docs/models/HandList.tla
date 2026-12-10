@@ -69,7 +69,7 @@
      ui/inbox.js undoHand 850f624b
      ui/inbox.js handEmpty ed79bf3a
      ui/inbox.js handOn 2cdd0dac
-     ui/inbox.js switchView 4d7eb88e
+     ui/inbox.js switchView f54c8fcc
      src/hand.js dismissHand d057af35
      src/hand.js undoHand 2dcf2e6b
 *)
