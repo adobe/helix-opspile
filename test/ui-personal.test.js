@@ -224,6 +224,7 @@ function load() {
     favImg: (d, { fallback }) => (d ? `<img src="${d}">` : fallback),
     tile: (name) => `<span class="ico av">${esc(name[0])}</span>`,
     avatar: (name) => `<span class="av">${esc(name)}</span>`,
+    techIcon: (id) => state.data?.vocab?.icons?.[id] || null,
   });
   cards = piece('// ---------------------------------------------------------------- Show and Following', 'function renderFilters()', 'showsCard, simpleFollows, suggestMark, loadSuggested, suggested', {
     state,

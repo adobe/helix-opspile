@@ -72,6 +72,8 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 @media (hover: none) { .fr .not { opacity: 0.6; pointer-events: auto; } }
 .fr .ind { width: calc(var(--spectrum-spacing-50) + var(--spectrum-border-width-100)); height: var(--spectrum-spacing-300); background: var(--faint); }
 .fr .ico { width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
+/* A product's icon is a logo (src/techicon.js): whole, never cut. */
+.fr img.ico.tkico { object-fit: contain; }
 .fr .lw { display: flex; align-items: center; gap: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)); min-width: 0; }
 .fr .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Unread mentions of you, counted as Slack and Teams count them. */
@@ -514,6 +516,10 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .ph .hmi.link { align-items: center; justify-content: flex-start; gap: var(--spectrum-spacing-100); }
 .ph .hmi.link small { margin-left: auto; padding-left: var(--spectrum-spacing-100); }
 .ph .hm .fav { flex: none; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); object-fit: contain; }
+/* A technology with its icon (ui/inbox.js `techMenu`): the icon, the name, its odds, its Follow. */
+.ph .hmi.tk { align-items: center; justify-content: flex-start; gap: var(--spectrum-spacing-100); }
+.ph .hmi.tk > span:not(.fav):not(.fo) { flex: 1; }
+.ph .hm .hmi.tk > span.fav { flex: none; }
 .ph .hm a.top .fav { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
 .ph .hmi .url { display: flex; min-width: 0; white-space: nowrap; }
 .ph .hmi .url > span { overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }

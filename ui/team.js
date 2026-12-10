@@ -224,7 +224,7 @@ globalThis.TeamView = (() => {
       // And its Follow (ui/follow.js), with the team in its chevron (its count says whether the
       // team follows it) for whoever is on it or manages it.
       const button = ctx.follow?.({ kind: 'tech', id: t.tech, name: t.name }) || '';
-      return `<li><span class="tv-name"><span class="tv-line">${name}${button}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
+      return `<li><span class="tv-name"><span class="tv-line">${Overview.techIcon(t)}${name}${button}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
         <span class="tv-meter">${bar(t.threads / most)}<span class="sub">${esc(plural(t.threads, 'thread'))}</span></span>${spark(t.weekly, { cls: 'tech', label: `messages about ${t.name}, week by week` })}</li>`;
     };
     return Overview.layers(p.tech.filter((t) => techIn(t, tab)), p.layers, row);

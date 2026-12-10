@@ -165,10 +165,15 @@ export const STARRED = ['tyrell'];
 
 /**
  * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
- * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo). Edge ops' Fastly has
- * one, so its card in what to follow shows it; the others, short ids of D1, their initial.
+ * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo in the color given).
+ * Fastly has one, so its card in what to follow, a thread's tech menu and the overviews show it;
+ * Experience Manager Sites has one, which its features without their own show (the managed CDN,
+ * and the Topics page's group); the others, short ids of D1, their initial.
  */
-export const PRODUCT_ICONS = { 'kb-team-edge': ['products/fastly/cdn.png'] };
+export const PRODUCT_ICONS = {
+  'kb-team-edge': [['products/fastly/cdn.png', [234, 88, 12]]],
+  'kb-team-platform': [['products/fastly/cdn.png', [234, 88, 12]], ['products/adobe/aem-sites.png', [200, 16, 46]]],
+};
 
 /**
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what

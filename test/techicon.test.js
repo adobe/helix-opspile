@@ -21,8 +21,9 @@ import { followable } from '../src/follows.js';
 import { encodePng } from '../src/ico.js';
 import { blobHash } from '../src/orgicon.js';
 import {
-  iconFor, iconSource, techIcons, techIconUrl,
+  iconFor, iconMaps, iconSource, productIdOf, techIcons, techIconUrl, withIcons,
 } from '../src/techicon.js';
+import { vocab } from '../src/label.js';
 import { techIconResponse } from '../src/techiconfile.js';
 import { TOOLS } from '../src/mcp-tools.js';
 import { d1 } from './d1.js';
@@ -109,6 +110,37 @@ describe('a product\'s icon: its file', () => {
     // Compiled again without them, they are gone.
     await storeCatalog(env, { team: 'rockets', repo: 'kb-team-rockets' }, compileCatalog(files()));
     assert.equal(iconFor('acme/rockets/fins', await techIcons(env)), techIconUrl('admin', H('f')));
+  });
+
+  it('is what every page shows a technology and a product with, moved ids too', async () => {
+    const DB = d1({ teams: [{ slug: 'rockets', name: 'Rockets' }] });
+    const env = { DB };
+    assert.deepEqual(await iconMaps(env), { tech: {}, product: {} });
+    await storeCatalog(env, { team: 'rockets', repo: 'kb-team-rockets' }, compileCatalog(files({
+      ...CATALOG,
+      'products/acme/rockets/fins.md': concept({
+        type: 'Feature', title: 'Fins', description: 'Acme rocket fins', moved_from: '[fins]',
+      }),
+    }), [
+      { path: 'products/acme.png', hash: H('a') },
+      { path: 'products/acme/rockets.png', hash: H('b') },
+    ]));
+    const maps = await iconMaps(env);
+    assert.equal(maps.tech['acme/rockets/fins'], techIconUrl('rockets', H('b')));
+    assert.equal(maps.tech.fins, techIconUrl('rockets', H('b')));
+    assert.equal(maps.tech['acme/anvils'], techIconUrl('rockets', H('a')));
+    assert.equal(maps.tech['categories/cdn'], undefined);
+    // By the names tech_stack groups them under: a feature's product, another company's vendor.
+    assert.equal(maps.product.Rockets, techIconUrl('rockets', H('b')));
+    assert.equal(maps.product.Acme, techIconUrl('rockets', H('a')));
+    assert.deepEqual(
+      ['acme/rockets/fins', 'acme/anvils', 'adobe/target', 'categories/cdn']
+        .map((tech, i) => productIdOf({ tech, kind: ['Feature', 'Product', 'Product', 'Category'][i] })),
+      ['acme/rockets', 'acme', 'adobe/target', 'categories/cdn'],
+    );
+    assert.equal((await vocab(env)).icons['acme/rockets/boosters'], techIconUrl('rockets', H('b')));
+    assert.deepEqual(withIcons([{ tech: 'acme/anvils' }, { tech: null }, { tech: 'eds' }], maps)
+      .map((t) => t.icon), [techIconUrl('rockets', H('a')), null, null]);
   });
 
   it('is compiled by the cron from the listing, as the rest of the catalog', async () => {
