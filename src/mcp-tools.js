@@ -11,6 +11,7 @@
  */
 
 import { accountName, PLATFORMS } from './platforms.js';
+import { PLATFORMS as KEY_PREFIXES, readInbox } from './address.js';
 import { agentTrace, seedAgent } from './agent/stub.js';
 import { inbox, searchInbox, thread as loadThread } from './api.js';
 import { KB_RESULTS } from './kbsearch.js';
@@ -492,6 +493,117 @@ async function getThread(env, me, args) {
 
 const READ_ONLY = { error: 'Read-only while viewing as someone else.' };
 const NOT_FOUND = { error: 'Not found, or not in one of your teams. Use a `thread` from list_threads.' };
+
+// ---- the ids the tools take: a key, an inbox link, a key without its platform -------------
+
+/**
+ * An inbox link (`https://<host>/inbox/@<view>/<platform>/<customer>/<rest of the key>#m=<id>`,
+ * src/address.js, with or without `https://`): `{ thread, message }` (`message`: `#m`'s id, or
+ * null), or null for anything else.
+ */
+function fromLink(value) {
+  const v = String(value || '').trim();
+  if (!/^(https?:\/\/)?[^/\s|]*\/inbox\/(@|%40)/i.test(v)) {
+    return null;
+  }
+  const at = readInbox(/^(https?:\/\/|\/)/i.test(v) ? v : `https://${v}`);
+  return at && { thread: at.thread, message: at.hash.get('m') || null };
+}
+
+/** Whether `key` starts with what every thread key does: its platform (`teams:`, …). */
+const prefixed = (key) => KEY_PREFIXES.some((p) => key.startsWith(`${p}:`));
+
+/**
+ * What a tool says of a thread it was given without its platform that it cannot read, the same
+ * whether that thread is there or not: who may not read it does not learn it is there.
+ */
+const UNPREFIXED = {
+  error: `Not found, or not yours to read. A \`thread\` starts with its platform (${PLATFORMS.map((p) => `${p}:`).join(', ')}), as list_threads and search_threads give it; the inbox link of the thread works too.`,
+};
+
+/**
+ * A thread key as given (`key`), but with its platform where it was left out, as it is in an inbox
+ * link's last segment: `{ key }`, the one thread of a platform there that `me` may read, or
+ * `{ error }`. Anything else is as given: its tool answers for it as for any key.
+ */
+async function fullKey(env, me, key) {
+  if (!key || prefixed(key)) {
+    return { key };
+  }
+  const keys = PLATFORMS.map((p) => `${p}:${key}`);
+  const { results } = await env.DB.prepare(`SELECT thread FROM threads
+    WHERE thread IN (${[key, ...keys].map(() => '?').join(', ')})`).bind(key, ...keys).all();
+  // A key that is one as given (none in production, some in tests) is answered as any.
+  if ((results || []).some((r) => r.thread === key)) {
+    return { key };
+  }
+  const readable = [];
+  for (const { thread: k } of results || []) {
+    // eslint-disable-next-line no-await-in-loop
+    if (await loadThread(env, me, k)) {
+      readable.push(k);
+    }
+  }
+  if (readable.length > 1) {
+    return { error: `Which one? Give the whole \`thread\`: ${readable.join(' or ')}.` };
+  }
+  return readable.length ? { key: readable[0] } : UNPREFIXED;
+}
+
+/**
+ * A tool's `thread` and `message` as the tools take them: a thread key also as an inbox link or
+ * without its platform; a message id (`<thread>|<id>`) also as an inbox link to the message
+ * (`#m=`), or with its thread's key without its platform. `{ args }`, or `{ error }`.
+ */
+async function ids(env, me, args) {
+  const out = { ...args };
+  if (typeof args.thread === 'string') {
+    const link = fromLink(args.thread);
+    if (link && !link.thread) {
+      return { error: 'That inbox link has no thread open. Give the link of a thread, or a `thread` from list_threads.' };
+    }
+    const k = await fullKey(env, me, link ? link.thread : args.thread.trim());
+    if (k.error) {
+      return k;
+    }
+    out.thread = k.key;
+  }
+  if (typeof args.message === 'string') {
+    const link = fromLink(args.message);
+    if (link && !(link.thread && link.message)) {
+      return { error: 'That inbox link is not to a message (it has no #m=). Give a `message` id from get_thread, or the link of a message.' };
+    }
+    const raw = link ? `${link.thread}|${link.message}` : args.message.trim();
+    const at = raw.lastIndexOf('|');
+    if (at > 0) {
+      const k = await fullKey(env, me, raw.slice(0, at));
+      if (k.error) {
+        return k;
+      }
+      out.message = `${k.key}|${raw.slice(at + 1)}`;
+      // A link names the message's thread, or the group it was shown in: its own id says which.
+      if (link) {
+        const data = await loadThread(env, me, k.key);
+        if (!data) {
+          return { error: 'Not found, or not yours to read. Use a `message` id from get_thread.' };
+        }
+        const id = raw.slice(at + 1);
+        const m = data.messages.find((x) => x.thread === k.key && x.id === id)
+          || data.messages.find((x) => x.id === id);
+        if (m) {
+          out.message = `${m.thread}|${m.id}`;
+        }
+      }
+    }
+  }
+  return { args: out };
+}
+
+/** Tool `run`, taking its `thread` and `message` as `ids` does. */
+const withIds = (run) => async (env, me, args) => {
+  const r = await ids(env, me, args || {});
+  return r.error ? { error: r.error } : run(env, me, r.args);
+};
 
 /** get_message: one message of a thread, whole, by its `message` id from get_thread. */
 async function getMessage(env, me, args) {
@@ -992,7 +1104,7 @@ async function whoami(env, me) {
   };
 }
 
-const THREAD_ARG = { type: 'string', description: 'The `thread` of a thread from list_threads' };
+const THREAD_ARG = { type: 'string', description: 'The `thread` of a thread from list_threads (its key, which starts with its platform: teams:, slack:, …), or the inbox link of the thread' };
 const MENTION_ARG = { type: 'array', items: { type: 'string' }, description: 'Full names to notify; each must also appear as @Name in the text' };
 const SOURCES_ARG = {
   type: 'array',
@@ -1120,7 +1232,7 @@ export const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    run: getThread,
+    run: withIds(getThread),
   },
   {
     name: 'get_message',
@@ -1129,13 +1241,13 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        message: { type: 'string', description: 'Message id from get_thread' },
+        message: { type: 'string', description: 'Message id from get_thread, or the inbox link of the message (with #m=)' },
       },
       required: ['message'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    run: getMessage,
+    run: withIds(getMessage),
   },
   {
     name: 'post_draft',
@@ -1156,7 +1268,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     },
-    run: postDraft,
+    run: withIds(postDraft),
   },
   {
     name: 'post_as_user',
@@ -1176,7 +1288,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
     },
-    run: postAsUser,
+    run: withIds(postAsUser),
   },
   {
     name: 'post_as_bot',
@@ -1196,7 +1308,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true,
     },
-    run: postAsBot,
+    run: withIds(postAsBot),
   },
   {
     name: 'react_to_message',
@@ -1205,7 +1317,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        message: { type: 'string', description: 'Message id from get_thread' },
+        message: { type: 'string', description: 'Message id from get_thread, or the inbox link of the message (with #m=)' },
         emoji: { type: 'string', enum: Object.keys(PICKER) },
         remove: { type: 'boolean', description: 'Take your reaction off instead of adding it' },
       },
@@ -1215,7 +1327,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true,
     },
-    run: reactTool,
+    run: withIds(reactTool),
   },
   {
     name: 'delete_message',
@@ -1224,7 +1336,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        message: { type: 'string', description: 'Message id from get_thread, post_as_user or post_as_bot' },
+        message: { type: 'string', description: 'Message id from get_thread, post_as_user or post_as_bot, or the inbox link of the message (with #m=)' },
       },
       required: ['message'],
       additionalProperties: false,
@@ -1232,7 +1344,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true,
     },
-    run: deleteTool,
+    run: withIds(deleteTool),
   },
   {
     name: 'resolve_thread',
@@ -1250,7 +1362,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true,
     },
-    run: resolveTool,
+    run: withIds(resolveTool),
   },
   {
     name: 'seed_agent',
@@ -1275,7 +1387,7 @@ export const TOOLS = [
     annotations: {
       readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     },
-    run: seedTool,
+    run: withIds(seedTool),
   },
   {
     name: 'list_extraction_rules',
@@ -1298,14 +1410,14 @@ export const TOOLS = [
           type: 'object', properties: RULE_PROPS, required: ['name'], additionalProperties: false,
         },
         text: { type: 'string', description: 'Text to run it on' },
-        thread: { type: 'string', description: 'Or a thread key from list_threads: its messages' },
+        thread: { type: 'string', description: 'Or a thread key from list_threads, or its inbox link: its messages' },
         team: { ...TEAM_ARG, description: 'For a script without a thread: the team whose rule it is (scripts are tested by the admin team and the team\'s managers)' },
       },
       required: ['rule'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    run: testRuleTool,
+    run: withIds(testRuleTool),
   },
   {
     name: 'save_extraction_rule',
@@ -1456,7 +1568,7 @@ export const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    run: getThreadTrace,
+    run: withIds(getThreadTrace),
   },
 ];
 

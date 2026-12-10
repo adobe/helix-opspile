@@ -15,6 +15,7 @@ import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
 import { render } from '../src/channels.js';
+import { threadHref } from '../src/address.js';
 import { headerValue, mcp, PROTOCOL } from '../src/mcp.js';
 import { TOOLS } from '../src/mcp-tools.js';
 import { seal } from '../src/post.js';
@@ -474,6 +475,82 @@ describe('mcp tools', () => {
     });
     assert.equal(res.body.result.isError, true);
     assert.match(text(res), /Not found/);
+  });
+
+  describe('thread and message ids as people copy them', () => {
+    const text = (r) => r.body.result.content[0].text;
+    const OUTSIDER = {
+      id: 99, email: 'zed@partner.example', name: 'Zed', teams: [],
+    };
+    // A Teams key, whose last part has the `:` and `@` of a Teams channel id.
+    const TEAMS = 'teams:00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002:19:abc@thread.tacv2:100';
+    const withTeams = () => {
+      const e = env();
+      e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org,
+        team, path, root_at, last_at, last_staff, any_at, messages, updated_at, channel_name, title)
+        VALUES (?, 'teams', '00000000-0000-4000-8000-000000000001', '19:abc@thread.tacv2', '100',
+        'acme', 'helix', 't/', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z', 0,
+        '2026-10-21T10:00:00Z', 1, '2026-10-21T10:00:00Z', 'acme-teams', 'Teams thread')`).run(TEAMS);
+      return e;
+    };
+    const link = (thread, message) => threadHref({
+      origin: ORIGIN, team: 'helix', thread, org: 'acme', message,
+    });
+
+    it('get_thread takes the inbox link of a thread, with its address or without https://', async () => {
+      const e = withTeams();
+      const url = link(TEAMS, '200');
+      assert.ok(url.includes('/inbox/@helix/teams/acme/00000000-'), url);
+      assert.equal(structured(await callTool(e, 'get_thread', { thread: url })).thread, TEAMS);
+      const bare = url.replace(/^https:\/\//, '');
+      assert.equal(structured(await callTool(e, 'get_thread', { thread: bare })).thread, TEAMS);
+      assert.equal(structured(await callTool(e, 'get_thread', { thread: link(SLACK) })).thread, SLACK);
+    });
+
+    it('get_thread takes a key without its platform, as an inbox link\'s last segment has it', async () => {
+      const e = withTeams();
+      const last = TEAMS.slice('teams:'.length);
+      const t = structured(await callTool(e, 'get_thread', { thread: last }));
+      assert.equal(t.thread, TEAMS);
+      assert.equal(t.title, 'Teams thread');
+      const s = structured(await callTool(e, 'get_thread', { thread: 'E1:C1:1.1' }));
+      assert.deepEqual(s.messages.map((m) => m.message), [`${SLACK}|1.1`, `${SLACK}|1.2`]);
+    });
+
+    it('says a key without its platform needs one, and the same whether the thread is there or not', async () => {
+      const e = withTeams();
+      const asked = (thread, who = ME) => send(e, req('tools/call', { name: 'get_thread', arguments: { thread } }), who);
+      const none = await asked('00000000-0000-4000-8000-00000000ffff:19:nope@thread.tacv2:1');
+      assert.equal(none.body.result.isError, true);
+      assert.match(text(none), /not yours to read.*starts with its platform.*teams:/s);
+      // Someone who may not read it learns nothing more of one that is there.
+      const hidden = await asked(TEAMS.slice('teams:'.length), OUTSIDER);
+      assert.equal(text(hidden), text(none));
+      const nowhere = link('teams:00000000-0000-4000-8000-00000000ffff:19:nope@thread.tacv2:1');
+      assert.equal(text(await asked(link(TEAMS), OUTSIDER)), text(await asked(nowhere)));
+      // A whole key that is not theirs to read is answered as before.
+      assert.equal(text(await asked(TEAMS, OUTSIDER)), 'Not found, or not yours to read. Use a `thread` from list_threads.');
+      assert.match(text(await asked(`${ORIGIN}/inbox/@helix`)), /no thread open/);
+    });
+
+    it('get_message takes the inbox link of a message, and its id with a key without its platform', async () => {
+      const e = env();
+      const byLink = structured(await callTool(e, 'get_message', { message: link(SLACK, '1.2') }));
+      assert.equal(byLink.message, `${SLACK}|1.2`);
+      assert.equal(byLink.text, 'Still down, @Ada?');
+      const bare = structured(await callTool(e, 'get_message', { message: 'E1:C1:1.1|1.1' }));
+      assert.equal(bare.message, `${SLACK}|1.1`);
+      assert.match(text(await callTool(e, 'get_message', { message: link(SLACK) })), /not to a message/);
+      const hidden = await send(e, req('tools/call', { name: 'get_message', arguments: { message: link(SLACK, '1.2') } }), OUTSIDER);
+      assert.match(text(hidden), /Not found, or not yours to read/);
+    });
+
+    it('post_draft takes the inbox link of the thread', async () => {
+      const e = env();
+      const d = await callTool(e, 'post_draft', { thread: link(SLACK, '1.2'), text: 'On it' });
+      assert.equal(structured(d).thread, SLACK);
+      assert.equal(e.DB.sqlite.prepare('SELECT body FROM drafts WHERE thread = ?').get(SLACK).body, 'On it');
+    });
   });
 
   it('post_as_user posts as the person when the client cannot ask the user', async () => {
