@@ -44,11 +44,14 @@ const MAX_THREAD_KEY = 1024;
 const KEY_PARTS = new Map([['slack', 4], ['teams', 5], ['discord', 4], ['portal', 4],
   ['request', 3]]);
 
-/** Whether `key` is a thread key that can go in a request header as it is. */
+/**
+ * Whether `key` is a thread key that can go in a request header as it is: printable ASCII, with
+ * spaces only inside (a tech conflict's request, `request:tech:name:<name>`).
+ */
 export function threadKeyOk(key) {
   const s = typeof key === 'string' ? key : '';
   const parts = s.split(':');
-  return s.length <= MAX_THREAD_KEY && /^[\x21-\x7e]+$/.test(s)
+  return s.length <= MAX_THREAD_KEY && /^[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?$/.test(s)
     && parts.length >= (KEY_PARTS.get(parts[0]) || Infinity) && parts[parts.length - 1] !== '';
 }
 

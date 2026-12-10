@@ -3920,18 +3920,20 @@ is told which thread an agent calls it for: every request of the agent's client,
 as well as calling them, carries `Opspile-Thread: <thread key>`, the key of the thread's inbox
 entry (`slack:…`, `teams:…`, `discord:…` or `portal:…`, see "thread key" in
 [Channel folders](#2-channel-folders); `request:<kind>:<id>` for a request of the admin team).
-The root message's id (or the request's) is what follows the last `:`; the parts before it may
-hold `:` themselves (a Teams channel's id). The runtime sets it (`withThread`,
+The root message's id is what follows the last `:` (the parts before it may hold `:` themselves,
+as a Teams channel's id does); a request's id is all that follows `request:<kind>:`, colons and
+spaces included. The runtime sets it (`withThread`,
 [src/agent/mcpclient.js](../src/agent/mcpclient.js)) after the team's own headers and drops a
 configured copy in any case (the editor refuses one), and the model never names it: a script
 calls a tool with its arguments only. So a server can keep each thread to its own data (a
 support ticket's, say), and the credential it gave the team tells it the request is opspile's.
-A key that is not one of these forms, or not printable ASCII without spaces, or longer than
-1,024 characters, fails the call instead of going without it; and a client is used only for the
-thread it was opened for. The editor's check, a knowledge-base agent (its chat and its dreams,
-which work for no thread) and the global servers send none. It is always on, with no switch per
-server: servers ignore headers they do not know, and the key tells a server less than what an
-agent asks it. A token opspile signs could later prove the thread to servers that want more.
+A key that is not one of these forms, or not printable ASCII with no space at either end, or
+longer than 1,024 characters, fails the call instead of going without it; and a client is used
+only for the thread it was opened for. The editor's check, a knowledge-base agent (its chat and
+its dreams, which work for no thread) and the global servers send none. It is always on, with no
+switch per server: servers ignore headers they do not know, and the key tells a server less
+than what an agent asks it. A token opspile signs could later prove the thread to servers that
+want more.
 
 **Memory (experiment).** Can an agent remember better by searching the raw log of what it did
 than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of

@@ -547,11 +547,11 @@ describe('the thread a server of mcp_servers is called for', () => {
 
   it('knows a thread key from anything else', () => {
     const keys = [SLACK, 'slack::C1:1.0', 'teams:t1:g1:19:abc@thread.tacv2:1712', 'discord:g1:c1:1',
-      PORTAL, 'request:question:42'];
+      PORTAL, 'request:question:42', 'request:tech:name:object storage'];
     keys.forEach((key) => assert.ok(threadKeyOk(key), key));
     const others = [null, '', 42, 'kb:helix:acme', 'slack:E1:C1:', 'slack:E1:1.0', 'teams:t1:g1:1712',
-      'request:42', 'mail:a:b:c', 'constructor:a:b:c', `${SLACK}\r\nX-Forged: 1`, 'slack:E1:C 1:1.0',
-      'portal:é.example:c:m1', `slack:E1:C1:${'9'.repeat(1024)}`];
+      'request:42', 'mail:a:b:c', 'constructor:a:b:c', `${SLACK}\r\nX-Forged: 1`, ` ${SLACK}`,
+      `${SLACK} `, 'slack:E1:C\t1:1.0', 'portal:é.example:c:m1', `slack:E1:C1:${'9'.repeat(1024)}`];
     others.forEach((key) => assert.ok(!threadKeyOk(key), JSON.stringify(key)));
   });
 
