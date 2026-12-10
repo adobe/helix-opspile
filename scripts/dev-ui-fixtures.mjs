@@ -1611,6 +1611,31 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
   });
 
+  // A long sidebar conversation of Dana's, read up to her last question, whose answer waits for
+  // her: the panel opens at that question, the answer under it, not at the conversation's start.
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [
+      ['ola', 400, 'Our sitemap still lists the pages we unpublished last week. Search keeps finding them.', { subject: 'Unpublished pages stay in the sitemap' }],
+      ['dana', 380, 'Looking into it. Which sitemap do you submit to search, the index or the language ones?'],
+      ['ola', 360, 'The index, `/sitemap-index.xml`.'],
+    ],
+    reads: { dana: 'latest' },
+    sidebar: [
+      ['dana', 370, 'How is their sitemap built?'],
+      ['agent', 369, 'From the query index: `helix-sitemap.yaml` names `/query-index.json` as its source, with one sitemap per language, and `/sitemap-index.xml` lists those.\n\nEvery page in the index gets a `<url>` entry with its `lastmod`, taken from when it was last published. Pages under `/drafts/` are left out by the index\'s own filter, so they never reach the sitemap.'],
+      ['dana', 355, 'And when is the query index updated?'],
+      ['agent', 354, 'On publish and on unpublish, page by page: an unpublished page leaves the index once its unpublish is processed, which takes a minute or so.\n\nThe sitemap is not updated with it. It is built from the index when the sitemap itself is published, and stays as it was until then. Search reads the sitemap, not the index.'],
+      ['dana', 340, 'So the sitemap is only as fresh as its last publish?'],
+      ['agent', 339, 'Yes. Until someone publishes it again, it lists the pages that were in the index when it was last built, unpublished ones too, with their old `lastmod`.\n\nSome sites publish it from a scheduled job after each release. Umbrella\'s knowledge base does not say whether they have one.'],
+      ['dana', 330, 'Can you see when it was last published?'],
+      ['agent', 329, 'Nine days ago, before they unpublished the pages: that is why the sitemap still lists them. Nothing published it since, so there is no scheduled job, or it has stopped.\n\nPublishing `/sitemap-index.xml` again builds it from the index as it is now, and the pages are gone from it within a few minutes. Search drops them once it reads the sitemap again, which can take a few days.\n\nI put both in the draft, and asked whether they want a job that publishes it after each release. Nothing went to the channel.', { unseen: true }],
+    ],
+    label: {
+      kind: 'request', next_actor: 'us', urgency: 0.8, resolved_p: 0.1,
+    },
+  });
+
   // Moved to Forms ops at Dana's asking, in the sidebar: not in her inbox any more, and she still
   // sees it (from a link, ?t=…) and talks to its agent, though she may not work it. The sidebar
   // says who sees it; the reply box is not hers.

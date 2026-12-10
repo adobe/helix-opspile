@@ -3752,7 +3752,10 @@ conversation itself shows depends on the room (`ui/inbox.js`,
   conversation of the thread, each under when it started, the agent working on its answer, and
   a box of its own, so the thread keeps its reply box and can be read and answered meanwhile.
   A line in the thread opens the panel at its conversation, also for someone who may not talk
-  to the agent (viewing as someone else): they read there, without a box.
+  to the agent (viewing as someone else): they read there, without a box. It opens where you
+  left off in that conversation (the latest one, opened from no line): at what you said last,
+  with the agent's answers you have not seen under it (`sideResume`); at the conversation's
+  start if you did not talk in it, or at its end, opened from no line.
 - **In the thread**, on a narrower screen: a line unfolds its conversation where it is, the one
   you are in stays open at the bottom, with the agent working on its answer, and the reply box
   turns into the sidebar's.
