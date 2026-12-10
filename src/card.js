@@ -215,22 +215,25 @@ export async function cardFacts(env, key) {
     first.org ? env.DB.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(first.org).first() : null,
     env.DB.prepare(`SELECT name, group_name FROM channels
       WHERE source = ? AND tenant = ? AND channel_id = ?`).bind(first.source, first.tenant, first.channel_id).first(),
-    // Everyone who wrote in it, its agent and bots too, as the inbox shows them.
+    // Everyone who wrote in it, its agent and bots too, as the inbox shows them; no platform
+    // notice (a meeting that ended), which `threads.messages` does not count either.
     env.DB.prepare(`SELECT COUNT(DISTINCT author_key) AS n FROM messages
-      WHERE thread IN (SELECT value FROM json_each(?)) AND deleted = 0`).bind(list).first(),
+      WHERE thread IN (SELECT value FROM json_each(?)) AND deleted = 0
+        AND COALESCE(author_kind, '') != 'system'`).bind(list).first(),
     resolutionFacts(env, keys),
     signalFacts(env, keys),
     techNames(env, first.team),
     // Its latest message, whoever wrote it (the agent's too), for when it last moved.
-    env.DB.prepare(`SELECT author, staff, at FROM messages
+    env.DB.prepare(`SELECT author, staff, author_kind, at FROM messages
       WHERE thread IN (SELECT value FROM json_each(?)) AND deleted = 0
+        AND COALESCE(author_kind, '') != 'system'
       ORDER BY at DESC LIMIT 1`).bind(list).first(),
     // Who wrote in it lately, with their pictures: the card's faces.
     env.DB.prepare(`SELECT m.author_key, MAX(m.at) AS at, MAX(m.staff) AS staff,
         COALESCE(i.display_avatar, i.avatar) AS avatar, COALESCE(i.display_name, i.name, m.author) AS name
       FROM messages m LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
       WHERE m.thread IN (SELECT value FROM json_each(?)) AND m.deleted = 0
-        AND m.author_key IS NOT NULL
+        AND m.author_key IS NOT NULL AND COALESCE(m.author_kind, '') != 'system'
       GROUP BY m.author_key ORDER BY at DESC LIMIT ?`).bind(list, MAX_FACES).all(),
   ]);
   const verdict = resolution(mergeFacts(keys.map((k) => resolved.get(k))), label, null);
@@ -271,6 +274,8 @@ export async function cardFacts(env, key) {
     lastAt: (latestPost && latestPost.at) || last.last_at || last.any_at || null,
     lastStaff: latestPost ? Boolean(Number(latestPost.staff)) : null,
     lastAuthor: (latestPost && latestPost.author) || null,
+    // A bot nobody marked as Adobe's is no customer: the card says a bot.
+    lastBot: Boolean(latestPost && latestPost.author_kind === 'bot' && !Number(latestPost.staff)),
     icon: iconOf(org && org.icon),
     faces: (faces || []).map((p) => ({
       avatar: /^https:\/\//.test(p.avatar || '') ? p.avatar : null,
@@ -310,6 +315,7 @@ export function briefOf(f) {
     startedAt: f.startedAt,
     lastAt: f.lastAt,
     lastStaff: f.lastStaff,
+    lastBot: f.lastBot,
     icon: f.icon,
   };
 }
@@ -356,10 +362,11 @@ function lastSide(f, level) {
   if (f.lastStaff == null) {
     return level === 'full' ? f.lastAuthor || null : null;
   }
+  const side = (f.lastBot && 'bot') || (f.lastStaff ? 'Adobe' : 'customer');
   if (level === 'full' && f.lastAuthor) {
-    return `${f.lastAuthor} (${f.lastStaff ? 'Adobe' : 'customer'})`;
+    return `${f.lastAuthor} (${side})`;
   }
-  return f.lastStaff ? 'Adobe' : 'the customer';
+  return { bot: 'a bot', Adobe: 'Adobe', customer: 'the customer' }[side];
 }
 
 /**

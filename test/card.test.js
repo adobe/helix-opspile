@@ -182,6 +182,23 @@ describe('cardFacts', () => {
     assert.match(previewPage(briefOf(f)), /<meta property="og:title" content="Acme Corp: Open request">/);
   });
 
+  it('leaves platform notices out, and calls a bot that is not Adobe\'s a bot', async () => {
+    const db = world();
+    const post = (id, at, key, author, kind) => db.sqlite.prepare(`INSERT INTO messages (source, tenant,
+        channel_id, id, thread, at, author_key, author, staff, counted, author_kind)
+      VALUES ('teams', 'T1', 'G1:C1', ?, ?, ?, ?, ?, 0, 0, ?)`).run(id, KEY, at, key, author, kind);
+    post('103', '2026-12-10T14:28:00Z', 'teams:T1:other', 'Build Bot', 'bot');
+    // A meeting that ended, after it: no author, no participant, not the last message.
+    post('104', '2026-12-10T14:29:00Z', null, 'Microsoft Teams', 'system');
+    const f = await cardFacts({ DB: db }, KEY);
+    assert.equal(f.lastAuthor, 'Build Bot');
+    assert.equal(f.lastAt, '2026-12-10T14:28:00Z');
+    assert.equal(f.people, 3);
+    assert.ok(!f.faces.some((p) => p.initials === 'MT'));
+    assert.match(cardDocument(f, 'full', ''), /last from Build Bot \(bot\)/);
+    assert.match(cardDocument(briefOf(f), 'brief', ''), /last from a bot,/);
+  });
+
   it('keeps out of the brief card what anyone wrote or is called', async () => {
     const f = await cardFacts({ DB: world() }, KEY);
     const brief = briefOf(f);

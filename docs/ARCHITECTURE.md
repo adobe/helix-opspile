@@ -3589,7 +3589,9 @@ A card has two levels, each with its own token, so the brief card's token never 
   Adobe wrote last, or only Adobe's people are, is nobody's turn but not done), its kind and urgency, up to two technologies, the faces of
   the latest five who wrote in it (their pictures, else their initials; Adobe's ringed in the
   accent, `+N` for the rest), how many messages, and who wrote last, when. Messages, participants
-  and the last message are every one the inbox shows, its agent's and bots' too;
+  and the last message are every one the inbox shows, its agent's and bots' too, but no
+  platform notice (`author_kind` `system`, as `threads.messages` counts); a bot nobody marked as
+  Adobe's wrote last as *a bot*, not as the customer;
 - **brief**: what the link's address says already (the customer with its icon, the platform, the
   team) and what is nobody's words, name or face: its state as its headline (`headlineOf`:
   *Waiting on Adobe*, *Open request*, *Resolved incident*), its kind and urgency, how many
