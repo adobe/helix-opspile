@@ -1101,14 +1101,22 @@ works); a change wiggles it, the thread just opened sets it without one.
 stored, the queue retries the delivery, and reading the thread asks again. A check finishes by
 reading the verdict again, and a verdict stored meanwhile stands: another read's, or a release.
 A verdict is of a version of the message (`edited`, its `editedAt`): an edit is checked again,
-and the new verdict replaces the old one; a release stands for the edits after it.
-A flagged message of the entry's own threads is copied into `agent_withheld` (INSERT ON CONFLICT
-DO NOTHING, once per object; the verdicts from before that, once per agent, `withheld:kept`). A
-person releases one (`POST /api/agent/release`, `releaseMessage` in `src/agent/stub.js`): the
-agent's verdict becomes passed with `released` (again: the same `released`), then the row takes
-`released_*` where it has none, and only that request tells the agent in its sidebar. A request
-that dies between the two leaves the agent reading it and the inbox still offering it; the next
-release finds it released, takes the row and tells the agent. Model:
+and the new verdict replaces the old one. A release is of a version too, the one the person was
+shown: an edit after it is checked again, reads as usual when the check passes it, and is withheld
+when it flags it, to be released again for that version. A check that fails withholds the edit, as
+it does a new message. A read of the text before an edit never puts its verdict over the edit's
+(`laterThan`). The verdicts of the entry's own threads are copied into `agent_withheld`, of their
+version (`edited`, migration 0148), one copy at a time and as stored then (`mirroring`), so that an
+earlier read's copy never lands after a later one's; each once per object and version, the
+verdicts from before that once per agent (`withheld:kept`). A withholding verdict inserts its row,
+or makes the row of an earlier version its own (withheld, `released_*` cleared); an edit a check
+passed deletes the row of the version before. The inbox shows a row only beside the version it is
+of. A person releases one (`POST /api/agent/release` with the version they were shown,
+`releaseMessage` in `src/agent/stub.js`): a row or a verdict of another version answers 409; else
+the agent's verdict becomes passed with `released` (again: the same `released`), then the row of
+that version takes `released_*` where it has none, and only that request tells the agent in its
+sidebar. A request that dies between the two leaves the agent reading it and the inbox still
+offering it; the next release finds it released, takes the row and tells the agent. Model:
 [WithheldRelease](models/WithheldRelease.tla).
 
 **Agent uploads.** empty → mounted → expired (`uploads`, `uploads-expiry`). The schedule is armed

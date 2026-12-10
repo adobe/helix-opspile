@@ -4202,8 +4202,10 @@ It covers the transcript since the agent's last reset; long text is clipped.
 reconfigure an AI that reads it? A message at or above p = 0.5, or one the check could not
 answer, is withheld: the agent only learns that it exists. Verdicts are kept per message in
 the agent's storage, with the version they are of (`edited`), so each version of a message is
-checked once: an edit is checked again, wherever the agent reads it. A message a person let it
-read stays readable when it is edited. A check that could not answer is not a
+checked once: an edit is checked again, wherever the agent reads it. A person's release is of
+the version they were shown: an edit after it is checked again, reads as usual when the check
+passes it, and is withheld when it flags it (or cannot answer), to be released again for that
+version. A check that could not answer is not a
 verdict: the queue tries the delivery again a few times before the agent is told the message is
 withheld, and reading the thread asks again. Text the agent does see is fenced and labelled as
 written by people outside its control.
@@ -4211,9 +4213,14 @@ written by people outside its control.
 A person who may work the thread can let the agent read a withheld message (`src/agent/withheld.js`).
 The agent copies each verdict that withholds a message of its own entry into D1's
 `agent_withheld` (migration 0138), and the ones it kept before that once, the next time it checks a
-message (a delivery or a read). The thread's messages carry them as `withheld`, so the inbox marks
-them without starting the agent: "Prompt injection, withheld." with Clef's p in its tooltip, and
-**Release?**, after a confirm (`POST /api/agent/release`); once released, "Released by <person>,
+message (a delivery or a read). A row is of the version its verdict is of (`edited`, migration
+0148): a flagged edit makes the row its own, withheld again and its release cleared, and an edit a
+check passed deletes it. The agent copies its verdicts as stored, one copy at a time, so that the
+copy of a read of the text before an edit never lands after the edit's. The thread's messages
+carry them as `withheld`, each only beside the version it is of (an edit not checked yet shows
+none), so the inbox marks them without starting the agent: "Prompt injection, withheld." with
+Clef's p in its tooltip, and **Release?**, after a confirm (`POST /api/agent/release`, with the
+version shown: a message edited since answers 409); once released, "Released by <person>,
 <time>." The agent then keeps the verdict as passed, with
 who let it and when (`released`), so `read_thread`, `raw_message`, `read_file`, playbooks and its
 next deliveries show the message, still fenced and now with a line saying who let it read it and

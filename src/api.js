@@ -1133,9 +1133,9 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // What the agent said of the thread (src/agentlabels.js), in place of Clef's answers.
     agentLabelsFor(env.DB, [labelKey]),
     // The messages its agent was not shown, as possible prompt injections, and who let it read
-    // one since (src/agent/withheld.js): the inbox marks them.
-    row.kind === 'channel' ? env.DB.prepare(`SELECT thread, message, p, released_by_name, released_at
-      FROM agent_withheld WHERE thread IN (SELECT value FROM json_each(?))`).bind(readKeys).all()
+    // one since (src/agent/withheld.js), each of a version: the inbox marks them.
+    row.kind === 'channel' ? env.DB.prepare(`SELECT thread, message, p, edited, released_by_name,
+      released_at FROM agent_withheld WHERE thread IN (SELECT value FROM json_each(?))`).bind(readKeys).all()
       : { results: [] },
     // Whether they are known not to be in its Teams team: the reply box offers Request to join
     // (src/join.js).
@@ -1143,8 +1143,15 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   ]);
   const withheld = new Map((heldBack || []).map((w) => [`${w.thread}|${w.message}`, {
     p: w.p,
+    edited: w.edited || null,
     released: w.released_at ? { by: w.released_by_name, at: w.released_at } : null,
   }]));
+  // A row is of the version the agent checked: beside an edit after it, which the agent checks
+  // again when it reads it, it says nothing (a release of the text before is not of this one).
+  const heldNow = (meta) => {
+    const w = withheld.get(`${meta.thread}|${meta.id}`);
+    return w && w.edited === (meta.editedAt || null) ? { p: w.p, released: w.released } : null;
+  };
   const rootLink = new Map((rootLinks || []).map((r) => [r.thread, r.permalink]));
   const asApp = new Set((appPosts || []).map((p) => `${p.thread}|${p.id}`));
   row.permalink = link ? link.permalink : null;
@@ -1163,8 +1170,9 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
         // Whether, and as whom, the viewer may edit it (src/edit.js).
         editable: editableAs(meta, Boolean(m.mine), asApp),
         reactions: reactionsBy.get(m.mkey) || [],
-        // Withheld from the thread's agent as a possible prompt injection: `{ p, released }`.
-        withheld: withheld.get(`${meta.thread}|${meta.id}`) || null,
+        // Withheld from the thread's agent as a possible prompt injection, this version of it:
+        // `{ p, released }`.
+        withheld: heldNow(meta),
       };
     })
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
