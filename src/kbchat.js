@@ -113,6 +113,29 @@ export function chatEventLine(request, outcome) {
   return `Ran ${which}; it exited with code ${outcome.exitCode ?? '?'}.`;
 }
 
+/**
+ * Whether `body`, a line of a person's in a conversation, is one the inbox wrote for them
+ * (`chatEventLine`: how a command ended) rather than their own words.
+ */
+export const isEventLine = (body) => /^(Denied|Ran|Nobody ran) the command \(request [^)]*\)/
+  .test(String(body || ''));
+
+/**
+ * A message of the person's own in their conversation `chat` of `repo` (`{ id, body, at }`, as
+ * they wrote it), or null: the one with `id`, or the latest at or before message `upTo` (the one a
+ * turn answers). Never one the inbox wrote for them (`isEventLine`), nor the agent's.
+ */
+export async function personSaid(env, { chat, repo, person }, { id = null, upTo = null } = {}) {
+  if (!env.DB || !isChatId(chat) || !repo || !person || !(id || upTo)) {
+    return null;
+  }
+  const { results } = await env.DB.prepare(`SELECT id, body, at FROM kb_chat_messages
+    WHERE chat = ?1 AND repo = ?2 AND person = ?3 AND role = 'person' AND (?4 IS NULL OR id = ?4)
+      AND (?5 IS NULL OR at <= (SELECT q.at FROM kb_chat_messages q WHERE q.id = ?5 AND q.chat = ?1))
+    ORDER BY at DESC, id DESC LIMIT 20`).bind(chat, repo, person, id, upTo).all();
+  return (results || []).find((m) => !isEventLine(m.body)) || null;
+}
+
 const shape = (r) => ({
   id: r.id,
   role: r.role,

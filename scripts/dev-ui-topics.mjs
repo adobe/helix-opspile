@@ -100,7 +100,7 @@ const ORGS = [
   ['soylent', 'Soylent Corporation', 'customer'], ['stark', 'Stark Industries', 'customer'], ['wayne', 'Wayne Enterprises', 'customer'],
   ['tyrell', 'Tyrell Corporation', 'customer'], ['cyberdyne', 'Cyberdyne Systems', 'customer'], ['oscorp', 'Oscorp', 'customer'],
   ['aperture', 'Aperture Science', 'customer'], ['vandelay', 'Vandelay Industries', 'partner'], ['gringotts', 'Gringotts', 'customer'],
-  ['bluesun', 'Blue Sun', 'customer'], ['opspile', 'opspile', 'internal'],
+  ['bluesun', 'Blue Sun', 'customer'], ['piedpiper', 'Pied Piper', 'customer'], ['opspile', 'opspile', 'internal'],
 ];
 // The products the threads of a topic name (Clairic's `product` facts), and how often: most of
 // them the tech stack's (migrations 0043, 0056 and 0061), some not (the Config Service,

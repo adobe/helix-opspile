@@ -1972,18 +1972,21 @@ is not kept. A note of a scroller the pane no longer shows, or of another thread
 one, notes nothing. Another thread, or none, drops the place; a re-threaded member folded into
 its group hands its place to the group's key.
 
-**Customer column.** placed → held → let go (`state.column`, `columnPlace` and `forgetColumn` in
-`ui/inbox.js`). The simple personal view's customers go by their place: the highest they have had
-(unread mentions of you, then unread, then the rest) since the inbox was last away; within a place,
-your regulars (those you starred among them, active or not), the others and the inactive ones
-(`sectionOf`, from the `standing` of the inbox's first page, and of each star's answer, so a reload
-or a star moves a customer between them), and within those your involvement with
-them (`standing.score`, `scoreOf`), the highest it has had too: a post of yours moves its customer up
-when the scores come again, and the others' falling as their messages age moves nobody down. Something
-new moves a customer up at once; reading it moves it down only once the inbox has been away for
-`AWAY_MS`, as the thread list does, but never the open thread's customer. Its badge and bold are
-what it has now. Another view, the expert view, viewing as someone and a reload start afresh;
-excluding a customer puts it at the end at once and drops its place.
+**Customer column.** placed → held → let go (`state.column`, `columnPlace`, `pointerOnColumn` and
+`forgetColumn` in `ui/inbox.js`). The simple personal view's customers go by their place: unread
+mentions of you, then unread, then the rest; within a place, your regulars (those you starred among
+them, active or not), the others and the inactive ones (`sectionOf`, from the `standing` of the
+inbox's first page, and of each star's answer, so a reload or a star moves a customer between them),
+and within those your involvement with them (`standing.score`, `scoreOf`), then by name. While the
+pointer is on the column (a mouse over `#filters`, or the last touch in it), a place is held: the
+highest it has had since the pointer came, and the highest score too, so something new or a post of
+yours moves a customer up at once, and reading it, or the others' scores falling as their messages
+age, moves nobody down under the pointer. Once the pointer leaves, or the inbox has been away for
+`AWAY_MS` (as the thread list), the column lets go; with the pointer elsewhere nothing is held, so
+the customers read from the list do not stay above your regulars
+(adobe/helix-opspile-feedback#10). The open thread's customer is held all the same, and never let go
+of. Its badge and bold are what it has now. Another view, the expert view, viewing as someone and a
+reload start afresh; excluding a customer puts it at the end at once and drops its place.
 
 **List row.** shown → leaving → kept aside, or shown again (`.leaving` and `__leave` on the row's
 node, `leaveRow` in `ui/inbox.js`). While the list is the same (`state.list`), a row on screen whose

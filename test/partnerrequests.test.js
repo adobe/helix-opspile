@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { evidenceItem, requestPartnerLink } from '../src/agent/partnerrequest.js';
+import { kbChatExtension } from '../src/agent/tools.js';
 import { forgetFacts } from '../src/orgmerge.js';
 import {
   AGAIN_DAYS, conflictOf, customersOf, ENDED_P, forgetEvidence, GOING_ON_DAYS, LAPSED_DAYS,
@@ -98,6 +99,52 @@ async function call(e, who, method, path, body) {
 }
 
 const rows = (e, sql) => e.DB.sqlite.prepare(sql).all().map((r) => ({ ...r }));
+
+/**
+ * Bo's conversation on Globex's knowledge base's page, with its agent's request_partner_link:
+ * `ask(args, session)` calls it in that conversation (`chat-1`), the turn answering message
+ * `current`. A message of the studio's channel, no channel of Globex's, and a thread the rules
+ * ignore; in the conversation, what Bo said, the agent's answer, a line the inbox wrote for Bo (a
+ * command ran), a message Bo sent since, and Ada's message in a conversation of her own.
+ */
+function kbChat(e) {
+  const CHAT = {
+    chat: 'kc_00000000-0000-4000-8000-000000000001', kb: 'org', repo: 'kb-org-globex', by: 'Bo', person: BO.id, write: true,
+  };
+  e.DB.sqlite.exec(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, staff, counted, author_key)
+      VALUES ('slack', 'E1', 'C3', '1761000000.000300', 'slack:E1:C3:3.1', '${AT}', 0, 1, 'slack:E1:U1');
+    INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, channel_name,
+        path, root_at, last_at, any_at, messages, updated_at)
+      VALUES ('slack:E1:C4:4.1', 'slack', 'E1', 'C4', '4.1', 'studio', 'helix', 'ignore', '', 'p', '${AT}', '${AT}', '${AT}', 1, '${AT}');
+    INSERT INTO kb_chat_messages (id, repo, chat, person, role, body, reply_to, at) VALUES
+      ('sb_said', 'kb-org-globex', '${CHAT.chat}', ${BO.id}, 'person', 'Studio has run the Globex site since
+  March: I was at the kick-off.', NULL, '2026-10-22T09:00:00Z'),
+      ('sb_said:answer', 'kb-org-globex', '${CHAT.chat}', ${BO.id}, 'agent', 'The agent thinks so too.', 'sb_said', '2026-10-22T09:01:00Z'),
+      ('sb_ran', 'kb-org-globex', '${CHAT.chat}', ${BO.id}, 'person', 'Ran the command (request 7); it exited with code 0.', NULL, '2026-10-22T09:02:00Z'),
+      ('sb_later', 'kb-org-globex', '${CHAT.chat}', ${BO.id}, 'person', 'And what is their icon?', NULL, '2026-10-22T09:03:00Z'),
+      ('sb_other', 'kb-org-globex', 'kc_00000000-0000-4000-8000-000000000002', ${ADA.id}, 'person', 'Ada asks something else.', NULL, '2026-10-22T09:00:00Z')`);
+  const chat = { current: 'sb_said' };
+  const ext = kbChatExtension({
+    env: e,
+    hasThread: false,
+    name: 'kb::globex',
+    target: async () => ({
+      key: null, team: null, org: 'globex', orgName: 'Globex', orgType: 'customer', threads: [],
+    }),
+    chatOf: async (session) => (session === 'chat-1' ? CHAT : null),
+    sidebarMessage: async (session) => (session === 'chat-1' ? chat.current : null),
+  });
+  const tool = ext.tools.find((x) => x.name === 'request_partner_link');
+  chat.ext = ext;
+  chat.tool = tool;
+  chat.ask = async (args, session = 'chat-1') => {
+    const res = await quiet(() => tool.execute({
+      action: 'link', partner: 'studio', note: 'Bo says Studio runs the site', ...args,
+    }, { conversationId: session }));
+    return { text: res.output.map((o) => o.text).join(''), error: Boolean(res.isError) };
+  };
+  return chat;
+}
 
 beforeEach(() => {
   forgetFacts();
@@ -524,6 +571,104 @@ describe('partner requests', () => {
       action: 'end', customer: 'globex', until: '2026-10', note: 'Bo says the contract ended', evidence: [{ why: 'Bo says so' }],
     }));
     assert.deepEqual([asked.request.partner, asked.request.customer, asked.request.requestedBy.email, asked.request.viaAgent], ['agency', 'globex', 'bo@staff.example', true]);
+  });
+
+  it('are a knowledge base\'s agent\'s, from any thread read_any_thread reads in its conversation', async () => {
+    const e = env();
+    const { ask } = kbChat(e);
+    // A thread read_any_thread reads here, by a message's link or its key: another channel's too.
+    const read = await ask({
+      evidence: [{ ref: 'https://acme.slack.com/archives/C3/p1761000000000300', why: 'Wile hands Studio the Globex launch' }],
+    });
+    assert.equal(read.error, false, read.text);
+    assert.match(read.text, /^requested \(partner request \d+\) for Bo/);
+    const key = await ask({ evidence: [{ ref: 'slack:E1:C2:2.1', why: 'The agency\'s own thread names Studio' }] });
+    assert.equal(key.error, false, key.text);
+    assert.deepEqual(rows(e, 'SELECT thread, message, said, added_by FROM org_partner_evidence ORDER BY id'), [
+      {
+        thread: 'slack:E1:C3:3.1', message: '1761000000.000300', said: null, added_by: 'bo@staff.example',
+      },
+      {
+        thread: 'slack:E1:C2:2.1', message: null, said: null, added_by: 'bo@staff.example',
+      },
+    ]);
+    // Not one it reads nowhere: the rules ignore its channel.
+    const ignored = await ask({ action: 'review', evidence: [{ ref: 'slack:E1:C4:4.1', why: 'x' }] });
+    assert.match(ignored.text, /you may not read slack:E1:C4:4\.1/);
+    // Nor in another of its sessions (a seed's, a dream's), which reads no thread.
+    assert.match((await ask({ evidence: [{ ref: 'slack:E1:C2:2.1', why: 'x' }] }, 'seed-1')).text, /only for a conversation on the knowledge base's page/);
+  });
+
+  it('are a knowledge base\'s agent\'s, citing what the person told it in its conversation', async () => {
+    const e = env();
+    const chat = kbChat(e);
+    const { ask } = chat;
+    // It is told so, in the conversation and by the tool.
+    assert.match(await chat.ext.sections[0].render({ conversationId: 'chat-1' }), /request_partner_link, which the admin team decides: cite any thread you may read here, or leave out `ref` to cite what Bo told you in this conversation/);
+    assert.match(chat.tool.description, /leave out `ref` to cite what the person told you in this conversation/);
+    // Without `ref`: what Bo said, by the message the turn answers, in his words.
+    const said = await ask({ evidence: [{ why: 'Bo was at the kick-off' }] });
+    assert.equal(said.error, false, said.text);
+    assert.deepEqual(rows(e, 'SELECT thread, message, link, why, said, said_at, said_in, added_by FROM org_partner_evidence'), [{
+      thread: null,
+      message: 'sb_said',
+      link: null,
+      why: 'Bo was at the kick-off',
+      said: 'Studio has run the Globex site since\n  March: I was at the kick-off.',
+      said_at: '2026-10-22T09:00:00Z',
+      said_in: 'kb-org-globex',
+      added_by: 'bo@staff.example',
+    }]);
+    // The admin team reads who said what, when and where, and nothing else of the conversation.
+    const [q] = rows(e, 'SELECT id, requested_by, thread FROM org_partner_requests');
+    assert.deepEqual([q.requested_by, q.thread], ['bo@staff.example', null]);
+    const th = await call(e, ADA, 'GET', `/api/thread?thread=${encodeURIComponent(requestKey('partner', q.id))}`);
+    const { body } = th.body.messages[0];
+    assert.match(body, /- Bo told the agent on \[the page of kb-org-globex\]\(\/inbox\/admin\/customers\/globex\/kb\) at 2026-10-22 09:00 UTC: “Studio has run the Globex site since March: I was at the kick-off\.” \(Bo was at the kick-off\) — Bo, \d{4}-\d{2}-\d{2}/);
+    assert.doesNotMatch(body, /thinks so too|their icon|Ran the command|Ada asks/);
+    // Bo reads it as his own on the pair's page.
+    const bo = await call(e, BO, 'GET', '/api/admin/org-partners?pair=globex:studio');
+    assert.deepEqual(bo.body.requests[0].evidence.map((x) => x.said), [{
+      text: 'Studio has run the Globex site since\n  March: I was at the kick-off.', at: '2026-10-22T09:00:00Z', in: 'kb-org-globex',
+    }]);
+    const last = () => rows(e, 'SELECT message FROM org_partner_evidence ORDER BY id DESC LIMIT 1')[0].message;
+    // A turn on how a command ended cites what Bo wrote before it; never a message sent since,
+    // the agent's answer, a line the inbox wrote for him, or another conversation's.
+    chat.current = 'sb_ran';
+    assert.equal((await ask({ evidence: [{ why: 'Bo said so' }] })).error, false);
+    assert.equal(last(), 'sb_said');
+    for (const ref of ['sb_said:answer', 'sb_other', 'sb_ran']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.match((await ask({ evidence: [{ ref, why: 'x' }] })).text, new RegExp(`no message of theirs in this conversation has the id ${ref}`), ref);
+    }
+    // An earlier message of theirs, by its id.
+    chat.current = 'sb_later';
+    assert.equal((await ask({ evidence: [{ ref: 'sb_said', why: 'Bo said so before' }] })).error, false);
+    assert.equal(last(), 'sb_said');
+    // Where the transcript does not say which message the turn answers, none is guessed.
+    chat.current = null;
+    assert.match((await ask({ evidence: [{ why: 'x' }] })).text, /give its id/);
+  });
+
+  it('are a thread agent\'s from what it may read only, not from what a knowledge base\'s reads', async () => {
+    const e = env();
+    const t = {
+      key: 'slack:E1:C1:1.1', org: 'globex', orgType: 'customer', channelName: 'aem-globex', team: 'helix', channelId: 'C1', kind: 'channel', source: 'slack',
+    };
+    // Another channel's thread, another customer's, is not its to cite.
+    assert.match((await requestPartnerLink(e, t, null, {
+      action: 'link', partner: 'studio', note: 'x', evidence: [{ ref: 'slack:E1:C3:3.1', why: 'x' }],
+    })).error, /you may not read slack:E1:C3:3\.1/);
+    // Nor a conversation's message: it has none.
+    e.DB.sqlite.exec(`INSERT INTO kb_chat_messages (id, repo, chat, person, role, body, at) VALUES
+      ('sb_said', 'kb-org-globex', 'kc_00000000-0000-4000-8000-000000000001', ${BO.id}, 'person', 'Studio runs it.', '${AT}')`);
+    assert.match((await requestPartnerLink(e, t, null, {
+      action: 'link', partner: 'studio', note: 'x', evidence: [{ ref: 'sb_said', why: 'x' }],
+    })).error, /no thread has the key or link sb_said/);
+    // Without `ref`, its own thread, as before.
+    const own = await evidenceItem(e, t, { why: 'x' });
+    assert.deepEqual([own.thread, own.said], [t.key, undefined]);
+    assert.equal(rows(e, 'SELECT * FROM org_partner_requests').length, 0);
   });
 
   it('are an agent\'s review of a pair, with its own actions in the admin inbox', async () => {

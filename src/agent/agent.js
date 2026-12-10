@@ -237,8 +237,9 @@ export class ThreadAgent extends Agent {
           posted: (id) => this.posted(id),
           // Whether the turn answers a sidebar message: then nothing goes to the channel.
           inSidebar: () => inSidebar(this),
-          // Which sidebar message it answers, for what it files for its author.
-          sidebarMessage: () => currentSidebar(this),
+          // Which sidebar message it answers, for what it files for its author; in a session of
+          // its own (a knowledge base's conversation), that session's.
+          sidebarMessage: (session) => currentSidebar(this, session),
           // A seed's knowledge base, or a dream's, kb-org (src/agent/dream.js).
           pinned: (session) => pinOf(this, session, seedPin),
           // Which dream a session is, if one (src/agent/dream.js).

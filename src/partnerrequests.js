@@ -44,6 +44,8 @@ export const SETTLES = {
 };
 const MAX_EVIDENCE = 10;
 const MAX_WHY = 500;
+/** What an item of evidence keeps of a person's words in a knowledge base's conversation. */
+const MAX_SAID = 1000;
 
 /** Who asked, when it was not a person: the requests' `requested_by`. */
 export const CLEF_BY = 'clef';
@@ -174,6 +176,8 @@ const evidenceOf = (e) => ({
   threadTeam: e.team || null,
   title: e.title || null,
   why: e.why,
+  // What the person who added it told a knowledge base's agent in their conversation on its page.
+  said: e.said ? { text: e.said, at: e.said_at || null, in: e.said_in || null } : null,
   addedBy: askerOf({ requested_by: e.added_by, requested_name: e.added_name }),
   addedAt: e.added_at,
 });
@@ -305,10 +309,11 @@ export async function latestActive(env, customer, partner) {
 }
 
 /**
- * Adds `items` (`[{ thread, message?, link?, why }]`, resolved: src/agent/partnerrequest.js reads
- * them) to request `request` of the pair, or to the pair alone (`request` null), as `kind`
- * (`evidence`, or `active`: the two still work together), by `by` (as `createPartnerRequest`'s).
- * How many it added.
+ * Adds `items` (`[{ thread, message?, link?, why, said? }]`, resolved: src/agent/partnerrequest.js
+ * reads them; `said`, `{ text, at, in }`, what `by` told a knowledge base's agent in their
+ * conversation on its page, kept as they wrote it, up to MAX_SAID) to request `request` of the
+ * pair, or to the pair alone (`request` null), as `kind` (`evidence`, or `active`: the two still
+ * work together), by `by` (as `createPartnerRequest`'s). How many it added.
  */
 export async function addEvidence(env, { customer, partner, request = null }, items, by, { kind = 'evidence' } = {}) {
   let who = by.email ? String(by.email).toLowerCase() : AGENT_BY;
@@ -322,9 +327,11 @@ export async function addEvidence(env, { customer, partner, request = null }, it
   if (!list.length) {
     return 0;
   }
+  const said = (x) => (x.said && String(x.said.text || '').trim() ? x.said : null);
   await env.DB.batch(list.map((x) => env.DB.prepare(`INSERT INTO org_partner_evidence (customer,
-      partner, request, kind, thread, message, link, why, added_by, added_name, added_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      partner, request, kind, thread, message, link, why, said, said_at, said_in, added_by,
+      added_name, added_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
     customer,
     partner,
     request,
@@ -333,6 +340,9 @@ export async function addEvidence(env, { customer, partner, request = null }, it
     x.message || null,
     x.link || null,
     clean(x.why, MAX_WHY),
+    said(x) ? clean(said(x).text, MAX_SAID) : null,
+    said(x) ? clean(said(x).at, 40) || null : null,
+    said(x) ? clean(said(x).in) || null : null,
     who,
     by.clef ? null : clean(by.name) || null,
     at,
