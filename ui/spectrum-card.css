@@ -24,9 +24,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--spectrum-spacing-300);
-  padding: var(--spectrum-spacing-500) var(--spectrum-spacing-600) var(--spectrum-spacing-400);
+  padding: var(--spectrum-spacing-400) var(--spectrum-spacing-600);
   border-left: var(--spectrum-spacing-100) solid var(--card-state);
 }
+/* Nothing on the card shrinks: the title has three lines at most, the badges two. */
+.card > * { flex: none; }
 /* The state colors the card's edge and its first badge: who it waits on, or that it is done. */
 .card.s-us { --card-state: var(--spectrum-orange-800); --card-state-fill: var(--spectrum-orange-100); --card-state-ink: var(--spectrum-orange-1100); }
 .card.s-customer, .card.s-vendor { --card-state: var(--spectrum-blue-800); --card-state-fill: var(--spectrum-blue-100); --card-state-ink: var(--spectrum-blue-1100); }
@@ -45,6 +47,15 @@ body {
   overflow: hidden;
 }
 .where .org { color: var(--card-ink); font-weight: var(--spectrum-bold-font-weight); }
+/* The customer's icon, before its name. */
+.where .icon {
+  align-self: center;
+  width: var(--spectrum-spacing-400);
+  height: var(--spectrum-spacing-400);
+  border-radius: var(--spectrum-corner-radius-75);
+  object-fit: contain;
+  flex: none;
+}
 .where .channel { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .where .dot::before { content: "·"; }
 
@@ -58,11 +69,12 @@ body {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
+  flex: none;
 }
 /* Where the card says what the thread waits on instead of its title (the brief card). */
 .title.state { color: var(--card-state-ink); font-size: var(--spectrum-font-size-1000); }
 
-.badges { margin: 0; display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100); }
+.badges { margin: 0; display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100); flex: none; max-height: calc(2 * var(--spectrum-spacing-400) + var(--spectrum-spacing-100)); overflow: hidden; }
 .badge {
   display: inline-block;
   padding: var(--spectrum-spacing-50) var(--spectrum-spacing-200);
@@ -82,7 +94,6 @@ body {
   padding-top: var(--spectrum-spacing-200);
   border-top: var(--spectrum-border-width-100) solid var(--card-line);
   display: flex;
-  justify-content: space-between;
   align-items: baseline;
   gap: var(--spectrum-spacing-300);
   font-size: var(--spectrum-font-size-100);
@@ -90,4 +101,26 @@ body {
   white-space: nowrap;
 }
 .foot .facts { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.foot .brand { color: var(--card-ink); font-weight: var(--spectrum-bold-font-weight); }
+/* Who wrote in it lately, the latest first, overlapping: Adobe's people ringed in the accent. */
+.foot { align-items: center; }
+.faces { display: flex; flex: none; padding-left: var(--spectrum-spacing-75); }
+.face {
+  box-sizing: border-box;
+  width: var(--spectrum-spacing-500);
+  height: var(--spectrum-spacing-500);
+  margin-left: calc(-1 * var(--spectrum-spacing-100));
+  border-radius: 50%;
+  overflow: hidden;
+  border: var(--spectrum-border-width-200) solid var(--spectrum-background-base-color);
+  box-shadow: 0 0 0 var(--spectrum-border-width-100) var(--card-line);
+  background: var(--spectrum-gray-200);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--spectrum-font-size-75);
+  font-weight: var(--spectrum-bold-font-weight);
+  color: var(--spectrum-gray-800);
+}
+.face.adobe { box-shadow: 0 0 0 var(--spectrum-border-width-200) var(--spectrum-accent-visual-color); }
+.face.more { background: var(--spectrum-gray-100); color: var(--card-muted); }
+.face img { width: 100%; height: 100%; object-fit: cover; display: block; }

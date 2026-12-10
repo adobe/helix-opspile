@@ -46,7 +46,17 @@ const MIN = 60 * 1000;
  */
 export function cardCases(now = Date.now()) {
   const at = (min) => new Date(now - min * MIN).toISOString();
+  // Generated patterns (Gravatar's identicons of made-up hashes), never anyone's picture; the last
+  // is nobody's at all (404), which the card draws as initials.
+  const face = (n, initials, adobe) => ({
+    avatar: `https://www.gravatar.com/avatar/${String(n).repeat(32).slice(0, 32)}?s=96&d=${n === 0 ? '404' : 'identicon'}`,
+    initials,
+    adobe,
+  });
+  const faces = [face(1, 'PE', false), face(2, 'DE', true), face(3, 'KE', false), face(0, 'RE', true)];
   const base = {
+    icon: 'wikipedia.org',
+    faces,
     thread: 'teams:T-FAKE:G1:C1:1',
     platform: 'teams',
     team: 'edge',
@@ -56,7 +66,7 @@ export function cardCases(now = Date.now()) {
     startedAt: at(240),
     place: null,
   };
-  return {
+  const cases = {
     incident: {
       ...base,
       title: 'Page properties do not save in the author environment on all tiers',
@@ -137,6 +147,9 @@ export function cardCases(now = Date.now()) {
       tech: [],
     },
   };
+  // As many faces as people, at most four.
+  return Object.fromEntries(Object.entries(cases)
+    .map(([k, c]) => [k, { ...c, faces: c.faces.slice(0, Math.min(c.people, 4)) }]));
 }
 const TENANT = 'T-FAKE';
 // Another Slack org's tenant, which has an opspile app of its own (src/slackapps.js): the

@@ -3556,13 +3556,21 @@ card is drawn once for as long as nothing on it changes (some 150 ms of browser 
 
 A card has two levels, each with its own token, so the brief card's token never opens the full one:
 
-- **full**: the customer, the platform, the channel, the team, the title, what it waits on
-  (`waitingOn`, or resolved), its kind and urgency, up to two technologies, how many messages and
-  people, and who wrote last, when;
-- **brief**: what the link's address says already (the customer, the platform, the team) and
-  what is nobody's words or name: what it waits on, its kind and urgency, how many messages and
-  people, whether Adobe or the customer wrote last, when. No title, channel, name or technology
-  (`briefOf`).
+- **full**: the customer with its icon, the platform, the channel, the team, the title, what it
+  waits on (`waitingOn`, or resolved), its kind and urgency, up to two technologies, the faces of
+  the latest five who wrote in it (their pictures, else their initials; Adobe's ringed in the
+  accent, `+N` for the rest), how many messages, and who wrote last, when;
+- **brief**: what the link's address says already (the customer with its icon, the platform, the
+  team) and what is nobody's words, name or face: what it waits on, its kind and urgency, how many
+  messages and people, whether Adobe or the customer wrote last, when. No title, channel, name,
+  picture of anyone or technology (`briefOf`).
+
+The pictures are fetched by the Worker (`cardImages`: the customer's icon as `GET /api/favicon`
+has it, the faces' from their addresses, raster images of at most 256 KB, never an SVG) and put
+in the page as `data:` addresses, so Browser Run's page asks nobody for anything and a picture
+that is gone (a Gravatar of nobody answers 404) is left out, not drawn broken. A picture is kept
+by its page with the pictures' addresses, not their bytes: a new picture at the same address shows
+once the thread changes.
 
 Neither platform's own link expander can read the inbox: Access sends them to its sign-in page.
 

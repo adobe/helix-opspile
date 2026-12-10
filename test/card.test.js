@@ -13,8 +13,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  briefOf, cardDocument, cardFacts, cardPng, cardResponse, cardToken, inRanges, previewPage,
-  readCardToken, teamsPreview, TEAMS_PREVIEW_RANGES, unfurlBlocks,
+  briefOf, cardDocument, cardFacts, cardImages, cardPng, cardResponse, cardToken, initialsOf,
+  inRanges, previewPage, readCardToken, teamsPreview, TEAMS_PREVIEW_RANGES, unfurlBlocks,
 } from '../src/card.js';
 import { audienceOf, unfurlOnEvent } from '../src/unfurl.js';
 import { d1 } from './d1.js';
@@ -47,7 +47,12 @@ function world() {
   db.sqlite.prepare(`INSERT INTO labels (thread, labeled_through, model, labeled_at, title, kind,
       urgency, next_actor, resolved_p) VALUES (?, ?, 'm', ?, ?, 'incident', 2.2, 'us', 0.01)`)
     .run(KEY, at(5), at(5), TITLE);
-  db.sqlite.prepare("INSERT INTO orgs (slug, name, updated_at) VALUES ('acme', 'Acme Corp', ?)").run(at(0));
+  db.sqlite.prepare("INSERT INTO orgs (slug, name, icon, updated_at) VALUES ('acme', 'Acme Corp', 'acme.example', ?)").run(at(0));
+  // The authors of its messages: a customer with a picture, Adobe's with none.
+  db.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, avatar, staff, fetched_at)
+    VALUES ('teams', 'T1', 'a', 'person', ?, 'https://pics.example/a.png', 0, ?)`).run(AUTHOR, at(0));
+  db.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, staff, fetched_at)
+    VALUES ('teams', 'T1', 'b', 'person', 'Dana Example', 1, ?)`).run(at(0));
   db.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_name, fetched_at)
     VALUES ('teams', 'T1', 'G1:C1', 'General', ?, ?)`).run(CHANNEL, at(0));
   for (const [id, author, staff] of [['100', 'teams:T1:a', 0], ['101', 'teams:T1:b', 1], ['102', 'teams:T1:a', 0]]) {
@@ -127,13 +132,17 @@ describe('cardFacts', () => {
     assert.equal(f.lastStaff, false);
     assert.equal(f.lastAuthor, AUTHOR);
     assert.equal(f.place.channel_id, 'G1:C1');
+    assert.equal(f.icon, 'acme.example');
+    assert.deepEqual(f.faces.map((p) => [p.avatar, p.initials, p.adobe]).toSorted(), [
+      [null, 'DE', true], ['https://pics.example/a.png', 'PE', false],
+    ]);
     assert.equal(await cardFacts({ DB: world() }, 'teams:nope'), null);
   });
 
   it('keeps out of the brief card what anyone wrote or is called', async () => {
     const f = await cardFacts({ DB: world() }, KEY);
     const brief = briefOf(f);
-    for (const field of ['title', 'channel', 'group', 'lastAuthor', 'tech', 'place']) {
+    for (const field of ['title', 'channel', 'group', 'lastAuthor', 'tech', 'place', 'faces']) {
       assert.ok(!(field in brief), field);
     }
     const html = cardDocument(brief, 'brief', '');
@@ -152,6 +161,53 @@ describe('cardDocument', () => {
     assert.match(html, /Page &#x3C;b>properties&#x3C;\/b> &#x26; saves/);
     assert.doesNotMatch(html, /<b>/);
     assert.match(html, /last from Pat Example \(customer\)/);
+  });
+});
+
+describe('the card\'s pictures', () => {
+  const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+  const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  const fetchOf = (answers) => async (url) => {
+    const a = answers[String(url)];
+    return a ? new Response(a, { headers: { 'content-type': 'image/png' } }) : new Response('', { status: 404 });
+  };
+
+  it('are the icon and the faces\' pictures as data: addresses, and none for a missing or unsafe one', async () => {
+    const f = {
+      org: { slug: 'acme', name: 'Acme Corp' },
+      icon: 'https://icons.example/acme.png',
+      faces: [
+        { avatar: 'https://pics.example/a.png', initials: 'PE' },
+        { avatar: 'https://pics.example/svg', initials: 'SV' },
+        { avatar: 'https://pics.example/gone', initials: 'GO' },
+        { avatar: null, initials: 'DE', adobe: true },
+      ],
+    };
+    const fetch = fetchOf({
+      'https://icons.example/acme.png': PNG_BYTES, 'https://pics.example/a.png': PNG_BYTES, 'https://pics.example/svg': SVG,
+    });
+    const images = await cardImages(f, 'full', { fetch, cache: null });
+    assert.match(images.icon, /^data:image\/png;base64,/);
+    assert.deepEqual(images.faces.map((x) => (x ? 'pic' : null)), ['pic', null, null, null]);
+    // The brief card has the icon, never faces.
+    assert.deepEqual((await cardImages(f, 'brief', { fetch, cache: null })).faces, []);
+    const html = cardDocument({ ...f, people: 6, messages: 1 }, 'full', '', images);
+    assert.match(html, /<img class="icon" src="data:image\/png;base64,[^"]+" alt="">/);
+    assert.equal((html.match(/<span class="face"><img src="data:/g) || []).length, 1);
+    assert.match(html, /<span class="face none">SV<\/span><span class="face none">GO<\/span><span class="face adobe none">DE<\/span><span class="face more">\+2<\/span>/);
+    // With the faces drawn, the line does not count the people again.
+    assert.doesNotMatch(html, /6 people/);
+    assert.doesNotMatch(html, /svg/);
+    // Without them, the page names the pictures' addresses: what the picture is kept by.
+    assert.match(cardDocument(f, 'full', ''), /src="https:\/\/pics\.example\/a\.png"/);
+    assert.doesNotMatch(cardDocument(briefOf({ ...f, people: 2 }), 'brief', ''), /face/);
+  });
+
+  it('takes a name\'s initials, in any script', () => {
+    assert.equal(initialsOf('Pat Q. Example'), 'PE');
+    assert.equal(initialsOf('dana'), 'D');
+    assert.equal(initialsOf('山田 太郎'), '山太');
+    assert.equal(initialsOf(''), '?');
   });
 });
 
@@ -222,12 +278,13 @@ describe('cardResponse', () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'image/png');
     assert.deepEqual(new Uint8Array(await res.arrayBuffer()), PNG);
-    const shot = JSON.parse(calls[0].body);
+    const shots = () => calls.filter((c) => c.url.pathname.endsWith('/screenshot'));
+    const shot = JSON.parse(shots()[0].body);
     assert.deepEqual(shot.viewport, { width: 600, height: 315, deviceScaleFactor: 2 });
     assert.match(shot.html, /Page &#x3C;b>properties/);
     // Nothing changed: the data center's copy, not another picture.
     assert.equal((await get(`/card/${token}.png`)).status, 200);
-    assert.equal(calls.length, 1);
+    assert.equal(shots().length, 1);
     assert.equal((await get('/card/nope.png')).status, 404);
     assert.equal((await get(`/card/${await cardToken(env, 'teams:gone', 'full')}.png`)).status, 404);
     assert.equal(await get('/inbox'), null);

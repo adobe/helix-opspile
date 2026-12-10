@@ -144,7 +144,9 @@ import {
   AGENT, cardCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
-import { briefOf, cardCss, cardDocument } from '../src/card.js';
+import {
+  briefOf, cardCss, cardDocument, cardImages,
+} from '../src/card.js';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
 import { followable, followsOfTeams } from '../src/follows.js';
@@ -4008,8 +4010,11 @@ const server = createServer(async (req, res) => {
         await readFile(join(uiDir, 'spectrum-fonts.css'), 'utf8'),
         await readFile(join(uiDir, 'spectrum-card.css'), 'utf8'),
       );
+      const f = level === 'brief' ? briefOf(cases[name]) : cases[name];
+      // Its pictures fetched as the Worker does, so the page is the one Browser Run is given.
+      const images = await cardImages(f, level, { cache: null });
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-      res.end(cardDocument(level === 'brief' ? briefOf(cases[name]) : cases[name], level, css));
+      res.end(cardDocument(f, level, css, images));
       return;
     }
     // The FMC gallery: the guidelines' figures and the stacks, as the inbox draws them.

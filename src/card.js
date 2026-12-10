@@ -34,6 +34,7 @@ import { accessClaims } from './access.js';
 import { readInbox } from './address.js';
 import { browserAccount, browserConfigured } from './agent/browser.js';
 import { techNames } from './extract.js';
+import { DOMAIN, faviconProxy, sniff } from './favicons.js';
 import { TECH_MIN } from './label.js';
 import { spectrumTokens } from './pagecore.js';
 import { sha256 } from './raw.js';
@@ -130,6 +131,27 @@ const WAITING = {
   nobody: 'Nothing pending',
 };
 
+/** How many of the people who wrote in a thread the full card shows, the latest first. */
+export const MAX_FACES = 5;
+
+/** An org's icon as the card draws it: a domain (its favicon) or an https address, else null. */
+const iconOf = (icon) => {
+  const v = String(icon || '').trim();
+  return DOMAIN.test(v) || /^https:\/\//.test(v) ? v : null;
+};
+
+/** A name's initials, for a face without a picture: `Pat Example` is `PE`. */
+export function initialsOf(name) {
+  const words = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) {
+    return '?';
+  }
+  const first = [...words[0]][0];
+  const last = words.length > 1 ? [...words[words.length - 1]][0] : '';
+  return `${first}${last}`.toUpperCase();
+}
+
 /** A thread's kind, as its label says (an alert channel's thread is an alert), or null. */
 function kindOf(row, label) {
   if (row.kind === 'alert') {
@@ -161,10 +183,12 @@ export async function cardFacts(env, key) {
   const list = JSON.stringify(keys);
   const latest = latestMember(group);
   const last = [...group].sort((a, b) => String(b.last_at || '').localeCompare(String(a.last_at || '')))[0];
-  const [label, firstLabel, org, channel, people, resolved, signals, names] = await Promise.all([
+  const [
+    label, firstLabel, org, channel, people, resolved, signals, names, { results: faces },
+  ] = await Promise.all([
     env.DB.prepare('SELECT * FROM labels WHERE thread = ?').bind(latest.thread).first(),
     env.DB.prepare('SELECT title FROM labels WHERE thread = ?').bind(first.thread).first(),
-    first.org ? env.DB.prepare('SELECT slug, name, type FROM orgs WHERE slug = ?').bind(first.org).first() : null,
+    first.org ? env.DB.prepare('SELECT slug, name, type, icon FROM orgs WHERE slug = ?').bind(first.org).first() : null,
     env.DB.prepare(`SELECT name, group_name FROM channels
       WHERE source = ? AND tenant = ? AND channel_id = ?`).bind(first.source, first.tenant, first.channel_id).first(),
     env.DB.prepare(`SELECT COUNT(DISTINCT author_key) AS n FROM messages
@@ -172,6 +196,13 @@ export async function cardFacts(env, key) {
     resolutionFacts(env, keys),
     signalFacts(env, keys),
     techNames(env, first.team),
+    // Who wrote in it lately, with their pictures: the card's faces.
+    env.DB.prepare(`SELECT m.author_key, MAX(m.at) AS at, MAX(m.staff) AS staff,
+        COALESCE(i.display_avatar, i.avatar) AS avatar, COALESCE(i.display_name, i.name, m.author) AS name
+      FROM messages m LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
+      WHERE m.thread IN (SELECT value FROM json_each(?)) AND m.deleted = 0 AND m.counted = 1
+        AND m.author_key IS NOT NULL
+      GROUP BY m.author_key ORDER BY at DESC LIMIT ?`).bind(list, MAX_FACES).all(),
   ]);
   const verdict = resolution(mergeFacts(keys.map((k) => resolved.get(k))), label, null);
   const waiting = waitingOn({
@@ -211,6 +242,12 @@ export async function cardFacts(env, key) {
     lastAt: last.last_at || last.any_at || null,
     lastStaff: last.last_staff == null ? null : Boolean(Number(last.last_staff)),
     lastAuthor: last.last_author || null,
+    icon: iconOf(org && org.icon),
+    faces: (faces || []).map((p) => ({
+      avatar: /^https:\/\//.test(p.avatar || '') ? p.avatar : null,
+      initials: initialsOf(p.name),
+      adobe: Boolean(Number(p.staff)),
+    })),
     tech: Object.entries(tech).filter(([, p]) => typeof p === 'number' && p >= TECH_MIN)
       .sort((a, b) => b[1] - a[1]).slice(0, 2)
       .map(([id]) => names[id] || id),
@@ -244,6 +281,7 @@ export function briefOf(f) {
     startedAt: f.startedAt,
     lastAt: f.lastAt,
     lastStaff: f.lastStaff,
+    icon: f.icon,
   };
 }
 
@@ -284,13 +322,19 @@ function lastSide(f, level) {
   return f.lastStaff ? 'Adobe' : 'the customer';
 }
 
-/** The line under a card's badges: how many messages and people, and who last wrote when. */
-export function factsLine(f, level) {
+/**
+ * The line under a card's badges: how many messages and people (not where the faces show them),
+ * and who last wrote when.
+ */
+export function factsLine(f, level, { people = true } = {}) {
   const who = lastSide(f, level);
   const when = cardTime(f.lastAt);
   const lastly = when && `last ${who ? `from ${who}, ` : ''}${when}`;
-  return [plural(f.messages || 0, 'message'), plural(f.people || 0, 'person', 'people'), lastly]
-    .filter(Boolean).join(' · ');
+  return [
+    plural(f.messages || 0, 'message'),
+    people && plural(f.people || 0, 'person', 'people'),
+    lastly,
+  ].filter(Boolean).join(' · ');
 }
 
 /** Where a thread is, as the card at `level` names it: customer, platform, channel, team. */
@@ -313,12 +357,28 @@ export const cardCss = (fonts, card) => `${fonts}\n${spectrumTokens(card)}\n${ca
 /**
  * The card's page, for Browser Run to take a picture of: `f` (cardFacts', or briefOf's) at
  * `level`, styled with `css` (src/cardstyle.js: the fonts, the Spectrum 2 tokens and
- * ui/spectrum-card.css). Every word is text of the tree, never markup.
+ * ui/spectrum-card.css). Every word is text of the tree, never markup. `images` are its pictures
+ * as `data:` addresses (`cardImages`): the customer's icon and the faces', where there is one;
+ * without them, the page names the pictures' addresses instead, which is what it is kept by.
  */
-export function cardDocument(f, level, css) {
+export function cardDocument(f, level, css, images = null) {
   const state = stateOf(f);
-  const where = whereOf(f, level).flatMap((w, i) => [i > 0 && h('span.dot'), h(`span.${w.cls}`, w.text)])
-    .filter(Boolean);
+  const src = (url, got) => (images ? got : url);
+  const icon = f.icon && src(f.icon, images && images.icon);
+  const where = whereOf(f, level).flatMap((w, i) => [
+    i > 0 && h('span.dot'),
+    w.cls === 'org' && icon ? h('img.icon', { src: icon, alt: '' }) : null,
+    h(`span.${w.cls}`, w.text),
+  ]).filter(Boolean);
+  const faces = level === 'full' ? (f.faces || []).map((p, i) => {
+    const pic = p.avatar && src(p.avatar, images && images.faces && images.faces[i]);
+    const cls = `span.face${p.adobe ? '.adobe' : ''}`;
+    return pic ? h(cls, [h('img', { src: pic, alt: '' })]) : h(`${cls}.none`, p.initials);
+  }) : [];
+  const more = (f.people || 0) - faces.length;
+  if (faces.length && more > 0) {
+    faces.push(h('span.face.more', `+${more}`));
+  }
   const titled = level === 'full' && f.title;
   const badges = [
     titled && h('span.badge.state', state.text),
@@ -333,7 +393,10 @@ export function cardDocument(f, level, css) {
         h('p.where', where),
         titled ? h('h1.title', f.title) : h('h1.title.state', state.text),
         badges.length ? h('p.badges', badges) : null,
-        h('p.foot', [h('span.facts', factsLine(f, level)), h('span.brand', 'opspile')]),
+        h('p.foot', [
+          faces.length ? h('span.faces', faces) : null,
+          h('span.facts', factsLine(f, level, { people: !faces.length })),
+        ].filter(Boolean)),
       ].filter(Boolean)),
     ]),
   ]);
@@ -488,23 +551,82 @@ export async function renderCard(env, html, { fetch = globalThis.fetch } = {}) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+const MAX_PICTURE_BYTES = 256 * 1024;
+const PICTURE_MS = 3000;
+
+const dataUrl = (type, bytes) => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return `data:${type};base64,${btoa(s)}`;
+};
+
+/**
+ * A picture at https `url` as a `data:` address, or null: a raster image (PNG, JPEG, WebP, GIF, by
+ * its bytes, never an SVG) of at most MAX_PICTURE_BYTES, there within PICTURE_MS. A Gravatar of
+ * nobody answers 404: no picture, the initials.
+ */
+async function picture(url, fetch) {
+  try {
+    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(PICTURE_MS) });
+    if (!res.ok || Number(res.headers.get('content-length')) > MAX_PICTURE_BYTES) {
+      return null;
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const type = bytes.length <= MAX_PICTURE_BYTES && sniff(bytes);
+    return ['png', 'jpeg', 'webp', 'gif'].includes(type) ? dataUrl(`image/${type}`, bytes) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pictures of card facts `f` at `level`, as `data:` addresses for `cardDocument`: the
+ * customer's icon (a domain's favicon, as `GET /api/favicon` has it, src/favicons.js) and, on the
+ * full card, the faces'. Each is fetched here, so that Browser Run's page asks nobody for anything
+ * and a picture that is gone is left out, not drawn broken.
+ */
+export async function cardImages(f, level, {
+  fetch = globalThis.fetch, cache, waitUntil = null,
+} = {}) {
+  const icon = async () => {
+    if (!f.icon) {
+      return null;
+    }
+    if (!DOMAIN.test(f.icon)) {
+      return picture(f.icon, fetch);
+    }
+    const res = await faviconProxy(f.icon, { cache, waitUntil, fetchImpl: fetch })
+      .catch(() => null);
+    return res && res.ok ? dataUrl(res.headers.get('content-type'), new Uint8Array(await res.arrayBuffer())) : null;
+  };
+  const faces = level === 'full' ? (f.faces || []) : [];
+  const [got, ...pics] = await Promise.all([
+    icon(), ...faces.map((p) => (p.avatar ? picture(p.avatar, fetch) : null)),
+  ]);
+  return { icon: got, faces: pics };
+}
+
 /**
  * The card of facts `f` at `level` as a PNG: the data center's copy of the same page (the Cache
- * API, by the page's hash, so that a card is rendered once for as long as nothing it says changes),
- * else Browser Run's, kept there. `cache` null keeps none.
+ * API, by the page's hash with its pictures' addresses, so that a card is rendered once for as
+ * long as nothing it says or shows changes), else Browser Run's of the page with its pictures
+ * (`cardImages`), kept there. `cache` null keeps none.
  */
 export async function cardPng(env, f, level, css, {
   fetch = globalThis.fetch,
   cache = globalThis.caches && globalThis.caches.default,
   waitUntil = null,
 } = {}) {
-  const html = cardDocument(f, level, css);
-  const key = `${String(env.PUBLIC_ORIGIN || 'https://opspile.invalid').replace(/\/+$/, '')}/card-cache/${await sha256(html)}.png`;
+  const named = cardDocument(f, level, css);
+  const key = `${String(env.PUBLIC_ORIGIN || 'https://opspile.invalid').replace(/\/+$/, '')}/card-cache/${await sha256(named)}.png`;
   const kept = cache ? await cache.match(key) : null;
   if (kept) {
     return new Uint8Array(await kept.arrayBuffer());
   }
-  const png = await renderCard(env, html, { fetch });
+  const images = await cardImages(f, level, { fetch, cache, waitUntil });
+  const png = await renderCard(env, cardDocument(f, level, css, images), { fetch });
   if (cache) {
     const put = cache.put(key, new Response(png, {
       headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=604800' },
