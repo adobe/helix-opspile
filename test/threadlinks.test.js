@@ -299,6 +299,42 @@ describe('the link job', () => {
     assert.deepEqual(await linkThread(e, I1), { result: 'skip', reason: 'vendor' });
   });
 
+  it('links a vendor\'s incident with any customer\'s thread, but only where Clef says so', async () => {
+    const hubEnv = (opts) => {
+      const e = env(opts);
+      e.DB.sqlite.exec("UPDATE orgs SET type = 'vendor' WHERE slug = 'initech'");
+      e.DB.sqlite.prepare(`INSERT INTO labels (thread, kind, urgency, labeled_through, model, labeled_at)
+        VALUES (?, 'incident', 2, ?, 'clef', ?)`).run(I1, AT, AT);
+      // The hub's thread is like Globex's; any customer's channel is looked in, no org filter.
+      const rows = e.DB.sqlite.prepare('SELECT thread FROM threads').all();
+      e.CONTENT = {
+        getByIds: async (ids) => ids.map((id) => ({ id, values: VECTORS[G1] })),
+        query: async (vector, { filter }) => {
+          assert.equal(filter.org, undefined);
+          return {
+            matches: rows.map((r) => ({
+              id: r.thread, score: cos(vector, VECTORS[r.thread]), metadata: { thread: r.thread },
+            })),
+          };
+        },
+      };
+      return e;
+    };
+    const asked = hubEnv();
+    const r = await linkThread(asked, I1);
+    assert.equal(r.role, 'hub');
+    const shown = (await entryLinks(asked, [I1], async () => true)).related;
+    assert.ok(shown.some((x) => x.thread === G1 && x.via.includes('hub') && x.via.includes('clef')));
+    // The question names a vendor's thread and a customer's.
+    assert.ok(asked.asked.some((q) => /a vendor of Adobe's/.test(q.state)));
+    // Without Clef, the vectors alone link no hub.
+    const alone = hubEnv({ ai: false });
+    await linkThread(alone, I1);
+    assert.equal((await entryLinks(alone, [I1], async () => true)).related.length, 0);
+    const [link] = alone.DB.sqlite.prepare('SELECT hub, p FROM thread_links').all();
+    assert.deepEqual({ ...link }, { hub: 1, p: null });
+  });
+
   it('leaves a dismissed customer off the thread when it is found again', async () => {
     const e = env();
     await linkThread(e, P1);
