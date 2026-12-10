@@ -8438,7 +8438,7 @@ async function deliver(p) {
   // thread is not in view (its message's menu deletes it later too).
   const here = state.open === p.thread || (startedShown() && started.key === p.thread);
   const offered = offerUndo(p);
-  const undo = offered && !here ? { label: 'Undo', run: () => undoSend(p) } : null;
+  const undo = offered && !here ? { label: 'Undo', run: offered } : null;
   // Not back by then: its bubble says so (or goes, if the platform did not name it).
   setTimeout(() => showSending(p.thread), (p.app ? SEND_APP_ARRIVE_MS : SEND_ARRIVE_MS) + 500);
   if (p.base && state.cache.get(p.thread)?.data?.draft?.updated_at === p.base) setCachedDraft(p.thread, null);
@@ -8554,25 +8554,38 @@ const DELETE_AGAIN_MS = 1500;
 // The replies whose Undo is being asked here, by id: once each, also when a reload resumed one.
 const takingBack = new Set();
 // The replies just sent whose Undo is under their bubble, by the reply's own id (`pending-…`): the
-// reply, and until when. Its message has it too once it is back in place of the bubble; a message
-// is the reply's only in the reply's thread, with the id the platform gave it (another thread's,
-// a channel's of another workspace, may have the same id).
+// reply, until when, what the line says and what Undo does. Its message has it too once it is back
+// in place of the bubble; a message is the reply's only in the reply's thread, with the id the
+// platform gave it (another thread's, a channel's of another workspace, may have the same id).
+// The first message of a thread posted from the composer has it the same way (`postNew`).
 const undoOffers = new Map();
 
 /**
  * Offers Undo under reply `p`, which the platform took, for `UNDO_MS`, where it can be taken
- * back (`unsendable`): whether it is offered. The line goes when the time is up.
+ * back (`can`, `unsendable` for a reply): what takes it back, once (for a toast where its thread
+ * is not in view), or null when it is not offered. The line goes when the time is up. A reply
+ * is taken back into its reply box (`takeBack`); a new thread's first message into the composer
+ * (`run`, `unpost`), which the line says (`said`, `title`).
  */
-function offerUndo(p) {
-  if (!unsendable(p)) return false;
+function offerUndo(p, {
+  can = unsendable(p), run = () => takeBack(p), said = p.app ? 'Sent as the bot' : 'Sent',
+  title = 'Delete it, and put its text back in the reply box',
+} = {}) {
+  if (!can) return null;
   const until = Date.now() + UNDO_MS;
-  undoOffers.set(p.id, { p, until });
+  const undo = () => {
+    if (undoOffers.get(p.id)?.undo === undo) undoOffers.delete(p.id);
+    run();
+  };
+  undoOffers.set(p.id, {
+    p, until, said, title, undo,
+  });
   setTimeout(() => {
     if (undoOffers.get(p.id)?.until !== until) return;
     undoOffers.delete(p.id);
     showSending(p.thread);
   }, UNDO_MS);
-  return true;
+  return undo;
 }
 
 /** The offer of Undo for message `id` of thread `thread` (or a reply being sent there), or null. */
@@ -8589,21 +8602,15 @@ function undoOfferFor(thread, id) {
 function undoLine(thread, id) {
   const o = undoOfferFor(thread, id);
   if (!o) return '';
-  return `<div class="unsent sent" role="status"><span class="why">${o.p.app ? 'Sent as the bot' : 'Sent'}</span>
-      <button data-undo-send="${esc(o.p.id)}" title="Delete it, and put its text back in the reply box">Undo</button></div>`;
+  return `<div class="unsent sent" role="status"><span class="why">${esc(o.said)}</span>
+      <button data-undo-send="${esc(o.p.id)}" title="${esc(o.title)}">Undo</button></div>`;
 }
 
-/** Takes reply `p` back from its Undo, under its bubble or in a toast: once, the line gone. */
-function undoSend(p) {
-  undoOffers.delete(p.id);
-  takeBack(p);
-}
-
-/** The Undo of reply `id` (its own, `pending-…`) pressed, while it is offered. */
+/** The Undo of reply `id` (its own, `pending-…`) pressed, while it is offered: once, the line gone. */
 function undoOffered(id) {
   const o = undoOffers.get(id);
   if (!o) return;
-  undoSend(o.p);
+  o.undo();
   showSending(o.p.thread);
 }
 
@@ -8656,7 +8663,7 @@ function backInBox(key, text, { files = [], mentions = [] } = {}) {
 }
 
 /**
- * Takes reply `p` back (its Undo, `undoSend`): deletes its message, and its text goes back into the
+ * Takes reply `p` back (its Undo, `offerUndo`): deletes its message, and its text goes back into the
  * thread's reply box (`backInBox`). Its bubble goes, or its message shows deleted. Until the
  * deletion is answered the reply stays (`undoing`), in localStorage too, so that its message
  * arriving, or arriving deleted, does not settle it and its text with it, and the next page asks
@@ -8695,7 +8702,8 @@ async function takeBack(p) {
 }
 
 /**
- * Takes thread `s`, started from the composer, back (its toast's Undo): deletes its first
+ * Takes thread `s`, started from the composer, back (the Undo under its first message, or the
+ * toast's where it is not in view, `offerUndo`): deletes its first
  * message, and the composer has its text again, in that channel, with what its reply box held.
  * Not once you replied in it: those replies are on their way, and are deleted from their menus.
  */
@@ -9530,20 +9538,34 @@ async function postNew() {
   const invited = invitedSaying(res.data);
   const remind = remindSaying(res.data);
   const said = [`Posted in ${channel.name}.`, invited, remind].filter(Boolean).join(' ');
-  // Posted by accident: taken back, into the composer again.
-  const undo = p.postedId && Boolean(state.me?.edit?.[accountFor(channel)]) && { label: 'Undo', run: () => unpost(s) };
-  const all = [...(remind ? remindActions(res.data, key, channel.ref.split(':')[0]) : []), undo].filter(Boolean);
-  const acts = all.length ? all : null;
+  // Posted by accident: taken back, into the composer again, from under its first message as a
+  // reply is (`undoLine`), or from the toast where the thread is not in view.
+  const offered = offerUndo(p, {
+    can: Boolean(p.postedId) && !state.as && !state.data?.me?.readonly && Boolean(state.me?.edit?.[accountFor(channel)]),
+    run: () => unpost(s),
+    said: 'Posted',
+    title: 'Delete it, and put its text back in a new thread',
+  });
+  const reminds = remind ? remindActions(res.data, key, channel.ref.split(':')[0]) : [];
+  const acts = (undo) => {
+    const all = [...reminds, undo].filter(Boolean);
+    return all.length ? all : null;
+  };
   // Slack names the files of a post, not the message: it shows in the inbox when it arrives.
   if (!key) s.note = 'Posted.';
-  // Somewhere else by now: that stays on screen.
-  const stay = { stay: missedMention(res.data), ms: undo ? UNDO_MS : 0 };
-  if (state.compose !== c) { toast(said, acts, stay); return; }
+  // Somewhere else by now: that stays on screen, with Undo.
+  const stay = (undo) => ({ stay: missedMention(res.data), ms: undo ? UNDO_MS : 0 });
+  if (state.compose !== c) {
+    const undo = offered && { label: 'Undo', run: offered };
+    toast(said, acts(undo), stay(undo));
+    return;
+  }
   Object.assign(state, { compose: null, awaiting: key });
   syncReading();
   toUrl(false);
   renderThreads();
-  if ((TAKING_TURNS.matches && !key) || invited || remind || undo) toast(said, acts, stay);
+  // Here: its first message says it went, with Undo; the toast says who was invited or reminded.
+  if ((TAKING_TURNS.matches && !key) || invited || remind) toast(said, acts(null), stay(null));
   renderStarted();
   animateSending();
   if (key) awaitStarted(key);

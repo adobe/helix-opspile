@@ -307,6 +307,147 @@ describe('Undo under a reply just sent', () => {
   });
 });
 
+/*
+ * A thread posted from the composer has its Undo under its first message, as a reply has: not in
+ * the "Posted in …" toast, unless the pane moved on before the platform answered.
+ */
+describe('Undo under a new thread just posted', () => {
+  const CHANNEL = {
+    ref: 'slack:E1:C1', name: '#ops', source: 'slack', org: 'acme', orgName: 'Acme',
+  };
+  const THREAD = 'slack:E1:C1:1.1';
+  const ok = {
+    ok: true,
+    status: 200,
+    data: {
+      ok: true, thread: THREAD, id: '1.1', text: 'Hello',
+    },
+  };
+
+  /** A page posting `Hello` to the composer's channel: its code, state, toasts and deletions. */
+  function poster(more = {}) {
+    const a = js.indexOf('// Sending, as in iMessage');
+    const b = js.indexOf('// ---------------------------------------------------------------- new threads', a);
+    const c = js.indexOf('// ---------------------------------------------------------------- editing', b);
+    assert.ok(a >= 0 && b > a && c > b);
+    const state = {
+      ...fresh(),
+      me: { id: 7, edit: { slack: true } },
+      deleting: new Map(),
+      attachments: new Map(),
+      compose: { channel: CHANNEL, posting: false },
+      data: { threads: [] },
+    };
+    const toasts = [];
+    const deleted = [];
+    const box = { value: 'Hello', focus: () => {} };
+    const pane = { innerHTML: '', querySelector: () => ({ scrollTop: 0, clientHeight: 0, scrollHeight: 0 }) };
+    const globals = {
+      state,
+      ...tab(state),
+      matchMedia: () => ({ matches: false }),
+      $: (id) => ({ reply: box, pane, send: {} }[id] || null),
+      postWith: async () => ok,
+      request: async (method, path, body) => {
+        deleted.push(body);
+        return { ok: true, status: 200, data: { ok: true, thread: THREAD, id: '1.1' } };
+      },
+      toast: (text, action) => toasts.push({ text, action }),
+      openThread: () => {},
+      setTimeout: () => {},
+      refusal: () => {},
+      mention: { picked: new Map() },
+      mentionsIn: () => [],
+      mentionKindOf: () => null,
+      attachRule: () => ({}),
+      attachProblem: () => null,
+      closeMentions: () => {},
+      invitedSaying: () => '',
+      remindSaying: () => '',
+      missedMention: () => false,
+      syncReading: () => {},
+      toUrl: () => {},
+      renderThreads: () => {},
+      composerFor: () => ({ text: '' }),
+      // Undone: the composer again, in the channel.
+      postableChannels: async () => [CHANNEL],
+      pickMentions: () => {},
+      accountFor: (x) => x.source,
+      orgIcon: () => null,
+      headSource: () => '',
+      headWhat: () => '',
+      channelTitle: () => '',
+      dayLabel: () => 'Today',
+      continues: () => false,
+      message: () => '',
+      growReply: () => {},
+      PAPERCLIP: '',
+      wireAttach: () => {},
+      accountName: () => '',
+      authStart: () => '',
+      PLATFORM: {},
+      PLATFORM_SITE: {},
+      favImg: () => '',
+      hideSource: () => {},
+      flushPlace: () => {},
+      TAKING_TURNS: { matches: false },
+      requestAnimationFrame: () => 0,
+      BACK: '',
+      document: { activeElement: null, querySelectorAll: () => [] },
+      esc: (x) => x,
+      ...more,
+    };
+    // eslint-disable-next-line no-new-func
+    const code = new Function(...Object.keys(globals), `${js.slice(a, b)}${js.slice(b, c)}
+return { postNew, undoLine, undoOffered };`)(...Object.values(globals));
+    return {
+      code, state, toasts, deleted,
+    };
+  }
+
+  it('offers Undo under its first message, not in the toast', async () => {
+    const {
+      code, state, toasts, deleted,
+    } = poster();
+    await code.postNew();
+    assert.deepEqual(toasts, []);
+    const [p] = state.sending;
+    assert.equal(p.thread, THREAD);
+    assert.match(code.undoLine(THREAD, '1.1'), new RegExp(`Posted</span>[\\s\\S]*data-undo-send="${p.id}"[^>]*>Undo<`));
+    assert.equal(code.undoLine('slack:E1:C2:1.1', '1.1'), '');
+
+    // Pressed: its first message is deleted, once, and the line goes.
+    code.undoOffered(p.id);
+    code.undoOffered(p.id);
+    await new Promise((done) => {
+      setImmediate(done);
+    });
+    assert.deepEqual(deleted, [{ channel: CHANNEL.ref, id: '1.1' }]);
+    assert.equal(code.undoLine(THREAD, '1.1'), '');
+  });
+
+  it('offers Undo in the toast when the pane moved on before the answer', async () => {
+    let answer;
+    const { code, state, toasts } = poster({
+      postWith: () => new Promise((done) => { answer = done; }),
+    });
+    const posting = code.postNew();
+    state.compose = null;
+    answer(ok);
+    await posting;
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0].text, /^Posted in #ops\./);
+    assert.deepEqual(toasts[0].action.map((x) => x.label), ['Undo']);
+  });
+
+  it('offers no Undo where the post cannot be deleted', async () => {
+    const { code, state } = poster();
+    state.me.edit = {};
+    await code.postNew();
+    assert.equal(code.undoLine(THREAD, '1.1'), '');
+  });
+});
+
 describe('a reply as the bot that a page left behind', () => {
   const THREAD = 'slack:E1:C1:1.1';
   const ok = { ok: true, status: 200, data: { ok: true, id: '1.9', text: 'On it.' } };

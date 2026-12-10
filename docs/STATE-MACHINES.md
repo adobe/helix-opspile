@@ -801,9 +801,10 @@ there a moment after the animation would have ended (`settled`).
 (`state.compose`, `state.awaiting`, `started`). From posting on, the pane shows the thread as it will
 look (`renderStarted`), with a reply box whose replies wait for the platform's id of the thread
 (`started.ready`), then go out as any reply does; a failed post goes back to editing, with the
-text and those replies. A thread posted by accident is taken back for ten seconds (the toast's
-Undo, `unpost`): its first message is deleted, and the composer has its text again, in the channel,
-with what its reply box held; not once a reply went into it (those cannot be stopped), which
+text and those replies. A thread posted by accident is taken back for ten seconds (the Undo under
+its first message, "Posted", `undoLine`, or the toast's where the pane moved on, `unpost`): its
+first message is deleted, and the composer has its text again, in the channel, with what its
+reply box held; not once a reply went into it (those cannot be stopped), which
 says to delete them from their menus. The team's room saying the
 thread is here opens it at once; the page also asks, less often each time. Every navigation clears
 `awaiting`, so a thread that arrives late does not take over the screen.
