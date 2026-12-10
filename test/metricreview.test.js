@@ -216,6 +216,39 @@ describe('which metrics are worth keeping', () => {
     assert.ok(!again.candidates.some((c) => c.id === 'cost_per_turn'));
   });
 
+  it('drops no metric of the catalog for a candidate, and keeps a candidate only for the catalog', () => {
+    // A and B (the catalog) each measure what candidate T does, not each other; U what T does.
+    const a = metric('a_cost', 'bedrock_usd', 'replies');
+    const b = metric('b_cost', 'bedrock_usd', 'drafts_accepted');
+    const t = {
+      id: 'cost_per_turn', label: 'T', num: 'bedrock_usd', den: 'turns', format: 'usd',
+    };
+    const u = {
+      id: 'cost_per_thread', label: 'U', num: 'bedrock_usd', den: 'threads', format: 'usd',
+    };
+    const rho = {
+      'a_cost|cost_per_turn': 0.97, 'b_cost|cost_per_turn': 0.97, 'cost_per_thread|cost_per_turn': 0.97,
+    };
+    const r = reviewMetrics({
+      metrics: { a_cost: a, b_cost: b },
+      candidates: [t, u],
+      plans: [{ primary: 'a_cost', secondary: ['b_cost'], status: 'running' }],
+      pairOf: (p, q) => ({
+        rho: rho[`${p}|${q}`] ?? rho[`${q}|${p}`] ?? 0.2, n: 2000, of: 1, source: 'units',
+      }),
+    });
+    assert.equal(r.metrics.a_cost.keep, null);
+    assert.equal(r.metrics.b_cost.keep, null);
+    assert.ok(!r.metrics.a_cost.with.some((w) => w.id === 'cost_per_turn'));
+    const ct = r.candidates.find((c) => c.id === 'cost_per_turn');
+    assert.equal(ct.status, 'redundant');
+    assert.ok(['a_cost', 'b_cost'].includes(ct.keep));
+    // U measures what T does, not what A or B does: offered, not kept for T.
+    const cu = r.candidates.find((c) => c.id === 'cost_per_thread');
+    assert.notEqual(cu.status, 'redundant');
+    assert.ok(!cu.with.some((w) => w.id === 'cost_per_turn'));
+  });
+
   it('keeps one of every group that measures the same, through one another too', () => {
     // A measures what B does, B what C does, A and C less: one kept for all three.
     const a = metric('a_cost', 'bedrock_usd', 'replies');
