@@ -5423,11 +5423,11 @@ function sideTo(key, run) {
 /** One message of a sidebar conversation: yours and colleagues' on the right, the agent's left. */
 function sideMessage(key, m) {
   if (m.role === 'agent') {
-    return `<div class="sm agent ${m.state === 'failed' ? 'failed' : ''}"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
+    return `<div class="sm agent ${m.state === 'failed' ? 'failed' : ''}" data-sm="${esc(m.id)}"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
       <div class="col"><div class="who"><b>${AGENT_NAME}</b> ${timeTag(m.at)}</div><div class="bubble">${md(m.body, key)}</div></div></div>`;
   }
   const name = m.by?.name || 'Someone';
-  return `<div class="sm person ${m.by?.id === state.me.id ? 'mine' : ''} ${m.pending ? 'pending' : ''}"><span class="face">${avatar(name, faceOf(name))}</span>
+  return `<div class="sm person ${m.by?.id === state.me.id ? 'mine' : ''} ${m.pending ? 'pending' : ''}" data-sm="${esc(m.id)}"><span class="face">${avatar(name, faceOf(name))}</span>
     <div class="col"><div class="who"><b>${esc(name)}</b> ${m.pending ? 'sending…' : timeTag(m.at)}</div><div class="bubble">${md(m.body, key)}</div></div></div>`;
 }
 
@@ -5625,6 +5625,20 @@ function sideRunOf(key, id) {
 
 /** Whether `m` is the agent's answer to you that you have not seen (the purple badge). */
 const unseenByMe = (m) => m.role === 'agent' && m.unseen && m.to === state.me?.id && !sideSeen.has(m.id);
+
+/**
+ * Where you left off in sidebar conversation `run`, as ids of its messages: `from`, the last
+ * thing you said before the first of the agent's answers to you that you have not seen (or the
+ * last thing you said, all of them seen), else that answer; `unseen`, that answer. Both null in a
+ * conversation you neither talked in nor have an answer waiting in.
+ */
+function sideResume(run) {
+  const i = run.findIndex(unseenByMe);
+  const before = i < 0 ? run : run.slice(0, i);
+  const said = before.findLast((m) => m.role === 'person' && m.by?.id === state.me?.id);
+  const unseen = i < 0 ? null : run[i].id;
+  return { from: said?.id ?? unseen, unseen };
+}
 
 /**
  * You have seen the answers to you in the sidebar conversations of the open thread `key` that
@@ -5995,8 +6009,11 @@ function queueJoin() {
 /**
  * The panel beside the open thread `key` while you are in its sidebar on a wide screen: its
  * top, the thread's sidebar conversations and its box. Shown again, it is patched as the thread
- * is (renderPane), so the box keeps what is typed in it and the focus. It stays at its latest
- * message, or goes to the conversation whose line was picked in the thread (`side.at`).
+ * is (renderPane), so the box keeps what is typed in it and the focus. As it opens, and as a
+ * line is picked in the thread (`side.at`), it goes to where you left off in that conversation
+ * (the latest one, opened from no line; sideResume): what you said last, with the answers you
+ * have not seen under it. Else to the start of the picked conversation, or its latest message;
+ * after that it stays at its latest message while you are there.
  */
 function placeSidePanel(key, thread, runs) {
   const panel = $('side');
@@ -6004,6 +6021,8 @@ function placeSidePanel(key, thread, runs) {
   if (panel.__key !== key) {
     panel.innerHTML = '<div class="scroller"><div class="sc-body"></div></div>';
     panel.__key = key;
+    // Not yet where you left off: once it has a conversation to show.
+    panel.__placed = false;
   }
   // Coming, or back while it was going: it moves as you enter the sidebar, else it is there.
   const coming = panel.hidden || sideMotion.to === 0;
@@ -6029,11 +6048,15 @@ function placeSidePanel(key, thread, runs) {
   const box = panel.querySelector(':scope > .composer');
   part(box, sidePanelBox(key), (node) => (box ? box.replaceWith(node) : panel.append(node)));
   const picked = side.at && scroller.querySelector(`[data-run="${CSS.escape(side.at)}"]`);
+  const pickedRun = picked && runs.find(({ run }) => run[0].id === side.at)?.run;
   side.at = null;
+  const resumeRun = pickedRun || (!panel.__placed && runs.at(-1)?.run);
+  if (runs.length) panel.__placed = true;
+  const resumed = resumeRun && resumeAt(scroller, resumeRun);
   if (picked) {
-    scroller.scrollTop += picked.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (!resumed) scroller.scrollTop += picked.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     markFound(picked);
-  } else if (atEnd) scroller.scrollTop = scroller.scrollHeight;
+  } else if (!resumed && atEnd) scroller.scrollTop = scroller.scrollHeight;
   // What was just asked here: the panel is joined to its conversation's line, a new one too.
   const asked = side.asked && runs.find(({ run }) => run.some((m) => m.id === side.asked));
   side.asked = null;
@@ -6042,6 +6065,26 @@ function placeSidePanel(key, thread, runs) {
   else if (coming) moveSide(1, { animate: side.motion });
   else if (asked && asked.run[0].id !== side.joined) joinLine(asked.run[0].id);
   else drawJoin();
+}
+
+/**
+ * The panel's `scroller` at where you left off in its conversation `run` (sideResume): what you
+ * said last at its top, or when it started if that is its first message; the answer you have
+ * not seen at the top instead where it would start in the lower half. Whether there was such a
+ * place.
+ */
+function resumeAt(scroller, run) {
+  const { from, unseen } = sideResume(run);
+  const at = (id) => (id ? scroller.querySelector(`[data-sm="${CSS.escape(id)}"]`) : null);
+  const el = from === run[0].id ? scroller.querySelector(`[data-run="${CSS.escape(from)}"]`) : at(from);
+  if (!el) return false;
+  const top = scroller.getBoundingClientRect().top;
+  const y = (node) => scroller.scrollTop + node.getBoundingClientRect().top - top;
+  let to = y(el);
+  const answer = at(unseen);
+  if (answer && y(answer) > to + scroller.clientHeight / 2) to = y(answer);
+  scroller.scrollTop = to;
+  return true;
 }
 
 /** The open thread again, from what is known, with the sidebar as it stands now. */
