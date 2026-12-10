@@ -1207,7 +1207,8 @@ is only a placeholder or status lines, `unsure` when it is that first reply or a
 by its words) or nothing (silent).
 A short answer the call saw change twice, or one in a bot at work's words, waits for the deadline
 too: partial, with all of it. What a call did not wait for is in Slack, not here:
-`read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root) is
+`read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root; a
+knowledge base's sidebar conversation is an agent of its own, `kbAsker`) is
 written after the post, its `asks` counted up on each follow-up; one whose write failed is still
 in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
 asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder

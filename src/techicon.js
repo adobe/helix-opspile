@@ -90,3 +90,60 @@ export const iconFor = (tech, icons) => {
   const id = iconSource(tech, icons);
   return id ? icons.get(id) : null;
 };
+
+/**
+ * The catalog id whose icon stands for `row`'s product (a tech_stack row's `tech` and `kind`): a
+ * feature's product (`adobe/aem-sites` of `adobe/aem-sites/edge-delivery`), an Adobe product
+ * itself, another company's its vendor (`github` of `github/github`), a category itself.
+ */
+export function productIdOf({ tech, kind }) {
+  const segs = String(tech || '').split('/');
+  if (kind === 'Feature') {
+    return segs.slice(0, 2).join('/');
+  }
+  if (kind === 'Product' && segs[0] !== 'adobe') {
+    return segs[0];
+  }
+  return String(tech || '');
+}
+
+/**
+ * What every page shows the technologies with (iconFor), from one read of each table:
+ * `{ tech: { [id]: url }, product: { [product name]: url } }`, the products by the names
+ * tech_stack groups them under (`product`), as the Topics page and the overviews group them. Empty
+ * where no catalog has an icon, without reading tech_stack.
+ */
+export async function iconMaps(env) {
+  const icons = await techIcons(env);
+  if (!icons.size) {
+    return { tech: {}, product: {} };
+  }
+  const [{ results }, { results: moved }] = await Promise.all([
+    env.DB.prepare(`SELECT tech, kind, product FROM tech_stack
+      ORDER BY team = 'admin' DESC, team`).all().catch(() => ({ results: [] })),
+    // What labels from before a move name (src/catalog.js): the technology it is now.
+    env.DB.prepare('SELECT old, tech FROM tech_moves').all().catch(() => ({ results: [] })),
+  ]);
+  const tech = {};
+  const product = {};
+  for (const r of results || []) {
+    const own = iconFor(r.tech, icons);
+    if (own && !tech[r.tech]) {
+      tech[r.tech] = own;
+    }
+    const of = r.product && iconFor(productIdOf(r), icons);
+    if (of && !product[r.product]) {
+      product[r.product] = of;
+    }
+  }
+  for (const m of moved || []) {
+    if (!tech[m.old] && tech[m.tech]) {
+      tech[m.old] = tech[m.tech];
+    }
+  }
+  return { tech, product };
+}
+
+/** `rows` (`[{ tech, … }]`), each with the icon it shows (`icon`, iconMaps' `tech`), or null. */
+export const withIcons = (rows, maps) => (rows || [])
+  .map((r) => ({ ...r, icon: (r.tech && maps?.tech?.[r.tech]) || null }));

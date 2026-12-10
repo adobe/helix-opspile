@@ -230,6 +230,10 @@ p.trend { display: flex; align-items: center; }
   background: var(--s2-type);
   border-radius: var(--spectrum-corner-radius-full);
 }
+/* A product's icon (src/techicon.js) in place of its dot: a logo, whole, a little larger. */
+.spectrum .pico { flex: none; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); object-fit: contain; }
+.spectrum img.pico, .spectrum img.dot.pico { box-sizing: border-box; padding: var(--spectrum-border-width-200); background: var(--spectrum-white); border-radius: var(--spectrum-corner-radius-75); }
+.spectrum .panel .head .pico.big { width: var(--spectrum-spacing-500); height: var(--spectrum-spacing-500); }
 
 /* ---- the graph -------------------------------------------------------------------------- */
 

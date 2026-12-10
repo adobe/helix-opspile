@@ -171,12 +171,37 @@ function agent(e, { name = AGENT, flag } = {}) {
   }, ['ask_bots']);
 }
 
+// A team's knowledge-base agent, and two people's conversations on its page (made-up ids).
+const KB_AGENT = 'kb:helix:';
+const CHAT_1 = 'kc_00000000-0000-4000-8000-000000000001';
+const CHAT_2 = 'kc_00000000-0000-4000-8000-000000000002';
+const CHATS = {
+  'sess-1': {
+    chat: CHAT_1, kb: 'team', repo: 'kb-team-helix', by: 'Ada', write: true,
+  },
+  'sess-2': {
+    chat: CHAT_2, kb: 'team', repo: 'kb-team-helix', by: 'Bo', write: false,
+  },
+};
+
+function kbAgent(e) {
+  return agentToolsExtension({
+    env: e,
+    name: KB_AGENT,
+    hasThread: false,
+    target: async () => ({ key: null, team: 'helix', org: null }),
+    chatOf: async (session) => (session && CHATS[session]) || null,
+    verdicts: verdicts(),
+  }, ['ask_bots']);
+}
+
 /**
  * Runs a tool as the harness would: a park sleeps until its time (the clock jumps there), and
- * the call runs again with its checkpoint. Returns the result, and how many times it parked.
+ * the call runs again with its checkpoint, in the session `base` names (`conversationId`).
+ * Returns the result, and how many times it parked.
  */
-async function run(tool, args, clock) {
-  const harness = { now: () => clock.now };
+async function runIn(tool, args, clock, base) {
+  const harness = { ...base, now: () => clock.now };
   for (let parks = 0; parks < 500; parks += 1) {
     const api = { ...harness };
     // eslint-disable-next-line no-await-in-loop
@@ -192,6 +217,8 @@ async function run(tool, args, clock) {
   }
   throw new Error('never returned');
 }
+
+const run = (tool, args, clock) => runIn(tool, args, clock, {});
 
 const toolOf = (ext, name) => ext.tools.find((t) => t.name === name);
 
@@ -469,8 +496,97 @@ describe('asking Adobe\'s bots', () => {
     assert.equal(await agent(e).sections.find((s) => s.key === 'bots').render({}), undefined);
     // Off, or a knowledge base's agent: no tools.
     assert.deepEqual(agentToolsExtension({ env: e, hasThread: true }, []).tools, []);
-    assert.deepEqual(agentToolsExtension({ env: e, hasThread: false }, ['ask_bots']).tools, []);
     assert.deepEqual(agent(e).tools.map((t) => t.name), ['ask_bot', 'read_bot_conversation']);
+  });
+
+  it('are told in a knowledge base\'s sidebar conversation, and that none is set up yet', async () => {
+    const e = env();
+    const bots = (ext) => ext.sections.find((s) => s.key === 'bots');
+    const told = await bots(kbAgent(e)).render({ conversationId: 'sess-1' });
+    assert.match(told, /^The admin team said you may ask these bots of Adobe's on Slack/);
+    assert.match(told, /cites it as a source: the conversation's link/);
+    assert.match(told, /A bot not listed here is not set up/);
+    assert.doesNotMatch(told, /your note|wakeup_after|the customer unchecked/);
+    assert.match(told, /The bots:\n- \*\*helper-claude\*\*/);
+    // Not in its other sessions (a dream, a seed).
+    assert.equal(await bots(kbAgent(e)).render({ conversationId: 'sess-dream' }), undefined);
+    assert.equal(await bots(kbAgent(e)).render({}), undefined);
+    // None set up: said so, and what it takes.
+    e.DB.sqlite.exec('UPDATE identities SET askable = 0');
+    const none = await bots(kbAgent(e)).render({ conversationId: 'sess-1' });
+    assert.match(none, /^No bot of Adobe's may be asked: the admin team has marked none "Opspile may message it"/);
+    assert.match(none, /both the bot and the opspile app are in/);
+    const r = await quiet(() => toolOf(kbAgent(e), 'ask_bot')
+      .execute({ bot: 'helper', message: 'Hi?' }, { conversationId: 'sess-1', now: () => T0 }));
+    assert.equal(r.isError, true);
+    assert.match(r.output[0].text, /^No bot of Adobe's may be asked/);
+  });
+
+  it('ask from a knowledge base\'s sidebar conversation, whose conversations are its own', async () => {
+    const e = env();
+    const clock = { now: T0 };
+    const { posts } = fakeSlack(clock);
+    const ext = kbAgent(e);
+    const inChat = (session) => ({
+      ...(session ? { conversationId: session } : {}), now: () => clock.now,
+    });
+    const ask = toolOf(ext, 'ask_bot');
+    const r = await runIn(ask, { bot: 'helper', message: 'What is the upload limit?' }, clock, inChat('sess-1'));
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /Its answer:/);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].channel, 'C0ASKHELP');
+    assert.deepEqual(e.DB.rows('SELECT agent, root, bot, team, asks FROM bot_asks'), [{
+      agent: `${KB_AGENT}#${CHAT_1}`, root: ASKED, bot: BOT, team: 'helix', asks: 1,
+    }]);
+    // It follows up in and reads its own.
+    const again = await runIn(ask, {
+      bot: 'helper', message: 'And for videos?', conversation: ASKED,
+    }, clock, inChat('sess-1'));
+    assert.equal(again.error, false, again.text);
+    assert.equal(posts[1].thread_ts, ASKED);
+    const read = toolOf(ext, 'read_bot_conversation');
+    const listed = await quiet(() => read.execute({}, inChat('sess-1')));
+    assert.match(listed.output[0].text, /^- conversation 1800000000\.000100: helper-claude, 2 questions/);
+    // Another person's conversation on the same page neither follows up in nor reads it.
+    const no = await runIn(ask, {
+      bot: 'helper', message: 'Hello?', conversation: ASKED,
+    }, clock, inChat('sess-2'));
+    assert.equal(no.error, true);
+    assert.match(no.text, /No conversation of yours has that id/);
+    const unread = await quiet(() => read.execute({ conversation: ASKED }, inChat('sess-2')));
+    assert.equal(unread.isError, true);
+    const unlisted = await quiet(() => read.execute({}, inChat('sess-2')));
+    assert.equal(unlisted.output[0].text, 'You have asked no bot anything yet.');
+    // Nor the thread agents, nor the agent's other sessions, which ask nothing.
+    const thread = await quiet(() => toolOf(agent(e), 'read_bot_conversation').execute({ conversation: ASKED }, {}));
+    assert.equal(thread.isError, true);
+    for (const api of [inChat('sess-dream'), inChat(null)]) {
+      // eslint-disable-next-line no-await-in-loop
+      const out = await runIn(ask, { bot: 'helper', message: 'Hello?' }, clock, api);
+      assert.equal(out.error, true);
+      assert.match(out.text, /^ask_bot is only for a conversation on the knowledge base's page\./);
+      // eslint-disable-next-line no-await-in-loop
+      const rd = await quiet(() => read.execute({ conversation: ASKED }, api));
+      assert.equal(rd.isError, true);
+    }
+    assert.equal(posts.length, 2);
+  });
+
+  it('tell a knowledge base\'s conversation to write nothing from an answer not done yet', async () => {
+    const e = env();
+    const clock = { now: T0 };
+    fakeSlack(clock, { bot: working('Done.', null) });
+    const api = { conversationId: 'sess-1' };
+    const r = await runIn(toolOf(kbAgent(e), 'ask_bot'), { bot: 'helper', message: 'Limits?', wait: 20 }, clock, api);
+    assert.equal(r.error, false, r.text);
+    assert.match(r.text, /That is no answer: do not write it into the knowledge base\./);
+    assert.match(r.text, /when the person writes next: tell them it is pending/);
+    assert.doesNotMatch(r.text, /draft|wakeup_after/);
+    // A thread's agent drafts, and is woken.
+    fakeSlack(clock, { bot: working('Done.', null) });
+    const t = await run(toolOf(agent(e), 'ask_bot'), { bot: 'helper', message: 'Limits?', wait: 20 }, clock);
+    assert.match(t.text, /do not draft from it\. .*wakeup_after brings you back to it/);
   });
 
   it('ask in the bot\'s channel, as the app, and wait for its answer between reads, holding nothing', async () => {

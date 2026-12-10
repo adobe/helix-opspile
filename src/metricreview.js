@@ -370,14 +370,21 @@ export function reviewMetrics({
   }));
   // By what the data say at least: a few days of one experiment that happen to move together
   // are no reason to drop either.
+  // Every metric's links to the catalog's only: a candidate is what the catalog could have, so
+  // no metric of it is dropped for one, nor a candidate for another.
+  const inCatalog = (id) => !byId[id]?.candidate;
   const links = Object.fromEntries(live.map((m) => [m.id, linksOf(m.id)
-    .filter((p) => p.same || p.least >= OVERLAPS)
+    .filter((p) => inCatalog(p.id) && (p.same || p.least >= OVERLAPS))
     .sort((p, q) => Number(q.same) - Number(p.same) || q.least - p.least)]));
   const measuresSame = (p) => p.same || p.least >= REDUNDANT;
-  // The groups of metrics that measure the same (through one another too), each with the one to
-  // keep: so that no metric is kept for one and dropped for another.
+  // The groups of the catalog's metrics that measure the same (through one another too), each
+  // with the one to keep: so that no metric is kept for one and dropped for another. A candidate
+  // keeps the closest of the catalog's it measures the same as.
   const keeper = {};
-  for (const m of live) {
+  for (const m of live.filter((x) => x.candidate)) {
+    keeper[m.id] = links[m.id].find(measuresSame)?.id || m.id;
+  }
+  for (const m of live.filter((x) => !x.candidate)) {
     if (!(m.id in keeper)) {
       const group = [m.id];
       for (let i = 0; i < group.length; i += 1) {
@@ -459,7 +466,7 @@ export function reviewMetrics({
         target,
         keep: r.keep,
         via: r.via,
-        with: r.with.filter((w) => ofCatalog(w.id)),
+        with: r.with,
         mde: r.mde,
       };
     }).sort((a, b) => (a.mde.median ?? Infinity) - (b.mde.median ?? Infinity)),

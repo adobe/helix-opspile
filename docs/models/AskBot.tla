@@ -4,7 +4,9 @@
    Slack thread as it likes. docs/STATE-MACHINES.md, "Question to a bot"; `npm run models`
    checks it.
 
-   The call's steps, each one call or one D1 statement:
+   The call's steps, each one call or one D1 statement (before them, whose the conversation is,
+   `asker`: a thread's key, or a knowledge base's sidebar conversation, `kbAsker`; read once, and
+   a refusal posts nothing, so it is the call's start and not a step of its own):
      Post      postQuestion: chat.postMessage (once the channel is checked)
      Record    recordAsk: INSERT … ON CONFLICT DO UPDATE (RecordFail: D1 failed, logged, and
                the call goes on)
@@ -77,7 +79,7 @@
      src/agent/askbot.js postQuestion f7bb5482
      src/agent/askbot.js recordAsk bacd9fdf
      src/agent/askbot.js settle 85897beb
-     src/agent/tools.js askBotTools 215aa781
+     src/agent/tools.js askBotTools 255aa76b
 *)
 EXTENDS Integers
 

@@ -310,7 +310,7 @@ function answer(icon, hash, request) {
  * The picture `hash` (a blob) of knowledge base `repo`, as an icon: as what its bytes are and
  * only a PNG, JPEG, WebP or GIF one, else a 404 (an SVG, a page or a concept is no icon). A blob
  * never changes, so the browser keeps it a year and the data center's cache (the Cache API, by
- * `key`) too. `allowed`, asked before the blob is read where the cache has none, says whether it
+ * `key`) too. `allowed`, asked before anything is read (the cache's copy too), says whether it
  * is an icon the inbox shows at all.
  */
 export async function pictureResponse(env, repo, hash, {
@@ -319,15 +319,16 @@ export async function pictureResponse(env, repo, hash, {
   if (!repo || !BLOB.test(String(hash)) || !env.ARTIFACTS) {
     return none();
   }
+  // Asked first, the cache's copy too: an icon taken away is none at once, in every data center.
+  if (allowed && !await allowed().catch(() => false)) {
+    return none();
+  }
   const store = cache === undefined ? (typeof caches !== 'undefined' && caches.default) || null : cache;
   const hit = store && await store.match(key).catch(() => null);
   if (hit) {
     return answer({
       bytes: new Uint8Array(await hit.arrayBuffer()), type: hit.headers.get('content-type'),
     }, hash, request);
-  }
-  if (allowed && !await allowed().catch(() => false)) {
-    return none();
   }
   const bytes = await readBlobBytes(env, repo, hash).catch(() => null);
   const type = bytes && ICON_TYPE[sniff(bytes)];

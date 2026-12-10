@@ -127,8 +127,14 @@ export async function joinState(env, me, key, inTeam, { learn = {} } = {}) {
  * Teams team, quietly. `{ ok, requested }` once an approval card is up, `{ ok, member: true }`
  * when admin-bot finds them in the team already; 502 with admin-bot's reason when it refused or
  * failed, 409 where there is no admin-bot or no Teams team. Staff only, in their teams.
+ *
+ * Admin-bot reads the team's members from Graph as it answers, so its "already a member" is
+ * newer than opspile's list, which then says they are out still: the team is listed again at
+ * once (`learnMembers`, `learn` its dependencies in tests), so the thread no longer says
+ * `team_join: 'out'` on a reload or in another tab. The page believes admin-bot meanwhile, and
+ * where the listing fails or still misses them (another mail address on the account, say).
  */
-export async function requestJoin(env, me, body, inTeam) {
+export async function requestJoin(env, me, body, inTeam, { learn = {} } = {}) {
   const key = body && body.thread;
   const t = key ? await target(env, key) : null;
   if (!t || !await inTeam(await teamsOf(env, t), t)) {
@@ -176,6 +182,11 @@ export async function requestJoin(env, me, body, inTeam) {
     return json({ error: `admin-bot could not file it: ${failed.error}` }, 502);
   }
   if ((out.skipped || []).includes(email)) {
+    const listed = await learnMembers(env, t, { ...learn, maxAge: 0 })
+      .catch((e) => ({ error: e.message }));
+    if (listed.error) {
+      console.warn(JSON.stringify({ route: 'join', members: 'teams', error: listed.error }));
+    }
     return json({ ok: true, member: true });
   }
   console.log(JSON.stringify({ route: 'join', requested: (out.created || []).length }));

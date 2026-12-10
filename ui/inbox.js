@@ -184,7 +184,8 @@ const lastOf = (t) => (t.kind === 'alert' ? t.any_at : t.last_at);
 const activityOf = (t) => String(lastOf(t) || t.any_at || '');
 // A domain's favicon comes from the Worker (GET /api/favicon, src/favicons.js): one address per
 // domain, which the browser keeps for a week. An https URL (an org's own icon) is as it is.
-const favicon = (domain) => (/^https:\/\//.test(domain) ? domain
+// A product's icon is an address of the inbox's own (src/techicon.js): as it is too.
+const favicon = (domain) => (/^https:\/\/|^\/api\/tech-icon\//.test(domain) ? domain
   : `/api/favicon?domain=${encodeURIComponent(domain)}`);
 // The favicons that did not load (Google has none, or it failed), until they are asked again:
 // their stand-in is drawn instead, not a broken image each time their place is drawn anew.
@@ -1576,6 +1577,13 @@ const KIND_COLOR = {
 };
 // The names of tech stack and topic ids, as the API sends them (src/label.js vocab).
 const vocabName = (kind, v) => state.data?.vocab?.[kind]?.[v] || v;
+// A technology's icon (its catalog's, its product's or its vendor's, src/techicon.js), or none.
+const techIcon = (v, data = state.data) => data?.vocab?.icons?.[v] || null;
+/** A technology's face: its icon over its initial, which shows where it has none or it fails. */
+const techFace = (v, cls = 'ico tkico') => {
+  const fb = tile(vocabName('tech', v));
+  return techIcon(v) ? favImg(techIcon(v), { cls, fallback: fb }) : fb;
+};
 // A thread's channel's tech stack, and what the thread is about (both multi-valued).
 const techOf = (t) => t.tech || [];
 const topicsOf = (t) => t.label?.topics || [];
@@ -1628,6 +1636,7 @@ function followFace(v) {
     return t ? favImg(orgIcon(t), { cls: 'ico', fallback: fb }) : fb;
   }
   if (kind === 'person' || kind === 'account') return avatar(followLabel(v), null, 'ico round').replace(/ title="[^"]*"/, ' aria-hidden="true"');
+  if (kind === 'tech' && techIcon(id)) return favImg(techIcon(id), { cls: 'ico tkico', fallback: tile(followLabel(v)) });
   return tile(followLabel(v));
 }
 function followColor(v) {
@@ -1655,7 +1664,7 @@ const FACETS = [
   { id: 'topic', title: 'Topic', value: topicsOf, multi: true, labelFn: (v) => vocabName('topics', v), limit: 12,
     face: (v) => tile(vocabName('topics', v)) },
   { id: 'tech', title: 'Tech stack', value: techOf, multi: true, labelFn: (v) => vocabName('tech', v), limit: 12,
-    face: (v) => tile(vocabName('tech', v)) },
+    face: (v) => techFace(v) },
   { id: 'next', title: 'Waiting on', value: waitingOn, order: ['Us', 'Customer', 'Vendor', 'Nobody'], hint: WAITING_HINT,
     glyph: (v) => WAITING_ICON[v], color: colorOf({ Us: 'c-red', Customer: 'c-silent', Vendor: 'c-silent' }) },
   { id: 'involves', title: 'Involves', value: involvement, multi: true, labelFn: involvesLabel, color: involvesColor,
@@ -4979,7 +4988,12 @@ function techMenu(data) {
   const { here, also, topics, label, count } = headTech(data);
   if (!count) return '';
   // Each with its Follow (ui/follow.js), as everywhere a product or a topic is shown.
-  const item = (t) => `<div class="hmi"><span>${esc(t.name)}</span>${t.p != null ? `<small>${pct(t.p)}</small>` : ''}${Follow.button({ kind: 'tech', id: t.id, name: t.name })}</div>`;
+  // Each with its icon where its catalog has one (src/techicon.js).
+  // Where one has an icon, the others keep its place, so their names line up.
+  const blank = '<span class="fav" aria-hidden="true"></span>';
+  const icons = [...here, ...also].some((t) => techIcon(t.id, data));
+  const techLogo = (t) => (techIcon(t.id, data) ? favImg(techIcon(t.id, data), { cls: 'fav tkico', fallback: blank }) : '');
+  const item = (t) => `<div class="hmi${icons ? ' tk' : ''}">${icons ? techLogo(t) || blank : ''}<span>${esc(t.name)}</span>${t.p != null ? `<small>${pct(t.p)}</small>` : ''}${Follow.button({ kind: 'tech', id: t.id, name: t.name })}</div>`;
   const topic = (t) => `<div class="hmi"><span>${esc(t.name)}</span>${Follow.button({ kind: 'area', id: t.id, name: t.name })}</div>`;
   const customer = orgName(data.thread) && !String(orgName(data.thread)).startsWith('_') ? orgName(data.thread) : 'the customer';
   const org = data.thread.org && !String(data.thread.org).startsWith('_') ? data.thread.org : null;
@@ -4992,7 +5006,9 @@ function techMenu(data) {
     + hmSection(here.length ? `Also used by ${customer}` : `Used by ${customer}`, also.map(item))
     + hmSection('Topics of the thread', topics.map(topic)) + drawing + profile;
   const more = count > 1 ? `<span class="n">+${count - 1}</span>` : '';
-  return headMenu('tech', { button: `<span class="lb">${esc(label)}</span>${more}`, label: 'Tech stack and topics', list });
+  // The pill's first technology with its icon, as in the list.
+  const pill = here[0] && label === here[0].name ? techLogo(here[0]) : '';
+  return headMenu('tech', { button: `${pill}<span class="lb">${esc(label)}</span>${more}`, label: 'Tech stack and topics', list });
 }
 
 /** The parts of the thread's customer's stack drawing: the thread view's, else the list's. */
@@ -6368,9 +6384,14 @@ const JOIN_POLL_FOR_MS = 60 * 60 * 1000;
 const joinable = new Set();
 // The threads you asked to join from: 'asking', then 'asked'.
 const joins = new Map();
+// The threads whose team admin-bot or GET /api/join said you are in: Send stays, whatever the
+// thread fetched since says from a member list that may not show it yet (`joinedTeam`). A
+// post Teams refuses again takes it back (`deliver`).
+const joinedTeams = new Set();
 
 /** Whether the reply box of thread `key` offers Request to join instead of Send. */
-const joinOut = (key) => state.cache.get(key)?.data?.team_join === 'out' || joinable.has(key);
+const joinOut = (key) => !joinedTeams.has(key)
+  && (state.cache.get(key)?.data?.team_join === 'out' || joinable.has(key));
 
 /** The reply box's Send, or Request to join where you are not in the Teams team. */
 function sendButton(key) {
@@ -6416,6 +6437,7 @@ function wireSendButton(key, thread) {
 function joinedTeam(key, saying) {
   joins.delete(key);
   joinable.delete(key);
+  joinedTeams.add(key);
   const data = state.cache.get(key)?.data;
   if (data) delete data.team_join;
   for (const p of state.sending) if (p.thread === key) p.join = false;
@@ -8988,7 +9010,8 @@ async function deliver(p) {
     p.asked = Boolean(data.unknown);
     // Teams refused it, maybe as you are not in the team: the reply box offers Request to join.
     p.join = Boolean(data.join);
-    if (p.join && !joinable.has(p.thread)) {
+    if (p.join && (!joinable.has(p.thread) || joinedTeams.has(p.thread))) {
+      joinedTeams.delete(p.thread);
       joinable.add(p.thread);
       if (state.open === p.thread) drawTeamJoin(p.thread);
     }

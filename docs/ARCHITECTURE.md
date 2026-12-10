@@ -2493,9 +2493,18 @@ and an unchanged thread is never labeled twice):
   no icon, and one left behind by a move of its concept is not moved with it: set it again.
   `GET /api/tech-icon/<team>/<hash>` serves it to anyone signed in to the inbox, by what its
   bytes are, under `nosniff` and `default-src 'none'`, kept a year (a new picture is a new
-  hash), only while `tech_icons` has that hash of that team (src/orgicon.js `pictureResponse`,
-  which a customer's icon is served with too). `followable` (src/follows.js) gives each
-  technology its `icon`, which the suggestions of what to follow show on its card.
+  hash), only while `tech_icons` has that hash of that team, the data center's cached copy too
+  (src/orgicon.js `pictureResponse`, which a customer's icon is served with too). Where the
+  pages show it: `iconMaps` resolves every technology's (`tech`, moved ids too) and every
+  product's by the name tech_stack groups it under (`product`: a feature's product's file, an
+  Adobe product's own, another company's vendor's), read live, never stored with an overview.
+  The inbox has it in `vocab.icons` (src/label.js): a thread's tech menu, each technology a line
+  with its icon and the pill with the first one's, the Tech stack filter's rows and the
+  Following card's; the suggestions of what to follow by `followable` (src/follows.js); the
+  customers' and teams' overviews on each row of their products and technologies
+  (`withIcons`, src/orgprofile.js, src/teamprofile.js); and the Topics page (`icons` of `GET
+  /api/topics`) beside a product or a group of features in its lists and at the head of its
+  panel, in place of the type's dot. Without one, each shows what it did: an initial or a dot.
   **Conflicts** between the teams' technologies are the admin team's to settle, in their threads
   of its inbox ("Requests as threads", counted with the other requests) and with the MCP server's `list_tech_conflicts`
   and `resolve_tech_conflict` (src/techconflicts.js). They are computed from `tech_stack` each
@@ -3175,6 +3184,10 @@ admin-bot answers nobody in the thread, which would show the customer who asked.
 it instead, disables the button, and asks `GET /api/join` every half minute for up to an hour,
 which lists the team again when that is over five minutes old; Teams' own notice that they were
 added (`src/membernotices.js`) usually says it within seconds. Once they are in, Send comes back.
+When admin-bot answers that they are in the team already (it reads the members from Graph as
+it answers, so it is newer than opspile's list), the team is listed again at once, and the page
+keeps Send for that thread meanwhile, whatever the thread fetched since says; a post Teams
+refuses again brings Request to join back.
 opspile keeps nothing of a request (admin-bot has it): a reload or another tab may ask again.
 
 The suggestions that open with the `@` bring along everything they are picked from (`pool` of
@@ -4398,6 +4411,15 @@ a dream's, and are not in their prompt):
   sidebar message to the session, `tellChat`), `web_search`, and a team's agent the team's
   extraction rules and tech stack. The computer is the agent's, so its files are shared by every
   conversation of the page, and it has the team's and the customer's secrets.
+- Adobe's bots (`ask_bot`, `read_bot_conversation`, "`ask_bots`" under [Agent tools](#agent-tools)),
+  the one switchable tool whose switch holds here: where the team's `ask_bots` is on, a team's
+  agent's, or that of one of the teams that work with the customer, a customer's agent's
+  (`kbAsksBots`). Its `bots` section is told in a conversation only, in its own words (cite what
+  goes into the knowledge base from it; never what is no answer yet), and says when no bot may be
+  asked yet, and what it takes. A conversation's talks with bots are its own: `bot_asks.agent` is
+  the agent's name and the conversation's id (`kbAsker`, `kb:<team>:#kc_…`), so another person's
+  conversation on the page neither follows up in nor reads them, and the agent's other sessions
+  (dreams, seeds) ask nothing.
 
 A customer's agent reads every team's knowledge base, those of the teams that work with the
 customer (`customerTeams` in src/shares.js) first and named so (`via: 'owner'`), read only. Its
@@ -5094,7 +5116,9 @@ argument its latest conversations, with one every message of it. What the bot or
 the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
 screened again: its id has the edit's time), and the agent's own questions are shown as its own.
 The tool is on for every team (migration 0130, `newTeams`), and does nothing until a bot may be
-asked; it needs the opspile Slack app (`toolProblem`).
+asked; it needs the opspile Slack app (`toolProblem`). A knowledge-base agent has it in its
+sidebar's conversations where its team's switch is on ("The knowledge base's sidebar", under
+[Thread agents](#thread-agents)), each conversation's bot conversations its own.
 
 ## COGS
 

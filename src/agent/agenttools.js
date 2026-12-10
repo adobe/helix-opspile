@@ -371,9 +371,27 @@ export function readScope(tools, target) {
  * rules and tech stack too. The tools themselves refuse outside those conversations
  * (src/agent/tools.js), and their changes for who may not write the knowledge base. What only
  * those conversations have, and no switch, is `kbChatExtension`'s there: a customer's agent's
- * `customer_icon` among it.
+ * `customer_icon` among it. `ask_bots` is theirs too, but its team switch holds (`kbAsksBots`).
  */
 export const KB_AGENT_TOOLS = ['computer', 'web_search', 'extraction_rules'];
+
+/**
+ * Whether a knowledge-base agent asks Adobe's bots (`ask_bots`) in its conversations: where its
+ * team's switch is on, for a team's (`kb:<team>:`), or that of one of the teams that work with
+ * the customer (`owners`), for a customer's (`kb::<org>`). A team's managers who turned it off
+ * turned it off on their knowledge base's page too. Throws D1's error: `nextTools` keeps the
+ * tools the agent had.
+ */
+async function kbAsksBots(env, target) {
+  const teams = target.team ? [target.team] : (target.owners || []);
+  if (!teams.length || !env.DB || toolProblem(env, 'ask_bots')) {
+    return false;
+  }
+  const row = await env.DB.prepare(`SELECT 1 AS on_ FROM agent_tool_switches
+    WHERE tool = 'ask_bots' AND scope = 'team' AND enabled = 1
+      AND target IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(JSON.stringify(teams)).first();
+  return Boolean(row);
+}
 
 /**
  * Whose rows of the memory database (src/agent/memorydb.js) a thread's agent may query, as it
@@ -398,13 +416,15 @@ export async function memoryScope(env, target) {
  * granted }`: `tools` a sorted list of their keys, on, or granted to its thread
  * (src/toolrequests.js), working in this deployment and on the thread's platform; `granted`
  * those of them that only a grant gives it. A knowledge-base agent's (no `key`):
- * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's.
+ * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's, and `ask_bots`
+ * where its team switched it on (`kbAsksBots`).
  */
 export async function toolGrantsFor(env, target) {
   if (target && !target.key && (target.team || target.org)) {
+    const kb = KB_AGENT_TOOLS.filter((t) => !toolProblem(env, t)
+      && (t !== 'extraction_rules' || Boolean(target.team)));
     return {
-      tools: KB_AGENT_TOOLS.filter((t) => !toolProblem(env, t)
-        && (t !== 'extraction_rules' || Boolean(target.team))).sort(),
+      tools: [...kb, ...(await kbAsksBots(env, target) ? ['ask_bots'] : [])].sort(),
       granted: [],
     };
   }

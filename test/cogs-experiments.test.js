@@ -132,3 +132,14 @@ describe('a scorecard\'s levels', () => {
     assert.equal(later[0].final, undefined);
   });
 });
+
+describe('the Experiments page\'s forms', () => {
+  it('know a form by its id attribute, not `form.id`, which a field named id shadows', async () => {
+    const { SCRIPTS } = await import('./ui.js');
+    const js = SCRIPTS['experiments.js'];
+    assert.doesNotMatch(js, /form\.id ===/);
+    for (const id of ['planForm', 'metricForm', 'eventForm']) {
+      assert.match(js, new RegExp(`form\\.getAttribute\\('id'\\) === '${id}'`));
+    }
+  });
+});

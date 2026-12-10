@@ -1294,20 +1294,20 @@ function wire() {
   $('body').addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
-    if (form.id === 'planForm') {
+    if (form.getAttribute('id') === 'planForm') {
       const x = state.edit?.id ? byId(state.edit.id) : null;
       const body = planOf(form, x);
       save('PUT', 'plans', body).then((out) => {
         if (out && !x) go(hrefOf({ id: body.experiment }));
       });
-    } else if (form.id === 'metricForm') {
+    } else if (form.getAttribute('id') === 'metricForm') {
       const f = new FormData(form);
       const old = state.data.metrics.find((m) => m.id === f.get('id'));
       save('PUT', 'metrics', {
         metric: Object.fromEntries(['id', 'label', 'num', 'den', 'type', 'better', 'format', 'scale', 'description', 'level'].map((k) => [k, f.get(k)])),
         version: old && state.edit?.id ? old.version : 0,
       });
-    } else if (form.id === 'eventForm') {
+    } else if (form.getAttribute('id') === 'eventForm') {
       const f = new FormData(form);
       save('POST', 'events', { at: `${f.get('at')}:00Z`, title: f.get('title'), note: f.get('note') });
     }

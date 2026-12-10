@@ -126,15 +126,33 @@ describe('POST /api/join (src/join.js)', () => {
     assert.deepEqual(input.requester, { name: ADA.name, email: ADA.email, aadObjectId: 'U-ADA' });
   });
 
-  it('says when admin-bot finds them in the team already', async () => {
+  it('says when admin-bot finds them in the team already, and lists the team again', async () => {
     const e = env({
       answer: (input) => ({
         ok: true, created: [], skipped: input.emails, failed: [],
       }),
     });
-    assert.deepEqual(await body(await requestJoin(e, ADA, { thread: KEY }, anyone)), {
+    // The list from a moment ago misses Ada; Graph, as admin-bot read it, has her.
+    assert.deepEqual(await joinFields(e, ADA, PLACE), { team_join: 'out' });
+    let calls = 0;
+    const graph = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({
+        value: [BO, { userId: 'U-ADA', email: ADA.email, displayName: ADA.name }],
+      }));
+    };
+    const learn = { graph, getIdentity: async () => null };
+    assert.deepEqual(await body(await requestJoin(e, ADA, { thread: KEY }, anyone, { learn })), {
       status: 200, ok: true, member: true,
     });
+    assert.equal(calls, 1);
+    assert.deepEqual(await joinFields(e, ADA, PLACE), {});
+    // A listing that fails says nothing against admin-bot: the answer stands.
+    const failing = async () => new Response('{}', { status: 503 });
+    const res = await requestJoin(e, ADA, { thread: KEY }, anyone, {
+      learn: { graph: failing },
+    });
+    assert.deepEqual(await body(res), { status: 200, ok: true, member: true });
   });
 
   it('passes on what admin-bot refused, and a failure, as no request', async () => {
