@@ -38,6 +38,10 @@ const SIDEBAR = 'sb_00000000-0000-4000-8000-000000000001';
 const TARGET = {
   key: THREAD, team: 'helix', org: 'acme', channelId: 'C1', source: 'slack', threads: [THREAD],
 };
+/** What the thread's agent connects to a server as (src/agent/mcp.js). */
+const AGENT_OF = {
+  channelId: 'C1', thread: THREAD, team: 'helix', org: 'acme',
+};
 
 function env() {
   const DB = d1({
@@ -149,13 +153,14 @@ describe('what an agent may ask for', () => {
     assert.ok(!(await requestableFor(e, TARGET)).some((x) => x.id === 'extraction_rules'));
     const text = requestableText(await requestableFor(e, TARGET));
     assert.match(text, /- mcp:2: MCP server logs \(the ops team helix's\)\. The logs/);
-    assert.match(requestableText([]), /nothing you could ask for/);
+    assert.match(requestableText([]), /nothing listed you could ask for/);
   });
 
   it('asks only while it answers a sidebar message, once, and a few at a time', async () => {
     const e = env();
     assert.match((await ask(e, { tool: 'mcp:2' }, null)).error, /Only while you answer a sidebar message/);
-    assert.match((await ask(e, { tool: 'any_thread' })).error, /not something you can ask for.*mcp:2/);
+    // The admin team's own, for internal channels: it says so, and asks for nothing.
+    assert.match((await ask(e, { tool: 'any_thread' })).error, /admin team's to turn on, for one internal channel.*Nothing was requested/);
     assert.match((await ask(e, { tool: 'mcp:2', reason: '' })).error, /say why/);
     const { request } = await ask(e, { tool: 'mcp:2' });
     assert.equal(request.status, 'pending');
@@ -171,7 +176,7 @@ describe('what an agent may ask for', () => {
     e.DB.sqlite.exec(`INSERT INTO mcp_servers (id, scope, slug, name, url, enabled, updated_at)
       VALUES (4, 'org', 'acme', 'crm', 'https://crm.example/mcp', 0, 't')`);
     assert.ok((await ask(e, { tool: 'mcp:4' })).request);
-    assert.match((await ask(e, { tool: 'mcp:1' })).error, /not something/);
+    assert.match((await ask(e, { tool: 'mcp:1' })).error, /You have the MCP server tickets \(mcp:1\) already/);
     e.DB.sqlite.exec(`INSERT INTO mcp_servers (id, scope, slug, name, url, enabled, updated_at)
       VALUES (5, 'org', 'acme', 'erp', 'https://erp.example/mcp', 0, 't')`);
     assert.match((await ask(e, { tool: 'mcp:5' })).error, new RegExp(`${MAX_OPEN} of your tool requests wait`));
@@ -210,7 +215,7 @@ describe('a person decides on a tool request', () => {
     const { request: global } = await ask(e, { tool: 'mcp:global:fluffyjaws' });
     assert.deepEqual(await toolsFor(e, TARGET), []);
     assert.deepEqual((await serversFor(e, TARGET)).map((s) => s.id), [1]);
-    assert.equal(await serverWithHeaders(e, 2, { channelId: 'C1', thread: THREAD }), null);
+    assert.equal(await serverWithHeaders(e, 2, AGENT_OF), null);
 
     // Not on the thread's team, or only looking as someone: nothing. Someone who may not see
     // the thread finds no such request.
@@ -244,8 +249,10 @@ describe('a person decides on a tool request', () => {
     await call(e, ADA, '/api/agent/tools/grant', { thread: THREAD, id: global.id });
     // The team's by name, then the global ones.
     assert.deepEqual((await serversFor(e, TARGET)).map((s) => s.id), [2, 1, 'global:fluffyjaws']);
-    assert.equal((await serverWithHeaders(e, 2, { channelId: 'C1', thread: THREAD })).name, 'logs');
-    assert.equal(await serverWithHeaders(e, 2, { channelId: 'C1', thread: 'slack:E1:C1:2.2' }), null);
+    assert.equal((await serverWithHeaders(e, 2, AGENT_OF)).name, 'logs');
+    assert.equal(await serverWithHeaders(e, 2, {
+      channelId: 'C1', thread: 'slack:E1:C1:2.2', team: 'helix', org: 'acme',
+    }), null);
     // Nothing more to ask for of those.
     const left = (await requestableFor(e, TARGET)).map((x) => x.id);
     assert.deepEqual(left, ['post_message', 'org_threads', 'resolve', 'label', 'ask_bots']);

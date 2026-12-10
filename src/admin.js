@@ -75,6 +75,7 @@ import {
   declineProposal, linkAccount, listAccounts, unlinkedCount,
 } from './accountlinks.js';
 import { decideAccountPair, undecidedPairCount } from './accountpairs.js';
+import { routedOpen } from './toolrequests.js';
 import {
   followable, setTeamFollow, teamFollows, teamFollowsBy,
 } from './follows.js';
@@ -811,6 +812,9 @@ async function requestList(env, me, { status, count }) {
   const accounts = isAdmin(me) ? await unlinkedCount(env) : 0;
   // And a customer's two accounts that may be one person (src/accountpairs.js), the admin team's.
   const pairs = isAdmin(me) ? await undecidedPairCount(env) : 0;
+  // And the tool requests of thread agents only the admin team decides (src/toolrequests.js:
+  // a global server only it switches, another team's server where that team has no manager).
+  const tools = isAdmin(me) ? (await routedOpen(env, { admin: true })).open : 0;
   // And the people waiting for access through a host of the portal's integration, the admin
   // team's too; best effort, as the portal may not answer.
   const integration = isAdmin(me) && !count
@@ -826,7 +830,7 @@ async function requestList(env, me, { status, count }) {
   const open = await openCount(env, teams) + await portalOpenCount(env, teams) + integrationOpen
     + await memberOpenCount(env, teams)
     + conflicts.filter((c) => !c.kept).length + rules.filter((c) => !c.kept).length + merges + bots
-    + accounts + pairs;
+    + accounts + pairs + tools;
   if (count) {
     return json({ open });
   }

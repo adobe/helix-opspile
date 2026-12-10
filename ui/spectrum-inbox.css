@@ -641,6 +641,8 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .sc-body .tq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-200); }
 .sc-body .tq-foot :is(.tq-note, .tq-st) { flex: 1 1 auto; min-width: 0; }
 .sc-body .tq-foot .acts { flex: none; display: flex; gap: var(--spectrum-spacing-100); margin-left: auto; }
+/* Who grants one that is another team's (`deciders`): a line of its own, under the deadline. */
+.sc-body .tq-foot .tq-whose { flex-basis: 100%; }
 .sc-body .tq button { cursor: pointer; }
 /* A request of the admin team's (requestsShown in ui/inbox.js): under its thread, the card of
    what can be decided, each an ActionButton that opens its form; the log's box in the reply box's
@@ -2328,6 +2330,7 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .sc-body .tq-head b { font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .sc-body .tq-head svg { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
 .spectrum .sc-body .tq-why { font-size: var(--spectrum-font-size-100); color: var(--spectrum-neutral-content-color-default); }
+.spectrum .sc-body .tq-whose { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .sc-body .tq.granted .tq-st { color: var(--spectrum-positive-visual-color); }
 .spectrum .sc-body .tq button {
   min-height: var(--spectrum-component-height-75);

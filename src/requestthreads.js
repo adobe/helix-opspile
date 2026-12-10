@@ -45,8 +45,12 @@ import {
   closeQuestion, closeStatement, closing, createQuestion, getQuestion, listQuestions, markTold,
 } from './questions.js';
 import { answerNote } from './agent/question.js';
-import { agentStub } from './agent/stub.js';
-import { ADMIN_TEAM, isAdmin } from './roles.js';
+import { agentStub, decideTool } from './agent/stub.js';
+import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
+import { maySee, mayWork } from './shares.js';
+import {
+  decidersText, GRANT_MS, mayApprove, routedRequestOf, routedRequests,
+} from './toolrequests.js';
 import { ruleConflicts } from './ruleconflicts.js';
 import { techConflicts } from './techconflicts.js';
 import { advanceWatermark, readState } from './threads.js';
@@ -96,9 +100,16 @@ export const KIND_NAMES = {
   rule: 'Rule conflicts',
   question: 'Questions for you',
   github: 'GitHub App installations',
+  tool: 'Tool requests',
 };
 /** The kinds that are one person's, not the admin team's: every inbox of theirs has them. */
 export const PERSONAL = new Set(['question']);
+/**
+ * The kinds a team's managers decide, and the admin team: a tool request routed to them
+ * (src/toolrequests.js `approvers`), in the personal view and the team's inbox of its managers,
+ * and the admin team's inbox where it is the admin team's (`toAdmin`).
+ */
+export const MANAGED = new Set(['tool']);
 /** The kinds without a row that says when they waited from: `request_threads` does. */
 const TRACKED = new Set(['bot', 'account', 'person', 'tech', 'rule']);
 /** The kinds that are worked out each time, and gone once settled. */
@@ -1796,6 +1807,103 @@ const questionKind = {
   },
 };
 
+const TOOL_GRANT_HOURS = GRANT_MS / (60 * 60 * 1000);
+
+/** How tool request `r` was decided, as its thread says it. */
+function toolDecision(r) {
+  const by = (p) => `**${md((p && p.name) || 'Someone')}**`;
+  return {
+    granted: `**Granted** by ${by(r.by)}, until ${r.expires_at && r.expires_at.slice(0, 16).replace('T', ' ')} UTC: the thread's agent has it in every turn.`,
+    ended: `**Granted** by ${by(r.by)}; the ${TOOL_GRANT_HOURS} hours are over.`,
+    revoked: `**Granted** by ${by(r.by)}, ended early by ${by(r.revoked_by)}.`,
+    denied: `**Denied** by ${by(r.by)}.`,
+    expired: '**Expired**: nobody decided in time. The agent may ask again.',
+  }[r.status] || null;
+}
+
+/**
+ * A tool request routed to a team's managers, or to the admin team (src/toolrequests.js
+ * `approvers`): another team's MCP server, or a global one only the admin team switches, that a
+ * thread agent asked for in its sidebar (src/agent/toolrequest.js). Its thread is the agent's
+ * reason, what the server gives, where it was asked and who decides; Grant, Deny and End now are
+ * the sidebar's (`decideTool`, src/agent/stub.js), as the person deciding, so its checks hold:
+ * only who decides grants it, and the agent is told in its sidebar.
+ */
+const toolKind = {
+  list: (env, me, { admins = false } = {}) => routedRequests(env, {
+    teams: managedTeams(me), admin: admins, limit: LIMIT,
+  }),
+  async get(env, id, me) {
+    const r = await routedRequestOf(env, id);
+    return r && mayApprove(me, r.approvers) ? r : null;
+  },
+  id: (r) => r.id,
+  describe(r, n) {
+    const open = r.status === 'pending';
+    const global = /^global:/.test(r.name);
+    const owner = r.approvers === 'admin' ? null : r.approvers;
+    const link = threadHref({ team: r.threadTeam, thread: r.thread });
+    const where = `[${md(r.threadTitle || 'a thread')}](${link})`;
+    const whose = global ? 'a global MCP server only the admin team switches'
+      : `${md(poss(n.team(owner)))} MCP server`;
+    const decides = decidersText(r.approvers, owner && n.team(owner));
+    const facts = [
+      r.about ? `- What it gives: ${md(r.about)}` : '',
+      `- Who decides: ${md(decides)}, ${global ? 'as only it switches it' : `as it carries ${md(poss(n.team(owner)))} credentials`}. Whoever only works the thread may deny it, not grant it.`,
+      `- A grant is that thread's, for every turn of its agent, for ${TOOL_GRANT_HOURS} hours. It turns the server on in no channel, neither ${md(poss(n.team(r.threadTeam)))} nor ${global ? 'any other' : md(poss(n.team(owner)))}.`,
+      open ? `- Waits until ${r.deadline.slice(0, 16).replace('T', ' ')} UTC.` : '',
+    ].filter(Boolean).join('\n');
+    const act = (action) => async (env, me) => {
+      const body = { thread: r.thread, id: r.id };
+      const seeing = maySee(env, me);
+      const res = await decideTool(env, me, body, mayWork(env, me), action, { seeing });
+      const said = await res.json().catch(() => ({}));
+      return res.ok ? { ok: true, told: said } : { error: said.error || `failed (${res.status})`, status: res.status };
+    };
+    const told = (a) => (a.told && a.told.error ? ` The agent was not told (${md(a.told.error)}): it has it from its next message.` : ' The agent was told in its sidebar.');
+    let actions = [];
+    if (open) {
+      actions = [
+        {
+          id: 'grant',
+          label: 'Grant for a day',
+          tone: 'accent',
+          hint: `The thread's agent gets ${md(r.title)} in that thread for ${TOOL_GRANT_HOURS} hours, in every turn; you can end it early. Nothing else changes.`,
+          act: act('grant'),
+          done: (a) => `Granted.${told(a)}`,
+        },
+        {
+          id: 'deny',
+          label: 'Deny',
+          tone: 'negative',
+          act: act('deny'),
+          done: (a) => `Denied.${told(a)}`,
+        },
+      ];
+    } else if (r.status === 'granted') {
+      actions = [{
+        id: 'revoke', label: 'End now', tone: 'negative', act: act('revoke'), done: () => 'Ended: the agent goes without it from its next message.',
+      }];
+    }
+    return {
+      title: `${r.title} for ${r.threadTitle || 'a thread'}`,
+      team: r.toAdmin ? ADMIN_TEAM : owner,
+      author: { name: 'Thread agent', kind: 'app', staff: true },
+      open,
+      status: r.status,
+      askedAt: r.created_at,
+      askedBy: null,
+      body: `The agent of ${where}, a thread of ${md(poss(n.team(r.threadTeam)))} with ${md(n.org(r.threadOrg))}, asks for **${md(r.title)}**, ${whose}, in that thread${r.asker ? `, for ${md(r.asker)}, who asked it in the thread's sidebar` : ''}:\n\n${quote(r.reason)}\n\n${facts}`,
+      decidedAt: r.revoked_at || r.decided_at
+        || ({ expired: r.deadline, ended: r.expires_at }[r.status]) || null,
+      decidedBy: null,
+      answeredBy: null,
+      decision: toolDecision(r),
+      actions,
+    };
+  },
+};
+
 const KIND = {
   channel: channelKind,
   member: memberKind,
@@ -1811,6 +1919,7 @@ const KIND = {
   rule: ruleKind,
   question: questionKind,
   github: githubKind,
+  tool: toolKind,
 };
 
 // ---- the log and the times ---------------------------------------------------------------------
@@ -2019,7 +2128,8 @@ async function marksOf(env, keys) {
   }
   const { results } = await env.DB.prepare(`SELECT w.person, w.thread, w.read_at, p.staff,
       (EXISTS (SELECT 1 FROM team_members m WHERE m.person = w.person AND m.team = ?1)
-        OR (w.thread >= 'request:question:' AND w.thread < 'request:question;')) AS in_team
+        OR (w.thread >= 'request:question:' AND w.thread < 'request:question;')
+        OR (w.thread >= 'request:tool:' AND w.thread < 'request:tool;')) AS in_team
     FROM watermarks w JOIN people p ON p.id = w.person
     WHERE w.thread >= 'request:' AND w.thread < 'request;'
       AND w.thread IN (SELECT value FROM json_each(?2))`).bind(ADMIN_TEAM, JSON.stringify(keys)).all();
@@ -2051,10 +2161,11 @@ export async function requestEntries(env, me, { mine = false } = {}) {
   // tracks of them is read and written only then (a personal listing has none of them, so it
   // would take every tracked conflict for gone).
   const admins = !mine && isAdmin(me);
-  const kinds = Object.entries(KIND).filter(([kind]) => PERSONAL.has(kind) || admins);
+  const kinds = Object.entries(KIND)
+    .filter(([kind]) => PERSONAL.has(kind) || MANAGED.has(kind) || admins);
   const lists = await Promise.all(kinds.map(async ([kind, k]) => {
     try {
-      return (await k.list(env, me)).map((r) => ({ kind, id: k.id(r), r }));
+      return (await k.list(env, me, { admins })).map((r) => ({ kind, id: k.id(r), r }));
     } catch (e) {
       console.error(JSON.stringify({ route: 'requests', kind, error: e.message }));
       return null;
@@ -2225,7 +2336,7 @@ function withEvidence(key, d, ev, n) {
  */
 async function findRequest(env, me, key, { evidence = true } = {}) {
   const parsed = parseRequestKey(key);
-  if (!parsed || (!PERSONAL.has(parsed.kind) && !isAdmin(me))) {
+  if (!parsed || (!PERSONAL.has(parsed.kind) && !MANAGED.has(parsed.kind) && !isAdmin(me))) {
     return null;
   }
   const k = KIND[parsed.kind];

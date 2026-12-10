@@ -209,6 +209,8 @@ function load() {
     AGENT_NAME: 'opspile',
     isRequestKey: (k) => String(k).startsWith('request:'),
     isQuestionKey: (k) => String(k).startsWith('request:question:'),
+    isPersonalRequest: (t) => String(t.thread).startsWith('request:question:')
+      || (String(t.thread).startsWith('request:tool:') && t.team !== 'admin'),
     adminRequests: () => false,
     personal: views.personal,
     handOn: views.handOn,

@@ -22,9 +22,10 @@ import {
   addSidebarMessage, MAX_SIDEBAR, seeSidebar, sidebarId,
 } from '../sidebar.js';
 import {
-  denyToolRequest, grantToolRequest, revokeToolRequest, toolRequestOf,
+  decidersText, denyToolRequest, grantToolRequest, mayApprove, revokeToolRequest, toolRequestOf,
 } from '../toolrequests.js';
-import { denyText, grantText } from './toolrequest.js';
+import { announceRequest } from '../requestkeys.js';
+import { approversNow, denyText, grantText } from './toolrequest.js';
 import { releaseText } from './withheld.js';
 import {
   addChatMessage, chatAgentName, chatId, chatMessageId, chatMessages, chatsOf, dropChatMessage,
@@ -556,13 +557,17 @@ function toolDecided(r) {
 
 /**
  * POST /api/agent/tools/grant, …/deny and …/revoke `{ thread, id }`: a person decides on a tool
- * the thread's agent asked for in its sidebar (src/agent/toolrequest.js), or ends a grant. Only
- * who may work the thread. A grant or a denial is said to the agent in the sidebar, as the
- * person's sidebar message (`grantText`, `denyText`), and the agent answers it there; it has a
- * granted tool from that message on, as its tools are read before each one. Ended early, the
- * agent goes without it from its next message. Answers with the request, and the sidebar
- * message when there is one. Who only sees the thread (`seeing`, `maySee`) is told whose it is,
- * with a 403.
+ * the thread's agent asked for in its sidebar (src/agent/toolrequest.js), or ends a grant. Who
+ * decides is the request's (`approversNow`, asked again now): anyone who may work the thread;
+ * for another team's MCP server that team's managers and the admin team, who need only see the
+ * thread; for a global server only the admin team switches, the admin team. Only they grant it;
+ * a denial or an early end takes nothing away from anyone, so whoever may work the thread may
+ * too. Another customer's server is granted by nobody. A grant or a denial is said to the agent
+ * in the sidebar, as the person's sidebar message (`grantText`, `denyText`), and the agent
+ * answers it there; it has a granted tool from that message on, as its tools are read before
+ * each one. Ended early, the agent goes without it from its next message. Answers with the
+ * request, and the sidebar message when there is one. Who only sees the thread (`seeing`,
+ * `maySee`) and does not decide it is told whose it is, with a 403.
  */
 export async function decideTool(env, me, body, inTeam, action, { seeing = null } = {}) {
   if (me.readonly) {
@@ -572,15 +577,32 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
     return json({ error: 'agents are not configured' }, 503);
   }
   const t = await threadTarget(env, body && body.thread);
-  if (!t || !await inTeam(t.entry.teams, t.entry)) {
-    return t && seeing && await seeing(t.entry.teams, t.entry)
-      ? notTheirs(env, t.entry, 'decide on the tools its agent asks for')
-      : json({ error: 'not found' }, 404);
+  const works = Boolean(t) && await inTeam(t.entry.teams, t.entry);
+  if (!t || !(works || (seeing && await seeing(t.entry.teams, t.entry)))) {
+    return json({ error: 'not found' }, 404);
   }
   const request = await toolRequestOf(env, body.id);
   // The agent that asked is the one that gets it: the entry's.
-  if (!request || request.thread !== t.entry.key) {
-    return json({ error: 'not found' }, 404);
+  const rule = request && request.thread === t.entry.key
+    ? await approversNow(env, request, { team: t.entry.team, org: t.org }) : null;
+  if (!rule) {
+    return works ? json({ error: 'not found' }, 404)
+      : notTheirs(env, t.entry, 'decide on the tools its agent asks for');
+  }
+  if (action === 'grant' && rule.never) {
+    return json({ error: `nobody grants it to this thread: ${rule.never}`, request }, 403);
+  }
+  const approves = rule.approvers ? mayApprove(me, rule.approvers) : works;
+  if (!works && !approves) {
+    return notTheirs(env, t.entry, 'decide on the tools its agent asks for');
+  }
+  if (action === 'grant' && !approves) {
+    const team = rule.approvers === 'admin' ? null : await env.DB.prepare('SELECT name FROM teams WHERE slug = ?')
+      .bind(rule.approvers).first();
+    return json({
+      error: `only ${decidersText(rule.approvers, team && team.name)} may grant it: it is theirs`,
+      request,
+    }, 403);
   }
   if (action !== 'revoke' && !t.enabled) {
     return json({ error: 'this thread has no agent', request }, 409);
@@ -597,11 +619,19 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
   console.log(JSON.stringify({
     route: 'agent', action: `tool_${action}`, id: request.id, kind: request.kind, name: request.name,
   }));
+  // The inboxes of the thread's teams, and the thread of who decides it (src/requestthreads.js).
+  const told = async () => {
+    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    const routed = decided.approvers || rule.approvers;
+    if (routed) {
+      await announceRequest(env, 'tool', decided.id, { teams: routed === 'admin' ? [] : [routed] });
+    }
+  };
   const agent = await agentStub(env, t.entry.key);
   if (action === 'revoke') {
     // At once where the agent is at work; else at its next message, which reads them anyway.
     await Promise.all([agent.syncTools(), agent.syncMcp()]).catch(() => {});
-    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    await told();
     return json({ request: decided });
   }
   const text = action === 'grant' ? grantText(decided) : denyText(decided);
@@ -613,10 +643,10 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
   if (res.error) {
     // Decided all the same: the agent has a granted tool at its next message.
     await env.DB.prepare('DELETE FROM sidebar_messages WHERE id = ?').bind(message.id).run();
-    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    await told();
     return json({ request: decided, error: `the agent was not told: ${res.error}` });
   }
-  await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+  await told();
   return json({ request: decided, message }, 202);
 }
 

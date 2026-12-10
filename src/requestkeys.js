@@ -27,12 +27,14 @@ export const PREFIX = 'request:';
  * (src/partnerrequests.js: whether a partner works for a customer, or no longer does), bot
  * (src/ourbots.js), account (src/accountlinks.js), person (src/accountpairs.js), tech
  * (src/techconflicts.js) and rule (src/ruleconflicts.js); github (src/githubrequests.js: install
- * the GitHub App on one of Adobe's GitHub organizations); and question (src/questions.js), a
- * thread agent's question to one person, which is theirs, in whichever inbox they are, not the
- * admin team's.
+ * the GitHub App on one of Adobe's GitHub organizations); question (src/questions.js), a thread
+ * agent's question to one person, which is theirs, in whichever inbox they are, not the admin
+ * team's; and tool (src/toolrequests.js), a thread agent's request for another team's MCP server,
+ * which that team's managers decide (or for a global server only the admin team switches, the
+ * admin team).
  */
 export const KINDS = ['channel', 'member', 'portal', 'integration', 'embed', 'merge', 'partner',
-  'bot', 'account', 'person', 'tech', 'rule', 'question', 'github'];
+  'bot', 'account', 'person', 'tech', 'rule', 'question', 'github', 'tool'];
 
 /** The team whose inbox has them (src/roles.js ADMIN_TEAM). */
 const ADMIN_TEAM = 'admin';
@@ -56,8 +58,8 @@ export function parseRequestKey(key) {
 /**
  * Tells the admin team's room that request `kind` `id` is new or changed (without a kind, that
  * some may be): its inboxes load the requests again (`{ type: 'request', thread? }`). `teams`,
- * a question's: the rooms of its thread's teams too, where the person it asks listens. Best
- * effort, as every room's.
+ * a question's: the rooms of its thread's teams too, where the person it asks listens; a tool
+ * request's, the room of the team whose managers decide it. Best effort, as every room's.
  */
 export async function announceRequest(env, kind = null, id = null, { teams = [] } = {}) {
   const known = kind && id !== null && id !== undefined;

@@ -479,7 +479,8 @@ describe('MCP servers per channel', () => {
     assert.equal(off.body.server.channels.C1.by, 'Bo');
     assert.deepEqual(await names(e, 'C1'), ['org:docs']);
     assert.deepEqual(await names(e, 'C2'), ['team:docs', 'org:docs']);
-    assert.equal(await serverWithHeaders(e, team, { channelId: 'C1' }), null);
+    const agentOf = { team: 'helix', org: 'acme' };
+    assert.equal(await serverWithHeaders(e, team, { channelId: 'C1', ...agentOf }), null);
 
     // Off for the team, on in C2 only: the agents of C2 have it, and the editor still checks it.
     await call(e, manager, 'PUT', '/api/kb/mcp', { id: team, enabled: false });
@@ -487,7 +488,9 @@ describe('MCP servers per channel', () => {
     assert.deepEqual(await names(e, 'C2'), ['team:docs', 'org:docs']);
     assert.deepEqual(await names(e, 'C1'), ['org:docs']);
     assert.deepEqual(await names(e, undefined), ['org:docs']);
-    assert.ok(await serverWithHeaders(e, team, { channelId: 'C2' }));
+    assert.ok(await serverWithHeaders(e, team, { channelId: 'C2', ...agentOf }));
+    // Its switches are for its own team's threads: another team's agent gets it only by a grant.
+    assert.equal(await serverWithHeaders(e, team, { channelId: 'C2', team: 'edge', org: 'acme' }), null);
     const checked = await call(e, manager, 'POST', '/api/kb/mcp/check', { id: team });
     assert.equal(checked.body.server.checkError, null);
     const listed = (await call(e, manager, 'GET', '/api/kb/mcp?repo=kb-team-helix')).body.servers[0];

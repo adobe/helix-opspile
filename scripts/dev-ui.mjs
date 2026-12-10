@@ -120,6 +120,8 @@ import { parseStack, STACK_PATH, stackView } from '../src/stack.js';
 import { createAdmin, devFavicon } from './dev-ui-admin.mjs';
 import { isRequestKey } from '../src/requestkeys.js';
 import { openQuestions } from '../src/questions.js';
+import { decidersText } from '../src/toolrequests.js';
+import { openAsked } from '../src/waiting.js';
 import { faviconProxy } from '../src/favicons.js';
 import { orgIconResponse } from '../src/orgicon.js';
 import { techIconResponse } from '../src/techiconfile.js';
@@ -568,6 +570,29 @@ const mayWork = (entry) => mayPost(entry) || followedByMe(entry);
 const maySee = (entry) => isInternal(adminApi.env, store.me) || mayWork(entry)
   || (store.sidebars.get(entry.row.logical_thread || entry.row.thread) || [])
     .some((m) => m.role === 'person' && m.by?.id === ME);
+/**
+ * As src/toolrequests.js `mayApprove`: whether Dana decides a tool request routed to `approvers`
+ * (another team's MCP server: its managers, and the admin team): with `--admin` all of them; with
+ * `--manager` Edge ops', which she manages.
+ */
+const approves = (approvers) => Boolean(approvers) && !MEMBER && !NO_TEAM
+  && (ADMIN || (MANAGER && approvers === 'edge'));
+/** As src/api.js `shownToolRequests`: whether Dana decides each, and who does a routed one. */
+const shownTools = (entry, list) => list.map((r) => {
+  const name = store.teams.find((t) => t.slug === r.approvers)?.name;
+  return {
+    ...r,
+    may_decide: r.approvers ? approves(r.approvers) : mayWork(entry),
+    deciders: r.approvers ? decidersText(r.approvers, name) : null,
+  };
+});
+/**
+ * As src/waiting.js `openAsked`: the questions thread agents asked Dana, and with `--manager` the
+ * tool requests routed to Edge ops, which she manages.
+ */
+const askedOfDana = (email) => (MANAGER
+  ? openAsked(adminApi.env, { email, teams: [{ slug: 'edge', role: 'manager' }] })
+  : openQuestions(adminApi.env, email));
 /** As src/agent/stub.js `notTheirs`: a 403 that names the team the thread is filed under. */
 const notTheirs = (res, entry, what) => json(res, {
   error: `the thread is filed under ${store.teams.find((t) => t.slug === entry.row.team)?.name || entry.row.team}, and only its team may ${what}`,
@@ -1785,7 +1810,7 @@ function thread(asked) {
     draft: drafts.get(key) || null,
     // As src/api.js: the commands the agent asked a person to run (src/bashrequests.js).
     bash_requests: store.bashRequests.get(key) || [],
-    tool_requests: store.toolRequests.get(key) || [],
+    tool_requests: shownTools(entry, store.toolRequests.get(key) || []),
     // As src/api.js: the agent's latest finished turn, kept when it ended; one of the
     // sidebar's is not.
     agent_turn: (() => {
@@ -2374,7 +2399,7 @@ async function api(req, res, url) {
     }
     return json(res, {
       threads: waitingThreads(),
-      questions: await openQuestions(adminApi.env, store.me.email),
+      questions: await askedOfDana(store.me.email),
     });
   }
   if (url.pathname === '/api/me' && as) {
@@ -2406,8 +2431,9 @@ async function api(req, res, url) {
     const {
       id, name, email, teams, staff,
     } = store.me;
-    // The questions thread agents asked Dana (src/questions.js), on Inbox.
-    const questions = await openQuestions(adminApi.env, email);
+    // The questions thread agents asked Dana (src/questions.js), and with `--manager` the tool
+    // requests routed to Edge ops (src/toolrequests.js), on Inbox.
+    const questions = await askedOfDana(email);
     // Dana is not in the admin team (unless --admin), except on the admin pages (and COGS), so
     // they can be tried; with --no-team, never, as staff on no team see them (Inbox and Topics).
     const admin = !MANAGER && !MEMBER && !NO_TEAM
@@ -3037,6 +3063,11 @@ async function api(req, res, url) {
       && (store.toolRequests.get(key) || []).find((r) => r.id === id);
     if (!request) {
       return json(res, { error: 'not found' }, 404);
+    }
+    // Another team's MCP server: only its managers or the admin team grant it.
+    if (tool[1] === 'grant' && request.approvers && !approves(request.approvers)) {
+      const name = store.teams.find((t) => t.slug === request.approvers)?.name;
+      return json(res, { error: `only ${decidersText(request.approvers, name)} may grant it: it is theirs`, request }, 403);
     }
     const me = store.people.get(ME);
     const at = new Date().toISOString();

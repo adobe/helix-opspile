@@ -24,7 +24,7 @@ import {
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
 import { sidebarFor, unseenAnswers } from './sidebar.js';
-import { toolRequestsFor } from './toolrequests.js';
+import { decidersText, mayApprove, toolRequestsFor } from './toolrequests.js';
 import {
   discardDraft, draftOf, draftsFor, draftSource, draftSummary, draftTranslation, entryOf, getDraft,
   getDraftFile, saveDraft,
@@ -119,8 +119,7 @@ import {
 } from './threadlinks.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
-import { openQuestions } from './questions.js';
-import { waitingFor } from './waiting.js';
+import { openAsked, waitingFor } from './waiting.js';
 import {
   addNote, readRoom, requestEntries, requestThread, resolveRequest,
 } from './requestthreads.js';
@@ -976,6 +975,26 @@ export function threadTech(labels) {
 }
 
 /**
+ * The tool requests of a thread (src/toolrequests.js) as its viewer `me` sees them: with
+ * `may_decide`, whether they grant or deny one (who may work the thread, `work`; for one routed
+ * to a team's managers or the admin team, only them), and `deciders`, who does, for a routed one.
+ * `decideTool` (src/agent/stub.js) asks again as one is clicked.
+ */
+async function shownToolRequests(env, me, list, work) {
+  const teams = [...new Set(list.map((r) => r.approvers).filter((x) => x && x !== 'admin'))];
+  const { results } = teams.length
+    ? await env.DB.prepare('SELECT slug, name FROM teams WHERE slug IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(teams)).all()
+    : { results: [] };
+  const names = new Map((results || []).map((t) => [t.slug, t.name]));
+  return list.map((r) => ({
+    ...r,
+    may_decide: !me.readonly && (r.approvers ? mayApprove(me, r.approvers) : work),
+    deciders: r.approvers ? decidersText(r.approvers, names.get(r.approvers)) : null,
+  }));
+}
+
+/**
  * One inbox entry: the thread, or the group of re-threaded threads it stands for, with
  * every member's messages in order. Each message carries its platform `thread`. A member's
  * key opens its group (a root that is folded later was opened, linked or kept in a tab under
@@ -1225,7 +1244,9 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     can_post: posts,
     ...joining,
     sidebar,
-    tool_requests: toolRequests,
+    // With whether the viewer decides each, and who does where that is not anyone who may work
+    // the thread (src/toolrequests.js `approvers`): another team's server is its managers'.
+    tool_requests: await shownToolRequests(env, me, toolRequests, work),
     bash_requests: bashRequests,
   };
 }
@@ -1413,8 +1434,9 @@ async function route(request, env, url, {
       rooms: await roomsOf(env, me),
       // What they follow and mute, and what their teams follow (src/following.js).
       follows: await followsOf(env, me),
-      // The questions thread agents asked them that wait (src/questions.js): on Inbox.
-      questions: await openQuestions(env, me.email),
+      // The questions thread agents asked them that wait (src/questions.js), and the tool
+      // requests routed to the teams they manage (src/toolrequests.js): on Inbox.
+      questions: await openAsked(env, me),
       // The customer portal's apps delegated to a team they manage: the header's Portal page
       // (src/portaladmin.js), which the admin team has for every app.
       ...(isAdmin(me) ? {} : { portalApps: await managedApps(env, me) }),

@@ -567,7 +567,8 @@ answering leaves that out and decides nothing.
 
 **Request thread.** waiting → decided, and for a conflict → gone (src/requestthreads.js). What a
 request is in the admin team's inbox follows from its own row (a channel, membership, portal or
-merge request: its `status`) or, for the kinds without one, from what they are now (a bot's `ours`,
+merge request: its `status`; a thread agent's tool request, kind `tool`, in the inbox of who decides
+it: its `status` as the clock reads it, see "Tool request") or, for the kinds without one, from what they are now (a bot's `ours`,
 an account's `person`, a pair of accounts' `account_pairs` row, a conflict's `kept`, or whether it is a conflict still); nothing here is a
 state of its own but two tables. `request_threads` (migration 0100) has a row for each request of
 those kinds from the first listing that found it waiting (`opened_at`, its thread's start, as such a
@@ -1154,7 +1155,17 @@ changes: where the inbox shows it follows from whether that conversation shows, 
 **Tool request.** pending → granted → revoked; pending → denied (`tool_requests.status`,
 `src/toolrequests.js`, `src/agent/toolrequest.js`, `decideTool` in `src/agent/stub.js`). The agent
 asks (`request_tool`) only while it answers a sidebar message, whose id the request keeps, and a
-person who may work the thread decides; `CHECK` keeps the status to those four, and every
+person who may work the thread decides, but where the request is routed (`approvers`, migration
+0146): another team's MCP server is granted only by that team's managers or the admin team, and a
+global server only the admin team switches only by the admin team; who only works the thread may
+still deny it or end a grant early, which take nothing from anyone. Who decides is stored as the
+agent asks, from its target (minutes old at most), and asked again as someone clicks
+(`approversNow`, from the server's owner and the thread's team then), the stricter winning: an
+agent that asked before it saw a refile, or a thread refiled since, does not make another team's
+server the thread's own. Another customer's server is granted by nobody. A routed request is also
+a thread of the inbox of who decides it (`src/requestthreads.js`, kind `tool`): its state is the
+request's, read when the thread is, and its Grant, Deny and End now are `decideTool`'s, so nothing
+of its own can disagree with the sidebar's card. `CHECK` keeps the status to those four, and every
 transition is `WHERE status = …` with its clock (`deadline` for a decision, `expires_at` for an
 end), so of two clicks one wins and the other is told who did. Two states are read off the clock
 and never written: a pending request past its `deadline` (24 hours) is `expired`, a grant past its
@@ -1174,8 +1185,12 @@ deleted and the decision stands. When that read fails (D1 overloaded), the agent
 its switches as they were and goes without what only a grant gave it, for that input (`nextTools`,
 src/agent/agenttools.js; it keeps which of its tools are granted, `granted-tools`): a revoke holds,
 and a few seconds of D1 do not take the switches away. The next read that works gives a grant back
-while it lasts. [ToolGrant.tla](models/ToolGrant.tla) models the asking, the decisions and the
-agent's reading of its grants.
+while it lasts. A grant switches nothing on: another team's server reaches the thread only by it,
+as its own switches count only where the thread is that team's (`serverWithHeaders` asks as the
+agent connects), so the agent connects to it no more once it ended or was revoked.
+[ToolGrant.tla](models/ToolGrant.tla) models the asking, the decisions and the agent's reading of
+its grants; [ToolApproval.tla](models/ToolApproval.tla) who grants another team's server, across
+refiles and a stale target, and what the agent connects to after.
 
 **Askable bot.** not askable ⇄ askable (`identities.askable`, with `ask_by` and `ask_at`, and
 `ask_channel`, `ask_about`; `setBot` in `src/ourbots.js`, migration 0130). Only an admin's click
