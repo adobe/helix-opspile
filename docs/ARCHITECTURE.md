@@ -3571,49 +3571,48 @@ thread there, at the message, as a notification's click does; the other pages lo
 
 ### Link previews
 
-A link to a thread of the inbox, shared in Slack or Teams, shows a card of its key facts: a
-1200 by 630 PNG (`src/card.js`), which Browser Run draws from a page of its own
-(`cardDocument`, styled by `ui/spectrum-card.css`; `npm run ui:dev` shows it at
-`/__dev/card?case=<name>[&level=brief]`) and `GET /card/<token>.png` serves without a sign-in.
-The token names the thread, the card's level and when it was made, signed with a key derived
-from `TOKEN_KEY`; the card says what the thread is now, to whoever has its address, so a full
-card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then answers 404, the brief one's for
-as long as the thread is there. Slack keeps its own copy of an unfurl's picture. The data center keeps each picture by the hash of its page, so a
-card is drawn once for as long as nothing on it changes (some 150 ms of browser time,
-`browser_run` in COGS).
+A link to a thread of the inbox, shared in Slack or Teams, shows a card of its key facts: a 1200 by
+630 PNG (`src/card.js`), which Browser Run draws from a page of its own (`cardDocument`, styled by
+`ui/spectrum-card.css`; `npm run ui:dev` shows it at `/__dev/card?case=<name>[&level=brief]`) and
+`GET /card/<token>.png` serves without a sign-in. The token names the thread, the card's level and
+when it was made, signed with a key derived from `TOKEN_KEY`; the card says what the thread is now,
+to whoever has its address, so a full card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then
+answers 404, the brief one's for as long as the thread is there. Slack keeps its own copy of an
+unfurl's picture. The data center keeps each picture by the hash of its page, so a card is drawn
+once for as long as nothing on it changes (some 150 ms of browser time, `browser_run` in COGS).
 
 A card has two levels, each with its own token, so the brief card's token never opens the full one:
 
 - **full**: the customer with its icon, the platform, the channel, the team, the title, its state
-  (`stateOf`: who it waits on as `waitingOn` says, else *Open*, or *Resolved*: a thread where
-  Adobe wrote last, or only Adobe's people are, is nobody's turn but not done), its kind and urgency, up to two technologies, the faces of
-  the latest five who wrote in it (their pictures, else their initials; Adobe's ringed in the
-  accent, `+N` for the rest), how many messages, and who wrote last, when. Messages, participants
-  and the last message are every one the inbox shows, its agent's and bots' too, but no
-  platform notice (`author_kind` `system`, as `threads.messages` counts); a bot nobody marked as
-  Adobe's wrote last as *a bot*, not as the customer;
+  (`stateOf`: who it waits on as `waitingOn` says, else *Open*, or *Resolved*: a thread where Adobe
+  wrote last, or only Adobe's people are, is nobody's turn but not done), its kind and urgency, up
+  to two technologies, the faces of the latest five who wrote in it (their pictures, else their
+  initials; Adobe's ringed in the accent, `+N` for the rest), how many messages, and who wrote last,
+  when. Messages, participants and the last message are every one the inbox shows, its agent's and
+  bots' too, but no platform notice (`author_kind` `system`, as `threads.messages` counts); a bot
+  nobody marked as Adobe's wrote last as *a bot*, not as the customer;
 - **brief**: what the link's address says already (the customer with its icon, the platform, the
-  team) and what is nobody's words, name or face: its state as its headline (`headlineOf`:
-  *Waiting on Adobe*, *Open request*, *Resolved incident*), its kind and urgency, how many
-  messages and people, whether Adobe or the customer wrote last, when. No title, channel, name,
-  picture of anyone or technology (`briefOf`).
+  team) and what is nobody's words, name or face: its state as its headline (`headlineOf`: *Waiting
+  on Adobe*, *Open request*, *Resolved incident*), its kind and urgency, how many messages and
+  people, whether Adobe or the customer wrote last, when. No title, channel, name, picture of anyone
+  or technology (`briefOf`).
 
-The pictures are fetched by the Worker (`cardImages`: the customer's icon as `GET /api/favicon`
-has it, the faces' from their addresses, raster images of at most 256 KB, never an SVG) and put
-in the page as `data:` addresses, so Browser Run's page asks nobody for anything and a picture
-that is gone (a Gravatar of nobody answers 404) is left out, not drawn broken. A picture is kept
-by its page with the pictures' addresses, not their bytes: a new picture at the same address shows
-once the thread changes.
+The pictures are fetched by the Worker (`cardImages`: the customer's icon as `GET /api/favicon` has
+it, the faces' from their addresses, raster images of at most 256 KB, never an SVG) and put in the
+page as `data:` addresses, so Browser Run's page asks nobody for anything and a picture that is gone
+(a Gravatar of nobody answers 404) is left out, not drawn broken. A picture is kept by its page with
+the pictures' addresses, not their bytes: a new picture at the same address shows once the thread
+changes.
 
 Neither platform's own link expander can read the inbox: Access sends them to its sign-in page.
 
 **Slack** (`src/unfurl.js`). The opspile app has `PUBLIC_ORIGIN`'s host as its App unfurl domain.
 For a sent message with a link to a thread, Slack sends it `link_shared` (to every app's own
 `/slack/events/<name>`). The app answers with `chat.unfurl`, after the event is acknowledged
-(`waitUntil`; nothing is stored and nothing is retried). It unfurls only a link that the person
-who shared it may see (`maySee`, a person of D1 by their account or its mail address, never a
-guest or bot), and draws the card before it posts, so that Slack finds it at once. What the
-conversation gets depends on who is in it (`audienceOf`):
+(`waitUntil`; nothing is stored and nothing is retried). It unfurls only a link that the person who
+shared it may see (`maySee`, a person of D1 by their account or its mail address, never a guest or
+bot), and draws the card before it posts, so that Slack finds it at once. What the conversation gets
+depends on who is in it (`audienceOf`):
 
 | conversation | card |
 | --- | --- |
@@ -3622,26 +3621,25 @@ conversation gets depends on who is in it (`audienceOf`):
 | Slack Connect, a channel where someone outside Adobe wrote, or one with a member outside Adobe, a guest who never wrote too | none |
 | the composer (which an Enterprise Grid org never sends), or Slack did not answer | none |
 
-A direct message between people, or a private channel the app is not in, the app may not read.
-There it asks with the account of the person who shared the link, who is in it, where they
-connected one that may (`sharerSlack`: a Slack user token with `im:read` and `mpim:read`), and only
-who is in it: `conversations.info` and `conversations.members`. A direct message between Adobe's
-people then gets the full card; one with someone else, none. Whatever error their account answers
-with (revoked, expired, busy) says nothing about who is in it: the brief card, as without one.
+A direct message between people, or a private channel the app is not in, the app may not read. There
+it asks with the account of the person who shared the link, who is in it, where they connected one
+that may (`sharerSlack`: a Slack user token with `im:read` and `mpim:read`), and only who is in it:
+`conversations.info` and `conversations.members`. A direct message between Adobe's people then gets
+the full card; one with someone else, none. Whatever error their account answers with (revoked,
+expired, busy) says nothing about who is in it: the brief card, as without one.
 
-The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how
-many messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without
-a card (Browser Run did not draw one), it is the title as the link and where the thread is, in
-text. An unfurl does not change after it is posted, and Slack keeps its copy of the picture.
+The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how many
+messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without a card
+(Browser Run did not draw one), it is the title as the link and where the thread is, in text. An
+unfurl does not change after it is posted, and Slack keeps its copy of the picture.
 
 **Teams** (`teamsPreview`). Microsoft's link preview service (`SkypeUriPreview`) calls from Teams'
-addresses (`TEAMS_PREVIEW_RANGES`: `52.112.0.0/14`, `52.122.0.0/15`) and says neither who shared
-the link nor where. The Access application has a Bypass policy for exactly those ranges (README,
-"Inbox and Access"). For a GET of a page of the inbox from there without an Access sign-in, the
-Worker answers Open Graph tags instead of the page: the brief card, its kind, urgency, messages and
-time as the description; for any other page, only the inbox's name. A person signed in from
-there gets the page. `/api` refuses every request without a verified sign-in, so the bypass opens
-nothing else.
+addresses (`TEAMS_PREVIEW_RANGES`: `52.112.0.0/14`, `52.122.0.0/15`) and says neither who shared the
+link nor where. The Access application has a Bypass policy for exactly those ranges (README, "Inbox
+and Access"). For a GET of a page of the inbox from there without an Access sign-in, the Worker
+answers Open Graph tags instead of the page: the brief card, its kind, urgency, messages and time as
+the description; for any other page, only the inbox's name. A person signed in from there gets the
+page. `/api` refuses every request without a verified sign-in, so the bypass opens nothing else.
 
 ### Steering reactions
 
