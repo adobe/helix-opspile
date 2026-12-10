@@ -1990,25 +1990,25 @@ one, notes nothing. Another thread, or none, drops the place; a re-threaded memb
 its group hands its place to the group's key.
 
 **Customer column.** placed → held → let go (`state.column`, `columnPlace`, `pointerOnColumn` and
-`forgetColumn` in `ui/inbox.js`). The simple personal view's customers go by block (`blockOf`): the
-ones you starred, whatever they have unread; then those with unread threads (or something that
-waits for you); then your regulars by posting hours, active or not; then the others; then the
-inactive ones; the excluded ones at the end (`standingWith`, from the `standing` of the inbox's
-first page, and of each star's answer, so a reload or a star moves a customer between them). A line
-goes between two blocks. Within a block, your involvement with them (`standing.score`, `scoreOf`),
-then by name. A customer's place is its block and its score. While the pointer is on the column (a
-mouse over `#filters`, or the last touch in it), a place is held: the highest block it has had since
-the pointer came, and the highest score too, so something new, a star or a post of yours moves a
-customer up at once, and reading it, an unstar, or the others' scores falling as their messages
-age, moves nobody down under the pointer. A held block is a block of the same order, so a starred
-customer is above every held one (adobe/helix-opspile-feedback#10: with the place held by pile
-first and by section only within it, a starred customer you had read came last, below those you
-read under the pointer). Once the pointer leaves, or the inbox has been away for `AWAY_MS` (as the
-thread list), the column lets go; with the pointer elsewhere nothing is held, so the customers read
-from the list do not stay above your regulars. The open thread's customer is held all the same, and
-never let go of. Its badge and bold are what it has now. Another view, the expert view, viewing as
-someone and a reload start afresh; excluding a customer puts it at the end at once and drops its
-place.
+`forgetColumn` in `ui/inbox.js`; [docs/models/CustomerColumn.tla](models/CustomerColumn.tla)). The
+simple personal view's customers go by block (`blockOf`): the ones you starred, whatever they have
+unread; then those with unread threads (or something that waits for you); then your regulars by
+posting hours, active or not; then the others; then the inactive ones; the excluded ones at the end
+(`standingWith`, from the `standing` of the inbox's first page, and of each star's answer, so a
+reload or a star moves a customer between them). A line goes between two blocks. Within a block,
+your involvement with them (`standing.score`, `scoreOf`), then by name. A customer's place is its
+block and its score. While the pointer is on the column (a mouse over `#filters`, or the last touch
+in it), a place is held: the highest block it has had since the pointer came, and the highest score
+too, so something new, a star or a post of yours moves a customer up at once, and reading it, an
+unstar, or the others' scores falling as their messages age, moves nobody down under the pointer. A
+held block is a block of the same order, so a starred customer is above every held one
+(adobe/helix-opspile-feedback#10: with the place held by pile first and by section only within it, a
+starred customer you had read came last, below those you read under the pointer). Once the pointer
+leaves, or the inbox has been away for `AWAY_MS` (as the thread list), the column lets go; with the
+pointer elsewhere nothing is held, so the customers read from the list do not stay above your
+regulars. The open thread's customer is held all the same, and never let go of. Its badge and bold
+are what it has now. Another view, the expert view, viewing as someone and a reload start afresh;
+excluding a customer puts it at the end at once and drops its place.
 
 **List row.** shown → leaving → kept aside, or shown again (`.leaving` and `__leave` on the row's
 node, `leaveRow` in `ui/inbox.js`). While the list is the same (`state.list`), a row on screen whose
