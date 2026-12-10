@@ -4352,6 +4352,15 @@ a dream's, and are not in their prompt):
   sidebar message to the session, `tellChat`), `web_search`, and a team's agent the team's
   extraction rules and tech stack. The computer is the agent's, so its files are shared by every
   conversation of the page, and it has the team's and the customer's secrets.
+- Adobe's bots (`ask_bot`, `read_bot_conversation`, "`ask_bots`" under [Agent tools](#agent-tools)),
+  the one switchable tool whose switch holds here: where the team's `ask_bots` is on, a team's
+  agent's, or that of one of the teams that work with the customer, a customer's agent's
+  (`kbAsksBots`). Its `bots` section is told in a conversation only, in its own words (cite what
+  goes into the knowledge base from it; never what is no answer yet), and says when no bot may be
+  asked yet, and what it takes. A conversation's talks with bots are its own: `bot_asks.agent` is
+  the agent's name and the conversation's id (`kbAsker`, `kb:<team>:#kc_…`), so another person's
+  conversation on the page neither follows up in nor reads them, and the agent's other sessions
+  (dreams, seeds) ask nothing.
 
 A customer's agent reads every team's knowledge base, those of the teams that work with the
 customer (`customerTeams` in src/shares.js) first and named so (`via: 'owner'`), read only. Its
@@ -5048,7 +5057,9 @@ argument its latest conversations, with one every message of it. What the bot or
 the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
 screened again: its id has the edit's time), and the agent's own questions are shown as its own.
 The tool is on for every team (migration 0130, `newTeams`), and does nothing until a bot may be
-asked; it needs the opspile Slack app (`toolProblem`).
+asked; it needs the opspile Slack app (`toolProblem`). A knowledge-base agent has it in its
+sidebar's conversations where its team's switch is on ("The knowledge base's sidebar", under
+[Thread agents](#thread-agents)), each conversation's bot conversations its own.
 
 ## COGS
 
