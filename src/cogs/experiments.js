@@ -537,15 +537,24 @@ export async function metricsReview(env, url, { now = Date.now() } = {}) {
     const { plan } = versions.at(-1);
     return { ...plan, id, status: statusOf(code || plannedOf(id, plan), env, now) };
   });
+  // How much of its window each has had: what a running one's numbers will grow by.
+  const share = Object.fromEntries(ran.map((x) => {
+    const start = Date.parse(x.from);
+    return [x.id, Math.min(1, Math.max(0, (now - start) / (Date.parse(x.until) - start)))];
+  }));
   const review = reviewMetrics({
-    metrics: register.metrics, units, pos: pastPos, days, counts, plans,
+    metrics: register.metrics, units, pos: pastPos, days, counts, plans, share,
   });
   return {
     now: new Date(now).toISOString(),
     filters: { org: orgs, team: teams },
     thresholds: { redundant: REDUNDANT, overlaps: OVERLAPS, noisy: NOISY },
     experiments: ran.map((x) => ({
-      id: x.id, title: x.title, unit: x.unit || 'thread', units: Boolean(units[x.id]),
+      id: x.id,
+      title: x.title,
+      unit: x.unit || 'thread',
+      units: Boolean(units[x.id]),
+      share: share[x.id],
     })),
     metrics: Object.values(register.metrics),
     facts: Object.entries(FACTS).map(([id, f]) => ({
@@ -562,5 +571,6 @@ export async function metricsReview(env, url, { now = Date.now() } = {}) {
     })),
     review: review.metrics,
     pairs: review.pairs,
+    candidates: review.candidates,
   };
 }

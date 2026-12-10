@@ -5405,6 +5405,22 @@ together. A **retired** metric is a version with `retired` (`saveMetric`): the p
 keep it and are judged by it, a plan that names it still offers it, and no other plan does; it
 comes back with **Restore**, a version without.
 
+What a metric could find is read the way the plans use it: a fall for one whose lower is better
+(1 − e^(−kσ)), a rise for one whose higher is, since the two differ much where σ is large (±290%
+up is −75% down); from CUPED's interval where the units' numbers are there, else the window's per
+unit, else the counts'; and for a running experiment at its window's end, its standard error
+shrunk by the square root of the share of the window it has had (its data grow with its days),
+with what it could find so far beside it. Judged on a running experiment's first days, every
+metric would be too noisy. Where most metrics are too noisy anyway, the view says why: the
+experiments are too small for them. The agents' replies and accepted drafts are a few a day,
+almost all of one team's, and a ratio over a few dozen counts cannot tell a 20% change from chance
+in two weeks (the compaction experiment, whole, could find −50% per accepted draft). And it offers
+**metrics the catalog could have** (`CANDIDATES`): ratios of what is plentiful (the cost per turn
+and per thread, the turns and replies per thread, tool calls per turn), each with what it would
+find in the same experiments against what the plans mean to find and what of the catalog it
+measures the same as, with **Add**, which opens the new metric's form filled in; nothing is added
+until it is saved.
+
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
 once cross: every unit of both is in one of the four cells of a 2×2. For every such pair, over the

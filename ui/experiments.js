@@ -872,16 +872,64 @@ const REVIEW = {
 };
 const rhoText = (v) => (Number.isFinite(v) ? v.toFixed(2).replace('-', '−') : '–');
 const plusMinus = (v) => (Number.isFinite(v) ? `±${Math.round(v * 100)}%` : '–');
+/** The smallest change a metric could find, the way it is sought: a fall, or a rise. */
+const finds = (v, better) => (Number.isFinite(v) ? `${better === 'higher' ? '+' : '−'}${Math.round(v * 100)}%` : '–');
 const sourceText = (w) => (w.source === 'units'
   ? `${num(w.n)} units of ${num(w.of)} experiment${w.of === 1 ? '' : 's'}`
   : `${num(w.n)} days of ${num(w.of)} experiment${w.of === 1 ? '' : 's'}`);
+
+/** The best candidate that would find what the plans mean to, for the noisy metric `id`. */
+function insteadOf(d, id) {
+  const m = d.metrics.find((x) => x.id === id);
+  return (d.candidates || []).find((c) => c.status === 'useful' && c.better === m?.better) || null;
+}
+
+/**
+ * Where most metrics are too noisy, what that says: not that they measure the wrong thing, but
+ * that the experiments are too small for the effects the plans mean to find; and what would help.
+ */
+function noiseCard(d) {
+  const all = Object.values(d.review).filter((v) => v.status !== 'retired');
+  const noisy = all.filter((v) => v.status === 'noisy');
+  if (noisy.length < Math.max(2, all.length / 2)) return '';
+  const target = d.candidates?.[0]?.target;
+  const good = (d.candidates || []).filter((c) => c.status === 'useful');
+  return `<div class="card"><h2>Why ${num(noisy.length)} of ${num(all.length)} metrics are too noisy</h2>
+    <p>Not because they measure the wrong thing: the experiments are too small for them. Most of them divide by what is rare. The agents' replies and accepted drafts are a few a day, almost all from one team, and a ratio over a few dozen counts cannot tell ${target ? `a ${Math.round(target * 100)}% change` : 'a small change'} from chance in two weeks. A few threads also carry most of the cost.</p>
+    <ul class="plain">
+      <li><b>Divide by what is plentiful.</b> Turns, tool calls and the units themselves come in hundreds or thousands${good.length ? `: ${good.slice(0, 3).map((c) => `${esc(c.label)} would find ${finds(c.mde.median, c.better)}`).join(', ')} (below)` : ''}. Keep the cost per reply as the outcome's guardrail, not as the primary metric.</li>
+      <li><b>Run longer, or on more.</b> The smallest change found falls with the square root of the data: four times the days, or the threads, halve it.</li>
+      <li><b>Mean to find more.</b> A plan that means to find 20% where its metric can find 50% will end unclear whatever happens. Say a larger smallest effect, or use a metric that can find yours.</li>
+    </ul></div>`;
+}
+
+/** The metrics the catalog could have, each with what it would find and what it overlaps. */
+function candidatesCard(d, label) {
+  const FINDS = {
+    useful: ['Would find it', 'good'], noisy: ['Too noisy too', 'warn'], redundant: ['Measures the same', 'bad'], unknown: ['Not measured', ''],
+  };
+  const facts = Object.fromEntries(d.facts.map((f) => [f.id, f]));
+  const rows = d.candidates.map((c) => {
+    const [text, tone] = FINDS[c.status] || FINDS.unknown;
+    const overlap = c.with.slice(0, 2).map((w) => `${esc(label(w.id))} ${rhoText(w.rho)}`).join(', ');
+    const action = c.status === 'redundant' ? `<span class="sub">as ${esc(label(c.keep))}</span>` : `<button type="button" class="link" data-add-metric="${esc(c.id)}">Add</button>`;
+    return `<tr><td>${esc(c.label)}<div class="sub">${esc(c.id)}</div></td><td>${badge(text, tone)}${overlap ? `<div class="sub">with ${overlap}</div>` : ''}</td>
+      <td class="n">${finds(c.mde.median, c.better)}<div class="sub">${c.mde.source === 'units' ? 'per unit' : ''}</div></td>
+      <td>${esc(facts[c.num]?.label || c.num)} <span class="sub">over</span> ${esc(facts[c.den]?.label || c.den)}<div class="sub">${esc(c.better)} is better</div></td>
+      <td class="wrap sub">${esc(c.description)}</td><td class="n">${action}</td></tr>`;
+  }).join('');
+  const target = d.candidates[0]?.target;
+  return `<div class="card"><h2>Metrics the catalog could have <span class="sub">what each would find in the same experiments${target ? `, against the ${Math.round(target * 100)}% the plans mean to find` : ''}</span></h2>
+    <div class="scroll"><table class="score"><thead><tr><th>Metric</th><th>Finds it?</th><th class="n">Finds</th><th>Ratio</th><th>What it is</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">From the units of the experiments that ran, by their windows' end. Add one to the catalog, then name it in a plan: one that has begun keeps what it registered, so a new metric there is exploratory.</p></div>`;
+}
 
 /**
  * What to drop, and why: the duplicates and the redundant first (each with the one to keep, how
  * much they move together and over what), then the too noisy, then the unused; a button retires
  * each. Nothing where every metric says something the others do not.
  */
-function dropCard(d, label) {
+function dropCard(d, label, defs) {
   const r = d.review || {};
   const order = ['duplicate', 'redundant', 'noisy', 'unused'];
   const list = Object.entries(r).filter(([, v]) => order.includes(v.status))
@@ -900,12 +948,13 @@ function dropCard(d, label) {
     if (v.status === 'duplicate') {
       why = `is ${esc(label(v.via))} by definition: the same ratio of the same counts${through}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}.`;
     } else if (v.status === 'redundant') {
-      why = `measures what ${esc(label(v.via))} does${through}: what an experiment estimates of the two moves together, ρ ${rhoText(via.rho)} (at least ${rhoText(via.least)}), over ${esc(sourceText(via))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${plusMinus(k.mde.median)} where this finds ${plusMinus(v.mde.median)}` : ''}.`;
+      why = `measures what ${esc(label(v.via))} does${through}: what an experiment estimates of the two moves together, ρ ${rhoText(via.rho)} (at least ${rhoText(via.least)}), over ${esc(sourceText(via))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${finds(k.mde.median, defs[v.keep]?.better)} where this finds ${finds(v.mde.median, defs[id]?.better)}` : ''}.`;
     } else if (v.status === 'noisy') {
       const lean = v.uses.primary ? ` It is the primary metric of ${num(v.uses.primary)} plan${v.uses.primary === 1 ? '' : 's'}: their windows are too short for what they mean to find, or their units too few.` : ' Count it over more, or keep it as context only.';
-      why = `finds no change smaller than ${plusMinus(v.mde.median)} in the median experiment (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than the plans naming it mean to find.${lean}`;
+      const instead = insteadOf(d, id);
+      why = `finds no change smaller than ${finds(v.mde.median, defs[id]?.better)} in the median experiment by its window's end (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than the plans naming it mean to find.${lean}${instead ? ` ${esc(instead.label)} would find ${finds(instead.mde.median, instead.better)}, below.` : ''}`;
     } else {
-      why = `is named by no plan${Number.isFinite(v.mde.median) ? `, though it would find ${plusMinus(v.mde.median)}: a candidate for the next plan, or for retiring` : ''}.`;
+      why = `is named by no plan${Number.isFinite(v.mde.median) ? `, though it would find ${finds(v.mde.median, defs[id]?.better)}: a candidate for the next plan, or for retiring` : ''}.`;
     }
     // A primary metric too noisy for its plans wants longer windows, not retiring.
     let button = state.confirm === `retire:${id}`
@@ -945,7 +994,7 @@ function matrixCard(d, label) {
 
 function metricsView(d) {
   const facts = Object.fromEntries(d.facts.map((f) => [f.id, f]));
-  const defs = Object.fromEntries(d.metrics.map((m) => [m.id, m]));
+  const defs = Object.fromEntries([...(d.candidates || []), ...d.metrics].map((m) => [m.id, m]));
   const label = (id) => defs[id]?.label || id;
   const review = d.review || {};
   const ORDER = ['duplicate', 'redundant', 'noisy', 'unused', 'unknown', 'useful'];
@@ -960,17 +1009,19 @@ function metricsView(d) {
     return `<tr>
     <td>${esc(m.label)}<div class="sub">${esc(m.id)}</div></td>
     <td>${v ? badge(REVIEW[v.status][0], REVIEW[v.status][1]) : ''}${overlaps ? `<div class="sub">with ${overlaps}</div>` : ''}</td>
-    <td class="n">${plusMinus(v?.mde?.median)}<div class="sub">${v?.mde?.source === 'units' ? 'per unit' : v?.mde?.source ? 'from counts' : ''}</div></td>
+    <td class="n">${finds(v?.mde?.median, m.better)}<div class="sub">${Number.isFinite(v?.mde?.now) && v.mde.now !== v.mde.median ? `${finds(v.mde.now, m.better)} so far` : ''}${v?.mde?.source === 'units' ? ' per unit' : v?.mde?.source ? ' from counts' : ''}</div></td>
     <td class="n">${u ? `${num(u.primary)} / ${num(u.named)}` : '–'}</td>
     <td>${esc(facts[m.num]?.label || m.num)} <span class="sub">over</span> ${esc(facts[m.den]?.label || m.den)}${m.scale !== 1 ? ` <span class="sub">× ${num(m.scale)}</span>` : ''}<div class="sub">${esc(m.type)}, ${esc(m.better)} is better</div></td>
     <td class="wrap sub">${esc(m.description)}</td>
     <td class="n">v${num(m.version)}<div class="sub">${esc(md(m.at))}${m.by ? ` ${esc(m.by)}` : ''}</div></td>
     <td class="n">${m.retired ? `<button type="button" class="link" data-restore="${esc(m.id)}">Restore</button>` : `<button type="button" class="link" data-edit-metric="${esc(m.id)}">Edit</button>`}</td></tr>`;
   };
-  const head = '<thead><tr><th>Metric</th><th>Useful?</th><th class="n" title="The smallest change it could find in the median experiment: 80% power, 95% both sided">Finds</th><th class="n" title="Plans naming it as their primary metric, and at all">Plans</th><th>Ratio</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead>';
+  const head = '<thead><tr><th>Metric</th><th>Useful?</th><th class="n" title="The smallest change it could find in the median experiment by the end of its window (and so far): 80% power, 95% both sided, a fall where lower is better">Finds</th><th class="n" title="Plans naming it as their primary metric, and at all">Plans</th><th>Ratio</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead>';
   return `${state.edit?.kind === 'metric' ? metricForm(d) : ''}
     ${state.formError && state.edit?.kind !== 'metric' ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
-    ${d.review ? dropCard(d, label) : ''}
+    ${d.review ? noiseCard(d) : ''}
+    ${d.review ? dropCard(d, label, defs) : ''}
+    ${d.candidates?.length ? candidatesCard(d, label) : ''}
     <div class="card"><h2 class="split"><span>Metrics <span class="sub">what the plans judge by, each a ratio of what the code counts</span></span><button type="button" class="link" data-edit-metric="">New metric</button></h2>
     <div class="scroll"><table class="score">${head}<tbody>${live.map(row).join('')}</tbody></table></div>
     <p class="hint">A save is a new version; a plan keeps the definitions it was saved with, so a change here does not change what a plan said. A share (proportion) counts a part of its denominator.</p></div>
@@ -1068,11 +1119,12 @@ function planOf(form, x) {
 }
 
 function metricForm(d) {
-  const m = d.metrics.find((x) => x.id === state.edit.id) || {};
+  const m = d.metrics.find((x) => x.id === state.edit.id) || state.edit.draft || {};
+  const fresh = !d.metrics.some((x) => x.id === m.id);
   const facts = d.facts;
   const pick = (name, v) => `<select name="${name}" required>${facts.map((f) => opt(f.id, f.label, f.id === v)).join('')}</select>`;
-  return `<form class="card form" id="metricForm"><h2>${m.id ? `${esc(m.label)} <span class="sub">version ${num(m.version + 1)}</span>` : 'A new metric'}</h2>
-    <div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(m.id || '')}" pattern="[a-z][a-z0-9_]{1,47}" required${m.id ? ' readonly' : ''}></label>
+  return `<form class="card form" id="metricForm"><h2>${fresh ? 'A new metric' : `${esc(m.label)} <span class="sub">version ${num(m.version + 1)}</span>`}</h2>
+    <div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(m.id || '')}" pattern="[a-z][a-z0-9_]{1,47}" required${fresh ? '' : ' readonly'}></label>
       <label class="fld grow"><span>Label</span><input name="label" value="${esc(m.label || '')}" required maxlength="80"></label></div>
     <div class="row"><label class="fld"><span>Of</span>${pick('num', m.num)}</label><label class="fld"><span>Over</span>${pick('den', m.den)}</label>
       <label class="fld"><span>Times</span><input type="number" name="scale" min="0" step="any" value="${esc(m.scale ?? 1)}"></label></div>
@@ -1156,6 +1208,15 @@ function wire() {
       state.formError = '';
       render();
       $('planForm')?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const add = e.target.closest('[data-add-metric]');
+    if (add) {
+      const draft = state.data.candidates.find((c) => c.id === add.dataset.addMetric);
+      state.edit = { kind: 'metric', id: null, draft };
+      state.formError = '';
+      render();
+      $('metricForm')?.scrollIntoView({ block: 'start' });
       return;
     }
     const metric = e.target.closest('[data-edit-metric]');

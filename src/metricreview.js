@@ -42,7 +42,7 @@
  */
 
 import {
-  FACTS, isDaily, isPast, metricValue,
+  checkMetric, FACTS, isDaily, isPast, metricValue, pastEstimates,
 } from './experimentmetrics.js';
 
 /** |ρ| at or above which two metrics measure the same; and the "largely" of it. */
@@ -70,9 +70,45 @@ const median = (xs) => {
 export const sameDefinition = (a, b) => a.num === b.num && a.den === b.den
   && (a.type || 'ratio') === (b.type || 'ratio') && (a.scale || 1) === (b.scale || 1);
 
-/** The smallest relative change a log standard error `se` can find: 80% power, 95% both sided. */
-export const mdeOf = (se) => (Number.isFinite(se) && se > 0
-  ? Math.exp((Z_ALPHA + Z_POWER) * se) - 1 : null);
+/**
+ * The smallest relative change a log standard error `se` can find, 80% power and 95% both sided,
+ * the way it is sought: a fall for a metric whose lower is better (1 − e^(−kσ)), a rise for one
+ * whose higher is (e^(kσ) − 1). The two differ much where σ is large: ±290% up is −75% down.
+ */
+export const mdeOf = (se, better = 'lower') => {
+  if (!Number.isFinite(se) || !(se > 0)) {
+    return null;
+  }
+  const k = (Z_ALPHA + Z_POWER) * se;
+  return better === 'higher' ? Math.exp(k) - 1 : 1 - Math.exp(-k);
+};
+
+/** A 95% interval of a change (`{ lo, hi }`) back to its log's standard error, or null. */
+export const seOf = (c) => (c && Number.isFinite(c.lo) && Number.isFinite(c.hi) && c.lo > -1
+  ? (Math.log1p(c.hi) - Math.log1p(c.lo)) / (2 * Z_ALPHA) : null);
+
+/**
+ * Metrics the catalog could have, offered where they would find what the plans mean to
+ * (`reviewMetrics`' `candidates`): ratios of the counts that come in thousands (turns, tool
+ * calls) or of the units themselves, which the rare replies and accepted drafts are not.
+ */
+export const CANDIDATES = [
+  {
+    id: 'cost_per_turn', label: 'Cost per turn', num: 'bedrock_usd', den: 'turns', format: 'usd', better: 'lower', description: 'Bedrock per turn the agents took: what a turn costs, whatever came of it.',
+  },
+  {
+    id: 'cost_per_thread', label: 'Cost per thread', num: 'bedrock_usd', den: 'threads', format: 'usd', better: 'lower', description: 'Bedrock per thread (or customer, or channel) of the arm: what a unit costs over the window.',
+  },
+  {
+    id: 'turns_per_thread', label: 'Turns per thread', num: 'turns', den: 'threads', format: 'number', better: 'lower', description: 'Turns the agents took per unit of the arm.',
+  },
+  {
+    id: 'replies_per_thread', label: 'Replies per thread', num: 'replies', den: 'threads', format: 'number', better: 'higher', description: 'Replies (accepted drafts and agent posts) per unit of the arm.',
+  },
+  {
+    id: 'calls_per_turn', label: 'Tool calls per turn', num: 'tool_calls', den: 'turns', format: 'number', better: 'lower', description: 'Tool calls per turn the agents took.',
+  },
+];
 
 /**
  * An arm's units' linearized values of a metric (`def`, `isPast`): each unit's contribution to the
@@ -231,10 +267,16 @@ export function pooled(rs) {
  * is one, for the matrix. `pairOf(a, b)`, where given, is a pair's correlation instead (a test's).
  */
 export function reviewMetrics({
-  metrics, units = {}, pos, days = {}, counts = {}, plans = [], pairOf = null,
+  metrics, units = {}, pos, days = {}, counts = {}, plans = [], pairOf = null, share = {},
+  candidates = CANDIDATES,
 }) {
-  const list = Object.values(metrics).sort((a, b) => a.id.localeCompare(b.id));
+  const catalog = Object.values(metrics).sort((a, b) => a.id.localeCompare(b.id));
+  // The candidates the catalog has not: reviewed beside it, never kept over one of it.
+  const offered = candidates.map((c) => ({ ...checkMetric(c), candidate: true }))
+    .filter((c) => !c.error && !catalog.some((m) => m.id === c.id || sameDefinition(m, c)));
+  const list = [...catalog, ...offered];
   const live = list.filter((m) => !m.retired);
+  const byId = Object.fromEntries(list.map((m) => [m.id, m]));
   const uses = Object.fromEntries(list.map((m) => [m.id, { primary: 0, named: 0, open: 0 }]));
   const named = (p) => new Set([p.primary, ...(p.secondary || []),
     ...(p.guardrails || []).map((g) => g.metric)]);
@@ -251,27 +293,38 @@ export function reviewMetrics({
   const changes = Object.fromEntries(live.filter(isDaily).map((m) => [m.id,
     Object.fromEntries(Object.entries(days).map(([x, d]) => [x,
       dailyChanges(m, d.days, d.base, d.other)]))]));
-  // The smallest change each could find, by experiment: the units', else the counts'.
+  // The smallest change each could find, by experiment: from its units where they are counted
+  // (CUPED's interval, else the window's per unit), else from the counts; at the window's end
+  // (`by`: a running experiment's standard error shrunk by the square root of the share of its
+  // window it has had, `share`, as its data grow with its days) and so far (`now`).
   const mde = Object.fromEntries(live.map((m) => {
     const by = {};
+    const now = {};
     let source = null;
+    const put = (x, se) => {
+      const f = Math.sqrt(Math.min(1, Math.max(0, share[x] ?? 1)));
+      by[x] = mdeOf(se * f, m.better);
+      now[x] = mdeOf(se, m.better);
+    };
     for (const [x, u] of Object.entries(units)) {
-      const r = isPast(m) ? unitCorrelation(m, m, u.arms, pos) : null;
-      if (r) {
-        by[x] = mdeOf(r.seA);
+      const e = isPast(m) ? pastEstimates(m, u.arms, pos, u.base, u.other) : null;
+      const se = seOf(e?.adjusted || e?.within);
+      if (se) {
+        put(x, se);
         source = 'units';
       }
     }
     for (const [x, c] of Object.entries(counts)) {
-      const ch = c[m.id];
-      if (!(x in by) && ch && ch.lo !== null && ch.hi !== null) {
-        // The counts' interval back to its standard error: (log hi − log lo) over 2z.
-        by[x] = mdeOf((Math.log1p(ch.hi) - Math.log1p(ch.lo)) / (2 * Z_ALPHA));
+      const se = x in by ? null : seOf(c[m.id]);
+      if (se) {
+        put(x, se);
         source = source || 'counts';
       }
     }
     const values = Object.values(by).filter(Number.isFinite);
-    return [m.id, { median: median(values), by, source }];
+    return [m.id, {
+      median: median(values), now: median(Object.values(now).filter(Number.isFinite)), by, source,
+    }];
   }));
   // Every pair's correlation: per unit where both are counted per unit, else per day.
   const pairs = [];
@@ -292,7 +345,8 @@ export function reviewMetrics({
     });
   }));
   // Which of a pair to keep: the one the plans lean on, then the more sensitive, then the older.
-  const weight = (id) => [uses[id].primary, uses[id].named, -(mde[id].median ?? Infinity)];
+  const weight = (id) => [byId[id].candidate ? 0 : 1, uses[id].primary, uses[id].named,
+    -(mde[id].median ?? Infinity)];
   const before = (a, b) => {
     const [x, y] = [weight(a.id), weight(b.id)];
     for (let k = 0; k < x.length; k += 1) {
@@ -302,7 +356,6 @@ export function reviewMetrics({
     }
     return String(a.at || '') <= String(b.at || '');
   };
-  const byId = Object.fromEntries(list.map((m) => [m.id, m]));
   const linksOf = (id) => pairs.filter((p) => p.a === id || p.b === id).map((p) => ({
     id: p.a === id ? p.b : p.a,
     rho: p.rho ?? null,
@@ -377,5 +430,34 @@ export function reviewMetrics({
       uses: uses[m.id],
     };
   }
-  return { metrics: out, pairs };
+  // The candidates apart: what each would find, and what of the catalog it measures the same as.
+  const target = median(plans.map((p) => p.mde).filter((v) => v > 0)) ?? NOISY;
+  const ofCatalog = (id) => !byId[id]?.candidate;
+  return {
+    metrics: Object.fromEntries(Object.entries(out).filter(([id]) => ofCatalog(id))),
+    pairs: pairs.filter((p) => ofCatalog(p.a) && ofCatalog(p.b)),
+    candidates: offered.map((c) => {
+      const def = { ...c };
+      delete def.candidate;
+      const r = out[c.id];
+      // Against what the plans mean to find, the median of theirs.
+      let status = 'useful';
+      if (r.keep) {
+        status = 'redundant';
+      } else if (!Number.isFinite(r.mde.median)) {
+        status = 'unknown';
+      } else if (r.mde.median > target) {
+        status = 'noisy';
+      }
+      return {
+        ...def,
+        status,
+        target,
+        keep: r.keep,
+        via: r.via,
+        with: r.with.filter((w) => ofCatalog(w.id)),
+        mde: r.mde,
+      };
+    }).sort((a, b) => (a.mde.median ?? Infinity) - (b.mde.median ?? Infinity)),
+  };
 }
