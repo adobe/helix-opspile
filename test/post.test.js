@@ -993,6 +993,22 @@ describe('connecting and posting', () => {
     assert.equal(m.channelId, '19:c');
   });
 
+  it('offers Request to join when Teams refuses a post, where admin-bot is bound', async () => {
+    const e = env();
+    await finishAuth(e, ME, 'teams', new URL(`https://opspile.test/api/auth/teams/callback?code=c&state=${await makeState(e, 1, 'teams')}`));
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).includes('/replies')
+      ? Response.json({ error: { code: 'Forbidden' } }, { status: 403 }) : inner(url, init));
+    const send = async () => {
+      const res = await post(e, ME, { thread: 'teams:T:G:19:c:5', text: 'On it.' }, inTeam);
+      assert.equal(res.status, 502);
+      return res.json();
+    };
+    assert.deepEqual(await send(), { error: 'Teams: Forbidden' });
+    e.TEAMS_ADMIN = { submit: async () => ({ ok: true }) };
+    assert.deepEqual(await send(), { error: 'Teams: Forbidden', join: true });
+  });
+
   it('posts all the same when keeping the Teams reply fails, or Graph answered no message', async () => {
     const e = env();
     e.RAW = {

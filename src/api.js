@@ -38,6 +38,7 @@ import { expertEvents, recordExpertEvent } from './expertevents.js';
 import { experts } from './experts.js';
 import { dismissHand, handView, undoHand } from './hand.js';
 import { cachedGraph } from './graph.js';
+import { joinFields, joinState, requestJoin } from './join.js';
 import {
   attachable, connections, disconnect, editable, finishAuth, mentionable, post,
   postableChannels, reactable, slackAccounts, startAuth, typing,
@@ -1020,7 +1021,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     link, files, { results: idx }, { results: rx }, { results: marks }, model, facts,
     anchorLabel, { results: found }, drafts, rowOrgs, { results: appPosts }, agentOn,
     { results: memberTech }, { results: rootLinks }, place, bashRequests, sidebar, toolRequests,
-    agentLabels, { results: heldBack },
+    agentLabels, { results: heldBack }, joining,
   ] = await Promise.all([
     // The first thread's root, else its first message, else (all of it deleted) the group's.
     env.DB.prepare(`SELECT permalink FROM messages
@@ -1090,6 +1091,9 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     row.kind === 'channel' ? env.DB.prepare(`SELECT thread, message, p, released_by_name, released_at
       FROM agent_withheld WHERE thread IN (SELECT value FROM json_each(?))`).bind(readKeys).all()
       : { results: [] },
+    // Whether they are known not to be in its Teams team: the reply box offers Request to join
+    // (src/join.js).
+    posts ? joinFields(env, me, row, { waitUntil }) : {},
   ]);
   const withheld = new Map((heldBack || []).map((w) => [`${w.thread}|${w.message}`, {
     p: w.p,
@@ -1219,6 +1223,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
       ? { lease_thread: key } : {}),
     // Whether they may reply in it as themselves (`mayReply`): not in the portal by a follow.
     can_post: posts,
+    ...joining,
     sidebar,
     tool_requests: toolRequests,
     bash_requests: bashRequests,
@@ -1715,6 +1720,15 @@ async function route(request, env, url, {
   if (bash && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return decideBash(env, me, body, working, { run: bash[1] === 'run', seeing, inboxTools });
+  }
+  // Asking admin-bot to be added to a Teams team one is not in, and whether one is in now
+  // (src/join.js).
+  if (url.pathname === '/api/join' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return requestJoin(env, me, body, working);
+  }
+  if (url.pathname === '/api/join' && request.method === 'GET') {
+    return joinState(env, me, url.searchParams.get('thread'), working);
   }
   // Someone is writing a reply: the customer portal shows its customers (src/post.js).
   if (url.pathname === '/api/typing' && request.method === 'POST') {

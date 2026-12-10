@@ -1483,6 +1483,9 @@ export async function post(env, me, request, inTeam, files = [], {
     return json({
       error: `Teams: ${(data.error && data.error.code) || res.status}`,
       connect: res.status === 401 ? 'teams' : undefined,
+      // Teams refusing a person's post is mostly their not being in the team: the page offers
+      // Request to join (src/join.js), which admin-bot answers "already a member" otherwise.
+      join: (res.status === 403 && Boolean(env.TEAMS_ADMIN) && Boolean(t.group_id)) || undefined,
       // Graph failing on its side: nobody can say whether it took the post.
       unknown: res.status >= 500 || undefined,
     }, res.status === 413 ? 413 : 502);

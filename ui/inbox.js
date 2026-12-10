@@ -6352,7 +6352,110 @@ function composer(thread, resolve = '', key = thread.thread) {
   return `<div class="composer"><ul class="mentions s2-float s2-up" id="mention-list" role="listbox" hidden></ul>
     <div class="tray" id="tray" hidden></div>${attachButton(thread)}${agent}
     <textarea id="reply" rows="1" role="combobox" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="mention-list" aria-expanded="false"></textarea>
-    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">✎ Save draft</button>${resolve}</span><button class="send" id="send">Send</button></span>${LINES}</div>`;
+    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">✎ Save draft</button>${resolve}</span>${sendButton(key)}</span>${LINES}</div>`;
+}
+
+// ---------------------------------------------------------------- request to join
+// Teams takes no post of yours in a team you are not in, and opspile adds nobody to one itself
+// (src/join.js): there, the reply box's Send is Request to join, which asks admin-bot to add
+// you, quietly (nothing shows in the thread). The thread says you are out (`team_join`), or
+// Teams refused a post of yours (`join` on the answer, `joinable`). Once asked, the button
+// waits, and the page asks every `JOIN_POLL_MS` whether you are in (GET /api/join): Send comes
+// back then. Only this page knows it asked: a reload, or another tab, may ask again.
+const JOIN_POLL_MS = 30 * 1000;
+const JOIN_POLL_FOR_MS = 60 * 60 * 1000;
+// The threads whose post Teams refused, where admin-bot could add you.
+const joinable = new Set();
+// The threads you asked to join from: 'asking', then 'asked'.
+const joins = new Map();
+
+/** Whether the reply box of thread `key` offers Request to join instead of Send. */
+const joinOut = (key) => state.cache.get(key)?.data?.team_join === 'out' || joinable.has(key);
+
+/** The reply box's Send, or Request to join where you are not in the Teams team. */
+function sendButton(key) {
+  if (!joinOut(key)) return '<button class="send" id="send">Send</button>';
+  const j = joins.get(key);
+  let label = 'Request to join';
+  if (j === 'asking') label = 'Asking…';
+  else if (j === 'asked') label = 'Join requested';
+  const title = j === 'asked' ? 'Waiting for an admin to approve it: Send comes back once you are in the team'
+    : 'You are not in this Teams team, so Teams takes no reply of yours: ask admin-bot to add you';
+  return `<button class="send join" id="send"${j ? ' disabled' : ''} title="${title}">${label}</button>`;
+}
+
+/**
+ * The reply box's button of thread `key` and its failed replies, drawn again. The button stays
+ * the node it is, with what `wireSendButton` and `wireHoldMenu` gave it.
+ */
+function drawTeamJoin(key) {
+  const btn = state.open === key && $('send');
+  if (btn) {
+    const t = document.createElement('template');
+    t.innerHTML = sendButton(key);
+    const next = t.content.firstElementChild;
+    btn.className = next.className;
+    btn.disabled = next.disabled;
+    btn.title = next.title;
+    btn.textContent = next.textContent;
+  }
+  showSending(key);
+}
+
+/** The reply box's button: Send, or Request to join, as the thread stands when it is clicked. */
+function wireSendButton(key, thread) {
+  $('send').onclick = (e) => {
+    e.preventDefault();
+    if (sendHold.held) return;
+    if (joinOut(key)) askJoin(key);
+    else send(key, thread);
+  };
+}
+
+/** You are in thread `key`'s Teams team now: Send is back, and `saying` says why. */
+function joinedTeam(key, saying) {
+  joins.delete(key);
+  joinable.delete(key);
+  const data = state.cache.get(key)?.data;
+  if (data) delete data.team_join;
+  for (const p of state.sending) if (p.thread === key) p.join = false;
+  if (state.open === key) openThread(key, { live: true });
+  else showSending(key);
+  toast(saying);
+}
+
+/** Asks admin-bot to add you to thread `key`'s Teams team (POST /api/join). */
+async function askJoin(key) {
+  if (joins.has(key)) return;
+  joins.set(key, 'asking');
+  drawTeamJoin(key);
+  const res = await request('POST', '/api/join', { thread: key }).catch(() => null);
+  if (!res?.ok) {
+    joins.delete(key);
+    drawTeamJoin(key);
+    if (res) refusal(res);
+    else toast('Could not reach the inbox: try again.');
+    return;
+  }
+  if (res.data.member) {
+    joinedTeam(key, 'admin-bot says you are in this Teams team already: send again.');
+    return;
+  }
+  joins.set(key, 'asked');
+  drawTeamJoin(key);
+  toast('Asked admin-bot to add you to this Teams team. Send comes back here once an admin approves it.');
+  pollJoin(key, Date.now() + JOIN_POLL_FOR_MS);
+}
+
+/** Asks every `JOIN_POLL_MS` until `until` whether you are in thread `key`'s team now. */
+function pollJoin(key, until) {
+  setTimeout(async () => {
+    if (joins.get(key) !== 'asked') return;
+    const r = await get(`/api/join?thread=${encodeURIComponent(key)}`).catch(() => null);
+    if (r?.member === 'in') { joinedTeam(key, 'You are in the Teams team now: Send is back.'); return; }
+    if (Date.now() < until) pollJoin(key, until);
+    else { joins.delete(key); drawTeamJoin(key); }
+  }, JOIN_POLL_MS);
 }
 
 /** The live request is read from the enrolled thread, never from a conversation. Closing the
@@ -6865,7 +6968,7 @@ async function openThread(key, { live = false, cached = false, push = true } = {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !TOUCH_ONLY.matches) { e.preventDefault(); send(key, thread); }
       if (e.key === 's' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); saveDraft(key, box.value, undefined, { fromBox: true }); }
     };
-    $('send').onclick = (e) => { if (!sendHold.held) send(key, thread); e.preventDefault(); };
+    wireSendButton(key, thread);
     wireHoldMenu(key, thread);
     wireAttach(key, thread);
   }
@@ -7718,7 +7821,7 @@ function renderDraftBar(key, force = false) {
       own: Boolean(box && !took && c?.text.trim()),
       note,
       editable: Boolean(box && !took && !readonly),
-      asMe: Boolean(box && !readonly),
+      asMe: Boolean(box && !readonly && !joinOut(key)),
       asBot: Boolean(data.can_post_as_bot),
       discard: !readonly,
       translation,
@@ -8725,7 +8828,9 @@ function sendState(p, now = Date.now()) {
     // Microsoft's "not now": Retry waits for when it said, counting down (`tickRetries`).
     const wait = p.retryAt > now ? Math.ceil((p.retryAt - now) / 1000) : 0;
     const why = p.throttled ? THROTTLED_WHY[p.throttled] || THROTTLED_WHY[429] : esc(p.error);
-    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>
+    const join = p.join && joinOut(p.thread)
+      ? `<button data-join-thread="${esc(p.thread)}"${joins.has(p.thread) ? ' disabled' : ''}>${joins.get(p.thread) === 'asked' ? 'Join requested' : 'Request to join'}</button>` : '';
+    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>${join}
       ${gone ? '' : `<button data-retry="${esc(p.id)}"${wait ? ` data-retry-at="${p.retryAt}" disabled` : ''}>${wait ? `Retry in ${waitSaying(wait)}` : 'Retry'}</button>`}<button data-unsend="${esc(p.id)}">Discard</button></div>`;
   }
   if (p.postedId && sendLate(p, now)) {
@@ -8881,6 +8986,12 @@ async function deliver(p) {
     p.status = sendOutcome(res);
     // The Worker says the first try did not finish: only the person can decide to send it again.
     p.asked = Boolean(data.unknown);
+    // Teams refused it, maybe as you are not in the team: the reply box offers Request to join.
+    p.join = Boolean(data.join);
+    if (p.join && !joinable.has(p.thread)) {
+      joinable.add(p.thread);
+      if (state.open === p.thread) drawTeamJoin(p.thread);
+    }
     p.error = data.error || (res?.status ? `could not send (${res.status})` : 'could not reach the inbox');
     if (data.throttled) {
       p.throttled = data.throttled.status;
@@ -8938,6 +9049,10 @@ async function deliver(p) {
  * which leaves the reply box alone unless it holds that draft.
  */
 async function send(key, thread, draft = null) {
+  if (joinOut(key)) {
+    toast('You are not in this Teams team, so Teams takes no reply of yours: request to join it first.');
+    return false;
+  }
   const box = $('reply');
   const body = (draft ? draft.body : box.value).trim();
   // The files in the tray go with the reply box; a draft sent from its line takes its own.
@@ -14035,6 +14150,8 @@ async function start() {
     if (followLink(e)) return;
     const retry = e.target.closest('[data-retry]');
     if (retry) { retrySend(retry.dataset.retry); return; }
+    const join = e.target.closest('[data-join-thread]');
+    if (join) { askJoin(join.dataset.joinThread); return; }
     const unsend = e.target.closest('[data-unsend]');
     if (unsend) { discardSend(unsend.dataset.unsend); return; }
     const undoSent = e.target.closest('[data-undo-send]');

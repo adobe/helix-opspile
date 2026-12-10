@@ -61,7 +61,7 @@
      src/postkeys.js settlePost 0167d5b0
      src/postkeys.js prunePostKeys e7d3f439
      src/postkeys.js sendKeyed 7df0e139
-     src/post.js post 7858f278
+     src/post.js post 911a839f
      src/post.js slackWithBlocks a966954d
      src/attach.js slackUpload 9a020132
      src/attach.js slackUnsure d2447414
@@ -70,7 +70,7 @@
      src/agent/posting.js postAsApp defbe992
      ui/inbox.js sendOutcome 85c53e23
      ui/inbox.js sendDecides 4b6283be
-     ui/inbox.js deliver d56d3584
+     ui/inbox.js deliver e486a3ab
      ui/inbox.js retrySend ac6bcc4e
      ui/inbox.js sendAsApp 572b56bc
      ui/inbox.js restoredReply 1d76925c
