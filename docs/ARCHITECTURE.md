@@ -449,7 +449,16 @@ pair's open requests as the routes do; an undo opens none again. Three ask:
   `end`, or `review` (a pair the inbox names looks wrong or uncertain: the admin team looks, and
   decides as it would a `link` or an `end`, or leaves it), always with evidence: threads and
   messages it may read (`readable`; a thread key, `<thread>|<message id>` or a message link), each
-  with why in its words (`org_partner_evidence`, migration 0118). Where a request of the pair waits
+  with why in its words (`org_partner_evidence`, migration 0118). A knowledge base's agent cites
+  what `read_any_thread` reads in its conversation (the same rule, `anyThread` in
+  src/agent/tools.js), and, without a `ref` or by a message id of the conversation (`sb_…`), what
+  the person told it there: their message the turn answers (the session's transcript says which,
+  so a message sent since is not cited; after a line the inbox wrote for them, how a command ended,
+  their latest before it), kept in their words with when and the page's knowledge base (`said`,
+  `said_at`, `said_in`, migration 0141). The admin team reads it in the request's thread ("<person> told
+  the agent on the page of <knowledge base> at <time>: “…”"), and nothing else of the
+  conversation, which stays theirs (the pair's page, of an `active`, says who and when, as of any);
+  the person reads it as their own item. Where a request of the pair waits
   (of the same action; for a `review`, any), the evidence is added to it instead, and the tool says
   so (`askOrAdd`). The request names the thread. Unlike a channel's move or a team's member, it
   needs no person to ask: nothing changes until the admin team decides. Its fourth action,
@@ -3831,7 +3840,7 @@ verdict.
 | `list_any_channel_threads` | with `read_any_thread`: as `list_channel_threads`, for another channel (with `org_threads` the customer's, and of it the customer's threads only), by its id from `find_channels`, a link to it, or a thread key or message link in it |
 | `list_experts`, `list_topics`, `suggest_expert` | colleagues not in the thread yet who could help, with the similar threads they worked on and the topics those are in (`about`: what the thread is about, in the agent's words), the topic map's topics and who works each, and a suggestion to the team to pull one in (see "Expert finder"). It tells nobody: a person decides |
 | `channel_assignment`, `list_teams`, `request_channel_reassignment`, `request_team_membership` | where the channel is filed and why (every rule that matches it, in the order they are tried, the shares, Clef's pick and the open requests), the ops teams with their rules and members, and, only while it answers a sidebar message, a channel request for its author: move the channel to another team, or add it to that team's inbox (see "Channel requests"), which the admin team decides; or a membership request: add its author, or someone they name, to an ops team (see "Membership requests"), which an admin or that team's managers decide |
-| `request_partner_link` | asks the admin team, with evidence (threads and messages it may read, each with why), that a partner works for a customer (`link`, since when), no longer does (`end`, until when), or that it look at a pair that seems wrong or uncertain (`review`), from what its thread says or the person in its sidebar tells it, on its own or for them; or records that a quiet pair still works together (`active`: Clef's request to end it withdrawn, the pair not quiet until it is again; no decision). A request of the pair that waits takes the evidence instead of a second one, and the answer says so; the customer and the partner default to the thread's org, by its type (see "Partners"). The knowledge base's agent has it too, for the person in its conversation |
+| `request_partner_link` | asks the admin team, with evidence (threads and messages it may read, each with why), that a partner works for a customer (`link`, since when), no longer does (`end`, until when), or that it look at a pair that seems wrong or uncertain (`review`), from what its thread says or the person in its sidebar tells it, on its own or for them; or records that a quiet pair still works together (`active`: Clef's request to end it withdrawn, the pair not quiet until it is again; no decision). A request of the pair that waits takes the evidence instead of a second one, and the answer says so; the customer and the partner default to the thread's org, by its type (see "Partners"). The knowledge base's agent has it too, for the person in its conversation, whose evidence is any thread it reads there or what the person told it (their words) |
 | `request_account_link` | proposes to the admin team that an account of its thread that is staff by itself and that nobody linked (a Discord account with a staff role, the Teams tenant's admin accounts) is a colleague's, by their mail address, from what its thread or the person in its sidebar says, or a colleague's knowledge-base Contact whose `aliases` name it; on its own or for them. It links nothing: the admin team confirms or declines it in the account's thread (see "Adobe's accounts that say nothing of whose they are") |
 | `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a runbook, a reply or a fact; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
 | `request_tool` | only while it answers a sidebar message: the tools and MCP servers its channel does not have that it could ask for, and a request for one, which anyone on the team grants to the thread for a day or denies, in the sidebar (see "Tool requests") |
@@ -4200,7 +4209,8 @@ prompt (`kb-chat`) asks it to do what the person asks, read before it writes, ba
 with the threads that say it (or the person, as `human:<name>`), keep one customer's details out of
 kb-team, and ask before it removes or rewrites much nobody asked for; a customer's, to correct the
 record where the person says something is wrong (the knowledge base, the stack drawing, the icon,
-a partner, which the admin team decides), and the page offers that among what to ask ("Something
+a partner, which the admin team decides, from the threads the agent cites or the person's own
+words in the conversation), and the page offers that among what to ask ("Something
 here is wrong… correct the record", ui/kbchat.js). Its commits say who asked
 (`log.md`: "asked by … on the knowledge base's page"). When it answers, the page lists the
 knowledge base again and shows the open file as it is now, unless you are editing it

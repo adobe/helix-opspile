@@ -65,10 +65,12 @@ export async function inSidebar(agent) {
  * ThreadAgent.sidebarMessage: the id of the sidebar message the turn running now answers, or
  * null (a turn on the thread's messages, or a transcript that cannot be read), for the tools
  * that act for the person who wrote it (src/agent/channelrequest.js, src/agent/memberrequest.js).
+ * In `session`, a conversation of a knowledge base's page (src/agent/kbchat.js): its message
+ * the turn answers, whose words request_partner_link cites.
  */
-export async function currentSidebar(agent) {
+export async function currentSidebar(agent, session = null) {
   try {
-    return turnSidebar(await agent.harness.messages());
+    return turnSidebar(await agent.harness.messages(...(session ? [{ session }] : [])));
   } catch {
     return null;
   }
