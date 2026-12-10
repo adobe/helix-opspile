@@ -12,6 +12,7 @@
 
 import { entryOf } from '../drafts.js';
 import { unseal } from '../post.js';
+import { REFERER, threadReferer } from './referer.js';
 
 /**
  * The secrets of the agents' computers (migration 0060): API keys and tokens of a team or a
@@ -33,10 +34,20 @@ import { unseal } from '../post.js';
  * - what comes back has the values replaced by their placeholders again, in its headers and
  *   its body, as they are or escaped, should the host repeat them.
  *
- * The gateway knows the agent by name only (set by the ThreadAgent object) and reads
- * its team's and customer's secrets from D1 on every request that names one, so a change, or a
- * thread moved to another team, counts at once. Values are sealed with TOKEN_KEY, unsealed
- * only here, and never shown again: not to the agent, not in the editor.
+ * A request that names a secret also names the thread the agent works for, in its standard
+ * `Referer`: the thread's address in the inbox (src/agent/referer.js), as the agent's requests
+ * to its team's and customer's MCP servers do (src/agent/mcpclient.js), so that the host can
+ * keep each thread to its own data. It replaces a Referer the shell set, which could name
+ * another thread. An agent of no thread (a knowledge-base agent: its chat, its dreams) sends
+ * none, the shell's neither; where the thread cannot be named (no PUBLIC_ORIGIN), the request
+ * is refused, and nothing is sent. A request that names no secret keeps the Referer it has,
+ * or has none.
+ *
+ * The gateway knows the agent by name only (set by the ThreadAgent object, never by the shell)
+ * and reads its inbox entry (its team, customer and thread) and their secrets from D1 on every
+ * request that names one, so a change, or a thread moved to another team or group, counts at
+ * once. Values are sealed with TOKEN_KEY, unsealed only here, and never shown again: not to the
+ * agent, not in the editor.
  */
 
 export const PREFIX = 'opspile-secret-';
@@ -163,14 +174,21 @@ export function secretsNote(list) {
 ${lines.join('\n')}`;
 }
 
-/** The team and customer of the agent named `name` (a thread key, or `kb:<team>:<org>`). */
+/**
+ * The team, customer and thread of the agent named `name` (its inbox entry's key, or
+ * `kb:<team>:<org>`): `{ team, org, thread }`, `thread` the key of its inbox entry as it is now
+ * (the one its target has, src/agent/agent.js, and its MCP servers are told), null for a
+ * knowledge-base agent, which works for no thread, and for a name that is no entry's (the dev
+ * computer's, which has no D1).
+ */
 export async function agentScope(env, name) {
   const kb = /^kb:([^:]*):(.*)$/.exec(String(name || ''));
   if (kb) {
-    return { team: kb[1] || null, org: kb[2] || null };
+    return { team: kb[1] || null, org: kb[2] || null, thread: null };
   }
   const entry = name && env.DB ? await entryOf(env, name) : null;
-  return { team: entry ? entry.team : null, org: entry ? entry.org : null };
+  return entry ? { team: entry.team, org: entry.org, thread: entry.key }
+    : { team: null, org: null, thread: null };
 }
 
 const namesIn = (s) => [...String(s || '').matchAll(FIND)].map((m) => m[1]);
@@ -325,25 +343,43 @@ const refuse = (host, why) => new Response(
 );
 
 /**
- * The secrets the agent `props.agent` may use, from D1: `Map<name, { hosts, value }>`, `value`
- * a function that unseals it.
+ * The secrets an agent of `scope` (agentScope: its team and customer) may use, from D1:
+ * `Map<name, { hosts, value }>`, `value` a function that unseals it.
  */
-async function agentSecrets(env, props) {
-  const rows = await secretRows(env, await agentScope(env, props && props.agent), { values: true });
+async function agentSecrets(env, scope) {
+  const rows = await secretRows(env, scope, { values: true });
   return new Map([...rows].map(([name, r]) => [name, {
     hosts: r.hosts, value: () => unseal(env, r.value),
   }]));
 }
 
 /**
+ * The Referer of a request of the agent of `scope` (agentScope) that names a secret:
+ * `{ referer }`, its thread's address (threadReferer), null for an agent of no thread, or
+ * `{ error }` where the thread cannot be named, so that nothing goes out without it.
+ */
+function refererOf(env, scope) {
+  if (!scope.thread) {
+    return { referer: null };
+  }
+  try {
+    return { referer: threadReferer(env, scope.thread) };
+  } catch (e) {
+    return { error: `a request with a secret names its thread (Referer), and ${e.message}` };
+  }
+}
+
+/**
  * The gateway's answer to `request`, a request of the shell of the agent `props.agent`: sent
- * with the secrets it names put in, or refused (see above). `fetch` sends it. `secrets` is
- * where they come from, `async () => Map<name, { hosts, value }>` (`value` a function that
- * gives it), by default the agent's team's and customer's in D1; the dev computer, which has
- * no D1, has its own (scripts/dev-computer/worker.mjs).
+ * with the secrets it names put in, and its thread in the Referer, or refused (see above).
+ * `props` is set by the agent's object, never by the shell; the agent's team, customer and
+ * thread are read from its name (agentScope) when the request names a secret. `fetch` sends
+ * it. `secrets` is where they come from, `async (scope) => Map<name, { hosts, value }>`
+ * (`value` a function that gives it), by default the agent's team's and customer's in D1; the
+ * dev computer, which has no D1, has its own (scripts/dev-computer/worker.mjs).
  */
 export async function forward(env, props, request, {
-  fetch: send = fetch, secrets = () => agentSecrets(env, props),
+  fetch: send = fetch, secrets = (scope) => agentSecrets(env, scope),
 } = {}) {
   const headerList = [...request.headers];
   const basic = basicOf(request.headers.get('authorization'));
@@ -358,7 +394,8 @@ export async function forward(env, props, request, {
     return send(request);
   }
   const url = new URL(request.url);
-  const rows = await secrets();
+  const scope = await agentScope(env, props && props.agent);
+  const rows = await secrets(scope);
   const why = [];
   for (const name of named) {
     const s = rows.get(name);
@@ -367,6 +404,10 @@ export async function forward(env, props, request, {
     } else if (url.protocol !== 'https:' || !hostAllowed(url.hostname, s.hosts)) {
       why.push(`${name} is only sent to ${s.hosts.join(', ')}, over HTTPS`);
     }
+  }
+  const { referer, error } = refererOf(env, scope);
+  if (error) {
+    why.push(error);
   }
   if (why.length) {
     console.log(JSON.stringify({ route: 'gateway', secrets: [...named], sent: false }));
@@ -385,6 +426,15 @@ export async function forward(env, props, request, {
   }
   if (basic && namesIn(basic).length) {
     headers.set('authorization', `Basic ${b64(put(basic))}`);
+  }
+  if (referer) {
+    // Over the shell's own, whatever its case, so that the model cannot name another thread;
+    // as the MCP clients set theirs (`withThread`, src/agent/mcpclient.js).
+    headers.set(REFERER, referer);
+  } else {
+    // No thread: none, as the MCP clients send none then, so that a host reads a request
+    // with a secret and no Referer as one for no thread, never as the one the shell named.
+    headers.delete(REFERER);
   }
   const init = { method: request.method, headers, redirect: 'manual' };
   if (request.body) {
