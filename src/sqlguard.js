@@ -18,8 +18,9 @@
  *
  * The query is lexed left to right in one pass, so that none of its parts hides another:
  * heredoc literals (`$$…$$`, `$tag$…$tag$`, which ClickHouse has and SQLite reads as names),
- * string literals, quoted names (their contents checked as names too), comments. A part left
- * unclosed refuses the query: the database would not run it either.
+ * string literals, quoted names, comments. A part left unclosed refuses the query: the database
+ * would not run it either. A string literal's contents are checked as a name too: SQLite takes
+ * `FROM 'items'` for the table `items` where only a name fits.
  */
 
 const LEXEMES = /\$([A-Za-z_]\w*)?\$[\s\S]*?(?:\$\1\$|$)|'(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.|"")*"?|`(?:[^`\\]|\\.|``)*`?|\[[^\]]*\]?|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
@@ -54,15 +55,21 @@ const nameOf = (m) => (m[0] === '[' ? m.slice(1, -1)
   : m.slice(1, -1).split(m[0] + m[0]).join(m[0]));
 
 /**
- * The code of `sql` (literals `''`, quoted names `"_"`, comments a space), the quoted names'
- * contents, and whether a part was left open: `{ code, names, open }`.
+ * The code of `sql` (literals `''`, quoted names `"_"`, comments a space), the quoted names' and
+ * the string literals' contents, and whether a part was left open: `{ code, names, literals,
+ * open }`.
  */
 export function lexSql(sql) {
   let open = false;
   const names = [];
+  const literals = [];
   const code = String(sql ?? '').replace(LEXEMES, (m, tag) => {
     open = open || !closed(m, tag);
-    if (m[0] === "'" || m[0] === '$') {
+    if (m[0] === "'") {
+      literals.push(m.slice(1, -1).split("''").join("'"));
+      return "''";
+    }
+    if (m[0] === '$') {
       return "''";
     }
     if (m[0] === '"' || m[0] === '`' || m[0] === '[') {
@@ -71,7 +78,9 @@ export function lexSql(sql) {
     }
     return ' ';
   });
-  return { code, names, open };
+  return {
+    code, names, literals, open,
+  };
 }
 
 /**
@@ -86,7 +95,9 @@ export function readOnly(sql, { refused = [], max = 20000 } = {}) {
   if (s.length > max) {
     return { error: 'The query is too long.' };
   }
-  const { code, names, open } = lexSql(s);
+  const {
+    code, names, literals, open,
+  } = lexSql(s);
   if (open) {
     return { error: 'A string, quoted name or comment is not closed.' };
   }
@@ -99,8 +110,12 @@ export function readOnly(sql, { refused = [], max = 20000 } = {}) {
   if (VERBS.test(code) || REACH.test(code) || SETTINGS.test(code)) {
     return { error: 'Only reading: nothing that writes, sets, attaches or reads elsewhere.' };
   }
-  const no = new RegExp(`\\b(?:${['sqlite_\\w*', ...refused.map((r) => r.replace(/\W/g, ''))].join('|')})\\b`, 'i');
-  if (no.test(code) || names.some((n) => no.test(n) || VERBS.test(n))) {
+  const tables = ['sqlite_\\w*', '_cf_\\w*', 'pragma_\\w*', ...refused.map((r) => r.replace(/\W/g, ''))];
+  const no = new RegExp(`\\b(?:${tables.join('|')})\\b`, 'i');
+  // A literal that is a name of theirs (`'items'`, `'main.items'`, `' sqlite_schema'`) is one.
+  const whole = new RegExp(`^\\s*(?:(?:main|temp)\\s*\\.\\s*)?(?:${tables.join('|')})\\s*$`, 'i');
+  if (no.test(code) || names.some((n) => no.test(n) || VERBS.test(n))
+    || literals.some((l) => whole.test(l))) {
     return { error: 'Only the tables you are given.' };
   }
   return { sql: s };

@@ -111,6 +111,17 @@ describe('a query someone else wrote', () => {
     no("SELECT * FROM url('https://elsewhere.example/', JSONEachRow)");
   });
 
+  it('reads none of them in any form SQLite takes a name in, a string literal\'s too', () => {
+    for (const t of ['items', 'sources', 'sqlite_master', 'sqlite_schema', 'pragma_table_list', '_cf_KV']) {
+      for (const form of [t, `'${t}'`, `"${t}"`, `\`${t}\``, `[${t}]`, `main.${t}`, `main.'${t}'`, `'${t.toUpperCase()}'`]) {
+        no(`SELECT * FROM ${form}`);
+        no(`SELECT * FROM signals JOIN ${form} ON 1`);
+      }
+    }
+    // The words as values are no names.
+    ok("SELECT * FROM signals WHERE title = 'new items' OR body LIKE '%sources%'");
+  });
+
   it('lets nothing hide the rest: comments, quotes, heredocs, what is left open', () => {
     no('SELECT 1 AS "x#" FROM items');
     no("SELECT $$'$$ AS a FROM items");

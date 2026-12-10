@@ -128,6 +128,25 @@ describe('sources', () => {
   });
 });
 
+describe('individual channels', () => {
+  it('are no signal source, and one that became individual is read no more', async () => {
+    const e = world();
+    e.sql.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        channel_name, title, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES ('portal:T1:C9:1.1', 'portal', 'T1', 'C9', '1.1', 'acme', 'helix', 'channel', 'acme-portal',
+        'A question', 'channels/acme/helix/portal-C9/1.1/', ?, ?, ?, 1, ?)`).run(ago(2), ago(1), ago(1), ago(1));
+    const { source } = await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'portal:T1:C9' });
+    assert.ok(source);
+    e.sql.prepare(`INSERT INTO channel_audiences (source, tenant, channel_id, audience, seq, at)
+      VALUES ('portal', 'T1', 'C9', 'individual', 1, ?)`).run(ago(1));
+    assert.ok(!(await scopeChannels(e, 'org:acme')).some((c) => c.channel === 'portal:T1:C9'));
+    assert.equal((await addSource(e, MANAGER, { scope: 'team:helix', kind: 'channel', channel: 'portal:T1:C9' })).status, 400);
+    const r = await pollSignals(e, NOW);
+    assert.equal(r.failed, 1);
+    assert.match(e.SIGNALS.sqlite.prepare('SELECT error FROM sources WHERE id = ?').get(source.id).error, /individual/);
+  });
+});
+
 describe('polling', () => {
   it('reads a channel\'s bots\' messages after its cursor, once each', async () => {
     const e = world();
@@ -247,7 +266,13 @@ describe('SQL over the signals', () => {
     assert.deepEqual(sources.rows, [{ name: 'a.example' }]);
     const everything = await querySignals(e, { sql: 'WITH n AS (SELECT COUNT(*) AS c FROM signals) SELECT c FROM n' });
     assert.deepEqual(everything.rows, [{ c: 2 }]);
-    assert.match((await querySignals(e, { sql: 'SELECT * FROM items', scopes: ['org:acme'] })).error, /Only the tables/);
+    // However the base tables are named, another scope's rows are out of reach.
+    for (const sql of ['SELECT * FROM items', "SELECT * FROM 'items'", "SELECT s.* FROM signals s JOIN 'sources' ON 1",
+      "SELECT * FROM 'sqlite_master'", 'SELECT * FROM pragma_table_list']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await querySignals(e, { sql, scopes: ['org:acme'] });
+      assert.match(res.error || '', /Only the tables/, sql);
+    }
     assert.match((await querySignals(e, { sql: 'SELECT nope FROM signals', scopes: ['org:acme'] })).error, /^D1:/);
     assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post' })).rows.map((r) => r.title), ['Globex post']);
     assert.deepEqual((await listSources(e, ['org:acme'])).map((x) => x.items), [1]);

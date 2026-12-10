@@ -10,7 +10,8 @@
               another holds it                                                  [Lease = TRUE]
      Read     `pollChannel`: the cursor as the run read the source's row, and the messages
               after it, up to the newest (a feed's poll the same: what it says now)
-     Fetch    a feed answers or fails (`pollFeed`; Fails); a channel's read always answers
+     Fetch    a feed answers or fails (`pollFeed`; Fails); a channel's read fails where the
+              channel became individual since it was declared, and answers otherwise
      Items    `writeItems`: INSERT … ON CONFLICT DO UPDATE of what it read, by ref
      Cursor   the UPDATE of the cursor (and validators, polled_at), WHERE lease = the run's
               [Guard]; after a failure only `failed_at` and `error`, no cursor [~StoreFail].
@@ -32,7 +33,7 @@
 
    Code (compared with this model; `npm run models -- --stamp SignalPoll` after comparing):
      src/signals.js leaseSource 8ea3ebaa
-     src/signals.js pollChannel a3677040
+     src/signals.js pollChannel a6e1d01f
      src/signals.js pollSource f8377642
      src/signals.js pollSignals e61e3a8d
 *)

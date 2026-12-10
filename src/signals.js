@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { isIndividualChannel } from './individual.js';
 import { customerTeams, ownedCustomers } from './shares.js';
 import { isAdmin, managesTeam } from './roles.js';
 import { feedItems, statuspageItems } from './signalfeeds.js';
@@ -174,10 +175,14 @@ export async function scopeChannels(env, scope) {
   if (!s) {
     return [];
   }
-  const col = s.type === 'team' ? 'team' : 'org';
-  const rows = await all(env.DB, `SELECT source, tenant, channel_id, MAX(COALESCE(channel_name, '')) AS name,
-      MAX(COALESCE(last_at, any_at)) AS latest FROM threads
-    WHERE ${col} = ? AND kind != 'ignore' GROUP BY source, tenant, channel_id ORDER BY latest DESC LIMIT 200`, s.slug);
+  const col = s.type === 'team' ? 't.team' : 't.org';
+  // Never an individual channel (src/individual.js): each of its threads is one end user's, and
+  // no signal of anybody else's.
+  const rows = await all(env.DB, `SELECT t.source, t.tenant, t.channel_id, MAX(COALESCE(t.channel_name, '')) AS name,
+      MAX(COALESCE(t.last_at, t.any_at)) AS latest FROM threads t
+    LEFT JOIN channel_audiences a ON a.source = t.source AND a.tenant = t.tenant AND a.channel_id = t.channel_id
+    WHERE ${col} = ? AND t.kind != 'ignore' AND COALESCE(a.audience, 'shared') != 'individual'
+    GROUP BY t.source, t.tenant, t.channel_id ORDER BY latest DESC LIMIT 200`, s.slug);
   return rows.map((r) => ({
     channel: `${r.source}:${r.tenant}:${r.channel_id}`, name: r.name || r.channel_id, platform: r.source,
   }));
@@ -328,6 +333,11 @@ export async function pollFeed(src) {
 export async function pollChannel(env, src) {
   const [source, tenant, ...rest] = String(src.channel || '').split(':');
   const channelId = rest.join(':');
+  // A channel that became individual since it was declared is read no more: a failure, which
+  // its managers see, and its items stay until they remove it.
+  if (await isIndividualChannel(env, { source, tenant, channelId })) {
+    throw new Error('an individual channel: each thread is one end user\'s, never a signal');
+  }
   const [atAfter = '', idAfter = ''] = String(src.cursor || '').split('|');
   const since = atAfter || iso(Date.now() - 7 * DAY);
   const threads = await all(env.DB, `SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS grp, t.kind,
