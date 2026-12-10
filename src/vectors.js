@@ -95,6 +95,18 @@ export function threadChunks(title, texts) {
   return out.length > MAX_CHUNKS ? [out[0], ...out.slice(-(MAX_CHUNKS - 1))] : out;
 }
 
+/** Vectorize gives at most this many vectors per getByIds call. */
+export const GET_BY_IDS = 20;
+
+/** `index.getByIds(ids)` for any number of ids, GET_BY_IDS at a time, in their order. */
+export async function vectorsByIds(index, ids) {
+  const parts = [];
+  for (let i = 0; i < ids.length; i += GET_BY_IDS) {
+    parts.push(ids.slice(i, i + GET_BY_IDS));
+  }
+  return (await Promise.all(parts.map((part) => index.getByIds(part)))).flatMap((f) => f || []);
+}
+
 /** The mean of `vectors`, of unit length (cosine is what the index compares). */
 export function mean(vectors) {
   const sum = new Array(vectors[0].length).fill(0);

@@ -11,7 +11,7 @@
  */
 
 import { EMBEDDING_MODEL } from './rethread.js';
-import { threadVectorId } from './vectors.js';
+import { threadVectorId, vectorsByIds } from './vectors.js';
 
 /**
  * Which Adobe people know about what a thread is about, for the order of the composer's
@@ -97,7 +97,7 @@ export async function queryVector(env, about) {
 export async function vectorOf(env, rows) {
   const ids = await Promise.all(rows.filter((r) => r.embedded)
     .map((r) => threadVectorId(r.thread)));
-  const found = ids.length ? await env.CONTENT.getByIds(ids) : [];
+  const found = await vectorsByIds(env.CONTENT, ids);
   const values = (found || []).map((v) => v && v.values && [...v.values])
     .filter((v) => v && v.length);
   if (values.length) {
