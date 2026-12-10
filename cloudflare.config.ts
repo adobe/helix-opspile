@@ -110,6 +110,17 @@ const CLICKHOUSE_VARS = ['CLICKHOUSE_URL', 'CLICKHOUSE_DATABASE', 'CLICKHOUSE_US
 // MEMORY_CLICKHOUSE_PASSWORD (opspile_writer's) and MEMORY_CLICKHOUSE_TEAM_KEY are set.
 const MEMORY_VARS = ['MEMORY_CLICKHOUSE_URL'] as const;
 
+// Hunch Engineering's change feed, optional (src/changes.js): klickhaus' releases and alerts, as
+// a read-only ClickHouse user (CHANGES_CLICKHOUSE_URL, the HTTP interface's https origin,
+// CHANGES_CLICKHOUSE_DATABASE, CHANGES_CLICKHOUSE_USER and the secret CHANGES_CLICKHOUSE_PASSWORD),
+// which also runs the agents' SQL over the feed; the status page's incidents (AEMSTATUS_ORIGIN,
+// www.aemstatus.net by default, `off` for none); the Fastly account's events (FASTLY_CUSTOMER_ID
+// and the secret FASTLY_EVENTS_TOKEN, a read-only token).
+const CHANGES_VARS = [
+  'CHANGES_CLICKHOUSE_URL', 'CHANGES_CLICKHOUSE_DATABASE', 'CHANGES_CLICKHOUSE_USER',
+  'AEMSTATUS_ORIGIN', 'FASTLY_CUSTOMER_ID',
+] as const;
+
 // ClickHouse Cloud's bill in COGS, optional (src/cogs/clickhousecloud.js): the organization, with
 // the secrets CLICKHOUSE_CLOUD_KEY_ID and CLICKHOUSE_CLOUD_KEY_SECRET, an API key of it, and
 // CLICKHOUSE_CLOUD_SERVICES, opspile's services in it (comma-separated ids; empty: all of them).
@@ -213,6 +224,10 @@ const SECRETS = [
   // uploaded with the version like WEBIQ_API_KEY.
   ...(process.env.MEMORY_CLICKHOUSE_URL
     ? ['MEMORY_CLICKHOUSE_PASSWORD', 'MEMORY_CLICKHOUSE_TEAM_KEY'] : []),
+  // The change feed's read-only ClickHouse password and Fastly token, where each is on. Repository
+  // secrets, uploaded with the version as above.
+  ...(process.env.CHANGES_CLICKHOUSE_URL ? ['CHANGES_CLICKHOUSE_PASSWORD'] : []),
+  ...(process.env.FASTLY_CUSTOMER_ID ? ['FASTLY_EVENTS_TOKEN'] : []),
   // ClickHouse Cloud's API key, for its bill in COGS, where the organization is set. Repository
   // secrets, uploaded with the version as above.
   ...(process.env.CLICKHOUSE_CLOUD_ORG
@@ -312,7 +327,7 @@ function vars(deployed: boolean) {
   return Object.fromEntries(
     [...VARS, ...AGENT_VARS, ...ACCESS_SYNC_VARS, ...SIGNIN_VARS, ...MOVE_VARS, ...SLACK_VARS,
       ...DISCORD_VARS, ...CLICKHOUSE_VARS, ...MEMORY_VARS, ...CLICKHOUSE_CLOUD_VARS,
-      ...STATS_VARS, ...MEMBERSHIP_VARS, ...FLUFFYJAWS_VARS,
+      ...CHANGES_VARS, ...STATS_VARS, ...MEMBERSHIP_VARS, ...FLUFFYJAWS_VARS,
       ...D1_VARS, ...GITHUB_VARS]
       .filter((name) => values[name])
       .map((name) => [name, bindings.text(values[name] as string)]),

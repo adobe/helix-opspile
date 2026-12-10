@@ -52,6 +52,7 @@ export const GUIDED = [
   'ask-teammate', 'partner-links', 'account-links', 'tool-requests', 'wakeups', 'watches',
   'script-requests', 'feedback', 'computer', 'extraction', 'membership', 'any-thread',
   'org-threads', 'resolving', 'labeling', 'web-search', 'memory', 'bots', 'codemode', 'kb-chat',
+  'hunches', 'kb-hunches',
 ];
 
 const dirs = LAYOUT.filter((r) => !r.team).map((r) => (r.type === 'Contact'
@@ -163,6 +164,7 @@ const ABOUT = {
   'web-search': 'searching the web, and what a query may say',
   memory: 'your team\'s agents\' memory',
   bots: 'asking Adobe\'s bots',
+  hunches: 'hunches, the change feed, and telling another thread\'s agent',
   codemode: 'codemode scripts and the tools they can call',
   'mcp-servers': 'the MCP servers, from scripts',
   'instructions-from-staff': 'the admin team\'s instructions',
@@ -218,6 +220,9 @@ export const TOOL_TOPICS = {
   query_memory: ['memory'],
   ask_bot: ['bots'],
   read_bot_conversation: ['bots'],
+  list_hunches: ['hunches'],
+  query_changes: ['hunches'],
+  tell_thread_agent: ['hunches'],
   codemode: ['codemode', 'mcp-servers'],
 };
 

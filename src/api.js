@@ -118,6 +118,9 @@ import { notifyRoom } from './notify.js';
 import {
   aboutThreads, dismissAbout, dismissLink, entryLinks, linkedOrgsOf,
 } from './threadlinks.js';
+import {
+  decideHunch, dismissMember, getHunch, hunchesOf, listHunches, workableThreads,
+} from './hunches.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
 import { openQuestions } from './questions.js';
@@ -345,6 +348,9 @@ async function canSee(env, me, key) {
     .bind(key).first();
   return Boolean(row) && maySee(env, me)(await teamsOf(env, row), row);
 }
+
+/** `canSee`, for the MCP server's tools (src/mcp-tools.js). */
+export const canSeeThread = (env, me, key) => canSee(env, me, key);
 
 /**
  * Whose inbox it is, as SQL: `team_members.team` (or any column of team slugs) is in it with
@@ -1193,6 +1199,15 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // issue in theirs (src/threadlinks.js): those the viewer may not see without their words.
     entryLinks(env, [...new Set(entryKeys)], (k) => canSee(env, me, k)),
   ]);
+  // The hunches it is in (src/hunches.js), for Adobe's people only, as /api/hunch is: its
+  // threads the viewer may not see are counted.
+  const hunches = isInternal(env, me)
+    ? await hunchesOf(env, [...new Set(entryKeys)], (k) => canSee(env, me, k), { internal: true })
+      .catch((e) => {
+        console.log(JSON.stringify({ route: 'thread', hunches: 'failed', error: e.message }));
+        return [];
+      })
+    : [];
   return {
     thread: {
       ...row,
@@ -1230,6 +1245,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     links,
     linked: { about: joined.about, with: joined.with },
     related: joined.related,
+    hunches,
     watermarks: marks || [],
     label,
     model,
@@ -1786,6 +1802,67 @@ async function route(request, env, url, {
     }
     await notifyRoom(env, await teamsOf(env, t), { type: 'thread', thread: res.thread });
     return json(res);
+  }
+  // Hunch Engineering (src/hunches.js): Adobe's people read the hunches whose threads they may
+  // see, and decide them; the others' threads are counted.
+  if (url.pathname === '/api/hunches' && request.method === 'GET') {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    return json({
+      hunches: await listHunches(env, (k) => canSee(env, me, k), {
+        status: url.searchParams.get('status') || 'shown',
+        since: url.searchParams.get('since'),
+        limit: Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 20)),
+        internal: true,
+      }),
+    });
+  }
+  if (url.pathname === '/api/hunch' || url.pathname.startsWith('/api/hunch/')) {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+    const id = request.method === 'POST' ? body.id : url.searchParams.get('id');
+    const view = await getHunch(env, id, (k) => canSee(env, me, k), { internal: true });
+    if (!view) {
+      return json({ error: 'not found' }, 404);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/hunch') {
+      return json({ hunch: view });
+    }
+    if (request.method !== 'POST' || me.readonly) {
+      return json({ error: 'not allowed' }, 405);
+    }
+    const workable = async (k) => {
+      const e = await entryOf(env, k);
+      return e ? working(e.teams, e) : false;
+    };
+    let res;
+    if (url.pathname === '/api/hunch') {
+      res = await decideHunch(env, me, body);
+    } else if (url.pathname === '/api/hunch/thread') {
+      res = await dismissMember(env, me, body);
+    } else if (url.pathname === '/api/hunch/drafts') {
+      // One update for every thread of the hunch the viewer may work, where none has a draft.
+      const list = await workableThreads(env, id, workable);
+      const out = { drafted: [], kept: [] };
+      for (const k of list || []) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await saveDraft(env, me, { thread: k, text: body.text, base: null }, working);
+        (r.ok ? out.drafted : out.kept).push(k);
+      }
+      res = { ok: true, ...out };
+    } else if (url.pathname === '/api/hunch/workable') {
+      res = { ok: true, threads: await workableThreads(env, id, workable) };
+    } else {
+      return json({ error: 'not found' }, 404);
+    }
+    if (res.error) {
+      return json({ error: res.error }, res.status || 400);
+    }
+    const now = await getHunch(env, id, (k) => canSee(env, me, k), { internal: true });
+    return json({ ...res, hunch: now });
   }
   if (url.pathname === '/api/resolve' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));

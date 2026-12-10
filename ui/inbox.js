@@ -5230,6 +5230,98 @@ function linkedMenu(data, key) {
   });
 }
 
+const HUNCH_STATUS = {
+  open: 'Possible', confirmed: 'Confirmed', dismissed: 'Not one problem', resolved: 'Resolved',
+};
+/**
+ * The header's dropdown of the thread's hunches (src/hunches.js): several customers' threads
+ * about one problem. Each with how sure Clef is, its threads (one the viewer may not see by its
+ * team only, and counted), the facts that are news among them, what changed just before it
+ * started, and what the team can do: confirm, dismiss or resolve it, take a thread out, draft one
+ * update to every thread of it they work, and resolve those once it is over.
+ */
+function hunchMenu(data, key) {
+  const list = (data.hunches || []).filter((h) => h.shown || h.status !== 'open');
+  if (!list.length) return '';
+  const [top] = list;
+  const one = (h) => {
+    const status = HUNCH_STATUS[h.status] || h.status;
+    const sure = h.p != null ? `Clef ${pct(h.p)}` : '';
+    const head = `<div class="hmi hunch-head"><span>${esc(`${h.count} threads of ${h.orgs} customers`)}</span><small>${esc([status, sure, h.first_at ? `since ${ago(h.first_at)}` : ''].filter(Boolean).join(' · '))}</small></div>`;
+    const acts = state.as ? '' : `<div class="hmi hunch-acts">${['confirmed', 'dismissed', 'resolved', 'open']
+      .filter((s) => s !== h.status && !(s === 'open' && h.status === 'open'))
+      .map((s) => `<button type="button" class="linkish" data-hunch-status="${s}" data-hunch="${esc(h.id)}" data-version="${esc(h.version)}" data-key="${esc(key)}">${esc({
+        confirmed: 'Confirm', dismissed: 'Not one problem', resolved: 'Resolved', open: 'Open again',
+      }[s])}</button>`).join('')}</div>`;
+    const memberRow = (t) => {
+      const where = t.can_see ? [t.org_name || t.org, t.channel_name ? `#${t.channel_name}` : platform(t)].filter(Boolean).join(' · ') : `${t.team}'s inbox`;
+      const meta = `<small>${esc([where, t.hub ? 'hub' : '', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
+      const no = t.dismissed ? 'Part of it after all' : 'Not part of it';
+      const x = state.as || t.thread === key ? '' : `<button type="button" class="lkx" data-hunch-thread="${esc(t.thread)}" data-hunch="${esc(h.id)}" data-undo="${t.dismissed ? '1' : ''}" data-key="${esc(key)}" title="${esc(no)}" aria-label="${esc(no)}"><span class="s2-cross" aria-hidden="true"></span></button>`;
+      const body = t.can_see
+        ? `<a class="lkt" href="${esc(pileHref(t.thread, t.org))}" data-thread="${esc(t.thread)}"><span>${emojify(channelNames(t.title) || '(no text)')}</span>${meta}</a>`
+        : `<span class="lkt"><span>A thread in ${esc(t.team)}'s inbox</span>${meta}</span>`;
+      return `<div class="hmi lkrel">${favImg(t.org_icon, { cls: 'fav', fallback: '<span class="fav"></span>' })}${body}${x}</div>`;
+    };
+    const shown = h.threads.filter((t) => t.shown || t.dismissed);
+    const facts = (h.facts || []).filter((f) => f.value).map((f) => `<div class="hmi"><span>${esc(f.value)}</span><small>${esc(f.field)}</small></div>`);
+    const changes = (h.changes || []).map((c) => (c.url
+      ? `<a class="hmi link" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(c.title)}</span><small>${esc(`${c.source}/${c.kind} · ${ago(c.at)}`)}</small></a>`
+      : `<div class="hmi"><span>${esc(c.title)}</span><small>${esc(`${c.source}/${c.kind} · ${ago(c.at)}`)}</small></div>`));
+    const update = state.as || h.status === 'dismissed' ? [] : [`<div class="hmi hunch-update"><label class="fld"><span>One update for every thread of it you work, without any customer's name</span><textarea rows="3" data-hunch-text="${esc(h.id)}"></textarea></label><button type="button" class="linkish" data-hunch-drafts="${esc(h.id)}" data-key="${esc(key)}">Draft it in each</button></div>`,
+      ...(h.status === 'resolved' ? [`<div class="hmi hunch-acts"><button type="button" class="linkish" data-hunch-close="${esc(h.id)}" data-key="${esc(key)}">Resolve the threads of it you work</button></div>`] : [])];
+    return hmSection(list.length > 1 ? `Hunch ${h.id}` : 'Hunch', [head, acts].filter(Boolean))
+      + hmSection('Its threads', shown.map(memberRow))
+      + hmSection('News among them', facts)
+      + hmSection('Changed just before', changes)
+      + hmSection('Update them', update);
+  };
+  const n = top.orgs ? `<span class="n">· ${top.orgs} customers</span>` : '';
+  return headMenu('hunch', {
+    button: `<span class="wf wf-layers" aria-hidden="true"></span><span class="lb">${esc(top.status === 'resolved' ? 'Resolved hunch' : 'Hunch')}</span>${n}`,
+    label: `Part of ${list.length === 1 ? 'a hunch' : `${list.length} hunches`}: ${top.count} threads of ${top.orgs} customers that seem to report one problem`,
+    list: list.map(one).join(''),
+  });
+}
+
+/**
+ * What a button of the hunch dropdown does (POST /api/hunch, /api/hunch/thread,
+ * /api/hunch/drafts, then /api/resolve for each thread it may work): the thread shows again with
+ * what the inbox has now.
+ */
+async function hunchAction(el) {
+  const key = el.dataset.key;
+  const id = el.dataset.hunch || el.dataset.hunchDrafts || el.dataset.hunchClose;
+  let res;
+  if (el.dataset.hunchStatus) {
+    res = await request('POST', '/api/hunch', { id, status: el.dataset.hunchStatus, version: el.dataset.version });
+  } else if (el.dataset.hunchThread) {
+    res = await request('POST', '/api/hunch/thread', { id, thread: el.dataset.hunchThread, undo: Boolean(el.dataset.undo) });
+  } else if (el.dataset.hunchDrafts) {
+    const text = document.querySelector(`[data-hunch-text="${CSS.escape(id)}"]`)?.value.trim();
+    if (!text) { toast('Write the update first.'); return; }
+    res = await request('POST', '/api/hunch/drafts', { id, text });
+    if (res.ok) toast(`Drafted in ${res.data.drafted.length} ${res.data.drafted.length === 1 ? 'thread' : 'threads'}${res.data.kept.length ? `; ${res.data.kept.length} had a draft already, kept` : ''}.`);
+  } else if (el.dataset.hunchClose) {
+    const found = await request('POST', '/api/hunch/workable', { id });
+    const threads = found.ok ? found.data.threads : [];
+    let done = 0;
+    for (const t of threads) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await request('POST', '/api/resolve', { thread: t }).catch(() => ({ ok: false }));
+      if (r.ok) done += 1;
+    }
+    res = found;
+    if (found.ok) toast(`Resolved ${done} of ${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}.`);
+  }
+  if (!res || !res.ok) {
+    toast(`Could not change it: ${res?.data?.error || res?.status || 'no answer'}`);
+    return;
+  }
+  closeHeadMenus();
+  openThread(key, { live: true });
+}
+
 /**
  * Says a link of the open thread is wrong (POST /api/thread/about/dismiss, /related/dismiss), or
  * with `undo` that it is not: the header leaves it out at once, a toast undoes it.
@@ -7031,7 +7123,7 @@ async function openThread(key, { live = false, cached = false, push = true } = {
     ? Follow.button({ kind: 'thread', id: key, name: thread.title || 'this thread' }) : '';
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}${follow ? `<span class="ph-follow">${follow}</span>` : ''}</div>
-      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${expertsHtml(key)}</div></div>`;
+      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${hunchMenu(data, key)}${expertsHtml(key)}</div></div>`;
   const reply = sideInline(key) ? sideComposer(key, thread)
     : composer(thread, resolveButton(thread, resolution), key);
   // Drawn meanwhile by another call (a page opened at a thread draws it twice at once, as it
@@ -14308,6 +14400,8 @@ async function start() {
     if (hm) { toggleHeadMenu(hm.dataset.hmToggle); return; }
     const un = e.target.closest('.ph [data-unlink]');
     if (un) { unlink(un); return; }
+    const hu = e.target.closest('.ph :is([data-hunch-status], [data-hunch-thread], [data-hunch-drafts], [data-hunch-close])');
+    if (hu) { hunchAction(hu); return; }
     // A link picked from a dropdown opens in a new tab; the dropdown closes.
     if (e.target.closest('.ph .hmpop a')) closeHeadMenus();
     if (followLink(e)) return;

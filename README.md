@@ -215,6 +215,13 @@ Nothing below is committed; set it on the Worker.
 | `CLICKHOUSE_CLOUD_SERVICES` | var | Optional: opspile's services in that organization, comma-separated service ids, when it holds others' too: only their compute and their warehouses' storage and backups count. Empty: every service of the organization |
 | `CLICKHOUSE_CLOUD_KEY_ID` | secret | The ID of a ClickHouse Cloud API key of that organization with `control-plane:organization:view` (the billing API). A repository secret: CI's deploy uploads it with the version |
 | `CLICKHOUSE_CLOUD_KEY_SECRET` | secret | That key's secret, as above |
+| `CHANGES_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the ClickHouse HTTP interface that has klickhaus' `releases`, `incidents` and `alerts`: Hunch Engineering's change feed (`src/changes.js`, "Hunch Engineering" in docs/ARCHITECTURE.md), which also runs the agents' SQL over the feed. Off unless all four `CHANGES_CLICKHOUSE_*` are set |
+| `CHANGES_CLICKHOUSE_DATABASE` | var | The database of those tables |
+| `CHANGES_CLICKHOUSE_USER` | var | A read-only ClickHouse user, with `SELECT` on those three tables only (the agents' queries run as it, with `readonly`); its profile must have `max_execution_time` (10) and `max_result_rows` (200) as `<constraints>` with `max`, and `readonly` as `const`, so that no query lifts them whatever the Worker checks |
+| `CHANGES_CLICKHOUSE_PASSWORD` | secret | That user's password, sent in `X-ClickHouse-Key`. A repository secret: CI's deploy uploads it with the version |
+| `AEMSTATUS_ORIGIN` | var | Optional: the status page whose `/incidents/index.json` the change feed reads; `https://www.aemstatus.net` when unset, `off` for none |
+| `FASTLY_CUSTOMER_ID` | var | Optional: the Fastly account whose event log (TLS, versions, purges, backends) the change feed reads, with the secret below |
+| `FASTLY_EVENTS_TOKEN` | secret | A read-only Fastly API token of that account. A repository secret: CI's deploy uploads it with the version |
 | `MEMORY_CLICKHOUSE_URL` | var | Optional: the `https://` origin of the HTTP interface of the ClickHouse service of the agents' memory, an experiment (`src/agent/memorydb.js`; "Memory experiment", below). Not the klickhaus export's: another service. Off unless all three `MEMORY_CLICKHOUSE_*` are set. The COGS dashboard's comparison of the experiments with their past reads it too: keep all three until an hour after the last window of an experiment with `past` closes (the dream experiment's, 2027-01-13 16:00 UTC) |
 | `MEMORY_CLICKHOUSE_PASSWORD` | secret | The password of `opspile_writer`, which may only insert into the memory's tables, and make the users of new teams (`opspile_team_*`, SELECT of those tables only). A repository secret: CI's deploy uploads it with the version |
 | `MEMORY_CLICKHOUSE_TEAM_KEY` | secret | The key each team's ClickHouse user's password is derived from (`opspile_team_<team>`, which reads only its team's rows). A repository secret, as above |
@@ -424,10 +431,15 @@ and Access"), so they are behind it like the rest.
 ### MCP server
 
 `/mcp` lets an agent outside the browser (Claude, an IDE, a CLI) work the inbox as the person
-signed in, with twenty tools: `whoami`, `list_threads`, `search_threads` (what `/api/search`
+signed in, with twenty-five tools: `whoami`, `list_threads` (the latest of each inbox; with
+`since` and `until`, back through it, a page at a time), `search_threads` (what `/api/search`
 finds, in all of the person's teams, the knowledge bases' entries as `knowledge`; with `customer`,
 that customer's threads and its partners' threads about it),
-`get_knowledge` (one of those entries, as markdown), `get_thread`, `get_message`, `post_draft`, `post_as_user`,
+`get_knowledge` (one of those entries, as markdown), `get_thread`, `get_message`,
+`related_threads` (the links the inbox kept, the hunches, and for Adobe's people the threads of any
+customer alike by meaning), Hunch Engineering's `list_hunches`, `get_hunch`, `update_hunch` and
+`query_changes` (the change feed, with SQL where ClickHouse runs it; Adobe's people only),
+`post_draft`, `post_as_user`,
 `post_as_bot`, `react_to_message`, `delete_message`, `resolve_thread`, `seed_agent`, and the extraction rules and
 tech stack of a team (`list_extraction_rules`, `test_extraction_rule`, `save_extraction_rule`,
 `delete_extraction_rule`, `save_tech`, `delete_tech`; the changes for the admin team and the

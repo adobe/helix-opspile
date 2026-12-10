@@ -275,8 +275,9 @@ describe('the prompt experiment\'s short arm', () => {
     assert.ok(full.tools.find((t) => t.name === 'bash').description.endsWith(` ${NO_RUNTIMES}`));
     assert.match(short.tools.find((t) => t.name === 'bash').description, /There is no python, node or npm here: [^\n]*\. Read guide\("bash"\)/);
     // Every tool it names is one a thread agent may have: here, or where feedback and the
-    // memory are set up.
-    const offered = new Set([...names(full), 'send_feedback', 'query_memory']);
+    // memory are set up, or Hunch Engineering is on.
+    const offered = new Set([...names(full), 'send_feedback', 'query_memory', 'list_hunches',
+      'query_changes', 'tell_thread_agent']);
     assert.deepEqual(Object.keys(TOOL_TOPICS).filter((name) => !offered.has(name)), []);
   });
 

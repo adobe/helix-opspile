@@ -2560,6 +2560,56 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
     facts: [['aemcs_env', 'p4242-e1717'], ['url', 'https://github.com/umbrella-web/site/pull/42']],
   });
+  // Hunch Engineering (src/hunches.js): the vendor's case about the stage author's outage, the
+  // hub of a hunch the three customers' threads above are in.
+  const vendorCase = seed({
+    ch: CHANNELS.initech,
+    messages: [
+      ['jonas', 160, 'Requests to the stage authors from one region get no answer since the maintenance window.'],
+      ['priya', 140, 'We see it from three customers. Can you share which edge serves that region?'],
+    ],
+    label: {
+      kind: 'incident', next_actor: 'vendor', urgency: 2.4, resolved_p: 0.1, tech: { cloudflare: 1 },
+    },
+    facts: [['cloud_region', 'somewhere east']],
+  });
+  const hunches = [{
+    id: 'h_fixture1',
+    via: 'burst',
+    status: 'open',
+    p: 0.83,
+    central: umbrellaAuthor,
+    first_at: new Date(now - 300 * 60 * 1000).toISOString(),
+    last_at: new Date(now - 125 * 60 * 1000).toISOString(),
+    orgs: 3,
+    facts: [{
+      field: 'aemcs_env', value: 'p4242-e1717', w: 0.9, entries: [umbrellaAuthor, hooliAuthor, globexAuthor],
+    },
+    {
+      field: 'cloud_region', value: 'somewhere east', w: 0.7, entries: [vendorCase],
+    }],
+    changes: [{
+      at: new Date(now - 330 * 60 * 1000).toISOString(), source: 'clickhouse', kind: 'release', service: 'helix-admin', title: 'v12.152.0', url: 'https://github.com/adobe/helix-admin/releases/tag/v12.152.0', ref: 'helix-admin@v12.152.0',
+    }, {
+      at: new Date(now - 320 * 60 * 1000).toISOString(), source: 'aemstatus', kind: 'incident', service: 'publishing', title: 'Stage authors slow after maintenance', url: 'https://www.aemstatus.net/details.html?incident=AEM-fixture', ref: 'AEM-fixture',
+    }],
+    changes_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    updated_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    members: [
+      {
+        entry: umbrellaAuthor, hub: false, score: 0.62, p: 0.83,
+      },
+      {
+        entry: hooliAuthor, hub: false, score: 0.58, p: 0.83,
+      },
+      {
+        entry: globexAuthor, hub: false, score: 0.41, p: 0.74,
+      },
+      {
+        entry: vendorCase, hub: true, score: 0.55, p: 0.8,
+      },
+    ],
+  }];
   const threadLinks = [{
     a: agencyMove, b: preview503, score: 0.87, p: 0.81, via: ['owner', 'clef'],
   }, {
@@ -2592,6 +2642,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     partners: PARTNERS,
     threadOrgs,
     threadLinks,
+    hunches,
     people,
     members: MEMBERS,
     threads,

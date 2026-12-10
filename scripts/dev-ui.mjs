@@ -1096,6 +1096,68 @@ function relatedOf(keys) {
     }).filter(Boolean);
 }
 
+/**
+ * As src/hunches.js `hunchesOf`: the fixtures' hunches the threads `keys` are in, their threads
+ * the viewer may not see counted, the facts' values only where a thread they may see names one.
+ */
+function hunchesOf(keys) {
+  return (store.hunches || []).filter((h) => h.members.some((m) => keys.includes(m.entry)))
+    .map((h) => {
+      const seen = new Set();
+      const threads = h.members.map((m) => {
+        const other = store.threads.get(m.entry);
+        if (!other) {
+          return null;
+        }
+        const r = other.row;
+        const may = Boolean(maySee(other));
+        if (may) {
+          seen.add(m.entry);
+        }
+        return {
+          thread: m.entry,
+          hub: m.hub,
+          score: m.score,
+          p: m.p,
+          shown: !m.dismissed && m.p >= 0.5,
+          dismissed: Boolean(m.dismissed),
+          team: r.team,
+          org_type: ORG_TYPES[r.org] || 'customer',
+          source: r.source,
+          last_at: r.last_at,
+          can_see: may,
+          ...(may ? {
+            title: store.labels.get(r.thread)?.title || r.title,
+            org: r.org,
+            org_name: ORG_NAMES[r.org] || null,
+            org_icon: null,
+            channel_name: r.channel_name,
+          } : {}),
+        };
+      }).filter(Boolean);
+      const central = threads.find((t) => t.can_see && t.thread === h.central);
+      return {
+        id: h.id,
+        via: h.via,
+        status: h.status,
+        shown: h.status === 'confirmed' || (h.status === 'open' && h.p >= 0.5),
+        p: h.p,
+        first_at: h.first_at,
+        last_at: h.last_at,
+        orgs: h.orgs,
+        title: central ? central.title : null,
+        threads,
+        count: threads.filter((t) => t.shown).length,
+        unseen: threads.filter((t) => t.shown && !t.can_see).length,
+        facts: h.facts.map((f) => (f.entries.some((e) => seen.has(e))
+          ? { field: f.field, value: f.value, w: f.w } : { field: f.field, w: f.w })),
+        changes: h.changes,
+        changes_at: h.changes_at,
+        version: h.updated_at,
+      };
+    });
+}
+
 /** A team's inbox, or with `personal` (no team) the personal view, as src/api.js's `inbox`. */
 function inbox(team, before = null, personal = false, only = null, limit = null, fade = true) {
   // `limit`, as the Worker takes it: 1 to 300, the page size without one.
@@ -1775,6 +1837,7 @@ function thread(asked) {
     links,
     linked: linkedOf(group.map(({ row: m }) => m.thread)) || { about: [], with: [] },
     related: relatedOf(group.map(({ row: m }) => m.thread)),
+    hunches: hunchesOf(group.map(({ row: m }) => m.thread)),
     watermarks,
     label: store.labels.get(key) || null,
     model: store.labels.get(key) || null,
@@ -3464,6 +3527,49 @@ async function api(req, res, url) {
     found.dismissed = !body.undo;
     broadcast(entry.row.team, { type: 'thread', thread: body.thread });
     return json(res, { ok: true, thread: body.thread, dismissed: !body.undo });
+  }
+  // As src/api.js's /api/hunch…: the fixtures' hunches decided, a thread taken out, drafts.
+  if (url.pathname.startsWith('/api/hunch') && req.method === 'POST') {
+    const body = await readJson(req);
+    const h = (store.hunches || []).find((x) => x.id === body.id);
+    if (!h) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    const touched = () => {
+      h.updated_at = new Date().toISOString();
+      for (const m of h.members) {
+        const entry = store.threads.get(m.entry);
+        if (entry) {
+          broadcast(entry.row.team, { type: 'thread', thread: m.entry });
+        }
+      }
+    };
+    const mine = h.members.filter((m) => !m.dismissed && m.p >= 0.5)
+      .map((m) => m.entry).filter((k) => inTeam(store.threads.get(k)?.row.team));
+    if (url.pathname === '/api/hunch') {
+      if (body.version !== h.updated_at) {
+        return json(res, { error: 'changed meanwhile: read it again' }, 409);
+      }
+      h.status = body.status;
+      touched();
+      return json(res, { ok: true, id: h.id, status: h.status });
+    }
+    if (url.pathname === '/api/hunch/thread') {
+      const m = h.members.find((x) => x.entry === body.thread);
+      if (!m) {
+        return json(res, { error: 'not in this hunch' }, 404);
+      }
+      m.dismissed = !body.undo;
+      touched();
+      return json(res, { ok: true });
+    }
+    if (url.pathname === '/api/hunch/drafts') {
+      console.log(`hunch drafts for ${mine.length} threads: ${String(body.text || '').slice(0, 60)}`);
+      return json(res, { ok: true, drafted: mine, kept: [] });
+    }
+    if (url.pathname === '/api/hunch/workable') {
+      return json(res, { ok: true, threads: mine });
+    }
   }
   if (url.pathname === '/api/resolve' && req.method === 'POST') {
     const { thread: key, undo } = await readJson(req);
