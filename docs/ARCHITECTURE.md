@@ -3392,7 +3392,7 @@ default, see [Agent tools](#agent-tools)): a row in `agent_labels` (`question = 
 `src/agentlabels.js`), which `resolutionFacts` counts as a staff ✅ on the root from its `at`,
 named "opspile agent", reopened by a customer's message the same way. It is in the inbox only:
 nothing is put on the platform, so the channel never sees it. While only the agent resolved a
-thread, the ✅ button says so and opens it again (`POST /api/resolve` with `undo` deletes the
+thread, the Resolve button says so and opens it again (`POST /api/resolve` with `undo` deletes the
 agent's row, for anyone on the team, with no account on the platform needed); the agent takes
 it back with `undo` too.
 

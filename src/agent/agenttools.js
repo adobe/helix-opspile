@@ -212,7 +212,7 @@ export const AGENT_TOOLS = [
       + ' asks it to in the sidebar, and takes that back',
     note: 'In the inbox only, as a person\'s ✅ on the first message counts: nothing is'
       + ' posted or reacted in the channel. A customer\'s next message opens the thread again,'
-      + ' and anyone on the team does with the ✅ button.',
+      + ' and anyone on the team does with the Resolve button.',
     platforms: null,
     newTeams: true,
   },

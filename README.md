@@ -667,7 +667,7 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
 - **`resolve`**: the agent marks its thread resolved (`resolve_thread`) once its issue or
   request is settled, or when someone asks it to in the sidebar, and takes that back. It counts
   as a staff ✅ on the first message, in the inbox only: nothing is posted or reacted in the
-  channel. A customer's next message opens the thread again, and so does the ✅ button, which
+  channel. A customer's next message opens the thread again, and so does the Resolve button, which
   says when only the agent resolved a thread.
 - **`label`**: the agent corrects Clef's kind, urgency and next actor of its thread
   (`label_thread`), in the inbox only. The kind holds until the agent changes it, the urgency
