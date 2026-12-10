@@ -358,26 +358,30 @@ export class AgentMcp {
    * Calls a tool of `server` (a catalog entry). A client whose credentials are about to expire
    * (a GitHub installation token) is replaced by a fresh one first. A global server's slow tool
    * (`slow` in src/agent/globals.js) may go MAX_CALL_MS without a word, any other CALL_TIMEOUT_MS
-   * (src/agent/mcpclient.js).
+   * (src/agent/mcpclient.js). A client is only used for the thread it was opened for: its
+   * headers name that thread (THREAD_HEADER), so another one (the thread moved into another
+   * group) gets a client of its own.
    */
   async call(server, name, args, signal) {
+    const { channelId, key } = await this.where();
+    const thread = key || null;
     let pending = this.clients.get(server.id);
-    if (pending && pending.expiresAt && pending.expiresAt - EXPIRY_MARGIN_MS < Date.now()) {
+    if (pending && (pending.thread !== thread
+      || (pending.expiresAt && pending.expiresAt - EXPIRY_MARGIN_MS < Date.now()))) {
       this.drop(server.id, pending);
       pending = null;
     }
     if (!pending) {
-      const opened = this.where().then(({ channelId, key }) => serverWithHeaders(
-        this.env,
-        server.id,
-        { fetch: this.fetch, channelId, thread: key },
-      )).then((full) => {
+      const opened = serverWithHeaders(this.env, server.id, {
+        fetch: this.fetch, channelId, thread,
+      }).then((full) => {
         if (!full) {
           throw new Error(`the MCP server ${server.name} was removed or turned off`);
         }
         opened.expiresAt = full.expiresAt || null;
         return connect(full, { fetch: this.fetch });
       });
+      opened.thread = thread;
       pending = opened;
       this.clients.set(server.id, pending);
     }

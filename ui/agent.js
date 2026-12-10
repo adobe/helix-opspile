@@ -954,6 +954,8 @@ async function switchTeamDefault(el) {
 // names come back. Or the server signs in with OAuth: Connect sends the browser to the server's
 // sign-in (/api/kb/mcp/oauth/start), which comes back to the editor with `mcp_connected=<id>`
 // or `mcp_error=<why>` (src/agent/mcpoauth.js); the agents then act as whoever connected it.
+// Either way, an agent's requests carry `Opspile-Thread: <thread key>`, which opspile sets
+// itself (src/agent/mcpclient.js) and the editor refuses as a header.
 
 /** This knowledge base's MCP servers, and the global ones; null when unknown. */
 async function loadMcp(repo) {
@@ -1802,6 +1804,7 @@ function mcpForm(s = {}) {
     <label for="mName">Name</label><input id="mName" class="mono short" value="${esc(s.name || '')}" required pattern="[a-z][a-z0-9_\\-]*">
     <span class="hint">Lowercase, such as docs. Agents call the tools as <span class="mono">tools.mcp__docs__…</span></span>
     <label for="mUrl">URL</label><input id="mUrl" class="mono" value="${esc(s.url || '')}" required>
+    <span class="hint">Agents' requests carry <span class="mono">Opspile-Thread</span>, the key of their thread, so the server can keep each thread to its own data.</span>
     <label for="mDesc">Description</label><input id="mDesc" value="${esc(s.description || '')}">
     <span class="hint">Shown to the agents, such as "Product documentation search".</span>
     <label for="mAuth">Sign-in</label><select id="mAuth" class="long">

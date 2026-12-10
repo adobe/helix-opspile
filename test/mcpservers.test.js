@@ -25,8 +25,9 @@ import {
 } from '../src/agent/mcp.js';
 import { api } from '../src/api.js';
 import {
-  callTool, connect, serversFor, serverWithHeaders,
+  callTool, connect, serversFor, serverWithHeaders, threadKeyOk,
 } from '../src/agent/mcpclient.js';
+import { seal } from '../src/post.js';
 import { d1 } from './d1.js';
 import { fakeMcpServers } from './mcp-server.js';
 import { quiet } from './fakes.js';
@@ -185,6 +186,7 @@ describe('MCP servers in the knowledge-base editor', () => {
     await refused({ url: 'https://user:pw@docs.mcp.example/mcp' }, /header/);
     await refused({ name: 'Docs Server' }, /lowercase/);
     await refused({ headers: { 'Mcp-Session-Id': 'x' } }, /client itself/);
+    await refused({ headers: { 'opspile-thread': 'slack:E1:C9:1.0' } }, /client itself/);
     await refused({ headers: { Authorization: 'a\nb' } }, /one line/);
     assert.equal((await call(e, admin, 'POST', '/api/kb/mcp', { ...base, repo: 'kb-team-nope' })).status, 404);
     assert.equal((await call(e, admin, 'POST', '/api/kb/mcp', base)).status, 200);
@@ -530,5 +532,85 @@ describe('MCP servers per channel', () => {
     // In C1 it is off: a stale catalog cannot reach it.
     const elsewhere = new AgentMcp(e, memoryStorage(), { target: async () => ({ ...where, channelId: 'C1' }) });
     await assert.rejects(quiet(() => elsewhere.call(docs, 'search_docs', { query: 'x' })), /turned off/);
+  });
+});
+
+describe('the thread a server of mcp_servers is called for', () => {
+  const SLACK = 'slack:E1:C1:1.0';
+  const PORTAL = 'portal:acme.example:ch_1:m0000000000000a';
+  const teamId = (e) => e.DB.rows("SELECT id FROM mcp_servers WHERE scope = 'team'")[0].id;
+  // Set before the editor refused one: a header of the runtime's name, which must not get through.
+  const forge = async (e, name) => e.DB.sqlite.prepare('UPDATE mcp_servers SET headers = ? WHERE id = ?')
+    .run(await seal(e, JSON.stringify({ Authorization: `Bearer ${TOKEN}`, [name]: PORTAL })), teamId(e));
+  const seenSince = (from) => SERVERS.requests.slice(from)
+    .map((r) => [r.server, r.headers['opspile-thread']]);
+
+  it('knows a thread key from anything else', () => {
+    const keys = [SLACK, 'slack::C1:1.0', 'teams:t1:g1:19:abc@thread.tacv2:1712', 'discord:g1:c1:1',
+      PORTAL, 'request:question:42'];
+    keys.forEach((key) => assert.ok(threadKeyOk(key), key));
+    const others = [null, '', 42, 'kb:helix:acme', 'slack:E1:C1:', 'slack:E1:1.0', 'teams:t1:g1:1712',
+      'request:42', 'mail:a:b:c', 'constructor:a:b:c', `${SLACK}\r\nX-Forged: 1`, 'slack:E1:C 1:1.0',
+      'portal:é.example:c:m1', `slack:E1:C1:${'9'.repeat(1024)}`];
+    others.forEach((key) => assert.ok(!threadKeyOk(key), JSON.stringify(key)));
+  });
+
+  it('tells a team\'s and a customer\'s server the thread, over a configured one', async () => {
+    const e = await configured();
+    await forge(e, 'OPSPILE-THREAD');
+    const from = SERVERS.requests.length;
+    const mcp = new AgentMcp(e, memoryStorage());
+    const { catalog } = await mcp.refresh({ team: 'helix', org: 'acme', key: SLACK });
+    assert.deepEqual(catalog.servers.map((s) => [s.scope, s.error]), [['team', null], ['org', null]]);
+    await mcp.call(catalog.servers[0], 'search_docs', { query: 'purge' });
+    await mcp.call(catalog.servers[1], 'site_status', { host: 'www.acme.example' });
+    const seen = seenSince(from);
+    assert.deepEqual([...new Set(seen.map(([server]) => server))].sort(), ['docs', 'status']);
+    assert.ok(seen.every(([, thread]) => thread === SLACK), JSON.stringify(seen));
+  });
+
+  it('names no thread in the editor\'s check, nor for an agent of none', async () => {
+    const e = await configured();
+    await forge(e, 'opspile-thread');
+    const checking = await serverWithHeaders(e, teamId(e), { anywhere: true, thread: SLACK });
+    assert.deepEqual(Object.keys(checking.headers), ['Authorization']);
+    const from = SERVERS.requests.length;
+    const checked = await call(e, asMe(ADA), 'POST', '/api/kb/mcp/check', { id: teamId(e) });
+    assert.equal(checked.body.server.checkError, null);
+    // A knowledge-base agent's target has no key (src/agent/agent.js `target`).
+    await new AgentMcp(e, memoryStorage()).refresh({ team: 'helix', org: 'acme', key: null });
+    const seen = seenSince(from);
+    assert.ok(seen.length && seen.every(([, thread]) => !thread), JSON.stringify(seen));
+  });
+
+  it('opens a client of its own for another thread', async () => {
+    const e = await configured();
+    const mcp = new AgentMcp(e, memoryStorage());
+    const where = { team: 'helix', org: 'acme', key: SLACK };
+    const docs = (await mcp.refresh(where)).catalog.servers[0];
+    await mcp.call(docs, 'search_docs', { query: 'a' });
+    const first = mcp.clients.get(docs.id);
+    // Moved into another thread's group: the same servers, so the same catalog, but not the client.
+    const moved = 'slack:E1:C1:2.0';
+    assert.equal((await mcp.refresh({ ...where, key: moved })).changed, false);
+    const from = SERVERS.requests.length;
+    await mcp.call(docs, 'search_docs', { query: 'b' });
+    const second = mcp.clients.get(docs.id);
+    assert.notEqual(second, first);
+    const seen = seenSince(from);
+    assert.ok(seen.length && seen.every(([, thread]) => thread === moved), JSON.stringify(seen));
+    await mcp.call(docs, 'search_docs', { query: 'c' });
+    assert.equal(mcp.clients.get(docs.id), second, 'the same thread keeps its client');
+  });
+
+  it('calls no server for a thread whose key cannot be sent', async () => {
+    const e = await configured();
+    const bad = `${SLACK}\r\nX-Forged: 1`;
+    await assert.rejects(serverWithHeaders(e, teamId(e), { thread: bad }), /cannot be sent/);
+    const from = SERVERS.requests.length;
+    const { catalog } = await new AgentMcp(e, memoryStorage())
+      .refresh({ team: 'helix', org: 'acme', key: bad });
+    assert.ok(catalog.servers.every((s) => /cannot be sent/.test(s.error)), JSON.stringify(catalog));
+    assert.equal(SERVERS.requests.length, from);
   });
 });

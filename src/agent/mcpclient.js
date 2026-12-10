@@ -26,11 +26,48 @@ import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
  * the thread agents (src/agent/mcp.js) and by the knowledge-base editor's check
  * (src/mcpadmin.js).
  *
+ * A call from a thread's agent tells a server of `mcp_servers` which thread it is for: the
+ * runtime sets `Opspile-Thread: <thread key>` last, over the headers the team configured (a copy
+ * of theirs is dropped), never from what the model gives, so a server can keep each thread to
+ * its own data. Not to global servers, nor in the editor's check or from a knowledge-base agent,
+ * which work for no thread.
+ *
  * No standing connection: the client's GET stream for server-sent notifications is answered
  * with 405 (no stream) right here, so a Durable Object with a client is not kept awake by it.
  */
 
 export const CLIENT_INFO = { name: 'opspile-agent', version: '1.0.0' };
+export const THREAD_HEADER = 'Opspile-Thread';
+const MAX_THREAD_KEY = 1024;
+// The fewest `:`-separated parts of a thread key, by its source (docs/ARCHITECTURE.md "thread
+// key"): inner parts may be empty or hold `:` themselves (a Teams channel id), the last never.
+const KEY_PARTS = new Map([['slack', 4], ['teams', 5], ['discord', 4], ['portal', 4],
+  ['request', 3]]);
+
+/** Whether `key` is a thread key that can go in a request header as it is. */
+export function threadKeyOk(key) {
+  const s = typeof key === 'string' ? key : '';
+  const parts = s.split(':');
+  return s.length <= MAX_THREAD_KEY && /^[\x21-\x7e]+$/.test(s)
+    && parts.length >= (KEY_PARTS.get(parts[0]) || Infinity) && parts[parts.length - 1] !== '';
+}
+
+/**
+ * `headers` (a server's own) with THREAD_HEADER set to `thread`, or without it for no thread:
+ * a configured one in any case is dropped, as fetch would join it to ours. Throws for a thread
+ * key that is not one, so the call fails rather than go without it.
+ */
+export function withThread(headers, thread, server) {
+  const own = Object.fromEntries(Object.entries(headers || {})
+    .filter(([name]) => name.toLowerCase() !== THREAD_HEADER.toLowerCase()));
+  if (!thread) {
+    return own;
+  }
+  if (!threadKeyOk(thread)) {
+    throw new Error(`not calling ${server || 'the MCP server'}: this thread's key cannot be sent`);
+  }
+  return { ...own, [THREAD_HEADER]: thread };
+}
 export const MAX_TOOLS = 200;
 const CONNECT_TIMEOUT_MS = 15_000;
 // How long a tool call may go without a word from its server (a progress notification is one),
@@ -70,7 +107,8 @@ export async function serversFor(env, {
  * that gives the transport its tokens; null when it is gone or off: in channel `channelId` (its
  * own switch, else the server's) and not granted to the agent's thread (`thread`), or, with
  * `anywhere` (the editor's check), in every channel. Throws for an OAuth server nobody
- * connected, or whose grant stopped working.
+ * connected, or whose grant stopped working. With `thread`, and not `anywhere`, its headers end
+ * with THREAD_HEADER (withThread).
  */
 export async function serverWithHeaders(env, id, {
   fetch: fetchFn, channelId, thread, anywhere = false,
@@ -89,17 +127,19 @@ export async function serverWithHeaders(env, id, {
   if (!row) {
     return null;
   }
+  const from = anywhere ? null : thread;
   if (row.auth === 'oauth') {
     if (!row.oauth_by || row.oauth_error) {
       throw new Error(row.oauth_error || NOT_CONNECTED);
     }
     return {
       ...row,
-      headers: {},
+      headers: withThread({}, from, row.name),
       authProvider: oauthAuthProvider(env, row.id, fetchFn ? { fetch: fetchFn } : {}),
     };
   }
-  return { ...row, headers: row.headers ? JSON.parse(await unseal(env, row.headers)) : {} };
+  const own = row.headers ? JSON.parse(await unseal(env, row.headers)) : {};
+  return { ...row, headers: withThread(own, from, row.name) };
 }
 
 /** The tool names a server's `allow` lets agents call; null for all of them. */

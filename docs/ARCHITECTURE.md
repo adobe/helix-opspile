@@ -1659,7 +1659,9 @@ that team's or customer's threads may call from code mode (see [Thread agents](#
 Whoever may edit the knowledge base adds, checks, edits, switches and deletes them. A server is a
 name, an `https://` URL, what it is for (the agents are told), request headers for its
 credentials (sent once, sealed with `TOKEN_KEY`, then shown by name only) and optionally the
-only tools agents may call. Adding or changing one connects to it and lists its tools. Above
+only tools agents may call. Opspile adds `Opspile-Thread` itself, the thread an agent calls for
+(see "The calling thread" in [Thread agents](#thread-agents)), so it cannot be one of the
+headers. Adding or changing one connects to it and lists its tools. Above
 them are the [global servers](#global-mcp-servers), with a switch for the team (in a team's
 knowledge base) and one per channel the knowledge base learns from. In a team's knowledge base
 the per-channel switches fold, the channels switched on their own first and then by name, with a
@@ -3912,6 +3914,24 @@ A global server's tools it names `slow` may go those 280 s without a word; a scr
 `timeout_ms` of less ends them sooner, which is why FluffyJaws' guide says to set none. A call that runs out of
 time is cancelled at the server, and the script gets an error that says it was opspile that
 stopped waiting, so the agent does not tell people the server failed.
+
+**The calling thread.** A server of `mcp_servers` (a team's or a customer's, not a global one)
+is told which thread an agent calls it for: every request of the agent's client, listing tools
+as well as calling them, carries `Opspile-Thread: <thread key>`, the key of the thread's inbox
+entry (`slack:…`, `teams:…`, `discord:…` or `portal:…`, see "thread key" in
+[Channel folders](#2-channel-folders); `request:<kind>:<id>` for a request of the admin team).
+The root message's id (or the request's) is what follows the last `:`; the parts before it may
+hold `:` themselves (a Teams channel's id). The runtime sets it (`withThread`,
+[src/agent/mcpclient.js](../src/agent/mcpclient.js)) after the team's own headers and drops a
+configured copy in any case (the editor refuses one), and the model never names it: a script
+calls a tool with its arguments only. So a server can keep each thread to its own data (a
+support ticket's, say), and the credential it gave the team tells it the request is opspile's.
+A key that is not one of these forms, or not printable ASCII without spaces, or longer than
+1,024 characters, fails the call instead of going without it; and a client is used only for the
+thread it was opened for. The editor's check, a knowledge-base agent (its chat and its dreams,
+which work for no thread) and the global servers send none. It is always on, with no switch per
+server: servers ignore headers they do not know, and the key tells a server less than what an
+agent asks it. A token opspile signs could later prove the thread to servers that want more.
 
 **Memory (experiment).** Can an agent remember better by searching the raw log of what it did
 than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of
