@@ -6384,9 +6384,14 @@ const JOIN_POLL_FOR_MS = 60 * 60 * 1000;
 const joinable = new Set();
 // The threads you asked to join from: 'asking', then 'asked'.
 const joins = new Map();
+// The threads whose team admin-bot or GET /api/join said you are in: Send stays, whatever the
+// thread fetched since says from a member list that may not show it yet (`joinedTeam`). A
+// post Teams refuses again takes it back (`deliver`).
+const joinedTeams = new Set();
 
 /** Whether the reply box of thread `key` offers Request to join instead of Send. */
-const joinOut = (key) => state.cache.get(key)?.data?.team_join === 'out' || joinable.has(key);
+const joinOut = (key) => !joinedTeams.has(key)
+  && (state.cache.get(key)?.data?.team_join === 'out' || joinable.has(key));
 
 /** The reply box's Send, or Request to join where you are not in the Teams team. */
 function sendButton(key) {
@@ -6432,6 +6437,7 @@ function wireSendButton(key, thread) {
 function joinedTeam(key, saying) {
   joins.delete(key);
   joinable.delete(key);
+  joinedTeams.add(key);
   const data = state.cache.get(key)?.data;
   if (data) delete data.team_join;
   for (const p of state.sending) if (p.thread === key) p.join = false;
@@ -9004,7 +9010,8 @@ async function deliver(p) {
     p.asked = Boolean(data.unknown);
     // Teams refused it, maybe as you are not in the team: the reply box offers Request to join.
     p.join = Boolean(data.join);
-    if (p.join && !joinable.has(p.thread)) {
+    if (p.join && (!joinable.has(p.thread) || joinedTeams.has(p.thread))) {
+      joinedTeams.delete(p.thread);
       joinable.add(p.thread);
       if (state.open === p.thread) drawTeamJoin(p.thread);
     }

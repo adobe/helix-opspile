@@ -3184,6 +3184,10 @@ admin-bot answers nobody in the thread, which would show the customer who asked.
 it instead, disables the button, and asks `GET /api/join` every half minute for up to an hour,
 which lists the team again when that is over five minutes old; Teams' own notice that they were
 added (`src/membernotices.js`) usually says it within seconds. Once they are in, Send comes back.
+When admin-bot answers that they are in the team already (it reads the members from Graph as
+it answers, so it is newer than opspile's list), the team is listed again at once, and the page
+keeps Send for that thread meanwhile, whatever the thread fetched since says; a post Teams
+refuses again brings Request to join back.
 opspile keeps nothing of a request (admin-bot has it): a reload or another tab may ask again.
 
 The suggestions that open with the `@` bring along everything they are picked from (`pool` of
