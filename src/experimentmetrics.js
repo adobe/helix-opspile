@@ -131,11 +131,14 @@ export const FACTS = {
   resolved: {
     kind: 'count', label: 'Resolved within a week', horizon: 7, of: (a) => a.outcomes?.resolved,
   },
+  engage_threads: {
+    kind: 'units', label: 'Threads two days old', horizon: 2, of: (a) => a.outcomes?.engage_threads,
+  },
   engaged: {
-    kind: 'count', label: 'Threads someone engaged the agent in', horizon: 1, of: (a) => a.outcomes?.engaged,
+    kind: 'count', label: 'Threads someone engaged the agent in', horizon: 2, of: (a) => a.outcomes?.engaged,
   },
   engaged_replied: {
-    kind: 'count', label: 'Engaged, then answered the customer', horizon: 1, of: (a) => a.outcomes?.engaged_replied,
+    kind: 'count', label: 'Engaged, then answered the customer', horizon: 2, of: (a) => a.outcomes?.engaged_replied,
   },
 };
 

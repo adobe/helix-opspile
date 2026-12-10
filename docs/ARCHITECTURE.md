@@ -5450,12 +5450,12 @@ metric has a level, from what an experiment wants to what tells how it gets ther
   enough;
 - **value**, what the agent's work came to: *acceptance*, *cost per accepted draft*, *cost per
   reply*, and *engaged, then answered* (of the threads where someone engaged the agent, in its
-  sidebar or by a decision on its draft, those where that person then answered the customer within
-  the day). The last is conditional on the engagement, which the arm may change (a better agent
+  sidebar or by a decision on its draft, those where that person answered the customer within the
+  day of it; a draft they sent is that answer). The last is conditional on the engagement, which the arm may change (a better agent
   draws in colleagues who answer less), so it explains an arm's outcome and judges nothing: the
   outcome to compare is *answered within a day*, over every thread;
-- **leading**, what moves first and often, the mechanism: *agent engagement* (the threads where
-  someone engaged the agent), *text changed in sent drafts* (how close the agent came), *agent
+- **leading**, what moves first and often, the mechanism: *agent engagement* (of the threads two
+  days old, those where someone engaged the agent within the day after the customer wrote), *text changed in sent drafts* (how close the agent came), *agent
   actions per thread* (knowledge, resolutions and follow-ups together: each too rare alone), the
   cost per turn and the prompt's; it decides nothing, but an outcome that moved where these did not
   is suspect;
@@ -5465,8 +5465,9 @@ A plan's primary metric is the highest the experiment is large enough for, as th
 review says (what it finds against what the plan means to find): an outcome where it can, else the
 agent's value. The Metrics view groups the catalog by level, the scorecards and the plan form
 show each metric's, and of two that measure the same the review keeps the one nearer the outcome.
-A thread counts in an outcome only once it is old enough (`horizon`): a day for answered, a week
-for resolved. So a running experiment's outcomes are of its older threads, and an ended one's grow
+A thread counts in an outcome only once it is old enough (`horizon`): a day for answered, two for
+engagement, a week for resolved. Where its threads' events could not be read (D1 not answering),
+the outcomes are left out, not counted as none, and the rest of the page stands. So a running experiment's outcomes are of its older threads, and an ended one's grow
 for a week after its window closes; the scorecard marks such a metric *final* on the day the last
 of its threads is old enough. A metric whose plan was saved before there were levels takes the
 catalog's; the levels came as new versions of the metrics, so the plans keep what they copied.

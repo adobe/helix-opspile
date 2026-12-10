@@ -26,11 +26,13 @@
  *   those, the ones resolved within the week: a staff ✅ on the root or the agent's resolution
  *   (src/resolve.js `resolutionFacts`), at or after the moment. Clef's label has no time and does
  *   not count;
- * - `engaged`, `engaged_replied`: of them, those where a person on the team engaged the thread's
- *   agent at least a day ago (a message in its sidebar, or a decision on its draft: sent, edited
- *   or discarded), first in the window, and of those, the ones where that person then answered
- *   the customer within the day. Conditional on the engagement, which the arm may change: it
- *   explains an arm's outcome, no arm is judged by it.
+ * - `engage_threads`, `engaged`, `engaged_replied`: of them, those whose moment is two days old
+ *   (ENGAGE_MS), of those the ones where a person on the team engaged the thread's agent within
+ *   the day after it (a message in its sidebar, or a decision on its draft: sent, edited or
+ *   discarded), and of those, the ones where that person answered the customer within the day of
+ *   engaging (a draft they sent is that answer). Two days, so that every engagement counted has
+ *   had its day to be answered. The last is conditional on the engagement, which the arm may
+ *   change: it explains an arm's outcome, no arm is judged by it.
  *
  * A thread whose moment is too recent is in none of the matured counts, so a running experiment's
  * outcomes are of its older threads, and an ended one's grow for a week after its window.
@@ -43,8 +45,10 @@ import { resolutionFacts } from './resolve.js';
 const HOUR_MS = 3600000;
 export const ANSWER_MS = 24 * HOUR_MS;
 export const RESOLVE_MS = 7 * 24 * HOUR_MS;
-/** Threads a statement asks about at once (json_each of their keys). */
+export const ENGAGE_MS = 2 * ANSWER_MS;
+/** Threads a statement asks about at once (json_each of their keys), and statements at once. */
 const CHUNK = 300;
+const AT_ONCE = 4;
 
 /** An arm's counts, as `experimentOutcomes` gives them. */
 export const noOutcomes = () => ({
@@ -53,6 +57,7 @@ export const noOutcomes = () => ({
   answered: 0,
   resolve_threads: 0,
   resolved: 0,
+  engage_threads: 0,
   engaged: 0,
   engaged_replied: 0,
 });
@@ -68,8 +73,13 @@ const chunks = (list) => Array.from(
  * `threads`, together.
  */
 async function byChunk(env, sql, threads, binds = []) {
-  const out = await Promise.all(chunks(threads).map((keys) => env.DB.prepare(sql)
-    .bind(JSON.stringify(keys), ...binds).all().then((r) => r.results || [])));
+  const out = [];
+  const all = chunks(threads);
+  for (let i = 0; i < all.length; i += AT_ONCE) {
+    // eslint-disable-next-line no-await-in-loop
+    out.push(...await Promise.all(all.slice(i, i + AT_ONCE).map((keys) => env.DB.prepare(sql)
+      .bind(JSON.stringify(keys), ...binds).all().then((r) => r.results || []))));
+  }
   return out.flat();
 }
 
@@ -100,8 +110,14 @@ export async function threadEvents(env, threads, since, until) {
       threads,
       [since, until],
     ),
-    Promise.all(chunks(threads).map((keys) => resolutionFacts(env, keys)))
-      .then((maps) => new Map(maps.flatMap((m) => [...m]))),
+    (async () => {
+      const maps = [];
+      for (const keys of chunks(threads)) {
+        // eslint-disable-next-line no-await-in-loop
+        maps.push(await resolutionFacts(env, keys));
+      }
+      return new Map(maps.flatMap((m) => [...m]));
+    })(),
   ]);
   const by = (rows) => {
     const m = new Map();
@@ -133,9 +149,11 @@ export async function threadEvents(env, threads, since, until) {
 export function countThread(c, t, ev, now) {
   const o = c;
   const at = Date.parse(t.at);
-  const within = (list, from, ms, who = null) => (list || []).some((e) => {
+  // After `from` (or at it, `at`: a draft sent is its own engagement and answer), within `ms`.
+  const within = (list, from, ms, who = null, at0 = false) => (list || []).some((e) => {
     const when = Date.parse(e.at);
-    return when > from && when <= from + ms && (who === null || e.person === who);
+    return (at0 ? when >= from : when > from) && when <= from + ms
+      && (who === null || e.person === who);
   });
   o.customer_threads += 1;
   if (now - at >= ANSWER_MS) {
@@ -147,18 +165,23 @@ export function countThread(c, t, ev, now) {
     o.resolved += (ev.resolutions.get(t.thread) || [])
       .some((r) => Date.parse(r) >= at && Date.parse(r) <= at + RESOLVE_MS) ? 1 : 0;
   }
-  // The first engagement in the window that is a day old, and whether its person then answered.
-  const first = (ev.engaged.get(t.thread) || [])
-    .filter((e) => e.at >= t.since && e.at < t.until && now - Date.parse(e.at) >= ANSWER_MS)
-    .sort((p, q) => p.at.localeCompare(q.at))[0];
-  if (first) {
-    o.engaged += 1;
-    o.engaged_replied += within(
-      ev.answers.get(t.thread),
-      Date.parse(first.at),
-      ANSWER_MS,
-      first.person,
-    ) ? 1 : 0;
+  // Two days old: the first engagement within the day after the moment, and whether its person
+  // answered within the day of it.
+  if (now - at >= ENGAGE_MS) {
+    o.engage_threads += 1;
+    const first = (ev.engaged.get(t.thread) || [])
+      .filter((e) => Date.parse(e.at) >= at && Date.parse(e.at) <= at + ANSWER_MS)
+      .sort((p, q) => p.at.localeCompare(q.at))[0];
+    if (first) {
+      o.engaged += 1;
+      o.engaged_replied += within(
+        ev.answers.get(t.thread),
+        Date.parse(first.at),
+        ANSWER_MS,
+        first.person,
+        true,
+      ) ? 1 : 0;
+    }
   }
   return o;
 }

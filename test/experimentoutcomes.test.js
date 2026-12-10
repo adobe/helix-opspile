@@ -51,6 +51,7 @@ describe('what became of an experiment\'s threads', () => {
       answered: 1,
       resolve_threads: 1,
       resolved: 1,
+      engage_threads: 1,
       engaged: 0,
       engaged_replied: 0,
     });
@@ -87,6 +88,34 @@ describe('what became of an experiment\'s threads', () => {
     // The first to engage (7) answered: yes; someone else answered: no.
     assert.deepEqual([by(7).engaged, by(7).engaged_replied], [1, 1]);
     assert.deepEqual([by(8).engaged, by(8).engaged_replied], [1, 0]);
+  });
+
+  it('counts a draft sent as its sender\'s engagement and answer at once', () => {
+    const moment = '2026-12-10T09:00:00.000Z';
+    const sent = { person: 7, at: at(moment, 3) };
+    const c = noOutcomes();
+    // As threadEvents puts a person's `sent` event: in both lists, at the same time.
+    countThread(c, { thread: 's', at: moment, ...WINDOW }, events('s', {
+      engaged: [sent], answers: [sent],
+    }), NOW);
+    assert.deepEqual([c.engaged, c.engaged_replied], [1, 1]);
+  });
+
+  it('counts engagement over threads two days old, within the day after the customer wrote', () => {
+    const recent = at(new Date(NOW).toISOString(), -30);
+    const c = noOutcomes();
+    countThread(c, { thread: 'n', at: recent, ...WINDOW }, events('n', {
+      engaged: [{ person: 7, at: at(recent, 1) }],
+    }), NOW);
+    // A day old, not two: in the answered counts, not the engagement's.
+    assert.deepEqual([c.answer_threads, c.engage_threads, c.engaged], [1, 0, 0]);
+    // An engagement from before the customer wrote, or days after, is not this moment's.
+    const moment = '2026-12-10T09:00:00.000Z';
+    const d = noOutcomes();
+    countThread(d, { thread: 'm', at: moment, ...WINDOW }, events('m', {
+      engaged: [{ person: 7, at: at(moment, -2) }, { person: 7, at: at(moment, 40) }],
+    }), NOW);
+    assert.deepEqual([d.engage_threads, d.engaged], [1, 0]);
   });
 
   it('counts the arms of an experiment from D1: the customers\' messages, our answers, the sidebar, the resolutions', async () => {

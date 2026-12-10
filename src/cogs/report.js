@@ -1308,7 +1308,12 @@ export async function periodExperiments(env, { from, to }, pick, rows, now, kept
         const missed = now - Date.parse(past.at) > 2 * STALE_MS;
         return [x.id, { ...past, stale: !memory && !past.settled && missed }];
       }))),
-    experimentOutcomes(env, { from, to }, pick, now),
+    // What became of the threads: left out, not zero, where it could not be read (a D1 timeout),
+    // so the page still has the rest and no outcome is a failure's.
+    experimentOutcomes(env, { from, to }, pick, now).catch((e) => {
+      console.log(JSON.stringify({ route: 'cogs', action: 'outcomes', error: e.message }));
+      return {};
+    }),
   ]));
 }
 
