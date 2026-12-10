@@ -97,7 +97,7 @@ import {
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
 import { resolution } from '../src/resolve.js';
 import { throttledRefusal } from '../src/graphretry.js';
-import { PERSONAL_CHANNEL_DAYS, isInternal } from '../src/shares.js';
+import { PERSONAL_CHANNEL_DAYS, PERSONAL_DRAFTED_DAYS, isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
 import { vocab } from '../src/label.js';
 import { snippet, terms } from '../src/search.js';
@@ -450,16 +450,20 @@ function myChannels() {
 }
 
 /**
- * As src/shares.js `inPersonalInbox`'s channels: those she posted or was mentioned in during the
- * last PERSONAL_CHANNEL_DAYS, and the entries she posted in or was mentioned in at any time. The
- * access (`myChannels`) stays every channel she ever posted or was mentioned in.
+ * As src/shares.js `inPersonalInbox`'s channels: those she posted in her own words or was
+ * mentioned in during the last PERSONAL_CHANNEL_DAYS, or posted a draft she accepted in during
+ * the last PERSONAL_DRAFTED_DAYS (`store.accepted`, src/drafted.js), and the entries she posted in
+ * or was mentioned in at any time. The access (`myChannels`) stays every channel she ever posted
+ * or was mentioned in.
  */
 function listedChannels() {
   if (NEWCOMER) {
     return { recent: new Set(), own: new Set() };
   }
   const { name } = store.people.get(ME);
-  const from = new Date(Date.now() - PERSONAL_CHANNEL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const since = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const from = since(PERSONAL_CHANNEL_DAYS);
+  const drafted = since(PERSONAL_DRAFTED_DAYS);
   const at = (e) => `${e.ch.source}:${e.ch.channelId}`;
   const mentioned = new Map();
   store.mentions.filter((m) => m.person === ME).forEach((m) => {
@@ -468,12 +472,14 @@ function listedChannels() {
   const recent = new Set();
   const own = new Set();
   store.threads.forEach((e) => {
-    const mine = e.messages.filter((m) => m.author.name === name).map((m) => m.at);
-    if (mine.length || mentioned.has(e.key)) {
+    const posts = e.messages.filter((m) => m.author.name === name);
+    if (posts.length || mentioned.has(e.key)) {
       // The entry's key, as `inEntries` (src/follows.js): all of a re-threaded entry's members.
       own.add(e.row.logical_thread || e.key);
     }
-    if ([...mine, ...(mentioned.get(e.key) || [])].some((a) => String(a) >= from)) {
+    const words = posts.filter((m) => !store.accepted.has(`${e.key}|${m.id}`)).map((m) => m.at);
+    if ([...words, ...(mentioned.get(e.key) || [])].some((a) => String(a) >= from)
+      || posts.some((m) => String(m.at) >= drafted)) {
       recent.add(at(e));
     }
   });
@@ -1058,7 +1064,7 @@ function relatedOf(keys) {
 }
 
 /** A team's inbox, or with `personal` (no team) the personal view, as src/api.js's `inbox`. */
-function inbox(team, before = null, personal = false, only = null, limit = null) {
+function inbox(team, before = null, personal = false, only = null, limit = null, fade = true) {
   // `limit`, as the Worker takes it: 1 to 300, the page size without one.
   const size = Math.max(1, Math.min(300, Number(limit) || INBOX_PAGE));
   const latest = (r) => r.last_at || r.any_at || '';
@@ -1069,13 +1075,14 @@ function inbox(team, before = null, personal = false, only = null, limit = null)
     .filter((u) => u.starred_at).map((u) => u.org)) : null;
   const muted = personal ? new Set(mutedNow()) : null;
   // Whichever team the channels are filed under; none of a customer she muted (src/shares.js
-  // `inPersonalInbox`).
+  // `inPersonalInbox`). Search (`fade` false) has every channel she was ever in, faded or not.
+  const place = (r) => `${r.source}:${r.channel_id}`;
+  const listed = (r) => (fade ? channels.recent.has(place(r)) || channels.own.has(r.thread)
+    || channels.own.has(r.logical_thread) || (starred.has(r.org) && everywhere.has(place(r)))
+    : everywhere.has(place(r)));
   const inScope = (r) => (personal
     ? r.kind !== 'alert' && !muted.has(r.org)
-      && (channels.recent.has(`${r.source}:${r.channel_id}`) || channels.own.has(r.thread)
-        || channels.own.has(r.logical_thread)
-        || (starred.has(r.org) && everywhere.has(`${r.source}:${r.channel_id}`))
-        || followedByMe(store.threads.get(r.thread)))
+      && (listed(r) || followedByMe(store.threads.get(r.thread)))
     : r.team === team);
   // Paged by inbox entry, as src/api.js's: a re-threaded group counts once, by its latest member.
   const groupOf = (r) => r.logical_thread || r.thread;
@@ -1230,7 +1237,7 @@ function search(team, q, personal = false) {
   // The best hit of each entry.
   const firsts = hits.filter((h, i) => hits.findIndex((x) => x.thread === h.thread) === i);
   hits.splice(0, hits.length, ...firsts);
-  const view = inbox(team, null, personal, new Set(hits.map((h) => h.thread)));
+  const view = inbox(team, null, personal, new Set(hits.map((h) => h.thread)), null, false);
   const shown = new Set(view.threads.map((t) => t.thread));
   return {
     ...view, q: query, words, hits: hits.filter((h) => shown.has(h.thread)).slice(0, 30),
@@ -1339,7 +1346,7 @@ function searchEntity(team, q, entity, personal = false) {
         } : {}),
       };
     });
-  const view = inbox(team, null, personal, new Set(hits.map((h) => h.thread)));
+  const view = inbox(team, null, personal, new Set(hits.map((h) => h.thread)), null, false);
   const shown = new Set(view.threads.map((t) => t.thread));
   return {
     ...view,

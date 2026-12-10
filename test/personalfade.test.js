@@ -12,9 +12,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { inbox } from '../src/api.js';
+import { inbox, searchInbox } from '../src/api.js';
 import {
-  PERSONAL_CHANNEL_DAYS, inPersonalInbox, inPersonalView, mayPost, mayWork,
+  PERSONAL_CHANNEL_DAYS, PERSONAL_DRAFTED_DAYS, inPersonalInbox, inPersonalView, mayPost, mayWork,
 } from '../src/shares.js';
 import { setMark } from '../src/standing.js';
 import { indexMessage, recordMentions } from '../src/threads.js';
@@ -50,10 +50,20 @@ const say = (DB, {
     path: `${thread}/`,
   }).then(() => `slack:E1:${channelId}:${thread}.${n}`);
 };
-const fresh = () => d1({
+const fresh = (teams = []) => d1({
   teams: [{ slug: 'helix', name: 'Helix' }],
-  people: [{ id: 1, name: 'Sam' }, { id: 2, name: 'Dana', staff: 1 }],
+  people: [{ id: 1, name: 'Sam' }, {
+    id: 2, name: 'Dana', staff: 1, teams,
+  }],
 });
+/**
+ * Dana's post in `thread` at `at` was a draft she sent (src/drafted.js): a `sent` event of hers a
+ * second after it, of a draft the agent (`agent`) wrote first, or Sam (`origin` 1) or she (2).
+ */
+const sent = (DB, thread, at, { origin = 3, agent = 1 } = {}) => DB.sqlite.prepare(`INSERT INTO
+    draft_events (thread, draft, action, how, person, origin, origin_agent, at)
+    VALUES (?, 'd', 'sent', 'me', 2, ?, ?, ?)`)
+  .run(thread, origin, agent, new Date(Date.parse(at) + 1000).toISOString());
 const listed = async (DB) => (await inbox({ DB }, ME, null, { personal: true })).threads
   .map((t) => t.thread).sort();
 
@@ -183,7 +193,35 @@ describe('channels fade from the personal list', () => {
     assert.deepEqual((await inbox({ DB }, ME, null, { personal: true })).elsewhere || [], []);
   });
 
-  it('is searched by index, each side of the OR', async () => {
+  it('counts an unread thread of a faded channel elsewhere, for the viewer\'s team', async () => {
+    const DB = fresh(['helix']);
+    await seed(DB);
+    const me = { ...ME, teams: [{ slug: 'helix', name: 'Helix' }] };
+    const { threads, elsewhere } = await inbox({ DB }, me, null, { personal: true });
+    assert.ok(!threads.some((t) => t.thread === 'old-sam'));
+    // Sam's unread thread of C-OLD is off the list, so the Helix inbox has it to read.
+    assert.deepEqual(elsewhere.map((e) => [e.slug, e.unread]), [['helix', 1]]);
+    // Once read, it is not.
+    DB.sqlite.prepare(`INSERT INTO watermarks (person, thread, read_at, via, updated_at)
+      VALUES (2, 'old-sam', ?1, 'open', ?1)`).run(ago(0));
+    assert.deepEqual((await inbox({ DB }, me, null, { personal: true })).elsewhere, []);
+  });
+
+  it('still finds a faded channel\'s threads in personal search, as before it faded', async () => {
+    const DB = fresh();
+    await seed(DB);
+    const found = await searchInbox({ DB }, ME, null, '#old', {
+      personal: true, entity: 'channel:slack:E1:C-OLD',
+    });
+    assert.deepEqual(found.threads.map((t) => t.thread).sort(), ['old-drive-by', 'old-sam']);
+    // A muted customer's are not, as before.
+    await setMark(DB, 2, { org: 'acme', mark: 'mute' }, ago(1));
+    assert.deepEqual((await searchInbox({ DB }, ME, null, '#old', {
+      personal: true, entity: 'channel:slack:E1:C-OLD',
+    })).threads, []);
+  });
+
+  it('is searched by index, each side of the OR, the accepted drafts too', async () => {
     const DB = fresh();
     const plan = DB.sqlite.prepare(`EXPLAIN QUERY PLAN SELECT t.thread FROM threads t
       WHERE ${inPersonalInbox('t', '?1')}`).all().map((r) => r.detail).join('\n');
@@ -191,5 +229,85 @@ describe('channels fade from the personal list', () => {
     assert.match(plan, /MULTI-INDEX OR/);
     assert.match(plan, /messages_person_at/);
     assert.doesNotMatch(plan, /SCAN (messages|mentions)\b/);
+    // The drafts: Dana's sent events, each tied to its message through the entry's threads.
+    assert.match(plan, /SEARCH d USING INDEX draft_events_sent \(person=\? AND at>\?\)/);
+    assert.match(plan, /SEARCH m USING INDEX messages_thread \(thread=\? AND at>\? AND at<\?\)/);
+    assert.doesNotMatch(plan, /SCAN (d|m|n|c|x|draft_events|threads)\b/);
+    assert.doesNotMatch(plan, /CORRELATED LIST SUBQUERY/);
+  });
+});
+
+describe('an accepted draft keeps a channel in the personal list for half as long', () => {
+  /**
+   * Dana's posts in C-DRAFT (`[days ago, how]`: `agent` and `sam` drafts of theirs she sent,
+   * `own` one she wrote the first version of and sent, `words` one of her own words, `mention`
+   * a mention of her in Sam's thread there), and Sam's thread there 3 days ago: whether it is
+   * listed.
+   */
+  const listedWith = async (posts) => {
+    const DB = fresh();
+    for (const [i, [days, how]] of posts.entries()) {
+      const thread = `draft-${i}`;
+      if (how === 'mention') {
+        // eslint-disable-next-line no-await-in-loop
+        const m = await say(DB, {
+          thread, channelId: 'C-DRAFT', person: 1, at: ago(days),
+        });
+        // eslint-disable-next-line no-await-in-loop
+        await recordMentions(DB, { thread, message: m, at: ago(days) }, [{ person: 2, via: 'id' }]);
+      } else {
+        // eslint-disable-next-line no-await-in-loop
+        await say(DB, {
+          thread, channelId: 'C-DRAFT', person: 2, at: ago(days),
+        });
+        if (how !== 'words') {
+          sent(DB, thread, ago(days), {
+            agent: how === 'agent' ? 1 : 0, origin: { agent: 3, sam: 1, own: 2 }[how],
+          });
+        }
+      }
+    }
+    await say(DB, {
+      thread: 'draft-sam', channelId: 'C-DRAFT', person: 1, at: ago(3),
+    });
+    const all = await listed(DB);
+    // Her own threads stay, whatever their age, as their channel fades.
+    assert.deepEqual(all.filter((t) => t !== 'draft-sam'), posts.map((_, i) => `draft-${i}`));
+    return all.includes('draft-sam');
+  };
+
+  it('is 45 days after a draft of the agent\'s or a colleague\'s she sent', async () => {
+    assert.equal(PERSONAL_DRAFTED_DAYS, 45);
+    assert.equal(await listedWith([[30, 'agent']]), true);
+    assert.equal(await listedWith([[60, 'agent']]), false);
+    assert.equal(await listedWith([[60, 'sam']]), false);
+    assert.equal(await listedWith([[60, 'agent'], [50, 'sam']]), false);
+  });
+
+  it('stays 90 days after a post of her own words, a draft of her own, or a mention', async () => {
+    assert.equal(await listedWith([[60, 'words']]), true);
+    assert.equal(await listedWith([[60, 'own']]), true);
+    assert.equal(await listedWith([[60, 'mention']]), true);
+    assert.equal(await listedWith([[100, 'words']]), false);
+    // Her own words long ago, a draft lately: the draft's 45 days.
+    assert.equal(await listedWith([[100, 'words'], [40, 'agent']]), true);
+    assert.equal(await listedWith([[100, 'words'], [50, 'agent']]), false);
+    // A draft lately, her own words within 90 days: those.
+    assert.equal(await listedWith([[80, 'words'], [50, 'agent']]), true);
+  });
+
+  it('ties a draft to its message as her involvement does, by its `sent` event', async () => {
+    // An event no message of hers ties to (sent long after it) leaves the post her own words.
+    const DB = fresh();
+    await say(DB, {
+      thread: 'late', channelId: 'C-DRAFT', person: 2, at: ago(60),
+    });
+    sent(DB, 'late', new Date(Date.parse(ago(60)) + 10 * 60 * 1000).toISOString());
+    // And one that ties to nothing at all does not take every other channel off the list.
+    sent(DB, 'nowhere', ago(70));
+    await say(DB, {
+      thread: 'draft-sam', channelId: 'C-DRAFT', person: 1, at: ago(3),
+    });
+    assert.deepEqual(await listed(DB), ['draft-sam', 'late']);
   });
 });

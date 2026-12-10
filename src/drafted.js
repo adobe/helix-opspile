@@ -32,6 +32,25 @@
 export const TIE_SECONDS = 120;
 
 /**
+ * SQL: the messages person `param` (an SQL parameter, an id) sent as accepted drafts, by their
+ * `sent` events since `since` (SQL, an ISO time): a row per event, `id` the rowid of the message
+ * it ties to, null when none does. A deleted message is tied still, so that it is not mistaken for
+ * an earlier one. By index, as above: a few rows per event. The one test of an accepted draft,
+ * for the involvement with a customer (`draftedHours`) and for how long a channel stays in the
+ * personal list (src/shares.js `inPersonalInbox`).
+ */
+export const acceptedDrafts = (param, since) => `SELECT (SELECT m.rowid
+      FROM threads t CROSS JOIN messages m
+        ON m.thread = t.thread AND m.at <= s.at AND m.at >= s.after
+      WHERE (t.thread = s.g OR t.logical_thread = s.g) AND +m.person = ${param}
+      ORDER BY m.at DESC LIMIT 1) AS id
+    FROM (SELECT d.thread AS g, d.at,
+        strftime('%Y-%m-%dT%H:%M:%fZ', d.at, '-${TIE_SECONDS} seconds') AS after
+      FROM draft_events d
+      WHERE d.person = ${param} AND d.action = 'sent' AND d.at >= ${since} AND d.how = 'me'
+        AND (d.origin_agent = 1 OR d.origin IS NOT ${param})) s`;
+
+/**
  * The accepted drafts person `person` sent as themselves since `since` (an ISO time), by customer
  * and UTC hour of their message: `[{ org, hour, n }]`, `hour` the message time's first 13
  * characters (`YYYY-MM-DDTHH`), `n` the messages. A message counts once, even when two events tie
@@ -39,16 +58,7 @@ export const TIE_SECONDS = 120;
  * thread of no customer, not at all.
  */
 export async function draftedHours(db, person, since) {
-  const { results } = await db.prepare(`WITH sent AS MATERIALIZED (SELECT d.thread AS g, d.at,
-        strftime('%Y-%m-%dT%H:%M:%fZ', d.at, '-${TIE_SECONDS} seconds') AS after
-      FROM draft_events d
-      WHERE d.person = ?1 AND d.action = 'sent' AND d.at >= ?2 AND d.how = 'me'
-        AND (d.origin_agent = 1 OR d.origin IS NOT ?1)),
-    tied AS MATERIALIZED (SELECT (SELECT m.rowid FROM threads t CROSS JOIN messages m
-          ON m.thread = t.thread AND m.at <= s.at AND m.at >= s.after
-        WHERE (t.thread = s.g OR t.logical_thread = s.g) AND +m.person = ?1
-        ORDER BY m.at DESC LIMIT 1) AS id
-      FROM sent s)
+  const { results } = await db.prepare(`WITH tied AS MATERIALIZED (${acceptedDrafts('?1', '?2')})
     SELECT t.org, substr(m.at, 1, 13) AS hour, COUNT(DISTINCT m.rowid) AS n
       FROM tied x JOIN messages m ON m.rowid = x.id JOIN threads t ON t.thread = m.thread
       WHERE m.deleted = 0 AND t.org IS NOT NULL
