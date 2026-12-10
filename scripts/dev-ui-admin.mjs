@@ -37,6 +37,7 @@ import { seedVendorProfile } from './dev-ui-vendor.mjs';
 import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
+import { QUESTIONS } from './dev-ui-fixtures.mjs';
 
 /**
  * Teams and Customers (`/inbox/admin`) for `npm run ui:dev`: the real src/admin.js over an
@@ -1262,6 +1263,47 @@ export function createAdmin(store, {
         JSON.stringify([{ pick: 'yes', text: 'Since early 2025; it was only enforced later.' }]),
         ago(7.8),
       );
+  }
+  // And those of a Slack thread and of a customer portal's (dev-ui-fixtures.mjs QUESTIONS). Each
+  // thread's root, with its link on its platform where it has one, as D1 has it: what a question's
+  // card opens the thread there with (src/requestthreads.js `originOf`), as the thread's view.
+  const question = DB.sqlite.prepare(`INSERT INTO questions (id, thread, team, title, email, name,
+      purpose, why, items, status, asked_at, deadline, answers, decided_at)
+    VALUES (?, ?, ?, ?, 'dana@example.com', 'Dana Ops', ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const q of QUESTIONS) {
+    const from = [...store.threads.values()].find(({ row }) => row.title === q.thread);
+    if (from) {
+      question.run(
+        q.id,
+        from.row.thread,
+        q.team,
+        from.row.title,
+        q.purpose,
+        q.why,
+        JSON.stringify(q.items),
+        q.answers ? 'answered' : 'open',
+        ago(q.ago),
+        new Date(Date.now() + 3 * 86400000 - q.ago * 86400000).toISOString(),
+        q.answers ? JSON.stringify(q.answers) : null,
+        q.answers ? ago(q.decided) : null,
+      );
+    }
+  }
+  const questioned = new Set(DB.sqlite.prepare('SELECT thread FROM questions').all()
+    .map((r) => r.thread));
+  for (const { row } of store.threads.values()) {
+    if (row.permalink && questioned.has(row.thread)) {
+      DB.sqlite.prepare(`INSERT OR IGNORE INTO messages (source, tenant, channel_id, id, thread,
+          at, permalink) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+        row.source,
+        row.tenant,
+        row.channel_id,
+        row.root_id,
+        row.thread,
+        row.root_at || row.any_at,
+        row.permalink,
+      );
+    }
   }
 
   // Lena asks for Wonka's two orgs to be one (src/orgmerge.js): it waits in the admin team's inbox.

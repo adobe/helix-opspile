@@ -240,6 +240,18 @@ export async function findMessage(db, {
     .bind(source, tenant, channelId, id).first();
 }
 
+/**
+ * The statement for an inbox entry's link on its platform, the one its thread view opens it there
+ * with (`permalink`, src/api.js `thread`): of the messages of `keys` (its group's threads, as
+ * JSON), the root of its first thread `key` (`rootId`, else the one `threads` has), else that
+ * thread's first message, else the group's first. Its `first()` is `{ permalink }`, or null.
+ */
+export const permalinkStatement = (db, keys, key, rootId = null) => db.prepare(`SELECT permalink
+    FROM messages WHERE thread IN (SELECT value FROM json_each(?1)) AND deleted = 0
+      AND permalink IS NOT NULL
+    ORDER BY (thread = ?2 AND id = COALESCE(?3, (SELECT root_id FROM threads WHERE thread = ?2))) DESC,
+      (thread = ?2) DESC, at LIMIT 1`).bind(keys, key, rootId);
+
 /** Attention levels, most pressing first. */
 export const ATTENTION = ['adobe', 'mentioned-me', 'mentioned-team', 'team', 'me'];
 

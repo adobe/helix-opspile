@@ -46,10 +46,13 @@ import {
 } from './questions.js';
 import { answerNote } from './agent/question.js';
 import { agentStub } from './agent/stub.js';
+import { entryOf as threadEntry } from './drafts.js';
+import { mdLink } from './markdown.js';
 import { ADMIN_TEAM, isAdmin } from './roles.js';
 import { ruleConflicts } from './ruleconflicts.js';
+import { maySee } from './shares.js';
 import { techConflicts } from './techconflicts.js';
-import { advanceWatermark, readState } from './threads.js';
+import { advanceWatermark, permalinkStatement, readState } from './threads.js';
 
 /**
  * The admin team's requests as threads of its inbox. What waits for the admin team (a channel a
@@ -1662,11 +1665,46 @@ async function tellAgent(env, q, by) {
   }
 }
 
+/**
+ * The platforms whose threads a question's card opens there too: not the customer portal, which
+ * is its customers' (the inbox keeps no link of its messages; one would be to their own pages).
+ */
+const ELSEWHERE = new Set(['slack', 'teams', 'discord']);
+
+/**
+ * Where agent question `q` comes from on its platform, for `me`: `{ source, permalink }`, the
+ * link its thread's view opens it there with (src/threads.js `permalinkStatement`), for whoever
+ * that view shows the thread to (src/shares.js `maySee`). Null for an admin's question (its
+ * thread a request), a thread of the customer portal, one gone or without a link, and one that
+ * could not be read: its card is shown without it then, and asks again the next time.
+ */
+async function originOf(env, me, q) {
+  if (isRequestKey(q.thread)) {
+    return null;
+  }
+  try {
+    const e = await threadEntry(env, q.thread);
+    if (!e || !ELSEWHERE.has(e.source) || !await maySee(env, me)(e.teams, e)) {
+      return null;
+    }
+    const row = await permalinkStatement(env.DB, JSON.stringify(e.keys), e.key).first();
+    const permalink = String((row && row.permalink) || '');
+    return /^https:\/\//.test(permalink) ? { source: e.source, permalink } : null;
+  } catch (err) {
+    console.error(JSON.stringify({ route: 'requests', origin: q.id, error: err.message }));
+    return null;
+  }
+}
+
 const questionKind = {
-  list: (env, me) => listQuestions(env, { email: me.email, limit: LIMIT }),
+  list: async (env, me) => Promise.all((await listQuestions(env, { email: me.email, limit: LIMIT }))
+    .map(async (q) => ({ ...q, origin: await originOf(env, me, q) }))),
   async get(env, id, me) {
     const q = await getQuestion(env, id);
-    return q && me && q.person.email === String(me.email || '').toLowerCase() ? q : null;
+    if (!(q && me && q.person.email === String(me.email || '').toLowerCase())) {
+      return null;
+    }
+    return { ...q, origin: await originOf(env, me, q) };
   },
   id: (q) => q.id,
   describe(q) {
@@ -1675,9 +1713,11 @@ const questionKind = {
     const fromRequest = isRequestKey(q.thread);
     const asker = (q.askedBy && (q.askedBy.name || q.askedBy.email)) || 'The admin team';
     const link = threadHref({ team: q.team, thread: q.thread });
+    // Beside it, the thread on its platform, where the person may answer the customer themselves.
+    const there = q.origin ? ` (${mdLink(`in ${PLATFORM[q.origin.source]}`, q.origin.permalink)})` : '';
     const items = q.items.map((item, i) => `${i + 1}. **${md(item.text)}**${item.guess ? `\n   My guess: ${md(item.guess)}` : ''}`).join('\n');
     const facts = [
-      fromRequest ? `- About the admin team's request **${md(q.title || 'a request')}**` : `- From [${md(q.title || 'a thread')}](${link})`,
+      fromRequest ? `- About the admin team's request **${md(q.title || 'a request')}**` : `- From [${md(q.title || 'a thread')}](${link})${there}`,
       q.sidebar ? `- Asked while it answered ${md(q.askedFor || 'someone')} in the thread's sidebar` : '',
       open && fromRequest ? `- Waits for you until ${q.deadline.slice(0, 10)}; the answer goes to the admin team's request, never to a customer` : '',
       open && !fromRequest ? `- Waits for you until ${q.deadline.slice(0, 10)}; the answer goes to the agent only, never to the customer` : '',
@@ -1739,6 +1779,8 @@ const questionKind = {
     return {
       title: q.title ? `Question on ${q.title}` : 'A question from a thread agent',
       team: q.team,
+      // The thread on its platform (`originOf`): its view's header and a notification open it.
+      origin: fromRequest ? null : q.origin || null,
       author: fromRequest && q.askedBy ? null : { name: 'Thread agent', kind: 'app', staff: true },
       open,
       status: open ? 'asked' : q.status,
@@ -2004,7 +2046,10 @@ function entryOf(key, kind, d, messages) {
     waiting_on: d.open ? 'us' : 'nobody',
     draft: null,
     members: [{ thread: key, last_at: at, any_at: at }],
-    request: { kind, status: d.status, open: d.open },
+    // A question's thread on its platform (`originOf`), if it has one: its notification opens it.
+    request: {
+      kind, status: d.status, open: d.open, ...(d.origin ? { origin: d.origin } : {}),
+    },
     ...(asks ? { sideNew: [key] } : {}),
   };
 }
@@ -2287,6 +2332,8 @@ export async function requestThread(env, me, key) {
       status: x.d.status,
       open: x.d.open,
       actions: x.d.actions.map(shownAction),
+      // A question's thread on its platform (`originOf`): the header opens it there.
+      ...(x.d.origin ? { origin: x.d.origin } : {}),
     },
     can_work: true,
     can_post: true,

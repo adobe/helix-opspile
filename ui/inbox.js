@@ -7244,6 +7244,19 @@ function rqComposer(key) {
 }
 
 /**
+ * A request's icon, line 1 of its header. That of an agent's question from a thread on Slack,
+ * Teams or Discord (`req.origin`, src/requestthreads.js `originOf`) opens the thread there, with
+ * the platform's badge on it, as a thread's own icon does (headSource).
+ */
+function rqSource(req) {
+  const icon = wf(KIND_ICON.request);
+  const p = req.origin && PLATFORM[req.origin.source];
+  if (!p || !/^https:\/\//.test(req.origin.permalink || '')) return `<span class="src rqsrc" title="${esc(req.kindName)}">${icon}</span>`;
+  const title = `Open the thread it comes from in ${p}`;
+  return `<a class="src rqsrc" href="${esc(req.origin.permalink)}" target="_blank" rel="noopener" title="${esc(title)}" aria-label="${esc(title)}">${icon}${favImg(PLATFORM_SITE[p], { cls: 'plat' })}</a>`;
+}
+
+/**
  * Shows request `key`'s thread in the pane (see openThread, whose `view` it gets: how the pane
  * was before): the request and its log as messages, the decision card, the log's box.
  */
@@ -7264,7 +7277,7 @@ function drawRequest(key, data, view) {
     prev = m;
   });
   items.push({ html: rqCard(key, req) });
-  const lead = `<div class="lead"><span class="src rqsrc" title="${esc(req.kindName)}">${wf(KIND_ICON.request)}</span>${headWhat(thread.title, req.kindName)}</div>`;
+  const lead = `<div class="lead">${rqSource(req)}${headWhat(thread.title, req.kindName)}</div>`;
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}</div><div class="l2"></div></div>`;
   renderPane(pane, key, {
@@ -12635,7 +12648,10 @@ async function deliverNote(title, opts) {
   }
   let n;
   try {
-    n = new Notification(title, opts);
+    // Buttons are the service worker's only: a page's own notification with them is refused.
+    const own = { ...opts };
+    delete own.actions;
+    n = new Notification(title, own);
   } catch (e) {
     // Where only the service worker may show them (Android), its reason is the one to tell.
     throw refused || e;
@@ -12804,10 +12820,12 @@ async function noteFace(name, url) {
 /**
  * Shows one, unless the thread is on screen in a focused window or this message was shown.
  * `author` and `avatar`: who wrote it, whose face is its picture. A newer message in a thread
- * replaces the thread's notification, and alerts again (`renotify`).
+ * replaces the thread's notification, and alerts again (`renotify`). `origin`: the thread an
+ * agent's question comes from on its platform (`{ source, permalink }`), which a button of the
+ * notification opens there ("Open in Slack", src/pwa.js), beside the click that opens it here.
  */
 async function showNote({
-  thread, at, title, body, views, author, avatar: face,
+  thread, at, title, body, views, author, avatar: face, origin = null,
 }) {
   const id = `${thread}@${at}`;
   if (!notifying() || watch.noted.has(id)) return;
@@ -12816,6 +12834,7 @@ async function showNote({
   // The address is the view on screen, when it can show the thread, else the closest: what a new
   // window opens. A click in an inbox open decides afresh, from `views` (openFromNote).
   const url = noteUrl(noteView(views, thread), thread);
+  const there = origin && PLATFORM[origin.source] && /^https:\/\//.test(origin.permalink || '') ? origin : null;
   const opts = {
     body,
     tag: `opspile:${thread}`,
@@ -12824,7 +12843,8 @@ async function showNote({
     badge: '/icon-192.png',
     timestamp: Date.parse(at) || Date.now(),
     silent: true,
-    data: { url, views },
+    ...(there ? { actions: [{ action: 'platform', title: `Open in ${PLATFORM[there.source]}` }] } : {}),
+    data: { url, views, ...(there ? { platform: there.permalink } : {}) },
   };
   playChime();
   await deliverNote(title, opts);
@@ -12962,6 +12982,8 @@ function checkBells(scope, data) {
       avatar: (t.participants || []).find((x) => x.name === author)?.avatar,
       // The bell's view, then the inbox of the team it is filed under, if it is yours.
       views: [...new Set([scope, ...(t.team && yourView(t.team) ? [t.team] : [])])],
+      // An agent's question: the thread it comes from, on its platform.
+      origin: t.request?.origin || null,
     });
   }
 }
