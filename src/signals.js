@@ -599,13 +599,21 @@ export function episodeText(e) {
 
 // ---- SQL -------------------------------------------------------------------------------------
 
-/** The views a query is given, of `scopes` (null: every one). */
-function views(scopes) {
+/**
+ * The views a query is given, of `scopes` (null: every one), from the tables by their schema
+ * (`main.items`), and the tables' own names shadowed by them: a name the guard missed
+ * (src/sqlguard.js) reads the asker's scopes, never the tables (a CTE's name wins over a table's).
+ */
+export function scopedViews(scopes) {
   const where = scopes ? 'WHERE s.scope IN (SELECT value FROM json_each(?1))' : 'WHERE ?1 IS NULL';
   return `signal_sources AS (SELECT s.id, s.scope, s.kind, s.name, s.url, s.channel, s.include,
-      s.enabled, s.polled_at, s.failed_at, s.error FROM sources s ${where}),
+      s.enabled, s.polled_at, s.failed_at, s.error FROM main.sources s ${where}),
     signals AS (SELECT i.at, i.ends_at, s.scope, i.source, s.name AS source_name, s.kind AS source_kind,
-      i.kind, i.grp, i.service, i.title, i.body, i.url, i.ref FROM items i JOIN sources s ON s.id = i.source ${where})`;
+      i.kind, i.grp, i.service, i.title, i.body, i.url, i.ref FROM main.items i
+      JOIN main.sources s ON s.id = i.source ${where}),
+    items AS (SELECT * FROM signals), sources AS (SELECT * FROM signal_sources),
+    d1_migrations AS (SELECT NULL AS name WHERE 0), sqlite_master AS (SELECT NULL AS name WHERE 0),
+    sqlite_schema AS (SELECT NULL AS name WHERE 0)`;
 }
 
 /**
@@ -621,7 +629,7 @@ export async function querySignals(env, { sql, scopes = null }) {
   if (q.error) {
     return q;
   }
-  const full = `WITH ${views(scopes)} SELECT * FROM (${q.sql}) LIMIT ${MAX_ROWS + 1}`;
+  const full = `WITH ${scopedViews(scopes)} SELECT * FROM (${q.sql}) LIMIT ${MAX_ROWS + 1}`;
   try {
     const rows = await all(env.SIGNALS, full, scopes ? JSON.stringify(scopes) : null);
     const cut = rows.slice(0, MAX_ROWS).map((r) => Object.fromEntries(Object.entries(r)

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import {
   addSource, agentScopes, episodes, feedUrl, GLOBAL, leaseSource, listSources, mayManage,
-  pollSignals, pollSource, querySignals, recentSignals, scopeChannels, signalsAround,
+  pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews, signalsAround,
 } from '../src/signals.js';
 import { d1 } from './d1.js';
 
@@ -273,6 +273,23 @@ describe('SQL over the signals', () => {
       const res = await querySignals(e, { sql, scopes: ['org:acme'] });
       assert.match(res.error || '', /Only the tables/, sql);
     }
+    // The second wall: whatever gets past the guard, by any of the reviewers' and these tries,
+    // never returns another scope's rows (an error, or the asker's own).
+    const tries = ["SELECT '\\', title FROM items --'\n WHERE 1", "SELECT '\\' AS pad, title FROM items /* ' */",
+      "SELECT '\\', url FROM sources --'\n WHERE 1", "SELECT '\\', sql FROM sqlite_master --'\n WHERE 1",
+      'SELECT title FROM [items]', 'SELECT title FROM `items`', 'SELECT title FROM "items"',
+      'SELECT title FROM main.items', "SELECT title FROM main.'items'", 'SELECT url FROM sources',
+      'WITH x AS (SELECT title FROM items) SELECT * FROM x', 'SELECT title FROM signals UNION SELECT title FROM items'];
+    for (const sql of tries) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await querySignals(e, { sql, scopes: ['org:acme'] });
+      const seen = JSON.stringify(res.rows || []);
+      assert.ok(!/Globex|g\.example/.test(seen), `${sql}: ${seen}`);
+    }
+    // And with the guard taken away, the views alone keep them out (unqualified names).
+    const raw = e.SIGNALS.sqlite.prepare(`WITH ${scopedViews(['org:acme'])} SELECT title FROM items UNION ALL SELECT url FROM sources`)
+      .all(JSON.stringify(['org:acme'])).map((r) => r.title);
+    assert.deepEqual(raw.sort(), ['Acme post', 'https://a.example/rss'].sort());
     assert.match((await querySignals(e, { sql: 'SELECT nope FROM signals', scopes: ['org:acme'] })).error, /^D1:/);
     assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post' })).rows.map((r) => r.title), ['Globex post']);
     assert.deepEqual((await listSources(e, ['org:acme'])).map((x) => x.items), [1]);

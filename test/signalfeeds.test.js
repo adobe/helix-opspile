@@ -129,6 +129,15 @@ describe('a query someone else wrote', () => {
     no("SELECT 'open FROM signals");
     no('SELECT 1 /* open FROM signals');
     no('SELECT "a""b FROM signals');
-    ok("SELECT 'it''s', 'a\\'b', \"x\"\"y\" FROM signals");
+    ok("SELECT 'it''s', \"x\"\"y\", '\\' FROM signals");
+    // No backslash escapes in SQLite: '\' is a whole string, and what follows is code.
+    no("SELECT '\\', title FROM items --'\n WHERE 1");
+    no("SELECT '\\' AS pad, body FROM items /* ' */");
+    no("SELECT 'a\\'b' FROM signals");
+    // Parameters: SQLite reads a name after them, which would hide it.
+    for (const p of ['?', '?1', ':x', '@x', '$x', '#x']) {
+      no(`SELECT ${p} FROM signals`);
+    }
+    ok("SELECT strftime('%H:%M', at) AS t, '#tag @me $5 ?' AS s FROM signals");
   });
 });

@@ -16,14 +16,20 @@
  * that writes, attaches, reads the schema or sets anything. src/signals.js runs what passes over
  * the signals database, inside its own CTEs, as a subquery with a LIMIT.
  *
- * The query is lexed left to right in one pass, so that none of its parts hides another:
- * heredoc literals (`$$…$$`, `$tag$…$tag$`, which ClickHouse has and SQLite reads as names),
- * string literals, quoted names, comments. A part left unclosed refuses the query: the database
- * would not run it either. A string literal's contents are checked as a name too: SQLite takes
- * `FROM 'items'` for the table `items` where only a name fits.
+ * The query is lexed left to right in one pass, by SQLite's own rules, so that none of its parts
+ * hides another: string literals (`'…'`, a quote doubled within), quoted names (`"…"`, `` `…` ``,
+ * `[…]`), comments (`--` to the end of the line, `/* … *\/`). No backslash escapes anything, and
+ * there are no heredocs or `#` comments: SQLite has none, and a lexer that thought so would hide
+ * code from these checks that SQLite runs. A part left unclosed refuses the query (SQLite would
+ * not run it either), and so does a parameter (`?`, `:x`, `@x`, `$x`, `#x`). A string literal's
+ * contents are checked as a name too: SQLite takes `FROM 'items'` for the table `items` where
+ * only a name fits. This is the first of two walls: src/signals.js also shadows the base tables'
+ * names with its views, so a name that got past it reads the asker's scopes only.
  */
 
-const LEXEMES = /\$([A-Za-z_]\w*)?\$[\s\S]*?(?:\$\1\$|$)|'(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.|"")*"?|`(?:[^`\\]|\\.|``)*`?|\[[^\]]*\]?|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*/g;
+const LEXEMES = /'(?:[^']|'')*'?|"(?:[^"]|"")*"?|`(?:[^`]|``)*`?|\[[^\]]*\]?|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*/g;
+/** A parameter, which SQLite reads from what follows `?`, `:`, `@`, `$` and `#`. */
+const PARAMETER = /[?:@$#]/;
 
 /** Words that write, attach, set or read what the query is not given. */
 const VERBS = /\b(?:insert|update|delete|upsert|merge|alter|drop|create|truncate|rename|optimize|kill|grant|revoke|attach|detach|pragma|vacuum|reindex|analyze|begin|commit|rollback|savepoint|release|into|outfile|system|load_extension)\b/i;
@@ -32,22 +38,15 @@ const SETTINGS = /\bsettings\s+(?:[a-z_][a-z0-9_]*|"_")\s*=/i;
 /** Table functions that reach elsewhere (ClickHouse's), and SQLite's own schema. */
 const REACH = /\b(?:url|s3|s3cluster|remote|remotesecure|file|mysql|postgresql|hdfs|executable|azureblobstorage|input|json_each|json_tree|pragma_\w+)\s*\(/i;
 
-/** Whether lexeme `m` (of LEXEMES) is closed. */
-function closed(m, tag) {
-  if (m[0] === '$') {
-    const end = `$${tag || ''}$`;
-    return m.length >= end.length * 2 && m.endsWith(end);
-  }
+/** Whether lexeme `m` (of LEXEMES) is closed: a quoted part's quotes come in pairs. */
+function closed(m) {
   if (m[0] === '[') {
     return m.endsWith(']');
   }
   if (m[0] === "'" || m[0] === '"' || m[0] === '`') {
-    const q = m[0];
-    const doubled = q === "'" ? "''" : q + q;
-    const rest = m.slice(1).replace(/\\./g, '').split(doubled).join('');
-    return rest.endsWith(q) && rest.indexOf(q) === rest.length - 1;
+    return m.length >= 2 && m.split(m[0]).length % 2 === 1;
   }
-  return m[0] !== '/' || m.endsWith('*/');
+  return m[0] !== '/' || (m.length >= 4 && m.endsWith('*/'));
 }
 
 /** A quoted name's contents: `"a""b"` is `a"b`. */
@@ -63,13 +62,10 @@ export function lexSql(sql) {
   let open = false;
   const names = [];
   const literals = [];
-  const code = String(sql ?? '').replace(LEXEMES, (m, tag) => {
-    open = open || !closed(m, tag);
+  const code = String(sql ?? '').replace(LEXEMES, (m) => {
+    open = open || !closed(m);
     if (m[0] === "'") {
       literals.push(m.slice(1, -1).split("''").join("'"));
-      return "''";
-    }
-    if (m[0] === '$') {
       return "''";
     }
     if (m[0] === '"' || m[0] === '`' || m[0] === '[') {
@@ -100,6 +96,9 @@ export function readOnly(sql, { refused = [], max = 20000 } = {}) {
   } = lexSql(s);
   if (open) {
     return { error: 'A string, quoted name or comment is not closed.' };
+  }
+  if (PARAMETER.test(code)) {
+    return { error: 'No parameters (?, :x, @x, $x, #x): write the values in.' };
   }
   if (code.includes(';')) {
     return { error: 'One query only.' };
