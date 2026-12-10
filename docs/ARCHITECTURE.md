@@ -3360,11 +3360,15 @@ fetch them into `.rank/expert-events.jsonl`, and the cron deletes them after 90 
 (`EXPERT_EVENTS_DAYS`), all but the rejects, which the finder goes by (migration 0048 indexes
 them).
 
-Reactions are made the same way, from a small picker or by clicking a reaction a message
-already has (which adds yours, or takes it off). The Worker records a reaction in D1 as soon as
-the platform accepts it, exactly as the platform's event will, so it shows at once; the event
-then changes nothing. A removal only takes away a reaction made before it, and a later add
-moves the reaction's time forward, so a remove-and-add comes out right in either order.
+Reactions are made the same way, from a small picker or by clicking a reaction a message already
+has (which adds yours, or takes it off). On your own message a click on a reaction only takes yours
+off: a +1 on what others agreed with would be you agreeing with yourself, by a slip; the quick
+reactions still add one. Pointing at a reaction, or focusing it, names who left it, each as
+Adobe's, a customer's or a bot, from their accounts in D1 on every platform (the thread view's
+`who`); one the inbox has no account of yet is counted, not named. The Worker records a reaction in
+D1 as soon as the platform accepts it, exactly as the platform's event will, so it shows at once;
+the event then changes nothing. A removal only takes away a reaction made before it, and a later
+add moves the reaction's time forward, so a remove-and-add comes out right in either order.
 
 ### Resolved
 

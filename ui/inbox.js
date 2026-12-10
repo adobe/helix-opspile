@@ -762,7 +762,10 @@ function hideCardSoon() {
   card.hideTimer = setTimeout(hideCard, 160);
 }
 /** After a re-render: a card whose name or avatar is gone goes too. */
-function cardGone() { if (card.target && (!card.target.isConnected || card.target.closest?.('.leaving'))) hideCard(); }
+function cardGone() {
+  if (card.target && (!card.target.isConnected || card.target.closest?.('.leaving'))) hideCard();
+  reactionTipGone();
+}
 
 /** What a card shows on: a person's name or picture, a customer's icon or name. */
 const CARD_ON = '[data-p], [data-org]';
@@ -4387,6 +4390,109 @@ function authorBadge(domain, key) {
   const org = orgOfDomain(domain, key);
   return org ? withOrg(favImg(domain, { cls: 'badge-ico' }), org) : favImg(domain, { cls: 'badge-ico', title: domain });
 }
+// ---------------------------------------------------------------- who reacted
+// A reaction's chip names who left it, as Slack's and Teams' do: a tooltip on pointing at it or
+// focusing it, the people oldest first, each said to be Adobe's, a customer's or a bot. Those
+// without an account the inbox knows yet are counted, not named.
+const reactorSide = (w) => (w.bot ? 'bot' : (w.staff ? 'adobe' : 'customer'));
+const SIDE_LABEL = { adobe: 'Adobe', customer: 'Customer', bot: 'Bot' };
+/** Who left reaction `r`, as words: "You, Priya Nair and 2 more". */
+function reactorNames(r) {
+  const who = r.who || (r.names || []).map((name) => ({ name }));
+  const names = who.map((w) => (w.me ? 'You' : w.name));
+  const more = Math.max(0, (r.count || 0) - names.length);
+  if (more) names.push(`${more} ${names.length ? 'more' : (more === 1 ? 'person' : 'people')}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
+}
+/** The chip's accessible name: the emoji, who left it and what a click does (`how`). */
+function reactionLabel(r, how) {
+  return `${emoji(r.emoji)} ${r.count}: ${reactorNames(r)}${how ? `. ${how}` : ''}`;
+}
+/** The tooltip of reaction `r` (of a message of `source`), as HTML: who left it, and `how`. */
+function reactionTip(r, source, how) {
+  const who = r.who || (r.names || []).map((name) => ({ name }));
+  const bare = emojiBare(r.emoji);
+  const said = /^\p{Extended_Pictographic}/u.test(bare) ? '' : ` <span class="nm">:${esc(bare)}:</span>`;
+  const rows = who.map((w) => {
+    const side = reactorSide(w);
+    return `<li><span class="who">${esc(w.me ? 'You' : w.name)}</span><span class="side ${side}">${SIDE_LABEL[side]}</span></li>`;
+  }).join('');
+  const more = Math.max(0, (r.count || 0) - who.length);
+  const rest = more ? `<p class="more">${who.length ? `and ${more} more` : `${more} ${more === 1 ? 'person' : 'people'}`}</p>` : '';
+  return `<div class="em">${emojiChip(r.emoji, source)}${said}</div>${rows ? `<ul>${rows}</ul>` : ''}${rest}${how ? `<p class="how">${esc(how)}</p>` : ''}`;
+}
+
+const rxTip = { el: null, target: null, timer: null };
+function rxTipEl() {
+  if (rxTip.el) return rxTip.el;
+  const el = document.createElement('div');
+  el.id = 'rxtip';
+  el.className = 'rxtip s2-float';
+  el.setAttribute('role', 'tooltip');
+  el.hidden = true;
+  document.body.append(el);
+  rxTip.el = el;
+  return el;
+}
+/** Shows who left the reaction of `chip`, above it, or below where there is no room. */
+function showReactionTip(chip) {
+  clearTimeout(rxTip.timer);
+  if (!chip.isConnected || !chip.dataset.tip) return;
+  const el = rxTipEl();
+  setHtml(el, chip.dataset.tip);
+  rxTip.target = chip;
+  const r = chip.getBoundingClientRect();
+  measureFloat(el, ({ w, h }) => {
+    let top = r.top - h - 6;
+    const up = top >= 8;
+    if (!up) top = Math.min(r.bottom + 6, window.innerHeight - h - 8);
+    el.classList.toggle('s2-up', up);
+    el.style.top = `${top}px`;
+    el.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8))}px`;
+  });
+}
+function hideReactionTip() {
+  clearTimeout(rxTip.timer);
+  if (rxTip.el) rxTip.el.hidden = true;
+  rxTip.target = null;
+}
+/** After a re-render: the tooltip of a chip that is gone goes too. */
+function reactionTipGone() { if (rxTip.target && !rxTip.target.isConnected) hideReactionTip(); }
+const RX_CHIP = '.rx button[data-tip]';
+function wireReactionTips() {
+  const hovering = (e) => e.pointerType === 'mouse' || e.pointerType === 'pen';
+  document.addEventListener('pointerover', (e) => {
+    if (!hovering(e)) return;
+    const chip = e.target.closest?.(RX_CHIP);
+    if (!chip || chip === rxTip.target) return;
+    clearTimeout(rxTip.timer);
+    // Quick from one chip to the next, a short rest before the first.
+    rxTip.timer = setTimeout(() => showReactionTip(chip), rxTip.target ? 0 : 250);
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (!hovering(e)) return;
+    const chip = e.target.closest?.(RX_CHIP);
+    if (!chip || (e.relatedTarget && chip.contains(e.relatedTarget))) return;
+    clearTimeout(rxTip.timer);
+    if (rxTip.target === chip) hideReactionTip();
+  });
+  document.addEventListener('focusin', (e) => {
+    const chip = e.target.closest?.(RX_CHIP);
+    if (chip && chip.matches(':focus-visible')) showReactionTip(chip);
+  });
+  document.addEventListener('focusout', (e) => { if (rxTip.target && e.target === rxTip.target) hideReactionTip(); });
+  // A tap on a chip that does nothing on a click (your own message's) shows who left it.
+  document.addEventListener('click', (e) => {
+    const chip = e.target.closest?.(RX_CHIP);
+    if (chip?.getAttribute('aria-disabled') === 'true') {
+      if (rxTip.target !== chip) showReactionTip(chip);
+    } else if (rxTip.target) hideReactionTip();
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && rxTip.target) hideReactionTip(); });
+  document.addEventListener('scroll', hideReactionTip, true);
+  window.addEventListener('resize', hideReactionTip);
+}
+
 // A message's ⋮ (its menu): three dots, drawn, so every system shows the same.
 const KEBAB = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="8" cy="3" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="13" r="1.5"/></svg>';
 function message(m, prev, fresh, followed = false, dated = false) {
@@ -4402,15 +4508,20 @@ function message(m, prev, fresh, followed = false, dated = false) {
   const key = authorCardKey(m);
   const who = `<b data-p="${esc(key)}" role="button" tabindex="0">${esc(a.name || 'unknown')}</b>${a.kind === 'bot' && !m.unnamed ? ' bot' : ''} ${timeTag(m.at, dated)}`;
   const face = `<span class="face">${avatar(a.name || '?', m.avatar, '', { key })}${!adobe && a.org ? authorBadge(a.org, m.thread) : ''}</span>`;
-  // Reactions, on the bubble's bottom edge: who reacted on hover; a click adds yours, or takes
-  // it off again.
+  // Reactions, on the bubble's bottom edge: who reacted shows on pointing at one or focusing it
+  // (wireReactionTips); a click adds yours, or takes it off again. On your own message a click
+  // only takes yours off: a +1 on what others agreed with would be you agreeing with yourself,
+  // by a slip. The quick reactions still add one, on purpose.
   const can = canReact(m);
   const rx = (m.reactions || []).map((r) => {
-    const tip = esc(`${r.names.join(', ') || r.emoji}${can ? (r.mine ? '. Click to remove yours' : '. Click to add yours') : ''}`);
+    const toggles = can && (r.mine || !m.mine);
+    let how = '';
+    if (toggles) how = r.mine ? 'Click to remove yours' : 'Click to add yours';
     // The count once more than one has left it: a single one is just the emoji.
     const chip = `${emojiChip(r.emoji, m.source)}${r.count > 1 ? ` ${r.count}` : ''}`;
-    return can ? `<button class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" aria-pressed="${Boolean(r.mine)}" title="${tip}">${chip}</button>`
-      : `<span title="${tip}">${chip}</span>`;
+    const attrs = `class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" data-tip="${esc(reactionTip(r, m.source, how))}" aria-label="${esc(reactionLabel(r, how))}"`;
+    return toggles ? `<button ${attrs} aria-pressed="${Boolean(r.mine)}">${chip}</button>`
+      : `<button ${attrs} aria-disabled="true">${chip}</button>`;
   }).join('');
   const editing = state.editing?.id === id;
   // Your own messages: ✎ edits them in place, as they were sent (as you, or as the app).
@@ -11149,17 +11260,21 @@ async function write(path, body, how) {
  */
 function withReaction(reactions, name, remove, who) {
   const glyph = emoji(name);
-  const list = (reactions || []).map((r) => ({ ...r, names: [...(r.names || [])] }));
+  const list = (reactions || []).map((r) => ({ ...r, names: [...(r.names || [])], who: [...(r.who || [])] }));
   const same = list.filter((r) => emoji(r.emoji) === glyph);
   const r = same.find((x) => x.mine) || same[0];
   if (remove) {
     if (!r?.mine) return list;
-    Object.assign(r, { count: r.count - 1, mine: false, names: r.names.filter((n) => n !== who) });
+    Object.assign(r, {
+      count: r.count - 1, mine: false, names: r.names.filter((n) => n !== who), who: r.who.filter((w) => !w.me),
+    });
     return r.count > 0 ? list : list.filter((x) => x !== r);
   }
   if (r?.mine) return list;
-  if (r) Object.assign(r, { count: r.count + 1, mine: true, names: [...r.names, who].filter(Boolean) });
-  else list.push({ emoji: name, count: 1, names: who ? [who] : [], mine: true });
+  // Only Adobe's people react from here.
+  const you = who ? [{ name: who, staff: true, me: true }] : [];
+  if (r) Object.assign(r, { count: r.count + 1, mine: true, names: [...r.names, who].filter(Boolean), who: [...r.who, ...you] });
+  else list.push({ emoji: name, count: 1, names: who ? [who] : [], who: you, mine: true });
   return list;
 }
 
@@ -14184,7 +14299,7 @@ async function start() {
     if (undoSent) { undoOffered(undoSent.dataset.undoSend); return; }
     const msg = e.target.closest('.msg');
     const pick = e.target.closest('[data-pick]');
-    const chip = e.target.closest('.rx button');
+    const chip = e.target.closest('.rx button:not([aria-disabled="true"])');
     if (msg && e.target.closest('[data-edit]')) { startEdit(msg.dataset.id); return; }
     if (msg && e.target.closest('[data-edit-save]')) { saveEdit(); return; }
     if (msg && e.target.closest('[data-edit-cancel]')) { cancelEdit(); return; }
@@ -15286,6 +15401,7 @@ async function registerTools() {
 }
 
 wireCards();
+wireReactionTips();
 start();
 // Signed in again (app.js): what could not be loaded is, and live updates start again.
 window.addEventListener('opspile:signedin', () => {

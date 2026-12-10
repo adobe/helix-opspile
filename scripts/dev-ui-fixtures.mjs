@@ -2288,7 +2288,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     const noon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - n, 12);
     return Math.round((now - noon.getTime()) / MIN);
   };
-  seed({
+  const hashedNames = seed({
     ch: CHANNELS.aemUmbrella,
     messages: [
       ['ola', noonBefore(430), 'Could the image CDN keep the original file names in its URLs? Our analytics group by them.'],
@@ -2304,6 +2304,18 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       kind: 'question', next_actor: 'nobody', urgency: 0.4, resolved_p: 0.7, topics: ['publishing'],
     },
   });
+  {
+    // Two +1s on Dana's own message, a colleague's and the customer's: pointing at the chip
+    // names them, each with their side; a click on it adds no +1 of her own. Her 👀 on it comes
+    // off with a click.
+    const entry = threads.get(hashedNames);
+    const putBack = entry.messages.find((m) => m.body.startsWith('It was not'));
+    entry.reactionSeeds = [
+      { id: putBack.id, emoji: '+1', by: 'priya' },
+      { id: putBack.id, emoji: '+1', by: 'ola' },
+      { id: putBack.id, emoji: 'eyes', by: 'dana' },
+    ];
+  }
 
   // "Needs a hand" (GET /api/inbox?view=hand): conversations in what Dana follows that wait on
   // us, with different reasons: a followed product (Document Authoring), a followed customer
