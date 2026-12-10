@@ -13,8 +13,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
-  burstFacts, centred, cluster, decideHunch, dismissMember, GROUP_QUESTION, getHunch, HUNCH_P,
-  lease, listHunches, MEMBER_QUESTION, sweepHunches, workableThreads,
+  ALERT_QUESTION, burstFacts, centred, cluster, decideHunch, dismissMember, GROUP_QUESTION,
+  getHunch, HUNCH_P, lease, listHunches, MEMBER_QUESTION, sweepHunches, workableThreads,
 } from '../src/hunches.js';
 import { api } from '../src/api.js';
 import { forgetHubs } from '../src/threadlinks.js';
@@ -295,7 +295,7 @@ describe('what people see and decide', () => {
     assert.equal(other.can_see, false);
     assert.equal(other.title, undefined);
     assert.equal(other.org, undefined);
-    assert.equal(h.changes, undefined, 'the change feed is Adobe\'s people\'s only');
+    assert.equal(h.signals, undefined, 'the signals are Adobe\'s people\'s only');
     assert.equal(h.note, undefined, 'so is what people wrote of it');
     assert.equal(h.decided_by, undefined);
     // Nobody sees a hunch none of whose threads they may see.
@@ -337,5 +337,89 @@ describe('what people see and decide', () => {
     assert.equal((await call(outsider, 'POST', '/api/hunch', { id: h.id, status: 'dismissed', version: h.version })).status, 404);
     const decided = await call(ada, 'POST', '/api/hunch', { id: h.id, status: 'confirmed', version: h.version });
     assert.equal(decided.body.hunch.status, 'confirmed');
+  });
+});
+
+describe('alert hunches', () => {
+  const SIGNALS = new URL('../signals/migrations/', import.meta.url);
+  const ACME_ALERTS = 'slack:E1:CAA:9.1';
+  const OWN_ALERTS = 'slack:E1:CHE:9.2';
+
+  /** The world above, with Acme's alert channel and the team's own bursting, and an incident. */
+  function alerting(opts) {
+    const e = world(opts);
+    const sql = e.DB.sqlite;
+    sql.prepare('INSERT INTO orgs (slug, name, type, updated_at) VALUES (\'adobe\', \'Adobe\', \'internal\', ?)').run(ago(30));
+    for (const [key, org, title] of [[ACME_ALERTS, 'acme', 'Checkout fails'], [OWN_ALERTS, 'adobe', 'Admin API timeouts']]) {
+      const [, , channel, root] = key.split(':');
+      sql.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, channel_name,
+          title, path, root_at, last_at, any_at, messages, updated_at)
+        VALUES (?, 'slack', 'E1', ?, ?, ?, 'helix', 'alert', 'alerts', ?, ?, ?, NULL, ?, 9, ?)`)
+        .run(key, channel, root, org, title, `channels/${org}/helix/x/${root}/`, ago(20), ago(0.1), ago(0.1));
+    }
+    const S = d1({ migrations: SIGNALS });
+    const at = new Date(NOW.getTime() - 3600 * 1000).toISOString();
+    const source = (id, scope, kind, extra = {}) => S.sqlite.prepare(`INSERT INTO sources (id, scope,
+        kind, name, url, channel, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, scope, kind, id, extra.url || null, extra.channel || null, at, at);
+    source('s_acme', 'org:acme', 'channel', { channel: 'slack:E1:CAA' });
+    source('s_own', 'team:helix', 'channel', { channel: 'slack:E1:CHE' });
+    source('s_status', 'team:helix', 'statuspage', { url: 'https://status.example' });
+    const item = (src, ref, grp, when, kind, title) => S.sqlite.prepare(`INSERT INTO items (source, ref, grp, at,
+        kind, title, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(src, ref, grp, when, kind, title, when);
+    for (let i = 0; i < 5; i += 1) {
+      item('s_acme', `a${i}`, ACME_ALERTS, new Date(NOW.getTime() - (4 - i * 0.5) * 3600 * 1000).toISOString(), 'alert', 'Checkout fails');
+      item('s_own', `o${i}`, OWN_ALERTS, new Date(NOW.getTime() - (3.5 - i * 0.5) * 3600 * 1000).toISOString(), 'alert', 'Admin API timeouts');
+    }
+    item('s_status', 'inc1', 'inc1', new Date(NOW.getTime() - 3 * 3600 * 1000).toISOString(), 'incident', 'Elevated errors');
+    e.SIGNALS = S;
+    return e;
+  }
+
+  it('finds one from several scopes\' episodes, its feed\'s incident among its threads, asked with its own question', async () => {
+    const e = alerting();
+    const r = await sweepHunches(e, NOW);
+    assert.equal(r.alerts, 1);
+    const found = await listHunches(e, async () => true, { internal: true });
+    const h = found.find((x) => x.alerts);
+    assert.ok(h, 'an alert hunch');
+    assert.equal(h.orgs, 2, 'two scopes: the customer\'s and the team\'s');
+    assert.ok(e.asked.includes(ALERT_QUESTION));
+    const signal = h.threads.find((t) => t.signal);
+    assert.equal(signal.title, 'Elevated errors');
+    assert.deepEqual(h.threads.filter((t) => t.alert).map((t) => t.count).sort(), [5, 5]);
+    // Nobody tells a feed's item: it has no agent.
+    assert.ok(!e.told.some((x) => x.name.startsWith('signal:')));
+    // Found again the next run: nothing new.
+    assert.equal((await sweepHunches(e, new Date(NOW.getTime() + 2 * 3600 * 1000))).created, 0);
+  });
+
+  it('takes in a customer\'s incident that starts after it and reads like it, asked about alone', async () => {
+    const e = alerting();
+    await sweepHunches(e, NOW);
+    e.DB.sqlite.prepare('INSERT INTO orgs (slug, name, type, updated_at) VALUES (\'wayne\', \'Wayne\', \'customer\', ?)').run(ago(30));
+    e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        title, path, root_at, last_at, any_at, messages, updated_at, embedded)
+      VALUES ('slack:E1:CW:1.8', 'slack', 'E1', 'CW', '1.8', 'wayne', 'helix', 'channel', 'Checkout is down',
+        'channels/wayne/helix/slack-CW/1.8/', ?, ?, ?, 1, ?, 'h')`).run(ago(0.02), ago(0.02), ago(0.02), ago(0.02));
+    e.DB.sqlite.prepare(`INSERT INTO labels (thread, kind, urgency, labeled_through, model, labeled_at)
+      VALUES ('slack:E1:CW:1.8', 'incident', 2, ?, 'clef', ?)`).run(ago(0.02), ago(0.02));
+    e.vectors.set('slack:E1:CW:1.8', [1, 0.05, 0.02, 0, 0]);
+    const r = await sweepHunches(e, new Date(NOW.getTime() + 2 * 3600 * 1000));
+    assert.ok(r.added >= 1);
+    const h = (await listHunches(e, async () => true, { internal: true })).find((x) => x.alerts);
+    assert.ok(h.threads.find((t) => t.thread === 'slack:E1:CW:1.8').shown);
+    assert.ok(e.asked.includes(MEMBER_QUESTION));
+  });
+
+  it('shows a scope\'s signals only to who reads that scope', async () => {
+    const e = alerting();
+    await sweepHunches(e, NOW);
+    const { id } = e.DB.sqlite.prepare('SELECT id FROM hunches WHERE alerts = 1').get();
+    const theirs = await getHunch(e, id, async () => true, { internal: true, scopes: ['org:acme'] });
+    assert.equal(theirs.threads.find((t) => t.signal).can_see, false, 'the team\'s Statuspage is not Acme\'s');
+    assert.equal(theirs.threads.find((t) => t.signal).title, undefined);
+    const outside = await getHunch(e, id, async () => true);
+    assert.equal(outside.signals, undefined);
   });
 });

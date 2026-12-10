@@ -26,6 +26,10 @@
    once its run is dead (Timing). Without it, a slow run's lease would lapse under it, and a second
    run would find the group again before the first wrote its hunch.
 
+   The alert pass (`alertGroups`, from the signals' episodes) and the customers' incidents that
+   join an alert hunch (`joinAlerts`) take the same steps: a group read outside a transaction,
+   Settle on it, Grow by `grow`, Ask by Clef then `create`. An alert hunch is a hunch here.
+
    Left out: asking Clef about each thread that joins later (`askPending`, a conditional UPDATE of
    one thread's `p` WHERE p IS NULL, which nothing else writes), the change feed's read and the
    agents' telling (`told_at`, written after; a repeat is the agent's operation id, which pi
@@ -41,10 +45,10 @@
      src/hunches.js lease 4e7711f7
      src/hunches.js release c48578a9
      src/hunches.js matchOf e6ef3c23
-     src/hunches.js grow 811ed515
-     src/hunches.js create ab66b633
-     src/hunches.js settle 92b6c387
-     src/hunches.js sweepHunches 693ba895
+     src/hunches.js grow 89785dca
+     src/hunches.js create 986e0202
+     src/hunches.js settle 5e70c91d
+     src/hunches.js sweepHunches 782d81c8
      src/hunches.js decideHunch 9aaac093
 *)
 EXTENDS Naturals, FiniteSets
