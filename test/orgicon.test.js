@@ -90,7 +90,7 @@ describe('the customer\'s icon: its picture', () => {
     // As text (an agent's kb_write, the editor): refused, whoever writes it.
     assert.match(checkChanges([{ path: 'icon.png', content: 'x' }], { kind: 'org', staff: true }), /set with the knowledge base agent's customer_icon/);
     assert.match(checkChanges([{ path: 'icon.svg', content: '<svg/>' }], { kind: 'org', staff: true }), /end in \.md/);
-    assert.match(checkChanges([{ path: 'sites/www.md', bytes }], { kind: 'org' }), /its one picture is the customer's icon/);
+    assert.match(checkChanges([{ path: 'sites/www.md', bytes }], { kind: 'org' }), /its pictures are the customer's icon/);
     assert.equal(checkChanges([{ path: 'icon.png', delete: true }], { kind: 'org' }), null);
     assert.equal(checkIcon('icon.png', SVG), 'not the PNG picture it is named for');
     assert.equal(isEntry('icon.png'), false);

@@ -207,7 +207,7 @@ export function suggestionsOf({
     };
   };
   const tech = techs.map((t) => row('tech', t.tech, {
-    name: t.name, product: t.product, teams: teams.get(t.tech) || [],
+    name: t.name, product: t.product, icon: t.icon || null, teams: teams.get(t.tech) || [],
   }));
   const area = areaList.map((a) => row('area', a.id, { name: a.name, teams: areaTeams.get(a.id) || [] }));
   const org = orgs.map((s) => row('org', s, orgOf(names, s)));
@@ -356,7 +356,8 @@ async function followersIn(env, items, me, internal) {
  * replied in, `mine` those of their channels, `meaning` and `peers` shares (0 to 1), `recent` and
  * `before` every team's (none for customers), `score` the model's odds, `why` the signal it owes
  * most to (`replied`, `channels`, `similar`, `peers`, `team` or `trending`). A technology or an
- * area has the `teams` that follow it, a technology its `product`, a customer its `icon`.
+ * area has the `teams` that follow it, a technology its `product` and `icon` (its own, its
+ * product's or its vendor's, src/techicon.js), a customer its `icon`.
  */
 export async function suggestFollows(env, me, { q = '', now = Date.now() } = {}) {
   const query = cleanQuery(q);

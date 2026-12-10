@@ -16,7 +16,7 @@ import { memfs } from './memfs.js';
 import { checkDiagrams } from '../diagrams.js';
 import {
   addLogEntry, asSystemPrompt, checkConcept, checkLayout, dotInfo, ICON_FILES, isDiagram, isEntry,
-  isIcon, renderIndex, RESERVED, splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
+  isIcon, isProductIcon, renderIndex, RESERVED, splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
 } from './okf.js';
 import { checkIcon, orgIconBefore, syncOrgIcon } from '../orgicon.js';
 import { checkStackTech } from '../stacktech.js';
@@ -76,9 +76,9 @@ export const pathOwner = (path) => (path === SYSTEM_PROMPT || String(path).start
  * Checks a change set before anything is cloned; returns an error message or null. Only
  * `staff` writes (the admin team, in the knowledge-base editor) may touch `systemprompt.md`.
  * The agents' concepts (not `staff`) of a knowledge base of `kind` go where their type goes
- * (`checkLayout`); people file as they like. The one picture is a customer's icon (`ICON_FILES`,
- * kb-org only), its `bytes` the picture its name says (src/orgicon.js `checkIcon`); it is deleted
- * as any file.
+ * (`checkLayout`); people file as they like. The pictures are a customer's icon (`ICON_FILES`,
+ * kb-org only) and the products' icons beside the catalog (`PRODUCT_ICON`, kb-team only), their
+ * `bytes` the picture their names say (src/orgicon.js `checkIcon`); they are deleted as any file.
  */
 export function checkChanges(changes, { staff = false, kind = null } = {}) {
   if (!Array.isArray(changes) || !changes.length) {
@@ -96,8 +96,11 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
       return `${c.path} appears twice`;
     }
     seen.add(c.path);
-    if (isIcon(c.path)) {
-      const why = kind === 'org' || c.delete ? null : 'only a customer\'s knowledge base has an icon';
+    if (isIcon(c.path) || isProductIcon(c.path)) {
+      const own = isIcon(c.path) ? kind === 'org' : kind === 'team';
+      const whose = isIcon(c.path) ? 'only a customer\'s knowledge base has an icon'
+        : 'only a team\'s knowledge base has a catalog, and its products\' icons';
+      const why = own || c.delete ? null : whose;
       if (why || (!c.delete && checkIcon(c.path, c.bytes))) {
         return `${c.path}: ${why || checkIcon(c.path, c.bytes)}`;
       }
@@ -105,7 +108,7 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
       continue;
     }
     if (c.bytes !== undefined) {
-      return `${c.path}: a knowledge base's files are text; its one picture is the customer's icon (${Object.values(ICON_FILES).join(', ')})`;
+      return `${c.path}: a knowledge base's files are text; its pictures are the customer's icon (${Object.values(ICON_FILES).join(', ')}) and a team's products' icons (products/<id>.png beside products/<id>.md)`;
     }
     if (c.path === SYSTEM_PROMPT) {
       if (!staff) {
@@ -240,7 +243,7 @@ async function apply(fs, changes, { by, at, guard = false }) {
       // eslint-disable-next-line no-await-in-loop
       await fs.mkdirp(dirOf(abs));
       if (c.bytes instanceof Uint8Array) {
-        // The customer's icon (checkChanges): its bytes as they are, with nothing to stamp.
+        // An icon (checkChanges): its bytes as they are, with nothing to stamp.
         // eslint-disable-next-line no-await-in-loop
         await fs.promises.writeFile(abs, c.bytes);
         // eslint-disable-next-line no-continue
@@ -365,21 +368,26 @@ async function countEntries(env, artifact, fs) {
 
 /**
  * Compiles the catalog of a team's knowledge base from the work tree that was pushed
- * (src/catalog.js): its products/ files into tech_stack. A failure leaves the rows as they were,
- * and the cron compiles it again (its commit is not recorded).
+ * (src/catalog.js): its products/ files into tech_stack, and their icons. A failure leaves the
+ * rows as they were, and the cron compiles it again (its commit is not recorded).
  */
 export async function compileTree(env, artifact, fs, commit) {
   if (!env.DB) {
     return null;
   }
   try {
-    const paths = fs.files(DIR).filter((f) => !f.startsWith('.git/') && (inCatalog(f) || isArea(f)));
+    const tracked = fs.files(DIR).filter((f) => !f.startsWith('.git/'));
+    const paths = tracked.filter((f) => inCatalog(f) || isArea(f));
     const files = await Promise.all(paths.map(async (path) => ({
       path, text: await fs.promises.readFile(`${DIR}/${path}`, 'utf8'),
     })));
+    // The products' icons (src/techicon.js), by their blob hashes.
+    const icons = await Promise.all(tracked.filter(isProductIcon).map(async (path) => ({
+      path, hash: (await git.hashBlob({ object: await fs.promises.readFile(`${DIR}/${path}`) })).oid,
+    })));
     const team = artifact.replace(/^kb-team-/, '');
     return await storeCatalog(env, { team, repo: artifact, commit }, {
-      ...compileCatalog(files.filter((f) => inCatalog(f.path))),
+      ...compileCatalog(files.filter((f) => inCatalog(f.path)), icons),
       areas: compileAreas(files.filter((f) => isArea(f.path))),
     });
   } catch (e) {
@@ -508,7 +516,8 @@ export async function writeKnowledge(env, artifact, changes, {
               })));
           });
         }
-        if (kindOf(artifact) === 'team' && changes.some((c) => inCatalog(c.path) || isArea(c.path))) {
+        if (kindOf(artifact) === 'team'
+          && changes.some((c) => inCatalog(c.path) || isArea(c.path) || isProductIcon(c.path))) {
           // eslint-disable-next-line no-await-in-loop
           await compileTree(env, artifact, fs, result.commit);
         }

@@ -1550,8 +1550,11 @@ every thread is assigned again after a build, the page counts only those in the 
 no map that has a space, nothing is assigned, and the cron's topic map sweep builds one.
 
 **Catalog compile.** files → compiled → behind → compiled again (src/catalog.js, src/catalogsync.js).
-A team's `products/` is the source; its `tech_stack` rows (`path` set) and `tech_moves` are replaced
-together in one batch, with `knowledge_bases.catalog_commit` the watermark, written in the same batch.
+A team's `products/` is the source; its `tech_stack` rows (`path` set), `tech_moves` and its
+products' icons (`tech_icons`, the pictures beside its concepts, by blob hash; src/techicon.js) are
+replaced together in one batch, with `knowledge_bases.catalog_commit` the watermark, written in the
+same batch. An icon has no state of its own: it is compiled from the same tree as the rest, so a
+write of it, a revert or a push from outside lands as any change of the catalog does.
 A write compiles from what it pushed; a compile that fails (a catalog file the cron could not read
 counts: it is no file deleted) leaves the rows and the watermark as they were, so the cron, which compiles every team whose head is not the watermark, takes it again. A move
 (`moved_from`) rewrites what D1 keeps under the old id only when it is new against the team's moves

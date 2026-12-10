@@ -674,5 +674,8 @@ export function route(pathname) {
   if (p[0] === 'api' && p[1] === 'org-icon' && p[2]) {
     return '/api/org-icon/:org/:hash';
   }
+  if (p[0] === 'api' && p[1] === 'tech-icon' && p[2]) {
+    return '/api/tech-icon/:team/:hash';
+  }
   return String(pathname || '');
 }

@@ -20,7 +20,8 @@
  *
  * `mount(box, { load, intro })` draws it into `box`: `load(q)` answers what the endpoint does
  * (`q` empty for the suggestions). `kind` is `tech` (a product), `area` (a topic) or `org` (a
- * customer), as PUT /api/follows takes them.
+ * customer), as PUT /api/follows takes them. A product's `icon` is its catalog's
+ * (`/api/tech-icon/…`, src/techicon.js), a customer's a domain or an image's address.
  *
  * Seen: the suggestions a mount has shown are kept in localStorage (SEEN_KEY), so that the
  * Following filter's mark (`unseen`) says only when there is something new to look at.
@@ -99,7 +100,11 @@ globalThis.FollowSuggest = (() => {
   function cardHtml(kind, x) {
     const what = why(kind, x);
     const product = kind === 'tech' && x.product && x.product !== x.name ? `<span class="fs-of">${esc(x.product)}</span>` : '';
-    const icon = kind === 'org' ? face(x.name, x.icon ? iconSrc(x.icon) : '', 'sq big') : face(x.name, '', `sq big k-${kind}`);
+    // A product's icon is its catalog's (src/techicon.js), an address of the inbox's own.
+    const own = kind === 'tech' && /^\/api\/tech-icon\//.test(x.icon || '') ? x.icon : '';
+    let icon = face(x.name, '', `sq big k-${kind}`);
+    if (kind === 'org') icon = face(x.name, x.icon ? iconSrc(x.icon) : '', 'sq big');
+    else if (own) icon = face(x.name, own, `sq big logo k-${kind}`);
     const reason = what ? `<span class="fs-why" data-why="${esc(WHY_ICON[x.why] || 'trend')}">${esc(what)}</span>` : '';
     const facts = [customers(x), followers(x)].filter(Boolean).join('');
     return `<li class="fs-card">${icon}<span class="fs-name"><span class="fs-nm">${esc(x.name)}</span>${product}</span>${button(kind, x)}${reason || facts ? `<span class="fs-facts">${reason}${facts}</span>` : ''}</li>`;

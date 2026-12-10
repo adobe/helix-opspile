@@ -788,6 +788,8 @@ dialog.followsheet .fs-body { overflow: auto; }
 .av.fs-av { position: relative; display: inline-grid; flex: none; place-items: center; overflow: hidden;
   width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
 .av.fs-av img { position: absolute; inset: 0px; width: 100%; height: 100%; object-fit: cover; }
+/* A product's icon is a logo (src/techicon.js): whole, with room around it, never cut. */
+.av.fs-av.logo img { box-sizing: border-box; padding: var(--spectrum-spacing-75); object-fit: contain; }
 .av.fs-av.big { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); }
 .spectrum dialog.followsheet { color: var(--ink); background: var(--spectrum-background-layer-2-color); border: 0; border-radius: var(--spectrum-corner-radius-extra-large-default); box-shadow: var(--s2-elevated); }
 .spectrum dialog.followsheet::backdrop { background: var(--spectrum-overlay-color); }

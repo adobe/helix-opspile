@@ -111,6 +111,7 @@ import { teamVendors } from './vendors.js';
 import { orgDirectory, orgProfile } from './orgprofile.js';
 import { confirmedPairs, orgPartnerLinks } from './orgpartners.js';
 import { orgIconResponse } from './orgicon.js';
+import { techIconResponse } from './techiconfile.js';
 import { notifyRoom } from './notify.js';
 import {
   aboutThreads, dismissAbout, dismissLink, entryLinks, linkedOrgsOf,
@@ -1940,6 +1941,12 @@ async function route(request, env, url, {
   const icon = /^\/api\/org-icon\/([a-z0-9-]{1,63})\/([0-9a-f]{40})$/.exec(url.pathname);
   if (icon && request.method === 'GET') {
     return orgIconResponse(env, icon[1], icon[2], { request, waitUntil });
+  }
+  // A product's icon, beside its file of a team's catalog (src/techiconfile.js): for anyone
+  // signed in to the inbox, as every page may show the product.
+  const techIcon = /^\/api\/tech-icon\/([a-z0-9-]{1,63})\/([0-9a-f]{40})$/.exec(url.pathname);
+  if (techIcon && request.method === 'GET') {
+    return techIconResponse(env, techIcon[1], techIcon[2], { request, waitUntil });
   }
   // What the customer portal keeps and the inbox shows: a picture someone uploaded there, a
   // customer's logo (src/portalsource.js). For anyone signed in to the inbox.
