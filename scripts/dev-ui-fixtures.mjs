@@ -2010,7 +2010,8 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   });
 
   // No mention, but Dana asked: the two replies since she read it are hers to read, and the red
-  // badge counts them, as Slack's does (src/threads.js unreadInYours).
+  // badge counts them, as Slack's does (src/threads.js unreadInYours), and Mentions (the @ of the
+  // personal view) keeps the thread, as it keeps every thread the badge counts.
   seed({
     ch: CHANNELS.aemUmbrella,
     messages: [
