@@ -116,6 +116,11 @@ describe('the change feed', () => {
     assert.ok(readQuery('').error);
     // Its own SETTINGS would lift the feed's limits.
     assert.ok(readQuery('SELECT * FROM changes SETTINGS max_result_rows = 0').error);
+    assert.ok(readQuery('SELECT * FROM changes settings\n  max_execution_time=600').error);
+    // The word is no clause: in a literal, a quoted name, or a name of its own.
+    assert.ok(readQuery("SELECT * FROM changes WHERE title ILIKE '%settings%'").sql);
+    assert.ok(readQuery('SELECT title AS `settings = 1` FROM changes').sql);
+    assert.ok(readQuery('SELECT count() AS settings FROM changes').sql);
   });
 
   it('runs the agent\'s SQL over one table of every backend, as the read-only user, with limits', async () => {

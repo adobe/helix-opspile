@@ -328,8 +328,10 @@ export function readQuery(sql) {
   if (!/^(?:select|with)\b/i.test(bare)) {
     return { error: 'Only a SELECT (or WITH … SELECT) over `changes`.' };
   }
-  // A query's own SETTINGS would lift the feed's limits (time, rows) for it.
-  if (/\bsettings\b/i.test(bare)) {
+  // A query's own SETTINGS clause (`SETTINGS name = value`) would lift the feed's limits (time,
+  // rows) for it: the clause, outside string literals and quoted names, not the word.
+  const names = bare.replace(/"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
+  if (/\bsettings\s+[a-z_][a-z0-9_]*\s*=/i.test(names)) {
     return { error: 'No SETTINGS: the feed\'s limits hold for every query.' };
   }
   if (/\b(?:into\s+outfile|system|insert|alter|drop|create|truncate|rename|optimize|kill|grant|revoke|attach|detach)\b/i.test(bare)
