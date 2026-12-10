@@ -123,7 +123,7 @@ import { individualOf } from '../individual.js';
  * Workspace, with the programs of the team's image from the `IMAGES` bucket
  * (src/agent/image.js), its processes in Dynamic Workers. Its requests go through the gateway's
  * `forward` (src/agent/secrets.js), which adds the team's and the customer's secrets where a
- * request names them.
+ * request names them, and the thread's address as its Referer then.
  */
 
 const TARGET_TTL_MS = 5 * 60 * 1000;
@@ -629,7 +629,11 @@ export class ThreadAgent extends Agent {
     };
   }
 
-  /** The answer to a request of the kernel's programs: the gateway's (src/agent/secrets.js). */
+  /**
+   * The answer to a request of the kernel's programs: the gateway's (src/agent/secrets.js),
+   * which knows the agent by this object's name, never by what the shell sends: its team's
+   * and customer's secrets, and its thread, named in the Referer of a request with a secret.
+   */
   kernelFetch(request) {
     return forward(this.env, { agent: this.name }, request);
   }

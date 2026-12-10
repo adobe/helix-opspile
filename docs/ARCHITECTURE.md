@@ -3948,7 +3948,9 @@ it was opened for. The editor's check, a knowledge-base agent (its chat and its 
 work for no thread) and the global servers send none, so a request of opspile's without a
 `Referer` is for no thread. It is always on, with no switch per server: a server that reads no
 `Referer` is not changed by one, and the address tells a server less than what an agent asks
-it. A token opspile signs could later prove the thread to servers that want more.
+it. A token opspile signs could later prove the thread to servers that want more. The
+requests of the agent's computer that carry a secret of its team or customer name the thread
+the same way, by the same key ("Computer secrets" in [Agent tools](#agent-tools)).
 
 **Memory (experiment).** Can an agent remember better by searching the raw log of what it did
 than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of
@@ -4640,6 +4642,21 @@ and nothing is sent. The gateway reads the secrets from D1 on each such request,
 team and customer as they are now, so a deleted secret or a moved thread counts at once. What it
 does not stop: a host on the list that publishes what it receives (the agent could post the key
 into a ticket of the API it is for), and a value the host sends back encoded otherwise.
+
+A request the gateway puts a secret into also names the agent's thread, in its `Referer`: the
+thread's address in the inbox (`threadReferer`, as the agent's MCP servers are told it; see "The
+calling thread" in [Thread agents](#thread-agents)), of the inbox entry the agent's name is in
+now, read with its team and customer, so a thread moved into another group names the group, as
+its MCP calls do. So a host the secret is for can keep each thread to its own data, and the
+secret tells it the request is opspile's. The gateway sets it over a `Referer` the shell set,
+which could name another thread; a knowledge-base agent (its chat, its dreams), which works for
+no thread, sends none, and drops the shell's. It fails closed as the MCP clients do: without
+`PUBLIC_ORIGIN`, or for an entry whose key cannot be sent, the request is refused with a 403
+that says so, and nothing is sent. A request without a secret is sent as it is, with the
+`Referer` the shell set or none, so the address goes only to the hosts a team gave a secret for.
+An API key restricted to a site's own `Referer` (some browser keys are) does not work as a
+secret then. The dev computer's agents (`dev:<thread>`, scripts/dev-computer/worker.mjs) are no
+inbox entry's and send none.
 
 **Commands a person runs.** With the computer comes `request_bash` (`src/agent/bashrequest.js`;
 the record is `bash_requests`, migration 0062, `src/bashrequests.js`): the agent asks a person on

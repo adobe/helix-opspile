@@ -22,6 +22,7 @@ import {
   agentScope, forward, hostAllowed, nameProblem, parseHosts, placeholder, scrubber, secretsFor,
 } from '../src/agent/secrets.js';
 import { agentToolsExtension } from '../src/agent/tools.js';
+import { threadReferer } from '../src/agent/referer.js';
 import { kbAdmin } from '../src/kbadmin.js';
 import { devEnv, devSecrets } from '../scripts/dev-computer/secrets.mjs';
 import { d1 } from './d1.js';
@@ -45,21 +46,33 @@ const outsider = { ...BO, teams: [{ slug: 'edge', role: 'manager' }] };
 const SLACK = 'slack:E1:C1:1792584000.000100';
 const KEY = 'made-up-key-0123456789';
 const ORG_KEY = 'made-up-org-key-9876';
+const ORIGIN = 'https://opspile.example';
+
+/** Adds a thread of the helix team's acme channel, `logical` the group it was moved into. */
+function addThread(DB, key, ts, logical = null) {
+  DB.sqlite.prepare(`INSERT INTO threads (thread, logical_thread, source, tenant, channel_id,
+      root_id, org, team, kind, channel_name, path, any_at, updated_at)
+    VALUES (?, ?, 'slack', 'E1', 'C1', ?, 'acme', 'helix', 'channel', 'aem-acme',
+      'channels/x/', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z')`).run(key, logical, ts);
+}
 
 function env() {
   const DB = d1({
     people: [{ ...ADA, teams: ['admin'] }, { ...BO, teams: ['helix'] }, { ...CY, teams: ['helix'] }],
     teams: [{ slug: 'admin', name: 'Admin' }, { slug: 'helix', name: 'Helix' }, { slug: 'edge', name: 'Edge' }],
   });
-  DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
-      kind, channel_name, path, any_at, updated_at)
-    VALUES (?, 'slack', 'E1', 'C1', '1792584000.000100', 'acme', 'helix', 'channel', 'aem-acme',
-      'channels/x/', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z')`).run(SLACK);
+  addThread(DB, SLACK, '1792584000.000100');
   DB.sqlite.exec(`INSERT INTO knowledge_bases (repo, kind, slug, remote, created_at) VALUES
     ('kb-team-helix', 'team', 'helix', 'x', '2026-10-20T09:00:00Z'),
     ('kb-team-edge', 'team', 'edge', 'x', '2026-10-20T09:00:00Z'),
     ('kb-org-acme', 'org', 'acme', 'x', '2026-10-20T09:00:00Z')`);
-  return { DB, TOKEN_KEY: Buffer.alloc(32, 7).toString('base64url'), LOADER: {} };
+  return {
+    DB,
+    TOKEN_KEY: Buffer.alloc(32, 7).toString('base64url'),
+    LOADER: {},
+    // A request with a secret names its thread by its address here (src/agent/referer.js).
+    PUBLIC_ORIGIN: ORIGIN,
+  };
 }
 
 async function call(e, me, method, path, body) {
@@ -176,8 +189,8 @@ describe('agent secrets', () => {
 
   it('of the team win over the customer\'s, for its agents', async () => {
     const e = await withSecrets();
-    assert.deepEqual(await agentScope(e, SLACK), { team: 'helix', org: 'acme' });
-    assert.deepEqual(await agentScope(e, 'kb:helix:acme'), { team: 'helix', org: 'acme' });
+    assert.deepEqual(await agentScope(e, SLACK), { team: 'helix', org: 'acme', thread: SLACK });
+    assert.deepEqual(await agentScope(e, 'kb:helix:acme'), { team: 'helix', org: 'acme', thread: null });
     const list = await secretsFor(e, { team: 'helix', org: 'acme' });
     assert.deepEqual(list.map((s) => [s.name, s.scope, s.hosts]), [
       ['ACME_API_KEY', 'team', ['api.acme.example']],
@@ -321,6 +334,8 @@ describe('the secret gateway', () => {
     const res = await ask('https://github.com/acme/repo.git/info/refs');
     const sent = atob(net.sent[0].request.headers.get('authorization').slice(6));
     assert.equal(sent, 'x-access-token:made-up-run-token');
+    // Its agents are no inbox entry's: they name no thread.
+    assert.equal(net.sent[0].request.headers.get('referer'), null);
     assert.equal(await res.text(), `you sent x-access-token:${placeholder('GITHUB_TOKEN')}`);
     assert.equal((await ask('https://api.acme.example/')).status, 403);
     assert.equal(net.sent.length, 1);
@@ -330,6 +345,99 @@ describe('the secret gateway', () => {
       headers: { authorization: header },
     }), { fetch: net.fetch, secrets: devSecrets({}) }));
     assert.equal(refused.status, 403);
+  });
+});
+
+describe('the thread a request with a secret names', () => {
+  const at = (key) => threadReferer({ PUBLIC_ORIGIN: ORIGIN }, key);
+  const FORGED = `${ORIGIN}/inbox/@me/slack/-/E1:C9:1792584000.000900`;
+  /** A request of the shell for the ticket API with the team's key, and `headers`. */
+  const ticket = (headers = {}) => new Request('https://api.acme.example/v1/tickets', {
+    headers: { 'x-api-key': placeholder('ACME_API_KEY'), ...headers },
+  });
+
+  it('is the thread\'s address in the inbox, over a Referer the shell set', async () => {
+    const e = await withSecrets();
+    const net = network();
+    assert.equal(at(SLACK), `${ORIGIN}/inbox/@me/slack/-/E1:C1:1792584000.000100`);
+    for (const name of ['Referer', 'referer', 'REFERER']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await quietly(() => forward(e, { agent: SLACK }, ticket({ [name]: FORGED }), {
+        fetch: net.fetch,
+      }));
+      assert.equal(res.status, 200);
+    }
+    // One without a Referer of its own gets it too.
+    await quietly(() => forward(e, { agent: SLACK }, ticket(), { fetch: net.fetch }));
+    assert.equal(net.sent.length, 4);
+    for (const { request } of net.sent) {
+      assert.equal(request.headers.get('x-api-key'), KEY);
+      assert.equal(request.headers.get('referer'), at(SLACK));
+    }
+  });
+
+  it('is the thread\'s group once it moved into one, as its MCP servers are told', async () => {
+    const e = await withSecrets();
+    const moved = 'slack:E1:C1:1792584000.000200';
+    addThread(e.DB, moved, '1792584000.000200', SLACK);
+    const net = network();
+    await quietly(() => forward(e, { agent: moved }, ticket(), { fetch: net.fetch }));
+    assert.equal(net.sent[0].request.headers.get('referer'), at(SLACK));
+  });
+
+  it('leaves a request without a secret as it is, with its own Referer or none', async () => {
+    const e = await withSecrets();
+    const net = network();
+    const own = new Request('https://api.acme.example/v1/status', { headers: { referer: FORGED } });
+    assert.equal((await forward(e, { agent: SLACK }, own, { fetch: net.fetch })).status, 200);
+    const bare = new Request('https://api.acme.example/v1/status');
+    assert.equal((await forward(e, { agent: SLACK }, bare, { fetch: net.fetch })).status, 200);
+    assert.equal(net.sent[0].request, own);
+    assert.equal(net.sent[0].request.headers.get('referer'), FORGED);
+    assert.equal(net.sent[1].request, bare);
+    assert.equal(net.sent[1].request.headers.get('referer'), null);
+    // Without PUBLIC_ORIGIN too: it names no thread.
+    delete e.PUBLIC_ORIGIN;
+    assert.equal((await forward(e, { agent: SLACK }, own, { fetch: net.fetch })).status, 200);
+    assert.equal(net.sent.length, 3);
+  });
+
+  it('is none for an agent of no thread, not even the shell\'s', async () => {
+    const e = await withSecrets();
+    // Without PUBLIC_ORIGIN: a knowledge-base agent (its chat, its dreams) does not need it.
+    delete e.PUBLIC_ORIGIN;
+    const net = network();
+    for (const agent of ['kb:helix:acme', 'kb::acme']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await quietly(() => forward(e, { agent }, ticket({ referer: FORGED }), {
+        fetch: net.fetch,
+      }));
+      assert.equal(res.status, 200, agent);
+    }
+    const sent = net.sent.map(({ request: r }) => [r.headers.get('x-api-key'), r.headers.get('referer')]);
+    assert.deepEqual(sent, [[KEY, null], [ORG_KEY, null]]);
+  });
+
+  it('refuses a request with a secret where the thread cannot be named, and sends nothing', async () => {
+    const e = await withSecrets();
+    const net = network();
+    const ask = (agent) => quietly(() => forward(e, { agent }, ticket(), { fetch: net.fetch }));
+    const unset = { ...e };
+    delete unset.PUBLIC_ORIGIN;
+    let res = await quietly(() => forward(unset, { agent: SLACK }, ticket(), { fetch: net.fetch }));
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get('x-opspile-secrets'), 'refused');
+    assert.match(await res.text(), /nothing was sent to api\.acme\.example: a request with a secret names its thread \(Referer\), and PUBLIC_ORIGIN is not set/);
+    const bare = { ...e, PUBLIC_ORIGIN: 'opspile.example' };
+    res = await quietly(() => forward(bare, { agent: SLACK }, ticket(), { fetch: net.fetch }));
+    assert.equal(res.status, 403);
+    // An entry whose key is not one a thread has (src/agent/referer.js, `threadKeyOk`).
+    const odd = 'slack:E1:1792584000.000300';
+    addThread(e.DB, odd, '1792584000.000300');
+    res = await ask(odd);
+    assert.equal(res.status, 403);
+    assert.match(await res.text(), /and this thread's key cannot be sent/);
+    assert.equal(net.sent.length, 0);
   });
 });
 
