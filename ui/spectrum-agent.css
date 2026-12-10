@@ -66,7 +66,7 @@
 :where(.agent) .foot input { flex: 1; }
 :where(.agent) .log { padding: var(--spectrum-spacing-75) var(--spectrum-spacing-200) var(--spectrum-spacing-200); }
 :where(.agent) .log .c { padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) 0; border-bottom: var(--spectrum-border-width-100) solid var(--line); }
-:where(.agent) .log .c .h { font: var(--spectrum-font-size-75) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
+:where(.agent) .log .c .h { font-size: var(--spectrum-font-size-75); color: var(--faint); }
 :where(.agent) .log .c .m { margin-top: var(--spectrum-spacing-50); }
 dialog.ask { max-width: min(calc(var(--spectrum-spacing-100) * 65), 92vw); background: var(--card); color: var(--ink); border: var(--spectrum-border-width-100) solid var(--line);
   border-radius: var(--spectrum-corner-radius-700); padding: var(--spectrum-spacing-300) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); }
@@ -547,14 +547,15 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 }
 .spectrum .agent #editor .kbicon { border-radius: var(--spectrum-corner-radius-75); }
 
-/* The history: a list of commits, divided, the hash and who in the code font's detail. */
+/* The history: a list of commits, divided; when and who in a subdued detail, only the hash in
+   the code font. */
 .spectrum .agent #editor .log { padding: 0 var(--spectrum-spacing-300) var(--spectrum-spacing-300); }
 .spectrum .agent #editor .log .c { padding: var(--spectrum-spacing-200) 0; border-bottom-color: var(--spectrum-gray-200); }
 .spectrum .agent #editor .log .c .h {
-  font-family: var(--s2-code);
-  font-size: var(--spectrum-code-size-xs);
+  font-size: var(--spectrum-font-size-75);
   color: var(--spectrum-neutral-subdued-content-color-default);
 }
+.spectrum .agent #editor .log .c .h .mono { font-size: var(--spectrum-code-size-xs); }
 .spectrum .agent #editor .log .c .m { margin-top: var(--spectrum-spacing-50); }
 
 /* ---- the agents' views: thread agents, tools and MCP servers, extraction rules ------------

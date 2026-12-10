@@ -2637,8 +2637,8 @@ async function showHistory({ force = false, nav = 'push' } = {}) {
   $('editor').innerHTML = '<div class="empty">Loading…</div>';
   const { ok, body } = await call(`/api/kb/log?repo=${encodeURIComponent(state.repo)}`);
   if (!ok) { $('editor').innerHTML = `<div class="empty">${esc(body.error || 'Could not read the history.')}</div>`; return true; }
-  $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="path">History of ${esc(base()?.name || 'the knowledge base')}</span></div>
-    <div class="log">${body.commits.map((c) => `<div class="c"><div class="h">${esc(c.hash)}, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
+  $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="heading">History of ${esc(base()?.name || 'the knowledge base')}</span></div>
+    <div class="log">${body.commits.map((c) => `<div class="c"><div class="h"><span class="mono">${esc(c.hash)}</span>, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
       <div class="m">${esc(c.message)}</div></div>`).join('') || '<div class="empty">No commits yet.</div>'}</div>`;
   return true;
 }
