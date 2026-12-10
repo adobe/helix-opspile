@@ -648,6 +648,13 @@ two. A minute after each labelling of a thread (the normalizer queues `{ link: t
   own repositories, a repository move; between a partner and its customer only), where Clef said
   0.5 or more (`RELATED_P`), or, without Clef, where the vectors are 0.86 alike (`RELATED_SURE`);
   `via` says which. A link is kept once found, with its score, and not asked about again;
+- **possibly the same issue, with a hub** (`thread_links.hub`, migration 0145): a vendor's thread
+  (a CDN's case) or Adobe's own (an internal incident channel), where it is an incident or urgent
+  (`incidentish`), is looked for in every customer's and partner's channel by meaning
+  (`similarAnywhere`), and a customer's or partner's incident in the hubs' (`hubOrgs`); Clef is
+  asked about `HUB_ASK` of the new ones a job, told that one thread is a vendor's or Adobe's own,
+  and only its yes links them (`shownLink`: never the vectors alone). Hunch Engineering, below,
+  groups more than two;
 - **possibly the same issue, by the facts they share** (`thread_links.facts`, `shared`, migration
   0120): the threads of the last 30 days (`FACTS_DAYS`) that name the same specific facts as this
   one (`sharedFacts`, each value weighed as below, together `combined` 0.6 or more, `FACTS_MIN`):
@@ -2836,6 +2843,97 @@ there.
   Nothing is saved to a knowledge base, D1 or R2. Preview images send no browser referrer.
   On production (Nov 2026: 8,754 counted threads, 1,727 with one of the 441 facts counted), 5
   docs and links were trending across customers and 10 had spiked in the last six weeks.
+
+### Hunch Engineering
+
+A hunch is the inbox's guess that several customers have one problem: a regional network fault, a
+release that broke something, a vendor's incident, each reported by its customers in their own
+words, with nothing rare in common. Nothing else compares two customers that do not work together
+by what their threads say (the thread links, "Possibly the same issue", compare a partner with its
+customers, and two customers only by the rare facts both name), so `src/hunches.js` does, from
+the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`, a lease of
+`LEASE_MS`; migration 0145):
+
+- **Burst.** The incidents and urgent threads (Clef's kind `incident`, or an urgency of
+  `HUB_URGENCY` or more) of every customer's, partner's, vendor's and Adobe's own channel that
+  started in the last `BURST_DAYS` (7), by inbox entry, with their thread vectors (`CONTENT`,
+  their threads' mean) centred on the candidates' mean, as the topic map centres them: bge's
+  common part makes any two threads 0.7 alike. Two threads of two orgs are linked where each is
+  among the other's `KNN` (4) nearest of another org and they are `EDGE_MIN` alike, centred; or
+  where both name a fact that is news (below) and they are `FACT_EDGE_MIN` alike at all. Linked
+  threads of `MIN_ORGS` (3) customers or more are a group; a vendor's or Adobe's own thread is a
+  **hub** of it and counts as no customer.
+- **News among the facts** (`burstFacts`): a value (src/factweights.js `linkFact`'s key, its
+  deny list too) that more customers' threads name this week than the `BASE_DAYS` before say, by
+  a lift (`BURST_LIFT` weighs 1), named by two customers at least, weighed by its field as the
+  links weigh it. `admin.hlx.page` or a 504 are in every week's threads and are no news; a Fastly
+  IP, a region or a CDN POP that three customers name this week and none did before are. How-to
+  facts (docs, tools, config files, headers) are none, and the few-valued ones (status codes,
+  admin API operations) are shown to Clef but link nothing. The extraction rules that find the
+  infrastructure's names are the admin team's (`aem_cluster`, `aem_region`, `cloud_region`,
+  `cdn_pop`, `ip`, `vendor_case`).
+- **Cause** (every `CAUSE_EVERY_MS`, 6 hours): the problems Clairic wrote of the threads of the
+  last `CAUSE_DAYS` (45; facts `problem`), embedded with bge and grouped the same way, stricter
+  (`CAUSE_EDGE_MIN`): a change that broke something for one customer after another, over weeks.
+- A group that is mostly a hunch already (`OVERLAP` of the smaller, `matchOf`) adds its new
+  threads to it (`grow`), unless people dismissed or resolved that one: then nothing, and it is
+  not found again either. Any other is asked about (`GROUP_QUESTION`: one outage, regression or
+  change, "not only the same kind or product"), `ASK_GROUPS` a run, shown its most central
+  threads as the links show them (`describeEntry`) and the news among its facts; a hunch is kept
+  with Clef's answer, and shown from `HUNCH_P` on. One Clef said no to is asked again once
+  `REASK_GROWTH` more threads joined it. A thread that joins later is asked about alone
+  (`MEMBER_QUESTION`), `ASK_MEMBERS` a run. Clef not answering is no answer: nothing is kept, and
+  the next run asks again.
+- **What changed before.** A shown hunch reads the change feed (`src/changes.js`, below) of the
+  72 hours before its first thread (`changesAround`): the status page's incidents first, then what
+  is closest before; kept with it (`changes`) once every backend answered (`changes_at`).
+- **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
+  src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',
+  counted, never named, unless it may read them. A hub's agent hears of each thread that joins,
+  and may tell those threads' agents what it learns (`tell_thread_agent`): the cause, a
+  workaround, that it is fixed, what to collect. A knowledge base's agent may too, for a person on
+  its team, a thread of the team's inbox (the customer's page: of the customer's channels). A
+  message that names another of the hunch's customers is refused, at most `TELLS_AN_HOUR` go out
+  an hour, and each is kept (`agent_tells`). The other agent hears it as a colleague's note
+  (`toldByAgent`), to check, never to post as it is.
+
+**The change feed** (`src/changes.js`) reads what changed and what broke where it is kept, and
+copies none of it into opspile: each backend answers for a window with rows of one shape, `{ at,
+source, kind, service, title, body, url, ref }`. `clickhouse` (`CHANGES_CLICKHOUSE_*`, a
+read-only user): klickhaus' `releases` (the Edge Delivery services' GitHub releases, Fastly
+service versions, and the certificate rotation's DNS, TLS and CDN runs; two weeks of them) and
+`incidents` (the alerts that fired, with their alert's description). `aemstatus`: the status
+page's `/incidents/index.json`, each incident with its postmortem. `fastly` (`FASTLY_*`): the
+account's event log, its TLS, version, purge and backend events. `recentChanges` merges them for a
+window; a backend that fails is named in `errors`, never taken for "nothing changed".
+`queryChanges` runs one SELECT (`readQuery`: no second statement, no write, no table function that
+reaches elsewhere) over all of them as one table, `changes`, in ClickHouse: the HTTP backends'
+rows inlined (`format(JSONEachRow, …)` in a heredoc), as the read-only user, with `readonly`, ten
+seconds and `MAX_ROWS` rows.
+
+**Who sees what.** A hunch is Adobe's people's: `/api/hunches`, `/api/hunch` and the MCP tools
+answer nobody else. A viewer sees a hunch where they may see one of its threads (`canSee`); the
+threads they may not are named by their team only, and counted; a fact's value only where a thread
+they may see names it. The change feed is Adobe's own data (releases, alerts, incidents), and no
+customer's. An agent names another customer's thread only where it may read it (`readable`).
+
+**In the inbox.** The open thread's header has a Hunch dropdown (`hunchMenu`, ui/inbox.js): how
+many threads of how many customers, how sure Clef is and since when; its threads, each with ×,
+"not part of it" (`POST /api/hunch/thread`, which the cron keeps); the news among their facts; what
+changed just before; and what the team does with it: Confirm, Not one problem, Resolved, Open again
+(`POST /api/hunch` from the version read, `updated_at`: another write meanwhile is a conflict);
+one update drafted in every thread of it the viewer works that has no draft
+(`POST /api/hunch/drafts`); and once it is resolved, those threads resolved
+(`/api/hunch/workable`, then `/api/resolve` each). `GET /api/thread` has the thread's `hunches`.
+
+**The agents' tools** (the `hunches` switch, on for every team, migration 0145): `list_hunches`,
+`query_changes` (the feed listed, or with `sql`), and `tell_thread_agent` (a hub's thread only);
+in a knowledge base's conversations the same, for every hunch. The MCP server has
+`list_hunches`, `get_hunch`, `update_hunch`, `query_changes` and `related_threads`, and
+`list_threads` takes `since` and `until`.
+
+docs/models/Hunch.tla checks the run's lease, that a hunch people dismissed or resolved never gets
+another thread, and that a hunch is kept only with an answer Clef gave.
 
 ### Translation
 

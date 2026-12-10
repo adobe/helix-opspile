@@ -245,6 +245,22 @@ export const AGENT_TOOLS = [
     platforms: null,
     newTeams: true,
   },
+  {
+    tool: 'hunches',
+    title: 'Hunch Engineering',
+    names: ['list_hunches', 'query_changes', 'tell_thread_agent'],
+    description: 'The agent reads the hunches its thread is in (several customers\' threads that seem'
+      + ' to report one problem, which Clef agreed with), and the change feed of a time: releases,'
+      + ' CDN changes, alerts, the status page\'s incidents and the Fastly account\'s events, with SQL'
+      + ' where ClickHouse is set up. In a hub\'s thread (a vendor\'s or Adobe\'s own) it tells the'
+      + ' agents of the hunch\'s threads what it knows',
+    note: 'Other customers\' threads are counted, never named, unless the agent may read them. A'
+      + ' hub\'s messages to other agents may not name another of the hunch\'s customers, at most 20'
+      + ' an hour, and are kept (agent_tells). The change feed is Adobe\'s own: releases, alerts and'
+      + ' incidents, no customer\'s data.',
+    platforms: null,
+    newTeams: true,
+  },
 ];
 
 const BY_NAME = new Map(AGENT_TOOLS.map((t) => [t.tool, t]));

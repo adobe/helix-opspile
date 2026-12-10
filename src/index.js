@@ -74,6 +74,7 @@ import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
 import { sweepPreviews } from './previews.js';
 import { sweepExports } from './clickhouse.js';
+import { sweepHunches } from './hunches.js';
 import { pruneRankEvents } from './rankevents.js';
 import { pruneDraftUndo } from './draftevents.js';
 import { sweepBackfills } from './backfill.js';
@@ -302,7 +303,8 @@ const handlers = {
  * expert finder's mention model once a day and the Topics page's map once a week; and roll up
  * what the days used, for COGS. The five-minute runs between them build the search box's names
  * once an hour (src/searchnames.js), and, while their windows are open, the experiments'
- * comparison with their past (src/experimentpast.js).
+ * comparison with their past (src/experimentpast.js). Each twenty-minute run also looks for
+ * Hunch Engineering's hunches (src/hunches.js), which runs at most once an hour.
  */
   // The five-minute cron (`WATCH_CRON`) polls what thread agents watch on GitHub, and between the
   // twenty-minute runs builds the search box's names.
@@ -482,6 +484,11 @@ const handlers = {
     ctx.waitUntil(sweepFeedback(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', feedback: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', feedback: 'error', error: e.message }))));
+    // Hunch Engineering (src/hunches.js): several customers' threads about one problem, at most
+    // once an hour, one run at a time.
+    ctx.waitUntil(sweepHunches(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', hunches: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', hunches: 'error', error: e.message }))));
     // The klickhaus export (CLICKHOUSE_*): the threads that changed since, and the backfill.
     ctx.waitUntil(sweepExports(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', exports: r })))

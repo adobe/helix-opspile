@@ -538,6 +538,12 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .ph .hmi .lkt small { flex: none; }
 .ph .hm .hmi .lkx { flex: none; display: flex; align-items: center; justify-content: center; width: var(--s2-ctl); height: var(--s2-ctl); padding: 0; }
 .ph .hmi .lkx .s2-cross { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
+/* The hunch dropdown (ui/inbox.js hunchMenu): its actions in a row, and one update for all. */
+.ph .hmi.hunch-acts { justify-content: flex-start; flex-wrap: wrap; gap: var(--spectrum-spacing-200); }
+.ph .hmi.hunch-update { flex-direction: column; align-items: stretch; gap: var(--spectrum-spacing-75); }
+.ph .hmi.hunch-update .fld span { white-space: normal; }
+.ph .hmi.hunch-update textarea { width: 100%; box-sizing: border-box; padding: var(--spectrum-spacing-75); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); font: inherit; color: inherit; background: var(--spectrum-gray-50); resize: vertical; }
+.ph .hmi.hunch-update button { align-self: flex-end; }
 /* A row's tag of the same: "About Acme", "With Agency". */
 .t .lkd { flex: none; max-width: 30%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 var(--spectrum-spacing-75); }
 .experts { position: relative; display: flex; align-items: stretch; min-width: 0; max-width: 100%; }
