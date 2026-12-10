@@ -33,7 +33,8 @@ const Z = 1.959964;
 
 /**
  * The numbers counted per arm, by name: `kind` says how uncertain each is (`count`: a Poisson
- * count; `usd`, `tokens`, `units`: measured), `label` what it is, `daily` whether it is counted
+ * count; `usd`, `tokens`, `units`, `measure`: measured), `label` what it is, `horizon` the days
+ * after a thread's moment it waits for (src/experimentoutcomes.js), `daily` whether it is counted
  * per day too (the Bedrock and tool rows' day, a draft's start), `past` its count in the
  * comparison with the past (src/experimentpast.js COUNTS; `units` is one per unit), and `of` how
  * it is read from an arm of src/cogs/report.js `experimentsOf`.
@@ -105,7 +106,53 @@ export const FACTS = {
   turns_passed: {
     kind: 'count', label: 'Turns let pass', of: (a) => a.turns?.passed,
   },
+  draft_change: {
+    kind: 'measure', label: 'Text changed in sent drafts', daily: true, of: (a) => a.drafts?.changed,
+  },
+  agent_actions: {
+    kind: 'count',
+    label: 'Agent actions',
+    of: (a) => (a.actions ? (a.actions.knowledge?.count || 0) + (a.actions.resolutions?.count || 0)
+      + (a.actions.followups?.count || 0) : undefined),
+  },
+  // What became of the arm's threads (src/experimentoutcomes.js), each over those old enough.
+  customer_threads: {
+    kind: 'units', label: 'Threads the customer wrote in', of: (a) => a.outcomes?.customer_threads,
+  },
+  answer_threads: {
+    kind: 'units', label: 'Threads a day old', horizon: 1, of: (a) => a.outcomes?.answer_threads,
+  },
+  answered: {
+    kind: 'count', label: 'Answered within a day', horizon: 1, of: (a) => a.outcomes?.answered,
+  },
+  resolve_threads: {
+    kind: 'units', label: 'Threads a week old', horizon: 7, of: (a) => a.outcomes?.resolve_threads,
+  },
+  resolved: {
+    kind: 'count', label: 'Resolved within a week', horizon: 7, of: (a) => a.outcomes?.resolved,
+  },
+  engaged: {
+    kind: 'count', label: 'Threads someone engaged the agent in', horizon: 1, of: (a) => a.outcomes?.engaged,
+  },
+  engaged_replied: {
+    kind: 'count', label: 'Engaged, then answered the customer', horizon: 1, of: (a) => a.outcomes?.engaged_replied,
+  },
 };
+
+/**
+ * A metric's level (docs/ARCHITECTURE.md, "The hierarchy of metrics"), from what an experiment
+ * wants to what tells how it gets there: `outcome` (what became of the threads: the one to decide
+ * by where the experiment is large enough), `value` (what the agent's work came to: its drafts),
+ * `leading` (what moves first and often: engagement, the agents' actions, cost per turn), and
+ * `guardrail` (clear-cut, and it vetoes).
+ */
+export const LEVELS = ['outcome', 'value', 'leading', 'guardrail'];
+
+/** The days after a moment a metric's facts wait for (`horizon`): the longest of its two. */
+export const horizonOf = (def) => Math.max(
+  FACTS[def.num]?.horizon || 0,
+  FACTS[def.den]?.horizon || 0,
+);
 
 export const TYPES = ['ratio', 'proportion'];
 export const BETTER = ['lower', 'higher'];
@@ -115,7 +162,7 @@ export const METRIC_ID = /^[a-z][a-z0-9_]{1,47}$/;
 
 /**
  * A metric's definition as stored, checked: `{ id, label, description, num, den, type, better,
- * format, scale }` and `retired` where it is, or `{ error }` saying what is wrong with it.
+ * format, scale, level }` and `retired` where it is, or `{ error }` saying what is wrong with it.
  */
 export function checkMetric(input) {
   const m = input || {};
@@ -148,6 +195,7 @@ export function checkMetric(input) {
     better: BETTER.includes(m.better) ? m.better : 'lower',
     format: FORMATS.includes(m.format) ? m.format : 'number',
     scale,
+    level: LEVELS.includes(m.level) ? m.level : 'leading',
     // Retired (src/metricreview.js): kept for the plans that name it, offered to no new one.
     ...(m.retired === true || m.retired === 'true' ? { retired: true } : {}),
   };

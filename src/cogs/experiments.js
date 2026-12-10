@@ -41,7 +41,8 @@ import {
   codeOf, effective, namedMetrics, planState, readRegister,
 } from '../experimentplans.js';
 import {
-  armFacts, FACTS, guardOf, isDaily, isPast, metricValue, pastEstimates, verdictOf, versus,
+  armFacts, FACTS, guardOf, horizonOf, isDaily, isPast, LEVELS, metricValue, pastEstimates,
+  verdictOf, versus,
 } from '../experimentmetrics.js';
 import {
   balance, crossCells, interaction, overlapOf,
@@ -238,9 +239,13 @@ export function seriesOf(x, def, rows, drafts, last) {
  * from the counts and, where the units' numbers are there (`past`, `pastUnits`), from them; the
  * change it is judged by (`judged`, CUPED's where there is one, `by` says which), and what that
  * says: `verdict` (better, worse, unclear), a guardrail's `guard` (held, breached, unclear).
- * `exploratory`: a metric the plan did not name when the window opened (`lockedNames`).
+ * `exploratory`: a metric the plan did not name when the window opened (`lockedNames`). `level`
+ * its place in the hierarchy (src/experimentmetrics.js LEVELS, the catalog's where the plan's copy
+ * has none), `final` when the last of its threads will be old enough, where that is after `now`.
  */
-export function scorecardOf(x, summary, named, defs, past, lockedNames = null) {
+export function scorecardOf(x, summary, named, defs, past, {
+  lockedNames = null, catalog = {}, now = Date.now(),
+} = {}) {
   const base = x.default;
   const other = x.arms.find((a) => a.id !== base)?.id;
   const factsOf = (id) => {
@@ -260,9 +265,15 @@ export function scorecardOf(x, summary, named, defs, past, lockedNames = null) {
     const fromUnits = past && isPast(def)
       ? pastEstimates(def, past.units, pastPos, base, other) : null;
     const judged = fromUnits?.adjusted || counts;
+    // What waits for its threads to be old enough: final once the last of them is.
+    const horizon = horizonOf(def);
+    const final = horizon ? Date.parse(x.until) + horizon * DAY_MS : null;
     return {
       id,
       role,
+      // The level: the plan's copy's, else the catalog's (a plan saved before there were levels).
+      level: def.level || catalog[id]?.level || 'leading',
+      ...(final && now < final ? { final: new Date(final).toISOString() } : {}),
       label: def.label,
       description: def.description || '',
       better: def.better,
@@ -362,7 +373,7 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
       named,
       defs,
       units,
-      locked ? namedMetrics(locked.plan) : null,
+      { lockedNames: locked ? namedMetrics(locked.plan) : null, catalog: register.metrics, now },
     );
     const status = statusOf(x, env, now);
     const last = dayOf(Math.min(now, Date.parse(x.until) - 1));
@@ -472,6 +483,7 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
     experiments: experiments.map((x) => (x.id === only ? x : light(x))),
     overlaps: overlaps.map((o) => (o.a === only || o.b === only ? o : { ...o, cells: undefined })),
     events: register.events,
+    levels: LEVELS,
     metrics: Object.values(register.metrics),
     facts: Object.entries(FACTS).map(([id, f]) => ({
       id, label: f.label, kind: f.kind, daily: Boolean(f.daily), past: Boolean(f.past),
@@ -549,6 +561,7 @@ export async function metricsReview(env, url, { now = Date.now() } = {}) {
     now: new Date(now).toISOString(),
     filters: { org: orgs, team: teams },
     thresholds: { redundant: REDUNDANT, overlaps: OVERLAPS, noisy: NOISY },
+    levels: LEVELS,
     experiments: ran.map((x) => ({
       id: x.id,
       title: x.title,

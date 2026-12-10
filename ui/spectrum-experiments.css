@@ -180,3 +180,10 @@
 .spectrum table.heat td.h1 { background: var(--spectrum-gray-100); }
 .spectrum table.heat td.h2 { background: var(--spectrum-notice-subtle-background-color-default); }
 .spectrum table.heat td.h3 { background: var(--spectrum-negative-subtle-background-color-default); font-weight: var(--spectrum-bold-font-weight); }
+
+/* ---- the hierarchy: a metric's level, as a badge in its own hue ----------------------------- */
+.spectrum .badge.lv-outcome { background: var(--spectrum-accent-subtle-background-color-default); }
+.spectrum .badge.lv-value { background: var(--spectrum-purple-subtle-background-color-default); }
+.spectrum .badge.lv-leading { background: var(--spectrum-seafoam-subtle-background-color-default); }
+.spectrum .badge.lv-guardrail { background: var(--spectrum-neutral-subtle-background-color-default); }
+.spectrum table.levels tr.stratum th { padding-top: var(--spectrum-spacing-300); color: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-100); }

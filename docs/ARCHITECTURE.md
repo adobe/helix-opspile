@@ -5438,6 +5438,39 @@ find in the same experiments against what the plans mean to find and what of the
 measures the same as, with **Add**, which opens the new metric's form filled in; nothing is added
 until it is saved.
 
+**The hierarchy of metrics** (`LEVELS` in `src/experimentmetrics.js`, migration 0145). Every
+metric has a level, from what an experiment wants to what tells how it gets there:
+
+- **outcome**, what became of the threads (`src/experimentoutcomes.js`): *resolved within a week*
+  (of the threads the customer wrote in during the window, a week old, those resolved within the
+  week of it by a staff ✅ on the root or the agent's resolution; Clef's label has no time and does
+  not count), *answered within a day* (a day old, and answered within it by our side: a person's
+  post, a draft sent, the agent's own post), and *cost per resolved thread*. Per thread, so they
+  count hundreds where the drafts count dozens; decide by them where the experiment is large
+  enough;
+- **value**, what the agent's work came to: *acceptance*, *cost per accepted draft*, *cost per
+  reply*, and *engaged, then answered* (of the threads where someone engaged the agent, in its
+  sidebar or by a decision on its draft, those where that person then answered the customer within
+  the day). The last is conditional on the engagement, which the arm may change (a better agent
+  draws in colleagues who answer less), so it explains an arm's outcome and judges nothing: the
+  outcome to compare is *answered within a day*, over every thread;
+- **leading**, what moves first and often, the mechanism: *agent engagement* (the threads where
+  someone engaged the agent), *text changed in sent drafts* (how close the agent came), *agent
+  actions per thread* (knowledge, resolutions and follow-ups together: each too rare alone), the
+  cost per turn and the prompt's; it decides nothing, but an outcome that moved where these did not
+  is suspect;
+- **guardrail**, clear-cut, which vetoes: tool errors, threads left open, waiting on us.
+
+A plan's primary metric is the highest the experiment is large enough for, as the Metrics view's
+review says (what it finds against what the plan means to find): an outcome where it can, else the
+agent's value. The Metrics view groups the catalog by level, the scorecards and the plan form
+show each metric's, and of two that measure the same the review keeps the one nearer the outcome.
+A thread counts in an outcome only once it is old enough (`horizon`): a day for answered, a week
+for resolved. So a running experiment's outcomes are of its older threads, and an ended one's grow
+for a week after its window closes; the scorecard marks such a metric *final* on the day the last
+of its threads is old enough. A metric whose plan was saved before there were levels takes the
+catalog's; the levels came as new versions of the metrics, so the plans keep what they copied.
+
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
 once cross: every unit of both is in one of the four cells of a 2×2. For every such pair, over the
