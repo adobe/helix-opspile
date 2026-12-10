@@ -209,10 +209,11 @@ time each time. `starred_at`: the customer is one of their regulars whatever the
 say, and first in the column, above those with unread threads, even when inactive (`withStarred`,
 added after `standingOf` has worked out the regulars). `unstarred_at`: their messages there before
 it do not count toward their regulars (they may become one again by what they post after).
-Unstarring is the one mark that changes two: it sets `unstarred_at` and clears `starred_at` in one write, so a starred customer that
-is a regular by its posting hours too leaves the regulars as well; one that is a regular by its star
-alone (by its hours as the unstar reads them) only loses the star, `unstarred_at` left as it was, so
-its hours keep counting and a little more posting makes it a regular, as it would have before it was
+Unstarring is the one mark that changes two: it sets `unstarred_at` and clears `starred_at` in one
+write, so a starred customer that is a regular by its posting hours too leaves the regulars as well;
+one that is a regular by its star alone (by its hours as the unstar reads them) only loses the star,
+`unstarred_at` left as it was, so its hours keep counting and a little more posting makes it a
+regular, as it would have before it was
 starred. It answers the star it cleared (`starred`), and its undo puts back both (`at` and
 `starred`; without `starred` the star stays as it is). A mute leaves the star: the customer's
 threads leave the list all the same, and once the mute is lifted it is a regular again. `muted_at`: the mute holds until they act on the customer, a
