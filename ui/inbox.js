@@ -1942,24 +1942,28 @@ const placeOrder = (a, b) => a.pile - b.pile || b.you - a.you;
 const columnOrder = ([, a], [, b]) => placeOrder(a.at, b.at) || a.section - b.section
   || b.at.score - a.at.score || byName.compare(a.name, b.name);
 /**
- * The column stays put while you read (`state.column`): reading the last unread thread of a
- * customer took its badge and its bold away, and moved it to the bottom under the pointer. A
- * customer's place is the highest it has had since the inbox was last away (`held`, by customer):
- * what comes in moves it up at once, what you read moves it down only once the inbox has been
- * away for `AWAY_MS` (forgetColumn), or in a new column (another view, the expert view, viewing
- * as someone, a reload). Its score (scoreOf) is held so too: the highest it has had, so that a
- * post of yours moves its customer up at once, and the scores of the others, which fall as their
- * messages age, move nobody down under the pointer. Its badge and bold are what it has now. An
- * excluded customer goes to the end at once, as you asked, and starts afresh when it is let back
- * in.
+ * The column stays put while you read (`state.column`) with the pointer on it: reading the last
+ * unread thread of a customer took its badge and its bold away, and moved it to the bottom under
+ * the pointer. A customer's place is the highest it has had since the pointer came onto the column
+ * (pointerOnColumn): what comes in moves it up at once, what you read moves it down only once the
+ * pointer has left the column, or the inbox has been away for `AWAY_MS` (forgetColumn), or in a
+ * new column (another view, the expert view, viewing as someone, a reload). Its score (scoreOf)
+ * is held so too: the highest it has had, so that a post of yours moves its customer up at once,
+ * and the scores of the others, which fall as their messages age, move nobody down under the
+ * pointer. With the pointer elsewhere, nothing is held but the open thread's customer's place: the
+ * column is in its order as it is now, so that the customers you read from the list do not stay
+ * above your regulars all day, which reads as a column by name with the regulars at its end
+ * (adobe/helix-opspile-feedback#10). Its badge and bold are what it has now. An excluded customer
+ * goes to the end at once, as you asked, and starts afresh when it is let back in.
  */
-function columnPlace(v, c) {
+function columnPlace(v, c, open) {
   const as = state.data?.as || null;
   if (state.column?.as !== as) state.column = { as, held: new Map() };
   const { held } = state.column;
   const now = { pile: columnPile(c), you: c.you, score: scoreOf(v) };
-  if (c.out) {
-    held.delete(v);
+  if (c.out || (!columnPointer.on && v !== open)) {
+    if (c.out) held.delete(v);
+    else held.set(v, now);
     return now;
   }
   const was = held.get(v);
@@ -1968,14 +1972,31 @@ function columnPlace(v, c) {
   else if (now.score > was.score) held.set(v, { ...was, score: now.score });
   return held.get(v);
 }
+/** The open thread's customer, or null. */
+const openCustomer = () => (state.open && state.data?.threads.find((t) => t.thread === state.open)?.org) || null;
 /**
- * After a while away (`AWAY_MS`): the column lets go of the places it held, so the customers you
- * read go down; the open thread's customer stays where it is. Whether it held others to let go of.
+ * Whether the pointer is on the filter column (`#filters`: a mouse over it, or the last touch in
+ * it), as pointerOnColumn last heard. Off until it says otherwise.
+ */
+const columnPointer = { on: false };
+/**
+ * The pointer came onto the column (`on`), or left it: from then on the column holds its places,
+ * or lets go of them (forgetColumn). Whether it let go of any, so that the column renders again.
+ */
+function pointerOnColumn(on) {
+  if (columnPointer.on === on) return false;
+  columnPointer.on = on;
+  return !on && forgetColumn();
+}
+/**
+ * After a while away (`AWAY_MS`), or once the pointer has left the column (pointerOnColumn): the
+ * column lets go of the places it held, so the customers you read go down; the open thread's
+ * customer stays where it is. Whether it held others to let go of.
  */
 function forgetColumn() {
   const held = state.column?.held;
   if (!held?.size) return false;
-  const open = state.open && state.data?.threads.find((t) => t.thread === state.open)?.org;
+  const open = openCustomer();
   const kept = open && held.get(open);
   if (kept && held.size === 1) return false;
   held.clear();
@@ -2010,9 +2031,10 @@ function simpleCustomers() {
     by.set(t.org, c);
   }
   for (const v of on) if (!by.has(v)) by.set(v, { unread: false, you: 0 });
+  const open = openCustomer();
   for (const [v, c] of by) {
     c.name = customerName(v);
-    c.at = columnPlace(v, c);
+    c.at = columnPlace(v, c, open);
     c.section = c.out ? 1 : sectionOf(v);
   }
   // A line goes between two sections of one place (the same pile and badge): where a customer's
@@ -13376,6 +13398,11 @@ async function start() {
   };
   // Shift-click excludes: it should not select the labels it passes over.
   $('filters').addEventListener('mousedown', (e) => { if (e.shiftKey && e.target.closest('.fr')) e.preventDefault(); });
+  // The customer column holds its places while the pointer is on it, and lets go once it leaves
+  // (pointerOnColumn): the window, for a mouse or a pen; a touch, once another lands elsewhere.
+  const onColumn = (on) => { if (pointerOnColumn(on)) renderFilters(); };
+  document.addEventListener('pointerover', (e) => onColumn(Boolean(e.target.closest?.('#filters'))), { passive: true });
+  document.addEventListener('pointerout', (e) => { if (!e.relatedTarget && e.pointerType !== 'touch') onColumn(false); }, { passive: true });
   wireOffView();
   wirePinColumns();
   // A row under the pointer is about to be opened: fetch it first.

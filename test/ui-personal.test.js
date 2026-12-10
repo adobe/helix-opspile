@@ -95,7 +95,7 @@ function load() {
     youCount: (t) => page.youCount(t),
   });
   const activityOf = (t) => String(t.last_at || t.any_at || '');
-  page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
+  page = piece('const GROUPS = {', '/** Markdown as one line', 'GROUPS, simpleCustomers, forgetColumn, pointerOnColumn, row, grouped, groupPlan, groupHtml, youCount, youBadge, badgePool, viewCount, stackLine, mergeStacks', {
     state,
     esc,
     notButton: views.notButton,
@@ -506,6 +506,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps a customer where it is while you read it, and moves it down only after a while away', () => {
+      page.pointerOnColumn(true);
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
       // You read ACME's last unread threads: its badge and bold go, its place does not.
       read('a1');
@@ -523,6 +524,7 @@ describe('the simple personal view', () => {
     });
 
     it('moves a customer up at once when something comes in', () => {
+      page.pointerOnColumn(true);
       column();
       read('a1');
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
@@ -535,6 +537,7 @@ describe('the simple personal view', () => {
     });
 
     it('keeps the open thread\'s customer where it is when it lets go of the others', () => {
+      page.pointerOnColumn(true);
       state.open = 'a1';
       column();
       ['a1', 'a2', 'x1', 'g2'].forEach(read);
@@ -560,6 +563,7 @@ describe('the simple personal view', () => {
     });
 
     it('starts afresh for someone you view as', () => {
+      page.pointerOnColumn(true);
       column();
       read('a1');
       assert.deepEqual(column(), ['acme', 'globex', 'initech']);
@@ -585,6 +589,7 @@ describe('the simple personal view', () => {
     });
 
     it('holds the scores while you read: up at once, down only after a while away', () => {
+      page.pointerOnColumn(true);
       ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
       const scores = (score) => {
         state.data.standing = { regular: [], active: ['acme', 'globex', 'initech'], score };
@@ -600,6 +605,44 @@ describe('the simple personal view', () => {
       // Back after a while away: as they are now.
       assert.equal(page.forgetColumn(), true);
       assert.deepEqual(column(), ['initech', 'globex', 'acme']);
+    });
+
+    it('puts your regulars first once you have read the others, when the pointer is not on it', () => {
+      // Initech, a regular you posted in all day, has nothing unread; ACME and Globex had, and
+      // you read them from the list (adobe/helix-opspile-feedback#10).
+      state.data.standing = {
+        regular: ['initech'], active: ['acme', 'globex', 'initech'], score: { initech: 9 },
+      };
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
+      // Not below the customers that had something unread when the column came: they have
+      // nothing now, so the regular goes first, then by score and by name.
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
+      assert.match(columnRow('initech'), /^<div class="fr regular"/);
+      assert.match(columnRow('acme'), /^<div class="fr cut"/);
+      // But the open thread's customer stays where it was.
+      Object.assign(state.data.threads.find((t) => t.thread === 'g1'), { unread: true });
+      state.open = 'g1';
+      column();
+      read('g1');
+      assert.deepEqual(column(), ['globex', 'initech', 'acme']);
+    });
+
+    it('holds its places while the pointer is on it, and lets go of them when it leaves', () => {
+      state.data.standing = {
+        regular: ['initech'], active: ['acme', 'globex', 'initech'], score: { initech: 9 },
+      };
+      page.pointerOnColumn(true);
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      ['a1', 'a2', 'x1', 'g1', 'g2'].forEach(read);
+      // Under the pointer, nothing moves down.
+      assert.deepEqual(column(), ['acme', 'globex', 'initech']);
+      // Gone from it: the column lets go (and renders, as it had places to let go of).
+      assert.equal(page.pointerOnColumn(false), true);
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
+      // Back on it: nothing moves, nothing to render.
+      assert.equal(page.pointerOnColumn(true), false);
+      assert.deepEqual(column(), ['initech', 'acme', 'globex']);
     });
   });
 
