@@ -504,7 +504,7 @@ globalThis.Follow = (() => {
     // Enter in the search field finds; it does not close the dialog.
     dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); });
     document.body.append(dlg);
-    const picker = mountSuggest(dlg.querySelector('.fs-body'), '<p class="fs-lead">Their threads come into your personal view, in any channel. Suggested from the threads you replied in, the channels you are in, and what is talked about most lately.</p>');
+    const picker = mountSuggest(dlg.querySelector('.fs-body'), '<p class="fs-lead">Picked for you from what you work on. What you follow comes into Personal.</p>');
     dlg.showModal();
     picker.focus();
   }

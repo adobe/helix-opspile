@@ -164,6 +164,15 @@ export const AGENT = { id: 900, name: 'opspile agent' };
 export const STARRED = ['tyrell'];
 
 /**
+ * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what
+ * Dana's colleagues follow themselves (person id, technology), for "Your colleagues follow it" and
+ * the faces of who follows a suggestion; and what the preview says is like her work by meaning
+ * (`[kind, id, share]`: it has no vectors), in channels she is not in.
+ */
+export const COLLEAGUE_FOLLOWS = [[2, 'xw'], [3, 'xw'], [4, 'xw'], [2, 'aemcs']];
+export const LIKE_HER_WORK = [['tech', 'xw', 0.5], ['area', 'errors', 0.4]];
+
+/**
  * The knowledge base's sidebar (ui/kbchat.js) of kb-team-platform, as GET /api/kb/chat answers:
  * a conversation of yours, the agent's answer with what it changed, and an earlier one; and of
  * kb-org-acme, a customer's icon that showed a partner's logo, which its agent set right

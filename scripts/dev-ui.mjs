@@ -139,7 +139,7 @@ import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
   AGENT, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture, OTHER_SLACK_TENANT,
-  STARRED, TRANSLATIONS,
+  COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
@@ -289,6 +289,12 @@ if (!NO_TEAM) {
   if (colleague) {
     fdb.prepare(`INSERT OR IGNORE INTO person_follows_by (person, kind, target, added_at)
       VALUES (?, 'person', ?, ?)`).run(ME, String(colleague.id), followAt);
+  }
+  // Her colleagues' follows, for the suggestions' "Your colleagues follow it" and their faces.
+  for (const [id, tech] of COLLEAGUE_FOLLOWS) {
+    if (store.people.get(id)?.staff) {
+      fdb.prepare('INSERT OR IGNORE INTO person_follows (person, tech, added_at) VALUES (?, ?, ?)').run(id, tech, followAt);
+    }
   }
   // A customer and a topic of her own, for the "Needs a hand" list's reasons.
   for (const [kind, target] of [['org', 'initech'], ['area', 'seo']]) {
@@ -1783,9 +1789,13 @@ function thread(asked) {
 }
 
 /**
- * GET /api/follows/suggest from the fake data, as src/followsuggest.js makes it from D1: what
- * Dana's channels were about, what every team's were about in the last TREND_DAYS (and the
- * TREND_DAYS before), and the customers whose name has the query.
+ * GET /api/follows/suggest from the fake data, as src/followsuggest.js makes it from D1 and
+ * Vectorize: Dana's signals (src/followsignals.js; where she replied, her channels, what her
+ * colleagues follow, her teams' follows, and "like her work" made up from the products and topics
+ * of the threads of other channels that share one with hers, as the preview has no vectors), what
+ * every team's were about in the last TREND_DAYS (and the TREND_DAYS before), ranked by the
+ * follow model's prior; with each, the customers at work in it lately and the colleagues who
+ * follow it (with their faces).
  */
 async function suggestNow(q) {
   const query = cleanQuery(q);
@@ -1794,17 +1804,24 @@ async function suggestNow(q) {
   const split = new Date(now - TREND_DAYS * day).toISOString();
   const from = new Date(now - 2 * TREND_DAYS * day).toISOString();
   const trend = { tech: new Map(), area: new Map() };
-  const own = { tech: new Map(), area: new Map(), org: new Map() };
+  const signals = { tech: new Map(), area: new Map(), org: new Map() };
+  const bump = (kind, id, field, by = 1) => {
+    const was = signals[kind].get(id) || {
+      replied: 0, channels: 0, meaning: 0, peers: 0, team: 0,
+    };
+    signals[kind].set(id, { ...was, [field]: was[field] + by });
+  };
   const add = (map, id, field) => {
     const was = map.get(id) || { recent: 0, before: 0 };
     map.set(id, { ...was, [field]: was[field] + 1 });
   };
   const mine = myChannels();
-  const replied = { tech: new Map(), area: new Map(), org: new Map() };
   const { name: me } = store.people.get(ME);
   // Conversations, one an entry (a re-threaded group as its first thread).
   const entries = [...store.threads.values()]
     .filter((e) => !['alert', 'ignore'].includes(e.row.kind) && !e.row.logical_thread);
+  const customers = new Map();
+  const theirs = new Set();
   for (const e of entries) {
     const at = e.row.last_at || e.row.any_at || '';
     const { tech, areas } = showsOf(e);
@@ -1813,16 +1830,49 @@ async function suggestNow(q) {
       tech.forEach((t) => add(trend.tech, t, field));
       areas.forEach((a) => add(trend.area, a, field));
     }
-    // Where she replied: the entries she posted in, in her channels.
-    if (mine.has(`${e.ch.source}:${e.ch.channelId}`) && e.messages.some((m) => m.author.name === me)) {
-      tech.forEach((t) => replied.tech.set(t, (replied.tech.get(t) || 0) + 1));
-      areas.forEach((a) => replied.area.set(a, (replied.area.get(a) || 0) + 1));
-      replied.org.set(e.row.org, (replied.org.get(e.row.org) || 0) + 1);
+    if (at >= split && e.row.org && !ORG_TYPES[e.row.org]) {
+      for (const k of [...tech.map((t) => `tech:${t}`), ...areas.map((a) => `area:${a}`)]) {
+        const by = customers.get(k) || new Map();
+        by.set(e.row.org, (by.get(e.row.org) || 0) + 1);
+        customers.set(k, by);
+      }
     }
-    if (mine.has(`${e.ch.source}:${e.ch.channelId}`)) {
-      tech.forEach((t) => own.tech.set(t, (own.tech.get(t) || 0) + 1));
-      areas.forEach((a) => own.area.set(a, (own.area.get(a) || 0) + 1));
-      own.org.set(e.row.org, (own.org.get(e.row.org) || 0) + 1);
+    const here = mine.has(`${e.ch.source}:${e.ch.channelId}`);
+    if (here && e.messages.some((m) => m.author.name === me)) {
+      tech.forEach((t) => bump('tech', t, 'replied'));
+      areas.forEach((a) => bump('area', a, 'replied'));
+      bump('org', e.row.org, 'replied');
+      tech.forEach((t) => theirs.add(t));
+    }
+    if (here) {
+      tech.forEach((t) => bump('tech', t, 'channels'));
+      areas.forEach((a) => bump('area', a, 'channels'));
+      bump('org', e.row.org, 'channels');
+    }
+  }
+  // Like her work: what the other channels' threads that share a product with hers are about.
+  const near = entries.filter((e) => !mine.has(`${e.ch.source}:${e.ch.channelId}`)
+    && showsOf(e).tech.some((t) => theirs.has(t)));
+  for (const e of near) {
+    const { tech, areas } = showsOf(e);
+    tech.filter((t) => !theirs.has(t)).forEach((t) => bump('tech', t, 'meaning', 1 / near.length));
+    areas.forEach((a) => bump('area', a, 'meaning', 1 / near.length));
+  }
+  // The preview has no vectors: what it says is like her work, in channels she is not in.
+  for (const [kind, id, share] of LIKE_HER_WORK) {
+    bump(kind, id, 'meaning', share);
+  }
+  // Her colleagues' follows (those of the people she posts with), and the people who follow each.
+  const followers = new Map();
+  for (const r of fdb.prepare(`SELECT person, 'tech' AS kind, tech AS target, added_at FROM person_follows
+    UNION ALL SELECT person, kind, target, added_at FROM person_follows_by WHERE kind IN ('area', 'org')
+    ORDER BY added_at DESC`).all()) {
+    const p = r.person !== ME && store.people.get(r.person);
+    if (p) {
+      const k = `${r.kind}:${r.target}`;
+      const face = { id: p.id, name: p.name, avatar: faceOf(p) };
+      followers.set(k, [...(followers.get(k) || []), face]);
+      bump(r.kind, r.target, 'peers', 0.25);
     }
   }
   const teamFollows = await followsOfTeams(adminApi.env, store.teams.map((t) => t.slug));
@@ -1831,6 +1881,9 @@ async function suggestNow(q) {
     const name = store.teams.find((x) => x.slug === slug)?.name || slug;
     for (const t of list) {
       teams.set(t, [...(teams.get(t) || []), name]);
+      if (store.me.teams.some((x) => (x.slug || x) === slug)) {
+        bump('tech', t, 'team');
+      }
     }
   }
   const areaTeams = new Map();
@@ -1842,21 +1895,39 @@ async function suggestNow(q) {
     .prepare('SELECT DISTINCT id, name FROM areas WHERE enabled = 1').all();
   const slugs = [...new Set([...store.threads.values()].map((e) => e.row.org).filter(Boolean))];
   const low = query.toLowerCase();
-  return suggestionsOf({
+  const names = new Map(slugs.map((o) => [o, { name: ORG_NAMES[o] || o, icon: `${o}.example` }]));
+  const out = suggestionsOf({
     query,
     techs: await followable(adminApi.env),
     areaList: areaRows || [],
     teams,
     areaTeams,
     trend,
-    own,
-    replied,
+    signals,
     followed: follows(),
     followedBy: followsBy(),
-    orgs: query ? slugs.filter((o) => o.includes(low))
-      : [...new Set([...replied.org.keys(), ...own.org.keys()])],
-    names: new Map(),
+    orgs: (query ? slugs.filter((o) => o.includes(low))
+      : [...signals.org].filter(([, c]) => c.replied || c.channels).map(([o]) => o))
+      .filter((o) => !ORG_TYPES[o] && !o.startsWith('_')),
+    names,
   });
+  for (const kind of ['tech', 'area', 'org']) {
+    out[kind] = out[kind].map((x) => {
+      const by = customers.get(`${kind}:${x.id}`) || new Map();
+      const f = followers.get(`${kind}:${x.id}`) || [];
+      return {
+        ...x,
+        ...(kind === 'org' ? {} : {
+          customers: [...by].sort((a, b) => b[1] - a[1]).slice(0, 3)
+            .map(([o]) => ({ id: o, name: ORG_NAMES[o] || o, icon: `${o}.example` })),
+          customerCount: by.size,
+        }),
+        followers: f.slice(0, 4),
+        followerCount: f.length,
+      };
+    });
+  }
+  return out;
 }
 
 async function readJson(req) {
