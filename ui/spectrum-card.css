@@ -1,0 +1,93 @@
+/*
+ * A thread's link preview card (src/card.js): the picture Slack's unfurls and Teams' link
+ * previews show, rendered by Browser Run at 600 by 315 CSS pixels, twice over (1200 by 630, the
+ * size Open Graph images are). Light only: it is a picture, not a page.
+ */
+:root {
+  --card-ink: var(--spectrum-gray-900);
+  --card-muted: var(--spectrum-gray-700);
+  --card-line: var(--spectrum-gray-200);
+  --card-state: var(--spectrum-gray-500);
+  --card-state-fill: var(--spectrum-gray-100);
+  --card-state-ink: var(--spectrum-gray-800);
+}
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; }
+body {
+  font-family: adobe-clean-spectrum-vf, var(--spectrum-sans-font-family-stack);
+  color: var(--card-ink);
+  background: var(--spectrum-background-base-color);
+  -webkit-font-smoothing: antialiased;
+}
+.card {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spectrum-spacing-300);
+  padding: var(--spectrum-spacing-500) var(--spectrum-spacing-600) var(--spectrum-spacing-400);
+  border-left: var(--spectrum-spacing-100) solid var(--card-state);
+}
+/* The state colors the card's edge and its first badge: who it waits on, or that it is done. */
+.card.s-us { --card-state: var(--spectrum-orange-800); --card-state-fill: var(--spectrum-orange-100); --card-state-ink: var(--spectrum-orange-1100); }
+.card.s-customer, .card.s-vendor { --card-state: var(--spectrum-blue-800); --card-state-fill: var(--spectrum-blue-100); --card-state-ink: var(--spectrum-blue-1100); }
+.card.s-resolved { --card-state: var(--spectrum-green-800); --card-state-fill: var(--spectrum-green-100); --card-state-ink: var(--spectrum-green-1100); }
+.card.s-alert { --card-state: var(--spectrum-red-800); --card-state-fill: var(--spectrum-red-100); --card-state-ink: var(--spectrum-red-1100); }
+
+.where {
+  margin: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: var(--spectrum-spacing-100);
+  font-size: var(--spectrum-font-size-200);
+  color: var(--card-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.where .org { color: var(--card-ink); font-weight: var(--spectrum-bold-font-weight); }
+.where .channel { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.where .dot::before { content: "·"; }
+
+.title {
+  margin: 0;
+  font-size: var(--spectrum-font-size-800);
+  font-weight: var(--spectrum-bold-font-weight);
+  line-height: var(--spectrum-heading-line-height);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+/* Where the card says what the thread waits on instead of its title (the brief card). */
+.title.state { color: var(--card-state-ink); font-size: var(--spectrum-font-size-1000); }
+
+.badges { margin: 0; display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100); }
+.badge {
+  display: inline-block;
+  padding: var(--spectrum-spacing-50) var(--spectrum-spacing-200);
+  border-radius: var(--spectrum-corner-radius-800);
+  font-size: var(--spectrum-font-size-100);
+  font-weight: var(--spectrum-bold-font-weight);
+  background: var(--spectrum-gray-100);
+  color: var(--spectrum-gray-800);
+}
+.badge.state { background: var(--card-state-fill); color: var(--card-state-ink); }
+.badge.u-critical { background: var(--spectrum-red-100); color: var(--spectrum-red-1100); }
+.badge.u-high { background: var(--spectrum-orange-100); color: var(--spectrum-orange-1100); }
+.badge.tech { font-weight: var(--spectrum-regular-font-weight); background: transparent; box-shadow: inset 0 0 0 var(--spectrum-border-width-100) var(--card-line); }
+
+.foot {
+  margin-top: auto;
+  padding-top: var(--spectrum-spacing-200);
+  border-top: var(--spectrum-border-width-100) solid var(--card-line);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--spectrum-spacing-300);
+  font-size: var(--spectrum-font-size-100);
+  color: var(--card-muted);
+  white-space: nowrap;
+}
+.foot .facts { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.foot .brand { color: var(--card-ink); font-weight: var(--spectrum-bold-font-weight); }

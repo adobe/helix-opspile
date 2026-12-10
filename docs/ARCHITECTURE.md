@@ -3543,6 +3543,58 @@ installed app captures the inbox's links (`handle_links`, `launch_handler` focus
 `src/pwa.js`): the window that is open takes the address (`Launch` in `ui/app.js`) and opens the
 thread there, at the message, as a notification's click does; the other pages load it.
 
+### Link previews
+
+A link to a thread of the inbox, shared in Slack or Teams, shows a card of its key facts: a
+1200 by 630 PNG (`src/card.js`), which Browser Run draws from a page of its own
+(`cardDocument`, styled by `ui/spectrum-card.css`; `npm run ui:dev` shows it at
+`/__dev/card?case=<name>[&level=brief]`) and `GET /card/<token>.png` serves without a sign-in.
+The token names the thread and the card's level, signed with a key derived from `TOKEN_KEY`; the
+card says what the thread is now. The data center keeps each picture by the hash of its page, so a
+card is drawn once for as long as nothing on it changes (some 150 ms of browser time,
+`browser_run` in COGS).
+
+A card has two levels, each with its own token, so the brief card's token never opens the full one:
+
+- **full**: the customer, the platform, the channel, the team, the title, what it waits on
+  (`waitingOn`, or resolved), its kind and urgency, up to two technologies, how many messages and
+  people, and who wrote last, when;
+- **brief**: what the link's address says already (the customer, the platform, the team) and
+  what is nobody's words or name: what it waits on, its kind and urgency, how many messages and
+  people, whether Adobe or the customer wrote last, when. No title, channel, name or technology
+  (`briefOf`).
+
+Neither platform's own link expander can read the inbox: Access sends them to its sign-in page.
+
+**Slack** (`src/unfurl.js`). The opspile app has `PUBLIC_ORIGIN`'s host as its App unfurl domain.
+For a sent message with a link to a thread, Slack sends it `link_shared` (to every app's own
+`/slack/events/<name>`). The app answers with `chat.unfurl`, after the event is acknowledged
+(`waitUntil`; nothing is stored and nothing is retried). It unfurls only a link that the person
+who shared it may see (`maySee`, a person of D1 by their account or its mail address, never a
+guest or bot), and draws the card before it posts, so that Slack finds it at once. What the
+conversation gets depends on who is in it (`audienceOf`):
+
+| conversation | card |
+| --- | --- |
+| a channel shared with no other org (`slackShared`) where nobody outside Adobe ever wrote as far as opspile knows, or a direct message of Adobe's people only | full |
+| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`): a direct message between people, a private channel it is not in | brief |
+| Slack Connect, or a channel where someone outside Adobe wrote (a guest, a customer's channel of Adobe's org) | none |
+| the composer (which an Enterprise Grid org never sends), or Slack did not answer | none |
+
+The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how
+many messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without
+a card (Browser Run did not draw one), it is the title as the link and where the thread is, in
+text. An unfurl does not change after it is posted, and Slack keeps its copy of the picture.
+
+**Teams** (`teamsPreview`). Microsoft's link preview service (`SkypeUriPreview`) calls from Teams'
+addresses (`TEAMS_PREVIEW_RANGES`: `52.112.0.0/14`, `52.122.0.0/15`) and says neither who shared
+the link nor where. The Access application has a Bypass policy for exactly those ranges (README,
+"Inbox and Access"). For a GET of a page of the inbox from there without an Access sign-in, the
+Worker answers Open Graph tags instead of the page: the brief card, its kind, urgency, messages and
+time as the description; for any other page, only the inbox's name. A person signed in from
+there gets the page. `/api` refuses every request without a verified sign-in, so the bypass opens
+nothing else.
+
 ### Steering reactions
 
 Resting the pointer on a message's bubble for 300 ms shows the quick reactions ✅ 👀 🙏 👍 😀 🚀 🛟,
