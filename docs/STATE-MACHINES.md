@@ -213,10 +213,10 @@ Unstarring is the one mark that changes two: it sets `unstarred_at` and clears `
 write, so a starred customer that is a regular by its posting hours too leaves the regulars as well;
 one that is a regular by its star alone (by its hours as the unstar reads them) only loses the star,
 `unstarred_at` left as it was, so its hours keep counting and a little more posting makes it a
-regular, as it would have before it was
-starred. It answers the star it cleared (`starred`), and its undo puts back both (`at` and
-`starred`; without `starred` the star stays as it is). A mute leaves the star: the customer's
-threads leave the list all the same, and once the mute is lifted it is a regular again. `muted_at`: the mute holds until they act on the customer, a
+regular, as it would have before it was starred. It answers the star it cleared (`starred`), and its
+undo puts back both (`at` and `starred`; without `starred` the star stays as it is). A mute leaves
+the star: the customer's threads leave the list all the same, and once the mute is lifted it is a
+regular again. `muted_at`: the mute holds until they act on the customer, a
 message of theirs in any of its threads after it (`mutedOrgs`); while it holds, none of the
 customer's threads are in their personal view's list, neither by their channels nor by what they
 follow (`inPersonalInbox` in `src/shares.js`), whoever else posts or mentions them. Their messages
