@@ -36,6 +36,10 @@
   const SHADES = 3;
   const MAX_TERMS = 8;
   const LISTED = 30;
+  /** A thread's platform, as the week's list names it. */
+  const PLATFORM = {
+    slack: 'Slack', teams: 'Teams', discord: 'Discord', portal: 'Portal',
+  };
   /** The docs and links `rising` lists, at most. */
   const RISING = 8;
   const SMOOTH = 1;
@@ -581,11 +585,12 @@
     const byId = new Map(body.threads.map((t) => [t.id, t]));
     const orgName = (slug) => st.data.orgs.find((o) => o.slug === slug)?.name || slug;
     const link = (x) => Address.threadHref({ team: x.team, thread: x.key, org: x.org });
+    const teamName = (slug) => ctx.teamName?.(slug) || slug;
     return `<div class="head"><div><h2>Threads in the week of ${esc(st.data.weeks[week])}</h2></div>
         <button class="close" id="unweek" aria-label="Back" title="Back">✕</button></div>
       ${series.map((s, i) => `<section><h3><span class="swatch ${s.paint}"></span>${esc(s.label)} <span class="sub">${lists[i].length}</span></h3>
         <ol class="threads">${lists[i].slice(0, LISTED).map((r) => byId.get(r[I.id])).filter(Boolean).map((x) => `<li><a href="${esc(link(x))}" target="_blank" rel="noopener">${esc(x.title || '(no title)')}</a>
-          <div class="sub">${esc(orgName(x.org))}, ${esc(x.team)}, ${esc(x.source)}, ${esc(String(x.at).slice(0, 10))}, ${x.messages} message${x.messages === 1 ? '' : 's'}</div></li>`).join('') || '<li class="sub">None</li>'}</ol></section>`).join('')}`;
+          <div class="sub">${esc(orgName(x.org))}, ${esc(teamName(x.team))}, ${esc(PLATFORM[x.source] || x.source)}, ${esc(String(x.at).slice(0, 10))}, ${x.messages} message${x.messages === 1 ? '' : 's'}</div></li>`).join('') || '<li class="sub">None</li>'}</ol></section>`).join('')}`;
   }
 
   globalThis.TrendView = {

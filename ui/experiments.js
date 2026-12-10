@@ -284,7 +284,7 @@ const perDay = (v) => (Number.isFinite(v) ? v.toFixed(v >= 10 ? 1 : 2) : '–');
  * built again (no memory any more), in a hint; '' for neither.
  */
 function pastNote(p) {
-  if (p.missing === 'memory') return '<p class="hint">Not set against its past: that comparison reads the agents\' transcripts in their memory (MEMORY_CLICKHOUSE_*), which is not set up.</p>';
+  if (p.missing === 'memory') return '<p class="hint">Not set against its past: that comparison reads the agents\' transcripts in their memory, which is not set up.</p>';
   if (p.missing) return '<p class="hint">Its comparison with its past is built within the hour.</p>';
   return '';
 }
@@ -1064,7 +1064,7 @@ function planForm(x) {
   const arms = p.arms || x?.arms || [{ id: 'off', label: '' }, { id: 'on', label: '' }];
   const guards = [...(p.guardrails || []), { metric: '', margin: '' }, { metric: '', margin: '' }].slice(0, Math.max(2, (p.guardrails || []).length + 1));
   const window = inCode
-    ? `<p class="hint">Its window, unit and arms are the code's (src/experiments.js): ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.</p>`
+    ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.</p>`
     : `<div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(x?.id || '')}" pattern="[a-z][a-z0-9-]{1,31}" required${x ? ' readonly' : ''}></label>
       <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${esc(dateOf(p.from))}" required></label>
       <label class="fld"><span>Until (UTC)</span><input type="date" name="until" value="${esc(dateOf(p.until))}" required></label>
