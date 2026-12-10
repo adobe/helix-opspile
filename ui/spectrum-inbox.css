@@ -74,6 +74,8 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .fr .ico { width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
 /* A product's icon is a logo (src/techicon.js): whole, never cut. */
 .fr img.ico.tkico { object-fit: contain; }
+/* On white in either theme, as a logo is drawn for a light background. */
+.spectrum img.tkico { box-sizing: border-box; padding: var(--spectrum-border-width-200); background: var(--spectrum-white); border-radius: var(--spectrum-corner-radius-75); }
 .fr .lw { display: flex; align-items: center; gap: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)); min-width: 0; }
 .fr .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Unread mentions of you, counted as Slack and Teams count them. */
