@@ -2737,7 +2737,7 @@ export function agentToolsExtension(ctx, tools) {
         await announceLabel(env, thread);
         console.log(JSON.stringify({ route: 'agent', action: 'resolve', team: t.team }));
         await recordActionOf(ctx, 'resolve');
-        return text('Resolved in the inbox. Nothing was posted or reacted in the channel. A customer\'s next message opens it again, and anyone on the team can with the ✅ button.');
+        return text('Resolved in the inbox. Nothing was posted or reacted in the channel. A customer\'s next message opens it again, and anyone on the team can with the Resolve button.');
       },
     }));
   }

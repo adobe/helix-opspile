@@ -4350,19 +4350,22 @@ const canReact = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt 
 const canEdit = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt
   && (m.editable === 'app' || (m.editable === 'user' && Boolean(state.me?.edit?.[accountFor(m)])));
 
-/** Whether the open thread's ✅ button takes a resolution back: yours, or only its agent's. */
+/** Whether the open thread's Resolve button takes a resolution back: yours, or only its agent's. */
 const undoable = (r) => r?.state === 'resolved' && (r.mine || r.agent);
 
-/** The ✅ button: resolve, or take your ✅ (or the agent's resolution, in the inbox only) off again. */
+/**
+ * The Resolve button: resolve, or take your ✅ (or the agent's resolution, in the inbox only) off
+ * again.
+ */
 function resolveButton(thread, r) {
   if (state.data?.me?.readonly) return '';
   const agent = r?.state === 'resolved' && r.agent && !r.mine;
   // Without the first message there is nothing to put the ✅ on; the agent's needs none.
   if (!agent && (!thread.root_at || (thread.kind === 'alert' && !r) || thread.source === 'discord')) return '';
   const mine = undoable(r);
-  const undo = agent ? '✅ Resolved by the agent, reopen' : '✅ Resolved, undo';
+  const undo = agent ? 'Resolved by the agent, reopen' : 'Resolved, undo';
   const title = agent ? 'Reopen' : 'Undo resolve';
-  return `<button class="resolve" id="resolve" aria-pressed="${Boolean(mine)}" aria-keyshortcuts="e" data-mine="${mine ? '1' : ''}" data-undo="${esc(undo)}" title="${mine ? title : 'Resolve'} (e)">${mine ? undo : '✅ Resolve'}</button>`;
+  return `<button class="resolve" id="resolve" aria-pressed="${Boolean(mine)}" aria-keyshortcuts="e" data-mine="${mine ? '1' : ''}" data-undo="${esc(undo)}" title="${mine ? title : 'Resolve'} (e)">${mine ? undo : 'Resolve'}</button>`;
 }
 
 /** Whether `m` goes on from `prev`: same author, same post and day, within five minutes. */
@@ -6368,7 +6371,7 @@ function composer(thread, resolve = '', key = thread.thread) {
   return `<div class="composer"><ul class="mentions s2-float s2-up" id="mention-list" role="listbox" hidden></ul>
     <div class="tray" id="tray" hidden></div>${attachButton(thread)}${agent}
     <textarea id="reply" rows="1" role="combobox" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="mention-list" aria-expanded="false"></textarea>
-    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">✎ Save draft</button>${resolve}</span>${sendButton(key)}</span>${LINES}</div>`;
+    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">Save draft</button>${resolve}</span>${sendButton(key)}</span>${LINES}</div>`;
 }
 
 // ---------------------------------------------------------------- request to join
@@ -7339,7 +7342,7 @@ function wireRequest(key, data) {
 }
 
 // Keeping the pointer on Send for a second (or pressing it for a second on touch) shows
-// more ways to send above it: ✎ save the text as the thread's draft, and ✅ resolve (with
+// more ways to send above it: Save draft (the text as the thread's draft), and Resolve (with
 // text, it sends the reply first).
 const sendHold = { timer: null, hide: null, held: false };
 function wireHoldMenu(key, thread) {
@@ -7352,10 +7355,10 @@ function wireHoldMenu(key, thread) {
     const text = $('reply')?.value.trim();
     const d = state.cache.get(key)?.data?.draft;
     save.hidden = !text;
-    save.textContent = d ? '✎ Update draft' : '✎ Save draft';
+    save.textContent = d ? 'Update draft' : 'Save draft';
     if (!btn) return;
     if (btn.dataset.mine) btn.textContent = btn.dataset.undo;
-    else btn.textContent = text ? 'Send and ✅ resolve' : '✅ Resolve';
+    else btn.textContent = text ? 'Send and resolve' : 'Resolve';
   };
   const show = () => { label(); menu.hidden = save.hidden && !btn; };
   const hide = () => { menu.hidden = true; };
@@ -11183,7 +11186,7 @@ async function react(id, emojiName, remove) {
 
 async function resolveThread(key, undo) {
   const btn = state.open === key && $('resolve');
-  if (btn) { btn.disabled = true; btn.textContent = undo ? 'Taking ✅ off…' : 'Resolving…'; }
+  if (btn) { btn.disabled = true; btn.textContent = undo ? 'Reopening…' : 'Resolving…'; }
   const res = await write('/api/resolve', { thread: key, undo }, {
     what: undo ? 'Your ✅ was not taken off' : 'The thread was not resolved',
     again: () => resolveThread(key, undo),

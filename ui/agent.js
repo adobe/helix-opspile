@@ -1323,7 +1323,7 @@ const TOOL_CONFIRM = {
     off: (where) => `Agents of ${where} stop searching the web.`,
   },
   resolve: {
-    on: (where) => `Agents of ${where} can mark their threads resolved in the inbox, as a ✅ on the first message counts, without anything posted in the channel. A customer's next message opens a thread again, and so does the ✅ button.`,
+    on: (where) => `Agents of ${where} can mark their threads resolved in the inbox, as a ✅ on the first message counts, without anything posted in the channel. A customer's next message opens a thread again, and so does the Resolve button.`,
     off: (where) => `Agents of ${where} stop resolving threads. Threads they resolved stay resolved until a customer writes again.`,
   },
   label: {
