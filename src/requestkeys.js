@@ -31,10 +31,11 @@ export const PREFIX = 'request:';
  * agent's question to one person, which is theirs, in whichever inbox they are, not the admin
  * team's; and tool (src/toolrequests.js), a thread agent's request for another team's MCP server,
  * which that team's managers decide (or for a global server only the admin team switches, the
- * admin team).
+ * admin team); and follow (src/followcounts.js), what a team's follow of a technology or an area
+ * catches moved, or its target is gone, routed as a tool request is.
  */
 export const KINDS = ['channel', 'member', 'portal', 'integration', 'embed', 'merge', 'partner',
-  'bot', 'account', 'person', 'tech', 'rule', 'question', 'github', 'tool'];
+  'bot', 'account', 'person', 'tech', 'rule', 'question', 'github', 'tool', 'follow'];
 
 /** The team whose inbox has them (src/roles.js ADMIN_TEAM). */
 const ADMIN_TEAM = 'admin';

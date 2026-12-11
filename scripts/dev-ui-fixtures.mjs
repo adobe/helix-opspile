@@ -343,6 +343,23 @@ export const QUESTIONS = [
 ];
 
 /**
+ * What follows catch (src/followcounts.js), in the preview: the daily counts of yesterday and
+ * today (`[kind, target, before, after]`; an `area` of null is the topic Edge ops follows, the
+ * first one dev-ui.mjs finds), and what Edge ops follows besides (`follows`, one of them in no
+ * catalog: `legacy-cms`, gone). Platform's catalog was compiled again since, and a relabel ran,
+ * so the reports say both. scripts/dev-ui-admin.mjs stores them as the cron would and files the
+ * reports with the real code: Edge ops' are its manager's (`--manager`), else the admin team's
+ * (`--admin`); Dana's own follows show theirs in her menu's Following.
+ */
+export const FOLLOW_COUNTS = {
+  counts: [['tech', 'da', 6, 130], ['tech', 'aemcs', 41, 33], ['area', null, 18, 31], ['area', 'seo', 52, 70]],
+  gone: [['tech', 'legacy-cms']],
+  follows: ['da', 'aemcs', 'legacy-cms'],
+  total: 4200,
+  relabeled: 3300,
+};
+
+/**
  * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
  * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo in the color given).
  * Fastly has one, so its card in what to follow, a thread's tech menu and the overviews show it;

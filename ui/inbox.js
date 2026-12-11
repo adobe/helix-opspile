@@ -7271,8 +7271,11 @@ const isQuestionKey = (key) => typeof key === 'string' && key.startsWith('reques
 // managers', in the personal view and the team's inbox, as a question is yours; one the admin
 // team decides (its `team`) is one of its requests.
 const isToolKey = (key) => typeof key === 'string' && key.startsWith('request:tool:');
-/** Whether request entry `t` is yours, not the admin team's: a question, a team's tool request. */
-const isPersonalRequest = (t) => isQuestionKey(t.thread) || (isToolKey(t.thread) && t.team !== 'admin');
+// What a team's follow catches moved, or its target is gone (src/followcounts.js, kind
+// `follow`): its managers', routed as a tool request is.
+const isFollowKey = (key) => typeof key === 'string' && key.startsWith('request:follow:');
+/** Whether request entry `t` is yours, not the admin team's: a question, a team's tool request or report. */
+const isPersonalRequest = (t) => isQuestionKey(t.thread) || ((isToolKey(t.thread) || isFollowKey(t.thread)) && t.team !== 'admin');
 /** Whether the inbox on screen is the admin team's, for one of its members: it has every request. */
 const adminRequests = () => !personal() && state.team === 'admin' && Boolean(state.me?.admin);
 /** Whether the inbox on screen has requests: the admin team's, or the questions asked of you. */
@@ -7325,6 +7328,7 @@ const rq = {
 const RQ_LABEL = {
   asked: 'Waiting for your answer', answered: 'Answered', passed: 'Passed on', unknown: 'Did not know', expired: 'Expired',
   pending: 'Waiting for a decision', granted: 'Granted', denied: 'Denied', revoked: 'Ended early',
+  review: 'To look at', seen: 'Seen', unfollowed: 'Unfollowed', back: 'Back',
   waiting: 'Waiting for the admin team', confirmed: 'Confirmed', declined: 'Declined', withdrawn: 'Withdrawn', opened: 'Opened', merged: 'Merged', ended: 'Ended', dismissed: 'Not partners', adobe: 'Adobe\'s', external: 'External', linked: 'Linked', kept: 'Kept as it is', gone: 'Settled', mentioned: 'Mentioned only',
 };
 
@@ -7388,7 +7392,8 @@ function rqComposer(key) {
   const what = {
     question: 'Your notes: only you see them, and the agent does not',
     tool: 'Decision log: what you write here, only who decides it sees, and the agent does not',
-  }[isQuestionKey(key) ? 'question' : isToolKey(key) && 'tool'] || 'Decision log: what you write here, only the admin team sees';
+    follow: 'Notes: what you write here, only the team\'s managers and the admin team see',
+  }[isQuestionKey(key) ? 'question' : (isToolKey(key) && 'tool') || (isFollowKey(key) && 'follow')] || 'Decision log: what you write here, only the admin team sees';
   return `<div class="composer rqbox"><label class="rq-lbl" for="rqnote">${what}</label><textarea id="rqnote" rows="1"></textarea><button class="send" id="rqsend"${rq.noting ? ' disabled' : ''}>Add</button></div>`;
 }
 

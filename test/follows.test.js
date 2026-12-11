@@ -549,6 +549,8 @@ describe('following technologies', () => {
       // A member follows for no team.
       may: [],
       teamNames: { ew: 'EW' },
+      // Nothing counted yet (src/followcounts.js).
+      moved: {},
     });
     assert.ok(names['tech:xw'] && names['tech:da']);
     r = await call(e, ew, 'PUT', '/api/follows', { tech: 'xw', follow: false });

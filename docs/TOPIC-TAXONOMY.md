@@ -168,10 +168,13 @@ a dream does for a customer's (src/dreams.js):
   keeps them (`topic_moves`) and, when a move is new, rewrites what D1 keeps under the old path
   once: follows, answers, centres, addresses. A merge's followers are both topics'.
 - **Deleting.** A file of a followed topic is not deleted until its followers are moved or told;
-  a deleted area today leaves its follows pointing at nothing, which the compile then reports.
-- **What a follow catches.** After a compile or a relabel, each followed path and technology gets
-  what it gained and lost, counted, and a team whose follow moved by more than a tenth is told in
-  its inbox.
+  a deleted area today leaves its follows pointing at nothing, which the daily count of what
+  follows catch reports to the teams that follow it (docs/ARCHITECTURE.md, "What a follow
+  catches").
+- **What a follow catches** is built: each followed technology and area is counted daily, and a
+  team whose follow moved by more than a tenth, or whose target is gone, is told in its inbox
+  (docs/ARCHITECTURE.md). A path of the tree is counted as an area is, by the same predicate the
+  inbox uses, so a follow of a topic covering its parts counts them too.
 
 ## The Topics page
 
@@ -200,8 +203,8 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 ## Stages
 
 1. **The tree.** Nested `areas/`, `Topic` and `status`, ids by path, federation as above, follows
-   of kind `topic` by path (the `area` follows of today are its top level), `topic_moves`, the
-   compile's report of follows whose target is gone.
+   of kind `topic` by path (the `area` follows of today are its top level), `topic_moves`. (The
+   report of follows whose target is gone is built, by the daily count of what follows catch.)
 2. **Clef down the tree.** The confirmed topics' calls and the drafts' calls, the answers by
    index, the backfill.
 3. **Following confirms.** The confirmation write, the cron's retry of followed drafts.

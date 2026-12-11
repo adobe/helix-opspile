@@ -11,7 +11,7 @@
  */
 
 import {
-  adminHref, portalAdminHref, repoHref, threadHref,
+  adminHref, inboxHref, portalAdminHref, repoHref, threadHref,
 } from './address.js';
 import { admin, channelLabel } from './admin.js';
 import { json } from './http.js';
@@ -47,8 +47,14 @@ import {
 import { answerNote } from './agent/question.js';
 import { agentStub, decideTool } from './agent/stub.js';
 import { entryOf as threadEntry } from './drafts.js';
+import {
+  endReport, MIN_MOVED, reportOf, routedReports, SHARE, WINDOW_WEEKS,
+} from './followcounts.js';
+import { changeFollow } from './following.js';
 import { mdLink } from './markdown.js';
-import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
+import {
+  ADMIN_TEAM, isAdmin, managedTeams, managesTeam,
+} from './roles.js';
 import { maySee, mayWork } from './shares.js';
 import {
   decidersText, GRANT_MS, mayApprove, routedRequestOf, routedRequests,
@@ -103,15 +109,17 @@ export const KIND_NAMES = {
   question: 'Questions for you',
   github: 'GitHub App installations',
   tool: 'Tool requests',
+  follow: 'What follows catch',
 };
 /** The kinds that are one person's, not the admin team's: every inbox of theirs has them. */
 export const PERSONAL = new Set(['question']);
 /**
  * The kinds a team's managers decide, and the admin team: a tool request routed to them
  * (src/toolrequests.js `approvers`), in the personal view and the team's inbox of its managers,
- * and the admin team's inbox where it is the admin team's (`toAdmin`).
+ * and the admin team's inbox where it is the admin team's (`toAdmin`); and what a team's follows
+ * catch (src/followcounts.js), routed the same way.
  */
-export const MANAGED = new Set(['tool']);
+export const MANAGED = new Set(['tool', 'follow']);
 /** The kinds without a row that says when they waited from: `request_threads` does. */
 const TRACKED = new Set(['bot', 'account', 'person', 'tech', 'rule']);
 /** The kinds that are worked out each time, and gone once settled. */
@@ -1945,6 +1953,120 @@ const toolKind = {
   },
 };
 
+const NOUNS = { tech: 'product', area: 'topic' };
+const num = (n) => Number(n).toLocaleString('en-US');
+/** Where a report's team works the threads of its target: its inbox, filtered to it. */
+const caughtHref = (r) => inboxHref({
+  team: r.team, query: { [r.kind === 'tech' ? 'f.tech' : 'f.topic']: r.target },
+});
+const REPORT_DONE = {
+  seen: 'Seen', kept: 'Kept', unfollowed: 'Unfollowed', back: 'Back',
+};
+
+/** The likely cause of report `r`'s move, as its thread says it: a line for each, or one. */
+function causeLines(r) {
+  const c = r.cause || {};
+  const lines = [];
+  if (c.catalog && c.catalog.length) {
+    const teams = c.catalog.map((t) => md(r.causeTeams[t] || t));
+    lines.push(`- Since ${r.since}, the catalog or the areas of ${teams.join(', ')} were compiled again: a product or a topic was added, split out, changed or removed, and Clef asks what the files say now.`);
+  }
+  if (c.relabeled) {
+    lines.push(`- Since ${r.since}, ${num(c.relabeled)} of the ${num(c.total)} conversations of the last ${WINDOW_WEEKS} weeks were labeled again without a new message: a relabel, with Clef's answers as they are now.`);
+  }
+  return lines.length ? lines.join('\n')
+    : `- Since ${r.since}, no catalog or areas were compiled again, and no relabel: its threads moved by themselves, or Clef answers its question otherwise.`;
+}
+
+/**
+ * What a team's follow catches (src/followcounts.js): a technology or an area it follows that
+ * went up or down by more than a tenth since the day before (`moved`), or that no team has any
+ * more (`gone`), told to the team's managers (or the admin team, as a tool request is routed).
+ * Its thread names the product or the topic, the counts and the likely cause, never a thread or a
+ * customer. Seen, Keep it and Unfollow end it; nothing ends a follow without them.
+ */
+const followKind = {
+  list: (env, me, { admins = false } = {}) => routedReports(env, {
+    teams: managedTeams(me), admin: admins, limit: LIMIT,
+  }),
+  async get(env, id, me) {
+    const r = await reportOf(env, id);
+    return r && managesTeam(me, r.team) ? r : null;
+  },
+  id: (r) => r.id,
+  describe(r) {
+    const open = r.status === 'open';
+    const noun = NOUNS[r.kind];
+    const name = r.name || r.target;
+    const team = md(r.teamName);
+    const gone = r.what === 'gone';
+    const unfollow = {
+      id: 'unfollow',
+      label: 'Unfollow',
+      tone: 'negative',
+      hint: `${team} no longer follows **${md(name)}**: its threads are in ${md(poss(r.teamName))} inbox only where they are anyway (filed under it, or shared with it).`,
+      act: async (env, me) => {
+        const res = await changeFollow(env, me, {
+          kind: r.kind, target: r.target, team: r.team, follow: false,
+        });
+        return res.error ? res : endReport(env, me, r.id, 'unfollowed');
+      },
+      done: () => `Unfollowed: ${team} no longer follows ${md(name)}.`,
+    };
+    const actions = [];
+    if (open && !gone) {
+      actions.push({
+        id: 'seen', label: 'Seen', tone: 'accent', hint: `${team} keeps following **${md(name)}**, as it catches now.`, act: (env, me) => endReport(env, me, r.id, 'seen'), done: () => 'Seen.',
+      }, unfollow);
+    } else if (open) {
+      actions.push(unfollow, {
+        id: 'keep', label: 'Keep it', hint: `${team} keeps following it, and is not told again while it stays gone (it comes back if a team writes it again).`, act: (env, me) => endReport(env, me, r.id, 'kept'), done: () => 'Kept: not told again while it stays gone.',
+      });
+    } else if (r.status === 'kept') {
+      actions.push(unfollow);
+    }
+    const where = r.kind === 'tech'
+      ? 'no team\'s catalog has it (no file under `products/` of any team\'s knowledge base), and no move says where it went (`moved_from`)'
+      : 'no team\'s knowledge base has its file under `areas/` any more: it was deleted, or renamed without `moved_from`';
+    let body;
+    let title;
+    if (gone) {
+      title = `${name}: gone, still followed`;
+      const id = r.name ? ` (${code(r.target)})` : '';
+      body = `**${md(name)}**${id}, a ${noun} ${team} follows, is gone: ${where}. Clef no longer asks about it, so the follow catches no new threads, and nothing ends it by itself.\n\n- Unfollow it, or follow what it became; Keep it to be told nothing more while it stays gone.\n- Found by the daily count of ${r.day}.`;
+    } else {
+      const d = r.after - r.before;
+      const pct = r.before ? `${d > 0 ? '+' : ''}${Math.round((d / r.before) * 100)}%` : 'from none';
+      title = `${name}: ${num(r.before)} → ${num(r.after)} threads`;
+      body = `**${md(name)}**, a ${noun} ${team} follows, catches **${plural(r.after, 'thread')}** of the last ${WINDOW_WEEKS} weeks, ${d > 0 ? 'up' : 'down'} from ${num(r.before)} on ${r.since} (${pct}): ${md(poss(r.teamName))} inbox has ${num(Math.abs(d))} ${d > 0 ? 'more' : 'fewer'} of them. [Its threads](${caughtHref(r)})\n\nLikely why:\n\n${causeLines(r)}\n\nCounted daily: the conversations ${r.kind === 'tech' ? 'that show it' : 'Clef puts in it'}, begun in the last ${WINDOW_WEEKS} weeks; a move of more than ${Math.round(SHARE * 100)}%, and of ${MIN_MOVED} threads at least, is told. Seen keeps the follow as it is, Unfollow ends it.`;
+    }
+    let decision = null;
+    if (!open) {
+      const by = r.decidedBy ? ` by ${md(who(r.decidedBy))}` : '';
+      decision = {
+        seen: `**Seen**${by}.`,
+        kept: `**Kept**${by}: not told again while it stays gone.`,
+        unfollowed: `**Unfollowed**${by || `: ${team} no longer follows it`}.`,
+        back: `**Back**: a team has ${md(name)} again.`,
+      }[r.status] || null;
+    }
+    return {
+      title,
+      team: r.toAdmin ? ADMIN_TEAM : r.team,
+      open,
+      status: open ? 'review' : r.status,
+      askedAt: r.createdAt,
+      askedBy: null,
+      body,
+      decidedAt: open ? null : r.decidedAt,
+      decidedBy: null,
+      answeredBy: null,
+      decision: decision && REPORT_DONE[r.status] ? decision : null,
+      actions,
+    };
+  },
+};
+
 const KIND = {
   channel: channelKind,
   member: memberKind,
@@ -1961,6 +2083,7 @@ const KIND = {
   question: questionKind,
   github: githubKind,
   tool: toolKind,
+  follow: followKind,
 };
 
 // ---- the log and the times ---------------------------------------------------------------------
@@ -2173,7 +2296,8 @@ async function marksOf(env, keys) {
   const { results } = await env.DB.prepare(`SELECT w.person, w.thread, w.read_at, p.staff,
       (EXISTS (SELECT 1 FROM team_members m WHERE m.person = w.person AND m.team = ?1)
         OR (w.thread >= 'request:question:' AND w.thread < 'request:question;')
-        OR (w.thread >= 'request:tool:' AND w.thread < 'request:tool;')) AS in_team
+        OR (w.thread >= 'request:tool:' AND w.thread < 'request:tool;')
+        OR (w.thread >= 'request:follow:' AND w.thread < 'request:follow;')) AS in_team
     FROM watermarks w JOIN people p ON p.id = w.person
     WHERE w.thread >= 'request:' AND w.thread < 'request;'
       AND w.thread IN (SELECT value FROM json_each(?2))`).bind(ADMIN_TEAM, JSON.stringify(keys)).all();
