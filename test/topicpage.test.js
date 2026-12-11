@@ -389,7 +389,17 @@ describe('Move under and Merge into (src/topicsapi.js)', { skip: !hasGit() && 'g
           VALUES (3, 'area', 'cdn/chains', '2026-12-01T00:00:00Z');
         INSERT INTO topic_centres (path, threads, customers) VALUES ('cdn/loops', 9, 4), ('cdn/chains', 5, 2);
         INSERT INTO topic_checks (path, map, cluster, own, others, pass, at)
-          VALUES ('cdn/loops', 1, 1, '7/8', '1/8', 1, 'x');`);
+          VALUES ('cdn/loops', 1, 1, '7/8', '1/8', 1, 'x');
+        INSERT INTO topic_writes (id, team, path, action, at, done_at)
+          VALUES (7, 'edge', 'cdn/loops', 'draft', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+        INSERT INTO topic_reviews (write_id, team, repo, path, action, started_at, ended_at, outcome,
+          note, agent_commit, changed) VALUES (7, 'edge', 'kb-team-edge', 'cdn/loops', 'draft', 'x',
+          '2026-12-01T01:00:00Z', 'done', 'Asks about both hosts now.', 'abc123', '["question"]');`);
+      // The cron wrote it; Lee's own edit since (the file's changed_by) makes it no less its find.
+      const before = (await proposedTopics(e, lead)).drafts.find((d) => d.id === 'cdn/loops');
+      assert.equal(before.by, 'inbox');
+      assert.equal(before.who, 'Lee');
+      assert.deepEqual(before.found, { threads: 9, customers: 4, at: '2026-12-01T00:00:00Z' });
       // A member may not; nor a topic with parts under it, nor under itself, nor onto a path.
       assert.equal((await post(as(MEMBER), '/api/areas/move', { team: 'edge', id: 'cdn/loops', under: 'seo' })).status, 403);
       assert.equal((await post(lead, '/api/areas/move', { team: 'edge', id: 'cdn/purges', under: 'seo' })).status, 409);
@@ -407,6 +417,17 @@ describe('Move under and Merge into (src/topicsapi.js)', { skip: !hasGit() && 'g
       assert.deepEqual(DB.sqlite.prepare("SELECT path FROM topic_centres WHERE path LIKE '%loops'").all().map((x) => x.path), ['seo/loops']);
       assert.deepEqual(DB.sqlite.prepare('SELECT path FROM topic_checks').all().map((x) => x.path), ['seo/loops']);
       assert.deepEqual(DB.sqlite.prepare("SELECT area FROM thread_areas WHERE thread = 'k1' ORDER BY area").all().map((x) => x.area), ['cdn', 'seo/loops']);
+      // Where it went, still the inbox's find, with its counts, its check and its review.
+      const moved = (await proposedTopics(e, lead)).drafts.find((d) => d.id === 'seo/loops');
+      assert.equal(moved.by, 'inbox');
+      assert.deepEqual(moved.found, { threads: 9, customers: 4, at: '2026-12-01T00:00:00Z' });
+      assert.equal(moved.check.own, '7/8');
+      assert.equal(moved.review.note, 'Asks about both hosts now.');
+      assert.equal(moved.review.commit, 'abc123');
+      // And in the panel's list of the areas (`found`, `review` of GET /api/topics).
+      const listed = (await call(e, lead, 'GET', '/api/topics')).body.areas.find((a) => a.id === 'seo/loops');
+      assert.equal(listed.found.threads, 9);
+      assert.equal(listed.review.commit, 'abc123');
       // Merged into a topic beside it: its file gone, its paths in the other's, its follows there.
       assert.equal((await post(lead, '/api/areas/merge', { team: 'edge', id: 'cdn/chains', into: 'seo/loops' })).status, 400);
       r = await post(lead, '/api/areas/merge', { team: 'edge', id: 'cdn/chains', into: 'cdn/purges' });

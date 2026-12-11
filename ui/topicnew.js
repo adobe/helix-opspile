@@ -94,8 +94,9 @@ globalThis.TopicNew = (() => {
 
   /** A draft's row: what it is, its counts, its check and review, examples and actions. */
   function draftRow(d, ctx) {
+    // Whose find it is (the cron's, wherever it went), and apart from it who changed it last.
     const who = d.by === 'inbox'
-      ? `<span class="sub" title="${esc(d.found ? `Proposed ${String(d.found.at || '').slice(0, 10)} from the topic map` : 'Proposed from the topic map')}">found by the inbox</span>`
+      ? `<span class="sub" title="${esc(d.found ? `Proposed ${String(d.found.at || '').slice(0, 10)} from the topic map` : 'Proposed from the topic map')}">found by the inbox</span>${d.who ? `, changed by ${esc(ctx.personName(d.who))}` : ''}`
       : `<span class="sub">written by ${esc(ctx.personName(d.who) || 'a person')}</span>`;
     const may = ctx.may(d.team) && !ctx.readonly;
     const acts = [
@@ -148,8 +149,10 @@ globalThis.TopicNew = (() => {
 
   /** A pair alike enough to merge, and its Merge where the viewer may and one write can. */
   function mergeRow(m, ctx) {
-    const from = ctx.row(m.from);
-    const into = ctx.row(m.into);
+    // A draft of the list, else the topic of the tree it goes into (a confirmed one, mostly).
+    const rowOf = (id) => ctx.row(id) || (ctx.topics || []).find((a) => a.id === id) || null;
+    const from = rowOf(m.from);
+    const into = rowOf(m.into);
     const team = from && into && from.teams.find((t) => (into.teams || []).includes(t) && ctx.may(t));
     const by = m.by === 'answers' ? 'Clef answers them alike' : 'their threads read alike';
     return `<li class="newrow merge"><div class="nh"><span class="dot" data-type="topic" data-draft></span>

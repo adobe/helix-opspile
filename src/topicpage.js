@@ -35,7 +35,7 @@ import {
 } from './areas.js';
 import { maySee, mayWork, teamsOf } from './shares.js';
 import {
-  ANSWERED, BY, CENTRE_MATCH, centreSim, foundTopics, jaccard, MATCH,
+  ANSWERED, BY, CENTRE_MATCH, centreSim, foundTopics, INBOX_WRITTEN, jaccard, MATCH,
 } from './topicdrafts.js';
 import { reviewedTopics } from './topicreviews.js';
 import { unpackVectors } from './trends.js';
@@ -413,7 +413,7 @@ async function techOf(env, ids) {
  */
 export async function proposedTopics(env, me) {
   const [rows, found, reviewed, { results: checks }, { results: parts }, { results: splits },
-    { results: pending }, { results: catalog }] = await Promise.all([
+    { results: pending }, { results: catalog }, { results: written }] = await Promise.all([
     treeRows(env),
     foundTopics(env),
     reviewedTopics(env),
@@ -438,6 +438,8 @@ export async function proposedTopics(env, me) {
       ORDER BY customers DESC, cluster`)
       .bind(JSON.stringify(CATALOG_KINDS), JSON.stringify(CATALOG_KINDS)).all()
       .catch(() => ({ results: [] })),
+    // The drafts the cron wrote, where they are now: the inbox's find, whoever changed it since.
+    env.DB.prepare(INBOX_WRITTEN).all().catch(() => ({ results: [] })),
   ]);
   const { results: files } = await env.DB.prepare(`SELECT team, id FROM areas
     WHERE status = 'draft' ORDER BY id, team = 'admin' DESC, team`).all().catch(() => ({ results: [] }));
@@ -469,6 +471,7 @@ export async function proposedTopics(env, me) {
       threads: e.threads, customers: e.customers, examples: e.examples, unseen: e.unseen,
     };
   };
+  const inbox = new Set((written || []).map((w) => `${w.team}\u0000${w.path}`));
   const drafts = draftRows.map((r) => {
     const teams = teamsOfPath.get(r.id) || [r.team];
     const key = `${r.team}\u0000${r.id}`;
@@ -483,7 +486,8 @@ export async function proposedTopics(env, me) {
       what: r.what,
       parent: r.parent,
       depth: r.depth,
-      by: r.by === BY ? 'inbox' : 'person',
+      // Whose find it is (the cron's write, wherever it went), apart from who changed it last.
+      by: inbox.has(key) ? 'inbox' : 'person',
       ...(r.by && r.by !== BY ? { who: r.by } : {}),
       at: r.at,
       ...(found.get(key) || moved ? { found: found.get(key) || moved } : {}),

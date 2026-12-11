@@ -562,6 +562,8 @@ function newCtx() {
     nameOf: (id) => byId.get(id)?.name || id || '',
     parentOf: (id) => byId.get(id)?.parent || (String(id).includes('/') ? String(id).slice(0, String(id).lastIndexOf('/')) : null),
     row: newRow,
+    // Every path once, with the teams that have a file of it: a merge's target that is no draft.
+    topics: tree,
     teamName: teamLabel,
     personName: (email) => email,
     orgName,

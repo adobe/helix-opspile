@@ -417,6 +417,9 @@ export const TOPIC_FILES = {
     // A draft Priya wrote (dev-ui.mjs), which Clef answers as it answers Redirect loops
     // (TOPIC_ANSWERS): New and proposed suggests merging it.
     ['cdn/redirect-chains', 'Redirect chains', 'chains of redirects at the CDN, one rule sending to another', 'draft'],
+    // A draft of Edge ops' that Clef answers as it answers Image delivery, a confirmed topic beside
+    // it (TOPIC_ANSWERS): New and proposed suggests merging the draft into the confirmed one.
+    ['cdn/image-resizing', 'Image resizing', 'images resized at the CDN for each screen size', 'draft'],
   ],
 };
 
@@ -424,9 +427,9 @@ export const TOPIC_FILES = {
  * The Topics page on the tree in the preview (src/topicpage.js): which threads of the made-up
  * map's clusters (dev-ui-topics.mjs, by label) Clef put in which topic file, and how many of them
  * (`[cluster, path, share, like?]`, `like` a path whose threads it takes that share of); a thread
- * in a topic is in its area too. Redirect loops and Redirect
- * chains take almost the same threads (a merge suggested), and the purge topic's part the cron
- * split off half of the purge cluster's.
+ * in a topic is in its area too. Redirect loops and Redirect chains take almost the same threads
+ * (a merge of two drafts suggested), Image resizing almost Image delivery's (a draft into a
+ * confirmed topic), and the purge topic's part the cron split off half of the purge cluster's.
  */
 export const TOPIC_ANSWERS = [
   ['CDN purge and stale cache', 'cdn/purge-and-stale-cache', 0.9],
@@ -437,6 +440,8 @@ export const TOPIC_ANSWERS = [
   // Most of Redirect loops' threads, and few others: `[cluster, path, share, like]`.
   ['Redirects and URLs', 'cdn/redirect-chains', 0.9, 'cdn/redirect-loops'],
   ['Images and page speed', 'cdn/image-delivery', 0.5],
+  // Almost all of Image delivery's threads: a draft to merge into the confirmed topic.
+  ['Images and page speed', 'cdn/image-resizing', 0.9, 'cdn/image-delivery'],
   ['Indexing and sitemaps', 'seo/sitemaps', 0.8],
 ];
 

@@ -1040,14 +1040,28 @@ export async function cronWrites(env, since = '') {
 }
 
 /**
+ * The SQL of the paths the cron wrote a draft of (`topic_writes`), each as it is now: the path it
+ * wrote, or where a move took it in the same team's tree (`topic_moves`, a move on the Topics page
+ * or in the editor, up to three moves on); `team`, `path` (now) and `at` (its first write's).
+ * Whoever changed the file since, it is the inbox's find: what the page says it is, apart from
+ * whose stale draft it is to remove (src/topicdrafts.js `CRON_DRAFT`, the file's `changed_by`).
+ */
+export const INBOX_WRITTEN = `WITH RECURSIVE written(team, path, at, hops) AS (
+    SELECT team, path, MIN(done_at), 0 FROM topic_writes
+      WHERE action = 'draft' AND done_at IS NOT NULL GROUP BY team, path
+    UNION SELECT w.team, m.topic, w.at, w.hops + 1 FROM written w
+      JOIN topic_moves m ON m.team = w.team AND m.old = w.path WHERE w.hops < 3)
+  SELECT team, path, MIN(at) AS at FROM written GROUP BY team, path`;
+
+/**
  * The cron's drafts' counts, for the Topics page: path → `{ threads, customers, at }` of the paths
- * the cron wrote a draft of (`topic_writes`), as the last map that matched each counted them. No
- * thread and no customer, only how many.
+ * the cron wrote a draft of (`INBOX_WRITTEN`: moved since, where it went), as the last map that
+ * matched each counted them. No thread and no customer, only how many.
  */
 export async function foundTopics(env) {
-  const { results } = await env.DB.prepare(`SELECT w.team, w.path, MIN(w.done_at) AS at,
-      c.threads, c.customers FROM topic_writes w JOIN topic_centres c ON c.path = w.path
-    WHERE w.action = 'draft' AND w.done_at IS NOT NULL GROUP BY w.team, w.path`).all()
+  const { results } = await env.DB.prepare(`WITH w AS (${INBOX_WRITTEN})
+    SELECT w.team, w.path, w.at, c.threads, c.customers FROM w
+      JOIN topic_centres c ON c.path = w.path`).all()
     .catch(() => ({ results: [] }));
   return new Map((results || []).map((r) => [`${r.team}\u0000${r.path}`, {
     threads: Number(r.threads) || 0, customers: Number(r.customers) || 0, at: r.at,

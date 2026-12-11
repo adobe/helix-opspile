@@ -3092,8 +3092,10 @@ group of one child is that child, but a customer stays a bubble, and so do a fil
 **New and proposed** (`GET /api/topics/proposed`, src/topicpage.js `proposedTopics`,
 ui/topicnew.js), at the head of the panel without a pick, as the viewer may see it:
 
-- **Drafts**, the cron's ("found by the inbox") and people's (who wrote it), each with its threads
-  and customers (Clef's answers), its sparkline (its line of the trends, drafts or not), Clef's
+- **Drafts**, the cron's ("found by the inbox": a row of `topic_writes`, followed through
+  `topic_moves` to where it is now, `INBOX_WRITTEN`, whoever changed the file since, who is named
+  apart, "changed by"; a person's edit still makes it theirs for the removal of stale drafts) and
+  people's (who wrote it), each with its threads and customers (Clef's answers), its sparkline (its line of the trends, drafts or not), Clef's
   check of the cron's (`topic_checks`), the knowledge-base agent's review and its closing
   sentences, and up to three examples. An example is a thread the viewer may see (src/shares.js
   `maySee`), and one of an individual channel only who may work it (`mayWork`: its teams', its
@@ -3103,7 +3105,8 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   areas, rename it and dismiss it (`PUT /api/areas`), move it under another area or topic of any
   team's tree (`POST /api/areas/move`: one write, from the blob it read, that deletes its file and
   creates it under the other with its paths in `moved_from`, so the compile moves its follows and
-  Clef's answers with it, and its centre and check go with it, as a review's move takes them), or
+  Clef's answers with it, and its centre, check and review go with it, `topic_reviews.now_path`,
+  as a review's move records them), or
   merge it into a topic beside it of the same knowledge base (`POST /api/areas/merge`: one write,
   from both blobs, that deletes it and lists its paths in the other's `moved_from`, whose question
   stays its own). Neither moves a topic with parts under it. Both are conditional writes of the
@@ -3116,7 +3119,8 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
   MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
   at CENTRE_MATCH in the newest cron map's space while either has too few answers. The draft goes
-  into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can.
+  into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can (the
+  target looked up in the tree when it is no draft).
 - **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind
   `feature`, two maps in a row), each with its technology, counts and examples, and its catalog
   team's agent (ui/kbchat.js), the viewer's team's first, with the question in its box: a Feature

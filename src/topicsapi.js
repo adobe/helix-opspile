@@ -393,11 +393,12 @@ async function movable(env, me, team, id) {
 
 /**
  * After a move or a merge: what D1 keeps of the cron's draft by its path (its centre and counts,
- * `topic_centres`, and Clef's check, `topic_checks`) goes where it went, as a review's move takes
+ * `topic_centres`, Clef's check, `topic_checks`, and its review, `topic_reviews.now_path`) goes
+ * where it went, as a review's move takes
  * it (src/agent/topicreview.js), so the reconcile matches it there; a merged one's is the topic's
  * it went into, and its own is let go. A centre the cron is removing stays the removal's.
  */
-function carryStatements(db, from, to, { merged = false } = {}) {
+function carryStatements(db, team, from, to, { merged = false } = {}) {
   if (merged) {
     return [
       db.prepare('DELETE FROM topic_centres WHERE path = ? AND removing IS NULL AND removed_at IS NULL').bind(from),
@@ -409,6 +410,10 @@ function carryStatements(db, from, to, { merged = false } = {}) {
       AND removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM topic_centres c WHERE c.path = ?2)`).bind(from, to),
     db.prepare(`UPDATE topic_checks SET path = ?2 WHERE path = ?1
       AND NOT EXISTS (SELECT 1 FROM topic_checks c WHERE c.path = ?2)`).bind(from, to),
+    // Its review, where it is now (as the review's own move records it), so the page still shows
+    // what the agent did; the cron's write keeps its path, a record (`INBOX_WRITTEN` follows it).
+    db.prepare(`UPDATE topic_reviews SET now_path = ?3 WHERE team = ?1
+      AND COALESCE(now_path, path) = ?2`).bind(team, from, to),
   ];
 }
 
@@ -468,7 +473,7 @@ export async function moveArea(env, me, body, io = KB_IO) {
     const status = res.conflict ? 409 : 400;
     return json({ error: res.error || res.conflict, areas: await allAreas(env) }, status);
   }
-  await env.DB.batch(carryStatements(env.DB, id, to));
+  await env.DB.batch(carryStatements(env.DB, team, id, to));
   console.log(JSON.stringify({
     route: 'topics', action: 'move', team, path: id, to, commit: res.commit || null,
   }));
@@ -531,7 +536,7 @@ export async function mergeArea(env, me, body, io = KB_IO) {
     const status = res.conflict ? 409 : 400;
     return json({ error: res.error || res.conflict, areas: await allAreas(env) }, status);
   }
-  await env.DB.batch(carryStatements(env.DB, id, into, { merged: true }));
+  await env.DB.batch(carryStatements(env.DB, team, id, into, { merged: true }));
   console.log(JSON.stringify({
     route: 'topics', action: 'merge', team, path: id, into, commit: res.commit || null,
   }));

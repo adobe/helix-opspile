@@ -209,6 +209,31 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.doesNotMatch(ro, /data-fo-confirm|data-new-act/);
   });
 
+  it('offers to merge a draft into a confirmed topic, which is no row of the drafts', () => {
+    const data = {
+      drafts: [DRAFT],
+      splits: [],
+      features: [],
+      merges: [{
+        from: 'cdn/loops', into: 'cdn/purges', by: 'answers', score: 0.8,
+      }],
+    };
+    // As the page's: its rows are the drafts'; the tree has the confirmed topic and its teams.
+    const html = TopicNew.render(ctx(data, {
+      topics: [{
+        id: 'cdn/purges', name: 'Purges', status: 'confirmed', teams: ['edge'],
+      }],
+    }));
+    assert.match(html, /data-new-merge="cdn\/loops" data-into="cdn\/purges" data-team="edge"/);
+  });
+
+  it('says a cron draft a person changed is the inbox\'s find, and who changed it', () => {
+    const html = TopicNew.render(ctx({
+      drafts: [{ ...DRAFT, who: 'Lee' }], splits: [], features: [], merges: [],
+    }));
+    assert.match(html, /found by the inbox<\/span>, changed by Lee, 14 threads/);
+  });
+
   it('lists a split\'s parts under their topic, a merge, and the catalog\'s proposals', () => {
     const part = {
       ...DRAFT, id: 'cdn/purges/keys', name: 'Keys', parent: 'cdn/purges', split: 'cdn/purges',
