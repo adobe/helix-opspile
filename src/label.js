@@ -426,6 +426,25 @@ export async function askDown(env, state, tree, areas) {
   return { answers, failed };
 }
 
+/**
+ * `answers` (`askDown`'s, `{ path: p }`) with what the label before said (`before`, its
+ * labels.subtopics) of each path of a call that failed (`failed`) and of the paths under it, those
+ * still of `tree` (src/areas.js `topicsFor`): a failure is no answer, so a relabel whose call timed
+ * out keeps the thread in the topics it was in, and their rows of thread_areas, which the follows
+ * catch. A path it had no answer to stays unasked, for the backfill.
+ */
+export function keepFailed(answers, failed, before, tree) {
+  const out = { ...answers };
+  const ids = new Set(tree.map((t) => t.id));
+  for (const [path, p] of Object.entries(before || {})) {
+    const under = failed.some((f) => path === f || path.startsWith(`${f}/`));
+    if (under && ids.has(path) && out[path] === undefined && typeof p === 'number') {
+      out[path] = p;
+    }
+  }
+  return out;
+}
+
 /** Of answers `subtopics` (`{ path: p }`), those a thread is in, at TOPIC_MIN or above. */
 export const subtopicsIn = (subtopics) => Object.fromEntries(Object.entries(subtopics || {})
   .filter(([, p]) => typeof p === 'number' && p >= TOPIC_MIN));
@@ -1015,7 +1034,7 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   const rx = await threadReactions(env, key);
   const through = rx.latest && rx.latest > thread.any_at ? rx.latest : thread.any_at;
   const done = await env.DB.prepare(`SELECT labeled_through, labeled_at, title, title_by,
-      title_wanted, title_asked FROM labels WHERE thread = ?`).bind(key).first();
+      title_wanted, title_asked, subtopics FROM labels WHERE thread = ?`).bind(key).first();
   // `force`: asked again though nothing changed (`POST /api/admin/relabel`: new questions, a
   // new catalog).
   if (done && done.labeled_through === through && !force) {
@@ -1087,8 +1106,9 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   const asked = tech.filter((t) => shown[t.tech] !== undefined);
   // A call that failed is no answer: `about` stays NULL ("not asked"), not `{}` ("about none").
   // At the same time, down the tree from the areas it is in (askDown): a path of a call that
-  // failed is not in `below`, so it stays unasked.
-  const [about, below] = await Promise.all([
+  // failed keeps what the label before said of it and of the paths under it (keepFailed), or
+  // stays unasked.
+  const [about, down] = await Promise.all([
     asked.length ? askClef(env, state, aboutQuestions(asked))
       .then((r) => aboutOf(asked, r.answers))
       .catch((e) => {
@@ -1099,6 +1119,13 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       }) : {},
     askDown(env, state, tree, topics),
   ]);
+  let had = {};
+  try {
+    had = JSON.parse((done && done.subtopics) || '{}') || {};
+  } catch {
+    had = {};
+  }
+  const below = { ...down, answers: keepFailed(down.answers, down.failed, had, tree) };
   const inBelow = subtopicsIn(below.answers);
   const subtopics = Object.keys(below.answers).length ? JSON.stringify(below.answers) : null;
   // What it showed before, for the inboxes that follow what it shows or showed (src/follows.js).

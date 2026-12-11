@@ -23,6 +23,7 @@ import {
 } from '../src/label.js';
 import { countedArea, topicsFor, uncountedTopics } from '../src/areas.js';
 import { teamsFollowing } from '../src/follows.js';
+import { followableAreas } from '../src/followsuggest.js';
 import {
   BACKFILL_PER_DAY, BACKFILL_SPACING_SECONDS, backfillTopics, queueTopicBackfills,
 } from '../src/topicbackfill.js';
@@ -158,6 +159,13 @@ describe('the topics Clef asks, by team', () => {
   });
 });
 
+describe('what to follow, suggested', () => {
+  it('suggests the areas, not the topics and parts under them', async () => {
+    const { env } = setup(null);
+    assert.deepEqual((await followableAreas(env)).map((a) => a.id).sort(), ['cdn', 'seo']);
+  });
+});
+
 describe('Clef down the tree', () => {
   it('asks the areas as before, then their topics and the parts of those it is in, a call per level', async () => {
     const AI = fakeAI();
@@ -248,6 +256,28 @@ describe('Clef down the tree', () => {
     assert.deepEqual(env.DB.rows('SELECT area FROM thread_areas ORDER BY area').map((x) => x.area), [
       'cdn', 'cdn/edge-rules',
     ]);
+  });
+
+  it('keeps what the label before said of a path whose call failed, and its parts, with their rows', async () => {
+    const { env, thread } = setup(fakeAI());
+    thread(KEY, '2026-12-09T10:00:00.000Z');
+    await quiet(() => labelThread(env, KEY, NOW));
+    const rows = () => env.DB.rows('SELECT area, p FROM thread_areas ORDER BY area');
+    const before = rows();
+    // Relabeled, and the confirmed topics' call times out: the thread stays in cdn/purges and its
+    // parts, which a follow of cdn/purges catches; the drafts' call is answered anew.
+    env.AI = fakeAI({ fail: ['purges at the edge, as the edge team words it'] });
+    const r = await quiet(() => labelThread(env, KEY, NOW, { force: true }));
+    assert.equal(r.unasked, 1);
+    assert.equal(r.areas, undefined);
+    assert.deepEqual(rows(), before);
+    assert.deepEqual(JSON.parse(env.DB.rows('SELECT subtopics FROM labels')[0].subtopics), {
+      'cdn/purges': 0.8, 'cdn/edge-rules': 0.7, 'cdn/purges/keys': 0.6, 'cdn/purges/tags': 0.9,
+    });
+    // A path no longer in the tree is not kept.
+    env.DB.sqlite.exec("DELETE FROM areas WHERE id = 'cdn/purges/tags'");
+    await quiet(() => labelThread(env, KEY, NOW, { force: true }));
+    assert.ok(!rows().some((x) => x.area === 'cdn/purges/tags'));
   });
 
   it('writes no answers of a thread in no area, and the label from before keeps none', async () => {

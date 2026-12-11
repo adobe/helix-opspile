@@ -185,27 +185,30 @@ what following a technology reads (below); a relabel that changes it says what i
 and the label job tells the rooms of the teams that follow those (`announceFollowed` in
 `src/normalizer.js`), best effort, as every room's.
 
-**Topic answers.** unasked → answered → asked again by the next label, per thread and path below
-the areas (`labels.subtopics`, `thread_areas`, `topic_backfills`, migration 0153; src/label.js
+**Topic answers.** unasked → answered → asked again by the next label, per thread and path below the
+areas (`labels.subtopics`, `thread_areas`, `topic_backfills`, migration 0153; src/label.js
 `askDown`, src/topicbackfill.js). A path is answered when its key is in `labels.subtopics`; NULL or
 no key is unasked, never no. Each label writes the thread's whole set: its keys, and their rows of
 `thread_areas` (all of the thread's deleted, the areas and the yeses inserted), in the label's
-batch, so the two never disagree, and a path of a call that failed has neither. The backfill asks
-what a label left unasked or could not ask (a topic written after it): the cron claims a thread in
-`topic_backfills` (only while today's claims are fewer than BACKFILL_PER_DAY, so two runs at once
-queue no more, and not within a day of its last, so a job under way or delivered late is not sent
-beside itself) and sends its `{ topics }` jobs a minute apart. The claim paces; it is no answer,
-and all that a job whose Clef call failed leaves, so the thread is asked again the next day. A job
-reads the label (`labeled_at`, `subtopics`), then the thread's rows and the tree, asks, and writes
-in one batch, per path, its row of `thread_areas` and then its key, each only while `labeled_at`
-is the one it read (every label writes it anew) and the path has no key. So a label written in
-between wins (the backfill writes nothing; that label asked its paths, or the next backfill does),
-a job delivered twice at once keeps the first answer, and no row is without its answer. A move
-(`topic_moves`) rewrites the rows and not the keys (as labels keep the ids they were written with):
-a moved path's row has no key until the backfill asks it again, and is replaced then. Model:
-[TopicBackfill.tla](models/TopicBackfill.tla) (a label and two backfill jobs at once, a topic
-compiled meanwhile, calls failing; `Broken` configurations: no `labeled_at` guard, no guard on
-the key, the row's statement without the guard, a failed call stored as a no).
+batch, so the two never disagree. A path of a call that failed keeps what the label before said of
+it, and so do the paths under it (`keepFailed`, of the label read before its Clef calls): a timeout
+takes the thread out of no topic it was in; one the label before had not answered has neither key
+nor row. The backfill asks what a label left unasked or could not ask (a topic written after it):
+the cron claims a thread in `topic_backfills` (only while today's claims are fewer than
+BACKFILL_PER_DAY, so two runs at once queue no more, and not within a day of its last, so a job
+under way or delivered late is not sent beside itself) and sends its `{ topics }` jobs a minute
+apart. The claim paces; it is no answer, and all that a job whose Clef call failed leaves, so the
+thread is asked again the next day. A job reads the label (`labeled_at`, `subtopics`), then the
+thread's rows and the tree, asks, and writes in one batch, per path, its row of `thread_areas` and
+then its key, each only while `labeled_at` is the one it read (every label writes it anew) and the
+path has no key. So a label written in between wins (the backfill writes nothing; that label asked
+its paths, or the next backfill does), a job delivered twice at once keeps the first answer, and no
+row is without its answer. A move (`topic_moves`) rewrites the rows and not the keys (as labels keep
+the ids they were written with): a moved path's row has no key until the backfill asks it again, and
+is replaced then. Model: [TopicBackfill.tla](models/TopicBackfill.tla) (a label and two backfill
+jobs at once, a topic compiled meanwhile, calls failing; `Broken` configurations: no `labeled_at`
+guard, no guard on the key, the row's statement without the guard, a failed call stored as a no, a
+relabel's failed call dropping what the label before said).
 
 **Following a technology.** not followed → followed → not followed: a row in `team_follows` or
 `person_follows` (migration 0072), nothing else. A team's area is the same, a row in

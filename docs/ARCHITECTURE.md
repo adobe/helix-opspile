@@ -2477,9 +2477,11 @@ and an unchanged thread is never labeled twice):
   above as rows of `thread_areas` by path, as the areas' are, in the label's batch; `labels.topics`
   stays the areas', which the topic map's clusters read as before (the map and the trends on the
   tree read `thread_areas` by path: "Topic maps", "Trends"). A path not asked has no key
-  and no row, and a call that failed writes nothing for its paths and asks nothing under them, so
-  they stay unasked (as `labels.about` is NULL, not `{}`) and the next label or the backfill asks
-  them. A draft's answers are kept, but a draft, a dismissed and a retired topic are in no
+  and no row, and a call that failed is no answer: it asks nothing under its paths, and the label
+  keeps what the label before said of them and of the paths under them (`keepFailed`), with their
+  rows, so a follow loses no thread because Workers AI timed out; a path the label before had no
+  answer to stays unasked (as `labels.about` is NULL, not `{}`), and the next label or the backfill
+  asks it. A draft's answers are kept, but a draft, a dismissed and a retired topic are in no
   follow's catch, no inbox filter and no count (`uncountedTopics`): the inbox lists the topics a
   thread is in after its areas, by name, and the customers' and teams' overviews and the follow
   suggestions count the areas alone, as before (`countedArea`), where a topic would count its

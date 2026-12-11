@@ -91,11 +91,12 @@ async function trending(env, now) {
 
 /**
  * The areas one may follow (enabled in a team's tree, and confirmed: src/areas.js), with their
- * names: `[{ id, name }]`.
+ * names: `[{ id, name }]`. The top of the tree only: the suggestions stay on the areas, whose
+ * signals are counted (src/areas.js `countedArea`); a topic under one is followed from its thread.
  */
-async function areas(env) {
+export async function followableAreas(env) {
   const { results } = await env.DB.prepare(`SELECT id, name, enabled FROM (${TOPIC_ROWS})
-    WHERE status = '${CONFIRMED}' ORDER BY team = 'admin' DESC, team`).all();
+    WHERE status = '${CONFIRMED}' AND depth = 1 ORDER BY team = 'admin' DESC, team`).all();
   const by = new Map();
   const on = new Set();
   for (const r of results || []) {
@@ -386,7 +387,7 @@ export async function suggestFollows(env, me, { q = '', now = Date.now() } = {})
   const [
     techs, areaList, teams, areaTeams, mine, followed, followedBy, found, model,
   ] = await Promise.all([
-    followable(env), areas(env), teamsByTech(env), teamsByArea(env),
+    followable(env), followableAreas(env), teamsByTech(env), teamsByArea(env),
     signalsFor(env, me, internal, now), personFollows(env, me.id), personFollowsBy(env, me.id),
     query ? orgsMatching(env, query) : null, followModel(env, now),
   ]);
