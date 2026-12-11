@@ -11,6 +11,7 @@
  */
 
 import { isSignInDomain, isStaffDomain } from './lookup.js';
+import { nameFill } from './personsql.js';
 
 /**
  * A person with their teams, by `id` or `email`, in one round trip (every API call asks this
@@ -51,4 +52,28 @@ export const admitted = (env, p) => Boolean(p)
 export async function personById(env, id) {
   const p = await personWhere(env, 'id', id);
   return admitted(env, p) ? p : null;
+}
+
+/**
+ * The signed-in person `me`, named where their row has no name and their own accounts give one
+ * (src/personsql.js `nameFill`), as their first sign-in names a new row (src/api.js
+ * `personByEmail`), so that what reads their row names them too. Never while they view as
+ * someone else (`readonly`: `me` is that person's row, not theirs to name). A failed write leaves
+ * the row as it was, to be named the next time.
+ */
+export async function withName(env, me) {
+  if (!me || me.name || me.readonly || !me.id || !env.DB) {
+    return me;
+  }
+  try {
+    const [, read] = await env.DB.batch([
+      nameFill(env.DB, me.id),
+      env.DB.prepare('SELECT name FROM people WHERE id = ?').bind(me.id),
+    ]);
+    const name = read && read.results && read.results[0] && read.results[0].name;
+    return name ? { ...me, name } : me;
+  } catch (e) {
+    console.log(JSON.stringify({ route: 'me', action: 'name', error: String(e.message || e).slice(0, 200) }));
+    return me;
+  }
 }

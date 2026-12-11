@@ -11,7 +11,7 @@
  */
 
 import { accessEmail } from './access.js';
-import { admitted, personWhere } from './inboxperson.js';
+import { admitted, personWhere, withName } from './inboxperson.js';
 import { leasePolicy } from './agent/leasepolicy.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
@@ -1465,7 +1465,8 @@ async function route(request, env, url, {
     // The header's Stats link (src/klickhaus.js), only where it is theirs.
     const stats = statsFor(env, me);
     return json({
-      ...me,
+      // Named as their accounts are where their row has no name yet (`withName`).
+      ...await withName(env, me),
       ...(stats ? { stats } : {}),
       // Their face in the header.
       avatar: await personAvatar(env, me),

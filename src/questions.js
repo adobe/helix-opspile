@@ -28,6 +28,8 @@
  * This module keeps the rows.
  */
 
+import { NAME } from './personsql.js';
+
 /** What a question may be for: an agent's only a reply or a runbook, an admin's a fact. */
 export const PURPOSES = ['runbook', 'reply', 'fact'];
 export const MAX_ITEMS = 3;
@@ -152,8 +154,9 @@ function shape(r, now = new Date()) {
   };
 }
 
-const SELECT = `SELECT q.*, (SELECT p.name FROM sidebar_messages s JOIN people p ON p.id = s.person
-    WHERE s.id = q.sidebar) AS asked_for_name FROM questions q`;
+// Whom the agent answered when it asked: the sidebar message's author, as their card names them.
+const SELECT = `SELECT q.*, (SELECT ${NAME('p.id')} FROM sidebar_messages s
+    JOIN people p ON p.id = s.person WHERE s.id = q.sidebar) AS asked_for_name FROM questions q`;
 
 /**
  * The agent's questions as it gives them, cleaned: `{ items }`, or `{ error }`. Each has its

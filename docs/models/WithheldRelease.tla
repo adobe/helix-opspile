@@ -85,7 +85,7 @@
      src/agent/withheld.js insert fe6d385c
      src/agent/withheld.js clear bf071997
      src/agent/withheld.js release 2d488dcc
-     src/agent/stub.js releaseMessage 7887eb19
+     src/agent/stub.js releaseMessage e5cbe010
 *)
 EXTENDS Naturals
 

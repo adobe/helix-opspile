@@ -150,6 +150,20 @@ describe('shared drafts', () => {
     assert.equal(e.DB.rows('SELECT * FROM drafts').length, 1);
   });
 
+  it('names who saved it as their card does, where their row has no name', async () => {
+    const e = env();
+    // Bo's row without a name, as a row made from a mail address alone; his Slack account names
+    // him. Ada has neither: her mail address's start does.
+    e.DB.sqlite.exec(`UPDATE people SET name = NULL WHERE id IN (1, 2);
+      INSERT INTO identities (source, tenant, user_id, kind, name, person, fetched_at)
+        VALUES ('slack', 'E1', 'U2', 'person', 'Bo Lund', 2, '2026-10-21T10:00:00Z')`);
+    const res = await call(e, { ...BO, name: null }, 'PUT', '/api/draft', { thread: ROOT, text: 'Fixed in 1.2', base: null });
+    assert.equal(res.status, 200);
+    assert.deepEqual((await draftOf(e, ADA)).by, { id: 2, name: 'Bo Lund' });
+    e.DB.sqlite.exec('UPDATE drafts SET person = 1');
+    assert.deepEqual((await draftOf(e, BO)).by, { id: 1, name: 'ada' });
+  });
+
   it('does not bring back a draft that was discarded meanwhile', async () => {
     const e = env();
     const first = (await (await call(e, ADA, 'PUT', '/api/draft', { thread: ROOT, text: 'one', base: null })).json()).draft;

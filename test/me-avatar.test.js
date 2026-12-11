@@ -15,7 +15,7 @@ import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { d1 } from './d1.js';
 
-// The header's picture of the viewer, in /api/me. Made-up people and pictures.
+// The header's picture of the viewer, and their name, in /api/me. Made-up people and pictures.
 const ME = {
   id: 1, email: 'a@staff.example', name: 'A', teams: [{ slug: 'helix', name: 'Helix' }],
 };
@@ -53,5 +53,53 @@ describe('/api/me avatar', () => {
     const DB = fresh();
     await account(DB, 'slack', 'U2', '');
     assert.match(await avatar(DB), /^https:\/\/gravatar\.com\/avatar\/[0-9a-f]{64}\?s=96&d=404$/);
+  });
+});
+
+describe('/api/me name', () => {
+  const nameless = () => {
+    const DB = fresh();
+    DB.sqlite.exec('UPDATE people SET name = NULL WHERE id = 1');
+    return DB;
+  };
+  const me = async (DB, viewer) => {
+    const url = new URL('https://opspile.test/api/me');
+    return (await (await api(new Request(url), { DB }, url, { viewer })).json()).name;
+  };
+  const row = (DB) => DB.rows('SELECT name FROM people WHERE id = 1')[0].name;
+
+  it('records the name of their own account where their row has none', async () => {
+    const DB = nameless();
+    await account(DB, 'slack', 'U2', '');
+    DB.sqlite.exec("UPDATE identities SET name = 'Ann Ash' WHERE user_id = 'U2'");
+    assert.equal(await me(DB, { ...ME, name: null }), 'Ann Ash');
+    assert.equal(row(DB), 'Ann Ash');
+  });
+
+  it('keeps a name their row has, and writes no mail address for want of one', async () => {
+    const DB = fresh();
+    await account(DB, 'slack', 'U2', '');
+    DB.sqlite.exec("UPDATE identities SET name = 'Ann Ash' WHERE user_id = 'U2'");
+    assert.equal(await me(DB, ME), 'A');
+    assert.equal(row(DB), 'A');
+    const bare = nameless();
+    assert.equal(await me(bare, { ...ME, name: null }), null);
+    assert.equal(row(bare), null);
+    // Nor an account's name that is a mail address.
+    await account(bare, 'teams', 'U3', '');
+    bare.sqlite.exec("UPDATE identities SET name = 'a@staff.example' WHERE user_id = 'U3'");
+    await me(bare, { ...ME, name: null });
+    assert.equal(row(bare), null);
+  });
+
+  it('names nobody for an admin who views the inbox as them', async () => {
+    const DB = nameless();
+    await account(DB, 'slack', 'U2', '');
+    DB.sqlite.exec("UPDATE identities SET name = 'Ann Ash' WHERE user_id = 'U2'");
+    const as = {
+      ...ME, name: null, readonly: true, viewer: { id: 9, name: 'Admin' },
+    };
+    assert.equal(await me(DB, as), null);
+    assert.equal(row(DB), null);
   });
 });

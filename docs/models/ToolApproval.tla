@@ -49,7 +49,7 @@
    Code (compared with this model; `npm run models -- --stamp ToolApproval` after comparing):
      src/agent/toolrequest.js requestTool 313505d1
      src/agent/toolrequest.js approversNow 1a10133b
-     src/agent/stub.js decideTool d0df94ef
+     src/agent/stub.js decideTool 87138495
      src/toolrequests.js mayApprove 74656234
      src/agent/mcpclient.js serverWithHeaders 9a6b8bd3
      src/agent/mcpclient.js serversFor 4ff3907e

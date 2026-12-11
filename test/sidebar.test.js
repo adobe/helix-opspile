@@ -370,3 +370,67 @@ describe('the sidebar', () => {
     assert.deepEqual(e.DB.rows('SELECT agent, action FROM agent_actions'), [{ agent: SLACK, action: 'sidebar_followup' }]);
   });
 });
+
+describe('the sidebar\'s names', () => {
+  // Colleagues whose rows have no name, as a row made from a mail address alone has none: Bo has
+  // a Slack account that names him, Cy has no account at all.
+  const BO = {
+    id: 2, email: 'bo.lund@staff.example', name: null, staff: 1,
+  };
+  const CY = {
+    id: 3, email: 'cy.park@staff.example', name: null, staff: 1,
+  };
+  const account = (e, person, userId, name) => e.DB.sqlite.prepare(`INSERT INTO identities
+      (source, tenant, user_id, kind, name, person, fetched_at)
+    VALUES ('slack', 'E1', ?, 'person', ?, ?, '2026-10-21T10:00:00Z')`).run(userId, name, person);
+  const named = (e) => Object.fromEntries(e.DB.rows('SELECT id, name FROM people ORDER BY id')
+    .map((p) => [p.id, p.name]));
+  function people() {
+    const e = env();
+    for (const p of [BO, CY]) {
+      e.DB.sqlite.prepare('INSERT INTO people (id, email, name, staff) VALUES (?, ?, ?, ?)')
+        .run(p.id, p.email, p.name, p.staff);
+    }
+    account(e, BO.id, 'U2', 'Bo Lund');
+    return e;
+  }
+
+  it('names who wrote as their card does, where their row has no name: else by their mail address', async () => {
+    const e = people();
+    // Written before their rows were named: the sidebar's list reads the names when it is asked.
+    for (const [i, p] of [ADA, BO, CY].entries()) {
+      e.DB.sqlite.prepare(`INSERT INTO sidebar_messages (id, thread, role, person, body, at)
+        VALUES (?, ?, 'person', ?, 'CDN?', ?)`).run(`sb_${i}`, SLACK, p.id, `2026-10-21T10:0${i}:00.000Z`);
+    }
+    await keepSidebarAnswer(e, SLACK, {
+      state: 'done', sidebar: 'sb_2', text: 'The CDN.', endedAt: '2026-10-21T10:03:00.000Z',
+    });
+    const list = await sidebarFor(e, [SLACK]);
+    assert.deepEqual(list.map((m) => [m.role, m.by && m.by.name]), [
+      ['person', 'Ada'], ['person', 'Bo Lund'], ['person', 'cy.park'], ['agent', null],
+    ]);
+    // The agent's follow-up is written to them by the same name, not to "them".
+    const followup = await addSidebarFollowup(e, SLACK, { to: 'sb_2', text: 'It was the CDN.' }, new Date('2026-10-21T11:00:00Z'));
+    assert.equal(followup.to, 'cy.park');
+  });
+
+  it('records the name of whoever writes where their row has none, and keeps one it has', async () => {
+    const e = people();
+    account(e, ADA.id, 'U1', 'Ada Lovelace');
+    const write = (person, name) => addSidebarMessage(e, SLACK, {
+      id: sidebarId(), person, name, text: 'CDN?',
+    });
+    // Bo's own account names him; Ada keeps the name she has, whatever her account says (which
+    // her card shows before a name without a space).
+    assert.equal((await write(BO.id, null)).by.name, 'Bo Lund');
+    assert.equal((await write(ADA.id, 'Ada')).by.name, 'Ada Lovelace');
+    assert.deepEqual(named(e), { 1: 'Ada', 2: 'Bo Lund', 3: null });
+    // Cy has no account: a mail address is never written as a name, though it names him here.
+    assert.equal((await write(CY.id, CY.email)).by.name, 'cy.park');
+    assert.deepEqual(named(e), { 1: 'Ada', 2: 'Bo Lund', 3: null });
+    // The name he is signed in with is recorded, and nobody else's row changes.
+    assert.equal((await write(CY.id, ' Cy Park ')).by.name, 'Cy Park');
+    assert.equal((await write(CY.id, 'Someone Else')).by.name, 'Cy Park');
+    assert.deepEqual(named(e), { 1: 'Ada', 2: 'Bo Lund', 3: 'Cy Park' });
+  });
+});

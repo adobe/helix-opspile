@@ -20,6 +20,7 @@ import { targetOf, translateDraft } from './translate.js';
 import {
   AGENT_EMAIL, changeOf, keepForUndo, recordDraftEvent, textHash, undoneDiscard,
 } from './draftevents.js';
+import { NAME } from './personsql.js';
 
 /**
  * Shared drafts: an inbox entry carries at most one unsent reply, which everyone in the teams
@@ -131,7 +132,8 @@ export async function draftsFor(env, keys) {
   if (!list.length) {
     return new Map();
   }
-  const { results } = await env.DB.prepare(`SELECT d.*, p.name FROM drafts d
+  // Who saved it, as their card names them: a row without a name is not "someone".
+  const { results } = await env.DB.prepare(`SELECT d.*, ${NAME('p.id')} AS name FROM drafts d
     LEFT JOIN people p ON p.id = d.person
     WHERE d.thread IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(list)).all();
   return new Map((results || []).map((r) => [r.thread, shape(r)]));
