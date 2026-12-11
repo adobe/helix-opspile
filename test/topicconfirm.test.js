@@ -17,7 +17,7 @@ import { syncCatalogs } from '../src/catalogsync.js';
 import { changeFollow } from '../src/following.js';
 import { uncountedTopics } from '../src/areas.js';
 import {
-  confirmFollowedDrafts, confirmTopic, KB_IO, unfollowedDrafts,
+  confirmFollowedDrafts, confirmTopic, KB_IO, RUN_MS, unfollowedDrafts,
 } from '../src/topicconfirm.js';
 import { d1 } from './d1.js';
 import { gitServer, hasGit } from './git-server.js';
@@ -172,11 +172,11 @@ describe('a follow confirms a draft topic', { skip: !hasGit() && 'git is not ins
       await syncCatalogs(e);
       assert.equal(statusIn(e, 'cdn/purges').status, 'draft');
       // The cron confirms each, as its first follower, and a run after it finds nothing.
-      assert.deepEqual(await confirmFollowedDrafts(e), { confirmed: ['cdn/purges', 'cdn/rules'], pending: [] });
+      assert.deepEqual(await confirmFollowedDrafts(e), { confirmed: ['cdn/purges', 'cdn/rules'], pending: [], waiting: 0 });
       assert.match(srv.show('kb-team-edge', 'areas/cdn/purges.md'), /description: purging a CDN cache, renamed\nstatus: confirmed\nconfirmed: \{ by: lou@staff\.example, at: [^,]+, via: follow \}/);
       assert.match(srv.show('kb-team-edge', 'areas/cdn/rules.md'), /by: mo@staff\.example/);
       assert.equal(statusIn(e, 'cdn/purges').status, 'confirmed');
-      assert.deepEqual(await confirmFollowedDrafts(e), { confirmed: [], pending: [] });
+      assert.deepEqual(await confirmFollowedDrafts(e), { confirmed: [], pending: [], waiting: 0 });
       assert.equal((await confirms(srv, 'kb-team-edge')).length, 2);
     } finally {
       await srv.close();
@@ -212,7 +212,7 @@ describe('a follow confirms a draft topic', { skip: !hasGit() && 'git is not ins
       assert.equal(srv.head('kb-team-edge'), head);
       // Compiled, the cron leaves it be, and nobody follows it again.
       await syncCatalogs(e);
-      assert.deepEqual(await confirmFollowedDrafts(e), { confirmed: [], pending: [] });
+      assert.deepEqual(await confirmFollowedDrafts(e), { confirmed: [], pending: [], waiting: 0 });
       assert.equal((await call(e, as(LONER), 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' })).status, 400);
       // Confirmed first: a dismissal of it is refused (it is retired instead).
       r = await call(e, as(MEMBER), 'PUT', '/api/follows', { kind: 'area', target: 'cdn/purges' });
@@ -229,6 +229,45 @@ describe('a follow confirms a draft topic', { skip: !hasGit() && 'git is not ins
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('the cron\'s sweep of the followed drafts', () => {
+  it('takes turns, so drafts whose write keeps failing do not starve the others', async () => {
+    const e = { DB: d1({ teams: [{ slug: 'edge', name: 'Edge' }], people: [MEMBER] }), ARTIFACTS: {} };
+    const paths = ['cdn/a', 'cdn/b', 'cdn/c', 'cdn/d', 'cdn/e'];
+    for (const p of paths) {
+      e.DB.sqlite.exec(`INSERT INTO areas (team, id, name, what, path, status, parent, depth)
+        VALUES ('edge', '${p}', '${p}', '${p}', 'areas/${p}.md', 'draft', 'cdn', 2);
+        INSERT INTO person_follows_by (person, kind, target, added_at)
+          VALUES (${MEMBER.id}, 'area', '${p}', '2026-12-01T00:00:00Z')`);
+    }
+    // The first two by id never take the write (their knowledge base refuses it); the others do,
+    // and are compiled confirmed at once.
+    const stuck = ['areas/cdn/a.md', 'areas/cdn/b.md'];
+    const tried = [];
+    const io = {
+      read: async (env, repo, path) => {
+        tried.push(path);
+        return { hash: 'h', text: DRAFT('x', 'x') };
+      },
+      write: async (env, repo, [c]) => {
+        if (stuck.includes(c.path)) {
+          return { error: 'refused' };
+        }
+        e.DB.sqlite.prepare("UPDATE areas SET status = 'confirmed' WHERE path = ?").run(c.path);
+        return { commit: 'c' };
+      },
+    };
+    const run = (turn) => confirmFollowedDrafts(e, { limit: 2, io, now: turn * RUN_MS + 1000 });
+    // Without turns, every run would take a and b: these runs take the next two each time.
+    assert.deepEqual(await run(0), { confirmed: [], pending: ['cdn/a', 'cdn/b'], waiting: 3 });
+    assert.deepEqual(await run(1), { confirmed: ['cdn/c', 'cdn/d'], pending: [], waiting: 3 });
+    // Two stuck ones and e left: the next turn goes on from there, and e is confirmed.
+    assert.deepEqual(await run(2), { confirmed: ['cdn/e'], pending: ['cdn/b'], waiting: 1 });
+    assert.deepEqual(new Set(tried), new Set(paths.map((p) => `areas/${p}.md`)));
+    // The stuck ones stay followed drafts, asked again run after run.
+    assert.deepEqual((await run(3)).pending.sort(), ['cdn/a', 'cdn/b']);
   });
 });
 
