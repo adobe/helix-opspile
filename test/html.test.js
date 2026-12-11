@@ -51,6 +51,22 @@ describe('htmlToMarkdown', () => {
     );
   });
 
+  it('makes the words of one person\'s mention one mention', () => {
+    // Teams writes a person as one `<at>` per word of their name, each its own entry.
+    const mentions = {
+      0: 'user:u-1', 1: 'user:u-1', 2: 'user:u-2', 3: 'user:u-2', 4: 'user:u-2', 5: 'user:u-3',
+    };
+    assert.equal(
+      htmlToMarkdown('<p><at id="0">Ada</at>&nbsp;<at id="1">Lovelace</at> <at id="2">Grace</at>&nbsp;<at id="3">B.</at>&nbsp;<at id="4">Hopper</at>, <at id="5">Alan</at>&nbsp;<at id="0">Ada</at></p>', { mentions }),
+      '@Ada Lovelace @Grace B. Hopper, @Alan @Ada',
+    );
+    // Two people, or mentions whose people are not known, stay apart.
+    assert.equal(htmlToMarkdown('<p><at id="0">Ada</at> <at id="5">Alan</at></p>', { mentions }), '@Ada @Alan');
+    assert.equal(htmlToMarkdown('<p><at id="0">Ada</at> <at id="1">Lovelace</at></p>'), '@Ada @Lovelace');
+    // Words between them part them.
+    assert.equal(htmlToMarkdown('<p><at id="0">Ada</at> and <at id="1">Ada</at></p>', { mentions }), '@Ada and @Ada');
+  });
+
   it('converts tables, with the first row as the header', () => {
     assert.equal(
       htmlToMarkdown('<table itemprop="copy-paste-table"><tbody><tr><td><p>a</p></td><td>b</td></tr><tr><td>c|d</td><td>e<br>f</td></tr></tbody></table>'),

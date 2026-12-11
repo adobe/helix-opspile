@@ -269,7 +269,7 @@ async function toMarkdown(env, message) {
     return teamsEventMarkdown(env, message);
   }
   if (message.format === 'html') {
-    return htmlToMarkdown(message.text);
+    return htmlToMarkdown(message.text, { mentions: message.mentionPeople });
   }
   if (message.format === 'discord') {
     return discordMarkdown(env, message);
