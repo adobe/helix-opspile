@@ -37,9 +37,11 @@
    thread's or a backfill that read it (Current: a backfill's answer never comes in over a newer
    label's); no answer replaces another but a label's (NoOverwrite); no failure is stored as an
    answer (NoFailure); and once the jobs are done, every topic of the tree has an answer where
-   the thread is in its area (Complete: a failed call is asked again). The configurations run a
-   label job beside two backfill jobs; two label jobs (NLabels = 2) hold too, by hand (6.6 M
-   states, a minute with the native checker).
+   the thread is in its area (Complete: a failed call is asked again). A job's locals go back to
+   their start once it no longer reads them (a finished label's, a backfill's past its write), so
+   that dead values do not multiply the states. The configurations run a label job beside two
+   backfill jobs, a call failing (29 k states); two label jobs (NLabels = 2) hold too, by hand
+   (470 k states, a dozen seconds with the native checker).
 
    Code (compared with this model; `npm run models -- --stamp TopicBackfill` after comparing again):
      src/label.js labelThread a30bbe75
@@ -114,7 +116,9 @@ LWrite(l) == /\ lpc[l] = "write"
              /\ tag' = [x \in Paths |-> clock + 1]
              /\ fake' = [x \in Paths |-> lres[l][x] = "fail" /\ ~FixFail]
              /\ lpc' = [lpc EXCEPT ![l] = "done"]
-             /\ UNCHANGED <<tree, fails, over, ltree, lin, lres, fills>>
+             /\ ltree' = [ltree EXCEPT ![l] = {}] /\ lin' = [lin EXCEPT ![l] = FALSE]
+             /\ lres' = [lres EXCEPT ![l] = [x \in Paths |-> None]]
+             /\ UNCHANGED <<tree, fails, over, fills>>
 
 \* The cron's query: in a, a topic of the tree without an answer.
 Due == A \in rows /\ \E x \in tree : ans[x] = None
@@ -135,8 +139,9 @@ FRows(f) == /\ fpc[f] = "rows"
             /\ LET need == IF A \in rows THEN {x \in tree : x \notin fasked[f]} ELSE {}
                IN /\ fneed' = [fneed EXCEPT ![f] = need]
                   /\ fpc' = [fpc EXCEPT ![f] = IF need = {} THEN "idle" ELSE "ask"]
-            /\ UNCHANGED <<tree, rows, ans, tag, fake, gen, clock, fails, over, labels,
-                           fgen, fasked, fres>>
+                  /\ fgen' = [fgen EXCEPT ![f] = IF need = {} THEN 0 ELSE fgen[f]]
+            /\ fasked' = [fasked EXCEPT ![f] = {}]
+            /\ UNCHANGED <<tree, rows, ans, tag, fake, gen, clock, fails, over, labels, fres>>
 
 FAsk(f) == /\ fpc[f] = "ask"
            /\ \E r \in [Paths -> Results] :
@@ -144,9 +149,8 @@ FAsk(f) == /\ fpc[f] = "ask"
                 IN /\ fails + NFails(res) <= MaxFail
                    /\ fails' = fails + NFails(res)
                    /\ fres' = [fres EXCEPT ![f] = res]
-           /\ fpc' = [fpc EXCEPT ![f] = "write"]
-           /\ UNCHANGED <<tree, rows, ans, tag, fake, gen, clock, over, labels, fgen, fasked,
-                          fneed>>
+           /\ fpc' = [fpc EXCEPT ![f] = "write"] /\ fneed' = [fneed EXCEPT ![f] = {}]
+           /\ UNCHANGED <<tree, rows, ans, tag, fake, gen, clock, over, labels, fgen, fasked>>
 
 FWrite(f) == /\ fpc[f] = "write"
              /\ LET v(x) == Kept(fres[f][x])
@@ -159,8 +163,9 @@ FWrite(f) == /\ fpc[f] = "write"
                    /\ fake' = [x \in Paths |-> IF x \in ok THEN fres[f][x] = "fail" ELSE fake[x]]
                    /\ rows' = (rows \ {x \in row : v(x) = "no"}) \cup {x \in row : v(x) = "yes"}
                    /\ over' = over + Cardinality({x \in ok : ans[x] # None})
-             /\ fpc' = [fpc EXCEPT ![f] = "idle"]
-             /\ UNCHANGED <<tree, gen, clock, fails, labels, fgen, fasked, fneed, fres>>
+             /\ fpc' = [fpc EXCEPT ![f] = "idle"] /\ fgen' = [fgen EXCEPT ![f] = 0]
+             /\ fres' = [fres EXCEPT ![f] = [x \in Paths |-> None]]
+             /\ UNCHANGED <<tree, gen, clock, fails, labels, fasked, fneed>>
 
 Next == \/ Compile
         \/ \E l \in L : LRead(l) \/ LAsk(l) \/ LWrite(l)
