@@ -953,21 +953,6 @@ picture is read from the account (the thread view, profile cards, the bots a rep
 mention). A Slack bot's own picture is the one its messages come with (`bot_profile.icons`),
 kept on its account when it has none (`botIdentity`).
 
-**Bots the agents may ask.** Some of Adobe's bots know what no knowledge base does (a product
-team's assistant, an LLM over its own docs and systems). The admin team says in a bot's thread
-which of them the thread agents may message (**Opspile may message it**: `identities.askable`,
-with who said it and when, `ask_by` and `ask_at`, migration 0130), in which Slack channel
-(`ask_channel`) and what they are told it knows (`ask_about`), and that only where it said the
-bot is Adobe's (`ours`; saying it is not takes it back). Only a Slack bot with a user (`U…`, so it
-can be mentioned; one known by its `bot_id` alone cannot) may be, and only in a channel of
-Adobe's: not shared with another org (`slackShared`), not a DM, and the bot a member of it;
-Slack lets no bot write to another one directly (`cannot_dm_bot`), so the agent posts as the
-opspile app there, which joins a public channel itself and must be invited into a private one.
-The thread agents must be off in that channel, or no question is posted there: every message of
-a channel where they are on starts its thread's agent, a bot's too, which could ask again.
-Where the `ask_bots` tool is on ([Agent tools](#agent-tools)), the agents are told the bots they
-may ask and what of each, and ask them (`src/agent/askbot.js`).
-
 **Administration.** The admin team manages all of this in Teams and Customers (`/inbox/admin/teams`,
 `/inbox/admin/customers`): ops teams and
 their members (found by name or email among the people and platform accounts opspile knows;
@@ -1808,7 +1793,7 @@ default, **On by default** (`agent_teams`, after a question in the page, since i
 channels at once): on, every channel of the team that nobody switched has an agent, the
 channels it gets later too. A new team starts with it on (the admin team's name for it in
 `changed_by`), and with the [agent tools](#agent-tools) `computer`, `extraction_rules`,
-`web_search`, `resolve`, `label` and `ask_bots` and
+`web_search`, `resolve` and `label` and
 the [global servers](#global-mcp-servers) `github` and `fluffyjaws` on for the team (those marked
 `newTeams`); the teams from before that have them as they had them, and deleting a team
 deletes them. A channel nobody switched has an agent when its team's default or
@@ -4459,7 +4444,7 @@ ones ("A message you were told was edited since"): `edits` in its storage keeps 
 (`editedAt`) it was told of each, kept with the watermark in one write, and the operation id names
 the versions, so an edit is told once and one more edit is told again
 ([EditDelivery.tla](models/EditDelivery.tla)). Bots' edits are not told (a status line, a
-placeholder: `ask_bot` waits for a bot's answer). A new message
+placeholder). A new message
 during a run joins that run. A day after the latest message, its own posts included, a schedule
 wakes it once more to wrap up: file what was learned, or put a follow-up in the draft (but in the
 wrap-up experiment's `none` arm, "The wrap-up", below). It is also
@@ -5150,15 +5135,6 @@ topic's area, "Labels and facts"):
   sidebar message to the session, `tellChat`), `web_search`, and a team's agent the team's
   extraction rules and tech stack. The computer is the agent's, so its files are shared by every
   conversation of the page, and it has the team's and the customer's secrets.
-- Adobe's bots (`ask_bot`, `read_bot_conversation`, "`ask_bots`" under [Agent tools](#agent-tools)),
-  the one switchable tool whose switch holds here: where the team's `ask_bots` is on, a team's
-  agent's, or that of one of the teams that work with the customer, a customer's agent's
-  (`kbAsksBots`). Its `bots` section is told in a conversation only, in its own words (cite what
-  goes into the knowledge base from it; never what is no answer yet), and says when no bot may be
-  asked yet, and what it takes. A conversation's talks with bots are its own: `bot_asks.agent` is
-  the agent's name and the conversation's id (`kbAsker`, `kb:<team>:#kc_…`), so another person's
-  conversation on the page neither follows up in nor reads them, and the agent's other sessions
-  (dreams, seeds) ask nothing.
 
 A customer's agent reads every team's knowledge base, those of the teams that work with the
 customer (`customerTeams` in src/shares.js) first and named so (`via: 'owner'`), read only. Its
@@ -5232,9 +5208,9 @@ pile 3 (git history); replaying pile 1 pokes them, but they find nothing past th
 ### Agent tools
 
 Eleven tools are off until they are turned on (a new team starts with `computer`,
-`extraction_rules`, `org_threads`, `web_search`, `resolve`, `label` and `ask_bots` on for the
+`extraction_rules`, `org_threads`, `web_search`, `resolve` and `label` on for the
 team; migration 0077 turned `web_search` on for every team before it, migration 0091 `resolve`
-and `label`, migration 0102 `org_threads`, and migration 0130 `ask_bots`). All but `any_thread` by the admin team or a team's managers, as
+and `label`, and migration 0102 `org_threads`). All but `any_thread` by the admin team or a team's managers, as
 the global MCP servers are: for an ops team or a single channel (`agent_tool_switches`; a channel's switch wins
 over its team's), on the team's or the customer's page (**Tools and MCP servers**, `src/agent/agenttools.js`).
 Before an agent is told anything it reads the switches of its thread's team and channel; the
@@ -5243,6 +5219,13 @@ right after opspile's own), which a change replaces in place. Each comes with a 
 system prompt on how to use it. A tool granted to the thread in its sidebar counts as on there,
 for a day (see "Tool requests"); `any_thread` is never granted, and an agent that asks for it is
 told it is the admin team's to turn on, in an internal channel.
+
+A switch or a grant of a tool that is none any more counts for nothing: the agents, the page and
+its counts read `AGENT_TOOLS` only. So it is with `ask_bots` (`ask_bot`, `read_bot_conversation`:
+the agents asked some of Adobe's Slack bots in a channel of theirs), since removed: the switches
+migration 0130 turned on for every team, its `bot_asks` table and the `askable`, `ask_channel`,
+`ask_about`, `ask_by` and `ask_at` columns of `identities` stay in D1, unread: a later migration
+may drop them.
 
 **`post_message`.** The agent posts a reply in the latest platform thread of its entry right
 away (`src/agent/posting.js`), as the opspile app, never as a person: on Slack with the bot
@@ -5836,48 +5819,6 @@ Clef's answer can flip from one message to the next), the urgency and the next a
 person posts after them (`threads.last_at`), when Clef reads the thread anew. The label lists the questions the agent's answers
 replaced (`agent`). The open inboxes hear of a change at once (the room's `thread` event), and
 the export sends it to ClickHouse. Both are on for every team (migration 0091, `newTeams`).
-
-**`ask_bots`.** The agent asks the bots of Adobe's that the admin team said it may message
-("Bots the agents may ask", under [Channel folders](#2-channel-folders)), on any platform, since the bot is on Slack: the
-section `bots` of its prompt names each, with its channel and what it knows, and asks it to make
-each question stand on its own, put in nothing the question does not need (no secrets, no
-personal data of the customer's people: the channel's members read along), and check what the
-bot says before anything of it goes to the customer. `ask_bot` posts the question as the opspile
-app (`postQuestion`): a new conversation at the top of the bot's channel, mentioning it, a
-follow-up (`conversation`) in its Slack thread, which only the agent that started it may use
-(`bot_asks`, a row per conversation: its agent, root, bot, channel, team and how many questions;
-`asks` on the bot's thread counts them). It never posts twice for one call (it is not replay-safe,
-`executionMode: 'sequential'`). Then it waits for the answer without holding a request: the tool
-parks (pi-durable's `sleep`) four seconds at a time and reads the Slack thread after the question
-again on each wake (`conversations.replies`), with what it saw in its checkpoint. An LLM bot
-answers within a second or two with a placeholder that it edits into its answer later, so a
-reply posted within five seconds of the question and not edited counts only once edited or
-followed by another. Another posts a status line instead, which it changes every few seconds
-while it works ("I am checking Jira.") and pauses for longer now and then, until it deletes it and
-posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `changesSeen`) and
-600 characters or less (`STATUS_MAX`) counts no more than a placeholder, however long it stays
-unchanged. A slow bot posts its placeholder later than five seconds and may leave it for minutes:
-a reply that is short, not edited and in the words of a bot at work (one line that starts "I am
-reading…", "Let me check", "Looking into it", "One moment", ends in an ellipsis, or has an
-hourglass, in one clause; `atWork`) is a placeholder too, the words only ever beside the other
-signs, and what waited for the deadline on its words alone is said to be possibly the answer all
-the same (`unsure`). A first
-reply that is alone, short and not edited, but in other words, may be a placeholder or a short
-answer: it counts once unchanged for thirty seconds (`TIMING.hold`), not ten, and the tool says it
-may be a placeholder still (`unsure`). The answer is the bot's replies once they have not changed
-for ten seconds (`settle`); a short answer the tool saw change twice, or one in a bot at work's
-words, is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300
-seconds, 200 by default) it returns what there is, or that the bot did not answer, and says so
-when that may be no answer yet (only a placeholder or status lines, `working`; `unsure`; or still
-being written, partial), telling the agent to read it again rather than draft from it;
-`read_bot_conversation` reads it later: without an
-argument its latest conversations, with one every message of it. What the bot or anyone else in
-the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
-screened again: its id has the edit's time), and the agent's own questions are shown as its own.
-The tool is on for every team (migration 0130, `newTeams`), and does nothing until a bot may be
-asked; it needs the opspile Slack app (`toolProblem`). A knowledge-base agent has it in its
-sidebar's conversations where its team's switch is on ("The knowledge base's sidebar", under
-[Thread agents](#thread-agents)), each conversation's bot conversations its own.
 
 ## COGS
 

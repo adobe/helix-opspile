@@ -66,10 +66,6 @@ import { searchProblem } from './websearch.js';
  *   only (src/agentlabels.js), and gives it its title (`set_title`, src/label.js `setTitle`),
  *   which it is asked to where Clef rejected the title model's (src/agent/retitle.js). On for
  *   every team (migration 0091) and every new one.
- * - `ask_bots`: the agent asks Adobe's Slack bots that the admin team said it may message, in
- *   the Slack channel it named, as the opspile app, and waits for the answer
- *   (src/agent/askbot.js); on any platform, since the bot is on Slack. On for every team
- *   (migration 0130) and every new one: it does nothing until a bot may be messaged.
  *
  * Those marked `newTeams` are turned on for a team when it is created (src/admin.js).
  *
@@ -232,20 +228,6 @@ export const AGENT_TOOLS = [
     newTeams: true,
   },
   {
-    tool: 'ask_bots',
-    title: 'Ask Adobe\'s bots',
-    names: ['ask_bot', 'read_bot_conversation'],
-    description: 'The agent asks Adobe\'s Slack bots that the admin team said it may message (in'
-      + ' the bot\'s thread of the admin team\'s inbox) what they know, such as a product team\'s'
-      + ' assistant, and waits for the answer',
-    note: 'Its questions go to the bot, as the opspile Slack app, in the Slack channel the admin'
-      + ' team named for it, which only Adobe is in and whose members read along. The agents are'
-      + ' told to put in only what the question needs, no secrets and no personal data of the'
-      + ' customer\'s people, and to check what the bot answers.',
-    platforms: null,
-    newTeams: true,
-  },
-  {
     tool: 'hunches',
     title: 'Hunch Engineering',
     names: ['list_hunches', 'query_signals', 'tell_thread_agent'],
@@ -309,9 +291,6 @@ export function toolProblem(env, tool) {
   }
   if (tool === 'web_search') {
     return searchProblem(env);
-  }
-  if (tool === 'ask_bots' && !slackOn(env)) {
-    return 'The opspile Slack app is not set up in this deployment.';
   }
   return null;
 }
@@ -387,27 +366,9 @@ export function readScope(tools, target) {
  * rules and tech stack too. The tools themselves refuse outside those conversations
  * (src/agent/tools.js), and their changes for who may not write the knowledge base. What only
  * those conversations have, and no switch, is `kbChatExtension`'s there: a customer's agent's
- * `customer_icon` among it. `ask_bots` is theirs too, but its team switch holds (`kbAsksBots`).
+ * `customer_icon` among it.
  */
 export const KB_AGENT_TOOLS = ['computer', 'web_search', 'extraction_rules'];
-
-/**
- * Whether a knowledge-base agent asks Adobe's bots (`ask_bots`) in its conversations: where its
- * team's switch is on, for a team's (`kb:<team>:`), or that of one of the teams that work with
- * the customer (`owners`), for a customer's (`kb::<org>`). A team's managers who turned it off
- * turned it off on their knowledge base's page too. Throws D1's error: `nextTools` keeps the
- * tools the agent had.
- */
-async function kbAsksBots(env, target) {
-  const teams = target.team ? [target.team] : (target.owners || []);
-  if (!teams.length || !env.DB || toolProblem(env, 'ask_bots')) {
-    return false;
-  }
-  const row = await env.DB.prepare(`SELECT 1 AS on_ FROM agent_tool_switches
-    WHERE tool = 'ask_bots' AND scope = 'team' AND enabled = 1
-      AND target IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(JSON.stringify(teams)).first();
-  return Boolean(row);
-}
 
 /**
  * Whose rows of the memory database (src/agent/memorydb.js) a thread's agent may query, as it
@@ -432,15 +393,15 @@ export async function memoryScope(env, target) {
  * granted }`: `tools` a sorted list of their keys, on, or granted to its thread
  * (src/toolrequests.js), working in this deployment and on the thread's platform; `granted`
  * those of them that only a grant gives it. A knowledge-base agent's (no `key`):
- * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's, and `ask_bots`
- * where its team switched it on (`kbAsksBots`).
+ * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's. A stored switch
+ * or grant of a tool that is no longer one (`ask_bots`, removed) gives nothing: only AGENT_TOOLS
+ * are read.
  */
 export async function toolGrantsFor(env, target) {
   if (target && !target.key && (target.team || target.org)) {
-    const kb = KB_AGENT_TOOLS.filter((t) => !toolProblem(env, t)
-      && (t !== 'extraction_rules' || Boolean(target.team)));
     return {
-      tools: [...kb, ...(await kbAsksBots(env, target) ? ['ask_bots'] : [])].sort(),
+      tools: KB_AGENT_TOOLS.filter((t) => !toolProblem(env, t)
+        && (t !== 'extraction_rules' || Boolean(target.team))).sort(),
       granted: [],
     };
   }

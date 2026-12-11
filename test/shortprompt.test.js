@@ -40,7 +40,7 @@ import { fakeRepo } from './fakes.js';
 const THREAD = 'slack:E1:C1:1792584000.000100';
 const TEAMS = Array.from({ length: 30 }, (_, i) => ({ slug: `team-${String(i).padStart(2, '0')}-ops`, name: `Team ${i}` }));
 const ALL_TOOLS = ['post_message', 'computer', 'extraction_rules', 'membership', 'org_threads',
-  'resolve', 'label', 'web_search', 'ask_bots'];
+  'resolve', 'label', 'web_search'];
 const STAFF_NOTE = 'Sign drafts as the Helix team.';
 
 function artifacts(repos) {

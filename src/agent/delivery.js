@@ -168,8 +168,7 @@ const editsOf = (messages) => Object.fromEntries(messages.filter((m) => m.edited
 
 /**
  * Whether a person edited message `m` since the agent was told it (`told`, its `edits`). A bot's
- * edits are not told: a status line or a placeholder is edited again and again (ask_bot reads a
- * bot's answer the agent waits for).
+ * edits are not told: a bot's status line or placeholder is edited again and again.
  */
 const editedSince = (m, told) => Boolean(m.editedAt) && Boolean(m.author)
   && m.author.kind === 'person' && m.editedAt > (told[String(m.id)] || '');
