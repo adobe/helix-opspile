@@ -13,8 +13,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  decode, feedItems, statuspageItems, textOf,
+  adobeStatusItems, adobeStatusPage, decode, feedItems, statuspageItems, textOf,
 } from '../src/signalfeeds.js';
+import { ADOBE_EVENTS } from './fixtures-adobestatus.js';
 import { readOnly } from '../src/sqlguard.js';
 
 // Made-up status pages, feeds and incidents only.
@@ -77,6 +78,54 @@ describe('the connectors\' parsers', () => {
     assert.equal(a.body, 'Scheduled & done');
     assert.equal(textOf('<a href="x">a</a>&nbsp;b &#39;c&#x27;'), 'a b \'c\'');
     assert.equal(decode('&unknown;'), '&unknown;');
+  });
+});
+
+describe('status.adobe.com', () => {
+  it('knows its pages: a product\'s, a cloud\'s, the whole one, in any locale', () => {
+    assert.deepEqual(adobeStatusPage('https://status.adobe.com/products/11'), { product: '11' });
+    assert.deepEqual(adobeStatusPage('https://status.adobe.com/en/products/11/100'), { product: '11' });
+    assert.deepEqual(adobeStatusPage('https://status.adobe.com/cloud/experience_cloud'), { cloud: '503461' });
+    assert.deepEqual(adobeStatusPage('https://status.adobe.com/cloud/cx_enterprise'), { cloud: '503461' });
+    assert.deepEqual(adobeStatusPage('https://status.adobe.com/'), {});
+    assert.deepEqual(adobeStatusPage('https://status.adobe.com/de'), {});
+    assert.match(adobeStatusPage('https://status.adobe.com/cloud/nope').error, /no cloud nope/);
+    assert.match(adobeStatusPage('https://status.adobe.com/help/x').error, /not a page/);
+    assert.equal(adobeStatusPage('https://status.example/products/11'), null);
+    assert.equal(adobeStatusPage('not a url'), null);
+  });
+
+  it('reads an event per product, what Adobe wrote over its canned words, in English', () => {
+    const all = adobeStatusItems(ADOBE_EVENTS);
+    assert.deepEqual(all.map((x) => x.ref), ['CHG1:11', '100:11', '100:22']);
+    const [maint, eleven, twentyTwo] = all;
+    assert.equal(eleven.grp, '100');
+    assert.equal(eleven.kind, 'incident');
+    assert.equal(eleven.at, '2026-12-10T08:00:00.000Z');
+    // Closed with no end time: it ended when it was closed.
+    assert.equal(eleven.ends_at, '2026-12-10T10:00:00.000Z');
+    // The worst severity it had, not the one it was closed with.
+    assert.equal(eleven.title, 'Product Eleven: major issue (Offering One)');
+    assert.equal(eleven.service, 'Product Eleven, Offering One');
+    assert.equal(eleven.body, 'Closed, customer impact none: Some customers may see errors publishing. Where: EMEA; Tier (Cloud - R1 - Cluster7 - Prod).');
+    assert.equal(eleven.url, 'https://status.adobe.com/products/11/100');
+    // Its own product's offerings and environments, not the other's.
+    assert.equal(twentyTwo.title, 'Product Twenty-Two: minor performance issue (Offering Two)');
+    assert.equal(twentyTwo.ends_at, null);
+    assert.match(twentyTwo.body, /investigating an availability issue\. Where: Other \(R2\)\.$/);
+    assert.equal(maint.kind, 'maintenance');
+    assert.equal(maint.title, 'Product Eleven: planned maintenance');
+    assert.equal(maint.at, '2026-12-10T20:00:00.000Z');
+    assert.equal(maint.body, 'Scheduled: We will update a service.');
+  });
+
+  it('keeps a page\'s product or cloud only', () => {
+    assert.deepEqual(adobeStatusItems(ADOBE_EVENTS, { product: '22' }).map((x) => x.ref), ['100:22']);
+    assert.deepEqual(adobeStatusItems(ADOBE_EVENTS, { cloud: '2' }).map((x) => x.ref), ['100:22']);
+    assert.deepEqual(adobeStatusItems(ADOBE_EVENTS, { cloud: '9' }), []);
+    assert.deepEqual(adobeStatusItems(null), []);
+    const empty = { incidentEvent: { incidents: { x: { products: {} } } } };
+    assert.deepEqual(adobeStatusItems(empty), []);
   });
 });
 
