@@ -560,6 +560,21 @@ describe('normalize (teams)', () => {
     ]);
     assert.deepEqual(message.mentionIds, ['u-1']);
   });
+
+  it('names whom each mention of the body mentions', () => {
+    const user = (id) => ({ user: { id } });
+    const { message } = normalize(TKEY, msg({
+      body: { contentType: 'html', content: '<at id="0">Ada</at>&nbsp;<at id="1">Lovelace</at>' },
+      mentions: [
+        { id: 0, mentionText: 'Ada', mentioned: user('u-1') },
+        { id: 1, mentionText: 'Lovelace', mentioned: user('u-1') },
+        { id: 2, mentionText: 'helper', mentioned: { application: { id: 'b-1' } } },
+        { id: 3, mentionText: 'nobody', mentioned: {} },
+      ],
+    }));
+    assert.deepEqual(message.mentionPeople, { 0: 'user:u-1', 1: 'user:u-1', 2: 'application:b-1' });
+    assert.equal(normalize(TKEY, msg({ mentions: [] })).message.mentionPeople, undefined);
+  });
 });
 
 describe('pile-2 files', () => {
