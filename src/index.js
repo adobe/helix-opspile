@@ -72,6 +72,7 @@ import { teamsBot } from './teamsbot.js';
 import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
 import { sweepFollowModel } from './followmodels.js';
+import { sweepFollowCounts } from './followcounts.js';
 import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics } from './topicdrafts.js';
 import { runReviews } from './topicreviews.js';
@@ -489,6 +490,11 @@ const handlers = {
     ctx.waitUntil(sweepFollowModel(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', followModel: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', followModel: 'error', error: e.message }))));
+    // What each followed technology and area catches, once a day, and the teams told when that
+    // moved or the target is gone (src/followcounts.js).
+    ctx.waitUntil(sweepFollowCounts(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', followCounts: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', followCounts: 'error', error: e.message }))));
     // The Topics page's map (src/topicmap.js), once it is a week old, reconciled with the topic
     // files (src/topicdrafts.js) and split (src/topicsplit.js).
     ctx.waitUntil(sweepTopicMap(env, new Date(), { after: afterMap })

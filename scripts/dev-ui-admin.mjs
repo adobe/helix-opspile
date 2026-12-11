@@ -37,7 +37,8 @@ import { seedVendorProfile } from './dev-ui-vendor.mjs';
 import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
-import { QUESTIONS } from './dev-ui-fixtures.mjs';
+import { FOLLOW_COUNTS, QUESTIONS } from './dev-ui-fixtures.mjs';
+import { sweepFollowCounts } from '../src/followcounts.js';
 
 /**
  * Teams and Customers (`/inbox/admin`) for `npm run ui:dev`: the real src/admin.js over an
@@ -1830,10 +1831,58 @@ export function createAdmin(store, {
     }
   });
 
+  // What follows catch (dev-ui-fixtures.mjs FOLLOW_COUNTS): yesterday's snapshot and today's,
+  // stored as the cron stores them, and today's reported by the real sweep (src/followcounts.js),
+  // which files Edge ops' reports on the first ask, once dev-ui.mjs has seeded who follows what.
+  const followsCounted = seeded.then(() => {
+    const db = DB.sqlite;
+    const day = (n) => new Date(Date.now() - n * 86400000);
+    const long = day(40).toISOString();
+    for (const tech of FOLLOW_COUNTS.follows) {
+      db.prepare(`INSERT OR IGNORE INTO team_follows (team, tech, added_by, added_at)
+        VALUES ('edge', ?, 'dana@adobe.example', ?)`).run(tech, long);
+    }
+    // The topic Edge ops follows, as dev-ui.mjs picks it.
+    const area = db.prepare('SELECT id FROM areas WHERE enabled = 1 ORDER BY id LIMIT 1').get()?.id || 'cdn';
+    const since = day(182).toISOString();
+    const days = [[1, '{"platform":"c1"}', day(1).toISOString()], [0, '{"platform":"c2"}', null]];
+    for (const [n, catalog, reported] of days) {
+      const d = day(n);
+      db.prepare(`INSERT OR IGNORE INTO follow_snapshots (day, at, since, total, relabeled, catalog,
+          reported_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          d.toISOString().slice(0, 10),
+          d.toISOString(),
+          since,
+          FOLLOW_COUNTS.total,
+          n ? 4 : FOLLOW_COUNTS.relabeled,
+          catalog,
+          reported,
+        );
+      for (const [kind, target, before, after] of FOLLOW_COUNTS.counts) {
+        db.prepare(`INSERT OR IGNORE INTO follow_counts (day, kind, target, threads, gone)
+          VALUES (?, ?, ?, ?, 0)`).run(d.toISOString().slice(0, 10), kind, target || area, n ? before : after);
+      }
+      for (const [kind, target] of FOLLOW_COUNTS.gone) {
+        db.prepare(`INSERT OR IGNORE INTO follow_counts (day, kind, target, threads, gone)
+          VALUES (?, ?, ?, 0, 1)`).run(d.toISOString().slice(0, 10), kind, target);
+      }
+    }
+  });
+  let followReports = null;
+  const reportFollows = () => {
+    followReports ||= followsCounted.then(() => {
+      DB.sqlite.prepare('UPDATE team_follows_by SET added_at = ? WHERE team = \'edge\'')
+        .run(new Date(Date.now() - 40 * 86400000).toISOString());
+      return sweepFollowCounts({ ...env, ROOMS: null });
+    });
+    return followReports;
+  };
+
   // The follow rules' shares, as the Worker writes them after a rule change and on the cron; and
   // the GitHub App requests, as the cron files them (src/githubrequests.js).
   const followed = Promise.all([syncFollowRules(env), seeded.then(() => syncGithubRequests(env)),
-    toolsAsked]);
+    toolsAsked, followsCounted]);
   /** `/api/kb`, its channels, agents and MCP servers, by the real src/kbadmin.js. */
   const kb = async (req, url, body) => {
     await seeded;
@@ -1854,6 +1903,7 @@ export function createAdmin(store, {
     }
     await seeded;
     await followed;
+    await reportFollows();
     // The inbox's viewer: an admin in the admin team's inbox only (the questions asked of them
     // everywhere, `mine`), as src/api.js.
     if (url.pathname === '/api/requests') {
@@ -1896,6 +1946,7 @@ export function createAdmin(store, {
       asked = { ...env, AI: DEV_PARTNER_CLEF };
     }
     await followed;
+    await reportFollows();
     const res = await admin(toRequest(req, url, body), asked, url, me);
     // Re-filing runs right away here.
     while (queued.length) {

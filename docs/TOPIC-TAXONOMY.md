@@ -167,10 +167,12 @@ and beside the draft on the Topics page. Still to come:
 - **Deleting.** A file of a followed topic is not deleted until its followers are moved or told.
   Today an area with topics under it in its knowledge base is not deleted on the Topics page, and
   a deleted topic leaves its follows pointing at nothing, which the compile logs (`action:
-  'gone'`).
-- **What a follow catches.** After a compile or a relabel, each followed path and technology gets
-  what it gained and lost, counted, and a team whose follow moved by more than a tenth is told in
-  its inbox.
+  'gone'`) and the daily count of what follows catch reports to the teams that follow it
+  (docs/ARCHITECTURE.md, "What a follow catches").
+- **What a follow catches** is built: each followed technology and area is counted daily, and a
+  team whose follow moved by more than a tenth, or whose target is gone, is told in its inbox
+  (docs/ARCHITECTURE.md). A path of the tree is counted as an area is, by the same predicate the
+  inbox uses, so a follow of a topic covering its parts counts them too.
 
 ## The Topics page
 

@@ -670,3 +670,11 @@ export async function areasOfTeams(env, teams) {
   }
   return out;
 }
+
+/**
+ * SQL: thread row `alias` is in an entry that a follow of `kind` (`tech` or `area`) of the target
+ * `target` (SQL of one id) catches, as `followedByTeam` and `followedByPerson` match it: for
+ * counting what a follow catches (src/followcounts.js).
+ */
+export const catches = (kind, alias, target) => (kind === 'tech'
+  ? inFollowed(alias, target) : inAreas(alias, target));

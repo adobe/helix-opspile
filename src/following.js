@@ -30,6 +30,7 @@ import {
   areasOfTeams, followsOfTeams, personFollows, personFollowsBy, setPersonFollow,
   setPersonFollowBy, setTeamFollow, setTeamFollowBy,
 } from './follows.js';
+import { personNotes } from './followcounts.js';
 import { loadRules } from './lookup.js';
 import { NAME } from './personsql.js';
 import { isAdmin, managedTeams, managesTeam } from './roles.js';
@@ -96,21 +97,23 @@ async function teamsFor(env, me) {
 /**
  * What `me` follows and mutes, and what the teams they are on or follow for follow:
  * `{ me: { tech, area, org, person, account, thread }, teams: { [slug]: { tech, area, org } },
- * muted: { org }, may: [slug], names: { 'kind:id': name }, teamNames: { [slug]: name } }`. `may`
- * are the teams `me` may follow for (ui/follow.js offers them in its dropdown), `names` what
- * each followed or muted thing is called, a person's too, so that a list of them needs nothing
- * else.
+ * muted: { org }, may: [slug], names: { 'kind:id': name }, teamNames: { [slug]: name }, moved:
+ * { 'kind:id': note } }`. `may` are the teams `me` may follow for (ui/follow.js offers them in its
+ * dropdown), `names` what each followed or muted thing is called, a person's too, so that a list
+ * of them needs nothing else, and `moved` what the daily count says of a technology or an area
+ * they follow themselves (src/followcounts.js `personNotes`: it moved, or it is gone).
  */
 export async function followState(env, me) {
   const may = await teamsFor(env, me);
   const list = [...new Set([...(me.teams || []).map((t) => t.slug), ...may])];
-  const [tech, by, teamTech, teamAreas, rules, muted] = await Promise.all([
+  const [tech, by, teamTech, teamAreas, rules, muted, moved] = await Promise.all([
     personFollows(env, me.id),
     personFollowsBy(env, me.id),
     followsOfTeams(env, list),
     areasOfTeams(env, list),
     list.length ? loadRules(env) : [],
     mutedOf(env.DB, me.id),
+    personNotes(env, me.id),
   ]);
   const teams = Object.fromEntries(list.map((t) => [t, {
     tech: teamTech[t] || [], area: teamAreas[t] || [], org: [],
@@ -157,6 +160,7 @@ export async function followState(env, me) {
     may,
     names,
     teamNames: Object.fromEntries(list.map((t) => [t, teamRows.get(t) || t])),
+    moved,
   };
 }
 

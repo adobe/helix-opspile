@@ -208,6 +208,7 @@ globalThis.Follow = (() => {
       may: state.may || [],
       names: state.names || {},
       teamNames: state.teamNames || {},
+      moved: state.moved || {},
     } : null;
     redraw();
   }
@@ -465,8 +466,22 @@ globalThis.Follow = (() => {
     const followed = order.flatMap((k) => ids(st.me[k]).map((id) => [k, id]))
       .sort(([ka, a], [kb, b]) => order.indexOf(ka) - order.indexOf(kb) || nameOf(ka, a).localeCompare(nameOf(kb, b)));
     const mutedList = ids(st.muted.org).map((id) => ['org', id]);
+    // What the daily count says of one (src/followcounts.js `personNotes`): it moved, or it is gone.
+    const note = (kind, id) => (st.moved || {})[`${kind}:${id}`];
+    const noted = (kind, id) => {
+      const n = note(kind, id);
+      if (!n) return `<small>${esc(NOUN[kind])}</small>`;
+      if (n.gone) return '<small class="fo-gone">gone</small>';
+      return `<small class="fo-moved">${esc(`${n.before} → ${n.after}`)}</small>`;
+    };
+    const why = (kind, id) => {
+      const n = note(kind, id);
+      if (!n) return '';
+      if (n.gone) return ` It is gone: no team has this ${NOUN[kind]} any more, so it catches no new threads.`;
+      return ` It catches ${n.after} threads of the last 26 weeks, ${n.before} on ${n.since}: a catalog change or a relabel moves what Clef says.`;
+    };
     const item = (kind, id, act, title) => `<button class="item" role="switch" aria-checked="true" data-fo-menu="${act}" data-kind="${esc(kind)}" data-id="${esc(id)}"
-      title="${esc(title)}"><span class="${act === 'mute' ? 'fo-ico' : 'ck s2-check'}" aria-hidden="true"></span><span class="fo-who">${esc(nameOf(kind, id))}</span><small>${esc(NOUN[kind])}</small></button>`;
+      title="${esc(`${title}.${act === 'follow' ? why(kind, id) : ''}`)}"><span class="${act === 'mute' ? 'fo-ico' : 'ck s2-check'}" aria-hidden="true"></span><span class="fo-who">${esc(nameOf(kind, id))}</span>${act === 'follow' ? noted(kind, id) : `<small>${esc(NOUN[kind])}</small>`}</button>`;
     list.innerHTML = followed.map(([k, id]) => item(k, id, 'follow', 'Click to stop following')).join('')
       + (mutedList.length ? `<div class="fo-h sub">Muted</div>${mutedList.map(([k, id]) => item(k, id, 'mute', 'Click to unmute')).join('')}` : '');
     const yours = mine();

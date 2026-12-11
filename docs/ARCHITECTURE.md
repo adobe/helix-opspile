@@ -205,6 +205,37 @@ those that show a technology it follows are (`followedByTeam`, `entryFollows`' `
 channel of their team back to the admin team (`POST /api/admin/release`) or takes it out of their
 team's inbox where it is shared by hand, and asks for one of another team's (a request with `move`).
 
+**What a follow catches** (`src/followcounts.js`, migration 0150) is what Clef says, so it moves
+with the catalog and with a relabel, and a team should hear of it: in December 2026 a product
+split out of another's description, and the relabel after it, took one team's follow of the new
+product from 6 threads to about 130 and the other's down by a fifth. Once a day the cron counts,
+for every technology and area a team or a person follows, the conversations it catches that began
+in the last 26 weeks (`catches` in src/follows.js: the inbox's own predicate, by index), and
+keeps the snapshot (`follow_snapshots`, `follow_counts`), the newest eight. A target that went up
+or down by more than a tenth since the previous snapshot, and by five threads at least, moved; one
+no team has any more is gone: a technology in no team's `tech_stack` that no `tech_moves` maps,
+an area in no team's `areas` (a file deleted, or renamed without `moved_from`). Each team that
+follows it (and followed it before the previous snapshot, for a move) is told in its inbox: a
+thread (`follow_reports`, kind `follow` of "Requests as threads") for its managers, in their
+personal view and the team's inbox, counted with what waits for them, or for the admin team where
+the team has no manager, as a tool request is routed. It names the product or the topic, the
+counts before and after with the day, and the likely cause: a compile since of a team's catalog or
+areas (its `catalog_commit` is another than at the previous snapshot) and a relabel (a tenth of
+the window's conversations or more labeled again without a new message since), or that neither
+happened; and a link to its threads in the team's inbox. Never a thread or a customer. **Seen**
+(a move) and **Keep it** (a gone follow, not told again while it stays gone) end it, and
+**Unfollow** ends the follow too (`PUT /api/follows`' rules: a manager or the admin team); the
+cron ends one whose follow ended elsewhere and a gone one whose target a team has again (`back`),
+and never ends a follow itself. A person's own follows show it where they manage them, their
+menu's Following: what moved in the last week, its counts in place of the kind ("6 → 130", the
+counts and the day in its tooltip), and "gone" (`followState`'s `moved`, `personNotes`). Each move
+and each gone target is logged (`route: 'follows'`, `moved` or `gone`, with the teams and the
+number of people that follow it). A customer's follow is not counted: it is moved by the channels'
+filing, not by Clef, and a report could not name it. A failed count writes no snapshot, which is
+not zero; a snapshot whose reports failed is reported by the next run, on whatever day, before
+that day's own, and one whose reports keep failing holds up nothing else and is logged once a day
+(`route: 'follows'`, `report: 'error'`); two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
+
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
 (technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow
 model** (`src/followmodel.js`): the odds that they work on it next month (reply in a conversation
@@ -1103,7 +1134,9 @@ nobody said whose it is, two accounts of a customer's that may be one person, a 
 Adobe's GitHub organizations to install the GitHub App on (see "`github`" under "Global MCP
 servers"), a thread agent's request for a global server only the admin team switches, or for the
 MCP server of a team without a manager (kind `tool`, see "Tool requests"; one of a team with
-managers is theirs, as a question is its person's). Its key is
+managers is theirs, as a question is its person's), and what the follows of the admin team or of
+a team without a manager catch (kind `follow`, see "What a follow catches"; a team's with managers
+is theirs). Its key is
 `request:<kind>:<id>` (`src/requestkeys.js`: the row's id, a bot's or an account's identity key,
 a conflict's key), and the inbox lists it in the admin team's view only, with the team's own
 threads, under a "customer" of its kind (Channel requests, Bots, Rule conflicts, …), of kind
@@ -2734,7 +2767,10 @@ and an unchanged thread is never labeled twice):
   what D1 keeps under the old id, once: the D1 row of that id, follows, `thread_tech`,
   extraction rules that detect it and the portal's lobbies. A move whose old id
   is still a file of the catalog is only mapped. Each new move is logged with the rows it
-  rewrote (`route: 'catalog'`, `action: 'move'`), so one nobody meant can be traced. Files (a
+  rewrote (`route: 'catalog'`, `action: 'move'`), so one nobody meant can be traced. A file
+  deleted without a move leaves its follows pointing at nothing, and a compile that changes what
+  Clef asks moves what follows catch: the daily count tells their teams ("What a follow
+  catches"). Files (a
   stack drawing's Tech) and labels from before are read through the map (src/catalog.js
   `techMoves`), and their technologies keep a name.
   **A product's icon** (src/techicon.js, src/techiconfile.js, migration 0144) is a picture beside
