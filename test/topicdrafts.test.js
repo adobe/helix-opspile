@@ -23,12 +23,14 @@ import { setPersonFollowBy } from '../src/follows.js';
 import { packVectors } from '../src/trends.js';
 import { KB_IO } from '../src/topicconfirm.js';
 import {
-  BY, centreSim, checkCandidate, cronWrites, DRAFTS_PER_MAP, draftFile, matchCluster,
-  nameCandidates, namesOne, parseDraftNames, proposeTopics, reconcile, reconcileMap, removeDraft,
-  removeStaleDrafts, routeOf, slugOf, STALE_MAPS, writeDrafts,
+  BY, centreSim, checkCandidate, checkCandidates, cronWrites, DRAFTS_PER_MAP, draftFile,
+  matchCluster, nameCandidates, namesOne, parseDraftNames, proposeTopics, reconcile, reconcileMap,
+  removeDraft, removeStaleDrafts, routeOf, slugOf, STALE_MAPS, writeDrafts,
 } from '../src/topicdrafts.js';
 
 const NOW = new Date('2026-12-14T12:00:00.000Z');
+/** The `i`th cron run after NOW, twenty minutes apart. */
+const RUN = (i) => new Date(NOW.getTime() + i * 20 * 60000);
 const DIM = 768;
 
 /** A vector near axis `axis`, a little of axis `wobble` in it. */
@@ -162,6 +164,27 @@ describe('the reconcile\'s match', () => {
     assert.equal(by[7], undefined);
     assert.equal(by[8], undefined);
     assert.deepEqual(missed, ['cdn/gone']);
+  });
+
+  it('takes a cluster that is its area, or nearly, for the area: no candidate', () => {
+    const threads = new Map(keys('s', 14).map((k, i) => [k, {
+      team: 'edge', org: i % 2 ? 'acme' : 'globex', area: 'seo', vector: vec(1),
+    }]));
+    const area = {
+      id: 0, area: 'seo', keys: keys('s', 14), centre: vec(1),
+    };
+    const nearly = { ...area, keys: keys('s', 10) };
+    for (const c of [area, nearly]) {
+      const r = reconcile({
+        clusters: [c], threads, previous: [c.keys], common: new Set(threads.keys()), files: [],
+      });
+      assert.deepEqual([r.candidates, r.whole], [[], [0]]);
+    }
+    // Five others left: a candidate, checked against them.
+    const r = reconcile({
+      clusters: [{ ...area, keys: keys('s', 9) }], threads, previous: [keys('s', 9)], common: new Set(threads.keys()), files: [],
+    });
+    assert.deepEqual([r.candidates.map((c) => c.others.length), r.whole], [[5], []]);
   });
 });
 
@@ -363,13 +386,37 @@ describe('the namer and Clef\'s check', () => {
     assert.equal((await checkCandidate(e, { ...row, others: JSON.stringify(keys('a', 8)) })).pass, false);
     fail = true;
     assert.equal((await checkCandidate(e, row)).failed, true);
-    // In the cron: a failed check leaves it named, unclaimed, to be asked again.
+    // In the cron: a failed check leaves it named, to be asked again by a later run.
     candidate(e, 3, { state: 'named', threads: keys('a', 8) });
     await proposeTopics({ ...e, ARTIFACTS: undefined }, { now: NOW });
-    assert.deepEqual(stateOf(e, 3), { state: 'named', outcome: 'check failed' });
+    assert.deepEqual(stateOf(e, 3), { state: 'named', outcome: 'check failed (1 of 3)' });
     fail = false;
-    await proposeTopics({ ...e, ARTIFACTS: undefined }, { now: NOW });
+    await proposeTopics({ ...e, ARTIFACTS: undefined }, { now: RUN(1) });
     assert.deepEqual(stateOf(e, 3), { state: 'checked', outcome: 'own 8/8, others 0/8' });
+  });
+
+  it('takes turns over the candidates whose check fails, and lets one go after CHECK_TRIES', async () => {
+    const { e, thread } = await world(null, { clef: (state) => (/redirect/.test(state) ? 0.9 : 0.1) });
+    keys('a', 8).forEach((k) => thread(k, 'the redirect sends the page back to itself'));
+    keys('o', 8).forEach((k) => thread(k, 'the purge did not clear the cache'));
+    // Two candidates first by customers whose threads are gone: their check always fails.
+    for (const n of [1, 2]) {
+      candidate(e, n, { state: 'named', path: `cdn/gone-${n}`, threads: keys('x', 8) });
+    }
+    e.DB.sqlite.exec('UPDATE topic_candidates SET customers = 9');
+    candidate(e, 3, { state: 'named', threads: keys('a', 8) });
+    const run = (i) => checkCandidates(e, 7, RUN(i));
+    assert.deepEqual(await run(0), { checked: 0, no: 0, failed: 2 });
+    // The next run: the one never tried before them.
+    assert.deepEqual(await run(1), { checked: 1, no: 0, failed: 1 });
+    assert.equal(stateOf(e, 3).state, 'checked');
+    await run(2);
+    await run(3);
+    assert.deepEqual([stateOf(e, 1), stateOf(e, 2)], [
+      { state: 'no', outcome: 'check failed (3 of 3)' },
+      { state: 'no', outcome: 'check failed (3 of 3)' },
+    ]);
+    assert.deepEqual(await run(4), { checked: 0, no: 0, failed: 0 });
   });
 });
 

@@ -15,8 +15,10 @@
    (`centre`), that row's removal mark (`mark`, `topic_centres.removing`), and whether no cluster
    matched it for STALE_MAPS maps (`stale`, the maps a map at a time as one).
      Reconcile  RRead: D1's rows and the centres; the cluster is in this map or not (`present`).
-                RStore, the batch: a match clears `stale` of the paths matched; no cluster sets it
-                of the drafts read; a cluster that matched nothing is the newest map's candidate,
+                RStore, the batch: a match clears `stale` of the paths matched (a cluster that is
+                the whole of its area is the area's, no candidate: a match to this model); no
+                cluster sets it of the drafts read; a cluster that matched nothing is the newest
+                map's candidate,
                 its path named once (FixOnce; else each writer names its own), the previous
                 candidate let go.
      Writers    two cron runs. WClaim: a candidate named (or one whose run died, Die),
@@ -51,10 +53,10 @@
    for it (OneFile).
 
    Code (compared with this model; `npm run models -- --stamp TopicDrafts` after comparing again):
-     src/topicdrafts.js reconcileMap 2a559a7a
-     src/topicdrafts.js reconcile eea6d0b5
+     src/topicdrafts.js reconcileMap 0aefaab9
+     src/topicdrafts.js reconcile 12e609e8
      src/topicdrafts.js matchCluster d789b9e9
-     src/topicdrafts.js nameCandidates 8ab6d25e
+     src/topicdrafts.js nameCandidates 20558ccf
      src/topicdrafts.js writeDrafts adf09bfb
      src/topicdrafts.js writeDraft 7f9ba442
      src/topicdrafts.js removeDraft 86de6cb4
