@@ -78,6 +78,8 @@ export const CHECK_THREADS = 8;
 export const CHECK_MIN = 5;
 /** Candidates checked a cron run. */
 export const CHECKS_PER_RUN = 2;
+/** Failed checks of a candidate before it is `no` for its map (the next map's is asked again). */
+export const CHECK_TRIES = 3;
 /** Candidates named a cron run, in one call of the namer. */
 export const NAMES_PER_RUN = 30;
 /** How often a candidate is named before it is let go. */
@@ -214,7 +216,9 @@ function most(values) {
  * clusters of the map before, key lists, and `common`: the keys both maps have), `files` (as
  * matchCluster reads them; `status` each). `{ matched: Map(path → { id, by, score }), candidates:
  * [{ id, area, kind, target, team, keys, others, customers, centre, state, outcome? }], missed:
- * [path] }`: `matched` a path's best cluster, `missed` the drafts no cluster matched.
+ * [path], whole: [id] }`: `matched` a path's best cluster, `missed` the drafts no cluster matched,
+ * `whole` the clusters that are their area (fewer than CHECK_MIN of its other threads left), which
+ * are the area's and no candidate.
  */
 export function reconcile({
   clusters, threads, previous = [], common = null, files, mean = null,
@@ -223,6 +227,7 @@ export function reconcile({
   const matched = new Map();
   const covered = new Set();
   const candidates = [];
+  const whole = [];
   for (const c of clusters.filter((x) => x.area)) {
     const route = routeOf(c.why);
     const m = route.kind === 'customer' ? null : matchCluster(c, files, { mean, vectorOf });
@@ -233,6 +238,18 @@ export function reconcile({
         matched.set(m.path, { id: c.id, by: m.by, score: m.score });
       }
     } else if (route.kind !== 'customer') {
+      // The area's others for Clef's check: spread over how near they are to its centre.
+      const inIt = new Set(c.keys);
+      const near = [...threads].filter(([k, t]) => t.area === c.area && !inIt.has(k) && t.vector)
+        .map(([k, t]) => [k, centreSim(t.vector, c.centre, mean)])
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      if (near.length < CHECK_MIN) {
+        // The whole of its area, or nearly (an area too small to split, areaTopics' k = 1): it
+        // is the area itself, which no check could tell it apart from.
+        whole.push(c.id);
+        // eslint-disable-next-line no-continue
+        continue;
+      }
       const again = previous.some((p) => jaccard(c.keys, p, common) >= MATCH);
       const customers = new Set(c.keys.map((k) => threads.get(k)?.org).filter(Boolean)).size;
       let state = 'new';
@@ -245,11 +262,6 @@ export function reconcile({
       } else if (route.kind === 'product') {
         state = 'proposed';
       }
-      // The area's others for Clef's check: spread over how near they are to its centre.
-      const inIt = new Set(c.keys);
-      const near = [...threads].filter(([k, t]) => t.area === c.area && !inIt.has(k) && t.vector)
-        .map(([k, t]) => [k, centreSim(t.vector, c.centre, mean)])
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       const step = near.length / CHECK_THREADS;
       const others = near.length <= CHECK_THREADS ? near.map(([k]) => k)
         : Array.from({ length: CHECK_THREADS }, (_, j) => near[Math.floor(j * step)][0]);
@@ -270,7 +282,9 @@ export function reconcile({
   }
   const missed = files.filter((f) => f.status === DRAFT && !matched.has(f.path)
     && !covered.has(f.path)).map((f) => f.path);
-  return { matched, candidates, missed };
+  return {
+    matched, candidates, missed, whole,
+  };
 }
 
 // ---- the reconcile, in D1 -----------------------------------------------------------------
@@ -383,7 +397,9 @@ export async function reconcileMap(env, built, now = new Date()) {
   const [files, previous] = await Promise.all([filesOf(env, keys), previousOf(env, built.id)]);
   const common = new Set(keys.filter((k) => previous.keys.has(k)));
   const clusters = [...parts.clusters, ...parts.dissolved];
-  const { matched, candidates, missed } = reconcile({
+  const {
+    matched, candidates, missed, whole,
+  } = reconcile({
     clusters, threads: parts.threads, previous: previous.clusters, common, files, mean: parts.mean,
   });
   const byId = new Map(clusters.map((c) => [c.id, c]));
@@ -429,6 +445,7 @@ export async function reconcileMap(env, built, now = new Date()) {
       VALUES (?, ?, ?, ?)`).bind(built.id, pack(parts.mean), at, JSON.stringify({
       clusters: clusters.length,
       matched: matched.size,
+      areas: whole.length,
       candidates: candidates.filter((c) => c.state === 'new').length,
       proposed: candidates.filter((c) => c.state === 'proposed').length,
       once: candidates.filter((c) => c.state === 'once').length,
@@ -439,6 +456,7 @@ export async function reconcileMap(env, built, now = new Date()) {
   const report = {
     map: built.id,
     matched: matched.size,
+    areas: whole.length,
     candidates: candidates.filter((c) => c.state === 'new').length,
     proposed: candidates.filter((c) => c.state === 'proposed').map((c) => c.target),
     missed: missed.length,
@@ -567,7 +585,7 @@ export async function nameCandidates(env, map, now = new Date()) {
       binds = [path, map, r.cluster];
     } else {
       taken.add(path);
-      sql = "UPDATE topic_candidates SET state = 'named', name = ?, what = ?, path = ? WHERE map = ? AND cluster = ? AND state = 'new'";
+      sql = "UPDATE topic_candidates SET state = 'named', name = ?, what = ?, path = ?, tries = 0 WHERE map = ? AND cluster = ? AND state = 'new'";
       binds = [got.name, got.what, path, map, r.cluster];
       named += 1;
     }
@@ -644,14 +662,18 @@ export async function checkCandidate(env, row) {
 /**
  * Cron: CHECKS_PER_RUN named candidates of map `map` checked (checkCandidate), each claimed for
  * CLAIM_MS: `checked` when Clef tells it apart, `no` when it does not (for this map: the next
- * map's cluster is asked again), and as it was when the check failed.
+ * map's cluster is asked again). A failed check keeps its claim's time, so the runs take turns:
+ * those never tried first, then the one tried longest ago; after CHECK_TRIES failures it is `no`
+ * too, for this map only, so that one that always fails takes no other's turn
+ * (docs/models/TopicChecks.tla).
  */
 export async function checkCandidates(env, map, now = new Date()) {
   const at = now.toISOString();
   const stale = new Date(now.getTime() - CLAIM_MS).toISOString();
   const { results } = await env.DB.prepare(`SELECT * FROM topic_candidates WHERE map = ?
       AND state = 'named' AND (claimed_at IS NULL OR claimed_at < ?)
-    ORDER BY customers DESC, cluster LIMIT ?`).bind(map, stale, CHECKS_PER_RUN).all();
+    ORDER BY claimed_at IS NOT NULL, claimed_at, customers DESC, cluster LIMIT ?`)
+    .bind(map, stale, CHECKS_PER_RUN).all();
   const out = { checked: 0, no: 0, failed: 0 };
   for (const row of results || []) {
     // eslint-disable-next-line no-await-in-loop
@@ -661,12 +683,15 @@ export async function checkCandidates(env, map, now = new Date()) {
     if (claim?.meta?.changes) {
       // eslint-disable-next-line no-await-in-loop
       const res = await checkCandidate(env, row).catch((e) => ({ failed: true, error: e.message }));
-      const state = res.failed ? 'named' : (res.pass && 'checked') || 'no';
-      const outcome = res.failed ? 'check failed' : `own ${res.own}, others ${res.others}`;
+      const tries = Number(row.tries || 0) + (res.failed ? 1 : 0);
+      const left = res.failed && tries < CHECK_TRIES;
+      const state = left ? 'named' : (res.pass && 'checked') || 'no';
+      const outcome = res.failed ? `check failed (${tries} of ${CHECK_TRIES})`
+        : `own ${res.own}, others ${res.others}`;
       // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare(`UPDATE topic_candidates SET state = ?, outcome = ?, claimed_at = NULL
-        WHERE map = ? AND cluster = ? AND state = 'named' AND claimed_at = ?`)
-        .bind(state, outcome, map, row.cluster, at).run();
+      await env.DB.prepare(`UPDATE topic_candidates SET state = ?, outcome = ?, tries = ?,
+          claimed_at = ? WHERE map = ? AND cluster = ? AND state = 'named' AND claimed_at = ?`)
+        .bind(state, outcome, tries, left ? at : null, map, row.cluster, at).run();
       out[res.failed ? 'failed' : (res.pass && 'checked') || 'no'] += 1;
       console.log(JSON.stringify({
         route: 'topics', action: 'check', map, cluster: row.cluster, path: row.path, outcome,

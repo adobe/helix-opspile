@@ -1689,11 +1689,14 @@ draft the cron wrote → stale → marked → removed (src/topicdrafts.js). Afte
 map, one batch reconciles it with the topic files: each path a cluster matched gets its centre and
 counts (`topic_centres`), each draft no cluster matched a miss (`missed`, a map counted once of it,
 `missed_map`), and each cluster that matched nothing a row of `topic_candidates`, a candidate when
-it was a cluster of the map before too; run again, the batch changes nothing. A failed reconcile leaves
-that map unreconciled: no candidate and no miss, and the next map goes on. The cron runs work on the
-newest cron map's candidates only: a candidate's name and path are written once (from `new` to
-`named`), a check is claimed for CLAIM_MS and leaves it `named` when Clef failed, and a write is
-claimed only while no other write holds a claim and the map has fewer than DRAFTS_PER_MAP written or
+it was a cluster of the map before too (one that is the whole of its area, fewer than CHECK_MIN of
+the area's threads left beside it, is the area's and none); run again, the batch changes nothing.
+A failed reconcile leaves that map unreconciled: no candidate and no miss, and the next map goes
+on. The cron runs work on the newest cron map's candidates only: a candidate's name and path are
+written once (from `new` to `named`), a check is claimed for CLAIM_MS and leaves it `named` when
+Clef failed, keeping its claim's time so that the runs take turns (those never tried first, then
+the oldest attempt), and `no` for the map after CHECK_TRIES failures; a write is claimed only
+while no other write holds a claim and the map has fewer than DRAFTS_PER_MAP written or
 being written; a claim whose run died is taken over once it is stale. The write matches again
 first: a file of the path in D1, or a centre of another path near it (a draft written meanwhile, not
 compiled yet), is a match, and a path being removed waits. Then the centre and the row of
@@ -1713,7 +1716,9 @@ more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron ru
 and its confirmation, a dismissal, compiles and a removal at once, one step failing; `Broken`
 configurations: the removal with the follow guard alone, its mark on the compiled row, each run
 naming the cluster itself and writing beside another, the reconcile matching no dismissed file, and
-a draft written over whatever file is there).
+a draft written over whatever file is there); [TopicChecks.tla](models/TopicChecks.tla) (a
+candidate whose check always fails ahead of another; `Broken`: every run taking the first by
+customers again, and no cap on the tries).
 
 **Topic review.** a draft the cron wrote → due → started → taken → ended (done, unanswered or
 timeout), or gone (`topic_reviews`, src/topicreviews.js; the session in the team's
