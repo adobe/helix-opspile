@@ -1628,6 +1628,20 @@ A write compiles from what it pushed; a compile that fails (a catalog file the c
 counts: it is no file deleted) leaves the rows and the watermark as they were, so the cron, which compiles every team whose head is not the watermark, takes it again. A move
 (`moved_from`) rewrites what D1 keeps under the old id only when it is new against the team's moves
 before, so compiling twice rewrites nothing; an old id that is still a file somewhere is only mapped.
+The team's `areas/` tree (src/areas.js: its rows of `areas` and `topic_moves`) is compiled from the
+same tree, in the same batch, under the same watermark. A topic's move decides in the batch, not
+from what the compile read before it: each rewrite (the follows of the old path, `thread_areas`)
+holds only while the team's `topic_moves` has no such move yet and no team's `areas` has the old
+path, and the rewrites sit after the team's rows and before its moves. A compile of an older commit
+(a write whose compile lands after the next write's, or the cron's) may run between another's
+reads and its batch, and its tree is D1's for a while: a follow of one of its paths is then moved by
+the head's next compile, which the watermark, the older commit's, brings about. A follow is written
+only while its path is a topic as the insert runs, so a move's batch between knownTarget and the
+insert leaves no follow of a path nobody has. Model:
+[TopicMoves.tla](models/TopicMoves.tla) (two writes and the cron at once, an older commit's compile
+last, follows meanwhile; `Broken` configurations: the moves decided from what was read before the
+batch, the team's moves kept across compiles, a move of a path another team has, the watermark the
+head rather than the commit compiled, and the follow inserted as it was checked).
 
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of

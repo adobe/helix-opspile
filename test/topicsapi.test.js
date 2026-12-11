@@ -111,4 +111,67 @@ describe('the Topics page', { skip: !hasGit() && 'git is not installed' }, () =>
       await srv.close();
     }
   });
+
+  it('changes the topics under an area by path, and their status', async () => {
+    const srv = await gitServer();
+    try {
+      const DB = d1({
+        teams: [{ slug: 'admin', name: 'Admin' }, { slug: 'edge', name: 'Edge' }],
+        people: [ADMIN, LEAD, MEMBER],
+      });
+      DB.sqlite.exec(`UPDATE team_members SET role = 'manager' WHERE person = ${LEAD.id}`);
+      for (const t of ['admin', 'edge']) {
+        srv.create(`kb-team-${t}`);
+        DB.sqlite.exec(`INSERT INTO knowledge_bases (repo, kind, slug, remote, created_at)
+          VALUES ('kb-team-${t}', 'team', '${t}', 'r', '2026-11-20T00:00:00Z')`);
+      }
+      const e = { DB, ARTIFACTS: srv.artifacts, STAFF_DOMAINS: 'staff.example' };
+      const admin = as(ADMIN);
+      assert.equal((await call(e, admin, 'POST', '/api/areas', {
+        team: 'admin', id: 'cdn', title: 'Caching and delivery', what: 'caching and delivery',
+      })).status, 200);
+      // A team's topic under the admin team's area, a draft.
+      let r = await call(e, as(LEAD, 'manager'), 'POST', '/api/areas', {
+        team: 'edge', id: 'cdn/purges', title: 'Purges', what: 'purging a CDN cache', status: 'draft',
+      });
+      assert.equal(r.status, 200);
+      assert.match(srv.show('kb-team-edge', 'areas/cdn/purges.md'), /^---\ntype: Topic\n[^]*status: draft\n/);
+      const tree = (a) => [a.team, a.id, a.parent, a.status, a.orphaned || false];
+      assert.deepEqual(r.body.areas.map(tree), [
+        ['admin', 'cdn', null, 'confirmed', false], ['edge', 'cdn/purges', 'cdn', 'draft', false],
+      ]);
+      // One under no team's area is written, and shown as orphaned.
+      r = await call(e, admin, 'POST', '/api/areas', {
+        team: 'admin', id: 'seo/sitemaps', title: 'Sitemaps', what: 'sitemaps',
+      });
+      assert.equal(r.body.areas.find((a) => a.id === 'seo/sitemaps').orphaned, true);
+      assert.equal((await call(e, admin, 'POST', '/api/areas', {
+        team: 'admin', id: 'a/b/c/d', title: 'Deep', what: 'deep',
+      })).status, 400);
+      assert.equal((await call(e, admin, 'POST', '/api/areas', {
+        team: 'admin', id: 'cdn/x', title: 'X', what: 'x', status: 'maybe',
+      })).status, 400);
+      // Confirmed on the page: who did, and the rest of the file as it was.
+      srv.commitElsewhere('kb-team-edge', 'areas/cdn/purges.md', srv.show('kb-team-edge', 'areas/cdn/purges.md')
+        .replace('status: draft', 'status: draft\nmoved_from: [cdn/stale]'));
+      r = await call(e, as(LEAD, 'manager'), 'PUT', '/api/areas', {
+        team: 'edge', id: 'cdn/purges', status: 'confirmed',
+      });
+      assert.equal(r.status, 200);
+      const file = srv.show('kb-team-edge', 'areas/cdn/purges.md');
+      assert.doesNotMatch(file, /status:/);
+      assert.match(file, /moved_from: \[cdn\/stale\]/);
+      assert.match(file, /confirmed: \{ by: lee@staff\.example, at: [^,]+, via: page \}/);
+      assert.deepEqual(r.body.areas.find((a) => a.id === 'cdn/purges').confirmed.by, 'lee@staff.example');
+      // An area with topics under it in the same knowledge base is not deleted before them.
+      assert.equal((await call(e, admin, 'POST', '/api/areas', {
+        team: 'edge', id: 'cdn', title: 'CDN', what: 'CDN',
+      })).status, 200);
+      assert.equal((await call(e, admin, 'DELETE', '/api/areas', { team: 'edge', id: 'cdn' })).status, 409);
+      assert.equal((await call(e, admin, 'DELETE', '/api/areas', { team: 'edge', id: 'cdn/purges' })).status, 200);
+      assert.equal((await call(e, admin, 'DELETE', '/api/areas', { team: 'edge', id: 'cdn' })).status, 200);
+    } finally {
+      await srv.close();
+    }
+  });
 });

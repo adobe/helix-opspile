@@ -12,6 +12,9 @@
 
 import { MAX_TECH_ID } from './techid.js';
 import { iconFor, techIcons } from './techicon.js';
+import {
+  catchesTopic, CONFIRMED, isTopicId, MAX_TOPIC_ID, TOPIC_ROWS, underTopic, UNCOUNTED_TOPICS,
+} from './areas.js';
 
 /**
  * Following technologies (migration 0072). A team follows technologies of the tech stack, and so
@@ -120,9 +123,13 @@ const teamOrgs = (param, many = false) => `SELECT SUBSTR(r.pattern, 2, LENGTH(r.
 /** What a team follows besides technologies (migration 0105); customers are follow rules. */
 export const TEAM_FOLLOW_KINDS = ['area'];
 
-/** SQL: the entries Clef puts in one of the areas `areas` selects (SQL that selects area ids). */
-const inAreas = (alias, areas) => inEntries(alias, `SELECT a.thread FROM thread_areas a
-      WHERE a.area IN (${areas})`);
+/**
+ * SQL: the entries Clef puts in what one of the follows of areas `areas` selects catches (SQL that
+ * selects their paths as `target`): the path or a topic under it, that counts (src/areas.js
+ * `catchesTopic`: no draft, dismissed or retired one). Each target by index (`thread_areas_area`).
+ */
+const inAreas = (alias, areas) => inEntries(alias, `SELECT a.thread FROM (${areas}) f
+      JOIN thread_areas a ON ${catchesTopic('a.area', 'f.target')}`);
 
 /**
  * SQL: thread row `alias` is in an entry team `param` (an SQL parameter, a slug) follows: one that
@@ -187,7 +194,8 @@ const ENTRY_TEAM_FOLLOWS = `WITH k AS (SELECT COALESCE(logical_thread, thread) A
   SELECT f.team, f.tech, NULL AS area, NULL AS org FROM x JOIN thread_tech g ON g.thread = x.thread
     JOIN team_follows f ON f.tech = g.tech
   UNION SELECT f.team, NULL, f.target, NULL FROM x JOIN thread_areas a ON a.thread = x.thread
-    JOIN team_follows_by f ON f.kind = 'area' AND f.target = a.area
+    JOIN team_follows_by f ON f.kind = 'area' AND ${underTopic('a.area', 'f.target')}
+    WHERE a.area NOT IN (${UNCOUNTED_TOPICS})
   UNION SELECT r.value, NULL, NULL, o.org FROM x JOIN thread_orgs o ON o.thread = x.thread
       AND o.role = 'customer' AND o.dismissed_at IS NULL AND ${PUBLIC_NOW('o')}
     JOIN rules r ON r.target = 'follow' AND r.field = 'org'
@@ -266,7 +274,8 @@ export async function followersOf(env, people, thread) {
         OR (f.kind = 'org' AND f.target IN (SELECT o.org FROM thread_orgs o
           WHERE o.thread IN (SELECT thread FROM x) AND o.role = 'customer'
             AND o.dismissed_at IS NULL AND ${PUBLIC_NOW('o')}))
-        OR (f.kind = 'area' AND f.target IN (SELECT a.area FROM thread_areas a WHERE a.thread IN (SELECT thread FROM x)))
+        OR (f.kind = 'area' AND EXISTS (SELECT 1 FROM thread_areas a WHERE a.thread IN (SELECT thread FROM x)
+          AND ${underTopic('a.area', 'f.target')} AND a.area NOT IN (${UNCOUNTED_TOPICS})))
         OR (f.kind = 'person' AND CAST(f.target AS INTEGER) IN (SELECT m.person FROM messages m
           WHERE m.thread IN (SELECT thread FROM x) AND m.deleted = 0))
         OR (f.kind = 'account' AND f.target IN (SELECT m.author_key FROM messages m
@@ -294,8 +303,9 @@ export async function followersOfTech(env, people, techs) {
 }
 
 /**
- * Which of `people` (ids) follow any of `areas` (ids), as it counts: those who had a thread that
- * is no longer in an area they follow hear that it changed, as followersOfTech.
+ * Which of `people` (ids) follow any of `areas` (paths) or a path above one, as it counts: those
+ * who had a thread that is no longer in an area they follow hear that it changed, as
+ * followersOfTech.
  */
 export async function followersOfAreas(env, people, areas) {
   const ids = [...new Set([].concat(people || []).filter(Boolean))];
@@ -305,7 +315,7 @@ export async function followersOfAreas(env, people, areas) {
   }
   const { results } = await env.DB.prepare(`SELECT DISTINCT person FROM (${COUNTED_FOLLOWS_BY})
     WHERE kind = 'area' AND person IN (SELECT value FROM json_each(?1))
-      AND target IN (SELECT value FROM json_each(?2))`)
+      AND EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${underTopic('j.value', 'target')})`)
     .bind(JSON.stringify(ids), JSON.stringify(list)).all();
   return new Set((results || []).map((r) => r.person));
 }
@@ -315,7 +325,7 @@ export async function followsEntry(env, person, thread) {
   return (await followersOf(env, [person], thread)).has(person);
 }
 
-/** The teams that follow any of `techs` (ids), or any of `areas` (ids), by slug. */
+/** The teams that follow any of `techs` (ids), or any of `areas` (paths) or one above, by slug. */
 export async function teamsFollowing(env, techs, areas = []) {
   const list = [...new Set([].concat(techs || []).filter(Boolean))];
   const inAreasList = [...new Set([].concat(areas || []).filter(Boolean))];
@@ -325,7 +335,7 @@ export async function teamsFollowing(env, techs, areas = []) {
   const { results } = await env.DB.prepare(`SELECT team FROM team_follows
       WHERE tech IN (SELECT value FROM json_each(?1))
     UNION SELECT team FROM team_follows_by WHERE kind = 'area'
-      AND target IN (SELECT value FROM json_each(?2))
+      AND EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${underTopic('j.value', 'target')})
     ORDER BY team`).bind(JSON.stringify(list), JSON.stringify(inAreasList)).all();
   return (results || []).map((r) => r.team);
 }
@@ -374,13 +384,28 @@ function targetOf(kind, target) {
 }
 
 /**
+ * SQL, `?1` a path: an area or a topic under it that may be followed: on and confirmed
+ * (src/areas.js; a draft is followed once it is confirmed).
+ */
+const FOLLOWABLE_TOPIC = `EXISTS (SELECT 1 FROM (${TOPIC_ROWS}) WHERE id = ?1 AND enabled = 1
+    AND status = '${CONFIRMED}')`;
+
+/**
  * Whether `target` is one of kind `kind` that may be followed: a customer, a person, an area, an
  * account (a person's, not a bot's) or a conversation (no alert: the personal view has none).
  */
 async function knownTarget(env, kind, target) {
   const id = targetOf(kind, target);
-  if (!id || id.length > (kind === 'thread' || kind === 'account' ? 400 : 120)) {
+  const longest = {
+    thread: 400, account: 400, area: MAX_TOPIC_ID,
+  }[kind] || 120;
+  if (!id || id.length > longest) {
     return null;
+  }
+  if (kind === 'area') {
+    const row = isTopicId(id) ? await env.DB.prepare(`SELECT 1 WHERE ${FOLLOWABLE_TOPIC}`).bind(id).first()
+      : null;
+    return row ? id : null;
   }
   if (kind === 'account') {
     const [source, tenant, ...rest] = id.split(':');
@@ -395,11 +420,24 @@ async function knownTarget(env, kind, target) {
   const sql = {
     org: 'SELECT 1 FROM threads WHERE org = ?1 UNION ALL SELECT 1 FROM orgs WHERE slug = ?1',
     person: 'SELECT 1 FROM people WHERE id = ?1',
-    area: 'SELECT 1 FROM areas WHERE id = ?1 AND enabled = 1',
     thread: "SELECT 1 FROM threads WHERE thread = ?1 AND kind = 'channel'",
   }[kind];
   const row = await env.DB.prepare(`${sql} LIMIT 1`).bind(kind === 'person' ? Number(id) : id).first();
   return row ? id : null;
+}
+
+/**
+ * Inserts a follow of an area or a topic (`insert`, an `INSERT OR IGNORE INTO … SELECT …` whose
+ * WHERE is FOLLOWABLE_TOPIC of its first parameter): only while the path is a topic as the
+ * statement runs, so a compile that moved it after knownTarget looked leaves no follow of a path
+ * nobody has (docs/models/TopicMoves.tla). `has` asks for the row, when nothing changed.
+ */
+async function insertTopicFollow(insert, has) {
+  const { meta } = await insert.run();
+  if (!meta.changes && !await has.first()) {
+    return { error: 'no such area', status: 400 };
+  }
+  return { ok: true, changed: Boolean(meta.changes) };
 }
 
 const NOUNS = {
@@ -430,6 +468,14 @@ export async function setPersonFollowBy(env, {
     .bind(person, kind).first('n');
   if (n >= MAX_FOLLOWS) {
     return { error: `you follow at most ${MAX_FOLLOWS} of each` };
+  }
+  if (kind === 'area') {
+    return insertTopicFollow(
+      env.DB.prepare(`INSERT OR IGNORE INTO person_follows_by (person, kind, target, added_at)
+        SELECT ?2, 'area', ?1, ?3 WHERE ${FOLLOWABLE_TOPIC}`).bind(id, person, new Date().toISOString()),
+      env.DB.prepare(`SELECT 1 FROM person_follows_by WHERE person = ? AND kind = 'area'
+        AND target = ?`).bind(person, id),
+    );
   }
   const { meta } = await env.DB.prepare(`INSERT INTO person_follows_by (person, kind, target, added_at)
     VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(person, kind, id, new Date().toISOString()).run();
@@ -593,10 +639,14 @@ export async function setTeamFollowBy(env, {
   if (n >= MAX_FOLLOWS) {
     return { error: `a team follows at most ${MAX_FOLLOWS} of each`, status: 400 };
   }
-  const { meta } = await env.DB.prepare(`INSERT INTO team_follows_by (team, kind, target, added_by,
-      added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
-    .bind(team, kind, id, by || null, new Date().toISOString()).run();
-  return { ok: true, changed: Boolean(meta.changes) };
+  // Its one kind is an area's (TEAM_FOLLOW_KINDS): held to the path as the insert runs.
+  return insertTopicFollow(
+    env.DB.prepare(`INSERT OR IGNORE INTO team_follows_by (team, kind, target, added_by, added_at)
+      SELECT ?2, 'area', ?1, ?3, ?4 WHERE ${FOLLOWABLE_TOPIC}`)
+      .bind(id, team, by || null, new Date().toISOString()),
+    env.DB.prepare(`SELECT 1 FROM team_follows_by WHERE team = ? AND kind = 'area'
+      AND target = ?`).bind(team, id),
+  );
 }
 
 /** The areas each of `teams` (slugs) follows: `{ [slug]: [area] }`. */

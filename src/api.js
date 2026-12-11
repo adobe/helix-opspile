@@ -102,6 +102,7 @@ import { statsFor } from './klickhaus.js';
 import {
   saysNothing, TECH_MIN, topicList, vocab,
 } from './label.js';
+import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
@@ -735,7 +736,7 @@ export async function inbox(env, me, team, {
     { results: posted }, { results: named }, resolved, signals, { results: names },
     drafts, { results: teamRows }, teamMembers, orgs, partners, confirmed,
     { results: techRows }, stacks, techVocab, elsewhere, { yours, own },
-    unseen, agentLabels, standing,
+    unseen, agentLabels, standing, hiddenTopics,
   ] = await Promise.all([
     // Watermarks of every staff member (for "nobody at Adobe has seen it") and of the team
     // (the personal view: of the viewer's teams), the viewer's among them (someone on no team
@@ -803,6 +804,8 @@ export async function inbox(env, me, team, {
     // The personal view's first page: the viewer's regulars and the customers they have been
     // active with lately, for the order of its customer column (src/standing.js).
     personal && !only && !before ? customerStanding(env.DB, me.id) : null,
+    // The drafts, dismissed and retired topics (src/areas.js): in no thread's topics, no filter.
+    uncountedTopics(env),
   ]);
   const by = (rows, f) => {
     const m = new Map();
@@ -821,7 +824,7 @@ export async function inbox(env, me, team, {
   const labelBy = new Map((labels || []).map(({ topics, ...l }) => [
     l.thread, {
       ...applyAgentLabels(l, agentLabels.filter((r) => r.thread === l.thread)),
-      topics: topicList(topics),
+      topics: topicList(topics, hiddenTopics),
     },
   ]));
   // The viewer's teams.
@@ -1239,6 +1242,10 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
         return [];
       })
     : [];
+  // Both at once: the drafts, dismissed and retired topics (src/areas.js) are in no thread's
+  // topics (uncountedTopics never fails).
+  const vocabP = vocab(env, row.team);
+  const hiddenP = uncountedTopics(env);
   return {
     thread: {
       ...row,
@@ -1252,8 +1259,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     tech: [],
     thread_tech: threadTech(memberTech),
     stack: stacks[row.org] || [],
-    topics: topicList(model && model.topics),
-    vocab: await vocab(env, row.team),
+    topics: topicList(model && model.topics, await hiddenP),
+    vocab: await vocabP,
     members: group.map((m) => ({
       thread: m.thread,
       root_at: m.root_at,

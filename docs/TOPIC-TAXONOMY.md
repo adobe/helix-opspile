@@ -1,11 +1,14 @@
 # Topic taxonomy
 
-A design, not yet built: topics as files of the knowledge bases, the way the products are
+A design, partly built: topics as files of the knowledge bases, the way the products are
 (docs/ARCHITECTURE.md, "Labels and facts", the teams' **catalog**), with ids that last, so
 that what people follow, link and chart stays put while the clustering keeps finding what is
 new. It is built in stages (the end of this page); each stage's pull request moves what it
 builds into docs/ARCHITECTURE.md and docs/STATE-MACHINES.md, with its TLA+ model where its steps
-interleave, and this page keeps what is still to come.
+interleave, and this page keeps what is still to come. The first, the tree, is built: the files
+under `areas/`, their ids by path, `status`, the compile and its moves, and follows by path are
+described in docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog
+compile", docs/models/TopicMoves.tla).
 
 ## Why
 
@@ -36,28 +39,19 @@ or a split does not break (`moved_from`, as the catalog's).
 
 ## The tree
 
-Topics are concepts under `areas/` of a team's knowledge base, as the catalog's are under
-`products/`:
+Built (docs/ARCHITECTURE.md, "Labels and facts"): `areas/<area>.md` of type `Area`, its topics
+at `areas/<area>/<topic>.md` and their parts at `areas/<area>/<topic>/<part>.md` of type `Topic`,
+the id the path (`cdn/purge-and-stale-cache`), `status`, `moved_from` and `confirmed: { by, at,
+via }` in the front matter, every team's tree one taxonomy. Still to come:
 
-| Path | Type | |
-|---|---|---|
-| `areas/<area>.md` | `Area` | as today: a top-level topic (caching and delivery, SEO, …) |
-| `areas/<area>/<topic>.md` | `Topic` | a topic of the area (purges and stale cache) |
-| `areas/<area>/<topic>/<sub>.md` | `Topic` | a part of a topic, from a split |
-
-- **The id is the path** without `areas/` and `.md`: `cdn`, `cdn/purge-and-stale-cache`. The
-  areas keep their ids, so the labels and follows of today are the tree's top level as they are.
-- **Front matter:** `title` (the name), `description` (what Clef is asked, "Is this thread about
-  <description>?"), `status`, `moved_from`, `generated`, and `enabled: false` as today.
 - **No names or text of threads in a file.** Every internal user reads every team's knowledge
   base, and not every thread: a file says what the topic is, never which customer or which
   thread. Counts live in D1, and examples are shown on the page, of the threads the viewer may
-  see ("Who sees what" in AGENTS.md).
-- **Federated.** Every team's knowledge base has `areas/`, as every team's has `products/`; the
-  union is the taxonomy, each path one topic. Where two teams have a file of one path, Clef asks
-  the channel's team's own in its channels, and the admin team's, else the first team's by name,
-  elsewhere (as `techFor` does for technologies). A team's tree may hang a topic under another
-  team's area: a path is a path, whichever knowledge base holds it.
+  see ("Who sees what" in AGENTS.md). The cron's drafts and the agent's reviews are held to it.
+- **The channel's team's own.** Where two teams have a file of one path, Clef asks the channel's
+  team's own in its channels, and the admin team's, else the first team's by name, elsewhere (as
+  `techFor` does for technologies). Until Clef asks the topics (stage 2), a path is the admin
+  team's file, else the first team's by name, one that is on first, everywhere.
 
 ## Status
 
@@ -70,6 +64,10 @@ Topics are concepts under `areas/` of a team's knowledge base, as the catalog's 
      ├── a person (Dismiss) ──► dismissed   (kept: the cron proposes it no more)
      └── the cron (no cluster for STALE_MAPS maps, nobody follows it) ──► removed
 ```
+
+The statuses are in the files, and a draft, a dismissed and a retired topic are in no follow's
+catch, no inbox filter, and may not be followed (built); what each does to Clef, the cron and
+the followers is to come:
 
 - **draft:** found by the cron, or written by a person who is not sure yet. Asked by Clef (below),
   shown on the Topics page, in no inbox filter and no follow.
@@ -164,11 +162,13 @@ a dream does for a customer's (src/dreams.js):
 
 ## Renames, merges and follows
 
-- **Moves.** A rename (a new path) or a merge lists the old paths in `moved_from`; the compile
-  keeps them (`topic_moves`) and, when a move is new, rewrites what D1 keeps under the old path
-  once: follows, answers, centres, addresses. A merge's followers are both topics'.
-- **Deleting.** A file of a followed topic is not deleted until its followers are moved or told;
-  a deleted area today leaves its follows pointing at nothing, which the compile then reports.
+- **Moves** are built (`topic_moves`, which rewrites the follows and `thread_areas` of an old
+  path once; a merge's file lists both old paths, so its followers are both topics'). Still to
+  come: a move rewrites the centres (`topic_centres`) and the addresses (`tq=topic:…`) too.
+- **Deleting.** A file of a followed topic is not deleted until its followers are moved or told.
+  Today an area with topics under it in its knowledge base is not deleted on the Topics page, and
+  a deleted topic leaves its follows pointing at nothing, which the compile logs (`action:
+  'gone'`).
 - **What a follow catches.** After a compile or a relabel, each followed path and technology gets
   what it gained and lost, counted, and a team whose follow moved by more than a tenth is told in
   its inbox.
@@ -199,11 +199,13 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 
 ## Stages
 
-1. **The tree.** Nested `areas/`, `Topic` and `status`, ids by path, federation as above, follows
-   of kind `topic` by path (the `area` follows of today are its top level), `topic_moves`, the
-   compile's report of follows whose target is gone.
+1. **The tree** (built). Nested `areas/`, `Topic` and `status`, ids by path, federation, follows
+   by path (of kind `area`, the follows of today, whose targets are the tree's top level; a
+   follow of a path catches the topics under it), `topic_moves`, the compile's report of
+   orphaned topics and of follows whose target is gone.
 2. **Clef down the tree.** The confirmed topics' calls and the drafts' calls, the answers by
-   index, the backfill.
+   index (rows of `thread_areas` by path, which the follows already catch), the channel's team's
+   own file of a path, the backfill.
 3. **Following confirms.** The confirmation write, the cron's retry of followed drafts.
 4. **Drafts from the cron.** Reconcile, the check, distributed writes, routing, stale removal.
 5. **Reviews.** `topic_reviews`, the agent's session and its pin.

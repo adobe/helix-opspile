@@ -16,6 +16,7 @@ import {
 import {
   FEATURE_DAYS, inputsOf, oddsOf, PRIOR, reasonOf, TREND_DAYS,
 } from './followmodel.js';
+import { CONFIRMED, TOPIC_ROWS } from './areas.js';
 import { followModel } from './followmodels.js';
 import { signalsOf, trendAt } from './followsignals.js';
 import { likePattern } from './like.js';
@@ -88,10 +89,13 @@ async function trending(env, now) {
   return value;
 }
 
-/** The areas one may follow (enabled in a team's catalog), with their names: `[{ id, name }]`. */
+/**
+ * The areas one may follow (enabled in a team's tree, and confirmed: src/areas.js), with their
+ * names: `[{ id, name }]`.
+ */
 async function areas(env) {
-  const { results } = await env.DB.prepare(`SELECT id, name, enabled FROM areas
-    ORDER BY team = 'admin' DESC, team`).all();
+  const { results } = await env.DB.prepare(`SELECT id, name, enabled FROM (${TOPIC_ROWS})
+    WHERE status = '${CONFIRMED}' ORDER BY team = 'admin' DESC, team`).all();
   const by = new Map();
   const on = new Set();
   for (const r of results || []) {

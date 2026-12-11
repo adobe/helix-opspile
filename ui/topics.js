@@ -16,7 +16,8 @@
  * (src/topicsapi.js), with the areas (src/areas.js) the teams author and what the viewer follows:
  * a Follow on a person, customer, area or product (ui/follow.js, as everywhere; with who follows
  * it, for whom manages a team) puts its threads in their personal view, and
- * the admin team and team managers add, rename, describe and delete areas in the panel. What
+ * the admin team and team managers add, rename, describe and delete areas, and the topics the
+ * teams' files put under them, with their status, in the panel. What
  * the channel threads are about, found from what was said in them (the topics), drawn in three
  * dimensions (ui/topicview.js) as three kinds of bubbles, each a hierarchy (ui/topicgraph.js):
  * the topics in their areas, the people in their teams (Adobe's) or their customers (the
@@ -559,8 +560,11 @@ function followOf(n) {
 /** Node `n`'s Follow (ui/follow.js), as everywhere it is shown: '' for a topic, or before /api/topics. */
 const followButton = (f, label) => (f ? Follow.button({ kind: f.kind, id: f.target, name: label }) : '');
 
-/** Every area once, as Clef asks it: the admin team's, else the first team's, that is on. */
-function areaList() {
+/**
+ * Every area and topic once, as Clef asks it: the admin team's, else the first team's, that is on;
+ * `teams` the knowledge bases that have a file of its path (src/areas.js).
+ */
+function treeList() {
   const by = new Map();
   for (const a of state.areas) {
     const had = by.get(a.id);
@@ -570,6 +574,12 @@ function areaList() {
   return [...by.values()].sort((x, y) => x.name.localeCompare(y.name));
 }
 
+/** The areas, the top of the tree (the map's areas are these). */
+const areaList = () => treeList().filter((a) => (a.depth || 1) === 1);
+
+/** The statuses of a topic (src/areas.js STATUSES), as the form offers them. */
+const STATUSES = ['confirmed', 'draft', 'dismissed', 'retired'];
+
 /** May the viewer change team `team`'s areas. */
 const mayArea = (team) => (state.may.areas || []).includes(team);
 
@@ -578,10 +588,15 @@ function areaForm() {
   if (!e) return '';
   const def = e.new ? {} : state.areas.find((a) => a.team === e.team && a.id === e.id) || {};
   const teams = state.may.areas || [];
+  // A topic goes under an area or a topic of any team's tree, three levels at most.
+  const parents = treeList().filter((a) => (a.depth || 1) < 3);
+  const status = def.status || 'confirmed';
   return `<form class="areaform" id="areaForm" autocomplete="off">
-    <h3>${e.new ? 'New area' : `Change ${esc(def.name || e.id)}`}</h3>
+    <h3>${e.new ? 'New area or topic' : `Change ${esc(def.name || e.id)}`}</h3>
     ${e.new ? `<label class="fld"><span>In the knowledge base of</span><select id="afTeam">${teams.map((t) => `<option value="${esc(t)}">${esc(teamLabel(t))}</option>`).join('')}</select></label>
+      <label class="fld"><span>Under</span><select id="afUnder"><option value="">Nothing: an area</option>${parents.map((a) => `<option value="${esc(a.id)}">${esc(a.id)}: ${esc(a.name)}</option>`).join('')}</select></label>
       <label class="fld"><span>Id (lowercase letters, digits and -)</span><input id="afId" required pattern="[a-z][a-z0-9-]*" maxlength="40"></label>` : ''}
+    <label class="fld"><span>Status</span><select id="afStatus">${STATUSES.map((x) => `<option value="${x}"${x === status ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
     <label class="fld"><span>Name</span><input id="afTitle" required maxlength="80" value="${esc(def.name || '')}"></label>
     <label class="fld"><span>Threads about…</span><textarea id="afWhat" rows="3" required maxlength="500">${esc(def.what || '')}</textarea></label>
     ${e.new ? '' : `<label class="only"><input type="checkbox" id="afOn"${def.enabled === false ? '' : ' checked'}> On</label>`}
@@ -609,24 +624,42 @@ async function saveArea(method, body) {
   renderPanel();
 }
 
-/** The areas: their threads on this map, whether the viewer follows them, and changing them. */
+/**
+ * The areas, and under each the topics the teams' files put under it (src/areas.js): their
+ * threads on this map, their status, whether the viewer follows them, and changing them. A topic
+ * under no team's area is listed at the end, orphaned.
+ */
 function areasSection() {
   const g = state.graph;
   const count = (id) => g.all.get(`tag:${id}`)?.threads.length || 0;
   const topics = (id) => g.all.get(`tag:${id}`)?.children?.length || 0;
+  const tree = treeList();
   const list = areaList();
   const may = (state.may.areas || []).length;
   const note = state.note ? `<p class="hint${state.note.err ? ' err' : ''}">${esc(state.note.text)}</p>` : '';
+  const under = (id) => tree.filter((a) => a.parent === id);
+  const confirmed = (a) => (a.status || 'confirmed') === 'confirmed';
+  const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
+    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('');
+  const row = (a) => {
+    const team = a.teams.find(mayArea);
+    const depth = a.depth || 1;
+    const name = depth === 1
+      ? `<button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(a.what)}">${esc(a.name)}</button>`
+      : `<span title="${esc(a.id)}: ${esc(a.what)}">${esc(a.name)}</span>`;
+    const cls = [a.enabled && confirmed(a) ? '' : 'off', depth > 1 ? `nested d${depth}` : ''].filter(Boolean).join(' ');
+    // A draft, dismissed or retired topic is in no follow (src/follows.js).
+    const follow = confirmed(a) && a.enabled ? followButton({ kind: 'area', target: a.id }, a.name) : '';
+    return `<tr${cls ? ` class="${cls}"` : ''} data-topic="${esc(a.id)}"><td>${name}${flags(a)}</td>
+      <td class="n">${depth === 1 ? topics(a.id) || '–' : '–'}</td>
+      <td class="n"${depth === 1 && count(a.id) ? '' : ' title="No threads on this map"'}>${depth === 1 ? count(a.id) || '–' : '–'}</td>
+      <td class="acts">${follow}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>${under(a.id).map(row).join('')}`;
+  };
+  const orphans = tree.filter((a) => a.orphaned);
   return `<h3>Areas <span class="sub">${list.length}</span></h3>
     ${note}${areaForm()}
-    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th></th></tr></thead><tbody>${list.map((a) => {
-    const team = a.teams.find(mayArea);
-    return `<tr${a.enabled ? '' : ' class="off"'}><td><button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(a.what)}">${esc(a.name)}</button>${a.enabled ? '' : ' <span class="sub">off</span>'}</td>
-      <td class="n">${topics(a.id) || '–'}</td>
-      <td class="n"${count(a.id) ? '' : ' title="No threads on this map"'}>${count(a.id) || '–'}</td>
-      <td class="acts">${followButton({ kind: 'area', target: a.id }, a.name)}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>`;
-  }).join('')}</tbody></table>
-    ${may && !state.editArea ? '<button id="newArea">New area</button>' : ''}`;
+    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th></th></tr></thead><tbody>${list.map(row).join('')}${orphans.map(row).join('')}</tbody></table>
+    ${may && !state.editArea ? '<button id="newArea">New area or topic</button>' : ''}`;
 }
 
 // ---- a product: its catalog, knowledge, extraction rules and agent (src/techinfo.js) -----
@@ -1392,10 +1425,15 @@ function wire() {
     const e = state.editArea;
     const title = $('afTitle').value.trim();
     const what = $('afWhat').value.trim();
-    if (e.new) saveArea('POST', { team: $('afTeam').value, id: $('afId').value.trim(), title, what });
-    else {
+    const status = $('afStatus').value;
+    if (e.new) {
+      const id = [$('afUnder').value, $('afId').value.trim()].filter(Boolean).join('/');
+      saveArea('POST', {
+        team: $('afTeam').value, id, title, what, status,
+      });
+    } else {
       saveArea('PUT', {
-        team: e.team, id: e.id, title, what, enabled: $('afOn').checked,
+        team: e.team, id: e.id, title, what, enabled: $('afOn').checked, status,
       });
     }
   });

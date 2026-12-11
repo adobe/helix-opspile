@@ -22,15 +22,20 @@
  * - `GET /api/topics/trends`: what the page's trends count (src/trends.js `trendsData`), kept a
  *   few minutes; `GET /api/topics/trends/match?term=` the threads a word or a phrase (`~…`) is in
  *   or about; `GET /api/topics/trends/threads?ids=` some of the threads, to list them.
- * - `POST /api/areas { team, id, title, what }`, `PUT /api/areas { team, id, title?, what?,
- *   enabled? }`, `DELETE /api/areas { team, id }`: an area of `team`'s knowledge base, as a file
- *   at `areas/<id>.md` written as the viewer (the admin team any team's, a manager their teams').
- *   A rename is a new title: the id, and the labels that have it, stay.
+ * - `POST /api/areas { team, id, title, what, status? }`, `PUT /api/areas { team, id, title?,
+ *   what?, enabled?, status? }`, `DELETE /api/areas { team, id }`: an area or a topic of `team`'s
+ *   knowledge base, `id` its path (`cdn`, `cdn/purges`), as a file at `areas/<id>.md` written as
+ *   the viewer (the admin team any team's, a manager their teams'). A rename is a new title: the
+ *   id, and the labels that have it, stay. A topic may go under another team's area; one under
+ *   no team's is written all the same, and listed as orphaned.
  */
 
 import { readText } from './agent/repos.js';
 import { writeKnowledge } from './agent/kbwrite.js';
-import { areaFile, AREAS } from './areas.js';
+import {
+  AREA_TYPE, areaFile, AREAS, CONFIRMED, isTopicId, MAX_TOPIC_ID, parentOf, STATUSES, typeOf,
+  withAreaFields,
+} from './areas.js';
 import { scalar, splitFrontmatter } from './agent/okf.js';
 import { json } from './http.js';
 import { underlying } from './d1batch.js';
@@ -41,8 +46,6 @@ import { iconMaps } from './techicon.js';
 import {
   assignPending, matchTerm, trendsData, trendThreads,
 } from './trends.js';
-
-const ID = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
  * How long GET /api/topics/trends is kept, per database (the binding, not the wrappers each
@@ -61,10 +64,15 @@ async function areaTeams(env, me) {
   return managedTeams(me);
 }
 
-/** Every team's areas, as the page lists them. */
+/**
+ * Every team's areas and the topics under them, as the page lists them: `parent` the path above
+ * one, `orphaned` when that is no team's.
+ */
 async function allAreas(env) {
   const { results } = await env.DB.prepare(`SELECT team, id, name, what, enabled, path, changed_by,
-      changed_at FROM areas ORDER BY id, team = ? DESC, team`).bind(ADMIN_TEAM).all();
+      changed_at, status, parent, depth, confirmed_by, confirmed_at, confirmed_via FROM areas
+    ORDER BY id, team = ? DESC, team`).bind(ADMIN_TEAM).all();
+  const paths = new Set((results || []).map((r) => r.id));
   return (results || []).map((r) => ({
     team: r.team,
     id: r.id,
@@ -74,6 +82,13 @@ async function allAreas(env) {
     path: r.path,
     by: r.changed_by || null,
     at: r.changed_at || null,
+    status: r.status || CONFIRMED,
+    parent: r.parent || null,
+    depth: r.depth || 1,
+    ...(r.parent && !paths.has(r.parent) ? { orphaned: true } : {}),
+    ...(r.confirmed_by || r.confirmed_at ? {
+      confirmed: { by: r.confirmed_by, at: r.confirmed_at, via: r.confirmed_via },
+    } : {}),
   }));
 }
 
@@ -148,57 +163,89 @@ export async function trendsApi(env, me, request, url) {
 
 const clean = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-/** POST, PUT or DELETE /api/areas: an area of a team's knowledge base, written as `me`. */
+/** `status` as a file says it, or undefined when it is none of STATUSES. */
+const statusOf = (v) => (STATUSES.includes(String(v)) ? String(v) : undefined);
+
+/**
+ * POST, PUT or DELETE /api/areas: an area or a topic of a team's knowledge base, written as `me`.
+ * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`).
+ */
 export async function changeArea(env, me, method, body) {
   const team = clean(body.team, 64);
-  const id = clean(body.id, 40).toLowerCase();
+  const id = clean(body.id, MAX_TOPIC_ID).toLowerCase();
   if (!(await areaTeams(env, me)).includes(team)) {
     return json({ error: 'the admin team changes every team\'s areas, a team\'s managers their team\'s' }, 403);
   }
-  if (!ID.test(id)) {
-    return json({ error: 'an area\'s id is lower case letters, digits and -, at most 40' }, 400);
+  if (!isTopicId(id)) {
+    return json({ error: 'an area\'s id is lower case letters, digits and -, at most 40; a topic\'s is its area\'s and its own, as cdn/purges, three at most' }, 400);
+  }
+  if (body.status !== undefined && !statusOf(body.status)) {
+    return json({ error: `status is ${STATUSES.join(', ')}` }, 400);
   }
   if (!env.ARTIFACTS) {
     return json({ error: 'knowledge bases are not configured' }, 503);
   }
   const repo = `kb-team-${team}`;
   const path = `${AREAS}/${id}.md`;
+  const noun = typeOf(id) === AREA_TYPE ? 'area' : 'topic';
   const file = await readText(env, repo, path, { full: true }).catch(() => ({ error: 'unreadable' }));
   const exists = !file.error;
+  const at = new Date().toISOString();
+  const confirmation = (status, was) => (status === CONFIRMED && was !== CONFIRMED
+    ? { by: me.email, at, via: 'page' } : undefined);
   let change;
   let what;
   if (method === 'POST') {
     if (exists) {
-      return json({ error: `${team} has an area ${id} already: change it` }, 409);
+      return json({ error: `${team} has an ${noun} ${id} already: change it` }, 409);
     }
     const title = clean(body.title, 80);
     const question = clean(body.what, 500);
     if (!title || !question) {
-      return json({ error: 'an area has a title and what Clef is asked ("Is this thread about …?")' }, 400);
+      return json({ error: `an ${noun} has a title and what Clef is asked ("Is this thread about …?")` }, 400);
     }
-    change = { path, content: areaFile({ title, what: question }), create: true };
-    what = `Add the area ${title}`;
+    const status = statusOf(body.status) || CONFIRMED;
+    change = {
+      path,
+      content: areaFile({
+        title, what: question, status, type: typeOf(id),
+      }),
+      create: true,
+    };
+    what = `Add the ${noun} ${title}${parentOf(id) ? ` under ${parentOf(id)}` : ''}`;
   } else if (method === 'PUT' || method === 'DELETE') {
     if (!exists) {
-      return json({ error: `${team} has no area ${id}` }, 404);
+      return json({ error: `${team} has no ${noun} ${id}` }, 404);
     }
     if (method === 'DELETE') {
+      // Its topics go first: deleted with it, they would be orphans.
+      const under = await env.DB.prepare('SELECT id FROM areas WHERE team = ? AND parent = ? ORDER BY id LIMIT 1')
+        .bind(team, id).first();
+      if (under) {
+        return json({ error: `${id} has topics under it in ${team}'s knowledge base (${under.id}): delete or move them first` }, 409);
+      }
       change = { path, delete: true, base: file.hash };
-      what = `Delete the area ${id}`;
+      what = `Delete the ${noun} ${id}`;
     } else {
       const fm = splitFrontmatter(file.text);
       const old = fm ? fm.yaml : '';
       const title = body.title === undefined ? scalar(old, 'title') : clean(body.title, 80);
       const question = body.what === undefined ? scalar(old, 'description') : clean(body.what, 500);
-      const enabled = body.enabled === undefined ? !/^(false|no|off)$/i.test(scalar(old, 'enabled') || '')
-        : Boolean(body.enabled);
+      const was = scalar(old, 'status') || CONFIRMED;
+      const status = body.status === undefined ? was : statusOf(body.status);
       if (!title || !question) {
-        return json({ error: 'an area has a title and what Clef is asked' }, 400);
+        return json({ error: `an ${noun} has a title and what Clef is asked` }, 400);
       }
-      change = {
-        path, content: areaFile({ title, what: question, enabled }, fm ? fm.body.trim() : ''), base: file.hash,
+      const fields = {
+        title,
+        description: question,
+        ...(body.enabled === undefined ? {} : { enabled: body.enabled ? null : 'false' }),
+        // Confirmed is what a file without a status is.
+        status: status === CONFIRMED ? null : status,
+        ...(confirmation(status, was) ? { confirmed: confirmation(status, was) } : {}),
       };
-      what = `Change the area ${id}`;
+      change = { path, content: withAreaFields(file.text, fields), base: file.hash };
+      what = `Change the ${noun} ${id}${status !== was ? ` (${status})` : ''}`;
     }
   } else {
     return json({ error: 'POST, PUT or DELETE' }, 405);
@@ -206,6 +253,7 @@ export async function changeArea(env, me, method, body) {
   const res = await writeKnowledge(env, repo, [change], {
     message: `${what}\n\nOpspile-Editor: ${me.name || me.email}`,
     by: `human:${me.email}`,
+    at,
     author: { name: me.name || me.email, email: me.email },
     logEntry: `**Update**: ${what} (${me.name || me.email})`,
     staff: true,

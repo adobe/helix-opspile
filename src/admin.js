@@ -94,6 +94,7 @@ import {
   reopenDeclined,
 } from './portalrequests.js';
 import { resetTeamVendors } from './vendors.js';
+import { CONFIRMED, TOPIC_ROWS } from './areas.js';
 import {
   getIntegrationChannel, getIntegrationRequest, integrationOpenCount, listIntegrationChannels,
   listIntegrationRequests, mailCompany,
@@ -1647,10 +1648,10 @@ async function team(env, slug, me) {
     t ? teamFollows(env, slug) : none,
     t ? teamFollowsBy(env, slug) : none,
     t ? followable(env, slug) : none,
-    // The areas a team may follow: those on somewhere, by the admin team's name first.
-    t ? rows(env, `SELECT id, name FROM (SELECT id, name, ROW_NUMBER() OVER (PARTITION BY id
-        ORDER BY team = 'admin' DESC, team) AS n FROM areas WHERE enabled = 1) WHERE n = 1
-      ORDER BY name`) : none,
+    // The areas and topics a team may follow: those on and confirmed (src/areas.js), by the
+    // admin team's name first.
+    t ? rows(env, `SELECT id, name FROM (${TOPIC_ROWS}) WHERE enabled = 1
+        AND status = '${CONFIRMED}' ORDER BY name`) : none,
     isAdmin(me) && t && slug !== ADMIN_TEAM ? suggestionsFor(env, slug) : Promise.resolve({}),
   ]);
   return json({

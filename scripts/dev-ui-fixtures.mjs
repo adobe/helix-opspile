@@ -355,6 +355,25 @@ export const PRODUCT_ICONS = {
 };
 
 /**
+ * The topics under the areas in the preview (src/areas.js), as files of the teams' knowledge bases
+ * (dev-ui-kb.mjs writes them): `[path, title, description, status]`. The Topics page lists each
+ * under its area with its status: a part of a topic (a draft), a retired topic, Edge ops' draft
+ * under the admin team's area, and one under no team's area (orphaned, at the end).
+ */
+export const TOPIC_FILES = {
+  'kb-team-admin': [
+    ['cdn/purge-and-stale-cache', 'Purges and stale cache', 'purging a CDN cache, and pages that stay stale after a publish'],
+    ['cdn/purge-and-stale-cache/surrogate-keys', 'Surrogate keys', 'purging by surrogate key or cache tag', 'draft'],
+    ['seo/sitemaps', 'Sitemaps', 'sitemaps: generating, submitting and indexing them'],
+    ['seo/hreflang', 'Hreflang', 'hreflang tags for the pages of a site in several languages', 'retired'],
+  ],
+  'kb-team-edge': [
+    ['cdn/edge-rules', 'Edge rules', 'rules at the CDN edge: redirects, headers and rewrites', 'draft'],
+    ['checkout/payments', 'Payments', 'payment steps of a checkout'],
+  ],
+};
+
+/**
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what
  * Dana's colleagues follow themselves (person id, technology), for "Your colleagues follow it" and
  * the faces of who follows a suggestion; and what the preview says is like her work by meaning

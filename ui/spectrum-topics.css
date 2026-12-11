@@ -282,6 +282,9 @@ p.trend { display: flex; align-items: center; }
 .spectrum .panel table.areas td.acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--spectrum-spacing-75); }
 .spectrum .panel table.areas tr.off td:first-child { color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .panel table.areas .pickr-a { text-align: left; }
+/* A topic under its area, a part under its topic (src/areas.js). */
+.spectrum .panel table.areas tr.nested td:first-child { padding-inline-start: var(--spectrum-spacing-300); }
+.spectrum .panel table.areas tr.nested.d3 td:first-child { padding-inline-start: var(--spectrum-spacing-500); }
 .spectrum .panel .areaform { display: flex; flex-direction: column; gap: var(--spectrum-spacing-200); margin: var(--spectrum-spacing-200) 0; padding: var(--spectrum-spacing-300); border-radius: var(--spectrum-corner-radius-200); background: var(--spectrum-gray-75); }
 .spectrum .panel .areaform h3 { margin: 0; }
 .spectrum .panel .areaform textarea { width: 100%; resize: vertical; }

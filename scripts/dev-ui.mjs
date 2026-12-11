@@ -132,7 +132,9 @@ import { orgIconResponse } from '../src/orgicon.js';
 import { techIconResponse } from '../src/techiconfile.js';
 import { createKnowledgeBases } from './dev-ui-kb.mjs';
 import { compileCatalog, inCatalog, storeCatalog } from '../src/catalog.js';
-import { areaFile, compileAreas, isArea } from '../src/areas.js';
+import {
+  areaFile, compileAreas, isArea, isTopicId, TOPIC_ROWS, typeOf, withAreaFields,
+} from '../src/areas.js';
 import { topicsPage } from '../src/topicsapi.js';
 import { techInfo } from '../src/techinfo.js';
 import { teamDirectory, teamProfile } from '../src/teamprofile.js';
@@ -366,12 +368,6 @@ const followsNow = async (req) => ({
 });
 const reloadClients = new Set();
 
-/** An area's file as its fields (src/areas.js), for the preview's changes. */
-const parseArea = (text) => {
-  const [row] = compileAreas([{ path: 'areas/x.md', text }]);
-  return row ? { title: row.name, what: row.what, enabled: row.enabled } : {};
-};
-
 /** Dana as src/topicsapi.js sees her: the admin team's, a manager or a member (`--member`). */
 function topicsViewer() {
   // As /api/me on the admin pages: the admin team's, unless --manager or --member.
@@ -388,22 +384,35 @@ async function previewArea(method, b) {
     return [{ error: 'the admin team changes every team\'s areas, a team\'s managers their team\'s' }, 403];
   }
   const repo = `kb-team-${b.team}`;
-  const path = `areas/${String(b.id || '')}.md`;
+  const id = String(b.id || '');
+  const path = `areas/${id}.md`;
   if (!kb.has(repo)) {
     return [{ error: `no team ${b.team}` }, 400];
+  }
+  if (!isTopicId(id)) {
+    return [{ error: 'an area\'s id is lower case letters, digits and -; a topic\'s its area\'s and its own' }, 400];
   }
   const now = await kb.read(repo, path);
   let change;
   if (method === 'DELETE') {
     change = { path, delete: true, base: now.hash };
   } else if (method === 'POST') {
-    change = { path, content: areaFile({ title: b.title, what: b.what }), create: true };
-  } else {
-    const old = parseArea(now.text || '');
-    const area = {
-      title: b.title ?? old.title, what: b.what ?? old.what, enabled: b.enabled ?? old.enabled,
+    change = {
+      path,
+      content: areaFile({
+        title: b.title, what: b.what, status: b.status, type: typeOf(id),
+      }),
+      create: true,
     };
-    change = { path, base: now.hash, content: areaFile(area) };
+  } else {
+    // As src/topicsapi.js: the fields set, the rest of the file kept.
+    const fields = {
+      ...(b.title === undefined ? {} : { title: b.title }),
+      ...(b.what === undefined ? {} : { description: b.what }),
+      ...(b.enabled === undefined ? {} : { enabled: b.enabled ? null : 'false' }),
+      ...(b.status === undefined ? {} : { status: b.status === 'confirmed' ? null : b.status }),
+    };
+    change = { path, base: now.hash, content: withAreaFields(now.text || '', fields) };
   }
   const w = await kb.write(repo, [change], {
     message: `Area ${path}`,
@@ -2036,7 +2045,7 @@ async function suggestNow(q) {
     areaTeams.set(r.target, [...(areaTeams.get(r.target) || []), r.name]);
   }
   const { results: areaRows } = await adminApi.env.DB
-    .prepare('SELECT DISTINCT id, name FROM areas WHERE enabled = 1').all();
+    .prepare(`SELECT id, name FROM (${TOPIC_ROWS}) WHERE enabled = 1 AND status = 'confirmed'`).all();
   const slugs = [...new Set([...store.threads.values()].map((e) => e.row.org).filter(Boolean))];
   const low = query.toLowerCase();
   const names = new Map(slugs.map((o) => [o, { name: ORG_NAMES[o] || o, icon: `${o}.example` }]));

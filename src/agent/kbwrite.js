@@ -21,7 +21,7 @@ import {
 import { checkIcon, orgIconBefore, syncOrgIcon } from '../orgicon.js';
 import { checkStackTech } from '../stacktech.js';
 import {
-  AREAS, checkArea, compileAreas, isArea,
+  AREAS, areaMovesOf, checkArea, compileAreas, isArea,
 } from '../areas.js';
 import { storeOrgStack } from '../orgstacks.js';
 import { indexWrite, isConcept } from '../kbindex.js';
@@ -285,14 +285,16 @@ async function stageAll(fs) {
 }
 
 /**
- * `changes` with what a move of a catalog file keeps (src/catalog.js): a file the write deletes
- * and one it creates in its place, the new one listing the old one's ids in `moved_from`.
+ * `changes` with what a move of a catalog file (src/catalog.js) or of an area or a topic
+ * (src/areas.js) keeps: a file the write deletes and one it creates in its place, the new one
+ * listing the old one's ids in `moved_from`.
  */
 async function keepMoves(fs, changes) {
-  const pairs = await movesOf(changes, {
+  const read = {
     old: (path) => fs.promises.readFile(`${DIR}/${path}`, 'utf8').catch(() => ''),
     present: (path) => exists(fs, `${DIR}/${path}`),
-  });
+  };
+  const pairs = [...await movesOf(changes, read), ...await areaMovesOf(changes, read)];
   if (!pairs.length) {
     return changes;
   }
@@ -368,7 +370,8 @@ async function countEntries(env, artifact, fs) {
 
 /**
  * Compiles the catalog of a team's knowledge base from the work tree that was pushed
- * (src/catalog.js): its products/ files into tech_stack, and their icons. A failure leaves the
+ * (src/catalog.js): its products/ files into tech_stack, and their icons, and its areas/ tree
+ * (src/areas.js). A failure leaves the
  * rows as they were, and the cron compiles it again (its commit is not recorded).
  */
 export async function compileTree(env, artifact, fs, commit) {

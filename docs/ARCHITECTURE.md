@@ -182,10 +182,16 @@ A person also follows a **customer**, a **person** or an **area** (`person_follo
 its people posted in, "Public channels"), the threads the person
 posted in, and those Clef puts in the area (`thread_areas`, by index, written with the label, as
 `thread_tech` is) are in their personal view the same way, and in `followersOf` for live updates
-and notifications. And (migration 0107) an **account**, a customer's person known by their identity
-key only (`messages.author_key`, by `messages_author`; the first of the accounts the Topics page
-counts as one), whose threads they posted in come the same way; and a **thread** itself (its key,
-its entry's members by it), a conversation they may work already (`mayWork`, asked by
+and notifications. An area's follow is of its path ("Labels and facts"), and catches the topics
+under it too: a `thread_areas` row of the path or of one under it (`cdn/purges` for `cdn`, not
+`cdn-x`; one index range per follow, src/areas.js `catchesTopic`), but none of a draft, a
+dismissed or a retired one, which nobody may follow either; the follow is written only while
+its path is a topic (an `INSERT … SELECT … WHERE`, so a compile that moved it in between leaves
+no follow of a path nobody has). And (migration 0107) an **account**, a customer's person known
+by their identity key only (`messages.author_key`, by `messages_author`; the first of the
+accounts the Topics page counts as one), whose threads they posted in come the same way; and a
+**thread** itself (its key, its entry's members by it), a conversation they may work already
+(`mayWork`, asked by
 `PUT /api/follows`): following it keeps it in their personal view, and never opens one to them. A team follows an **area** too (`team_follows_by`, migration 0105): the threads
 Clef puts in it are in the team's inbox as those that show a technology it follows are
 (`followedByTeam`, `followingTeams`; the relabel's room event names the areas it joined or left,
@@ -2363,6 +2369,36 @@ and an unchanged thread is never labeled twice):
   team managers; an agent's write under `areas/` is refused): each is one more question in every
   label. Until a team has written any, the built-in list below is asked, and
   `npm run areas:bootstrap` writes it as kb-team-admin's files, which ask the same.
+  The areas are the top of a **tree of topics** (migration 0151; the rest of the design is
+  [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md)), as the catalog is a tree of products: a topic of an
+  area at `areas/<area>/<topic>.md` and a part of a topic at `areas/<area>/<topic>/<part>.md`,
+  both of type `Topic`, three levels at most. Its id is its path without `areas/` and `.md`
+  (`cdn/purge-and-stale-cache`), each name of it an id as an area's is, so the areas keep theirs.
+  A file also says its `status`: `draft`, `confirmed` (a file that says none is, as every file
+  from before is), `dismissed` or `retired`, and who confirmed it (`confirmed: { by, at, via }`).
+  Every team's tree is one taxonomy, a path one topic (its row as the admin team's file, else
+  the first team's by name, one that is on first: src/areas.js `TOPIC_ROWS`), so a team may put a
+  topic under another team's area; one whose parent is no team's is compiled all the same, listed
+  on the Topics page as orphaned, and logged by the compile (`route: 'areas'`, `action:
+  'orphans'`), as are the follows of a path no team has (`action: 'gone'`). Clef asks only the
+  areas that are confirmed and on, as before: the topics under them are compiled, followed and
+  changed, and not asked yet, so no label moved. A thread's answers about them will be rows of
+  `thread_areas` by path, as the areas' are. A draft, a dismissed and a retired topic are in no
+  follow's catch and in no thread's topics in the inbox (`uncountedTopics`). People write them in
+  the editor and on the Topics page (`PUT /api/areas` with `status`, a topic by its path; a
+  change to confirmed there says so in `confirmed`, the rest of the file kept); an area with
+  topics under it in its knowledge base is not deleted before them.
+  A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
+  a topic's file and creates one of the same title gives the new one the paths the old one had
+  in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.
+  The compile keeps them (`topic_moves`) and rewrites what D1 keeps under the old path in the
+  same batch: the follows of it (a person's and a team's) and `thread_areas`. Each rewrite holds
+  only while the move is not in the team's `topic_moves` yet and the old path is no team's topic,
+  as the batch finds them, not as the compile read them before (a compile of an older commit may
+  land in between: docs/models/TopicMoves.tla); so compiling again rewrites nothing, and a path
+  another team still has is only mapped. Labels from before keep the path they were written
+  with, and are named as the topic it moved to (`areaNames`), as the catalog's are. Each move that
+  rewrote rows is logged with them (`action: 'move'`).
   The built-in areas (src/label.js `TOPICS`) are:
   authoring and content, sign-in and permissions, project plan and go-live, caching and
   delivery, domains and certificates, performance, preview and publishing, SEO, URLs and
@@ -2629,7 +2665,10 @@ the ops teams, and Adobe's people on none (staff, or a mail domain of `STAFF_DOM
 find topics, customers and people to follow there (the admin team and team managers rebuild it
 and change the areas on it). It shows the common themes, who works on which and for whom, and
 where Clef's topics miss: what to ask Clef next. Its topics last a map only; topics as files of
-the knowledge bases, with ids that last, are planned in [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md).
+the knowledge bases, with ids that last, are the tree under the areas ("Labels and facts"),
+which [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md) plans the rest of. The panel's list of the areas
+shows the topics the teams' files put under each, with their status, those under no team's area
+at its end, and adds, changes (status too) and follows them.
 
 - The threads: channel threads with a `CONTENT` thread vector, at least three messages, and not
   a `meeting` or `people` thread (whose vectors say "let's meet" more than what about). Their

@@ -309,8 +309,11 @@ export function topicsOf(answers, areas = BUILT_IN_AREAS) {
   return Object.keys(out).length ? out : null;
 }
 
-/** `labels.topics` (JSON) as a list of topic ids, likeliest first. */
-export function topicList(stored) {
+/**
+ * `labels.topics` (JSON) as a list of topic ids, likeliest first, without those of `hidden` (a
+ * Set: src/areas.js `uncountedTopics`, the drafts, dismissed and retired ones, in no filter).
+ */
+export function topicList(stored, hidden = null) {
   let parsed = null;
   try {
     parsed = stored ? JSON.parse(stored) : null;
@@ -321,7 +324,8 @@ export function topicList(stored) {
     return [];
   }
   const ids = Object.entries(parsed).sort((x, y) => y[1] - x[1])
-    .map(([id]) => (id in RETIRED_TOPICS ? RETIRED_TOPICS[id] : id)).filter(Boolean);
+    .map(([id]) => (id in RETIRED_TOPICS ? RETIRED_TOPICS[id] : id))
+    .filter((id) => id && !hidden?.has(id));
   return [...new Set(ids)];
 }
 

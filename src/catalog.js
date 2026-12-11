@@ -39,7 +39,7 @@ import {
   PRODUCT_ICON, scalar, splitFrontmatter, strings,
 } from './agent/okf.js';
 import { isTechId } from './techid.js';
-import { areaStatements } from './areas.js';
+import { areaStatements, reportAreas } from './areas.js';
 
 export const PRODUCTS = 'products';
 export const CATEGORIES = 'categories';
@@ -346,6 +346,7 @@ export async function storeCatalog(env, kb, {
   const { team, repo, commit = null } = kb;
   const db = env.DB;
   const at = now.toISOString();
+  const withAreas = Array.isArray(areas);
   const [before, live] = await Promise.all([
     db.prepare('SELECT old, tech FROM tech_moves WHERE team = ?').bind(team).all(),
     db.prepare('SELECT DISTINCT tech FROM tech_stack WHERE path IS NOT NULL AND team != ?').bind(team).all(),
@@ -391,10 +392,11 @@ export async function storeCatalog(env, kb, {
   let cursor = statements.length;
   const each = fresh.map((m) => rewrites(db, m.old, m.tech));
   statements.push(...each.flat());
-  // The team's areas (src/areas.js), compiled from the same commit: one watermark for both.
-  if (Array.isArray(areas)) {
-    statements.push(...areaStatements(db, team, areas, at));
-  }
+  // The team's areas and topics (src/areas.js), compiled from the same commit: one watermark for
+  // both, and the topics' moves rewritten in the same batch as the catalog's.
+  const topicsAt = statements.length;
+  const topics = withAreas ? areaStatements(db, team, areas, at) : { statements: [], moves: [] };
+  statements.push(...topics.statements);
   statements.push(db.prepare('UPDATE knowledge_bases SET catalog_commit = ? WHERE repo = ?')
     .bind(commit, repo));
   const results = await db.batch(statements);
@@ -407,8 +409,29 @@ export async function storeCatalog(env, kb, {
       route: 'catalog', action: 'move', team, repo, commit, old: m.old, tech: m.tech, changed,
     }));
   }
+  // A topic's move rewrote what it found in the batch (src/areas.js topicRewrites): those that did.
+  let topicsMoved = 0;
+  for (const m of topics.moves) {
+    const changed = results.slice(topicsAt + m.at, topicsAt + m.at + m.n)
+      .reduce((n, r) => n + Number(r?.meta?.changes || 0), 0);
+    if (changed) {
+      topicsMoved += 1;
+      console.log(JSON.stringify({
+        route: 'areas', action: 'move', team, repo, commit, old: m.old, topic: m.topic, changed,
+      }));
+    }
+  }
+  if (withAreas) {
+    await reportAreas(env, team, areas).catch((e) => console.error(JSON.stringify({
+      route: 'areas', action: 'report', team, error: e.message,
+    })));
+  }
   return {
-    rows: rows.length, moves: moves.length, rewritten: fresh.length, icons: (icons || []).length,
+    rows: rows.length,
+    moves: moves.length,
+    rewritten: fresh.length,
+    icons: (icons || []).length,
+    ...(withAreas ? { topics: areas.length, moved: topicsMoved } : {}),
   };
 }
 
