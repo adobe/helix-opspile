@@ -46,9 +46,10 @@ const GRANTED = (n) => `EXISTS (SELECT 1 FROM tool_requests g WHERE g.thread = ?
 
 /**
  * The servers of a team and an org on in channel `channelId` (its own switch, else the server's)
- * or granted to the thread `key` in its sidebar (src/toolrequests.js), team first, then the
- * global servers on for the team or the channel (and for its platform, `source`), or granted;
- * without their headers.
+ * or granted to the thread `key` in its sidebar (src/toolrequests.js), team first, then the org's,
+ * then another team's granted to the thread (only a grant gives one: its own switches are for its
+ * team's channels), then the global servers on for the team or the channel (and for its platform,
+ * `source`), or granted; without their headers. Never another org's.
  */
 export async function serversFor(env, {
   team, org, channelId, source, key,
@@ -56,9 +57,11 @@ export async function serversFor(env, {
   const { results } = await env.DB.prepare(`SELECT s.id, s.scope, s.slug, s.name, s.url,
       s.description, s.allow, s.updated_at FROM mcp_servers s
       LEFT JOIN mcp_server_switches w ON w.server_id = s.id AND w.channel = ?1
-    WHERE (COALESCE(w.enabled, s.enabled) = 1 OR ${GRANTED(4)})
-      AND ((s.scope = 'team' AND s.slug = ?2) OR (s.scope = 'org' AND s.slug = ?3))
-    ORDER BY CASE s.scope WHEN 'team' THEN 0 ELSE 1 END, s.name`)
+    WHERE (((s.scope = 'team' AND s.slug = ?2) OR (s.scope = 'org' AND s.slug = ?3))
+        AND (COALESCE(w.enabled, s.enabled) = 1 OR ${GRANTED(4)}))
+      OR (s.scope = 'team' AND s.slug != ?2 AND ${GRANTED(4)})
+    ORDER BY CASE WHEN s.scope = 'team' AND s.slug = ?2 THEN 0 WHEN s.scope = 'org' THEN 1
+      ELSE 2 END, s.name`)
     .bind(channelId || '', team || '', org || '', key || '', new Date().toISOString()).all();
   return [...(results || []), ...await globalServersFor(env, {
     team, channelId, source, key,
@@ -67,25 +70,37 @@ export async function serversFor(env, {
 
 /**
  * One server with its request headers, unsealed, or for an OAuth server the `authProvider`
- * that gives the transport its tokens; null when it is gone or off: in channel `channelId` (its
- * own switch, else the server's) and not granted to the agent's thread (`thread`), or, with
- * `anywhere` (the editor's check), in every channel. Throws for an OAuth server nobody
- * connected, or whose grant stopped working.
+ * that gives the transport its tokens; null when it is gone or off: for the agent of thread
+ * `thread`, filed under `team` and `org`, a server of theirs on in its channel `channelId` (its
+ * own switch, else the server's), or one granted to the thread (another team's only so: its
+ * switches are for its own team's channels), never another org's; with `anywhere` (the editor's
+ * check), one on in any channel. Throws for an OAuth server nobody connected, or whose grant
+ * stopped working.
  */
 export async function serverWithHeaders(env, id, {
-  fetch: fetchFn, channelId, thread, anywhere = false,
+  fetch: fetchFn, channelId, thread, team, org, anywhere = false,
 } = {}) {
   if (String(id).startsWith('global:')) {
     return globalConnection(env, id);
   }
   const row = await env.DB.prepare(`SELECT id, scope, slug, name, url, headers, auth, oauth_by,
       oauth_error, updated_at FROM mcp_servers s WHERE id = ?1
-      AND (COALESCE((SELECT w.enabled FROM mcp_server_switches w WHERE w.server_id = s.id
-        AND w.channel = ?2), s.enabled) = 1
-      OR (?3 = 1 AND EXISTS (SELECT 1 FROM mcp_server_switches w WHERE w.server_id = s.id
-        AND w.enabled = 1))
-      OR ${GRANTED(4)})`)
-    .bind(id, channelId || '', anywhere ? 1 : 0, thread || '', new Date().toISOString()).first();
+      AND ((((s.scope = 'team' AND s.slug = ?6) OR (s.scope = 'org' AND s.slug = ?7))
+        AND COALESCE((SELECT w.enabled FROM mcp_server_switches w WHERE w.server_id = s.id
+          AND w.channel = ?2), s.enabled) = 1)
+      OR (?3 = 1 AND (s.enabled = 1 OR EXISTS (SELECT 1 FROM mcp_server_switches w
+        WHERE w.server_id = s.id AND w.enabled = 1)))
+      OR ${GRANTED(4)})
+      AND (?3 = 1 OR s.scope = 'team' OR s.slug = ?7)`)
+    .bind(
+      id,
+      channelId || '',
+      anywhere ? 1 : 0,
+      thread || '',
+      new Date().toISOString(),
+      team || '',
+      org || '',
+    ).first();
   if (!row) {
     return null;
   }

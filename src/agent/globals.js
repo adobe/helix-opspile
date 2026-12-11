@@ -41,8 +41,9 @@ import {
  *   archiving, at once and without a confirmation. Off for new teams, on Slack only, and only
  *   the admin team switches it.
  *
- * A server marked `admins` is switched by the admin team only, and never granted in a sidebar;
- * any other may be, to one thread for a day (src/toolrequests.js). One with `platforms` is listed
+ * A server marked `admins` is switched by the admin team only, and granted to one thread for a
+ * day only by it, as its agent asks (src/toolrequests.js, `approvers` 'admin'); any other by
+ * anyone who may work the thread, as its team's managers switch it. One with `platforms` is listed
  * for agents whose thread is on one of them only. One with a `guide(target, ns)` has rules of its
  * own in the agent's prompt (src/agent/mcp.js), beyond the instructions `describeNamespace`
  * shows. One with `repair` has the arguments of a script's calls repaired before they are checked
@@ -225,8 +226,9 @@ export async function globalServersFor(env, target) {
     switchesFor(env, target),
     grantsOf(env, target.key, 'server'),
   ]);
-  // Granted to the thread in its sidebar (src/toolrequests.js): all but the admin team's own.
-  const grant = (g) => (!g.admins && granted.get(`global:${g.server}`)) || null;
+  // Granted to the thread in its sidebar (src/toolrequests.js): one only the admin team switches
+  // only by the admin team (`decideTool` in src/agent/stub.js asks who grants it).
+  const grant = (g) => granted.get(`global:${g.server}`) || null;
   const on = GLOBAL_SERVERS.filter((g) => (effective(switches.get(g.server)) || grant(g))
     && forSource(g, target.source, env, target.tenant));
   if (!on.length) {

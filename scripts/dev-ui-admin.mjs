@@ -270,6 +270,24 @@ const MCP = fakeMcpServers([
     ], 'host'),
   },
   {
+    url: 'https://forms.mcp.example/mcp',
+    name: 'forms-docs',
+    token: PREVIEW_TOKEN,
+    tools: tools([
+      ['known_issues', 'Known issues of the Forms service, by error or symptom', true],
+      ['read_runbook', 'One runbook of Forms ops, as markdown', true],
+    ], 'query'),
+  },
+  {
+    url: 'https://cdnlogs.mcp.example/mcp',
+    name: 'cdn-logs',
+    token: PREVIEW_TOKEN,
+    tools: tools([
+      ['requests', 'Requests to a host or path, by region and cache status', true],
+      ['latency', 'Latency percentiles of a host, by region', true],
+    ], 'host'),
+  },
+  {
     url: 'https://status.acme.example/mcp',
     name: 'acme-status',
     tools: tools([
@@ -464,6 +482,13 @@ const SEED_MCP = [
   },
   {
     repo: 'kb-org-acme', name: 'acme-status', url: 'https://status.acme.example/mcp', description: 'ACME\'s own status service: uptime and their open incidents',
+  },
+  // Other teams' own, which the agents of Platform ops' threads ask for (src/toolrequests.js).
+  {
+    repo: 'kb-team-forms', name: 'forms-docs', url: 'https://forms.mcp.example/mcp', description: 'Forms ops\' documentation of the Forms service: its known issues, limits and runbooks', headers: auth,
+  },
+  {
+    repo: 'kb-team-edge', name: 'cdn-logs', url: 'https://cdnlogs.mcp.example/mcp', description: 'Edge ops\' CDN logs: requests, cache status and latency by region, for the last 7 days', headers: auth,
   },
 ];
 
@@ -1058,10 +1083,19 @@ function seedDiscordAccounts(DB, store) {
     .run(`request:account:${key}`, `Proposes that it is **Tom Okafor**'s (${tom.email}): ${note}`, at(1));
 }
 
-/** The thread agents the answers to their questions go to: they take them, and do nothing. */
+/**
+ * The thread agents the answers to their questions go to, and what is decided of the tools they
+ * asked for (src/agent/stub.js decideTool): they take them, and do nothing.
+ */
 const DEV_AGENTS = {
   idFromName: (name) => name,
-  get: () => ({ __unsafe_ensureInitialized: async () => {}, answered: async () => ({ ok: true }) }),
+  get: () => ({
+    __unsafe_ensureInitialized: async () => {},
+    answered: async () => ({ ok: true }),
+    sidebar: async () => ({ ok: true }),
+    syncTools: async () => {},
+    syncMcp: async () => {},
+  }),
 };
 
 export function createAdmin(store, {
@@ -1759,9 +1793,47 @@ export function createAdmin(store, {
       checkUrl,
       admins,
     ))));
+  // What the agents of two ACME threads asked for in their sidebars (src/toolrequests.js): another
+  // team's MCP server each, routed to that team's managers (scripts/dev-ui-fixtures.mjs has the
+  // sidebar's cards, by the same ids; what is decided in one is not in the other). Edge ops' waits
+  // for Dana with `--manager`, in her personal view and Edge ops' inbox; Forms ops has no manager,
+  // so its own waits in the admin team's (`--admin`), and so does Edge ops' without `--manager`.
+  const routed = [
+    ['Contact form submissions fail', 'forms', 'forms-docs', 'Dana asks whether failing submissions of the Forms block are a known issue. Forms ops document those in this server: I would look this error up there.', 0.76],
+    ['Slow images in Asia', 'edge', 'cdn-logs', 'Dana asks what the CDN logs say about slow images on /products in Asia; only Edge ops\' server has them.', 1.06],
+  ];
+  const toolsAsked = seeded.then(() => {
+    for (const [title, team, name, reason, hours] of routed) {
+      const t = [...store.threads.values()].find(({ row }) => row.title === title);
+      const server = DB.sqlite.prepare('SELECT id, description FROM mcp_servers WHERE scope = \'team\' AND slug = ? AND name = ?').get(team, name);
+      if (t && server) {
+        // Its title as the inbox's fixtures say it, where the labels gave it none.
+        DB.sqlite.prepare('UPDATE threads SET title = COALESCE(title, ?) WHERE thread = ?').run(title, t.row.thread);
+        const sidebar = `sb_dev_tool_${team}`;
+        DB.sqlite.prepare(`INSERT OR IGNORE INTO sidebar_messages (id, thread, role, person, body, at)
+          VALUES (?, ?, 'person', 1, 'Can you look it up?', ?)`).run(sidebar, t.row.thread, new Date(Date.now() - hours * 3600000).toISOString());
+        DB.sqlite.prepare(`INSERT OR IGNORE INTO tool_requests (id, thread, sidebar, kind, name, title,
+            about, reason, approvers, status, created_at, deadline)
+          VALUES (?, ?, ?, 'server', ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
+          `${team === 'forms' ? '7f0a' : '7e0d'}c0de51ab`,
+          t.row.thread,
+          sidebar,
+          String(server.id),
+          `MCP server ${name}`,
+          server.description,
+          reason,
+          team,
+          new Date(Date.now() - hours * 3600000).toISOString(),
+          new Date(Date.now() + (24 - hours) * 3600000).toISOString(),
+        );
+      }
+    }
+  });
+
   // The follow rules' shares, as the Worker writes them after a rule change and on the cron; and
   // the GitHub App requests, as the cron files them (src/githubrequests.js).
-  const followed = Promise.all([syncFollowRules(env), seeded.then(() => syncGithubRequests(env))]);
+  const followed = Promise.all([syncFollowRules(env), seeded.then(() => syncGithubRequests(env)),
+    toolsAsked]);
   /** `/api/kb`, its channels, agents and MCP servers, by the real src/kbadmin.js. */
   const kb = async (req, url, body) => {
     await seeded;

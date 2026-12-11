@@ -1109,8 +1109,9 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    * its answers, `[who, minutesAgo, body]`, `who` a person key or 'agent' (src/sidebar.js); an
    * answer `[..., { unseen: true }]` its asker has not seen yet (the purple badge).
    * `tools`: what the agent asked for there (src/toolrequests.js), `[{ asked, ago, kind, name,
-   * title, about, reason, status?, by? }]`: `asked` the index in `sidebar` of the message it
-   * answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was decided.
+   * title, about, reason, status?, by?, approvers?, id? }]`: `asked` the index in `sidebar` of
+   * the message it answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was
+   * decided; `approvers` the team whose managers decide one that is its server; `id` its id.
    * `imported`: the thread came in through the history import (src/history.js).
    */
   function seed({
@@ -1258,8 +1259,10 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         const at = now - r.ago * MIN;
         const decided = r.status ? new Date(at + MIN).toISOString() : null;
         return {
-          // Twelve hex digits, as src/agent/toolrequest.js makes them.
-          id: (0x4a1c0de51ab0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
+          // Twelve hex digits, as src/agent/toolrequest.js makes them; `id`, one the admin
+          // pages' D1 has too (scripts/dev-ui-admin.mjs), its thread in an inbox's requests.
+          id: r.id
+            || (0x4a1c0de51ab0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
           thread: key,
           sidebar: said[r.asked].id,
           kind: r.kind,
@@ -1267,6 +1270,8 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           title: r.title,
           about: r.about,
           reason: r.reason,
+          // Who decides it (src/toolrequests.js): another team's managers, for its server.
+          approvers: r.approvers || null,
           status: r.status || 'pending',
           created_at: new Date(at).toISOString(),
           deadline: new Date(at + 24 * 60 * MIN).toISOString(),
@@ -2455,6 +2460,70 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     });
     threads.get(looked).reactionSeeds = [{ id: threads.get(looked).rootId, emoji: 'eyes', by: 'lena' }];
   }
+
+  // The agent asked for another team's MCP server, which that team's knowledge base names for
+  // the Forms block's known issues: Forms ops', so only its managers or the admin team grant it
+  // (src/toolrequests.js `approvers`). Dana works the thread: she may deny it, and the card says
+  // whose it is to grant; it waits in their inbox (scripts/dev-ui-admin.mjs seeds its thread,
+  // the admin team's with `--admin`, as Forms ops has no manager). With `--admin` she grants it.
+  // A thread of yesterday, older than ACME's others: the threads ACME's vendors' profiles pick
+  // stay as they were (scripts/dev-ui-vendor.mjs).
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 1510, 'Our contact form answers "submission failed" since this morning. We changed nothing.', { subject: 'Contact form submissions fail' }],
+      ['dana', 1505, 'Looking into it. Which page is the form on?'],
+      ['sam', 1502, 'The one on /contact, the Forms block.'],
+    ],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'incident', next_actor: 'us', urgency: 1, resolved_p: 0.1, topics: ['frontend'],
+    },
+    sidebar: [
+      ['dana', 46, 'Is this a known issue of the Forms block?'],
+      ['agent', 45.5, 'Maybe. Forms ops keep the known issues of the Forms service in an MCP server of theirs, forms-docs, which their agents use; it is not on in this channel. I asked for it below. It is Forms ops\' to grant: their managers or the admin team decide, and it waits in their inbox.'],
+    ],
+    tools: [{
+      id: '7f0ac0de51ab',
+      asked: 0,
+      ago: 45.5,
+      kind: 'server',
+      name: '41',
+      title: 'MCP server forms-docs',
+      about: 'Forms ops\' documentation of the Forms service: its known issues, limits and runbooks',
+      reason: 'Dana asks whether failing submissions of the Forms block are a known issue. Forms ops document those in this server: I would look this error up there.',
+      approvers: 'forms',
+    }],
+  });
+  // And one of Edge ops, whose CDN logs answer a Platform thread: with `--manager` Dana, who
+  // manages Edge ops, grants it in the sidebar, and it is a thread of her personal view and of
+  // Edge ops' inbox (scripts/dev-ui-admin.mjs); without, she is only on Edge ops: not hers.
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 1560, 'Images on /products load slowly for visitors in Asia since yesterday.', { subject: 'Slow images in Asia' }],
+      ['tom', 1556, 'We see nothing on the origin. Checking the CDN next.'],
+    ],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'incident', next_actor: 'us', urgency: 0.8, resolved_p: 0.1, topics: ['cdn'],
+    },
+    sidebar: [
+      ['dana', 64, 'Can you see what the CDN logs say for /products in Asia?'],
+      ['agent', 63.5, 'Not from here: the CDN logs are in Edge ops\' cdn-logs MCP server, which is not on in this channel. I asked for it below: Edge ops\' managers or the admin team grant it.'],
+    ],
+    tools: [{
+      id: '7e0dc0de51ab',
+      asked: 0,
+      ago: 63.5,
+      kind: 'server',
+      name: '42',
+      title: 'MCP server cdn-logs',
+      about: 'Edge ops\' CDN logs: requests, cache status and latency by region, for the last 7 days',
+      reason: 'Dana asks what the CDN logs say about slow images on /products in Asia; only Edge ops\' server has them.',
+      approvers: 'edge',
+    }],
+  });
 
   // A follow-up posted as a new root, folded into the thread it continues (re-threading): one
   // inbox entry, "2 posts folded into one thread". The live case, a root folded after it was

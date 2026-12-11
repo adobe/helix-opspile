@@ -1093,7 +1093,9 @@ portal](#customer-portal).
 a membership request, a customer in the portal, a merge of customers, a bot or a staff account
 nobody said whose it is, two accounts of a customer's that may be one person, a conflict between the teams' technologies or their rules, one of
 Adobe's GitHub organizations to install the GitHub App on (see "`github`" under "Global MCP
-servers"). Its key is
+servers"), a thread agent's request for a global server only the admin team switches, or for the
+MCP server of a team without a manager (kind `tool`, see "Tool requests"; one of a team with
+managers is theirs, as a question is its person's). Its key is
 `request:<kind>:<id>` (`src/requestkeys.js`: the row's id, a bot's or an account's identity key,
 a conflict's key), and the inbox lists it in the admin team's view only, with the team's own
 threads, under a "customer" of its kind (Channel requests, Bots, Rule conflicts, …), of kind
@@ -1128,7 +1130,8 @@ this goes to the agents, the labels or the search.
 add up: each thing that waits is counted in one view. **Personal** has the messages for you that
 you have not read, wherever their threads are filed (the red badge's, `GET /api/waiting`,
 `src/waiting.js`: your threads of the last 30 days with something after your last read), and the
-questions agents asked you; the **admin team's** view its open requests; a team's view nothing of
+questions agents asked you, with the tool requests routed to the teams you manage (`openAsked`);
+the **admin team's** view its open requests, those routed to it among them; a team's view nothing of
 its own (what is yours there is Personal's). Each view of the inbox's switch carries its number,
 but the one on screen, and on Inbox in every page's header is their sum, but in the inbox itself,
 where the views say it. In the view on screen, every card of the filters adds up to it: its rows'
@@ -4102,23 +4105,66 @@ own: "Thread Agent followed up with you in the sidebar".
 
 **Tool requests.** In the sidebar, the agent can ask for a tool its channel does not have
 (`request_tool`; the record is `tool_requests`, migration 0080, `src/toolrequests.js`, the agent's
-side `src/agent/toolrequest.js`): one of the switchable tools (see "Agent tools") that is off in
-its channel, works in this deployment and on its platform, and is not `internal`; an MCP server of
-its team or customer that is off in its channel; or a global server that is off and has an
-instance, but for those only the admin team switches (`admins`: `slack_channels`). Without `tool`
-it lists them; with one it asks, with a reason, for the person it talks to, and only while it
-answers a sidebar message (never on the thread's messages, which customers write), at most five
-waiting at a time, never twice for the same. The request is a card in the sidebar, under the
-agent's answer to the message it was asked in (`toolCard` in `ui/inbox.js`): what it asks for, the
-agent's reason, what the tool does, and **Grant for a day** and **Deny** for anyone who may work
-the thread (`POST /api/agent/tools/grant|deny`), until its deadline, a day. Nobody else's say is
-needed, and a team's managers have no veto: what is off is only off by default.
+side `src/agent/toolrequest.js`). Without `tool` it lists what it could ask for, most relevant
+first, each with what it gives (its description), whose it is and who grants it, and never a URL,
+a header or a secret: the switchable tools (see "Agent tools") that are off in its channel, work in
+this deployment and on its platform, and are not `internal`; the MCP servers of its team and its
+customer that are off in its channel; the MCP servers of the other teams whose instructions apply
+to the thread (`src/agent/staff.js`: the teams its channel is shared with, then those that follow
+what it shows) that are on in one of their channels, at most six; the global servers that are off
+and have an instance, and those only the admin team switches (`admins`: `slack_channels`) where
+they are on for another team or channel, with where. With `tool` it asks, with a reason, for the
+person it talks to, and only while it answers a sidebar message (never on the thread's messages,
+which customers write), at most five waiting at a time, never twice for the same. It may ask for
+what the list does not name, by id or name (`mcp:<id>`, `mcp:<name>`, `mcp:global:<name>`,
+`mcp__<ns>`): any team's MCP server, say one another team's knowledge base names. Another
+customer's server is never offered nor asked for: one customer's servers are for its own threads
+only, and asking for one is answered as for a server there is none of. What the agent cannot have
+at all is said, with why, who could turn it on and where: the tool or server it has already, one
+only the admin team turns on (`any_thread`, in an internal channel), one this deployment or this
+platform does not have, one not set up yet, or none of that name, whose answer says that a team's
+managers add and switch its servers on the team's page (Tools and MCP servers), and the admin team
+for every team.
+
+Who decides it is the request's `approvers` (migration 0146), set when it is asked and asked again
+when someone clicks (`approversNow`, which takes the stricter of the two: the server's owner where
+it is not the thread's team now, so a thread refiled since, or an agent whose target was minutes
+old, does not make another team's server the thread's own):
+- anyone who may work the thread, for a tool, for a server of the thread's team or customer, and
+  for a global server a team's managers switch (its credentials are opspile's own; another team
+  having switched it on is for that team's channels, and the thread's team's managers could
+  switch it on for this one): nobody else's say is needed, and a team's managers have no veto,
+  since what is off is only off by default;
+- for another team's MCP server, which carries that team's sealed headers or OAuth grant, only
+  those who may manage it on that team's page (`mayEdit`, `src/kbaccess.js`): its managers and the
+  admin team. Whoever only works the thread, that team's members too, may deny it or end a grant
+  early, which takes nothing from anyone, but not grant it;
+- for a global server only the admin team switches, the admin team: as it switches it, so it
+  grants it, to one thread for a day.
+
+The request is a card in the sidebar, under the agent's answer to the message it was asked in
+(`toolCard` in `ui/inbox.js`): what it asks for, the agent's reason, what the tool does, and
+**Grant for a day** and **Deny** for whoever decides (`POST /api/agent/tools/grant|deny`), until
+its deadline, a day. Where others decide (`deciders`, and `may_decide`, whether the viewer is one,
+in the thread's `tool_requests`), the card says who, and that it waits in their inbox; who works the
+thread gets Deny alone. A request routed to a team's managers or the admin team is also a thread of
+their inbox ("Requests as threads", kind `tool`, **Tool requests**): the agent's reason, what the
+server gives, a link to the thread, where and for whom it was asked, who decides and what a grant
+does, with Grant, Deny and End now, which take `decideTool`'s checks. A team's managers have it in
+their personal view and the team's inbox, with the red badge until it is decided, counted on Inbox
+with their questions (`openAsked`, `src/waiting.js`); the admin team has those routed to it, and
+those of a team that has no manager, in its own, as its requests. The thread's teams' rooms hear of
+the sidebar, and the deciding team's and the admin team's of the request (`{ type: 'request' }`).
 
 A grant is the thread's, for 24 hours, for every turn of its agent, the turns on the thread's
 messages too: `toolsFor` (`src/agent/agenttools.js`) adds granted tools to the switches' (still
 checked against the deployment and the platform), and `serversFor` and `serverWithHeaders`
 (`src/agent/mcpclient.js`, and `globalServersFor` in `src/agent/globals.js`) add granted servers,
-so the agent's catalog changes with them. A granted `post_message` posts on the thread's messages,
+so the agent's catalog changes with them. It switches nothing on: not in the thread's channel,
+not for the team whose server it is. Another team's server reaches the thread only by a grant:
+its own switches count only where the thread is that team's (`serverWithHeaders` asks whose the
+server is as it connects), so a grant that ended or was revoked ends there too, and another
+customer's never does. See docs/models/ToolApproval.tla. A granted `post_message` posts on the thread's messages,
 never in the sidebar, which refuses it as before. The decision goes to the agent as a sidebar
 message of the person who made it ("Granted: you have … in this thread for the next 24 hours"),
 which it answers in the sidebar: it reads its tools before each input, so it has the tool in that
@@ -4255,7 +4301,7 @@ verdict.
 | `request_partner_link` | asks the admin team, with evidence (threads and messages it may read, each with why), that a partner works for a customer (`link`, since when), no longer does (`end`, until when), or that it look at a pair that seems wrong or uncertain (`review`), from what its thread says or the person in its sidebar tells it, on its own or for them; or records that a quiet pair still works together (`active`: Clef's request to end it withdrawn, the pair not quiet until it is again; no decision). A request of the pair that waits takes the evidence instead of a second one, and the answer says so; the customer and the partner default to the thread's org, by its type (see "Partners"). The knowledge base's agent has it too, for the person in its conversation, whose evidence is any thread it reads there or what the person told it (their words) |
 | `request_account_link` | proposes to the admin team that an account of its thread that is staff by itself and that nobody linked (a Discord account with a staff role, the Teams tenant's admin accounts) is a colleague's, by their mail address, from what its thread or the person in its sidebar says, or a colleague's knowledge-base Contact whose `aliases` name it; on its own or for them. It links nothing: the admin team confirms or declines it in the account's thread (see "Adobe's accounts that say nothing of whose they are") |
 | `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a runbook, a reply or a fact; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
-| `request_tool` | only while it answers a sidebar message: the tools and MCP servers its channel does not have that it could ask for, and a request for one, which anyone on the team grants to the thread for a day or denies, in the sidebar (see "Tool requests") |
+| `request_tool` | only while it answers a sidebar message: the tools and MCP servers it does not have that it could ask for (its channel's, those of the other teams on its thread, the global ones), with whose each is and who grants it, and a request for one, also by id or name for one the list does not name; anyone on the team grants it to the thread for a day or denies it, in the sidebar, but another team's server only its managers or the admin team, in their inbox too; what it cannot have is said with who could turn it on, and where (see "Tool requests") |
 | `sidebar_followup` | tells the person who asked something in the sidebar (`message`, its `sb_…` id) what has happened since, from a later turn on the thread's messages (`addSidebarFollowup` in `src/sidebar.js`): a new answer of the agent's to them, under their question; refused while it answers a sidebar message, for a message it did not answer yet, over a week old, or followed up three times |
 | `find_member` | whether someone is in the agent's channel (on Teams, its Teams team), by name or mail address (`src/mention-match.js`), from the platform's list of members in `channel_members`, listed again when over an hour old; two accounts of one mail address are one match. With no complete list to go by (a failed listing, a Teams shared channel, over 2000 members) it says it cannot tell |
 | `get_draft`, `update_draft`, `discard_draft` | the entry's shared draft and its sources, saved as the person `opspile agent` with the same version check as a person's save. `update_draft` holds a draft's length against the replies staff write (`src/agent/draftlength.js`, log-normal over characters): beyond one standard deviation (42 to 480 characters) it saves with a warning, beyond two (12 to 1625) it saves nothing and says why. `discard_draft` removes a draft the agent saved last when it is out of date (staff answered themselves); a colleague's draft it leaves alone. With the `computer`, `update_draft`'s `files` attaches pictures from it (a screenshot `playwright-cli` took): PNG, JPEG, GIF or WebP by their bytes, up to 5 MB and four a draft, kept in `FILES` under `drafts/<id>` for 30 days and named in `drafts.files` (migration 0103, `src/draftfiles.js`). Given, they replace the draft's; left out, they stay, as when a person edits the text. The draft line shows them ("Sent with it", `GET /api/draft/file`, served inline under `default-src 'none'`), and they go with it as the reply's files, as a person's own, whether it is sent from the line (as you or as the bot) or taken into the reply box (into its tray), under the channel's rule (src/attach.js). Unless `post_message` is on, this and `suggest_expert` are its only writes outside the knowledge bases: it cannot post, react or resolve. A person reads the draft and sends it. |
@@ -4302,7 +4348,8 @@ per-channel switch; credentials are request headers sealed with `TOKEN_KEY`, or 
 grant, below). Each server is on or off for every channel of its team or customer, and a
 channel can have a switch of its own that wins (`mcp_server_switches`), as the global servers'
 do. An agent gets the servers of its thread's team and customer that are on in its channel (or
-granted to its thread, see "Tool requests"), and connects only to those: each tool becomes `mcp__<server>__<tool>`, callable **only from scripts**, never
+granted to its thread), and another team's only granted to its thread by that team's managers or
+the admin team (see "Tool requests"), and connects only to those: each tool becomes `mcp__<server>__<tool>`, callable **only from scripts**, never
 offered to the model as a tool of its own, and each server is a code mode namespace that
 `describeNamespace()` and `searchTools()` find (an extension of its own, `opspile-mcp:<ns>`:
 pi gives a namespace to the extension that brings its tools). So a server with a hundred tools costs the
@@ -4392,7 +4439,7 @@ Some servers are not a team's or a customer's but opspile's own, built in
 (`src/agent/globals.js`) and set up once: **`github`**, **`fluffyjaws`** and
 **`slack_channels`**. A
 new team starts with the first two on (`newTeams`), and migration 0131 turned `fluffyjaws` on for
-every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only), for an ops team or for a single channel
+every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only, which also alone grants it to one thread, see "Tool requests"), for an ops team or for a single channel
 (`mcp_global_switches`; a channel's switch wins over its team's, and a channel without one
 follows its team). An agent gets those on for its thread's team or channel, next to the team's
 and the customer's, as `mcp__github`, `mcp__fluffyjaws`, `mcp__slack_channels`
@@ -4516,7 +4563,8 @@ admins with its `asked_by` and `reason` and keeps its own guards: the invite rul
 stands unless `ignore_rules`), no disconnection while a leaving person has no guest account
 (unless `force`), never #general. What keeps agents from it is the switch: off for new teams,
 switched by the admin team only (the editor's switches are disabled for the team's managers,
-and the API refuses them), and listed only for agents whose thread is on Slack. Its guide in the
+and the API refuses them), granted to one thread for a day by the admin team only, where an agent
+asked for it (see "Tool requests"), and listed only for agents whose thread is on Slack. Its guide in the
 prompt names the thread's Slack channel id, says to change things only for what a person in the
 thread asked for, the destructive ones and the overrides only when Adobe staff ask, and to pass
 `asked_by` (the Slack user id of the person who asked, which `person_status` gives for the
@@ -4702,7 +4750,8 @@ Before an agent is told anything it reads the switches of its thread's team and 
 tools it has are kept in its storage and installed as their own extension (`opspile-tools`,
 right after opspile's own), which a change replaces in place. Each comes with a section of the
 system prompt on how to use it. A tool granted to the thread in its sidebar counts as on there,
-for a day (see "Tool requests"); `any_thread` is never granted.
+for a day (see "Tool requests"); `any_thread` is never granted, and an agent that asks for it is
+told it is the admin team's to turn on, in an internal channel.
 
 **`post_message`.** The agent posts a reply in the latest platform thread of its entry right
 away (`src/agent/posting.js`), as the opspile app, never as a person: on Slack with the bot

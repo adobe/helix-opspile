@@ -13,7 +13,8 @@
      Insert   insertToolRequest: INSERT … SELECT … WHERE NOT EXISTS (one open) (Atomic: the
               insert asks again, in the same statement, so that two calls at once cannot both
               insert); when it inserts nothing the agent is told of the one that is open
-     Click    decideTool: a person grants, denies or revokes a request the sidebar shows; the
+     Click    decideTool: a person grants, denies or revokes a request the sidebar shows, or its
+              thread in the inbox of who decides it (src/requestthreads.js, kind `tool`); the
               change takes its `now`
      Land     grantToolRequest, denyToolRequest: UPDATE … WHERE status = 'pending' AND
               deadline > now; revokeToolRequest: UPDATE … WHERE status = 'granted' AND
@@ -37,8 +38,10 @@
    between a deadline passing and the landing of a decision taken just before it: without that,
    a grant taken a millisecond before the deadline lands after a new request of the tool, and
    two are open.
-   Left out: a knowledge-base agent's tools (no thread: KB_AGENT_TOOLS and its team's `ask_bots`
-   switch, `kbAsksBots`, never a grant), the revoke's own syncTools (an input syncs anyway), the
+   Left out: who may click (anyone here; who grants another team's MCP server, and what the
+   agent connects to then, is ToolApproval.tla's), a knowledge-base agent's tools (no thread:
+   KB_AGENT_TOOLS and its team's `ask_bots` switch, `kbAsksBots`, never a grant), the revoke's
+   own syncTools (an input syncs anyway), the
    sidebar message of a decision (deleted when the agent cannot be told; the decision stands),
    requestTool's other checks (what is requestable, MAX_OPEN, read before the insert and not with
    it), the memory experiment's `memory` (an arm of the thread's key and the clock, and where it
@@ -62,13 +65,13 @@
    Code (compared with this model; `npm run models -- --stamp ToolGrant` after comparing):
      src/toolrequests.js statusAt d8440ef9
      src/toolrequests.js openRequestFor 82094596
-     src/toolrequests.js insertToolRequest 786154fb
+     src/toolrequests.js insertToolRequest 66820fe0
      src/toolrequests.js grantToolRequest d89ec750
      src/toolrequests.js denyToolRequest 312247f5
      src/toolrequests.js revokeToolRequest 3171140e
      src/toolrequests.js grantsOf 1b22f85e
-     src/agent/toolrequest.js requestTool 35a303ef
-     src/agent/stub.js decideTool f5e4c193
+     src/agent/toolrequest.js requestTool 313505d1
+     src/agent/stub.js decideTool d0df94ef
      src/agent/agenttools.js toolGrantsFor 76cd3898
      src/agent/agenttools.js nextTools 220aa181
      src/agent/agent.js ThreadAgent.syncTools dea84077

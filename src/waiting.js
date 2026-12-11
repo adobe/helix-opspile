@@ -13,7 +13,8 @@
 /**
  * What waits for you, for the header of every page (ui/header.js): the threads with messages
  * for you that you have not read (the red badge's, src/threads.js unreadInYours), wherever
- * they are, and the questions thread agents asked you (src/questions.js). `GET /api/waiting`,
+ * they are, and the questions thread agents asked you (src/questions.js), with the tool requests
+ * routed to the teams you manage (src/toolrequests.js). `GET /api/waiting`,
  * and `waiting` in `/api/me`. The admin team's requests are counted apart, for its members only
  * (GET /api/admin/requests?count=1).
  *
@@ -23,6 +24,8 @@
  */
 
 import { openQuestions } from './questions.js';
+import { managedTeams } from './roles.js';
+import { routedOpen } from './toolrequests.js';
 import { mutedOrgs } from './standing.js';
 import { MESSAGE_MENTIONS, unreadInYours } from './threads.js';
 
@@ -75,14 +78,30 @@ export async function waitingThreads(db, me, now = new Date()) {
     }));
 }
 
-/** What waits for `me`: `{ threads, questions }` (see waitingThreads, openQuestions). */
+/**
+ * What thread agents asked `me` that waits, counted on Inbox as their questions: the questions
+ * asked of them (src/questions.js) and the tool requests routed to the teams they manage
+ * (src/toolrequests.js `routedOpen`; those the admin team decides are its requests), as
+ * `{ open, team }`, `team` that of a question, else of a tool request. A failed count of the
+ * tool requests is none.
+ */
+export async function openAsked(env, me, now = new Date()) {
+  const [questions, tools] = await Promise.all([
+    openQuestions(env, me && me.email, now),
+    routedOpen(env, { teams: me && me.teams ? managedTeams(me) : [] }, now)
+      .catch(() => ({ open: 0, team: null })),
+  ]);
+  return { open: questions.open + tools.open, team: questions.team || tools.team };
+}
+
+/** What waits for `me`: `{ threads, questions }` (see waitingThreads, openAsked). */
 export async function waitingFor(env, me, now = new Date()) {
   if (!me || me.readonly) {
     return { threads: [], questions: { open: 0, team: null } };
   }
   const [threads, questions] = await Promise.all([
     waitingThreads(env.DB, me, now),
-    openQuestions(env, me.email, now),
+    openAsked(env, me, now),
   ]);
   return { threads, questions };
 }

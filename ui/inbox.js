@@ -1904,6 +1904,7 @@ const GROUPS = {
 /** The red badge's tooltip: `n` messages for you (youCount). */
 const youTitle = (n, t = null) => {
   if (t && isQuestionKey(t.thread)) return `Waits for you: ${AGENT_NAME} has a question for you`;
+  if (t && isToolKey(t.thread) && t.team !== 'admin') return `Waits for you: ${AGENT_NAME} asks for your team's MCP server, which only its managers grant`;
   if (t && isRequestKey(t.thread)) return 'Waits for you: a request for the admin team, until it is decided';
   return `Waits for you: ${n} unread ${n === 1 ? 'message' : 'messages'} for you, mentions and replies (a person's or a bot's) in threads you are in`;
 };
@@ -1916,7 +1917,7 @@ const youBadge = (n) => (n ? `<b class="men" title="${esc(youTitle(n))}">${n > 9
 const youCount = (t) => {
   // A request that waits for you (a question an agent asked you, the admin team's request in its
   // inbox) is one, read or not, until it is answered: Inbox in the header counts it so too.
-  if (isQuestionKey(t.thread)) return t.request?.open && (personal() || t.team === state.team) ? 1 : 0;
+  if (isPersonalRequest(t)) return t.request?.open && (personal() || t.team === state.team) ? 1 : 0;
   if (isRequestKey(t.thread)) return t.request?.open && adminRequests() ? 1 : 0;
   return t.unread ? Math.max(t.unreadForYou || 0, mentionsMe(t) ? (t.unreadMentions || 1) : 0) : 0;
 };
@@ -1927,7 +1928,7 @@ const youCount = (t) => {
  */
 const viewCount = (t) => {
   if (personal()) return t.kind === 'alert' ? 0 : youCount(t);
-  return isRequestKey(t.thread) && !isQuestionKey(t.thread) ? youCount(t) : 0;
+  return isRequestKey(t.thread) && !isPersonalRequest(t) ? youCount(t) : 0;
 };
 /**
  * The threads the filters' red badges count: every thread of the view, whatever the filters,
@@ -5683,6 +5684,9 @@ function sideWorking(key, run, last) {
 // while the answer is still to come): what it asks for, why, and Grant and Deny for whoever may
 // talk to the agent. A grant is the thread's for a day (src/toolrequests.js), and ends early by
 // End now. Granting or denying says so to the agent, as your sidebar message, which it answers.
+// Another team's MCP server is granted only by its managers or the admin team (`deciders`, and
+// `may_decide` whether that is you): the card says so to the rest, and it waits in their inbox
+// too (a request thread, kind `tool`). Who works the thread may still deny it or end it early.
 const toolBusy = new Set();
 const TOOL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 2.2a3.3 3.3 0 0 0-3.9 4.3L2.3 10.6a1.4 1.4 0 0 0 2 2l4.1-4.1a3.3 3.3 0 0 0 4.3-3.9l-2 2-1.8-.5-.5-1.8z"/></svg>';
 
@@ -5696,22 +5700,31 @@ function toolState(r) {
   return 'Expired: nobody decided';
 }
 
-/** A tool request's card. Waiting, and you may decide: Grant and Deny, disabled while it is busy. */
+/**
+ * A tool request's card. Waiting, and you may decide: Grant and Deny, disabled while it is busy.
+ * One only others grant (`deciders`): Deny for who works the thread, and whose it is to grant.
+ */
 function toolCard(key, r) {
-  const decide = canSide(key) && canWork(key);
+  const works = canSide(key) && canWork(key);
+  // Granted only by `deciders` where it names them (`may_decide`: you are one), else by who works it.
+  const grants = canSide(key) && (r.deciders ? Boolean(r.may_decide) : works);
+  // Denying it or ending it early takes nothing from anyone: who works the thread, or decides it.
+  const ends = works || grants;
   // Shown, but not yours to decide: the thread is another team's now.
-  const others = canSide(key) && !canWork(key);
+  const others = canSide(key) && !ends;
   const off = toolBusy.has(r.id) ? ' disabled' : '';
   const head = `<div class="tq-head">${TOOL_ICON}<span><b>${AGENT_NAME}</b> asks for <b>${esc(r.title)}</b></span></div>`;
   const about = r.about ? `<p class="tq-about">${esc(r.about)}</p>` : '';
   let foot;
   if (r.status === 'pending') {
     const note = `<span class="tq-note" title="Expires ${esc(new Date(r.deadline).toLocaleString())}">For one day in this thread. Open for ${timeLeft(r.deadline)}</span>`;
-    const acts = decide ? `<span class="acts"><button type="button" class="deny" data-tool-act="deny"${off}>Deny</button><button type="button" class="grant" data-tool-act="grant"${off}>Grant for a day</button></span>`
+    const whose = r.deciders && !grants ? `<span class="tq-note tq-whose">Only ${esc(r.deciders)} can grant it: it is theirs. It waits in their inbox.</span>` : '';
+    const buttons = `${ends ? `<button type="button" class="deny" data-tool-act="deny"${off}>Deny</button>` : ''}${grants ? `<button type="button" class="grant" data-tool-act="grant"${off}>Grant for a day</button>` : ''}`;
+    const acts = buttons ? `<span class="acts">${buttons}</span>`
       : (others && `<span class="tq-note">${esc(onlyTeam('grant it'))}</span>`) || '';
-    foot = `${note}${acts}`;
+    foot = `${note}${whose}${acts}`;
   } else {
-    const end = r.status === 'granted' && decide ? `<button type="button" class="end" data-tool-act="revoke"${off}>End now</button>` : '';
+    const end = r.status === 'granted' && ends ? `<button type="button" class="end" data-tool-act="revoke"${off}>End now</button>` : '';
     foot = `<span class="tq-st">${esc(toolState(r))}</span>${end}`;
   }
   return `<div class="tq ${esc(r.status)}" data-tool-request="${esc(r.id)}">${head}<p class="tq-why">${esc(r.reason)}</p>${about}<div class="tq-foot">${foot}</div></div>`;
@@ -7239,12 +7252,18 @@ async function openThread(key, { live = false, cached = false, push = true } = {
 // card answers it instead of deciding (the agent is told).
 const isRequestKey = (key) => typeof key === 'string' && key.startsWith('request:');
 const isQuestionKey = (key) => typeof key === 'string' && key.startsWith('request:question:');
+// A thread agent's request for another team's MCP server (src/toolrequests.js, kind `tool`): its
+// managers', in the personal view and the team's inbox, as a question is yours; one the admin
+// team decides (its `team`) is one of its requests.
+const isToolKey = (key) => typeof key === 'string' && key.startsWith('request:tool:');
+/** Whether request entry `t` is yours, not the admin team's: a question, a team's tool request. */
+const isPersonalRequest = (t) => isQuestionKey(t.thread) || (isToolKey(t.thread) && t.team !== 'admin');
 /** Whether the inbox on screen is the admin team's, for one of its members: it has every request. */
 const adminRequests = () => !personal() && state.team === 'admin' && Boolean(state.me?.admin);
 /** Whether the inbox on screen has requests: the admin team's, or the questions asked of you. */
 const requestsShown = () => !state.as && Boolean(state.me);
 /** Whether request entry `t` belongs in the inbox on screen. */
-const requestHere = (t) => adminRequests() || (isQuestionKey(t.thread) && (personal() || t.team === state.team));
+const requestHere = (t) => adminRequests() || (isPersonalRequest(t) && (personal() || t.team === state.team));
 // The requests as entries, loaded with the inbox, again once a room says one changed, else at
 // most every REQUESTS_FRESH_MS; `mine` is whether they are only your questions (an inbox that is
 // not the admin team's).
@@ -7265,7 +7284,8 @@ function loadRequests({ force = false } = {}) {
     // What waits, on Inbox in the header: in the admin team's inbox every request, else your
     // questions (the admin team's requests stay as the header counted them).
     const waiting = rqList.entries.filter((t) => t.request?.open);
-    const questions = waiting.filter((t) => isQuestionKey(t.thread));
+    // Yours, counted with your questions (src/waiting.js openAsked): a team's tool request too.
+    const questions = waiting.filter(isPersonalRequest);
     Header.setCounts({
       ...(mine ? {} : { admin: waiting.length - questions.length }), questions: questions.length, team: questions[0]?.team || null,
     });
@@ -7289,6 +7309,7 @@ const rq = {
 };
 const RQ_LABEL = {
   asked: 'Waiting for your answer', answered: 'Answered', passed: 'Passed on', unknown: 'Did not know', expired: 'Expired',
+  pending: 'Waiting for a decision', granted: 'Granted', denied: 'Denied', revoked: 'Ended early',
   waiting: 'Waiting for the admin team', confirmed: 'Confirmed', declined: 'Declined', withdrawn: 'Withdrawn', opened: 'Opened', merged: 'Merged', ended: 'Ended', dismissed: 'Not partners', adobe: 'Adobe\'s', external: 'External', linked: 'Linked', kept: 'Kept as it is', gone: 'Settled', mentioned: 'Mentioned only',
 };
 
@@ -7349,7 +7370,10 @@ function rqCard(key, req) {
 /** The reply box's place: the decision log's box (a question's: notes of yours). */
 function rqComposer(key) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span></div>`;
-  const what = isQuestionKey(key) ? 'Your notes: only you see them, and the agent does not' : 'Decision log: what you write here, only the admin team sees';
+  const what = {
+    question: 'Your notes: only you see them, and the agent does not',
+    tool: 'Decision log: what you write here, only who decides it sees, and the agent does not',
+  }[isQuestionKey(key) ? 'question' : isToolKey(key) && 'tool'] || 'Decision log: what you write here, only the admin team sees';
   return `<div class="composer rqbox"><label class="rq-lbl" for="rqnote">${what}</label><textarea id="rqnote" rows="1"></textarea><button class="send" id="rqsend"${rq.noting ? ' disabled' : ''}>Add</button></div>`;
 }
 
