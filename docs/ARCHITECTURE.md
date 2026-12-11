@@ -2628,7 +2628,8 @@ threads are about from what was said in them instead, for every internal user: t
 the ops teams, and Adobe's people on none (staff, or a mail domain of `STAFF_DOMAINS`), who
 find topics, customers and people to follow there (the admin team and team managers rebuild it
 and change the areas on it). It shows the common themes, who works on which and for whom, and
-where Clef's topics miss: what to ask Clef next.
+where Clef's topics miss: what to ask Clef next. Its topics last a map only; topics as files of
+the knowledge bases, with ids that last, are planned in [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md).
 
 - The threads: channel threads with a `CONTENT` thread vector, at least three messages, and not
   a `meeting` or `people` thread (whose vectors say "let's meet" more than what about). Their
