@@ -25,20 +25,26 @@
    An edit (a person renames the draft, PUT /api/areas title): a new blob, the status as it was,
    so a follow's write from the blob before is a 409 and the draft stays one.
    The cron runs again and again: Find, its SELECT of the followed drafts in D1 (with ~FixSweep it
-   finds none: the cron not confirming them); Read and Write as a tab's, as the first follower.
+   finds none: the cron not confirming them), of which it takes one (CONFIRMS_PER_RUN, as 1);
+   Read and Write as a tab's, as the first follower. With `Stuck`, another followed draft, first by
+   id, whose write fails every time: with FixRotate the runs take turns (by the run's scheduled
+   time, the next window of the ids each run), else every run takes the first by id.
    With ~FixKeep, a compile drops the follows of a path that is no confirmed topic in what it
    stored (as a "no follow of a draft" rule would).
 
-   Timing: none assumed; every order of the steps.
+   Timing: one assumed, that runs 20 minutes apart have turns one apart (`turn`, from their
+   scheduled time); else every order of the steps.
 
    Promises: the confirmation is written once (OneCommit); a dismissal and a confirmation never
    replace each other, and an unfollow undoes neither (Kept); a follow stays until unfollowed
-   (FollowKept); and once a cron run that started after the tabs, the dismissal and the edit were
-   done has ended without failing (`swept`), a draft somebody follows is confirmed (Confirmed).
+   (FollowKept); and once as many cron runs as there are followed drafts (one run with no Stuck,
+   two with it) have started after the tabs, the dismissal and the edit were done and ended with
+   no failure of this file's read or write (`after`), a draft somebody follows is confirmed
+   (Confirmed).
 
    Code (compared with this model; `npm run models -- --stamp TopicConfirm` after comparing again):
      src/topicconfirm.js confirmTopic 98f580aa
-     src/topicconfirm.js confirmFollowedDrafts d29dfa04
+     src/topicconfirm.js confirmFollowedDrafts c0695dee
      src/following.js changeFollow aeba547e
      src/following.js confirmed 65f24087
      src/follows.js setPersonFollowBy 751f53bd
@@ -52,7 +58,9 @@ CONSTANTS MaxCompile,  \* compiles
           FixCond,     \* a confirmation is written from the blob it read, only over it
           FixDismiss,  \* only a draft is dismissed
           FixSweep,    \* the cron confirms the followed drafts it finds
-          FixKeep      \* a compile keeps every follow
+          FixKeep,     \* a compile keeps every follow
+          Stuck,       \* another followed draft, first by id, whose write always fails
+          FixRotate    \* the cron's runs take turns over the followed drafts
 
 Tabs == {"t1", "t2"}
 Statuses == {"draft", "confirmed", "dismissed"}
@@ -62,27 +70,31 @@ VARIABLES file, ver, d1, follows, wants, commits, overwrote, fails,
           tpc, ts, tv,
           dpc, ds, dv, epc,
           cpc, cs, compiles,
-          spc, ss, sv, sstart, swept
+          spc, ss, sv, sstart, after, turn
 vars == <<file, ver, d1, follows, wants, commits, overwrote, fails, tpc, ts, tv, dpc, ds, dv, epc,
-          cpc, cs, compiles, spc, ss, sv, sstart, swept>>
+          cpc, cs, compiles, spc, ss, sv, sstart, after, turn>>
 tabs == <<tpc, ts, tv>>
 dism == <<dpc, ds, dv>>
 comp == <<cpc, cs, compiles>>
-sweep == <<spc, ss, sv, sstart, swept>>
+sweep == <<spc, ss, sv, sstart, after, turn>>
 
 Init == /\ file = "draft" /\ ver = 0 /\ d1 = "draft"
         /\ follows = {} /\ wants = {} /\ commits = 0 /\ overwrote = FALSE /\ fails = 0
         /\ tpc = [t \in Tabs |-> "insert"] /\ ts = [t \in Tabs |-> "draft"] /\ tv = [t \in Tabs |-> 0]
         /\ dpc = "read" /\ ds = "draft" /\ dv = 0 /\ epc = "edit"
         /\ cpc = "idle" /\ cs = "draft" /\ compiles = 0
-        /\ spc = "idle" /\ ss = "draft" /\ sv = 0 /\ sstart = FALSE /\ swept = FALSE
+        /\ spc = "idle" /\ ss = "draft" /\ sv = 0 /\ sstart = FALSE /\ after = 0
+        /\ turn = 0
 
 \* Nobody but the cron is still at it: the tabs (before their unfollow), the dismissal, the edit.
 Quiet == /\ \A t \in Tabs : tpc[t] \in {"done", "gone"}
          /\ dpc = "done" /\ epc = "done"
 
-\* What any step but the cron's does to `swept`: a sweep that ran before it says nothing of it.
-Moved == swept' = FALSE
+\* What any step but the cron's does to `after`: the runs before it say nothing of it.
+Moved == after' = 0 /\ UNCHANGED turn
+
+\* A run ended: counted when it started with all else done (`start`).
+Ran(start) == after' = IF start THEN IF after < 2 THEN after + 1 ELSE 2 ELSE 0
 
 \* A confirmation written from blob `v` read as status `s`: `{file, ver, commits, overwrote}`.
 Confirm(s, v) ==
@@ -170,29 +182,33 @@ CStore == /\ cpc = "store"
                ELSE UNCHANGED <<follows, wants>>
           /\ UNCHANGED <<file, ver, commits, overwrote, fails, tabs, dism, epc, cs, compiles, sweep>>
 
-\* The cron's SELECT: a draft in D1 that somebody follows. A run that finds none is `swept` when
-\* it started with all else done; one that finds one, once its write is in.
+\* The cron's SELECT and its pick of one: this file's draft when D1 has it followed, and the stuck
+\* one, first by id, when there is one; with both, by turn (FixRotate), else the first. A run that
+\* takes the stuck one, or none, ends there.
 SFind == /\ spc = "idle"
-         /\ IF FixSweep /\ follows # {} /\ d1 = "draft"
-              THEN /\ spc' = "read" /\ sstart' = Quiet /\ swept' = FALSE
-              ELSE /\ spc' = "idle" /\ swept' = Quiet /\ UNCHANGED sstart
+         /\ turn' = IF FixRotate /\ Stuck THEN 1 - turn ELSE turn
+         /\ LET mine == FixSweep /\ follows # {} /\ d1 = "draft"
+                pick == IF mine /\ (~Stuck \/ turn = 1) THEN "mine" ELSE "other"
+            IN IF pick = "mine"
+                 THEN /\ spc' = "read" /\ sstart' = Quiet /\ UNCHANGED after
+                 ELSE /\ spc' = "idle" /\ Ran(Quiet) /\ UNCHANGED sstart
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, dism, epc,
                         comp, ss, sv>>
 
 SRead == /\ spc = "read"
          /\ ss' = file /\ sv' = ver /\ spc' = "write"
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, dism, epc,
-                        comp, sstart, swept>>
+                        comp, sstart, after, turn>>
 
 SWrite == /\ spc = "write" /\ ver < MaxVer
           /\ Confirm(ss, sv)
-          /\ spc' = "idle" /\ swept' = sstart
-          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, comp, ss, sv, sstart>>
+          /\ spc' = "idle" /\ Ran(sstart)
+          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, comp, ss, sv, sstart, turn>>
 
 SFail == /\ spc \in {"read", "write"} /\ fails < MaxFail
-         /\ fails' = fails + 1 /\ spc' = "idle" /\ swept' = FALSE
+         /\ fails' = fails + 1 /\ spc' = "idle" /\ after' = 0
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, tabs, dism, epc, comp,
-                        ss, sv, sstart>>
+                        ss, sv, sstart, turn>>
 
 Next == \/ \E t \in Tabs : Insert(t) \/ Look(t) \/ TRead(t) \/ TWrite(t) \/ TFail(t) \/ Unfollow(t)
         \/ DRead \/ DWrite \/ Edit
@@ -213,6 +229,7 @@ Kept == ~overwrote
 \* A follow stays until its follower unfollows.
 FollowKept == follows = wants
 
-\* Once a sweep ran after all else, without failing, a followed draft is confirmed.
-Confirmed == (swept /\ spc = "idle" /\ follows # {}) => file \in {"confirmed", "dismissed"}
+\* Once a run per followed draft ran after all else, this one's not failing, it is confirmed.
+Confirmed == (after >= (IF Stuck THEN 2 ELSE 1) /\ spc = "idle" /\ follows # {})
+               => file \in {"confirmed", "dismissed"}
 ====

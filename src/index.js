@@ -375,7 +375,7 @@ const handlers = {
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'catalog', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'catalog', error: e.message }))));
     // The draft topics somebody follows whose confirmation was not written (src/topicconfirm.js).
-    ctx.waitUntil(confirmFollowedDrafts(env)
+    ctx.waitUntil(confirmFollowedDrafts(env, { now: controller.scheduledTime || Date.now() })
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'confirm', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'confirm', error: e.message }))));
     // The sign-in allow list follows the teams, in case a change in D1 bypassed the admin pages.

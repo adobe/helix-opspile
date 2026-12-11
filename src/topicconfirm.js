@@ -180,20 +180,33 @@ async function firstFollower(env, path) {
   return (results || [])[0] || null;
 }
 
+/** How often the cron runs (src/index.js, the twenty-minute runs): a run's turn. */
+export const RUN_MS = 20 * 60000;
+
 /**
  * Cron: the drafts somebody follows that are not confirmed yet (their follow's write failed, or
  * it came while another was being written), CONFIRMS_PER_RUN at most, each as its first follower
- * (`confirmTopic`). `{ confirmed, pending }`.
+ * (`confirmTopic`). `{ confirmed, pending, waiting }`, `waiting` the followed drafts left for the
+ * next runs. The runs take turns, by `now` (the run's scheduled time): each takes the next
+ * CONFIRMS_PER_RUN by id, from where the run before left off, around and around, so that drafts
+ * whose write keeps failing (they stay followed drafts) do not take every run's slots; with only
+ * those left, each draft has its turn every ceil(n / CONFIRMS_PER_RUN) runs.
  */
-export async function confirmFollowedDrafts(env, { limit = CONFIRMS_PER_RUN, io = KB_IO } = {}) {
+export async function confirmFollowedDrafts(env, {
+  limit = CONFIRMS_PER_RUN, io = KB_IO, now = Date.now(),
+} = {}) {
   if (!env.DB || (io === KB_IO && !env.ARTIFACTS)) {
     return { skipped: 'no knowledge bases' };
   }
-  const { results } = await env.DB.prepare(`SELECT t.id FROM (${TOPIC_ROWS}) t
+  // Every followed draft's path (a handful: a follow confirms it, mostly at once).
+  const { results: all } = await env.DB.prepare(`SELECT t.id FROM (${TOPIC_ROWS}) t
     WHERE t.status = '${DRAFT}' AND t.enabled = 1 AND ${FOLLOWED_TOPIC('t.id')}
-    ORDER BY t.id LIMIT ?1`).bind(limit).all();
-  const out = { confirmed: [], pending: [] };
-  for (const { id } of results || []) {
+    ORDER BY t.id`).all();
+  const ids = (all || []).map((r) => r.id);
+  const from = ids.length > limit ? (Math.floor(now / RUN_MS) * limit) % ids.length : 0;
+  const results = [...ids.slice(from), ...ids.slice(0, from)].slice(0, limit).map((id) => ({ id }));
+  const out = { confirmed: [], pending: [], waiting: ids.length - results.length };
+  for (const { id } of results) {
     // eslint-disable-next-line no-await-in-loop
     const who = await firstFollower(env, id);
     // eslint-disable-next-line no-await-in-loop

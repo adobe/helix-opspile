@@ -2398,7 +2398,8 @@ and an unchanged thread is never labeled twice):
   conditional, from the blob it read, and only over a draft (a file confirmed or dismissed since
   is answered as it is), so two tabs make one commit. A 409 or the knowledge base unreachable
   keeps the follow and the draft, and the cron confirms the followed drafts it finds, five a run,
-  each as its first follower (`confirmFollowedDrafts`). Until the file says confirmed and is
+  each as its first follower (`confirmFollowedDrafts`); the runs take turns over them, so drafts
+  whose write keeps failing do not starve the others. Until the file says confirmed and is
   compiled, a followed draft catches nothing, as any draft: a follow catches from the compile of
   the confirmation on. An unfollow undoes no confirmation. Only a draft is dismissed (`PUT
   /api/areas` answers 409 for one a follow confirmed meanwhile: it is retired), so of a follow and

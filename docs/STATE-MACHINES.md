@@ -1651,15 +1651,16 @@ the insert the follow reads the file and, while it is a draft, writes it confirm
 409, and a file that is no draft any more is not written, so one confirmation is one commit. A 409
 or a knowledge base that does not answer leaves the follow and the draft; the cron finds the drafts
 in D1 that somebody follows and does the same, as their first follower, until the file says
-confirmed. D1 may be behind the file (a compile of an older commit lands last), never ahead: a
+confirmed: five a run, the runs taking turns (each the next five by id, by its scheduled time), so
+drafts whose write keeps failing do not take every run's slots. D1 may be behind the file (a compile of an older commit lands last), never ahead: a
 draft in D1 whose file says confirmed or dismissed is read and left. The compile touches no follow
 but a move's (TopicMoves.tla). A dismissal is written from the blob its request read, and only over
 a draft, so of a follow and a dismissal at once the first to land wins. An unfollow deletes the row
 and nothing else. Model: [TopicConfirm.tla](models/TopicConfirm.tla) (two tabs, the cron, a
 dismissal, a rename and compiles at once, one write failing; `Broken` configurations: the
 confirmation written over whatever the file is (two commits, or one over a dismissal), a confirmed
-topic dismissed, the cron not confirming the followed drafts, and a compile dropping a draft's
-follows).
+topic dismissed, the cron not confirming the followed drafts, a compile dropping a draft's
+follows, and every run taking the first drafts by id while one of them fails forever).
 
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of
