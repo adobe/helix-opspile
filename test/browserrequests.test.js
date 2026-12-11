@@ -17,12 +17,15 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import {
   approvedBrowserRequest, browserRequestOf, denyBrowserRequest, endedBrowserRequest,
   insertBrowserRequest, openBrowserRequest, refuseBrowserRequest,
 } from '../src/browserrequests.js';
-import { browserEvents, requestBrowser, requestedText } from '../src/agent/browserrequest.js';
+import {
+  browserEvents, requestBrowser, requestedText, startCommand,
+} from '../src/agent/browserrequest.js';
 import { fits, scopeOf, ttlOf } from '../src/agent/browserscope.js';
 import { staffLease } from '../src/agent/stub.js';
 import { d1 } from './d1.js';
@@ -101,6 +104,23 @@ describe('the scope a lease must fit', () => {
   });
 });
 
+describe('the command the agent is told to run', () => {
+  it('passes slicc the very scope and time asked for, through a shell, which then fit', () => {
+    for (const [allow, ttl, wanted] of [
+      ['https://portal.example/orders?id=4711&tab=payment', 90, '90s'],
+      ["https://portal.example/it's;$x(y)|z", 45, '45s'],
+      [SITE, 600, '10m'],
+    ]) {
+      const r = { allow, scope_kind: scopeOf(allow).kind, ttl_seconds: ttl };
+      // The command as a shell reads it, with slicc a function that prints its arguments.
+      const args = execFileSync('sh', ['-c', `slicc() { printf '%s\\n' "$@"; }; ${startCommand(r)}`], { encoding: 'utf8' })
+        .trimEnd().split('\n');
+      assert.deepEqual(args, ['lease', 'start', '--allow', allow, '--for', wanted]);
+      assert.ok(fits(r, scopeOf(args[3]), ttlOf(args[5]).seconds), allow);
+    }
+  });
+});
+
 describe('a browser request', () => {
   it('is one open request per thread, read off the clock once it is due', async () => {
     const e = env();
@@ -168,7 +188,7 @@ describe('the agent asks, and hears once a terminal is linked', () => {
       allow: `${SITE}/orders/1`, for: '5m', reason: 'To read the order page.',
     }, T0));
     assert.equal(res.linked, 1);
-    assert.match(await requestedText(e, res), /Ada has a terminal linked already.*--allow https:\/\/portal.example\/orders\/1 --for 5m/);
+    assert.match(await requestedText(e, res), /Ada has a terminal linked already.*--allow 'https:\/\/portal.example\/orders\/1' --for 5m/);
     const r = await browserRequestOf(e, res.request.id, T0);
     assert.equal(r.operator.name, 'Ada');
     assert.ok(r.connected_at);
@@ -191,7 +211,7 @@ describe('the agent asks, and hears once a terminal is linked', () => {
     assert.equal(await events.linked({ operator: 1 }), true);
     assert.equal(await events.linked({ operator: 1 }), true);
     assert.equal(e.told.length, 1);
-    assert.match(e.told[0].text, /Ada linked their browser.*slicc lease start --allow https:\/\/portal.example --for 10m/);
+    assert.match(e.told[0].text, /Ada linked their browser.*slicc lease start --allow 'https:\/\/portal.example' --for 10m/);
     assert.equal(e.told[0].by, 'Ada');
     assert.ok((await browserRequestOf(e, 'r1')).connected_at);
   });

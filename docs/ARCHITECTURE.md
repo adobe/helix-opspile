@@ -4979,7 +4979,7 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    smallest https origin or exact URL and the least time (at most an hour), with a reason
    (src/browserrequests.js, migration 0157). The request shows as a card under its answer, open
    for 30 minutes, one per thread. Nobody starts a session without one, and the agent starts no
-   lease without one: a lease wider than the request is refused before the terminal sees it,
+   lease without one: a lease wider than the request is refused before the terminal can fetch it,
    and one lease ends its request. A narrower one (an exact page, less time) is fine.
 2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
    card, or **Deny**. Only who connected sees the listen command and the fingerprints; the

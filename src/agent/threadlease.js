@@ -31,9 +31,10 @@ const denied = { status: 403, error: 'This thread is not eligible for a browser 
  * holds the object (`hold`, the Agents SDK's keepAlive) from enroll until it is retired.
  *
  * A lease is for a browser request (src/browserrequests.js): `start` needs the thread's open
- * request (`request`), and the job must fit it (`fits`), else it is ended before the terminal is
- * offered it. `events` hears what the request's record follows: the listener `linked`, a job
- * `refused`, `approved`, `ended`. A result is returned only while its request is still open.
+ * request (`request`), and the job must fit it (`fits`), else it is retired before the terminal
+ * can fetch it (below). `events` hears what the request's record follows: the listener
+ * `linked`, a job `refused`, `approved`, `ended`. A result is returned only while its request
+ * is still open.
  */
 export class ThreadLease {
   constructor({
@@ -154,7 +155,11 @@ export class ThreadLease {
   }
 
   /** A job of `s`'s requester changed (`onJob`). Pending: it must fit the request `start` was
-   * checked for, else it throws, which makes the requester end it before announcing it.
+   * checked for, else it throws. The waiting requester (wasi-slicc's createWaitingWorkerRequester)
+   * has sent the terminal its notice (job id and holder, no scope) before it calls this; the
+   * throw stops the job (E_UNAVAILABLE), which retires it, and the terminal's fetch of its
+   * `/job/<id>` gets 410: the scope, which only that connection carries, never reaches review.
+   * Should the notice ever carry the scope, this check has to move before it.
    */
   job(s, job) {
     const a = this.ask(s);

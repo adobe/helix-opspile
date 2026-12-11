@@ -17,8 +17,8 @@
  * native slicc terminal from there (src/agent/threadlease.js), or denies it. Once the terminal
  * is linked, the agent is told, as a sidebar message of whoever connected it, and starts a lease
  * (`slicc lease start`) that must fit the request (src/agent/browserscope.js `fits`); native
- * slicc approves it in the terminal. A lease that does not fit is refused before the terminal
- * sees it, and one lease ends its request.
+ * slicc approves it in the terminal. A lease that does not fit is refused before the terminal can
+ * fetch it for review, and one lease ends its request.
  *
  *   pending -> connected -> approved -> done
  *   pending -> denied            (in the card, or in the terminal)

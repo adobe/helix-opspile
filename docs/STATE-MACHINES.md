@@ -1009,8 +1009,9 @@ statement), for 30 minutes. Anyone who may work the thread connects their termin
 tells the agent, as a sidebar message of who connected it: `connected_at` is set where it is
 NULL, so two checks or a second enrollment tell it once, and it is set back when telling fails,
 so the next check tries again. `start` needs the open request unapproved, and a job that does
-not fit it (src/agent/browserscope.js `fits`: the same or narrower) is ended before it is
-announced and refuses the request; a result needs the job's request still open. A job's end
+not fit it (src/agent/browserscope.js `fits`: the same or narrower) is retired before the
+terminal can fetch it (its `/job/<id>` answers 410; the notice the terminal may already have
+carries no scope) and refuses the request; a result needs the job's request still open. A job's end
 makes an approved request done; a native denial before approval denies it; anything else (a
 stop, a review that timed out) is no answer and leaves it pending. Expired (pending past its
 deadline, never approved) and done (approved, past `expires_at`) are read off the clock.

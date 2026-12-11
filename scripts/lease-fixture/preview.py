@@ -60,9 +60,15 @@ with tempfile.TemporaryDirectory() as profile:
             found = call(session + "/element", {"using": "css selector", "value": selector})["value"]
             return session + "/element/" + next(iter(found.values()))
 
+        def click(selector):
+            # In the page: the first match may be hidden, or under the tour's toast.
+            element(selector)
+            call(session + "/execute/sync", {"args": [selector],
+                                             "script": "document.querySelector(arguments[0]).click()"})
+
         # The sidebar, then the open request's card: Connect my browser, to the first step.
-        call(element("[data-side-enter]") + "/click", {})
-        call(element('[data-browser-act="enroll"]') + "/click", {})
+        click("[data-side-enter]")
+        click('[data-browser-act="enroll"]')
         element('[data-browser-act="link"]')
         image = call(element('.bq[data-browser-request]') + "/screenshot")["value"]
         Path(sys.argv[1]).write_bytes(base64.b64decode(image))

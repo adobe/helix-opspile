@@ -28,8 +28,11 @@ import { scopeOf, spoken, ttlOf } from './browserscope.js';
  * (`connectedText`), and a denial as theirs (`deniedText`, src/agent/stub.js).
  */
 
-/** `slicc lease start` for request `r`, as the agent is to run it. */
-const startCommand = (r) => `slicc lease start --allow ${r.allow} --for ${Math.round(r.ttl_seconds / 60) || 1}m`;
+/** `s` as one word for a POSIX shell: an exact URL may have `&`, `;` or `'` in it. */
+const word = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+
+/** `slicc lease start` for request `r`, as the agent is to run it: its very scope and time. */
+export const startCommand = (r) => `slicc lease start --allow ${word(r.allow)} --for ${r.ttl_seconds % 60 ? `${r.ttl_seconds}s` : `${r.ttl_seconds / 60}m`}`;
 
 /** What the agent is told when a terminal is linked for request `r`. */
 export const connectedText = (r, name) => `${name || 'A colleague'} linked their browser for your browser request ${r.id}. Start the lease now: \`${startCommand(r)}\`, or narrower (one exact URL, less time). They approve it in their terminal. Then read with \`slicc lease exec playwright-cli --lease <handle> goto <url>\` and \`snapshot\`, and \`slicc lease stop\` when you have what you need.`;

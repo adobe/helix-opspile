@@ -3,7 +3,9 @@
    notice that a terminal is linked, from two checks of the enrollment at once (the card's
    status poll and the minute's recheck) and across a new enrollment after an eviction.
 
-   Promises: no terminal is offered a lease wider than the request (NoWideOffer); no page text
+   Promises: no terminal can fetch a lease wider than the request for review (NoWideOffer: its
+   notice, job id and holder without the scope, may reach it first; the job is retired, and its
+   `/job/<id>` answers 410); no page text
    is returned for a request that is no longer open (NoDeadText: denied in the card while the
    lease was starting, or refused); the agent is told at most once that a terminal is linked
    (TellOnce); and a request marked connected was told, or is being told (NoLostTell).
@@ -19,9 +21,9 @@
      Reenroll   a new enrollment (after an eviction): its `a.told` starts false.
      Check      ThreadLease.operation, request stage of `start`: the open request must be
                 pending and unapproved (`asked`). The agent picks a scope that fits or not.
-     Offer      the requester's onJob(pending): ThreadLease.job throws for a lease that does not
-                fit (FitCheck = FALSE lets it through), and refuseBrowserRequest; else the
-                terminal is offered it.
+     Offer      the requester's onJob(pending), after its scope-less notice: ThreadLease.job
+                throws for a lease that does not fit (FitCheck = FALSE lets it through), which
+                retires the job, and refuseBrowserRequest; else the terminal may fetch it.
      Approve    native approval: approvedBrowserRequest, where still pending and unapproved.
      Read       a result: ThreadLease.operation's result stage needs the job's request open
                 (ResultCheck = FALSE skips it).
