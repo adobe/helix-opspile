@@ -1,7 +1,9 @@
 ---- MODULE ThreadLease ----
 (* One waiting terminal in one ThreadAgent, up to two enrollments and two native jobs. The spec records cancellation
    independently of the guards: retiring even an empty object cancels an outstanding setup;
-   ending a job or passing its fixed deadline invalidates any result in flight. Losing the
+   ending a job or passing the deadline its read was checked against invalidates any result in
+   flight: an operator's extension in the native console (`Extend`, slicc 1.89.0) does not revive
+   it; the release's deadline comparison withholds it. Losing the
    operator or assignment before the primary result-policy read invalidates that result too.
    A later policy write linearizes after that read. An epoch represents changes of kernel or
    enrollment, including change away and back. Finite clock units stand for review or grant
@@ -17,7 +19,7 @@
      src/agent/leasepolicy.js leasePolicy 90df303d
 *)
 EXTENDS Integers
-CONSTANTS FenceSetup, CheckOperator, CheckHolder
+CONSTANTS FenceSetup, CheckOperator, CheckHolder, CheckDeadline
 VARIABLES epoch, current, count, setup, cancelled, phase, holder, issued, deadline, clock,
           version, admittedAt, staff, result, sampled, void, badSetup, leaked
 vars == <<epoch, current, count, setup, cancelled, phase, holder, issued, deadline, clock,
@@ -54,7 +56,7 @@ Start == /\ phase = "waiting" /\ Live /\ Policy /\ issued < 2
          /\ phase' = "pending" /\ holder' = issued + 1 /\ issued' = holder' /\ deadline' = clock + 1
          /\ UNCHANGED <<epoch, current, count, setup, cancelled, clock, version,
                         admittedAt, staff, result, sampled, void, badSetup, leaked>>
-\* Native approval alone starts a fresh fixed deadline; subsequent reads never move it.
+\* Native approval alone starts a fresh deadline; subsequent reads never move it.
 Approve == /\ phase = "pending" /\ Live /\ Policy /\ phase' = "active" /\ deadline' = clock + 2
            /\ UNCHANGED <<epoch, current, count, setup, cancelled, holder, issued, clock,
                           version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
@@ -71,13 +73,18 @@ SamplePolicy == /\ result # NoResult /\ sampled = "no"
 \* both the job object (requester's job === expected) and its fresh JKT (operation's comparison).
 \* Even an identically scoped second job approved at the same clock value has a new identity.
 Release == /\ sampled = "allow" /\ Live /\ phase = "active" /\ current = result[1]
-           /\ (~CheckHolder \/ holder = result[2]) /\ deadline = result[3]
+           /\ (~CheckHolder \/ holder = result[2]) /\ (~CheckDeadline \/ deadline = result[3])
            /\ leaked' = (leaked \/ void) /\ result' = NoResult /\ sampled' = "no" /\ void' = FALSE
            /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued, deadline,
                           clock, version, admittedAt, staff, badSetup>>
 Refuse == /\ result # NoResult /\ result' = NoResult /\ sampled' = "no" /\ void' = FALSE
           /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
                          deadline, clock, version, admittedAt, staff, badSetup, leaked>>
+\* The operator extends the active lease in the native console (`e`, `E`): a scope record moves
+\* the requester's deadline (`job().expires`) later, at any point of a read, its policy read too.
+Extend == /\ phase = "active" /\ clock < deadline /\ deadline < 4 /\ deadline' = deadline + 1
+          /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued, clock,
+                         version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
 \* A child ending does not retire a healthy listener. No approval carries to its next job.
 Finish == /\ (phase = "active" \/ phase = "pending") /\ phase' = "waiting" /\ holder' = 0
           /\ deadline' = 0 /\ void' = (result # NoResult)
@@ -100,7 +107,7 @@ Tick == /\ clock < 2 /\ clock' = clock + 1
         /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued,
                        deadline, version, admittedAt, staff, result, sampled, badSetup, leaked>>
 Next == BeginSetup \/ Install \/ RejectSetup \/ Pin \/ Trust \/ Start \/ Approve \/ BeginResult \/ SamplePolicy
-        \/ Release \/ Refuse \/ Finish \/ Retire \/ LosePolicy \/ Tick
+        \/ Release \/ Refuse \/ Extend \/ Finish \/ Retire \/ LosePolicy \/ Tick
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ current \in 0..2 /\ epoch \in 0..4 /\ count \in 0..2 /\ holder \in 0..2
           /\ phase \in {"none", "enrolled", "pinned", "waiting", "pending", "active"} /\ deadline \in 0..4

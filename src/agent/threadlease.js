@@ -188,8 +188,9 @@ export class ThreadLease {
   }
 
   /** Check both enrollment and holder across the result-stage await. A new request in the
-   * same waiting terminal is not the request whose page was read. Expiry is native's fixed
-   * approval deadline, never a timestamp touched by a read.
+   * same waiting terminal is not the request whose page was read. Expiry is native's deadline,
+   * which only the operator extends (a result whose deadline changed meanwhile is withheld),
+   * never a timestamp touched by a read.
    */
   async operation(s, stamp, { op, stage, signal }) {
     const job = s.requester?.job();

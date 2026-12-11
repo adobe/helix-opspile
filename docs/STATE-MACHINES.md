@@ -1034,9 +1034,9 @@ is checked is withheld). Primary reads recheck the operator's right to work the 
 current image, agent, switches and assignment. An idle listener also rechecks once a minute.
 Migration 0128 versions assignments lazily; switching away and back is still a change. The
 kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](models/ThreadLease.tla)
-checks a late result across job or enrollment replacement. Authentication and native scopes (read,
-and the `interact`, `eval` and `storage` the operator grants) are slicc's, not implemented a
-second time in the inbox.
+checks a late result across job or enrollment replacement, and across the operator's extension of
+the deadline (`Extend`). Authentication and native scopes (read, and the `interact`, `eval` and
+`storage` the operator grants) are slicc's, not implemented a second time in the inbox.
 
 The enrollment is memory only, and its quiet WebSocket is no activity to the runtime, which
 evicts an object without requests or events after 70-140 s. So each enrollment holds the
