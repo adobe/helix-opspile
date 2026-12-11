@@ -32,6 +32,13 @@
    With ~FixKeep, a compile drops the follows of a path that is no confirmed topic in what it
    stored (as a "no follow of a draft" rule would).
 
+   State space: what a step read (a tab's, the dismissal's, a compile's, the cron run's) is
+   forgotten once nothing reads it again, and which tab is which does not matter (SYMMETRY Perms;
+   the promises are safety only), so TopicConfirmStuck.cfg checks some 53,000 states, not 660,000.
+   Bigger bounds, by hand (`npx everystate -workers auto`, Dec 2026): Stuck with three tabs,
+   MaxCompile 3 and MaxFail 2, 401,164 states, no error; BrokenRotate at MaxCompile 3 and MaxFail 2
+   still fails Confirmed.
+
    Timing: one assumed, that runs 20 minutes apart have turns one apart (`turn`, from their
    scheduled time); else every order of the steps.
 
@@ -51,7 +58,7 @@
      src/follows.js insertTopicFollow e39dd6eb
      src/topicsapi.js changeArea 7bdac7ac
 *)
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS MaxCompile,  \* compiles
           MaxFail,     \* reads and writes that fail (a 409 from outside, unreachable), in all
@@ -60,9 +67,12 @@ CONSTANTS MaxCompile,  \* compiles
           FixSweep,    \* the cron confirms the followed drafts it finds
           FixKeep,     \* a compile keeps every follow
           Stuck,       \* another followed draft, first by id, whose write always fails
-          FixRotate    \* the cron's runs take turns over the followed drafts
+          FixRotate,   \* the cron's runs take turns over the followed drafts
+          T            \* the tabs (two)
 
-Tabs == {"t1", "t2"}
+Tabs == T
+\* Which tab is which: any (SYMMETRY Perms in the configurations; safety only).
+Perms == Permutations(T)
 Statuses == {"draft", "confirmed", "dismissed"}
 MaxVer == 6
 
@@ -125,16 +135,21 @@ TRead(t) == /\ tpc[t] = "read"
             /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, dism, epc, comp,
                            spc, ss, sv, sstart>>
 
+\* What a tab read, forgotten once it is done: nothing reads it again (fewer states).
+Forget(t) == ts' = [ts EXCEPT ![t] = "draft"] /\ tv' = [tv EXCEPT ![t] = 0]
+
 TWrite(t) == /\ tpc[t] = "write" /\ ver < MaxVer
              /\ Confirm(ts[t], tv[t])
              /\ tpc' = [tpc EXCEPT ![t] = "done"]
+             /\ Forget(t)
              /\ Moved
-             /\ UNCHANGED <<d1, follows, wants, fails, ts, tv, dism, epc, comp, spc, ss, sv, sstart>>
+             /\ UNCHANGED <<d1, follows, wants, fails, dism, epc, comp, spc, ss, sv, sstart>>
 
 TFail(t) == /\ tpc[t] \in {"read", "write"} /\ fails < MaxFail
             /\ fails' = fails + 1 /\ tpc' = [tpc EXCEPT ![t] = "done"]
+            /\ Forget(t)
             /\ Moved
-            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, ts, tv, dism, epc, comp,
+            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, dism, epc, comp,
                            spc, ss, sv, sstart>>
 
 Unfollow(t) == /\ tpc[t] = "done" /\ t \in follows
@@ -156,10 +171,9 @@ DWrite == /\ dpc = "write" /\ ver < MaxVer
                THEN UNCHANGED <<file, ver, overwrote>>
                ELSE /\ file' = "dismissed" /\ ver' = ver + 1
                     /\ overwrote' = (overwrote \/ file = "confirmed")
-          /\ dpc' = "done"
+          /\ dpc' = "done" /\ ds' = "draft" /\ dv' = 0
           /\ Moved
-          /\ UNCHANGED <<d1, follows, wants, commits, fails, tabs, ds, dv, epc, comp, spc, ss, sv,
-                         sstart>>
+          /\ UNCHANGED <<d1, follows, wants, commits, fails, tabs, epc, comp, spc, ss, sv, sstart>>
 
 \* A rename: a blob of its own, the status kept.
 Edit == /\ epc = "edit" /\ ver < MaxVer
@@ -176,11 +190,11 @@ CRead == /\ cpc = "idle" /\ compiles < MaxCompile
 \* The batch: D1's row is what was read; with ~FixKeep the follows of a path that is no confirmed
 \* topic go with it.
 CStore == /\ cpc = "store"
-          /\ d1' = cs /\ cpc' = "idle"
+          /\ d1' = cs /\ cpc' = "idle" /\ cs' = "draft"
           /\ IF ~FixKeep /\ cs # "confirmed"
                THEN /\ follows' = {} /\ UNCHANGED wants
                ELSE UNCHANGED <<follows, wants>>
-          /\ UNCHANGED <<file, ver, commits, overwrote, fails, tabs, dism, epc, cs, compiles, sweep>>
+          /\ UNCHANGED <<file, ver, commits, overwrote, fails, tabs, dism, epc, compiles, sweep>>
 
 \* The cron's SELECT and its pick of one: this file's draft when D1 has it followed, and the stuck
 \* one, first by id, when there is one; with both, by turn (FixRotate), else the first. A run that
@@ -202,13 +216,14 @@ SRead == /\ spc = "read"
 
 SWrite == /\ spc = "write" /\ ver < MaxVer
           /\ Confirm(ss, sv)
-          /\ spc' = "idle" /\ Ran(sstart)
-          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, comp, ss, sv, sstart, turn>>
+          /\ spc' = "idle" /\ Ran(sstart) /\ ss' = "draft" /\ sv' = 0 /\ sstart' = FALSE
+          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, comp, turn>>
 
 SFail == /\ spc \in {"read", "write"} /\ fails < MaxFail
          /\ fails' = fails + 1 /\ spc' = "idle" /\ after' = 0
+         /\ ss' = "draft" /\ sv' = 0 /\ sstart' = FALSE
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, tabs, dism, epc, comp,
-                        ss, sv, sstart, turn>>
+                        turn>>
 
 Next == \/ \E t \in Tabs : Insert(t) \/ Look(t) \/ TRead(t) \/ TWrite(t) \/ TFail(t) \/ Unfollow(t)
         \/ DRead \/ DWrite \/ Edit
