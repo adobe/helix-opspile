@@ -5883,7 +5883,8 @@ function browserCard(key, r) {
   const { gone } = live;
   const connectBtn = works ? btn('enroll', gone ? 'Connect again' : 'Connect my browser', 'grant') : '';
   let note = gone ? 'Nothing was read. Run the listen command again to go on.' : `Open for ${timeLeft(r.deadline)}. Nothing is read until you approve it in your terminal.`;
-  if (!works) note = canSide(key) ? onlyTeam('connect a browser') : '';
+  if (!works && canSide(key)) note = canWork(key) ? 'Only staff who work this thread, as themselves, can connect a browser.' : onlyTeam('connect a browser');
+  else if (!works) note = '';
   return shell('pending', asks, gone ? browserChip('negative', 'Terminal disconnected') : browserChip('info', 'Asked'), scope + why, esc(note), `${deny}${connectBtn}`);
 }
 

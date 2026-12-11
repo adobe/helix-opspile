@@ -167,6 +167,6 @@ it('says in a line how a request ended', () => {
   const viewer = cardOf({ works: false });
   viewer.state.cache.set(KEY, { data: {} });
   const html = viewer.browserCard(KEY, asked());
-  assert.match(html, /Only the thread(?:'|&#39;)s team can connect a browser/);
+  assert.match(html, /Only staff who work this thread, as themselves, can connect a browser/);
   assert.doesNotMatch(html, /data-browser-act/);
 });
