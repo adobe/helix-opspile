@@ -44,6 +44,7 @@ on:
       - 'src/areas.js'
       - 'src/attach.js'
       - 'src/bashrequests.js'
+      - 'src/browserrequests.js'
       - 'src/catalog.js'
       - 'src/channelrefs.js'
       - 'src/channels.js'

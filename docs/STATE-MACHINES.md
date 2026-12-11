@@ -1000,6 +1000,25 @@ for a week; after that it stays kept, unfiled. A row given an `issue` that is no
 feedback issue when it is filed becomes a new issue instead. A crash between the issue and
 `filed_at` files it twice; the footer's `fb_…` says which.
 
+**Browser request.** pending → (connected) → (approved) → done, or pending → denied | refused
+(`browser_requests`, src/browserrequests.js, migration 0157). The agent asks with
+`request_browser` in the sidebar: one open request per thread (the insert asks in the same
+statement), for 30 minutes. Anyone who may work the thread connects their terminal from its card
+(enroll, below) or denies it; a deny names `approved_at IS NULL`, an approval `status =
+'pending'`, so the two cannot both win. Once the listener is trusted, ThreadLease's next check
+tells the agent, as a sidebar message of who connected it: `connected_at` is set where it is
+NULL, so two checks or a second enrollment tell it once, and it is set back when telling fails,
+so the next check tries again. `start` needs the open request unapproved, and a job that does
+not fit it (src/agent/browserscope.js `fits`: the same or narrower) is retired before the
+terminal can fetch it (its `/job/<id>` answers 410; the notice the terminal may already have
+carries no scope) and refuses the request; a result needs the job's request still open. A job's end
+makes an approved request done; a native denial before approval denies it; anything else (a
+stop, a review that timed out) is no answer and leaves it pending. Expired (pending past its
+deadline, never approved) and done (approved, past `expires_at`) are read off the clock.
+[BrowserRequest.tla](models/BrowserRequest.tla) checks that no terminal is offered a wider
+lease, no text is returned for a request no longer open, and the agent is told once and never
+lost.
+
 **Operator's native browser session.** A live thread goes unenrolled → staff enrolled → broker
 pinned → waiting on a verified native terminal. It can cycle waiting → pending → individually
 approved → waiting (or pending → denied → waiting). Only the requester's long-lived signing

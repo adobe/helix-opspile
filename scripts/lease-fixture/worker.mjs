@@ -19,6 +19,8 @@ import { personById } from '../../src/inboxperson.js';
 import { mayWork } from '../../src/shares.js';
 import { staffLease } from '../../src/agent/stub.js';
 import { leaseUpgrade } from '../../src/leaseroute.js';
+import { insertBrowserRequest, openBrowserRequest } from '../../src/browserrequests.js';
+import { scopeOf, ttlOf } from '../../src/agent/browserscope.js';
 
 export class ComputerAgent extends Computer {
   evictFixture() {
@@ -27,6 +29,12 @@ export class ComputerAgent extends Computer {
 
   async syncTools() {
     this.tools = ['computer', 'local_browser'];
+  }
+
+  /** The notice that a terminal is linked, without a model to answer it. */
+  async sidebar(note) {
+    this.notices = [...(this.notices || []), note.id];
+    return { ok: true };
   }
 }
 
@@ -54,6 +62,20 @@ export default {
           return Response.json({ interrupted: true }); // the test checks the new instance
         }
         return Response.json({ interrupted: false });
+      }
+      if (data.action === 'ask') {
+        // What the agent's request_browser stores (src/agent/browserrequest.js), or the open one.
+        await env.AGENTS.get(env.AGENTS.idFromName(thread)).settleBrowser();
+        const open = await openBrowserRequest(env, thread);
+        if (open) {
+          return Response.json({ request: open.id, status: open.status });
+        }
+        const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+        const scope = scopeOf(data.allow);
+        await insertBrowserRequest(env, id, thread, {
+          allow: scope.url, scope_kind: scope.kind, ttl_seconds: ttlOf(data.for).seconds, reason: 'fixture',
+        });
+        return Response.json({ request: id, status: 'pending' });
       }
       if (data.action === 'refile') {
         await env.DB.prepare("UPDATE threads SET org='another' WHERE thread=?").bind(thread).run();

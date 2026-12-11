@@ -1921,7 +1921,9 @@ function thread(asked) {
     })(),
     // As src/api.js: whether the thread has an agent, and what the sidebar said to it.
     agent: agentTurn(entry) !== undefined,
-    ...(ch?.leasePreview && mayWork(entry) ? { lease_thread: key } : {}),
+    // As src/api.js: what the agent asked to read in a person's browser.
+    browser_requests: store.browserRequests.get(key) || [],
+    may_connect: mayWork(entry),
     // As src/api.js: whether Dana may work it, or only see it and talk to its agent.
     can_work: mayWork(entry),
     // As src/api.js: whether she replies in it as herself (not in the portal by a follow alone).
@@ -2917,29 +2919,90 @@ async function api(req, res, url) {
     return res.end(Buffer.from(f.bytes));
   }
   if (url.pathname === '/api/agent/lease' && req.method === 'POST') {
-    // Fixture only: the example command has no live endpoint; never store the submitted pin.
-    const { thread: key, action } = await readJson(req);
+    // As src/agent/stub.js staffLease, for Dana's enrollment, which plays itself: once linked,
+    // her terminal is trusted (4 s), the agent starts a lease (8 s) and she approves it (12 s).
+    // The example command has no live endpoint; the submitted pin is never stored.
+    const { thread: key, action, request: asked } = await readJson(req);
     const entry = store.threads.get(key);
-    if (!entry?.ch?.leasePreview || !mayWork(entry)) {
+    const list = store.browserRequests.get(key) || [];
+    const r = list.find((x) => x.id === asked);
+    if (!entry || !mayWork(entry) || !list.length) {
       return json(res, { error: 'Not found.' }, 404);
     }
-    if (action === 'end') {
+    const at = () => new Date().toISOString();
+    const lease = entry.previewLease;
+    if (['enroll', 'deny'].includes(action) && (!r || r.status !== 'pending' || r.approved_at)) {
+      return json(res, { error: 'This browser request is no longer open.' }, 409);
+    }
+    if (action === 'deny') {
+      Object.assign(r, {
+        status: 'denied', outcome: 'inbox', by: { id: ME, name: 'Dana Ops' }, ended_at: at(),
+      });
       delete entry.previewLease;
+      return json(res, { request: r });
+    }
+    if (action === 'end') {
+      const open = list.find((x) => x.status === 'reading');
+      if (open) {
+        Object.assign(open, {
+          status: 'done', outcome: 'E_REVOKED', ended_at: at(), expires_at: at(),
+        });
+      }
+      delete entry.previewLease;
+      return json(res, { phase: 'ended' });
     }
     if (action === 'enroll') {
+      if (lease) {
+        return json(res, { error: 'A terminal is already enrolled.' }, 409);
+      }
       const session = crypto.randomUUID();
       const id = 'a'.repeat(64);
-      entry.previewLease ||= {
-        phase: 'enrolled',
-        session,
-        fingerprint: 'a'.repeat(43),
-        command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+      entry.previewLease = {
+        request: r.id,
+        view: {
+          phase: 'enrolled',
+          session,
+          pinned: false,
+          fingerprint: 'a'.repeat(43),
+          command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+        },
       };
+      r.operator = { id: ME, name: 'Dana Ops' };
+      return json(res, entry.previewLease.view);
     }
-    if (action === 'link' && entry.previewLease) {
-      Object.assign(entry.previewLease, { phase: 'connecting', pinned: true });
+    if (!lease && action === 'status') {
+      return json(res, { phase: 'none' });
     }
-    return json(res, entry.previewLease || { phase: 'none' });
+    if (!lease) {
+      return json(res, { error: 'No such browser session.' }, 404);
+    }
+    if (action === 'link') {
+      Object.assign(lease.view, { phase: 'connecting', pinned: true });
+      lease.linked = Date.now();
+    }
+    const own = list.find((x) => x.id === lease.request);
+    const since = lease.linked ? Date.now() - lease.linked : 0;
+    if (own && lease.linked && own.status === 'pending') {
+      if (since > 4000 && !own.connected_at) {
+        own.connected_at = at();
+      }
+      const phase = (since > 12000 && 'active') || (since > 8000 && 'pending') || (since > 4000 && 'waiting') || 'connecting';
+      const scope = { kind: 'exact', url: `${own.allow}/orders/4711` };
+      if (phase === 'active' && !own.approved_at) {
+        Object.assign(own, { status: 'reading', approved_at: at(), expires_at: new Date(Date.now() + 5 * 60000).toISOString() });
+      }
+      Object.assign(
+        lease.view,
+        { phase },
+        phase === 'pending' || phase === 'active' ? { scope, ttlSeconds: 300 } : {},
+        phase === 'active' ? { expires: Date.parse(own.expires_at) } : {},
+      );
+    } else if (own && own.status === 'reading') {
+      Object.assign(lease.view, { phase: 'active', expires: Date.parse(own.expires_at) });
+    } else if (lease.linked) {
+      Object.assign(lease.view, { phase: 'waiting' });
+    }
+    return json(res, lease.view);
   }
   if (url.pathname === '/api/agent' && req.method === 'GET') {
     const entry = store.threads.get(url.searchParams.get('thread'));

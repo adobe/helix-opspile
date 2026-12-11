@@ -29,10 +29,10 @@
    and crypto are ThreadLease.tla's.
 
    Code (compared with this model):
-     src/agent/threadlease.js ThreadLease.enroll 78508497
+     src/agent/threadlease.js ThreadLease.enroll e7cb96f6
      src/agent/threadlease.js ThreadLease.keep 5a125b95
      src/agent/threadlease.js ThreadLease.retire ad9daa72
-     src/agent/threadlease.js ThreadLease.live 86d05aae
+     src/agent/threadlease.js ThreadLease.live dc36ca73
      src/agent/threadlease.js ThreadLease.touch c00b80a0
 *)
 EXTENDS Naturals

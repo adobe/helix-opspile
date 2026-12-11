@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { fits } from './browserscope.js';
 import { leaseAddress } from './leaseaddress.js';
 
 const SETUP_MS = 5 * 60 * 1000;
@@ -28,17 +29,26 @@ const denied = { status: 403, error: 'This thread is not eligible for a browser 
  * The enrollment lives in this object's memory, and the terminal's WebSocket is no activity to
  * the runtime: a quiet object is evicted after 70-140 s, which drops both. So each enrollment
  * holds the object (`hold`, the Agents SDK's keepAlive) from enroll until it is retired.
+ *
+ * A lease is for a browser request (src/browserrequests.js): `start` needs the thread's open
+ * request (`request`), and the job must fit it (`fits`), else it is retired before the terminal
+ * can fetch it (below). `events` hears what the request's record follows: the listener
+ * `linked`, a job `refused`, `approved`, `ended`. A result is returned only while its request
+ * is still open.
  */
 export class ThreadLease {
   constructor({
     origin, id, policy, create, image, clock = Date.now, hold = async () => () => {},
+    request = async () => null, events = {},
   }) {
     Object.assign(this, {
-      origin, id, policy, create, image, clock, hold,
+      origin, id, policy, create, image, clock, hold, request, events,
     });
     this.generation = 0;
     // The release of each enrollment's hold, while it is current.
     this.held = new WeakMap();
+    // Each enrollment's request: `asked` by the start being checked, `held` by its job.
+    this.asks = new WeakMap();
   }
 
   /** Invalidate even an enrollment that is still awaiting its policy read. */
@@ -81,12 +91,26 @@ export class ThreadLease {
     }
     const conn = s.requester?.connection();
     // waiting is false during a job. Once trusted, the idle deadline replaces the setup one.
-    if ((conn?.waiting && !s.linked)
-      || (s.linked && ['pending', 'active'].includes(s.requester?.job()?.phase))) {
+    const first = conn?.waiting && !s.linked;
+    if (first || (s.linked && ['pending', 'active'].includes(s.requester?.job()?.phase))) {
       this.touch();
+    }
+    // Once trusted, the request is told of it; until that lands, at every check again.
+    const a = this.ask(s);
+    if (s.linked && !a.told && !conn?.closed) {
+      a.told = true;
+      this.tell('linked', s).then((ok) => {
+        a.told = ok;
+      });
     }
     return !conn?.closed && this.clock() < s.policy.expires
       && this.clock() < (s.linked ? s.idleBy : s.setupBy);
+  }
+
+  /** The operator of the current enrollment while its terminal is linked and idle, or null. */
+  linkedOperator() {
+    const s = this.current;
+    return this.live(s) && s.linked && s.requester?.connection().waiting ? s.operator : null;
   }
 
   /** A late policy read must neither authorize nor close a replacement connection. */
@@ -117,22 +141,84 @@ export class ThreadLease {
     }, Math.max(0, Math.min(RECHECK_MS, until - this.clock())));
   }
 
+  /** Tell `events` without letting a failure there reach the requester: whether it landed. */
+  tell(name, ...args) {
+    const failed = (e) => {
+      console.log(JSON.stringify({ route: 'agent', lease: name, error: e?.message }));
+      return false;
+    };
+    try {
+      return Promise.resolve(this.events[name]?.(...args)).then((ok) => ok !== false, failed);
+    } catch (e) {
+      return Promise.resolve(failed(e));
+    }
+  }
+
+  /** A job of `s`'s requester changed (`onJob`). Pending: it must fit the request `start` was
+   * checked for, else it throws. The waiting requester (wasi-slicc's createWaitingWorkerRequester)
+   * has sent the terminal its notice (job id and holder, no scope) before it calls this; the
+   * throw stops the job (E_UNAVAILABLE), which retires it, and the terminal's fetch of its
+   * `/job/<id>` gets 410: the scope, which only that connection carries, never reaches review.
+   * Should the notice ever carry the scope, this check has to move before it.
+   */
+  job(s, job) {
+    const a = this.ask(s);
+    if (job.phase === 'pending') {
+      const { asked } = a;
+      a.asked = undefined;
+      if (!fits(asked, job.scope, job.ttlSeconds)) {
+        this.tell('refused', asked, job);
+        throw new Error('the lease does not fit its request');
+      }
+      a.held = asked.id;
+    } else if (job.phase === 'active' && a.held) {
+      this.tell('approved', a.held, job);
+    } else if (job.phase === 'ended' && a.held) {
+      this.tell('ended', a.held, job);
+      a.held = undefined;
+    }
+  }
+
+  /** The request state of enrollment `s`. */
+  ask(s) {
+    if (!this.asks.has(s)) {
+      this.asks.set(s, {});
+    }
+    return this.asks.get(s);
+  }
+
   /** Check both enrollment and holder across the result-stage await. A new request in the
    * same waiting terminal is not the request whose page was read. Expiry is native's fixed
    * approval deadline, never a timestamp touched by a read.
    */
-  async operation(s, stamp, { stage, signal }) {
+  async operation(s, stamp, { op, stage, signal }) {
     const job = s.requester?.job();
+    const asking = stage === 'request' && op === 'start';
+    const { held } = this.ask(s);
     if (!stampOK(stamp) || signal.aborted || !await this.check(s) || signal.aborted
       || !this.live(s)) {
       return false;
     }
-    if (stage !== 'result') {
+    if (stage !== 'result' && !asking) {
       return stage === 'request';
+    }
+    // A lease starts only for a request nobody approved a lease for yet, and a result returns
+    // only while the job's request is still open: not denied in the card meanwhile.
+    const open = await this.request().catch(() => null);
+    if (signal.aborted || !this.live(s)) {
+      return false;
+    }
+    if (asking) {
+      if (open?.status !== 'pending') {
+        return false;
+      }
+      this.ask(s).asked = open;
+      return true;
     }
     const now = s.requester.job();
     return !!job?.jkt && job.phase === 'active' && now?.phase === 'active'
-      && now.jkt === job.jkt && now.expires === job.expires && this.clock() < now.expires;
+      && now.jkt === job.jkt && now.expires === job.expires && this.clock() < now.expires
+      && !!held && this.ask(s).held === held && open?.id === held;
   }
 
   async enroll(operator, version) {
@@ -168,6 +254,9 @@ export class ThreadLease {
           // Every job of a linked listener starts its idle hour again.
           if (this.current === s && (job.phase === 'pending' || s.linked)) {
             this.touch();
+          }
+          if (job) {
+            this.job(s, job);
           }
         },
       }, policy.assignment, () => this.live(s));
