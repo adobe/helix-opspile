@@ -5826,7 +5826,8 @@ const browserStep = (n, st, title, detail = '') => `<li class="bq-step ${st}"><s
 /** Browser request `r`'s card in thread `key`. */
 function browserCard(key, r) {
   if (!['pending', 'reading'].includes(r.status)) return browserLine(r);
-  const works = canSide(key) && canWork(key);
+  // As staffLease allows it: staff who may work the thread, not viewing as someone else.
+  const works = canSide(key) && canWork(key) && Boolean(state.cache.get(key)?.data?.may_connect);
   const live = browserLive.get(key)?.request === r.id ? browserLive.get(key) : {};
   const mine = r.operator ? r.operator.id === viewerId() : Boolean(live.view);
   const { view } = live;

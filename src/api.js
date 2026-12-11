@@ -1309,6 +1309,9 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // What the agent asked to read in a person's browser (src/browserrequests.js). An open one
     // of a thread that may no longer have browser sessions is `withdrawn`.
     browser_requests: await shownBrowserRequests(env, key, browserRequests),
+    // Whether the viewer may connect their browser for one, or deny it (src/agent/stub.js
+    // staffLease): staff who may work the thread, not viewing as someone else.
+    may_connect: Boolean(me.staff && !me.readonly && work),
     // Whether they may reply in it as themselves (`mayReply`): not in the portal by a follow.
     can_post: posts,
     ...joining,

@@ -1923,6 +1923,7 @@ function thread(asked) {
     agent: agentTurn(entry) !== undefined,
     // As src/api.js: what the agent asked to read in a person's browser.
     browser_requests: store.browserRequests.get(key) || [],
+    may_connect: mayWork(entry),
     // As src/api.js: whether Dana may work it, or only see it and talk to its agent.
     can_work: mayWork(entry),
     // As src/api.js: whether she replies in it as herself (not in the portal by a follow alone).

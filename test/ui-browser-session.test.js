@@ -23,6 +23,7 @@ function cardOf({ me = 1, works = true } = {}) {
   const sent = [];
   let answer = { ok: true, data: { phase: 'none' } };
   const state = { cache: new Map(), agents: new Map() };
+  const mayConnect = works;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const page = {
     state,
@@ -38,7 +39,7 @@ function cardOf({ me = 1, works = true } = {}) {
     loadAgent() {},
     viewerId: () => me,
     canSide: () => true,
-    canWork: () => works,
+    canWork: () => true,
     onlyTeam: (what) => `Only the thread's team can ${what}.`,
     timeLeft: () => '28 min',
     AGENT_NAME: 'opspile agent',
@@ -52,6 +53,11 @@ function cardOf({ me = 1, works = true } = {}) {
   // eslint-disable-next-line no-new-func
   const ui = new Function(...names, `${code.slice(start, end)}
     return { browserCard, browserAct, browserTyped, browserLive };`)(...names.map((n) => page[n]));
+  const { set } = state.cache;
+  // The thread's data, as GET /api/thread answers: whether the viewer may connect.
+  state.cache.set = function put(k, v) {
+    return set.call(this, k, { ...v, data: { may_connect: mayConnect, ...v.data } });
+  };
   return {
     ...ui,
     state,
@@ -157,5 +163,10 @@ it('says in a line how a request ended', () => {
   assert.match(line({ status: 'done', operator: { id: 2, name: 'Bo' } }), /read in Bo(?:'|&#39;)s browser/);
   assert.match(line({ status: 'expired' }), /nobody connected/);
   assert.match(line({ status: 'withdrawn' }), /withdrawn/);
-  assert.match(cardOf({ works: false }).browserCard(KEY, asked()), /Only the thread(?:'|&#39;)s team can connect a browser/);
+  // Not staff, or viewing as someone else (may_connect false): no Connect or Deny to refuse.
+  const viewer = cardOf({ works: false });
+  viewer.state.cache.set(KEY, { data: {} });
+  const html = viewer.browserCard(KEY, asked());
+  assert.match(html, /Only the thread(?:'|&#39;)s team can connect a browser/);
+  assert.doesNotMatch(html, /data-browser-act/);
 });
