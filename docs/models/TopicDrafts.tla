@@ -56,7 +56,7 @@
      src/topicdrafts.js matchCluster d789b9e9
      src/topicdrafts.js nameCandidates 8ab6d25e
      src/topicdrafts.js writeDrafts adf09bfb
-     src/topicdrafts.js writeDraft c5358bf4
+     src/topicdrafts.js writeDraft 7f9ba442
      src/topicdrafts.js removeDraft 86de6cb4
      src/topicdrafts.js removeStaleDrafts 044705cb
      src/follows.js FOLLOWABLE_TOPIC 84200e30

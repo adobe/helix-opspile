@@ -10,12 +10,13 @@ files under `areas/`, their ids by path, `status`, the compile and its moves, an
 path), Clef down the tree (which threads are in a topic, and the backfill), following confirms
 (a follow of a draft writes it confirmed, and the cron confirms the followed drafts whose write
 failed), drafts from the cron (the reconcile of each map with the files, Clef's check, the
-drafts written and routed, and the stale ones removed) and the knowledge-base agent's review of
-each draft the cron wrote (a session of its own, pinned to the inbox's drafts), described in
+drafts written and routed, and the stale ones removed), the knowledge-base agent's review of
+each draft the cron wrote (a session of its own, pinned to the inbox's drafts) and splitting (big
+topics' parts written as drafts under them, and the catalog's proposed), described in
 docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog compile",
 docs/models/TopicMoves.tla; "Topic answers", docs/models/TopicBackfill.tla; "Topic
 confirmation", docs/models/TopicConfirm.tla; "Topic drafts", docs/models/TopicDrafts.tla;
-"Topic review", docs/models/TopicReview.tla).
+"Topic review", docs/models/TopicReview.tla; "Topic splits", docs/models/TopicSplit.tla).
 
 ## Why
 
@@ -126,13 +127,16 @@ limits. Still to come:
 
 ## Splitting
 
-A confirmed topic with more than SPLIT_SHARE of its parent's threads, or more than SPLIT_THREADS
-in 26 weeks, or whose threads are far apart (low cohesion), has its threads clustered into two to
-four parts, with several seeds. When the parts are the same with every seed, apart from each
-other, of two customers or more each and none one customer's, each is a draft under the topic's
-path. A split adds parts and moves nothing: a follow of the topic covers its parts, as a follow of
-an area covers its topics. The same runs over the catalog: a technology with as many threads gets
-draft Features (Edge Delivery, about 950 threads, first).
+Built (docs/ARCHITECTURE.md, "Labels and facts"; src/topicsplit.js): the areas and topics that
+are too big or too spread out split into drafts under them, and the catalog's technologies into
+proposed Features (`topic_candidates`, kind `feature`). Still to come:
+
+- **Draft Features.** A technology's parts are proposals until the catalog has drafts (above,
+  "One product's cluster"); then the writer takes them as it takes a topic's. A Feature, as Edge
+  Delivery is, has no level under it: its parts are Features beside it, or it becomes a Product
+  of its own (`moved_from`), which a person decides on the page.
+- **Splits at the third level.** A part has no level under it, so a part that grows is split no
+  more: the tree would need a fourth level, or the part to move up beside its topic.
 
 ## The knowledge-base agent reviews what the cron wrote
 
@@ -180,6 +184,9 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 - **TopicDrafts.tla** (built, stage 4): the reconcile, two cron runs' writes, a follow and its
   confirmation, a dismissal, compiles and the removal. A followed topic is never removed, a
   dismissed one never proposed again, and one file stands for a cluster.
+- **TopicSplit.tla** (built, stage 6): the maps' splits of a topic, two cron runs' writes of
+  their parts, a person confirming or dismissing one, compiles. One split's parts at a time, and
+  none after a person dismissed its split.
 - **TopicReview.tla** (built, stage 5): as DreamStart: one review per change, asked again until
   it is in, and a session that writes nothing but drafts, a confirmation between its read and its
   write refused.
@@ -200,5 +207,6 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
    product's cluster proposed, not written: above), stale removal.
 5. **Reviews** (built). `topic_reviews`, the agent's session and its pin, started from the rows
    of `topic_writes` that wrote a draft, the stale answers of a changed question reset.
-6. **Splitting**, of topics and of the catalog.
+6. **Splitting** (built), of topics (their parts drafts under them) and of the catalog (its parts
+   proposed Features, until the catalog has drafts).
 7. **The page**, and the map and trends on the tree.

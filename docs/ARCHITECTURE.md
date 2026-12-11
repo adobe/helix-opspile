@@ -2450,7 +2450,7 @@ and an unchanged thread is never labeled twice):
   its last cluster's vectors as stored, compared with the map's mean taken away; CENTRE_MATCH, 0.8:
   of December's map no two clusters' centres were nearer than 0.74). A match updates the path's
   centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
-  that topic's, in part, and updates nothing (it is for the splits of stage 6). A cluster that
+  that topic's, in part, and updates nothing (a reason to split it, below). A cluster that
   matches nothing, and was a cluster of the cron's map before too (Jaccard at MATCH over the
   threads both have), of two customers or more, is a candidate (`topic_candidates`). Of December's
   maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
@@ -2530,6 +2530,47 @@ and an unchanged thread is never labeled twice):
   draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
   "the agent is reviewing it", or "reviewed by the agent", with its closing sentences, which name
   no customer, thread or person, in the title (`review` in `GET /api/topics`).
+  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): in the
+  same run, after the reconcile and while the map's vectors are at hand, each confirmed area and
+  topic (not a part: the tree has no level under it) is split when its threads of the last
+  SPLIT_WEEKS (26) weeks, of the map's, as Clef answered them (`thread_areas`; a topic once Clef
+  asked it on ANSWERED of its parent's), are more than SPLIT_SHARE (0.25) of its parent's (two of
+  the eight clusters the map finds in an area; an area's parent is all the map's threads), or more
+  than SPLIT_THREADS (400: three a working day, more than a team that follows it reads), or are
+  spread out (cohesion below SPLIT_COHESION, 0.2: December's least cohesive cluster was at 0.33,
+  the areas at 0.17 to 0.42), or a cluster of the map is mostly inside it (the reconcile's
+  COVERED). Its threads are clustered into four parts, then three, then two, with SPLIT_SEEDS (5)
+  seeds each, and the first number whose parts every seed finds (SAME: Jaccard 0.8 with the first
+  seed's) is the split, if its parts are apart (centres nearer than APART, 0.7, in the map's
+  space: no two clusters of an area of December's map were nearer than 0.67), of MIN_PART (24,
+  about one a week) threads and two customers each, and none one customer's (`areaTopics`' rule,
+  against the path's own shares). Each part is matched against the files under the path as a
+  cluster is (`matchCluster`, dismissed files too); one that matches none and was a part of the
+  path's split of the cron's map before too (MATCH) is a candidate of `topic_candidates` (kind
+  `split`, its area the path), named, checked (against the path's other threads) and written by
+  the writer above as a draft under the path, recorded in `topic_writes` with the path it is a
+  part of (`split`). The splits share the writer's DRAFTS_PER_MAP, and take half of it at most
+  (SPLIT_PARTS, the paths with the most threads first; the others' parts wait, `later`). A path is
+  not split again while a split of it is open (a part of another map's that may still be
+  written, a write of one recorded in the last day, or a part that is a draft: `OPEN_SPLIT`), nor
+  once a person dismissed a part of its split and confirmed none (`DISMISSED_SPLIT`; the
+  dismissed drafts stay as files); both are decided in the batch that writes the candidates. A
+  split adds parts and moves nothing: a follow of the path covers them once they are confirmed,
+  Clef asks them as drafts in calls of their own and only of the path's threads, and the backfill
+  asks the threads from before under its daily cap. The catalog's Products and Features
+  (`thread_tech.about`) are split the same way, and a technology's parts are proposed Features
+  (kind `feature`, its id in `target`), never written, as the catalog has no drafts; a Feature
+  has no level under it either, so its parts would be Features beside it or the Feature a
+  Product of its own, which the proposal leaves to a person. Each path tried is a row of
+  `topic_splits` (counts, reasons, the number of parts, how alike the seeds were, how near the
+  parts), the last two maps' kept, and logged (`action: 'split'`). Measured on production (the
+  maps of November 30 and December 7, 2026; `npm run topics:splits`): 7 of the 17 areas have more
+  than 400 threads, and six of those split on December 7 (five in two, integrations in three),
+  of which two (sign-in, authoring) split the same way the week before too, and a part of a
+  third; Edge
+  Delivery (753 threads of 26 weeks, 885 in the map) splits in two both weeks, its delivery and
+  operations (CDN, code, sign-in) and the building of sites (front end, authoring, SEO). No area
+  splits in four, and three parts are rare: at SAME the seeds agree on two.
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.
@@ -2884,8 +2925,9 @@ twice its share of all the map's threads). The lift keeps what is
   22%), its customer 77% and 21% (26%), its topic 52% and 46%.
 - The cron builds one when the newest is a week old, and the admin team with **Rebuild**; a row
   of `topic_maps` each (the map as JSON), the newest five kept. The cron's maps, not a rebuild's,
-  are reconciled with the topic files after they are built, and propose draft topics
-  (src/topicdrafts.js; "Labels and facts"): the map itself is as it was.
+  are reconciled with the topic files after they are built, and propose draft topics and
+  splits (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"): the map itself is as it
+  was.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
   similar threads are in, and list who works a topic (`list_topics`).
