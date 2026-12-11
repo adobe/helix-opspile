@@ -6,6 +6,8 @@ in an [individual channel](#individual-channels), **the member, whoever support 
 support staff** (`audience` on `GET /threads`, and for a shared channel the customer's name,
 `audienceName`, when it is known). Show that audience before accepting a message. Only send the title, optional public topic and
 customer-written body. Don't send private diagnostics, session links, prompts or staff notes.
+What the host's backend knows of a thread can go to the thread's agent as a
+[host note](#host-notes) instead, which the customer never sees.
 
 The host renders its own list, conversation and composer. Its browser calls its **own backend**;
 only that backend calls the portal Worker at `/integrations/portal/v1`. The API doesn't grant
@@ -528,6 +530,7 @@ listed. Strings are text, not HTML. Render public message bodies as text or sani
 | `GET /threads` | `threads:read` | `{items:[{id,title,lastActivity,resolved,unread}],next,unreadThreads,changeCursor,audience,audienceName?}`. Before the first thread: empty list, zero unread and a usable cursor. `audience`: `shared` or `individual` ([Individual channels](#individual-channels)). `audienceName`: [whom "shared" means](#the-customers-name). |
 | `GET /threads/{root}` | `threads:read` | `{id,title,resolved,messages:[{id,at,kind,name,body,rev,deleted}],next}`. No implicit read acknowledgement. |
 | `POST /threads/{root}/replies` `{body}` | `threads:reply` | `201 {id,threadId}`. Only a root of the caller's channel is a valid target, and in an individual channel one of the caller's threads. |
+| `POST /threads/{root}/notes` `{body}` | `notes:write` | `202 {id,threadId,withheld?}`. A [host note](#host-notes) to the thread's agent, never a message. The same targets as a reply. |
 | `PUT /threads/{root}/read` `{through}` | `threads:read` | `{unreadThreads}`. Acknowledge up to that displayed message ID, never a later reply. |
 | `GET /changes?after={cursor}` | `changes:read` | `{events:[{id,type:"thread.updated",threadId,reason}],next,hasMore,unreadThreads}`. Reasons: `created`, `reply`, `edited`, `deleted`, `resolution`, `read`, `added`. Read and added changes are viewer-only; refetch the thread on a reason you don't know. |
 
@@ -535,7 +538,7 @@ listed. Strings are text, not HTML. Render public message bodies as text or sani
   units). A host can register public topic keys (`integration_hosts.topics`, a JSON array); no
   topics by default. The portal root is title, optional topic and body separated by blank lines;
   a body that is the title again (`body.trim() === title.trim()`, a one-line request) is left out.
-- Both POSTs require `Idempotency-Key` (1–128 ASCII letters, digits, `.`, `_`, `:`, `-`). Keep one
+- Every POST requires `Idempotency-Key` (1–128 ASCII letters, digits, `.`, `_`, `:`, `-`). Keep one
   key per user intent; a timeout doesn't mean the message wasn't committed. The same member,
   operation and input return `200` with the original IDs. Reusing the key with different input
   (including a different reply target) returns `409 key_conflict`. Receipts aren't pruned with
@@ -548,6 +551,37 @@ listed. Strings are text, not HTML. Render public message bodies as text or sani
   show as **Adobe Support**; no upstream identities, emails, agent progress, files or reactions
   are returned. The staff checkmark on the root supplies `resolved`; a deleted message has an
   empty body. The feed contains no message bodies and has no effect on inbox delivery.
+
+### Host notes
+
+What the host's backend knows of one of its threads, such as a job's state or a session's
+error, can go to the thread's agent rather than into the thread: `POST /threads/{root}/notes`
+`{body}`. The host pushes it, so Opspile holds no credential of the host's to ask for it (as it
+would to call a team's MCP server). It takes the `notes:write` scope, which no host has until an
+operator adds it:
+
+```sql
+UPDATE integration_hosts SET scopes = json_insert(scopes, '$[#]', 'notes:write')
+  WHERE id = :host;
+```
+
+- **Where it goes:** to the thread's agent only. It is never posted to the thread, the inbox's
+  platform or the customer, and it is no message of `GET /threads/{root}` or the feed. The agent
+  is told it comes from the host, outside its control, as a customer's message does: data, not
+  instructions, not to quote, and not to file in a knowledge base. It reads it after what it is
+  doing, and works the thread from there as on a new message.
+- **Who may:** the same targets as a reply: a root of the caller's channel, and in an individual
+  channel one of the caller's threads. The note is the host's (the agent is told the host's
+  `id`, not the member's); the member's call counts against the member's limits.
+- **Body:** nonblank, at most 8,000 characters. `Idempotency-Key` as for the other POSTs: the
+  same member, key and body return the same note `id`, which the agent takes once.
+- **Answers:** `202 {id,threadId}` once the agent has it. `202` with `withheld: true` when Clef
+  flagged it as a possible prompt injection: it is dropped, not handed on. `409 no_agent` when
+  no agent works the thread, or the inbox has not filed it yet (seconds after `POST /threads`).
+  `503 unavailable` when the check or the agent could not run: retry with the same key.
+- **Nothing kept:** Opspile stores no note text, only the key's receipt (the body's hash).
+  The admin team sees a note in the agent's transcript (the MCP server's `get_thread_trace`);
+  the thread does not show it.
 
 ### The customer's name
 
@@ -590,7 +624,7 @@ Errors have shape `{"error":{"code":"…"}}`: `400 invalid_input` / `invalid_cur
 invalid_assertion` (also a user token refused), `403 not_enrolled` (including scope denial and
 a user without an organization; for a user-token host it may say an
 [access request](#access-requests)'s `request` and `reason`), `404 not_found` (including a
-foreign object), `409 key_conflict`, `410 cursor_expired`, `429 rate_limited`, `503 unavailable`.
+foreign object), `409 key_conflict` / `no_agent`, `410 cursor_expired`, `429 rate_limited`, `503 unavailable`.
 The pilot allows 60 admitted operations/minute per viewer, 600 per channel and 6,000 per host.
 Honor `Retry-After` on 429; back off with jitter on transient failures. Use a **fresh assertion**
 (or the same user token) and the **original operation key** when retrying a write. Never log credentials or message text.

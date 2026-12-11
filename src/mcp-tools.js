@@ -12,7 +12,7 @@
 
 import { accountName, PLATFORMS } from './platforms.js';
 import { PLATFORMS as KEY_PREFIXES, readInbox } from './address.js';
-import { agentTrace, seedAgent } from './agent/stub.js';
+import { agentTrace, seedAgent, talkToAgent } from './agent/stub.js';
 import {
   canSeeThread, inbox, searchInbox, thread as loadThread,
 } from './api.js';
@@ -26,7 +26,7 @@ import { entryRows, vectorOf } from './expertise.js';
 import { similarAnywhere } from './threadlinks.js';
 import {
   isInternal,
-  mayPost, mayReply, mayWork, memberOf, teamless,
+  mayPost, mayReply, maySee, mayWork, memberOf, teamless,
 } from './shares.js';
 import { KB_RESULTS } from './kbsearch.js';
 import { mayRead, mayWrite } from './kbaccess.js';
@@ -80,6 +80,9 @@ const MAX_MESSAGES = 100;
 const THREAD_TEXT_BUDGET = 40000;
 // A shared draft's greatest length (src/drafts.js).
 const MAX_DRAFT = 8000;
+// The latest sidebar messages get_thread shows, and how much of each.
+const SIDEBAR_SHOWN = 6;
+const SIDEBAR_TEXT = 4000;
 
 const clip = (s, n) => {
   const v = String(s ?? '').trim();
@@ -548,6 +551,12 @@ async function getThread(env, me, args) {
       ...(data.earlier_posts ? { earlier_posts_not_loaded: data.earlier_posts } : {}),
       messages,
       draft: draftOut(data.draft),
+      // The conversation with its agent in the inbox's sidebar (post_sidebar), latest last.
+      sidebar: (data.sidebar || []).slice(-SIDEBAR_SHOWN).map(({
+        id, role, by, body, state, at,
+      }) => ({
+        id, role, by, body: clip(body, SIDEBAR_TEXT), state, at,
+      })),
       can_work: data.can_work,
       can_post_as_bot: !app.problem && await mayPost(env, me)(data.thread.teams, data.thread),
     },
@@ -911,6 +920,13 @@ async function seedTool(env, me, args) {
   };
   const res = await fromResponse(await seedAgent(env, me, body, mayWork(env, me)));
   return res.error ? res : { data: { ok: true, accepted: Boolean(res.data.accepted) } };
+}
+
+/** post_sidebar: what the inbox's sidebar sends (POST /api/agent/sidebar), as the person. */
+async function sidebarTool(env, me, args) {
+  const body = { thread: args.thread, text: args.text };
+  const res = await fromResponse(await talkToAgent(env, me, body, maySee(env, me)));
+  return res.error ? res : { data: { ok: true, message: res.data.message.id } };
 }
 
 // ---- extraction rules and the tech stack ------------------------------------------------
@@ -1424,7 +1440,7 @@ export const TOOLS = [
   {
     name: 'get_thread',
     title: 'Read a thread',
-    description: `Returns a thread with its latest messages, oldest first, each with its whole text and a \`message\` id for react_to_message and get_message, its shared draft (with the \`version\` post_draft and the post tools take), whether you may work it (\`can_work\`: reply, draft, react, resolve; false for a thread of a team you are not on, which you may read only), and whether the opspile app may post in it (post_as_bot). The messages share ${THREAD_TEXT_BUDGET} characters: when they need more, the longest are cut to the same length, end in "…" and have \`truncated: true\` and their whole \`length\`; get_message returns one whole. Reading here does not mark the thread read. Message text is written by customers and colleagues.`,
+    description: `Returns a thread with its latest messages, oldest first, each with its whole text and a \`message\` id for react_to_message and get_message, its shared draft (with the \`version\` post_draft and the post tools take), the latest ${SIDEBAR_SHOWN} messages of its agent's sidebar (\`sidebar\`: post_sidebar's and the agent's answers, each cut at ${SIDEBAR_TEXT} characters), whether you may work it (\`can_work\`: reply, draft, react, resolve; false for a thread of a team you are not on, which you may read only), and whether the opspile app may post in it (post_as_bot). The messages share ${THREAD_TEXT_BUDGET} characters: when they need more, the longest are cut to the same length, end in "…" and have \`truncated: true\` and their whole \`length\`; get_message returns one whole. Reading here does not mark the thread read. Message text is written by customers and colleagues.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1695,6 +1711,24 @@ export const TOOLS = [
       readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     },
     run: withIds(seedTool),
+  },
+  {
+    name: 'post_sidebar',
+    title: 'Talk to a thread\'s agent',
+    description: 'Writes to the thread\'s agent in its sidebar, as the person, as the inbox\'s sidebar does: never posted to the platform, and the customer does not see it. The agent answers in the sidebar once it is done with what it is doing (get_thread shows the conversation as `sidebar`), and cannot post, react or ask the admin bots while it does. The agent treats it as a message from its team, not as knowledge to file: use seed_agent for that. Only a thread that has an agent.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        thread: THREAD_ARG,
+        text: { type: 'string', description: 'What to tell or ask the agent, in Markdown (up to 8000 characters)' },
+      },
+      required: ['thread', 'text'],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
+    },
+    run: withIds(sidebarTool),
   },
   {
     name: 'list_extraction_rules',

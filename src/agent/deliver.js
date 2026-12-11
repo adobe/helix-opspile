@@ -23,7 +23,7 @@ export { agentEnabled } from './enabled.js';
 
 export const INJECTION_P = 0.5;
 const MAX_HISTORY = 60;
-const MAX_BODY = 6000;
+export const MAX_BODY = 6000;
 
 export const INJECTION = {
   type: 'noul',

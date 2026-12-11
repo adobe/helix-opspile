@@ -244,7 +244,9 @@ export async function authorize(request, env, scope, options = {}) {
     // A channel made by hand, or before its name was readable: the provider names its tenant.
     options.waitUntil?.(recordOrgName(env.DB, member.channel, c));
   }
-  return { ...member, ...person, topics: JSON.parse(host.topics) };
+  return {
+    ...member, ...person, host: host.id, topics: JSON.parse(host.topics),
+  };
 }
 
 /** Opaque, authenticated continuation of one collection for one enrolled viewer. */

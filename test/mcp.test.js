@@ -19,6 +19,7 @@ import { threadHref } from '../src/address.js';
 import { headerValue, mcp, PROTOCOL } from '../src/mcp.js';
 import { TOOLS } from '../src/mcp-tools.js';
 import { seal } from '../src/post.js';
+import { keepSidebarAnswer } from '../src/sidebar.js';
 import { storeConcepts } from '../src/kbindex.js';
 import { d1 } from './d1.js';
 import { fakeRepo } from './fakes.js';
@@ -421,6 +422,42 @@ describe('mcp tools', () => {
       id: 99, email: 'zed@partner.example', name: 'Zed', teams: [],
     };
     assert.equal((await call('get_thread', { thread: SLACK }, outsider)).body.result.isError, true);
+  });
+
+  it('post_sidebar talks to a thread\'s agent as the person, and get_thread shows the sidebar', async () => {
+    const e = env();
+    const told = [];
+    e.AGENT_CHANNELS = 'C1';
+    e.AGENTS = {
+      idFromName: (name) => ({ name }),
+      get: (id) => ({
+        // eslint-disable-next-line no-underscore-dangle
+        __unsafe_ensureInitialized: async () => {},
+        sidebar: async (note) => {
+          told.push([id.name, note]);
+          return { ok: true, accepted: true };
+        },
+      }),
+    };
+    const posted = structured(await callTool(e, 'post_sidebar', { thread: SLACK, text: 'CDN or origin?' }));
+    assert.equal(posted.ok, true);
+    assert.match(posted.message, /^sb_/);
+    assert.deepEqual(told, [[SLACK, { id: posted.message, by: 'Ada', text: 'CDN or origin?' }]]);
+    await keepSidebarAnswer(e, SLACK, {
+      state: 'done', sidebar: posted.message, text: 'The origin.', endedAt: new Date().toISOString(),
+    });
+    const { sidebar } = structured(await callTool(e, 'get_thread', { thread: SLACK }));
+    assert.deepEqual(sidebar.map((m) => [m.role, m.body, m.by && m.by.name]), [
+      ['person', 'CDN or origin?', 'Ada'], ['agent', 'The origin.', null],
+    ]);
+    // Not in a read-only view, not on a thread without an agent, and never to the channel.
+    const readonly = await send(e, req('tools/call', {
+      name: 'post_sidebar', arguments: { thread: SLACK, text: 'x' },
+    }), { ...ME, readonly: true });
+    assert.equal(readonly.body.result.isError, true);
+    e.AGENT_CHANNELS = '';
+    assert.equal((await callTool(e, 'post_sidebar', { thread: SLACK, text: 'x' })).body.result.isError, true);
+    assert.equal(told.length, 1);
   });
 
   /** The test thread, with these texts as its two messages. */

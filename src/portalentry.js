@@ -12,6 +12,7 @@
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { autoApproveIntegration } from './admin.js';
+import { hostNoteToAgent } from './agent/stub.js';
 import { Meter } from './cogs/meter.js';
 import { portalTechnologies, receive } from './portalsource.js';
 import { portalStatus } from './portalstatus.js';
@@ -52,6 +53,15 @@ export class PortalSource extends WorkerEntrypoint {
    */
   async status(args) {
     return portalStatus(this.env, args, { waitUntil: (p) => this.ctx.waitUntil(p) });
+  }
+
+  /**
+   * `{ domain, channel, root, host, id, text }`: a host of the integration hands the thread's
+   * agent what it knows (src/portal/integration.js, POST /threads/{root}/notes; src/agent/stub.js
+   * `hostNoteToAgent`). `{ ok, withheld? }`, or `{ error }`: `no_agent`, or one to try again on.
+   */
+  async hostNote(args) {
+    return hostNoteToAgent(this.env, args);
   }
 
   /**

@@ -80,6 +80,9 @@ function fixture() {
     let scope = 'threads:read';
     if (method === 'POST') {
       scope = path === '/threads' ? 'threads:create' : 'threads:reply';
+      if (path.endsWith('/notes')) {
+        scope = 'notes:write';
+      }
     }
     if (path.startsWith('/changes')) {
       scope = 'changes:read';
@@ -414,5 +417,130 @@ describe('registered portal hosts', () => {
     const fresh = await list();
     assert.deepEqual((await changes(fresh.changeCursor)).events, []);
     assert.equal((await changes(fresh.changeCursor, { clock: now + WEEK * 1000 })).status, 410);
+  });
+});
+
+describe('host notes', () => {
+  // The inbox's side (src/agent/stub.js hostNoteToAgent), as the portal's binding to it.
+  function inbox(env, answer = { ok: true }) {
+    const notes = [];
+    Object.assign(env, {
+      OPSPILE: {
+        hostNote: async (args) => {
+          notes.push(args);
+          return typeof answer === 'function' ? answer(args) : answer;
+        },
+      },
+    });
+    return notes;
+  }
+  const grant = (db) => db.sqlite.prepare('UPDATE integration_hosts SET scopes = ?')
+    .run(JSON.stringify([...scopes, 'notes:write']));
+
+  it('hands a note on a thread of the caller to its agent, as the host, once per key', async () => {
+    const {
+      env, db, call, create,
+    } = fixture();
+    grant(db);
+    const notes = inbox(env);
+    const { threadId, channelId } = await create();
+    const note = (opts) => call('POST', `/threads/${threadId}/notes`, {
+      key: 'job-1', body: { body: 'The job failed at step 3.' }, ...opts,
+    });
+    const first = await note();
+    assert.equal(first.status, 202);
+    assert.match(first.id, /^hn_[0-9a-f]{32}$/);
+    assert.equal(first.threadId, threadId);
+    assert.deepEqual(notes, [{
+      domain: `${channelId}.embed.invalid`,
+      channel: channelId,
+      root: threadId,
+      host: 'console',
+      id: first.id,
+      text: 'The job failed at step 3.',
+    }]);
+    // A retry is the same note, which the agent takes once; another body under the key is not.
+    assert.equal((await note()).id, first.id);
+    assert.equal((await note({ body: { body: 'Something else' } })).status, 409);
+    assert.notEqual((await note({ key: 'job-2' })).id, first.id);
+    assert.notEqual((await note({ sub: 'bo' })).id, first.id);
+    // Never a message of the thread: the customer and the inbox's platform get nothing.
+    const thread = await call('GET', `/threads/${threadId}`);
+    assert.deepEqual(thread.messages.map((m) => m.id), [threadId]);
+    assert.ok(!JSON.stringify(db.rows('SELECT body FROM events')).includes('step 3'));
+  });
+
+  it('needs the scope, a key and a nonblank body of up to 8000 characters', async () => {
+    const {
+      env, db, call, create,
+    } = fixture();
+    const notes = inbox(env);
+    const { threadId } = await create();
+    const note = (opts) => call('POST', `/threads/${threadId}/notes`, {
+      body: { body: 'Session expired.' }, ...opts,
+    });
+    assert.equal((await note()).status, 403);
+    grant(db);
+    for (const body of [{ body: ' ' }, { body: 'x'.repeat(8001) }, { body: 'ok', title: 'no' }, {}]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await note({ body })).status, 400);
+    }
+    assert.equal((await note({ key: 'bad key' })).status, 400);
+    assert.equal((await note({ body: { body: '\u00e9'.repeat(8000) } })).status, 202);
+    assert.equal(notes.length, 1);
+  });
+
+  it('answers 404 for a root that is not the caller\'s', async () => {
+    const {
+      env, db, call, create,
+    } = fixture();
+    grant(db);
+    const notes = inbox(env);
+    const { threadId, channelId } = await create();
+    const note = (opts) => call('POST', `/threads/${threadId}/notes`, {
+      body: { body: 'Session expired.' }, ...opts,
+    });
+    for (const other of [{ host: 'desk' }, { tenant: 'two' }]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await note(other)).status, 404);
+    }
+    const { id: reply } = await call('POST', `/threads/${threadId}/replies`, { body: { body: 'More' } });
+    assert.equal((await call('POST', `/threads/${reply}/notes`, {
+      body: { body: 'Session expired.' },
+    })).status, 404);
+    // In an individual channel, another member's thread is not theirs either.
+    db.sqlite.prepare(`INSERT INTO channel_audiences (channel, audience, set_by, set_at)
+      VALUES (?, 'individual', 'x', 0)`).run(channelId);
+    const { threadId: own } = await create({ key: 'own' });
+    assert.equal((await call('POST', `/threads/${own}/notes`, {
+      sub: 'bo', body: { body: 'Session expired.' },
+    })).status, 404);
+    assert.equal((await call('POST', `/threads/${own}/notes`, {
+      body: { body: 'Session expired.' },
+    })).status, 202);
+    assert.equal(notes.length, 1);
+  });
+
+  it('says what the inbox said: no agent, held back, or try again', async () => {
+    const {
+      env, db, call, create,
+    } = fixture();
+    grant(db);
+    const { threadId } = await create();
+    const note = (key) => call('POST', `/threads/${threadId}/notes`, {
+      key, body: { body: 'Session expired.' },
+    });
+    assert.deepEqual(await note('a'), { status: 503, error: { code: 'unavailable' } });
+    inbox(env, { error: 'no_agent' });
+    assert.deepEqual(await note('b'), { status: 409, error: { code: 'no_agent' } });
+    inbox(env, { error: 'unavailable' });
+    assert.equal((await note('c')).status, 503);
+    inbox(env, () => {
+      throw new Error('binding down');
+    });
+    assert.equal((await note('d')).status, 503);
+    inbox(env, { ok: true, withheld: true });
+    const held = await note('e');
+    assert.deepEqual([held.status, held.withheld], [202, true]);
   });
 });

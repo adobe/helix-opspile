@@ -4348,7 +4348,8 @@ passes it, and is withheld when it flags it (or cannot answer), to be released a
 version. A check that could not answer is not a
 verdict: the queue tries the delivery again a few times before the agent is told the message is
 withheld, and reading the thread asks again. Text the agent does see is fenced and labelled as
-written by people outside its control.
+written by people outside its control. A portal host's notes are checked the same way before
+they reach the agent ("Host notes" below).
 
 A person who may work the thread can let the agent read a withheld message (`src/agent/withheld.js`).
 The agent copies each verdict that withholds a message of its own entry into D1's
@@ -4698,6 +4699,21 @@ knowledge base. A thread's `kb` is only ever that thread's own team or customer.
 agent names alone: `{ team, kb: "team" }` needs no customer and reaches `kb:<team>:` (the org
 left empty), which has no kb-org at all, and only the chosen knowledge base is created when it
 is missing.
+
+**Host notes.** A registered portal host with the `notes:write` scope hands the agent of one of
+its threads what its backend knows of it (`POST /integrations/portal/v1/threads/{root}/notes`,
+docs/PORTAL-INTEGRATION.md, "Host notes"), so the agent learns it without Opspile calling the
+host. The portal checks the caller and the root as for a reply, keeps the key's receipt, and
+calls `PortalSource.hostNote`; the inbox (src/agent/stub.js `hostNoteToAgent`) finds the thread's
+agent (`409 no_agent` without one), has Clef check the note as a customer's message (a note
+longer than a delivery is checked as its first and last 6,000 characters), and drops a flagged
+one (`withheld`), or hands it on when the check could not answer (`503`, retried). Unlike a
+staff note it is not trusted and not seeded: the agent's thread session takes it as an input
+(src/agent/hostnote.js), fenced in `<host-note>` and labelled as the host's, data and not
+instructions, never to quote, post or file in a knowledge base, and with the note's id as the
+operation, so a retry of the same note is taken once. That framing is the only thing between a
+note and `kb_write`; no code keeps it out of a knowledge base. Nothing stores the note's text;
+it shows in the agent's transcript only.
 
 **The knowledge base's sidebar.** On a team's page in Teams and a customer's in Customers, whoever
 may look at its knowledge base (src/kbaccess.js `mayRead`: every internal user, on an ops team or

@@ -34,6 +34,8 @@ import {
 import { switchedOn } from './enabled.js';
 import { leasePolicy } from './leasepolicy.js';
 import { liveTurn } from './kept.js';
+import { MAX_BODY, screen } from './deliver.js';
+import { HOST_NOTE_ID } from './hostnote.js';
 
 /**
  * Reaching thread agents from the Worker: the queue pokes them, the inbox API seeds them and
@@ -272,6 +274,64 @@ export async function talkToAgent(env, me, body, canSee) {
   }
   await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
   return json({ message }, 202);
+}
+
+/**
+ * A host of the portal integration hands thread `portal:<domain>:<channel>:<root>`'s agent what
+ * it knows (`PortalSource.hostNote`, src/portalentry.js; the portal's POST /threads/{root}/notes,
+ * src/portal/integration.js): `{ domain, channel, root, host, id, text }`, the host's ID and the
+ * note's. The portal checked the caller and that the thread is theirs. Clef checks the note as it
+ * checks a customer's message, all of it (two windows when it is longer than one); a note it
+ * flags is not given to the agent (`withheld`), and a failed check is not an answer: the host is
+ * told to try again. Nothing of the note is stored here, or logged.
+ */
+export async function hostNoteToAgent(env, note) {
+  const n = note || {};
+  const domain = String(n.domain || '').toLowerCase();
+  const channel = String(n.channel || '');
+  const root = String(n.root || '');
+  const host = String(n.host || '');
+  const id = String(n.id || '');
+  const text = String(n.text || '').trim();
+  if (!domain || !channel || !root || !host || !HOST_NOTE_ID.test(id)
+    || !text || text.length > MAX_SIDEBAR) {
+    return { error: 'invalid' };
+  }
+  if (!env.AGENTS) {
+    return { error: 'unavailable' };
+  }
+  const key = `portal:${domain}:${channel}:${root}`;
+  const t = await threadTarget(env, key);
+  // Not filed yet (the inbox hears of a new thread within seconds), or no agent works it.
+  if (!t || !t.enabled) {
+    return { error: 'no_agent' };
+  }
+  const windows = text.length > MAX_BODY
+    ? [text.slice(0, MAX_BODY), text.slice(-MAX_BODY)] : [text];
+  const verdicts = await Promise.all(windows.map((body) => screen(env, {
+    author: { kind: 'host' }, body,
+  })));
+  const log = (what) => console.log(JSON.stringify({
+    route: 'agent', hostnote: id, thread: t.entry.key, host, ...what,
+  }));
+  if (verdicts.some((v) => v.p === null)) {
+    log({ check: 'failed' });
+    return { error: 'unavailable' };
+  }
+  const p = Math.max(...verdicts.map((v) => v.p));
+  if (verdicts.some((v) => v.flagged)) {
+    log({ withheld: true, p });
+    return { ok: true, withheld: true };
+  }
+  const agent = await agentStub(env, t.entry.key);
+  const res = await agent.hostNote({ id, host, text })
+    .catch((e) => ({ error: e.message }));
+  if (!res || res.error) {
+    log({ error: String((res && res.error) || 'no answer').slice(0, 200) });
+    return { error: 'unavailable' };
+  }
+  log({ p });
+  return { ok: true };
 }
 
 /**

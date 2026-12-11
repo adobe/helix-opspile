@@ -76,6 +76,7 @@ import { agentProvider, modelProblem, modelRef } from './model.js';
 import { forward } from './secrets.js';
 import { DOH, socketUplink } from './uplink.js';
 import { seed, seedPin } from './seed.js';
+import { hostNote } from './hostnote.js';
 import {
   chatOf, chatState, keepChats, talkInChat,
 } from './kbchat.js';
@@ -990,6 +991,11 @@ export class ThreadAgent extends Agent {
   /** A person on the team talks to the agent in the inbox's sidebar (src/agent/sidebar.js). */
   async sidebar(note) {
     return talk(this, note);
+  }
+
+  /** A host of the portal integration hands the agent what it knows (src/agent/hostnote.js). */
+  async hostNote(note) {
+    return hostNote(this, note);
   }
 
   /** A person lets the agent read a message its check withheld (src/agent/withheld.js). */

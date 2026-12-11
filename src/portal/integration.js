@@ -24,8 +24,16 @@ const respond = (body, status = 200, headers = {}) => Response.json(body, {
 const invalid = () => fail(400, 'invalid_input');
 const notFound = () => fail(404, 'not_found');
 const text = (s, n) => typeof s === 'string' && s.length <= n && s.trim().length > 0;
+const IDEMPOTENCY_KEY = /^[a-zA-Z0-9._:-]{1,128}$/;
+// A host note is as long as a sidebar message (src/sidebar.js MAX_SIDEBAR), and its body may
+// escape every character in JSON.
+const MAX_NOTE = 8000;
+async function sha256(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  return Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+}
 
-async function input(request, fields) {
+async function input(request, fields, max = 16384) {
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || '')) {
     invalid();
   }
@@ -42,7 +50,7 @@ async function input(request, fields) {
       break;
     }
     size += value.byteLength;
-    if (size > 16384) {
+    if (size > max) {
       reader.cancel().catch(() => {});
       invalid();
     }
@@ -73,11 +81,21 @@ function provision(db, m, lobby, at) {
   ];
 }
 
-async function post(request, env, m, root, now, waitUntil) {
+/** Whether `root` is a thread of the caller's channel, and in an individual one of theirs. */
+const ownRoot = (db, m, root) => db.prepare(`SELECT 1 FROM messages WHERE channel = ?1 AND id = ?2
+    AND id = root AND ${theirs('?2', 3)}`)
+  .bind(m.channel, root, m.audience === 'individual' ? JSON.stringify(m.people) : null).first();
+
+function idempotencyKey(request) {
   const key = request.headers.get('idempotency-key') || '';
-  if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) {
+  if (!IDEMPOTENCY_KEY.test(key)) {
     invalid();
   }
+  return key;
+}
+
+async function post(request, env, m, root, now, waitUntil) {
+  const key = idempotencyKey(request);
   const { title, body, topic } = await input(request, root ? ['body'] : ['title', 'body', 'topic']);
   if (!text(body, 2000) || (!root && (!text(title, 120) || /[\r\n]/.test(title)))
     || (topic !== undefined && !text(topic, 80))) {
@@ -85,15 +103,12 @@ async function post(request, env, m, root, now, waitUntil) {
   }
   const db = env.DB;
   // A reply goes to a thread of the channel, and in an individual one to one of the member's.
-  if (root && !await db.prepare(`SELECT 1 FROM messages WHERE channel = ?1 AND id = ?2
-    AND id = root AND ${theirs('?2', 3)}`)
-    .bind(m.channel, root, m.audience === 'individual' ? JSON.stringify(m.people) : null).first()) {
+  if (root && !await ownRoot(db, m, root)) {
     notFound();
   }
   const operation = root ? 'reply' : 'create';
   const scope = [m.channel, m.actor, operation, key];
-  const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder()
-    .encode(JSON.stringify([root, title, topic, body])))).toString('hex');
+  const digest = await sha256([root, title, topic, body]);
   const lookup = () => db.prepare(`SELECT message, digest, channel_name FROM integration_receipts
     WHERE channel = ? AND actor = ? AND operation = ? AND key = ?`).bind(...scope).first();
   const result = (id, channelName) => (root ? { id, threadId: root } : {
@@ -152,6 +167,51 @@ async function post(request, env, m, root, now, waitUntil) {
   return respond(result(wrote.id, m.channelName), 201, { location: `${BASE}/threads/${wrote.root}` });
 }
 
+/**
+ * POST /threads/{root}/notes `{ body }` (scope `notes:write`): what the host knows of one of its
+ * threads, handed to the thread's agent through the inbox (`OPSPILE.hostNote`, src/portalentry.js;
+ * src/agent/hostnote.js). The host pushes, so opspile holds no credential of the host's. The note
+ * is not a message of the thread: nothing is posted, and the customer never sees it. Its receipt
+ * (operation `note`) only ties the Idempotency-Key to its body and its ID; the agent takes each
+ * ID once.
+ */
+async function note(request, env, m, root) {
+  const key = idempotencyKey(request);
+  const { body } = await input(request, ['body'], 65536);
+  if (!text(body, MAX_NOTE)) {
+    invalid();
+  }
+  const db = env.DB;
+  if (!await ownRoot(db, m, root)) {
+    notFound();
+  }
+  if (typeof env.OPSPILE?.hostNote !== 'function') {
+    fail(503, 'unavailable');
+  }
+  const scope = [m.channel, m.actor, 'note', key];
+  const digest = await sha256([root, body]);
+  const id = `hn_${(await sha256(scope)).slice(0, 32)}`;
+  await db.prepare(`INSERT INTO integration_receipts(channel, actor, operation, key, digest,
+    message, channel_name) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    .bind(...scope, digest, id, m.channelName).run();
+  const saved = await db.prepare(`SELECT digest FROM integration_receipts
+    WHERE channel = ? AND actor = ? AND operation = ? AND key = ?`).bind(...scope).first();
+  if (saved?.digest !== digest) {
+    fail(409, 'key_conflict');
+  }
+  const lobby = `${m.channel}.embed.invalid`;
+  const res = await env.OPSPILE.hostNote({
+    domain: lobby, channel: m.channel, root, host: m.host, id, text: body,
+  });
+  if (res?.error === 'no_agent') {
+    fail(409, 'no_agent');
+  }
+  if (!res?.ok) {
+    fail(503, 'unavailable');
+  }
+  return respond({ id, threadId: root, ...(res.withheld ? { withheld: true } : {}) }, 202);
+}
+
 /** Backend-only HTTP boundary, separate from the portal's Access email API. */
 export async function integration(request, env, options = {}) {
   try {
@@ -167,13 +227,15 @@ export async function integration(request, env, options = {}) {
     } else if (method === 'GET' && route === '/threads') {
       scope = 'threads:read';
     } else {
-      const match = /^\/threads\/([^/]+)(?:\/(replies|read))?$/.exec(route);
+      const match = /^\/threads\/([^/]+)(?:\/(replies|read|notes))?$/.exec(route);
       if (!match || !MESSAGE_ID.test(match[1])) {
         notFound();
       }
       [, root] = match;
       if (method === 'POST' && match[2] === 'replies') {
         scope = 'threads:reply';
+      } else if (method === 'POST' && match[2] === 'notes') {
+        scope = 'notes:write';
       } else if ((method === 'GET' && !match[2]) || (method === 'PUT' && match[2] === 'read')) {
         scope = 'threads:read';
       } else {
@@ -182,6 +244,9 @@ export async function integration(request, env, options = {}) {
     }
     const m = await authorize(request, env, scope, options);
     const now = options.now ?? Date.now();
+    if (scope === 'notes:write') {
+      return await note(request, env, m, root);
+    }
     if (method === 'POST') {
       return await post(request, env, m, root, now, options.waitUntil || (() => {}));
     }
