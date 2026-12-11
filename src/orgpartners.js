@@ -2190,15 +2190,19 @@ export async function confirmedPairs(env, customers = null) {
 }
 
 /**
- * The mail domains of the people outside Adobe who post in each org's threads (all orgs', or
- * `slug`'s), most people first, as src/orgmerge.js `mailDomains`, without those of the org's
- * confirmed partners (src/partners.js `withoutPartners`): `Map<org, [domain]>`, whose first is the
- * org's usual mail domain, the favicon it is shown with when it has no icon.
+ * The mail domains of the people outside Adobe who post in each org's threads (all orgs', `slug`'s,
+ * or those of a list of slugs), most people first, as src/orgmerge.js `mailDomains`, without those
+ * of the org's confirmed partners (src/partners.js `withoutPartners`): `Map<org, [domain]>`, whose
+ * first is the org's usual mail domain, the favicon it is shown with when it has no icon.
  */
 export async function orgMailDomains(env, slug = null) {
+  if (Array.isArray(slug) && !slug.some(Boolean)) {
+    return new Map();
+  }
+  const only = Array.isArray(slug) || !slug ? slug : [slug];
   const [domains, confirmed] = await Promise.all([
     mailDomains(env, slug),
-    confirmedPairs(env, slug ? [slug] : null),
+    confirmedPairs(env, only),
   ]);
   if (!confirmed.size) {
     return domains;

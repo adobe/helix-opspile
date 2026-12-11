@@ -363,13 +363,18 @@ describe('following technologies', () => {
       ('admin', 'seo', 'SEO', 'SEO', 'areas/seo.md'), ('admin', 'cdn', 'CDN and caching', 'CDN', 'areas/cdn.md')`);
     await e.DB.batch(threadAreaStatements(e.DB, key('C2', '4.1'), { seo: 0.9 }));
     followTeam(e, 'helix', 'xw');
+    // Globex has no row in orgs, no icon: its people's mail domain gives it its favicon.
+    e.DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, email, fetched_at)
+      VALUES ('slack', 'E1', 'U9', 'person', 'Gina', 'gina@globex.example', '${AT}')`);
     const s = await suggestFollows(e, SOLO, { now });
     assert.deepEqual(s.tech.map((t) => [t.id, t.mine, t.recent]), [['da', 1, 1], ['xw', 0, 2]]);
     assert.deepEqual(s.tech[1].teams, ['Helix']);
     // da is where Solo replied (the group's entry), xw only trending.
     assert.deepEqual(s.tech.map((t) => [t.why, t.replied]), [['replied', 1], ['trending', 0]]);
     assert.deepEqual(s.area.map((a) => a.id), ['seo']);
-    assert.deepEqual(s.org.map((o) => [o.id, o.mine]), [['globex', 1]]);
+    assert.deepEqual(s.org.map((o) => [o.id, o.mine, o.name, o.icon]), [['globex', 1, 'globex', 'globex.example']]);
+    // A product's customers have it too.
+    assert.deepEqual(s.tech[0].customers, [{ id: 'globex', name: 'globex', icon: 'globex.example' }]);
     // Not what they follow already.
     followPerson(e, SOLO.id, 'da');
     assert.deepEqual((await suggestFollows(e, SOLO, { now })).tech.map((t) => t.id), ['xw']);
