@@ -149,7 +149,7 @@ import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
-  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
+  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import {
   briefOf, cardCss, cardDocument, cardImages,
@@ -249,6 +249,14 @@ const compileKb = async (repo) => {
 for (const b of kb.list()) {
   // eslint-disable-next-line no-await-in-loop
   await compileKb(b.repo);
+}
+// The drafts the cron proposed (src/topicdrafts.js): what it recorded of them in D1.
+for (const [team, path, threads, customers, at] of TOPIC_FOUND) {
+  const db = adminApi.env.DB.sqlite;
+  db.prepare(`INSERT INTO topic_writes (team, path, action, map, at, commit_id, done_at)
+    VALUES (?, ?, 'draft', NULL, ?, NULL, ?)`).run(team, path, at, at);
+  db.prepare(`INSERT INTO topic_centres (path, threads, customers, matched_at)
+    VALUES (?, ?, ?, ?)`).run(path, threads, customers, at);
 }
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
 const orgStacks = {};

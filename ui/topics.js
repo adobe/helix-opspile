@@ -664,8 +664,11 @@ function areasSection() {
   // Who confirmed a topic, where its file says (`confirmed: { by, at, via }`).
   const confirmedBy = (a) => (confirmed(a) && a.confirmed?.by
     ? ` <span class="sub" title="${esc(`Confirmed ${String(a.confirmed.at || '').slice(0, 10)}${a.confirmed.via === 'follow' ? ', by following it' : ''}`)}">confirmed by ${esc(a.confirmed.name || a.confirmed.by)}</span>` : '');
+  // A topic the cron proposed (src/topicdrafts.js): how many threads and customers its cluster had.
+  const foundBy = (a) => (a.found
+    ? ` <span class="sub" title="${esc(`Proposed ${String(a.found.at || '').slice(0, 10)} from the topic map; counted by the last map that found it`)}">found by the inbox, ${plural(a.found.threads, 'thread')}, ${plural(a.found.customers, 'customer')}</span>` : '');
   const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
-    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a);
+    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a);
   const row = (a) => {
     const team = a.teams.find(mayArea);
     const depth = a.depth || 1;

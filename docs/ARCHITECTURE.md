@@ -2440,7 +2440,50 @@ and an unchanged thread is never labeled twice):
   a dismissal at once, whichever lands in the knowledge base first wins; a follow that lost stays,
   of a dismissed topic, and catches nothing. The cron never removes a draft somebody follows: a
   follow of the path itself (`FOLLOWED_TOPIC`, `unfollowedDrafts`; a follow of the area above it
-  keeps none), for the stale drafts' removal to come.
+  keeps none).
+  **Drafts from the cron** (src/topicdrafts.js, migration 0154; docs/STATE-MACHINES.md, "Topic
+  drafts"): the weekly [topic map](#topic-maps) is built as before, then reconciled with the
+  files. Each cluster of an area is matched against every file under it, confirmed, draft and
+  dismissed (`matchCluster`): by the map's threads Clef put in the file's topic against the
+  cluster's (Jaccard at MATCH, 0.5, or above), where Clef has asked the path on ANSWERED (0.8) of
+  its parent's threads of the map, else by the file's centre (`topic_centres`, by path: the mean of
+  its last cluster's vectors as stored, compared with the map's mean taken away; CENTRE_MATCH, 0.8:
+  of December's map no two clusters' centres were nearer than 0.74). A match updates the path's
+  centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
+  that topic's, in part, and updates nothing (it is for the splits of stage 6). A cluster that
+  matches nothing, and was a cluster of the cron's map before too (Jaccard at MATCH over the
+  threads both have), of two customers or more, is a candidate (`topic_candidates`). Of December's
+  maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
+  topic file is on production yet, so those are the candidates a map would have. The clusters of
+  no area are left out: they would be areas, and Clef asks no draft area. A cluster that
+  `areaTopics` dissolved as one concern's is routed rather than dropped: one team's is a candidate
+  for that team's knowledge base; one product's is kept as `proposed` (its product in `target`)
+  and not written, as the catalog has no drafts (a Feature is asked everywhere at once, and a first
+  Feature under a Product stops the Product being asked); one customer's is dissolved as ever. Every
+  cron run then takes a few of the newest cron map's candidates: the namer names those not named
+  yet in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
+  answer, and its path, `<area>/<slug>`, is written once; a path some team's tree has is a match,
+  never a second file, and a name or description that names one of the cluster's customers is
+  none. Clef's check asks the description on the candidate's CHECK_THREADS (8) most typical threads
+  and as many of its area's others, spread over how near they are to its centre: it passes at CHECK
+  (0.7) of its own and at most 1 - CHECK of the others; a check Clef answered fewer than CHECK_MIN
+  of is asked again, and one that did not pass is `no` for that map only (the next map's cluster is
+  asked again). One draft is written a run, DRAFTS_PER_MAP (10) a map at most, to
+  `areas/<area>/<slug>.md` of the knowledge base of the team most of its threads are filed under:
+  `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
+  the inbox found it, never a thread, a customer or a message; its counts stay in D1. Its answers
+  come from the backfill above, within its daily cap, so the drafts add no queue of their own. On
+  the Topics page a draft the cron wrote says "found by the inbox, n threads, m customers" (the
+  counts of the last map that matched it). A draft the cron wrote, nobody changed and no cluster
+  matched for STALE_MAPS (3) maps in a row is removed, unless somebody follows the path itself:
+  the path is first made unfollowable in D1 (`topic_centres.removing`, which FOLLOWABLE_TOPIC of
+  src/follows.js reads and no compile writes), then its file is read, the follow guard checked
+  again, and the file deleted from that blob. A draft a person wrote, or changed, is theirs to
+  dismiss; a dismissed one is kept, so that its cluster matches it and is proposed no more. Every
+  file the cron writes or removes is a row of `topic_writes`, written before the file and done
+  after it (`cronWrites`): what stage 5 of docs/TOPIC-TAXONOMY.md starts the knowledge base
+  agent's review of. Each step is logged (`route: 'topics'`, `action: 'reconcile'`, `name`,
+  `check`, `draft`, `remove`), and each map's counts are kept in `topic_reconciles`.
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.
@@ -2794,7 +2837,9 @@ twice its share of all the map's threads). The lift keeps what is
   from its vector 52% of the time and from what is left once those parts are out 17% (chance
   22%), its customer 77% and 21% (26%), its topic 52% and 46%.
 - The cron builds one when the newest is a week old, and the admin team with **Rebuild**; a row
-  of `topic_maps` each (the map as JSON), the newest five kept.
+  of `topic_maps` each (the map as JSON), the newest five kept. The cron's maps, not a rebuild's,
+  are reconciled with the topic files after they are built, and propose draft topics
+  (src/topicdrafts.js; "Labels and facts"): the map itself is as it was.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
   similar threads are in, and list who works a topic (`list_topics`).

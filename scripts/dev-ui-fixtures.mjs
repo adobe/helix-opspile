@@ -358,8 +358,8 @@ export const PRODUCT_ICONS = {
  * The topics under the areas in the preview (src/areas.js), as files of the teams' knowledge bases
  * (dev-ui-kb.mjs writes them): `[path, title, description, status, confirmed]`. The Topics page
  * lists each under its area with its status: a part of a topic (a draft, Follow and confirm), a
- * retired topic, Edge ops' draft under the admin team's area, one a follow confirmed (who did), and
- * one under no team's area (orphaned, at the end).
+ * retired topic, Edge ops' draft under the admin team's area, one a follow confirmed (who did), one
+ * the inbox proposed (TOPIC_FOUND), and one under no team's area (orphaned, at the end).
  */
 export const TOPIC_FILES = {
   'kb-team-admin': [
@@ -374,8 +374,17 @@ export const TOPIC_FILES = {
     // A draft Priya confirmed by following it (src/topicconfirm.js): "confirmed by Priya Nair".
     ['cdn/image-delivery', 'Image delivery', 'resizing and serving images from the CDN', 'confirmed',
       { by: 'priya@example.com', at: '2026-12-10T09:00:00.000Z', via: 'follow' }],
+    // A draft the cron proposed from the topic map (src/topicdrafts.js, TOPIC_FOUND): "found by
+    // the inbox, 14 threads, 6 customers".
+    ['cdn/redirect-loops', 'Redirect loops', 'redirects at the CDN that send a page back to itself, or round in a loop', 'draft'],
   ],
 };
+
+/**
+ * The drafts of TOPIC_FILES the cron proposed (src/topicdrafts.js), as D1 has them: `[team, path,
+ * threads, customers, at]`, a row of topic_writes and of topic_centres each.
+ */
+export const TOPIC_FOUND = [['edge', 'cdn/redirect-loops', 14, 6, '2026-12-08T16:30:00.000Z']];
 
 /**
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what

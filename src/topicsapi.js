@@ -42,6 +42,7 @@ import { underlying } from './d1batch.js';
 import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
+import { foundTopics } from './topicdrafts.js';
 import { iconMaps } from './techicon.js';
 import {
   assignPending, matchTerm, trendsData, trendThreads,
@@ -66,9 +67,12 @@ async function areaTeams(env, me) {
 
 /**
  * Every team's areas and the topics under them, as the page lists them: `parent` the path above
- * one, `orphaned` when that is no team's.
+ * one, `orphaned` when that is no team's, `found` for a topic the cron proposed
+ * (src/topicdrafts.js): how many threads and customers the last map that matched it counted,
+ * never which.
  */
 async function allAreas(env) {
+  const found = await foundTopics(env);
   const { results } = await env.DB.prepare(`SELECT a.team, a.id, a.name, a.what, a.enabled, a.path,
       a.changed_by, a.changed_at, a.status, a.parent, a.depth, a.confirmed_by, a.confirmed_at,
       a.confirmed_via, (SELECT p.name FROM people p WHERE p.email = a.confirmed_by) AS confirmed_name
@@ -95,6 +99,7 @@ async function allAreas(env) {
         ...(r.confirmed_name ? { name: r.confirmed_name } : {}),
       },
     } : {}),
+    ...(found.has(`${r.team}\u0000${r.id}`) ? { found: found.get(`${r.team}\u0000${r.id}`) } : {}),
   }));
 }
 

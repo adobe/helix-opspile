@@ -1684,6 +1684,37 @@ confirmation written over whatever the file is (two commits, or one over a dismi
 topic dismissed, the cron not confirming the followed drafts, a compile dropping a draft's
 follows, and every run taking the first drafts by id while one of them fails forever).
 
+**Topic drafts.** a cluster → a candidate → named → checked → written as a draft, or matched; a
+draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After the cron builds a topic
+map, one batch reconciles it with the topic files: each path a cluster matched gets its centre and
+counts (`topic_centres`), each draft no cluster matched a miss (`missed`, a map counted once of it,
+`missed_map`), and each cluster that matched nothing a row of `topic_candidates`, a candidate when
+it was a cluster of the map before too; run again, the batch changes nothing. A failed reconcile leaves
+that map unreconciled: no candidate and no miss, and the next map goes on. The cron runs work on the
+newest cron map's candidates only: a candidate's name and path are written once (from `new` to
+`named`), a check is claimed for CLAIM_MS and leaves it `named` when Clef failed, and a write is
+claimed only while no other write holds a claim and the map has fewer than DRAFTS_PER_MAP written or
+being written; a claim whose run died is taken over once it is stale. The write matches again
+first: a file of the path in D1, or a centre of another path near it (a draft written meanwhile, not
+compiled yet), is a match, and a path being removed waits. Then the centre and the row of
+`topic_writes`, then the file, created only where there is none; a 409 or a failure leaves the
+candidate `checked` for a later run. A run that died after its push is finished by the next: the
+path is in D1, the inbox's, with its record open. A stale draft (the cron's, not changed by anyone,
+no cluster for STALE_MAPS maps) is removed in four steps: the mark (`topic_centres.removing`), in
+one statement that holds only while nobody follows the path itself (`FOLLOWED_TOPIC`); the file
+read, a draft of the inbox's still; the follow guard and the misses checked again; the file deleted
+from that blob. The mark is what makes the path unfollowable (FOLLOWABLE_TOPIC), and it is in no row
+a compile writes, so a compile between the mark and the deletion does not put the path back; a 409,
+a failure or a guard that no longer holds takes it away, and a mark whose run died is taken over.
+A removed path's row goes a day after the deletion, once the compile took it out of `areas`, so a
+compile that read the file before its deletion and stores later cannot make it followable again.
+A dismissed draft is kept: the reconcile matches it by its centre, so its cluster is proposed no
+more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron runs' writes, a follow
+and its confirmation, a dismissal, compiles and a removal at once, one step failing; `Broken`
+configurations: the removal with the follow guard alone, its mark on the compiled row, each run
+naming the cluster itself and writing beside another, the reconcile matching no dismissed file, and
+a draft written over whatever file is there).
+
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of
 its own. Kept is the only stored state: a row in `tech_conflict_keeps` with the fingerprint of the

@@ -73,6 +73,7 @@ import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
 import { sweepFollowModel } from './followmodels.js';
 import { sweepTopicMap } from './topicmap.js';
+import { proposeTopics, reconcileAfter } from './topicdrafts.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -375,6 +376,11 @@ const handlers = {
     ctx.waitUntil(syncCatalogs(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'catalog', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'catalog', error: e.message }))));
+    // The topic map's candidates named, checked and written as drafts, and the stale drafts
+    // removed (src/topicdrafts.js).
+    ctx.waitUntil(proposeTopics(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'topics', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'topics', error: e.message }))));
     // The draft topics somebody follows whose confirmation was not written (src/topicconfirm.js).
     ctx.waitUntil(confirmFollowedDrafts(env, { now: controller.scheduledTime || Date.now() })
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'confirm', ...r })))
@@ -478,7 +484,7 @@ const handlers = {
       .then((r) => console.log(JSON.stringify({ route: 'cron', followModel: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', followModel: 'error', error: e.message }))));
     // The Topics page's map (src/topicmap.js), once it is a week old.
-    ctx.waitUntil(sweepTopicMap(env)
+    ctx.waitUntil(sweepTopicMap(env, new Date(), { after: reconcileAfter })
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicMap: 'error', error: e.message }))));
     // The Topics page's trends (src/trends.js): the topics of the threads the newest topic map

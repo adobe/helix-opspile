@@ -5,13 +5,15 @@ A design, partly built: topics as files of the knowledge bases, the way the prod
 that what people follow, link and chart stays put while the clustering keeps finding what is
 new. It is built in stages (the end of this page); each stage's pull request moves what it
 builds into docs/ARCHITECTURE.md and docs/STATE-MACHINES.md, with its TLA+ model where its steps
-interleave, and this page keeps what is still to come. The first three are built: the tree (the
+interleave, and this page keeps what is still to come. The first four are built: the tree (the
 files under `areas/`, their ids by path, `status`, the compile and its moves, and follows by
-path), Clef down the tree (which threads are in a topic, and the backfill) and following confirms
+path), Clef down the tree (which threads are in a topic, and the backfill), following confirms
 (a follow of a draft writes it confirmed, and the cron confirms the followed drafts whose write
-failed), described in docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md
-("Catalog compile", docs/models/TopicMoves.tla; "Topic answers", docs/models/TopicBackfill.tla;
-"Topic confirmation", docs/models/TopicConfirm.tla).
+failed) and drafts from the cron (the reconcile of each map with the files, Clef's check, the
+drafts written and routed, and the stale ones removed), described in docs/ARCHITECTURE.md
+("Labels and facts") and docs/STATE-MACHINES.md ("Catalog compile", docs/models/TopicMoves.tla;
+"Topic answers", docs/models/TopicBackfill.tla; "Topic confirmation",
+docs/models/TopicConfirm.tla; "Topic drafts", docs/models/TopicDrafts.tla).
 
 ## Why
 
@@ -53,7 +55,8 @@ file, else the first team's by name, one that is on first, everywhere. Still to 
 - **No names or text of threads in a file.** Every internal user reads every team's knowledge
   base, and not every thread: a file says what the topic is, never which customer or which
   thread. Counts live in D1, and examples are shown on the page, of the threads the viewer may
-  see ("Who sees what" in AGENTS.md). The cron's drafts and the agent's reviews are held to it.
+  see ("Who sees what" in AGENTS.md). The cron's drafts are held to it (built: a title, a
+  description and a line, the counts in `topic_centres`); the agent's reviews are to be.
 
 ## Status
 
@@ -70,59 +73,51 @@ file, else the first team's by name, one that is on first, everywhere. Still to 
 The statuses are in the files, and a draft, a dismissed and a retired topic are in no follow's
 catch and no inbox filter; a dismissed and a retired one may not be followed, and a follow of a
 draft confirms it (below); Clef asks a draft in calls of its own and asks no dismissed or retired
-one (built). What each does to the cron and the followers is to come:
+one (built); the cron writes drafts and removes its own stale ones, and its reconcile matches a
+dismissed draft so that it proposes its cluster no more (built). What is still to come:
 
-- **draft:** found by the cron, or written by a person who is not sure yet. Asked by Clef (built),
-  shown on the Topics page, in no inbox filter and no follow.
+- **draft:** found by the cron (built), or written by a person who is not sure yet. Asked by Clef
+  (built), shown on the Topics page, in no inbox filter and no follow. The cron removes only its
+  own drafts that nobody changed: a person's draft is theirs to dismiss.
 - **confirmed:** **any follow confirms**, a person's or a team's (built: the Follow of a draft
   on the Topics page is "Follow and confirm"). An unfollow does not undo it: a topic that came and
   went with each follower would move the labels with it. The "New and proposed" section's Confirm
   (below) is to be a follow too.
 - **retired:** a person's; asked no more, its labels kept, its followers told.
 - **dismissed:** a person's; kept as a file so that the cron's next map, which finds the same
-  cluster again, matches it and writes nothing.
+  cluster again, matches it and writes nothing (built, by the centre the cron kept of it: a
+  dismissed draft a person wrote has none, and is matched only by its old answers).
 
 A follow is of the path. A followed draft that the inbox could not write as confirmed (a 409, the
 knowledge base unreachable) stays followed and is confirmed by the next cron run (built). The cron
-never removes a draft somebody follows: its removal (stage 4) holds to `FOLLOWED_TOPIC` of
-src/topicconfirm.js, a follow of the path itself, in the statement that decides it. The file and
-the follow are in two stores, so its model has to cover a follow that lands between that statement
-and the file's deletion: one whose confirmation is written first fails the deletion's conditional
-write, but one whose write failed does not, so the statement has to take the path out of what may
-be followed (its D1 row) before the file goes, and a compile in between puts it back.
+never removes a draft somebody follows (built): the statement that decides the removal holds to
+`FOLLOWED_TOPIC` and takes the path out of what may be followed before the file goes, in a row of
+its own (`topic_centres.removing`) rather than the path's compiled row, which a compile in between
+would put back (docs/models/TopicDrafts.tla, `BrokenRow`).
 
 ## Which threads are in a topic
 
 Built (docs/ARCHITECTURE.md, "Labels and facts"): Clef down the tree, the confirmed topics' calls
 apart from the drafts', the answers by index (`labels.subtopics`, rows of `thread_areas` by path,
 which the follows catch), the channel's team's own file of a path, and the backfill. The vectors
-only find candidates. Still to come: the cron proposes no draft whose threads are a confirmed
-topic's (below, stage 4).
+only find candidates, and the cron proposes no draft whose threads are a topic's already (built:
+the reconcile's match, and COVERED for a cluster inside a broad topic).
 
 ## Finding topics
 
-The cron's map is built as now, then **reconciled** with the files:
+Built (docs/ARCHITECTURE.md, "Labels and facts"; src/topicdrafts.js): the reconcile, the
+candidates, Clef's check, the distributed writes, the routing of one team's cluster, and the
+limits. Still to come:
 
-1. Each cluster is matched against every file of its area (confirmed, draft and dismissed): by
-   the threads Clef put in the file's topic and the cluster's (Jaccard at MATCH or above), and,
-   for a file with too few answers yet, by its centre (`topic_centres`, by path, in D1). A match
-   is that topic: its centre and counts are updated, its file is not.
-2. A cluster that matches nothing, and was a cluster of the map before too (two maps in a row:
-   of the 119 clusters of December's map, about 20), is a candidate. Its name, and a description
-   Clef can answer, come from the namer.
-3. Clef is asked the candidate's question on its most typical threads and as many of its area's
-   others. One that Clef does not tell apart (below CHECK on its own, or above it on the others)
-   is no draft; a failed check is asked again next week, not refused.
-4. The draft is written to the knowledge base of the team most of its threads are filed under
-   (distributed), under its area, as the inbox (`generated: { by: inbox:topics }`). A path that
-   another team's tree has is a match, never a second file.
-
-A cluster that is one concern's (src/topicmap.js `areaTopics`) is routed instead of dissolved:
-
-- **one product's:** a draft Feature under that product in `products/` of the team whose catalog
-  has it, asked only where the product shows, as a draft topic is asked only in its area;
-- **one team's:** a draft in that team's knowledge base;
-- **one customer's:** dissolved, as today (it is the customer's knowledge base's to say).
+- **One product's cluster** is kept as a proposal (`topic_candidates`, `proposed`, its product in
+  `target`) and not written: the catalog has no `status`, a Feature is asked in every channel at
+  once, and a first Feature under a Product makes the Product a group that is not asked
+  (src/catalog.js `compileCatalog`). Writing one needs the catalog's drafts first: `status: draft`
+  on a Feature, asked in calls of its own and only of threads that show its Product (as a draft
+  topic is asked only of its area's), and a Product with only draft Features still asked. Then the
+  writer takes these as it takes a team's.
+- **The threads in no area** make clusters no file is under, and Clef asks no draft area: a draft
+  area needs Clef to ask drafts at the top of the tree, in a call of their own.
 
 ## Splitting
 
@@ -138,7 +133,12 @@ draft Features (Edge Delivery, about 950 threads, first).
 
 Every file the cron writes (a draft, a split's parts, a draft removed, a routed Feature) starts a
 **review** by the agent of the knowledge base it is in (`kb:<team>:`), in a session of its own, as
-a dream does for a customer's (src/dreams.js):
+a dream does for a customer's (src/dreams.js). What the cron wrote or removed is recorded already
+(stage 4): a row of `topic_writes` each (team, path, `draft` or `remove`, the map, the commit),
+written before the file and done after it (`done_at`), read with src/topicdrafts.js `cronWrites`.
+A review edits the draft as `generated.by` its agent, which leaves it no draft of the inbox's: the
+cron then removes it no more, so the review has to keep `inbox:topics` or the removal has to read
+`topic_writes` instead.
 
 - A row of `topic_reviews` (repository, path, the commit, what the cron did) is written before
   the agent is asked, so a change is reviewed once; an unsubmitted row is asked again by the
@@ -182,11 +182,9 @@ a dream does for a customer's (src/dreams.js):
 
 Each comes with its stage, its model and a `Broken` configuration that fails:
 
-- **TopicLifecycle.tla:** the cron's reconcile and a stale draft's removal, with
-  TopicConfirm.tla's follows, confirmations and dismissal (built), all on one file with
-  conditional writes (the blob each started from). Promises: a followed topic is never removed; a
-  dismissed one is never proposed again; no path is two topics. `Broken`: the removal not checking
-  follows.
+- **TopicDrafts.tla** (built, stage 4): the reconcile, two cron runs' writes, a follow and its
+  confirmation, a dismissal, compiles and the removal. A followed topic is never removed, a
+  dismissed one never proposed again, and one file stands for a cluster.
 - **TopicReview.tla:** as DreamStart: one review per change, asked again until it is in, and a
   review that writes nothing but drafts.
 - **TopicBackfill.tla** (built, stage 2): answers asked per thread and path, a failed call
@@ -202,7 +200,9 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
    by index (`labels.subtopics`, rows of `thread_areas` by path, which the follows already catch),
    the channel's team's own file of a path, the backfill.
 3. **Following confirms** (built). The confirmation write, the cron's retry of followed drafts.
-4. **Drafts from the cron.** Reconcile, the check, distributed writes, routing, stale removal.
-5. **Reviews.** `topic_reviews`, the agent's session and its pin.
+4. **Drafts from the cron** (built). Reconcile, the check, distributed writes, routing (one
+   product's cluster proposed, not written: above), stale removal.
+5. **Reviews.** `topic_reviews`, the agent's session and its pin, started from the rows of
+   `topic_writes` (src/topicdrafts.js `cronWrites`: each file the cron wrote or removed, done).
 6. **Splitting**, of topics and of the catalog.
 7. **The page**, and the map and trends on the tree.
