@@ -81,7 +81,7 @@ import {
 import { requestTeamMembership } from './memberrequest.js';
 import { requestPartnerLink } from './partnerrequest.js';
 import { requestAccountLink } from './accountlink.js';
-import { askTeammate } from './question.js';
+import { answersFew, askTeammate } from './question.js';
 import { teamMembers, teamMembersText } from './teammembers.js';
 import {
   CONTACTS, isIcon, isProductIcon, LAYOUT, PRODUCT_ICON, splitFrontmatter,
@@ -489,7 +489,10 @@ function partnerAnswer(res, asker) {
   return text(`requested (partner request ${r.id})${whose}: ${what}, with ${items}. The admin team decides in its inbox; nothing changed yet.${tell}`);
 }
 
-const ASK_TEAMMATE = 'Your colleagues are busy: ask one with ask_teammate only when the answer unblocks what the team needs now, and only a person can give it. That is a reply the thread waits on, or a runbook for what Adobe staff did by hand in your thread (a staff-only config change, a setting raised, a fix applied) when kb-team has none: write down what you know, then ask whoever did it for the gaps (the exact call or place, its scope, how to undo it, who owns the follow-up), and finish the runbook once they answer. A fact to file is no reason on its own: a knowledge-base page may stay unfinished. Never ask for a status a tool can read, or could with a tool you may ask for (a pull request\'s or issue\'s state, a deployment, a membership, a setting): read it, ask for the tool with request_tool, or leave it out. Never ask anyone whether they did what they were asked or assigned to do, nor remind them of it. Ask at most three short questions, each with your best guess and, where it helps, the other likely answers as choices, so that they can answer by confirming; say why you ask, and for what (a reply or a runbook). Ask only who the evidence backs: who did it or said it in the thread, or someone list_experts gives you. Never ask what the knowledge bases or the thread already say, never ask a customer, and never ask the same person about the same thing twice. It answers at once; the person answers in their inbox, and you are told in a message of its own, which you can trust as theirs. Nothing reaches the customer.';
+const ASK_TEAMMATE = 'Your colleagues are busy: ask one with ask_teammate only when the answer unblocks what the team needs now, and only a person can give it. That is a reply the thread waits on, or a runbook for what Adobe staff did by hand in your thread (a staff-only config change, a setting raised, a fix applied) when kb-team has none: write down what you know, then ask whoever did it for the gaps (the exact call or place, its scope, how to undo it, who owns the follow-up), and finish the runbook once they answer. A fact to file is no reason on its own: a knowledge-base page may stay unfinished. Never ask for a status a tool can read, or could with a tool you may ask for (a pull request\'s or issue\'s state, a deployment, a membership, a setting): read it, ask for the tool with request_tool, or leave it out. Never ask anyone whether they did what they were asked or assigned to do, nor remind them of it. Ask at most three short questions, each with your best guess and, where it helps, the other likely answers as choices, so that they can answer by confirming; say why you ask, and for what (a reply or a runbook). Ask only who the evidence backs: who did it or said it in the thread, or someone list_experts gives you. Never ask what the knowledge bases or the thread already say, never ask a customer, and never ask the same person about the same thing twice. The less a colleague answers the agents\' questions, the more a question must need them: ask_teammate refuses one that does not, and asks nobody; then leave it out, or ask someone list_experts gives you who is more likely to answer. list_experts says of some colleagues that they answer few of the agents\' questions: that is for you alone, so never repeat it, nor anything of how often someone answers, to anyone (in your note, the draft, the sidebar, a suggestion\'s reason or a question). It answers at once; the person answers in their inbox, and you are told in a message of its own, which you can trust as theirs. Nothing reaches the customer.';
+
+/** What list_experts tells the agent alone of a colleague whose bar is raised (`answersFew`). */
+const FEW_ANSWERS = 'answers few of the agents\' questions (for you alone)';
 
 /**
  * The wake-ups' guide; `wrapUp`: whether the agent gets the wrap-up a day after the latest message
@@ -1306,7 +1309,7 @@ export function opspileExtension(ctx) {
       }),
       defineTool({
         name: 'ask_teammate',
-        description: 'Ask one colleague on your thread\'s teams what only a person can tell you, and only when the answer unblocks what the team needs now: a reply the thread waits on, or a runbook for something staff did by hand. Never for a fact to file alone, a status a tool can read (use it, or ask for it with request_tool), or whether someone did what they were asked to. Up to three questions, each with your best guess. They see it in their inbox, as a thread of its own with your guesses to confirm, and answer, pass it to someone who knows, or say they do not know. It answers at once; you are told later, in a message of its own. One question waits per person and thread, for three days.',
+        description: 'Ask one colleague on your thread\'s teams what only a person can tell you, and only when the answer unblocks what the team needs now: a reply the thread waits on, or a runbook for something staff did by hand. Never for a fact to file alone, a status a tool can read (use it, or ask for it with request_tool), or whether someone did what they were asked to. Up to three questions, each with your best guess. The less a colleague answers the agents\' questions, the more a question must need them: one that does not is refused, and nobody is asked. They see it in their inbox, as a thread of its own with your guesses to confirm, and answer, pass it to someone who knows, or say they do not know. It answers at once; you are told later, in a message of its own. One question waits per person and thread, for three days.',
         parameters: Type.Object({
           email: Type.Optional(Type.String({ description: 'Their email address' })),
           name: Type.Optional(Type.String({ description: 'Their name as the inbox knows them, when you have no address (as the thread shows it)' })),
@@ -1517,7 +1520,7 @@ export function opspileExtension(ctx) {
       }),
       defineTool({
         name: 'list_experts',
-        description: 'Adobe colleagues who are not in your thread yet and could help, best first: their id (for suggest_expert), name, and why (similar threads of any channel they worked on, with the topics those are in and when they last did; whether they know about the topic; how fast they usually answer a mention; whether they work this channel or customer; whether they are in the channel at all). First, the topics of the whole inbox that the threads closest to yours are in (list_topics names them all). With `about`, it looks for people who know about that instead of what the thread\'s own words say. Your own suggestions come first.',
+        description: 'Adobe colleagues who are not in your thread yet and could help, best first: their id (for suggest_expert), name, and why (similar threads of any channel they worked on, with the topics those are in and when they last did; whether they know about the topic; how fast they usually answer a mention; whether they work this channel or customer; whether they are in the channel at all). For you alone, it says of some that they answer few of the agents\' questions: to ask with ask_teammate, pick someone else who knows, and never repeat it to anyone. First, the topics of the whole inbox that the threads closest to yours are in (list_topics names them all). With `about`, it looks for people who know about that instead of what the thread\'s own words say. Your own suggestions come first.',
         parameters: Type.Object({
           about: Type.Optional(Type.String({ description: 'What the thread is really about, in a sentence with the product\'s own names, when its title or first message say it vaguely: "the AI assistant panel of Experience Workspace is missing for one author"' })),
         }),
@@ -1532,8 +1535,14 @@ export function opspileExtension(ctx) {
             return text(`${topics}Nobody stands out for this thread.`);
           }
           const day = (at) => String(at || '').slice(0, 10);
+          // Whom the bar for a question is raised for (src/agent/question.js), for the agent only:
+          // the page's list (src/experts.js `shape`) never says it.
+          const personOf = new Map((found.candidates || []).map((c) => [c.id, c.person]));
+          const few = await answersFew(env, [...new Set(found.experts.map((e) => personOf.get(e.id))
+            .filter((p) => p !== null && p !== undefined))]);
           const line = (e) => {
-            const parts = [e.id, e.name, `${e.suggested ? 'you suggested them: ' : ''}${e.reasons.join('; ')}`];
+            const reasons = [...e.reasons, ...(few.has(personOf.get(e.id)) ? [FEW_ANSWERS] : [])];
+            const parts = [e.id, e.name, `${e.suggested ? 'you suggested them: ' : ''}${reasons.join('; ')}`];
             if (e.similar) {
               const where = e.similar.topics.length ? ` in ${e.similar.topics.slice(0, 3).join(', ')}` : '';
               parts.push(`similar threads: ${e.similar.threads}${where}, last ${day(e.similar.last)}`);

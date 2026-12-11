@@ -11,7 +11,7 @@
  */
 
 import { accessEmail } from './access.js';
-import { admitted, personWhere } from './inboxperson.js';
+import { admitted, personWhere, withName } from './inboxperson.js';
 import { leasePolicy } from './agent/leasepolicy.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
@@ -114,6 +114,7 @@ import { teamVendors } from './vendors.js';
 import { orgDirectory, orgProfile } from './orgprofile.js';
 import { confirmedPairs, orgPartnerLinks } from './orgpartners.js';
 import { orgIconResponse } from './orgicon.js';
+import { ownPosts, postKey } from './ownposts.js';
 import { techIconResponse } from './techiconfile.js';
 import { notifyRoom } from './notify.js';
 import {
@@ -1174,10 +1175,15 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     edited: w.edited || null,
     released: w.released_at ? { by: w.released_by_name, at: w.released_at } : null,
   }]));
+  // The opspile app's own posts are never prompt injections (src/ownposts.js): a row kept of
+  // one before the agent knew it for its own says nothing. Looked up only where there are rows.
+  const heldMetas = withheld.size ? files.filter(Boolean).map((f) => f.meta)
+    .filter((meta) => withheld.has(`${meta.thread}|${meta.id}`)) : [];
+  const ownHeld = heldMetas.length ? await ownPosts(env, heldMetas) : new Set();
   // A row is of the version the agent checked: beside an edit after it, which the agent checks
   // again when it reads it, it says nothing (a release of the text before is not of this one).
   const heldNow = (meta) => {
-    const w = withheld.get(`${meta.thread}|${meta.id}`);
+    const w = !ownHeld.has(postKey(meta)) && withheld.get(`${meta.thread}|${meta.id}`);
     return w && w.edited === (meta.editedAt || null) ? { p: w.p, released: w.released } : null;
   };
   const rootLink = new Map((rootLinks || []).map((r) => [r.thread, r.permalink]));
@@ -1468,7 +1474,8 @@ async function route(request, env, url, {
     // The header's Stats link (src/klickhaus.js), only where it is theirs.
     const stats = statsFor(env, me);
     return json({
-      ...me,
+      // Named as their accounts are where their row has no name yet (`withName`).
+      ...await withName(env, me),
       ...(stats ? { stats } : {}),
       // Their face in the header.
       avatar: await personAvatar(env, me),

@@ -63,12 +63,18 @@ export async function invitable(env, me, ids) {
     return new Map();
   }
   // Their Slack accounts, an org's the viewer is in too first, then a member's before a guest's,
-  // the newest first; the viewer's workspace there, which the DM opens in.
+  // the newest first; the viewer's workspace there, which the DM opens in. Where neither has one
+  // (an Enterprise Grid org's app sees `user_team` as the org's `E…` id), the workspace most of
+  // the org's channels live in, where the people reading the inbox are (src/lookup.js
+  // `homeTeam`): without one Slack picks a workspace of another org, which has no such user.
   const { results } = await env.DB.prepare(`SELECT p.id, p.email, p.staff, i.user_id, i.home,
       i.tenant, (SELECT v.home FROM identities v JOIN people vp ON vp.id = v.person
         WHERE v.source = 'slack' AND v.tenant = i.tenant AND v.kind = 'person'
           AND (vp.id = ?2 OR vp.email = ?3)
-        ORDER BY v.fetched_at DESC LIMIT 1) AS mine
+        ORDER BY v.fetched_at DESC LIMIT 1) AS mine,
+      (SELECT c.group_id FROM channels c WHERE c.source = 'slack' AND c.tenant = i.tenant
+        AND c.group_id LIKE 'T%' GROUP BY c.group_id
+        ORDER BY count(*) DESC, c.group_id LIMIT 1) AS main
     FROM people p JOIN identities i ON i.person = p.id AND i.source = 'slack' AND i.kind = 'person'
     WHERE p.id IN (SELECT value FROM json_each(?1)) AND NOT ${USES_INBOX('p.id')}
     ORDER BY p.id, mine IS NULL, COALESCE(i.guest, 0), i.fetched_at DESC`)
@@ -77,7 +83,7 @@ export async function invitable(env, me, ids) {
   for (const r of results || []) {
     const self = r.id === me.id || (me.email && String(r.email || '').toLowerCase()
       === String(me.email).toLowerCase());
-    const team = [r.mine, r.home, r.tenant].find((t) => SLACK_TEAM.test(String(t || '')));
+    const team = [r.mine, r.home, r.main, r.tenant].find((t) => SLACK_TEAM.test(String(t || '')));
     const slack = slackDm(r.user_id, team);
     if (slack && !out.has(r.id) && !self && (r.staff || isStaffDomain(env, r.email))) {
       out.set(r.id, { slack });

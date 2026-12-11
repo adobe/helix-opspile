@@ -620,7 +620,11 @@ from a request of the admin team's inbox ("Ask a colleague", src/requestthreads.
 migration 0117): its `thread` is the request's key, and closing it writes how it ended into that
 request's `request_log`, as a note of whoever answered, and `told_at`, in one batch with the close
 (`tellRequest`), so an answered one always has its note there, once; an expired one writes nothing
-there. [Question.tla](models/Question.tla) models both.
+there. An ask `askTeammate` refuses writes nothing and tells nobody, and is no transition: a fact
+alone, nobody it may ask, and a question that does not clear the bar of the person it asks (Clef's
+need below `barOf` of their odds, or no answer from Clef while they have a bar). The odds are read
+anew at each ask, from the rows above, and kept nowhere. [Question.tla](models/Question.tla)
+models both.
 
 **Membership request.** open → confirmed (added, or member: on the team already), declined or
 withdrawn (`member_requests`, migration 0096; `src/memberrequests.js`). One open request per team and
@@ -697,6 +701,21 @@ staff person in D1, once per account and person, with a note in the account's th
 (the decision is in the log). Declining one sets `declined_at` and `declined_by` and keeps the row:
 the same person is neither proposed for the account again nor suggested. A person's row deleted
 takes theirs with it. Unlinking the account later brings no proposal back.
+
+**A person's name.** none → named (`people.name`: NULL or `''`, then set; `nameFill` in
+`src/personsql.js`). A row made from a mail address alone has none: a first sign-in no account
+names, a colleague added to a team by address, an account link. Once named, it stays: the first
+sign-in names a new row from an account with its address (`personByEmail`), adding someone to a
+team names a row that has none (`addMember` in `src/admin.js`), and the person names their own,
+from the name they are signed in with, else from their own accounts (`ACCOUNT_NAME`), when they
+open the inbox (`GET /api/me`, `withName` in `src/inboxperson.js`, which reads first and writes
+only when an account names them) and when they write in a thread's sidebar (`addSidebarMessage`,
+in the batch that writes the message). Each write asks that the row have none
+(`COALESCE(name, '') = ''`), so whoever comes second changes nothing; none writes a mail address,
+nor names anyone but the signed-in person (not while an admin views as them). A failed write
+leaves the row nameless, named the next time. Until then, and where nothing names it, whatever
+shows them names them as their card does (`NAME`): an account's name, else their mail address's
+start, never "someone".
 
 ## Drafts and replies
 
@@ -1020,6 +1039,15 @@ kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](mode
 checks a late result across job or enrollment replacement. Authentication and native read-only
 scope are slicc's, not implemented a second time in the inbox.
 
+The enrollment is memory only, and its quiet WebSocket is no activity to the runtime, which
+evicts an object without requests or events after 70-140 s. So each enrollment holds the
+object (`keep`, `touch`, the Agents SDK's `keepAlive` heartbeat) from enroll until `retire` releases
+it; a hold that arrives after its enrollment was retired is released at once. A linked
+listener that has had no job for an hour (`IDLE_MS`, native slicc's own idle limit) is retired,
+so the hold is bounded. A deploy or runtime restart still drops the enrollment: enroll again.
+[ThreadLeaseHold.tla](models/ThreadLeaseHold.tla) checks that no quiet eviction drops a live
+enrollment and that no hold outlives its enrollment.
+
 **Computer's browser session.** none → made → ended (`browser-session` in the agent's storage,
 `browserHost` in `src/agent/browser.js`). The first CDP connection of a computer's program makes
 a Chromium session on Browser Run and keeps its id; every later one connects to it, after an
@@ -1141,6 +1169,16 @@ that version takes `released_*` where it has none, and only that request tells t
 sidebar. A request that dies between the two leaves the agent reading it and the inbox still
 offering it; the next release finds it released, takes the row and tells the agent. Model:
 [WithheldRelease](models/WithheldRelease.tla).
+
+The opspile app's own posts (`src/ownposts.js`: by its account on the platform, the Slack app's
+bot user, the Teams bot, the Discord bot or the portal's bot account; or a post a person made as
+the app, `app_posts`; or one the agent made, `posted`) are never checked: their verdict is `OWN`,
+and nothing is stored of them. A read that knows one for the app's forgets what was kept of it
+before (`forget`: its `agent_withheld` row, then its verdict), once per object (`own:<id>` in
+`withheldKept`); a read that could not look the app's account up (Slack down) checks it as any
+bot's, and a row it copies takes `own:<id>` back, so that the next read that knows it forgets it
+again. GET /api/thread shows no row of one, whatever the agent kept. Model:
+[OwnPost](models/OwnPost.tla).
 
 **Agent uploads.** empty → mounted → expired (`uploads`, `uploads-expiry`). The schedule is armed
 before the list is stored, so a failure tries again.

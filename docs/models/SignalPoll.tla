@@ -9,7 +9,12 @@
      Start    `leaseSource`: UPDATE sources SET lease WHERE leased_until < now; nothing where
               another holds it                                                  [Lease = TRUE]
      Read     `pollChannel`: the cursor as the run read the source's row, and the messages
-              after it, up to the newest (a feed's poll the same: what it says now)
+              after it, up to the newest (a feed's poll the same: what it says now, or said at
+              the run's first read of it, status.adobe.com's one document). The code reads
+              them in pages, each after the last (CHANNEL_PAGES of CHANNEL_BATCH, fewer where the
+              run's RUN_PAGES are spent, one at least): messages come
+              in order, so the pages are a prefix of them, which this read stands for, and the
+              cursor is the last of the prefix
      Fetch    a feed answers or fails (`pollFeed`; Fails); a channel's read fails where the
               channel became individual since it was declared, and answers otherwise
      Items    `writeItems`: INSERT … ON CONFLICT DO UPDATE of what it read, by ref
@@ -33,9 +38,9 @@
 
    Code (compared with this model; `npm run models -- --stamp SignalPoll` after comparing):
      src/signals.js leaseSource 8ea3ebaa
-     src/signals.js pollChannel a6e1d01f
-     src/signals.js pollSource f8377642
-     src/signals.js pollSignals e61e3a8d
+     src/signals.js pollChannel 0f01e3c5
+     src/signals.js pollSource 625d22ff
+     src/signals.js pollSignals e4cccee9
 *)
 EXTENDS Naturals
 

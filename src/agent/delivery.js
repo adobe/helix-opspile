@@ -21,7 +21,11 @@ import { playbookPick } from './playbooks.js';
 import { relatedNote } from './related.js';
 import { rearmIdle } from './wakeups.js';
 import { awake } from '../quiet.js';
+import { ownPosts, postKey } from '../ownposts.js';
 import { keepWithheld } from './withheld.js';
+
+/** The verdict of a message the opspile app posted itself: read as it is, never checked. */
+export const OWN = Object.freeze({ own: true, flagged: false });
 
 /**
  * How a thread agent is told about messages. `agent` is the ThreadAgent (its `env`, `ctx`,
@@ -65,11 +69,19 @@ const standsFor = (v, m) => Boolean(v) && v.p !== null && v.p !== undefined
  * Clef verdicts for the untrusted ones among `messages`, by message id. A verdict is kept, so a
  * version of a message is checked once: an edit is checked again, a released message's too. A
  * check that failed is not a verdict: the message is withheld for now, and asked about again the
- * next time it is read.
+ * next time it is read. The opspile app's own posts (src/ownposts.js: the agent's, a person's as
+ * the app, a draft sent as the app) are no prompt injections: never checked, their verdict
+ * `OWN`, and what was kept of them before is forgotten (`keepWithheld`).
  */
 export async function verdictsOf(agent, messages) {
   const out = new Map();
-  const checks = messages.filter(untrusted);
+  const outside = messages.filter(untrusted);
+  const own = await ownPosts(agent.env, outside, {
+    posted: (await agent.ctx.storage.get('posted')) || [],
+  });
+  const mine = outside.filter((m) => own.has(postKey(m)));
+  mine.forEach((m) => out.set(m.id, OWN));
+  const checks = outside.filter((m) => !own.has(postKey(m)));
   for (let i = 0; i < checks.length; i += 100) {
     const batch = checks.slice(i, i + 100);
     // eslint-disable-next-line no-await-in-loop
@@ -100,7 +112,7 @@ export async function verdictsOf(agent, messages) {
     }
   }
   // As stored now, not as this read has them: another read may have kept a later version's.
-  await keepWithheld(agent, checks);
+  await keepWithheld(agent, checks, mine);
   return out;
 }
 

@@ -2415,6 +2415,11 @@ async function showTeam(slug) {
 // it) and the admin team add and remove them.
 
 const SIGNAL_KIND = { channel: 'Alert channel', statuspage: 'Statuspage', rss: 'RSS or Atom feed' };
+const SIGNAL_HINT = {
+  channel: 'One of its own channels: its bots\' messages, or every one.',
+  statuspage: 'An Atlassian Statuspage\'s address (https://www.githubstatus.com), or a page of status.adobe.com: a product\'s (https://status.adobe.com/products/<id>), a cloud\'s, or the whole one. A status page that is no Statuspage often has an RSS feed instead.',
+  rss: 'The feed\'s own address, e.g. https://www.fastlystatus.com/rss or …/history.atom.',
+};
 
 /** The card, read once it is drawn (`loadSignals`). */
 const signalsCard = () => `<div class="card" id="signalsCard"><h2>Signals</h2>
@@ -2450,7 +2455,7 @@ function drawSignals(scope, v, sources, may, channels) {
     <label class="fld" id="sigIncludeFld"><span>Messages</span><select id="sigInclude"><option value="bots">Bots' only</option><option value="all">Every one</option></select></label>
     <label class="fld grow" id="sigUrlFld" hidden><span>Address (https)</span><input id="sigUrl" class="mono" autocomplete="off"></label>
     <label class="fld"><span>Name</span><input id="sigName" autocomplete="off"></label>
-    <button class="primary" id="sigAdd">Add</button></form>` : '<p class="hint">The team\'s managers and the admin team add and remove them.</p>';
+    <button class="primary" id="sigAdd">Add</button></form><p class="hint" id="sigHint"></p>` : '<p class="hint">The team\'s managers and the admin team add and remove them.</p>';
   $('signalsBody').innerHTML = `${sources.length ? `<table><tr><th>Name</th><th>Kind</th><th>From</th><th>Items</th><th>Last read</th><th></th></tr>${rows}</table>`
     : '<div class="empty">No signals yet.</div>'}${form}`;
   const again = (r, what) => {
@@ -2473,6 +2478,7 @@ function drawSignals(scope, v, sources, may, channels) {
     $('sigChannelFld').hidden = !channel;
     $('sigIncludeFld').hidden = !channel;
     $('sigUrlFld').hidden = channel;
+    $('sigHint').textContent = SIGNAL_HINT[$('sigKind').value] || '';
   };
   $('sigKind').onchange = kindChanged;
   kindChanged();

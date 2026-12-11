@@ -71,7 +71,7 @@
      src/toolrequests.js revokeToolRequest 3171140e
      src/toolrequests.js grantsOf 1b22f85e
      src/agent/toolrequest.js requestTool 313505d1
-     src/agent/stub.js decideTool d0df94ef
+     src/agent/stub.js decideTool 87138495
      src/agent/agenttools.js toolGrantsFor 76cd3898
      src/agent/agenttools.js nextTools 220aa181
      src/agent/agent.js ThreadAgent.syncTools dea84077

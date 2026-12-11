@@ -22,6 +22,7 @@
 import { channelPath, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
+import { personName } from '../src/searchnames.js';
 
 /** A deterministic preview: never fetch a real thread's link from the local UI. */
 export function linkPreviewFixture(url) {
@@ -225,6 +226,22 @@ const MEMBERS = [
   // him (`org_user_not_in_team`), and the note says so until it is dismissed.
   {
     key: 'mateo', name: 'Mateo Ruiz', login: 'mruiz', email: 'mruiz@example.com', staff: true, elsewhere: true,
+  },
+];
+
+/**
+ * Colleagues whose row in D1 has no name, as a row made from a mail address alone has none, who
+ * talk to a thread's agent in its sidebar only. The Worker names them as their card does
+ * (src/personsql.js `NAME`, src/searchnames.js `personName` here): Rosa by her own Slack account,
+ * Tariq, who has none, by his mail address's start. Not in `people`, whose names the rest of the
+ * preview reads.
+ */
+const NAMELESS = [
+  {
+    key: 'rosa', id: 21, name: null, email: 'rosa.vidal@example.com', staff: true, accounts: [{ source: 'slack', name: 'Rosa Vidal' }],
+  },
+  {
+    key: 'tariq', id: 22, name: null, email: 'tariq.ahmed@example.com', staff: true, accounts: [],
   },
 ];
 
@@ -1006,7 +1023,7 @@ function addBigInbox({
  */
 export function createStore(now = Date.now(), { big = false, admin = false } = {}) {
   const people = new Map(PEOPLE.map((p) => [p.id, p]));
-  const byKey = new Map(PEOPLE.map((p) => [p.key, p]));
+  const byKey = new Map([...PEOPLE, ...NAMELESS].map((p) => [p.key, p]));
   const threads = new Map(); // key -> { row, team, rootId, path, messages: [...] }
   const files = new Map(); // pile-2 path -> markdown text
   const watermarks = new Map(); // `${person}|${thread}` -> { person, thread, read_at, via }
@@ -1364,7 +1381,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         const m = {
           id: p ? id : `${asked}:${followup ? `followup:${followups}` : 'answer'}`,
           role: p ? 'person' : 'agent',
-          by: p ? { id: p.id, name: p.name } : null,
+          by: p ? { id: p.id, name: personName(p, p.accounts) } : null,
           body,
           state: 'done',
           reply_to: p ? null : asked,
@@ -2002,6 +2019,29 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     ],
     label: {
       kind: 'incident', next_actor: 'us', urgency: 1.2, resolved_p: 0.1,
+    },
+  });
+
+  // Two colleagues whose rows in D1 have no name (NAMELESS) asked the agent in the sidebar: the
+  // inbox names them as their cards do, Rosa by her account and Tariq by his mail address's
+  // start, and so does the agent's follow-up to Tariq once the thread moved on ("Thread Agent
+  // followed up with tariq.ahmed in the sidebar"), never "someone".
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [
+      ['mei', 400, 'Our sitemap still lists pages we deleted last week.', { subject: 'Sitemap lists deleted pages' }],
+      ['dana', 300, 'Looking at it: the sitemap is built from the query index, which still has them.'],
+      ['mei', 90, 'They are gone from the sitemap now, thanks.'],
+    ],
+    sidebar: [
+      ['rosa', 380, 'Is the sitemap built from the query index or from a crawl?'],
+      ['agent', 379.5, 'From the query index: kb-team says the sitemap lists every path the index has, so a page deleted without being unpublished first stays in both.'],
+      ['tariq', 370, 'Does unpublishing a page take it out of the index at once?'],
+      ['agent', 369.5, 'Yes: unpublishing removes its row from the query index, and the sitemap follows at its next build. Deleting the source alone does not.'],
+      ['agent', 80, 'Mei confirms the deleted pages are gone from the sitemap: they were unpublished, as you asked about, and the next build left them out.', { followup: true }],
+    ],
+    label: {
+      kind: 'question', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.85, topics: ['seo'],
     },
   });
 
