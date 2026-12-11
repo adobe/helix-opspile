@@ -168,7 +168,8 @@ const statusOf = (v) => (STATUSES.includes(String(v)) ? String(v) : undefined);
 
 /**
  * POST, PUT or DELETE /api/areas: an area or a topic of a team's knowledge base, written as `me`.
- * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`).
+ * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`), and
+ * one away from it drops that.
  */
 export async function changeArea(env, me, method, body) {
   const team = clean(body.team, 64);
@@ -243,6 +244,8 @@ export async function changeArea(env, me, method, body) {
         // Confirmed is what a file without a status is.
         status: status === CONFIRMED ? null : status,
         ...(confirmation(status, was) ? { confirmed: confirmation(status, was) } : {}),
+        // A topic that is not confirmed names no confirmer.
+        ...(status === CONFIRMED ? {} : { confirmed: null }),
       };
       change = { path, content: withAreaFields(file.text, fields), base: file.hash };
       what = `Change the ${noun} ${id}${status !== was ? ` (${status})` : ''}`;

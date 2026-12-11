@@ -395,6 +395,12 @@ async function previewArea(method, b) {
   const now = await kb.read(repo, path);
   let change;
   if (method === 'DELETE') {
+    // As src/topicsapi.js: its topics go first.
+    const under = await adminApi.env.DB.prepare('SELECT id FROM areas WHERE team = ? AND parent = ? ORDER BY id LIMIT 1')
+      .bind(b.team, id).first();
+    if (under) {
+      return [{ error: `${id} has topics under it in ${b.team}'s knowledge base (${under.id}): delete or move them first` }, 409];
+    }
     change = { path, delete: true, base: now.hash };
   } else if (method === 'POST') {
     change = {
@@ -411,6 +417,8 @@ async function previewArea(method, b) {
       ...(b.what === undefined ? {} : { description: b.what }),
       ...(b.enabled === undefined ? {} : { enabled: b.enabled ? null : 'false' }),
       ...(b.status === undefined ? {} : { status: b.status === 'confirmed' ? null : b.status }),
+      // A topic that is not confirmed names no confirmer.
+      ...(b.status === undefined || b.status === 'confirmed' ? {} : { confirmed: null }),
     };
     change = { path, base: now.hash, content: withAreaFields(now.text || '', fields) };
   }
