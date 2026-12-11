@@ -63,7 +63,7 @@ export const SPLIT_SHARE = 0.25;
 export const SPLIT_THREADS = 400;
 /**
  * ... or its threads are this near their centre or less, on average (cosine, in the map's space):
- * the least cohesive cluster of December's map was at 0.33, the areas at 0.17 to 0.31.
+ * the least cohesive cluster of December's map was at 0.33, the areas at 0.17 to 0.42.
  */
 export const SPLIT_COHESION = 0.2;
 /** The weeks a path's threads are counted and split over. */

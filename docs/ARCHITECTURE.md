@@ -2492,7 +2492,7 @@ and an unchanged thread is never labeled twice):
   the eight clusters the map finds in an area; an area's parent is all the map's threads), or more
   than SPLIT_THREADS (400: three a working day, more than a team that follows it reads), or are
   spread out (cohesion below SPLIT_COHESION, 0.2: December's least cohesive cluster was at 0.33,
-  the areas at 0.17 to 0.31), or a cluster of the map is mostly inside it (the reconcile's
+  the areas at 0.17 to 0.42), or a cluster of the map is mostly inside it (the reconcile's
   COVERED). Its threads are clustered into four parts, then three, then two, with SPLIT_SEEDS (5)
   seeds each, and the first number whose parts every seed finds (SAME: Jaccard 0.8 with the first
   seed's) is the split, if its parts are apart (centres nearer than APART, 0.7, in the map's
