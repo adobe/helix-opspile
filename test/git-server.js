@@ -92,6 +92,8 @@ export async function gitServer() {
     }
   };
   const show = (name, path) => execFileSync('git', ['-C', bare(name), 'show', `main:${path}`]).toString();
+  /** The whole message of the latest commit, its trailers too. */
+  const lastMessage = (name) => execFileSync('git', ['-C', bare(name), 'log', '-1', '--format=%B', 'main']).toString();
   const files = (name) => execFileSync('git', ['-C', bare(name), 'ls-tree', '-r', '--name-only', 'main'])
     .toString().trim().split('\n')
     .filter(Boolean);
@@ -151,6 +153,7 @@ export async function gitServer() {
     create,
     head,
     show,
+    lastMessage,
     files,
     commitElsewhere,
     async close() {

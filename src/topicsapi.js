@@ -43,6 +43,7 @@ import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
 import { foundTopics } from './topicdrafts.js';
+import { reviewedTopics } from './topicreviews.js';
 import { iconMaps } from './techicon.js';
 import {
   assignPending, matchTerm, trendsData, trendThreads,
@@ -69,15 +70,24 @@ async function areaTeams(env, me) {
  * Every team's areas and the topics under them, as the page lists them: `parent` the path above
  * one, `orphaned` when that is no team's, `found` for a topic the cron proposed
  * (src/topicdrafts.js): how many threads and customers the last map that matched it counted,
- * never which.
+ * never which; `review` for a draft its knowledge base's agent reviewed (src/topicreviews.js
+ * `reviewedTopics`): where it stands, what it changed and its commit, and its closing sentences.
  */
 async function allAreas(env) {
-  const found = await foundTopics(env);
+  const [found, reviewed] = await Promise.all([foundTopics(env), reviewedTopics(env)]);
   const { results } = await env.DB.prepare(`SELECT a.team, a.id, a.name, a.what, a.enabled, a.path,
       a.changed_by, a.changed_at, a.status, a.parent, a.depth, a.confirmed_by, a.confirmed_at,
       a.confirmed_via, (SELECT p.name FROM people p WHERE p.email = a.confirmed_by) AS confirmed_name
     FROM areas a ORDER BY a.id, a.team = ? DESC, a.team`).bind(ADMIN_TEAM).all();
   const paths = new Set((results || []).map((r) => r.id));
+  const reviewOf = (key) => {
+    const r = reviewed.get(key);
+    if (!r) {
+      return null;
+    }
+    const { found: moved, ...review } = r;
+    return { review, moved };
+  };
   return (results || []).map((r) => ({
     team: r.team,
     id: r.id,
@@ -99,7 +109,11 @@ async function allAreas(env) {
         ...(r.confirmed_name ? { name: r.confirmed_name } : {}),
       },
     } : {}),
-    ...(found.has(`${r.team}\u0000${r.id}`) ? { found: found.get(`${r.team}\u0000${r.id}`) } : {}),
+    // A draft the agent moved has the cron's counts where it went.
+    ...(found.get(`${r.team}\u0000${r.id}`) || reviewOf(`${r.team}\u0000${r.id}`)?.moved
+      ? { found: found.get(`${r.team}\u0000${r.id}`) || reviewOf(`${r.team}\u0000${r.id}`).moved }
+      : {}),
+    ...(reviewOf(`${r.team}\u0000${r.id}`) ? { review: reviewOf(`${r.team}\u0000${r.id}`).review } : {}),
   }));
 }
 

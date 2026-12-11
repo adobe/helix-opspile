@@ -377,6 +377,9 @@ export const TOPIC_FILES = {
     // A draft the cron proposed from the topic map (src/topicdrafts.js, TOPIC_FOUND): "found by
     // the inbox, 14 threads, 6 customers".
     ['cdn/redirect-loops', 'Redirect loops', 'redirects at the CDN that send a page back to itself, or round in a loop', 'draft'],
+    // Another the cron proposed, its review by the knowledge base's agent under way
+    // (TOPIC_REVIEWS): "the agent is reviewing it".
+    ['cdn/origin-timeouts', 'Origin timeouts', 'requests from the CDN to the origin that time out', 'draft'],
   ],
 };
 
@@ -384,7 +387,25 @@ export const TOPIC_FILES = {
  * The drafts of TOPIC_FILES the cron proposed (src/topicdrafts.js), as D1 has them: `[team, path,
  * threads, customers, at]`, a row of topic_writes and of topic_centres each.
  */
-export const TOPIC_FOUND = [['edge', 'cdn/redirect-loops', 14, 6, '2026-12-08T16:30:00.000Z']];
+export const TOPIC_FOUND = [
+  ['edge', 'cdn/redirect-loops', 14, 6, '2026-12-08T16:30:00.000Z'],
+  ['edge', 'cdn/origin-timeouts', 9, 4, '2026-12-11T10:10:00.000Z'],
+];
+
+/**
+ * The knowledge-base agent's reviews of TOPIC_FOUND's drafts (src/topicreviews.js): `[team, path,
+ * review]`, `review.what` the question it wrote instead (a commit of its own, beside the draft:
+ * "The agent changed the question", linking it in the history), or none for one still open
+ * ("the agent is reviewing it").
+ */
+export const TOPIC_REVIEWS = [
+  ['edge', 'cdn/redirect-loops', {
+    what: 'redirect rules at the CDN or the origin that send a page back to itself, or round in a loop between two hosts',
+    note: 'Its threads are loops between the CDN\'s and the origin\'s redirects as much as the CDN\'s alone: the question asks about both now.',
+    at: '2026-12-08T17:05:00.000Z',
+  }],
+  ['edge', 'cdn/origin-timeouts', { at: '2026-12-11T10:30:00.000Z' }],
+];
 
 /**
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what

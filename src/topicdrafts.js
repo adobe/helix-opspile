@@ -44,12 +44,14 @@ import {
   areaFile, AREAS, CONFIRMED, isTopicId, parseArea, parentOf, TOPIC_ROWS, TOPIC_TYPE,
 } from './areas.js';
 import { DRAFT, FOLLOWED_TOPIC, KB_IO } from './topicconfirm.js';
+import { BY, namesOne } from './topicnames.js';
 import {
   askTopics, garbled, stateOf, threadMessages, threadReactions, TOPIC_MIN,
 } from './label.js';
 
-/** Who the cron writes as (`generated.by`), and whose drafts it removes. */
-export const BY = 'inbox:topics';
+// Who the cron writes as, and the namer's check, shared with the review (src/topicnames.js).
+export { BY, namesOne };
+
 /** A cluster is a file's topic, or the cluster of the map before, at this Jaccard or above. */
 export const MATCH = 0.5;
 /**
@@ -467,15 +469,6 @@ export function slugOf(name) {
     .replace(/^-+|-+$/g, '');
   const cut = s.length > 40 ? s.slice(0, 40).replace(/-[^-]*$/, '') : s;
   return /^[a-z][a-z0-9-]{0,39}$/.test(cut) ? cut : null;
-}
-
-/** Whether `text` names one of `names` (customers' names and slugs), as a word. */
-export function namesOne(text, names) {
-  const t = ` ${String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
-  return names.some((n) => {
-    const w = String(n || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-    return w.length >= 3 && t.includes(` ${w} `);
-  });
 }
 
 /**

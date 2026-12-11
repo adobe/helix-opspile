@@ -1715,6 +1715,34 @@ configurations: the removal with the follow guard alone, its mark on the compile
 naming the cluster itself and writing beside another, the reconcile matching no dismissed file, and
 a draft written over whatever file is there).
 
+**Topic review.** a draft the cron wrote → due → started → taken → ended (done, unanswered or
+timeout), or gone (`topic_reviews`, src/topicreviews.js; the session in the team's
+knowledge-base agent, src/agent/topicreview.js, pi-durable-extras' `dreams` under the name
+`opspile.topic-review`). Each done row of `topic_writes` that wrote a draft is due; the review's
+row is written before the agent is asked, in one statement with the check that the write has none
+(and `write_id` is unique), so two cron runs at once start one review of it. A draft that is no
+draft of the inbox's by then ends at once, `gone`, and is asked nothing. Then the agent is asked
+(`submitted_at`); a refusal or no answer keeps the error and leaves the row open, and every cron
+run asks an unsubmitted row again, and a taken one where it stands (`unknown`, a session made but
+nothing submitted, is asked again: the session is made once and the prompt submitted once, as a
+dream's, DreamStart.tla). Settled, it ends with its outcome and closing sentences; open for
+MAX_REVIEW_MS it ends as `timeout`. Its session writes the inbox's drafts only: the pin refuses
+any tool but those that read and kb_write, and kb_write to anything but kb-team's `areas/`, before
+the call runs; kb_write refuses a review that ended or has its commit, a followed path, another
+team's path and a customer's name; and kbwrite's `review` checks, in the clone it commits from, at
+every attempt, that every file it changes or deletes is the blob the agent read (`base`) and a
+draft of the inbox's, so a confirmation that lands between the read and the write is a 409 or a
+refusal, never written over (a push it lost is done again from a fresh clone, and checked again).
+The commit keeps the drafts the inbox's (`generated`), is recorded on the row once
+(`agent_commit`), and is no row of `topic_writes`, so it starts no review. A changed question's
+answers are reset after the row ended, once D1 has compiled it, in one batch with `reset_at`, so
+the backfill asks them again and no write of the review comes after. Model:
+[TopicReview.tla](models/TopicReview.tla) (two cron runs, the agent failing to answer or a run
+dying, the session's read and write and a confirmation at once; `Broken` configurations: the check
+and the insert as two statements (two reviews of one write), the sweep not asking an unsubmitted
+row again, the draft checked on the agent's read and written unconditionally (the confirmation
+between them written over), and no draft check at all (a confirmed topic written)).
+
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of
 its own. Kept is the only stored state: a row in `tech_conflict_keeps` with the fingerprint of the

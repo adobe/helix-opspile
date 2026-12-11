@@ -646,6 +646,37 @@ async function saveArea(method, body) {
   renderPanel();
 }
 
+/** What the agent changed in a review, as the Topics page says it (src/topicreviews.js). */
+const REVIEW_SAYS = [
+  ['question', 'The agent changed the question'],
+  ['merged', 'The agent merged a draft into it'],
+  ['moved', 'The agent moved it here'],
+  ['title', 'The agent renamed it'],
+];
+
+/**
+ * The line beside a draft its knowledge base's agent reviewed (`a.review`): what it changed,
+ * linking its commit in the knowledge base's history, or that it is reviewing it, or that it
+ * left it as it was; its closing sentences in the title.
+ */
+function reviewBy(a) {
+  const r = a.review;
+  if (!r) return '';
+  if (r.state === 'open') return ' <span class="sub">the agent is reviewing it</span>';
+  const says = REVIEW_SAYS.find(([k]) => (r.changed || []).includes(k));
+  const note = [r.from ? `Was ${r.from}.` : '', r.note || ''].filter(Boolean).join(' ');
+  if (says && r.commit) {
+    const href = Address.adminHref({
+      tab: 'teams', sel: a.team, section: 'history', hash: { commit: r.commit.slice(0, 12) },
+    });
+    return ` <a class="sub" href="${esc(href)}" title="${esc(`Commit ${r.commit.slice(0, 12)}, ${String(r.at || '').slice(0, 10)}. ${note}`)}">${esc(says[1])}</a>`;
+  }
+  if (r.state === 'done') {
+    return ` <span class="sub" title="${esc(note || 'Left as it was')}">reviewed by the agent</span>`;
+  }
+  return '';
+}
+
 /**
  * The areas, and under each the topics the teams' files put under it (src/areas.js): their
  * threads on this map, their status, whether the viewer follows them, and changing them. A topic
@@ -668,7 +699,7 @@ function areasSection() {
   const foundBy = (a) => (a.found
     ? ` <span class="sub" title="${esc(`Proposed ${String(a.found.at || '').slice(0, 10)} from the topic map; counted by the last map that found it`)}">found by the inbox, ${plural(a.found.threads, 'thread')}, ${plural(a.found.customers, 'customer')}</span>` : '');
   const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
-    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a);
+    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a) + reviewBy(a);
   const row = (a) => {
     const team = a.teams.find(mayArea);
     const depth = a.depth || 1;

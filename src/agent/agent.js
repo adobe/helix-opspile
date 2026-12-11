@@ -77,6 +77,9 @@ import { forward } from './secrets.js';
 import { DOH, socketUplink } from './uplink.js';
 import { seed, seedPin } from './seed.js';
 import {
+  reviewOf, reviewsOf, topicReview, topicReviewExtension, topicReviewState,
+} from './topicreview.js';
+import {
   chatOf, chatState, keepChats, talkInChat,
 } from './kbchat.js';
 import {
@@ -241,10 +244,14 @@ export class ThreadAgent extends Agent {
           // Which sidebar message it answers, for what it files for its author; in a session of
           // its own (a knowledge base's conversation), that session's.
           sidebarMessage: (session) => currentSidebar(this, session),
-          // A seed's knowledge base, or a dream's, kb-org (src/agent/dream.js).
-          pinned: (session) => pinOf(this, session, seedPin),
+          // A seed's knowledge base, a topic review's, kb-team (src/agent/topicreview.js), or a
+          // dream's, kb-org (src/agent/dream.js).
+          pinned: (session) => pinOf(this, session, async (a, s) => (await seedPin(a, s))
+            || ((await reviewOf(a, s)) ? 'team' : null)),
           // Which dream a session is, if one (src/agent/dream.js).
           dreamOf: (session) => dreamOf(this, session),
+          // Which topic review a session is, if one (src/agent/topicreview.js).
+          reviewOf: (session) => reviewOf(this, session),
           // Which conversation of its knowledge base's sidebar a session is (src/agent/kbchat.js).
           chatOf: (session) => chatOf(this, session),
           // For request_bash and request_codemode: the deadline of what it asks for.
@@ -267,10 +274,13 @@ export class ThreadAgent extends Agent {
         // an extension in place.
         this.registry.install(opspileExtension(agent));
         // A knowledge-base agent talks on its knowledge base's page too, and reads every thread
-        // there (src/kbchat.js), and dreams, pinned to kb-org (src/agent/dream.js).
+        // there (src/kbchat.js), and dreams, pinned to kb-org (src/agent/dream.js), and a
+        // team's reviews the cron's draft topics, pinned to kb-team's (src/agent/topicreview.js).
         if (!agent.hasThread) {
           this.registry.install(kbChatExtension(agent));
           this.registry.install(dreamsOf(this).extension);
+          this.registry.install(reviewsOf(this).extension);
+          this.registry.install(topicReviewExtension(agent));
         }
         await this.currentArm();
         await this.currentImage();
@@ -972,6 +982,16 @@ export class ThreadAgent extends Agent {
   /** Where a dream stands (src/agent/dream.js). */
   async dreamState(query) {
     return dreamState(this, query);
+  }
+
+  /** A review of a draft topic the cron wrote starts (src/agent/topicreview.js). */
+  async topicReview(note) {
+    return topicReview(this, note);
+  }
+
+  /** Where a topic review stands (src/agent/topicreview.js). */
+  async topicReviewState(query) {
+    return topicReviewState(this, query);
   }
 
   /**

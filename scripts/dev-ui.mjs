@@ -147,9 +147,11 @@ import { latestTopicMap } from '../src/topicmap.js';
 import { trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
+import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
-  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TRANSLATIONS,
+  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
+  TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import {
   briefOf, cardCss, cardDocument, cardImages,
@@ -257,6 +259,54 @@ for (const [team, path, threads, customers, at] of TOPIC_FOUND) {
     VALUES (?, ?, 'draft', NULL, ?, NULL, ?)`).run(team, path, at, at);
   db.prepare(`INSERT INTO topic_centres (path, threads, customers, matched_at)
     VALUES (?, ?, ?, ?)`).run(path, threads, customers, at);
+}
+// Their reviews by the knowledge base's agent (src/topicreviews.js): the draft written as the
+// cron writes it (`generated.by` the inbox's), and the agent's own commit through kbwrite's
+// `review`, as a review's kb_write makes it; or the review still open.
+for (const [team, path, review] of TOPIC_REVIEWS) {
+  const repo = `kb-team-${team}`;
+  const file = `areas/${path}.md`;
+  const db = adminApi.env.DB.sqlite;
+  const write = db.prepare('SELECT id, at FROM topic_writes WHERE team = ? AND path = ?').get(team, path);
+  // eslint-disable-next-line no-await-in-loop
+  const was = await kb.read(repo, file);
+  // eslint-disable-next-line no-await-in-loop
+  await kb.write(repo, [{ path: file, base: was.hash, content: was.text }], {
+    message: `Propose the topic ${path}`, by: REVIEW_STAMP.stamp, at: write.at, logEntry: `**Update**: Propose the topic ${path}`,
+  });
+  let commit = null;
+  if (review.what) {
+    // eslint-disable-next-line no-await-in-loop
+    const cron = await kb.read(repo, file);
+    // eslint-disable-next-line no-await-in-loop
+    const content = withAreaFields(cron.text, { description: review.what });
+    // eslint-disable-next-line no-await-in-loop
+    const res = await kb.write(repo, [{ path: file, base: cron.hash, content }], {
+      message: 'Ask about the origin\'s redirects too: its threads loop between both',
+      by: 'opspile-agent/dev',
+      at: review.at,
+      logEntry: '**Update**: Ask about the origin\'s redirects too (a review of the inbox\'s draft topic)',
+      review: REVIEW_STAMP,
+    });
+    ({ commit } = res);
+  }
+  db.prepare(`INSERT INTO topic_reviews (write_id, team, repo, path, action, started_at,
+      submitted_at, ended_at, outcome, note, agent_commit, changed)
+    VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?)`).run(
+    write.id,
+    team,
+    repo,
+    path,
+    review.at,
+    review.at,
+    commit ? review.at : null,
+    commit ? 'done' : null,
+    review.note || null,
+    commit,
+    commit ? JSON.stringify(['question']) : null,
+  );
+  // eslint-disable-next-line no-await-in-loop
+  await compileKb(repo);
 }
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
 const orgStacks = {};

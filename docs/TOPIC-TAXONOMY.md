@@ -5,15 +5,17 @@ A design, partly built: topics as files of the knowledge bases, the way the prod
 that what people follow, link and chart stays put while the clustering keeps finding what is
 new. It is built in stages (the end of this page); each stage's pull request moves what it
 builds into docs/ARCHITECTURE.md and docs/STATE-MACHINES.md, with its TLA+ model where its steps
-interleave, and this page keeps what is still to come. The first four are built: the tree (the
+interleave, and this page keeps what is still to come. The first five are built: the tree (the
 files under `areas/`, their ids by path, `status`, the compile and its moves, and follows by
 path), Clef down the tree (which threads are in a topic, and the backfill), following confirms
 (a follow of a draft writes it confirmed, and the cron confirms the followed drafts whose write
-failed) and drafts from the cron (the reconcile of each map with the files, Clef's check, the
-drafts written and routed, and the stale ones removed), described in docs/ARCHITECTURE.md
-("Labels and facts") and docs/STATE-MACHINES.md ("Catalog compile", docs/models/TopicMoves.tla;
-"Topic answers", docs/models/TopicBackfill.tla; "Topic confirmation",
-docs/models/TopicConfirm.tla; "Topic drafts", docs/models/TopicDrafts.tla).
+failed), drafts from the cron (the reconcile of each map with the files, Clef's check, the
+drafts written and routed, and the stale ones removed) and the knowledge-base agent's review of
+each draft the cron wrote (a session of its own, pinned to the inbox's drafts), described in
+docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog compile",
+docs/models/TopicMoves.tla; "Topic answers", docs/models/TopicBackfill.tla; "Topic
+confirmation", docs/models/TopicConfirm.tla; "Topic drafts", docs/models/TopicDrafts.tla;
+"Topic review", docs/models/TopicReview.tla).
 
 ## Why
 
@@ -56,7 +58,9 @@ file, else the first team's by name, one that is on first, everywhere. Still to 
   base, and not every thread: a file says what the topic is, never which customer or which
   thread. Counts live in D1, and examples are shown on the page, of the threads the viewer may
   see ("Who sees what" in AGENTS.md). The cron's drafts are held to it (built: a title, a
-  description and a line, the counts in `topic_centres`); the agent's reviews are to be.
+  description and a line, the counts in `topic_centres`), and so are the agent's reviews (built:
+  its prompt says so, and its kb_write refuses a title or description that names a customer of
+  the topic's threads). A person's file is not checked yet.
 
 ## Status
 
@@ -78,7 +82,8 @@ dismissed draft so that it proposes its cluster no more (built). What is still t
 
 - **draft:** found by the cron (built), or written by a person who is not sure yet. Asked by Clef
   (built), shown on the Topics page, in no inbox filter and no follow. The cron removes only its
-  own drafts that nobody changed: a person's draft is theirs to dismiss.
+  own drafts that nobody changed: a person's draft is theirs to dismiss (built; the agent's
+  review keeps a draft the cron's, `generated: { by: inbox:topics }`, so it is removed as one).
 - **confirmed:** **any follow confirms**, a person's or a team's (built: the Follow of a draft
   on the Topics page is "Follow and confirm"). An unfollow does not undo it: a topic that came and
   went with each follower would move the labels with it. The "New and proposed" section's Confirm
@@ -131,28 +136,18 @@ draft Features (Edge Delivery, about 950 threads, first).
 
 ## The knowledge-base agent reviews what the cron wrote
 
-Every file the cron writes (a draft, a split's parts, a draft removed, a routed Feature) starts a
-**review** by the agent of the knowledge base it is in (`kb:<team>:`), in a session of its own, as
-a dream does for a customer's (src/dreams.js). What the cron wrote or removed is recorded already
-(stage 4): a row of `topic_writes` each (team, path, `draft` or `remove`, the map, the commit),
-written before the file and done after it (`done_at`), read with src/topicdrafts.js `cronWrites`.
-A review edits the draft as `generated.by` its agent, which leaves it no draft of the inbox's: the
-cron then removes it no more, so the review has to keep `inbox:topics` or the removal has to read
-`topic_writes` instead.
+Built (docs/ARCHITECTURE.md, "Labels and facts"; src/topicreviews.js, src/agent/topicreview.js):
+each draft the cron writes is reviewed once by its knowledge base's agent, in a session pinned to
+the inbox's drafts under kb-team's `areas/`, its change a commit of its own on the review's row
+and beside the draft on the Topics page. Still to come:
 
-- A row of `topic_reviews` (repository, path, the commit, what the cron did) is written before
-  the agent is asked, so a change is reviewed once; an unsubmitted row is asked again by the
-  next cron run, a submitted one where it stands, and one open for MAX_REVIEW_MS ends as timeout.
-- The agent reads the draft, the topic's threads it may read, the tree around it and the
-  catalog, and may change the draft: its title, its description (what Clef is asked), its place
-  in the tree, or a merge into a draft beside it. Its session may write drafts only, of that
-  knowledge base only (a pin, as a dream's): never a confirmed topic, never a status. Today no
-  agent writes under `areas/`; a review is the one exception.
-- What it changed is a commit of its own and a line on the Topics page beside the draft ("The
-  agent changed the question", with a link to the commit). Its writes are no cron writes, so they
-  start no review.
-- At most REVIEWS_PER_RUN reviews start per cron run, so a map that writes twenty drafts spreads
-  them out.
+- **A split's parts** (stage 6) are reviewed as drafts are, when they are rows of `topic_writes`
+  of another action than `remove`: the review starts from every one but a removal.
+- **A routed Feature** (one product's cluster) is no file yet ("Finding topics"): once the catalog
+  has drafts, its review needs the pin to take draft Features under `products/` too, and kbwrite's
+  `review` the same checks there.
+- **A review of a person's draft**, asked for on the Topics page, would need its own stamp: the
+  pin takes only the inbox's drafts, so that the review keeps them the cron's.
 
 ## Renames, merges and follows
 
@@ -185,8 +180,9 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 - **TopicDrafts.tla** (built, stage 4): the reconcile, two cron runs' writes, a follow and its
   confirmation, a dismissal, compiles and the removal. A followed topic is never removed, a
   dismissed one never proposed again, and one file stands for a cluster.
-- **TopicReview.tla:** as DreamStart: one review per change, asked again until it is in, and a
-  review that writes nothing but drafts.
+- **TopicReview.tla** (built, stage 5): as DreamStart: one review per change, asked again until
+  it is in, and a session that writes nothing but drafts, a confirmation between its read and its
+  write refused.
 - **TopicBackfill.tla** (built, stage 2): answers asked per thread and path, a failed call
   keeping nothing, a label and a backfill at once never leaving a path asked without its answer.
 
@@ -202,7 +198,7 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 3. **Following confirms** (built). The confirmation write, the cron's retry of followed drafts.
 4. **Drafts from the cron** (built). Reconcile, the check, distributed writes, routing (one
    product's cluster proposed, not written: above), stale removal.
-5. **Reviews.** `topic_reviews`, the agent's session and its pin, started from the rows of
-   `topic_writes` (src/topicdrafts.js `cronWrites`: each file the cron wrote or removed, done).
+5. **Reviews** (built). `topic_reviews`, the agent's session and its pin, started from the rows
+   of `topic_writes` that wrote a draft, the stale answers of a changed question reset.
 6. **Splitting**, of topics and of the catalog.
 7. **The page**, and the map and trends on the tree.

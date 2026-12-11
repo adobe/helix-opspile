@@ -74,6 +74,7 @@ import { sweepMentionModel } from './mentionmodels.js';
 import { sweepFollowModel } from './followmodels.js';
 import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics, reconcileAfter } from './topicdrafts.js';
+import { runReviews } from './topicreviews.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -381,6 +382,10 @@ const handlers = {
     ctx.waitUntil(proposeTopics(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'topics', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'topics', error: e.message }))));
+    // The drafts the cron wrote, reviewed by their knowledge base's agent (src/topicreviews.js).
+    ctx.waitUntil(runReviews(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'reviews', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'reviews', error: e.message }))));
     // The draft topics somebody follows whose confirmation was not written (src/topicconfirm.js).
     ctx.waitUntil(confirmFollowedDrafts(env, { now: controller.scheduledTime || Date.now() })
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'confirm', ...r })))

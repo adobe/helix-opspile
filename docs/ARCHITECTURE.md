@@ -2481,9 +2481,55 @@ and an unchanged thread is never labeled twice):
   again, and the file deleted from that blob. A draft a person wrote, or changed, is theirs to
   dismiss; a dismissed one is kept, so that its cluster matches it and is proposed no more. Every
   file the cron writes or removes is a row of `topic_writes`, written before the file and done
-  after it (`cronWrites`): what stage 5 of docs/TOPIC-TAXONOMY.md starts the knowledge base
-  agent's review of. Each step is logged (`route: 'topics'`, `action: 'reconcile'`, `name`,
-  `check`, `draft`, `remove`), and each map's counts are kept in `topic_reconciles`.
+  after it (`cronWrites`): what the knowledge-base agent's review starts from (below). Each step
+  is logged (`route: 'topics'`, `action: 'reconcile'`, `name`, `check`, `draft`, `remove`,
+  `review`), and each map's counts are kept in `topic_reconciles`.
+  **The knowledge-base agent reviews what the cron wrote** (src/topicreviews.js,
+  src/agent/topicreview.js, migration 0155; docs/STATE-MACHINES.md, "Topic review"): each done
+  row of `topic_writes` that wrote a draft, of the last REVIEW_WITHIN_MS (14 days), starts one
+  review by the agent of the knowledge base the draft is in (`kb:<team>:`), in a session of its
+  own, as a dream does for a customer's: pi-durable-extras' `dreams`, under a name of its own
+  (`opspile.topic-review`), which records the session in the commit that makes it and submits the
+  prompt once. A row of `topic_reviews` (the repository, the path, the cron's commit, what it
+  did) is written before the agent is asked, in one statement with the check that the write has
+  none, so a change is reviewed once; a draft that is no draft of the inbox's by then (confirmed,
+  dismissed, changed by a person, removed) gets a row ended at once, `gone`, and no agent. At most
+  REVIEWS_PER_RUN (2) start per cron run, so a map's ten drafts take two hours; every run asks an
+  unsubmitted row again, a submitted one where it stands, and ends one open for MAX_REVIEW_MS
+  (two hours) as `timeout`. A removal starts no review: its draft is gone, nobody followed it and
+  no map found it for three maps, and what a review of it could say nobody would read beside it.
+  The agent reads the draft, the topics beside it and the catalog (git_ls, git_read, git_grep),
+  and the topic's threads: `topic_threads`, a tool of the review's session only, lists those
+  Clef put in the path (its rows of `thread_areas`: Clef's answers, by path), then those of the
+  cluster it was found in, none of an individual channel, and read_any_thread there reads only
+  the threads of its area (`reviewReads`). It may change the draft: its title, its description
+  (what Clef is asked), its place (a move: the old file deleted and the new one created in the
+  same write, listing the old path in `moved_from`), or a merge into a draft beside it (which
+  lists it in `moved_from`). Its session is pinned: before each call, pi-durable-extras' hook
+  refuses every tool but those that read and kb_write, and kb_write to anything but kb-team's
+  `areas/` (`reviewPin`); kb_write refuses a review that ended or made its commit already (one a
+  review), a path somebody follows (their follow confirms it), a path another team's tree has and
+  a title or description that names a customer of the topic's threads (`reviewRefusal`); and
+  kbwrite's `review` (src/agent/kbwrite.js `checkReview`, `reviewProblem`), the one agent write
+  under `areas/`, takes only topics (no area's file), each written a draft with no `confirmed`,
+  each file it changes or deletes read (`base`) and a draft of the inbox's in the clone it commits
+  from, at every attempt, so a confirmation that lands between the agent's read and its write is
+  refused rather than written over; it creates a file only where it deletes one (a move or a
+  merge). Its write keeps the drafts the inbox's (`generated: { by: inbox:topics }`): the cron's
+  removal of stale drafts goes on taking them for its own, a person's edit still makes one theirs,
+  and the commit names the agent (`Opspile-Topic-Review: <id>`, `Opspile-Agent`). Its writes are
+  no cron writes, so they start no review. The commit is recorded on the review row
+  (`agent_commit`, what it changed in `changed`, where the draft is now in `now_path`), and a
+  move takes the draft's centre and counts with it (`topic_centres`), so the reconcile matches it
+  and the removal finds it where it went. Clef's answers to a question the agent changed are
+  stale (a merge's too: the draft it went into has the other's answers): once the review ended
+  and D1 has compiled the new question, the path's rows of `thread_areas` and its key of
+  `labels.subtopics` on its parent's threads are deleted, in one batch with `reset_at`, and
+  stage 2's backfill asks them again, by path, under its daily cap. On the Topics page a draft
+  says what its review did, "The agent changed the question" (renamed it, moved it here, merged a
+  draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
+  "the agent is reviewing it", or "reviewed by the agent", with its closing sentences, which name
+  no customer, thread or person, in the title (`review` in `GET /api/topics`).
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.
@@ -4829,8 +4875,9 @@ on purpose: whoever sees a team's or a customer's page may ask its agent what th
 only the agent's changes depend on who asks (`write`). Someone signed in from `SIGNIN_DOMAINS` who
 is not Adobe's has no page and no conversation (`isInternal`, src/kbaccess.js).
 
-**What it has there**, and only there (the tools refuse in the agent's other sessions, a seed's or
-a dream's, and are not in their prompt):
+**What it has there**, and only there (the tools refuse in the agent's other sessions, a seed's, a
+dream's or a topic review's, and are not in their prompt; a review reads the threads of its
+topic's area, "Labels and facts"):
 - every thread of the inbox (`kbChatExtension` in src/agent/tools.js): `search_threads` searches
   every team's threads as the inbox's search does (src/search.js `find`: meaning, full text,
   titles, channels, customers and facts), with `customer` for one customer's and its partners'
@@ -4902,6 +4949,11 @@ they came from a dream, so a bad one is reverted from the history. Each dream is
 ended, its outcome and the agent's closing sentences. The knowledge-base agent's model use is tagged
 with its customer's arm, as the customer's threads' is, so the arms' cost per accepted draft
 includes the dreams.
+
+**Topic reviews.** A team's knowledge-base agent (`kb:<team>:`) reviews each draft topic the cron
+writes to its knowledge base, in a session of its own with the mechanics of a dream, pinned to
+the inbox's drafts under kb-team's `areas/`, the one place an agent writes under `areas/` (see
+"Labels and facts", "The knowledge-base agent reviews what the cron wrote").
 
 **Discarded drafts.** When a person discards a draft the agent saved (`DELETE /api/draft`, the
 inbox's **Discard**), the agent is told who did and what the draft said, as feedback: it looks
