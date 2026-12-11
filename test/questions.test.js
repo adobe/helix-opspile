@@ -392,6 +392,10 @@ describe('agent: ask_teammate, the bar for whom it asks', () => {
     assert.equal(yes.error, false, yes.text);
     assert.deepEqual(rows(), [{ email: BO.email }]);
     assert.deepEqual(e.notified.map((n) => n.team), ['admin', 'helix']);
+    // Clef is not asked about one that waits for them already, as it would be refused anyway.
+    const again = await agentTools(e)('ask_teammate', { ...RUNBOOK, email: BO.email });
+    assert.match(again.text, /^Nobody was asked: question [0-9a-f]{12} waits for Bo Busy already\.$/);
+    assert.equal(e.clef.length, 2);
   });
 
   it('asks someone who answers at the floor, as before, without asking Clef', async () => {

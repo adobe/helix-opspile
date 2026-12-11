@@ -217,6 +217,32 @@ export async function openQuestions(env, email, now = new Date()) {
   return { open: (r && r.n) || 0, team: (r && r.team) || null };
 }
 
+/** What createQuestion and `mayAsk` answer when a question waits for the person already. */
+const waitsAlready = (row, email, now) => ({
+  error: `question ${row.id} waits for ${row.name || email} already`, question: shape(row, now),
+});
+const FULL = { error: `${MAX_OPEN} of your questions wait for an answer already` };
+
+/**
+ * Whether thread `thread`'s agent may ask `email` now, as createQuestion would answer, reading
+ * only: null, or `{ error, question? }`. For a check that costs more to run first (the bar,
+ * src/agent/question.js); createQuestion checks again as it writes.
+ */
+export async function mayAsk(env, thread, email, now = new Date()) {
+  const at = now.toISOString();
+  const mail = String(email).toLowerCase();
+  const [waiting, open] = await Promise.all([
+    env.DB.prepare(`${SELECT} WHERE q.thread = ? AND q.email = ? AND q.status = 'open'
+      AND q.deadline > ?`).bind(thread, mail, at).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM questions WHERE thread = ? AND status = 'open'
+      AND deadline > ?`).bind(thread, at).first(),
+  ]);
+  if (waiting) {
+    return waitsAlready(waiting, mail, now);
+  }
+  return open && open.n >= MAX_OPEN ? { ...FULL } : null;
+}
+
 /**
  * Stores a question of thread `thread`'s agent for `person` (`{ email, name }`): `{ question }`,
  * or `{ error, question? }` (the one waiting for them already). An open one of theirs that expired
@@ -232,12 +258,12 @@ export async function createQuestion(env, id, {
   const waiting = await env.DB.prepare(`${SELECT} WHERE q.thread = ? AND q.email = ?
     AND q.status = 'open'`).bind(thread, email).first();
   if (waiting) {
-    return { error: `question ${waiting.id} waits for ${waiting.name || email} already`, question: shape(waiting, now) };
+    return waitsAlready(waiting, email, now);
   }
   const open = await env.DB.prepare(`SELECT COUNT(*) AS n FROM questions WHERE thread = ?
     AND status = 'open' AND deadline > ?`).bind(thread, at).first();
   if (open && open.n >= MAX_OPEN) {
-    return { error: `${MAX_OPEN} of your questions wait for an answer already` };
+    return { ...FULL };
   }
   await env.DB.prepare(`INSERT INTO questions (id, thread, team, title, email, name, purpose, why,
       items, sidebar, asked_at, deadline, asked_by, asked_by_name)

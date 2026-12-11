@@ -1083,7 +1083,9 @@ the reply or the runbook waits on, and not a status, whether they did what they 
 nor what the thread, a knowledge base or a tool could give. Its p is the need. Below the bar, or
 without an answer from Clef (it failed, timed out, or there is no `AI`), the question is refused
 before anything is written and nobody is told; the agent is told to leave it out, or to ask someone
-`list_experts` gives it who is more likely to answer, and never how likely anyone is to. Its
+`list_experts` gives it who is more likely to answer, and never how likely anyone is to. Clef is
+not asked about a question that would be refused anyway (one waits for them already, or two for
+the thread: `mayAsk`). Its
 `list_experts`, and only its, says of a colleague whose bar is 0.3 or more (`HINT_BAR`), from two
 questions of their own, that they answer few of the agents' questions, for it alone: the prompt
 tells it never to repeat that, and the expert finder's list on the page (`shape` in

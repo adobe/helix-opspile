@@ -15,7 +15,7 @@ import { CLEF, stateOf } from '../label.js';
 import { isStaffDomain } from '../lookup.js';
 import { announceRequest } from '../requestkeys.js';
 import {
-  cleanItems, createQuestion, MAX_WHY, missOdds,
+  cleanItems, createQuestion, mayAsk, MAX_WHY, missOdds,
 } from '../questions.js';
 import { modelProblem } from './model.js';
 import { sidebarAuthor } from './channelrequest.js';
@@ -273,6 +273,11 @@ export async function askTeammate(ctx, args = {}, now = new Date()) {
     });
   const bar = odds ? barOf(odds.odds) : BAR_MAX;
   if (bar > 0) {
+    // Clef is not asked about a question createQuestion would refuse anyway.
+    const taken = odds ? await mayAsk(env, entry.key, who.email, now) : null;
+    if (taken) {
+      return { error: `Nobody was asked: ${taken.error}.`, question: taken.question || null };
+    }
     const need = odds ? await askNeed(ctx, t, {
       name: called, purpose, why, items: cleaned.items,
     }) : null;
