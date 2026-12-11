@@ -29,11 +29,13 @@ import { memfs } from '../src/agent/memfs.js';
 import { opspileExtension } from '../src/agent/tools.js';
 import { BY } from '../src/topicdrafts.js';
 import {
-  dueReviews, MAX_REVIEW_MS, resetStaleAnswers, reviewedTopics, REVIEWS_PER_RUN, runReviews,
-  startReview, sweepReviews,
+  dueReviews, MAX_NOTE, MAX_REVIEW_MS, noteText, RESETS_PER_RUN, resetStaleAnswers, reviewedTopics,
+  reviewNote, REVIEWS_PER_RUN, runReviews, startReview, sweepReviews,
 } from '../src/topicreviews.js';
+import { RUN_MS } from '../src/topicconfirm.js';
 import {
-  REVIEW_STAMP, reviewChanges, reviewOf, reviewPin, reviewPrompt, reviewReads, reviewRefusal,
+  claimReviewWrite, releaseReviewWrite, REVIEW_STAMP, reviewChanges, reviewOf, reviewPin,
+  reviewPrompt, reviewReads, reviewRefusal,
   reviewsOf, topicReview, topicReviewExtension, topicReviewState, topicThreads,
 } from '../src/agent/topicreview.js';
 
@@ -172,6 +174,66 @@ describe('the cron starts the reviews', () => {
   });
 });
 
+describe('the closing note and the reset', () => {
+  /** D1 with topic cdn/loops: a thread of a customer, by a person, with a title. */
+  function topicDb() {
+    const DB = d1();
+    DB.sqlite.exec(`INSERT INTO orgs (slug, name, updated_at) VALUES ('acme', 'Acme Rockets', 'x');
+      INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, path, updated_at, title)
+        VALUES ('t1', 'slack', 'E1', 'C1', '1', 'acme', 'edge', 'channel', 'p', 'x', 'Checkout loops back to cart');
+      INSERT INTO messages (source, tenant, channel_id, thread, id, at, author) VALUES ('slack', 'E1', 'C1', 't1', '1', 'x', 'Dana Example');
+      INSERT INTO thread_areas (thread, area, p) VALUES ('t1', 'cdn/loops', 0.9)`);
+    return DB;
+  }
+  const row = { id: 1, path: 'cdn/loops', now_path: null };
+
+  it('keeps the note\'s text, short, and none that names a customer, a person or a thread', async () => {
+    const DB = topicDb();
+    assert.equal(noteText('**Asks** about [loops](https://x.example) between `hosts` now.\n\n- and hops'), 'Asks about loops between hosts now. and hops');
+    assert.equal(await reviewNote({ DB }, row, 'It asks about *loops between hosts* now.'), 'It asks about loops between hosts now.');
+    assert.equal(await reviewNote({ DB }, row, 'Mostly the Acme Rockets checkout.'), null);
+    assert.equal(await reviewNote({ DB }, row, 'As acme said.'), null);
+    assert.equal(await reviewNote({ DB }, row, 'Dana asked for it.'), null);
+    assert.equal(await reviewNote({ DB }, row, 'Like "checkout loops back to cart".'), null);
+    assert.equal(await reviewNote({ DB }, row, 'See https://example.com/t/1.'), null);
+    assert.equal(await reviewNote({ DB }, row, 'See slack:E1:C1:1 for it.'), null);
+    assert.equal(await reviewNote({ DB }, row, ''), null);
+    const long = await reviewNote({ DB }, row, 'word '.repeat(400));
+    assert.ok(long.length <= MAX_NOTE && long.endsWith('…'));
+  });
+
+  it('stores what the sweep let through, and nothing it withheld', async () => {
+    const DB = topicDb();
+    cronDraft(DB, 'cdn/loops');
+    const agents = fakeAgents({
+      topicReviewState: () => ({ state: 'settled', status: 'done', note: 'Acme Rockets loops, fixed.' }),
+    });
+    await runReviews(envOf(DB, agents), NOW);
+    await sweepReviews(envOf(DB, agents), NOW + 60000);
+    assert.deepEqual({ ...DB.sqlite.prepare('SELECT outcome, note FROM topic_reviews').get() }, { outcome: 'done', note: null });
+  });
+
+  it('resets the answers a few reviews a run, the runs taking turns, so none that never compiles starves the rest', async () => {
+    const DB = d1();
+    const n = RESETS_PER_RUN + 2;
+    for (let i = 1; i <= n; i += 1) {
+      DB.sqlite.prepare(`INSERT INTO topic_reviews (write_id, team, repo, path, action, started_at,
+          ended_at, outcome, stale) VALUES (?, 'edge', 'kb-team-edge', ?, 'draft', ?, ?, 'done', ?)`)
+        .run(i, `cdn/t${i}`, iso(NOW), iso(NOW), JSON.stringify([{ path: `cdn/t${i}`, what: 'new' }]));
+    }
+    // The last one alone compiled its new question; the rest a person changed since.
+    DB.sqlite.exec(`INSERT INTO areas (team, id, name, what, enabled, path, status, parent, depth)
+      VALUES ('edge', 'cdn/t${n}', 'T', 'new', 1, 'areas/cdn/t${n}.md', 'draft', 'cdn', 2)`);
+    let reset = 0;
+    for (let run = 0; run < 3; run += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      reset += await resetStaleAnswers({ DB }, NOW + run * RUN_MS);
+    }
+    assert.equal(reset, 1);
+    assert.ok(DB.sqlite.prepare(`SELECT reset_at FROM topic_reviews WHERE path = 'cdn/t${n}'`).get().reset_at);
+  });
+});
+
 describe('what a review changed', () => {
   const was = (name, what, moved = []) => ({ name, what, moved });
   it('tells a new question, a new title, a move and a merge, and the paths whose answers are stale', () => {
@@ -291,6 +353,7 @@ async function world(srv) {
   const e = { ...ENV, DB, ARTIFACTS: srv.artifacts };
   srv.commitElsewhere('kb-team-edge', 'areas/cdn.md', AREA);
   srv.commitElsewhere('kb-team-edge', 'areas/cdn/loops.md', topic('Loops', 'redirect loops'));
+  srv.commitElsewhere('kb-team-edge', 'areas/cdn/hops.md', topic('Hops', 'redirect hops'));
   await syncCatalogs(e);
   const { id } = DB.sqlite.prepare(`INSERT INTO topic_writes (team, path, action, map, at, commit_id, done_at)
     VALUES ('edge', 'cdn/loops', 'draft', 7, ?, 'c0ffee', ?) RETURNING id`).get(iso(NOW), iso(NOW));
@@ -339,6 +402,7 @@ describe('a review\'s session writes', { skip: !hasGit() && 'git is not installe
       });
       // One commit a review.
       assert.match(await kbWrite(e, review)([{ path: 'areas/cdn/loops.md', base: blob.hash, content: topic('Loops', 'x x x x x x') }]), /made its change already/);
+      assert.equal(await claimReviewWrite(e, review), null);
       // The answers are reset once it ended, not before.
       assert.equal(await resetStaleAnswers(e, NOW), 0);
       DB.sqlite.prepare("UPDATE topic_reviews SET ended_at = ?, outcome = 'done'").run(iso(NOW));
@@ -353,6 +417,37 @@ describe('a review\'s session writes', { skip: !hasGit() && 'git is not installe
       assert.deepEqual(page.get('edge\u0000cdn/loops'), {
         state: 'done', changed: ['question'], commit: row.agent_commit, at: iso(NOW), note: null,
       });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('makes one commit of two kb_write calls at once, and lets one that landed nothing go', async () => {
+    const srv = await gitServer();
+    try {
+      const { e, DB, review } = await world(srv);
+      const { readText } = await import('../src/agent/repos.js');
+      const hash = async (path) => (await readText(e, 'kb-team-edge', path, { full: true })).hash;
+      const write = kbWrite(e, review);
+      const before = srv.head('kb-team-edge');
+      // A write that landed nothing (a stale base): the claim goes, and the next may write.
+      assert.match(await write([{ path: 'areas/cdn/hops.md', base: 'f'.repeat(40), content: topic('Hops', 'hops between hosts') }]), /changed since you read it/);
+      assert.equal(DB.sqlite.prepare('SELECT writing FROM topic_reviews').get().writing, null);
+      const [a, b] = await Promise.all([
+        write([{ path: 'areas/cdn/loops.md', base: await hash('areas/cdn/loops.md'), content: topic('Loops', 'loops between hosts') }]),
+        write([{ path: 'areas/cdn/hops.md', base: await hash('areas/cdn/hops.md'), content: topic('Hops', 'hops between hosts') }]),
+      ]);
+      const said = [a, b].sort();
+      assert.match(said[1], /^committed /);
+      assert.match(said[0], /writing its change already, or has made it/);
+      const log = await (await e.ARTIFACTS.get('kb-team-edge')).log({ limit: 5 });
+      assert.equal(log.findIndex((c) => c.hash === before), 1);
+      assert.equal(DB.sqlite.prepare('SELECT agent_commit FROM topic_reviews').get().agent_commit, srv.head('kb-team-edge'));
+      // A claim held (a write under way, or one that died after its push): no other write.
+      DB.sqlite.exec("UPDATE topic_reviews SET agent_commit = NULL, writing = 'x'");
+      assert.equal(await claimReviewWrite(e, review), null);
+      await releaseReviewWrite(e, review, 'y');
+      assert.equal(DB.sqlite.prepare('SELECT writing FROM topic_reviews').get().writing, 'x');
     } finally {
       await srv.close();
     }

@@ -10,7 +10,9 @@
 -- took it, `ended_at` and `outcome` (done, unanswered, timeout) once it settled or MAX_REVIEW_MS
 -- passed, and `note` its closing sentences (no customer, thread or person in them).
 --
--- `agent_commit` is the agent's own commit, if it changed anything (one a review at most);
+-- `writing` is the claim of the review's one write, taken in one statement before it and kept
+-- once it may have landed; `agent_commit` the agent's own commit, if it changed anything (one a
+-- review at most);
 -- `changed` what it changed, a JSON list of title, question, moved and merged; `now_path` where
 -- the draft is after it (a move, or the draft it was merged into); `stale` the paths whose
 -- question changed, `[{ path, what }]`, whose answers are reset (`reset_at`) once D1 has
@@ -29,6 +31,7 @@ CREATE TABLE topic_reviews (
   outcome TEXT,
   note TEXT,
   error TEXT,
+  writing TEXT,
   agent_commit TEXT,
   changed TEXT,
   now_path TEXT,

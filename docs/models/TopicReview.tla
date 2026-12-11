@@ -27,21 +27,33 @@
                 the write starts again from a fresh clone (Clone)
    Confirm      a follow's confirmation of D (stage 3, conditional itself: TopicConfirm.tla), at
                 any time, once.
+   The session's kb_write calls, two at once (the model may call it twice in one turn), each:
+     WClaim     with OneClaim, `claimReviewWrite`: the row's `writing` set in one statement, only
+                while it has no commit and no other claim; else refused. Without it, as
+                `reviewRefusal` alone: no commit recorded yet (read), then on
+     WWrite     the commit lands, or nothing does (a 409, a refusal: fails, at most MaxFail)
+     WRecord    `recordReviewWrite`: the commit on the row, where it has none. A call that dies
+                after its commit landed records nothing and keeps its claim (no step)
+     WRelease   nothing landed: the claim goes (`releaseReviewWrite`)
+   The files each commit writes are the Read, Clone and Push above.
 
    Timing: none assumed. Left out: the timeout (MAX_REVIEW_MS ends a row whatever it is), a
-   removal's write (it starts no review), the review's commit on its row (one a review,
-   `reviewRefusal`), and the reset of the stale answers after it ended.
+   removal's write (it starts no review), and the reset of the stale answers after it ended.
 
    Promises: one review per write (OneReview); once every run is done and one began after the
-   last failure, the review is taken (AllIn); and the session writes nothing but drafts: no commit
-   of it lands on a file that is not a draft just before it (DraftsOnly).
+   last failure, the review is taken (AllIn); the session writes nothing but drafts: no commit
+   of it lands on a file that is not a draft just before it (DraftsOnly); and a review is one
+   commit (OneCommit).
 
    Code (compared with this model; `npm run models -- --stamp TopicReview` after comparing):
      src/topicreviews.js runReviews de8f7cc1
      src/topicreviews.js startReview 3ce241a7
      src/topicreviews.js submit d9d2b824
-     src/topicreviews.js sweepReviews 9556f7a1
+     src/topicreviews.js sweepReviews dd6db98d
      src/agent/topicreview.js topicReview ade4f757
+     src/agent/topicreview.js claimReviewWrite 6b235cc9
+     src/agent/topicreview.js releaseReviewWrite b1559b34
+     src/agent/topicreview.js recordReviewWrite 639b14f5
      src/agent/kbwrite.js reviewProblem a10240ad
      src/agent/kbwrite.js writeKnowledge a3f05a3e
 *)
@@ -52,6 +64,7 @@ CONSTANTS Runs,       \* cron runs at once
           MaxFail,    \* failures in all: an ask not answered, a run that dies
           Guard,      \* the row inserted with the check that there is none, in one statement
           Again,      \* the sweep asks an unsubmitted row again
+          OneClaim,   \* a kb_write claims the review's one write before it, conditionally
           Where       \* "clone": base and draft checked in kbwrite's clone; "read": the draft
                       \* checked on the agent's read, written unconditionally; "none": base only
 
@@ -59,11 +72,14 @@ Files == {"D", "S"}
 MaxRows == 2
 MaxVer == 4
 RowIds == 1..MaxRows
+Writes == {"k1", "k2"}
 
 VARIABLES rows, submitted, pc, todo, seen, mine, rounds, fails, owed,
-          status, ver, apc, rf, rv, rs, cv, bad, confirms
+          status, ver, apc, rf, rv, rs, cv, bad, confirms,
+          wpc, claimed, recorded, commits
 vars == <<rows, submitted, pc, todo, seen, mine, rounds, fails, owed,
-          status, ver, apc, rf, rv, rs, cv, bad, confirms>>
+          status, ver, apc, rf, rv, rs, cv, bad, confirms,
+          wpc, claimed, recorded, commits>>
 
 Init == /\ rows = 0 /\ submitted = [r \in RowIds |-> FALSE]
         /\ pc = [p \in Runs |-> "idle"] /\ todo = [p \in Runs |-> {}]
@@ -73,8 +89,9 @@ Init == /\ rows = 0 /\ submitted = [r \in RowIds |-> FALSE]
         /\ ver = [f \in Files |-> 1]
         /\ apc = "idle" /\ rf = "D" /\ rv = 0 /\ rs = "draft" /\ cv = 0
         /\ bad = FALSE /\ confirms = 0
+        /\ wpc = [k \in Writes |-> "idle"] /\ claimed = FALSE /\ recorded = FALSE /\ commits = 0
 
-Agent == <<status, ver, apc, rf, rv, rs, cv, bad, confirms>>
+Agent == <<status, ver, apc, rf, rv, rs, cv, bad, confirms, wpc, claimed, recorded, commits>>
 Busy == {"sweep", "check", "insert", "submit"}
 
 \* A cron run starts: the sweep first, its list the open rows not taken.
@@ -125,13 +142,41 @@ Die(p) == /\ pc[p] \in Busy /\ fails < MaxFail
           /\ UNCHANGED <<rows, submitted, todo, seen, mine, rounds, Agent>>
 
 Cron == <<rows, submitted, pc, todo, seen, mine, rounds, fails, owed>>
+Calls == <<wpc, claimed, recorded, commits>>
+Files0 == <<status, ver, apc, rf, rv, rs, cv, bad, confirms>>
+
+\* A kb_write of the session: with OneClaim the conditional claim, else the read of the record.
+WClaim(k) == /\ wpc[k] = "idle" /\ \E r \in 1..rows : submitted[r]
+             /\ IF OneClaim
+                  THEN IF ~claimed /\ ~recorded
+                         THEN claimed' = TRUE /\ wpc' = [wpc EXCEPT ![k] = "write"]
+                         ELSE wpc' = [wpc EXCEPT ![k] = "refused"] /\ UNCHANGED claimed
+                  ELSE /\ wpc' = [wpc EXCEPT ![k] = IF recorded THEN "refused" ELSE "write"]
+                       /\ UNCHANGED claimed
+             /\ UNCHANGED <<Cron, Files0, recorded, commits>>
+
+\* The write: its commit lands, or nothing does.
+WWrite(k) == /\ wpc[k] = "write"
+             /\ \/ commits' = commits + 1 /\ wpc' = [wpc EXCEPT ![k] = "record"]
+                   /\ UNCHANGED <<fails, owed>>
+                \/ fails < MaxFail /\ fails' = fails + 1 /\ wpc' = [wpc EXCEPT ![k] = "release"]
+                   /\ UNCHANGED <<commits, owed>>
+             /\ UNCHANGED <<rows, submitted, pc, todo, seen, mine, rounds, Files0, claimed,
+                            recorded>>
+
+WRecord(k) == /\ wpc[k] = "record" /\ recorded' = TRUE /\ wpc' = [wpc EXCEPT ![k] = "done"]
+              /\ UNCHANGED <<Cron, Files0, claimed, commits>>
+
+WRelease(k) == /\ wpc[k] = "release" /\ wpc' = [wpc EXCEPT ![k] = "done"]
+               /\ claimed' = (claimed /\ ~OneClaim)
+               /\ UNCHANGED <<Cron, Files0, recorded, commits>>
 
 \* The session reads a file (git_read): its blob and status.
 Read == /\ apc = "idle" /\ \E r \in 1..rows : submitted[r]
         /\ \E f \in Files : /\ rf' = f /\ rv' = ver[f] /\ rs' = status[f]
                             /\ apc' = IF Where = "read" /\ status[f] # "draft" THEN "refused"
                                       ELSE "clone"
-        /\ UNCHANGED <<Cron, status, ver, cv, bad, confirms>>
+        /\ UNCHANGED <<Cron, status, ver, cv, bad, confirms, Calls>>
 
 \* kbwrite's fresh clone, and what it checks there.
 Clone == /\ apc = "clone"
@@ -140,7 +185,7 @@ Clone == /\ apc = "clone"
                                              THEN "push" ELSE "refused"
                      [] Where = "none" -> IF rv = ver[rf] THEN "push" ELSE "refused"
                      [] OTHER -> "push"
-         /\ UNCHANGED <<Cron, status, ver, rf, rv, rs, bad, confirms>>
+         /\ UNCHANGED <<Cron, status, ver, rf, rv, rs, bad, confirms, Calls>>
 
 \* The push: lands while the remote is the clone's, else rejected and done again from a clone.
 Push == /\ apc = "push" /\ ver[rf] < MaxVer
@@ -150,17 +195,18 @@ Push == /\ apc = "push" /\ ver[rf] < MaxVer
                   /\ status' = [status EXCEPT ![rf] = "draft"]
                   /\ apc' = "done"
              ELSE /\ apc' = "clone" /\ UNCHANGED <<bad, ver, status>>
-        /\ UNCHANGED <<Cron, rf, rv, rs, cv, confirms>>
+        /\ UNCHANGED <<Cron, rf, rv, rs, cv, confirms, Calls>>
 
 \* A follow's confirmation of the draft, conditional itself.
 Confirm == /\ confirms < 1 /\ status["D"] = "draft" /\ ver["D"] < MaxVer
            /\ status' = [status EXCEPT !["D"] = "confirmed"] /\ ver' = [ver EXCEPT !["D"] = @ + 1]
            /\ confirms' = confirms + 1
-           /\ UNCHANGED <<Cron, apc, rf, rv, rs, cv, bad>>
+           /\ UNCHANGED <<Cron, apc, rf, rv, rs, cv, bad, Calls>>
 
 Next == \/ \E p \in Runs : Begin(p) \/ SweepAsk(p) \/ SweepDone(p) \/ Start(p) \/ Insert(p)
                             \/ Submit(p) \/ Die(p)
         \/ Read \/ Clone \/ Push \/ Confirm
+        \/ \E k \in Writes : WClaim(k) \/ WWrite(k) \/ WRecord(k) \/ WRelease(k)
 
 Spec == Init /\ [][Next]_vars
 
@@ -175,4 +221,6 @@ Quiet == \A p \in Runs : pc[p] \in {"idle", "done"}
 AllIn == (Quiet /\ ~owed /\ rounds > 0) => rows >= 1 /\ \A r \in 1..rows : submitted[r]
 \* The session writes nothing but drafts: never over a confirmed file.
 DraftsOnly == ~bad
+\* A review is one commit.
+OneCommit == commits <= 1
 ====

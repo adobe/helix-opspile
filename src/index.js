@@ -384,7 +384,7 @@ const handlers = {
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'topics', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'topics', error: e.message }))));
     // The drafts the cron wrote, reviewed by their knowledge base's agent (src/topicreviews.js).
-    ctx.waitUntil(runReviews(env)
+    ctx.waitUntil(runReviews(env, controller.scheduledTime || Date.now())
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'reviews', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'reviews', error: e.message }))));
     // The draft topics somebody follows whose confirmation was not written (src/topicconfirm.js).
