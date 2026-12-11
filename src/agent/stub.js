@@ -621,14 +621,17 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
 }
 
 /**
- * POST /api/agent/release `{ thread, message }`: a person lets the thread's agent read message
- * `message`, which its check withheld as a possible prompt injection (src/agent/withheld.js).
- * Only who may work the thread: it is a decision to trust a message, as a tool grant is. The
- * agent keeps the verdict as passed, with who let it; `agent_withheld` says who and when, for
- * the inbox; and the agent is told in the sidebar, as the person's sidebar message
- * (`releaseText`, which never quotes the message: a sidebar message is trusted), and answers it
- * there. Answers with `released` (`{ by, at }`) and the sidebar message. Who only sees the
- * thread (`seeing`) is told whose it is, with a 403.
+ * POST /api/agent/release `{ thread, message, edited }`: a person lets the thread's agent read
+ * message `message` as they were shown it (`edited`, its edit's time, or none as posted), which
+ * its check withheld as a possible prompt injection (src/agent/withheld.js). Only who may work
+ * the thread: it is a decision to trust a message, as a tool grant is. The release is of that
+ * version only: the agent's verdict and the `agent_withheld` row must be of it, and an edit after
+ * it is checked again. The agent keeps the verdict as passed, with who let it; `agent_withheld`
+ * says who and when, for the inbox; and the agent is told in the sidebar, as the person's
+ * sidebar message (`releaseText`, which never quotes the message: a sidebar message is trusted),
+ * and answers it there. Answers with `released` (`{ by, at }`) and the sidebar message; a
+ * message edited since the person saw it, with a 409. Who only sees the thread (`seeing`) is
+ * told whose it is, with a 403.
  */
 export async function releaseMessage(env, me, body, inTeam, { seeing = null } = {}) {
   if (me.readonly) {
@@ -647,6 +650,7 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
     return json({ error: 'this thread has no agent' }, 409);
   }
   const id = String((body && body.message) || '');
+  const edited = (body && body.edited) || null;
   // Of the entry's threads only: the agent keeps verdicts of other threads it read too.
   const row = id && await env.DB.prepare(`SELECT * FROM agent_withheld WHERE message = ?
       AND thread IN (SELECT thread FROM threads WHERE thread = ? OR logical_thread = ?)`)
@@ -654,22 +658,34 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
   if (!row) {
     return json({ error: 'the agent does not withhold this message' }, 404);
   }
+  const changed = () => json({ error: 'the message was edited since: the agent checks it again' }, 409);
+  if ((row.edited || null) !== edited) {
+    return changed();
+  }
   const by = me.name || me.email || 'staff';
   const agent = await agentStub(env, t.entry.key);
-  const done = await agent.release({ id, by }).catch((e) => ({ error: e.message }));
+  const done = await agent.release({ id, by, edited }).catch((e) => ({ error: e.message }));
+  if (done.error === 'edited since') {
+    return changed();
+  }
   if (done.error) {
     return json({ error: done.error }, done.error === 'not withheld' ? 409 : 503);
   }
   const claimed = await env.DB.prepare(`UPDATE agent_withheld
       SET released_by = ?, released_by_name = ?, released_at = ?
-    WHERE thread = ? AND message = ? AND released_at IS NULL`)
-    .bind(me.id || null, by, done.released.at, row.thread, id).run();
+    WHERE thread = ? AND message = ? AND released_at IS NULL AND edited IS ?`)
+    .bind(me.id || null, by, done.released.at, row.thread, id, edited).run();
   const released = { by: done.released.by, at: done.released.at };
   if (!claimed.meta || !claimed.meta.changes) {
-    // Someone let it already: the agent was told then.
-    const now = await env.DB.prepare('SELECT released_by_name, released_at FROM agent_withheld WHERE thread = ? AND message = ?')
+    // Someone let it already: the agent was told then. Or the row is of a later version now,
+    // or gone (an edit the agent checked since): this release is of a version the message no
+    // longer has.
+    const now = await env.DB.prepare('SELECT released_by_name, released_at, edited FROM agent_withheld WHERE thread = ? AND message = ?')
       .bind(row.thread, id).first();
-    const then = now && now.released_at && { by: now.released_by_name, at: now.released_at };
+    if (!now || (now.edited || null) !== edited) {
+      return changed();
+    }
+    const then = now.released_at && { by: now.released_by_name, at: now.released_at };
     return json({ released: then || released });
   }
   console.log(JSON.stringify({

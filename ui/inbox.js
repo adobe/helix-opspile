@@ -5769,7 +5769,8 @@ async function releaseWithheld(id) {
   if (!yes) return;
   releasing.add(id);
   repaint(key);
-  const res = await request('POST', '/api/agent/release', { thread: key, message: m.id }).catch((e) => ({ ok: false, data: { error: e.message } }));
+  // The version you were shown: a release is of that text only (an edit is checked again).
+  const res = await request('POST', '/api/agent/release', { thread: key, message: m.id, edited: m.editedAt || null }).catch((e) => ({ ok: false, data: { error: e.message } }));
   releasing.delete(id);
   const data = state.cache.get(key)?.data;
   const released = res.ok && res.data?.released;

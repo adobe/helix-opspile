@@ -44,21 +44,27 @@ export const IDLE_PROMPT = 'Nothing has been posted in the thread for a day. Loo
 
 /**
  * The version of a message a verdict is of: its latest edit's time, or null as it was posted. A
- * verdict kept without `edited` is of the message as posted.
+ * verdict kept without `edited` is of the message as posted. Versions are ISO times, so a later
+ * edit's sorts after an earlier one's, and the message as posted ('') before them all.
  */
 const versionOf = (m) => m.editedAt || null;
 
+/** Whether verdict `v` is of a later version than message `m` as a read has it. */
+const laterThan = (v, m) => Boolean(v) && (v.edited || '') > (versionOf(m) || '');
+
 /**
- * Whether verdict `v` stands for message `m` as it is now: one of this version, or one a person
- * let the agent read (`released`), which stands for the message's later edits too.
+ * Whether verdict `v` stands for message `m` as it is now: it is of this version. One a person
+ * let the agent read (`released`) is too, of the version they were shown: what they found safe
+ * was that text, so an edit after it is checked again, and withheld only if that check flags it.
  */
 const standsFor = (v, m) => Boolean(v) && v.p !== null && v.p !== undefined
-  && (Boolean(v.released) || (v.edited || null) === versionOf(m));
+  && (v.edited || null) === versionOf(m);
 
 /**
  * Clef verdicts for the untrusted ones among `messages`, by message id. A verdict is kept, so a
- * version of a message is checked once: an edit is checked again. A check that failed is not a
- * verdict: the message is withheld for now, and asked about again the next time it is read.
+ * version of a message is checked once: an edit is checked again, a released message's too. A
+ * check that failed is not a verdict: the message is withheld for now, and asked about again the
+ * next time it is read.
  */
 export async function verdictsOf(agent, messages) {
   const out = new Map();
@@ -74,12 +80,13 @@ export async function verdictsOf(agent, messages) {
         // eslint-disable-next-line no-await-in-loop
         v = await screen(agent.env, m);
         // Another read checked this version meanwhile, and someone may have let the agent read
-        // it since (src/agent/withheld.js `release`): theirs stands.
+        // it since (src/agent/withheld.js `release`): theirs stands. One that read a later
+        // version kept its verdict: that one stays, and this read's is of the text it has.
         // eslint-disable-next-line no-await-in-loop
         const since = await agent.ctx.storage.get(`verdict:${m.id}`);
         if (standsFor(since, m)) {
           v = since;
-        } else if (v.p !== null) {
+        } else if (v.p !== null && !laterThan(since, m)) {
           v = versionOf(m) ? { ...v, edited: versionOf(m) } : v;
           // eslint-disable-next-line no-await-in-loop
           await agent.ctx.storage.put(`verdict:${m.id}`, v);
@@ -91,7 +98,8 @@ export async function verdictsOf(agent, messages) {
       out.set(m.id, v);
     }
   }
-  await keepWithheld(agent, checks, out);
+  // As stored now, not as this read has them: another read may have kept a later version's.
+  await keepWithheld(agent, checks);
   return out;
 }
 
