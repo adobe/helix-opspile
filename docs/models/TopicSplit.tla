@@ -21,20 +21,23 @@
                 `no` (dismissed), `waiting` (open), `later` (busy as read) or `new`; with FixBatch
                 open and dismissed are decided in the batch, else as read.
      Writers    two cron runs. WStart: the newest map as read (proposeTopics). WClaim: its
-                candidate `new`, or `writing` whose claimer died, and no other write holds a claim.
+                candidate `new` or `checked`, or `writing` whose claimer died, and no other write
+                holds a claim.
                 WRematch: a file of its path in D1 is a match, or, with a record open, a write
                 that died after its push (`written late`, that record done). WRecord: a record of
                 its own (topic_writes, `split` T). WWrite: the file, where there is none; a 409 or
-                a failure deletes its own record and leaves it `new`. WDone: its record done, the
-                candidate written. Die: at any step, what it did kept.
-     Checked(m) Clef's check of the part (checkCandidates, named and checked abstracted into
-                `new`) says no, or failed CHECK_TRIES times: `no`, for its map, never written. A
-                check that failed fewer times leaves it `named`, which is still `new` here.
+                a failure deletes its own record and leaves it `checked`. WDone: its record done,
+                the candidate written. Die: at any step, what it did kept.
+     Checked(m) Clef's check of the part (checkCandidates), before any write of it: it says no, or
+                failed CHECK_TRIES times, and the part is `no`, for its map, never written. `new`
+                stands for new, named (a check that failed fewer times leaves it so) and checked
+                before a claim: a claim takes a part that passed, and a part that passed is
+                checked no more.
      Person     confirms (a follow) or dismisses a draft part, in its file.
      Compile    CRead, CStore, MaxCompile times; an older read may land last.
      Expire(m)  the record is OPEN_MS old: by then what its write pushed is compiled.
-   OPEN_SPLIT: a candidate of another map `new` or `writing` (FixPending), or a record fresh or
-   whose path is a draft in D1 (FixOpen). DISMISSED_SPLIT (FixDismissed): a recorded part
+   OPEN_SPLIT: a candidate of another map `new`, `checked` or `writing` (FixPending), or a record
+   fresh or whose path is a draft in D1 (FixOpen). DISMISSED_SPLIT (FixDismissed): a recorded part
    dismissed in D1, and none confirmed.
 
    Timing: a claim and its record are statements a run sends back to back (writeDraft's re-match
@@ -45,6 +48,14 @@
    Promises: at most one split's parts are drafts at once (OneSplit), and no part is written once
    a person dismissed one and confirmed none (NoResplit).
 
+   Bounds. A step's locals go back to their start once nothing reads them (a writer's map and
+   record when it is idle, the split's read after its batch, the compile's read after its store),
+   and which run and which record slot is which does not matter (SYMMETRY Perms; safety only), so
+   that dead and swapped values do not multiply the states. TopicSplit.cfg: two maps, two
+   compiles, one write failing or a run dying (43 k states); TopicSplitThree.cfg: three maps, one
+   compile, nothing failing (62 k). Three maps with two compiles and one failure hold too, by hand
+   (800 k states, ten seconds with one worker, four with `-workers auto`).
+
    Code (compared with this model; `npm run models -- --stamp TopicSplit` after comparing again):
      src/topicsplit.js splitMap e91afbfc
      src/topicsplit.js OPEN_SPLIT f9634690
@@ -54,7 +65,7 @@
      src/topicdrafts.js checkCandidates 24734170
      src/topicdrafts.js reconcileMap 895e0325
 *)
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS MaxMaps,      \* maps built, each splitting T
           MaxCompile,   \* compiles
@@ -63,14 +74,18 @@ CONSTANTS MaxMaps,      \* maps built, each splitting T
           FixPending,   \* ... and so does another map's part that may still be written
           FixBatch,     \* open and dismissed decided in the batch, not from the read before it
           FixDismissed, \* a dismissed split is proposed no more
-          Timing        \* no reconcile between a claim and its record
+          Timing,       \* no reconcile between a claim and its record
+          W,            \* the cron runs that write (model values: which is which does not matter)
+          R             \* a path's records, two at most (model values, as W)
 
 M == 1..MaxMaps
-W == {"w1", "w2"}
-Pending == {"new", "writing"}
+Pending == {"new", "checked", "writing"}
 Files == {"none", "draft", "confirmed", "dismissed"}
 
-R == 1..2
+\* Which run and which record slot is which: any (SYMMETRY Perms in the configurations; safety
+\* only).
+Perms == Permutations(W) \cup Permutations(R)
+None == "none"
 
 VARIABLES newest, cand, spc, sread, file, d1, csnap, cpc, compiles, rec, fresh, wpc, wmap, wrec,
           fails, resplit
@@ -85,12 +100,13 @@ Init == /\ newest = 0 /\ cand = [m \in M |-> "none"]
         /\ file = [m \in M |-> "none"] /\ d1 = [m \in M |-> "none"]
         /\ csnap = [m \in M |-> "none"] /\ cpc = "idle" /\ compiles = 0
         /\ rec = [m \in M |-> [r \in R |-> "none"]] /\ fresh = [m \in M |-> [r \in R |-> FALSE]]
-        /\ wpc = [w \in W |-> "idle"] /\ wmap = [w \in W |-> 0] /\ wrec = [w \in W |-> 1]
+        /\ wpc = [w \in W |-> "idle"] /\ wmap = [w \in W |-> 0] /\ wrec = [w \in W |-> None]
         /\ fails = 0 /\ resplit = FALSE
 
 \* OPEN_SPLIT, as map m's statements see D1.
 Open(m) == \/ FixPending /\ \E j \in M \ {m} : cand[j] \in Pending
-           \/ FixOpen /\ \E j \in M, r \in R : rec[j][r] # "none" /\ (fresh[j][r] \/ d1[j] = "draft")
+           \/ FixOpen /\ \E j \in M, r \in R : rec[j][r] # "none"
+                                          /\ (fresh[j][r] \/ d1[j] = "draft")
 
 \* A part of T's split is recorded (topic_writes, `split` T).
 Recorded(j) == \E r \in R : rec[j][r] # "none"
@@ -124,8 +140,8 @@ SStore(m) == /\ spc[m] = "store"
                     ELSE IF (IF FixBatch THEN Open(m) ELSE FALSE) THEN "waiting"
                     ELSE IF sread[m] THEN "later"
                     ELSE "new"]
-             /\ spc' = [spc EXCEPT ![m] = "done"]
-             /\ UNCHANGED <<newest, sread, file, d1, comp, rec, fresh, writers, fails, resplit>>
+             /\ spc' = [spc EXCEPT ![m] = "done"] /\ sread' = [sread EXCEPT ![m] = FALSE]
+             /\ UNCHANGED <<newest, file, d1, comp, rec, fresh, writers, fails, resplit>>
 
 \* ---- the writers ------------------------------------------------------------------------------
 
@@ -135,22 +151,26 @@ WStart(w) == /\ wpc[w] = "idle" /\ newest >= 1
 
 WClaim(w) == /\ wpc[w] = "picked"
              /\ LET m == wmap[w] IN
-                  /\ \/ cand[m] = "new"
+                  /\ \/ cand[m] \in {"new", "checked"}
                      \/ cand[m] = "writing" /\ ~\E x \in W : Holding(x) /\ wmap[x] = m
                   /\ ~\E x \in W \ {w} : Holding(x)
                   /\ cand' = [cand EXCEPT ![m] = "writing"]
              /\ wpc' = [wpc EXCEPT ![w] = "rematch"]
              /\ UNCHANGED <<newest, split, file, d1, comp, rec, fresh, wmap, wrec, fails, resplit>>
 
+\* The writer done, its locals back to their start: they are read no more.
+Idle(w) == /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ wmap' = [wmap EXCEPT ![w] = 0]
+           /\ wrec' = [wrec EXCEPT ![w] = None]
+
 \* No candidate to claim, or the run ends.
 WEnd(w) == /\ wpc[w] = "picked"
-           /\ wpc' = [wpc EXCEPT ![w] = "idle"]
-           /\ UNCHANGED <<newest, cand, split, file, d1, comp, rec, fresh, wmap, wrec, fails, resplit>>
+           /\ Idle(w)
+           /\ UNCHANGED <<newest, cand, split, file, d1, comp, rec, fresh, fails, resplit>>
 
 \* The run dies at any step, what it did kept: its claim goes stale.
 Die(w) == /\ wpc[w] \in {"rematch", "record", "write", "done"} /\ fails < MaxFail
-          /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ fails' = fails + 1
-          /\ UNCHANGED <<newest, cand, split, file, d1, comp, rec, fresh, wmap, wrec, resplit>>
+          /\ Idle(w) /\ fails' = fails + 1
+          /\ UNCHANGED <<newest, cand, split, file, d1, comp, rec, fresh, resplit>>
 
 \* What a writer's end does to its candidate, while it is still the one it claimed.
 Leave(m, to) == cand' = [cand EXCEPT ![m] = IF cand[m] = "writing" THEN to ELSE cand[m]]
@@ -160,12 +180,13 @@ WRematch(w) == /\ wpc[w] = "rematch"
                     IF d1[m] # "none" /\ \E r \in R : rec[m][r] = "open"
                       THEN /\ \E r \in R : rec[m][r] = "open"
                                 /\ rec' = [rec EXCEPT ![m][r] = "done"]
-                           /\ Leave(m, "written") /\ wpc' = [wpc EXCEPT ![w] = "idle"]
+                           /\ Leave(m, "written") /\ Idle(w)
                     ELSE IF d1[m] # "none"
-                      THEN /\ Leave(m, "matched") /\ wpc' = [wpc EXCEPT ![w] = "idle"]
+                      THEN /\ Leave(m, "matched") /\ Idle(w)
                            /\ UNCHANGED rec
-                    ELSE /\ UNCHANGED <<cand, rec>> /\ wpc' = [wpc EXCEPT ![w] = "record"]
-               /\ UNCHANGED <<newest, split, file, d1, comp, fresh, wmap, wrec, fails, resplit>>
+                    ELSE /\ UNCHANGED <<cand, rec, wmap, wrec>>
+                         /\ wpc' = [wpc EXCEPT ![w] = "record"]
+               /\ UNCHANGED <<newest, split, file, d1, comp, fresh, fails, resplit>>
 
 WRecord(w) == /\ wpc[w] = "record"
               /\ \E r \in R :
@@ -190,22 +211,22 @@ WWrite(w) == /\ wpc[w] = "write"
                     THEN /\ file' = [file EXCEPT ![m] = "draft"]
                          /\ resplit' = (resplit \/ DismissedNow)
                          /\ wpc' = [wpc EXCEPT ![w] = "done"]
-                         /\ UNCHANGED <<cand, rec, fresh>>
+                         /\ UNCHANGED <<cand, rec, fresh, wmap, wrec>>
                     ELSE /\ Unrecord(w)
-                         /\ Leave(m, "new") /\ wpc' = [wpc EXCEPT ![w] = "idle"]
+                         /\ Leave(m, "checked") /\ Idle(w)
                          /\ UNCHANGED <<file, resplit>>
-             /\ UNCHANGED <<newest, split, d1, comp, wmap, wrec, fails>>
+             /\ UNCHANGED <<newest, split, d1, comp, fails>>
 
 WFail(w) == /\ wpc[w] = "write" /\ fails < MaxFail
-            /\ Unrecord(w) /\ Leave(wmap[w], "new")
-            /\ fails' = fails + 1 /\ wpc' = [wpc EXCEPT ![w] = "idle"]
-            /\ UNCHANGED <<newest, split, file, d1, comp, wmap, wrec, resplit>>
+            /\ Unrecord(w) /\ Leave(wmap[w], "checked")
+            /\ fails' = fails + 1 /\ Idle(w)
+            /\ UNCHANGED <<newest, split, file, d1, comp, resplit>>
 
 WDone(w) == /\ wpc[w] = "done"
             /\ rec' = [rec EXCEPT ![wmap[w]][wrec[w]] = "done"]
             /\ Leave(wmap[w], "written")
-            /\ wpc' = [wpc EXCEPT ![w] = "idle"]
-            /\ UNCHANGED <<newest, split, file, d1, comp, fresh, wmap, wrec, fails, resplit>>
+            /\ Idle(w)
+            /\ UNCHANGED <<newest, split, file, d1, comp, fresh, fails, resplit>>
 
 Checked(m) == /\ cand[m] = "new"
               /\ cand' = [cand EXCEPT ![m] = "no"]
@@ -226,9 +247,8 @@ CRead == /\ cpc = "idle" /\ compiles < MaxCompile
          /\ UNCHANGED <<newest, cand, split, file, d1, rec, fresh, writers, fails, resplit>>
 
 CStore == /\ cpc = "store"
-          /\ d1' = csnap /\ cpc' = "idle"
-          /\ UNCHANGED <<newest, cand, split, file, csnap, compiles, rec, fresh, writers, fails,
-                         resplit>>
+          /\ d1' = csnap /\ cpc' = "idle" /\ csnap' = [m \in M |-> "none"]
+          /\ UNCHANGED <<newest, cand, split, file, compiles, rec, fresh, writers, fails, resplit>>
 
 \* A day after the record: what its write pushed is compiled by then, and no live run holds it.
 Expire(m, r) == /\ fresh[m][r] /\ d1[m] = file[m] /\ ~(cpc = "store" /\ csnap[m] # file[m])
@@ -246,8 +266,8 @@ Next == \/ \E m \in M : Build(m) \/ SRead(m) \/ SStore(m) \/ Confirm(m) \/ Dismi
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ newest \in 0..MaxMaps /\ file \in [M -> Files] /\ d1 \in [M -> Files]
-          /\ cand \in [M -> {"none", "once", "no", "waiting", "later", "new", "writing", "written",
-                             "matched", "gone"}]
+          /\ cand \in [M -> {"none", "once", "no", "waiting", "later", "new", "checked", "writing",
+                             "written", "matched", "gone"}]
           /\ rec \in [M -> [R -> {"none", "open", "done"}]] /\ fails \in 0..MaxFail
 
 \* At most one split's parts are drafts at once.

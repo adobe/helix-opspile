@@ -554,6 +554,11 @@ describe('the topic\'s threads', () => {
     const tool = topicReviewExtension({ env: { DB }, reviewOf: async (s) => (s === 'r' ? review : null) }).tools[0];
     assert.match((await tool.execute({}, { conversationId: 'r' })).output[0].text, /^cdn\/loops: Clef put 2 threads in it[\s\S]*- t2 \| About t2 \| Acme Rockets \| last 2026-12-14 \| Clef 90%/);
     assert.match((await tool.execute({}, { conversationId: 'x' })).output[0].text, /only for a topic review/);
+    // Another area's topic: as read_any_thread, none.
+    const other = await tool.execute({ path: 'seo/sitemaps' }, { conversationId: 'r' });
+    assert.equal(other.isError, true);
+    assert.match(other.output[0].text, /lists the topics of cdn only/);
+    assert.equal((await tool.execute({ path: 'areas/cdn/other.md' }, { conversationId: 'r' })).isError, undefined);
   });
 });
 
