@@ -1053,14 +1053,18 @@ the person on the team's page answers their open requests. As with channel reque
 files one only while it answers a sidebar message, never on the thread's messages. It is not
 `request_membership`, which asks a platform's admin bot to add people to the channel itself.
 
-**Questions.** The agent asks people too, for what it cannot find: when neither the knowledge
-bases nor the thread say something only a colleague knows (above all, how a staff-only change that
-someone made by hand in the thread is done, and kb-team has no runbook for it), `ask_teammate` asks
-one colleague up to three short questions, each with the agent's best guess and the other likely
-answers as choices, for a runbook, a reply or a fact (`questions`, migration 0104, `src/questions.js`,
-`src/agent/question.js`). Only staff on one of the teams whose inbox has the thread are asked (they
-can open it), never the person the agent is answering in the sidebar, one open question per person and
-thread and two per thread at a time; one waits three days. Unlike the requests above, it is theirs,
+**Questions.** The agent asks people too, but only when the answer unblocks what the team needs
+now and only a colleague knows it: a reply the thread waits on, or a runbook for a staff-only change
+someone made by hand in the thread that kb-team has none for. `ask_teammate` asks one colleague up
+to three short questions, each with the agent's best guess and the other likely answers as choices
+(`questions`, migration 0104, `src/questions.js`, `src/agent/question.js`). Colleagues are busy,
+so the prompt never has it ask for a status a tool can read, or could with a tool it can ask for
+(`request_tool`), nor whether someone did what they were asked or assigned to do, nor a fact only
+to file: a knowledge-base page may stay unfinished. The tool refuses a question for a fact alone
+(`ASKS_FOR`); an admin's (**Ask a colleague**, below) is for one. Only staff on one of the teams
+whose inbox has the thread are asked (they can open it), never the person the agent is answering in
+the sidebar, one open question per person and thread and two per thread at a time; one waits three
+days. Unlike the requests above, it is theirs,
 not the admin team's: a thread of their inbox ("Requests as threads", kind `question`, **Questions
 for you**), in their personal view and in the inbox of the first of the thread's teams they are on,
 with the red badge until they answer, counted on **Inbox** in the header with everything else
@@ -1075,7 +1079,7 @@ too, with the platform's badge, as a thread's does, and a bell's notification of
 that does (see "Notifications"). Only for whoever may see the thread (`maySee`, as its view); a
 thread of the customer portal has the inbox's link alone.
 The agent is told as an input of its own, trusted as the person's, with what it asked the answer for
-(write the runbook, update the draft, file the fact) and, when it asked while answering someone in the
+(write the runbook, update the draft) and, when it asked while answering someone in the
 sidebar, to tell them with `sidebar_followup`. Nothing reaches the customer, and a question can be
 asked in any turn: it changes nothing.
 

@@ -13,22 +13,30 @@
 import { entryOf } from '../drafts.js';
 import { isStaffDomain } from '../lookup.js';
 import { announceRequest } from '../requestkeys.js';
-import {
-  cleanItems, createQuestion, MAX_WHY, PURPOSES,
-} from '../questions.js';
+import { cleanItems, createQuestion, MAX_WHY } from '../questions.js';
 import { modelProblem } from './model.js';
 import { sidebarAuthor } from './channelrequest.js';
 import { personOf } from './memberrequest.js';
 
 /**
  * The agent's side of questions (the record is src/questions.js): `ask_teammate` asks a person
- * on the thread's teams what neither the knowledge bases nor the thread say, with its best guess
- * at each question. The person answers in their inbox (src/requestthreads.js, kind `question`),
- * and the agent is told as an input of its own (`answerNote`, `answered`), trusted as a staff
- * member's: that turn finishes the runbook, the reply or the fact it asked for, and tells whoever
- * it was answering in the sidebar then. Unlike a request for a tool or a change, a question may be
- * asked in any turn: it changes nothing, and only who may work the thread can be asked.
+ * on the thread's teams what only a person can tell, when the answer unblocks a reply or a runbook
+ * now (ASKS_FOR), with its best guess at each question. The person answers in their inbox
+ * (src/requestthreads.js, kind `question`), and the agent is told as an input of its own
+ * (`answerNote`, `answered`), trusted as a staff member's: that turn finishes the runbook or the
+ * reply it asked for, and tells whoever it was answering in the sidebar then. Unlike a request for
+ * a tool or a change, a question may be asked in any turn: it changes nothing, and only who may
+ * work the thread can be asked.
  */
+
+/**
+ * What an agent may ask for. A fact to file is no reason on its own to ask a busy colleague (a
+ * knowledge-base page may stay unfinished), so `fact` is refused: it stays a purpose of the admin
+ * team's questions (src/requestthreads.js) and of the agents' asked before.
+ */
+export const ASKS_FOR = ['reply', 'runbook'];
+
+const NO_FACT = 'A fact to file is no reason on its own to ask a colleague: ask only when the answer unblocks a reply the thread waits on, or a runbook for something staff did by hand. Leave the page unfinished, and read a status with a tool, or ask for the tool with request_tool. Nobody was asked.';
 
 const PURPOSE_TEXT = { runbook: 'a runbook', reply: 'a reply to the customer', fact: 'a fact to file' };
 
@@ -62,6 +70,14 @@ export async function askTeammate(ctx, args = {}, now = new Date()) {
   if (!entry) {
     return { error: 'Your thread is not in the inbox: nobody was asked.' };
   }
+  // Before whom: no colleague is asked for a fact alone.
+  if (args.purpose === 'fact') {
+    return { error: NO_FACT };
+  }
+  const purpose = ASKS_FOR.includes(args.purpose) ? args.purpose : null;
+  if (!purpose) {
+    return { error: `Say what the answer unblocks: ${ASKS_FOR.join(', ')}. Nobody was asked.` };
+  }
   if (!args.email && !String(args.name || '').trim()) {
     return { error: 'Say whom to ask, by their email address or their name: nobody was asked.' };
   }
@@ -80,10 +96,6 @@ export async function askTeammate(ctx, args = {}, now = new Date()) {
   const asker = sidebar ? await sidebarAuthor(env, t.key, sidebar) : null;
   if (asker && asker.email.toLowerCase() === who.email) {
     return { error: `${asker.name || asker.email} is the person you are answering: ask them in your answer. Nobody was asked.` };
-  }
-  const purpose = PURPOSES.includes(args.purpose) ? args.purpose : null;
-  if (!purpose) {
-    return { error: `Say what the answer is for: ${PURPOSES.join(', ')}. Nobody was asked.` };
   }
   const why = String(args.why || '').trim();
   if (!why || why.length > MAX_WHY) {
@@ -133,6 +145,7 @@ const sidebarLine = (q) => (q.sidebar
 const DO = {
   runbook: 'Write the runbook now (kb-team, `runbooks/`), or finish the one you drafted, with what they said, and check what you can check yourself first. Cite them as its source (author: human:{by}).',
   reply: 'Update the draft with it, if the thread still needs the reply.',
+  // Of a question asked before agents were refused one for a fact alone.
   fact: 'File it where it belongs (kb-org for this customer, kb-team for everyone), with them as its source (author: human:{by}).',
 };
 

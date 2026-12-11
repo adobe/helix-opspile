@@ -15,6 +15,7 @@ import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import { opspileExtension } from '../src/agent/tools.js';
 import { answered, answerNote } from '../src/agent/question.js';
+import { IDLE_PROMPT } from '../src/agent/delivery.js';
 import { requestKey } from '../src/requestkeys.js';
 import { requestEntries, requestThread } from '../src/requestthreads.js';
 import { cleanItems, DEADLINE_MS } from '../src/questions.js';
@@ -167,7 +168,7 @@ describe('agent: ask_teammate', () => {
     await nobody({ email: EVE.email }, /on none of the teams whose inbox has this thread \(helix\).*suggest_expert/);
     await nobody({ email: LEE.email }, /is the person you are answering: ask them in your answer/);
     await nobody({ email: undefined }, /Say whom to ask/);
-    await nobody({ purpose: 'gossip' }, /Say what the answer is for: runbook, reply, fact/);
+    await nobody({ purpose: 'gossip' }, /Say what the answer unblocks: reply, runbook/);
     await nobody({ why: '' }, /Say why you ask/);
     await nobody({ questions: [] }, /ask one to 3 questions at a time/);
     await nobody({ questions: [{ text: 'a' }, { text: 'b' }, { text: 'c' }, { text: 'd' }] }, /ask one to 3 questions/);
@@ -181,6 +182,65 @@ describe('agent: ask_teammate', () => {
     e.DB.sqlite.exec(`INSERT INTO people (id, email, name, staff) VALUES (5, 'sam@staff.example', 'Sam', 1);
       INSERT INTO team_members (team, person) VALUES ('helix', 5)`);
     await nobody({ email: 'sam@staff.example' }, /2 of your questions wait for an answer already/);
+  });
+
+  it('asks for a reply or a runbook, never for a fact to file alone', async () => {
+    const e = env();
+    const fact = await agentTools(e, SIDEBAR)('ask_teammate', {
+      ...RUNBOOK, purpose: 'fact', why: 'kb-org lists no status for the review Ray was asked to do.',
+    });
+    assert.equal(fact.error, true);
+    assert.match(fact.text, /^A fact to file is no reason on its own to ask a colleague: ask only when the answer unblocks a reply the thread waits on, or a runbook/);
+    assert.match(fact.text, /request_tool\. Nobody was asked\.$/);
+    // Nobody asked, nobody told, nothing counted.
+    assert.deepEqual([e.DB.rows('SELECT * FROM questions'), e.notified, e.DB.rows('SELECT * FROM agent_actions')], [[], [], []]);
+    // A runbook, as above, and a reply the thread waits on still go to Ray.
+    assert.equal((await agentTools(e, SIDEBAR)('ask_teammate', RUNBOOK)).error, false);
+    const reply = await agentTools(e)('ask_teammate', {
+      ...RUNBOOK, email: LEE.email, purpose: 'reply', why: 'The customer asks which limit applies.',
+    });
+    assert.equal(reply.error, false, reply.text);
+    assert.deepEqual(e.DB.rows('SELECT email, purpose FROM questions ORDER BY email'), [
+      { email: LEE.email, purpose: 'reply' }, { email: RAY.email, purpose: 'runbook' },
+    ]);
+    // The tool offers no fact to the agent.
+    const tool = opspileExtension({
+      env: e, hasThread: true, target: async () => TARGET, verdicts: async () => new Map(),
+    }).tools.find((t) => t.name === 'ask_teammate');
+    assert.deepEqual(tool.parameters.properties.purpose.anyOf.map((x) => x.const), ['reply', 'runbook']);
+  });
+
+  it('tells the agent to ask only for what the team needs now, never a status or a reminder', async () => {
+    const ext = opspileExtension({
+      env: env(), hasThread: true, target: async () => TARGET, verdicts: async () => new Map(),
+    });
+    const render = (key) => ext.sections.find((x) => x.key === key).render({});
+    const guide = await render('ask-teammate');
+    const { description } = ext.tools.find((t) => t.name === 'ask_teammate');
+    for (const said of [guide, description]) {
+      assert.match(said, /only when the answer unblocks what the team needs now/);
+      assert.match(said, /a reply the thread waits on, or a runbook for/);
+      assert.match(said, /request_tool/);
+      assert.doesNotMatch(said, /neither the knowledge bases nor the thread say/);
+    }
+    // When: a reply, or a runbook for what staff did by hand; a fact alone is no reason.
+    assert.match(guide, /did by hand in your thread .* when kb-team has none: write down what you know, then ask whoever did it for the gaps/);
+    assert.match(guide, /A fact to file is no reason on its own: a knowledge-base page may stay unfinished\./);
+    assert.match(description, /Never for a fact to file alone/);
+    // Never: a status a tool can read or could, a task they were given, or a reminder of it.
+    assert.match(guide, /Never ask for a status a tool can read, or could with a tool you may ask for \(a pull request's or issue's state, a deployment, a membership, a setting\): read it, ask for the tool with request_tool, or leave it out\./);
+    assert.match(guide, /Never ask anyone whether they did what they were asked or assigned to do, nor remind them of it\./);
+    assert.match(description, /a status a tool can read \(use it, or ask for it with request_tool\), or whether someone did what they were asked to\./);
+    // The rest stays: three questions, best guesses, who the evidence backs, never twice.
+    assert.match(guide, /Ask at most three short questions, each with your best guess/);
+    assert.match(guide, /for what \(a reply or a runbook\)\. Ask only who the evidence backs/);
+    assert.match(guide, /never ask the same person about the same thing twice/);
+    // Following up on what a colleague said they would do is no reminder of theirs either.
+    const preamble = await render('preamble');
+    for (const said of [preamble, IDLE_PROMPT]) {
+      assert.doesNotMatch(said, /ask them with ask_teammate/);
+      assert.match(said, /else say in your note what still waits.*never remind them with ask_teammate/);
+    }
   });
 
   it('cleans the questions: the guess among the choices, first, and at most four', () => {
