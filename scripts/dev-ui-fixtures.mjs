@@ -380,7 +380,63 @@ export const TOPIC_FILES = {
     // Another the cron proposed, its review by the knowledge base's agent under way
     // (TOPIC_REVIEWS): "the agent is reviewing it".
     ['cdn/origin-timeouts', 'Origin timeouts', 'requests from the CDN to the origin that time out', 'draft'],
+    // A draft Priya wrote (dev-ui.mjs), which Clef answers as it answers Redirect loops
+    // (TOPIC_ANSWERS): New and proposed suggests merging it.
+    ['cdn/redirect-chains', 'Redirect chains', 'chains of redirects at the CDN, one rule sending to another', 'draft'],
   ],
+};
+
+/**
+ * The Topics page on the tree in the preview (src/topicpage.js): which threads of the made-up
+ * map's clusters (dev-ui-topics.mjs, by label) Clef put in which topic file, and how many of them
+ * (`[cluster, path, share, like?]`, `like` a path whose threads it takes that share of); a thread
+ * in a topic is in its area too. Redirect loops and Redirect
+ * chains take almost the same threads (a merge suggested), and the purge topic's part the cron
+ * split off half of the purge cluster's.
+ */
+export const TOPIC_ANSWERS = [
+  ['CDN purge and stale cache', 'cdn/purge-and-stale-cache', 0.9],
+  ['CDN purge and stale cache', 'cdn/purge-and-stale-cache/surrogate-keys', 0.45],
+  ['Bring-your-own CDN setup', 'cdn/edge-rules', 0.5],
+  ['Bring-your-own CDN setup', 'cdn/origin-timeouts', 0.35],
+  ['Redirects and URLs', 'cdn/redirect-loops', 0.6],
+  // Most of Redirect loops' threads, and few others: `[cluster, path, share, like]`.
+  ['Redirects and URLs', 'cdn/redirect-chains', 0.9, 'cdn/redirect-loops'],
+  ['Images and page speed', 'cdn/image-delivery', 0.5],
+  ['Indexing and sitemaps', 'seo/sitemaps', 0.8],
+];
+
+/**
+ * What else New and proposed shows in the preview: the purge topic split in two by the cron (its
+ * part Surrogate keys written as a draft, another named and checked, still to be written), Clef's
+ * checks of the cron's drafts (`[path, own, others]`), the catalog's proposals (`[kind, cluster,
+ * name of the technology]`: a part of Managed CDN, and a cluster about one product alone), the
+ * cluster an old address (`/inbox/topics/topic:<n>`) names that matched a file, and one thread of
+ * an individual portal channel of a team Dana is not on, in Redirect loops: counted, not shown.
+ */
+export const TOPIC_PAGE = {
+  split: {
+    team: 'admin',
+    path: 'cdn/purge-and-stale-cache',
+    part: 'cdn/purge-and-stale-cache/surrogate-keys',
+    at: '2026-12-07T09:30:00.000Z',
+    pending: { name: 'Purge API errors', what: 'errors and refusals from the purge API', state: 'checked' },
+  },
+  checks: [
+    ['cdn/redirect-loops', '7/8', '1/8'],
+    ['cdn/origin-timeouts', '6/8', '2/8'],
+    ['cdn/purge-and-stale-cache/surrogate-keys', '8/8', '1/8'],
+  ],
+  features: [
+    ['feature', 'Bring-your-own CDN setup', 'Adobe Managed CDN'],
+    ['product', 'Forms and integrations', 'Adaptive forms'],
+  ],
+  matched: [['CDN purge and stale cache', 'cdn/purge-and-stale-cache']],
+  individual: {
+    path: 'cdn/redirect-loops', team: 'experience-workspace', title: 'A redirect loop on the sign-in page',
+  },
+  // A team's compile that changed what Clef is asked, weeks ago: the catalog's, then the areas'.
+  changes: [['edge', 8, 'a', 'x'], ['edge', 5, 'b', 'x'], ['admin', 9, 'c', 'y'], ['admin', 3, 'c', 'z']],
 };
 
 /**

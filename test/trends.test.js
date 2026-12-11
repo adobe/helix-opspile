@@ -268,6 +268,13 @@ describe('trends: the topics, the threads and the matches (src/trends.js)', () =
     const row = d.threads.find((r) => r[0] === first);
     assert.deepEqual(row[10], [51, 4]);
     assert.deepEqual(row[8].map((i) => d.areas[i].id), ['cdn']);
+    // Clef's answers below the areas, by path (the tree's topics): none until it has a row.
+    assert.deepEqual(row[12], []);
+    env.DB.sqlite.prepare('INSERT INTO thread_areas (thread, area, p) VALUES (?, ?, 0.9)')
+      .run('slack:E1:C0:0.1', 'cdn/purges');
+    const again = await trendsData(env, { now: NOW });
+    assert.deepEqual(again.paths, ['cdn/purges']);
+    assert.deepEqual(again.threads.find((r) => r[0] === first)[12], [0]);
     // And some of them, to list.
     const [listed] = await trendThreads(env, [first, 'x']);
     assert.equal(listed.title, 'CDN purge is slow');

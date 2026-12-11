@@ -1663,7 +1663,10 @@ insert leaves no follow of a path nobody has. Model:
 [TopicMoves.tla](models/TopicMoves.tla) (two writes and the cron at once, an older commit's compile
 last, follows meanwhile; `Broken` configurations: the moves decided from what was read before the
 batch, the team's moves kept across compiles, a move of a path another team has, the watermark the
-head rather than the commit compiled, and the follow inserted as it was checked).
+head rather than the commit compiled, and the follow inserted as it was checked). The batch ends
+with a row of `taxonomy_changes` when what the team's compile asks Clef differs from its row before
+(src/catalog.js `questionHashes`), after the watermark: a log the trends mark, which nothing reads
+to decide, so an older commit's compile landing last logs what D1 then asks, as it is.
 
 **Topic confirmation.** draft → followed → confirmed, or followed and pending → confirmed by the
 cron (src/topicconfirm.js). The follow is a row of D1 (`person_follows_by`, `team_follows_by`),
@@ -1712,7 +1715,14 @@ a failure or a guard that no longer holds takes it away, and a mark whose run di
 A removed path's row goes a day after the deletion, once the compile took it out of `areas`, so a
 compile that read the file before its deletion and stores later cannot make it followable again.
 A dismissed draft is kept: the reconcile matches it by its centre, so its cluster is proposed no
-more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron runs' writes, a follow
+more. The reconcile's batch records each cluster's match (`topic_matches`) and a check's answer is
+recorded by path (`topic_checks`) in the batch that stores it: records for the Topics page, which
+no step of these reads. A person's Move under or Merge into on the page (src/topicsapi.js
+`moveArea`, `mergeArea`) is one conditional write, from the blobs it read, of the kind a review's
+move is: the cron's removal deleting the same draft, a follow's confirmation or another tab between
+its read and its write makes it a 409; after its commit it moves the path's centre and check where
+it went (`removing` none: a centre being removed stays the removal's), and the draft, now a
+person's, is no stale draft of the cron's any more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron runs' writes, a follow
 and its confirmation, a dismissal, compiles and a removal at once, one step failing; `Broken`
 configurations: the removal with the follow guard alone, its mark on the compiled row, each run
 naming the cluster itself and writing beside another, the reconcile matching no dismissed file, and

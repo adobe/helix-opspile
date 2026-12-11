@@ -106,7 +106,7 @@ import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
-  changeArea, rebuildTopics, topicsPage, trendsApi,
+  changeArea, mergeArea, moveArea, proposedPage, rebuildTopics, topicsPage, trendsApi,
 } from './topicsapi.js';
 import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
@@ -1540,6 +1540,14 @@ async function route(request, env, url, {
       tech: url.searchParams.getAll('tech'), name: url.searchParams.get('name'),
     }));
   }
+  // The Topics page's New and proposed (src/topicpage.js): the drafts, the splits and the
+  // catalog's proposals, with examples of the threads the viewer may see.
+  if (url.pathname === '/api/topics/proposed') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    return request.method === 'GET' ? proposedPage(env, me) : json({ error: 'GET' }, 405);
+  }
   // The Topics page, for every internal user (src/topicsapi.js).
   if (url.pathname === '/api/topics') {
     // Every team's topics, customers and people: for every internal user, on an ops team or
@@ -1603,6 +1611,17 @@ async function route(request, env, url, {
       return json({ error: 'read-only while viewing as someone else' }, 403);
     }
     return changeArea(env, me, request.method, await request.json().catch(() => ({})));
+  }
+  // A topic moved under another, or merged into one beside it, on the Topics page.
+  if (url.pathname === '/api/areas/move' || url.pathname === '/api/areas/merge') {
+    if (me.readonly) {
+      return json({ error: 'read-only while viewing as someone else' }, 403);
+    }
+    if (request.method !== 'POST') {
+      return json({ error: 'POST' }, 405);
+    }
+    const body = await request.json().catch(() => ({}));
+    return url.pathname === '/api/areas/move' ? moveArea(env, me, body) : mergeArea(env, me, body);
   }
   if (url.pathname === '/api/standing') {
     // The star and the mute of the personal view's customer column (src/standing.js): `{ org,

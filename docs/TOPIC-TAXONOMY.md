@@ -1,19 +1,21 @@
 # Topic taxonomy
 
-A design, partly built: topics as files of the knowledge bases, the way the products are
+A design, built: topics as files of the knowledge bases, the way the products are
 (docs/ARCHITECTURE.md, "Labels and facts", the teams' **catalog**), with ids that last, so
 that what people follow, link and chart stays put while the clustering keeps finding what is
 new. It is built in stages (the end of this page); each stage's pull request moves what it
 builds into docs/ARCHITECTURE.md and docs/STATE-MACHINES.md, with its TLA+ model where its steps
-interleave, and this page keeps what is still to come. The first five are built: the tree (the
+interleave, and this page keeps what is still to come. All seven are built: the tree (the
 files under `areas/`, their ids by path, `status`, the compile and its moves, and follows by
 path), Clef down the tree (which threads are in a topic, and the backfill), following confirms
 (a follow of a draft writes it confirmed, and the cron confirms the followed drafts whose write
 failed), drafts from the cron (the reconcile of each map with the files, Clef's check, the
 drafts written and routed, and the stale ones removed), the knowledge-base agent's review of
 each draft the cron wrote (a session of its own, pinned to the inbox's drafts) and splitting (big
-topics' parts written as drafts under them, and the catalog's proposed), described in
-docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog compile",
+topics' parts written as drafts under them, and the catalog's proposed), and the Topics page on
+the tree (New and proposed, and the map and the trends by path, with the taxonomy's marks),
+described in docs/ARCHITECTURE.md ("Labels and facts", "Topic maps", "Trends") and
+docs/STATE-MACHINES.md ("Catalog compile",
 docs/models/TopicMoves.tla; "Topic answers", docs/models/TopicBackfill.tla; "Topic
 confirmation", docs/models/TopicConfirm.tla; "Topic drafts", docs/models/TopicDrafts.tla;
 "Topic review", docs/models/TopicReview.tla; "Topic splits", docs/models/TopicSplit.tla).
@@ -156,8 +158,12 @@ and beside the draft on the Topics page. Still to come:
 ## Renames, merges and follows
 
 - **Moves** are built (`topic_moves`, which rewrites the follows and `thread_areas` of an old
-  path once; a merge's file lists both old paths, so its followers are both topics'). Still to
-  come: a move rewrites the centres (`topic_centres`) and the addresses (`tq=topic:…`) too.
+  path once; a merge's file lists both old paths, so its followers are both topics'), and a move
+  or a merge on the Topics page (Move under, Merge into) and a review's take the centre
+  (`topic_centres`) and Clef's check with them. Still to come: a move written in the editor, or
+  pushed from outside, leaves the centre at the old path (the compile could move it with the
+  rest); and an address of an old path (`tq=topic:cdn/old`) is not read through `topic_moves`
+  as an old cluster's number is, so it shows nothing.
 - **Deleting.** A file of a followed topic is not deleted until its followers are moved or told.
   Today an area with topics under it in its knowledge base is not deleted on the Topics page, and
   a deleted topic leaves its follows pointing at nothing, which the compile logs (`action:
@@ -168,14 +174,21 @@ and beside the draft on the Topics page. Still to come:
 
 ## The Topics page
 
-- **New and proposed**, a section of its own: the drafts, the splits proposed, the Features
-  proposed and the drafts alike enough to merge, each with its threads, customers, sparkline,
-  Clef's check, the agent's review and examples the viewer may see; Confirm (a follow), Rename,
-  Move under, Merge into, Dismiss. Anyone internal confirms; the admin team and the team's
-  managers do the rest, as they change areas today.
-- **The map and the trends** read the tree: a bubble per topic by path, the same place a week
-  later, `tq=topic:cdn/purge-and-stale-cache` the same line. The trends count Clef's answers, and
-  a week's chart shows what was born, split, merged or retired.
+Built (docs/ARCHITECTURE.md, "Topic maps", "Trends"; src/topicpage.js, ui/topicnew.js): New and
+proposed (the drafts, the splits with their parts, the drafts alike enough to merge and the
+catalog's proposals, with their counts, sparklines, Clef's check, the agent's review and examples
+the viewer may see, and Confirm, Rename, Move under, Merge into and Dismiss), the map and the trends
+by path (the clusters a toggle away), the addresses of the clusters from before read as the files
+they matched, and the chart's marks of the taxonomy's changes. Still to come:
+
+- **Topics in the counts.** A customer's overview names an area's confirmed topics inside its row,
+  and nothing else counts them: the teams' overviews and the follow suggestions stay on the areas,
+  because the follow model (ui/rank.js `MODEL`) was fitted on the areas' signals. Topics join
+  them when the model is fitted again on signals with topics, in a change that says so, and a
+  topic is then suggested as an area is.
+- **The map's threads** are every internal user's, as the inbox's are (src/shares.js `maySee`),
+  and its panel lists them by title, as before the tree, those of an individual channel too; New
+  and proposed quotes one of those only to who may work it. The panel should hold to that rule.
 
 ## State machines and models
 
@@ -209,4 +222,5 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
    of `topic_writes` that wrote a draft, the stale answers of a changed question reset.
 6. **Splitting** (built), of topics (their parts drafts under them) and of the catalog (its parts
    proposed Features, until the catalog has drafts).
-7. **The page**, and the map and trends on the tree.
+7. **The page** (built), and the map and trends on the tree: New and proposed, the bubbles and
+   the lines by path, the old addresses, the taxonomy's marks.

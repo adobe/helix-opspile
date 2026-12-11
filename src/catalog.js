@@ -340,6 +340,27 @@ function rewrites(db, old, tech) {
  * its catalog rows of tech_stack and its moves replaced, the moves that are new rewritten (one
  * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch.
  */
+/** A hex SHA-256 of `text`. */
+async function hashOf(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+/**
+ * What a team's compiled catalog and tree ask Clef, as two hashes (`{ tech, areas }`, `areas` null
+ * without a tree): its enabled technologies' ids and questions, and its enabled, confirmed areas'
+ * and topics' (a draft is asked in calls of its own, and moves no counted answer).
+ */
+export async function questionHashes(rows, areas = null) {
+  const tech = rows.filter((r) => r.enabled).map((r) => `${r.tech}\u0000${r.description || ''}`).sort();
+  const tree = Array.isArray(areas) ? areas.filter((a) => a.enabled !== false
+    && (a.status || 'confirmed') === 'confirmed').map((a) => `${a.id}\u0000${a.what || ''}`).sort() : null;
+  return {
+    tech: await hashOf(tech.join('\n')),
+    areas: tree ? await hashOf(tree.join('\n')) : null,
+  };
+}
+
 export async function storeCatalog(env, kb, {
   rows, moves, areas = null, icons = [],
 }, now = new Date()) {
@@ -399,6 +420,15 @@ export async function storeCatalog(env, kb, {
   statements.push(...topics.statements);
   statements.push(db.prepare('UPDATE knowledge_bases SET catalog_commit = ? WHERE repo = ?')
     .bind(commit, repo));
+  // When what Clef is asked changed (migration 0157): the trends mark the week, so a change of
+  // the taxonomy is not read as a trend. A log, after the rest: nothing reads it to decide.
+  const asked = await questionHashes(rows, withAreas ? areas : null);
+  statements.push(db.prepare(`INSERT INTO taxonomy_changes (team, at, commit_id, tech, areas)
+    SELECT ?1, ?2, ?3, ?4, COALESCE(?5, (SELECT areas FROM taxonomy_changes WHERE team = ?1
+      ORDER BY id DESC LIMIT 1))
+    WHERE NOT EXISTS (SELECT 1 FROM (SELECT tech, areas FROM taxonomy_changes WHERE team = ?1
+      ORDER BY id DESC LIMIT 1) l WHERE l.tech = ?4 AND (?5 IS NULL OR l.areas IS ?5))`)
+    .bind(team, at, commit, asked.tech, asked.areas));
   const results = await db.batch(statements);
   // Every new move, with the rows it rewrote: one nobody meant is traced, and reversed, from this.
   for (const [i, m] of fresh.entries()) {

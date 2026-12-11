@@ -94,12 +94,28 @@
     return p ? `product:group:${p}` : null;
   }
 
-  /** The map's nodes a thread counts for: its topic and its area, its features and products. */
+  /**
+   * The map's nodes a thread counts for: its topic and its area, its features and products. On
+   * the tree (`ctx.graph.tree`), Clef's answers: the areas it is in (`tag:cdn`, or "Not in an
+   * area") and the topics and parts by path (`topic:cdn/purges`), the drafts' too, which only the
+   * New and proposed section's sparklines and the drafts on the map show.
+   */
   function keysOf(ctx) {
     const areas = ctx.graph.areas || [];
+    const tree = ctx.graph.tree;
+    const paths = st.data.paths || [];
+    const areaList = st.data.areas || [];
     return (r) => {
       const out = [];
-      if (r[I.topic] >= 0) {
+      if (tree) {
+        const mine = (r[I.areas] || []).map((i) => areaList[i]).filter((a) => a && a.counted !== false);
+        for (const a of mine) out.push(`tag:${a.id}`);
+        if (!mine.length) out.push(`tag:${TopicGraph.NONE}`);
+        for (const i of r[I.paths] || []) {
+          const p = paths[i];
+          if (p && (p.counted || p.status === 'draft')) out.push(`topic:${p.id}`);
+        }
+      } else if (r[I.topic] >= 0) {
         out.push(`topic:${r[I.topic]}`, `tag:${areas[r[I.topic]] || TopicGraph.NONE}`);
       }
       for (const i of r[I.tech]) {
@@ -150,7 +166,7 @@
   /** Every node's trend (ui/trends.js `moving`), for the map and team on screen. */
   function moving(ctx) {
     if (!st.data) return null;
-    const key = `${ctx.mapId}|${ctx.team}`;
+    const key = `${ctx.mapId}|${ctx.team}|${ctx.graph.tree ? 'tree' : 'clusters'}`;
     if (!st.cache.has(key)) {
       st.cache.set(key, Trends.moving(st.data, { keep: keep(ctx), keysOf: keysOf(ctx) }));
     }
@@ -211,7 +227,10 @@
   /** With no terms: the most trending topics, as terms. */
   function defaults(ctx) {
     const m = moving(ctx);
-    return TopicGraph.distinct(ctx.graph, m.trending.filter((x) => x.key.startsWith('topic:'))
+    // On the tree, the areas' lines too: where no topic is written yet, they are the topics.
+    const lines = (x) => x.key.startsWith('topic:') || (ctx.graph.tree && x.key.startsWith('tag:')
+      && x.key !== `tag:${TopicGraph.NONE}`);
+    return TopicGraph.distinct(ctx.graph, m.trending.filter(lines)
       .map((x) => x.key)).slice(0, 3).map((n) => ({ term: n.id, label: n.label, id: n.id }));
   }
 
@@ -263,6 +282,74 @@
     });
   }
 
+  // ---- the taxonomy's marks ------------------------------------------------------------------
+
+  /** What a mark says, by its kind (src/topicpage.js taxonomyEvents). */
+  const MARK_SAYS = {
+    born: 'found by the inbox',
+    confirmed: 'confirmed',
+    split: 'split: a part written',
+    merged: 'merged a topic into it',
+    moved: 'moved here',
+    retired: 'retired',
+    dismissed: 'dismissed',
+    catalog: 'the catalog changed',
+    areas: 'the areas changed',
+  };
+
+  /** The path a line is of (`tag:cdn`, `topic:cdn/purges`), or null (a cluster, a product, …). */
+  const pathOfLine = (id) => {
+    const m = /^(?:tag|topic):(.+)$/.exec(String(id || ''));
+    return m && !/^\d+$/.test(m[1]) && m[1] !== TopicGraph.NONE ? m[1] : null;
+  };
+
+  /**
+   * The marks of the weeks on the chart (the data's `events`): for each line of a path, what
+   * happened to it or under it (born, confirmed, split, merged, moved, retired), and every change
+   * of what Clef is asked (the catalog, the areas), so that a change of the taxonomy is not read as
+   * a trend. `{ lines: [{ week, kind, term, label }], taxonomy: Map(week → [{ kind, team }]) }`.
+   */
+  function marksOf(series) {
+    const events = st.data?.events || [];
+    const lines = [];
+    const taxonomy = new Map();
+    for (const e of events) {
+      if (e.kind === 'catalog' || e.kind === 'areas') {
+        taxonomy.set(e.week, [...(taxonomy.get(e.week) || []), e]);
+      } else {
+        for (const s of series) {
+          const path = pathOfLine(s.id);
+          if (path && e.path && (e.path === path || e.path.startsWith(`${path}/`))) {
+            lines.push({ ...e, term: s.term, label: s.label, paint: s.paint });
+          }
+        }
+      }
+    }
+    return { lines, taxonomy };
+  }
+
+  /** A path's name, as the data's `paths` has it, else the path. */
+  const pathName = (p) => (st.data?.paths || []).find((x) => x.id === p)?.name || p;
+
+  /**
+   * The marks of week `w` as the chart's tooltip lists them: the line, and what happened (to a
+   * topic under it, by its name).
+   */
+  function marksAt(marks, w) {
+    const say = (m) => {
+      const own = pathOfLine(m.term) === m.path;
+      const what = {
+        split: `split: ${pathName(m.other)} written`,
+        merged: `${pathName(m.other)} merged into it`,
+        moved: `${m.other} moved here`,
+      }[m.kind] || MARK_SAYS[m.kind] || m.kind;
+      return `${m.label}: ${own ? '' : `${pathName(m.path)} `}${what}`;
+    };
+    const out = marks.lines.filter((m) => m.week === w).map(say);
+    for (const e of marks.taxonomy.get(w) || []) out.push(`${MARK_SAYS[e.kind]} (${e.team})`);
+    return [...new Set(out)];
+  }
+
   // ---- drawing ------------------------------------------------------------------------------
 
   function el(name, attrs = {}) {
@@ -303,16 +390,22 @@
     return `<span class="badge ${item.list}${item.top > Trends.MOSTLY_ONE ? ' one' : ''}" title="${esc(title)}${item.top > Trends.MOSTLY_ONE ? ', mostly one customer' : ''}">${esc(text)}</span>`;
   }
 
-  /** A sentence on a node's trend, for its details. */
-  function summary(item) {
+  /**
+   * A sentence on a node's trend, for its details; for a path's (`id`), what happened to it in the
+   * weeks shown too (the marks), which a line may jump at.
+   */
+  function summary(item, id = null) {
     if (!item) return '';
+    const path = pathOfLine(id);
+    const happened = path ? (st.data.events || []).filter((e) => e.path === path
+      && !['catalog', 'areas'].includes(e.kind)).map((e) => `${MARK_SAYS[e.kind] || e.kind} in the week of ${st.data.weeks[e.week]}`) : [];
     const s = item.stats;
     const what = {
       trending: 'Trending',
       declining: 'Declining',
       peaked: `Peaked in the week of ${st.data.weeks[s.peak.week]}, now at ${Math.round((100 * s.now) / (s.peak.share || 1))}% of that`,
     }[item.list] || 'Steady';
-    return `<p class="trend">${spark(item)}<span>${esc(what)}: ${pctOf(100 * s.share)} of the active channels in the last ${Trends.RECENT} weeks (${s.perWeek.toFixed(1)} a week), against ${pctOf(100 * s.baseShare)} in the ${Trends.BASE} before${item.list === 'trending' && s.accel > 0.05 ? ', speeding up' : ''}; ${item.orgs} customer${item.orgs === 1 ? '' : 's'}${item.top > Trends.MOSTLY_ONE ? ', mostly one' : ''}</span></p>`;
+    return `<p class="trend">${spark(item)}<span>${esc(what)}: ${pctOf(100 * s.share)} of the active channels in the last ${Trends.RECENT} weeks (${s.perWeek.toFixed(1)} a week), against ${pctOf(100 * s.baseShare)} in the ${Trends.BASE} before${item.list === 'trending' && s.accel > 0.05 ? ', speeding up' : ''}; ${item.orgs} customer${item.orgs === 1 ? '' : 's'}${item.top > Trends.MOSTLY_ONE ? ', mostly one' : ''}${happened.length ? `. ${esc(happened.join('; '))}, marked on the chart` : ''}</span></p>`;
   }
 
   /** A spike's badge: how many customers had it in which week, against a usual one. */
@@ -417,6 +510,15 @@
         svg.append(t);
       }
     });
+    // A change of what Clef is asked: a rule down the chart, under the lines.
+    const marks = marksOf(shown);
+    for (const w of marks.taxonomy.keys()) {
+      if (w >= first) {
+        svg.append(el('line', {
+          class: 'mark taxonomy', x1: x(w - first), x2: x(w - first), y1: T, y2: H - B,
+        }));
+      }
+    }
     for (const s of shown) {
       const pts = vals.get(s.term).map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
       // A wash of its color under the line, down to the axis.
@@ -426,6 +528,13 @@
       svg.append(el('polyline', { class: `line ${s.paint}${s.picked || s.hovered ? ' picked' : ''}`, points: pts.slice(0, -1).join(' ') }));
       // The week under way: dashed, it is not over.
       svg.append(el('polyline', { class: `line ${s.paint} partial`, points: pts.slice(-2).join(' ') }));
+      // What happened to its topic, on the line at its week.
+      for (const mk of marks.lines.filter((k) => k.term === s.term && k.week >= first)) {
+        const v = vals.get(s.term)[mk.week - first] || 0;
+        svg.append(el('circle', {
+          class: `mark event ${s.paint}`, cx: x(mk.week - first), cy: y(v), r: 4,
+        }));
+      }
     }
     const cursor = el('line', {
       class: 'cursor', y1: T, y2: H - B, visibility: 'hidden',
@@ -448,6 +557,7 @@
       cursor.setAttribute('visibility', 'visible');
       tip.innerHTML = `<b>Week of ${esc(weeks[i])}${i === n - 1 ? ' (so far)' : ''}</b>
         ${shown.map((s) => `<span class="row"><span class="swatch ${s.paint}"></span>${esc(s.label)}: ${totals[first + i] ? pctOf((100 * s.counts[first + i]) / totals[first + i]) : '0%'} (${s.counts[first + i]} of ${totals[first + i]} active channels)</span>`).join('')}
+        ${marksAt(marks, first + i).map((t) => `<span class="row mark">${esc(t)}</span>`).join('')}
         <span class="sub">Click to see the threads</span>`;
       tip.hidden = false;
       const box2 = $('tchart').getBoundingClientRect();
@@ -617,5 +727,15 @@
     weekThreads,
     fromUrl,
     params,
+    marksOf,
+    marksAt,
+    /** The terms, each as `fn` has it (an address from before, read as the tree's), or none. */
+    mapTerms(fn) {
+      if (typeof st.terms !== 'string') return;
+      st.terms = st.terms.split(',').map((t) => t.trim()).filter(Boolean).map(fn).filter(Boolean)
+        .join(', ');
+    },
+    /** The terms as they are, for the page to read. */
+    get terms() { return st.terms; },
   };
 })();

@@ -23,7 +23,7 @@
    is settled within two runs and two more for each of its failures, whatever `s` does (Settled).
 
    Code (compared with this model; `npm run models -- --stamp TopicChecks` after comparing again):
-     src/topicdrafts.js checkCandidates 0417df4a
+     src/topicdrafts.js checkCandidates 24734170
      src/topicdrafts.js nameCandidates 20558ccf
 *)
 EXTENDS Naturals

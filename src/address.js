@@ -34,7 +34,10 @@
  *   /inbox/admin/customers[/<org>[/<section>[/…]]]     Customers, the same
  *   /inbox/admin/{teams,customers}/_review[/<queue>[/…]]   their Review, a queue, an entry
  *       #channel=<id>                                  the thread agents, at a channel
- *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…#open=<group>…
+ *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…&view=…&drafts=1&map=…#open=<group>…
+ *                                                      a node: `tag:<area>`, `topic:<path>`
+ *                                                      (`topicNode`), a cluster `topic:<n>` of
+ *                                                      map `map` (`clusterOf`), `product:…`, …
  *   /inbox/cogs?range=…                                COGS
  *   /inbox/cogs/experiments[/<id>|/_metrics]?org=…     its Experiments: the list, one, the metrics
  *   /inbox/portal[/waiting|/activity|/lobbies]         Portal, the admin team's: what waits, …
@@ -442,6 +445,25 @@ export function readAdmin(url) {
 /** An address of Topics, at node `sel` (its id, `topic:…`, `product:tech:…`). */
 export function topicsHref({ sel = null, query: q = null, hash = null } = {}) {
   return `/inbox/topics${sel ? `/${segment(sel)}` : ''}${query(q)}${fragment(hash)}`;
+}
+
+/**
+ * The node of the Topics page that stands for topic path `path` (src/areas.js): an area's
+ * (`cdn`) is `tag:cdn`, a topic's or a part's (`cdn/purges`) `topic:cdn/purges`, as `sel`,
+ * `only`, `open` and the chart's terms (`tq`) name it, the same path every week.
+ */
+export function topicNode(path) {
+  const p = String(path || '');
+  return p.includes('/') ? `topic:${p}` : `tag:${p}`;
+}
+
+/**
+ * The number of the topic map's cluster node `id` names (`topic:3`, as the page named its topics
+ * before the tree, and names the clusters now, with `map=`), or null for a path's (`topic:cdn/x`).
+ */
+export function clusterOf(id) {
+  const m = /^topic:(\d+)$/.exec(String(id || ''));
+  return m ? Number(m[1]) : null;
 }
 
 /** Whether `pathname` is the Topics page. */

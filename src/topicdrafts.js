@@ -216,9 +216,11 @@ function most(values) {
  * clusters of the map before, key lists, and `common`: the keys both maps have), `files` (as
  * matchCluster reads them; `status` each). `{ matched: Map(path → { id, by, score }), candidates:
  * [{ id, area, kind, target, team, keys, others, customers, centre, state, outcome? }], missed:
- * [path], whole: [id] }`: `matched` a path's best cluster, `missed` the drafts no cluster matched,
- * `whole` the clusters that are their area (fewer than CHECK_MIN of its other threads left), which
- * are the area's and no candidate.
+ * [path], whole: [id], matches: [{ id, path, by, score }] }`: `matched` a path's best cluster,
+ * `missed` the drafts no cluster matched, `whole` the clusters that are their area (fewer than
+ * CHECK_MIN of its other threads left), which are the area's and no candidate, `matches` each
+ * cluster's file (inside one too, `covered`), which an address of the cluster is read as
+ * (src/topicpage.js).
  */
 export function reconcile({
   clusters, threads, previous = [], common = null, files, mean = null,
@@ -227,10 +229,16 @@ export function reconcile({
   const matched = new Map();
   const covered = new Set();
   const candidates = [];
+  const matches = [];
   const whole = [];
   for (const c of clusters.filter((x) => x.area)) {
     const route = routeOf(c.why);
     const m = route.kind === 'customer' ? null : matchCluster(c, files, { mean, vectorOf });
+    if (m) {
+      matches.push({
+        id: c.id, path: m.path, by: m.by, score: m.score,
+      });
+    }
     if (m && m.by === 'covered') {
       covered.add(m.path);
     } else if (m) {
@@ -283,7 +291,7 @@ export function reconcile({
   const missed = files.filter((f) => f.status === DRAFT && !matched.has(f.path)
     && !covered.has(f.path)).map((f) => f.path);
   return {
-    matched, candidates, missed, whole,
+    matched, candidates, missed, whole, matches,
   };
 }
 
@@ -398,7 +406,7 @@ export async function reconcileMap(env, built, now = new Date()) {
   const common = new Set(keys.filter((k) => previous.keys.has(k)));
   const clusters = [...parts.clusters, ...parts.dissolved];
   const {
-    matched, candidates, missed, whole,
+    matched, candidates, missed, whole, matches,
   } = reconcile({
     clusters, threads: parts.threads, previous: previous.clusters, common, files, mean: parts.mean,
   });
@@ -434,6 +442,11 @@ export async function reconcileMap(env, built, now = new Date()) {
         c.outcome,
         at,
       )),
+    // Each cluster's file, for the addresses of the clusters (src/topicpage.js), as long as its
+    // map is kept: a record, which nothing here reads.
+    ...matches.map((m) => db.prepare(`INSERT OR REPLACE INTO topic_matches (map, cluster, path,
+        by, score) VALUES (?, ?, ?, ?, ?)`).bind(built.id, m.id, m.path, m.by, m.score)),
+    db.prepare('DELETE FROM topic_matches WHERE map NOT IN (SELECT id FROM topic_maps)'),
     // The candidates of the maps before the previous one: the previous one's are what the next
     // map's are told from.
     db.prepare('DELETE FROM topic_candidates WHERE map < ?').bind(previous.id ?? built.id),
@@ -689,9 +702,16 @@ export async function checkCandidates(env, map, now = new Date()) {
       const outcome = res.failed ? `check failed (${tries} of ${CHECK_TRIES})`
         : `own ${res.own}, others ${res.others}`;
       // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare(`UPDATE topic_candidates SET state = ?, outcome = ?, tries = ?,
-          claimed_at = ? WHERE map = ? AND cluster = ? AND state = 'named' AND claimed_at = ?`)
-        .bind(state, outcome, tries, left ? at : null, map, row.cluster, at).run();
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE topic_candidates SET state = ?, outcome = ?, tries = ?,
+            claimed_at = ? WHERE map = ? AND cluster = ? AND state = 'named' AND claimed_at = ?`)
+          .bind(state, outcome, tries, left ? at : null, map, row.cluster, at),
+        // What the Topics page shows beside the draft, for as long as it is one (a failed check
+        // is no answer, and is kept as none).
+        ...(res.failed ? [] : [env.DB.prepare(`INSERT OR REPLACE INTO topic_checks (path, map,
+            cluster, own, others, pass, at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .bind(row.path, map, row.cluster, res.own, res.others, res.pass ? 1 : 0, at)]),
+      ]);
       out[res.failed ? 'failed' : (res.pass && 'checked') || 'no'] += 1;
       console.log(JSON.stringify({
         route: 'topics', action: 'check', map, cluster: row.cluster, path: row.path, outcome,

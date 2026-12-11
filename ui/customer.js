@@ -598,6 +598,8 @@ globalThis.CustomerView = (() => {
       n: a.threads,
       count: plural(a.threads, 'thread'),
       name: `<span class="tv-line">${link(ctx.topicHref(`tag:${a.id}`), esc(a.name), { title: 'Open on the Topics page' })}${ctx.follow?.({ kind: 'area', id: a.id, name: a.name }) || ''}</span>`,
+      // Its confirmed topics, of its threads (src/orgprofile.js): inside the row, never summed.
+      sub: (a.topics || []).length ? `of them ${(a.topics || []).map((t) => `${link(ctx.topicHref(Address.topicNode(t.id)), esc(t.name), { title: 'Open on the Topics page' })} ${t.threads}`).join(', ')}` : '',
       weekly: a.weekly,
     }));
     return `<section class="tv-sec" aria-labelledby="tvAreas"><h2 id="tvAreas">${p.vendor ? 'What the cases are about' : 'What they ask about'}</h2>

@@ -311,6 +311,17 @@ export const catchesTopic = (path, target) => `${path} >= ${target} AND ${path} 
  */
 export const countedArea = (path) => `instr(${path}, '/') = 0 AND ${path} NOT IN (${UNCOUNTED_TOPICS})`;
 
+/**
+ * SQL: thread_areas row path `path` is a topic's of the second level (`cdn/purges`, not a part)
+ * that counts, under an area that does: what the customers' overviews list inside each area's row
+ * (src/orgprofile.js), a part of the area's threads, which no total adds again.
+ */
+export const countedTopic = (path) => `instr(${path}, '/') > 0
+    AND instr(substr(${path}, instr(${path}, '/') + 1), '/') = 0
+    AND ${path} NOT IN (${UNCOUNTED_TOPICS})
+    AND substr(${path}, 1, instr(${path}, '/') - 1) NOT IN (${UNCOUNTED_TOPICS})
+    AND ${path} IN (SELECT id FROM areas)`;
+
 /** The paths that are no topic to filter by (`UNCOUNTED_TOPICS`), as a Set. */
 export async function uncountedTopics(env) {
   if (!env?.DB) {
@@ -453,7 +464,8 @@ export function areaFile({
 
 /**
  * `content` (an area's or a topic's file) with `fields` set in its frontmatter (`title`,
- * `description`, `enabled`, `status`, `confirmed`, an object as a flow mapping; null drops one)
+ * `description`, `enabled`, `status`, `confirmed`, an object as a flow mapping, a list as a flow
+ * list; null drops one)
  * and the rest kept as it is: its `moved_from` and anything else it says.
  */
 export function withAreaFields(content, fields) {
@@ -476,7 +488,12 @@ export function withAreaFields(content, fields) {
     }
   }
   for (const [k, v] of Object.entries(fields)) {
-    if (v && typeof v === 'object') {
+    if (Array.isArray(v)) {
+      // A flow list of one line, as `moved_from` is: none, no line.
+      if (v.length) {
+        out.push(`${k}: [${v.map(quoted).join(', ')}]`);
+      }
+    } else if (v && typeof v === 'object') {
       // A flow mapping of one line, as `generated` is.
       out.push(`${k}: { ${Object.entries(v).filter(([, x]) => x).map(([x, y]) => `${x}: ${y}`).join(', ')} }`);
     } else if (v !== null && v !== undefined) {

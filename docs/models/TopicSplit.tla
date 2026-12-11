@@ -51,8 +51,8 @@
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
      src/topicdrafts.js writeDrafts adf09bfb
      src/topicdrafts.js writeDraft 7f9ba442
-     src/topicdrafts.js checkCandidates 0417df4a
-     src/topicdrafts.js reconcileMap 0aefaab9
+     src/topicdrafts.js checkCandidates 24734170
+     src/topicdrafts.js reconcileMap 895e0325
 *)
 EXTENDS Naturals, FiniteSets
 

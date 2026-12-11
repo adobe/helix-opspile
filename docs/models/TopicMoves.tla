@@ -33,7 +33,7 @@
    a follow off a path that is a topic of another team's tree (Kept).
 
    Code (compared with this model; `npm run models -- --stamp TopicMoves` after comparing again):
-     src/catalog.js storeCatalog 4c08d875
+     src/catalog.js storeCatalog 57f31548
      src/areas.js areaStatements 7eb1a763
      src/areas.js topicRewrites 86e392ab
      src/agent/kbwrite.js compileTree 9e8775b4

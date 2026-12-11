@@ -1253,6 +1253,7 @@ dialog.followsheet .fs-body { overflow: auto; }
 }
 .sidenav .navsub .navrow { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100)); }
 .sidenav .navrow.d1 { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100)); }
+.sidenav .navrow.d2 { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + 2 * (var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100))); }
 .sidenav .navsub .navsub .navrow { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + 2 * (var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100))); }
 .sidenav .navnote, .sidenav .navempty {
   padding: var(--spectrum-spacing-75) var(--spectrum-component-edge-to-text-100);

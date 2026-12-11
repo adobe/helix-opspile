@@ -72,7 +72,7 @@ import { AVATAR, NAME, TITLE } from './personsql.js';
 import { sameAccounts, sameLinks } from './accountpairs.js';
 import { VENDOR, vendorForViewer, vendorNumbers } from './vendors.js';
 import { iconMaps, withIcons } from './techicon.js';
-import { countedArea } from './areas.js';
+import { countedArea, countedTopic } from './areas.js';
 import {
   byWeek, CATALOG_TYPES, distinctive, MAX_ENTRIES, techNames, UNASSIGNED, WEEK, WEEKS, windowWeek,
   zeros,
@@ -85,6 +85,8 @@ export const MAX_STAFF = 15;
 export const MAX_TEAMS = 10;
 export const MAX_CHANNELS = 12;
 export const MAX_AREAS = 12;
+/** The confirmed topics an area's row names, at most (the most threads first). */
+export const AREA_TOPICS = 3;
 export const MAX_SEEN = 15;
 /** The parts a breakdown of the chart has at most, the rest as one. */
 export const MAX_PARTS = 7;
@@ -325,7 +327,7 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
   const [{
     row, merged, any, follows, shares, stackRow, decided,
   }, threadWeeks, threadTech, threadAreas, authors, tags, firsts, channelRows, partners, domains,
-  threadsBy, links, publicRows] = await Promise.all([
+  threadsBy, links, publicRows, topicRows] = await Promise.all([
     inputs || orgInputs(env, slug),
     // Its threads, week by week: what was said in each, how much of it by Adobe; the chart, the
     // channels, the areas and the technologies are counted from these (a thread by its rowid).
@@ -385,6 +387,11 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
     sameLinks(env),
     // The public channels its people posted in (a community's, an event's): a customer's only.
     publicHere(env, slug, since),
+    // The confirmed topics under its areas (`countedTopic`): each within its area's row, a part of
+    // its threads, never added to a count (a topic's threads are its area's too).
+    q(`WITH ${SCOPE} SELECT h.rowid AS id, a.area FROM scope
+        JOIN threads h ON h.thread = scope.thread JOIN thread_areas a ON a.thread = scope.thread
+      WHERE ${countedTopic('a.area')}`),
   ]);
   if (merged) {
     return { mergedInto: merged.into_slug };
@@ -524,7 +531,18 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
   }
   const topAreas = [...areaThreads].sort((a, b) => b[1].length - a[1].length
     || a[0].localeCompare(b[0])).slice(0, MAX_AREAS);
-  const areaIds = [...new Set([...topAreas.map(([id]) => id), ...areaFirst.values(),
+  // Of each area listed, its confirmed topics with the most threads.
+  const topicsUnder = new Map();
+  for (const { id, area } of topicRows) {
+    const top = area.slice(0, area.indexOf('/'));
+    const of = topicsUnder.get(top) || new Map();
+    of.set(area, [...(of.get(area) || []), id]);
+    topicsUnder.set(top, of);
+  }
+  const topicsOf = (area) => [...(topicsUnder.get(area) || [])]
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).slice(0, AREA_TOPICS);
+  const areaIds = [...new Set([...topAreas.flatMap(([id]) => [id, ...topicsOf(id).map(([t]) => t)]),
+    ...areaFirst.values(),
     ...[...areasOf.values()].flat().map((a) => a.id)])];
   const areaP = areaIds.length ? all(`SELECT id, name FROM areas
       WHERE id IN (SELECT value FROM json_each(?)) ORDER BY team = ? DESC`, JSON.stringify(areaIds), ADMIN_TEAM) : [];
@@ -805,7 +823,14 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
     teams: teams.slice(0, MAX_TEAMS),
     teamCount: teams.length,
     areas: topAreas.map(([id, list]) => ({
-      id, name: areaName.get(id) || id, threads: list.length, weekly: weeklyOf(list),
+      id,
+      name: areaName.get(id) || id,
+      threads: list.length,
+      weekly: weeklyOf(list),
+      // Its confirmed topics, of its threads: shown inside its row, never summed.
+      topics: topicsOf(id).map(([t, of]) => ({
+        id: t, name: areaName.get(t) || t, threads: of.length,
+      })),
     })),
     channels: channelsAll.slice(0, MAX_CHANNELS),
     channelCount: channelsAll.length,
