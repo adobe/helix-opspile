@@ -110,6 +110,7 @@ on:
       - 'src/orgmerge.js'
       - 'src/orgpartners.js'
       - 'src/orgstacks.js'
+      - 'src/ownposts.js'
       - 'src/partnerrequests.js'
       - 'src/partners.js'
       - 'src/personsql.js'

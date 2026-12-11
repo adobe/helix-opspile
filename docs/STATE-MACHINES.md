@@ -1124,6 +1124,16 @@ sidebar. A request that dies between the two leaves the agent reading it and the
 offering it; the next release finds it released, takes the row and tells the agent. Model:
 [WithheldRelease](models/WithheldRelease.tla).
 
+The opspile app's own posts (`src/ownposts.js`: by its account on the platform, the Slack app's
+bot user, the Teams bot, the Discord bot or the portal's bot account; or a post a person made as
+the app, `app_posts`; or one the agent made, `posted`) are never checked: their verdict is `OWN`,
+and nothing is stored of them. A read that knows one for the app's forgets what was kept of it
+before (`forget`: its `agent_withheld` row, then its verdict), once per object (`own:<id>` in
+`withheldKept`); a read that could not look the app's account up (Slack down) checks it as any
+bot's, and a row it copies takes `own:<id>` back, so that the next read that knows it forgets it
+again. GET /api/thread shows no row of one, whatever the agent kept. Model:
+[OwnPost](models/OwnPost.tla).
+
 **Agent uploads.** empty → mounted → expired (`uploads`, `uploads-expiry`). The schedule is armed
 before the list is stored, so a failure tries again.
 

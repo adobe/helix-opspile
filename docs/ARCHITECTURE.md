@@ -4350,6 +4350,16 @@ verdict: the queue tries the delivery again a few times before the agent is told
 withheld, and reading the thread asks again. Text the agent does see is fenced and labelled as
 written by people outside its control.
 
+The opspile app's own posts are not checked (`src/ownposts.js`): what the agent posted with
+`post_message`, what a person posted as the app, and a draft sent as the app come back by the
+app's account on the platform (the Slack app's bot user, from `auth.test`; the Teams bot, which is
+`MS_CLIENT_ID`; the Discord bot, from its token; the portal's bot account), which D1 names as their
+author (`author_key`), and a person's post as the app is in `app_posts` too. The agent reads them
+as the app's, and the inbox never shows one withheld: a row the agent kept of one before is not
+shown, and the agent forgets it, and its verdict, the next time it reads the post. Other bots,
+Adobe's too, are checked as before. An account that cannot be looked up (Slack down) is no
+answer: the post is checked as any bot's until it can.
+
 A person who may work the thread can let the agent read a withheld message (`src/agent/withheld.js`).
 The agent copies each verdict that withholds a message of its own entry into D1's
 `agent_withheld` (migration 0138), and the ones it kept before that once, the next time it checks a
