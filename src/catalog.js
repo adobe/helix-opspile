@@ -313,32 +313,42 @@ export async function movesOf(changes, { old, present }) {
 }
 
 /**
- * What D1 keeps under id `old`, rewritten to `tech`: the statements of one move, across every
- * team's rows (the D1 rows of that id too, another team's own among them).
+ * What D1 keeps under id `old`, rewritten to `tech` for team `team`'s move: the statements of one
+ * move, across every team's rows (the D1 rows of that id too, another team's own among them).
+ *
+ * Each statement holds only while the move is new (not in the team's `tech_moves` yet) and its
+ * old id is no team's file of the catalog (`tech_stack` with a path), as the batch finds them
+ * when it runs, not as they were read before it: a compile of an older commit may have run in
+ * between (docs/models/CatalogMoves.tla). So they go after the team's rows of tech_stack and
+ * before its `tech_moves`, in one batch.
  */
-function rewrites(db, old, tech) {
+function rewrites(db, team, old, tech) {
+  const holds = `NOT EXISTS (SELECT 1 FROM tech_moves m WHERE m.team = ?3 AND m.old = ?1 AND m.tech = ?2)
+    AND NOT EXISTS (SELECT 1 FROM tech_stack s WHERE s.tech = ?1 AND s.path IS NOT NULL)`;
   const swap = (table) => [
-    db.prepare(`UPDATE OR IGNORE ${table} SET tech = ?2 WHERE tech = ?1`).bind(old, tech),
-    db.prepare(`DELETE FROM ${table} WHERE tech = ?1`).bind(old),
+    db.prepare(`UPDATE OR IGNORE ${table} SET tech = ?2 WHERE tech = ?1 AND ${holds}`).bind(old, tech, team),
+    db.prepare(`DELETE FROM ${table} WHERE tech = ?1 AND ${holds}`).bind(old, tech, team),
   ];
   return [
     // A row written in D1 under the old id is the file now.
-    db.prepare('DELETE FROM tech_stack WHERE path IS NULL AND tech = ?1').bind(old),
+    db.prepare(`DELETE FROM tech_stack WHERE path IS NULL AND tech = ?1 AND ${holds}`).bind(old, tech, team),
     ...swap('team_follows'),
     ...swap('person_follows'),
     ...swap('thread_tech'),
-    db.prepare('UPDATE extraction_rules SET field = ?2 WHERE target = \'tech\' AND field = ?1')
-      .bind(old, tech),
+    db.prepare(`UPDATE extraction_rules SET field = ?2 WHERE target = 'tech' AND field = ?1
+      AND ${holds}`).bind(old, tech, team),
     db.prepare(`UPDATE portal_requests SET tech = (SELECT json_group_array(CASE WHEN value = ?1
         THEN ?2 ELSE value END) FROM json_each(portal_requests.tech))
-      WHERE EXISTS (SELECT 1 FROM json_each(portal_requests.tech) WHERE value = ?1)`).bind(old, tech),
+      WHERE EXISTS (SELECT 1 FROM json_each(portal_requests.tech) WHERE value = ?1)
+        AND ${holds}`).bind(old, tech, team),
   ];
 }
 
 /**
  * Stores what `compileCatalog` made of team `team`'s files, compiled from `commit` of `repo`:
  * its catalog rows of tech_stack and its moves replaced, the moves that are new rewritten (one
- * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch.
+ * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch;
+ * `rewritten` counts the moves that rewrote anything.
  */
 export async function storeCatalog(env, kb, {
   rows, moves, areas = null, icons = [],
@@ -347,13 +357,10 @@ export async function storeCatalog(env, kb, {
   const db = env.DB;
   const at = now.toISOString();
   const withAreas = Array.isArray(areas);
-  const [before, live] = await Promise.all([
-    db.prepare('SELECT old, tech FROM tech_moves WHERE team = ?').bind(team).all(),
-    db.prepare('SELECT DISTINCT tech FROM tech_stack WHERE path IS NOT NULL AND team != ?').bind(team).all(),
-  ]);
-  const had = new Map((before.results || []).map((m) => [m.old, m.tech]));
-  const ids = new Set([...(live.results || []).map((r) => r.tech), ...rows.map((r) => r.tech)]);
-  const fresh = moves.filter((m) => had.get(m.old) !== m.tech && !ids.has(m.old));
+  // A move whose old id is one of the team's own is no move; whether another is new, and its old
+  // id no other team's, its rewrites ask in the batch (`rewrites`).
+  const own = new Set(rows.map((r) => r.tech));
+  const moving = moves.filter((m) => !own.has(m.old));
   const statements = [
     db.prepare('DELETE FROM tech_stack WHERE team = ? AND path IS NOT NULL').bind(team),
     ...rows.map((r) => db.prepare(`INSERT INTO tech_stack (team, tech, name, description, product,
@@ -381,6 +388,12 @@ export async function storeCatalog(env, kb, {
         r.by || `kb:${repo}`,
         r.at || at,
       )),
+  ];
+  // Each move's rewrites, after the team's rows and before its moves.
+  const cursor = statements.length;
+  const each = moving.map((m) => rewrites(db, team, m.old, m.tech));
+  statements.push(...each.flat());
+  statements.push(
     db.prepare('DELETE FROM tech_moves WHERE team = ?').bind(team),
     ...moves.map((m) => db.prepare('INSERT OR IGNORE INTO tech_moves (team, old, tech) VALUES (?, ?, ?)')
       .bind(team, m.old, m.tech)),
@@ -388,10 +401,7 @@ export async function storeCatalog(env, kb, {
     db.prepare('DELETE FROM tech_icons WHERE team = ?').bind(team),
     ...(icons || []).map((i) => db.prepare('INSERT OR IGNORE INTO tech_icons (team, tech, hash) VALUES (?, ?, ?)')
       .bind(team, i.tech, i.hash)),
-  ];
-  let cursor = statements.length;
-  const each = fresh.map((m) => rewrites(db, m.old, m.tech));
-  statements.push(...each.flat());
+  );
   // The team's areas and topics (src/areas.js), compiled from the same commit: one watermark for
   // both, and the topics' moves rewritten in the same batch as the catalog's.
   const topicsAt = statements.length;
@@ -400,14 +410,20 @@ export async function storeCatalog(env, kb, {
   statements.push(db.prepare('UPDATE knowledge_bases SET catalog_commit = ? WHERE repo = ?')
     .bind(commit, repo));
   const results = await db.batch(statements);
-  // Every new move, with the rows it rewrote: one nobody meant is traced, and reversed, from this.
-  for (const [i, m] of fresh.entries()) {
-    const changed = results.slice(cursor, cursor + each[i].length)
+  // Every move that rewrote what it found in the batch, with the rows it rewrote: one nobody meant
+  // is traced, and reversed, from this.
+  let rewritten = 0;
+  let from = cursor;
+  for (const [i, m] of moving.entries()) {
+    const changed = results.slice(from, from + each[i].length)
       .reduce((n, r) => n + Number(r?.meta?.changes || 0), 0);
-    cursor += each[i].length;
-    console.log(JSON.stringify({
-      route: 'catalog', action: 'move', team, repo, commit, old: m.old, tech: m.tech, changed,
-    }));
+    from += each[i].length;
+    if (changed) {
+      rewritten += 1;
+      console.log(JSON.stringify({
+        route: 'catalog', action: 'move', team, repo, commit, old: m.old, tech: m.tech, changed,
+      }));
+    }
   }
   // A topic's move rewrote what it found in the batch (src/areas.js topicRewrites): those that did.
   let topicsMoved = 0;
@@ -429,7 +445,7 @@ export async function storeCatalog(env, kb, {
   return {
     rows: rows.length,
     moves: moves.length,
-    rewritten: fresh.length,
+    rewritten,
     icons: (icons || []).length,
     ...(withAreas ? { topics: areas.length, moved: topicsMoved } : {}),
   };

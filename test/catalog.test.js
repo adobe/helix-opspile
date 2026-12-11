@@ -29,6 +29,7 @@ import {
   aboutOf, aboutQuestions, techOf, techQuestions,
 } from '../src/label.js';
 import { parseStack } from '../src/stack.js';
+import { setPersonFollow, setTeamFollow } from '../src/follows.js';
 import { d1 } from './d1.js';
 import { fakeRepo } from './fakes.js';
 import { gitServer, hasGit } from './git-server.js';
@@ -252,6 +253,82 @@ describe('a compiled catalog', () => {
     assert.deepEqual(await syncCatalogs(env), { compiled: ['helix'], failed: 0 });
     assert.equal(DB.rows("SELECT COUNT(*) AS n FROM tech_stack WHERE team = 'helix' AND path IS NOT NULL")[0].n, 0);
     assert.deepEqual(await syncCatalogs(env), { compiled: [], failed: 0 });
+  });
+
+  // Three commits of a team's catalog: 1 has acme/widget, 2 moves it to acme/gadget, 3 moves that
+  // to acme/gizmo (docs/models/CatalogMoves.tla's a, b and c).
+  const WIDGET = concept({ type: 'Product', title: 'Widget', description: 'the Acme widget' });
+  const commitOf = (k) => files([
+    { 'products/acme/widget.md': WIDGET },
+    { 'products/acme/gadget.md': WIDGET.replace('type: Product', 'type: Product\nmoved_from: [acme/widget]') },
+    { 'products/acme/gizmo.md': WIDGET.replace('type: Product', 'type: Product\nmoved_from: [acme/gadget, acme/widget]') },
+  ][k - 1]);
+  const people = [{ id: 1, email: 'ada@staff.example', name: 'Ada' }];
+
+  it('moves a follow made while an older commit was compiled, whatever the compile read before its batch', async () => {
+    // The trace of docs/models/CatalogMovesBrokenBefore.cfg: a compile of the head reads the
+    // team's moves, an older commit's compile lands before its batch does, and a team and a
+    // person follow a technology of that older catalog in between.
+    const DB = d1({ teams: [{ slug: 'helix', name: 'Helix' }], people });
+    kb(DB, 'helix');
+    const store = (env, k) => storeCatalog(env, { team: 'helix', repo: 'kb-team-helix', commit: `c${k}` }, compileCatalog(commitOf(k)));
+    await store({ DB }, 3);
+    let release;
+    const held = new Promise((r) => {
+      release = r;
+    });
+    const gated = {
+      prepare: (q) => DB.prepare(q),
+      batch: async (statements) => {
+        await held;
+        return DB.batch(statements);
+      },
+    };
+    // The cron's compile of the head has read what it reads, and waits for its batch.
+    const cron = store({ DB: gated }, 3);
+    await new Promise((r) => {
+      setTimeout(r, 20);
+    });
+    // A write's compile of the commit before it lands, and its technology is followed.
+    await store({ DB }, 2);
+    assert.equal((await setTeamFollow({ DB }, { team: 'helix', tech: 'acme/gadget', follow: true })).changed, true);
+    assert.equal((await setPersonFollow({ DB }, { person: 1, tech: 'acme/gadget', follow: true })).changed, true);
+    release();
+    await cron;
+    assert.deepEqual(DB.rows("SELECT tech FROM tech_stack WHERE team = 'helix' AND path IS NOT NULL"), [{ tech: 'acme/gizmo' }]);
+    assert.deepEqual(DB.rows('SELECT tech FROM team_follows'), [{ tech: 'acme/gizmo' }]);
+    assert.deepEqual(DB.rows('SELECT tech FROM person_follows'), [{ tech: 'acme/gizmo' }]);
+  });
+
+  it('follows a technology only while it is one as the follow is written', async () => {
+    // The trace of docs/models/CatalogMovesBrokenFollow.cfg: the move's compile lands between the
+    // follow's check of the id and its insert.
+    const DB = d1({ teams: [{ slug: 'helix', name: 'Helix' }], people });
+    kb(DB, 'helix');
+    const store = (k) => storeCatalog({ DB }, { team: 'helix', repo: 'kb-team-helix' }, compileCatalog(commitOf(k)));
+    await store(1);
+    let k = 1;
+    const moving = {
+      prepare: (q) => {
+        const st = DB.prepare(q);
+        return /^INSERT (OR IGNORE )?INTO (team|person)_follows \(/.test(q) ? {
+          bind: (...a) => ({
+            run: async () => {
+              k += 1;
+              await store(k);
+              return st.bind(...a).run();
+            },
+          }),
+        } : st;
+      },
+    };
+    assert.match((await setTeamFollow({ DB: moving }, { team: 'helix', tech: 'acme/widget', follow: true })).error, /no tech stack/);
+    assert.match((await setPersonFollow({ DB: moving }, { person: 1, tech: 'acme/gadget', follow: true })).error, /no tech stack/);
+    assert.deepEqual(DB.rows('SELECT tech FROM team_follows UNION ALL SELECT tech FROM person_follows'), []);
+    // Followed as it is now, once.
+    assert.equal((await setTeamFollow({ DB }, { team: 'helix', tech: 'acme/gizmo', follow: true })).changed, true);
+    assert.deepEqual(await setTeamFollow({ DB }, { team: 'helix', tech: 'acme/gizmo', follow: true }), { ok: true, changed: false });
+    assert.equal((await setPersonFollow({ DB }, { person: 1, tech: 'acme/gizmo', follow: true })).changed, true);
   });
 });
 

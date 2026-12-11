@@ -157,12 +157,15 @@ Following lists what you follow and mute, on every page.
 **Following technologies.** A team follows technologies of the tech stack (`team_follows`, migration
 0072; its managers and the admin team pick them on its page, `PUT /api/admin/follows`), and so does a
 person (`person_follows`; from a thread's tech stack dropdown, or the Following section of their menu,
-`PUT /api/follows`). A thread that shows one is in the team's inbox, or the person's personal view,
-whichever team its channel is filed under, and they work it there as a shared channel's: read,
-reply, react, resolve, draft, search, live updates, notifications, the MCP server. What a thread
-shows is its own label's (`labels.tech`: what Clef is sure of, and what the rules detected), not its
-channel's or its customer's, so a team that follows Experience Workspace gets the threads about it,
-not every thread of a customer that uses it; and an inbox entry shows what any of its members does.
+`PUT /api/follows`); a follow is written only while its id is a technology of the tech stack as
+the insert runs, so a compile that moved it meanwhile leaves no follow of an id nobody has
+(docs/models/CatalogMoves.tla). A thread that shows one is in the team's inbox, or the person's
+personal view, whichever team its channel is filed under, and they work it there as a shared
+channel's: read, reply, react, resolve, draft, search, live updates, notifications, the MCP
+server. What a thread shows is its own label's (`labels.tech`: what Clef is sure of, and what the
+rules detected), not its channel's or its customer's, so a team that follows Experience Workspace
+gets the threads about it, not every thread of a customer that uses it; and an inbox entry shows
+what any of its members does.
 Conversations only: an alert channel's threads are followed by none. Anyone who may sign in
 follows, on an ops team or not: someone who signed in from `SIGNIN_DOMAINS` on no team follows as a
 team's member does, and their follows are how threads come into their personal view. What a follow
@@ -2528,12 +2531,15 @@ and an unchanged thread is never labeled twice):
   file that replaces an unrelated one must not take its labels), and a file may list them itself:
   a rename that changes the title, or the D1 entries' short ids (`eds`) when they are first
   written as files. The compile keeps them (`tech_moves`), and when a move is new it rewrites
-  what D1 keeps under the old id, once: the D1 row of that id, follows, `thread_tech`,
-  extraction rules that detect it and the portal's lobbies. A move whose old id
-  is still a file of the catalog is only mapped. Each new move is logged with the rows it
-  rewrote (`route: 'catalog'`, `action: 'move'`), so one nobody meant can be traced. Files (a
-  stack drawing's Tech) and labels from before are read through the map (src/catalog.js
-  `techMoves`), and their technologies keep a name.
+  what D1 keeps under the old id, once, in the same batch: the D1 row of that id, follows,
+  `thread_tech`, extraction rules that detect it and the portal's lobbies. A move whose old id
+  is still a file of the catalog is only mapped. As the topics' (above), each rewrite holds only
+  while the move is not in the team's `tech_moves` yet and the old id is no team's file, as the
+  batch finds them, not as the compile read them before (docs/models/CatalogMoves.tla). Each move
+  that rewrote anything is logged with the rows it rewrote (`route: 'catalog'`, `action:
+  'move'`), so one nobody meant can be traced. Files (a stack drawing's Tech) and labels from
+  before are read through the map (src/catalog.js `techMoves`), and their technologies keep a
+  name.
   **A product's icon** (src/techicon.js, src/techiconfile.js, migration 0144) is a picture beside
   its concept, `products/<id>.png` (or `.jpg`, `.webp`, `.gif`) beside `products/<id>.md`, of
   Adobe's products and other companies' alike, and of a vendor (`products/github.png`) or a
