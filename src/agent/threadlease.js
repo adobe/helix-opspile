@@ -10,7 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
-import { fits } from './browserscope.js';
+import { leaseFits, READS } from './browserscope.js';
 import { leaseAddress } from './leaseaddress.js';
 
 const SETUP_MS = 5 * 60 * 1000;
@@ -166,7 +166,7 @@ export class ThreadLease {
     if (job.phase === 'pending') {
       const { asked } = a;
       a.asked = undefined;
-      if (!fits(asked, job.scope, job.ttlSeconds)) {
+      if (!leaseFits(asked, job)) {
         this.tell('refused', asked, job);
         throw new Error('the lease does not fit its request');
       }
@@ -196,8 +196,10 @@ export class ThreadLease {
     const job = s.requester?.job();
     const asking = stage === 'request' && op === 'start';
     const { held } = this.ask(s);
-    if (!stampOK(stamp) || signal.aborted || !await this.check(s) || signal.aborted
-      || !this.live(s)) {
+    // A request is read-only: no expansion, and no op of a scope beyond reading, whatever
+    // native granted.
+    if (!stampOK(stamp) || (stage === 'request' && !READS.has(op)) || signal.aborted
+      || !await this.check(s) || signal.aborted || !this.live(s)) {
       return false;
     }
     if (stage !== 'result' && !asking) {

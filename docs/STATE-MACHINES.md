@@ -1009,15 +1009,17 @@ statement), for 30 minutes. Anyone who may work the thread connects their termin
 tells the agent, as a sidebar message of who connected it: `connected_at` is set where it is
 NULL, so two checks or a second enrollment tell it once, and it is set back when telling fails,
 so the next check tries again. `start` needs the open request unapproved, and a job that does
-not fit it (src/agent/browserscope.js `fits`: the same or narrower) is retired before the
-terminal can fetch it (its `/job/<id>` answers 410; the notice the terminal may already have
-carries no scope) and refuses the request; a result needs the job's request still open. A job's end
+not fit it (src/agent/browserscope.js `leaseFits`: every site the same or narrower, and reading
+only, no `--can`) is retired before the terminal can fetch it (its `/job/<id>` answers 410; the
+notice the terminal may already have carries no scope) and refuses the request. A request is
+read-only: the host admits no `slicc lease expand` and no op beyond reading (`READS`), even one
+native granted. A result needs the job's request still open. A job's end
 makes an approved request done; a native denial before approval denies it; anything else (a
 stop, a review that timed out) is no answer and leaves it pending. Expired (pending past its
 deadline, never approved) and done (approved, past `expires_at`) are read off the clock.
 [BrowserRequest.tla](models/BrowserRequest.tla) checks that no terminal is offered a wider
-lease, no text is returned for a request no longer open, and the agent is told once and never
-lost.
+lease or shown an ask to widen one (`Expand`), no text is returned for a request no longer open,
+and the agent is told once and never lost.
 
 **Operator's native browser session.** A live thread goes unenrolled → staff enrolled → broker
 pinned → waiting on a verified native terminal. It can cycle waiting → pending → individually
@@ -1035,8 +1037,8 @@ current image, agent, switches and assignment. An idle listener also rechecks on
 Migration 0128 versions assignments lazily; switching away and back is still a change. The
 kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](models/ThreadLease.tla)
 checks a late result across job or enrollment replacement, and across the operator's extension of
-the deadline (`Extend`). Authentication and native scopes (read, and the `interact`, `eval` and
-`storage` the operator grants) are slicc's, not implemented a second time in the inbox.
+the deadline (`Extend`). Authentication and native scope are slicc's, not implemented a second
+time in the inbox; the inbox only keeps a lease to its read-only request (above).
 
 The enrollment is memory only, and its quiet WebSocket is no activity to the runtime, which
 evicts an object without requests or events after 70-140 s. So each enrollment holds the

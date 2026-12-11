@@ -7,12 +7,13 @@
    operator or assignment before the primary result-policy read invalidates that result too.
    A later policy write linearizes after that read. An epoch represents changes of kernel or
    enrollment, including change away and back. Finite clock units stand for review or grant
-   durations. Crypto, scope, D1 query internals and aborts on lost sockets are external inputs.
+   durations. Crypto, scope, D1 query internals and aborts on lost sockets are external inputs;
+   the request a lease must fit, and the ops it admits (READS), are BrowserRequest.tla's.
 
    Code (compared with this model):
      src/agent/threadlease.js ThreadLease.enroll e7cb96f6
      src/agent/threadlease.js ThreadLease.control b447e7dc
-     src/agent/threadlease.js ThreadLease.operation 36060afe
+     src/agent/threadlease.js ThreadLease.operation f1866382
      src/agent/threadlease.js ThreadLease.retire ad9daa72
      src/agent/threadlease.js ThreadLease.live dc36ca73
      src/agent/threadlease.js ThreadLease.check 087232b4

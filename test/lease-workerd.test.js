@@ -105,9 +105,9 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   const run = (thread, command) => post(`/?thread=${thread}`, { image: 'slicc', command });
   // The agent's browser request, as request_browser stores it: every lease needs an open one.
   const ask = async (thread) => (await session(thread, 'ask', { allow: scope, for: '10m' })).request;
-  const start = async (thread, duration = '10m', can = '') => {
+  const start = async (thread, duration = '10m') => {
     await ask(thread);
-    const out = await run(thread, `slicc lease start --allow ${scope} --for ${duration}${can && ` --can ${can}`}`);
+    const out = await run(thread, `slicc lease start --allow ${scope} --for ${duration}`);
     assert.equal(out.exitCode, 0, out.stderr);
     return /^Lease: ([a-f0-9-]+)$/m.exec(out.stdout)[1];
   };
@@ -211,7 +211,9 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   // Busy, and its request is approved already: one lease per request.
   refused(await run('a', `slicc lease start --allow ${scope} --for 20m`));
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
-  refused(await act('a', h, 'eval document.title'), /E_SCOPE/);
+  // A browser request is read-only: the host admits no op of another scope, nor an expansion.
+  refused(await act('a', h, 'eval document.title'));
+  refused(await run('a', `slicc lease expand ${h} --can eval`));
   a.send('inspect');
   // A lease whose offer carried `can` is live (its scope can change) once its data connection is.
   assert.deepEqual(await a.see('registry'), [{ ...grant, live: true }]);
@@ -219,12 +221,15 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   await a.see('ended');
   await phase('a', 'waiting');
   refused(await act('a', h, 'snapshot'));
-  const second = await start('a', '10m', 'eval'); // no second enrollment, command, or pin
+  // A scope beyond reading is wider than the read-only request: the job is retired before the
+  // terminal can fetch it for review, and the request is refused.
+  await ask('a');
+  refused(await run('a', `slicc lease start --allow ${scope} --for 10m --can eval`), /E_UNAVAILABLE/);
+  await a.see('gone');
+  await phase('a', 'waiting');
+  const second = await start('a'); // no second enrollment, command, or pin
   assert.notEqual(second, h);
-  const scoped = await a.see('offer');
-  assert.notEqual(scoped.jkt, offer.jkt);
-  // A scope beyond reading reaches the operator's native review, for them to grant or deny.
-  assert.deepEqual(scoped.can, ['read', 'eval']);
+  assert.notEqual((await a.see('offer')).jkt, offer.jkt);
   refused(await act('a', second, 'snapshot'), /E_PENDING/);
   a.send('deny');
   await a.see('ended');

@@ -121,12 +121,9 @@ export const AGENT_TOOLS = [
     title: 'Request a native browser session',
     names: ['slicc lease'],
     description: 'On the slicc computer image only: the thread can ask to read visible page text'
-      + ' from an operator’s browser and, as scopes granted separately, to click and type there,'
-      + ' run JavaScript in the page, or read its cookies and storage. Turning this on does not'
-      + ' grant access.',
-    note: 'A staff operator links a terminal and reviews each request’s HTTPS sites, scopes and'
-      + ' duration in native slicc, and may grant less. The agent can use what it reads as people'
-      + ' in the thread instruct it.',
+      + ' from an operator’s browser. Turning this on does not grant access.',
+    note: 'A staff operator links a terminal and reviews each request’s HTTPS scope and duration in'
+      + ' native slicc. The agent can use the page text as people in the thread instruct it.',
     platforms: null,
   },
   {
