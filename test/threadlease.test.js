@@ -19,6 +19,7 @@ import { staffLease } from '../src/agent/stub.js';
 import { ThreadLease } from '../src/agent/threadlease.js';
 import { leaseUpgrade } from '../src/leaseroute.js';
 import { d1 } from './d1.js';
+import { quiet } from './fakes.js';
 
 const origin = 'https://inbox.example';
 const stamp = { users: 'enforce', uid: 0 };
@@ -51,6 +52,16 @@ function fixture(t, { hold } = {}) {
   let closed;
   let job;
   let forwarded;
+  // The requester's lease facade, as the kernel's connection reaches it: what it was sent.
+  const facade = {
+    sent: [],
+    send(bytes) {
+      this.sent.push(bytes);
+    },
+    close() {
+      this.closed = true;
+    },
+  };
   const lease = new ThreadLease({
     origin,
     id,
@@ -75,7 +86,7 @@ function fixture(t, { hold } = {}) {
         }),
         job: () => job,
         enrollBroker: (v) => v === pin,
-        facades: { link: { hook: () => 'connected' } },
+        facades: { link: { hook: () => facade } },
         fetchBroker: (r) => {
           forwarded = r.url;
           return Response.json({ fixture: true });
@@ -98,6 +109,7 @@ function fixture(t, { hold } = {}) {
     get forwarded() {
       return forwarded;
     },
+    facade,
     tick(ms) {
       now += ms;
     },
@@ -127,12 +139,14 @@ function fixture(t, { hold } = {}) {
     },
     control: (action, extra) => lease.control(operator, { action, session: f.session, ...extra }),
     enroll: () => lease.enroll(operator, policy.version),
-    result: () => opts.check(stamp, { stage: 'result', signal: AbortSignal.timeout(3000) }),
+    /** The result-stage check of facade op `op`, before its output is returned. */
+    result: (op = 'snapshot') => opts.check(stamp, { op, stage: 'result', signal: AbortSignal.timeout(3000) }),
     /** The request-stage check of facade op `op` (`slicc lease exec`, `expand`, …). */
     ask: (op) => opts.check(stamp, { op, stage: 'request', signal: AbortSignal.timeout(3000) }),
-    job(phase, jkt = 'holder', expires = now + 600000) {
+    /** The requester's job is now `phase`; `more` its `scopes`, `can`, `reason`… */
+    job(phase, jkt = 'holder', expires = now + 600000, more = {}) {
       job = {
-        phase, jkt, scope: { url: site }, ttlSeconds: 600, expires,
+        phase, jkt, scope: { kind: 'origin', url: site }, ttlSeconds: 600, expires, ...more,
       };
       opts.onJob(job);
     },
@@ -140,7 +154,7 @@ function fixture(t, { hold } = {}) {
   return f;
 }
 
-describe('a waiting native terminal serves independent read-only leases', () => {
+describe('a waiting native terminal serves independent leases, each within its request', () => {
   it('pins only before a job, for the enrolling operator/session; neither pin nor trust grants a read', async (t) => {
     const a = fixture(t);
     const view = await a.enroll();
@@ -353,16 +367,186 @@ describe('a waiting native terminal serves independent read-only leases', () => 
       scopes: [first, { kind: 'exact', url: `${site}/orders/1` }], can: ['read'],
     }), true);
     a.job('active', 'reads');
-    // The host admits reading, and no expansion nor op of another scope, even one granted.
+    // The host admits reading, and no op of another scope.
     for (const op of ['goto', 'snapshot', 'back', 'forward', 'reload', 'status', 'stop']) {
       // eslint-disable-next-line no-await-in-loop
       assert.equal(await a.ask(op), true, op);
     }
-    for (const op of ['expand', 'click', 'fill', 'type', 'press', 'scroll', 'eval', 'cookies', 'storage', 'unknown']) {
+    for (const op of ['click', 'fill', 'type', 'press', 'scroll', 'eval', 'cookies', 'storage', 'unknown']) {
       // eslint-disable-next-line no-await-in-loop
       assert.equal(await a.ask(op), false, op);
     }
     assert.equal(await a.result(), true);
+  });
+
+  // A request for more than reading (made-up sites): every site and scope of it, read first.
+  const wide = (extra = {}) => ({
+    id: 'r1',
+    status: 'pending',
+    allow: site,
+    scope_kind: 'origin',
+    sites: [site, 'https://admin.example/orders/1'],
+    can: ['read', 'interact', 'eval'],
+    ttl_seconds: 600,
+    ...extra,
+  });
+  /** A fixture with request `r` whose lease (`can` asked for) native approved with `granted`. */
+  async function granted(t, granting, r = wide()) {
+    const a = fixture(t);
+    a.setAsked(r);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    await a.control('status');
+    const first = { kind: 'origin', url: site };
+    assert.equal(await a.start('holder', first, 600, { scopes: [first], can: r.can }), true);
+    a.job('active', 'holder', undefined, { scopes: [first], can: granting });
+    return a;
+  }
+
+  it('runs a command only of a scope its request asked for and native granted', async (t) => {
+    // Native granted interact, not eval, of read, interact and eval.
+    const a = await granted(t, ['read', 'interact']);
+    for (const op of ['goto', 'snapshot', 'click', 'dblclick', 'hover', 'check', 'uncheck', 'fill', 'type', 'press', 'select', 'scroll']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await a.ask(op), true, op);
+    }
+    // Asked for and not granted, or never asked for: refused, whatever the broker would say.
+    for (const op of ['eval', 'cookies', 'storage']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await a.ask(op), false, op);
+    }
+    assert.equal(await a.result('click'), true);
+    assert.equal(await a.result('eval'), false);
+    // The operator takes interact away in the console (a scope record): its commands stop.
+    a.job('active', 'holder', undefined, { scopes: [{ kind: 'origin', url: site }], can: ['read'] });
+    assert.equal(await a.ask('click'), false);
+    assert.equal(await a.ask('goto'), true);
+    // A grant the host cannot read is read alone.
+    a.job('active', 'holder', undefined, { scopes: [{ kind: 'origin', url: site }], can: undefined });
+    assert.equal(await a.ask('click'), false);
+    assert.equal(await a.ask('snapshot'), true);
+    // The card of whoever connected shows what native granted.
+    a.job('active', 'holder', undefined, { scopes: [{ kind: 'origin', url: site }], can: ['read', 'interact'] });
+    const view = await a.control('status');
+    assert.deepEqual([view.phase, view.scopes, view.can], ['active', [{ kind: 'origin', url: site }], ['read', 'interact']]);
+  });
+
+  /** The facade's opening record of `open`, as the kernel's slicc sends it. */
+  const opening = (open) => {
+    const body = new TextEncoder().encode(JSON.stringify({ v: 1, open }));
+    const frame = new Uint8Array(body.length + 5);
+    frame[0] = 1;
+    new DataView(frame.buffer).setUint32(1, body.length);
+    frame.set(body, 5);
+    return frame;
+  };
+  /** What the requester got, and what the kernel was answered, for opening `open`. */
+  const asks = (a, open, chunk = Infinity) => {
+    const before = a.facade.sent.length;
+    const conn = a.lease.open(stamp);
+    const answered = [];
+    conn.onmessage = (bytes) => {
+      answered.push(JSON.parse(new TextDecoder().decode(bytes.subarray(5))));
+    };
+    const frame = opening(open);
+    for (let at = 0; at < frame.length; at += chunk) {
+      conn.send(frame.subarray(at, at + chunk));
+    }
+    return { passed: a.facade.sent.length > before, answered };
+  };
+
+  it('lets an expansion ask only within its request: more never reaches the terminal', async (t) => {
+    const a = await granted(t, ['read']);
+    const expand = (args) => ({
+      kind: 'lease', op: 'expand', handle: 'h', args,
+    });
+    // Within the request: on to the requester, which asks the terminal; and its check passes.
+    assert.equal(asks(a, expand({ can: ['interact', 'eval'] })).passed, true);
+    assert.equal(asks(a, expand({ allow: ['https://admin.example/orders/1'], can: 'eval' }), 7).passed, true);
+    assert.equal(await a.ask('expand'), true);
+    // Beyond it: answered EACCES here, the requester never sees it.
+    for (const args of [{ can: ['storage'] }, { allow: ['https://other.example'] },
+      { allow: ['https://admin.example'] }, { can: ['eval'], also: true }, {}]) {
+      const { passed, answered } = asks(a, expand(args), 3);
+      assert.equal(passed, false, JSON.stringify(args));
+      assert.match(answered[0].reset, /^EACCES: more than the browser request asked for/);
+    }
+    // Other ops go on as they came, for the requester (and its check) to answer.
+    assert.equal(asks(a, {
+      kind: 'lease', op: 'goto', handle: 'h', url: 'https://other.example',
+    }).passed, true);
+    // Once the request is no longer open, its check refuses an expansion too.
+    a.setAsked(null);
+    assert.equal(await a.ask('expand'), false);
+  });
+
+  it('ends a lease a scope record widens past its request', async (t) => {
+    const a = await granted(t, ['read', 'interact']);
+    const first = { kind: 'origin', url: site };
+    // Within the request: the operator narrows or widens it as far as the request goes.
+    a.job('active', 'holder', undefined, { scopes: [first, { kind: 'exact', url: 'https://admin.example/orders/1' }], can: ['read', 'interact', 'eval'] });
+    // Past it: the requester took the record already, and stops a job onJob throws for.
+    assert.throws(() => a.job('active', 'holder', undefined, {
+      scopes: [first, { kind: 'origin', url: 'https://admin.example' }], can: ['read'],
+    }), /wider than its request/);
+    a.job('ended', 'holder', undefined, { reason: 'E_UNAVAILABLE' });
+    await new Promise(setImmediate);
+    assert.deepEqual(a.events.at(-1).slice(0, 2), ['ended', 'r1']);
+    assert.equal(a.events.at(-1)[2].reason, 'E_WIDENED');
+    // So does a scope it did not ask for.
+    const b = await granted(t, ['read']);
+    assert.throws(() => b.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'storage'] }), /wider/);
+  });
+
+  it('writes the grant and deadline to the request in order, the latest after an extension', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const a = fixture(t);
+    a.setAsked(wide());
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    await a.control('status');
+    const first = { kind: 'origin', url: site };
+    await a.start('holder', first, 600, { scopes: [first], can: ['read', 'interact'] });
+    const writes = [];
+    a.lease.events.approved = (request, job) => {
+      const w = Promise.withResolvers();
+      writes.push({
+        request, expires: job.expires, can: job.can, ...w,
+      });
+      return w.promise;
+    };
+    const t0 = 1000 + 600000;
+    a.job('active', 'holder', t0, { scopes: [first], can: ['read', 'interact'] });
+    assert.deepEqual(writes.map((w) => w.expires), [t0]);
+    // Two extensions in the console while the approval is written: neither overtakes it.
+    a.job('active', 'holder', t0 + 300000, { scopes: [first], can: ['read', 'interact'] });
+    a.job('active', 'holder', t0 + 3600000, { scopes: [first], can: ['read'] });
+    assert.equal(writes.length, 1);
+    assert.equal((await a.control('status')).expires, t0 + 3600000); // the card's time left
+    writes[0].resolve();
+    await new Promise(setImmediate);
+    // Then the latest, once: the request's end follows native's.
+    assert.deepEqual(writes.map((w) => [w.expires, w.can]), [[t0, ['read', 'interact']], [t0 + 3600000, ['read']]]);
+    writes[1].resolve();
+    await new Promise(setImmediate);
+    assert.equal(writes.length, 2);
+    // A write that fails is written again at the next recheck, not lost.
+    a.job('active', 'holder', t0 + 7200000, { scopes: [first], can: ['read'] });
+    writes[2].reject(new Error('D1 is overloaded'));
+    await quiet(() => new Promise(setImmediate));
+    assert.equal(writes.length, 3);
+    t.mock.timers.tick(60000);
+    await new Promise(setImmediate);
+    assert.deepEqual(writes.map((w) => w.expires).slice(3), [t0 + 7200000]);
+    // Its end lands after the write in flight.
+    a.job('ended', 'holder', undefined, { reason: 'E_REVOKED' });
+    await new Promise(setImmediate);
+    assert.equal(a.events.filter(([e]) => e === 'ended').length, 0);
+    writes[3].resolve();
+    await new Promise(setImmediate);
+    assert.deepEqual(a.events.filter(([e]) => e === 'ended').map(([e, r]) => [e, r]), [['ended', 'r1']]);
   });
 
   it('returns no page text once the request was denied in the inbox', async (t) => {

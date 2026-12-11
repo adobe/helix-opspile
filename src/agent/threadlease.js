@@ -10,8 +10,11 @@
  * governing permissions and limitations under the License.
  */
 
-import { leaseFits, READS } from './browserscope.js';
+import {
+  CONTROL, expandFits, grantedCan, leaseFits, opFits, OPS,
+} from './browserscope.js';
 import { leaseAddress } from './leaseaddress.js';
+import { screened } from './leasefacade.js';
 
 const SETUP_MS = 5 * 60 * 1000;
 // Native slicc closes a listener that has had no offer for an hour; a linked enrollment without
@@ -31,10 +34,13 @@ const denied = { status: 403, error: 'This thread is not eligible for a browser 
  * holds the object (`hold`, the Agents SDK's keepAlive) from enroll until it is retired.
  *
  * A lease is for a browser request (src/browserrequests.js): `start` needs the thread's open
- * request (`request`), and the job must fit it (`fits`), else it is retired before the terminal
- * can fetch it (below). `events` hears what the request's record follows: the listener
- * `linked`, a job `refused`, `approved`, `ended`. A result is returned only while its request
- * is still open.
+ * request (`request`), and the job must fit it (`leaseFits`), else it is retired before the
+ * terminal can fetch it (below). What the person saw on the request's card is the ceiling:
+ * native may grant less, a scope record (the operator's console) that widens the lease past it
+ * ends the lease, an op runs only with a scope both have (`opFits`), and an expansion asks only
+ * within it (`expandFits`). `events` hears what the request's record follows: the listener
+ * `linked`, a job `refused`, `approved` (and each change of its grant since), `ended`. A result
+ * is returned only while its request is still open.
  */
 export class ThreadLease {
   constructor({
@@ -136,6 +142,7 @@ export class ThreadLease {
     const until = Math.min(s.policy.expires, s.linked ? s.idleBy : s.setupBy);
     s.timer = setTimeout(async () => {
       if (await this.check(s) && this.current === s) {
+        this.sync(s);
         this.arm();
       }
     }, Math.max(0, Math.min(RECHECK_MS, until - this.clock())));
@@ -160,6 +167,11 @@ export class ThreadLease {
    * throw stops the job (E_UNAVAILABLE), which retires it, and the terminal's fetch of its
    * `/job/<id>` gets 410: the scope, which only that connection carries, never reaches review.
    * Should the notice ever carry the scope, this check has to move before it.
+   *
+   * Active: approved, or changed since by a scope record (the operator extended, narrowed or
+   * widened it in the console), which the requester has taken already. A lease wider than its
+   * request is ended the same way, by throwing: the host cannot keep the requester to fewer
+   * sites, as it never sees where a `goto` goes, and the person approved only the request.
    */
   job(s, job) {
     const a = this.ask(s);
@@ -171,12 +183,49 @@ export class ThreadLease {
         throw new Error('the lease does not fit its request');
       }
       a.held = asked.id;
+      a.request = asked;
     } else if (job.phase === 'active' && a.held) {
-      this.tell('approved', a.held, job);
+      if (!leaseFits(a.request, job)) {
+        a.widened = true;
+        throw new Error('the lease is wider than its request');
+      }
+      this.sync(s);
     } else if (job.phase === 'ended' && a.held) {
-      this.tell('ended', a.held, job);
-      a.held = undefined;
+      const id = a.held;
+      const ended = a.widened ? { ...job, reason: 'E_WIDENED' } : job;
+      Object.assign(a, { held: undefined, request: undefined, widened: false });
+      // After the grant's write in flight, so that the two land in order.
+      if (a.writing) {
+        a.writing.then(() => this.tell('ended', id, ended));
+      } else {
+        this.tell('ended', id, ended);
+      }
     }
+  }
+
+  /**
+   * Write what the job of `s` holds (sites, scopes and deadline) to its request
+   * (`events.approved`), so the card and the request's end follow native: one write at a time,
+   * of the latest. A scope record that arrives meanwhile is written after it; a failed write is
+   * written again at the next recheck (`arm`).
+   */
+  sync(s) {
+    const a = this.ask(s);
+    const job = s.requester?.job();
+    if (a.writing || !a.held || job?.phase !== 'active') {
+      return;
+    }
+    const grant = JSON.stringify([job.jkt, job.expires, job.scopes, job.can]);
+    if (grant === a.wrote) {
+      return;
+    }
+    a.writing = this.tell('approved', a.held, job).then((ok) => {
+      a.writing = undefined;
+      if (ok) {
+        a.wrote = grant;
+        this.sync(s);
+      }
+    });
   }
 
   /** The request state of enrollment `s`. */
@@ -191,19 +240,25 @@ export class ThreadLease {
    * same waiting terminal is not the request whose page was read. Expiry is native's deadline,
    * which only the operator extends (a result whose deadline changed meanwhile is withheld),
    * never a timestamp touched by a read.
+   *
+   * An op runs only with a scope both the job's request asked for and the lease holds now
+   * (`opFits`; an unknown grant is read alone), as the broker checks too; its result returns
+   * only while the lease still holds it. An expansion (`expand`, its asks screened by `open`)
+   * needs the job's request open, as a result does.
    */
   async operation(s, stamp, { op, stage, signal }) {
     const job = s.requester?.job();
     const asking = stage === 'request' && op === 'start';
-    const { held } = this.ask(s);
-    // A request is read-only: no expansion, and no op of a scope beyond reading, whatever
-    // native granted.
-    if (!stampOK(stamp) || (stage === 'request' && !READS.has(op)) || signal.aborted
+    const a = this.ask(s);
+    const { held } = a;
+    // Only the requester's own ops (browser-lease.mjs's gate), none added later.
+    const known = CONTROL.has(op) || OPS.has(op) || op === 'expand';
+    if (!stampOK(stamp) || !known || !['request', 'result'].includes(stage) || signal.aborted
       || !await this.check(s) || signal.aborted || !this.live(s)) {
       return false;
     }
-    if (stage !== 'result' && !asking) {
-      return stage === 'request';
+    if (stage === 'request' && !asking && op !== 'expand') {
+      return CONTROL.has(op) || opFits(op, a.request, s.requester.job());
     }
     // A lease starts only for a request nobody approved a lease for yet, and a result returns
     // only while the job's request is still open: not denied in the card meanwhile.
@@ -215,13 +270,14 @@ export class ThreadLease {
       if (open?.status !== 'pending') {
         return false;
       }
-      this.ask(s).asked = open;
+      a.asked = open;
       return true;
     }
     const now = s.requester.job();
     return !!job?.jkt && job.phase === 'active' && now?.phase === 'active'
       && now.jkt === job.jkt && now.expires === job.expires && this.clock() < now.expires
-      && !!held && this.ask(s).held === held && open?.id === held;
+      && !!held && a.held === held && open?.id === held
+      && (op === 'expand' || opFits(op, a.request, now));
   }
 
   async enroll(operator, version) {
@@ -295,7 +351,15 @@ export class ThreadLease {
       pinned: !!s.pinned,
       // An ended child is not an ended enrollment; finished may still be crossing the wire.
       phase: reviewing ? phase : listener,
-      ...(reviewing ? { scope: job.scope, ttlSeconds: job.ttlSeconds, expires: job.expires } : {}),
+      // What the terminal shows for approval, then what native granted of it: every site and
+      // scope, and the deadline, which a scope record moves.
+      ...(reviewing ? {
+        scope: job.scope,
+        scopes: Array.isArray(job.scopes) ? job.scopes : [job.scope],
+        can: grantedCan(job),
+        ttlSeconds: job.ttlSeconds,
+        expires: job.expires,
+      } : {}),
     };
   }
 
@@ -330,13 +394,17 @@ export class ThreadLease {
     return this.view(s);
   }
 
-  /** Only the requester's scoped link facade reaches the kernel. */
+  /** Only the requester's scoped link facade reaches the kernel. An expansion beyond the job's
+   * request never reaches it (`screened`): the requester's check sees the op, not what it asks.
+   */
   open(stamp) {
     const s = this.current;
     if (!stampOK(stamp) || !this.live(s) || !s.pinned) {
       throw new Error('EACCES');
     }
-    return s.requester.facades.link.hook(stamp);
+    const why = 'more than the browser request asked for; ask with a new request_browser';
+    return screened(s.requester.facades.link.hook(stamp), (o) => o.op !== 'expand'
+      || expandFits(this.ask(s).request, o.args), why);
   }
 
   /** Both paths go through the same live object and policy gate. Only fetchBroker knows the
