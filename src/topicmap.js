@@ -255,8 +255,11 @@ export const MAX_AREA_TOPICS = 8;
  */
 export const MAX_NONE_TOPICS = 16;
 
-/** What of `values` (a list per thread) the threads `members` are concentrated on, or null. */
-function concentration(members, values, base, lift = LIFT) {
+/**
+ * What of `values` (a list per thread) the threads `members` are concentrated on, or null. The
+ * splits' rule too (src/topicsplit.js).
+ */
+export function concentration(members, values, base, lift = LIFT) {
   const count = new Map();
   for (const i of members) {
     for (const v of new Set(values[i] || [])) {

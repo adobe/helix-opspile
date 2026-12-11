@@ -73,7 +73,8 @@ import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
 import { sweepFollowModel } from './followmodels.js';
 import { sweepTopicMap } from './topicmap.js';
-import { proposeTopics, reconcileAfter } from './topicdrafts.js';
+import { proposeTopics } from './topicdrafts.js';
+import { afterMap } from './topicsplit.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -483,8 +484,9 @@ const handlers = {
     ctx.waitUntil(sweepFollowModel(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', followModel: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', followModel: 'error', error: e.message }))));
-    // The Topics page's map (src/topicmap.js), once it is a week old.
-    ctx.waitUntil(sweepTopicMap(env, new Date(), { after: reconcileAfter })
+    // The Topics page's map (src/topicmap.js), once it is a week old, reconciled with the topic
+    // files (src/topicdrafts.js) and split (src/topicsplit.js).
+    ctx.waitUntil(sweepTopicMap(env, new Date(), { after: afterMap })
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicMap: 'error', error: e.message }))));
     // The Topics page's trends (src/trends.js): the topics of the threads the newest topic map

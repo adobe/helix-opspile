@@ -148,8 +148,8 @@ function meanOf(vectors) {
  * (Jaccard at MATCH or above: `by: 'answers'`; COVERED of the cluster's threads in it: `by:
  * 'covered'`), else by its centre (`topic_centres`, else the mean of the vectors of the threads
  * it has, `vectorOf`), at CENTRE_MATCH or above in the map's space (`mean`): `by: 'centre'`.
- * `{ path, by, score }`, the best: by threads before by centre. The match stage 6's splits build
- * on.
+ * `{ path, by, score }`, the best: by threads before by centre. A split's parts are matched so
+ * too, and `covered` is a reason to split the topic (src/topicsplit.js).
  */
 export function matchCluster(cluster, files, { mean = null, vectorOf = () => null } = {}) {
   const keys = new Set(cluster.keys);
@@ -289,7 +289,7 @@ const parse = (s, fallback) => {
  * paths whose draft is being written (a centre and no file yet), `[{ path, status, yes, asked,
  * due, centre }]`.
  */
-async function filesOf(env, keys) {
+export async function filesOf(env, keys) {
   const list = JSON.stringify(keys);
   const [{ results: rows }, { results: centres }, { results: yes }, { results: due },
     { results: asked }] = await Promise.all([
@@ -327,8 +327,11 @@ async function filesOf(env, keys) {
   }));
 }
 
-/** The clusters of the cron's map before map `id`, as key lists, theirs and its dissolved ones. */
-async function previousOf(env, id) {
+/**
+ * The clusters of the cron's map before map `id`, as key lists, theirs and its dissolved ones (not
+ * the parts of its splits, src/topicsplit.js), and its threads' keys.
+ */
+export async function previousOf(env, id) {
   const prev = await env.DB.prepare(`SELECT id FROM topic_maps WHERE built_by = 'cron' AND id < ?
     ORDER BY built_at DESC, id DESC LIMIT 1`).bind(id).first();
   if (!prev) {
@@ -337,7 +340,8 @@ async function previousOf(env, id) {
   const [{ results }, { results: rows }] = await Promise.all([
     env.DB.prepare(`SELECT json_extract(t.value, '$.key') AS k, json_extract(t.value, '$.topic') AS c
       FROM topic_maps m, json_each(m.map, '$.threads') t WHERE m.id = ?`).bind(prev.id).all(),
-    env.DB.prepare('SELECT threads FROM topic_candidates WHERE map = ?').bind(prev.id).all(),
+    env.DB.prepare(`SELECT threads FROM topic_candidates WHERE map = ?
+      AND kind NOT IN ('split', 'feature')`).bind(prev.id).all(),
   ]);
   const by = new Map();
   for (const r of results || []) {
@@ -351,7 +355,7 @@ async function previousOf(env, id) {
 }
 
 /** The statement that makes `path`'s centre and counts cluster `c`'s, of map `map`. */
-const centreStatement = (db, path, c, map, at) => db.prepare(`INSERT INTO topic_centres (path,
+export const centreStatement = (db, path, c, map, at) => db.prepare(`INSERT INTO topic_centres (path,
     centre, threads, customers, map, matched_at, missed, missed_map)
   VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?5)
   ON CONFLICT (path) DO UPDATE SET centre = excluded.centre, threads = excluded.threads,
@@ -687,6 +691,12 @@ export const draftFile = (name, what) => areaFile({
 }, 'Found by the inbox: threads of this area that no topic asked about yet. Follow it to confirm'
   + ' it, or dismiss it on the Topics page.');
 
+/** A part of a topic's split (src/topicsplit.js), as the cron writes it. */
+export const partFile = (name, what) => areaFile({
+  title: name, what, status: DRAFT, type: TOPIC_TYPE,
+}, 'Found by the inbox: a part of the topic above it, apart from the rest of its threads. Follow'
+  + ' it to confirm it, or dismiss it on the Topics page.');
+
 /**
  * Writes candidate `row`'s draft (claimed, `writing`), from the newest map's space (`mean`):
  * - a path some team's tree has now is a match (`matched`): the inbox's own write, when its
@@ -749,14 +759,18 @@ export async function writeDraft(env, row, {
     return { outcome: 'busy', path: row.path, team: row.team };
   }
   await centreStatement(db, row.path, counts, row.map, at).run();
-  const record = await db.prepare(`INSERT INTO topic_writes (team, path, action, map, at)
-    VALUES (?, ?, 'draft', ?, ?) RETURNING id`).bind(row.team, row.path, row.map, at).first();
+  // A part of a split says whose (`split`): what keeps the path's split open (src/topicsplit.js).
+  const record = await db.prepare(`INSERT INTO topic_writes (team, path, action, map, at, split)
+    VALUES (?, ?, 'draft', ?, ?, ?) RETURNING id`)
+    .bind(row.team, row.path, row.map, at, row.kind === 'split' ? row.area : null).first();
   const repo = `kb-team-${row.team}`;
   const what = `Propose the topic ${row.name} under ${row.area}, found by the inbox in ${keys.length} threads of ${row.customers} customers`;
   let res;
   try {
     res = await io.write(env, repo, [{
-      path: `${AREAS}/${row.path}.md`, content: draftFile(row.name, row.what), create: true,
+      path: `${AREAS}/${row.path}.md`,
+      content: (row.kind === 'split' ? partFile : draftFile)(row.name, row.what),
+      create: true,
     }], {
       message: `${what}\n\nOpspile-Editor: the inbox`,
       by: BY,

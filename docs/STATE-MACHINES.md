@@ -1715,6 +1715,28 @@ configurations: the removal with the follow guard alone, its mark on the compile
 naming the cluster itself and writing beside another, the reconcile matching no dismissed file, and
 a draft written over whatever file is there).
 
+**Topic splits.** a path too big → split → its parts candidates, waiting (a split of it open),
+later (other paths' first), no (dismissed) or once → written as drafts under it, as any candidate
+(src/topicsplit.js, then "Topic drafts"). After the reconcile, in the same run, one batch per map
+writes each split's row (`topic_splits`), the centre of each part that matched a file, and a row of
+`topic_candidates` for each other part, its state decided in the batch: a split is open while a
+part of another map's may still be written (`new` to `writing`: a run that read that map as the
+newest writes it after the next map is built), while a write of a part is recorded
+(`topic_writes.split`) in the last day (under way, or a run that died after its push, which the
+cron compiles long before), or while a part is a draft; it is dismissed once a person dismissed a
+recorded part and confirmed none. Decided from the read before the batch instead, two maps built
+at once would both split the path. A split run again changes nothing (`INSERT OR IGNORE` by map
+and cluster). The parts are then named, checked and written by the writer of "Topic drafts", one
+write at a time, created only where there is no file: a 409 or a failure deletes the write's own
+record, and a record a dead run left stays, so the split stays open. Timing: a claim and its
+record are statements a run sends back to back, and no map's reconcile, which deletes the
+candidates of the maps before the previous one, lands between them. Model:
+[TopicSplit.tla](models/TopicSplit.tla) (two or three maps' splits of a topic, two of them built
+at once, two cron runs' writes, a person confirming or dismissing, compiles, one write failing or
+one run dying; `Broken` configurations: a written part not keeping the split open, another map's
+unwritten part not keeping it open, open decided from the read before the batch, a dismissed split
+split again, and a concurrent reconcile deleting a claimed part before its record).
+
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of
 its own. Kept is the only stored state: a row in `tech_conflict_keeps` with the fingerprint of the
