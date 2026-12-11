@@ -1613,8 +1613,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       ['dana', 60 * 36, 'Here they are: `x-cache: HIT`, `age: 5402`, served by the FRA edge after the purge returned 200.'],
     ],
     reads: { dana: 'latest' },
+    // In a topic under its area too (Clef down the tree, labels.subtopics): the inbox's Topic
+    // filter and the thread's topics list it after the area, by the name of its file.
     label: {
-      kind: 'incident', next_actor: 'vendor', urgency: 1.2, resolved_p: 0.1, topics: ['cdn'],
+      kind: 'incident',
+      next_actor: 'vendor',
+      urgency: 1.2,
+      resolved_p: 0.1,
+      topics: ['cdn', 'cdn/purge-and-stale-cache'],
     },
   });
 

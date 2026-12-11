@@ -26,6 +26,7 @@ import { api, personByEmail } from './api.js';
 import { syncInstalledBots } from './bots.js';
 import { listDead, pruneDead, redrive } from './deadjobs.js';
 import { sweepLabels } from './label.js';
+import { queueTopicBackfills } from './topicbackfill.js';
 import { sweepRethreads } from './rethread.js';
 import { diagSlack, diagTeams } from './diag.js';
 import { discordEnabled } from './discord.js';
@@ -452,6 +453,10 @@ const handlers = {
     ctx.waitUntil(sweepLabels(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', labels: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', labels: 'error', error: e.message }))));
+    // The topics' answers older threads lack (src/topicbackfill.js), a few a run, spaced out.
+    ctx.waitUntil(queueTopicBackfills(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', topicBackfill: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', topicBackfill: 'error', error: e.message }))));
     ctx.waitUntil(pruneDead(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', deadJobs: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', deadJobs: 'error', error: e.message }))));

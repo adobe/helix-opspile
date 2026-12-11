@@ -315,7 +315,8 @@ export async function followersOfAreas(env, people, areas) {
   }
   const { results } = await env.DB.prepare(`SELECT DISTINCT person FROM (${COUNTED_FOLLOWS_BY})
     WHERE kind = 'area' AND person IN (SELECT value FROM json_each(?1))
-      AND EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${underTopic('j.value', 'target')})`)
+      AND EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${underTopic('j.value', 'target')}
+        AND j.value NOT IN (${UNCOUNTED_TOPICS}))`)
     .bind(JSON.stringify(ids), JSON.stringify(list)).all();
   return new Set((results || []).map((r) => r.person));
 }
@@ -335,7 +336,8 @@ export async function teamsFollowing(env, techs, areas = []) {
   const { results } = await env.DB.prepare(`SELECT team FROM team_follows
       WHERE tech IN (SELECT value FROM json_each(?1))
     UNION SELECT team FROM team_follows_by WHERE kind = 'area'
-      AND EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${underTopic('j.value', 'target')})
+      AND EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${underTopic('j.value', 'target')}
+        AND j.value NOT IN (${UNCOUNTED_TOPICS}))
     ORDER BY team`).bind(JSON.stringify(list), JSON.stringify(inAreasList)).all();
   return (results || []).map((r) => r.team);
 }

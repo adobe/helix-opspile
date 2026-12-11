@@ -369,6 +369,7 @@ describe('cogs: meter', () => {
   it('names the thread of a queue job', () => {
     assert.deepEqual(jobSubject({ label: 't1' }), { thread: 't1' });
     assert.deepEqual(jobSubject({ backfill: { thread: 't2' } }), { thread: 't2' });
+    assert.deepEqual(jobSubject({ topics: 't5' }), { thread: 't5' });
     assert.deepEqual(jobSubject({ export: ['t3'] }), { thread: 't3' });
     assert.deepEqual(jobSubject({ export: ['t3', 't4'] }), {});
     assert.deepEqual(jobSubject({ key: 'slack/E1/C1/x.json' }), {});

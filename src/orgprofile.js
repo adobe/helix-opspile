@@ -72,6 +72,7 @@ import { AVATAR, NAME, TITLE } from './personsql.js';
 import { sameAccounts, sameLinks } from './accountpairs.js';
 import { VENDOR, vendorForViewer, vendorNumbers } from './vendors.js';
 import { iconMaps, withIcons } from './techicon.js';
+import { countedArea } from './areas.js';
 import {
   byWeek, CATALOG_TYPES, distinctive, MAX_ENTRIES, techNames, UNASSIGNED, WEEK, WEEKS, windowWeek,
   zeros,
@@ -336,7 +337,8 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
     q(`WITH ${SCOPE} SELECT h.rowid AS id, x.tech, x.p FROM scope
         JOIN threads h ON h.thread = scope.thread JOIN thread_tech x ON x.thread = scope.thread`),
     q(`WITH ${SCOPE} SELECT h.rowid AS id, a.area, a.p FROM scope
-        JOIN threads h ON h.thread = scope.thread JOIN thread_areas a ON a.thread = scope.thread`),
+        JOIN threads h ON h.thread = scope.thread JOIN thread_areas a ON a.thread = scope.thread
+      WHERE ${countedArea('a.area')}`),
     // Everyone who posted, by account: the mail domain only to tell a partner's people (it stays
     // here), the person to count someone's accounts as one.
     q(`WITH ${SCOPE}, ${AUTHORS}
@@ -352,7 +354,7 @@ export async function orgCore(env, slug, { now = new Date(), inputs = null } = {
         WHERE g.staff = 0 AND g.deleted = 0 AND g.counted = 1 AND g.author_key IS NOT NULL GROUP BY 1, 2)
       SELECT key, 'all' AS kind, NULL AS what, SUM(n) AS n, COUNT(*) AS threads FROM mine GROUP BY key
       UNION ALL SELECT mine.key, 'area', a.area, SUM(mine.n), COUNT(*) FROM mine
-        JOIN thread_areas a ON a.thread = mine.thread GROUP BY 1, 3
+        JOIN thread_areas a ON a.thread = mine.thread WHERE ${countedArea('a.area')} GROUP BY 1, 3
       UNION ALL SELECT mine.key, 'tech', x.tech, SUM(mine.n), COUNT(*) FROM mine
         JOIN thread_tech x ON x.thread = mine.thread GROUP BY 1, 3`),
     // The threads started in the window, and the other side's first post after the first one:

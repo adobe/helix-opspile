@@ -11,6 +11,7 @@
  */
 
 import { messageVectorId, vectorsByIds } from './vectors.js';
+import { countedArea } from './areas.js';
 
 /**
  * The follow model's signals (src/followmodel.js), the same for the suggestions of one person
@@ -29,7 +30,10 @@ const REAL_ORG = "t.org IS NOT NULL AND t.org NOT LIKE '\\_%' ESCAPE '\\'";
 /** SQL that joins thread row `t` to its tag of `kind`, and the tag's column. */
 const TAGS = {
   tech: { join: 'JOIN thread_tech g ON g.thread = t.thread', col: 'g.tech', where: '' },
-  area: { join: 'JOIN thread_areas g ON g.thread = t.thread', col: 'g.area', where: '' },
+  // The areas, as before there were topics under them, and none uncounted (src/areas.js).
+  area: {
+    join: 'JOIN thread_areas g ON g.thread = t.thread', col: 'g.area', where: `AND ${countedArea('g.area')}`,
+  },
   org: { join: '', col: 't.org', where: `AND ${REAL_ORG}` },
 };
 
@@ -185,14 +189,14 @@ export async function trendAt(env, to, days) {
   const at = Date.parse(to);
   const from = new Date(at - 2 * days * 86400000).toISOString();
   const split = new Date(at - days * 86400000).toISOString();
-  const count = (table, col) => env.DB.prepare(`SELECT g.${col} AS id,
+  const count = (table, col, where = '') => env.DB.prepare(`SELECT g.${col} AS id,
       COUNT(DISTINCT CASE WHEN t.last_at >= ?2 THEN ${ENTRY} END) AS recent,
       COUNT(DISTINCT CASE WHEN t.last_at < ?2 THEN ${ENTRY} END) AS before
     FROM ${table} g JOIN threads t ON t.thread = g.thread
-    WHERE t.kind = 'channel' AND t.last_at >= ?1 AND t.last_at < ?3 GROUP BY g.${col}`)
+    WHERE t.kind = 'channel' AND t.last_at >= ?1 AND t.last_at < ?3 ${where} GROUP BY g.${col}`)
     .bind(from, split, to).all();
   const [{ results: tech }, { results: area }] = await Promise.all([
-    count('thread_tech', 'tech'), count('thread_areas', 'area'),
+    count('thread_tech', 'tech'), count('thread_areas', 'area', TAGS.area.where),
   ]);
   const byId = (rows) => new Map((rows || [])
     .map((r) => [r.id, { recent: r.recent, before: r.before }]));
@@ -272,8 +276,8 @@ export async function meaningOf(env, me, from, to) {
     const [{ results: tech }, { results: area }, { results: org }] = await Promise.all([
       env.DB.prepare(`SELECT thread, tech AS id FROM thread_tech
         WHERE thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
-      env.DB.prepare(`SELECT thread, area AS id FROM thread_areas
-        WHERE thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
+      env.DB.prepare(`SELECT g.thread, g.area AS id FROM thread_areas g
+        WHERE g.thread IN (SELECT value FROM json_each(?)) ${TAGS.area.where}`).bind(keys).all(),
       env.DB.prepare(`SELECT t.thread, t.org AS id FROM threads t
         WHERE t.thread IN (SELECT value FROM json_each(?)) AND t.kind = 'channel' AND ${REAL_ORG}`)
         .bind(keys).all(),

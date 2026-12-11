@@ -25,8 +25,10 @@
  * asking it, and `status` is `draft`, `confirmed` (without one), `dismissed` or `retired`
  * (`confirmed: { by, at, via }` says who confirmed it). Clef asks the confirmed areas that are on
  * of every team's (`areasFor`), each id once, the admin team's first; a thread keeps those it
- * answers at TOPIC_MIN or above (`labels.topics`). The topics under them are compiled and
- * followed, and not asked yet. The files are the source and `areas` in D1 the compiled copy,
+ * answers at TOPIC_MIN or above (`labels.topics`). Below them, Clef asks the topics of the areas
+ * a thread is in, then the parts of its topics (`topicsFor`, src/label.js `askDown`: the channel's
+ * team's own file of a path in its channels), kept in `labels.subtopics` and, those it is in, in
+ * thread_areas by path. The files are the source and `areas` in D1 the compiled copy,
  * compiled with the team's catalog (src/catalog.js): on every write that touches them, and by
  * the cron. Every team's tree is one taxonomy, one path one topic: a team may put a topic under
  * another team's area, and one whose parent is no team's is compiled and reported as orphaned.
@@ -302,6 +304,13 @@ export const underTopic = (path, target) => `(${path} = ${target}
 export const catchesTopic = (path, target) => `${path} >= ${target} AND ${path} < ${target} || '0'
     AND ${underTopic(path, target)} AND ${path} NOT IN (${UNCOUNTED_TOPICS})`;
 
+/**
+ * SQL: thread_areas row path `path` is an area's (the top of the tree) that counts: what the
+ * customers' and teams' overviews and the follow suggestions count, as before there were topics
+ * under the areas (a topic under one is its area's too, and would count its threads twice).
+ */
+export const countedArea = (path) => `instr(${path}, '/') = 0 AND ${path} NOT IN (${UNCOUNTED_TOPICS})`;
+
 /** The paths that are no topic to filter by (`UNCOUNTED_TOPICS`), as a Set. */
 export async function uncountedTopics(env) {
   if (!env?.DB) {
@@ -334,6 +343,67 @@ export async function areasFor(env, { order = [], fallback = [] } = {}) {
   return [...by.values()].filter(asked)
     .map((r) => ({ id: r.id, name: r.name, what: r.what }))
     .sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id));
+}
+
+/** The statuses Clef asks a topic of: a draft's and a confirmed one's (src/label.js askDown). */
+export const ASKED_STATUSES = ['draft', CONFIRMED];
+
+/**
+ * Every topic below the areas that is asked in some team's channels, as `topicsFor` picks them,
+ * for the backfill's cron (src/topicbackfill.js): `[{ id, parent, ok, own }]`, `ok` whether its
+ * row (`TOPIC_ROWS`) is asked, in the channels of a team with no file of it, `own` whether each
+ * team's own file is asked in that team's channels (`{ team: 0 | 1 }`, the admin team's left out:
+ * its channels are anyone's, as in `techFor`).
+ */
+export async function askedTopics(env) {
+  const { results } = await env.DB.prepare(`SELECT team, id, parent, enabled, status FROM areas
+    WHERE depth > 1 ORDER BY id, enabled DESC, team = 'admin' DESC, team`).all();
+  const by = new Map();
+  const asked = (r) => Boolean(r.enabled) && ASKED_STATUSES.includes(r.status || CONFIRMED);
+  for (const r of results || []) {
+    if (!by.has(r.id)) {
+      by.set(r.id, {
+        id: r.id, parent: r.parent || parentOf(r.id), ok: asked(r) ? 1 : 0, own: {},
+      });
+    }
+    if (r.team !== 'admin') {
+      by.get(r.id).own[r.team] = asked(r) ? 1 : 0;
+    }
+  }
+  return [...by.values()].filter((t) => t.ok || Object.values(t.own).some(Boolean));
+}
+
+/**
+ * The topics under the areas Clef asks about in the channels of team `team`, and their parts,
+ * `[{ id, parent, depth, what, status }]`, by path. Of each path, `team`'s own file where it has
+ * one (off, dismissed or retired, it is not asked there; the admin team's channels are anyone's,
+ * as in src/extract.js `techFor`), elsewhere its row (`TOPIC_ROWS`: the admin team's, else the
+ * first team's by name, one that is on first), when it is on and a draft or confirmed. `status`
+ * is that file's: it puts its question in the confirmed topics' calls or in the drafts'
+ * (src/label.js `askDown`). The areas are `areasFor`'s, asked as ever.
+ */
+export async function topicsFor(env, team) {
+  const { results } = await env.DB.prepare(`SELECT team, id, parent, depth, what, enabled, status
+    FROM areas WHERE depth > 1
+    ORDER BY id, team = ?1 DESC, enabled DESC, team = 'admin' DESC, team`)
+    .bind(team && team !== 'admin' ? team : '').all().catch(() => ({ results: [] }));
+  const out = [];
+  let last = null;
+  for (const r of results || []) {
+    if (r.id !== last) {
+      last = r.id;
+      if (r.enabled && ASKED_STATUSES.includes(r.status || CONFIRMED)) {
+        out.push({
+          id: r.id,
+          parent: r.parent || parentOf(r.id),
+          depth: Number(r.depth) || r.id.split('/').length,
+          what: r.what,
+          status: r.status || CONFIRMED,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 /**

@@ -2380,14 +2380,48 @@ and an unchanged thread is never labeled twice):
   the first team's by name, one that is on first: src/areas.js `TOPIC_ROWS`), so a team may put a
   topic under another team's area; one whose parent is no team's is compiled all the same, listed
   on the Topics page as orphaned, and logged by the compile (`route: 'areas'`, `action:
-  'orphans'`), as are the follows of a path no team has (`action: 'gone'`). Clef asks only the
-  areas that are confirmed and on, as before: the topics under them are compiled, followed and
-  changed, and not asked yet, so no label moved. A thread's answers about them will be rows of
-  `thread_areas` by path, as the areas' are. A draft, a dismissed and a retired topic are in no
-  follow's catch and in no thread's topics in the inbox (`uncountedTopics`). People write them in
-  the editor and on the Topics page (`PUT /api/areas` with `status`, a topic by its path; a
-  change to confirmed there says so in `confirmed`, the rest of the file kept); an area with
-  topics under it in its knowledge base is not deleted before them.
+  'orphans'`), as are the follows of a path no team has (`action: 'gone'`). Clef asks the areas
+  that are confirmed and on as before, in the same call, so no area's answer moved, and then
+  **down the tree** (src/label.js `askDown`, migration 0152): a thread in an area (at TOPIC_MIN or
+  above) is asked about the topics under it, and one in a topic about its parts, a call per level
+  after the areas' (at most MAX_QUESTIONS each, more at once, as the tech stack), each "Is this
+  thread about <description>?", keyed by the hash of its path as a technology's question is. The
+  confirmed topics under confirmed ones are asked in calls of their own and the rest (the drafts,
+  and what is under a draft) in others, so that a draft moves no confirmed topic's answer, nor
+  which of them are asked. Of a path that two teams have a file of, Clef asks the channel's
+  team's own in its channels (off, dismissed or retired there, it is not asked there), and
+  elsewhere the admin team's, else the first team's by name, one that is on first (src/areas.js
+  `topicsFor`, as `techFor` picks a technology's entry). A label keeps every answer below the
+  areas, whatever Clef said, in `labels.subtopics` (`{ path: p }`), and those at TOPIC_MIN or
+  above as rows of `thread_areas` by path, as the areas' are, in the label's batch; `labels.topics`
+  stays the areas', which the topic map and the trends read as before. A path not asked has no key
+  and no row, and a call that failed writes nothing for its paths and asks nothing under them, so
+  they stay unasked (as `labels.about` is NULL, not `{}`) and the next label or the backfill asks
+  them. A draft's answers are kept, but a draft, a dismissed and a retired topic are in no
+  follow's catch, no inbox filter and no count (`uncountedTopics`): the inbox lists the topics a
+  thread is in after its areas, by name, and the customers' and teams' overviews and the follow
+  suggestions count the areas alone, as before (`countedArea`), where a topic would count its
+  area's threads twice. The **backfill** (src/topicbackfill.js; docs/STATE-MACHINES.md, "Topic
+  answers") asks the threads from before a topic was written: each twenty-minute cron run queues
+  up to BACKFILL_PER_RUN threads of its parent whose last message is of the last 52 weeks and
+  whose label has no answer to it, a minute apart, and at most BACKFILL_PER_DAY (1,440) a day, so
+  that the queue live labels share never backs up, as a relabel of every thread at once did in
+  December 2026 (7,000 jobs). A job asks its thread only what it has no answer to, one level, the
+  confirmed topics in a call and the drafts in another, and writes an answer only while the
+  thread's label is the one it read and the path has none, so a label written meanwhile wins. A
+  backfill's call asks fewer questions than a label's, so its answers may differ a little from
+  the thread's next label's, which then wins. Measured on production (December 2026): with eight
+  confirmed topics per area, a label asks 13 questions more on average (a label's thread is in
+  1.7 areas, weighed by its bursts of messages over two weeks; 40 at most, in five), in 0.92 calls
+  more: one for a thread in one to three areas (83% of labels), two in four or five (4.5%), none in
+  none (12%). Clef answers some 9,200 calls a day for about 1,150 labels, at 2,550 input tokens a
+  call (a call reads the whole thread), so that is some 1,060 calls and 2.7 M tokens a day more, a
+  ninth more (about $0.65 a day at Clef's $0.24 per million, against $5.60). Drafts add a call per
+  level where a thread's area has any. A new topic under the biggest area is about 1,430 threads to
+  backfill, a day's worth; eight under each area at once about 7,800 threads, five and a half days.
+  People write topics in the editor and on the Topics page (`PUT /api/areas` with `status`, a topic
+  by its path; a change to confirmed there says so in `confirmed`, the rest of the file kept); an
+  area with topics under it in its knowledge base is not deleted before them.
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.

@@ -38,7 +38,7 @@
    Code (compared with this model; `npm run models -- --stamp LabelTitle` after comparing again):
      src/label.js titleThread e363c309
      src/label.js setTitle cb91f7f7
-     src/label.js labelThread 9b333cd8
+     src/label.js labelThread a30bbe75
      src/agent/stub.js askForTitle 002f0ff2
      src/agent/retitle.js retitle bc950607
 *)

@@ -22,7 +22,9 @@ import { threadAreaStatements, threadTechStatements } from './follows.js';
 import { resolveTech, techMoves } from './catalog.js';
 import { questionKeys } from './techid.js';
 import { iconMaps } from './techicon.js';
-import { areaNames, areasFor } from './areas.js';
+import {
+  areaNames, areasFor, CONFIRMED, MAX_DEPTH, topicsFor,
+} from './areas.js';
 import { LANGUAGE_QUESTION, languageOf } from './translate.js';
 import { fold } from './mention-match.js';
 
@@ -309,24 +311,146 @@ export function topicsOf(answers, areas = BUILT_IN_AREAS) {
   return Object.keys(out).length ? out : null;
 }
 
+/** `p` as labels keep it, to three places. */
+const rounded = (p) => Math.round(p * 1000) / 1000;
+
+/**
+ * The Clef questions about topics `list` (src/areas.js `topicsFor`), one per path, "Is this thread
+ * about <what>?" as an area's, each by the hash of its path (src/techid.js `questionKeys`): a path
+ * is no key. `topicAnswers` maps them back.
+ */
+export const subtopicQuestions = (list) => {
+  const keys = questionKeys(list.map((t) => t.id));
+  return Object.fromEntries(list.map((t) => [`sub.${keys[t.id]}`, {
+    type: 'noul',
+    instructions: `Is this thread about ${t.what}?`,
+  }]));
+};
+
+/** Clef's answers about topics `list`, `{ path: p }`, whatever p is; a path it left out, none. */
+export function topicAnswers(list, answers) {
+  const keys = questionKeys(list.map((t) => t.id));
+  const out = {};
+  for (const t of list) {
+    const p = answers?.[`sub.${keys[t.id]}`]?.noul;
+    if (typeof p === 'number') {
+      out[t.id] = rounded(p);
+    }
+  }
+  return out;
+}
+
+/**
+ * Clef on `state` about each list of topics of `groups`, each in calls of its own of at most
+ * MAX_QUESTIONS, all at once: `{ answers: { path: p }, failed: [path] }`. A call that fails
+ * answers none of its paths, and the others' answers are kept: they stay unasked, so that the
+ * next label or the backfill asks them again ("A failure is not an answer").
+ */
+export async function askTopics(env, state, ...groups) {
+  const calls = [];
+  for (const list of groups) {
+    for (let i = 0; i < list.length; i += MAX_QUESTIONS) {
+      calls.push(list.slice(i, i + MAX_QUESTIONS));
+    }
+  }
+  const settled = await Promise.allSettled(calls.map((list) => env.AI.run(CLEF, {
+    model: 'clef', state, questions: subtopicQuestions(list),
+  })));
+  const answers = {};
+  const failed = [];
+  settled.forEach((s, i) => {
+    const got = s.status === 'fulfilled' ? topicAnswers(calls[i], s.value?.answers) : {};
+    Object.assign(answers, got);
+    failed.push(...calls[i].map((t) => t.id).filter((id) => got[id] === undefined));
+    if (s.status === 'rejected') {
+      console.error(JSON.stringify({
+        route: 'label', subtopics: 'failed', asked: calls[i].length, error: s.reason?.message,
+      }));
+    }
+  });
+  return { answers, failed };
+}
+
+/**
+ * Whether topic path `id` of `byPath` (src/areas.js `topicsFor`, by path) and every path above it
+ * are confirmed: an area is (it is asked only so). Its question goes in the confirmed topics'
+ * calls; any other's in the drafts', so that a draft moves no confirmed topic's answer, nor which
+ * confirmed topics are asked.
+ */
+export function confirmedChain(id, byPath) {
+  for (let at = id; at.includes('/'); at = at.slice(0, at.lastIndexOf('/'))) {
+    if (byPath.get(at)?.status !== CONFIRMED) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Of topics `tree` (src/areas.js `topicsFor`), those to ask a thread that is in paths `inPaths`
+ * (a Set: its areas and topics at TOPIC_MIN or above) and has no answer to (`asked`, paths
+ * answered: labels.subtopics), one level below them: `{ confirmed, drafts }`, the confirmed
+ * topics under confirmed ones apart from the rest (`confirmedChain`).
+ */
+export function topicsToAsk(tree, inPaths, asked = {}) {
+  const byPath = new Map(tree.map((t) => [t.id, t]));
+  const due = tree.filter((t) => inPaths.has(t.parent) && asked[t.id] === undefined);
+  const confirmed = due.filter((t) => confirmedChain(t.id, byPath));
+  return { confirmed, drafts: due.filter((t) => !confirmed.includes(t)) };
+}
+
+/**
+ * Down the tree (docs/ARCHITECTURE.md, "Labels and facts"): a thread in areas `areas` (`{ id: p }`,
+ * those at TOPIC_MIN or above, `topicsOf`) is asked about the topics of `tree` under them, then
+ * about the parts of the topics it is in, a level at a time; at each, the confirmed ones'
+ * questions in calls of their own and the drafts' in others (`topicsToAsk`, `askTopics`). The
+ * areas' call is the label's as ever. `{ answers: { path: p }, failed: [path] }`: every answer,
+ * whatever p is; a path of a call that failed is not in `answers`, and nothing under it is asked.
+ */
+export async function askDown(env, state, tree, areas) {
+  const answers = {};
+  const failed = [];
+  let inPaths = new Set(Object.keys(areas || {}));
+  // The paths it is in are of one level, so their children are of the next.
+  for (let depth = 2; depth <= MAX_DEPTH && inPaths.size; depth += 1) {
+    const { confirmed, drafts } = topicsToAsk(tree, inPaths);
+    if (!confirmed.length && !drafts.length) {
+      break;
+    }
+    // eslint-disable-next-line no-await-in-loop -- a level asks only below what the last said
+    const got = await askTopics(env, state, confirmed, drafts);
+    Object.assign(answers, got.answers);
+    failed.push(...got.failed);
+    inPaths = new Set(Object.keys(got.answers).filter((id) => got.answers[id] >= TOPIC_MIN));
+  }
+  return { answers, failed };
+}
+
+/** Of answers `subtopics` (`{ path: p }`), those a thread is in, at TOPIC_MIN or above. */
+export const subtopicsIn = (subtopics) => Object.fromEntries(Object.entries(subtopics || {})
+  .filter(([, p]) => typeof p === 'number' && p >= TOPIC_MIN));
+
 /**
  * `labels.topics` (JSON) as a list of topic ids, likeliest first, without those of `hidden` (a
- * Set: src/areas.js `uncountedTopics`, the drafts, dismissed and retired ones, in no filter).
+ * Set: src/areas.js `uncountedTopics`, the drafts, dismissed and retired ones, in no filter); with
+ * `below` (labels.subtopics), the topics under them the thread is in after them.
  */
-export function topicList(stored, hidden = null) {
-  let parsed = null;
-  try {
-    parsed = stored ? JSON.parse(stored) : null;
-  } catch {
-    parsed = null;
-  }
-  if (!parsed || typeof parsed !== 'object') {
-    return [];
-  }
-  const ids = Object.entries(parsed).sort((x, y) => y[1] - x[1])
-    .map(([id]) => (id in RETIRED_TOPICS ? RETIRED_TOPICS[id] : id))
-    .filter((id) => id && !hidden?.has(id));
-  return [...new Set(ids)];
+export function topicList(stored, hidden = null, below = null) {
+  const parse = (json) => {
+    try {
+      const parsed = json ? JSON.parse(json) : null;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const ids = Object.entries(parse(stored)).sort((x, y) => y[1] - x[1])
+    .map(([id]) => (id in RETIRED_TOPICS ? RETIRED_TOPICS[id] : id));
+  // The topics under them it is in (labels.subtopics), after them, each depth likeliest first.
+  const under = Object.entries(subtopicsIn(parse(below)))
+    .sort((x, y) => x[0].split('/').length - y[0].split('/').length || y[1] - x[1])
+    .map(([id]) => id);
+  return [...new Set([...ids, ...under].filter((id) => id && !hidden?.has(id)))];
 }
 
 /** The names the inbox shows for the built-in areas' ids. */
@@ -474,7 +598,7 @@ export async function threadMessages(env, thread) {
 }
 
 /** The reactions in a thread, by message id, and the time of the latest one. */
-async function threadReactions(env, key) {
+export async function threadReactions(env, key) {
   const { results } = await env.DB.prepare(`SELECT r.message, r.emoji, r.at,
       COALESCE(p.name, i.name) AS name, MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff, i.email
     FROM reactions r
@@ -912,8 +1036,9 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     return { result: 'skip', reason: 'no messages' };
   }
 
-  const [rules, tech, moves, areas, org] = await Promise.all([
+  const [rules, tech, moves, areas, tree, org] = await Promise.all([
     rulesFor(env, thread.team), techFor(env, thread.team), techMoves(env), areasToAsk(env),
+    topicsFor(env, thread.team),
     env.DB.prepare('SELECT type FROM orgs WHERE slug = ?').bind(thread.org).first(),
   ]);
   const orgType = (org && org.type) || 'customer';
@@ -961,17 +1086,21 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   // Of what it shows, what it is about: a second call, only for those (src/label.js aboutOf).
   const asked = tech.filter((t) => shown[t.tech] !== undefined);
   // A call that failed is no answer: `about` stays NULL ("not asked"), not `{}` ("about none").
-  let about = {};
-  if (asked.length) {
-    try {
-      about = aboutOf(asked, (await askClef(env, state, aboutQuestions(asked))).answers);
-    } catch (e) {
-      about = null;
-      console.error(JSON.stringify({
-        route: 'label', thread: key, about: 'failed', error: e.message,
-      }));
-    }
-  }
+  // At the same time, down the tree from the areas it is in (askDown): a path of a call that
+  // failed is not in `below`, so it stays unasked.
+  const [about, below] = await Promise.all([
+    asked.length ? askClef(env, state, aboutQuestions(asked))
+      .then((r) => aboutOf(asked, r.answers))
+      .catch((e) => {
+        console.error(JSON.stringify({
+          route: 'label', thread: key, about: 'failed', error: e.message,
+        }));
+        return null;
+      }) : {},
+    askDown(env, state, tree, topics),
+  ]);
+  const inBelow = subtopicsIn(below.answers);
+  const subtopics = Object.keys(below.answers).length ? JSON.stringify(below.answers) : null;
   // What it showed before, for the inboxes that follow what it shows or showed (src/follows.js).
   const [{ results: before }, { results: areasBefore }] = await Promise.all([
     env.DB.prepare('SELECT tech FROM thread_tech WHERE thread = ?').bind(key).all(),
@@ -979,12 +1108,13 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
   ]);
   const label = env.DB.prepare(`INSERT INTO labels (thread, next_actor, next_actor_p, kind, kind_p,
       urgency, resolved_p, labeled_through, model, labeled_at, title, topics, tech, about,
-      language, language_p, title_wanted)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ?18 THEN ?10 END)
+      language, language_p, title_wanted, subtopics)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ?18 THEN ?10 END, ?19)
     ON CONFLICT (thread) DO UPDATE SET next_actor = excluded.next_actor,
       next_actor_p = excluded.next_actor_p, kind = excluded.kind, kind_p = excluded.kind_p,
       urgency = excluded.urgency, resolved_p = excluded.resolved_p, topics = excluded.topics,
-      tech = excluded.tech, about = excluded.about, language = excluded.language,
+      tech = excluded.tech, about = excluded.about, subtopics = excluded.subtopics,
+      language = excluded.language,
       language_p = excluded.language_p, labeled_through = excluded.labeled_through, model = excluded.model,
       labeled_at = excluded.labeled_at,
       title = CASE WHEN labels.title_by = 'agent' OR ?17 THEN labels.title ELSE excluded.title END,
@@ -1010,14 +1140,16 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       language.p,
       title.keep ? 1 : 0,
       title.wanted ? 1 : 0,
+      subtopics,
     );
-  // The label and what the thread shows by index (`thread_tech`) at once.
+  // The label and what the thread shows and is in by index (`thread_tech`, `thread_areas`: its
+  // areas and the topics under them) at once, so that no path is asked without its answer.
   await env.DB.batch([label, ...threadTechStatements(env.DB, key, shown, about || {}),
-    ...threadAreaStatements(env.DB, key, topics)]);
+    ...threadAreaStatements(env.DB, key, { ...(topics || {}), ...inBelow })]);
   const was = (before || []).map((r) => r.tech).sort();
   const is = Object.keys(shown).sort();
   const hadAreas = (areasBefore || []).map((r) => r.area).sort();
-  const hasAreas = Object.keys(topics || {}).sort();
+  const hasAreas = Object.keys({ ...(topics || {}), ...inBelow }).sort();
   const loose = clairicFacts(clairic.answers);
   await replaceFacts(env.DB, key, 'clairic', loose);
   return {
@@ -1025,6 +1157,11 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     next_actor: nextActor,
     kind,
     topics: topics ? Object.keys(topics) : [],
+    // The topics under them it is in, and those whose call failed (asked again by the backfill).
+    ...(Object.keys(below.answers).length || below.failed.length ? {
+      subtopics: Object.keys(inBelow),
+      ...(below.failed.length ? { unasked: below.failed.length } : {}),
+    } : {}),
     language: language.language,
     facts: loose.length,
     title: Boolean(title.title),

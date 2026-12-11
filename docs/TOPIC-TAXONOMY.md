@@ -5,10 +5,11 @@ A design, partly built: topics as files of the knowledge bases, the way the prod
 that what people follow, link and chart stays put while the clustering keeps finding what is
 new. It is built in stages (the end of this page); each stage's pull request moves what it
 builds into docs/ARCHITECTURE.md and docs/STATE-MACHINES.md, with its TLA+ model where its steps
-interleave, and this page keeps what is still to come. The first, the tree, is built: the files
-under `areas/`, their ids by path, `status`, the compile and its moves, and follows by path are
-described in docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog
-compile", docs/models/TopicMoves.tla).
+interleave, and this page keeps what is still to come. The first two are built: the tree (the
+files under `areas/`, their ids by path, `status`, the compile and its moves, and follows by path)
+and Clef down the tree (which threads are in a topic, and the backfill), described in
+docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog compile",
+docs/models/TopicMoves.tla; "Topic answers", docs/models/TopicBackfill.tla).
 
 ## Why
 
@@ -42,16 +43,15 @@ or a split does not break (`moved_from`, as the catalog's).
 Built (docs/ARCHITECTURE.md, "Labels and facts"): `areas/<area>.md` of type `Area`, its topics
 at `areas/<area>/<topic>.md` and their parts at `areas/<area>/<topic>/<part>.md` of type `Topic`,
 the id the path (`cdn/purge-and-stale-cache`), `status`, `moved_from` and `confirmed: { by, at,
-via }` in the front matter, every team's tree one taxonomy. Still to come:
+via }` in the front matter, every team's tree one taxonomy; where two teams have a file of one
+path, Clef asks the channel's team's own in its channels, and the admin team's, else the first
+team's by name, elsewhere, while what a path counts as (its status, its name) is the admin team's
+file, else the first team's by name, one that is on first, everywhere. Still to come:
 
 - **No names or text of threads in a file.** Every internal user reads every team's knowledge
   base, and not every thread: a file says what the topic is, never which customer or which
   thread. Counts live in D1, and examples are shown on the page, of the threads the viewer may
   see ("Who sees what" in AGENTS.md). The cron's drafts and the agent's reviews are held to it.
-- **The channel's team's own.** Where two teams have a file of one path, Clef asks the channel's
-  team's own in its channels, and the admin team's, else the first team's by name, elsewhere (as
-  `techFor` does for technologies). Until Clef asks the topics (stage 2), a path is the admin
-  team's file, else the first team's by name, one that is on first, everywhere.
 
 ## Status
 
@@ -66,10 +66,10 @@ via }` in the front matter, every team's tree one taxonomy. Still to come:
 ```
 
 The statuses are in the files, and a draft, a dismissed and a retired topic are in no follow's
-catch, no inbox filter, and may not be followed (built); what each does to Clef, the cron and
-the followers is to come:
+catch, no inbox filter, and may not be followed; Clef asks a draft in calls of its own and asks
+no dismissed or retired one (built). What each does to the cron and the followers is to come:
 
-- **draft:** found by the cron, or written by a person who is not sure yet. Asked by Clef (below),
+- **draft:** found by the cron, or written by a person who is not sure yet. Asked by Clef (built),
   shown on the Topics page, in no inbox filter and no follow.
 - **confirmed:** **any follow confirms**, a person's or a team's: the inbox writes `status:
   confirmed` and `confirmed: { by, at, via: follow }` into the file, as whoever followed, whether
@@ -85,25 +85,11 @@ removes a draft somebody follows.
 
 ## Which threads are in a topic
 
-Clef, for drafts and confirmed topics alike; the vectors only find candidates.
-
-- **Down the tree.** A thread is asked about the topics of the areas it is in, and about the
-  parts of the topics it is in, a call per level: the areas as today, then their topics, then
-  their parts. A thread in two areas with eight topics each is one call of 16 questions more.
-- **Drafts do not touch the confirmed topics' answers.** Clef's answers move a little with the
-  other questions of a call ("Labels and facts"), so the drafts are asked in calls of their own,
-  after the confirmed ones, as the tech stack is asked apart from the topics. A draft is never in
-  an inbox filter, a follow or the inbox's counts, only on the Topics page; and the cron proposes
-  no draft whose threads are a confirmed topic's (below).
-- **Kept by index** as `thread_areas` is, one row per thread and path with its probability. A
-  thread that was not asked about a path has no row, and a failed call writes nothing, so the
-  next label or the backfill asks again ("A failure is not an answer").
-- **Backfill.** A new topic (a draft, or a confirmed one written by hand) has no answers on the
-  threads from before it. A job asks the threads of its parent of the last 52 weeks only the
-  questions they have no answer to, all of a thread's in one call, BACKFILL_PER_DAY threads a day
-  at most and spaced out, so the queue that live labels share never backs up (as a full relabel
-  did, December 2026). A backfill's call asks fewer questions than a label's, so its answers may
-  differ a little from what the thread's next label says, which then wins.
+Built (docs/ARCHITECTURE.md, "Labels and facts"): Clef down the tree, the confirmed topics' calls
+apart from the drafts', the answers by index (`labels.subtopics`, rows of `thread_areas` by path,
+which the follows catch), the channel's team's own file of a path, and the backfill. The vectors
+only find candidates. Still to come: the cron proposes no draft whose threads are a confirmed
+topic's (below, stage 4).
 
 ## Finding topics
 
@@ -194,8 +180,8 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
   one is never proposed again; no path is two topics. `Broken`: the removal not checking follows.
 - **TopicReview.tla:** as DreamStart: one review per change, asked again until it is in, and a
   review that writes nothing but drafts.
-- **TopicBackfill.tla:** answers asked per thread and path, a failed call keeping nothing, a
-  label and a backfill at once never leaving a path asked without its answer.
+- **TopicBackfill.tla** (built, stage 2): answers asked per thread and path, a failed call
+  keeping nothing, a label and a backfill at once never leaving a path asked without its answer.
 
 ## Stages
 
@@ -203,9 +189,9 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
    by path (of kind `area`, the follows of today, whose targets are the tree's top level; a
    follow of a path catches the topics under it), `topic_moves`, the compile's report of
    orphaned topics and of follows whose target is gone.
-2. **Clef down the tree.** The confirmed topics' calls and the drafts' calls, the answers by
-   index (rows of `thread_areas` by path, which the follows already catch), the channel's team's
-   own file of a path, the backfill.
+2. **Clef down the tree** (built). The confirmed topics' calls and the drafts' calls, the answers
+   by index (`labels.subtopics`, rows of `thread_areas` by path, which the follows already catch),
+   the channel's team's own file of a path, the backfill.
 3. **Following confirms.** The confirmation write, the cron's retry of followed drafts.
 4. **Drafts from the cron.** Reconcile, the check, distributed writes, routing, stale removal.
 5. **Reviews.** `topic_reviews`, the agent's session and its pin.

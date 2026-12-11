@@ -756,7 +756,8 @@ export async function inbox(env, me, team, {
           SELECT m.person FROM team_members m WHERE ${scope.in('m.team')}))`)
       .bind(keys, me.id, scope.value).all(),
     env.DB.prepare(`SELECT thread, next_actor, next_actor_p,
-        kind AS label_kind, kind_p, urgency, resolved_p, labeled_through, title, topics FROM labels
+        kind AS label_kind, kind_p, urgency, resolved_p, labeled_through, title, topics, subtopics
+      FROM labels
       WHERE thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
     participants(env, keys),
     env.DB.prepare(`SELECT thread, emoji, COUNT(*) AS n FROM reactions
@@ -821,10 +822,11 @@ export async function inbox(env, me, team, {
   const techBy = by(techRows, (r) => r.tech);
   const postersBy = by(posted, (r) => r.person);
   const namedBy = by(named, (r) => ({ person: r.person, staff: Boolean(r.staff) }));
-  const labelBy = new Map((labels || []).map(({ topics, ...l }) => [
+  const labelBy = new Map((labels || []).map(({ topics, subtopics, ...l }) => [
     l.thread, {
       ...applyAgentLabels(l, agentLabels.filter((r) => r.thread === l.thread)),
-      topics: topicList(topics, hiddenTopics),
+      // Its areas, and the topics under them it is in (labels.subtopics), none uncounted.
+      topics: topicList(topics, hiddenTopics, subtopics),
     },
   ]));
   // The viewer's teams.
@@ -1259,7 +1261,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     tech: [],
     thread_tech: threadTech(memberTech),
     stack: stacks[row.org] || [],
-    topics: topicList(model && model.topics, await hiddenP),
+    topics: topicList(model && model.topics, await hiddenP, model && model.subtopics),
     vocab: await vocabP,
     members: group.map((m) => ({
       thread: m.thread,
