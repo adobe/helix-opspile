@@ -384,11 +384,12 @@ function targetOf(kind, target) {
 }
 
 /**
- * SQL, `?1` a path: an area or a topic under it that may be followed: on and confirmed
- * (src/areas.js; a draft is followed once it is confirmed).
+ * SQL, `?1` a path: an area or a topic under it that may be followed: on, and confirmed or a
+ * draft (src/areas.js). A follow of a draft confirms it (src/topicconfirm.js), and catches
+ * nothing until it is; a dismissed or a retired one is not followed.
  */
 const FOLLOWABLE_TOPIC = `EXISTS (SELECT 1 FROM (${TOPIC_ROWS}) WHERE id = ?1 AND enabled = 1
-    AND status = '${CONFIRMED}')`;
+    AND status IN ('${CONFIRMED}', 'draft'))`;
 
 /**
  * Whether `target` is one of kind `kind` that may be followed: a customer, a person, an area, an

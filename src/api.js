@@ -1628,7 +1628,8 @@ async function route(request, env, url, {
       return json({ ...await followsOf(env, me), tech: await followable(env) });
     }
     if (request.method === 'PUT') {
-      // `{ kind, target, follow, team? }` or `{ kind: 'org', target, mute }` (src/following.js).
+      // `{ kind, target, follow, team? }` or `{ kind: 'org', target, mute }` (src/following.js);
+      // a follow of a draft topic confirms it, and says so in `confirmed`.
       const body = await request.json().catch(() => ({}));
       // A thread, where they may work it (its entry, as its page has it).
       const mayFollowThread = async (key) => {
@@ -1639,7 +1640,12 @@ async function route(request, env, url, {
       if (res.error) {
         return json({ error: res.error }, res.status || 400);
       }
-      return json({ ...await followsOf(env, me), changed: res.changed });
+      // A draft topic followed: what became of it (src/topicconfirm.js).
+      return json({
+        ...await followsOf(env, me),
+        changed: res.changed,
+        ...(res.confirmed ? { confirmed: res.confirmed } : {}),
+      });
     }
     return json({ error: 'GET or PUT' }, 405);
   }

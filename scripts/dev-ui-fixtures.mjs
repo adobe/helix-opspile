@@ -356,9 +356,10 @@ export const PRODUCT_ICONS = {
 
 /**
  * The topics under the areas in the preview (src/areas.js), as files of the teams' knowledge bases
- * (dev-ui-kb.mjs writes them): `[path, title, description, status]`. The Topics page lists each
- * under its area with its status: a part of a topic (a draft), a retired topic, Edge ops' draft
- * under the admin team's area, and one under no team's area (orphaned, at the end).
+ * (dev-ui-kb.mjs writes them): `[path, title, description, status, confirmed]`. The Topics page
+ * lists each under its area with its status: a part of a topic (a draft, Follow and confirm), a
+ * retired topic, Edge ops' draft under the admin team's area, one a follow confirmed (who did), and
+ * one under no team's area (orphaned, at the end).
  */
 export const TOPIC_FILES = {
   'kb-team-admin': [
@@ -370,6 +371,9 @@ export const TOPIC_FILES = {
   'kb-team-edge': [
     ['cdn/edge-rules', 'Edge rules', 'rules at the CDN edge: redirects, headers and rewrites', 'draft'],
     ['checkout/payments', 'Payments', 'payment steps of a checkout'],
+    // A draft Priya confirmed by following it (src/topicconfirm.js): "confirmed by Priya Nair".
+    ['cdn/image-delivery', 'Image delivery', 'resizing and serving images from the CDN', 'confirmed',
+      { by: 'priya@example.com', at: '2026-12-10T09:00:00.000Z', via: 'follow' }],
   ],
 };
 

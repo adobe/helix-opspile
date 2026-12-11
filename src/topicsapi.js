@@ -69,9 +69,10 @@ async function areaTeams(env, me) {
  * one, `orphaned` when that is no team's.
  */
 async function allAreas(env) {
-  const { results } = await env.DB.prepare(`SELECT team, id, name, what, enabled, path, changed_by,
-      changed_at, status, parent, depth, confirmed_by, confirmed_at, confirmed_via FROM areas
-    ORDER BY id, team = ? DESC, team`).bind(ADMIN_TEAM).all();
+  const { results } = await env.DB.prepare(`SELECT a.team, a.id, a.name, a.what, a.enabled, a.path,
+      a.changed_by, a.changed_at, a.status, a.parent, a.depth, a.confirmed_by, a.confirmed_at,
+      a.confirmed_via, (SELECT p.name FROM people p WHERE p.email = a.confirmed_by) AS confirmed_name
+    FROM areas a ORDER BY a.id, a.team = ? DESC, a.team`).bind(ADMIN_TEAM).all();
   const paths = new Set((results || []).map((r) => r.id));
   return (results || []).map((r) => ({
     team: r.team,
@@ -87,7 +88,12 @@ async function allAreas(env) {
     depth: r.depth || 1,
     ...(r.parent && !paths.has(r.parent) ? { orphaned: true } : {}),
     ...(r.confirmed_by || r.confirmed_at ? {
-      confirmed: { by: r.confirmed_by, at: r.confirmed_at, via: r.confirmed_via },
+      confirmed: {
+        by: r.confirmed_by,
+        at: r.confirmed_at,
+        via: r.confirmed_via,
+        ...(r.confirmed_name ? { name: r.confirmed_name } : {}),
+      },
     } : {}),
   }));
 }
@@ -168,7 +174,8 @@ const statusOf = (v) => (STATUSES.includes(String(v)) ? String(v) : undefined);
 
 /**
  * POST, PUT or DELETE /api/areas: an area or a topic of a team's knowledge base, written as `me`.
- * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`).
+ * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`);
+ * only a draft is dismissed (a confirmed or a retired one is retired).
  */
 export async function changeArea(env, me, method, body) {
   const team = clean(body.team, 64);
@@ -235,6 +242,13 @@ export async function changeArea(env, me, method, body) {
       const status = body.status === undefined ? was : statusOf(body.status);
       if (!title || !question) {
         return json({ error: `an ${noun} has a title and what Clef is asked` }, 400);
+      }
+      // Dismissed is a draft's: one a follow confirmed meanwhile (src/topicconfirm.js) is retired,
+      // so whichever lands first wins, the other answered with what the file says now.
+      if (status === 'dismissed' && was !== 'dismissed' && was !== 'draft') {
+        return json({
+          error: `${id} is ${was} now: only a draft is dismissed; retire it instead`,
+        }, 409);
       }
       const fields = {
         title,

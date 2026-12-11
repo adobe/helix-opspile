@@ -8,7 +8,9 @@ builds into docs/ARCHITECTURE.md and docs/STATE-MACHINES.md, with its TLA+ model
 interleave, and this page keeps what is still to come. The first, the tree, is built: the files
 under `areas/`, their ids by path, `status`, the compile and its moves, and follows by path are
 described in docs/ARCHITECTURE.md ("Labels and facts") and docs/STATE-MACHINES.md ("Catalog
-compile", docs/models/TopicMoves.tla).
+compile", docs/models/TopicMoves.tla). So is the third, following confirms: a follow of a draft
+writes it confirmed, and the cron confirms the followed drafts whose write failed
+(docs/STATE-MACHINES.md, "Topic confirmation", docs/models/TopicConfirm.tla).
 
 ## Why
 
@@ -66,22 +68,28 @@ via }` in the front matter, every team's tree one taxonomy. Still to come:
 ```
 
 The statuses are in the files, and a draft, a dismissed and a retired topic are in no follow's
-catch, no inbox filter, and may not be followed (built); what each does to Clef, the cron and
-the followers is to come:
+catch and no inbox filter (built). A dismissed and a retired one may not be followed, and a follow
+of a draft confirms it (built: below); what each does to Clef, the cron and the followers is to
+come:
 
 - **draft:** found by the cron, or written by a person who is not sure yet. Asked by Clef (below),
   shown on the Topics page, in no inbox filter and no follow.
-- **confirmed:** **any follow confirms**, a person's or a team's: the inbox writes `status:
-  confirmed` and `confirmed: { by, at, via: follow }` into the file, as whoever followed, whether
-  or not they may write that knowledge base. Confirm on the page is a follow. An unfollow does not
-  undo it: a topic that came and went with each follower would move the labels with it.
+- **confirmed:** **any follow confirms**, a person's or a team's (built: the Follow of a draft
+  on the Topics page is "Follow and confirm"). An unfollow does not undo it: a topic that came and
+  went with each follower would move the labels with it. The "New and proposed" section's Confirm
+  (below) is to be a follow too.
 - **retired:** a person's; asked no more, its labels kept, its followers told.
 - **dismissed:** a person's; kept as a file so that the cron's next map, which finds the same
   cluster again, matches it and writes nothing.
 
 A follow is of the path. A followed draft that the inbox could not write as confirmed (a 409, the
-knowledge base unreachable) stays followed and is confirmed by the next cron run; the cron never
-removes a draft somebody follows.
+knowledge base unreachable) stays followed and is confirmed by the next cron run (built). The cron
+never removes a draft somebody follows: its removal (stage 4) holds to `FOLLOWED_TOPIC` of
+src/topicconfirm.js, a follow of the path itself, in the statement that decides it. The file and
+the follow are in two stores, so its model has to cover a follow that lands between that statement
+and the file's deletion: one whose confirmation is written first fails the deletion's conditional
+write, but one whose write failed does not, so the statement has to take the path out of what may
+be followed (its D1 row) before the file goes, and a compile in between puts it back.
 
 ## Which threads are in a topic
 
@@ -188,10 +196,11 @@ a dream does for a customer's (src/dreams.js):
 
 Each comes with its stage, its model and a `Broken` configuration that fails:
 
-- **TopicLifecycle.tla:** the cron's reconcile, a follow's confirmation, a person's dismissal and
-  a stale draft's removal, all on one file with conditional writes (the blob each started from).
-  Promises: a followed topic is never removed, and is confirmed once no write fails; a dismissed
-  one is never proposed again; no path is two topics. `Broken`: the removal not checking follows.
+- **TopicLifecycle.tla:** the cron's reconcile and a stale draft's removal, with
+  TopicConfirm.tla's follows, confirmations and dismissal (built), all on one file with
+  conditional writes (the blob each started from). Promises: a followed topic is never removed; a
+  dismissed one is never proposed again; no path is two topics. `Broken`: the removal not checking
+  follows.
 - **TopicReview.tla:** as DreamStart: one review per change, asked again until it is in, and a
   review that writes nothing but drafts.
 - **TopicBackfill.tla:** answers asked per thread and path, a failed call keeping nothing, a
@@ -206,7 +215,7 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 2. **Clef down the tree.** The confirmed topics' calls and the drafts' calls, the answers by
    index (rows of `thread_areas` by path, which the follows already catch), the channel's team's
    own file of a path, the backfill.
-3. **Following confirms.** The confirmation write, the cron's retry of followed drafts.
+3. **Following confirms** (built). The confirmation write, the cron's retry of followed drafts.
 4. **Drafts from the cron.** Reconcile, the check, distributed writes, routing, stale removal.
 5. **Reviews.** `topic_reviews`, the agent's session and its pin.
 6. **Splitting**, of topics and of the catalog.

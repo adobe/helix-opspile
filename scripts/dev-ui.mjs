@@ -158,6 +158,7 @@ import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
 import { followable, followsOfTeams } from '../src/follows.js';
 import { changeFollow, followState } from '../src/following.js';
+import { confirmTopic } from '../src/topicconfirm.js';
 import { followOrg } from '../src/admin.js';
 import { cleanQuery, suggestionsOf, TREND_DAYS } from '../src/followsuggest.js';
 
@@ -2697,9 +2698,26 @@ async function api(req, res, url) {
         }
         return json(res, { ...await followsNow(req), changed: true });
       }
-      const r = await changeFollow(adminApi.env, followMe(req), body, { followOrg });
+      // A draft topic followed is confirmed in the fake knowledge bases, as src/topicconfirm.js
+      // does in the real ones, and compiled.
+      const named = (who) => ({ ...who, name: who.name || store.me.name });
+      const confirm = (env, path, who) => confirmTopic(env, path, named(who), {
+        read: (_, repo, file) => kb.read(repo, file),
+        write: async (_, repo, changes, options) => {
+          const w = await kb.write(repo, changes, options);
+          if (w.commit) {
+            await compileKb(repo);
+          }
+          return w;
+        },
+      });
+      const r = await changeFollow(adminApi.env, followMe(req), body, { followOrg, confirm });
       return r.error ? json(res, { error: r.error }, r.status || 400)
-        : json(res, { ...await followsNow(req), changed: r.changed });
+        : json(res, {
+          ...await followsNow(req),
+          changed: r.changed,
+          ...(r.confirmed ? { confirmed: r.confirmed } : {}),
+        });
     }
     return json(res, { ...await followsNow(req), tech: await followable(adminApi.env) });
   }
