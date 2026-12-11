@@ -365,8 +365,8 @@ export async function reportSnapshot(env, day, now = new Date()) {
         WHERE c.day = ?3 AND c.kind = follow_reports.kind AND c.target = follow_reports.target
           AND c.gone = 0)`)
       .bind(CRON_BY, at, day),
-    env.DB.prepare('UPDATE follow_snapshots SET reported_at = ? WHERE day = ? AND reported_at IS NULL')
-      .bind(at, day),
+    env.DB.prepare(`UPDATE follow_snapshots SET reported_at = ?, failed_at = NULL, error = NULL
+      WHERE day = ? AND reported_at IS NULL`).bind(at, day),
   ]);
   const changed = (r) => Number(r?.meta?.changes || 0);
   const reported = results.slice(0, inserts.length).reduce((n, r) => n + changed(r), 0);
@@ -381,11 +381,44 @@ export async function reportSnapshot(env, day, now = new Date()) {
 }
 
 /**
+ * Reports snapshot `day` (`reportSnapshot`), and when that fails keeps the failure on the snapshot
+ * (`failed_at`, `error`): it stays unreported, so every run tries it again, but the error is
+ * logged once a day per snapshot, not every twenty minutes. The write that keeps it is the
+ * condition (`failed_at` of an earlier day, or none), so two runs at once log it once. The report
+ * (`{ moved, … }`), or `{ failed: true }`.
+ */
+async function tryReport(env, day, now) {
+  try {
+    return await reportSnapshot(env, day, now);
+  } catch (e) {
+    const at = now.toISOString();
+    let first = true;
+    try {
+      const { meta } = await env.DB.prepare(`UPDATE follow_snapshots SET failed_at = ?1, error = ?2
+        WHERE day = ?3 AND reported_at IS NULL
+          AND (failed_at IS NULL OR substr(failed_at, 1, 10) < substr(?1, 1, 10))`)
+        .bind(at, String(e.message).slice(0, 500), day).run();
+      first = Boolean(meta.changes);
+    } catch {
+      // D1 cannot say whether it was logged today: log it.
+    }
+    if (first) {
+      console.error(JSON.stringify({
+        route: 'follows', report: 'error', day, error: e.message,
+      }));
+    }
+    return { failed: true };
+  }
+}
+
+/**
  * Cron: first every snapshot stored but not reported, whatever its day (a run that died after
  * its snapshot, or reports that failed until the day was over), oldest first, so none is passed
  * over (docs/STATE-MACHINES.md, rule 1); then, once a day, the snapshot of what follows catch
- * (`takeSnapshot`) and its reports (`reportSnapshot`). Then the KEPT newest snapshots are kept,
- * and every one not reported yet besides.
+ * (`takeSnapshot`) and its reports (`reportSnapshot`). A day whose reports fail is left for the
+ * next run (`tryReport`, which logs it once a day) and does not hold up the others, today's
+ * snapshot or the pruning. Then the KEPT newest snapshots are kept, and every one not reported
+ * yet besides.
  */
 export async function sweepFollowCounts(env, now = new Date()) {
   if (!env.DB) {
@@ -397,12 +430,18 @@ export async function sweepFollowCounts(env, now = new Date()) {
   const out = {
     day, moved: 0, gone: 0, reported: 0, ended: 0,
   };
-  const add = (r) => ['moved', 'gone', 'reported', 'ended'].forEach((k) => {
-    out[k] += Number(r[k]) || 0;
-  });
+  const failed = [];
+  const add = (d, r) => {
+    if (r.failed) {
+      failed.push(d);
+    }
+    ['moved', 'gone', 'reported', 'ended'].forEach((k) => {
+      out[k] += Number(r[k]) || 0;
+    });
+  };
   for (const p of pending) {
     // eslint-disable-next-line no-await-in-loop
-    add(await reportSnapshot(env, p.day, now));
+    add(p.day, await tryReport(env, p.day, now));
   }
   const had = await snapshotOf(env, day);
   if (had && !pending.length) {
@@ -410,10 +449,13 @@ export async function sweepFollowCounts(env, now = new Date()) {
   }
   if (!had) {
     out.targets = (await takeSnapshot(env, now)).targets;
-    add(await reportSnapshot(env, day, now));
+    add(day, await tryReport(env, day, now));
   }
   if (pending.length) {
     out.pending = pending.map((p) => p.day);
+  }
+  if (failed.length) {
+    out.failed = failed;
   }
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM follow_snapshots WHERE reported_at IS NOT NULL AND day NOT IN

@@ -270,6 +270,67 @@ describe('what a follow catches', () => {
     assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM follow_snapshots WHERE reported_at IS NULL').get().n, 0);
   });
 
+  it('a day whose reports keep failing is logged once a day, tried every run, and holds up nothing', async () => {
+    const env = world();
+    threads(env, 10, { tech: 'vendor/deploy' });
+    await logsOf(() => sweepFollowCounts(env, T0));
+    threads(env, 30, { tech: 'vendor/deploy', now: T1 });
+    await logsOf(() => takeSnapshot(env, T1));
+    // The 10th's reports fail, every time (a batch D1 turns away); the other days' do not.
+    const bad = { on: true };
+    const real = env.DB.prepare.bind(env.DB);
+    const failing = {
+      ...env,
+      DB: {
+        ...env.DB,
+        prepare: (sql) => {
+          const st = real(sql);
+          return /SET reported_at/.test(sql) ? {
+            ...st,
+            bind: (...a) => {
+              if (bad.on && a[1] === '2026-12-10') {
+                throw new Error('D1_ERROR: too complex');
+              }
+              return st.bind(...a);
+            },
+          } : st;
+        },
+        batch: env.DB.batch.bind(env.DB),
+      },
+    };
+    const errors = [];
+    const run = async (at) => {
+      const { log, error } = console;
+      console.log = () => {};
+      console.error = (x) => errors.push(JSON.parse(x));
+      try {
+        return await sweepFollowCounts(failing, at);
+      } finally {
+        Object.assign(console, { log, error });
+      }
+    };
+    // Three runs of the 11th: today's snapshot is taken and reported all the same, the 10th is
+    // tried each time, and its error is logged once.
+    const first = await run(T2);
+    assert.deepEqual(first.failed, ['2026-12-10']);
+    await run(new Date(T2.getTime() + 1200_000));
+    await run(new Date(T2.getTime() + 2400_000));
+    assert.deepEqual(errors.map((e) => [e.route, e.report, e.day]), [['follows', 'error', '2026-12-10']]);
+    const snaps = () => env.DB.sqlite.prepare('SELECT day, reported_at IS NOT NULL AS done, error FROM follow_snapshots ORDER BY day')
+      .all().map((r) => [r.day, r.done, r.error]);
+    assert.deepEqual(snaps(), [
+      ['2026-12-09', 1, null], ['2026-12-10', 0, 'D1_ERROR: too complex'], ['2026-12-11', 1, null],
+    ]);
+    // The next day it is logged again, once.
+    await run(new Date(T2.getTime() + DAY));
+    assert.equal(errors.length, 2);
+    // Once D1 takes it, it is reported and its error cleared.
+    bad.on = false;
+    await run(new Date(T2.getTime() + DAY + 1200_000));
+    assert.deepEqual(snaps()[1], ['2026-12-10', 1, null]);
+    assert.ok(reports(env).some((r) => r.what === 'moved' && r.day === '2026-12-10'));
+  });
+
   it('a gone follow is told once, kept stays quiet, and is back when a team has it again', async () => {
     const env = world();
     await logsOf(() => sweepFollowCounts(env, T0));

@@ -11,7 +11,9 @@
 -- tell a compile since. `reported_at` is written after its reports are filed, so a run that died
 -- in between files them on the next run. A count of `gone` is of a target that is no team's
 -- (a technology no team's `tech_stack` has and no `tech_moves` maps, an area no team's `areas`
--- has). The newest snapshots are kept; a failed count writes none.
+-- has). The newest snapshots are kept; a failed count writes none. A snapshot whose reports
+-- failed keeps the latest failure (`failed_at`, `error`) until they are filed: the error is
+-- logged once a day per snapshot, and it is tried again on every run.
 CREATE TABLE follow_snapshots (
   day TEXT PRIMARY KEY,
   at TEXT NOT NULL,
@@ -19,7 +21,9 @@ CREATE TABLE follow_snapshots (
   total INTEGER NOT NULL,
   relabeled INTEGER NOT NULL,
   catalog TEXT NOT NULL DEFAULT '{}',
-  reported_at TEXT
+  reported_at TEXT,
+  failed_at TEXT,
+  error TEXT
 );
 CREATE TABLE follow_counts (
   day TEXT NOT NULL REFERENCES follow_snapshots(day) ON DELETE CASCADE,

@@ -1,8 +1,8 @@
 ---- MODULE FollowCounts ----
-(* What a follow catches: the cron's daily snapshot of the threads a followed target catches, and
-   the reports a team that follows it is told. src/followcounts.js `sweepFollowCounts`,
-   `takeSnapshot`, `reportSnapshot` and `endReport`, with the decisions of the report's thread
-   (src/requestthreads.js `followKind`). docs/STATE-MACHINES.md, "What a follow catches";
+(* What a follow catches: the cron's daily snapshot of the threads a followed target catches,
+   and the reports a team that follows it is told. src/followcounts.js `sweepFollowCounts`,
+   `takeSnapshot`, `reportSnapshot`, `tryReport` and `endReport`, with the decisions of the report's
+   thread (src/requestthreads.js `followKind`). docs/STATE-MACHINES.md, "What a follow catches";
    `npm run models` checks it.
 
    One team follows one target. What a count finds, against the day before, is a value: "same"
@@ -22,19 +22,25 @@
      Mark      `UPDATE follow_snapshots SET reported_at`, in the same batch as Report's in the
                code: a step of its own here, so the model shows it may not come first; then the
                run goes on (Next) as the code's loop does
+     Fail      `tryReport`: the batch is turned away (Report and Mark do nothing); the day stays
+               unreported, the run leaves it for the next run and goes on (Next) with the other
+               days and its own (the failure, kept on the snapshot, is logged once a day: no state
+               a promise reads). The model reads the pending days again at each Next, the code
+               once per run: a day stored meanwhile is the next run's
    A manager (`endReport`, each `WHERE status` it may come from): Seen of an open moved report,
    Keep it of an open gone one, Unfollow of an open or kept one, which ends the follow too.
    Tick moves to the next day.
-   Timing: none; a run's steps are minutes apart, a day is a Tick. Bounds: two runs, four starts
+   Timing: none; a run's steps are minutes apart, a day is a Tick. Bounds: two runs, three starts
    in all, two days.
-   FollowCountsBrokenDay.cfg looks at the run's own day only (a snapshot stored but not reported by
-   the end of its day is passed over for good), FollowCountsBroken.cfg files without the unique
-   indexes (two runs tell a move twice), FollowCountsBrokenOwn.cfg reports what the run counted, not
-   what was stored (a report of a move the snapshot does not have), FollowCountsBrokenFailure.cfg
-   stores a failed count as none (a failure as an answer), FollowCountsBrokenMark.cfg marks the day
-   reported with the snapshot (a run that dies before its reports leaves a move told to nobody),
-   FollowCountsBrokenKept.cfg has the gone index cover open reports only (a kept gone follow told
-   again).
+   FollowCountsBrokenGiveUp.cfg gives a day whose reports failed up for good (not tried by later
+   runs), FollowCountsBrokenDay.cfg looks at the run's own day only (a snapshot stored but not
+   reported by the end of its day is passed over for good), FollowCountsBroken.cfg files without the
+   unique indexes (two runs tell a move twice), FollowCountsBrokenOwn.cfg reports what the run
+   counted, not what was stored (a report of a move the snapshot does not have),
+   FollowCountsBrokenFailure.cfg stores a failed count as none (a failure as an answer),
+   FollowCountsBrokenMark.cfg marks the day reported with the snapshot (a run that dies before its
+   reports leaves a move told to nobody), FollowCountsBrokenKept.cfg has the gone index cover open
+   reports only (a kept gone follow told again).
 
    Promises: no run passes over a stored snapshot not reported yet; a move is told once per day; a
    gone follow has one open or kept report at a time; every report says what the stored snapshot
@@ -42,8 +48,9 @@
 
    Code (compared with this model; `npm run models -- --stamp FollowCounts` after comparing):
      src/followcounts.js takeSnapshot a66651fb
-     src/followcounts.js reportSnapshot 5fe058c9
-     src/followcounts.js sweepFollowCounts bd8854be
+     src/followcounts.js reportSnapshot fca825b3
+     src/followcounts.js tryReport f4dd8158
+     src/followcounts.js sweepFollowCounts bf0ea0d3
      src/followcounts.js endReport 7ea18b23
 *)
 EXTENDS Naturals, FiniteSets
@@ -56,50 +63,64 @@ CONSTANTS Runs,        \* the cron runs that may overlap
           StoreFail,   \* (broken) a failed count is stored, as none
           EarlyMark,   \* (broken) the day is marked reported with its snapshot
           KeptGuard,   \* the gone index covers kept reports too
-          Drain        \* a run reports every earlier snapshot not reported yet first
+          Drain,       \* a run reports every earlier snapshot not reported yet first
+          GiveUp       \* (broken) a day whose reports failed is tried by no later run
 
 Days == 1..MaxDay
 Found == {"same", "moved", "gone"}
 
-VARIABLES snap, reported, reports, nextId, followed, day, pc, rday, rnow, mine, starts, passed
-vars == <<snap, reported, reports, nextId, followed, day, pc, rday, rnow, mine, starts, passed>>
+VARIABLES snap, reported, reports, nextId, followed, day, pc, rday, rnow, mine, starts, passed,
+          skip, given
+vars == <<snap, reported, reports, nextId, followed, day, pc, rday, rnow, mine, starts, passed,
+          skip, given>>
 
 Init == /\ snap = [d \in Days |-> "none"] /\ reported = [d \in Days |-> FALSE]
         /\ reports = {} /\ nextId = 1 /\ followed = TRUE /\ day = 1
         /\ pc = [r \in Runs |-> "idle"]
         /\ rday = [r \in Runs |-> 1] /\ rnow = [r \in Runs |-> 1]
         /\ mine = [r \in Runs |-> "none"] /\ starts = 0 /\ passed = FALSE
+        /\ skip = [r \in Runs |-> {}] /\ given = {}
 
 Stored(d) == snap[d] # "none"
-\* The days a run of day t finds stored and not reported: every one up to t (broken: t's only).
-Pending(t) == {d \in Days : d <= t /\ (Drain \/ d = t) /\ Stored(d) /\ ~reported[d]}
+\* The days run r of day t finds stored and not reported: every one up to t (broken: t's only),
+\* but those whose reports failed in this run (and, broken, in any run before).
+Pending(r, t) == {d \in Days : d <= t /\ (Drain \/ d = t) /\ Stored(d) /\ ~reported[d]
+                                /\ d \notin skip[r] /\ d \notin given}
 \* What a run of day t does next: report the oldest pending day, count its own, or end; and
 \* whether it passes over a stored, unreported snapshot of an earlier day.
-Go(r, t) == /\ LET p == Pending(t) IN
+Go(r, t) == /\ LET p == Pending(r, t) IN
                  IF p # {}
                    THEN /\ rday' = [rday EXCEPT ![r] = CHOOSE d \in p : \A e \in p : d <= e]
                         /\ pc' = [pc EXCEPT ![r] = "report"]
                    ELSE /\ rday' = [rday EXCEPT ![r] = t]
                         /\ pc' = [pc EXCEPT ![r] = IF Stored(t) THEN "idle" ELSE "count"]
             /\ passed' = (passed \/ \E d \in Days : d < t /\ Stored(d) /\ ~reported[d]
-                                                     /\ d \notin Pending(t))
+                                         /\ d \notin Pending(r, t) /\ d \notin skip[r])
             /\ mine' = [mine EXCEPT ![r] = "none"]
 
 Start(r) == /\ pc[r] = "idle" /\ starts < MaxStarts /\ starts' = starts + 1
             /\ rnow' = [rnow EXCEPT ![r] = day]
+            /\ skip' = [skip EXCEPT ![r] = {}]
             /\ Go(r, day)
-            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day>>
+            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, given>>
 
 \* The code's loop: the next pending day, or its own, after a report.
 Again(r) == /\ pc[r] = "next" /\ Go(r, rnow[r])
-            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rnow, starts>>
+            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rnow, starts, skip, given>>
+
+\* The report's batch turned away: nothing written, the day left for later runs.
+Fail(r) == /\ pc[r] = "report" /\ pc' = [pc EXCEPT ![r] = "next"]
+           /\ skip' = [skip EXCEPT ![r] = @ \cup {rday[r]}]
+           /\ given' = IF GiveUp THEN given \cup {rday[r]} ELSE given
+           /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rday, rnow, mine, starts,
+                          passed>>
 
 \* What it finds, or a failure: nothing written (or, broken, "zero" stored).
 Count(r) == /\ pc[r] = "count"
             /\ \/ \E v \in Found : mine' = [mine EXCEPT ![r] = v] /\ pc' = [pc EXCEPT ![r] = "store"]
                \/ IF StoreFail THEN mine' = [mine EXCEPT ![r] = "zero"] /\ pc' = [pc EXCEPT ![r] = "store"]
                   ELSE pc' = [pc EXCEPT ![r] = "idle"] /\ mine' = mine
-            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rday, rnow, starts, passed>>
+            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rday, rnow, starts, passed, skip, given>>
 
 \* INSERT OR IGNORE, in one batch: the first run's snapshot stays.
 Store(r) == /\ pc[r] = "store" /\ pc' = [pc EXCEPT ![r] = "report"]
@@ -107,7 +128,7 @@ Store(r) == /\ pc[r] = "store" /\ pc' = [pc EXCEPT ![r] = "report"]
                  THEN /\ snap' = [snap EXCEPT ![rday[r]] = mine[r]]
                       /\ reported' = IF EarlyMark THEN [reported EXCEPT ![rday[r]] = TRUE] ELSE reported
                  ELSE UNCHANGED <<snap, reported>>
-            /\ UNCHANGED <<reports, nextId, followed, day, rday, rnow, mine, starts, passed>>
+            /\ UNCHANGED <<reports, nextId, followed, day, rday, rnow, mine, starts, passed, skip, given>>
 
 Live == {"open", "kept"}
 New(what, d, v) == [id |-> nextId, what |-> what, day |-> d, val |-> v, status |-> "open"]
@@ -126,30 +147,31 @@ Report(r) == /\ pc[r] = "report" /\ pc' = [pc EXCEPT ![r] = "mark"]
                                THEN [x EXCEPT !.status = "back"] ELSE x : x \in reports}
                 IN /\ reports' = back \cup filed
                    /\ nextId' = IF filed = {} THEN nextId ELSE nextId + 1
-             /\ UNCHANGED <<snap, reported, followed, day, rday, rnow, mine, starts, passed>>
+             /\ UNCHANGED <<snap, reported, followed, day, rday, rnow, mine, starts, passed, skip, given>>
 
 Mark(r) == /\ pc[r] = "mark" /\ pc' = [pc EXCEPT ![r] = "next"]
            /\ reported' = [reported EXCEPT ![rday[r]] = TRUE]
-           /\ UNCHANGED <<snap, reports, nextId, followed, day, rday, rnow, mine, starts, passed>>
+           /\ UNCHANGED <<snap, reports, nextId, followed, day, rday, rnow, mine, starts, passed, skip, given>>
 
 Crash(r) == /\ pc[r] \notin {"idle"} /\ pc' = [pc EXCEPT ![r] = "idle"]
-            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rday, rnow, mine, starts, passed>>
+            /\ UNCHANGED <<snap, reported, reports, nextId, followed, day, rday, rnow, mine, starts, passed, skip, given>>
 
 \* A manager, from where the report stands now (`WHERE status`).
 End(x, from, to) == /\ x \in reports /\ x.status \in from
                     /\ reports' = (reports \ {x}) \cup {[x EXCEPT !.status = to]}
 Seen == \E x \in reports : x.what = "moved" /\ End(x, {"open"}, "seen")
-                           /\ UNCHANGED <<snap, reported, nextId, followed, day, pc, rday, rnow, mine, starts, passed>>
+                           /\ UNCHANGED <<snap, reported, nextId, followed, day, pc, rday, rnow, mine, starts, passed, skip, given>>
 Keep == \E x \in reports : x.what = "gone" /\ End(x, {"open"}, "kept")
-                           /\ UNCHANGED <<snap, reported, nextId, followed, day, pc, rday, rnow, mine, starts, passed>>
+                           /\ UNCHANGED <<snap, reported, nextId, followed, day, pc, rday, rnow, mine, starts, passed, skip, given>>
 Unfollow == \E x \in reports : End(x, Live, "unfollowed") /\ followed' = FALSE
-                               /\ UNCHANGED <<snap, reported, nextId, day, pc, rday, rnow, mine, starts, passed>>
+                               /\ UNCHANGED <<snap, reported, nextId, day, pc, rday, rnow, mine, starts, passed, skip, given>>
 
 Tick == /\ day < MaxDay /\ day' = day + 1
-        /\ UNCHANGED <<snap, reported, reports, nextId, followed, pc, rday, rnow, mine, starts, passed>>
+        /\ UNCHANGED <<snap, reported, reports, nextId, followed, pc, rday, rnow, mine, starts, passed, skip, given>>
 
 Next == Tick \/ Seen \/ Keep \/ Unfollow
-        \/ \E r \in Runs : Start(r) \/ Again(r) \/ Count(r) \/ Store(r) \/ Report(r) \/ Mark(r) \/ Crash(r)
+        \/ \E r \in Runs : Start(r) \/ Again(r) \/ Count(r) \/ Store(r) \/ Report(r) \/ Mark(r) \/ Fail(r)
+                           \/ Crash(r)
 
 Spec == Init /\ [][Next]_vars
 

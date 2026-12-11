@@ -1611,16 +1611,19 @@ open or kept. `reported_at` is written last, in the same batch (rule 1), so a ru
 the snapshot files its reports on the next run, and a day reported is not looked at again. Every run
 first reports each snapshot not reported yet, oldest first, whatever day it is of (`reported_at IS
 NULL`), so reports that failed until the day was over are filed on a later day, before that day's
-own; and pruning keeps the snapshots not reported yet. The same batch ends the reports whose follow
-ended elsewhere (`unfollowed`) and the gone ones whose target a team has again by the snapshot
-(`back`). A manager ends one from where it stands (`WHERE status = 'open'`, Unfollow from open or
-kept), so the cron's end and theirs, at once, leave one; Unfollow ends the follow first, and a
-report it could not end is a 409 with the follow ended, which the cron then ends too. The newest
-eight snapshots are kept. [FollowCounts.tla](models/FollowCounts.tla) checks that no run passes over
-a snapshot not reported yet (`FollowCountsBrokenDay.cfg` looks at its own day only), that a move is
-told once a day, a gone follow has one open or kept report at a time, every report says what the
-stored snapshot says, no failure is stored, and a day marked reported has its move told unless the
-follow ended.
+own; and pruning keeps the snapshots not reported yet. A day whose reports fail does not hold up the
+others, today's snapshot or the pruning: it is left for the next run, which tries it again, and its
+failure is kept on the snapshot (`failed_at`, `error`) so that it is logged once a day, not every
+twenty minutes (the condition of that write, so two runs at once log it once). The same batch ends
+the reports whose follow ended elsewhere (`unfollowed`) and the gone ones whose target a team has
+again by the snapshot (`back`). A manager ends one from where it stands (`WHERE status = 'open'`,
+Unfollow from open or kept), so the cron's end and theirs, at once, leave one; Unfollow ends the
+follow first, and a report it could not end is a 409 with the follow ended, which the cron then ends
+too. The newest eight snapshots are kept. [FollowCounts.tla](models/FollowCounts.tla) checks that no
+run passes over a snapshot not reported yet (`FollowCountsBrokenDay.cfg` looks at its own day only,
+`FollowCountsBrokenGiveUp.cfg` tries a day whose reports failed no more), that a move is told once a
+day, a gone follow has one open or kept report at a time, every report says what the stored snapshot
+says, no failure is stored, and a day marked reported has its move told unless the follow ended.
 
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute

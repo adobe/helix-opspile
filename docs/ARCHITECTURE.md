@@ -226,7 +226,8 @@ and each gone target is logged (`route: 'follows'`, `moved` or `gone`, with the 
 number of people that follow it). A customer's follow is not counted: it is moved by the channels'
 filing, not by Clef, and a report could not name it. A failed count writes no snapshot, which is
 not zero; a snapshot whose reports failed is reported by the next run, on whatever day, before
-that day's own; two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
+that day's own, and one whose reports keep failing holds up nothing else and is logged once a day
+(`route: 'follows'`, `report: 'error'`); two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
 
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
 (technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow
