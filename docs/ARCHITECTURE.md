@@ -2985,12 +2985,13 @@ that own it, and the admin team change them; every member of an ops team reads t
   message. It stays the channel it was in the inbox (a channel the rules file as alerts, or whose
   bots' threads are alerts, `identities.alerts`, as before); declaring it only reads it. Its new
   messages are read from the inbox's database after the source's cursor (`pollChannel`: its
-  threads active since, then their messages, `CHANNEL_PAGES` of `CHANNEL_BATCH` a poll, so one
-  declared with a week behind it catches up in a poll or two), an item per message, `grp` its
-  inbox entry;
+  threads active since, then their messages, `CHANNEL_PAGES` of `CHANNEL_BATCH` a poll and
+  `RUN_PAGES` a cron run for all its channels together, one a poll at least, so one declared with
+  a week behind it catches up in a run or two), an item per message, `grp` its inbox entry;
 - an **Atlassian Statuspage** (`/api/v2/incidents.json` of its base address: Cloudflare's,
   GitHub's and many vendors'), an item per incident, written again as it changes. A site that
-  answers no Statuspage API fails with a hint to add its RSS or Atom feed instead (Fastly's);
+  answers no Statuspage API (403, 404, 405 or 410 there) fails with a hint to add its RSS or
+  Atom feed instead (Fastly's);
 - a page of **status.adobe.com** (a Statuspage source of its address: a product's,
   `/products/<id>`, a cloud's, `/cloud/<slug>`, or the whole page): Adobe's own format, one
   document of every product's incidents and maintenance (`ADOBE_STATUS_EVENTS`, 8 MB or so),

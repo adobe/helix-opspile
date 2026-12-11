@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import {
   addSource, agentScopes, CHANNEL_BATCH, episodes, feedUrl, GLOBAL, leaseSource, listSources,
-  mayManage,
+  mayManage, RUN_PAGES,
   pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews, signalsAround,
 } from '../src/signals.js';
 import { d1 } from './d1.js';
@@ -225,10 +225,12 @@ describe('polling', () => {
     const { source } = await addSource(e, MANAGER, { scope: 'team:helix', kind: 'statuspage', url: 'https://status.example' });
     globalThis.fetch = async () => new Response('blocked', { status: 403 });
     await pollSignals(e, NOW);
-    assert.match(
-      e.SIGNALS.sqlite.prepare('SELECT error FROM sources WHERE id = ?').get(source.id).error,
-      /not a Statuspage \(HTTP 403 .*RSS or Atom feed instead/,
-    );
+    const error = () => e.SIGNALS.sqlite.prepare('SELECT error FROM sources WHERE id = ?').get(source.id).error;
+    assert.match(error(), /not a Statuspage \(HTTP 403 .*RSS or Atom feed instead/);
+    // A throttle is no answer that there is no API.
+    globalThis.fetch = async () => new Response('slow down', { status: 429 });
+    await pollSignals(e, new Date(NOW.getTime() + 20 * 60 * 1000));
+    assert.equal(error(), 'HTTP 429');
   });
 
   it('reads status.adobe.com\'s pages from its one document, once a run', async () => {
@@ -268,6 +270,26 @@ describe('polling', () => {
     assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(source.id).n, n);
     const { cursor } = e.SIGNALS.sqlite.prepare('SELECT cursor FROM sources WHERE id = ?').get(source.id);
     assert.match(cursor, new RegExp(`\\|m${String(n).padStart(4, '0')}$`));
+  });
+
+  it('shares a run\'s pages among the channels it polls, one each at least', async () => {
+    const e = world();
+    const n = CHANNEL_BATCH * RUN_PAGES + 3;
+    for (let i = 0; i < n; i += 1) {
+      e.message(ALERTS, new Date(NOW.getTime() - 48 * 3600 * 1000 + i * 1000).toISOString());
+    }
+    const a = (await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:CAL' })).source;
+    const b = (await addSource(e, MANAGER, { scope: 'team:helix', kind: 'channel', channel: 'slack:E1:CAL' })).source;
+    await pollSignals(e, NOW);
+    const count = (id) => e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(id).n;
+    // The first takes the run's pages, the second one page; the next runs go on from there.
+    const both = () => [count(a.id), count(b.id)].sort((x, y) => y - x);
+    assert.deepEqual(both(), [CHANNEL_BATCH * RUN_PAGES, CHANNEL_BATCH]);
+    for (const run of [1, 2]) {
+      // eslint-disable-next-line no-await-in-loop
+      await pollSignals(e, new Date(NOW.getTime() + run * 20 * 60 * 1000));
+    }
+    assert.deepEqual(both(), [n, n]);
   });
 });
 

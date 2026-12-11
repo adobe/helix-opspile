@@ -47,6 +47,10 @@ export const RETRY_MS = 5 * 60 * 1000;
 export const LEASE_MS = 5 * 60 * 1000;
 export const CHANNEL_BATCH = 500;
 export const CHANNEL_PAGES = 10;
+/** A cron run's pages of every channel it polls, together: its D1 writes stay bounded. */
+export const RUN_PAGES = 10;
+/** What a site with no Statuspage API answers there (not a throttle or a timeout: 429, 408). */
+const NO_API = new Set([403, 404, 405, 410]);
 export const POLLS_A_RUN = 20;
 export const EPISODE_HOURS = 6;
 export const EPISODE_MIN = 3;
@@ -301,7 +305,7 @@ async function fetchFeed(src, url, accept, max) {
     return { unchanged: true };
   }
   if (!res.ok) {
-    throw new Error(src.kind === 'statuspage' && res.status >= 400 && res.status < 500 && !adobeStatusPage(src.url)
+    throw new Error(src.kind === 'statuspage' && NO_API.has(res.status) && !adobeStatusPage(src.url)
       ? `not a Statuspage (HTTP ${res.status} at /api/v2/incidents.json): add its RSS or Atom feed instead`
       : `HTTP ${res.status}`);
   }
@@ -397,9 +401,10 @@ export async function pollFeed(src, memo = null) {
 /**
  * A channel's poll: its messages after `cursor` (`<at>|<id>`), from the inbox's database, by its
  * threads active since then: the bots' (and an alert thread's any) or, with `include` all, every
- * one. `{ items, cursor }`, `cursor` the last read, CHANNEL_PAGES of CHANNEL_BATCH at most a poll.
+ * one. `{ items, cursor }`, `cursor` the last read: CHANNEL_PAGES of CHANNEL_BATCH at most a
+ * poll, and of a cron run's (`memo`) RUN_PAGES those its earlier polls left, one at least.
  */
-export async function pollChannel(env, src) {
+export async function pollChannel(env, src, memo = null) {
   const [source, tenant, ...rest] = String(src.channel || '').split(':');
   const channelId = rest.join(':');
   // A channel that became individual since it was declared is read no more: a failure, which
@@ -420,7 +425,11 @@ export async function pollChannel(env, src) {
   // CHANNEL_PAGES pages of CHANNEL_BATCH at most, each after the last: a channel declared with
   // a week behind it (or one that was off) catches up in a poll or two, not a day of them.
   const rows = [];
-  for (let page = 0, after = [since, idAfter]; page < CHANNEL_PAGES; page += 1) {
+  const left = memo ? memo.get('pages') ?? RUN_PAGES : CHANNEL_PAGES;
+  const pages = Math.max(1, Math.min(CHANNEL_PAGES, left));
+  let read = 0;
+  for (let page = 0, after = [since, idAfter]; page < pages; page += 1) {
+    read += 1;
     // eslint-disable-next-line no-await-in-loop
     const got = await all(env.DB, `SELECT m.thread, m.id, m.at, m.author_kind, m.preview, m.permalink
       FROM messages m WHERE m.thread IN (SELECT value FROM json_each(?1)) AND m.deleted = 0
@@ -431,6 +440,9 @@ export async function pollChannel(env, src) {
       break;
     }
     after = [got[got.length - 1].at, got[got.length - 1].id];
+  }
+  if (memo) {
+    memo.set('pages', Math.max(0, left - read));
   }
   let cursor = src.cursor || null;
   const items = [];
@@ -488,7 +500,7 @@ async function writeItems(env, id, items, at) {
 export async function pollSource(env, src, lease, now = new Date(), memo = null) {
   const at = now.toISOString();
   try {
-    const got = src.kind === 'channel' ? await pollChannel(env, src) : await pollFeed(src, memo);
+    const got = src.kind === 'channel' ? await pollChannel(env, src, memo) : await pollFeed(src, memo);
     if (!got.unchanged) {
       const keep = iso(now.getTime() - KEEP_DAYS * DAY);
       await writeItems(env, src.id, got.items.filter((x) => x.at >= keep), at);
