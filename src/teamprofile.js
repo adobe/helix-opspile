@@ -47,6 +47,7 @@ import { LAYERS, STACK_PATH } from './stack.js';
 import { AVATAR, NAME, TITLE } from './personsql.js';
 import { iconMaps, withIcons } from './techicon.js';
 import { CONTACTS, personSlug } from './agent/okf.js';
+import { catchesTopic, countedArea } from './areas.js';
 
 /** The weeks an overview counts, up to this one. */
 export const WEEKS = 26;
@@ -77,7 +78,7 @@ const SCOPE = `scope AS (
     UNION SELECT x.thread FROM team_follows f JOIN thread_tech g ON g.tech = f.tech
       JOIN threads x ON x.thread = g.thread
       WHERE f.team = ?1 AND x.kind = 'channel' AND x.last_at >= ?2
-    UNION SELECT x.thread FROM team_follows_by f JOIN thread_areas a ON a.area = f.target
+    UNION SELECT x.thread FROM team_follows_by f JOIN thread_areas a ON ${catchesTopic('a.area', 'f.target')}
       JOIN threads x ON x.thread = a.thread
       WHERE f.team = ?1 AND f.kind = 'area' AND x.kind = 'channel' AND x.last_at >= ?2)`;
 
@@ -293,7 +294,7 @@ export async function teamCore(env, slug, { now = new Date(), inputs = null } = 
       SELECT person, 'all' AS kind, NULL AS what, SUM(n) AS n, COUNT(*) AS threads FROM mine
         GROUP BY person
       UNION ALL SELECT mine.person, 'area', a.area, SUM(mine.n), COUNT(*) FROM mine
-        JOIN thread_areas a ON a.thread = mine.thread GROUP BY 1, 3
+        JOIN thread_areas a ON a.thread = mine.thread WHERE ${countedArea('a.area')} GROUP BY 1, 3
       UNION ALL SELECT mine.person, 'tech', x.tech, SUM(mine.n), COUNT(*) FROM mine
         JOIN thread_tech x ON x.thread = mine.thread GROUP BY 1, 3
       UNION ALL SELECT mine.person, 'org', h.org, SUM(mine.n), COUNT(*) FROM mine

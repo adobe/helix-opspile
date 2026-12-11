@@ -59,6 +59,10 @@ import {
 import { findChannels, MAX_CHANNELS, resolveChannel } from './channelfind.js';
 import { writeKnowledge } from './kbwrite.js';
 import {
+  claimReviewWrite, recordReviewWrite, releaseReviewWrite, REVIEW_STAMP, reviewReads,
+  reviewRefusal,
+} from './topicreview.js';
+import {
   pageText, READ_RESULT, readPages, scriptValue,
 } from './pages.js';
 import {
@@ -793,9 +797,10 @@ function hunchTools(ctx, { from, all = false, refused = async () => null }) {
  * where a target is `{ key, team, org, channelName, source, permalink }` (`key` is null for an
  * agent that only files seeded knowledge, `org` too when that is for no customer), and
  * `pinned` says which knowledge base a conversation alone may write, if any (src/agent/seed.js),
- * and `dreamOf` which dream a conversation is, if one (src/agent/dream.js). A thread's agent
- * has `wakeup(kind, args)` too, for wakeup_after and wakeup_after_idle (src/agent/wakeups.js
- * `setWakeup`).
+ * and `dreamOf` which dream a conversation is, if one (src/agent/dream.js), and `reviewOf` which
+ * topic review (src/agent/topicreview.js), whose kb_write writes the inbox's draft topics only.
+ * A thread's agent has `wakeup(kind, args)` too, for wakeup_after and wakeup_after_idle
+ * (src/agent/wakeups.js `setWakeup`).
  */
 export function opspileExtension(ctx) {
   const { env } = ctx;
@@ -843,6 +848,8 @@ export function opspileExtension(ctx) {
         }
       } else if (ctx.chatOf && await ctx.chatOf(conversationId)) {
         lines.push('You have no thread: you keep the knowledge base with the person who talks to you on its page (see kb-chat).');
+      } else if (ctx.reviewOf && await ctx.reviewOf(conversationId)) {
+        lines.push('You have no thread: you review a draft topic the inbox wrote to kb-team, as you are asked.');
       } else {
         lines.push('You have no thread: you only file knowledge that staff share with you.');
       }
@@ -1036,7 +1043,24 @@ export function opspileExtension(ctx) {
         }
         const t = await ctx.target();
         const dream = ctx.dreamOf ? await ctx.dreamOf(api.conversationId) : null;
+        // A topic review writes the inbox's drafts only (src/agent/topicreview.js): what D1
+        // says first (its row open, no commit yet, nobody following, no customer named), then
+        // kbwrite's `review`, in the clone it commits from.
+        const review = ctx.reviewOf ? await ctx.reviewOf(api.conversationId) : null;
+        const refusal = review ? await reviewRefusal(env, review, args.changes) : null;
+        if (refusal) {
+          return fail(refusal);
+        }
+        // A review is one commit: its row claimed first, conditionally, so of two calls at once
+        // one writes (claimReviewWrite); released only where nothing landed.
+        const claim = review ? await claimReviewWrite(env, review) : null;
+        if (review && !claim) {
+          return fail('This review is writing its change already, or has made it: a review is one commit. Nothing was written.');
+        }
         let from = dream ? 'a dream, consolidating it' : 'knowledge shared by staff';
+        if (review) {
+          from = 'a review of the inbox\'s draft topic';
+        }
         if (chat) {
           from = `asked by ${chat.by} on the knowledge base's page`;
         }
@@ -1044,19 +1068,33 @@ export function opspileExtension(ctx) {
           from = t.permalink ? `[thread](${t.permalink})` : `thread ${t.key}`;
         }
         const message = String(args.message || '').split('\n')[0].slice(0, 200) || 'Update';
-        const trailers = [t.key && `Opspile-Thread: ${t.key}\n`, dream && `Opspile-Dream: ${dream}\n`]
-          .filter(Boolean).join('');
+        const trailers = [t.key && `Opspile-Thread: ${t.key}\n`, dream && `Opspile-Dream: ${dream}\n`,
+          review && `Opspile-Topic-Review: ${review.id}\n`].filter(Boolean).join('');
         const res = await writeKnowledge(env, r.artifact, args.changes, {
           message: `${message}\n\n${trailers}Opspile-Agent: ${by()}`,
           by: by(),
           logEntry: `**Update**: ${message} (${from})`,
           guard: true,
+          review: review ? REVIEW_STAMP : null,
         });
+        // Nothing landed: the claim goes. A write that threw keeps it, as its push may have
+        // landed: the review then writes nothing more, rather than a second commit.
+        if (claim && !res.commit) {
+          await releaseReviewWrite(env, review, claim);
+        }
         if (res.error || res.conflict) {
           return fail(res.error || res.conflict);
         }
         if (res.unchanged) {
           return text('nothing changed');
+        }
+        if (review) {
+          // The commit is in: a record D1 did not take is logged, and the commit's trailer names
+          // the review.
+          await recordReviewWrite(env, review, res, claim)
+            .catch((e) => console.error(JSON.stringify({
+              route: 'topics', action: 'review', review: review.id, commit: res.commit, error: e.message,
+            })));
         }
         await recordAgentAction(env, {
           agent: ctx.name || t.key,
@@ -2125,11 +2163,17 @@ async function announceLabel(env, key) {
  * (request_partner_link in a knowledge base's conversation).
  */
 async function anyThread(env, scope, name, api, ref) {
-  const { t, org, error } = await scope(name, api);
+  const {
+    t, org, error, may,
+  } = await scope(name, api);
   if (error) {
     return { error };
   }
   const found = await resolveAnyThread(env, ref, { org });
+  if (!found.error && may && !(await may(found.key))) {
+    // A topic review's session reads the threads of its topic's area only (src/topicreviews.js).
+    return { error: 'that thread is none of this topic\'s area: topic_threads lists them' };
+  }
   return found.error ? found : { t, key: found.key };
 }
 
@@ -3425,8 +3469,14 @@ export function kbChatExtension(ctx) {
     const found = await resolveAnyThread(env, ref);
     return found.error ? found : { entry: await entryMessages(env, found.key) };
   };
-  // Every thread of the inbox, in a conversation of the page only.
+  // Every thread of the inbox, in a conversation of the page only; in a topic review's session,
+  // read_any_thread reads the threads of its topic's area (src/agent/topicreview.js).
   const scope = async (name, api) => {
+    const review = name === 'read_any_thread' && ctx.reviewOf && api
+      ? await ctx.reviewOf(api.conversationId) : null;
+    if (review) {
+      return { t: await ctx.target(), org: null, may: (key) => reviewReads(env, review, key) };
+    }
     const no = await refused(name, api);
     return no ? { error: no } : { t: await ctx.target(), org: null };
   };

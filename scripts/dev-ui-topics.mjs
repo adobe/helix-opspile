@@ -347,7 +347,9 @@ const TREND_WEEKS = 30;
  * in sixty channels, with topics that are trending, declining and peaked, one of them mostly one
  * customer's (the storefront). Seeded. With it what the match and threads endpoints answer.
  */
-export function trendsFixture(now = Date.now(), weeks = [], { id: mapId = 1, map = null } = {}) {
+export function trendsFixture(now = Date.now(), weeks = [], {
+  id: mapId = 1, map = null, paths: pathsOf = () => [],
+} = {}) {
   const rnd = random(777);
   const pick = (list) => list[Math.floor(rnd() * list.length)];
   const n = weeks.length;
@@ -381,6 +383,14 @@ export function trendsFixture(now = Date.now(), weeks = [], { id: mapId = 1, map
   const threads = [];
   const titles = new Map();
   const factRows = [];
+  // The topics and parts below the areas Clef put each in (TOPIC_ANSWERS), by path.
+  const pathIds = [];
+  const pathIndex = (p) => {
+    if (!pathIds.includes(p)) {
+      pathIds.push(p);
+    }
+    return pathIds.indexOf(p);
+  };
   let id = 1000;
   const profile = (t, into) => (PROFILES[t] ? PROFILES[t](into, TREND_WEEKS) : 1);
   const kinds = lists.kind.length;
@@ -409,7 +419,14 @@ export function trendsFixture(now = Date.now(), weeks = [], { id: mapId = 1, map
         if (w + 1 < n && rnd() < 0.3) {
           msgs.push(w + 1, 1 + Math.floor(rnd() * 3));
         }
+        const below = pathsOf(TOPICS[topic][0]);
         const areas = Object.entries(tags).filter(([, p]) => rnd() < p + 0.2);
+        // A thread in a topic is in its area.
+        for (const a of new Set(below.map((p) => p.split('/')[0]))) {
+          if (!areas.some(([x]) => x === a) && areaIds.includes(a)) {
+            areas.push([a, 1]);
+          }
+        }
         const tech = productsOfTopic[topic].filter(([, p]) => rnd() < p);
         const into = w - start;
         // Fewer than in the map's threads: these are all threads, not only the long ones.
@@ -431,7 +448,7 @@ export function trendsFixture(now = Date.now(), weeks = [], { id: mapId = 1, map
           id, w, c, lists.org.indexOf(ch.org), lists.team.indexOf(ch.team),
           lists.source.indexOf(ch.source), Math.floor(rnd() * kinds), topicId[topic],
           areas.map(([x]) => areaIds.indexOf(x)), tech.map(([x]) => techIds.indexOf(x)), msgs,
-          theirs,
+          theirs, below.map(pathIndex),
         ]);
         titles.set(id, {
           id,
@@ -495,6 +512,7 @@ export function trendsFixture(now = Date.now(), weeks = [], { id: mapId = 1, map
         orgs: w.orgs,
       };
     }),
+    paths: pathIds,
     threads,
   };
   const words = (s) => String(s).toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length > 3);
@@ -520,4 +538,210 @@ export function trendsFixture(now = Date.now(), weeks = [], { id: mapId = 1, map
     threads: (ids) => ids.map(Number).map((i) => titles.get(i)).filter(Boolean)
       .map((x) => ({ ...x, topic: undefined })),
   };
+}
+
+// ---- The tree (src/topicpage.js) ----------------------------------------------------------
+
+/** The paths a thread of cluster `label` is in by `answers` (`[cluster, path, share]`), seeded. */
+function pathsFor(label, answers, rnd) {
+  const out = new Set();
+  for (const [cluster, path, share, like] of answers) {
+    // A part only where its topic is too: Clef asks a part of its topic's threads alone.
+    const parent = path.split('/').slice(0, -1).join('/');
+    const p = rnd();
+    const alike = like ? out.has(like) && p < share : p < share;
+    if (cluster === label && alike && (parent.split('/').length < 2 || out.has(parent))) {
+      out.add(path);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * The made-up map's threads as the admin pages' D1 has them, for the Topics page on the tree: a
+ * row of `threads` and of `labels` each, and Clef's answers by path (`thread_areas`: its tags, and
+ * the topics of `answers`, a topic's thread in its area too, with `labels.subtopics` for every
+ * topic under its areas, as the backfill leaves them); then what New and proposed reads of the
+ * cron (`page`: TOPIC_PAGE), and the compiles that changed what Clef is asked.
+ */
+export function seedTopicTree(DB, { answers = [], page = {}, now = Date.now() } = {}) {
+  const db = DB.sqlite;
+  const row = db.prepare('SELECT id, map FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  if (!row) {
+    return;
+  }
+  const map = JSON.parse(row.map);
+  const rnd = random(99);
+  const topicsOf = new Map();
+  const under = new Map();
+  for (const [, path] of answers) {
+    const area = path.split('/')[0];
+    under.set(area, [...new Set([...(under.get(area) || []), path])]);
+  }
+  // Not OR IGNORE: a row a constraint refuses is an error here, not left out.
+  const insert = db.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id,
+      org, team, kind, channel_name, title, root_at, last_at, any_at, messages, updated_at, path)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'channel', ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  const thread = (key, source, tenant, channel, root, org, team, ...rest) => insert.run(
+    key,
+    source,
+    tenant,
+    channel,
+    root,
+    org,
+    team,
+    ...rest,
+    `channels/${org}/${team}/${source}-${channel}/${root}/`,
+  );
+  const label = db.prepare(`INSERT INTO labels (thread, kind, title, topics, subtopics, labeled_at,
+      labeled_through, model) VALUES (?, ?, ?, ?, ?, ?, ?, 'clef') ON CONFLICT DO NOTHING`);
+  const area = db.prepare('INSERT INTO thread_areas (thread, area, p) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+  for (const t of map.threads) {
+    const [source, tenant, channel, root] = t.key.split(':');
+    const paths = pathsFor(map.topics[t.topic]?.label, answers, rnd);
+    const areas = [...new Set([...(t.tags || []), ...paths.map((p) => p.split('/')[0])])];
+    topicsOf.set(t.key, paths);
+    // Asked of every topic under its areas, yes or no.
+    const asked = Object.fromEntries(areas.flatMap((a) => under.get(a) || [])
+      .map((p) => [p, paths.includes(p) ? 0.85 : 0.1]));
+    thread(
+      t.key,
+      source,
+      tenant,
+      channel,
+      root,
+      t.org,
+      t.team,
+      `topic-${t.topic}`,
+      t.title,
+      t.at,
+      t.last,
+      t.last,
+      t.messages,
+      t.last,
+    );
+    label.run(
+      t.key,
+      t.kind || 'question',
+      t.title,
+      JSON.stringify(Object.fromEntries(areas.map((a) => [a, 0.8]))),
+      JSON.stringify(asked),
+      t.last,
+      t.last,
+    );
+    for (const a of areas) {
+      area.run(t.key, a, 0.8);
+    }
+    paths.forEach((p, i) => area.run(t.key, p, 0.9 - i * 0.01));
+  }
+  // The rest of the areas' threads (the fake inbox's) asked too, no to each: as the backfill
+  // leaves them once it is through.
+  for (const [a, list] of under) {
+    db.prepare(`INSERT INTO labels (thread, kind, topics, subtopics, labeled_at, labeled_through, model)
+      SELECT a.thread, 'question', '{}', '{}', ?1, ?1, 'clef' FROM thread_areas a WHERE a.area = ?2
+      ON CONFLICT DO NOTHING`).run(new Date(now).toISOString(), a);
+    for (const p of list) {
+      const key = `$."${p}"`;
+      db.prepare(`UPDATE labels SET subtopics = json_set(COALESCE(subtopics, '{}'), ?1, 0.1)
+        WHERE thread IN (SELECT thread FROM thread_areas WHERE area = ?2)
+          AND json_type(COALESCE(subtopics, '{}'), ?1) IS NULL`).run(key, a);
+    }
+  }
+  const keysOf = (path) => map.threads.filter((t) => topicsOf.get(t.key)?.includes(path))
+    .map((t) => t.key);
+  const clusterOf = (name) => map.topics.find((t) => t.label === name)?.id;
+  const at = new Date(now).toISOString();
+  // The purge topic's split (src/topicsplit.js): its row, its part written and one still to be.
+  const { split } = page;
+  if (split) {
+    db.prepare(`INSERT INTO topic_splits (map, kind, path, threads, customers, share, cohesion, why,
+        k, agree, apart, found_at) VALUES (?, 'topic', ?, ?, ?, 0.12, 0.31, ?, 2, 0.91, 0.24, ?)`)
+      .run(
+        row.id,
+        split.path,
+        keysOf(split.path).length,
+        9,
+        JSON.stringify({ threads: true, covered: true }),
+        split.at,
+      );
+    const keys = keysOf(split.path).filter((k) => !keysOf(split.part).includes(k));
+    db.prepare(`INSERT INTO topic_candidates (map, cluster, area, kind, target, team, threads,
+        customers, name, what, path, state, found_at) VALUES (?, 900, ?, 'split', ?, ?, ?, 5, ?, ?, ?, ?, ?)`)
+      .run(
+        row.id,
+        split.path,
+        split.path,
+        split.team,
+        JSON.stringify(keys.slice(0, 30)),
+        split.pending.name,
+        split.pending.what,
+        `${split.path}/purge-api-errors`,
+        split.pending.state,
+        split.at,
+      );
+  }
+  for (const [path, own, others] of page.checks || []) {
+    db.prepare(`INSERT OR REPLACE INTO topic_checks (path, map, cluster, own, others, pass, at)
+      VALUES (?, ?, 0, ?, ?, 1, ?)`).run(path, row.id, own, others, at);
+  }
+  // The catalog's proposals: a technology's part (stage 6) and one product's cluster (stage 4).
+  const tech = db.prepare('SELECT tech, name FROM tech_stack WHERE path IS NOT NULL ORDER BY team = \'admin\' DESC').all();
+  (page.features || []).forEach(([kind, cluster, name], i) => {
+    const t = tech.find((x) => x.name === name) || tech[i];
+    const keys = map.threads.filter((x) => x.topic === clusterOf(cluster)).map((x) => x.key);
+    if (t && keys.length) {
+      db.prepare(`INSERT INTO topic_candidates (map, cluster, area, kind, target, team, threads,
+          customers, state, found_at) VALUES (?, ?, '', ?, ?, 'platform', ?, ?, 'proposed', ?)`)
+        .run(
+          row.id,
+          910 + i,
+          kind,
+          kind === 'product' ? `tech:${t.tech}` : t.tech,
+          JSON.stringify(keys),
+          new Set(map.threads.filter((x) => keys.includes(x.key)).map((x) => x.org)).size,
+          at,
+        );
+    }
+  });
+  // The clusters the reconcile matched with a file: what an old address of one is read as.
+  for (const [cluster, path] of page.matched || []) {
+    db.prepare(`INSERT OR REPLACE INTO topic_matches (map, cluster, path, by, score)
+      VALUES (?, ?, ?, 'answers', 0.71)`).run(row.id, clusterOf(cluster), path);
+  }
+  // A thread of an individual portal channel, of a team Dana is not on: counted, never named.
+  if (page.individual) {
+    const key = 'portal:fake-host:CH-INDIVIDUAL:TH-1';
+    thread(
+      key,
+      'portal',
+      'fake-host',
+      'CH-INDIVIDUAL',
+      'TH-1',
+      'acme',
+      page.individual.team,
+      'one person',
+      page.individual.title,
+      at,
+      at,
+      at,
+      4,
+      at,
+    );
+    label.run(key, 'question', page.individual.title, '{"cdn":0.8}', '{}', at, at);
+    area.run(key, 'cdn', 0.8);
+    area.run(key, page.individual.path, 0.99);
+    db.prepare(`INSERT OR REPLACE INTO channel_audiences (source, tenant, channel_id, audience, seq, at)
+      VALUES ('portal', 'fake-host', 'CH-INDIVIDUAL', 'individual', 1, ?)`).run(at);
+  }
+  // The compiles that changed what Clef is asked, before the preview's own first (a log starts).
+  for (const [team, weeks, techHash, areasHash] of page.changes || []) {
+    db.prepare('INSERT INTO taxonomy_changes (team, at, commit_id, tech, areas) VALUES (?, ?, NULL, ?, ?)')
+      .run(team, new Date(now - weeks * 7 * 86400000).toISOString(), techHash, areasHash);
+  }
+}
+
+/** The paths of each trends thread (`[label of its topic]`), as `trendsFixture` gives them. */
+export function trendPaths(answers) {
+  const rnd = random(4711);
+  return (label) => pathsFor(label, answers, rnd);
 }

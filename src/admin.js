@@ -76,6 +76,7 @@ import {
 } from './accountlinks.js';
 import { decideAccountPair, undecidedPairCount } from './accountpairs.js';
 import { routedOpen } from './toolrequests.js';
+import { reportsOpen } from './followcounts.js';
 import {
   followable, setTeamFollow, teamFollows, teamFollowsBy,
 } from './follows.js';
@@ -94,6 +95,7 @@ import {
   reopenDeclined,
 } from './portalrequests.js';
 import { resetTeamVendors } from './vendors.js';
+import { CONFIRMED, TOPIC_ROWS } from './areas.js';
 import {
   getIntegrationChannel, getIntegrationRequest, integrationOpenCount, listIntegrationChannels,
   listIntegrationRequests, mailCompany,
@@ -815,6 +817,9 @@ async function requestList(env, me, { status, count }) {
   // And the tool requests of thread agents only the admin team decides (src/toolrequests.js:
   // a global server only it switches, another team's server where that team has no manager).
   const tools = isAdmin(me) ? (await routedOpen(env, { admin: true })).open : 0;
+  // And what the follows of the admin team, and of the teams without a manager, catch
+  // (src/followcounts.js), routed the same way.
+  const follows = isAdmin(me) ? (await reportsOpen(env, { admin: true })).open : 0;
   // And the people waiting for access through a host of the portal's integration, the admin
   // team's too; best effort, as the portal may not answer.
   const integration = isAdmin(me) && !count
@@ -830,7 +835,7 @@ async function requestList(env, me, { status, count }) {
   const open = await openCount(env, teams) + await portalOpenCount(env, teams) + integrationOpen
     + await memberOpenCount(env, teams)
     + conflicts.filter((c) => !c.kept).length + rules.filter((c) => !c.kept).length + merges + bots
-    + accounts + pairs + tools;
+    + accounts + pairs + tools + follows;
   if (count) {
     return json({ open });
   }
@@ -1647,10 +1652,10 @@ async function team(env, slug, me) {
     t ? teamFollows(env, slug) : none,
     t ? teamFollowsBy(env, slug) : none,
     t ? followable(env, slug) : none,
-    // The areas a team may follow: those on somewhere, by the admin team's name first.
-    t ? rows(env, `SELECT id, name FROM (SELECT id, name, ROW_NUMBER() OVER (PARTITION BY id
-        ORDER BY team = 'admin' DESC, team) AS n FROM areas WHERE enabled = 1) WHERE n = 1
-      ORDER BY name`) : none,
+    // The areas and topics a team may follow: those on and confirmed (src/areas.js), by the
+    // admin team's name first.
+    t ? rows(env, `SELECT id, name FROM (${TOPIC_ROWS}) WHERE enabled = 1
+        AND status = '${CONFIRMED}' ORDER BY name`) : none,
     isAdmin(me) && t && slug !== ADMIN_TEAM ? suggestionsFor(env, slug) : Promise.resolve({}),
   ]);
   return json({

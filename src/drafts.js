@@ -16,6 +16,7 @@ import { notifyRoom } from './notify.js';
 import { cleanSources, lookAt, sourcesOf } from './sources.js';
 import { draftFileResponse, filesOf, savedFiles } from './draftfiles.js';
 import { PUBLIC_NOW } from './follows.js';
+import { underTopic, UNCOUNTED_TOPICS } from './areas.js';
 import { targetOf, translateDraft } from './translate.js';
 import {
   AGENT_EMAIL, changeOf, keepForUndo, recordDraftEvent, textHash, undoneDiscard,
@@ -58,8 +59,9 @@ export const ENTRY_ROW = `WITH t AS (SELECT thread, org, team, logical_thread, s
       WHERE (x.thread = t.k OR x.logical_thread = t.k) AND x.kind = 'channel'
       UNION SELECT f.team FROM threads x
       JOIN thread_areas a ON a.thread = x.thread
-      JOIN team_follows_by f ON f.kind = 'area' AND f.target = a.area
+      JOIN team_follows_by f ON f.kind = 'area' AND ${underTopic('a.area', 'f.target')}
       WHERE (x.thread = t.k OR x.logical_thread = t.k) AND x.kind = 'channel'
+        AND a.area NOT IN (${UNCOUNTED_TOPICS})
       UNION SELECT r.value FROM threads x
       JOIN thread_orgs o ON o.thread = x.thread AND o.role = 'customer' AND o.dismissed_at IS NULL
         AND ${PUBLIC_NOW('o')}

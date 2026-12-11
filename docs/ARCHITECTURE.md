@@ -157,12 +157,15 @@ Following lists what you follow and mute, on every page.
 **Following technologies.** A team follows technologies of the tech stack (`team_follows`, migration
 0072; its managers and the admin team pick them on its page, `PUT /api/admin/follows`), and so does a
 person (`person_follows`; from a thread's tech stack dropdown, or the Following section of their menu,
-`PUT /api/follows`). A thread that shows one is in the team's inbox, or the person's personal view,
-whichever team its channel is filed under, and they work it there as a shared channel's: read,
-reply, react, resolve, draft, search, live updates, notifications, the MCP server. What a thread
-shows is its own label's (`labels.tech`: what Clef is sure of, and what the rules detected), not its
-channel's or its customer's, so a team that follows Experience Workspace gets the threads about it,
-not every thread of a customer that uses it; and an inbox entry shows what any of its members does.
+`PUT /api/follows`); a follow is written only while its id is a technology of the tech stack as
+the insert runs, so a compile that moved it meanwhile leaves no follow of an id nobody has
+(docs/models/CatalogMoves.tla). A thread that shows one is in the team's inbox, or the person's
+personal view, whichever team its channel is filed under, and they work it there as a shared
+channel's: read, reply, react, resolve, draft, search, live updates, notifications, the MCP
+server. What a thread shows is its own label's (`labels.tech`: what Clef is sure of, and what the
+rules detected), not its channel's or its customer's, so a team that follows Experience Workspace
+gets the threads about it, not every thread of a customer that uses it; and an inbox entry shows
+what any of its members does.
 Conversations only: an alert channel's threads are followed by none. Anyone who may sign in
 follows, on an ops team or not: someone who signed in from `SIGNIN_DOMAINS` on no team follows as a
 team's member does, and their follows are how threads come into their personal view. What a follow
@@ -182,10 +185,17 @@ A person also follows a **customer**, a **person** or an **area** (`person_follo
 its people posted in, "Public channels"), the threads the person
 posted in, and those Clef puts in the area (`thread_areas`, by index, written with the label, as
 `thread_tech` is) are in their personal view the same way, and in `followersOf` for live updates
-and notifications. And (migration 0107) an **account**, a customer's person known by their identity
-key only (`messages.author_key`, by `messages_author`; the first of the accounts the Topics page
-counts as one), whose threads they posted in come the same way; and a **thread** itself (its key,
-its entry's members by it), a conversation they may work already (`mayWork`, asked by
+and notifications. An area's follow is of its path ("Labels and facts"), and catches the topics
+under it too: a `thread_areas` row of the path or of one under it (`cdn/purges` for `cdn`, not
+`cdn-x`; one index range per follow, src/areas.js `catchesTopic`), but none of a draft, a
+dismissed or a retired one. Nobody may follow a dismissed or a retired one, and a follow of a
+draft confirms it (src/topicconfirm.js, "Labels and facts"); the follow is written only while
+its path is a topic (an `INSERT … SELECT … WHERE`, so a compile that moved it in between leaves
+no follow of a path nobody has). And (migration 0107) an **account**, a customer's person known
+by their identity key only (`messages.author_key`, by `messages_author`; the first of the
+accounts the Topics page counts as one), whose threads they posted in come the same way; and a
+**thread** itself (its key, its entry's members by it), a conversation they may work already
+(`mayWork`, asked by
 `PUT /api/follows`): following it keeps it in their personal view, and never opens one to them. A team follows an **area** too (`team_follows_by`, migration 0105): the threads
 Clef puts in it are in the team's inbox as those that show a technology it follows are
 (`followedByTeam`, `followingTeams`; the relabel's room event names the areas it joined or left,
@@ -197,6 +207,39 @@ channels are. The public threads the customer's people posted in are in the team
 those that show a technology it follows are (`followedByTeam`, `entryFollows`' `{ team, org }`). On the customer's page everyone on a team follows or mutes it themselves, a manager gives a
 channel of their team back to the admin team (`POST /api/admin/release`) or takes it out of their
 team's inbox where it is shared by hand, and asks for one of another team's (a request with `move`).
+
+**What a follow catches** (`src/followcounts.js`, migration 0150) is what Clef says, so it moves
+with the catalog and with a relabel, and a team should hear of it: in December 2026 a product
+split out of another's description, and the relabel after it, took one team's follow of the new
+product from 6 threads to about 130 and the other's down by a fifth. Once a day the cron counts,
+for every technology and area a team or a person follows, the conversations it catches that began
+in the last 26 weeks (`catches` in src/follows.js: the inbox's own predicate, by index), and
+keeps the snapshot (`follow_snapshots`, `follow_counts`), the newest eight. A target that went up
+or down by more than a tenth since the previous snapshot, and by five threads at least, moved; one
+no team has any more is gone: a technology in no team's `tech_stack` that no `tech_moves` maps,
+an area in no team's `areas` (a file deleted, or renamed without `moved_from`). Each team that
+follows it (and followed it before the previous snapshot, for a move) is told in its inbox: a
+thread (`follow_reports`, kind `follow` of "Requests as threads") for its managers, in their
+personal view and the team's inbox, counted with what waits for them, or for the admin team where
+the team has no manager, as a tool request is routed. It names the product or the topic, the
+counts before and after with the day, and the likely cause: a compile since of a team's catalog or
+areas (its `catalog_commit` is another than at the previous snapshot) and a relabel (a tenth of
+the window's conversations or more labeled again without a new message since), or that neither
+happened; and a link to its threads in the team's inbox. Never a thread or a customer. **Seen**
+(a move) and **Keep it** (a gone follow, not told again while it stays gone) end it, and
+**Unfollow** ends the follow too (`PUT /api/follows`' rules: a manager or the admin team); the
+cron ends one whose follow ended elsewhere, one whose follow a compile moved to another id
+(`moved`, saying which: `tech_moves`, `topic_moves`) and a gone one whose target a team has again
+(`back`),
+and never ends a follow itself. A person's own follows show it where they manage them, their
+menu's Following: what moved in the last week, its counts in place of the kind ("6 → 130", the
+counts and the day in its tooltip), and "gone" (`followState`'s `moved`, `personNotes`). Each move
+and each gone target is logged (`route: 'follows'`, `moved` or `gone`, with the teams and the
+number of people that follow it). A customer's follow is not counted: it is moved by the channels'
+filing, not by Clef, and a report could not name it. A failed count writes no snapshot, which is
+not zero; a snapshot whose reports failed is reported by the next run, on whatever day, before
+that day's own, and one whose reports keep failing holds up nothing else and is logged once a day
+(`route: 'follows'`, `report: 'error'`); two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
 
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
 (technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow
@@ -1140,7 +1183,9 @@ nobody said whose it is, two accounts of a customer's that may be one person, a 
 Adobe's GitHub organizations to install the GitHub App on (see "`github`" under "Global MCP
 servers"), a thread agent's request for a global server only the admin team switches, or for the
 MCP server of a team without a manager (kind `tool`, see "Tool requests"; one of a team with
-managers is theirs, as a question is its person's). Its key is
+managers is theirs, as a question is its person's), and what the follows of the admin team or of
+a team without a manager catch (kind `follow`, see "What a follow catches"; a team's with managers
+is theirs). Its key is
 `request:<kind>:<id>` (`src/requestkeys.js`: the row's id, a bot's or an account's identity key,
 a conflict's key), and the inbox lists it in the admin team's view only, with the team's own
 threads, under a "customer" of its kind (Channel requests, Bots, Rule conflicts, …), of kind
@@ -2407,6 +2452,242 @@ and an unchanged thread is never labeled twice):
   team managers; an agent's write under `areas/` is refused): each is one more question in every
   label. Until a team has written any, the built-in list below is asked, and
   `npm run areas:bootstrap` writes it as kb-team-admin's files, which ask the same.
+  The areas are the top of a **tree of topics** (migration 0151; the rest of the design is
+  [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md)), as the catalog is a tree of products: a topic of an
+  area at `areas/<area>/<topic>.md` and a part of a topic at `areas/<area>/<topic>/<part>.md`,
+  both of type `Topic`, three levels at most. Its id is its path without `areas/` and `.md`
+  (`cdn/purge-and-stale-cache`), each name of it an id as an area's is, so the areas keep theirs.
+  A file also says its `status`: `draft`, `confirmed` (a file that says none is, as every file
+  from before is), `dismissed` or `retired`, and who confirmed it (`confirmed: { by, at, via }`).
+  Every team's tree is one taxonomy, a path one topic (its row as the admin team's file, else
+  the first team's by name, one that is on first: src/areas.js `TOPIC_ROWS`), so a team may put a
+  topic under another team's area; one whose parent is no team's is compiled all the same, listed
+  on the Topics page as orphaned, and logged by the compile (`route: 'areas'`, `action:
+  'orphans'`), as are the follows of a path no team has (`action: 'gone'`). Clef asks the areas
+  that are confirmed and on as before, in the same call, so no area's answer moved, and then
+  **down the tree** (src/label.js `askDown`, migration 0153): a thread in an area (at TOPIC_MIN or
+  above) is asked about the topics under it, and one in a topic about its parts, a call per level
+  after the areas' (at most MAX_QUESTIONS each, more at once, as the tech stack), each "Is this
+  thread about <description>?", keyed by the hash of its path as a technology's question is. The
+  confirmed topics under confirmed ones are asked in calls of their own and the rest (the drafts,
+  and what is under a draft) in others, so that a draft moves no confirmed topic's answer, nor
+  which of them are asked. Of a path that two teams have a file of, Clef asks the channel's
+  team's own in its channels (off, dismissed or retired there, it is not asked there), and
+  elsewhere the admin team's, else the first team's by name, one that is on first (src/areas.js
+  `topicsFor`, as `techFor` picks a technology's entry). A label keeps every answer below the
+  areas, whatever Clef said, in `labels.subtopics` (`{ path: p }`), and those at TOPIC_MIN or
+  above as rows of `thread_areas` by path, as the areas' are, in the label's batch; `labels.topics`
+  stays the areas', which the topic map's clusters read as before (the map and the trends on the
+  tree read `thread_areas` by path: "Topic maps", "Trends"). A path not asked has no key
+  and no row, and a call that failed is no answer: it asks nothing under its paths, and the label
+  keeps what the label before said of them and of the paths under them (`keepFailed`), with their
+  rows, so a follow loses no thread because Workers AI timed out; a path the label before had no
+  answer to stays unasked (as `labels.about` is NULL, not `{}`), and the next label or the backfill
+  asks it. A draft's answers are kept, but a draft, a dismissed and a retired topic are in no
+  follow's catch, no inbox filter and no count (`uncountedTopics`): the inbox lists the topics a
+  thread is in after its areas, by name, and the customers' and teams' overviews and the follow
+  suggestions count the areas alone, as before (`countedArea`), where a topic would count its
+  area's threads twice: a customer's overview names, inside each area's row, the confirmed topics
+  under it with the most threads (`countedTopic`, AREA_TOPICS of them: second-level topics under
+  counted areas, each a part of its area's threads, added to no total and no chart's breakdown),
+  and the teams' overviews and the follow suggestions' signals (src/followsignals.js) stay the
+  areas', so that the follow model (ui/rank.js `MODEL`) is fed what it was fitted on until it is
+  fitted again with topics. The **backfill** (src/topicbackfill.js; docs/STATE-MACHINES.md, "Topic
+  answers") asks the threads from before a topic was written: each twenty-minute cron run queues
+  up to BACKFILL_PER_RUN threads of its parent whose last message is of the last 52 weeks and
+  whose label has no answer to it, a minute apart, and at most BACKFILL_PER_DAY (1,440) a day, so
+  that the queue live labels share never backs up, as a relabel of every thread at once did in
+  December 2026 (7,000 jobs). A job asks its thread only what it has no answer to, one level, the
+  confirmed topics in a call and the drafts in another, and writes an answer only while the
+  thread's label is the one it read and the path has none, so a label written meanwhile wins. A
+  backfill's call asks fewer questions than a label's, so its answers may differ a little from
+  the thread's next label's, which then wins. Measured on production (December 2026): with eight
+  confirmed topics per area, a label asks 13 questions more on average (a label's thread is in
+  1.7 areas, weighed by its bursts of messages over two weeks; 40 at most, in five), in 0.92 calls
+  more: one for a thread in one to three areas (83% of labels), two in four or five (4.5%), none in
+  none (12%). Clef answers some 9,200 calls a day for about 1,150 labels, at 2,550 input tokens a
+  call (a call reads the whole thread), so that is some 1,060 calls and 2.7 M tokens a day more, a
+  ninth more (about $0.65 a day at Clef's $0.24 per million, against $5.60). Drafts add a call per
+  level where a thread's area has any. A new topic under the biggest area is about 1,430 threads to
+  backfill, a day's worth; eight under each area at once about 7,800 threads, five and a half days.
+  People write topics in the editor and on the Topics page (`PUT /api/areas` with `status`, a topic
+  by its path; a change to confirmed there says so in `confirmed`, the rest of the file kept); an
+  area with topics under it in its knowledge base is not deleted before them.
+  **Any follow confirms a draft** (src/topicconfirm.js): a draft may be followed, a dismissed or a
+  retired topic not, and a person's or a team's follow of one has the inbox write `status:
+  confirmed` and `confirmed: { by, at, via: follow }` into the file the taxonomy picks for the
+  path, in whichever team's knowledge base holds it, as whoever followed (for a team, who followed
+  for it): the commit names them, whether or not they may write that knowledge base. On the Topics
+  page a draft's Follow reads "Follow and confirm", and a topic says who confirmed it. The write is
+  conditional, from the blob it read, and only over a draft (a file confirmed or dismissed since
+  is answered as it is), so two tabs make one commit. A 409 or the knowledge base unreachable
+  keeps the follow and the draft, and the cron confirms the followed drafts it finds, five a run,
+  each as its first follower (`confirmFollowedDrafts`); the runs take turns over them, so drafts
+  whose write keeps failing do not starve the others. Until the file says confirmed and is
+  compiled, a followed draft catches nothing, as any draft: a follow catches from the compile of
+  the confirmation on. An unfollow undoes no confirmation. Only a draft is dismissed (`PUT
+  /api/areas` answers 409 for one a follow confirmed meanwhile: it is retired), so of a follow and
+  a dismissal at once, whichever lands in the knowledge base first wins; a follow that lost stays,
+  of a dismissed topic, and catches nothing. The cron never removes a draft somebody follows: a
+  follow of the path itself (`FOLLOWED_TOPIC`, `unfollowedDrafts`; a follow of the area above it
+  keeps none).
+  **Drafts from the cron** (src/topicdrafts.js, migration 0154; docs/STATE-MACHINES.md, "Topic
+  drafts"): the weekly [topic map](#topic-maps) is built as before, then reconciled with the
+  files. Each cluster of an area is matched against every file under it, confirmed, draft and
+  dismissed (`matchCluster`): by the map's threads Clef put in the file's topic against the
+  cluster's (Jaccard at MATCH, 0.5, or above), where Clef has asked the path on ANSWERED (0.8) of
+  its parent's threads of the map, else by the file's centre (`topic_centres`, by path: the mean of
+  its last cluster's vectors as stored, compared with the map's mean taken away; CENTRE_MATCH, 0.8:
+  of December's map no two clusters' centres were nearer than 0.74). A match updates the path's
+  centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
+  that topic's, in part, and updates nothing (a reason to split it, below). A cluster that
+  matches nothing, and was a cluster of the cron's map before too (Jaccard at MATCH over the
+  threads both have), of two customers or more, is a candidate (`topic_candidates`); one that is
+  the whole of its area (a small area `areaTopics` does not split) is the area's. Of December's
+  maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
+  topic file is on production yet, so those are the candidates a map would have. The clusters of
+  no area are left out: they would be areas, and Clef asks no draft area. A cluster that
+  `areaTopics` dissolved as one concern's is routed rather than dropped: one team's is a candidate
+  for that team's knowledge base; one product's is kept as `proposed` (its product in `target`)
+  and not written, as the catalog has no drafts (a Feature is asked everywhere at once, and a first
+  Feature under a Product stops the Product being asked); one customer's is dissolved as ever. Every
+  cron run then takes a few of the newest cron map's candidates: the namer names those not named
+  yet in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
+  answer, and its path, `<area>/<slug>`, is written once; a path some team's tree has is a match,
+  never a second file, and a name or description that names one of the cluster's customers is
+  none. Clef's check asks the description on the candidate's CHECK_THREADS (8) most typical threads
+  and as many of its area's others, spread over how near they are to its centre: it passes at CHECK
+  (0.7) of its own and at most 1 - CHECK of the others; a check Clef answered fewer than CHECK_MIN
+  of is asked again by a later run, the runs taking turns over those, CHECK_TRIES (3) times, and
+  one that did not pass is `no` for that map only (the next map's cluster is asked again). One
+  draft is written a run, DRAFTS_PER_MAP (10) a map at most, to `areas/<area>/<slug>.md` of the
+  knowledge base of the team most of its threads are filed under:
+  `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
+  the inbox found it, never a thread, a customer or a message; its counts stay in D1. A write that
+  fails is tried again by a later run, the runs taking turns over those as over the checks,
+  WRITE_TRIES (3) times. Its answers
+  come from the backfill above, within its daily cap, so the drafts add no queue of their own. On
+  the Topics page a draft the cron wrote says "found by the inbox, n threads, m customers" (the
+  counts of the last map that matched it). A draft the cron wrote, nobody changed and no cluster
+  matched for STALE_MAPS (3) maps in a row is removed, unless somebody follows the path itself:
+  the path is first made unfollowable in D1 (`topic_centres.removing`, which FOLLOWABLE_TOPIC of
+  src/follows.js reads and no compile writes), then its file is read, the follow guard checked
+  again, and the file deleted from that blob. A draft a person wrote, or changed, is theirs to
+  dismiss; a dismissed one is kept, so that its cluster matches it and is proposed no more. Every
+  file the cron writes or removes is a row of `topic_writes`, written before the file and done
+  after it (`cronWrites`): what the knowledge-base agent's review starts from (below). Each step
+  is kept by path while the draft is one (`topic_checks`, migration 0158: the candidate's row goes
+  two maps later), which the Topics page shows beside it, and each cluster's file, matched, or a
+  topic it is inside (`topic_matches`, as long as its map), what an address of the cluster is read
+  as ("Topic maps"). Each step
+  is logged (`route: 'topics'`, `action: 'reconcile'`, `name`, `check`, `draft`, `remove`,
+  `review`), and each map's counts are kept in `topic_reconciles`.
+  **The knowledge-base agent reviews what the cron wrote** (src/topicreviews.js,
+  src/agent/topicreview.js, migration 0155; docs/STATE-MACHINES.md, "Topic review"): each done
+  row of `topic_writes` that wrote a draft, of the last REVIEW_WITHIN_MS (14 days), starts one
+  review by the agent of the knowledge base the draft is in (`kb:<team>:`), in a session of its
+  own, as a dream does for a customer's: pi-durable-extras' `dreams`, under a name of its own
+  (`opspile.topic-review`), which records the session in the commit that makes it and submits the
+  prompt once. A row of `topic_reviews` (the repository, the path, the cron's commit, what it
+  did) is written before the agent is asked, in one statement with the check that the write has
+  none, so a change is reviewed once; a draft that is no draft of the inbox's by then (confirmed,
+  dismissed, changed by a person, removed) gets a row ended at once, `gone`, and no agent. At most
+  REVIEWS_PER_RUN (2) start per cron run, so a map's ten drafts take two hours; every run asks an
+  unsubmitted row again, a submitted one where it stands, and ends one open for MAX_REVIEW_MS
+  (two hours) as `timeout`. A removal starts no review: its draft is gone, nobody followed it and
+  no map found it for three maps, and what a review of it could say nobody would read beside it.
+  The agent reads the draft, the topics beside it and the catalog (git_ls, git_read, git_grep),
+  and the topic's threads: `topic_threads`, a tool of the review's session only, lists those
+  Clef put in the path (its rows of `thread_areas`: Clef's answers, by path), then those of the
+  cluster it was found in, none of an individual channel, and read_any_thread there reads only
+  the threads of its area (`reviewReads`). It may change the draft: its title, its description
+  (what Clef is asked), its place (a move: the old file deleted and the new one created in the
+  same write, listing the old path in `moved_from`), or a merge into a draft beside it (which
+  lists it in `moved_from`). Its session is pinned: before each call, pi-durable-extras' hook
+  refuses every tool but those that read and kb_write, and kb_write to anything but kb-team's
+  `areas/` (`reviewPin`); kb_write refuses a review that ended or made its commit already, a path
+  somebody follows (their follow confirms it), a path another team's tree has and a title or
+  description that names a customer of the topic's threads (`reviewRefusal`), then claims the
+  review's one write in one statement (`topic_reviews.writing`, `claimReviewWrite`), so of two
+  calls at once one writes, the claim taken away only where nothing landed; and
+  kbwrite's `review` (src/agent/kbwrite.js `checkReview`, `reviewProblem`), the one agent write
+  under `areas/`, takes only topics (no area's file), each written a draft with no `confirmed`,
+  each file it changes or deletes read (`base`) and a draft of the inbox's in the clone it commits
+  from, at every attempt, so a confirmation that lands between the agent's read and its write is
+  refused rather than written over; it creates a file only where it deletes one (a move or a
+  merge). Its write keeps the drafts the inbox's (`generated: { by: inbox:topics }`): the cron's
+  removal of stale drafts goes on taking them for its own, a person's edit still makes one theirs,
+  and the commit names the agent (`Opspile-Topic-Review: <id>`, `Opspile-Agent`). Its writes are
+  no cron writes, so they start no review. The commit is recorded on the review row
+  (`agent_commit`, what it changed in `changed`, where the draft is now in `now_path`), and a
+  move takes the draft's centre and counts with it (`topic_centres`), so the reconcile matches it
+  and the removal finds it where it went. Clef's answers to a question the agent changed are
+  stale (a merge's too: the draft it went into has the other's answers): once the review ended
+  and D1 has compiled the new question, the path's rows of `thread_areas` and its key of
+  `labels.subtopics` on its parent's threads are deleted, in one batch with `reset_at`, and
+  stage 2's backfill asks them again, by path, under its daily cap: five reviews a run, the runs
+  taking turns as the confirmations of followed drafts do, so one whose question never compiles
+  (a person changed it since) holds up no other. The agent's closing sentences are kept as text
+  (from the markdown's tree), at most MAX_NOTE (500) characters, and not at all where they name a
+  customer, an author or a title of three words or more of the topic's threads, or hold an
+  address or a thread's key (`reviewNote`): its prompt asks for none, and this holds when it
+  does not listen, as the note is shown to everyone. On the Topics page a draft
+  says what its review did, "The agent changed the question" (renamed it, moved it here, merged a
+  draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
+  "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
+  title (`review` in `GET /api/topics`).
+  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): in the
+  same run, after the reconcile and while the map's vectors are at hand, each confirmed area and
+  topic (not a part: the tree has no level under it) is split when its threads of the last
+  SPLIT_WEEKS (26) weeks, of the map's, as Clef answered them (`thread_areas`; a topic once Clef
+  asked it on ANSWERED of its parent's), are more than SPLIT_SHARE (0.25) of its parent's (two of
+  the eight clusters the map finds in an area; an area's parent is all the map's threads), or more
+  than SPLIT_THREADS (400: three a working day, more than a team that follows it reads), or are
+  spread out (cohesion below SPLIT_COHESION, 0.2: December's least cohesive cluster was at 0.33,
+  the areas at 0.17 to 0.42), or a cluster of the map is mostly inside it (the reconcile's
+  COVERED). Its threads are clustered into four parts, then three, then two, with SPLIT_SEEDS (5)
+  seeds each, and the first number whose parts every seed finds (SAME: Jaccard 0.8 with the first
+  seed's) is the split, if its parts are apart (centres nearer than APART, 0.7, in the map's
+  space: no two clusters of an area of December's map were nearer than 0.67), of MIN_PART (24,
+  about one a week) threads and two customers each, and none one customer's (`areaTopics`' rule,
+  against the path's own shares). Each part is matched against the files under the path as a
+  cluster is (`matchCluster`, dismissed files too); one that matches none and was a part of the
+  path's split of the cron's map before too (MATCH) is a candidate of `topic_candidates` (kind
+  `split`, its area the path), named, checked (against the path's other threads) and written by
+  the writer above as a draft under the path, recorded in `topic_writes` with the path it is a
+  part of (`split`). The splits share the writer's DRAFTS_PER_MAP, and take half of it at most
+  (SPLIT_PARTS, the paths with the most threads first; the others' parts wait, `later`). A path is
+  not split again while a split of it is open (a part of another map's that may still be
+  written, a write of one recorded in the last day, or a part that is a draft: `OPEN_SPLIT`), nor
+  once a person dismissed a part of its split and confirmed none (`DISMISSED_SPLIT`; the
+  dismissed drafts stay as files); both are decided in the batch that writes the candidates. A
+  split adds parts and moves nothing: a follow of the path covers them once they are confirmed,
+  Clef asks them as drafts in calls of their own and only of the path's threads, and the backfill
+  asks the threads from before under its daily cap. The catalog's Products and Features
+  (`thread_tech.about`) are split the same way, and a technology's parts are proposed Features
+  (kind `feature`, its id in `target`), never written, as the catalog has no drafts; a Feature
+  has no level under it either, so its parts would be Features beside it or the Feature a
+  Product of its own, which the proposal leaves to a person. Each path tried is a row of
+  `topic_splits` (counts, reasons, the number of parts, how alike the seeds were, how near the
+  parts), the last two maps' kept, and logged (`action: 'split'`). Measured on production (the
+  maps of November 30 and December 7, 2026; `npm run topics:splits`): 7 of the 17 areas have more
+  than 400 threads, and six of those split on December 7 (five in two, integrations in three),
+  of which two (sign-in, authoring) split the same way the week before too, and a part of a
+  third; Edge
+  Delivery (753 threads of 26 weeks, 885 in the map) splits in two both weeks, its delivery and
+  operations (CDN, code, sign-in) and the building of sites (front end, authoring, SEO). No area
+  splits in four, and three parts are rare: at SAME the seeds agree on two.
+  A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
+  a topic's file and creates one of the same title gives the new one the paths the old one had
+  in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.
+  The compile keeps them (`topic_moves`) and rewrites what D1 keeps under the old path in the
+  same batch: the follows of it (a person's and a team's) and `thread_areas`. Each rewrite holds
+  only while the move is not in the team's `topic_moves` yet and the old path is no team's topic,
+  as the batch finds them, not as the compile read them before (a compile of an older commit may
+  land in between: docs/models/TopicMoves.tla); so compiling again rewrites nothing, and a path
+  another team still has is only mapped. Labels from before keep the path they were written
+  with, and are named as the topic it moved to (`areaNames`), as the catalog's are. Each move that
+  rewrote rows is logged with them (`action: 'move'`).
   The built-in areas (src/label.js `TOPICS`) are:
   authoring and content, sign-in and permissions, project plan and go-live, caching and
   delivery, domains and certificates, performance, preview and publishing, SEO, URLs and
@@ -2536,12 +2817,17 @@ and an unchanged thread is never labeled twice):
   file that replaces an unrelated one must not take its labels), and a file may list them itself:
   a rename that changes the title, or the D1 entries' short ids (`eds`) when they are first
   written as files. The compile keeps them (`tech_moves`), and when a move is new it rewrites
-  what D1 keeps under the old id, once: the D1 row of that id, follows, `thread_tech`,
-  extraction rules that detect it and the portal's lobbies. A move whose old id
-  is still a file of the catalog is only mapped. Each new move is logged with the rows it
-  rewrote (`route: 'catalog'`, `action: 'move'`), so one nobody meant can be traced. Files (a
-  stack drawing's Tech) and labels from before are read through the map (src/catalog.js
-  `techMoves`), and their technologies keep a name.
+  what D1 keeps under the old id, once, in the same batch: the D1 row of that id, follows,
+  `thread_tech`, extraction rules that detect it and the portal's lobbies. A move whose old id
+  is still a file of the catalog is only mapped. As the topics' (above), each rewrite holds only
+  while the move is not in the team's `tech_moves` yet and the old id is no team's file, as the
+  batch finds them, not as the compile read them before (docs/models/CatalogMoves.tla). Each move
+  that rewrote anything is logged with the rows it rewrote (`route: 'catalog'`, `action:
+  'move'`), so one nobody meant can be traced. A file deleted without a move leaves its follows
+  pointing at nothing, and a compile that changes what Clef asks moves what follows catch: the
+  daily count tells their teams ("What a follow catches"). Files (a stack drawing's Tech) and
+  labels from before are read through the map (src/catalog.js `techMoves`), and their
+  technologies keep a name.
   **A product's icon** (src/techicon.js, src/techiconfile.js, migration 0144) is a picture beside
   its concept, `products/<id>.png` (or `.jpg`, `.webp`, `.gif`) beside `products/<id>.md`, of
   Adobe's products and other companies' alike, and of a vendor (`products/github.png`) or a
@@ -2672,7 +2958,14 @@ threads are about from what was said in them instead, for every internal user: t
 the ops teams, and Adobe's people on none (staff, or a mail domain of `STAFF_DOMAINS`), who
 find topics, customers and people to follow there (the admin team and team managers rebuild it
 and change the areas on it). It shows the common themes, who works on which and for whom, and
-where Clef's topics miss: what to ask Clef next.
+where Clef's topics miss: what to ask Clef next. Its clusters last a map only, so the page shows
+the **tree** instead ("Labels and facts", [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md)): a bubble per
+area, topic and part of the teams' files, by path, named by its file, its threads those Clef put
+in it (below); the clusters find the drafts, and **Clusters** in the bar shows them as they were
+(`view=clusters`), for who judges a draft against what the map found, and for an address of one.
+The panel's list of the areas shows the topics the teams' files put under each, with their
+status, those under no team's area at its end, and adds, changes (status too) and follows them;
+**New and proposed** (below) is what is new.
 
 - The threads: channel threads with a `CONTENT` thread vector, at least three messages, and not
   a `meeting` or `people` thread (whose vectors say "let's meet" more than what about). Their
@@ -2745,21 +3038,32 @@ twice its share of all the map's threads). The lift keeps what is
   from its vector 52% of the time and from what is left once those parts are out 17% (chance
   22%), its customer 77% and 21% (26%), its topic 52% and 46%.
 - The cron builds one when the newest is a week old, and the admin team with **Rebuild**; a row
-  of `topic_maps` each (the map as JSON), the newest five kept.
+  of `topic_maps` each (the map as JSON), the newest five kept. The cron's maps, not a rebuild's,
+  are reconciled with the topic files after they are built, and propose draft topics and
+  splits (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"): the map itself is as it
+  was.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
   similar threads are in, and list who works a topic (`list_topics`).
 
 The page draws the map in three dimensions (`ui/topicview.js`, with three.js from
 `/inbox/three.js`), in a space laid out by `ui/topicspace.js`, of three kinds, each a **hierarchy
-of bubbles** (`ui/topicgraph.js`): the topics in their areas (and "Not in an area"; on maps
-before version 2, the tag most of a topic's threads have), the people in their teams (Adobe's)
-or their customers (the others'; a customer whose people did not post is a bubble too), and the
-features of the tech stack in their products (Adobe's) or vendors (the others'). A group of one
-child is that child, but a customer stays a bubble.
+of bubbles** (`ui/topicgraph.js`): the areas with their topics and the topics with their parts
+(`tree` of `GET /api/topics`, src/topicpage.js `topicTree`: every path a team's tree has, each
+counted or not, and the map's threads by Clef's answers, `thread_areas`, so a thread may be in two
+areas, and a thread in none in "Not in an area"; the confirmed ones, under confirmed ones, and the
+drafts too with **Drafts on the map**, `drafts=1`), or, with Clusters, the map's clusters in their
+areas (on maps before version 2, the tag most of a topic's threads have), the people in their
+teams (Adobe's) or their customers (the others'; a customer whose people did not post is a bubble
+too), and the features of the tech stack in their products (Adobe's) or vendors (the others'). A
+group of one child is that child, but a customer stays a bubble, and so do a file's area and topic
+(`stays`), whatever they have under them.
 
-- **The space.** The topics are fixed at their places (`topics[].at`; on a map from before them,
-  each area on a sphere and its topics around it). The products come next, each pulled to the
+- **The space.** The topics are fixed at their places: on the tree each path's by its path alone
+  (`treePlace`: an area in a direction of its own, hashed from its id, its topics around it, their
+  parts around them), so the same topic is the same bubble in the same place next week, whatever
+  the clusters, and a move is a new place; of the clusters, the map's (`topics[].at`; on a map
+  from before them, each area on a sphere and its topics around it). The products come next, each pulled to the
   topics it shares threads with, then the people, pulled to the topics (hardest), the products
   and the other people they share threads with; how hard two pull is the threads they share
   against how many each has. A group is where its members are, by their threads. The places are
@@ -2779,6 +3083,52 @@ child is that child, but a customer stays a bubble.
   threads, with all they are about; a double-click on nothing shows all of them again.
 - **Names.** At most ten, the biggest groups and the most threads first, those a pick shares
   threads with before them, none over another; the one pointed at besides.
+- **Addresses.** A node is its id in the path (src/address.js): `tag:cdn`, `topic:cdn/purges`
+  (`topicNode`), the same every week. A cluster is `topic:<n>` of the map `map=` names
+  (`clusterOf`), as every topic was before the tree: such an address (`sel`, `only`, `open` and
+  the chart's `tq`) is read as the file its cluster matched (src/topicpage.js `clusterPaths`: the
+  reconcile's `topic_matches`, by Clef's answers, its centre or a topic it is inside, else the
+  draft the cron wrote of it, followed through `topic_moves`), of its map, or of the newest for one
+  that names none, which is what the page always read a cluster's number as; a cluster no file
+  stands for is shown on the clusters, where it is; one of a map no longer kept, which nothing
+  stands for, picks nothing, never another topic. The panel says which it was.
+
+**New and proposed** (`GET /api/topics/proposed`, src/topicpage.js `proposedTopics`,
+ui/topicnew.js), at the head of the panel without a pick, as the viewer may see it:
+
+- **Drafts**, the cron's ("found by the inbox": a row of `topic_writes`, followed through
+  `topic_moves` to where it is now, `INBOX_WRITTEN`, whoever changed the file since, who is named
+  apart, "changed by"; a person's edit still makes it theirs for the removal of stale drafts) and
+  people's (who wrote it), each with its threads and customers (Clef's answers), its sparkline (its line of the trends, drafts or not), Clef's
+  check of the cron's (`topic_checks`), the knowledge-base agent's review and its closing
+  sentences, and up to three examples. An example is a thread the viewer may see (src/shares.js
+  `maySee`), and one of an individual channel only who may work it (`mayWork`: its teams', its
+  people's), as the inbox shows it; the threads of one the viewer may not are counted ("and 2 of an
+  individual channel you do not work"), never named. Anyone internal confirms one (its Follow,
+  "Follow and confirm": "Labels and facts"); the admin team and the team's managers, as they change
+  areas, rename it and dismiss it (`PUT /api/areas`), move it under another area or topic of any
+  team's tree (`POST /api/areas/move`: one write, from the blob it read, that deletes its file and
+  creates it under the other with its paths in `moved_from`, so the compile moves its follows and
+  Clef's answers with it, and its centre, check and review go with it, `topic_reviews.now_path`,
+  as a review's move records them), or
+  merge it into a topic beside it of the same knowledge base (`POST /api/areas/merge`: one write,
+  from both blobs, that deletes it and lists its paths in the other's `moved_from`, whose question
+  stays its own). Neither moves a topic with parts under it. Both are conditional writes of the
+  kind docs/models/TopicMoves.tla models: one that a confirmation, the cron's removal or another
+  tab wrote first is a 409, answered with what the files say now.
+- **Splits**: a topic a cron map split (`topic_splits`), its parts under it: the drafts written of
+  it (`topic_writes.split`), with all of the above, and those still to be (`topic_candidates` of
+  kind `split`: to be named, checked, written, waiting).
+- **Alike enough to merge** (`mergeSuggestions`): a draft and a topic beside it, under one parent,
+  that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
+  MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
+  at CENTRE_MATCH in the newest cron map's space while either has too few answers. The draft goes
+  into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can (the
+  target looked up in the tree when it is no draft).
+- **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind
+  `feature`, two maps in a row), each with its technology, counts and examples, and its catalog
+  team's agent (ui/kbchat.js), the viewer's team's first, with the question in its box: a Feature
+  beside it, or the technology a Product of its own. It writes nothing itself.
 
 The filters are a team, the kinds shown and the threads a bubble needs; they, the groups opened
 (`open`), only what (`only`) and the pick are the page's address. A node picked shows what it
@@ -2826,7 +3176,13 @@ names on the chart (a topic, an area or a product, words, or `~a phrase`, separa
 the bubble pointed at adds its line while pointed at, a pick or a bubble popped keeps its line
 there.
 
-- **One map.** The trends' topics are the topic map's. Because the map clusters every thread with
+- **The tree.** On the tree, a thread counts for each area Clef put it in (`labels.topics`; none,
+  "Not in an area") and each topic and part (`thread_areas`, by path: a thread's thirteenth
+  element, the data's `paths`, each named and said whether it counts, src/topicsapi.js
+  `withTree`): Clef's answers, the confirmed topics' lines and the drafts' (whose lines show only
+  in New and proposed's sparklines, and with Drafts on the map). A path that moved is its new
+  path's once its rows are rewritten; a dismissed, retired or removed one counts for nothing.
+- **One map.** The clusters' trends (Clusters) are the topic map's. Because the map clusters every thread with
   three messages or more, of every month, an old topic is a topic too. The map keeps the space it
   found its topics in (`topic_maps.vectors`, the newest map's only): the mean, each topic's centre,
   and a sample of raw thread vectors. Its own threads have their topics from it
@@ -2845,7 +3201,7 @@ there.
   searching ten times counts once in Google Trends. The history import (more, shorter threads,
   never re-threaded) then counts the same as the live inbox. The map's team filter applies.
 - **The map's hierarchy.** The series are the graph's nodes, under the graph's ids: a topic
-  (`topic:3`) and its area (`tag:cdn`), a feature of the tech stack (`product:tech:…`) and the
+  (`topic:cdn/purges`; of the clusters `topic:3`) and its area (`tag:cdn`), a feature of the tech stack (`product:tech:…`) and the
   product it is part of (`product:group:…`, from `tech_stack.product`). In the panel, without a
   pick, the areas with their topics and the products with their features are **trees**. A group
   opens and folds there the way its bubble bursts and folds on the graph, and both use the same
@@ -2856,6 +3212,15 @@ there.
   it stays until × takes it off. **Clear** takes every line off, and so does × on the last one:
   the chart stays empty (an empty `tq`, kept in the address) until a pick or a search adds a
   line, instead of going back to those.
+- **Marks.** So that a change of the taxonomy is not read as a trend, the chart marks the weeks
+  it changed (`events` of the data, src/topicpage.js `taxonomyEvents`): on a path's line, what
+  happened to it or under it, a topic found by the inbox (`topic_writes`), confirmed
+  (`confirmed.at`), split (a part written), merged into it or moved here (`topic_moves`, at its
+  file's change), retired or dismissed (at its file's change); and across the chart every compile
+  that changed what Clef is asked, the catalog's or the areas' (`taxonomy_changes`, migration 0158:
+  a row when a team's enabled technologies' or confirmed topics' questions differ from its row
+  before, src/catalog.js `storeCatalog`; the first row of a team is where the log begins). The
+  tooltip of the week names them, and a node's details too.
 - **Terms**, separated by commas (`tq`), are anything the map has, by its name, or words and
   phrases (`GET /api/topics/trends/match`):
   - **Words** are whole words, in a title or a message preview (`LIKE`, then a word-boundary test).
@@ -4765,8 +5130,9 @@ on purpose: whoever sees a team's or a customer's page may ask its agent what th
 only the agent's changes depend on who asks (`write`). Someone signed in from `SIGNIN_DOMAINS` who
 is not Adobe's has no page and no conversation (`isInternal`, src/kbaccess.js).
 
-**What it has there**, and only there (the tools refuse in the agent's other sessions, a seed's or
-a dream's, and are not in their prompt):
+**What it has there**, and only there (the tools refuse in the agent's other sessions, a seed's, a
+dream's or a topic review's, and are not in their prompt; a review reads the threads of its
+topic's area, "Labels and facts"):
 - every thread of the inbox (`kbChatExtension` in src/agent/tools.js): `search_threads` searches
   every team's threads as the inbox's search does (src/search.js `find`: meaning, full text,
   titles, channels, customers and facts), with `customer` for one customer's and its partners'
@@ -4838,6 +5204,11 @@ they came from a dream, so a bad one is reverted from the history. Each dream is
 ended, its outcome and the agent's closing sentences. The knowledge-base agent's model use is tagged
 with its customer's arm, as the customer's threads' is, so the arms' cost per accepted draft
 includes the dreams.
+
+**Topic reviews.** A team's knowledge-base agent (`kb:<team>:`) reviews each draft topic the cron
+writes to its knowledge base, in a session of its own with the mechanics of a dream, pinned to
+the inbox's drafts under kb-team's `areas/`, the one place an agent writes under `areas/` (see
+"Labels and facts", "The knowledge-base agent reviews what the cron wrote").
 
 **Discarded drafts.** When a person discards a draft the agent saved (`DELETE /api/draft`, the
 inbox's **Discard**), the agent is told who did and what the draft said, as feedback: it looks

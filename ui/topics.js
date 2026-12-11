@@ -16,7 +16,8 @@
  * (src/topicsapi.js), with the areas (src/areas.js) the teams author and what the viewer follows:
  * a Follow on a person, customer, area or product (ui/follow.js, as everywhere; with who follows
  * it, for whom manages a team) puts its threads in their personal view, and
- * the admin team and team managers add, rename, describe and delete areas in the panel. What
+ * the admin team and team managers add, rename, describe and delete areas, and the topics the
+ * teams' files put under them, with their status, in the panel. What
  * the channel threads are about, found from what was said in them (the topics), drawn in three
  * dimensions (ui/topicview.js) as three kinds of bubbles, each a hierarchy (ui/topicgraph.js):
  * the topics in their areas, the people in their teams (Adobe's) or their customers (the
@@ -51,6 +52,14 @@
  * its trend: trending, declining or peaked. Its search field finds on the map too. The panel lists
  * the docs and links rising fastest across customers, and a topic's the docs and links its threads
  * share (src/topicmap.js `topicFacts`); a click puts one on the chart.
+ *
+ * The topics are the tree's (GET /api/topics `tree`, src/topicpage.js): a bubble per area, topic
+ * and part of the teams' files, by path, placed and named from the files, its threads Clef's
+ * answers; the map's clusters, which find the drafts, are a toggle away (Clusters,
+ * `view=clusters`), and an address of one from before (`topic:<n>`) is read as the file it
+ * matched (`legacyLinks`). Without a pick the panel starts with New and proposed (ui/topicnew.js,
+ * GET /api/topics/proposed): the drafts, splits, merges and the catalog's proposals, and what may
+ * be done with them.
  *
  * The graph's data is ui/topicgraph.js (its global `TopicGraph`), its places ui/topicspace.js
  * (`TopicSpace`), its drawing ui/topicview.js (`TopicView`).
@@ -103,8 +112,20 @@ const state = {
   // The products' icons (GET /api/topics, src/techicon.js): by technology, and by product name.
   icons: { tech: {}, product: {} },
   q: {
-    team: '', hide: [], sel: '', open: [], tl: '', only: '',
+    team: '', hide: [], sel: '', open: [], tl: '', only: '', view: '', drafts: false, map: '',
   },
+  // The tree (GET /api/topics `tree`, src/topicpage.js): every path, and the map's threads in each
+  // by Clef's answers; what the map draws, unless the clusters are asked for (`view=clusters`).
+  tree: null,
+  // Which file each kept map's clusters stand for (`clusters`), for an address from before.
+  clusters: {},
+  // New and proposed (GET /api/topics/proposed): null while it loads.
+  proposed: null,
+  // An action under way on a draft of it (`{ id, kind }`), and what came of the last.
+  newAct: null,
+  newNote: null,
+  // What an address from before was read as, said once in the panel.
+  legacy: null,
   // The week of the chart whose threads the panel lists, and the terms they are for.
   week: null,
   find: '',
@@ -142,6 +163,11 @@ function fromUrl() {
     open: at.hash.getAll('open'),
     // Only the threads of this node (a double-click on it).
     only: p.get('only') || '',
+    // The map's clusters instead of the tree's topics, the drafts on the map, and the map an
+    // address of a cluster was made on (`topic:<n>` is a cluster of that map).
+    view: p.get('view') === 'clusters' ? 'clusters' : '',
+    drafts: p.get('drafts') === '1',
+    map: /^\d+$/.test(p.get('map') || '') ? p.get('map') : '',
   };
   TrendView.fromUrl(p);
 }
@@ -156,6 +182,10 @@ function toUrl({ push = true } = {}) {
       ...TrendView.params(),
       ...(q.hide.length ? [['hide', q.hide.join(',')]] : []),
       ...(q.only ? [['only', q.only]] : []),
+      ...(q.view ? [['view', q.view]] : []),
+      ...(q.drafts ? [['drafts', '1']] : []),
+      // A cluster's address says its map: next week's map numbers its clusters otherwise.
+      ...(q.view === 'clusters' && state.latest?.id ? [['map', String(state.latest.id)]] : []),
     ],
     hash: q.open.map((id) => ['open', id]),
   });
@@ -185,7 +215,7 @@ function graphOf() {
   const names = Object.fromEntries(areaList().map((a) => [a.id, a.name]));
   const m = { ...map(), tags: { ...(map().tags || {}), ...names } };
   const build = (threads) => TopicGraph.build({ ...m, threads }, {
-    team: q.team, shown: shownTypes(), min: MIN, open: q.open, teamName: teamLabel, members: state.members,
+    team: q.team, shown: shownTypes(), min: MIN, open: q.open, teamName: teamLabel, members: state.members, tree: treeOpt(),
   });
   const all = build(m.threads);
   // The trends name what they compare from it, which may be outside what is shown.
@@ -201,6 +231,11 @@ function graphOf() {
   return build(m.threads.filter((t) => keys.has(t.key)));
 }
 
+/** Whether the map shows the tree's topics (the files), not the clusters of the map. */
+const onTree = () => state.q.view !== 'clusters' && Boolean(state.tree);
+/** The tree as TopicGraph.build takes it, or null for the clusters. */
+const treeOpt = () => (onTree() ? { ...state.tree, drafts: state.q.drafts } : null);
+
 /** A team's name, for the bubbles of the teams. */
 const teamLabel = (slug) => state.teams[slug] || state.me.teams?.find((t) => t.slug === slug)?.name || slug;
 
@@ -210,13 +245,15 @@ const teamLabel = (slug) => state.teams[slug] || state.me.teams?.find((t) => t.s
  * Every node's place (TopicSpace.places), of the whole map: the same whatever the filters, so a
  * bubble is where it was when a team is picked or only some threads are shown.
  */
-const space = { of: null, pos: null };
+const space = { of: null, pos: null, key: '' };
 function places() {
-  if (space.of !== state.latest || !space.pos) {
+  const key = `${onTree() ? 'tree' : 'clusters'}|${state.q.drafts}`;
+  if (space.of !== state.latest || !space.pos || space.key !== key) {
     const whole = TopicGraph.build(map(), {
-      shown: TYPES.map((t) => t.id), min: 1, teamName: teamLabel, members: state.members,
+      shown: TYPES.map((t) => t.id), min: 1, teamName: teamLabel, members: state.members, tree: treeOpt(),
     });
     space.of = state.latest;
+    space.key = key;
     space.pos = TopicSpace.places(map(), whole);
   }
   return space.pos;
@@ -299,10 +336,21 @@ function related(threads, type) {
   const add = (key) => counts.set(key, (counts.get(key) || 0) + 1);
   const g = state.graph;
   for (const t of threads) {
-    if (type === 'topic') add(String(t.topic));
+    // On the tree, the topics and areas Clef put it in (ui/topicgraph.js); else its cluster's.
+    const paths = g.pathsOf ? g.pathsOf(t) : null;
+    if (type === 'topic') {
+      if (paths) paths.filter((p) => p.depth > 1).forEach((p) => add(p.id));
+      else add(String(t.topic));
+    }
     if (type === 'person') Object.keys({ ...t.staff, ...t.customers }).forEach(add);
     // The area of its topic (ui/topicgraph.js).
-    if (type === 'tag') add(g.areas[t.topic] || TopicGraph.NONE);
+    if (type === 'tag') {
+      if (paths) {
+        const areas = paths.filter((p) => p.depth === 1);
+        if (areas.length) areas.forEach((p) => add(p.id));
+        else add(TopicGraph.NONE);
+      } else add(g.areas[t.topic] || TopicGraph.NONE);
+    }
     if (type === 'product') new Set((t.products || []).map(productOf)).forEach(add);
     if (type === 'org' && isCustomer(t.org)) add(t.org);
   }
@@ -331,9 +379,16 @@ function threadList(threads) {
   const list = [...threads].sort((a, b) => b.sim - a.sim);
   const shown = state.more ? list : list.slice(0, THREADS_SHOWN);
   const link = (t) => Address.threadHref({ team: t.team, thread: t.key, org: t.org });
+  const g = state.graph;
+  // What it is about: on the tree, the topics Clef put it in (its deepest), else its cluster.
+  const about = (t) => {
+    if (!g.pathsOf) return state.q.sel.startsWith('topic:') ? '' : m.topics[t.topic]?.label || '';
+    const deepest = g.pathsOf(t).filter((p) => p.depth > 1 && `topic:${p.id}` !== state.q.sel);
+    return deepest.map((p) => p.name).join(', ');
+  };
   return `<section><h3>Threads <span class="sub">${list.length}</span></h3>
     <ol class="threads">${shown.map((t) => `<li><a href="${esc(link(t))}" target="_blank" rel="noopener">${esc(t.title || '(no title)')}</a>
-      <div class="sub">${esc(orgName(t.org))}, ${esc(t.team)}, ${plural(t.messages, 'message')}${state.q.sel.startsWith('topic:') ? '' : `, ${esc(m.topics[t.topic]?.label || '')}`}${(t.tags || []).length ? '' : ', <span class="untagged">no tag</span>'}</div></li>`).join('')}</ol>
+      <div class="sub">${esc([orgName(t.org), t.team, plural(t.messages, 'message'), about(t)].filter(Boolean).join(', '))}${(t.tags || []).length ? '' : ', <span class="untagged">no tag</span>'}</div></li>`).join('')}</ol>
     ${list.length > shown.length ? `<button class="link" id="moreThreads">Show all ${list.length}</button>` : ''}</section>`;
 }
 
@@ -384,22 +439,24 @@ function navRows() {
   const item = (n) => moving.items.get(n.id);
   const recent = (n) => item(n)?.stats.recent || 0;
   const order = (list) => SideNav.rank(list, byName ? 'name' : 'activity', { activity: recent, name: (n) => n.label });
-  const shows = (n) => n.children && n.children.length > 1;
+  // A group of more than one, or a file's with any (the tree's areas and topics, `stays`).
+  const shows = (n) => Boolean(n.children) && (n.children.length > 1 || (Boolean(n.stays) && n.children.length > 0));
   const row = (n, depth, sub = '') => {
     const it = item(n);
     const few = n.type === 'topic' && n.threads.length && tagged(n.threads) / n.threads.length < 0.25;
     const share = it ? TrendView.pct(100 * it.stats.share) : '–';
     const title = [n.label, n.one, plural(n.threads.length, 'thread'), few && 'few threads tagged',
       it && `${share} of active channels in the last ${Trends.RECENT} weeks`].filter(Boolean).join(', ');
-    const chev = depth === 0 && shows(n)
+    const chev = depth < 2 && shows(n)
       ? `<button class="chev" data-fold="${esc(n.id)}" aria-expanded="${Boolean(n.open)}" aria-label="${n.open ? 'Fold' : 'Open'} ${esc(n.label)}"></button>`
       : '<span class="chev none" aria-hidden="true"></span>';
     return `<li class="navrow d${depth}${state.q.sel === n.id ? ' on' : ''}">${chev}<button class="pick" data-sel="${esc(n.id)}" title="${esc(title)}"${state.q.sel === n.id ? ' aria-current="true"' : ''}>
-      ${nodeMark(n)}<span class="nm">${esc(n.label)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span>
+      ${nodeMark(n)}<span class="nm">${esc(n.label)}${n.draft ? ' <span class="sub">draft</span>' : ''}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span>
       ${trendMark(it)}<span class="n">${share}</span></button></li>`;
   };
-  const tree = (roots) => order(roots).map((n) => row(n, 0) + (shows(n) && n.open
-    ? order(n.children.map((id) => g.all.get(id)).filter(Boolean)).map((c) => row(c, 1)).join('') : '')).join('');
+  // Opened, a group's children under it, and theirs under them (a topic's parts, on the tree).
+  const tree = (roots, depth = 0) => order(roots).map((n) => row(n, depth) + (shows(n) && n.open
+    ? tree(n.children.map((id) => g.all.get(id)).filter(Boolean), depth + 1) : '')).join('');
   const all = [...g.all.values()];
   // What it is in, or what is in it: two of the same name (the product Commerce, its feature
   // Commerce) are told apart.
@@ -421,7 +478,9 @@ function navRows() {
   // The groups of more than one, and what is in none (a group of one is its one).
   const rootsOf = (group, leaf) => all.filter((n) => (n.type === group && shows(n))
     || (n.type === leaf && !n.parent && !n.children));
-  const areas = rootsOf('tag', 'topic').filter((n) => n.type !== 'tag' || n.children.length);
+  // On the tree, every area, with topics or none; of the clusters, the areas with any.
+  const areas = g.tree ? all.filter((n) => n.type === 'tag')
+    : rootsOf('tag', 'topic').filter((n) => n.type !== 'tag' || n.children.length);
   const made = rootsOf('product', 'product');
   return `${SideNav.head('Areas and topics')}<ul class="navtree">${tree(areas)}</ul>
     ${SideNav.head('Products and features')}<ul class="navtree">${tree(made) || '<li class="navempty">No products yet.</li>'}</ul>`;
@@ -470,11 +529,131 @@ function overview() {
   const { threads } = g;
   const topics = [...g.all.values()].filter((n) => n.type === 'topic');
   const none = threads.length - tagged(threads);
-  return `<h2>${plural(topics.length, 'topic')} <span class="sub">${plural(threads.length, 'thread')}</span></h2>
-    <p class="hint">From threads with ${m.min_messages} or more messages. ${none} (${pct(none, threads.length)}) have no tag.</p>
+  const kind = g.tree ? 'topic' : 'cluster';
+  return `<h2>${plural(topics.length, kind)} <span class="sub">${plural(threads.length, 'thread')}</span></h2>
+    <p class="hint">${g.tree ? 'The topics of the teams\' files, by Clef\'s answers, ' : 'The clusters the topic map found this week, which propose topics, '}of threads with ${m.min_messages} or more messages. ${none} (${pct(none, threads.length)}) have no tag.</p>
+    ${legacyNote()}
+    ${TopicNew.render(newCtx())}
     ${gaps()}
     ${TrendView.risingSection(trendCtx())}
     ${areasSection()}`;
+}
+
+/** What an address from before was read as (`legacyLinks`), until another pick. */
+const legacyNote = () => (state.legacy ? `<p class="hint legacy">${esc(state.legacy)}</p>` : '');
+
+// ---- New and proposed (ui/topicnew.js) -----------------------------------------------------
+
+/** A draft's row of New and proposed, by its path. */
+const newRow = (id) => state.proposed?.drafts?.find((d) => d.id === id) || null;
+
+/** What ui/topicnew.js draws New and proposed from. */
+function newCtx() {
+  const tree = treeList();
+  const byId = new Map(tree.map((a) => [a.id, a]));
+  const moving = TrendView.moving(trendCtx());
+  return {
+    data: state.proposed,
+    drafts: state.q.drafts,
+    act: state.newAct,
+    note: state.newNote,
+    readonly: Boolean(state.me.readonly),
+    may: mayArea,
+    nameOf: (id) => byId.get(id)?.name || id || '',
+    parentOf: (id) => byId.get(id)?.parent || (String(id).includes('/') ? String(id).slice(0, String(id).lastIndexOf('/')) : null),
+    row: newRow,
+    // Every path once, with the teams that have a file of it: a merge's target that is no draft.
+    topics: tree,
+    teamName: teamLabel,
+    personName: (email) => email,
+    orgName,
+    threadHref: (x) => Address.threadHref({ team: x.team, thread: x.key, org: x.org }),
+    spark: (id) => (moving ? TrendView.spark(moving.items.get(id)) : ''),
+    follow: (d) => followButton({ kind: 'area', target: d.id }, d.name, { confirm: true }),
+    reviewBy,
+    // Where a topic may go (not under itself, nor where it is), three levels at most.
+    parents: (d) => tree.filter((a) => (a.depth || 1) < 3 && a.id !== d.parent && a.id !== d.id
+      && !a.id.startsWith(`${d.id}/`) && ['confirmed', 'draft'].includes(a.status || 'confirmed')),
+    // Into what beside it, in the same knowledge base (a merge is one write).
+    siblings: (d) => state.areas.filter((a) => a.team === d.team && a.parent === d.parent && a.id !== d.id
+      && ['confirmed', 'draft'].includes(a.status || 'confirmed')),
+    agentFor: (f) => featureAgent(f),
+  };
+}
+
+/** The knowledge base whose agent a Feature proposal asks: its catalog team's, yours first. */
+function featureAgent(f) {
+  if (!state.bases) {
+    loadBases();
+    return null;
+  }
+  const mine = new Set((state.me.teams || []).map((t) => t.slug));
+  const teams = [...(f.teams || [])].sort((a, b) => Number(mine.has(b)) - Number(mine.has(a))
+    || Number(b === 'admin') - Number(a === 'admin'));
+  for (const t of teams) {
+    const b = state.bases.find((x) => x.kind === 'team' && x.slug === t);
+    if (b) return { ...b, about: `a Feature of ${f.name}` };
+  }
+  return null;
+}
+
+/** GET /api/topics/proposed, again: after a change, or a follow that confirmed a draft. */
+async function loadProposed() {
+  try {
+    const res = await fetch('/api/topics/proposed', { credentials: 'same-origin' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `failed (${res.status})`);
+    state.proposed = body;
+  } catch (e) {
+    state.proposed = { error: `Could not load what is new: ${e.message}` };
+  }
+  if (!state.q.sel && !state.week) renderPanel();
+}
+
+/** The page's topics again (the tree, the areas), after a change of the files. */
+async function reloadTopics() {
+  const res = await fetch('/api/topics', { credentials: 'same-origin' }).catch(() => null);
+  const body = res && res.ok ? await res.json().catch(() => null) : null;
+  if (body) {
+    state.areas = body.areas || state.areas;
+    state.tree = body.tree || state.tree;
+    state.clusters = body.clusters || state.clusters;
+    space.pos = null;
+  }
+}
+
+/** POST /api/areas/move or /merge, or PUT /api/areas (a rename, a dismissal): `[ok, body]`. */
+async function changeTopic(path, method, body) {
+  const res = await fetch(path, {
+    method, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => null);
+  const out = res ? await res.json().catch(() => ({})) : {};
+  return [Boolean(res && res.ok), out];
+}
+
+/** An action of New and proposed, done: the files written, then the page read again. */
+async function newAction(kind, { team, id, value }) {
+  const d = newRow(id);
+  const calls = {
+    rename: () => changeTopic('/api/areas', 'PUT', { team, id, title: value }),
+    dismiss: () => changeTopic('/api/areas', 'PUT', { team, id, status: 'dismissed' }),
+    move: () => changeTopic('/api/areas/move', 'POST', { team, id, under: value }),
+    merge: () => changeTopic('/api/areas/merge', 'POST', { team, id, into: value }),
+  };
+  state.newNote = { text: 'Writing…' };
+  renderPanel();
+  const [ok, out] = await calls[kind]();
+  const name = d?.name || id;
+  state.newAct = null;
+  state.newNote = ok ? {
+    text: {
+      rename: `Renamed ${name}.`, dismiss: `Dismissed ${name}: the inbox proposes it no more.`, move: `Moved ${name} to ${out.path}.`, merge: `Merged ${name} into ${out.path}.`,
+    }[kind],
+  } : { err: true, text: out.error || 'Could not change it.' };
+  if (out.areas) state.areas = out.areas;
+  await reloadTopics();
+  await loadProposed();
+  render();
 }
 
 /** The products no tech stack entry names, by their threads: what to add to it. */
@@ -519,7 +698,7 @@ function childList(n) {
     .sort((a, b) => b.threads.length - a.threads.length || a.label.localeCompare(b.label));
   if (!rows.length) return '';
   const max = rows[0].threads.length;
-  const what = { tag: 'Topics', team: 'People', org: 'People' }[n.type] || 'Features';
+  const what = { tag: 'Topics', team: 'People', org: 'People', topic: 'Parts' }[n.type] || 'Features';
   return `<section><h3>${what} <span class="sub">${rows.length}</span></h3>
     <ul class="rel">${rows.map((c) => `<li><button class="pickr" data-sel="${esc(c.id)}" data-type="${c.type}">
       ${nodeMark(c)}<span class="nm">${esc(c.label)}</span>
@@ -552,15 +731,42 @@ function followOf(n) {
   }
   if (n.type === 'org') return { kind: 'org', target: n.key };
   if (n.type === 'tag' && n.key !== TopicGraph.NONE) return { kind: 'area', target: n.key };
+  // A topic of the tree by its path, as an area is (a draft's follow confirms it); a cluster none.
+  if (n.type === 'topic' && n.path) return { kind: 'area', target: n.path, confirm: n.status === 'draft' };
   if (n.type === 'product' && n.key.startsWith('tech:')) return { kind: 'tech', target: n.key.slice(5) };
   return null;
 }
 
-/** Node `n`'s Follow (ui/follow.js), as everywhere it is shown: '' for a topic, or before /api/topics. */
-const followButton = (f, label) => (f ? Follow.button({ kind: f.kind, id: f.target, name: label }) : '');
+/**
+ * Node `n`'s Follow (ui/follow.js), as everywhere it is shown: '' for a topic, or before
+ * /api/topics; `confirm` for a draft, which a follow confirms (Follow and confirm).
+ */
+const followButton = (f, label, { confirm = false } = {}) => (f ? Follow.button({ kind: f.kind, id: f.target, name: label }, { confirm: confirm || Boolean(f.confirm) }) : '');
 
-/** Every area once, as Clef asks it: the admin team's, else the first team's, that is on. */
-function areaList() {
+/**
+ * A draft that a follow confirmed (PUT /api/follows' `confirmed`, src/topicconfirm.js): its row
+ * as the file says now, without waiting for /api/topics. Whether anything changed.
+ */
+function confirmedArea(c) {
+  if (!c || c.pending || !c.status) return false;
+  let changed = false;
+  state.areas = state.areas.map((a) => {
+    if (a.id !== c.path || a.team !== c.team || a.status === c.status) return a;
+    changed = true;
+    return {
+      ...a,
+      status: c.status,
+      ...(c.by ? { confirmed: { by: c.by, at: c.at, via: c.via, ...(c.name ? { name: c.name } : {}) } } : {}),
+    };
+  });
+  return changed;
+}
+
+/**
+ * Every area and topic once, as Clef asks it: the admin team's, else the first team's, that is on;
+ * `teams` the knowledge bases that have a file of its path (src/areas.js).
+ */
+function treeList() {
   const by = new Map();
   for (const a of state.areas) {
     const had = by.get(a.id);
@@ -570,6 +776,12 @@ function areaList() {
   return [...by.values()].sort((x, y) => x.name.localeCompare(y.name));
 }
 
+/** The areas, the top of the tree (the map's areas are these). */
+const areaList = () => treeList().filter((a) => (a.depth || 1) === 1);
+
+/** The statuses of a topic (src/areas.js STATUSES), as the form offers them. */
+const STATUSES = ['confirmed', 'draft', 'dismissed', 'retired'];
+
 /** May the viewer change team `team`'s areas. */
 const mayArea = (team) => (state.may.areas || []).includes(team);
 
@@ -578,10 +790,15 @@ function areaForm() {
   if (!e) return '';
   const def = e.new ? {} : state.areas.find((a) => a.team === e.team && a.id === e.id) || {};
   const teams = state.may.areas || [];
+  // A topic goes under an area or a topic of any team's tree, three levels at most.
+  const parents = treeList().filter((a) => (a.depth || 1) < 3);
+  const status = def.status || 'confirmed';
   return `<form class="areaform" id="areaForm" autocomplete="off">
-    <h3>${e.new ? 'New area' : `Change ${esc(def.name || e.id)}`}</h3>
+    <h3>${e.new ? 'New area or topic' : `Change ${esc(def.name || e.id)}`}</h3>
     ${e.new ? `<label class="fld"><span>In the knowledge base of</span><select id="afTeam">${teams.map((t) => `<option value="${esc(t)}">${esc(teamLabel(t))}</option>`).join('')}</select></label>
+      <label class="fld"><span>Under</span><select id="afUnder"><option value="">Nothing: an area</option>${parents.map((a) => `<option value="${esc(a.id)}">${esc(a.id)}: ${esc(a.name)}</option>`).join('')}</select></label>
       <label class="fld"><span>Id (lowercase letters, digits and -)</span><input id="afId" required pattern="[a-z][a-z0-9-]*" maxlength="40"></label>` : ''}
+    <label class="fld"><span>Status</span><select id="afStatus">${STATUSES.map((x) => `<option value="${x}"${x === status ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
     <label class="fld"><span>Name</span><input id="afTitle" required maxlength="80" value="${esc(def.name || '')}"></label>
     <label class="fld"><span>Threads about…</span><textarea id="afWhat" rows="3" required maxlength="500">${esc(def.what || '')}</textarea></label>
     ${e.new ? '' : `<label class="only"><input type="checkbox" id="afOn"${def.enabled === false ? '' : ' checked'}> On</label>`}
@@ -609,24 +826,80 @@ async function saveArea(method, body) {
   renderPanel();
 }
 
-/** The areas: their threads on this map, whether the viewer follows them, and changing them. */
+/** What the agent changed in a review, as the Topics page says it (src/topicreviews.js). */
+const REVIEW_SAYS = [
+  ['question', 'The agent changed the question'],
+  ['merged', 'The agent merged a draft into it'],
+  ['moved', 'The agent moved it here'],
+  ['title', 'The agent renamed it'],
+];
+
+/**
+ * The line beside a draft its knowledge base's agent reviewed (`a.review`): what it changed,
+ * linking its commit in the knowledge base's history, or that it is reviewing it, or that it
+ * left it as it was; its closing sentences in the title.
+ */
+function reviewBy(a) {
+  const r = a.review;
+  if (!r) return '';
+  if (r.state === 'open') return ' <span class="sub">the agent is reviewing it</span>';
+  const says = REVIEW_SAYS.find(([k]) => (r.changed || []).includes(k));
+  const note = [r.from ? `Was ${r.from}.` : '', r.note || ''].filter(Boolean).join(' ');
+  if (says && r.commit) {
+    const href = Address.adminHref({
+      tab: 'teams', sel: a.team, section: 'history', hash: { commit: r.commit.slice(0, 12) },
+    });
+    return ` <a class="sub" href="${esc(href)}" title="${esc(`Commit ${r.commit.slice(0, 12)}, ${String(r.at || '').slice(0, 10)}. ${note}`)}">${esc(says[1])}</a>`;
+  }
+  if (r.state === 'done') {
+    return ` <span class="sub" title="${esc(note || 'Left as it was')}">reviewed by the agent</span>`;
+  }
+  return '';
+}
+
+/**
+ * The areas, and under each the topics the teams' files put under it (src/areas.js): their
+ * threads on this map, their status, whether the viewer follows them, and changing them. A topic
+ * under no team's area is listed at the end, orphaned.
+ */
 function areasSection() {
   const g = state.graph;
   const count = (id) => g.all.get(`tag:${id}`)?.threads.length || 0;
   const topics = (id) => g.all.get(`tag:${id}`)?.children?.length || 0;
+  const tree = treeList();
   const list = areaList();
   const may = (state.may.areas || []).length;
   const note = state.note ? `<p class="hint${state.note.err ? ' err' : ''}">${esc(state.note.text)}</p>` : '';
+  const under = (id) => tree.filter((a) => a.parent === id);
+  const confirmed = (a) => (a.status || 'confirmed') === 'confirmed';
+  // Who confirmed a topic, where its file says (`confirmed: { by, at, via }`).
+  const confirmedBy = (a) => (confirmed(a) && a.confirmed?.by
+    ? ` <span class="sub" title="${esc(`Confirmed ${String(a.confirmed.at || '').slice(0, 10)}${a.confirmed.via === 'follow' ? ', by following it' : ''}`)}">confirmed by ${esc(a.confirmed.name || a.confirmed.by)}</span>` : '');
+  // A topic the cron proposed (src/topicdrafts.js): how many threads and customers its cluster had.
+  const foundBy = (a) => (a.found
+    ? ` <span class="sub" title="${esc(`Proposed ${String(a.found.at || '').slice(0, 10)} from the topic map; counted by the last map that found it`)}">found by the inbox, ${plural(a.found.threads, 'thread')}, ${plural(a.found.customers, 'customer')}</span>` : '');
+  const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
+    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a) + reviewBy(a);
+  const row = (a) => {
+    const team = a.teams.find(mayArea);
+    const depth = a.depth || 1;
+    const name = depth === 1
+      ? `<button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(a.what)}">${esc(a.name)}</button>`
+      : `<span title="${esc(a.id)}: ${esc(a.what)}">${esc(a.name)}</span>`;
+    const cls = [a.enabled && confirmed(a) ? '' : 'off', depth > 1 ? `nested d${depth}` : ''].filter(Boolean).join(' ');
+    // A follow of a draft confirms it; a dismissed or retired topic is in no follow (src/follows.js).
+    const draft = a.status === 'draft';
+    const follow = (confirmed(a) || draft) && a.enabled ? followButton({ kind: 'area', target: a.id }, a.name, { confirm: draft }) : '';
+    return `<tr${cls ? ` class="${cls}"` : ''} data-topic="${esc(a.id)}"><td>${name}${flags(a)}</td>
+      <td class="n">${depth === 1 ? topics(a.id) || '–' : '–'}</td>
+      <td class="n"${depth === 1 && count(a.id) ? '' : ' title="No threads on this map"'}>${depth === 1 ? count(a.id) || '–' : '–'}</td>
+      <td class="acts">${follow}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>${under(a.id).map(row).join('')}`;
+  };
+  const orphans = tree.filter((a) => a.orphaned);
   return `<h3>Areas <span class="sub">${list.length}</span></h3>
     ${note}${areaForm()}
-    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th></th></tr></thead><tbody>${list.map((a) => {
-    const team = a.teams.find(mayArea);
-    return `<tr${a.enabled ? '' : ' class="off"'}><td><button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(a.what)}">${esc(a.name)}</button>${a.enabled ? '' : ' <span class="sub">off</span>'}</td>
-      <td class="n">${topics(a.id) || '–'}</td>
-      <td class="n"${count(a.id) ? '' : ' title="No threads on this map"'}>${count(a.id) || '–'}</td>
-      <td class="acts">${followButton({ kind: 'area', target: a.id }, a.name)}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>`;
-  }).join('')}</tbody></table>
-    ${may && !state.editArea ? '<button id="newArea">New area</button>' : ''}`;
+    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th></th></tr></thead><tbody>${list.map(row).join('')}${orphans.map(row).join('')}</tbody></table>
+    ${may && !state.editArea ? '<button id="newArea">New area or topic</button>' : ''}`;
 }
 
 // ---- a product: its catalog, knowledge, extraction rules and agent (src/techinfo.js) -----
@@ -984,7 +1257,9 @@ function details(n) {
     ...(n.type === 'tag' ? [] : [`${pct(tagged(n.threads), n.threads.length)} tagged`]),
   ];
   const others = RELATED.map((t) => t.id).filter((t) => t !== n.type || t === 'person');
-  const area = n.type === 'tag' ? areaList().find((a) => a.id === n.key) : null;
+  // An area's file, and on the tree a topic's: what Clef asks, its status, who changes it.
+  const area = n.type === 'tag' || (state.graph.tree && n.type === 'topic')
+    ? treeList().find((a) => a.id === n.key) : null;
   const team = area && area.teams.find(mayArea);
   const parent = n.parent && map() && state.graph.all.get(n.parent);
   // A team, and an Adobe person on one, have the team's overview in Teams (ui/team.js).
@@ -994,13 +1269,15 @@ function details(n) {
   const head = iconOf(n) ? `<img class="pico big" src="${esc(iconOf(n))}" alt="">` : `<span class="dot" data-type="${dotType(n)}"></span>`;
   return `<div class="head">${head}<div>
       <h2>${esc(n.label)}</h2></div><button class="close" id="unpick" aria-label="Back to the topics" title="Back to the topics">✕</button></div>
+    ${legacyNote()}
     ${followButton(followOf(n), n.label) || foldButton(n) || team || askButton(n) ? `<div class="acts">${followButton(followOf(n), n.label)}${foldButton(n)}${team ? `<button data-edit-area="${esc(team)}|${esc(area.id)}">Change</button>` : ''}${askButton(n)}</div>` : ''}
     ${area && state.editArea && !state.editArea.new && state.editArea.id === area.id ? areaForm() : ''}
     ${area?.what ? `<p class="theme">Threads about ${esc(area.what)}</p>` : ''}
+    ${area && (area.status || 'confirmed') !== 'confirmed' ? `<p class="sub facts">A ${esc(area.status)} topic${area.status === 'draft' ? ': in no follow\'s catch and no count until it is confirmed' : ''}</p>` : ''}
     ${topic && topic.theme ? `<p class="theme">${esc(topic.theme)}</p>` : ''}
     <p class="sub facts">${facts.map(esc).join(', ')}</p>
     ${teamLink}
-    ${TrendView.summary(TrendView.moving(trendCtx())?.items.get(n.id))}
+    ${TrendView.summary(TrendView.moving(trendCtx())?.items.get(n.id), n.id)}
     ${topic ? TrendView.factsSection(topic.facts, trendCtx()) : ''}
 
     ${n.type === 'topic' && !tagged(n.threads) ? '<p class="hint gap">None of these threads has a tag.</p>' : ''}
@@ -1039,6 +1316,16 @@ function renderPanel() {
 // ---- the page ---------------------------------------------------------------------------
 
 function pick(id) {
+  state.legacy = null;
+  // A draft picked (New and proposed) while the drafts are off the map: on it, then picked.
+  if (id && onTree() && !state.graph?.all.has(id) && !state.q.drafts
+    && state.tree.paths.some((p) => Address.topicNode(p.id) === id && p.status === 'draft')) {
+    state.q.drafts = true;
+    state.q.sel = id;
+    toUrl();
+    render();
+    return;
+  }
   state.q.sel = id;
   state.more = false;
   // A child picked in the panel or found shows: its group opens.
@@ -1129,6 +1416,9 @@ function renderBar() {
   $('team').disabled = !m;
   $('types').innerHTML = TYPES.map((t) => `<button data-type="${t.id}" aria-pressed="${!state.q.hide.includes(t.id)}" title="${esc(t.title)}"${m ? '' : ' disabled'}>
     <span class="dot" data-type="${t.id}"></span>${esc(t.label)}</button>`).join('');
+  // The clusters of the map, instead of the tree's topics: what finds the drafts.
+  $('view').hidden = !m || !state.tree;
+  $('view').setAttribute('aria-pressed', String(state.q.view === 'clusters'));
   const of = state.q.only && state.graph?.all.get(state.q.only);
   $('only').hidden = !of;
   $('only').innerHTML = of ? `<span class="dot" data-type="${dotType(of)}"></span>Only ${esc(of.label)}<span class="s2-cross" aria-hidden="true"></span>` : '';
@@ -1243,11 +1533,70 @@ async function load() {
     state.teams = body.teams || {};
     state.members = body.members || null;
     state.icons = body.icons || { tech: {}, product: {} };
+    state.tree = body.tree || null;
+    state.clusters = body.clusters || {};
     state.error = '';
+    legacyLinks();
   } catch (e) {
     state.error = e.message;
   }
   render({ refit: true });
+  loadProposed();
+}
+
+/** Whether `id` is a cluster's (`topic:3`), as the page's addresses named them before the tree. */
+const clusterId = (id) => Address.clusterOf(id) !== null;
+
+/**
+ * The addresses from before the tree, and of the clusters (`topic:<n>`, in the pick, `only`,
+ * `open` and the chart's terms): each read as the file its cluster matched (src/topicpage.js
+ * `clusterPaths`), of the map the address says (`map`) or else the newest, the one the page has
+ * always read a cluster's number of; one with none shows the map's clusters (`view=clusters`),
+ * where it is. A cluster of a map no longer kept, and none now, is not picked: never another one.
+ */
+function legacyLinks() {
+  const { q } = state;
+  const ids = [q.sel, q.only, ...q.open, ...String(TrendView.terms || '').split(',').map((t) => t.trim())]
+    .filter(clusterId);
+  if (!ids.length || !state.latest) return;
+  const newest = String(state.latest.id);
+  const of = q.map || newest;
+  // An address of the clusters themselves (`view=clusters`) of the newest map is what it says.
+  if (q.view === 'clusters' && of === newest) return;
+  const matched = state.clusters[of] || {};
+  const pathOf = (id) => matched[Address.clusterOf(id)]?.path || null;
+  const known = state.tree ? new Set(state.tree.paths.map((p) => p.id)) : new Set();
+  const to = (id) => {
+    if (!clusterId(id)) return id;
+    const p = pathOf(id);
+    if (p && known.has(p)) {
+      const row = state.tree.paths.find((x) => x.id === p);
+      if (row && !row.counted) q.drafts = true;
+      return Address.topicNode(p);
+    }
+    return of === newest ? id : null;
+  };
+  const unresolved = ids.filter((id) => {
+    const t = to(id);
+    return t && clusterId(t);
+  });
+  const gone = ids.filter((id) => to(id) === null);
+  if (unresolved.length) {
+    // Clusters of the newest map no file stands for: shown as the clusters they are.
+    q.view = 'clusters';
+    state.legacy = 'This address is of a cluster of the topic map, which no topic file stands for: it is shown on the map\'s clusters (Clusters, above). They are found again every week.';
+    return;
+  }
+  q.view = '';
+  q.sel = q.sel ? to(q.sel) || '' : '';
+  q.only = q.only ? to(q.only) || '' : '';
+  q.open = q.open.map(to).filter(Boolean);
+  TrendView.mapTerms((t) => to(t));
+  q.map = '';
+  state.legacy = gone.length
+    ? 'This address is of a cluster of a topic map that is gone: it is no topic now, and nothing is picked for it.'
+    : 'This address was of a cluster of the topic map: it is shown as the topic file that cluster matched.';
+  toUrl({ push: false });
 }
 
 async function rebuild() {
@@ -1262,10 +1611,10 @@ async function rebuild() {
     state.error = '';
     // Its threads have other topics now.
     TrendView.reload().then(() => render());
-    // A new map: its topics are other ones, so are the places.
+    // A new map: its clusters are other ones, so are the places (the tree's topics stay).
     space.pos = null;
-    if (state.q.sel.startsWith('topic:')) state.q.sel = '';
-    if (state.q.only.startsWith('topic:')) state.q.only = '';
+    if (clusterId(state.q.sel)) state.q.sel = '';
+    if (clusterId(state.q.only)) state.q.only = '';
     toUrl({ push: false });
   } catch (e) {
     state.error = `Could not build the map: ${e.message}`;
@@ -1317,6 +1666,17 @@ function wire() {
   };
   $('rebuild').onclick = rebuild;
   $('only').onclick = () => only('');
+  // The map's clusters, or the tree's topics: picks, groups opened and lines of the other go.
+  $('view').onclick = () => change((q) => {
+    q.view = q.view === 'clusters' ? '' : 'clusters';
+    // A topic of the tree is no cluster, nor the other way round; an area is a bubble of both.
+    const other = (id) => /^topic:/.test(id || '') && (q.view === 'clusters' ? !clusterId(id) : clusterId(id));
+    if (other(q.sel)) q.sel = '';
+    if (other(q.only)) q.only = '';
+    q.open = q.open.filter((id) => !other(id));
+    TrendView.mapTerms((t) => (other(t) ? null : t));
+    space.pos = null;
+  });
 
   // The sidebar: a row picks, its chevron opens or folds the group (as holding its bubble does).
   $('nav').addEventListener('click', (ev) => {
@@ -1366,6 +1726,30 @@ function wire() {
       state.note = null;
       renderPanel();
     }
+    // New and proposed (ui/topicnew.js): an action opened, cancelled, or done at once.
+    const act = ev.target.closest('button[data-new-act]');
+    if (act) {
+      state.newAct = { id: act.dataset.id, kind: act.dataset.newAct };
+      state.newNote = null;
+      renderPanel();
+    }
+    if (ev.target.closest('[data-new-cancel]')) {
+      state.newAct = null;
+      renderPanel();
+    }
+    const merging = ev.target.closest('button[data-new-merge]');
+    if (merging) {
+      newAction('merge', { team: merging.dataset.team, id: merging.dataset.newMerge, value: merging.dataset.into });
+    }
+    const askingNew = ev.target.closest('button[data-new-ask]');
+    if (askingNew) {
+      const f = (state.proposed?.features || []).find((x) => x.key === askingNew.dataset.newAsk);
+      const base = f && featureAgent(f);
+      if (base) {
+        KbChat.show(base);
+        KbChat.ask(TopicNew.featureAsk(f));
+      }
+    }
     if (ev.target.closest('#newArea')) {
       state.editArea = { new: true };
       state.note = null;
@@ -1386,16 +1770,34 @@ function wire() {
       }
     }
   });
+  // The drafts on the map, the chart and the sidebar, or not.
+  $('body').addEventListener('change', (ev) => {
+    if (ev.target.id !== 'showDrafts') return;
+    change((q) => { q.drafts = ev.target.checked; });
+  });
   $('body').addEventListener('submit', (ev) => {
+    if (ev.target.id === 'newActForm') {
+      ev.preventDefault();
+      const f = ev.target.dataset;
+      const value = { rename: $('naName')?.value.trim(), move: $('naUnder')?.value, merge: $('naInto')?.value }[f.kind];
+      if (f.kind !== 'dismiss' && !value) return;
+      newAction(f.kind, { team: f.team, id: f.id, value });
+      return;
+    }
     if (ev.target.id !== 'areaForm') return;
     ev.preventDefault();
     const e = state.editArea;
     const title = $('afTitle').value.trim();
     const what = $('afWhat').value.trim();
-    if (e.new) saveArea('POST', { team: $('afTeam').value, id: $('afId').value.trim(), title, what });
-    else {
+    const status = $('afStatus').value;
+    if (e.new) {
+      const id = [$('afUnder').value, $('afId').value.trim()].filter(Boolean).join('/');
+      saveArea('POST', {
+        team: $('afTeam').value, id, title, what, status,
+      });
+    } else {
       saveArea('PUT', {
-        team: e.team, id: e.id, title, what, enabled: $('afOn').checked,
+        team: e.team, id: e.id, title, what, enabled: $('afOn').checked, status,
       });
     }
   });
@@ -1424,6 +1826,14 @@ function wire() {
   // What they follow (ui/follow.js): every Follow button here, and your menu's Following.
   Follow.init({ me, readonly: Boolean(me.readonly) });
   Follow.set(me.follows || null);
+  // A draft a follow confirmed shows as confirmed, by whom, at once.
+  Follow.on((c) => {
+    if (c.kind === 'area' && c.follow && confirmedArea(c.confirmed)) {
+      renderPanel();
+      // It is no draft now: out of New and proposed, and a topic of the tree.
+      reloadTopics().then(loadProposed).then(() => render());
+    }
+  });
   Header.user(me, Header.role(me));
   Header.init(me);
   if (!me.teams?.length && !me.staff) {
@@ -1431,6 +1841,7 @@ function wire() {
     return;
   }
   TrendView.setEsc(esc);
+  TopicNew.setEsc(esc);
   // The agent of what is picked (ui/kbchat.js): offered, never shown by itself here. What it
   // answered may have changed what the panel says of a product: asked again.
   KbChat.init({

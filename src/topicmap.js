@@ -255,8 +255,11 @@ export const MAX_AREA_TOPICS = 8;
  */
 export const MAX_NONE_TOPICS = 16;
 
-/** What of `values` (a list per thread) the threads `members` are concentrated on, or null. */
-function concentration(members, values, base, lift = LIFT) {
+/**
+ * What of `values` (a list per thread) the threads `members` are concentrated on, or null. The
+ * splits' rule too (src/topicsplit.js).
+ */
+export function concentration(members, values, base, lift = LIFT) {
   const count = new Map();
   for (const i of members) {
     for (const v of new Set(values[i] || [])) {
@@ -292,10 +295,12 @@ export function shares(facets, idx) {
  * nearest topic left, until none is or one is left. `[{ members, sims, concentrated }]`, the
  * most threads first; `concentrated` names what the one left is concentrated on, if it is: what
  * has CONCENTRATED of its threads and LIFT times its share of all the map's (`overall`: the
- * facets' shares over every thread, as `shares` makes them).
+ * facets' shares over every thread, as `shares` makes them). The topics it dissolved go into
+ * `dissolved`, where given, each `{ members, why }` (`why` as `concentrated`, `team:edge`), its
+ * threads as they were when it was: the reconcile routes them (src/topicdrafts.js).
  */
 export function areaTopics(X, idx, facets, {
-  seed = 1, max = MAX_AREA_TOPICS, overall = null,
+  seed = 1, max = MAX_AREA_TOPICS, overall = null, dissolved = null,
 } = {}) {
   if (!idx.length) {
     return [];
@@ -321,6 +326,9 @@ export function areaTopics(X, idx, facets, {
       break;
     }
     live = live.filter((t) => t !== bad);
+    if (dissolved) {
+      dissolved.push({ members: [...bad.members], why: why(bad) });
+    }
     for (const i of bad.members) {
       let best = live[0];
       for (const t of live) {
@@ -665,10 +673,12 @@ export function parseNames(text, n) {
 }
 
 /**
- * NAMER_ALL's answer: from the agents' model on Bedrock (src/agent/model.js) where agents are
- * configured, else from Workers AI's title model; `{ text, model }`, or null when it failed.
+ * The namer's answer to `user`, told `system`: from the agents' model on Bedrock
+ * (src/agent/model.js) where agents are configured, else from Workers AI's title model;
+ * `{ text, model }`, or null when it failed. NAMER_ALL's, and the cron's drafts'
+ * (src/topicdrafts.js).
  */
-async function nameAll(env, user) {
+export async function askNamer(env, system, user, { maxTokens = 6000 } = {}) {
   if (!modelProblem(env)) {
     try {
       const res = await fetch(`${gatewayBaseUrl(env)}/v1/messages`, {
@@ -678,8 +688,8 @@ async function nameAll(env, user) {
         },
         body: JSON.stringify({
           model: env.AGENT_MODEL,
-          max_tokens: 6000,
-          system: NAMER_ALL,
+          max_tokens: maxTokens,
+          system,
           messages: [{ role: 'user', content: user }],
         }),
         // A stalled gateway falls back to Workers AI instead of holding up the build.
@@ -704,8 +714,8 @@ async function nameAll(env, user) {
   }
   try {
     const res = await env.AI.run(TITLER, {
-      messages: [{ role: 'system', content: NAMER_ALL }, { role: 'user', content: user }],
-      max_tokens: 4000,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      max_tokens: Math.min(maxTokens, 4000),
     });
     const text = String((res && (res.response || res.choices?.[0]?.message?.content)) || '');
     return text ? { text, model: TITLER } : null;
@@ -714,6 +724,9 @@ async function nameAll(env, user) {
     return null;
   }
 }
+
+/** NAMER_ALL's answer to `user` (askNamer). */
+const nameAll = (env, user) => askNamer(env, NAMER_ALL, user);
 
 /**
  * Every topic's name and theme, in one call, so the names tell the topics apart; a topic that call
@@ -791,11 +804,17 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
   const overall = shares(facets, rows.map((_, i) => i));
   // The areas with the most threads first; the threads in none last.
   const order = (x, y) => (x[0] ? 0 : 1) - (y[0] ? 0 : 1) || y[1].length - x[1].length;
+  // The topics each area dissolved as one concern's, for the reconcile (src/topicdrafts.js).
+  const gone = [];
   const found = [...byArea].sort(order)
-    .flatMap(([area, idx]) => areaTopics(X, idx, facets, {
-      seed, max: area ? MAX_AREA_TOPICS : MAX_NONE_TOPICS, overall,
-    })
-      .map((t) => ({ ...t, area: area || null })));
+    .flatMap(([area, idx]) => {
+      const dissolved = [];
+      const list = areaTopics(X, idx, facets, {
+        seed, max: area ? MAX_AREA_TOPICS : MAX_NONE_TOPICS, overall, dissolved,
+      });
+      gone.push(...dissolved.map((d) => ({ ...d, area: area || null })));
+      return list.map((t) => ({ ...t, area: area || null }));
+    });
   const clusters = found.map((t) => t.members.map((m) => m.i));
   const sims = new Float64Array(rows.length);
   for (const t of found) {
@@ -954,8 +973,44 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
   // Only the newest's space is used (src/trends.js): the older keep their maps, not it.
   await env.DB.prepare('UPDATE topic_maps SET vectors = NULL WHERE id != ? AND vectors IS NOT NULL')
     .bind(built.id).run();
+  // What the reconcile reads (src/topicdrafts.js), not kept: each cluster's threads, the most
+  // typical first, and the mean of their vectors as stored (not centred), the map's and the
+  // dissolved ones'; each thread's team, customer, area and vector.
+  const rawMean = (idx) => {
+    const m = new Float32Array(raw[0].length);
+    for (const i of idx) {
+      for (let d = 0; d < m.length; d += 1) {
+        m[d] += raw[i][d] / idx.length;
+      }
+    }
+    return m;
+  };
+  const typical = (idx) => {
+    const c = centroid(idx.map((i) => X[i]));
+    return [...idx].sort((a, b) => dot(X[b], c) - dot(X[a], c));
+  };
+  const parts = {
+    mean,
+    clusters: found.map((t, id) => ({
+      id,
+      area: t.area,
+      keys: t.members.map((m) => rows[m.i].thread),
+      centre: rawMean(t.members.map((m) => m.i)),
+      why: t.concentrated || null,
+    })),
+    dissolved: gone.map((d, j) => ({
+      id: found.length + j,
+      area: d.area,
+      keys: typical(d.members).map((i) => rows[i].thread),
+      centre: rawMean(d.members),
+      why: d.why,
+    })),
+    threads: new Map(rows.map((t, i) => [t.thread, {
+      team: t.team, org: t.org, area: areaOf[i] || null, vector: raw[i],
+    }])),
+  };
   return {
-    id: built.id, built_at: map.built_at, threads: rows.length, k: topics.length, map,
+    id: built.id, built_at: map.built_at, threads: rows.length, k: topics.length, map, parts,
   };
 }
 
@@ -966,8 +1021,11 @@ export async function latestTopicMap(env) {
   return row ? { ...row, map: JSON.parse(row.map) } : null;
 }
 
-/** Cron: builds a topic map when the newest is STALE_DAYS old, or there is none. */
-export async function sweepTopicMap(env, now = new Date()) {
+/**
+ * Cron: builds a topic map when the newest is STALE_DAYS old, or there is none. `after`, given,
+ * is called with the map built (src/topicdrafts.js reconciles it) and what it answers is `topics`.
+ */
+export async function sweepTopicMap(env, now = new Date(), { after = null } = {}) {
   if (!env.CONTENT || !env.AI) {
     return { skipped: 'no CONTENT index' };
   }
@@ -978,7 +1036,13 @@ export async function sweepTopicMap(env, now = new Date()) {
     return { fresh: row.at };
   }
   const built = await buildTopicMap(env, { now });
-  return built.error ? { error: built.error } : {
-    built: built.id, threads: built.threads, k: built.k,
+  if (built.error) {
+    return { error: built.error };
+  }
+  return {
+    built: built.id,
+    threads: built.threads,
+    k: built.k,
+    ...(after ? { topics: await after(env, built) } : {}),
   };
 }

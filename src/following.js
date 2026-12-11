@@ -30,12 +30,14 @@ import {
   areasOfTeams, followsOfTeams, personFollows, personFollowsBy, setPersonFollow,
   setPersonFollowBy, setTeamFollow, setTeamFollowBy,
 } from './follows.js';
+import { personNotes } from './followcounts.js';
 import { loadRules } from './lookup.js';
 import { NAME } from './personsql.js';
 import { isAdmin, managedTeams, managesTeam } from './roles.js';
 import { followedOrg } from './rules.js';
 import { isHolding } from './shares.js';
 import { mutedOf, setMark } from './standing.js';
+import { confirmTopic } from './topicconfirm.js';
 
 /** What may be followed, by kind. */
 export const KINDS = ['tech', 'area', 'org', 'person', 'account', 'thread'];
@@ -95,21 +97,23 @@ async function teamsFor(env, me) {
 /**
  * What `me` follows and mutes, and what the teams they are on or follow for follow:
  * `{ me: { tech, area, org, person, account, thread }, teams: { [slug]: { tech, area, org } },
- * muted: { org }, may: [slug], names: { 'kind:id': name }, teamNames: { [slug]: name } }`. `may`
- * are the teams `me` may follow for (ui/follow.js offers them in its dropdown), `names` what
- * each followed or muted thing is called, a person's too, so that a list of them needs nothing
- * else.
+ * muted: { org }, may: [slug], names: { 'kind:id': name }, teamNames: { [slug]: name }, moved:
+ * { 'kind:id': note } }`. `may` are the teams `me` may follow for (ui/follow.js offers them in its
+ * dropdown), `names` what each followed or muted thing is called, a person's too, so that a list
+ * of them needs nothing else, and `moved` what the daily count says of a technology or an area
+ * they follow themselves (src/followcounts.js `personNotes`: it moved, or it is gone).
  */
 export async function followState(env, me) {
   const may = await teamsFor(env, me);
   const list = [...new Set([...(me.teams || []).map((t) => t.slug), ...may])];
-  const [tech, by, teamTech, teamAreas, rules, muted] = await Promise.all([
+  const [tech, by, teamTech, teamAreas, rules, muted, moved] = await Promise.all([
     personFollows(env, me.id),
     personFollowsBy(env, me.id),
     followsOfTeams(env, list),
     areasOfTeams(env, list),
     list.length ? loadRules(env) : [],
     mutedOf(env.DB, me.id),
+    personNotes(env, me.id),
   ]);
   const teams = Object.fromEntries(list.map((t) => [t, {
     tech: teamTech[t] || [], area: teamAreas[t] || [], org: [],
@@ -156,7 +160,28 @@ export async function followState(env, me) {
     may,
     names,
     teamNames: Object.fromEntries(list.map((t) => [t, teamRows.get(t) || t])),
+    moved,
   };
+}
+
+/**
+ * Follow `res` of topic `target` as it is answered: with `confirmed`, what became of a draft it
+ * followed (src/topicconfirm.js), whether this follow was new or the path followed already (a
+ * second tab, a follow whose write failed before: one commit either way, from the blob read).
+ */
+async function confirmed(env, me, res, { follow, target, team = null }, confirm) {
+  if (res.error || !follow) {
+    return res;
+  }
+  const done = await confirm(env, String(target).trim(), {
+    email: me.email || null, name: me.name || null, team,
+  }).catch((e) => {
+    console.error(JSON.stringify({
+      route: 'topics', action: 'confirm', path: String(target), error: e.message,
+    }));
+    return { path: String(target).trim(), status: 'draft', pending: true };
+  });
+  return done ? { ...res, confirmed: done } : res;
 }
 
 /** A failed change: `{ error, status }`. */
@@ -170,8 +195,14 @@ const no = (error, status = 400) => ({ error, status });
  * customer is a follow rule (`followOrg`, src/admin.js, which is given here as `followOrg`, so
  * that this module needs none of the admin routes), and whether `me` may follow a thread
  * (`mayFollowThread(key)`: may work it) is the caller's. `{ ok, changed }` or `{ error, status }`.
+ *
+ * A follow of a draft topic, a person's or a team's, confirms it as `me` (src/topicconfirm.js
+ * `confirmTopic`, or `confirm` in its place: the preview's): `confirmed` says what came of it. An
+ * unfollow undoes nothing.
  */
-export async function changeFollow(env, me, body, { followOrg, mayFollowThread } = {}) {
+export async function changeFollow(env, me, body, {
+  followOrg, mayFollowThread, confirm = confirmTopic,
+} = {}) {
   const b = body && typeof body === 'object' ? body : {};
   const kind = b.kind || 'tech';
   const target = b.target ?? b.tech;
@@ -223,9 +254,10 @@ export async function changeFollow(env, me, body, { followOrg, mayFollowThread }
       return res.error ? no(res.error, res.status) : res;
     }
     if (kind === 'area') {
-      return setTeamFollowBy(env, {
+      const res = await setTeamFollowBy(env, {
         team, kind, target, follow, by,
       });
+      return confirmed(env, me, res, { follow, target, team }, confirm);
     }
     if (kind === 'org') {
       const res = await followOrg(env, me, { team, org: String(target), follow });
@@ -250,5 +282,5 @@ export async function changeFollow(env, me, body, { followOrg, mayFollowThread }
   if (follow && kind === 'org') {
     await setMark(env.DB, me.id, { org: String(target).trim(), mark: 'mute', at: null });
   }
-  return res;
+  return kind === 'area' ? confirmed(env, me, res, { follow, target }, confirm) : res;
 }

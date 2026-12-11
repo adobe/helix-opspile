@@ -21,6 +21,7 @@
 import { entryOf } from './drafts.js';
 import { IN_HAND, STAFF_COUNTED } from './experts.js';
 import { PUBLIC_NOW, followedByPerson } from './follows.js';
+import { underTopic, UNCOUNTED_TOPICS } from './areas.js';
 import { followState } from './following.js';
 import { json } from './http.js';
 import { connections, sendPath, slackAccounts } from './post.js';
@@ -144,7 +145,8 @@ async function matches(env, person, keys) {
         AND ${PUBLIC_NOW('o')}
       JOIN f ON f.kind = 'org' AND f.target = o.org
     UNION SELECT x.g, 'area', f.target FROM x JOIN thread_areas a ON a.thread = x.thread
-      JOIN f ON f.kind = 'area' AND f.target = a.area)
+      JOIN f ON f.kind = 'area' AND ${underTopic('a.area', 'f.target')}
+      WHERE a.area NOT IN (${UNCOUNTED_TOPICS}))
     UNION SELECT g, kind, target FROM (SELECT x.g, 'person' AS kind, f.target AS target FROM x
       JOIN messages m ON m.thread = x.thread AND m.deleted = 0 AND m.person IS NOT NULL
       JOIN f ON f.kind = 'person' AND CAST(f.target AS INTEGER) = m.person

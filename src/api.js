@@ -103,10 +103,11 @@ import { statsFor } from './klickhaus.js';
 import {
   saysNothing, TECH_MIN, topicList, vocab,
 } from './label.js';
+import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
-  changeArea, rebuildTopics, topicsPage, trendsApi,
+  changeArea, mergeArea, moveArea, proposedPage, rebuildTopics, topicsPage, trendsApi,
 } from './topicsapi.js';
 import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
@@ -737,7 +738,7 @@ export async function inbox(env, me, team, {
     { results: posted }, { results: named }, resolved, signals, { results: names },
     drafts, { results: teamRows }, teamMembers, orgs, partners, confirmed,
     { results: techRows }, stacks, techVocab, elsewhere, { yours, own },
-    unseen, agentLabels, standing,
+    unseen, agentLabels, standing, hiddenTopics,
   ] = await Promise.all([
     // Watermarks of every staff member (for "nobody at Adobe has seen it") and of the team
     // (the personal view: of the viewer's teams), the viewer's among them (someone on no team
@@ -757,7 +758,8 @@ export async function inbox(env, me, team, {
           SELECT m.person FROM team_members m WHERE ${scope.in('m.team')}))`)
       .bind(keys, me.id, scope.value).all(),
     env.DB.prepare(`SELECT thread, next_actor, next_actor_p,
-        kind AS label_kind, kind_p, urgency, resolved_p, labeled_through, title, topics FROM labels
+        kind AS label_kind, kind_p, urgency, resolved_p, labeled_through, title, topics, subtopics
+      FROM labels
       WHERE thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
     participants(env, keys),
     env.DB.prepare(`SELECT thread, emoji, COUNT(*) AS n FROM reactions
@@ -805,6 +807,8 @@ export async function inbox(env, me, team, {
     // The personal view's first page: the viewer's regulars and the customers they have been
     // active with lately, for the order of its customer column (src/standing.js).
     personal && !only && !before ? customerStanding(env.DB, me.id) : null,
+    // The drafts, dismissed and retired topics (src/areas.js): in no thread's topics, no filter.
+    uncountedTopics(env),
   ]);
   const by = (rows, f) => {
     const m = new Map();
@@ -820,10 +824,11 @@ export async function inbox(env, me, team, {
   const techBy = by(techRows, (r) => r.tech);
   const postersBy = by(posted, (r) => r.person);
   const namedBy = by(named, (r) => ({ person: r.person, staff: Boolean(r.staff) }));
-  const labelBy = new Map((labels || []).map(({ topics, ...l }) => [
+  const labelBy = new Map((labels || []).map(({ topics, subtopics, ...l }) => [
     l.thread, {
       ...applyAgentLabels(l, agentLabels.filter((r) => r.thread === l.thread)),
-      topics: topicList(topics),
+      // Its areas, and the topics under them it is in (labels.subtopics), none uncounted.
+      topics: topicList(topics, hiddenTopics, subtopics),
     },
   ]));
   // The viewer's teams.
@@ -1256,6 +1261,10 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
         return [];
       })
     : [];
+  // Both at once: the drafts, dismissed and retired topics (src/areas.js) are in no thread's
+  // topics (uncountedTopics never fails).
+  const vocabP = vocab(env, row.team);
+  const hiddenP = uncountedTopics(env);
   return {
     thread: {
       ...row,
@@ -1269,8 +1278,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     tech: [],
     thread_tech: threadTech(memberTech),
     stack: stacks[row.org] || [],
-    topics: topicList(model && model.topics),
-    vocab: await vocab(env, row.team),
+    topics: topicList(model && model.topics, await hiddenP, model && model.subtopics),
+    vocab: await vocabP,
     members: group.map((m) => ({
       thread: m.thread,
       root_at: m.root_at,
@@ -1553,6 +1562,14 @@ async function route(request, env, url, {
       tech: url.searchParams.getAll('tech'), name: url.searchParams.get('name'),
     }));
   }
+  // The Topics page's New and proposed (src/topicpage.js): the drafts, the splits and the
+  // catalog's proposals, with examples of the threads the viewer may see.
+  if (url.pathname === '/api/topics/proposed') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    return request.method === 'GET' ? proposedPage(env, me) : json({ error: 'GET' }, 405);
+  }
   // The Topics page, for every internal user (src/topicsapi.js).
   if (url.pathname === '/api/topics') {
     // Every team's topics, customers and people: for every internal user, on an ops team or
@@ -1617,6 +1634,17 @@ async function route(request, env, url, {
     }
     return changeArea(env, me, request.method, await request.json().catch(() => ({})));
   }
+  // A topic moved under another, or merged into one beside it, on the Topics page.
+  if (url.pathname === '/api/areas/move' || url.pathname === '/api/areas/merge') {
+    if (me.readonly) {
+      return json({ error: 'read-only while viewing as someone else' }, 403);
+    }
+    if (request.method !== 'POST') {
+      return json({ error: 'POST' }, 405);
+    }
+    const body = await request.json().catch(() => ({}));
+    return url.pathname === '/api/areas/move' ? moveArea(env, me, body) : mergeArea(env, me, body);
+  }
   if (url.pathname === '/api/standing') {
     // The star and the mute of the personal view's customer column (src/standing.js): `{ org,
     // mark: star | unstar | mute }` sets it now, with `at` (null or the `was` it answered) undoes
@@ -1643,7 +1671,8 @@ async function route(request, env, url, {
       return json({ ...await followsOf(env, me), tech: await followable(env) });
     }
     if (request.method === 'PUT') {
-      // `{ kind, target, follow, team? }` or `{ kind: 'org', target, mute }` (src/following.js).
+      // `{ kind, target, follow, team? }` or `{ kind: 'org', target, mute }` (src/following.js);
+      // a follow of a draft topic confirms it, and says so in `confirmed`.
       const body = await request.json().catch(() => ({}));
       // A thread, where they may work it (its entry, as its page has it).
       const mayFollowThread = async (key) => {
@@ -1654,7 +1683,12 @@ async function route(request, env, url, {
       if (res.error) {
         return json({ error: res.error }, res.status || 400);
       }
-      return json({ ...await followsOf(env, me), changed: res.changed });
+      // A draft topic followed: what became of it (src/topicconfirm.js).
+      return json({
+        ...await followsOf(env, me),
+        changed: res.changed,
+        ...(res.confirmed ? { confirmed: res.confirmed } : {}),
+      });
     }
     return json({ error: 'GET or PUT' }, 405);
   }

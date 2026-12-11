@@ -23,6 +23,12 @@
  * (`open`), and then its children are, in its place; a group of one child is that child. A
  * customer stays a bubble even with one person, as it is whom the threads are for.
  *
+ * On the tree (`tree`: GET /api/topics' paths, and the map's threads in each by Clef's answers),
+ * the topics are the files instead: an area, its topics and their parts, each a bubble by its
+ * path (`tag:cdn`, `topic:cdn/purges`, `topic:cdn/purges/keys`), named as its file, and a thread in
+ * each Clef put it in, so one may be in two. An area and a topic with parts stay bubbles with
+ * one child, as a customer does (`stays`), and an area with none is a bubble of its own.
+ *
  * A line joins two that share threads, at least `min`. With the topics shown they are the hubs:
  * a line joins a topic (or an area) to the others; without them any two kinds. One kind alone is
  * joined to itself: people and products by the threads they share, topics by the Adobe people
@@ -45,6 +51,8 @@ globalThis.TopicGraph = (() => {
     && map.orgs[slug]?.type !== 'internal';
   /** The map's products (maps from before them have none). */
   const productsOf = (map) => map.products || {};
+  /** Whether a group is drawn as a group: of more than one, a customer, or a file's (`stays`). */
+  const shows = (g) => g.type === 'org' || Boolean(g.stays) || g.children.length > 1;
   /** A thread's product id as the graph has it: the product its entry is part of, or itself. */
   const productOf = (map, id) => {
     const p = productsOf(map)[id];
@@ -105,7 +113,7 @@ globalThis.TopicGraph = (() => {
    * (a group's id) or its `children` (a group's: ids), and `open` when it is a group opened.
    */
   function build(map, {
-    team = '', shown, min = 1, open = [], teamName = (slug) => slug, members = null,
+    team = '', shown, min = 1, open = [], teamName = (slug) => slug, members = null, tree = null,
   }) {
     const threads = map.threads.filter((t) => !team || t.team === team);
     const products = productsOf(map);
@@ -143,15 +151,53 @@ globalThis.TopicGraph = (() => {
       if (!g.children.includes(n.id)) g.children.push(n.id);
       return n;
     };
+    // On the tree: each path's node, under its parent's, made once (a file's group stays one).
+    const paths = tree ? tree.paths : [];
+    const kept = (p) => Boolean(p) && (p.counted || (tree.drafts && p.status === 'draft'));
+    const byPath = new Map(paths.map((p) => [p.id, p]));
+    const pathNode = (p) => {
+      if (p.depth === 1) {
+        const g = group('tag', p.id, p.name || p.id, 'Area');
+        g.stays = true;
+        g.path = p.id;
+        g.status = p.status;
+        return g;
+      }
+      const up = pathNode(byPath.get(p.parent) || {
+        id: p.parent, name: p.parent, depth: p.parent.split('/').length, parent: p.parent.includes('/') ? p.parent.slice(0, p.parent.lastIndexOf('/')) : null,
+      });
+      if (!up.children) up.children = [];
+      up.stays = true;
+      const n = child(up, node('topic', p.id, p.name || p.id, p.depth === 2 ? 'Topic' : 'Part'));
+      n.path = p.id;
+      n.status = p.status;
+      n.draft = p.status === 'draft' || !p.counted;
+      return n;
+    };
+    /** The paths thread `t` is in, kept (on the tree), deepest last. */
+    const pathsOf = (t) => (tree?.threads[t.key] || []).map((i) => paths[i]).filter(kept);
     // Every thread's nodes, of every kind, its groups and their children (a group counts a thread
     // once however many of its children it has).
     const onOf = new Map();
     for (const t of threads) {
       const on = new Set();
-      const area = areas[t.topic] || NONE;
-      const tag = group('tag', area, area === NONE ? 'Not in an area' : map.tags[area] || area, 'Area');
-      on.add(tag);
-      on.add(child(tag, node('topic', t.topic, map.topics[t.topic]?.label || `Topic ${t.topic + 1}`, 'Topic')));
+      if (tree) {
+        const mine = pathsOf(t);
+        for (const p of mine) {
+          // A thread in a topic is in what it is under, whatever Clef said of that.
+          for (let n = pathNode(p); n; n = n.parent && all.get(n.parent)) on.add(n);
+        }
+        if (!mine.length) {
+          const none = group('tag', NONE, 'Not in an area', 'Area');
+          none.stays = true;
+          on.add(none);
+        }
+      } else {
+        const area = areas[t.topic] || NONE;
+        const tag = group('tag', area, area === NONE ? 'Not in an area' : map.tags[area] || area, 'Area');
+        on.add(tag);
+        on.add(child(tag, node('topic', t.topic, map.topics[t.topic]?.label || `Topic ${t.topic + 1}`, 'Topic')));
+      }
       for (const p of Object.keys(t.staff || {})) {
         const slug = teamOf(p);
         const g = group('team', slug, slug === NONE ? 'Not on an ops team' : teamName(slug), 'Team');
@@ -183,17 +229,23 @@ globalThis.TopicGraph = (() => {
       for (const n of on) n.threads.push(t);
       onOf.set(t, on);
     }
-    // A group of one child is that child; a customer stays, as whom the threads are for.
-    const shows = (g) => g.type === 'org' || g.children.length > 1;
+    // A group of one child is that child; a customer stays, as whom the threads are for, and so
+    // does a file's area or topic.
     for (const n of all.values()) {
       if (n.children) n.open = opened.has(n.id) && n.children.length > 0;
       if (n.parent && !shows(all.get(n.parent))) n.parent = null;
     }
-    /** What stands for `n` on the graph: its group when that is closed, else itself. */
+    /**
+     * What stands for `n` on the graph: the outermost of the groups it is in that is closed, else
+     * itself; none for a group opened, or one of one that its child stands for.
+     */
     const drawnAs = (n) => {
-      if (n.children && (n.open || !shows(n))) return null;
-      const g = n.parent && all.get(n.parent);
-      return g && !g.open ? g : n;
+      if (n.children && n.children.length && (n.open || !shows(n))) return null;
+      let out = n;
+      for (let g = n.parent && all.get(n.parent); g; g = g.parent && all.get(g.parent)) {
+        if (!g.open) out = g;
+      }
+      return out;
     };
     const hub = shown.includes('topic');
     const alone = shown.length === 1;
@@ -242,7 +294,7 @@ globalThis.TopicGraph = (() => {
         .slice(0, NAMED).forEach((n) => { n.named = true; });
     }
     return {
-      all, nodes, edges, neighbors, threads, areas,
+      all, nodes, edges, neighbors, threads, areas, tree: Boolean(tree), pathsOf: tree ? pathsOf : null,
     };
   }
 
@@ -254,7 +306,7 @@ globalThis.TopicGraph = (() => {
   function standsFor(graph, id) {
     const n = graph.all.get(id);
     if (!n) return null;
-    if (n.children && n.type !== 'org' && n.children.length === 1) return graph.all.get(n.children[0]) || n;
+    if (n.children && n.type !== 'org' && !n.stays && n.children.length === 1) return graph.all.get(n.children[0]) || n;
     return n;
   }
 

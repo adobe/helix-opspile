@@ -35,6 +35,7 @@ export async function syncCatalogs(env, { parallel = 4 } = {}) {
       (SELECT COUNT(*) FROM tech_stack s WHERE s.team = k.slug AND s.path IS NOT NULL)
       + (SELECT COUNT(*) FROM tech_moves m WHERE m.team = k.slug)
       + (SELECT COUNT(*) FROM areas a WHERE a.team = k.slug)
+      + (SELECT COUNT(*) FROM topic_moves t WHERE t.team = k.slug)
       + (SELECT COUNT(*) FROM tech_icons i WHERE i.team = k.slug) AS kept
     FROM knowledge_bases k WHERE k.kind = 'team'
       AND k.slug IN (SELECT slug FROM teams)`).all();

@@ -1,9 +1,9 @@
 # State machines
 
-opspile has nine status columns, `channel_requests.status`, `bash_requests.status`,
+opspile has ten status columns, `channel_requests.status`, `bash_requests.status`,
 `tool_requests.status`, `portal_requests.status`, `org_merge_requests.status`,
-`org_partner_requests.status`, `member_requests.status`, `github_install_requests.status` and
-`questions.status` (and the customer portal, in its own database, `lobbies.status` and
+`org_partner_requests.status`, `member_requests.status`, `github_install_requests.status`,
+`follow_reports.status` and `questions.status` (and the customer portal, in its own database, `lobbies.status` and
 `integration_requests.status`). Everything
 else that has a lifecycle keeps it in the shape of its data: a nullable timestamp, a watermark, whether a row exists, a lease,
 a key in a Durable Object's storage, a flag in the page. Those are state machines all the same, and
@@ -184,6 +184,31 @@ migration fills it from the labels there were. A label without `tech` has no row
 what following a technology reads (below); a relabel that changes it says what it gained and lost,
 and the label job tells the rooms of the teams that follow those (`announceFollowed` in
 `src/normalizer.js`), best effort, as every room's.
+
+**Topic answers.** unasked → answered → asked again by the next label, per thread and path below the
+areas (`labels.subtopics`, `thread_areas`, `topic_backfills`, migration 0153; src/label.js
+`askDown`, src/topicbackfill.js). A path is answered when its key is in `labels.subtopics`; NULL or
+no key is unasked, never no. Each label writes the thread's whole set: its keys, and their rows of
+`thread_areas` (all of the thread's deleted, the areas and the yeses inserted), in the label's
+batch, so the two never disagree. A path of a call that failed keeps what the label before said of
+it, and so do the paths under it (`keepFailed`, of the label read before its Clef calls): a timeout
+takes the thread out of no topic it was in; one the label before had not answered has neither key
+nor row. The backfill asks what a label left unasked or could not ask (a topic written after it):
+the cron claims a thread in `topic_backfills` (only while today's claims are fewer than
+BACKFILL_PER_DAY, so two runs at once queue no more, and not within a day of its last, so a job
+under way or delivered late is not sent beside itself) and sends its `{ topics }` jobs a minute
+apart. The claim paces; it is no answer, and all that a job whose Clef call failed leaves, so the
+thread is asked again the next day. A job reads the label (`labeled_at`, `subtopics`), then the
+thread's rows and the tree, asks, and writes in one batch, per path, its row of `thread_areas` and
+then its key, each only while `labeled_at` is the one it read (every label writes it anew) and the
+path has no key. So a label written in between wins (the backfill writes nothing; that label asked
+its paths, or the next backfill does), a job delivered twice at once keeps the first answer, and no
+row is without its answer. A move (`topic_moves`) rewrites the rows and not the keys (as labels keep
+the ids they were written with): a moved path's row has no key until the backfill asks it again, and
+is replaced then. Model: [TopicBackfill.tla](models/TopicBackfill.tla) (a label and two backfill
+jobs at once, a topic compiled meanwhile, calls failing; `Broken` configurations: no `labeled_at`
+guard, no guard on the key, the row's statement without the guard, a failed call stored as a no, a
+relabel's failed call dropping what the label before said).
 
 **Following a technology.** not followed → followed → not followed: a row in `team_follows` or
 `person_follows` (migration 0072), nothing else. A team's area is the same, a row in
@@ -1655,6 +1680,38 @@ isolate keeps the newest it read for an hour; two cron runs at once both write a
 is used. [FollowModel.tla](models/FollowModel.tla) checks that no row is fit from a failed lookup,
 that a failed read is never kept, and that pruning never takes the newest row.
 
+**What a follow catches.** Per day: none → counted → reported (`follow_snapshots`, `follow_counts`,
+src/followcounts.js). Per report: open → seen, kept or unfollowed; kept → unfollowed; open or kept →
+moved (its follow's id moved); open or kept (gone) → back (`follow_reports.status`). The cron counts
+once its day has no snapshot reported: every followed target, then the day's row and all its counts
+in one batch, `INSERT OR IGNORE`, the counts only beside the run's own day row, so a day has one
+run's counts or none, whatever runs at once. A count D1 fails writes nothing (rule 2: a failure is
+not zero), and the next cron run, twenty minutes on, counts again. The reports are filed from the
+snapshot as stored, never from a run's own counts (two runs that counted apart file what was kept),
+each `INSERT OR IGNORE` against a unique index: a move once per team, target and day, a gone target
+once per team and target while one is open or kept. `reported_at` is written last, in the same batch
+(rule 1), so a run that died after the snapshot files its reports on the next run, and a day
+reported is not looked at again. Every run first reports each snapshot not reported yet, oldest
+first, whatever day it is of (`reported_at IS NULL`), so reports that failed until the day was over
+are filed on a later day, before that day's own; and pruning keeps the snapshots not reported yet. A
+day whose reports fail does not hold up the others, today's snapshot or the pruning: it is left for
+the next run, which tries it again, and its failure is kept on the snapshot (`failed_at`, `error`)
+so that it is logged once a day, not every twenty minutes (the condition of that write, so two runs
+at once log it once). The same batch ends the reports whose follow a compile moved to another id as
+`moved`, with `moved_to` (read through `tech_moves` and `topic_moves` just before the batch, each
+end written only while the report is open or kept and the team follows the new id), then those whose
+follow ended elsewhere (`unfollowed`) and the gone ones whose target a team has again by the
+snapshot (`back`). A manager ends one from where it stands (`WHERE status = 'open'`, Unfollow from
+open or kept), so the cron's end and theirs, at once, leave one; Unfollow ends the follow first, and
+a report it could not end is a 409 with the follow ended, which the cron then ends too. The newest
+eight snapshots are kept. [FollowCounts.tla](models/FollowCounts.tla) checks that a report ends as
+unfollowed only once its follow ended (`FollowCountsBrokenMoves.cfg` reads it by its old id only;
+`FollowCountsMoves.cfg` has a rename), that no run passes over a snapshot not reported yet
+(`FollowCountsBrokenDay.cfg` looks at its own day only, `FollowCountsBrokenGiveUp.cfg` tries a day
+whose reports failed no more), that a move is told once a day, a gone follow has one open or kept
+report at a time, every report says what the stored snapshot says, no failure is stored, and a day
+marked reported has its move told unless the follow ended.
+
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
 cron builds them, in the runs that are not also a twenty-minute one's (`offPeak`), once they are
@@ -1682,9 +1739,159 @@ replaced together in one batch, with `knowledge_bases.catalog_commit` the waterm
 same batch. An icon has no state of its own: it is compiled from the same tree as the rest, so a
 write of it, a revert or a push from outside lands as any change of the catalog does.
 A write compiles from what it pushed; a compile that fails (a catalog file the cron could not read
-counts: it is no file deleted) leaves the rows and the watermark as they were, so the cron, which compiles every team whose head is not the watermark, takes it again. A move
-(`moved_from`) rewrites what D1 keeps under the old id only when it is new against the team's moves
-before, so compiling twice rewrites nothing; an old id that is still a file somewhere is only mapped.
+counts: it is no file deleted) leaves the rows and the watermark as they were, so the cron, which
+compiles every team whose head is not the watermark, takes it again. A move (`moved_from`) rewrites
+what D1 keeps under the old id (the D1 row of it, the follows, `thread_tech`, extraction rules, the
+portal's requests) only while it is new against the team's moves, so compiling twice rewrites
+nothing; an old id that is still a file somewhere is only mapped. Both are decided in the batch,
+not from what the compile read before it (it reads nothing before it now): each rewrite holds only
+while the team's `tech_moves` has no such move yet and no team's `tech_stack` has the old id from a
+file, and the rewrites sit after the team's rows and before its moves. A compile of an older commit
+(a write whose compile lands after the next write's, or the cron's) may run between another's
+start and its batch, and its catalog is D1's for a while: a follow of one of its ids is then moved
+by the head's batch, or by its next compile, which the watermark, the older commit's, brings
+about. A follow of a technology (`setTeamFollow`, `setPersonFollow`) is written only while its id
+is an enabled technology as the insert runs (`INSERT OR IGNORE … SELECT … WHERE`), so a move's
+batch between `known` and the insert leaves no follow of an id nobody has. Model:
+[CatalogMoves.tla](models/CatalogMoves.tla) (two writes and the cron at once, an older commit's
+compile last, a team's and a person's follow meanwhile; `Broken` configurations: the moves decided
+from what was read before the batch, the team's moves kept across compiles, a move of an id
+another team has, the watermark the head rather than the commit compiled, and the follow inserted
+as it was checked).
+The team's `areas/` tree (src/areas.js: its rows of `areas` and `topic_moves`) is compiled from the
+same tree, in the same batch, under the same watermark, and its moves the same way: each rewrite
+(the follows of the old path, `thread_areas`) holds only while the team's `topic_moves` has no such
+move yet and no team's `areas` has the old path, and the rewrites sit after the team's rows and
+before its moves. A follow of a path is written only while it is a topic to follow as the insert
+runs. Model: [TopicMoves.tla](models/TopicMoves.tla) (as CatalogMoves.tla, of paths; its `Broken`
+configurations are the same five). The batch ends with a row of `taxonomy_changes` when what the
+team's compile asks Clef differs from its row before (src/catalog.js `questionHashes`), after the
+watermark: a log the trends mark, which nothing reads to decide, so an older commit's compile
+landing last logs what D1 then asks, as it is.
+
+**Topic confirmation.** draft → followed → confirmed, or followed and pending → confirmed by the
+cron (src/topicconfirm.js). The follow is a row of D1 (`person_follows_by`, `team_follows_by`),
+inserted only while D1 has the path as a draft or a confirmed topic; the status is the file's. After
+the insert the follow reads the file and, while it is a draft, writes it confirmed from that blob
+(`base`): another write that came first (a second tab, the cron, a dismissal, a rename) makes it a
+409, and a file that is no draft any more is not written, so one confirmation is one commit. A 409
+or a knowledge base that does not answer leaves the follow and the draft; the cron finds the drafts
+in D1 that somebody follows and does the same, as their first follower, until the file says
+confirmed: five a run, the runs taking turns (each the next five by id, by its scheduled time), so
+drafts whose write keeps failing do not take every run's slots. D1 may be behind the file (a compile of an older commit lands last), never ahead: a
+draft in D1 whose file says confirmed or dismissed is read and left. The compile touches no follow
+but a move's (TopicMoves.tla). A dismissal is written from the blob its request read, and only over
+a draft, so of a follow and a dismissal at once the first to land wins. An unfollow deletes the row
+and nothing else. Model: [TopicConfirm.tla](models/TopicConfirm.tla) (two tabs, the cron, a
+dismissal, a rename and compiles at once, one write failing; `Broken` configurations: the
+confirmation written over whatever the file is (two commits, or one over a dismissal), a confirmed
+topic dismissed, the cron not confirming the followed drafts, a compile dropping a draft's
+follows, and every run taking the first drafts by id while one of them fails forever).
+
+**Topic drafts.** a cluster → a candidate → named → checked → written as a draft, or matched; a
+draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After the cron builds a topic
+map, one batch reconciles it with the topic files: each path a cluster matched gets its centre and
+counts (`topic_centres`), each draft no cluster matched a miss (`missed`, a map counted once of it,
+`missed_map`), and each cluster that matched nothing a row of `topic_candidates`, a candidate when
+it was a cluster of the map before too (one that is the whole of its area, fewer than CHECK_MIN of
+the area's threads left beside it, is the area's and none); run again, the batch changes nothing.
+A failed reconcile leaves that map unreconciled: no candidate and no miss, and the next map goes
+on. The cron runs work on the newest cron map's candidates only: a candidate's name and path are
+written once (from `new` to `named`), a check is claimed for CLAIM_MS and leaves it `named` when
+Clef failed, keeping its claim's time so that the runs take turns (those never tried first, then
+the oldest attempt), and `no` for the map after CHECK_TRIES failures; a write is claimed only
+while no other write holds a claim and the map has fewer than DRAFTS_PER_MAP written or
+being written; a claim whose run died is taken over once it is stale. The write matches again
+first: a file of the path in D1, or a centre of another path near it (a draft written meanwhile, not
+compiled yet), is a match, and a path being removed waits. Then the centre and the row of
+`topic_writes`, then the file, created only where there is none; a 409 or a failure leaves the
+candidate `checked` for a later run, keeping its claim's time so that the runs take turns as they
+do over the checks, and `no` for the map after WRITE_TRIES. A failure that is no 409 takes the
+centre it wrote away, of a path D1 has no file of, unless another run's record of the path is open
+(a run that died after its push: its file is there, not compiled yet). A run that died after its
+push is finished by the next: the path is in D1, the inbox's, with its record open. A stale draft (the cron's, not changed by anyone,
+no cluster for STALE_MAPS maps) is removed in four steps: the mark (`topic_centres.removing`), in
+one statement that holds only while nobody follows the path itself (`FOLLOWED_TOPIC`); the file
+read, a draft of the inbox's still; the follow guard and the misses checked again; the file deleted
+from that blob. The mark is what makes the path unfollowable (FOLLOWABLE_TOPIC), and it is in no row
+a compile writes, so a compile between the mark and the deletion does not put the path back; a 409,
+a failure or a guard that no longer holds takes it away, and a mark whose run died is taken over.
+A removed path's row goes a day after the deletion, once the compile took it out of `areas`, so a
+compile that read the file before its deletion and stores later cannot make it followable again.
+A dismissed draft is kept: the reconcile matches it by its centre, so its cluster is proposed no
+more. The reconcile's batch records each cluster's match (`topic_matches`) and a check's answer is
+recorded by path (`topic_checks`) in the batch that stores it: records for the Topics page, which
+no step of these reads. A person's Move under or Merge into on the page (src/topicsapi.js
+`moveArea`, `mergeArea`) is one conditional write, from the blobs it read, of the kind a review's
+move is: the cron's removal deleting the same draft, a follow's confirmation or another tab between
+its read and its write makes it a 409; after its commit it moves the path's centre and check where
+it went (`removing` none: a centre being removed stays the removal's), and the draft, now a
+person's, is no stale draft of the cron's any more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron runs' writes, a follow
+and its confirmation, a dismissal, compiles and a removal at once, one step failing; `Broken`
+configurations: the removal with the follow guard alone, its mark on the compiled row, each run
+naming the cluster itself and writing beside another, the reconcile matching no dismissed file, a
+draft written over whatever file is there, and a failed write taking away the centre of a path
+whose other write is open); [TopicChecks.tla](models/TopicChecks.tla) (a candidate whose check, or
+write, always fails ahead of another; `Broken`: every run taking the first by customers again, no
+cap on the tries, and a failed write keeping a centre of no file).
+
+**Topic review.** a draft the cron wrote → due → started → taken → ended (done, unanswered or
+timeout), or gone (`topic_reviews`, src/topicreviews.js; the session in the team's
+knowledge-base agent, src/agent/topicreview.js, pi-durable-extras' `dreams` under the name
+`opspile.topic-review`). Each done row of `topic_writes` that wrote a draft is due; the review's
+row is written before the agent is asked, in one statement with the check that the write has none
+(and `write_id` is unique), so two cron runs at once start one review of it. A draft that is no
+draft of the inbox's by then ends at once, `gone`, and is asked nothing. Then the agent is asked
+(`submitted_at`); a refusal or no answer keeps the error and leaves the row open, and every cron
+run asks an unsubmitted row again, and a taken one where it stands (`unknown`, a session made but
+nothing submitted, is asked again: the session is made once and the prompt submitted once, as a
+dream's, DreamStart.tla). Settled, it ends with its outcome and closing sentences; open for
+MAX_REVIEW_MS it ends as `timeout`; its closing sentences are kept only where they name nobody of
+the topic's threads (`reviewNote`). Its session writes the inbox's drafts only: the pin refuses
+any tool but those that read and kb_write, and kb_write to anything but kb-team's `areas/`, before
+the call runs; kb_write refuses a review that ended or has its commit, a followed path, another
+team's path and a customer's name, and claims the review's one write (`writing`, set in one
+statement only while the row has no commit and no claim), taken away only where nothing landed:
+a write that died after its push keeps it, and the review writes no more rather than twice; and
+kbwrite's `review` checks, in the clone it commits from, at
+every attempt, that every file it changes or deletes is the blob the agent read (`base`) and a
+draft of the inbox's, so a confirmation that lands between the read and the write is a 409 or a
+refusal, never written over (a push it lost is done again from a fresh clone, and checked again).
+The commit keeps the drafts the inbox's (`generated`), is recorded on the row once
+(`agent_commit`), and is no row of `topic_writes`, so it starts no review. A changed question's
+answers are reset after the row ended, once D1 has compiled it, in one batch with `reset_at`, so
+the backfill asks them again and no write of the review comes after; five rows a run, the runs
+taking turns (by their scheduled time), so a row whose question never compiles holds up none.
+Model:
+[TopicReview.tla](models/TopicReview.tla) (two cron runs, the agent failing to answer or a run
+dying, the session's read and two kb_write calls and a confirmation at once; `Broken`
+configurations: the one-commit rule read before the write (two commits), the check
+and the insert as two statements (two reviews of one write), the sweep not asking an unsubmitted
+row again, the draft checked on the agent's read and written unconditionally (the confirmation
+between them written over), and no draft check at all (a confirmed topic written)).
+
+**Topic splits.** a path too big → split → its parts candidates, waiting (a split of it open),
+later (other paths' first), no (dismissed) or once → written as drafts under it, as any candidate
+(src/topicsplit.js, then "Topic drafts"). After the reconcile, in the same run, one batch per map
+writes each split's row (`topic_splits`), the centre of each part that matched a file, and a row of
+`topic_candidates` for each other part, its state decided in the batch: a split is open while a
+part of another map's may still be written (`new` to `writing`: a run that read that map as the
+newest writes it after the next map is built), while a write of a part is recorded
+(`topic_writes.split`) in the last day (under way, or a run that died after its push, which the
+cron compiles long before), or while a part is a draft; it is dismissed once a person dismissed a
+recorded part and confirmed none. Decided from the read before the batch instead, two maps built
+at once would both split the path. A split run again changes nothing (`INSERT OR IGNORE` by map
+and cluster). The parts are then named, checked and written by the writer of "Topic drafts" (a
+part a check failed on stays `named`, and so keeps the split open, until CHECK_TRIES failures or a
+no end it), one write at a time, created only where there is no file: a 409 or a failure deletes the write's own
+record, and a record a dead run left stays, so the split stays open. Timing: a claim and its
+record are statements a run sends back to back, and no map's reconcile, which deletes the
+candidates of the maps before the previous one, lands between them. Model:
+[TopicSplit.tla](models/TopicSplit.tla) (two or three maps' splits of a topic, two of them built
+at once, two cron runs' writes, a person confirming or dismissing, compiles, one write failing or
+one run dying; `Broken` configurations: a written part not keeping the split open, another map's
+unwritten part not keeping it open, open decided from the read before the batch, a dismissed split
+split again, and a concurrent reconcile deleting a claimed part before its record).
 
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of

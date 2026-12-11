@@ -132,8 +132,12 @@ import { orgIconResponse } from '../src/orgicon.js';
 import { techIconResponse } from '../src/techiconfile.js';
 import { createKnowledgeBases } from './dev-ui-kb.mjs';
 import { compileCatalog, inCatalog, storeCatalog } from '../src/catalog.js';
-import { areaFile, compileAreas, isArea } from '../src/areas.js';
-import { topicsPage } from '../src/topicsapi.js';
+import {
+  areaFile, compileAreas, isArea, isTopicId, TOPIC_ROWS, typeOf, withAreaFields,
+} from '../src/areas.js';
+import {
+  mergeArea, moveArea, proposedPage, topicsPage, withTree,
+} from '../src/topicsapi.js';
 import { techInfo } from '../src/techinfo.js';
 import { teamDirectory, teamProfile } from '../src/teamprofile.js';
 import { teamVendors } from '../src/vendors.js';
@@ -142,12 +146,15 @@ import { orgPartnerLinks } from '../src/orgpartners.js';
 import { personCard } from '../src/person.js';
 import { weeksTo } from '../src/trends.js';
 import { latestTopicMap } from '../src/topicmap.js';
-import { trendsFixture } from './dev-ui-topics.mjs';
+import { seedTopicTree, trendPaths, trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
+import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
-  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TRANSLATIONS,
+  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
+  TOPIC_ANSWERS, TOPIC_PAGE,
+  TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import {
   briefOf, cardCss, cardDocument, cardImages,
@@ -156,6 +163,7 @@ import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
 import { followable, followsOfTeams } from '../src/follows.js';
 import { changeFollow, followState } from '../src/following.js';
+import { confirmTopic } from '../src/topicconfirm.js';
 import { followOrg } from '../src/admin.js';
 import { cleanQuery, suggestionsOf, TREND_DAYS } from '../src/followsuggest.js';
 
@@ -246,6 +254,93 @@ const compileKb = async (repo) => {
 for (const b of kb.list()) {
   // eslint-disable-next-line no-await-in-loop
   await compileKb(b.repo);
+}
+// The drafts the cron proposed (src/topicdrafts.js): what it recorded of them in D1.
+for (const [team, path, threads, customers, at] of TOPIC_FOUND) {
+  const db = adminApi.env.DB.sqlite;
+  db.prepare(`INSERT INTO topic_writes (team, path, action, map, at, commit_id, done_at)
+    VALUES (?, ?, 'draft', NULL, ?, NULL, ?)`).run(team, path, at, at);
+  db.prepare(`INSERT INTO topic_centres (path, threads, customers, matched_at)
+    VALUES (?, ?, ?, ?)`).run(path, threads, customers, at);
+}
+// Their reviews by the knowledge base's agent (src/topicreviews.js): the draft written as the
+// cron writes it (`generated.by` the inbox's), and the agent's own commit through kbwrite's
+// `review`, as a review's kb_write makes it; or the review still open.
+for (const [team, path, review] of TOPIC_REVIEWS) {
+  const repo = `kb-team-${team}`;
+  const file = `areas/${path}.md`;
+  const db = adminApi.env.DB.sqlite;
+  const write = db.prepare('SELECT id, at FROM topic_writes WHERE team = ? AND path = ?').get(team, path);
+  // eslint-disable-next-line no-await-in-loop
+  const was = await kb.read(repo, file);
+  // eslint-disable-next-line no-await-in-loop
+  await kb.write(repo, [{ path: file, base: was.hash, content: was.text }], {
+    message: `Propose the topic ${path}`, by: REVIEW_STAMP.stamp, at: write.at, logEntry: `**Update**: Propose the topic ${path}`,
+  });
+  let commit = null;
+  if (review.what) {
+    // eslint-disable-next-line no-await-in-loop
+    const cron = await kb.read(repo, file);
+    // eslint-disable-next-line no-await-in-loop
+    const content = withAreaFields(cron.text, { description: review.what });
+    // eslint-disable-next-line no-await-in-loop
+    const res = await kb.write(repo, [{ path: file, base: cron.hash, content }], {
+      message: 'Ask about the origin\'s redirects too: its threads loop between both',
+      by: 'opspile-agent/dev',
+      at: review.at,
+      logEntry: '**Update**: Ask about the origin\'s redirects too (a review of the inbox\'s draft topic)',
+      review: REVIEW_STAMP,
+    });
+    ({ commit } = res);
+  }
+  db.prepare(`INSERT INTO topic_reviews (write_id, team, repo, path, action, started_at,
+      submitted_at, ended_at, outcome, note, agent_commit, changed)
+    VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?)`).run(
+    write.id,
+    team,
+    repo,
+    path,
+    review.at,
+    review.at,
+    commit ? review.at : null,
+    commit ? 'done' : null,
+    review.note || null,
+    commit,
+    commit ? JSON.stringify(['question']) : null,
+  );
+  // eslint-disable-next-line no-await-in-loop
+  await compileKb(repo);
+}
+// The purge topic's part the cron split off (src/topicsplit.js): its draft the inbox's, its write
+// recorded as the split's; then the tree's answers and the rest of New and proposed
+// (dev-ui-topics.mjs `seedTopicTree`).
+{
+  const { split } = TOPIC_PAGE;
+  const repo = `kb-team-${split.team}`;
+  const file = `areas/${split.part}.md`;
+  const was = await kb.read(repo, file);
+  await kb.write(repo, [{ path: file, base: was.hash, content: was.text }], {
+    message: `Propose the topic ${split.part}`, by: REVIEW_STAMP.stamp, at: split.at, logEntry: `**Update**: Propose the topic ${split.part}`,
+  });
+  await compileKb(repo);
+  const db = adminApi.env.DB.sqlite;
+  db.prepare(`INSERT INTO topic_writes (team, path, action, map, at, commit_id, done_at, split)
+    VALUES (?, ?, 'draft', NULL, ?, NULL, ?, ?)`).run(split.team, split.part, split.at, split.at, split.path);
+  db.prepare(`INSERT INTO topic_centres (path, threads, customers, matched_at)
+    VALUES (?, 18, 7, ?)`).run(split.part, split.at);
+  // People's drafts, as they wrote them (New and proposed says whose).
+  for (const [team, path, who] of [['edge', 'cdn/redirect-chains', 'priya@example.com'], ['edge', 'cdn/edge-rules', store.me.email]]) {
+    const at = `kb-team-${team}`;
+    // eslint-disable-next-line no-await-in-loop
+    const f = await kb.read(at, `areas/${path}.md`);
+    // eslint-disable-next-line no-await-in-loop
+    await kb.write(at, [{ path: `areas/${path}.md`, base: f.hash, content: f.text }], {
+      message: `Add the topic ${path}`, by: `human:${who}`, at: '2026-12-09T11:00:00.000Z', logEntry: `**Update**: Add the topic ${path}`,
+    });
+    // eslint-disable-next-line no-await-in-loop
+    await compileKb(at);
+  }
+  seedTopicTree(adminApi.env.DB, { answers: TOPIC_ANSWERS, page: TOPIC_PAGE });
 }
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
 const orgStacks = {};
@@ -366,12 +461,6 @@ const followsNow = async (req) => ({
 });
 const reloadClients = new Set();
 
-/** An area's file as its fields (src/areas.js), for the preview's changes. */
-const parseArea = (text) => {
-  const [row] = compileAreas([{ path: 'areas/x.md', text }]);
-  return row ? { title: row.name, what: row.what, enabled: row.enabled } : {};
-};
-
 /** Dana as src/topicsapi.js sees her: the admin team's, a manager or a member (`--member`). */
 function topicsViewer() {
   // As /api/me on the admin pages: the admin team's, unless --manager or --member.
@@ -388,22 +477,43 @@ async function previewArea(method, b) {
     return [{ error: 'the admin team changes every team\'s areas, a team\'s managers their team\'s' }, 403];
   }
   const repo = `kb-team-${b.team}`;
-  const path = `areas/${String(b.id || '')}.md`;
+  const id = String(b.id || '');
+  const path = `areas/${id}.md`;
   if (!kb.has(repo)) {
     return [{ error: `no team ${b.team}` }, 400];
+  }
+  if (!isTopicId(id)) {
+    return [{ error: 'an area\'s id is lower case letters, digits and -; a topic\'s its area\'s and its own' }, 400];
   }
   const now = await kb.read(repo, path);
   let change;
   if (method === 'DELETE') {
+    // As src/topicsapi.js: its topics go first.
+    const under = await adminApi.env.DB.prepare('SELECT id FROM areas WHERE team = ? AND parent = ? ORDER BY id LIMIT 1')
+      .bind(b.team, id).first();
+    if (under) {
+      return [{ error: `${id} has topics under it in ${b.team}'s knowledge base (${under.id}): delete or move them first` }, 409];
+    }
     change = { path, delete: true, base: now.hash };
   } else if (method === 'POST') {
-    change = { path, content: areaFile({ title: b.title, what: b.what }), create: true };
-  } else {
-    const old = parseArea(now.text || '');
-    const area = {
-      title: b.title ?? old.title, what: b.what ?? old.what, enabled: b.enabled ?? old.enabled,
+    change = {
+      path,
+      content: areaFile({
+        title: b.title, what: b.what, status: b.status, type: typeOf(id),
+      }),
+      create: true,
     };
-    change = { path, base: now.hash, content: areaFile(area) };
+  } else {
+    // As src/topicsapi.js: the fields set, the rest of the file kept.
+    const fields = {
+      ...(b.title === undefined ? {} : { title: b.title }),
+      ...(b.what === undefined ? {} : { description: b.what }),
+      ...(b.enabled === undefined ? {} : { enabled: b.enabled ? null : 'false' }),
+      ...(b.status === undefined ? {} : { status: b.status === 'confirmed' ? null : b.status }),
+      // A topic that is not confirmed names no confirmer.
+      ...(b.status === undefined || b.status === 'confirmed' ? {} : { confirmed: null }),
+    };
+    change = { path, base: now.hash, content: withAreaFields(now.text || '', fields) };
   }
   const w = await kb.write(repo, [change], {
     message: `Area ${path}`,
@@ -2038,7 +2148,7 @@ async function suggestNow(q) {
     areaTeams.set(r.target, [...(areaTeams.get(r.target) || []), r.name]);
   }
   const { results: areaRows } = await adminApi.env.DB
-    .prepare('SELECT DISTINCT id, name FROM areas WHERE enabled = 1').all();
+    .prepare(`SELECT id, name FROM (${TOPIC_ROWS}) WHERE enabled = 1 AND status = 'confirmed'`).all();
   const slugs = [...new Set([...store.threads.values()].map((e) => e.row.org).filter(Boolean))];
   const low = query.toLowerCase();
   const names = new Map(slugs.map((o) => [o, { name: ORG_NAMES[o] || o, icon: `${o}.example` }]));
@@ -2595,7 +2705,9 @@ async function api(req, res, url) {
     if (url.pathname === '/api/topics/trends/preview') {
       return json(res, linkPreviewFixture(url.searchParams.get('url')));
     }
-    trends ||= trendsFixture(Date.now(), weeksTo(new Date()), await latestTopicMap(adminApi.env));
+    trends ||= trendsFixture(Date.now(), weeksTo(new Date()), {
+      ...await latestTopicMap(adminApi.env), paths: trendPaths(TOPIC_ANSWERS),
+    });
     if (req.method === 'POST') {
       return json(res, { error: 'the preview has no CONTENT index to find topics in' }, 503);
     }
@@ -2605,7 +2717,8 @@ async function api(req, res, url) {
     if (url.pathname === '/api/topics/trends/threads') {
       return json(res, { threads: trends.threads((url.searchParams.get('ids') || '').split(',')) });
     }
-    return json(res, trends.data);
+    // The tree's names and marks (src/topicsapi.js), over the admin pages' D1, as it is now.
+    return json(res, await withTree(adminApi.env, trends.data));
   }
   // A team's overview (src/teamprofile.js), over the admin pages' D1: its half year of made-up
   // posts (dev-ui-team.mjs), as whoever the preview signs in as sees it.
@@ -2661,6 +2774,30 @@ async function api(req, res, url) {
   if (url.pathname === '/api/areas') {
     return json(res, ...await previewArea(req.method, await readJson(req)));
   }
+  // New and proposed (src/topicpage.js), as Dana may see it, and its Move under and Merge into,
+  // written to the fake knowledge bases and compiled, as src/topicsapi.js does in the real ones.
+  if (url.pathname === '/api/topics/proposed') {
+    const r = await proposedPage(adminApi.env, topicsViewer());
+    return json(res, await r.json(), r.status);
+  }
+  if (url.pathname === '/api/areas/move' || url.pathname === '/api/areas/merge') {
+    if (MEMBER) {
+      return json(res, { error: 'the admin team changes every team\'s topics, a team\'s managers their team\'s' }, 403);
+    }
+    const io = {
+      read: (_, repo, file) => kb.read(repo, file),
+      write: async (_, repo, changes, options) => {
+        const w = await kb.write(repo, changes, options);
+        if (w.commit) {
+          await compileKb(repo);
+        }
+        return w;
+      },
+    };
+    const fn = url.pathname === '/api/areas/move' ? moveArea : mergeArea;
+    const r = await fn(adminApi.env, topicsViewer(), await readJson(req), io);
+    return json(res, await r.json(), r.status);
+  }
   if (url.pathname === '/api/follows/suggest') {
     return json(res, await suggestNow(url.searchParams.get('q')));
   }
@@ -2690,9 +2827,26 @@ async function api(req, res, url) {
         }
         return json(res, { ...await followsNow(req), changed: true });
       }
-      const r = await changeFollow(adminApi.env, followMe(req), body, { followOrg });
+      // A draft topic followed is confirmed in the fake knowledge bases, as src/topicconfirm.js
+      // does in the real ones, and compiled.
+      const named = (who) => ({ ...who, name: who.name || store.me.name });
+      const confirm = (env, path, who) => confirmTopic(env, path, named(who), {
+        read: (_, repo, file) => kb.read(repo, file),
+        write: async (_, repo, changes, options) => {
+          const w = await kb.write(repo, changes, options);
+          if (w.commit) {
+            await compileKb(repo);
+          }
+          return w;
+        },
+      });
+      const r = await changeFollow(adminApi.env, followMe(req), body, { followOrg, confirm });
       return r.error ? json(res, { error: r.error }, r.status || 400)
-        : json(res, { ...await followsNow(req), changed: r.changed });
+        : json(res, {
+          ...await followsNow(req),
+          changed: r.changed,
+          ...(r.confirmed ? { confirmed: r.confirmed } : {}),
+        });
     }
     return json(res, { ...await followsNow(req), tech: await followable(adminApi.env) });
   }

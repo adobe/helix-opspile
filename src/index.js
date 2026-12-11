@@ -26,6 +26,7 @@ import { api, personByEmail } from './api.js';
 import { syncInstalledBots } from './bots.js';
 import { listDead, pruneDead, redrive } from './deadjobs.js';
 import { sweepLabels } from './label.js';
+import { queueTopicBackfills } from './topicbackfill.js';
 import { sweepRethreads } from './rethread.js';
 import { diagSlack, diagTeams } from './diag.js';
 import { discordEnabled } from './discord.js';
@@ -41,6 +42,7 @@ import { ensureTeamKnowledgeBases } from './kb.js';
 import { countEntries } from './kbadmin.js';
 import { syncConcepts } from './kbindex.js';
 import { syncCatalogs } from './catalogsync.js';
+import { confirmFollowedDrafts } from './topicconfirm.js';
 import { syncOrgStacks } from './orgstacks.js';
 import { inboxCall, mcp } from './mcp.js';
 import { refreshGlobalTools } from './mcpadmin.js';
@@ -70,7 +72,11 @@ import { teamsBot } from './teamsbot.js';
 import { sweepVectors } from './vectors.js';
 import { sweepMentionModel } from './mentionmodels.js';
 import { sweepFollowModel } from './followmodels.js';
+import { sweepFollowCounts } from './followcounts.js';
 import { sweepTopicMap } from './topicmap.js';
+import { proposeTopics } from './topicdrafts.js';
+import { runReviews } from './topicreviews.js';
+import { afterMap } from './topicsplit.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -301,7 +307,8 @@ const handlers = {
   /**
  * Cron: keep the Graph subscription alive (#5), give every team a knowledge base, count the
  * entries of the knowledge bases not counted yet, read the concepts the search has not read yet
- * (src/kbindex.js), keep the agents' GitHub mirrors fresh, learn the
+ * (src/kbindex.js), confirm the draft topics somebody follows whose confirmation was not
+ * written (src/topicconfirm.js), keep the agents' GitHub mirrors fresh, learn the
  * bots installed in each Teams team, check the global MCP servers' tools once a day, keep the
  * agents' MCP OAuth grants alive, classify a batch of the admin team's channels for the channel
  * suggestions, write the follow rules' shares (src/followrules.js), count again the teams' and
@@ -372,6 +379,19 @@ const handlers = {
     ctx.waitUntil(syncCatalogs(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'catalog', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'catalog', error: e.message }))));
+    // The topic map's candidates named, checked and written as drafts, and the stale drafts
+    // removed (src/topicdrafts.js).
+    ctx.waitUntil(proposeTopics(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'topics', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'topics', error: e.message }))));
+    // The drafts the cron wrote, reviewed by their knowledge base's agent (src/topicreviews.js).
+    ctx.waitUntil(runReviews(env, controller.scheduledTime || Date.now())
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'reviews', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'reviews', error: e.message }))));
+    // The draft topics somebody follows whose confirmation was not written (src/topicconfirm.js).
+    ctx.waitUntil(confirmFollowedDrafts(env, { now: controller.scheduledTime || Date.now() })
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'confirm', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'confirm', error: e.message }))));
     // The sign-in allow list follows the teams, in case a change in D1 bypassed the admin pages.
     ctx.waitUntil(syncAccessQuietly(env, 'cron'));
     ctx.waitUntil(refreshMirrors(env)
@@ -452,6 +472,10 @@ const handlers = {
     ctx.waitUntil(sweepLabels(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', labels: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', labels: 'error', error: e.message }))));
+    // The topics' answers older threads lack (src/topicbackfill.js), a few a run, spaced out.
+    ctx.waitUntil(queueTopicBackfills(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', topicBackfill: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', topicBackfill: 'error', error: e.message }))));
     ctx.waitUntil(pruneDead(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', deadJobs: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', deadJobs: 'error', error: e.message }))));
@@ -466,8 +490,14 @@ const handlers = {
     ctx.waitUntil(sweepFollowModel(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', followModel: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', followModel: 'error', error: e.message }))));
-    // The Topics page's map (src/topicmap.js), once it is a week old.
-    ctx.waitUntil(sweepTopicMap(env)
+    // What each followed technology and area catches, once a day, and the teams told when that
+    // moved or the target is gone (src/followcounts.js).
+    ctx.waitUntil(sweepFollowCounts(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', followCounts: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', followCounts: 'error', error: e.message }))));
+    // The Topics page's map (src/topicmap.js), once it is a week old, reconciled with the topic
+    // files (src/topicdrafts.js) and split (src/topicsplit.js).
+    ctx.waitUntil(sweepTopicMap(env, new Date(), { after: afterMap })
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicMap: 'error', error: e.message }))));
     // The Topics page's trends (src/trends.js): the topics of the threads the newest topic map

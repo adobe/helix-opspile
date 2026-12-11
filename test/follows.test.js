@@ -549,6 +549,8 @@ describe('following technologies', () => {
       // A member follows for no team.
       may: [],
       teamNames: { ew: 'EW' },
+      // Nothing counted yet (src/followcounts.js).
+      moved: {},
     });
     assert.ok(names['tech:xw'] && names['tech:da']);
     r = await call(e, ew, 'PUT', '/api/follows', { tech: 'xw', follow: false });
@@ -584,6 +586,51 @@ describe('following technologies', () => {
     // What no one may follow, and who may not.
     assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'nope' })).status, 400);
     assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'team', target: 'ew' })).status, 400);
+  });
+
+  it('catches the topics under a followed area by path, and none that is a draft or retired', async () => {
+    const e = env();
+    const ew = asMe(EW);
+    const personal = async () => entries(await inbox(e, ew, null, { personal: true })).sort();
+    e.DB.sqlite.exec(`INSERT INTO areas (team, id, name, what, path, status, parent, depth) VALUES
+      ('admin', 'cdn', 'CDN', 'CDN', 'areas/cdn.md', 'confirmed', NULL, 1),
+      ('admin', 'cdn-x', 'Not under it', 'x', 'areas/cdn-x.md', 'confirmed', NULL, 1),
+      ('admin', 'cdn/purges', 'Purges', 'purges', 'areas/cdn/purges.md', 'confirmed', 'cdn', 2),
+      ('admin', 'cdn/maybe', 'Maybe', 'maybe', 'areas/cdn/maybe.md', 'draft', 'cdn', 2)`);
+    // What Clef will answer of the topics once it asks them (none yet): written by hand here.
+    await e.DB.batch(threadAreaStatements(e.DB, key('C2', '4.1'), { 'cdn/purges': 0.9 }));
+    await e.DB.batch(threadAreaStatements(e.DB, key('C1', '1.1'), { 'cdn/maybe': 0.9 }));
+    await e.DB.batch(threadAreaStatements(e.DB, key('C1', '2.1'), { 'cdn-x': 0.9 }));
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn' })).status, 200);
+    // The area's topic, not its draft, and not an area whose id only starts the same.
+    assert.deepEqual(await personal(), [key('C2', '3.1')]);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C2', '3.1'))], [EW.id]);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C1', '1.1'))], []);
+    // A draft is followed (which confirms it, src/topicconfirm.js: here there is no knowledge
+    // base to write, so it stays a draft, followed) and catches nothing until it is confirmed.
+    const maybe = await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' });
+    assert.equal(maybe.status, 200);
+    assert.equal(maybe.body.confirmed.pending, true);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C1', '1.1'))], []);
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe', follow: false })).status, 200);
+    // A dismissed one is not followed.
+    e.DB.sqlite.exec("UPDATE areas SET status = 'dismissed' WHERE id = 'cdn/maybe'");
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' })).status, 400);
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/purges' })).status, 200);
+    // A team's follow catches the same.
+    const lead = asMe(MANAGER, 'manager');
+    assert.equal((await call(e, lead, 'PUT', '/api/follows', { kind: 'area', target: 'cdn', team: 'ew' })).status, 200);
+    assert.deepEqual(await followingTeams(e, key('C2', '4.1')), ['ew']);
+    assert.deepEqual(await entryFollows(e, key('C2', '4.1')), [{ team: 'ew', area: 'cdn' }]);
+    assert.deepEqual(await followingTeams(e, key('C1', '1.1')), []);
+    assert.deepEqual(entries(await inbox(e, ew, 'ew')), [key('C2', '3.1')]);
+    assert.deepEqual(await teamsFollowing(e, [], ['cdn/purges']), ['ew']);
+    assert.deepEqual(await teamsFollowing(e, [], ['cdn-x']), []);
+    // Retired, it catches nothing, its follows kept.
+    e.DB.sqlite.exec("UPDATE areas SET status = 'retired' WHERE id = 'cdn/purges'");
+    assert.deepEqual(await personal(), []);
+    assert.deepEqual(await followingTeams(e, key('C2', '4.1')), []);
+    assert.deepEqual(entries(await inbox(e, ew, 'ew')), []);
   });
 
   it('puts a public thread a followed customer\'s people posted in where the customer\'s threads go', async () => {

@@ -22,27 +22,42 @@
  * - `GET /api/topics/trends`: what the page's trends count (src/trends.js `trendsData`), kept a
  *   few minutes; `GET /api/topics/trends/match?term=` the threads a word or a phrase (`~…`) is in
  *   or about; `GET /api/topics/trends/threads?ids=` some of the threads, to list them.
- * - `POST /api/areas { team, id, title, what }`, `PUT /api/areas { team, id, title?, what?,
- *   enabled? }`, `DELETE /api/areas { team, id }`: an area of `team`'s knowledge base, as a file
- *   at `areas/<id>.md` written as the viewer (the admin team any team's, a manager their teams').
- *   A rename is a new title: the id, and the labels that have it, stay.
+ * - `POST /api/areas { team, id, title, what, status? }`, `PUT /api/areas { team, id, title?,
+ *   what?, enabled?, status? }`, `DELETE /api/areas { team, id }`: an area or a topic of `team`'s
+ *   knowledge base, `id` its path (`cdn`, `cdn/purges`), as a file at `areas/<id>.md` written as
+ *   the viewer (the admin team any team's, a manager their teams'). A rename is a new title: the
+ *   id, and the labels that have it, stay. A topic may go under another team's area; one under
+ *   no team's is written all the same, and listed as orphaned.
+ * - `POST /api/areas/move { team, id, under }`, `POST /api/areas/merge { team, id, into }`: a topic
+ *   moved under another, or merged into one beside it, in one conditional write (`moveArea`,
+ *   `mergeArea`); `GET /api/topics/proposed`: New and proposed (src/topicpage.js).
+ * - `GET /api/topics` has the tree too (src/topicpage.js `topicTree`: the map's threads by path)
+ *   and what each cluster of the kept maps stands for (`clusterPaths`), and the trends' data the
+ *   paths' names and the taxonomy's marks (`withTree`).
  */
 
 import { readText } from './agent/repos.js';
 import { writeKnowledge } from './agent/kbwrite.js';
-import { areaFile, AREAS } from './areas.js';
+import {
+  AREA_TYPE, areaFile, AREAS, CONFIRMED, isTopicId, MAX_TOPIC_ID, parentOf, parseArea, STATUSES,
+  typeOf, withAreaFields,
+} from './areas.js';
 import { scalar, splitFrontmatter } from './agent/okf.js';
 import { json } from './http.js';
 import { underlying } from './d1batch.js';
 import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
+import { foundTopics } from './topicdrafts.js';
+import { reviewedTopics } from './topicreviews.js';
+import { KB_IO } from './topicconfirm.js';
+import {
+  clusterPaths, proposedTopics, taxonomyEvents, topicTree, treeRows,
+} from './topicpage.js';
 import { iconMaps } from './techicon.js';
 import {
   assignPending, matchTerm, trendsData, trendThreads,
 } from './trends.js';
-
-const ID = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
  * How long GET /api/topics/trends is kept, per database (the binding, not the wrappers each
@@ -61,10 +76,28 @@ async function areaTeams(env, me) {
   return managedTeams(me);
 }
 
-/** Every team's areas, as the page lists them. */
+/**
+ * Every team's areas and the topics under them, as the page lists them: `parent` the path above
+ * one, `orphaned` when that is no team's, `found` for a topic the cron proposed
+ * (src/topicdrafts.js): how many threads and customers the last map that matched it counted,
+ * never which; `review` for a draft its knowledge base's agent reviewed (src/topicreviews.js
+ * `reviewedTopics`): where it stands, what it changed and its commit, and its closing sentences.
+ */
 async function allAreas(env) {
-  const { results } = await env.DB.prepare(`SELECT team, id, name, what, enabled, path, changed_by,
-      changed_at FROM areas ORDER BY id, team = ? DESC, team`).bind(ADMIN_TEAM).all();
+  const [found, reviewed] = await Promise.all([foundTopics(env), reviewedTopics(env)]);
+  const { results } = await env.DB.prepare(`SELECT a.team, a.id, a.name, a.what, a.enabled, a.path,
+      a.changed_by, a.changed_at, a.status, a.parent, a.depth, a.confirmed_by, a.confirmed_at,
+      a.confirmed_via, (SELECT p.name FROM people p WHERE p.email = a.confirmed_by) AS confirmed_name
+    FROM areas a ORDER BY a.id, a.team = ? DESC, a.team`).bind(ADMIN_TEAM).all();
+  const paths = new Set((results || []).map((r) => r.id));
+  const reviewOf = (key) => {
+    const r = reviewed.get(key);
+    if (!r) {
+      return null;
+    }
+    const { found: moved, ...review } = r;
+    return { review, moved };
+  };
   return (results || []).map((r) => ({
     team: r.team,
     id: r.id,
@@ -74,17 +107,38 @@ async function allAreas(env) {
     path: r.path,
     by: r.changed_by || null,
     at: r.changed_at || null,
+    status: r.status || CONFIRMED,
+    parent: r.parent || null,
+    depth: r.depth || 1,
+    ...(r.parent && !paths.has(r.parent) ? { orphaned: true } : {}),
+    ...(r.confirmed_by || r.confirmed_at ? {
+      confirmed: {
+        by: r.confirmed_by,
+        at: r.confirmed_at,
+        via: r.confirmed_via,
+        ...(r.confirmed_name ? { name: r.confirmed_name } : {}),
+      },
+    } : {}),
+    // A draft the agent moved has the cron's counts where it went.
+    ...(found.get(`${r.team}\u0000${r.id}`) || reviewOf(`${r.team}\u0000${r.id}`)?.moved
+      ? { found: found.get(`${r.team}\u0000${r.id}`) || reviewOf(`${r.team}\u0000${r.id}`).moved }
+      : {}),
+    ...(reviewOf(`${r.team}\u0000${r.id}`) ? { review: reviewOf(`${r.team}\u0000${r.id}`).review } : {}),
   }));
 }
 
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
-  const [latest, areas, teams, names, memberships, icons] = await Promise.all([
+  const [latest, areas, teams, names, memberships, icons, clusters] = await Promise.all([
     latestTopicMap(env), allAreas(env), areaTeams(env, me),
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY slug').all(),
     env.DB.prepare('SELECT person, team FROM team_members ORDER BY person, team').all(),
     iconMaps(env).catch(() => ({ tech: {}, product: {} })),
+    clusterPaths(env).catch(() => ({})),
   ]);
+  // The map's threads by path (Clef's answers): the bubbles of the tree (src/topicpage.js).
+  const tree = latest ? await topicTree(env, latest.map.threads.map((t) => t.key))
+    .catch(() => null) : null;
   const members = {};
   for (const m of memberships.results || []) {
     (members[m.person] ||= []).push(m.team);
@@ -100,8 +154,18 @@ export async function topicsPage(env, me, follows) {
     // The icons of the products (src/techicon.js): by technology, and by the product a group is.
     icons,
     follows,
+    // The tree's paths and the map's threads in each; which file each kept map's clusters stand
+    // for now, for the addresses of clusters from before (`topic:<n>`).
+    tree,
+    clusters,
     may: { areas: teams, rebuild: teams.length > 0 },
   });
+}
+
+/** GET /api/topics/proposed: the page's New and proposed, as `me` may see it (src/topicpage.js). */
+export async function proposedPage(env, me) {
+  const [proposed, teams] = await Promise.all([proposedTopics(env, me), areaTeams(env, me)]);
+  return json({ ...proposed, may: { areas: teams } });
 }
 
 /** POST /api/topics: a map now, for whoever may change areas. */
@@ -118,6 +182,42 @@ export async function rebuildTopics(env, me) {
   return json({ latest: await latestTopicMap(env), available: true });
 }
 
+/**
+ * The trends' data with the tree (src/topicpage.js): each path the threads are in, named and said
+ * whether it counts (confirmed, on and under counted paths: what the chart shows unless drafts are
+ * asked for), and the taxonomy's marks (`events`), each at its week.
+ */
+export async function withTree(env, body) {
+  const [rows, events] = await Promise.all([
+    treeRows(env), taxonomyEvents(env, `${body.weeks[0]}T00:00:00.000Z`).catch(() => []),
+  ]);
+  const week = (at) => {
+    let w = -1;
+    body.weeks.forEach((x, i) => {
+      if (`${x}T00:00:00.000Z` <= at) {
+        w = i;
+      }
+    });
+    return w;
+  };
+  return {
+    ...body,
+    // An area a team's tree has as dismissed or retired counts no more; one of no team's tree
+    // (a built-in area labels from before name) does.
+    areas: (body.areas || []).map((a) => ({ ...a, counted: rows.get(a.id)?.counted ?? true })),
+    paths: (body.paths || []).map((id) => {
+      const r = rows.get(id);
+      return r ? {
+        id, name: r.name, parent: r.parent, depth: r.depth, status: r.status, counted: r.counted,
+      } : {
+        // A path no team's tree has now (removed, or moved and not relabeled): counted nowhere.
+        id, name: id, parent: parentOf(id), depth: id.split('/').length, status: 'gone', counted: false,
+      };
+    }),
+    events: events.map((e) => ({ ...e, week: week(e.at) })).filter((e) => e.week >= 0),
+  };
+}
+
 /** /api/topics/trends…, for every internal user (src/api.js checks). */
 export async function trendsApi(env, me, request, url) {
   const { pathname } = url;
@@ -129,7 +229,7 @@ export async function trendsApi(env, me, request, url) {
     if (hit && Date.now() - hit.at < TRENDS_TTL_MS && url.searchParams.get('fresh') !== '1') {
       return json(hit.body);
     }
-    const body = await trendsData(env);
+    const body = await withTree(env, await trendsData(env));
     trendsCache.set(underlying(env.DB), { at: Date.now(), body });
     return json(body);
   }
@@ -148,57 +248,99 @@ export async function trendsApi(env, me, request, url) {
 
 const clean = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-/** POST, PUT or DELETE /api/areas: an area of a team's knowledge base, written as `me`. */
+/** `status` as a file says it, or undefined when it is none of STATUSES. */
+const statusOf = (v) => (STATUSES.includes(String(v)) ? String(v) : undefined);
+
+/**
+ * POST, PUT or DELETE /api/areas: an area or a topic of a team's knowledge base, written as `me`.
+ * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`), and
+ * one away from it drops that; only a draft is dismissed (a confirmed or a retired one is retired).
+ */
 export async function changeArea(env, me, method, body) {
   const team = clean(body.team, 64);
-  const id = clean(body.id, 40).toLowerCase();
+  const id = clean(body.id, MAX_TOPIC_ID).toLowerCase();
   if (!(await areaTeams(env, me)).includes(team)) {
     return json({ error: 'the admin team changes every team\'s areas, a team\'s managers their team\'s' }, 403);
   }
-  if (!ID.test(id)) {
-    return json({ error: 'an area\'s id is lower case letters, digits and -, at most 40' }, 400);
+  if (!isTopicId(id)) {
+    return json({ error: 'an area\'s id is lower case letters, digits and -, at most 40; a topic\'s is its area\'s and its own, as cdn/purges, three at most' }, 400);
+  }
+  if (body.status !== undefined && !statusOf(body.status)) {
+    return json({ error: `status is ${STATUSES.join(', ')}` }, 400);
   }
   if (!env.ARTIFACTS) {
     return json({ error: 'knowledge bases are not configured' }, 503);
   }
   const repo = `kb-team-${team}`;
   const path = `${AREAS}/${id}.md`;
+  const noun = typeOf(id) === AREA_TYPE ? 'area' : 'topic';
   const file = await readText(env, repo, path, { full: true }).catch(() => ({ error: 'unreadable' }));
   const exists = !file.error;
+  const at = new Date().toISOString();
+  const confirmation = (status, was) => (status === CONFIRMED && was !== CONFIRMED
+    ? { by: me.email, at, via: 'page' } : undefined);
   let change;
   let what;
   if (method === 'POST') {
     if (exists) {
-      return json({ error: `${team} has an area ${id} already: change it` }, 409);
+      return json({ error: `${team} has an ${noun} ${id} already: change it` }, 409);
     }
     const title = clean(body.title, 80);
     const question = clean(body.what, 500);
     if (!title || !question) {
-      return json({ error: 'an area has a title and what Clef is asked ("Is this thread about …?")' }, 400);
+      return json({ error: `an ${noun} has a title and what Clef is asked ("Is this thread about …?")` }, 400);
     }
-    change = { path, content: areaFile({ title, what: question }), create: true };
-    what = `Add the area ${title}`;
+    const status = statusOf(body.status) || CONFIRMED;
+    change = {
+      path,
+      content: areaFile({
+        title, what: question, status, type: typeOf(id),
+      }),
+      create: true,
+    };
+    what = `Add the ${noun} ${title}${parentOf(id) ? ` under ${parentOf(id)}` : ''}`;
   } else if (method === 'PUT' || method === 'DELETE') {
     if (!exists) {
-      return json({ error: `${team} has no area ${id}` }, 404);
+      return json({ error: `${team} has no ${noun} ${id}` }, 404);
     }
     if (method === 'DELETE') {
+      // Its topics go first: deleted with it, they would be orphans.
+      const under = await env.DB.prepare('SELECT id FROM areas WHERE team = ? AND parent = ? ORDER BY id LIMIT 1')
+        .bind(team, id).first();
+      if (under) {
+        return json({ error: `${id} has topics under it in ${team}'s knowledge base (${under.id}): delete or move them first` }, 409);
+      }
       change = { path, delete: true, base: file.hash };
-      what = `Delete the area ${id}`;
+      what = `Delete the ${noun} ${id}`;
     } else {
       const fm = splitFrontmatter(file.text);
       const old = fm ? fm.yaml : '';
       const title = body.title === undefined ? scalar(old, 'title') : clean(body.title, 80);
       const question = body.what === undefined ? scalar(old, 'description') : clean(body.what, 500);
-      const enabled = body.enabled === undefined ? !/^(false|no|off)$/i.test(scalar(old, 'enabled') || '')
-        : Boolean(body.enabled);
+      const was = scalar(old, 'status') || CONFIRMED;
+      const status = body.status === undefined ? was : statusOf(body.status);
       if (!title || !question) {
-        return json({ error: 'an area has a title and what Clef is asked' }, 400);
+        return json({ error: `an ${noun} has a title and what Clef is asked` }, 400);
       }
-      change = {
-        path, content: areaFile({ title, what: question, enabled }, fm ? fm.body.trim() : ''), base: file.hash,
+      // Dismissed is a draft's: one a follow confirmed meanwhile (src/topicconfirm.js) is retired,
+      // so whichever lands first wins, the other answered with what the file says now.
+      if (status === 'dismissed' && was !== 'dismissed' && was !== 'draft') {
+        return json({
+          error: `${id} is ${was} now: only a draft is dismissed; retire it instead`,
+        }, 409);
+      }
+      const fields = {
+        title,
+        description: question,
+        ...(body.enabled === undefined ? {} : { enabled: body.enabled ? null : 'false' }),
+        // Confirmed is what a file without a status is.
+        status: status === CONFIRMED ? null : status,
+        ...(confirmation(status, was) ? { confirmed: confirmation(status, was) } : {}),
+        // A topic that is not confirmed names no confirmer.
+        ...(status === CONFIRMED ? {} : { confirmed: null }),
       };
-      what = `Change the area ${id}`;
+      change = { path, content: withAreaFields(file.text, fields), base: file.hash };
+      what = `Change the ${noun} ${id}${status !== was ? ` (${status})` : ''}`;
     }
   } else {
     return json({ error: 'POST, PUT or DELETE' }, 405);
@@ -206,6 +348,7 @@ export async function changeArea(env, me, method, body) {
   const res = await writeKnowledge(env, repo, [change], {
     message: `${what}\n\nOpspile-Editor: ${me.name || me.email}`,
     by: `human:${me.email}`,
+    at,
     author: { name: me.name || me.email, email: me.email },
     logEntry: `**Update**: ${what} (${me.name || me.email})`,
     staff: true,
@@ -214,4 +357,190 @@ export async function changeArea(env, me, method, body) {
     return json({ error: res.error || res.conflict }, res.conflict ? 409 : 400);
   }
   return json({ ok: true, commit: res.commit || null, areas: await allAreas(env) });
+}
+
+/** What a topic's file says of itself, as its row (src/areas.js parseArea), and its blob. */
+async function fileOf(io, env, team, id) {
+  const path = `${AREAS}/${id}.md`;
+  const file = await Promise.resolve(io.read(env, `kb-team-${team}`, path))
+    .catch((e) => ({ error: e.message }));
+  if (!file || file.error) {
+    return { error: file?.error || 'unreadable' };
+  }
+  const row = parseArea(path, file.text);
+  return row ? { ...file, path, row } : { error: `${path} is no topic` };
+}
+
+/**
+ * The checks of a move or a merge of topic `id` of `team`'s knowledge base, as the viewer may: the
+ * admin team any team's, a manager their team's; a topic (not an area), with no parts under it in
+ * any team's tree (they would be left under a path that is gone). `{ error, status }` or null.
+ */
+async function movable(env, me, team, id) {
+  if (!(await areaTeams(env, me)).includes(team)) {
+    return { error: 'the admin team changes every team\'s topics, a team\'s managers their team\'s', status: 403 };
+  }
+  if (!isTopicId(id) || !parentOf(id)) {
+    return { error: 'a topic (cdn/purges), not an area, is moved or merged', status: 400 };
+  }
+  const under = await env.DB.prepare('SELECT id FROM areas WHERE parent = ? ORDER BY id LIMIT 1')
+    .bind(id).first();
+  if (under) {
+    return { error: `${id} has parts under it (${under.id}): move or merge them first`, status: 409 };
+  }
+  return null;
+}
+
+/**
+ * After a move or a merge: what D1 keeps of the cron's draft by its path (its centre and counts,
+ * `topic_centres`, Clef's check, `topic_checks`, and its review, `topic_reviews.now_path`) goes
+ * where it went, as a review's move takes
+ * it (src/agent/topicreview.js), so the reconcile matches it there; a merged one's is the topic's
+ * it went into, and its own is let go. A centre the cron is removing stays the removal's.
+ */
+function carryStatements(db, team, from, to, { merged = false } = {}) {
+  if (merged) {
+    return [
+      db.prepare('DELETE FROM topic_centres WHERE path = ? AND removing IS NULL AND removed_at IS NULL').bind(from),
+      db.prepare('DELETE FROM topic_checks WHERE path = ?').bind(from),
+    ];
+  }
+  return [
+    db.prepare(`UPDATE topic_centres SET path = ?2 WHERE path = ?1 AND removing IS NULL
+      AND removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM topic_centres c WHERE c.path = ?2)`).bind(from, to),
+    db.prepare(`UPDATE topic_checks SET path = ?2 WHERE path = ?1
+      AND NOT EXISTS (SELECT 1 FROM topic_checks c WHERE c.path = ?2)`).bind(from, to),
+    // Its review, where it is now (as the review's own move records it), so the page still shows
+    // what the agent did; the cron's write keeps its path, a record (`INBOX_WRITTEN` follows it).
+    db.prepare(`UPDATE topic_reviews SET now_path = ?3 WHERE team = ?1
+      AND COALESCE(now_path, path) = ?2`).bind(team, from, to),
+  ];
+}
+
+/**
+ * POST /api/areas/move `{ team, id, under }`: topic `id` of `team`'s knowledge base moved under the
+ * area or topic `under` (any team's), keeping its name: one write, from the blob it read, that
+ * deletes its file and creates it at `<under>/<its name>`, listing its paths in `moved_from`, so
+ * the compile moves its follows and Clef's answers with it (src/areas.js topicRewrites,
+ * TopicMoves.tla).
+ * Another write between the read and this one is a 409, answered with what the files say now.
+ */
+export async function moveArea(env, me, body, io = KB_IO) {
+  const team = clean(body.team, 64);
+  const id = clean(body.id, MAX_TOPIC_ID).toLowerCase();
+  const under = clean(body.under, MAX_TOPIC_ID).toLowerCase();
+  const refused = await movable(env, me, team, id);
+  if (refused) {
+    return json({ error: refused.error }, refused.status);
+  }
+  const to = `${under}/${id.split('/').pop()}`;
+  if (!isTopicId(under) || !isTopicId(to) || under === parentOf(id) || under === id
+    || under.startsWith(`${id}/`)) {
+    return json({ error: `${id} cannot go under ${under || 'nothing'}: under another area or topic, three levels at most` }, 400);
+  }
+  const [parent, taken] = await Promise.all([
+    env.DB.prepare('SELECT id FROM areas WHERE id = ? LIMIT 1').bind(under).first(),
+    env.DB.prepare('SELECT team FROM areas WHERE id = ? LIMIT 1').bind(to).first(),
+  ]);
+  if (!parent) {
+    return json({ error: `no team's tree has ${under}` }, 400);
+  }
+  if (taken) {
+    return json({ error: `${taken.team} has a topic ${to} already: merge into it instead` }, 409);
+  }
+  const file = await fileOf(io, env, team, id);
+  if (file.error) {
+    return json({ error: `${team} has no topic ${id}` }, 404);
+  }
+  const at = new Date().toISOString();
+  const what = `Move the topic ${file.row.name} from ${parentOf(id)} under ${under}`;
+  const res = await Promise.resolve(io.write(env, `kb-team-${team}`, [
+    { path: file.path, delete: true, base: file.hash },
+    {
+      path: `${AREAS}/${to}.md`,
+      content: withAreaFields(file.text, { moved_from: [...new Set([...file.row.moved, id])] }),
+      create: true,
+    },
+  ], {
+    message: `${what}\n\nOpspile-Editor: ${me.name || me.email}`,
+    by: `human:${me.email}`,
+    at,
+    author: { name: me.name || me.email, email: me.email },
+    logEntry: `**Update**: ${what} (${me.name || me.email})`,
+    staff: true,
+  })).catch((e) => ({ error: e.message }));
+  if (res.error || res.conflict) {
+    const status = res.conflict ? 409 : 400;
+    return json({ error: res.error || res.conflict, areas: await allAreas(env) }, status);
+  }
+  await env.DB.batch(carryStatements(env.DB, team, id, to));
+  console.log(JSON.stringify({
+    route: 'topics', action: 'move', team, path: id, to, commit: res.commit || null,
+  }));
+  return json({
+    ok: true, commit: res.commit || null, path: to, areas: await allAreas(env),
+  });
+}
+
+/**
+ * POST /api/areas/merge `{ team, id, into }`: topic `id` of `team`'s knowledge base merged into
+ * topic `into` beside it (of the same parent, `team`'s file too): one write, from the blobs it
+ * read,
+ * that deletes `id`'s file and lists its paths in `into`'s `moved_from`, so the compile gives its
+ * follows and Clef's answers to `into` (a merge's file lists both topics' paths, so its followers
+ * are both's). `into` keeps its own question.
+ */
+export async function mergeArea(env, me, body, io = KB_IO) {
+  const team = clean(body.team, 64);
+  const id = clean(body.id, MAX_TOPIC_ID).toLowerCase();
+  const into = clean(body.into, MAX_TOPIC_ID).toLowerCase();
+  const refused = await movable(env, me, team, id);
+  if (refused) {
+    return json({ error: refused.error }, refused.status);
+  }
+  if (!isTopicId(into) || into === id || parentOf(into) !== parentOf(id)) {
+    return json({ error: `${id} is merged into a topic beside it, under ${parentOf(id)}` }, 400);
+  }
+  const [from, target] = await Promise.all([
+    fileOf(io, env, team, id), fileOf(io, env, team, into),
+  ]);
+  if (from.error) {
+    return json({ error: `${team} has no topic ${id}` }, 404);
+  }
+  if (target.error) {
+    return json({ error: `${team}'s knowledge base has no topic ${into}: a merge is one write, of one knowledge base` }, 409);
+  }
+  if (!['draft', CONFIRMED].includes(target.row.status)) {
+    return json({ error: `${into} is ${target.row.status}: merge into a draft or a confirmed topic` }, 409);
+  }
+  const at = new Date().toISOString();
+  const what = `Merge the topic ${from.row.name} (${id}) into ${target.row.name} (${into})`;
+  const moved = [...new Set([...target.row.moved, id, ...from.row.moved])]
+    .filter((p) => p !== into);
+  const res = await Promise.resolve(io.write(env, `kb-team-${team}`, [
+    { path: from.path, delete: true, base: from.hash },
+    {
+      path: target.path,
+      content: withAreaFields(target.text, { moved_from: moved }),
+      base: target.hash,
+    },
+  ], {
+    message: `${what}\n\nOpspile-Editor: ${me.name || me.email}`,
+    by: `human:${me.email}`,
+    at,
+    author: { name: me.name || me.email, email: me.email },
+    logEntry: `**Update**: ${what} (${me.name || me.email})`,
+    staff: true,
+  })).catch((e) => ({ error: e.message }));
+  if (res.error || res.conflict) {
+    const status = res.conflict ? 409 : 400;
+    return json({ error: res.error || res.conflict, areas: await allAreas(env) }, status);
+  }
+  await env.DB.batch(carryStatements(env.DB, team, id, into, { merged: true }));
+  console.log(JSON.stringify({
+    route: 'topics', action: 'merge', team, path: id, into, commit: res.commit || null,
+  }));
+  return json({
+    ok: true, commit: res.commit || null, path: into, areas: await allAreas(env),
+  });
 }

@@ -77,6 +77,7 @@ const GONE = [
   ['tech_moves', 'team', '1 = 1'],
   ['tech_icons', 'team', '1 = 1'],
   ['areas', 'team', '1 = 1'],
+  ['topic_moves', 'team', '1 = 1'],
   ['profile_snapshots', 'slug', "kind = 'team'"],
   // What MOVED left behind, a name `into` has already: it goes with the team, credentials and
   // all, so that a team made later with its slug does not get them back.

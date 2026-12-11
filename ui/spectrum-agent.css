@@ -557,6 +557,8 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 }
 .spectrum .agent #editor .log .c .h .mono { font-size: var(--spectrum-code-size-xs); }
 .spectrum .agent #editor .log .c .m { margin-top: var(--spectrum-spacing-50); }
+/* The commit the address named (#commit=…): an agent's review, linked from the Topics page. */
+.spectrum .agent #editor .log .c.here { background: var(--spectrum-blue-100); padding-inline: var(--spectrum-spacing-200); }
 
 /* ---- the agents' views: thread agents, tools and MCP servers, extraction rules ------------
    ListView rows, divided, each with its Switch at the end; group headings over them. */

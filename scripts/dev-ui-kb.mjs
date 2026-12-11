@@ -14,12 +14,23 @@ import git from 'isomorphic-git';
 import { checkChanges, commitChanges } from '../src/agent/kbwrite.js';
 import { memfs } from '../src/agent/memfs.js';
 import { isEntry, isProductIcon, SYSTEM_PROMPT } from '../src/agent/okf.js';
-import { PRODUCT_ICONS } from './dev-ui-fixtures.mjs';
+import { PRODUCT_ICONS, TOPIC_FILES } from './dev-ui-fixtures.mjs';
 import { encodePng } from '../src/ico.js';
 import { inCatalog } from '../src/catalog.js';
-import { areaFile, isArea } from '../src/areas.js';
+import {
+  areaFile, isArea, TOPIC_TYPE, withAreaFields,
+} from '../src/areas.js';
 import { BUILT_IN_AREAS } from '../src/label.js';
 import { stackFile } from '../src/stack.js';
+
+/** The topics of TOPIC_FILES of knowledge base `repo`, as files under areas/ (src/areas.js). */
+const topicFiles = (repo) => Object.fromEntries((TOPIC_FILES[repo] || [])
+  .map(([id, title, what, status, confirmed]) => {
+    const file = areaFile({
+      title, what, status, type: TOPIC_TYPE,
+    });
+    return [`areas/${id}.md`, confirmed ? withAreaFields(file, { confirmed }) : file];
+  }));
 
 /**
  * Fake knowledge bases for `npm run ui:dev`: real git repos in memory, written by the same
@@ -355,6 +366,7 @@ const SEED = {
         '---', 'type: Product', 'title: Fastly', 'description: Fastly as CDN, with Compute at the edge',
         'layer: edge', '---', '', 'Edge ops\' own words for it, in its channels.', '',
       ].join('\n'),
+      ...topicFiles('kb-team-edge'),
     },
   },
   // The admin team's: its extraction rules and tech stack apply to every channel.
@@ -362,7 +374,10 @@ const SEED = {
   'kb-team-admin': {
     name: 'Admin',
     kind: 'team',
-    files: Object.fromEntries(BUILT_IN_AREAS.map((a) => [`areas/${a.id}.md`, areaFile({ title: a.name, what: a.what })])),
+    files: {
+      ...Object.fromEntries(BUILT_IN_AREAS.map((a) => [`areas/${a.id}.md`, areaFile({ title: a.name, what: a.what })])),
+      ...topicFiles('kb-team-admin'),
+    },
   },
   'kb-team-forms': { name: 'Forms ops', kind: 'team', files: formsFiles() },
   'kb-org-acme': {

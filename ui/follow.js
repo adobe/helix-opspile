@@ -29,11 +29,13 @@
  *   `{ ok, status, data }`), how it says what happened (`say(text, undo)`, `undo` a function or
  *   none; a toast of its own without), and whether it changes nothing (viewing as someone).
  * - `set(state)`: what GET /api/follows answers, and what every button and list draws from.
- * - `button({ kind, id, name }, { mute, team })`: the button's HTML, `''` where there is nothing
- *   to follow (no state yet, read-only, an unassigned customer, a person known by an account
- *   only); `mute: false` leaves out a customer's Mute, `team` is the team whose page it is on,
- *   the only team its chevron has. Clicks are handled here, for the whole page.
- * - `on(fn)`: `fn(change)` after each change is done, `{ kind, id, name, team, follow, mute }`.
+ * - `button({ kind, id, name }, { mute, team, confirm })`: the button's HTML, `''` where there is
+ *   nothing to follow (no state yet, read-only, an unassigned customer, a person known by an
+ *   account only); `mute: false` leaves out a customer's Mute, `team` is the team whose page it is
+ *   on, the only team its chevron has, and `confirm` says it is a draft topic, which a follow
+ *   confirms (src/topicconfirm.js): Follow and confirm. Clicks are handled here, for the whole page.
+ * - `on(fn)`: `fn(change)` after each change is done, `{ kind, id, name, team, follow, mute }`,
+ *   and `confirmed` where it followed a draft topic (what PUT /api/follows says became of it).
  * - `menu()`: the Following section of your menu (#menu), what you follow and mute, each to
  *   stop, and Find something to follow (ui/followsuggest.js, in a dialog).
  * - `follows(kind, id, who)`, `muted(kind, id)`, `teams(kind, id)`, `ready()`, `state()`.
@@ -144,24 +146,25 @@ globalThis.Follow = (() => {
   };
 
   /** The button's title: what following it does, and who else does. */
-  function followTitle(kind, id, raw, team) {
+  function followTitle(kind, id, raw, team, confirming = false) {
     const on = follows(kind, id);
     // A thread's name is its title, already beside the button.
     const name = kind === 'thread' ? 'this thread' : raw;
     const by = shownTeams(kind, id, team).map(teamName);
     const also = by.length ? ` Followed by ${and(by)}.` : '';
-    return on ? `Following ${name}. Click to stop.${also}`
+    if (on) return `Following ${name}. Click to stop.${also}`;
+    return confirming ? `Follow to confirm the draft ${name}, as you, and ${brings(kind, name)} once it is.${also}`
       : `Follow to ${brings(kind, name)}.${also}`;
   }
 
   /** What the button holds for `{ kind, id, name }`. */
-  function inner(kind, id, name, withMute, team) {
+  function inner(kind, id, name, withMute, team, confirming = false) {
     const on = follows(kind, id);
     const may = mayFor(kind);
     const n = shownTeams(kind, id, team).length;
     const meBusy = busy.has(`${key(kind, id)}:me`);
     const main = `<button type="button" class="fo-b" data-fo-act="me" aria-pressed="${on}"
-      title="${esc(followTitle(kind, id, name, team))}"${meBusy ? ' disabled' : ''}>${on ? 'Following' : 'Follow'}</button>`;
+      title="${esc(followTitle(kind, id, name, team, confirming))}"${meBusy ? ' disabled' : ''}>${on ? 'Following' : `Follow${confirming ? ' and confirm' : ''}`}</button>`;
     // The chevron: where you may follow for a team, or, on a team's page, where you are on it.
     const split = team ? relevant(kind, team).length > 0 : may.length > 0;
     const more = split ? `<button type="button" class="fo-more" data-fo-act="who" aria-haspopup="menu" aria-expanded="false"
@@ -173,13 +176,14 @@ globalThis.Follow = (() => {
     return `<span class="fo-follow${more ? ' split' : ''}">${main}${more}</span>${muteBtn}`;
   }
 
-  function button({ kind, id, name }, { mute: muting = MUTE_KINDS.includes(kind), team = null } = {}) {
+  function button({ kind, id, name }, { mute: muting = MUTE_KINDS.includes(kind), team = null, confirm = false } = {}) {
     if (!ready() || !followable(kind, id)) return '';
     const shown = name || nameOf(kind, id);
     if (name) shownAs.set(key(kind, id), name);
     const withMute = muting && MUTE_KINDS.includes(kind);
     const at = team && TEAM_KINDS.includes(kind) ? String(team) : null;
-    return `<span class="fo" data-fo="${esc(kind)}" data-fo-id="${esc(id)}" data-fo-name="${esc(shown)}"${at ? ` data-fo-team="${esc(at)}"` : ''}${withMute ? ' data-fo-mute' : ''}>${inner(kind, String(id), shown, withMute, at)}</span>`;
+    const confirming = Boolean(confirm) && kind === 'area';
+    return `<span class="fo" data-fo="${esc(kind)}" data-fo-id="${esc(id)}" data-fo-name="${esc(shown)}"${at ? ` data-fo-team="${esc(at)}"` : ''}${withMute ? ' data-fo-mute' : ''}${confirming ? ' data-fo-confirm' : ''}>${inner(kind, String(id), shown, withMute, at, confirming)}</span>`;
   }
 
   /** Every button and list on the page, drawn again from the state. */
@@ -188,7 +192,7 @@ globalThis.Follow = (() => {
       const {
         fo: kind, foId: id, foName: name, foTeam: team,
       } = el.dataset;
-      el.innerHTML = ready() ? inner(kind, id, name, el.hasAttribute('data-fo-mute'), team || null) : '';
+      el.innerHTML = ready() ? inner(kind, id, name, el.hasAttribute('data-fo-mute'), team || null, el.hasAttribute('data-fo-confirm')) : '';
     }
     if (pop.el?.matches(':popover-open')) drawPop();
     menu();
@@ -204,6 +208,7 @@ globalThis.Follow = (() => {
       may: state.may || [],
       names: state.names || {},
       teamNames: state.teamNames || {},
+      moved: state.moved || {},
     } : null;
     redraw();
   }
@@ -218,6 +223,14 @@ globalThis.Follow = (() => {
     of[kind] = on ? [...list, String(id)] : list;
     if (who === 'me' && on && MUTE_KINDS.includes(kind)) next.muted[kind] = ids(next.muted[kind]).filter((x) => x !== String(id));
     return next;
+  }
+
+  /** What became of a draft topic a follow confirms (`confirmed` of PUT /api/follows), said. */
+  function confirmedSaid(c) {
+    if (!c) return '';
+    if (c.pending) return ' It is confirmed as soon as its knowledge base takes the change.';
+    if (c.status === 'confirmed') return c.commit ? ' You confirmed it.' : ` Confirmed by ${c.name || c.by || 'someone'}.`;
+    return ` It was ${c.status} meanwhile.`;
   }
 
   /**
@@ -243,8 +256,9 @@ globalThis.Follow = (() => {
       return false;
     }
     set(res.data);
-    cfg.say(said.text, undo);
-    for (const fn of listeners) fn({ kind, id: String(id), name, ...change });
+    cfg.say(`${said.text}${confirmedSaid(res.data?.confirmed)}`, undo);
+    const confirmed = res.data?.confirmed ? { confirmed: res.data.confirmed } : {};
+    for (const fn of listeners) fn({ kind, id: String(id), name, ...change, ...confirmed });
     return true;
   }
 
@@ -357,7 +371,7 @@ globalThis.Follow = (() => {
       ${sorted(ro).map((t) => row(t, teamName(t), following.includes(t), false, 'not a team you manage')).join('')}
       ${all ? '' : `<label class="fo-another"><span class="hint">Another team</span><input type="search" class="fo-find" autocomplete="off" spellcheck="false" value="${esc(pop.find)}"></label>
         ${sorted(found).slice(0, SHOWN_TEAMS).map((t) => row(t, teamName(t), follows(kind, id, t), true)).join('')}`}
-      <p class="hint fo-hint">${kind === 'org' ? `Teams share ${esc(name)}'s channels in their inbox.` : `Teams see threads about ${esc(name)} in their inbox.`}</p>`;
+      <p class="hint fo-hint">${kind === 'org' ? `Teams share ${esc(name)}'s channels in their inbox.` : `Teams see threads about ${esc(name)} in their inbox.`}${at.hasAttribute('data-fo-confirm') ? ' A follow confirms this draft.' : ''}</p>`;
     const el = popEl();
     const focused = keepFind && document.activeElement?.matches?.('.fo-find');
     // The row that had the focus keeps it, drawn again.
@@ -452,8 +466,22 @@ globalThis.Follow = (() => {
     const followed = order.flatMap((k) => ids(st.me[k]).map((id) => [k, id]))
       .sort(([ka, a], [kb, b]) => order.indexOf(ka) - order.indexOf(kb) || nameOf(ka, a).localeCompare(nameOf(kb, b)));
     const mutedList = ids(st.muted.org).map((id) => ['org', id]);
+    // What the daily count says of one (src/followcounts.js `personNotes`): it moved, or it is gone.
+    const note = (kind, id) => (st.moved || {})[`${kind}:${id}`];
+    const noted = (kind, id) => {
+      const n = note(kind, id);
+      if (!n) return `<small>${esc(NOUN[kind])}</small>`;
+      if (n.gone) return '<small class="fo-gone">gone</small>';
+      return `<small class="fo-moved">${esc(`${n.before} → ${n.after}`)}</small>`;
+    };
+    const why = (kind, id) => {
+      const n = note(kind, id);
+      if (!n) return '';
+      if (n.gone) return ` It is gone: no team has this ${NOUN[kind]} any more, so it catches no new threads.`;
+      return ` It catches ${n.after} threads of the last 26 weeks, ${n.before} on ${n.since}: a catalog change or a relabel moves what Clef says.`;
+    };
     const item = (kind, id, act, title) => `<button class="item" role="switch" aria-checked="true" data-fo-menu="${act}" data-kind="${esc(kind)}" data-id="${esc(id)}"
-      title="${esc(title)}"><span class="${act === 'mute' ? 'fo-ico' : 'ck s2-check'}" aria-hidden="true"></span><span class="fo-who">${esc(nameOf(kind, id))}</span><small>${esc(NOUN[kind])}</small></button>`;
+      title="${esc(`${title}.${act === 'follow' ? why(kind, id) : ''}`)}"><span class="${act === 'mute' ? 'fo-ico' : 'ck s2-check'}" aria-hidden="true"></span><span class="fo-who">${esc(nameOf(kind, id))}</span>${act === 'follow' ? noted(kind, id) : `<small>${esc(NOUN[kind])}</small>`}</button>`;
     list.innerHTML = followed.map(([k, id]) => item(k, id, 'follow', 'Click to stop following')).join('')
       + (mutedList.length ? `<div class="fo-h sub">Muted</div>${mutedList.map(([k, id]) => item(k, id, 'mute', 'Click to unmute')).join('')}` : '');
     const yours = mine();

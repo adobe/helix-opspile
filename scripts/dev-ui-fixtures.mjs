@@ -360,6 +360,23 @@ export const QUESTIONS = [
 ];
 
 /**
+ * What follows catch (src/followcounts.js), in the preview: the daily counts of yesterday and
+ * today (`[kind, target, before, after]`; an `area` of null is the topic Edge ops follows, the
+ * first one dev-ui.mjs finds), and what Edge ops follows besides (`follows`, one of them in no
+ * catalog: `legacy-cms`, gone). Platform's catalog was compiled again since, and a relabel ran,
+ * so the reports say both. scripts/dev-ui-admin.mjs stores them as the cron would and files the
+ * reports with the real code: Edge ops' are its manager's (`--manager`), else the admin team's
+ * (`--admin`); Dana's own follows show theirs in her menu's Following.
+ */
+export const FOLLOW_COUNTS = {
+  counts: [['tech', 'da', 6, 130], ['tech', 'aemcs', 41, 33], ['area', null, 18, 31], ['area', 'seo', 52, 70]],
+  gone: [['tech', 'legacy-cms']],
+  follows: ['da', 'aemcs', 'legacy-cms'],
+  total: 4200,
+  relabeled: 3300,
+};
+
+/**
  * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
  * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo in the color given).
  * Fastly has one, so its card in what to follow, a thread's tech menu and the overviews show it;
@@ -370,6 +387,120 @@ export const PRODUCT_ICONS = {
   'kb-team-edge': [['products/fastly/cdn.png', [234, 88, 12]]],
   'kb-team-platform': [['products/fastly/cdn.png', [234, 88, 12]], ['products/adobe/aem-sites.png', [200, 16, 46]]],
 };
+
+/**
+ * The topics under the areas in the preview (src/areas.js), as files of the teams' knowledge bases
+ * (dev-ui-kb.mjs writes them): `[path, title, description, status, confirmed]`. The Topics page
+ * lists each under its area with its status: a part of a topic (a draft, Follow and confirm), a
+ * retired topic, Edge ops' draft under the admin team's area, one a follow confirmed (who did), one
+ * the inbox proposed (TOPIC_FOUND), and one under no team's area (orphaned, at the end).
+ */
+export const TOPIC_FILES = {
+  'kb-team-admin': [
+    ['cdn/purge-and-stale-cache', 'Purges and stale cache', 'purging a CDN cache, and pages that stay stale after a publish'],
+    ['cdn/purge-and-stale-cache/surrogate-keys', 'Surrogate keys', 'purging by surrogate key or cache tag', 'draft'],
+    ['seo/sitemaps', 'Sitemaps', 'sitemaps: generating, submitting and indexing them'],
+    ['seo/hreflang', 'Hreflang', 'hreflang tags for the pages of a site in several languages', 'retired'],
+  ],
+  'kb-team-edge': [
+    ['cdn/edge-rules', 'Edge rules', 'rules at the CDN edge: redirects, headers and rewrites', 'draft'],
+    ['checkout/payments', 'Payments', 'payment steps of a checkout'],
+    // A draft Priya confirmed by following it (src/topicconfirm.js): "confirmed by Priya Nair".
+    ['cdn/image-delivery', 'Image delivery', 'resizing and serving images from the CDN', 'confirmed',
+      { by: 'priya@example.com', at: '2026-12-10T09:00:00.000Z', via: 'follow' }],
+    // A draft the cron proposed from the topic map (src/topicdrafts.js, TOPIC_FOUND): "found by
+    // the inbox, 14 threads, 6 customers".
+    ['cdn/redirect-loops', 'Redirect loops', 'redirects at the CDN that send a page back to itself, or round in a loop', 'draft'],
+    // Another the cron proposed, its review by the knowledge base's agent under way
+    // (TOPIC_REVIEWS): "the agent is reviewing it".
+    ['cdn/origin-timeouts', 'Origin timeouts', 'requests from the CDN to the origin that time out', 'draft'],
+    // A draft Priya wrote (dev-ui.mjs), which Clef answers as it answers Redirect loops
+    // (TOPIC_ANSWERS): New and proposed suggests merging it.
+    ['cdn/redirect-chains', 'Redirect chains', 'chains of redirects at the CDN, one rule sending to another', 'draft'],
+    // A draft of Edge ops' that Clef answers as it answers Image delivery, a confirmed topic beside
+    // it (TOPIC_ANSWERS): New and proposed suggests merging the draft into the confirmed one.
+    ['cdn/image-resizing', 'Image resizing', 'images resized at the CDN for each screen size', 'draft'],
+  ],
+};
+
+/**
+ * The Topics page on the tree in the preview (src/topicpage.js): which threads of the made-up
+ * map's clusters (dev-ui-topics.mjs, by label) Clef put in which topic file, and how many of them
+ * (`[cluster, path, share, like?]`, `like` a path whose threads it takes that share of); a thread
+ * in a topic is in its area too. Redirect loops and Redirect chains take almost the same threads
+ * (a merge of two drafts suggested), Image resizing almost Image delivery's (a draft into a
+ * confirmed topic), and the purge topic's part the cron split off half of the purge cluster's.
+ */
+export const TOPIC_ANSWERS = [
+  ['CDN purge and stale cache', 'cdn/purge-and-stale-cache', 0.9],
+  ['CDN purge and stale cache', 'cdn/purge-and-stale-cache/surrogate-keys', 0.45],
+  ['Bring-your-own CDN setup', 'cdn/edge-rules', 0.5],
+  ['Bring-your-own CDN setup', 'cdn/origin-timeouts', 0.35],
+  ['Redirects and URLs', 'cdn/redirect-loops', 0.6],
+  // Most of Redirect loops' threads, and few others: `[cluster, path, share, like]`.
+  ['Redirects and URLs', 'cdn/redirect-chains', 0.9, 'cdn/redirect-loops'],
+  ['Images and page speed', 'cdn/image-delivery', 0.5],
+  // Almost all of Image delivery's threads: a draft to merge into the confirmed topic.
+  ['Images and page speed', 'cdn/image-resizing', 0.9, 'cdn/image-delivery'],
+  ['Indexing and sitemaps', 'seo/sitemaps', 0.8],
+];
+
+/**
+ * What else New and proposed shows in the preview: the purge topic split in two by the cron (its
+ * part Surrogate keys written as a draft, another named and checked, still to be written), Clef's
+ * checks of the cron's drafts (`[path, own, others]`), the catalog's proposals (`[kind, cluster,
+ * name of the technology]`: a part of Managed CDN, and a cluster about one product alone), the
+ * cluster an old address (`/inbox/topics/topic:<n>`) names that matched a file, and one thread of
+ * an individual portal channel of a team Dana is not on, in Redirect loops: counted, not shown.
+ */
+export const TOPIC_PAGE = {
+  split: {
+    team: 'admin',
+    path: 'cdn/purge-and-stale-cache',
+    part: 'cdn/purge-and-stale-cache/surrogate-keys',
+    at: '2026-12-07T09:30:00.000Z',
+    pending: { name: 'Purge API errors', what: 'errors and refusals from the purge API', state: 'checked' },
+  },
+  checks: [
+    ['cdn/redirect-loops', '7/8', '1/8'],
+    ['cdn/origin-timeouts', '6/8', '2/8'],
+    ['cdn/purge-and-stale-cache/surrogate-keys', '8/8', '1/8'],
+  ],
+  features: [
+    ['feature', 'Bring-your-own CDN setup', 'Adobe Managed CDN'],
+    ['product', 'Forms and integrations', 'Adaptive forms'],
+  ],
+  matched: [['CDN purge and stale cache', 'cdn/purge-and-stale-cache']],
+  individual: {
+    path: 'cdn/redirect-loops', team: 'experience-workspace', title: 'A redirect loop on the sign-in page',
+  },
+  // A team's compile that changed what Clef is asked, weeks ago: the catalog's, then the areas'.
+  changes: [['edge', 8, 'a', 'x'], ['edge', 5, 'b', 'x'], ['admin', 9, 'c', 'y'], ['admin', 3, 'c', 'z']],
+};
+
+/**
+ * The drafts of TOPIC_FILES the cron proposed (src/topicdrafts.js), as D1 has them: `[team, path,
+ * threads, customers, at]`, a row of topic_writes and of topic_centres each.
+ */
+export const TOPIC_FOUND = [
+  ['edge', 'cdn/redirect-loops', 14, 6, '2026-12-08T16:30:00.000Z'],
+  ['edge', 'cdn/origin-timeouts', 9, 4, '2026-12-11T10:10:00.000Z'],
+];
+
+/**
+ * The knowledge-base agent's reviews of TOPIC_FOUND's drafts (src/topicreviews.js): `[team, path,
+ * review]`, `review.what` the question it wrote instead (a commit of its own, beside the draft:
+ * "The agent changed the question", linking it in the history), or none for one still open
+ * ("the agent is reviewing it").
+ */
+export const TOPIC_REVIEWS = [
+  ['edge', 'cdn/redirect-loops', {
+    what: 'redirect rules at the CDN or the origin that send a page back to itself, or round in a loop between two hosts',
+    note: 'Its threads are loops between the CDN\'s and the origin\'s redirects as much as the CDN\'s alone: the question asks about both now.',
+    at: '2026-12-08T17:05:00.000Z',
+  }],
+  ['edge', 'cdn/origin-timeouts', { at: '2026-12-11T10:30:00.000Z' }],
+];
 
 /**
  * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what
@@ -1645,8 +1776,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       ['dana', 60 * 36, 'Here they are: `x-cache: HIT`, `age: 5402`, served by the FRA edge after the purge returned 200.'],
     ],
     reads: { dana: 'latest' },
+    // In a topic under its area too (Clef down the tree, labels.subtopics): the inbox's Topic
+    // filter and the thread's topics list it after the area, by the name of its file.
     label: {
-      kind: 'incident', next_actor: 'vendor', urgency: 1.2, resolved_p: 0.1, topics: ['cdn'],
+      kind: 'incident',
+      next_actor: 'vendor',
+      urgency: 1.2,
+      resolved_p: 0.1,
+      topics: ['cdn', 'cdn/purge-and-stale-cache'],
     },
   });
 

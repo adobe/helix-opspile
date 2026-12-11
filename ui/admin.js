@@ -51,8 +51,9 @@
 const state = {
   me: null, tab: 'teams', listError: '', teams: [], unassigned: null, orgs: [], types: [], sel: null, filter: '', view: null,
   // The knowledge bases you see (GET /api/kb), and which section of the team or the org picked
-  // is open (`own`, or one of its agent's, SECTIONS), with the file open in its knowledge base.
-  bases: [], section: null, path: null,
+  // is open (`own`, or one of its agent's, SECTIONS), with the file open in its knowledge base,
+  // and in its history the commit the address named (`#commit=`).
+  bases: [], section: null, path: null, commit: null,
   // Every ops team (GET /api/teams): the list of the teams you do not manage.
   directory: [],
   requests: [], openRequests: 0, names: {}, noIcon: false,
@@ -362,7 +363,13 @@ function address({
   if (section === 'own') return Address.adminHref({ tab, sel, section: sel === UNASSIGNED ? null : 'manage' });
   if (!section || section === 'overview') return Address.adminHref({ tab, sel });
   return Address.adminHref({
-    tab, sel, section, path: section === 'kb' ? path : null,
+    tab,
+    sel,
+    section,
+    path: section === 'kb' ? path : null,
+    // A commit of the history the address named (`#commit=`, the Topics page's link to a topic
+    // review's): kept while the history is open, so the history marks it (ui/agent.js).
+    hash: section === 'history' && state.commit ? { commit: state.commit } : null,
   });
 }
 /** The address of what is on screen, in place of the one there, or as a new entry (`push`). */
@@ -395,7 +402,7 @@ function wanted(url) {
   else if (q.get('mcp_global_connected')) flash = { global: q.get('mcp_global_connected') };
   else if (q.get('mcp_connected')) flash = { connected: q.get('mcp_connected') };
   return {
-    tab, sel, section, path: at.path, channel: at.hash.get('channel'), flash,
+    tab, sel, section, path: at.path, channel: at.hash.get('channel'), commit: at.hash.get('commit'), flash,
   };
 }
 
@@ -411,8 +418,9 @@ async function openUrl(url, { push = true, instant = false } = {}) {
     return;
   }
   const {
-    tab, sel, section, path, channel, flash,
+    tab, sel, section, path, channel, commit, flash,
   } = wanted(url);
+  state.commit = section === 'history' ? commit : null;
   // The same address again (the row on screen, picked again) is no new entry.
   if (push && url !== `${location.pathname}${location.search}${location.hash}`) history.pushState(null, '', url);
   // Another section of the page open, or another file in its knowledge base.
@@ -1100,6 +1108,7 @@ function openSection(section, { path = null, channel = null, flash = null } = {}
   const was = state.section;
   state.section = next;
   state.path = next === 'kb' ? path : null;
+  if (next !== 'history') state.commit = null;
   toUrl();
   if (inKb(next) && inKb(was) && $('files')) {
     drawSections();

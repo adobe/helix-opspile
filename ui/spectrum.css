@@ -897,6 +897,9 @@ dialog.followsheet .fs-body { overflow: auto; }
 .spectrum .menu .item .fo-who { flex: 1; text-align: start; }
 .spectrum .menu .item .fo-ico { width: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .menu .item small { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+/* A follow whose count moved, or whose target is gone (ui/follow.js, src/followcounts.js). */
+.spectrum .menu .item small.fo-moved { color: var(--spectrum-notice-visual-color); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .menu .item small.fo-gone { color: var(--spectrum-negative-visual-color); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .fo-pop .fo-another { display: grid; gap: var(--spectrum-spacing-50); padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); }
 .spectrum .fo-pop .fo-find { min-height: var(--s2-ctl); }
 .spectrum .fo-pop .fo-hint { margin: var(--spectrum-spacing-75) var(--spectrum-spacing-100) var(--spectrum-spacing-50); max-width: calc(var(--spectrum-spacing-100) * 34); font-size: var(--spectrum-font-size-75); }
@@ -1253,6 +1256,7 @@ dialog.followsheet .fs-body { overflow: auto; }
 }
 .sidenav .navsub .navrow { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100)); }
 .sidenav .navrow.d1 { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100)); }
+.sidenav .navrow.d2 { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + 2 * (var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100))); }
 .sidenav .navsub .navsub .navrow { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + 2 * (var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100))); }
 .sidenav .navnote, .sidenav .navempty {
   padding: var(--spectrum-spacing-75) var(--spectrum-component-edge-to-text-100);

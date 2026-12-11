@@ -2630,6 +2630,9 @@ async function changed(repo) {
 async function showHistory({ force = false, nav = 'push' } = {}) {
   if (!force && state.file && !(await leave())) return false;
   if (!force) showPane('editor');
+  // A commit the address names (`#commit=<hash>`, as the Topics page links an agent's review),
+  // read before the address is written again: marked, and scrolled to.
+  const wanted = new URLSearchParams(location.hash.replace(/^#/, '')).get('commit');
   state.view = 'history';
   state.file = null;
   renderFiles();
@@ -2638,8 +2641,9 @@ async function showHistory({ force = false, nav = 'push' } = {}) {
   const { ok, body } = await call(`/api/kb/log?repo=${encodeURIComponent(state.repo)}`);
   if (!ok) { $('editor').innerHTML = `<div class="empty">${esc(body.error || 'Could not read the history.')}</div>`; return true; }
   $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="heading">History of ${esc(base()?.name || 'the knowledge base')}</span></div>
-    <div class="log">${body.commits.map((c) => `<div class="c"><div class="h"><span class="mono">${esc(c.hash)}</span>, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
+    <div class="log">${body.commits.map((c) => `<div class="c${wanted && c.hash === wanted.slice(0, c.hash.length) ? ' here' : ''}"><div class="h"><span class="mono">${esc(c.hash)}</span>, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
       <div class="m">${esc(c.message)}</div></div>`).join('') || '<div class="empty">No commits yet.</div>'}</div>`;
+  $('editor').querySelector('.log .c.here')?.scrollIntoView({ block: 'center' });
   return true;
 }
 

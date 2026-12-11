@@ -19,6 +19,7 @@ import { channelPath, writeMessage } from './channels.js';
 import { attachmentsOf, exportThreads, queueExport } from './clickhouse.js';
 import { ensureChannelKnowledgeBases } from './kb.js';
 import { LABEL_DELAY_SECONDS, labelThread } from './label.js';
+import { backfillTopics } from './topicbackfill.js';
 import { VECTORIZE_DELAY_SECONDS, vectorizeThread } from './vectors.js';
 import { linkThread } from './threadlinks.js';
 import { dethread, rethread, RETHREAD_DELAY_SECONDS } from './rethread.js';
@@ -739,7 +740,7 @@ export async function processKey(env, key, cache = {}) {
 /** Whom a queue job works for: its thread, where it names one (src/cogs/meter.js). */
 export function jobSubject(body) {
   const thread = body.label || body.vectorize || body.rethread || body.agent || body.files
-    || body.watched || body.link || body.retitle
+    || body.watched || body.link || body.retitle || body.topics
     || (body.backfill && body.backfill.thread)
     || (body.export && [].concat(body.export).length === 1 && [].concat(body.export)[0]);
   return typeof thread === 'string' ? { thread } : {};
@@ -797,6 +798,7 @@ export async function consume(batch, baseEnv, meter = null) {
       || (body.watched && `watched:${body.watched}`)
       || (body.link && `link:${body.link}`)
       || (body.retitle && `retitle:${body.retitle}`)
+      || (body.topics && `topics:${body.topics}`)
       || (body.files && `files:${body.files}`)
       || (body.refile && `refile:${body.refile.source}:${body.refile.channelId}`)
       || (body.catchup && `catchup:${body.catchup.channelId}`)
@@ -873,6 +875,15 @@ export async function consume(batch, baseEnv, meter = null) {
       } else if (body.retitle) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await askForTitle(env, body.retitle) };
+      } else if (body.topics) {
+        // The topics' backfill (src/topicbackfill.js): what the thread has no answer to. Those who
+        // follow a topic it is in now hear of it, as of a label (not of an imported thread's).
+        // eslint-disable-next-line no-await-in-loop
+        r = { key, ...await backfillTopics(env, body.topics) };
+        if (r.areas && !r.imported) {
+          // eslint-disable-next-line no-await-in-loop
+          await announceFollowed(env, body.topics, null, r.areas);
+        }
       } else if (body.export) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await exportThreads(env, body.export, { at: body.at || null }) };
