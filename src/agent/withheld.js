@@ -105,8 +105,27 @@ async function stored(agent, messages) {
   return out;
 }
 
+/**
+ * The opspile app's own posts among the messages read (src/ownposts.js): what was kept of them
+ * before they were known for its own goes, the inbox's row first, then the verdict, so that a
+ * failure leaves both for the next read. Once per object and message, until a read that did not
+ * know it for the app's copies a row of it again.
+ */
+async function forget(agent, own, kept) {
+  const gone = own.filter((m) => !kept.has(`own:${m.id}`));
+  if (!gone.length) {
+    return;
+  }
+  await agent.env.DB.prepare(`DELETE FROM agent_withheld WHERE rowid IN (
+    SELECT w.rowid FROM json_each(?) j JOIN agent_withheld w
+      ON w.thread = json_extract(j.value, '$.thread') AND w.message = json_extract(j.value, '$.message'))`)
+    .bind(JSON.stringify(gone.map((m) => ({ thread: m.thread, message: m.id })))).run();
+  await Promise.all(gone.map((m) => agent.ctx.storage.delete(`verdict:${m.id}`)));
+  gone.forEach((m) => kept.add(`own:${m.id}`));
+}
+
 /** keepWithheld, once: never throws. */
-async function mirror(agent, messages) {
+async function mirror(agent, messages, appPosts = []) {
   if (typeof agent.target !== 'function' || !agent.env.DB) {
     return;
   }
@@ -119,6 +138,7 @@ async function mirror(agent, messages) {
     // eslint-disable-next-line no-param-reassign
     agent.withheldKept = agent.withheldKept || new Set();
     const kept = agent.withheldKept;
+    await forget(agent, appPosts, kept);
     const mine = messages.filter((m) => own.has(m.thread));
     const verdicts = await stored(agent, mine);
     const held = [];
@@ -137,7 +157,12 @@ async function mirror(agent, messages) {
     }
     const rows = (list) => list.map((r) => ({ ...r, once: undefined }));
     await insert(agent.env, rows(held));
-    held.forEach((r) => kept.add(r.once));
+    // A read that did not know a post for the app's (its account not looked up) may hold it:
+    // the next read that knows it forgets it again.
+    held.forEach((r) => {
+      kept.add(r.once);
+      kept.delete(`own:${r.message}`);
+    });
     await clear(agent.env, rows(cleared));
     cleared.forEach((r) => kept.add(r.once));
     if (!agent.withheldBackfilled) {
@@ -156,12 +181,14 @@ async function mirror(agent, messages) {
  * withholds a message is its row, of its version; an edit a check passed clears the row of a
  * version before it, so that the inbox lists what the agent withholds. One copy at a time, so
  * that an earlier copy never lands after a later one; each once per object and version, and the
- * older ones once per agent. Never throws: the inbox then shows fewer withheld messages, or one
- * of an earlier version (which it does not list), and the log says why.
+ * older ones once per agent. The opspile app's own posts among them (`own`, src/ownposts.js) are
+ * never withheld: their rows and verdicts from before go (`forget`). Never throws: the inbox then
+ * shows fewer withheld messages, or one of an earlier version (which it does not list), and the
+ * log says why.
  */
-export function keepWithheld(agent, messages) {
+export function keepWithheld(agent, messages, own = []) {
   const run = (agent.mirroring || Promise.resolve()).catch(() => {})
-    .then(() => mirror(agent, messages));
+    .then(() => mirror(agent, messages, own));
   // eslint-disable-next-line no-param-reassign
   agent.mirroring = run;
   return run;

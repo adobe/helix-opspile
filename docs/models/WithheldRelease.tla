@@ -64,7 +64,8 @@
    Left out: failed checks (p null), which are never stored and never released, and withhold the
    version the read has, an edit of a released message too (test/agent-delivery.test.js); the
    verdicts of other threads' messages, which are never mirrored; `tell`, which only reads the
-   verdicts.
+   verdicts; the opspile app's own posts, which are never checked, and whose rows and verdicts
+   from before are forgotten (`forget`: OwnPost.tla).
 
    Promises: what the inbox says is released, the agent reads, and what it lists as withheld,
    the agent withholds (or a person released it, the row to follow); a released version stays
@@ -74,13 +75,13 @@
    check passed it (Settled).
 
    Code (compared with this model; `npm run models -- --stamp WithheldRelease` after comparing):
-     src/agent/delivery.js verdictsOf 45b001a8
+     src/agent/delivery.js verdictsOf 8f536dcd
      src/agent/delivery.js standsFor b8edc107
      src/agent/delivery.js laterThan 8f605969
      src/agent/withheld.js withholds b83bf1ad
      src/agent/withheld.js passes 4d8c6dbb
-     src/agent/withheld.js keepWithheld b70b8dce
-     src/agent/withheld.js mirror 8f333f81
+     src/agent/withheld.js keepWithheld 5dc391a6
+     src/agent/withheld.js mirror 5318e9ac
      src/agent/withheld.js insert fe6d385c
      src/agent/withheld.js clear bf071997
      src/agent/withheld.js release 2d488dcc
