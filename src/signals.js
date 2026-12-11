@@ -568,6 +568,21 @@ export async function pollSignals(env, now = new Date()) {
   };
 }
 
+/**
+ * The upstream event a feed's item is: its feed's host and its group. The same Statuspage
+ * declared by two scopes, or two products' pages of status.adobe.com that one Adobe event spans,
+ * are one event, each scope's item a copy of it.
+ */
+function eventOf(item) {
+  let host = '';
+  try {
+    host = new URL(item.source_url).hostname.toLowerCase();
+  } catch {
+    host = item.source;
+  }
+  return `${host}|${item.grp || item.ref}`;
+}
+
 // ---- episodes --------------------------------------------------------------------------------
 
 /**
@@ -610,7 +625,7 @@ export async function episodes(env, {
     ),
     all(
       env.SIGNALS,
-      `SELECT i.*, s.scope, s.name AS source_name, s.kind AS source_kind FROM items i
+      `SELECT i.*, s.scope, s.name AS source_name, s.kind AS source_kind, s.url AS source_url FROM items i
       JOIN sources s ON s.id = i.source WHERE s.kind != 'channel' AND i.at >= ?1 AND i.at < ?2
         AND (?3 IS NULL OR s.scope IN (SELECT value FROM json_each(?3))) ORDER BY i.at LIMIT 200`,
       iso(start),
@@ -644,6 +659,7 @@ export async function episodes(env, {
       source_name: e.source_name,
       source_kind: e.source_kind,
       grp: `signal:${e.source}:${e.ref}`,
+      event: eventOf(e),
       start: e.at,
       ends_at: e.ends_at || null,
       count: 1,
