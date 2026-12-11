@@ -686,13 +686,14 @@ names, a colleague added to a team by address, an account link. Once named, it s
 sign-in names a new row from an account with its address (`personByEmail`), adding someone to a
 team names a row that has none (`addMember` in `src/admin.js`), and the person names their own,
 from the name they are signed in with, else from their own accounts (`ACCOUNT_NAME`), when they
-open the inbox (`GET /api/me`, `withName` in `src/inboxperson.js`) and when they write in a
-thread's sidebar (`addSidebarMessage`, in the batch that writes the message). Each write asks
-that the row have none (`COALESCE(name, '') = ''`), so whoever comes second changes nothing; none
-writes a mail address, nor names anyone but the signed-in person (not while an admin views as
-them). A failed write leaves the row nameless, named the next time. Until then, and where nothing
-names it, whatever shows them names them as their card does (`NAME`): an account's name, else
-their mail address's start, never "someone".
+open the inbox (`GET /api/me`, `withName` in `src/inboxperson.js`, which reads first and writes
+only when an account names them) and when they write in a thread's sidebar (`addSidebarMessage`,
+in the batch that writes the message). Each write asks that the row have none
+(`COALESCE(name, '') = ''`), so whoever comes second changes nothing; none writes a mail address,
+nor names anyone but the signed-in person (not while an admin views as them). A failed write
+leaves the row nameless, named the next time. Until then, and where nothing names it, whatever
+shows them names them as their card does (`NAME`): an account's name, else their mail address's
+start, never "someone".
 
 ## Drafts and replies
 

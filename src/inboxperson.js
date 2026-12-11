@@ -11,7 +11,7 @@
  */
 
 import { isSignInDomain, isStaffDomain } from './lookup.js';
-import { nameFill } from './personsql.js';
+import { ACCOUNT_NAME, nameFill } from './personsql.js';
 
 /**
  * A person with their teams, by `id` or `email`, in one round trip (every API call asks this
@@ -57,15 +57,21 @@ export async function personById(env, id) {
 /**
  * The signed-in person `me`, named where their row has no name and their own accounts give one
  * (src/personsql.js `nameFill`), as their first sign-in names a new row (src/api.js
- * `personByEmail`), so that what reads their row names them too. Never while they view as
- * someone else (`readonly`: `me` is that person's row, not theirs to name). A failed write leaves
- * the row as it was, to be named the next time.
+ * `personByEmail`), so that what reads their row names them too. Read first: a row nothing names
+ * costs a read at every page load, never a write. Never while they view as someone else
+ * (`readonly`: `me` is that person's row, not theirs to name). A failed write leaves the row as
+ * it was, to be named the next time.
  */
 export async function withName(env, me) {
   if (!me || me.name || me.readonly || !me.id || !env.DB) {
     return me;
   }
   try {
+    const found = await env.DB.prepare(`SELECT ${ACCOUNT_NAME('p.id')} AS name FROM people p
+      WHERE p.id = ?`).bind(me.id).first();
+    if (!found || !found.name || found.name.includes('@')) {
+      return me;
+    }
     const [, read] = await env.DB.batch([
       nameFill(env.DB, me.id),
       env.DB.prepare('SELECT name FROM people WHERE id = ?').bind(me.id),

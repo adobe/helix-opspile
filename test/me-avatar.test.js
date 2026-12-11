@@ -83,8 +83,13 @@ describe('/api/me name', () => {
     assert.equal(await me(DB, ME), 'A');
     assert.equal(row(DB), 'A');
     const bare = nameless();
+    const asked = [];
+    const prepare = bare.prepare.bind(bare);
+    bare.prepare = (sql) => asked.push(sql) && prepare(sql);
     assert.equal(await me(bare, { ...ME, name: null }), null);
     assert.equal(row(bare), null);
+    // Nothing names them: a read, and no write at every page load.
+    assert.deepEqual(asked.filter((sql) => /^\s*UPDATE people/.test(sql)), []);
     // Nor an account's name that is a mail address.
     await account(bare, 'teams', 'U3', '');
     bare.sqlite.exec("UPDATE identities SET name = 'a@staff.example' WHERE user_id = 'U3'");
