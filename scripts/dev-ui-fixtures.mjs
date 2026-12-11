@@ -639,7 +639,6 @@ const CHANNELS = {
   aemAcme: {
     source: 'slack',
     channelId: 'C0ACMEAEM',
-    leasePreview: true,
     name: 'aem-acme',
     org: 'acme',
     team: 'platform',
@@ -1048,6 +1047,8 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
   const bashRequests = new Map();
   // thread -> the tools its agent asked for in the sidebar (src/toolrequests.js)
   const toolRequests = new Map();
+  // thread -> the pages its agent asked to read in a person's browser (src/browserrequests.js)
+  const browserRequests = new Map();
   // thread -> what the team said to its agent in the sidebar, and its answers (src/sidebar.js)
   const sidebars = new Map();
   // How src/sources.js would show the fixtures' sources: a frame, Markdown; any other, not at all.
@@ -1260,11 +1261,15 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    * title, about, reason, status?, by?, approvers?, id? }]`: `asked` the index in `sidebar` of
    * the message it answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was
    * decided; `approvers` the team whose managers decide one that is its server; `id` its id.
+   * `browser`: the pages the agent asked to read in a person's browser (src/browserrequests.js),
+   * `[{ asked, ago, allow, ttl, reason, status?, operator?, outcome? }]`: `asked` the index in
+   * `sidebar` of the message it answered, `ago` minutes ago, `ttl` seconds; `status` (and
+   * `operator`, a person key, and `outcome`) for one that ended.
    * `imported`: the thread came in through the history import (src/history.js).
    */
   function seed({
     ch, messages, reads = {}, label, facts: threadFacts = [], mentioned = [], draft, bash = [],
-    sidebar = [], tools = [], imported = false,
+    sidebar = [], tools = [], browser = [], imported = false,
   }) {
     const ids = messages.map(([, ago]) => newId(ch.source, now - ago * MIN));
     const rootId = ids[0];
@@ -1428,6 +1433,35 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           expires_at: r.status === 'granted' ? new Date(at + MIN + 24 * 60 * MIN).toISOString() : null,
           revoked_by: null,
           revoked_at: null,
+        };
+      }));
+    }
+    if (browser.length) {
+      const said = sidebars.get(key) || [];
+      const iso = (t) => new Date(t).toISOString();
+      browserRequests.set(key, browser.map((r, i) => {
+        const at = now - r.ago * MIN;
+        const op = r.operator && byKey.get(r.operator);
+        const ended = r.status && r.status !== 'pending';
+        return {
+          // Twelve hex digits, as src/agent/browserrequest.js makes them.
+          id: (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
+          thread: key,
+          sidebar: said[r.asked].id,
+          allow: r.allow,
+          scope_kind: new URL(r.allow).origin === r.allow ? 'origin' : 'exact',
+          ttl_seconds: r.ttl,
+          reason: r.reason,
+          status: r.status || 'pending',
+          created_at: iso(at),
+          deadline: iso(at + 30 * MIN),
+          operator: op ? { id: op.id, name: op.name } : null,
+          connected_at: op ? iso(at + 2 * MIN) : null,
+          approved_at: r.status === 'done' ? iso(at + 3 * MIN) : null,
+          expires_at: r.status === 'done' ? iso(at + 4 * MIN) : null,
+          ended_at: ended ? iso(at + 4 * MIN) : null,
+          outcome: r.outcome || null,
+          by: r.status === 'denied' && op && r.outcome === 'inbox' ? { id: op.id, name: op.name } : null,
         };
       }));
     }
@@ -1897,6 +1931,53 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
 
   // Two messages mention the viewer since she last read it, one before: the red badge counts 2
   // of this thread on ACME, and the personal view has ACME's channel.
+  // The agent asks to read a page only a signed-in customer user sees (request_browser): its
+  // card under the answer, for Dana to connect her browser; earlier, Priya's read went through,
+  // and one was denied in her terminal.
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 95, 'Order 4711 shows as unpaid in our customer portal, but the payment went through.', { subject: 'Order 4711 shows as unpaid' }],
+      ['priya', 90, 'Looking into it.'],
+    ],
+    sidebar: [
+      ['priya', 85, 'What does the portal show for order 4710, the one that worked?'],
+      ['agent', 84, 'That page needs a signed-in customer user, so I asked to read it in your browser.'],
+      ['priya', 60, 'And the payment history page?'],
+      ['agent', 59, 'I asked for it too.'],
+      ['dana', 20, 'Can you check what the portal shows for order 4711?'],
+      ['agent', 19, 'It needs a signed-in customer user. I\'ve asked to read it in your browser.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 84,
+        allow: 'https://portal.acme.example/orders/4710',
+        ttl: 300,
+        status: 'done',
+        operator: 'priya',
+        outcome: 'E_REVOKED',
+        reason: 'To compare order 4710, which shows as paid, with order 4711.',
+      },
+      {
+        asked: 2,
+        ago: 59,
+        allow: 'https://portal.acme.example/payments',
+        ttl: 300,
+        status: 'denied',
+        operator: 'priya',
+        outcome: 'terminal',
+        reason: 'To see whether the payment for order 4711 was booked.',
+      },
+      {
+        asked: 4,
+        ago: 19,
+        allow: 'https://portal.acme.example',
+        ttl: 600,
+        reason: 'To read order 4711\'s status page, which only a signed-in customer user can see.',
+      },
+    ],
+  });
   seed({
     ch: CHANNELS.aemAcme,
     messages: [
@@ -2976,6 +3057,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     drafts,
     bashRequests,
     toolRequests,
+    browserRequests,
     sidebars,
     sourceViews,
     sourcePage,

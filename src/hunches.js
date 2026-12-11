@@ -866,6 +866,17 @@ async function lookUpSignals(env, kept) {
 }
 
 /**
+ * How many scopes `episodes` come from, counted only where they are two signals or more: a feed's
+ * event (`event`, its feed's host and group) is one signal however many scopes follow it, a
+ * burst one each. One vendor incident that two teams follow is one signal, not two that agree;
+ * with another signal beside it, every scope that follows either counts. 0 for one signal.
+ */
+export function independentScopes(list) {
+  const signals = new Set(list.map((e) => e.event || `burst|${e.source}|${e.grp}`));
+  return signals.size >= 2 ? new Set(list.map((e) => e.scope)).size : 0;
+}
+
+/**
  * The alert groups: the episodes of the last EPISODE_HOURS (src/signals.js `episodes`), those
  * that started within ALERT_GAP_HOURS of the one before together, of ALERT_MIN_SCOPES scopes or
  * more, the latest MAX_EPISODES of each. A channel's episode is its alert thread (the inbox
@@ -897,7 +908,7 @@ export async function alertGroups(env, now) {
   const entries = new Map();
   for (const run of runs) {
     const kept = run.filter((e) => e.source_kind !== 'channel' || orgOf.has(e.grp)).slice(-MAX_EPISODES);
-    if (new Set(kept.map((e) => e.scope)).size >= ALERT_MIN_SCOPES) {
+    if (independentScopes(kept) >= ALERT_MIN_SCOPES) {
       const members = kept.map((e) => {
         const r = orgOf.get(e.grp);
         return {

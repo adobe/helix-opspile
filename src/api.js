@@ -25,6 +25,7 @@ import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
 import { sidebarFor, unseenAnswers } from './sidebar.js';
 import { decidersText, mayApprove, toolRequestsFor } from './toolrequests.js';
+import { browserRequestsFor } from './browserrequests.js';
 import {
   discardDraft, draftOf, draftsFor, draftSource, draftSummary, draftTranslation, entryOf, getDraft,
   getDraftFile, saveDraft,
@@ -1058,6 +1059,14 @@ async function shownToolRequests(env, me, list, work) {
   }));
 }
 
+/** The browser requests of entry `key`, open ones `withdrawn` where it has no sessions now. */
+async function shownBrowserRequests(env, key, list) {
+  const open = list.some((r) => r.status === 'pending' || r.status === 'reading');
+  const on = open && env.LEASE_LIMIT && await leasePolicy(env, key).catch(() => true);
+  const gone = (r) => open && !on && (r.status === 'pending' || r.status === 'reading');
+  return list.map((r) => (gone(r) ? { ...r, status: 'withdrawn' } : r));
+}
+
 /**
  * One inbox entry: the thread, or the group of re-threaded threads it stands for, with
  * every member's messages in order. Each message carries its platform `thread`. A member's
@@ -1104,6 +1113,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     link, files, { results: idx }, reactionsBy, { results: marks }, model, facts,
     anchorLabel, { results: found }, drafts, rowOrgs, { results: appPosts }, agentOn,
     { results: memberTech }, { results: rootLinks }, place, bashRequests, sidebar, toolRequests,
+    browserRequests,
     agentLabels, { results: heldBack }, joining,
   ] = await Promise.all([
     // The first thread's root, else its first message, else (all of it deleted) the group's.
@@ -1159,6 +1169,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     sidebarFor(env, entryKeys),
     // The tools the agent asked for in the sidebar, and how each stands (src/toolrequests.js).
     toolRequestsFor(env, entryKeys),
+    browserRequestsFor(env, entryKeys),
     // What the agent said of the thread (src/agentlabels.js), in place of Clef's answers.
     agentLabelsFor(env.DB, [labelKey]),
     // The messages its agent was not shown, as possible prompt injections, and who let it read
@@ -1304,8 +1315,12 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // Whether the viewer may work it (`mayWork`): reply, draft, and decide on the commands and
     // tools its agent asks for. Not so, they only see it, and talk to its agent (`maySee`).
     can_work: work,
-    ...(env.LEASE_LIMIT && me.staff && !me.readonly && work && await leasePolicy(env, key)
-      ? { lease_thread: key } : {}),
+    // What the agent asked to read in a person's browser (src/browserrequests.js). An open one
+    // of a thread that may no longer have browser sessions is `withdrawn`.
+    browser_requests: await shownBrowserRequests(env, key, browserRequests),
+    // Whether the viewer may connect their browser for one, or deny it (src/agent/stub.js
+    // staffLease): staff who may work the thread, not viewing as someone else.
+    may_connect: Boolean(me.staff && !me.readonly && work),
     // Whether they may reply in it as themselves (`mayReply`): not in the portal by a follow.
     can_post: posts,
     ...joining,

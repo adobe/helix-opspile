@@ -31,7 +31,7 @@ const KEY = 'teams:X1:G1:C1:100';
  */
 function page(answer) {
   const a = js.indexOf('// ---------------------------------------------------------------- request to join');
-  const b = js.indexOf('/** The live request is read from the enrolled thread', a);
+  const b = js.indexOf('const nearBottom = (el)', a);
   assert.ok(a >= 0 && b > a);
   const state = { cache: new Map([[KEY, { data: { team_join: 'out' } }]]), open: KEY, sending: [] };
   const seen = { toasts: [], opened: 0, timers: [] };

@@ -421,7 +421,6 @@ dialog.confirm { max-width: min(calc(var(--spectrum-spacing-100) * 70), 92vw); b
   border-radius: var(--spectrum-corner-radius-800); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); box-shadow: 0 var(--spectrum-spacing-200) var(--spectrum-spacing-600) var(--spectrum-transparent-black-500); }
 dialog.confirm::backdrop { background: rgb(var(--spectrum-black-rgb), var(--spectrum-overlay-opacity)); }
 dialog.confirm p { margin: 0 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-100)); }
-dialog.confirm .lease-review code { overflow-wrap: anywhere; }
 dialog.confirm .bubble { max-height: 40vh; overflow: auto; }
 dialog.confirm .apply { display: flex; justify-content: flex-end; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-200); }
 dialog.confirm .send { border-radius: var(--spectrum-corner-radius-100); padding: var(--spectrum-spacing-75) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); background: var(--me); color: var(--spectrum-white); border: 0; }
@@ -2345,6 +2344,59 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .sc-body .tq button.grant { color: var(--spectrum-white); background: var(--spectrum-accent-background-color-default); border-color: transparent; }
 .spectrum .sc-body .tq button.grant:hover:not(:disabled) { color: var(--spectrum-white); background: var(--spectrum-accent-background-color-hover); }
 .spectrum .sc-body .tq button.grant:active:not(:disabled) { background: var(--spectrum-accent-background-color-down); }
+/* A browser request (browserCard, ui/inbox.js): the tool request's card, with its state as a
+   chip in the head, the scope asked for, the steps of connecting a terminal, and a request
+   that ended as one line. */
+.sc-body .bq .tq-head > span:not(.bq-chip) { flex: 1 1 auto; min-width: 0; }
+.spectrum .sc-body .bq.reading { background: var(--spectrum-positive-subtle-background-color-default); }
+.spectrum .sc-body .bq-chip { flex: none; margin-left: auto; white-space: nowrap;
+  padding: 0 var(--spectrum-spacing-100); border-radius: calc(var(--spectrum-component-height-75) / 2);
+  font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-component-height-75);
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-200); }
+.spectrum .sc-body .bq-chip.info { background: var(--spectrum-informative-subtle-background-color-default); }
+.spectrum .sc-body .bq-chip.notice { background: var(--spectrum-notice-background-color-default); color: var(--spectrum-black); }
+.spectrum .sc-body .bq-chip.positive { background: var(--spectrum-positive-background-color-default); color: var(--spectrum-white); }
+.spectrum .sc-body .bq-chip.negative { background: var(--spectrum-negative-subtle-background-color-default); }
+.spectrum .sc-body .bq-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-75);
+  padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); border-radius: var(--spectrum-corner-radius-medium-default);
+  background: var(--spectrum-gray-100); }
+.spectrum .sc-body .bq-scope code { color: var(--spectrum-neutral-content-color-default); overflow-wrap: anywhere; }
+.spectrum .sc-body .bq-bad { margin: 0; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100);
+  border-radius: var(--spectrum-corner-radius-medium-default); background: var(--spectrum-negative-subtle-background-color-default);
+  color: var(--spectrum-neutral-content-color-default); }
+.sc-body .bq-steps { display: flex; flex-direction: column; gap: var(--spectrum-spacing-100); margin: 0; padding: 0; list-style: none; }
+.sc-body .bq-step { display: grid; grid-template-columns: var(--spectrum-spacing-400) minmax(0, 1fr); gap: var(--spectrum-spacing-100); align-items: start; }
+.sc-body .bq-step > div { min-width: 0; }
+.spectrum .sc-body .bq-step.later { opacity: 0.6; }
+.spectrum .sc-body .bq-n { display: inline-flex; align-items: center; justify-content: center;
+  width: var(--spectrum-spacing-400); height: var(--spectrum-spacing-400); border-radius: 50%;
+  border: var(--spectrum-border-width-100) solid var(--spectrum-gray-500); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .sc-body .bq-step.now .bq-n { border-color: transparent; color: var(--spectrum-white); background: var(--spectrum-accent-background-color-default); }
+.spectrum .sc-body .bq-step.done .bq-n { border-color: transparent; color: var(--spectrum-white); background: var(--spectrum-positive-background-color-default); }
+.spectrum .sc-body .bq-t { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .sc-body .bq-d { margin-top: var(--spectrum-spacing-50); }
+.sc-body :is(.bq-cmd, .bq-field) { display: flex; align-items: center; gap: var(--spectrum-spacing-75); margin-top: var(--spectrum-spacing-75); min-width: 0; }
+.spectrum .sc-body .bq-cmd { padding: var(--spectrum-spacing-50) var(--spectrum-spacing-50) var(--spectrum-spacing-50) var(--spectrum-spacing-100);
+  border-radius: var(--spectrum-corner-radius-medium-default); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300);
+  background: var(--spectrum-gray-50); }
+.sc-body .bq-cmd code { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sc-body .bq-field input { flex: 1; min-width: 0; }
+.spectrum .sc-body .bq-field input { min-height: var(--spectrum-component-height-75); padding: 0 var(--spectrum-spacing-100);
+  border-radius: var(--spectrum-corner-radius-medium-default); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-500);
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-50); font-family: var(--spectrum-code-font-family); }
+.spectrum .sc-body .bq-fp { padding: 0 var(--spectrum-spacing-50); border-radius: var(--spectrum-corner-radius-small-default);
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-100); overflow-wrap: anywhere; }
+.spectrum .sc-body .bq button.quiet { border-color: transparent; }
+.spectrum .sc-body .bq button.end { color: var(--spectrum-negative-content-color-default); border-color: var(--spectrum-negative-border-color-default); }
+.sc-body .bq-line { display: flex; align-items: center; gap: var(--spectrum-spacing-75); min-width: 0;
+  max-width: min(80%, calc(var(--spectrum-spacing-100) * 95));
+  margin: 0 0 0 calc(var(--spectrum-spacing-75) + var(--spectrum-spacing-500) + var(--spectrum-spacing-100));
+  padding: var(--spectrum-spacing-75) var(--spectrum-spacing-200); }
+.spectrum .sc-body .bq-line { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default);
+  border-radius: var(--spectrum-corner-radius-large-default); background: var(--spectrum-gray-75); }
+.sc-body .bq-line svg { flex: none; width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
+.sc-body .bq-line code { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sc-body .bq-line span { flex: 1 1 auto; min-width: 0; }
 .spectrum .sc-body .tq button:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
 .spectrum .sc-body .tq button:disabled { color: var(--spectrum-disabled-content-color); background: var(--spectrum-disabled-background-color); border-color: transparent; }
 /* A request's card: the layer's fill and corner of a card, in the notice color's subtle fill

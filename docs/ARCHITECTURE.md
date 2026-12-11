@@ -3316,8 +3316,11 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
 - **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
   burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
   before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
-  (`alertGroups`), asked with `ALERT_QUESTION` ("one problem that set all of them off, rather than
-  alerts that only fired at the same time"). Its threads are its channels' alert threads and
+  (`alertGroups`; `independentScopes`: two signals or more, a feed's event, its feed's host and
+  group, one signal however many scopes follow it, so one vendor incident that two scopes follow,
+  or one Adobe event on two products' pages of status.adobe.com, is no group by itself), asked
+  with `ALERT_QUESTION` ("one problem that set all of them off, rather than alerts that only
+  fired at the same time"). Its threads are its channels' alert threads and
   `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
   episode (`episodeText`), never by its messages: an alert thread holds every firing of its
   alert. An alert hunch (`hunches.alerts`, migration 0146) counts scopes where another counts
@@ -5346,24 +5349,34 @@ optional `LEASE_LIMIT` binding (README). Keep Access on all staff routes; native
 to the separate `/lease/<object>/<enrollment>` WebSocket or its `/job/<id>` child. It follows no
 login redirect. Do **not** exempt any part of `/api` or enable the dev computer shell for this.
 
-1. In the thread, choose **Browser session → Enroll this thread**. Staff who may work the
-   anchor thread, not impersonating, can enroll. Only that operator can inspect, link or end
-   the enrollment. Copy the listen command from this dialog, never from chat or a tool result.
-2. Run the command with native slicc 1.88.3 (the pinned WASI guest's release) in an
-   interactive terminal (TTY). Without one, add `--headless`: the listener then prints
+1. The agent asks. While it answers a sidebar message, `request_browser` asks for the
+   smallest https origin or exact URL and the least time (at most an hour), with a reason
+   (src/browserrequests.js, migration 0157). The request shows as a card under its answer, open
+   for 30 minutes, one per thread. Nobody starts a session without one, and the agent starts no
+   lease without one: a lease wider than the request is refused before the terminal can fetch it,
+   and one lease ends its request. A narrower one (an exact page, less time) is fine.
+2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
+   card, or **Deny**. Only who connected sees the listen command and the fingerprints; the
+   others see whose browser it is. The card's numbered steps: run the command with native
+   [slicc](https://get.sliccy.ai) 1.88.3 (the pinned WASI guest's release) in an interactive
+   terminal (TTY); without one, add `--headless`: the listener then prints
    `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
-   terminal of the same OS account; stdin is never read for a decision. Enter the terminal's
-   **broker fingerprint** in the dialog and choose **Link terminal**. CONNECT in the terminal. Compare its verified **requester
-   fingerprint** with the dialog. Reject, trust once, or remember it for this origin and immutable
-   thread ID. A changed fingerprint stops the connection. Investigate it; to forget an old pin
-   deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
-3. Leave the terminal waiting. Ask the agent to request the smallest necessary HTTPS scope and
-   time (e.g. `slicc lease start --allow https://acme.example --for 10m`). For **each request**,
-   review its scope and duration in the terminal before approving. Trust never approves a lease.
-4. During the grant only that job's handle may navigate and read visible text in scope. The
-   native deadline runs from approval, not the last read. Denial, expiry, stop or revoke ends
-   that job. The terminal stays linked; even an identical second request needs fresh approval.
-5. End enrollment in the dialog or disconnect the terminal to withdraw the connection and job.
+   terminal of the same OS account; stdin is never read for a decision. Paste the terminal's
+   **broker fingerprint** into the card and choose **Link** *before* confirming CONNECT in the
+   terminal. Then compare its verified **requester fingerprint** with the card. Reject, trust
+   once, or remember it for this origin and immutable thread ID. A changed fingerprint stops
+   the connection. Investigate it; to forget an old pin deliberately, stop the terminal and use
+   `slicc lease trust forget <origin> <thread-id>`.
+3. Once the terminal is linked and trusted, the agent is told in a sidebar message of who
+   connected it, and starts the lease (`slicc lease start --allow … --for …`). Review its scope
+   and duration in the terminal before approving; the card shows "Approve in your terminal",
+   then "Reading" with the time left, by itself. Trust never approves a lease.
+4. During the grant only that job's handle may navigate and read visible text in scope, and only
+   while its request is open. The native deadline runs from approval, not the last read. Denial,
+   expiry, stop or revoke ends that job. The terminal stays linked; the next request goes
+   straight to approval in it, and even an identical one needs fresh approval.
+5. **Disconnect** or **End now** on the card, or disconnect the terminal, to withdraw the
+   connection and job.
    A linked terminal with no request for an hour is disconnected, as native slicc does itself;
    so is every terminal when the Worker is deployed.
    A new enrollment after disconnect or eviction can authenticate the same thread identity,

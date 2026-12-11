@@ -33,6 +33,10 @@ import {
 } from '../kbchat.js';
 import { switchedOn } from './enabled.js';
 import { leasePolicy } from './leasepolicy.js';
+import {
+  browserRequestOf, connectBrowserRequest, denyBrowserRequest, openBrowserRequest,
+} from '../browserrequests.js';
+import { browserChanged, deniedText } from './browserrequest.js';
 import { liveTurn } from './kept.js';
 
 /**
@@ -53,6 +57,29 @@ export async function agentStub(env, name) {
   return stub;
 }
 
+/** Denies browser request `r` of an anchor thread `me` may work, and tells its agent. */
+async function denyBrowser(env, me, r, working) {
+  const entry = await entryOf(env, r.thread);
+  if (entry?.key !== r.thread || !await working(entry.teams, entry)) {
+    return json({ error: 'Not found.' }, 404);
+  }
+  if (!await denyBrowserRequest(env, r.id, me.id)) {
+    return json({ error: 'This browser request is no longer open.' }, 409);
+  }
+  const agent = await agentStub(env, r.thread);
+  const text = deniedText(r);
+  const message = await addSidebarMessage(env, r.thread, {
+    id: sidebarId(), person: me.id, name: me.name, text,
+  });
+  const res = await agent.sidebar({ id: message.id, by: me.name || me.email || 'staff', text })
+    .catch((e) => ({ error: e.message }));
+  if (res.error) {
+    await env.DB.prepare('DELETE FROM sidebar_messages WHERE id = ?').bind(message.id).run();
+  }
+  await browserChanged(env, r.thread);
+  return json({ request: await browserRequestOf(env, r.id), ...(res.error ? {} : { message }) });
+}
+
 /** POST /api/agent/lease: an authenticated staff decision for one anchor thread. Read policy
  * before checking who may work that assignment: the DO compares the same generation before
  * installing anything. Never accept staff, holder identity, endpoint or policy from the body.
@@ -62,11 +89,24 @@ export async function staffLease(env, me, body, working) {
     return json({ error: 'Staff only.' }, 403);
   }
   const {
-    thread, action, session, fingerprint,
+    thread, action, session, fingerprint, request: asked,
   } = body || {};
-  if (!['enroll', 'status', 'link', 'end'].includes(action) || typeof thread !== 'string'
+  if (!['enroll', 'status', 'link', 'end', 'deny'].includes(action) || typeof thread !== 'string'
     || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
     return json({ error: 'Expected a thread and a browser session action.' }, 400);
+  }
+  // Enrolling and denying are for the thread's open browser request: the agent asks first. One
+  // still reading after its object lost the lease is settled first (ThreadAgent.settleBrowser).
+  let open = ['enroll', 'deny'].includes(action) ? await openBrowserRequest(env, thread) : null;
+  if (open?.status === 'reading' && env.AGENTS) {
+    await (await agentStub(env, thread)).settleBrowser().catch(() => {});
+    open = await openBrowserRequest(env, thread);
+  }
+  if (['enroll', 'deny'].includes(action) && (!open || open.id !== asked || open.status !== 'pending')) {
+    return json({ error: 'This browser request is no longer open.' }, 409);
+  }
+  if (action === 'deny') {
+    return denyBrowser(env, me, open, working);
   }
   const allowed = async () => {
     const policy = await leasePolicy(env, thread);
@@ -89,6 +129,9 @@ export async function staffLease(env, me, body, working) {
   const { status, ...result } = await agent.staffLease(me.id, {
     action, session, fingerprint, version: policy.version,
   });
+  if (action === 'enroll' && result.session && await connectBrowserRequest(env, open.id, me.id)) {
+    await browserChanged(env, thread);
+  }
   const res = json(result, status || 200);
   res.headers.set('cache-control', 'no-store');
   return res;

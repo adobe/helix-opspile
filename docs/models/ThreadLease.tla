@@ -8,11 +8,11 @@
    durations. Crypto, scope, D1 query internals and aborts on lost sockets are external inputs.
 
    Code (compared with this model):
-     src/agent/threadlease.js ThreadLease.enroll 78508497
+     src/agent/threadlease.js ThreadLease.enroll e7cb96f6
      src/agent/threadlease.js ThreadLease.control b447e7dc
-     src/agent/threadlease.js ThreadLease.operation 29341733
+     src/agent/threadlease.js ThreadLease.operation 36060afe
      src/agent/threadlease.js ThreadLease.retire ad9daa72
-     src/agent/threadlease.js ThreadLease.live 86d05aae
+     src/agent/threadlease.js ThreadLease.live dc36ca73
      src/agent/threadlease.js ThreadLease.check 087232b4
      src/agent/leasepolicy.js leasePolicy 90df303d
 *)

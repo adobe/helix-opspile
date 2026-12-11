@@ -67,6 +67,8 @@ import { computerBrowser } from './browser.js';
 import { leaseOrigin, leasePolicy } from './leasepolicy.js';
 import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
+import { browserChanged, browserEvents } from './browserrequest.js';
+import { endedBrowserRequest, openBrowserRequest } from '../browserrequests.js';
 import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
 import { shortPromptExtension } from './shortprompt.js';
 import { countTool } from './toolcount.js';
@@ -202,6 +204,9 @@ export class ThreadAgent extends Agent {
       create: (...args) => this.createLeaseRequester(...args),
       // The SDK's heartbeat alarm: an enrollment is memory only, and a quiet object is evicted.
       hold: () => this.keepAlive(),
+      // A lease is for the thread's open browser request (src/browserrequests.js).
+      request: () => openBrowserRequest(this.env, this.name),
+      events: browserEvents(this),
     });
     // The commands a person started here that are still running (src/agent/bashrequest.js).
     this.bashRuns = new Map();
@@ -269,6 +274,8 @@ export class ThreadAgent extends Agent {
           shell: () => this.shellInfo(),
           // A file of the computer, for the tools that take one (src/agent/computer.js).
           computerFile: (path, options) => this.computerFile(path, options),
+          // Who has a native terminal linked to this thread now, for request_browser.
+          browserLinked: () => this.browserLease.linkedOperator(),
         };
         this.agentContext = agent;
         // In this order, which is the system prompt's: opspile, the tools the team turned on,
@@ -606,11 +613,27 @@ export class ThreadAgent extends Agent {
    * the assignment it checked. Never initialize a requester from the public upgrade.
    */
   async staffLease(operator, options) {
+    await this.settleBrowser();
     if (options.action === 'enroll') {
       await this.syncTools();
       return this.browserLease.enroll(operator, options.version);
     }
     return this.browserLease.control(operator, options);
+  }
+
+  /**
+   * A browser request still reading whose lease died with an earlier instance of this object (an
+   * eviction, a deploy) is done: no job of this one reads for it.
+   */
+  async settleBrowser() {
+    const s = this.browserLease.current;
+    if (s && this.browserLease.live(s) && ['pending', 'active'].includes(s.requester?.job()?.phase)) {
+      return;
+    }
+    const open = await openBrowserRequest(this.env, this.name);
+    if (open?.status === 'reading' && await endedBrowserRequest(this.env, open.id, 'E_REVOKED')) {
+      await browserChanged(this.env, this.name);
+    }
   }
 
   /** The Worker only forwards the lease path. Never dispatch it through the Agents SDK. */

@@ -5781,6 +5781,232 @@ async function decideToolRequest(key, id, act) {
   if (!res.ok || res.data?.error) toast(`${res.data?.error || `The inbox answered ${res.status}`}.`);
 }
 
+// A page the agent asked to read in the browser of whoever works the thread (request_browser,
+// src/browserrequests.js): a card under its answer. Connect my browser enrolls the viewer's
+// native terminal (POST /api/agent/lease), and the card walks them through linking it; native
+// slicc approves each lease in the terminal, and the card follows it. While the viewer's
+// terminal connects or is linked, the card asks how it stands every two seconds
+// (`browserWatch`). Command, fingerprints and session are the operator's alone, never stored.
+const BROWSER_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 5.5h13"/></svg>';
+const SLICC_LINK = '<a href="https://get.sliccy.ai" target="_blank" rel="noopener noreferrer">slicc</a>';
+// By thread: the viewer's enrollment (`view`, as the Worker answers it), for which request, an
+// error, whether the command was copied, and whether a terminal went away (`gone`).
+const browserLive = new Map();
+const browserBusy = new Set();
+const browserPolls = new Map();
+// By request: the broker fingerprint typed so far, kept across drawing the card again.
+const browserTyped = new Map();
+
+const mmss = (ms) => {
+  const t = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
+const browserTime = (s) => (s % 60 ? `${s} s` : `${s / 60} min`);
+const clockTime = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const browserChip = (tone, text, until) => `<span class="bq-chip ${tone}"${until ? ` data-browser-until="${esc(String(until))}"` : ''}>${esc(text)}</span>`;
+const browserScope = (url, rest) => `<div class="bq-scope"><code>${esc(url)}</code><span>${esc(rest)}</span></div>`;
+const whose = (p) => (p?.id === viewerId() ? 'your' : `${p?.name || 'a colleague'}'s`);
+
+/** A request that ended, as one line. */
+function browserLine(r) {
+  const by = (p) => (p?.id === viewerId() ? 'you' : (p?.name || 'a colleague'));
+  const text = {
+    done: `read in ${whose(r.operator)} browser`,
+    denied: r.outcome === 'terminal' ? `denied in ${whose(r.operator)} terminal` : `denied by ${by(r.by)}`,
+    refused: 'refused: the lease was wider than asked',
+    expired: r.connected_at ? 'expired: no lease was started' : 'expired: nobody connected',
+    withdrawn: 'withdrawn: browser sessions are off here now',
+  }[r.status] || r.status;
+  return `<div class="bq-line" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${esc(text)}</span></div>`;
+}
+
+/** A step of connecting: `done`, `now` or `later`. */
+const browserStep = (n, st, title, detail = '') => `<li class="bq-step ${st}"><span class="bq-n">${st === 'done' ? '✓' : n}</span><div><div class="bq-t">${title}</div>${detail ? `<div class="bq-d">${detail}</div>` : ''}</div></li>`;
+
+/** Browser request `r`'s card in thread `key`. */
+function browserCard(key, r) {
+  if (!['pending', 'reading'].includes(r.status)) return browserLine(r);
+  // As staffLease allows it: staff who may work the thread, not viewing as someone else.
+  const works = canSide(key) && canWork(key) && Boolean(state.cache.get(key)?.data?.may_connect);
+  const live = browserLive.get(key)?.request === r.id ? browserLive.get(key) : {};
+  const mine = r.operator ? r.operator.id === viewerId() : Boolean(live.view);
+  const { view } = live;
+  const off = browserBusy.has(key) ? ' disabled' : '';
+  const btn = (act, label, cls = '') => `<button type="button"${cls ? ` class="${cls}"` : ''} data-browser-act="${act}"${off}>${label}</button>`;
+  const deny = works && r.status === 'pending' ? btn('deny', 'Deny') : '';
+  const shell = (tone, title, chip, body, note, acts) => `<div class="tq bq ${tone}" data-browser-request="${esc(r.id)}"><div class="tq-head">${BROWSER_ICON}<span>${title}</span>${chip}</div>${body}${live.error ? `<p class="bq-bad">${esc(live.error)}</p>` : ''}<div class="tq-foot"><span class="tq-note">${note}</span>${acts ? `<span class="acts">${acts}</span>` : ''}</div></div>`;
+  const asks = `<b>${AGENT_NAME}</b> asks to read a page in ${mine || !r.operator ? 'your' : 'a'} browser`;
+  const scope = browserScope(r.allow, ` · up to ${browserTime(r.ttl_seconds)} · read-only`);
+  const why = `<p class="tq-why">${esc(r.reason)}</p>`;
+  // Reading: so in D1, or the viewer's job is active already.
+  let until = r.status === 'reading' ? Date.parse(r.expires_at) : null;
+  if (!until && mine && view?.phase === 'active') until = view.expires;
+  if (until) {
+    const note = mine ? 'Navigation and visible text only. No clicks or forms.' : `In ${esc(whose(r.operator))} browser. Only they can end it.`;
+    const when = r.approved_at ? ` · approved ${clockTime(r.approved_at)} · until ${clockTime(until)}` : ` · until ${clockTime(until)}`;
+    const title = `<b>${AGENT_NAME}</b> is reading in ${mine ? 'your' : 'a'} browser`;
+    const chip = browserChip('positive', `Reading · ${mmss(until - Date.now())} left`, until);
+    const end = mine && view?.session ? btn('end', 'End now', 'end') : '';
+    setTimeout(browserTick, 0);
+    return shell('reading', title, chip, browserScope(view?.scope?.url || r.allow, when), note, end);
+  }
+  if (r.operator && !mine) {
+    const name = r.operator.name || 'A colleague';
+    return shell('pending', asks, browserChip('info', r.connected_at ? `${name}'s terminal is linked` : `${name} is connecting`), scope + why, 'Only they see the steps.', deny);
+  }
+  const cancel = btn('end', 'Cancel', 'quiet');
+  if (mine && view?.session && !view.pinned) {
+    const copied = Boolean(live.copied);
+    const left = live.since ? ` · ${mmss(live.since + 5 * 60000 - Date.now())} to link` : '';
+    const typed = browserTyped.get(r.id) || '';
+    const command = `<div class="bq-cmd"><code>${esc(view.command)}</code>${btn('copy', copied ? 'Copied' : 'Copy', copied ? '' : 'grant')}</div>`;
+    const field = `<div class="bq-field"><input data-browser-fp aria-label="Broker fingerprint" autocomplete="off" spellcheck="false" maxlength="64" value="${esc(typed)}"${off}>${btn('link', 'Link', copied ? 'grant' : '')}</div>`;
+    const steps = `<ol class="bq-steps">${browserStep(1, copied ? 'done' : 'now', 'Run this in a terminal', `With ${SLICC_LINK} 1.88.3 or later. Leave it running.${command}`)}
+      ${browserStep(2, 'now', 'Paste the broker fingerprint it shows', `The line after “Broker fingerprint:”. <b>Don't confirm CONNECT yet.</b>${field}`)}
+      ${browserStep(3, 'later', 'Confirm CONNECT, then check the requester fingerprint')}</ol>`;
+    const again = live.error ? btn('restart', 'Start over', 'grant') : '';
+    return shell('pending', 'Connect your browser', browserChip('info', `Step ${copied ? 2 : 1} of 3${left}`), steps, '', `${cancel}${again}`);
+  }
+  if (mine && view?.session && view.phase === 'connecting') {
+    const steps = `<ol class="bq-steps">${browserStep(1, 'done', 'Command run')}${browserStep(2, 'done', 'Terminal linked')}
+      ${browserStep(3, 'now', 'Now confirm CONNECT in your terminal', `Continue only if the requester fingerprint it shows is exactly <code class="bq-fp">${esc(view.fingerprint)}</code>. Then choose ONCE, or REMEMBER to skip this check next time. Trusting the thread approves nothing.`)}</ol>`;
+    return shell('pending', 'Connect your browser', browserChip('info', 'Step 3 of 3 · in your terminal'), steps, 'Updates when your terminal answers.', cancel);
+  }
+  if (mine && view?.session && view.phase === 'pending') {
+    const asked = view.scope?.url ? browserScope(view.scope.url, ` · ${browserTime(view.ttlSeconds)} · read-only`) : scope;
+    return shell('pending', asks, browserChip('notice', 'Approve in your terminal'), asked, 'Your terminal shows the same site and time. Approve it there, or deny it.', deny);
+  }
+  if (mine && view?.session) {
+    return shell('pending', asks, browserChip('info', 'Your terminal is linked'), scope + why, `The agent starts the lease; you approve it in your terminal. Open for ${timeLeft(r.deadline)}.`, `${deny}${btn('end', 'Disconnect', 'quiet')}`);
+  }
+  // Asked: nobody connects yet, or the viewer's terminal went away.
+  const { gone } = live;
+  const connectBtn = works ? btn('enroll', gone ? 'Connect again' : 'Connect my browser', 'grant') : '';
+  let note = gone ? 'Nothing was read. Run the listen command again to go on.' : `Open for ${timeLeft(r.deadline)}. Nothing is read until you approve it in your terminal.`;
+  if (!works && canSide(key)) note = canWork(key) ? 'Only staff who work this thread, as themselves, can connect a browser.' : onlyTeam('connect a browser');
+  else if (!works) note = '';
+  return shell('pending', asks, gone ? browserChip('negative', 'Terminal disconnected') : browserChip('info', 'Asked'), scope + why, esc(note), `${deny}${connectBtn}`);
+}
+
+/** The cards of the browser requests asked in answer to sidebar message `m` of `run`. */
+function browserCards(key, run, m) {
+  const list = state.cache.get(key)?.data?.browser_requests || [];
+  if (!list.length) return [];
+  let asked = null;
+  if (m.role === 'agent') asked = m.reply_to;
+  else if (!run.some((x) => x.reply_to === m.id)) asked = m.id;
+  const mine = asked ? list.filter((r) => r.sidebar === asked) : [];
+  // The viewer's enrollment after a reload: asked once, then followed.
+  for (const r of mine) {
+    if (r.operator?.id === viewerId() && ['pending', 'reading'].includes(r.status) && !browserLive.has(key)) {
+      browserLive.set(key, { request: r.id });
+      setTimeout(() => browserAct(key, r.id, 'status', { quiet: true }), 0);
+    }
+  }
+  return mine.map((r) => browserCard(key, r));
+}
+
+/** Asks again in two seconds how the viewer's enrollment for an open request stands. */
+function browserWatch(key) {
+  clearTimeout(browserPolls.get(key));
+  browserPolls.delete(key);
+  const live = browserLive.get(key);
+  const r = (state.cache.get(key)?.data?.browser_requests || []).find((x) => x.id === live?.request);
+  if (!live?.view || !r || !['pending', 'reading'].includes(r.status)) return;
+  browserPolls.set(key, setTimeout(() => {
+    browserPolls.delete(key);
+    if (document.visibilityState === 'visible') browserAct(key, r.id, 'status', { quiet: true });
+    else browserWatch(key);
+  }, 2000));
+}
+
+/** Action `action` of the card of request `id` of thread `key` (POST /api/agent/lease). */
+async function browserAct(key, id, action, { quiet = false } = {}) {
+  if (!key || (browserBusy.has(key) && !quiet)) return;
+  const live = browserLive.get(key)?.request === id ? browserLive.get(key) : { request: id };
+  const fingerprint = action === 'link' ? (browserTyped.get(id) || '').trim() : undefined;
+  if (!quiet) { browserBusy.add(key); showSide(key); }
+  const res = await request('POST', '/api/agent/lease', {
+    thread: key, action, request: id, session: live.view?.session, ...(fingerprint === undefined ? {} : { fingerprint }),
+  }).catch(() => null);
+  if (!quiet) browserBusy.delete(key);
+  const before = JSON.stringify(browserLive.get(key) || null);
+  const next = { ...live, error: null };
+  const data = state.cache.get(key)?.data;
+  if (res?.ok && action === 'deny') {
+    browserLive.delete(key);
+    const r = res.data?.request;
+    if (data && r) data.browser_requests = (data.browser_requests || []).map((x) => (x.id === r.id ? r : x));
+    const said = res.data?.message;
+    if (data && said && !(data.sidebar || []).some((m) => m.id === said.id)) {
+      data.sidebar = [...(data.sidebar || []), said];
+      const entry = state.agents.get(key) || { turn: null, latest: null, timer: null };
+      entry.asked = { id: said.id, at: said.at };
+      state.agents.set(key, entry);
+      loadAgent(key);
+    }
+  } else if (res?.ok && action === 'end') {
+    browserLive.set(key, { request: id });
+    // Its lease ends with the enrollment: done at once, as the Worker records it.
+    if (data) data.browser_requests = (data.browser_requests || []).map((x) => (x.id === id && x.status === 'reading' ? { ...x, status: 'done', expires_at: new Date().toISOString() } : x));
+  } else if (res?.ok) {
+    const view = res.data || {};
+    if (view.session) {
+      Object.assign(next, { view, gone: false }, action === 'enroll' ? { since: Date.now(), copied: false } : {});
+    } else {
+      Object.assign(next, { view: null, gone: Boolean(live.view) });
+    }
+    browserLive.set(key, next);
+  } else if (res?.status === 404 && action !== 'deny') {
+    browserLive.set(key, { ...next, view: null, gone: Boolean(live.view) });
+  } else if (res?.status === 503 || res?.data?.busy) {
+    // Transient: the next check tries again.
+    browserLive.set(key, { ...next, error: quiet ? live.error : `${res?.data?.error || 'The inbox is busy.'} Trying again…` });
+  } else {
+    browserLive.set(key, { ...next, error: res?.data?.error || 'Could not reach the inbox.' });
+  }
+  if (!quiet || JSON.stringify(browserLive.get(key) || null) !== before) showSide(key);
+  browserWatch(key);
+}
+
+/** A button of a browser request's card in thread `key`. */
+async function browserClick(key, el) {
+  const id = el.closest('[data-browser-request]')?.dataset.browserRequest;
+  const act = el.dataset.browserAct;
+  if (!id) return;
+  if (act === 'copy') {
+    const live = browserLive.get(key);
+    navigator.clipboard.writeText(live?.view?.command || '').then(() => {
+      live.copied = true;
+      showSide(key);
+    }, () => toast('Could not copy: select the command instead.'));
+    return;
+  }
+  if (act === 'restart') {
+    await browserAct(key, id, 'end');
+    await browserAct(key, id, 'enroll');
+    return;
+  }
+  await browserAct(key, id, act);
+}
+
+/** The fingerprint typed into a card, kept when the card is drawn again. */
+function browserTyping(e) {
+  const input = e.target.closest?.('[data-browser-fp]');
+  if (input) browserTyped.set(input.closest('[data-browser-request]').dataset.browserRequest, input.value);
+}
+
+/** A reading's time left, each second, while a card shows one. */
+let browserTicker = null;
+function browserTick() {
+  if (browserTicker) return;
+  browserTicker = setInterval(() => {
+    const shown = document.querySelectorAll('[data-browser-until]');
+    for (const el of shown) el.textContent = `Reading · ${mmss(Number(el.dataset.browserUntil) - Date.now())} left`;
+    if (!shown.length) { clearInterval(browserTicker); browserTicker = null; }
+  }, 1000);
+}
+
 // Messages being released (`${thread}|${id}`), their button gone meanwhile.
 const releasing = new Set();
 
@@ -5829,7 +6055,7 @@ function sideRun(key, run, last) {
   const doing = working ? [`<div class="sm agent working" aria-live="polite"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
     <div class="col"><div class="who"><b>${AGENT_NAME}</b></div><div class="bubble"><span class="spin" aria-hidden="true"></span>${esc(state.agents.get(key).side.text)}…</div></div></div>`] : [];
   const queued = waiting ? [`<div class="sc-wait">${AGENT_NAME} answers when it finishes the current task.</div>`] : [];
-  return [...run.flatMap((m) => [sideMessage(key, m), ...toolCards(key, run, m), ...bashSideCards(key, run, m)]), ...doing, ...queued];
+  return [...run.flatMap((m) => [sideMessage(key, m), ...toolCards(key, run, m), ...browserCards(key, run, m), ...bashSideCards(key, run, m)]), ...doing, ...queued];
 }
 
 /**
@@ -6598,9 +6824,7 @@ function composer(thread, resolve = '', key = thread.thread) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span>${LINES}</div>`;
   const p = thread.source;
   // The agent's icon: the sidebar, where you talk to it instead of the channel.
-  const leaseThread = state.cache.get(key)?.data?.lease_thread;
-  const agent = sideButton(key) + (leaseThread
-    ? `<button type="button" data-lease-thread="${esc(leaseThread)}">Browser session…</button>` : '');
+  const agent = sideButton(key);
   // Seen, not worked (an admin's, or a sidebar you talked in before it moved): the sidebar only.
   if (!canWork(key)) return `<div class="composer">${agent}<span class="connect">Only the thread's team can reply.${canSide(key) ? ` You can ask ${AGENT_NAME} in the sidebar.` : ''}</span>${LINES}</div>`;
   if (!canPost(key)) return `<div class="composer">${agent}<span class="connect">Only the thread's team can reply in the customer portal.${canSide(key) ? ` You can ask ${AGENT_NAME} in the sidebar.` : ''}</span>${LINES}</div>`;
@@ -6730,61 +6954,6 @@ function pollJoin(key, until) {
     if (Date.now() < until) pollJoin(key, until);
     else { joins.delete(key); drawTeamJoin(key); }
   }, JOIN_POLL_MS);
-}
-
-/** The live request is read from the enrolled thread, never from a conversation. Closing the
- * dialog leaves native review running. No handle, fingerprint or command in browser storage.
- */
-async function browserSession(thread) {
-  const dlg = toNode(`<dialog class="confirm" aria-labelledby="lease-title">
-    <h2 id="lease-title">Browser session</h2><p>Link your terminal to this thread.
-    You approve the site and time limit of each request separately in native slicc.
-    The agent can use the page text as people in this thread instruct it.</p>
-    <div data-review></div><p role="status"></p><div class="apply">
-    <button type="button" data-close>Close</button></div></dialog>`);
-  const box = dlg.querySelector('[data-review]');
-  const status = dlg.querySelector('[role="status"]');
-  let view = {};
-  async function act(action) {
-    const buttons = [...box.querySelectorAll('button')];
-    buttons.forEach((b) => { b.disabled = true; });
-    const res = await request('POST', '/api/agent/lease', { thread, action, session: view.session,
-      ...(action === 'link' ? { fingerprint: box.querySelector('input').value.trim() } : {}),
-    }).catch(() => null);
-    if (!dlg.open) return;
-    buttons.forEach((b) => { b.disabled = false; });
-    if (!res?.ok) {
-      status.textContent = res?.data?.error || 'Could not read the session.';
-      box.innerHTML = '<button data-act="status">Check session</button>';
-      view = {};
-      return;
-    }
-    view = res.data;
-    const enrolled = !!view.session;
-    if (enrolled && (!view.fingerprint || !view.command)) {
-      status.textContent = 'Requester identity unavailable. End enrollment and try again.';
-      box.innerHTML = '<button data-act="end">End enrollment</button>';
-      return;
-    }
-    status.textContent = ({ none: 'Not enrolled.', enrolled: 'Start native slicc in your terminal using this command.',
-      connecting: 'Linked. Compare the requester fingerprint below before trusting it in your terminal.',
-      finishing: 'The request has ended. Your terminal is returning to waiting.',
-      waiting: 'Terminal waiting. Every request needs your approval.', pending: 'Review the site and time limit in your terminal.',
-      active: `Approved until ${new Date(view.expires).toLocaleTimeString()}.`, ended: 'Enrollment ended.' })[view.phase];
-    box.innerHTML = enrolled ? `<div class="lease-review">${!view.pinned ? `<p><code>${esc(view.command)}</code></p>` : ''}
-      <p>Requester fingerprint: <code>${esc(view.fingerprint)}</code></p>
-      ${!view.pinned ? '<label>Broker fingerprint from your terminal <input autocomplete="off" maxlength="64"></label> <button data-act="link">Link terminal</button>' : ''}
-      ${view.phase === 'connecting' ? '<p>Trust once, remember this thread on this machine, or reject it. Trust alone never grants a read.</p>' : ''}
-      ${view.scope?.url ? `<p>Requested: ${esc(view.scope.url)} for ${esc(String(view.ttlSeconds))} seconds.</p>` : ''}</div>
-      <button data-act="status">Check session</button> <button data-act="end">End enrollment</button>`
-      : '<button data-act="enroll">Enroll this thread</button>';
-  }
-  box.onclick = async (e) => { if (e.target.dataset.act) await act(e.target.dataset.act); };
-  dlg.querySelector('[data-close]').onclick = () => dlg.close();
-  dlg.addEventListener('close', () => Dialog.remove(dlg));
-  document.body.append(dlg);
-  dlg.showModal();
-  await act('status');
 }
 
 const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -13498,10 +13667,13 @@ function wireSideRoom() {
   $('pane').addEventListener('load', queueJoin, true);
   // The requests the agent made in a conversation, under its answer there.
   wireBash(panel, () => panel.__key, { side: true });
+  panel.addEventListener('input', browserTyping);
   panel.onclick = (e) => {
     if (e.target.closest('[data-side-exit]')) { exitSide(); return; }
     const tool = e.target.closest('[data-tool-act]');
     if (tool) { decideToolRequest(panel.__key, tool.closest('[data-tool-request]').dataset.toolRequest, tool.dataset.toolAct); return; }
+    const browser = e.target.closest('[data-browser-act]');
+    if (browser) { browserClick(panel.__key, browser); return; }
     followLink(e);
   };
   // The bridge from the joined line to the panel closes it, as the line does: the panel goes
@@ -14418,14 +14590,15 @@ async function start() {
   Swap.watch($('pane'), () => (state.compose ? 'compose' : state.open), { skip: () => TAKING_TURNS.matches });
   // The requests the agent made in a sidebar conversation unfolded in the thread.
   wireBash($('pane'), () => state.open, { side: true });
+  $('pane').addEventListener('input', browserTyping);
   $('pane').onclick = async (e) => {
     if (e.target.closest('[data-close]')) { closeThread(); return; }
     const tra = e.target.closest('[data-tr]');
     if (tra) { translationAct(state.open, tra.dataset.tr); return; }
     // The sidebar: entered by the agent's icon, left by ✕ Exit; its conversations unfold. The
     // icon beside the reply box stays while the panel is open beside the thread: it closes it.
-    const lease = e.target.closest('[data-lease-thread]');
-    if (lease) { browserSession(lease.dataset.leaseThread); return; }
+    const browser = e.target.closest('[data-browser-act]');
+    if (browser) { browserClick(state.open, browser); return; }
     const enter = e.target.closest('[data-side-enter]');
     if (enter) {
       if (enter.matches('.sidebtn') && side.key === state.open) exitSide(); else enterSide();
