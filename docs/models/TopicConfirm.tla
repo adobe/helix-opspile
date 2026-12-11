@@ -49,7 +49,7 @@
      src/following.js confirmed 65f24087
      src/follows.js setPersonFollowBy 751f53bd
      src/follows.js insertTopicFollow e39dd6eb
-     src/topicsapi.js changeArea 1e5f3757
+     src/topicsapi.js changeArea 7bdac7ac
 *)
 EXTENDS Naturals, FiniteSets
 

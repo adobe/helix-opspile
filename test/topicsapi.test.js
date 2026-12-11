@@ -163,6 +163,14 @@ describe('the Topics page', { skip: !hasGit() && 'git is not installed' }, () =>
       assert.match(file, /moved_from: \[cdn\/stale\]/);
       assert.match(file, /confirmed: \{ by: lee@staff\.example, at: [^,]+, via: page \}/);
       assert.deepEqual(r.body.areas.find((a) => a.id === 'cdn/purges').confirmed.by, 'lee@staff.example');
+      // Retired, it names no confirmer any more, in the file or the row.
+      r = await call(e, as(LEAD, 'manager'), 'PUT', '/api/areas', {
+        team: 'edge', id: 'cdn/purges', status: 'retired',
+      });
+      assert.equal(r.status, 200);
+      assert.doesNotMatch(srv.show('kb-team-edge', 'areas/cdn/purges.md'), /confirmed:/);
+      assert.match(srv.show('kb-team-edge', 'areas/cdn/purges.md'), /status: retired\n[^]*moved_from|moved_from[^]*status: retired/);
+      assert.equal(r.body.areas.find((a) => a.id === 'cdn/purges').confirmed, undefined);
       // An area with topics under it in the same knowledge base is not deleted before them.
       assert.equal((await call(e, admin, 'POST', '/api/areas', {
         team: 'edge', id: 'cdn', title: 'CDN', what: 'CDN',
