@@ -2452,7 +2452,8 @@ and an unchanged thread is never labeled twice):
   centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
   that topic's, in part, and updates nothing (it is for the splits of stage 6). A cluster that
   matches nothing, and was a cluster of the cron's map before too (Jaccard at MATCH over the
-  threads both have), of two customers or more, is a candidate (`topic_candidates`). Of December's
+  threads both have), of two customers or more, is a candidate (`topic_candidates`); one that is
+  the whole of its area (a small area `areaTopics` does not split) is the area's. Of December's
   maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
   topic file is on production yet, so those are the candidates a map would have. The clusters of
   no area are left out: they would be areas, and Clef asks no draft area. A cluster that
@@ -2467,9 +2468,10 @@ and an unchanged thread is never labeled twice):
   none. Clef's check asks the description on the candidate's CHECK_THREADS (8) most typical threads
   and as many of its area's others, spread over how near they are to its centre: it passes at CHECK
   (0.7) of its own and at most 1 - CHECK of the others; a check Clef answered fewer than CHECK_MIN
-  of is asked again, and one that did not pass is `no` for that map only (the next map's cluster is
-  asked again). One draft is written a run, DRAFTS_PER_MAP (10) a map at most, to
-  `areas/<area>/<slug>.md` of the knowledge base of the team most of its threads are filed under:
+  of is asked again by a later run, the runs taking turns over those, CHECK_TRIES (3) times, and
+  one that did not pass is `no` for that map only (the next map's cluster is asked again). One
+  draft is written a run, DRAFTS_PER_MAP (10) a map at most, to `areas/<area>/<slug>.md` of the
+  knowledge base of the team most of its threads are filed under:
   `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
   the inbox found it, never a thread, a customer or a message; its counts stay in D1. Its answers
   come from the backfill above, within its daily cap, so the drafts add no queue of their own. On
