@@ -430,7 +430,7 @@ export async function storeCatalog(env, kb, {
   statements.push(...topics.statements);
   statements.push(db.prepare('UPDATE knowledge_bases SET catalog_commit = ? WHERE repo = ?')
     .bind(commit, repo));
-  // When what Clef is asked changed (migration 0157): the trends mark the week, so a change of
+  // When what Clef is asked changed (migration 0158): the trends mark the week, so a change of
   // the taxonomy is not read as a trend. A log, after the rest: nothing reads it to decide.
   const asked = await questionHashes(rows, withAreas ? areas : null);
   statements.push(db.prepare(`INSERT INTO taxonomy_changes (team, at, commit_id, tech, areas)

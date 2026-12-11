@@ -2576,7 +2576,7 @@ and an unchanged thread is never labeled twice):
   dismiss; a dismissed one is kept, so that its cluster matches it and is proposed no more. Every
   file the cron writes or removes is a row of `topic_writes`, written before the file and done
   after it (`cronWrites`): what the knowledge-base agent's review starts from (below). Each step
-  is kept by path while the draft is one (`topic_checks`, migration 0157: the candidate's row goes
+  is kept by path while the draft is one (`topic_checks`, migration 0158: the candidate's row goes
   two maps later), which the Topics page shows beside it, and each cluster's file, matched, or a
   topic it is inside (`topic_matches`, as long as its map), what an address of the cluster is read
   as ("Topic maps"). Each step
@@ -3217,7 +3217,7 @@ there.
   happened to it or under it, a topic found by the inbox (`topic_writes`), confirmed
   (`confirmed.at`), split (a part written), merged into it or moved here (`topic_moves`, at its
   file's change), retired or dismissed (at its file's change); and across the chart every compile
-  that changed what Clef is asked, the catalog's or the areas' (`taxonomy_changes`, migration 0157:
+  that changed what Clef is asked, the catalog's or the areas' (`taxonomy_changes`, migration 0158:
   a row when a team's enabled technologies' or confirmed topics' questions differ from its row
   before, src/catalog.js `storeCatalog`; the first row of a team is where the log begins). The
   tooltip of the week names them, and a node's details too.
