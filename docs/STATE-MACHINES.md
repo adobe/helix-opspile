@@ -1665,6 +1665,24 @@ last, follows meanwhile; `Broken` configurations: the moves decided from what wa
 batch, the team's moves kept across compiles, a move of a path another team has, the watermark the
 head rather than the commit compiled, and the follow inserted as it was checked).
 
+**Topic confirmation.** draft → followed → confirmed, or followed and pending → confirmed by the
+cron (src/topicconfirm.js). The follow is a row of D1 (`person_follows_by`, `team_follows_by`),
+inserted only while D1 has the path as a draft or a confirmed topic; the status is the file's. After
+the insert the follow reads the file and, while it is a draft, writes it confirmed from that blob
+(`base`): another write that came first (a second tab, the cron, a dismissal, a rename) makes it a
+409, and a file that is no draft any more is not written, so one confirmation is one commit. A 409
+or a knowledge base that does not answer leaves the follow and the draft; the cron finds the drafts
+in D1 that somebody follows and does the same, as their first follower, until the file says
+confirmed. D1 may be behind the file (a compile of an older commit lands last), never ahead: a
+draft in D1 whose file says confirmed or dismissed is read and left. The compile touches no follow
+but a move's (TopicMoves.tla). A dismissal is written from the blob its request read, and only over
+a draft, so of a follow and a dismissal at once the first to land wins. An unfollow deletes the row
+and nothing else. Model: [TopicConfirm.tla](models/TopicConfirm.tla) (two tabs, the cron, a
+dismissal, a rename and compiles at once, one write failing; `Broken` configurations: the
+confirmation written over whatever the file is (two commits, or one over a dismissal), a confirmed
+topic dismissed, the cron not confirming the followed drafts, and a compile dropping a draft's
+follows).
+
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of
 its own. Kept is the only stored state: a row in `tech_conflict_keeps` with the fingerprint of the

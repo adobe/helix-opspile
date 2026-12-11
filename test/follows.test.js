@@ -604,7 +604,15 @@ describe('following technologies', () => {
     assert.deepEqual(await personal(), [key('C2', '3.1')]);
     assert.deepEqual([...await followersOf(e, [EW.id], key('C2', '3.1'))], [EW.id]);
     assert.deepEqual([...await followersOf(e, [EW.id], key('C1', '1.1'))], []);
-    // A draft is followed once it is confirmed; a confirmed topic now.
+    // A draft is followed (which confirms it, src/topicconfirm.js: here there is no knowledge
+    // base to write, so it stays a draft, followed) and catches nothing until it is confirmed.
+    const maybe = await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' });
+    assert.equal(maybe.status, 200);
+    assert.equal(maybe.body.confirmed.pending, true);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C1', '1.1'))], []);
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe', follow: false })).status, 200);
+    // A dismissed one is not followed.
+    e.DB.sqlite.exec("UPDATE areas SET status = 'dismissed' WHERE id = 'cdn/maybe'");
     assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' })).status, 400);
     assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/purges' })).status, 200);
     // A team's follow catches the same.

@@ -557,8 +557,30 @@ function followOf(n) {
   return null;
 }
 
-/** Node `n`'s Follow (ui/follow.js), as everywhere it is shown: '' for a topic, or before /api/topics. */
-const followButton = (f, label) => (f ? Follow.button({ kind: f.kind, id: f.target, name: label }) : '');
+/**
+ * Node `n`'s Follow (ui/follow.js), as everywhere it is shown: '' for a topic, or before
+ * /api/topics; `confirm` for a draft, which a follow confirms (Follow and confirm).
+ */
+const followButton = (f, label, { confirm = false } = {}) => (f ? Follow.button({ kind: f.kind, id: f.target, name: label }, { confirm }) : '');
+
+/**
+ * A draft that a follow confirmed (PUT /api/follows' `confirmed`, src/topicconfirm.js): its row
+ * as the file says now, without waiting for /api/topics. Whether anything changed.
+ */
+function confirmedArea(c) {
+  if (!c || c.pending || !c.status) return false;
+  let changed = false;
+  state.areas = state.areas.map((a) => {
+    if (a.id !== c.path || a.team !== c.team || a.status === c.status) return a;
+    changed = true;
+    return {
+      ...a,
+      status: c.status,
+      ...(c.by ? { confirmed: { by: c.by, at: c.at, via: c.via, ...(c.name ? { name: c.name } : {}) } } : {}),
+    };
+  });
+  return changed;
+}
 
 /**
  * Every area and topic once, as Clef asks it: the admin team's, else the first team's, that is on;
@@ -639,8 +661,11 @@ function areasSection() {
   const note = state.note ? `<p class="hint${state.note.err ? ' err' : ''}">${esc(state.note.text)}</p>` : '';
   const under = (id) => tree.filter((a) => a.parent === id);
   const confirmed = (a) => (a.status || 'confirmed') === 'confirmed';
+  // Who confirmed a topic, where its file says (`confirmed: { by, at, via }`).
+  const confirmedBy = (a) => (confirmed(a) && a.confirmed?.by
+    ? ` <span class="sub" title="${esc(`Confirmed ${String(a.confirmed.at || '').slice(0, 10)}${a.confirmed.via === 'follow' ? ', by following it' : ''}`)}">confirmed by ${esc(a.confirmed.name || a.confirmed.by)}</span>` : '');
   const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
-    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('');
+    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a);
   const row = (a) => {
     const team = a.teams.find(mayArea);
     const depth = a.depth || 1;
@@ -648,8 +673,9 @@ function areasSection() {
       ? `<button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(a.what)}">${esc(a.name)}</button>`
       : `<span title="${esc(a.id)}: ${esc(a.what)}">${esc(a.name)}</span>`;
     const cls = [a.enabled && confirmed(a) ? '' : 'off', depth > 1 ? `nested d${depth}` : ''].filter(Boolean).join(' ');
-    // A draft, dismissed or retired topic is in no follow (src/follows.js).
-    const follow = confirmed(a) && a.enabled ? followButton({ kind: 'area', target: a.id }, a.name) : '';
+    // A follow of a draft confirms it; a dismissed or retired topic is in no follow (src/follows.js).
+    const draft = a.status === 'draft';
+    const follow = (confirmed(a) || draft) && a.enabled ? followButton({ kind: 'area', target: a.id }, a.name, { confirm: draft }) : '';
     return `<tr${cls ? ` class="${cls}"` : ''} data-topic="${esc(a.id)}"><td>${name}${flags(a)}</td>
       <td class="n">${depth === 1 ? topics(a.id) || '–' : '–'}</td>
       <td class="n"${depth === 1 && count(a.id) ? '' : ' title="No threads on this map"'}>${depth === 1 ? count(a.id) || '–' : '–'}</td>
@@ -1462,6 +1488,10 @@ function wire() {
   // What they follow (ui/follow.js): every Follow button here, and your menu's Following.
   Follow.init({ me, readonly: Boolean(me.readonly) });
   Follow.set(me.follows || null);
+  // A draft a follow confirmed shows as confirmed, by whom, at once.
+  Follow.on((c) => {
+    if (c.kind === 'area' && c.follow && confirmedArea(c.confirmed)) renderPanel();
+  });
   Header.user(me, Header.role(me));
   Header.init(me);
   if (!me.teams?.length && !me.staff) {

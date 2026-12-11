@@ -185,7 +185,8 @@ posted in, and those Clef puts in the area (`thread_areas`, by index, written wi
 and notifications. An area's follow is of its path ("Labels and facts"), and catches the topics
 under it too: a `thread_areas` row of the path or of one under it (`cdn/purges` for `cdn`, not
 `cdn-x`; one index range per follow, src/areas.js `catchesTopic`), but none of a draft, a
-dismissed or a retired one, which nobody may follow either; the follow is written only while
+dismissed or a retired one. Nobody may follow a dismissed or a retired one, and a follow of a
+draft confirms it (src/topicconfirm.js, "Labels and facts"); the follow is written only while
 its path is a topic (an `INSERT … SELECT … WHERE`, so a compile that moved it in between leaves
 no follow of a path nobody has). And (migration 0107) an **account**, a customer's person known
 by their identity key only (`messages.author_key`, by `messages_author`; the first of the
@@ -2422,6 +2423,23 @@ and an unchanged thread is never labeled twice):
   People write topics in the editor and on the Topics page (`PUT /api/areas` with `status`, a topic
   by its path; a change to confirmed there says so in `confirmed`, the rest of the file kept); an
   area with topics under it in its knowledge base is not deleted before them.
+  **Any follow confirms a draft** (src/topicconfirm.js): a draft may be followed, a dismissed or a
+  retired topic not, and a person's or a team's follow of one has the inbox write `status:
+  confirmed` and `confirmed: { by, at, via: follow }` into the file the taxonomy picks for the
+  path, in whichever team's knowledge base holds it, as whoever followed (for a team, who followed
+  for it): the commit names them, whether or not they may write that knowledge base. On the Topics
+  page a draft's Follow reads "Follow and confirm", and a topic says who confirmed it. The write is
+  conditional, from the blob it read, and only over a draft (a file confirmed or dismissed since
+  is answered as it is), so two tabs make one commit. A 409 or the knowledge base unreachable
+  keeps the follow and the draft, and the cron confirms the followed drafts it finds, five a run,
+  each as its first follower (`confirmFollowedDrafts`). Until the file says confirmed and is
+  compiled, a followed draft catches nothing, as any draft: a follow catches from the compile of
+  the confirmation on. An unfollow undoes no confirmation. Only a draft is dismissed (`PUT
+  /api/areas` answers 409 for one a follow confirmed meanwhile: it is retired), so of a follow and
+  a dismissal at once, whichever lands in the knowledge base first wins; a follow that lost stays,
+  of a dismissed topic, and catches nothing. The cron never removes a draft somebody follows: a
+  follow of the path itself (`FOLLOWED_TOPIC`, `unfollowedDrafts`; a follow of the area above it
+  keeps none), for the stale drafts' removal to come.
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.

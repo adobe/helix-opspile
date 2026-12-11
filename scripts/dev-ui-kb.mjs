@@ -17,15 +17,20 @@ import { isEntry, isProductIcon, SYSTEM_PROMPT } from '../src/agent/okf.js';
 import { PRODUCT_ICONS, TOPIC_FILES } from './dev-ui-fixtures.mjs';
 import { encodePng } from '../src/ico.js';
 import { inCatalog } from '../src/catalog.js';
-import { areaFile, isArea, TOPIC_TYPE } from '../src/areas.js';
+import {
+  areaFile, isArea, TOPIC_TYPE, withAreaFields,
+} from '../src/areas.js';
 import { BUILT_IN_AREAS } from '../src/label.js';
 import { stackFile } from '../src/stack.js';
 
 /** The topics of TOPIC_FILES of knowledge base `repo`, as files under areas/ (src/areas.js). */
 const topicFiles = (repo) => Object.fromEntries((TOPIC_FILES[repo] || [])
-  .map(([id, title, what, status]) => [`areas/${id}.md`, areaFile({
-    title, what, status, type: TOPIC_TYPE,
-  })]));
+  .map(([id, title, what, status, confirmed]) => {
+    const file = areaFile({
+      title, what, status, type: TOPIC_TYPE,
+    });
+    return [`areas/${id}.md`, confirmed ? withAreaFields(file, { confirmed }) : file];
+  }));
 
 /**
  * Fake knowledge bases for `npm run ui:dev`: real git repos in memory, written by the same
