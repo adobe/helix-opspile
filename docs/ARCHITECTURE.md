@@ -2382,7 +2382,7 @@ and an unchanged thread is never labeled twice):
   on the Topics page as orphaned, and logged by the compile (`route: 'areas'`, `action:
   'orphans'`), as are the follows of a path no team has (`action: 'gone'`). Clef asks the areas
   that are confirmed and on as before, in the same call, so no area's answer moved, and then
-  **down the tree** (src/label.js `askDown`, migration 0152): a thread in an area (at TOPIC_MIN or
+  **down the tree** (src/label.js `askDown`, migration 0153): a thread in an area (at TOPIC_MIN or
   above) is asked about the topics under it, and one in a topic about its parts, a call per level
   after the areas' (at most MAX_QUESTIONS each, more at once, as the tech stack), each "Is this
   thread about <description>?", keyed by the hash of its path as a technology's question is. The

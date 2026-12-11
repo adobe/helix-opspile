@@ -186,7 +186,7 @@ and the label job tells the rooms of the teams that follow those (`announceFollo
 `src/normalizer.js`), best effort, as every room's.
 
 **Topic answers.** unasked → answered → asked again by the next label, per thread and path below
-the areas (`labels.subtopics`, `thread_areas`, `topic_backfills`, migration 0152; src/label.js
+the areas (`labels.subtopics`, `thread_areas`, `topic_backfills`, migration 0153; src/label.js
 `askDown`, src/topicbackfill.js). A path is answered when its key is in `labels.subtopics`; NULL or
 no key is unasked, never no. Each label writes the thread's whole set: its keys, and their rows of
 `thread_areas` (all of the thread's deleted, the areas and the yeses inserted), in the label's
