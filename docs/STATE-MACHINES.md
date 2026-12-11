@@ -598,7 +598,11 @@ from a request of the admin team's inbox ("Ask a colleague", src/requestthreads.
 migration 0117): its `thread` is the request's key, and closing it writes how it ended into that
 request's `request_log`, as a note of whoever answered, and `told_at`, in one batch with the close
 (`tellRequest`), so an answered one always has its note there, once; an expired one writes nothing
-there. [Question.tla](models/Question.tla) models both.
+there. An ask `askTeammate` refuses writes nothing and tells nobody, and is no transition: a fact
+alone, nobody it may ask, and a question that does not clear the bar of the person it asks (Clef's
+need below `barOf` of their odds, or no answer from Clef while they have a bar). The odds are read
+anew at each ask, from the rows above, and kept nowhere. [Question.tla](models/Question.tla)
+models both.
 
 **Membership request.** open → confirmed (added, or member: on the team already), declined or
 withdrawn (`member_requests`, migration 0096; `src/memberrequests.js`). One open request per team and

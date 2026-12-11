@@ -11,11 +11,15 @@
  */
 
 import { entryOf } from '../drafts.js';
+import { CLEF, stateOf } from '../label.js';
 import { isStaffDomain } from '../lookup.js';
 import { announceRequest } from '../requestkeys.js';
-import { cleanItems, createQuestion, MAX_WHY } from '../questions.js';
+import {
+  cleanItems, createQuestion, MAX_WHY, missOdds,
+} from '../questions.js';
 import { modelProblem } from './model.js';
 import { sidebarAuthor } from './channelrequest.js';
+import { entryMessages, untrusted } from './deliver.js';
 import { personOf } from './memberrequest.js';
 
 /**
@@ -39,6 +43,158 @@ export const ASKS_FOR = ['reply', 'runbook'];
 const NO_FACT = 'A fact to file is no reason on its own to ask a colleague: ask only when the answer unblocks a reply the thread waits on, or a runbook for something staff did by hand. Leave the page unfinished, and read a status with a tool, or ask for the tool with request_tool. Nobody was asked.';
 
 const PURPOSE_TEXT = { runbook: 'a runbook', reply: 'a reply to the customer', fact: 'a fact to file' };
+
+/**
+ * The bar a question to a person must clear (`barOf`): the more likely they are to leave it without
+ * an answer (src/questions.js `missOdds`), the more it must need them (`askNeed`). Up to FLOOR_MISS
+ * there is none, and the rules above alone decide (a reply or a runbook, never a fact alone);
+ * above it the bar rises in a line, to BAR_MAX for someone who never answers, so that what only
+ * they can tell, and the thread waits on, still reaches them. Measured on production in
+ * docs/ARCHITECTURE.md, "Questions".
+ */
+export const FLOOR_MISS = 0.7;
+export const BAR_MAX = 0.9;
+
+/**
+ * The bar for a person who leaves `odds` of the agents' questions without an answer; `floor` and
+ * `max` are for measuring others (scripts/question-bar-measure.mjs).
+ */
+export function barOf(odds, { floor = FLOOR_MISS, max = BAR_MAX } = {}) {
+  if (!(odds > floor)) {
+    return 0;
+  }
+  return Math.min(max, (max * (odds - floor)) / (1 - floor));
+}
+
+/** How long Clef may take to say how much a question needs its person. */
+const NEED_TIMEOUT_MS = 15000;
+
+const NEED_FOR = {
+  reply: 'the reply to the customer that the thread waits on',
+  runbook: 'a runbook (the steps for the support team) of what Adobe staff did by hand in it',
+};
+
+const NEED_WHAT = { reply: 'the reply to the customer', runbook: 'the runbook' };
+
+/**
+ * What Clef is shown of a question the agent would ask `name` (`askNeed`): the thread as it is
+ * labeled (src/label.js `stateOf`, `messages` without those withheld from the agent), then the
+ * question as its person would read it.
+ */
+export function needState(thread, messages, {
+  name, purpose, why, items,
+}) {
+  const asks = items.map((x, i) => `${i + 1}. ${x.text}${x.guess ? ` (its guess: ${x.guess})` : ''}`)
+    .join('\n');
+  return `${stateOf(thread, messages)}\n\n---\nAn AI agent that helps Adobe's support team with this`
+    + ` thread wants to ask ${name}, an Adobe colleague, for ${NEED_FOR[purpose]}.\nWhy it asks:`
+    + ` ${why}\nIts questions:\n${asks}`;
+}
+
+/**
+ * Clef's question whether a question for `purpose` needs its person (`askNeed`): whether it asks
+ * what only they can tell, which the reply or the runbook waits on, and none of what ASK_TEAMMATE
+ * (src/agent/tools.js) says never to ask. Of last month's questions for a reply or a runbook,
+ * those that asked what the person did, decided or knew got 0.76 to 0.97, and all but one of
+ * those that asked for a status or a reminder 0.07 to 0.35; asked only whether the reply or the
+ * runbook waits on an answer nothing else could give, Clef ranked them little better than chance.
+ */
+export const needQuestion = (purpose) => ({
+  need: {
+    type: 'noul',
+    instructions: 'Do the agent\'s questions ask this colleague for what only they can tell (what'
+      + ` they did, decided or know), which ${NEED_WHAT[purpose]} waits on, and not for a status`
+      + ' (whether something is done, merged, released or still in progress), whether they did'
+      + ' what they said they would, or what the thread\'s messages, a knowledge base or a tool'
+      + ' could give?',
+  },
+});
+
+/** Clef's p for `needQuestion` on `state`, or null: no answer (a failure, a timeout). */
+export async function needOf(env, state, purpose) {
+  if (!env.AI) {
+    return null;
+  }
+  let timer;
+  try {
+    const res = await Promise.race([
+      env.AI.run(CLEF, { model: 'clef', state, questions: needQuestion(purpose) }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), NEED_TIMEOUT_MS);
+      }),
+    ]);
+    const p = Number(res && res.answers && res.answers.need && res.answers.need.noul);
+    return Number.isFinite(p) ? p : null;
+  } catch (e) {
+    console.warn(JSON.stringify({ route: 'agent', question: 'need', error: e.message }));
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * How much the question needs its person, for the bar: Clef's p (`needQuestion`) on the thread of
+ * `t` as the agent may read it (a message withheld from it is left out, as is one from outside
+ * Adobe without a verdict), or null when Clef gave none.
+ */
+async function askNeed(ctx, t, ask) {
+  try {
+    const entry = await entryMessages(ctx.env, t.key);
+    const messages = entry ? entry.messages : [];
+    const verdicts = ctx.verdicts && messages.length ? await ctx.verdicts(messages) : new Map();
+    const readable = messages.filter((m) => {
+      const v = verdicts.get(m.id);
+      return v ? !v.flagged : !untrusted(m);
+    });
+    const state = needState({
+      channel_name: entry && entry.channelName,
+      channel_id: entry && entry.channelId,
+      source: entry && entry.source,
+      org: entry && entry.org,
+      org_type: t.orgType,
+      root_at: 1,
+    }, readable, ask);
+    return await needOf(ctx.env, state, ask.purpose);
+  } catch (e) {
+    console.warn(JSON.stringify({ route: 'agent', question: 'need', error: e.message }));
+    return null;
+  }
+}
+
+/**
+ * What the agent is told when a question to `name` does not clear their bar: never how likely
+ * they are to answer, nor how they compare with anyone, as the agent repeats what it is told.
+ */
+const belowBar = (name) => `Not sent: this question does not need ${name} enough to ask them now. Leave it out, or, if the reply or the runbook truly waits on it, ask someone list_experts gives you who is more likely to answer. Nobody was asked.`;
+const unchecked = (name) => `Not sent: whether this question needs ${name} enough could not be checked now. Leave it out, or ask again in a later turn. Nobody was asked.`;
+
+/**
+ * When the agent's list_experts says someone answers few of the agents' questions: their bar is
+ * at least HINT_BAR (a person who leaves about four in five unanswered), from at least HINT_ASKED
+ * questions of their own.
+ */
+export const HINT_BAR = 0.3;
+export const HINT_ASKED = 2;
+
+/**
+ * Of `people` (ids), those the agent's list_experts says answer few of the agents' questions
+ * (src/agent/tools.js; HINT_BAR, HINT_ASKED), so that it asks someone likelier to answer. For the
+ * agent only; never shown to a person. A failed read says it of nobody.
+ */
+export async function answersFew(env, people, now = new Date()) {
+  if (!people.length) {
+    return new Set();
+  }
+  try {
+    const odds = await missOdds(env, { people }, now);
+    return new Set([...odds].filter(([, o]) => o.asked >= HINT_ASKED && barOf(o.odds) >= HINT_BAR)
+      .map(([person]) => person));
+  } catch (e) {
+    console.warn(JSON.stringify({ route: 'agent', question: 'odds', error: e.message }));
+    return new Set();
+  }
+}
 
 /** The entry's title, as the inbox shows it. */
 async function titleOf(env, key) {
@@ -105,12 +261,38 @@ export async function askTeammate(ctx, args = {}, now = new Date()) {
   if (cleaned.error) {
     return { error: `Nobody was asked: ${cleaned.error}.` };
   }
+  const name = member.name || who.name || null;
+  const called = name || who.email;
+  // The bar for this person (FLOOR_MISS, BAR_MAX), before anything is written: Clef says how much
+  // the question needs them only when they have one, and without its answer they are not asked.
+  // A failed read is no answer either.
+  const odds = await missOdds(env, { emails: [who.email] }, now)
+    .then((m) => m.get(who.email) || null, (e) => {
+      console.warn(JSON.stringify({ route: 'agent', question: 'odds', error: e.message }));
+      return null;
+    });
+  const bar = odds ? barOf(odds.odds) : BAR_MAX;
+  if (bar > 0) {
+    const need = odds ? await askNeed(ctx, t, {
+      name: called, purpose, why, items: cleaned.items,
+    }) : null;
+    if (need === null || need < bar) {
+      console.log(JSON.stringify({
+        route: 'agent',
+        action: 'question',
+        refused: need === null ? 'unchecked' : 'bar',
+        need: need === null ? null : Math.round(need * 100) / 100,
+        team: member.team,
+      }));
+      return { error: need === null ? unchecked(called) : belowBar(called) };
+    }
+  }
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
   const res = await createQuestion(env, id, {
     thread: entry.key,
     team: member.team,
     title: await titleOf(env, entry.key),
-    person: { email: who.email, name: member.name || who.name || null },
+    person: { email: who.email, name },
     purpose,
     why,
     items: cleaned.items,

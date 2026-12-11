@@ -57,6 +57,7 @@ import { inbox, thread as inboxThread } from '../src/api.js';
 import { underlying } from '../src/d1batch.js';
 import { discardDraft, saveDraft } from '../src/drafts.js';
 import { processKey } from '../src/normalizer.js';
+import { agentSuggestions, findExperts } from '../src/experts.js';
 import { d1 } from './d1.js';
 import { fakeBucket, fakeRepo, quiet } from './fakes.js';
 import { gitServer, hasGit } from './git-server.js';
@@ -1188,6 +1189,21 @@ describe('the earlier conversations of the channel', () => {
     const added = await run('suggest_expert', { id: 'UEXP', reason: 'Wrote the purge docs' });
     assert.deepEqual(added, { text: 'suggested Exa', error: false });
     assert.match((await run('list_experts', {})).text, /^- UEXP \| Exa \| you suggested them: Wrote the purge docs/);
+    // Once Exa has left the agents' questions unanswered, the agent alone is told so; the inbox's
+    // list (the thread's header) never says it.
+    const few = /answers few of the agents' questions/;
+    assert.doesNotMatch((await run('list_experts', {})).text, few);
+    const ask = sqlite.prepare(`INSERT INTO questions (id, thread, team, email, purpose, why, items,
+        status, asked_at, deadline) VALUES (?, ?, 'helix', 'exa@staff.example', 'reply', 'w', '[]',
+        'expired', ?, ?)`);
+    for (const i of [1, 2, 3]) {
+      ask.run(`00000000000${i}`, `slack:E1:C9:${i}`, new Date(Date.now() - (3 + i) * 86400000).toISOString(), new Date(Date.now() - i * 86400000).toISOString());
+    }
+    assert.match((await run('list_experts', {})).text, /^- UEXP \| Exa \| you suggested them: Wrote the purge docs; answers few of the agents' questions \(for you alone\)/);
+    const page = await findExperts(e, THREAD);
+    const header = await agentSuggestions(e, THREAD);
+    const says = (list) => list.experts.map((x) => x.reasons.some((r) => few.test(r)));
+    assert.deepEqual([says(page), says(header)], [[false], [false]]);
     assert.equal((await run('suggest_expert', { id: 'UEXP', withdraw: true })).text, 'withdrawn');
     assert.equal((await run('suggest_expert', { id: 'U-nobody', reason: 'x' })).error, true);
   });

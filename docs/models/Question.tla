@@ -31,7 +31,8 @@
    took effect and then failed leaves told_at NULL, and the page tells the person the agent was
    not told, so they may tell it again in the sidebar (a second input of a person, not this one).
    An ask `askTeammate` refuses before createQuestion (a fact alone, no purpose, nobody it may
-   ask) writes nothing, and is no step here.
+   ask, a question below its person's bar or one Clef could not judge) writes nothing, and is no
+   step here: the odds behind the bar (`missOdds`) are read at each ask and kept nowhere.
 
    Promises:
      OneOpen       at most one open question per thread and person.
@@ -47,7 +48,7 @@
      src/questions.js closeQuestion 8f230a3c
      src/questions.js closeStatement 60c69fd2
      src/questions.js markTold 5a00d55a
-     src/agent/question.js askTeammate 83adeaba
+     src/agent/question.js askTeammate 8c99ffcb
      src/agent/question.js answered 9fa3aaec
      src/requestthreads.js tellAgent 55d7547b
      src/requestthreads.js tellRequest 79b4f122
