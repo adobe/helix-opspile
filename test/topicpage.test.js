@@ -226,6 +226,28 @@ describe('New and proposed (src/topicpage.js)', () => {
     assert.equal((await examplesOf(env, as(OUTSIDE), groups)).get('p').unseen, 2);
     assert.equal((await examplesOf(env, as(MEMBER), groups)).get('p').examples.length, 2);
   });
+
+  it('asks who may see a busy individual channel\'s threads by channel, not thread by thread', async () => {
+    const reads = async (n) => {
+      const DB = db();
+      const keys = Array.from({ length: n }, (_, i) => `b${i}`);
+      threads(DB, keys, { individual: true });
+      let count = 0;
+      const counted = {
+        ...DB,
+        prepare: (sql) => {
+          count += 1;
+          return DB.prepare(sql);
+        },
+      };
+      const out = (await examplesOf({ DB: counted }, as(OUTSIDE), [{ id: 'p', keys }])).get('p');
+      assert.equal(out.unseen, n);
+      assert.deepEqual(out.examples, []);
+      return count;
+    };
+    // A dozen threads looked at for examples at most, then the channel: as many reads for 200.
+    assert.equal(await reads(200), await reads(20));
+  });
 });
 
 describe('the map and the trends on the tree (src/topicpage.js)', () => {

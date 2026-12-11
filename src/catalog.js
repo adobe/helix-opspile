@@ -335,11 +335,6 @@ function rewrites(db, old, tech) {
   ];
 }
 
-/**
- * Stores what `compileCatalog` made of team `team`'s files, compiled from `commit` of `repo`:
- * its catalog rows of tech_stack and its moves replaced, the moves that are new rewritten (one
- * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch.
- */
 /** A hex SHA-256 of `text`. */
 async function hashOf(text) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -361,6 +356,11 @@ export async function questionHashes(rows, areas = null) {
   };
 }
 
+/**
+ * Stores what `compileCatalog` made of team `team`'s files, compiled from `commit` of `repo`:
+ * its catalog rows of tech_stack and its moves replaced, the moves that are new rewritten (one
+ * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch.
+ */
 export async function storeCatalog(env, kb, {
   rows, moves, areas = null, icons = [],
 }, now = new Date()) {

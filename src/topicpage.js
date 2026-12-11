@@ -196,20 +196,30 @@ export async function clusterPaths(env) {
 /**
  * Whether `me` may have thread row `row` (its `thread`, `team`, `source`, `tenant`, `channel_id`,
  * `individual`) quoted: as they may see it (`maySee`), and one of an individual channel only who
- * may work it (its teams', its people's). Asked once per channel and viewer.
+ * may work it (its teams', its people's, `mayWork`). Asked once per channel and viewer
+ * (`channel(row)`, the channel's teams and people, without the thread); of an individual channel
+ * they do not work, a thread is asked on its own (`thread(row)`: a follow of it, or of what it
+ * shows, by them or their team), which `examplesOf` does only for the few it may quote.
  */
 export function quotable(env, me) {
   const seen = new Map();
-  return async (row) => {
-    const key = `${row.source}:${row.tenant}:${row.channel_id}:${row.individual ? row.thread : ''}`;
+  const once = (key, fn) => {
     if (!seen.has(key)) {
-      seen.set(key, (async () => {
-        const teams = await teamsOf(env, row);
-        return row.individual ? mayWork(env, me)(teams, row) : maySee(env, me)(teams, row);
-      })().catch(() => false));
+      seen.set(key, fn().catch(() => false));
     }
     return seen.get(key);
   };
+  const channel = (row) => once(`${row.source}:${row.tenant}:${row.channel_id}`, async () => {
+    const place = {
+      team: row.team, source: row.source, tenant: row.tenant, channel_id: row.channel_id,
+    };
+    const teams = await teamsOf(env, place);
+    return row.individual ? mayWork(env, me)(teams, place) : maySee(env, me)(teams, place);
+  });
+  const thread = (row) => once(`thread:${row.thread}`, async () => (
+    mayWork(env, me)(await teamsOf(env, row), row)));
+  const may = async (row) => (await channel(row)) || (row.individual && thread(row));
+  return Object.assign(may, { channel, thread });
 }
 
 /**
@@ -267,12 +277,14 @@ export async function examplesOf(env, me, groups) {
         });
       }
     }
-    // The threads of an individual channel the viewer does not work, counted.
-    const individual = list.filter((r) => r.individual);
+    // The threads of an individual channel the viewer does not work, counted: by channel, so a
+    // busy one costs one lookup; a thread of one asked on its own only where it was looked at
+    // for an example above (a thread they follow further down is counted too, never named).
+    const shown = new Set(examples.map((x) => x.key));
     let unseen = 0;
-    for (const r of individual) {
+    for (const r of list.filter((x) => x.individual)) {
       // eslint-disable-next-line no-await-in-loop
-      unseen += (await may(r)) ? 0 : 1;
+      unseen += (await may.channel(r)) || shown.has(r.thread) ? 0 : 1;
     }
     out.set(g.id, {
       threads: list.length, customers: customers.size, examples, unseen,
