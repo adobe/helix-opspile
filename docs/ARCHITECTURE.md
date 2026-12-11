@@ -256,7 +256,8 @@ that follow it. Never a thread, a channel or a message.
 The inbox shows them in place of an empty personal view (where someone on no team starts), in a
 dialog from the Following section of the menu on every page and from the Following card of the
 personal view (`ui/followsuggest.js`): a card each, with its icon (a product's from its catalog,
-"A product's icon"; its initial without one), its Follow button, why as a chip,
+"A product's icon"; a customer's own, else the favicon of its usual mail domain as below; its
+initial without one), its Follow button, why as a chip,
 the customers' logos and the followers' faces (their names in the tooltips).
 
 An org is a slug. What it is called, its icon (a domain, whose favicon is shown, or an image

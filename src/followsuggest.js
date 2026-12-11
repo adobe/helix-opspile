@@ -19,6 +19,7 @@ import {
 import { followModel } from './followmodels.js';
 import { signalsOf, trendAt } from './followsignals.js';
 import { likePattern } from './like.js';
+import { orgMailDomains } from './orgpartners.js';
 import { AVATAR, NAME } from './personsql.js';
 import { inPersonalView, isInternal } from './shares.js';
 
@@ -127,14 +128,30 @@ async function teamsByArea(env) {
   return out;
 }
 
-/** Customers by slug: `Map<slug, { name, icon, type }>`, for those the admin pages named. */
+/**
+ * Customers by slug: `Map<slug, { name, icon, type }>`, for those the admin pages named or that
+ * have a usual mail domain. Without an icon of its own a customer has the favicon of its usual
+ * mail domain, as the inbox and Customers show it (src/orgpartners.js `orgMailDomains`), not its
+ * initial alone.
+ */
 async function orgNames(env, slugs) {
   if (!slugs.length) {
     return new Map();
   }
   const { results } = await env.DB.prepare(`SELECT slug, name, icon, type FROM orgs
     WHERE slug IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(slugs)).all();
-  return new Map((results || []).map((o) => [o.slug, o]));
+  const by = new Map((results || []).map((o) => [o.slug, o]));
+  const bare = slugs.filter((s) => !(by.get(s) && by.get(s).icon));
+  const domains = await orgMailDomains(env, bare);
+  for (const s of bare) {
+    const domain = (domains.get(s) || [])[0];
+    if (domain) {
+      by.set(s, {
+        slug: s, name: null, type: null, ...by.get(s), icon: domain,
+      });
+    }
+  }
+  return by;
 }
 
 /**
