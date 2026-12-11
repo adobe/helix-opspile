@@ -1786,8 +1786,11 @@ being written; a claim whose run died is taken over once it is stale. The write 
 first: a file of the path in D1, or a centre of another path near it (a draft written meanwhile, not
 compiled yet), is a match, and a path being removed waits. Then the centre and the row of
 `topic_writes`, then the file, created only where there is none; a 409 or a failure leaves the
-candidate `checked` for a later run. A run that died after its push is finished by the next: the
-path is in D1, the inbox's, with its record open. A stale draft (the cron's, not changed by anyone,
+candidate `checked` for a later run, keeping its claim's time so that the runs take turns as they
+do over the checks, and `no` for the map after WRITE_TRIES. A failure that is no 409 takes the
+centre it wrote away, of a path D1 has no file of, unless another run's record of the path is open
+(a run that died after its push: its file is there, not compiled yet). A run that died after its
+push is finished by the next: the path is in D1, the inbox's, with its record open. A stale draft (the cron's, not changed by anyone,
 no cluster for STALE_MAPS maps) is removed in four steps: the mark (`topic_centres.removing`), in
 one statement that holds only while nobody follows the path itself (`FOLLOWED_TOPIC`); the file
 read, a draft of the inbox's still; the follow guard and the misses checked again; the file deleted
@@ -1807,10 +1810,11 @@ it went (`removing` none: a centre being removed stays the removal's), and the d
 person's, is no stale draft of the cron's any more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron runs' writes, a follow
 and its confirmation, a dismissal, compiles and a removal at once, one step failing; `Broken`
 configurations: the removal with the follow guard alone, its mark on the compiled row, each run
-naming the cluster itself and writing beside another, the reconcile matching no dismissed file, and
-a draft written over whatever file is there); [TopicChecks.tla](models/TopicChecks.tla) (a
-candidate whose check always fails ahead of another; `Broken`: every run taking the first by
-customers again, and no cap on the tries).
+naming the cluster itself and writing beside another, the reconcile matching no dismissed file, a
+draft written over whatever file is there, and a failed write taking away the centre of a path
+whose other write is open); [TopicChecks.tla](models/TopicChecks.tla) (a candidate whose check, or
+write, always fails ahead of another; `Broken`: every run taking the first by customers again, no
+cap on the tries, and a failed write keeping a centre of no file).
 
 **Topic review.** a draft the cron wrote → due → started → taken → ended (done, unanswered or
 timeout), or gone (`topic_reviews`, src/topicreviews.js; the session in the team's

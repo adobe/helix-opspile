@@ -2563,7 +2563,9 @@ and an unchanged thread is never labeled twice):
   draft is written a run, DRAFTS_PER_MAP (10) a map at most, to `areas/<area>/<slug>.md` of the
   knowledge base of the team most of its threads are filed under:
   `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
-  the inbox found it, never a thread, a customer or a message; its counts stay in D1. Its answers
+  the inbox found it, never a thread, a customer or a message; its counts stay in D1. A write that
+  fails is tried again by a later run, the runs taking turns over those as over the checks,
+  WRITE_TRIES (3) times. Its answers
   come from the backfill above, within its daily cap, so the drafts add no queue of their own. On
   the Topics page a draft the cron wrote says "found by the inbox, n threads, m customers" (the
   counts of the last map that matched it). A draft the cron wrote, nobody changed and no cluster

@@ -478,14 +478,38 @@ describe('the cron writes drafts', { skip: !hasGit() && 'git is not installed' }
       // A person's file at the path, not compiled yet: the create is refused, and nothing kept.
       srv.commitElsewhere('kb-team-edge', 'areas/cdn/b.md', '---\ntype: Topic\ntitle: B\ndescription: b things\n---\n\nB.\n');
       assert.deepEqual(await writeDrafts(e, 7, { now: NOW }), { conflict: 'cdn/b' });
-      assert.deepEqual(stateOf(e, 2), { state: 'checked', outcome: 'conflict' });
+      assert.deepEqual(stateOf(e, 2), { state: 'checked', outcome: 'conflict (1 of 3)' });
       assert.deepEqual(await cronWrites(e), []);
-      // Compiled, it is a match.
+      // Compiled, it is a match, by the next run.
       await syncCatalogs(e);
-      assert.deepEqual(await writeDrafts(e, 7, { now: NOW }), { matched: 'cdn/b' });
+      assert.deepEqual(await writeDrafts(e, 7, { now: NOW }), { written: 0 });
+      assert.deepEqual(await writeDrafts(e, 7, { now: RUN(1) }), { matched: 'cdn/b' });
     } finally {
       await srv.close();
     }
+  });
+
+  it('takes turns over the drafts whose write fails, and lets one go after WRITE_TRIES', async () => {
+    const { e } = await world(null);
+    // The knowledge base refuses cdn/a every time (unreachable, say); cdn/b is written.
+    const io = {
+      read: KB_IO.read,
+      write: async (env, repo, [change]) => (change.path === 'areas/cdn/a.md'
+        ? { error: 'unreachable' } : { commit: 'c0ffee' }),
+    };
+    candidate(e, 1, { path: 'cdn/a' });
+    e.DB.sqlite.exec('UPDATE topic_candidates SET customers = 9');
+    candidate(e, 2, { path: 'cdn/b', centre: vec(2) });
+    assert.deepEqual(await writeDrafts(e, 7, { io, now: RUN(0) }), { failed: 'cdn/a' });
+    assert.deepEqual(stateOf(e, 1), { state: 'checked', outcome: 'failed: unreachable (1 of 3)' });
+    // No file, so no centre of it left to match the next map's cluster.
+    assert.equal(centreRow(e, 'cdn/a'), undefined);
+    // The next run: the one never tried, before the one that failed.
+    assert.deepEqual(await writeDrafts(e, 7, { io, now: RUN(1) }), { written: 'cdn/b' });
+    assert.deepEqual(await writeDrafts(e, 7, { io, now: RUN(2) }), { failed: 'cdn/a' });
+    assert.deepEqual(await writeDrafts(e, 7, { io, now: RUN(3) }), { failed: 'cdn/a' });
+    assert.deepEqual(stateOf(e, 1), { state: 'no', outcome: 'failed: unreachable (3 of 3)' });
+    assert.deepEqual(await writeDrafts(e, 7, { io, now: RUN(4) }), { written: 0 });
   });
 
   it('finishes a write whose run died after its push', async () => {

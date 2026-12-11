@@ -80,6 +80,8 @@ export const CHECK_MIN = 5;
 export const CHECKS_PER_RUN = 2;
 /** Failed checks of a candidate before it is `no` for its map (the next map's is asked again). */
 export const CHECK_TRIES = 3;
+/** Failed writes of a draft before it is `no` for its map, as CHECK_TRIES is of the checks. */
+export const WRITE_TRIES = 3;
 /** Candidates named a cron run, in one call of the namer. */
 export const NAMES_PER_RUN = 30;
 /** How often a candidate is named before it is let go. */
@@ -705,7 +707,8 @@ export async function checkCandidates(env, map, now = new Date()) {
       await env.DB.batch([
         env.DB.prepare(`UPDATE topic_candidates SET state = ?, outcome = ?, tries = ?,
             claimed_at = ? WHERE map = ? AND cluster = ? AND state = 'named' AND claimed_at = ?`)
-          .bind(state, outcome, tries, left ? at : null, map, row.cluster, at),
+          // Its writes' tries start at none (writeDraft).
+          .bind(state, outcome, state === 'checked' ? 0 : tries, left ? at : null, map, row.cluster, at),
         // What the Topics page shows beside the draft, for as long as it is one (a failed check
         // is no answer, and is kept as none).
         ...(res.failed ? [] : [env.DB.prepare(`INSERT OR REPLACE INTO topic_checks (path, map,
@@ -743,7 +746,10 @@ export const partFile = (name, what) => areaFile({
  *   compiled yet) is a match too;
  * - else its centre and the row of `topic_writes` first, then the file, created only where there
  *   is none (`create`), in the knowledge base of its team. A 409 or a failure leaves it
- *   `checked`, written by a later run, or matched by then.
+ *   `checked`, keeping its claim's time so that the runs take turns (as the checks do), and
+ *   `no` for its map after WRITE_TRIES; a failure that is no 409 takes away the centre it wrote,
+ *   of a file that is not there, unless another run's write of the path is open
+ *   (docs/models/TopicChecks.tla, TopicDrafts.tla).
  * What came of it, `{ outcome, path, team, commit? }`.
  */
 export async function writeDraft(env, row, {
@@ -754,6 +760,14 @@ export async function writeDraft(env, row, {
   const set = (state, outcome) => db.prepare(`UPDATE topic_candidates SET state = ?, outcome = ?,
       claimed_at = NULL WHERE map = ? AND cluster = ? AND state = 'writing' AND claimed_at = ?`)
     .bind(state, outcome, row.map, row.cluster, claimedAt).run();
+  // Again later, its turn taken: a try more (`tried`), WRITE_TRIES at most.
+  const again = (outcome, tried = true) => db.prepare(`UPDATE topic_candidates
+      SET tries = tries + ?6,
+        state = CASE WHEN tries + ?6 >= ?7 THEN 'no' ELSE 'checked' END,
+        outcome = CASE WHEN ?6 = 1 THEN ?1 || ' (' || (tries + 1) || ' of ' || CAST(?7 AS INTEGER) || ')' ELSE ?1 END,
+        claimed_at = CASE WHEN tries + ?6 >= ?7 THEN NULL ELSE ?5 END
+      WHERE map = ?2 AND cluster = ?3 AND state = 'writing' AND claimed_at = ?4`)
+    .bind(outcome, row.map, row.cluster, claimedAt, claimedAt, tried ? 1 : 0, WRITE_TRIES).run();
   const log = (outcome, more = {}) => console.log(JSON.stringify({
     route: 'topics', action: 'draft', path: row.path, team: row.team, map: row.map, outcome, ...more,
   }));
@@ -792,7 +806,7 @@ export async function writeDraft(env, row, {
   const busy = await db.prepare('SELECT 1 FROM topic_centres WHERE path = ? AND removing IS NOT NULL')
     .bind(row.path).first();
   if (busy) {
-    await set('checked', 'busy: being removed');
+    await again('busy: being removed', false);
     log('busy');
     return { outcome: 'busy', path: row.path, team: row.team };
   }
@@ -830,7 +844,14 @@ export async function writeDraft(env, row, {
     };
   }
   await db.prepare('DELETE FROM topic_writes WHERE id = ? AND done_at IS NULL').bind(record.id).run();
-  await set('checked', res.conflict ? 'conflict' : `failed: ${res.error || 'unchanged'}`);
+  if (!res.conflict) {
+    // No file of it: its centre would match the next map's cluster to nothing. A 409 is a file
+    // there, and another open write of the path (a run that died after its push) may have one.
+    await db.prepare(`DELETE FROM topic_centres WHERE path = ?1 AND removing IS NULL
+      AND path NOT IN (SELECT id FROM areas) AND NOT EXISTS (SELECT 1 FROM topic_writes
+        WHERE path = ?1 AND action = 'draft' AND done_at IS NULL)`).bind(row.path).run();
+  }
+  await again(res.conflict ? 'conflict' : `failed: ${res.error || 'unchanged'}`);
   log(res.conflict ? 'conflict' : 'failed', { error: res.error || res.conflict || 'unchanged' });
   return { outcome: res.conflict ? 'conflict' : 'failed', path: row.path, team: row.team };
 }
@@ -838,20 +859,22 @@ export async function writeDraft(env, row, {
 /**
  * Cron: one draft of map `map` written (writeDraft), claimed so that no other write is under way
  * (a stale claim, CLAIM_MS old, is taken over) and only while the map has fewer than
- * DRAFTS_PER_MAP written or being written.
+ * DRAFTS_PER_MAP written or being written. The runs take turns: a write taken over first, then
+ * the drafts never tried, then the one whose last failed write is oldest.
  */
 export async function writeDrafts(env, map, { io = KB_IO, now = new Date() } = {}) {
   const at = now.toISOString();
   const stale = new Date(now.getTime() - CLAIM_MS).toISOString();
   const row = await env.DB.prepare(`SELECT * FROM topic_candidates WHERE map = ?1
-      AND (state = 'checked' OR (state = 'writing' AND claimed_at < ?2))
-    ORDER BY state = 'writing' DESC, customers DESC, cluster LIMIT 1`).bind(map, stale).first();
+      AND state IN ('checked', 'writing') AND (claimed_at IS NULL OR claimed_at < ?2)
+    ORDER BY state = 'writing' DESC, claimed_at IS NOT NULL, claimed_at, customers DESC, cluster
+    LIMIT 1`).bind(map, stale).first();
   if (!row) {
     return { written: 0 };
   }
   const claim = await env.DB.prepare(`UPDATE topic_candidates SET state = 'writing', claimed_at = ?3
     WHERE map = ?1 AND cluster = ?2
-      AND (state = 'checked' OR (state = 'writing' AND claimed_at < ?4))
+      AND state IN ('checked', 'writing') AND (claimed_at IS NULL OR claimed_at < ?4)
       AND (SELECT COUNT(*) FROM topic_candidates c WHERE c.map = ?1 AND c.cluster != ?2
         AND c.state IN ('writing', 'written')) < ?5
       AND NOT EXISTS (SELECT 1 FROM topic_candidates c WHERE c.state = 'writing'

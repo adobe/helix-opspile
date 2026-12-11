@@ -24,9 +24,13 @@
      Writers    two cron runs. WClaim: a candidate named (or one whose run died, Die),
                 and with FixOnce only while no other write holds its claim. WRematch: a file
                 of its path in D1, or a centre of another path, is a match; a path being removed
-                waits. WCentre: its centre first. WWrite: the file, created only where there is
-                none (FixAbsent), else over whatever is there; a 409 or a failure leaves the
-                candidate to the next run.
+                waits. WCentre: its centre and its record (`recs`, open rows of topic_writes)
+                first. WWrite: the file, created only where there is none (FixAbsent), else over
+                whatever is there; a 409 leaves the candidate to a later run, its centre kept (a
+                file is there). WDone: the record done. WFail, a failure that is no 409: the
+                record goes, and the centre with it while D1 has no file of the path, unless
+                (FixDrop) another run's record of the path is open: a run that died after its
+                push, its file there but not compiled yet.
      Follow     a person, at a path: Insert (the INSERT … WHERE the path is a draft or confirmed in
                 D1, and, with FixMark and FixMarkKept, not marked), Look (a draft in D1), Read, and
                 the conditional write of `confirmed`; a failed read or write leaves it pending.
@@ -57,8 +61,8 @@
      src/topicdrafts.js reconcile ed79d466
      src/topicdrafts.js matchCluster d789b9e9
      src/topicdrafts.js nameCandidates 20558ccf
-     src/topicdrafts.js writeDrafts adf09bfb
-     src/topicdrafts.js writeDraft 7f9ba442
+     src/topicdrafts.js writeDrafts 7d82bf07
+     src/topicdrafts.js writeDraft bbfdc40e
      src/topicdrafts.js removeDraft 86de6cb4
      src/topicdrafts.js removeStaleDrafts 044705cb
      src/follows.js FOLLOWABLE_TOPIC 84200e30
@@ -73,27 +77,31 @@ CONSTANTS MaxMaps,      \* topic maps reconciled
           FixAbsent,    \* a draft created only where there is no file
           FixDismissed, \* the reconcile matches dismissed files too
           FixMark,      \* the removal makes the path unfollowable before it deletes the file
-          FixMarkKept   \* ... in a row no compile writes (topic_centres), not the compiled one
+          FixMarkKept,  \* ... in a row no compile writes (topic_centres), not the compiled one
+          FixDrop       \* a failed write takes its centre away only while no other write of
+                        \* the path is open
 
 P == {"p1", "p2"}
 W == {"w1", "w2"}
 None == "none"
 Files == {"none", "draft", "confirmed", "dismissed"}
 MaxVer == 6
+\* Runs that die, in all (each leaves a record open, `recs`, that nothing closes).
+MaxDeaths == 1
 
 VARIABLES file, ver, d1, centre, mark, stale, follows, maps, fails, reproposed,
           cand, cpath,
           rpc, rseen, rpresent, rdrafts,
-          wpc, wp,
+          wpc, wp, recs, deaths,
           fpc, fp, fs, fv,
           dpc, dp, dv,
           cpc, csnap, compiles,
           mpc, mp, mv
 vars == <<file, ver, d1, centre, mark, stale, follows, maps, fails, reproposed, cand, cpath,
-          rpc, rseen, rpresent, rdrafts, wpc, wp, fpc, fp, fs, fv, dpc, dp, dv,
+          rpc, rseen, rpresent, rdrafts, wpc, wp, recs, deaths, fpc, fp, fs, fv, dpc, dp, dv,
           cpc, csnap, compiles, mpc, mp, mv>>
 recon == <<rpc, rseen, rpresent, rdrafts>>
-writers == <<wpc, wp>>
+writers == <<wpc, wp, recs, deaths>>
 follower == <<fpc, fp, fs, fv>>
 dism == <<dpc, dp, dv>>
 comp == <<cpc, csnap, compiles>>
@@ -105,6 +113,7 @@ Init == /\ file = [p \in P |-> "none"] /\ ver = [p \in P |-> 0] /\ d1 = [p \in P
         /\ reproposed = FALSE /\ cand = "none" /\ cpath = None
         /\ rpc = "idle" /\ rseen = FALSE /\ rpresent = TRUE /\ rdrafts = {}
         /\ wpc = [w \in W |-> "idle"] /\ wp = [w \in W |-> None]
+        /\ recs = [p \in P |-> 0] /\ deaths = 0
         /\ fpc = "idle" /\ fp = None /\ fs = "none" /\ fv = 0
         /\ dpc = "idle" /\ dp = None /\ dv = 0
         /\ cpc = "idle" /\ csnap = [p \in P |-> "none"] /\ compiles = 0
@@ -159,14 +168,14 @@ WClaim(w) == /\ wpc[w] = "idle"
                 ELSE \E p \in P : wp' = [wp EXCEPT ![w] = p]
              /\ wpc' = [wpc EXCEPT ![w] = "rematch"]
              /\ UNCHANGED <<file, ver, d1, centre, mark, stale, follows, maps, fails, reproposed,
-                            cpath, recon, follower, dism, comp, rem>>
+                            cpath, recon, recs, deaths, follower, dism, comp, rem>>
 
 \* The run dies at any step, what it did kept: its claim goes stale, and another run takes the
 \* candidate over.
-Die(w) == /\ wpc[w] # "idle"
-          /\ wpc' = [wpc EXCEPT ![w] = "idle"]
+Die(w) == /\ wpc[w] # "idle" /\ deaths < MaxDeaths
+          /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ deaths' = deaths + 1
           /\ UNCHANGED <<file, ver, d1, centre, mark, stale, follows, maps, fails, reproposed,
-                         cand, cpath, recon, wp, follower, dism, comp, rem>>
+                         cand, cpath, recon, wp, recs, follower, dism, comp, rem>>
 
 \* What a writer's end does to the candidate, when it is still the one it claimed.
 Leave(to) == cand' = IF cand = "writing" THEN to ELSE cand
@@ -180,14 +189,15 @@ WRematch(w) == /\ wpc[w] = "rematch"
                       THEN /\ Leave("named") /\ wpc' = [wpc EXCEPT ![w] = "idle"]
                     ELSE /\ UNCHANGED cand /\ wpc' = [wpc EXCEPT ![w] = "centre"]
                /\ UNCHANGED <<file, ver, d1, centre, mark, stale, follows, maps, fails, reproposed,
-                              cpath, recon, wp, follower, dism, comp, rem>>
+                              cpath, recon, wp, recs, deaths, follower, dism, comp, rem>>
 
 WCentre(w) == /\ wpc[w] = "centre"
               /\ centre' = [centre EXCEPT ![wp[w]] = TRUE]
+              /\ recs' = [recs EXCEPT ![wp[w]] = @ + 1]
               /\ stale' = [stale EXCEPT ![wp[w]] = FALSE]
               /\ wpc' = [wpc EXCEPT ![w] = "write"]
               /\ UNCHANGED <<file, ver, d1, mark, follows, maps, fails, reproposed, cand, cpath,
-                             recon, wp, follower, dism, comp, rem>>
+                             recon, wp, deaths, follower, dism, comp, rem>>
 
 WWrite(w) == /\ wpc[w] = "write" /\ ver[wp[w]] < MaxVer
              /\ LET p == wp[w] IN
@@ -195,15 +205,30 @@ WWrite(w) == /\ wpc[w] = "write" /\ ver[wp[w]] < MaxVer
                     THEN /\ Leave("named") /\ UNCHANGED <<file, ver, reproposed>>
                     ELSE /\ file' = [file EXCEPT ![p] = "draft"] /\ ver' = [ver EXCEPT ![p] = @ + 1]
                          /\ reproposed' = (reproposed \/ \E q \in P : file[q] = "dismissed")
-                         /\ Leave("written")
-             /\ wpc' = [wpc EXCEPT ![w] = "idle"]
-             /\ UNCHANGED <<d1, centre, mark, stale, follows, maps, fails, cpath, recon, wp,
+                         /\ UNCHANGED cand
+             /\ LET refused == FixAbsent /\ file[wp[w]] # "none" IN
+                  /\ wpc' = [wpc EXCEPT ![w] = IF refused THEN "idle" ELSE "done"]
+                  /\ recs' = IF refused THEN [recs EXCEPT ![wp[w]] = @ - 1] ELSE recs
+             /\ UNCHANGED <<d1, centre, mark, stale, follows, maps, fails, cpath, recon, wp, deaths,
                             follower, dism, comp, rem>>
 
+\* Pushed: its record done (a run that dies first leaves it open, with the file there).
+WDone(w) == /\ wpc[w] = "done"
+            /\ Leave("written") /\ wpc' = [wpc EXCEPT ![w] = "idle"]
+            /\ recs' = [recs EXCEPT ![wp[w]] = @ - 1]
+            /\ UNCHANGED <<file, ver, d1, centre, mark, stale, follows, maps, fails, reproposed,
+                           cpath, recon, wp, deaths, follower, dism, comp, rem>>
+
+\* A failure that is no 409: its record goes, and with it the centre it wrote, of a path in no
+\* file of D1 and not being removed, unless another run's write of the path is open (FixDrop).
 WFail(w) == /\ wpc[w] = "write" /\ fails < MaxFail
             /\ fails' = fails + 1 /\ Leave("named") /\ wpc' = [wpc EXCEPT ![w] = "idle"]
-            /\ UNCHANGED <<file, ver, d1, centre, mark, stale, follows, maps, reproposed, cpath,
-                           recon, wp, follower, dism, comp, rem>>
+            /\ recs' = [recs EXCEPT ![wp[w]] = @ - 1]
+            /\ LET p == wp[w] IN
+                 centre' = IF d1[p] = "none" /\ ~mark[p] /\ (FixDrop => recs[p] = 1)
+                             THEN [centre EXCEPT ![p] = FALSE] ELSE centre
+            /\ UNCHANGED <<file, ver, d1, mark, stale, follows, maps, reproposed, cpath,
+                           recon, wp, deaths, follower, dism, comp, rem>>
 
 \* ---- a follow, and its confirmation (TopicConfirm.tla) ---------------------------------------
 
@@ -322,7 +347,8 @@ Cleanup(p) == /\ mark[p] /\ file[p] = "none" /\ d1[p] = "none" /\ ~(mpc # "idle"
                              writers, follower, dism, comp, rem>>
 
 Next == \/ RRead \/ RStore
-        \/ \E w \in W : WClaim(w) \/ Die(w) \/ WRematch(w) \/ WCentre(w) \/ WWrite(w) \/ WFail(w)
+        \/ \E w \in W : WClaim(w) \/ Die(w) \/ WRematch(w) \/ WCentre(w) \/ WWrite(w) \/ WDone(w)
+                     \/ WFail(w)
         \/ \E p \in P : FInsert(p) \/ DRead(p) \/ RmMark(p) \/ Cleanup(p)
         \/ FLook \/ FRead \/ FWrite \/ FFail
         \/ DWrite

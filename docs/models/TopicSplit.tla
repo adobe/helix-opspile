@@ -26,7 +26,8 @@
                 WRematch: a file of its path in D1 is a match, or, with a record open, a write
                 that died after its push (`written late`, that record done). WRecord: a record of
                 its own (topic_writes, `split` T). WWrite: the file, where there is none; a 409 or
-                a failure deletes its own record and leaves it `checked`. WDone: its record done,
+                a failure deletes its own record and leaves it `checked` (`no` after WRITE_TRIES,
+                never written: fewer parts, as Checked's). WDone: its record done,
                 the candidate written. Die: at any step, what it did kept.
      Checked(m) Clef's check of the part (checkCandidates), before any write of it: it says no, or
                 failed CHECK_TRIES times, and the part is `no`, for its map, never written. `new`
@@ -60,9 +61,9 @@
      src/topicsplit.js splitMap e91afbfc
      src/topicsplit.js OPEN_SPLIT f9634690
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
-     src/topicdrafts.js writeDrafts adf09bfb
-     src/topicdrafts.js writeDraft 7f9ba442
-     src/topicdrafts.js checkCandidates 24734170
+     src/topicdrafts.js writeDrafts 7d82bf07
+     src/topicdrafts.js writeDraft bbfdc40e
+     src/topicdrafts.js checkCandidates 693ee28d
      src/topicdrafts.js reconcileMap 895e0325
 *)
 EXTENDS Naturals, FiniteSets, TLC
