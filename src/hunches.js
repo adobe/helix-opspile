@@ -866,21 +866,14 @@ async function lookUpSignals(env, kept) {
 }
 
 /**
- * How many scopes `episodes` come from, a feed's event counted once, in the scope of its first
- * copy: one vendor's incident that two teams follow is one signal, not two that agree.
+ * How many scopes `episodes` come from, counted only where they are two signals or more: a feed's
+ * event (`event`, its feed's host and group) is one signal however many scopes follow it, a
+ * burst one each. One vendor incident that two teams follow is one signal, not two that agree;
+ * with another signal beside it, every scope that follows either counts. 0 for one signal.
  */
 export function independentScopes(list) {
-  const seen = new Set();
-  const scopes = new Set();
-  for (const e of list) {
-    if (!e.event || !seen.has(e.event)) {
-      scopes.add(e.scope);
-    }
-    if (e.event) {
-      seen.add(e.event);
-    }
-  }
-  return scopes.size;
+  const signals = new Set(list.map((e) => e.event || `burst|${e.source}|${e.grp}`));
+  return signals.size >= 2 ? new Set(list.map((e) => e.scope)).size : 0;
 }
 
 /**

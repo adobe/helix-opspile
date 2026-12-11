@@ -406,9 +406,15 @@ describe('alert hunches', () => {
     S.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
       SELECT 's_status2', ref, grp, at, kind, title, seen_at FROM items WHERE source = 's_status'`).run();
     assert.equal((await alertGroups(e, NOW)).groups.length, 0, 'one incident, two copies');
-    assert.equal(independentScopes([{ scope: 'a', event: 'x|1' }, { scope: 'b', event: 'x|1' }]), 1);
-    assert.equal(independentScopes([{ scope: 'a', event: 'x|1' }, { scope: 'b', event: 'x|2' }]), 2);
-    assert.equal(independentScopes([{ scope: 'a', event: 'x|1' }, { scope: 'b' }]), 2);
+    const x = (scope) => ({ scope, event: 'x|1' });
+    const burst = (scope) => ({ scope, source: `s_${scope}`, grp: 'g' });
+    assert.equal(independentScopes([x('a'), x('b')]), 0, 'one signal');
+    assert.equal(independentScopes([x('a'), { scope: 'b', event: 'x|2' }]), 2);
+    assert.equal(independentScopes([x('a'), burst('b')]), 2);
+    // Whichever copy comes first: the same answer.
+    assert.equal(independentScopes([x('a'), x('b'), burst('a')]), 2);
+    assert.equal(independentScopes([x('b'), x('a'), burst('a')]), 2);
+    assert.equal(independentScopes([burst('a'), burst('a')]), 0, 'one burst');
   });
 
   it('takes in a customer\'s incident that starts after it and reads like it, asked about alone', async () => {
