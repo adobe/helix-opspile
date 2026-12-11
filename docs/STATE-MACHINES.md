@@ -1731,8 +1731,9 @@ newest writes it after the next map is built), while a write of a part is record
 cron compiles long before), or while a part is a draft; it is dismissed once a person dismissed a
 recorded part and confirmed none. Decided from the read before the batch instead, two maps built
 at once would both split the path. A split run again changes nothing (`INSERT OR IGNORE` by map
-and cluster). The parts are then named, checked and written by the writer of "Topic drafts", one
-write at a time, created only where there is no file: a 409 or a failure deletes the write's own
+and cluster). The parts are then named, checked and written by the writer of "Topic drafts" (a
+part a check failed on stays `named`, and so keeps the split open, until CHECK_TRIES failures or a
+no end it), one write at a time, created only where there is no file: a 409 or a failure deletes the write's own
 record, and a record a dead run left stays, so the split stays open. Timing: a claim and its
 record are statements a run sends back to back, and no map's reconcile, which deletes the
 candidates of the maps before the previous one, lands between them. Model:
