@@ -14,10 +14,23 @@
  * The scope of a browser request (src/browserrequests.js) as native slicc reads a lease's
  * (`rule` and `duration` of @ai-ecoverse/wasi-slicc's browser-lease.mjs): an https origin or an
  * exact URL, and a duration. A lease fits a request when it is the same or narrower.
+ *
+ * A request is read-only, as its card says. Since wasi-slicc 1.89.0 a lease may also have up to
+ * eight sites (`--allow`, each), scopes beyond reading (`--can interact`, `eval`, `storage`),
+ * and more asked for on the way (`slicc lease expand`): a lease fits only when every site does
+ * and it reads alone (`leaseFits`), and the host admits only the ops of reading (`READS`).
  */
 
 /** The longest a request may ask for. Native allows a day; a page read needs minutes. */
 export const MAX_TTL = 60 * 60;
+
+/**
+ * The facade ops a lease of a read-only request may run (browser-lease.mjs's gate): starting,
+ * pairing, its status and stopping it, and the `read` scope's goto, snapshot, back, forward and
+ * reload. Not `expand`, nor the ops of `interact`, `eval` or `storage`, nor an op added later.
+ */
+export const READS = new Set(['start', 'pair', 'status', 'stop', 'goto', 'snapshot', 'back',
+  'forward', 'reload']);
 
 /** `{ kind: 'origin' | 'exact', url }` of `raw`, or `{ error }`. */
 export function scopeOf(raw) {
@@ -65,6 +78,18 @@ export function fits(r, scope, ttl) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether the requester's job view `job` (`scopes`, or an older requester's `scope` alone,
+ * `can`, `ttlSeconds`) fits request `r`: every site fits it, and it reads only (`can` is
+ * `['read']`, or none from a requester before 1.89.0).
+ */
+export function leaseFits(r, job) {
+  const sites = job && (Array.isArray(job.scopes) ? job.scopes : [job.scope]);
+  const reads = job && (job.can === undefined
+    || (Array.isArray(job.can) && job.can.length === 1 && job.can[0] === 'read'));
+  return !!sites?.length && reads && sites.every((scope) => fits(r, scope, job.ttlSeconds));
 }
 
 /** `10 min`, `90 s`, `1 h`. */

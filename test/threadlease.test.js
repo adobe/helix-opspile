@@ -109,12 +109,12 @@ function fixture(t, { hold } = {}) {
     },
     events,
     /** `slicc lease start`, as the requester runs it: the request-stage check, then pending. */
-    async start(jkt = 'holder', scope = { kind: 'origin', url: site }, ttl = 600) {
+    async start(jkt = 'holder', scope = { kind: 'origin', url: site }, ttl = 600, more = {}) {
       if (!await opts.check(stamp, { op: 'start', stage: 'request', signal: AbortSignal.timeout(3000) })) {
         return false;
       }
       job = {
-        phase: 'pending', jkt, scope, ttlSeconds: ttl, expires: undefined,
+        phase: 'pending', jkt, scope, ttlSeconds: ttl, expires: undefined, ...more,
       };
       opts.onJob(job);
       return true;
@@ -128,6 +128,8 @@ function fixture(t, { hold } = {}) {
     control: (action, extra) => lease.control(operator, { action, session: f.session, ...extra }),
     enroll: () => lease.enroll(operator, policy.version),
     result: () => opts.check(stamp, { stage: 'result', signal: AbortSignal.timeout(3000) }),
+    /** The request-stage check of facade op `op` (`slicc lease exec`, `expand`, …). */
+    ask: (op) => opts.check(stamp, { op, stage: 'request', signal: AbortSignal.timeout(3000) }),
     job(phase, jkt = 'holder', expires = now + 600000) {
       job = {
         phase, jkt, scope: { url: site }, ttlSeconds: 600, expires,
@@ -330,6 +332,37 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     assert.equal(await a.result(), true);
     a.job('ended', 'page');
     assert.deepEqual(a.events.slice(3).map(([e, r]) => [e, r]), [['approved', 'r1'], ['ended', 'r1']]);
+  });
+
+  it('keeps a lease of a read-only request to reading, with wasi-slicc 1.89.0 scopes', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    await a.control('status');
+    const first = { kind: 'origin', url: site };
+    // A second site beyond the request, or a scope beyond reading: wider, refused before review.
+    await assert.rejects(a.start('sites', first, 600, {
+      scopes: [first, { kind: 'origin', url: 'https://other.example' }], can: ['read'],
+    }), /fit/);
+    await assert.rejects(a.start('eval', first, 600, { scopes: [first], can: ['read', 'eval'] }), /fit/);
+    await assert.rejects(a.start('storage', first, 600, { scopes: [first], can: ['read', 'storage'] }), /fit/);
+    assert.deepEqual(a.events.slice(1).map(([e]) => e), ['refused', 'refused', 'refused']);
+    // Every site of it within the request, reading only: it fits.
+    assert.equal(await a.start('reads', first, 600, {
+      scopes: [first, { kind: 'exact', url: `${site}/orders/1` }], can: ['read'],
+    }), true);
+    a.job('active', 'reads');
+    // The host admits reading, and no expansion nor op of another scope, even one granted.
+    for (const op of ['goto', 'snapshot', 'back', 'forward', 'reload', 'status', 'stop']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await a.ask(op), true, op);
+    }
+    for (const op of ['expand', 'click', 'fill', 'type', 'press', 'scroll', 'eval', 'cookies', 'storage', 'unknown']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await a.ask(op), false, op);
+    }
+    assert.equal(await a.result(), true);
   });
 
   it('returns no page text once the request was denied in the inbox', async (t) => {

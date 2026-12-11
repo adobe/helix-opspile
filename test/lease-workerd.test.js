@@ -172,6 +172,8 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   const h = await start('a');
   const offer = await a.see('offer');
   assert.deepEqual(offer.allow, [{ kind: 'origin', url: scope }]);
+  // Without --can a lease is read-only (wasi-slicc 1.89.0 scopes).
+  assert.deepEqual(offer.can, ['read']);
   assert.equal(offer.ttlSeconds, 600);
   refused(await act('a', h, 'snapshot'), /E_PENDING/);
   a.send('issue fixture');
@@ -209,12 +211,22 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   // Busy, and its request is approved already: one lease per request.
   refused(await run('a', `slicc lease start --allow ${scope} --for 20m`));
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
+  // A browser request is read-only: the host admits no op of another scope, nor an expansion.
+  refused(await act('a', h, 'eval document.title'));
+  refused(await run('a', `slicc lease expand ${h} --can eval`));
   a.send('inspect');
-  assert.deepEqual(await a.see('registry'), [grant]);
+  // A lease whose offer carried `can` is live (its scope can change) once its data connection is.
+  assert.deepEqual(await a.see('registry'), [{ ...grant, live: true }]);
   a.send('revoke');
   await a.see('ended');
   await phase('a', 'waiting');
   refused(await act('a', h, 'snapshot'));
+  // A scope beyond reading is wider than the read-only request: the job is retired before the
+  // terminal can fetch it for review, and the request is refused.
+  await ask('a');
+  refused(await run('a', `slicc lease start --allow ${scope} --for 10m --can eval`), /E_UNAVAILABLE/);
+  await a.see('gone');
+  await phase('a', 'waiting');
   const second = await start('a'); // no second enrollment, command, or pin
   assert.notEqual(second, h);
   assert.notEqual((await a.see('offer')).jkt, offer.jkt);
