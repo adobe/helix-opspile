@@ -13,6 +13,7 @@
 import {
   agentChannels, agentStates, setAgent, setTeamDefault, teamDefault,
 } from './agent/enabled.js';
+import { isAgentTool } from './agent/agenttools.js';
 import { isCanonicalPath, pathOwner, writeKnowledge } from './agent/kbwrite.js';
 import {
   isEntry, scalar, splitFrontmatter, SYSTEM_PROMPT,
@@ -129,7 +130,8 @@ async function agentCounts(env) {
  * How many tools and MCP servers the agents of each knowledge base's threads have turned on,
  * by `<kind>:<slug>`, as the editor's "Tools and MCP servers" counts them: the switchable
  * tools and the global servers on for the team or in any of its channels, and its own servers
- * on for it or in any of its channels.
+ * on for it or in any of its channels. A switch of a tool that is none any more (`ask_bots`, whose
+ * rows migration 0130 wrote for every team) counts for nothing, as the editor shows none.
  */
 async function toolCounts(env) {
   const [{ results: servers }, { results: switches }] = await Promise.all([
@@ -144,7 +146,8 @@ async function toolCounts(env) {
     counts.add(`${r.scope}:${r.slug}`, `server:${r.id}`);
   }
   const byChannel = new Map();
-  for (const r of switches || []) {
+  const known = (r) => !r.name.startsWith('tool:') || isAgentTool(r.name.slice('tool:'.length));
+  for (const r of (switches || []).filter(known)) {
     if (r.scope === 'team') {
       counts.add(`team:${r.target}`, r.name);
     } else {

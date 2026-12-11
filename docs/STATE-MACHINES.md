@@ -1297,46 +1297,6 @@ agent connects), so the agent connects to it no more once it ended or was revoke
 its grants; [ToolApproval.tla](models/ToolApproval.tla) who grants another team's server, across
 refiles and a stale target, and what the agent connects to after.
 
-**Askable bot.** not askable ⇄ askable (`identities.askable`, with `ask_by` and `ask_at`, and
-`ask_channel`, `ask_about`; `setBot` in `src/ourbots.js`, migration 0130). Only an admin's click
-moves it, and saying the bot is not Adobe's takes it back in the same write. The channel is
-checked with Slack when it is made askable or given a new channel (Adobe's only, the bot and the
-app members), and again before each question is posted (not shared outside Adobe, not archived,
-no thread agents on there, whose every message would start an agent that may ask again:
-`postQuestion`), so such a channel gets nothing and the agent is told to tell the admin team. A bot that left the channel does not answer (silent). The kept channel and note stay when it
-is no longer askable, so turning it on again needs no channel. The agents read the askable bots
-when their prompt's sections render, before each model request, so a change holds from the next
-one; a follow-up asks again too, so a bot no longer askable gets none.
-
-**Question to a bot.** asked → posted → waiting (parked, again and again) → answered, partial or
-silent; asked → refused (nothing posted) (`ask_bot`, `src/agent/askbot.js`, `bot_asks`). One call
-posts at most once: the tool is not replay-safe, so a call the harness lost while it ran is
-`interrupted`, never run again, and the post happens before anything waits. Between reads the call
-parks (pi-durable's `sleep`, holding no request), its checkpoint what it saw last (the replies'
-signature, since when it has not changed, how often it saw each reply change, and the first reply
-it saw) and its deadline; every wake reads the Slack thread again and decides from that and the
-checkpoint alone (`settle`), so a wake that runs twice decides the same. A reply not edited is a
-placeholder when it was posted within five seconds of the question, or when it is short and in the
-words of a bot at work (`atWork`: a slow bot's, posted later and left for minutes), and one the
-call saw change twice or more that is still 600 characters or less is a status line ("I am
-checking Jira.", which a bot at work changes every few seconds and then replaces with its answer);
-neither settles anything. A first reply that is alone, short and not edited, in other words,
-settles once unchanged for thirty seconds (`TIMING.hold`, `unsure`), any other reply once
-unchanged for ten, and the deadline ends the wait with what there is (partial; `working` when it
-is only a placeholder or status lines, `unsure` when it is that first reply or a placeholder only
-by its words) or nothing (silent).
-A short answer the call saw change twice, or one in a bot at work's words, waits for the deadline
-too: partial, with all of it. What a call did not wait for is in Slack, not here:
-`read_bot_conversation` reads it again. A conversation (`bot_asks`, a row per agent and root; a
-knowledge base's sidebar conversation is an agent of its own, `kbAsker`) is
-written after the post, its `asks` counted up on each follow-up; one whose write failed is still
-in Slack but cannot be followed up in. [AskBot.tla](models/AskBot.tla) models a call and the bot it
-asks: one post whatever wakes the call, an answer only once the bot has finished it (a placeholder
-or a status line settles nothing, nor a slow bot's late one), and no park past the deadline. It
-assumes what `settle` relies on: a bot writing its answer, or at work with a status line the call
-has not yet seen change twice, changes it again within the quiet time, and a slow bot whose late
-placeholder is not in the words of a bot at work changes it within the hold time.
-
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
 agent did not take it, so an answer is only ever kept for a message the thread has (the insert
