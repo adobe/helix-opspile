@@ -105,9 +105,9 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   const run = (thread, command) => post(`/?thread=${thread}`, { image: 'slicc', command });
   // The agent's browser request, as request_browser stores it: every lease needs an open one.
   const ask = async (thread) => (await session(thread, 'ask', { allow: scope, for: '10m' })).request;
-  const start = async (thread, duration = '10m') => {
+  const start = async (thread, duration = '10m', can = '') => {
     await ask(thread);
-    const out = await run(thread, `slicc lease start --allow ${scope} --for ${duration}`);
+    const out = await run(thread, `slicc lease start --allow ${scope} --for ${duration}${can && ` --can ${can}`}`);
     assert.equal(out.exitCode, 0, out.stderr);
     return /^Lease: ([a-f0-9-]+)$/m.exec(out.stdout)[1];
   };
@@ -172,6 +172,8 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   const h = await start('a');
   const offer = await a.see('offer');
   assert.deepEqual(offer.allow, [{ kind: 'origin', url: scope }]);
+  // Without --can a lease is read-only (wasi-slicc 1.89.0 scopes).
+  assert.deepEqual(offer.can, ['read']);
   assert.equal(offer.ttlSeconds, 600);
   refused(await act('a', h, 'snapshot'), /E_PENDING/);
   a.send('issue fixture');
@@ -209,15 +211,19 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   // Busy, and its request is approved already: one lease per request.
   refused(await run('a', `slicc lease start --allow ${scope} --for 20m`));
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
+  refused(await act('a', h, 'eval document.title'), /E_SCOPE/);
   a.send('inspect');
   assert.deepEqual(await a.see('registry'), [grant]);
   a.send('revoke');
   await a.see('ended');
   await phase('a', 'waiting');
   refused(await act('a', h, 'snapshot'));
-  const second = await start('a'); // no second enrollment, command, or pin
+  const second = await start('a', '10m', 'eval'); // no second enrollment, command, or pin
   assert.notEqual(second, h);
-  assert.notEqual((await a.see('offer')).jkt, offer.jkt);
+  const scoped = await a.see('offer');
+  assert.notEqual(scoped.jkt, offer.jkt);
+  // A scope beyond reading reaches the operator's native review, for them to grant or deny.
+  assert.deepEqual(scoped.can, ['read', 'eval']);
   refused(await act('a', second, 'snapshot'), /E_PENDING/);
   a.send('deny');
   await a.see('ended');
