@@ -225,7 +225,8 @@ counts and the day in its tooltip), and "gone" (`followState`'s `moved`, `person
 and each gone target is logged (`route: 'follows'`, `moved` or `gone`, with the teams and the
 number of people that follow it). A customer's follow is not counted: it is moved by the channels'
 filing, not by Clef, and a report could not name it. A failed count writes no snapshot, which is
-not zero; two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
+not zero; a snapshot whose reports failed is reported by the next run, on whatever day, before
+that day's own; two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
 
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
 (technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow

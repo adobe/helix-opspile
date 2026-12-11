@@ -37,7 +37,8 @@ import { announceRequest } from './requestkeys.js';
  * A failed count writes no snapshot (a failure is not zero), and a snapshot is written in one
  * batch: all its counts or none. The reports are filed from the snapshot as stored, keyed by the
  * day, so two cron runs at once file each once; the snapshot's `reported_at` is written after
- * them, so a run that died between files them on the next. docs/models/FollowCounts.tla.
+ * them, so a run that died between files them on the next, on whatever day it runs: each run
+ * reports every snapshot not reported yet first. docs/models/FollowCounts.tla.
  */
 
 const DAY_MS = 86400_000;
@@ -380,28 +381,46 @@ export async function reportSnapshot(env, day, now = new Date()) {
 }
 
 /**
- * Cron: once a day, the snapshot of what follows catch (`takeSnapshot`) and its reports
- * (`reportSnapshot`); a snapshot stored but not reported (a run that died in between) is
- * reported. Then the KEPT newest snapshots are kept.
+ * Cron: first every snapshot stored but not reported, whatever its day (a run that died after
+ * its snapshot, or reports that failed until the day was over), oldest first, so none is passed
+ * over (docs/STATE-MACHINES.md, rule 1); then, once a day, the snapshot of what follows catch
+ * (`takeSnapshot`) and its reports (`reportSnapshot`). Then the KEPT newest snapshots are kept,
+ * and every one not reported yet besides.
  */
 export async function sweepFollowCounts(env, now = new Date()) {
   if (!env.DB) {
     return { skipped: 'no database' };
   }
   const day = dayOf(now);
+  const pending = await rows(env, `SELECT day FROM follow_snapshots
+    WHERE reported_at IS NULL AND day <= ? ORDER BY day`, day);
+  const out = {
+    day, moved: 0, gone: 0, reported: 0, ended: 0,
+  };
+  const add = (r) => ['moved', 'gone', 'reported', 'ended'].forEach((k) => {
+    out[k] += Number(r[k]) || 0;
+  });
+  for (const p of pending) {
+    // eslint-disable-next-line no-await-in-loop
+    add(await reportSnapshot(env, p.day, now));
+  }
   const had = await snapshotOf(env, day);
-  if (had && had.reported_at) {
+  if (had && !pending.length) {
     return { fresh: day };
   }
-  const taken = had ? null : await takeSnapshot(env, now);
-  const out = await reportSnapshot(env, day, now);
+  if (!had) {
+    out.targets = (await takeSnapshot(env, now)).targets;
+    add(await reportSnapshot(env, day, now));
+  }
+  if (pending.length) {
+    out.pending = pending.map((p) => p.day);
+  }
   await env.DB.batch([
-    env.DB.prepare(`DELETE FROM follow_counts WHERE day NOT IN
+    env.DB.prepare(`DELETE FROM follow_snapshots WHERE reported_at IS NOT NULL AND day NOT IN
       (SELECT day FROM follow_snapshots ORDER BY day DESC LIMIT ${KEPT})`),
-    env.DB.prepare(`DELETE FROM follow_snapshots WHERE day NOT IN
-      (SELECT day FROM follow_snapshots ORDER BY day DESC LIMIT ${KEPT})`),
+    env.DB.prepare('DELETE FROM follow_counts WHERE day NOT IN (SELECT day FROM follow_snapshots)'),
   ]);
-  return { day, ...(taken ? { targets: taken.targets } : {}), ...out };
+  return out;
 }
 
 // ---- what a person sees of their own follows -----------------------------------------------

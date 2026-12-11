@@ -1598,26 +1598,29 @@ isolate keeps the newest it read for an hour; two cron runs at once both write a
 is used. [FollowModel.tla](models/FollowModel.tla) checks that no row is fit from a failed lookup,
 that a failed read is never kept, and that pruning never takes the newest row.
 
-**What a follow catches.** Per day: none → counted → reported (`follow_snapshots`,
-`follow_counts`, src/followcounts.js). Per report: open → seen, kept or unfollowed; kept →
-unfollowed; open or kept (gone) → back (`follow_reports.status`). The cron counts once its day
-has no snapshot reported: every followed target, then the day's row and all its counts in one
-batch, `INSERT OR IGNORE`, the counts only beside the run's own day row, so a day has one run's
-counts or none, whatever runs at once. A count D1 fails writes nothing (rule 2: a failure is not
-zero), and the next cron run, twenty minutes on, counts again. The reports are filed from the
-snapshot as stored, never from a run's own counts (two runs that counted apart file what was
-kept), each `INSERT OR IGNORE` against a unique index: a move once per team, target and day, a
-gone target once per team and target while one is open or kept. `reported_at` is written last,
-in the same batch (rule 1), so a run that died after the snapshot files its reports on the next
-run, and a day reported is not looked at again. The same batch ends the reports whose follow
+**What a follow catches.** Per day: none → counted → reported (`follow_snapshots`, `follow_counts`,
+src/followcounts.js). Per report: open → seen, kept or unfollowed; kept → unfollowed; open or kept
+(gone) → back (`follow_reports.status`). The cron counts once its day has no snapshot reported:
+every followed target, then the day's row and all its counts in one batch, `INSERT OR IGNORE`, the
+counts only beside the run's own day row, so a day has one run's counts or none, whatever runs at
+once. A count D1 fails writes nothing (rule 2: a failure is not zero), and the next cron run, twenty
+minutes on, counts again. The reports are filed from the snapshot as stored, never from a run's own
+counts (two runs that counted apart file what was kept), each `INSERT OR IGNORE` against a unique
+index: a move once per team, target and day, a gone target once per team and target while one is
+open or kept. `reported_at` is written last, in the same batch (rule 1), so a run that died after
+the snapshot files its reports on the next run, and a day reported is not looked at again. Every run
+first reports each snapshot not reported yet, oldest first, whatever day it is of (`reported_at IS
+NULL`), so reports that failed until the day was over are filed on a later day, before that day's
+own; and pruning keeps the snapshots not reported yet. The same batch ends the reports whose follow
 ended elsewhere (`unfollowed`) and the gone ones whose target a team has again by the snapshot
 (`back`). A manager ends one from where it stands (`WHERE status = 'open'`, Unfollow from open or
 kept), so the cron's end and theirs, at once, leave one; Unfollow ends the follow first, and a
 report it could not end is a 409 with the follow ended, which the cron then ends too. The newest
-eight snapshots are kept. [FollowCounts.tla](models/FollowCounts.tla) checks that a move is told
-once a day, a gone follow has one open or kept report at a time, every report says what the stored
-snapshot says, no failure is stored, and a day marked reported has its move told unless the follow
-ended.
+eight snapshots are kept. [FollowCounts.tla](models/FollowCounts.tla) checks that no run passes over
+a snapshot not reported yet (`FollowCountsBrokenDay.cfg` looks at its own day only), that a move is
+told once a day, a gone follow has one open or kept report at a time, every report says what the
+stored snapshot says, no failure is stored, and a day marked reported has its move told unless the
+follow ended.
 
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute

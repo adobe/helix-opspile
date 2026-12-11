@@ -253,6 +253,23 @@ describe('what a follow catches', () => {
     assert.equal(reports(env).filter((r) => r.what === 'moved').length, 1);
   });
 
+  it('a snapshot left unreported is reported on a later day, before that day\'s own', async () => {
+    const env = world();
+    threads(env, 10, { tech: 'vendor/deploy' });
+    await logsOf(() => sweepFollowCounts(env, T0));
+    threads(env, 30, { tech: 'vendor/deploy', now: T1 });
+    // The run of the 10th stores its snapshot and dies; every run of that day fails to report it.
+    await logsOf(() => takeSnapshot(env, T1));
+    threads(env, 60, { tech: 'vendor/deploy', now: T2 });
+    const out = await hush(() => sweepFollowCounts(env, T2));
+    assert.deepEqual(out.pending, ['2026-12-10']);
+    assert.deepEqual(reports(env).filter((r) => r.what === 'moved').map((r) => [r.day, r.before, r.after]), [
+      ['2026-12-10', 10, 40],
+      ['2026-12-11', 40, 100],
+    ]);
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM follow_snapshots WHERE reported_at IS NULL').get().n, 0);
+  });
+
   it('a gone follow is told once, kept stays quiet, and is back when a team has it again', async () => {
     const env = world();
     await logsOf(() => sweepFollowCounts(env, T0));
