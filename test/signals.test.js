@@ -13,10 +13,12 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import {
-  addSource, agentScopes, episodes, feedUrl, GLOBAL, leaseSource, listSources, mayManage,
+  addSource, agentScopes, CHANNEL_BATCH, episodes, feedUrl, GLOBAL, leaseSource, listSources,
+  mayManage, RUN_PAGES,
   pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews, signalsAround,
 } from '../src/signals.js';
 import { d1 } from './d1.js';
+import { ADOBE_EVENTS } from './fixtures-adobestatus.js';
 
 // Made-up teams, customers, channels, bots and feeds only.
 const SIGNALS = new URL('../signals/migrations/', import.meta.url);
@@ -216,6 +218,78 @@ describe('polling', () => {
     answer = () => new Response('<html></html>');
     const l2 = await leaseSource(e, source.id, later);
     assert.match((await pollSource(e, row, l2, later)).error, /not a Statuspage/);
+  });
+
+  it('says a site with no Statuspage API is none, so its feed is added instead', async () => {
+    const e = world();
+    const { source } = await addSource(e, MANAGER, { scope: 'team:helix', kind: 'statuspage', url: 'https://status.example' });
+    globalThis.fetch = async () => new Response('blocked', { status: 403 });
+    await pollSignals(e, NOW);
+    const error = () => e.SIGNALS.sqlite.prepare('SELECT error FROM sources WHERE id = ?').get(source.id).error;
+    assert.match(error(), /not a Statuspage \(HTTP 403 .*RSS or Atom feed instead/);
+    // A throttle is no answer that there is no API.
+    globalThis.fetch = async () => new Response('slow down', { status: 429 });
+    await pollSignals(e, new Date(NOW.getTime() + 20 * 60 * 1000));
+    assert.equal(error(), 'HTTP 429');
+  });
+
+  it('reads status.adobe.com\'s pages from its one document, once a run', async () => {
+    const e = world();
+    assert.equal((await addSource(e, MANAGER, { scope: 'team:helix', kind: 'statuspage', url: 'https://status.adobe.com/cloud/nope' })).status, 400);
+    const one = (await addSource(e, MANAGER, { scope: 'team:helix', kind: 'statuspage', url: 'https://status.adobe.com/products/11' })).source;
+    const two = (await addSource(e, MANAGER, { scope: 'org:acme', kind: 'statuspage', url: 'https://status.adobe.com/products/22' })).source;
+    const asked = [];
+    globalThis.fetch = async (url, init) => {
+      asked.push({ url: String(url), headers: init.headers });
+      return Response.json(ADOBE_EVENTS, { headers: { etag: '"a1"' } });
+    };
+    assert.equal((await pollSignals(e, NOW)).polled, 2);
+    assert.deepEqual(asked.map((x) => x.url), ['https://data.status.adobe.com/adobestatus/StatusEvents']);
+    const refs = (id) => e.SIGNALS.sqlite.prepare('SELECT ref FROM items WHERE source = ? ORDER BY ref').all(id).map((x) => x.ref);
+    assert.deepEqual(refs(one.id), ['100:11', 'CHG1:11']);
+    assert.deepEqual(refs(two.id), ['100:22']);
+    assert.equal(e.SIGNALS.sqlite.prepare('SELECT grp FROM items WHERE ref = ?').get('100:22').grp, '100');
+    // The next run asks again, with each source's validators.
+    globalThis.fetch = async (url, init) => {
+      asked.push({ url: String(url), headers: init.headers });
+      return new Response(null, { status: 304 });
+    };
+    const r = await pollSignals(e, new Date(NOW.getTime() + 20 * 60 * 1000));
+    assert.equal(r.polled, 2);
+    assert.deepEqual(asked.slice(1).map((x) => x.headers['if-none-match']), ['"a1"', '"a1"']);
+  });
+
+  it('catches a channel up on more than a batch in one poll', async () => {
+    const e = world();
+    const n = CHANNEL_BATCH * 2 + 7;
+    for (let i = 0; i < n; i += 1) {
+      e.message(ALERTS, new Date(NOW.getTime() - 48 * 3600 * 1000 + i * 1000).toISOString());
+    }
+    const { source } = await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:CAL' });
+    await pollSignals(e, NOW);
+    assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(source.id).n, n);
+    const { cursor } = e.SIGNALS.sqlite.prepare('SELECT cursor FROM sources WHERE id = ?').get(source.id);
+    assert.match(cursor, new RegExp(`\\|m${String(n).padStart(4, '0')}$`));
+  });
+
+  it('shares a run\'s pages among the channels it polls, one each at least', async () => {
+    const e = world();
+    const n = CHANNEL_BATCH * RUN_PAGES + 3;
+    for (let i = 0; i < n; i += 1) {
+      e.message(ALERTS, new Date(NOW.getTime() - 48 * 3600 * 1000 + i * 1000).toISOString());
+    }
+    const a = (await addSource(e, MANAGER, { scope: 'org:acme', kind: 'channel', channel: 'slack:E1:CAL' })).source;
+    const b = (await addSource(e, MANAGER, { scope: 'team:helix', kind: 'channel', channel: 'slack:E1:CAL' })).source;
+    await pollSignals(e, NOW);
+    const count = (id) => e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(id).n;
+    // The first takes the run's pages, the second one page; the next runs go on from there.
+    const both = () => [count(a.id), count(b.id)].sort((x, y) => y - x);
+    assert.deepEqual(both(), [CHANNEL_BATCH * RUN_PAGES, CHANNEL_BATCH]);
+    for (const run of [1, 2]) {
+      // eslint-disable-next-line no-await-in-loop
+      await pollSignals(e, new Date(NOW.getTime() + run * 20 * 60 * 1000));
+    }
+    assert.deepEqual(both(), [n, n]);
   });
 });
 

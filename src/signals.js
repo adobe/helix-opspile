@@ -13,7 +13,9 @@
 import { isIndividualChannel } from './individual.js';
 import { customerTeams, ownedCustomers } from './shares.js';
 import { isAdmin, managesTeam } from './roles.js';
-import { feedItems, statuspageItems } from './signalfeeds.js';
+import {
+  ADOBE_STATUS_EVENTS, adobeStatusItems, adobeStatusPage, feedItems, statuspageItems,
+} from './signalfeeds.js';
 import { readOnly } from './sqlguard.js';
 
 /**
@@ -44,6 +46,11 @@ export const POLL_MS = 15 * 60 * 1000;
 export const RETRY_MS = 5 * 60 * 1000;
 export const LEASE_MS = 5 * 60 * 1000;
 export const CHANNEL_BATCH = 500;
+export const CHANNEL_PAGES = 10;
+/** A cron run's pages of every channel it polls, together: its D1 writes stay bounded. */
+export const RUN_PAGES = 10;
+/** What a site with no Statuspage API answers there (not a throttle or a timeout: 429, 408). */
+const NO_API = new Set([403, 404, 405, 410]);
 export const POLLS_A_RUN = 20;
 export const EPISODE_HOURS = 6;
 export const EPISODE_MIN = 3;
@@ -53,6 +60,8 @@ export const MAX_ROWS = 200;
 const MAX_CELL = 500;
 const TIMEOUT_MS = 10000;
 const MAX_BODY = 2 * 1024 * 1024;
+/** status.adobe.com's one document of every product's events is larger (8 MB or so). */
+const MAX_ADOBE_BODY = 24 * 1024 * 1024;
 const DAY = 86400 * 1000;
 const HOUR = 3600 * 1000;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -218,6 +227,10 @@ export async function addSource(env, me, body) {
     if (!url) {
       return { error: 'Give the feed\'s https address (a public host name).', status: 400 };
     }
+    const adobe = kind === 'statuspage' && adobeStatusPage(url);
+    if (adobe && adobe.error) {
+      return { error: `${adobe.error[0].toUpperCase()}${adobe.error.slice(1)}.`, status: 400 };
+    }
     name = name || new URL(url).hostname;
   }
   const include = body.include === 'all' ? 'all' : 'bots';
@@ -275,12 +288,10 @@ async function timed(url, init) {
   }
 }
 
-/** A connector's poll: `{ items, etag, modified }`, `{ unchanged }` on a 304; throws on failure. */
-export async function pollFeed(src) {
-  const base = String(src.url).replace(/\/+$/, '');
-  const url = src.kind === 'statuspage' ? `${base}/api/v2/incidents.json` : src.url;
+/** A fetch of `url` as a connector's: its validators sent, `{ unchanged }` on a 304. */
+async function fetchFeed(src, url, accept, max) {
   const headers = {
-    accept: src.kind === 'statuspage' ? 'application/json' : 'application/rss+xml, application/atom+xml, application/xml, text/xml',
+    accept,
     'user-agent': 'opspile-signals (+https://github.com/adobe/helix-opspile)',
   };
   if (src.etag) {
@@ -294,14 +305,78 @@ export async function pollFeed(src) {
     return { unchanged: true };
   }
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+    throw new Error(src.kind === 'statuspage' && NO_API.has(res.status) && !adobeStatusPage(src.url)
+      ? `not a Statuspage (HTTP ${res.status} at /api/v2/incidents.json): add its RSS or Atom feed instead`
+      : `HTTP ${res.status}`);
   }
   const text = await res.text();
-  if (text.length > MAX_BODY) {
+  if (text.length > max) {
     throw new Error('the feed is too large');
   }
+  return { text, etag: res.headers.get('etag'), modified: res.headers.get('last-modified') };
+}
+
+/**
+ * status.adobe.com's events: one document, every product's, which each of its sources asks for
+ * with its own validators. The first full answer of a cron run (`memo`, by `pollSignals`, which
+ * polls one source at a time) is every later one's of that run, so it is read once a run at most.
+ */
+async function adobeEvents(src, memo) {
+  if (memo && memo.has(ADOBE_STATUS_EVENTS)) {
+    return memo.get(ADOBE_STATUS_EVENTS);
+  }
+  const r = await fetchFeed(src, ADOBE_STATUS_EVENTS, 'application/json', MAX_ADOBE_BODY);
+  if (r.unchanged) {
+    return r;
+  }
+  let data;
+  try {
+    data = JSON.parse(r.text);
+  } catch {
+    throw new Error('status.adobe.com answered no JSON');
+  }
+  if (!data || !data.incidentEvent) {
+    throw new Error('status.adobe.com answered no events');
+  }
+  const got = { data, etag: r.etag, modified: r.modified };
+  if (memo) {
+    memo.set(ADOBE_STATUS_EVENTS, got);
+  }
+  return got;
+}
+
+/**
+ * A connector's poll: `{ items, etag, modified }`, `{ unchanged }` on a 304; throws on failure.
+ * A Statuspage of status.adobe.com (its whole page, a product's, a cloud's) is Adobe's own
+ * format (src/signalfeeds.js `adobeStatusItems`), read once a run (`memo`).
+ */
+export async function pollFeed(src, memo = null) {
+  const adobe = src.kind === 'statuspage' ? adobeStatusPage(src.url) : null;
+  if (adobe && adobe.error) {
+    throw new Error(adobe.error);
+  }
+  if (adobe) {
+    const got = await adobeEvents(src, memo);
+    return got.unchanged ? got : {
+      items: adobeStatusItems(got.data, adobe).map((x) => ({ ...x, grp: x.grp || x.ref })),
+      etag: got.etag,
+      modified: got.modified,
+    };
+  }
+  const base = String(src.url).replace(/\/+$/, '');
+  const statuspage = src.kind === 'statuspage';
+  const got = await fetchFeed(
+    src,
+    statuspage ? `${base}/api/v2/incidents.json` : src.url,
+    statuspage ? 'application/json' : 'application/rss+xml, application/atom+xml, application/xml, text/xml',
+    MAX_BODY,
+  );
+  if (got.unchanged) {
+    return got;
+  }
+  const { text } = got;
   let items;
-  if (src.kind === 'statuspage') {
+  if (statuspage) {
     let data;
     try {
       data = JSON.parse(text);
@@ -319,18 +394,17 @@ export async function pollFeed(src) {
     items = feedItems(text);
   }
   return {
-    items: items.map((x) => ({ ...x, grp: x.ref })),
-    etag: res.headers.get('etag'),
-    modified: res.headers.get('last-modified'),
+    items: items.map((x) => ({ ...x, grp: x.ref })), etag: got.etag, modified: got.modified,
   };
 }
 
 /**
  * A channel's poll: its messages after `cursor` (`<at>|<id>`), from the inbox's database, by its
  * threads active since then: the bots' (and an alert thread's any) or, with `include` all, every
- * one. `{ items, cursor }`, `cursor` the last read, CHANNEL_BATCH at most a poll.
+ * one. `{ items, cursor }`, `cursor` the last read: CHANNEL_PAGES of CHANNEL_BATCH at most a
+ * poll, and of a cron run's (`memo`) RUN_PAGES those its earlier polls left, one at least.
  */
-export async function pollChannel(env, src) {
+export async function pollChannel(env, src, memo = null) {
   const [source, tenant, ...rest] = String(src.channel || '').split(':');
   const channelId = rest.join(':');
   // A channel that became individual since it was declared is read no more: a failure, which
@@ -348,10 +422,28 @@ export async function pollChannel(env, src) {
     return { items: [], cursor: src.cursor || null };
   }
   const byThread = new Map(threads.map((t) => [t.thread, t]));
-  const rows = await all(env.DB, `SELECT m.thread, m.id, m.at, m.author_kind, m.preview, m.permalink
-    FROM messages m WHERE m.thread IN (SELECT value FROM json_each(?1)) AND m.deleted = 0
-      AND (m.at > ?2 OR (m.at = ?2 AND m.id > ?3))
-    ORDER BY m.at, m.id LIMIT ?4`, JSON.stringify([...byThread.keys()]), since, idAfter, CHANNEL_BATCH);
+  // CHANNEL_PAGES pages of CHANNEL_BATCH at most, each after the last: a channel declared with
+  // a week behind it (or one that was off) catches up in a poll or two, not a day of them.
+  const rows = [];
+  const left = memo ? memo.get('pages') ?? RUN_PAGES : CHANNEL_PAGES;
+  const pages = Math.max(1, Math.min(CHANNEL_PAGES, left));
+  let read = 0;
+  for (let page = 0, after = [since, idAfter]; page < pages; page += 1) {
+    read += 1;
+    // eslint-disable-next-line no-await-in-loop
+    const got = await all(env.DB, `SELECT m.thread, m.id, m.at, m.author_kind, m.preview, m.permalink
+      FROM messages m WHERE m.thread IN (SELECT value FROM json_each(?1)) AND m.deleted = 0
+        AND (m.at > ?2 OR (m.at = ?2 AND m.id > ?3))
+      ORDER BY m.at, m.id LIMIT ?4`, JSON.stringify([...byThread.keys()]), after[0], after[1], CHANNEL_BATCH);
+    rows.push(...got);
+    if (got.length < CHANNEL_BATCH) {
+      break;
+    }
+    after = [got[got.length - 1].at, got[got.length - 1].id];
+  }
+  if (memo) {
+    memo.set('pages', Math.max(0, left - read));
+  }
   let cursor = src.cursor || null;
   const items = [];
   for (const m of rows) {
@@ -405,10 +497,10 @@ async function writeItems(env, id, items, at) {
  * feed's validators) and that it answered, as the holder of the lease only. A failure writes
  * `failed_at` and `error` alone: the items and the cursor stay (a failure is no "nothing new").
  */
-export async function pollSource(env, src, lease, now = new Date()) {
+export async function pollSource(env, src, lease, now = new Date(), memo = null) {
   const at = now.toISOString();
   try {
-    const got = src.kind === 'channel' ? await pollChannel(env, src) : await pollFeed(src);
+    const got = src.kind === 'channel' ? await pollChannel(env, src, memo) : await pollFeed(src, memo);
     if (!got.unchanged) {
       const keep = iso(now.getTime() - KEEP_DAYS * DAY);
       await writeItems(env, src.id, got.items.filter((x) => x.at >= keep), at);
@@ -455,12 +547,13 @@ export async function pollSignals(env, now = new Date()) {
   );
   let polled = 0;
   let failed = 0;
+  const memo = new Map();
   for (const src of due) {
     // eslint-disable-next-line no-await-in-loop
     const lease = await leaseSource(env, src.id, now);
     if (lease) {
       // eslint-disable-next-line no-await-in-loop
-      const r = await pollSource(env, src, lease, now);
+      const r = await pollSource(env, src, lease, now, memo);
       if (r.error) {
         failed += 1;
       } else {

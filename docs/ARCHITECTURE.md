@@ -2985,10 +2985,19 @@ that own it, and the admin team change them; every member of an ops team reads t
   message. It stays the channel it was in the inbox (a channel the rules file as alerts, or whose
   bots' threads are alerts, `identities.alerts`, as before); declaring it only reads it. Its new
   messages are read from the inbox's database after the source's cursor (`pollChannel`: its
-  threads active since, then their messages, `CHANNEL_BATCH` a poll), an item per message, `grp`
-  its inbox entry;
+  threads active since, then their messages, `CHANNEL_PAGES` of `CHANNEL_BATCH` a poll and
+  `RUN_PAGES` a cron run for all its channels together, one a poll at least, so one declared with
+  a week behind it catches up in a run or two), an item per message, `grp` its inbox entry;
 - an **Atlassian Statuspage** (`/api/v2/incidents.json` of its base address: Cloudflare's,
-  GitHub's and many vendors'), an item per incident, written again as it changes;
+  GitHub's and many vendors'), an item per incident, written again as it changes. A site that
+  answers no Statuspage API (403, 404, 405 or 410 there) fails with a hint to add its RSS or
+  Atom feed instead (Fastly's);
+- a page of **status.adobe.com** (a Statuspage source of its address: a product's,
+  `/products/<id>`, a cloud's, `/cloud/<slug>`, or the whole page): Adobe's own format, one
+  document of every product's incidents and maintenance (`ADOBE_STATUS_EVENTS`, 8 MB or so),
+  read at most once a cron run whatever the number of its sources, an item per event and product
+  (`adobeStatusItems`: the worst severity it had, what Adobe last wrote of it in English, and the
+  regions and environments, clusters among them, that its updates name);
 - an **RSS or Atom feed** (a vendor's status history, release notes), an item per entry, its HTML
   taken down to its words (src/signalfeeds.js).
 
@@ -3006,9 +3015,11 @@ cursor never passes a message that is not an item, and never moves back.
 its own.
 
 **SQL** (`querySignals`; the agents' and the MCP server's `query_signals`): one SELECT
-(src/sqlguard.js `readOnly`: lexed in one pass, literals, heredocs, quoted names and comments
-included, so none hides another; nothing that writes, sets, attaches or reads the schema; only the
-views it is given) over two views, `signals` and `signal_sources`, of the scopes its asker reads,
+(src/sqlguard.js `readOnly`: lexed in one pass by SQLite's own rules, literals, quoted names and
+comments included, no backslash escapes, so none hides another; no parameters; nothing that
+writes, sets, attaches or reads the schema; only the views it is given, a string literal that
+names a table included; and the wrapper's CTEs shadow the tables' own names with the scoped
+views, so a name that got past it still reads the asker's scopes only) over two views, `signals` and `signal_sources`, of the scopes its asker reads,
 as a subquery with a `LIMIT` of `MAX_ROWS`, in the signals database only. Adobe's people read
 every scope; an agent its thread's team and customer (an individual channel's: its team only), a
 team's knowledge base its team and the customers it owns, a customer's its own and the teams that
