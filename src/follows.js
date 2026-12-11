@@ -564,6 +564,23 @@ async function known(env, tech) {
 }
 
 /**
+ * Inserts a follow of a technology (`insert`, an `INSERT OR IGNORE INTO … SELECT …` whose WHERE
+ * is that its first parameter is still a technology one may follow): only while it is one as the
+ * statement runs, so a compile that moved it after `known` looked leaves no follow of an id
+ * nobody has (docs/models/CatalogMoves.tla). `has` asks for the row, when nothing changed.
+ */
+async function insertTechFollow(insert, has) {
+  const { meta } = await insert.run();
+  if (!meta.changes && !await has.first()) {
+    return { error: 'no tech stack has that technology' };
+  }
+  return { ok: true, changed: Boolean(meta.changes) };
+}
+
+/** SQL, `?1` an id: a technology one may follow, as `known` asks. */
+const FOLLOWABLE_TECH = 'EXISTS (SELECT 1 FROM tech_stack WHERE tech = ?1 AND enabled = 1)';
+
+/**
  * Team `team` follows `tech`, or (`follow` false) no more, as `by` (an email). `{ ok, changed }`,
  * or `{ error }` for a technology no tech stack has, or one too many.
  */
@@ -583,9 +600,11 @@ export async function setTeamFollow(env, {
   if (n >= MAX_FOLLOWS) {
     return { error: `a team follows at most ${MAX_FOLLOWS} technologies` };
   }
-  const { meta } = await env.DB.prepare(`INSERT INTO team_follows (team, tech, added_by, added_at)
-    VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(team, id, by || null, new Date().toISOString()).run();
-  return { ok: true, changed: Boolean(meta.changes) };
+  return insertTechFollow(
+    env.DB.prepare(`INSERT OR IGNORE INTO team_follows (team, tech, added_by, added_at)
+      SELECT ?2, ?1, ?3, ?4 WHERE ${FOLLOWABLE_TECH}`).bind(id, team, by || null, new Date().toISOString()),
+    env.DB.prepare('SELECT 1 FROM team_follows WHERE team = ? AND tech = ?').bind(team, id),
+  );
 }
 
 /**
@@ -606,9 +625,11 @@ export async function setPersonFollow(env, { person, tech, follow }) {
   if (n >= MAX_FOLLOWS) {
     return { error: `you follow at most ${MAX_FOLLOWS} technologies` };
   }
-  const { meta } = await env.DB.prepare(`INSERT INTO person_follows (person, tech, added_at)
-    VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).bind(person, id, new Date().toISOString()).run();
-  return { ok: true, changed: Boolean(meta.changes) };
+  return insertTechFollow(
+    env.DB.prepare(`INSERT OR IGNORE INTO person_follows (person, tech, added_at)
+      SELECT ?2, ?1, ?3 WHERE ${FOLLOWABLE_TECH}`).bind(id, person, new Date().toISOString()),
+    env.DB.prepare('SELECT 1 FROM person_follows WHERE person = ? AND tech = ?').bind(person, id),
+  );
 }
 
 /**

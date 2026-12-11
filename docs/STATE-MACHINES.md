@@ -1674,26 +1674,35 @@ replaced together in one batch, with `knowledge_bases.catalog_commit` the waterm
 same batch. An icon has no state of its own: it is compiled from the same tree as the rest, so a
 write of it, a revert or a push from outside lands as any change of the catalog does.
 A write compiles from what it pushed; a compile that fails (a catalog file the cron could not read
-counts: it is no file deleted) leaves the rows and the watermark as they were, so the cron, which compiles every team whose head is not the watermark, takes it again. A move
-(`moved_from`) rewrites what D1 keeps under the old id only when it is new against the team's moves
-before, so compiling twice rewrites nothing; an old id that is still a file somewhere is only mapped.
-The team's `areas/` tree (src/areas.js: its rows of `areas` and `topic_moves`) is compiled from the
-same tree, in the same batch, under the same watermark. A topic's move decides in the batch, not
-from what the compile read before it: each rewrite (the follows of the old path, `thread_areas`)
-holds only while the team's `topic_moves` has no such move yet and no team's `areas` has the old
-path, and the rewrites sit after the team's rows and before its moves. A compile of an older commit
+counts: it is no file deleted) leaves the rows and the watermark as they were, so the cron, which
+compiles every team whose head is not the watermark, takes it again. A move (`moved_from`) rewrites
+what D1 keeps under the old id (the D1 row of it, the follows, `thread_tech`, extraction rules, the
+portal's requests) only while it is new against the team's moves, so compiling twice rewrites
+nothing; an old id that is still a file somewhere is only mapped. Both are decided in the batch,
+not from what the compile read before it (it reads nothing before it now): each rewrite holds only
+while the team's `tech_moves` has no such move yet and no team's `tech_stack` has the old id from a
+file, and the rewrites sit after the team's rows and before its moves. A compile of an older commit
 (a write whose compile lands after the next write's, or the cron's) may run between another's
-reads and its batch, and its tree is D1's for a while: a follow of one of its paths is then moved by
-the head's next compile, which the watermark, the older commit's, brings about. A follow is written
-only while its path is a topic as the insert runs, so a move's batch between knownTarget and the
-insert leaves no follow of a path nobody has. Model:
-[TopicMoves.tla](models/TopicMoves.tla) (two writes and the cron at once, an older commit's compile
-last, follows meanwhile; `Broken` configurations: the moves decided from what was read before the
-batch, the team's moves kept across compiles, a move of a path another team has, the watermark the
-head rather than the commit compiled, and the follow inserted as it was checked). The batch ends
-with a row of `taxonomy_changes` when what the team's compile asks Clef differs from its row before
-(src/catalog.js `questionHashes`), after the watermark: a log the trends mark, which nothing reads
-to decide, so an older commit's compile landing last logs what D1 then asks, as it is.
+start and its batch, and its catalog is D1's for a while: a follow of one of its ids is then moved
+by the head's batch, or by its next compile, which the watermark, the older commit's, brings
+about. A follow of a technology (`setTeamFollow`, `setPersonFollow`) is written only while its id
+is an enabled technology as the insert runs (`INSERT OR IGNORE … SELECT … WHERE`), so a move's
+batch between `known` and the insert leaves no follow of an id nobody has. Model:
+[CatalogMoves.tla](models/CatalogMoves.tla) (two writes and the cron at once, an older commit's
+compile last, a team's and a person's follow meanwhile; `Broken` configurations: the moves decided
+from what was read before the batch, the team's moves kept across compiles, a move of an id
+another team has, the watermark the head rather than the commit compiled, and the follow inserted
+as it was checked).
+The team's `areas/` tree (src/areas.js: its rows of `areas` and `topic_moves`) is compiled from the
+same tree, in the same batch, under the same watermark, and its moves the same way: each rewrite
+(the follows of the old path, `thread_areas`) holds only while the team's `topic_moves` has no such
+move yet and no team's `areas` has the old path, and the rewrites sit after the team's rows and
+before its moves. A follow of a path is written only while it is a topic to follow as the insert
+runs. Model: [TopicMoves.tla](models/TopicMoves.tla) (as CatalogMoves.tla, of paths; its `Broken`
+configurations are the same five). The batch ends with a row of `taxonomy_changes` when what the
+team's compile asks Clef differs from its row before (src/catalog.js `questionHashes`), after the
+watermark: a log the trends mark, which nothing reads to decide, so an older commit's compile
+landing last logs what D1 then asks, as it is.
 
 **Topic confirmation.** draft → followed → confirmed, or followed and pending → confirmed by the
 cron (src/topicconfirm.js). The follow is a row of D1 (`person_follows_by`, `team_follows_by`),

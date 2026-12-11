@@ -11,12 +11,13 @@
    pushes; a write compiles the tree it pushed, so the first may compile after the second), then
    each compiles:
      Push     the push: the head is its commit
-     Read     storeCatalog's reads before its batch (the catalog's moves; with ~FixAtBatch, as the
-              code once did, the team's topic moves and the other teams' paths too)
+     Read     storeCatalog's reads before its batch (none now, CatalogMoves.tla; with ~FixAtBatch,
+              as the code once did, the team's topic moves and the other teams' paths)
      Store    the batch, one D1 transaction: the team's rows of `areas` are its commit's tree, each
               move's rewrites (follows of the old path to the new) where it is new and its old path
               is no team's topic, `topic_moves` the commit's moves, the watermark
               (`catalog_commit`) the commit compiled
+              (then a row of `taxonomy_changes`, a log nothing here reads: not modelled)
      Fail     compileTree's catch: nothing stored, the watermark as it was
    The cron runs `MaxCron` times: Mark reads the watermark (its SELECT of knowledge_bases), List
    the head (listFiles; a head that is the watermark it read is skipped), then Read and Store of
@@ -33,7 +34,7 @@
    a follow off a path that is a topic of another team's tree (Kept).
 
    Code (compared with this model; `npm run models -- --stamp TopicMoves` after comparing again):
-     src/catalog.js storeCatalog 57f31548
+     src/catalog.js storeCatalog 43358dc2
      src/areas.js areaStatements 7eb1a763
      src/areas.js topicRewrites 86e392ab
      src/agent/kbwrite.js compileTree 9e8775b4
