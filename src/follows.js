@@ -698,4 +698,5 @@ export async function areasOfTeams(env, teams) {
  * counting what a follow catches (src/followcounts.js).
  */
 export const catches = (kind, alias, target) => (kind === 'tech'
-  ? inFollowed(alias, target) : inAreas(alias, target));
+  ? inFollowed(alias, target)
+  : inEntries(alias, `SELECT a.thread FROM thread_areas a WHERE ${catchesTopic('a.area', target)}`));
