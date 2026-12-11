@@ -1131,9 +1131,11 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    * the message it answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was
    * decided; `approvers` the team whose managers decide one that is its server; `id` its id.
    * `browser`: the pages the agent asked to read in a person's browser (src/browserrequests.js),
-   * `[{ asked, ago, allow, ttl, reason, status?, operator?, outcome? }]`: `asked` the index in
-   * `sidebar` of the message it answered, `ago` minutes ago, `ttl` seconds; `status` (and
-   * `operator`, a person key, and `outcome`) for one that ended.
+   * `[{ asked, ago, allow, sites?, can?, ttl, reason, status?, operator?, outcome?, granted? }]`:
+   * `asked` the index in `sidebar` of the message it answered, `ago` minutes ago, `allow` its
+   * site (`sites` its sites, the first `allow`), `can` its scopes beyond read, `ttl` seconds;
+   * `status` (and `operator`, a person key, and `outcome`) for one that ended, or `reading` for one
+   * whose lease runs, `granted` (`{ sites, can }`) what native granted of it.
    * `imported`: the thread came in through the history import (src/history.js).
    */
   function seed({
@@ -1311,14 +1313,19 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       browserRequests.set(key, browser.map((r, i) => {
         const at = now - r.ago * MIN;
         const op = r.operator && byKey.get(r.operator);
-        const ended = r.status && r.status !== 'pending';
+        const ended = r.status && !['pending', 'reading'].includes(r.status);
+        const sites = r.sites || [r.allow];
+        const kind = (url) => (new URL(url).origin === url ? 'origin' : 'exact');
+        const approved = ['done', 'reading'].includes(r.status);
         return {
           // Twelve hex digits, as src/agent/browserrequest.js makes them.
           id: (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
           thread: key,
           sidebar: said[r.asked].id,
-          allow: r.allow,
-          scope_kind: new URL(r.allow).origin === r.allow ? 'origin' : 'exact',
+          allow: sites[0],
+          scope_kind: kind(sites[0]),
+          sites,
+          can: ['read', ...(r.can || [])],
           ttl_seconds: r.ttl,
           reason: r.reason,
           status: r.status || 'pending',
@@ -1326,8 +1333,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           deadline: iso(at + 30 * MIN),
           operator: op ? { id: op.id, name: op.name } : null,
           connected_at: op ? iso(at + 2 * MIN) : null,
-          approved_at: r.status === 'done' ? iso(at + 3 * MIN) : null,
-          expires_at: r.status === 'done' ? iso(at + 4 * MIN) : null,
+          approved_at: approved ? iso(at + 3 * MIN) : null,
+          // A lease that runs: until its time from approval, as native's deadline.
+          expires_at: (r.status === 'done' && iso(at + 4 * MIN))
+            || (r.status === 'reading' && iso(at + 3 * MIN + r.ttl * 1000)) || null,
+          granted: r.granted ? {
+            sites: r.granted.sites.map((url) => ({ kind: kind(url), url })),
+            can: ['read', ...(r.granted.can || [])],
+          } : null,
           ended_at: ended ? iso(at + 4 * MIN) : null,
           outcome: r.outcome || null,
           by: r.status === 'denied' && op && r.outcome === 'inbox' ? { id: op.id, name: op.name } : null,
@@ -1838,6 +1851,32 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         allow: 'https://portal.acme.example',
         ttl: 600,
         reason: 'To read order 4711\'s status page, which only a signed-in customer user can see.',
+      },
+    ],
+  });
+  // A browser request for more than reading (interact and eval, on two sites), whose lease runs:
+  // Priya's terminal granted part of it (interact on the shop alone), and the card says so.
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [
+      ['mei', 70, 'Saving the address form in our account area fails with "Something went wrong".', { subject: 'Address form fails to save' }],
+      ['priya', 60, 'Checking.'],
+    ],
+    sidebar: [
+      ['priya', 12, 'Can you reproduce the address form error?'],
+      ['agent', 11, 'Only signed in. I asked to use your browser to fill in the form and read the console.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 11,
+        sites: ['https://account.globex.example/address', 'https://shop.globex.example'],
+        can: ['interact', 'eval'],
+        ttl: 1800,
+        status: 'reading',
+        operator: 'priya',
+        granted: { sites: ['https://account.globex.example/address'], can: ['interact'] },
+        reason: 'To fill in and save the address form as a signed-in customer, and read the error the page logs.',
       },
     ],
   });

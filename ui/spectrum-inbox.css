@@ -2357,10 +2357,19 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .sc-body .bq-chip.notice { background: var(--spectrum-notice-background-color-default); color: var(--spectrum-black); }
 .spectrum .sc-body .bq-chip.positive { background: var(--spectrum-positive-background-color-default); color: var(--spectrum-white); }
 .spectrum .sc-body .bq-chip.negative { background: var(--spectrum-negative-subtle-background-color-default); }
-.spectrum .sc-body .bq-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-75);
+.spectrum .sc-body .bq-scope { display: flex; flex-direction: column; gap: var(--spectrum-spacing-75);
   padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); border-radius: var(--spectrum-corner-radius-medium-default);
   background: var(--spectrum-gray-100); }
+/* Its sites and time on a line, then a row per scope: its name, and what it lets the agent do.
+   What was asked for and not granted is struck through. */
+.sc-body .bq-sites { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-75); min-width: 0; }
 .spectrum .sc-body .bq-scope code { color: var(--spectrum-neutral-content-color-default); overflow-wrap: anywhere; }
+.sc-body .bq-can { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--spectrum-spacing-50) var(--spectrum-spacing-100);
+  margin: 0; padding: 0; list-style: none; }
+.sc-body .bq-can li { display: contents; }
+.spectrum .sc-body .bq-can b { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .sc-body :is(.bq-scope code.off, .bq-can li.off > *) { color: var(--spectrum-neutral-subdued-content-color-default); }
+.sc-body :is(.bq-scope code.off, .bq-can li.off b) { text-decoration: line-through; }
 .spectrum .sc-body .bq-bad { margin: 0; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100);
   border-radius: var(--spectrum-corner-radius-medium-default); background: var(--spectrum-negative-subtle-background-color-default);
   color: var(--spectrum-neutral-content-color-default); }

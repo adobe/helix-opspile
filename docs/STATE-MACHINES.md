@@ -1001,25 +1001,44 @@ feedback issue when it is filed becomes a new issue instead. A crash between the
 `filed_at` files it twice; the footer's `fb_…` says which.
 
 **Browser request.** pending → (connected) → (approved) → done, or pending → denied | refused
-(`browser_requests`, src/browserrequests.js, migration 0157). The agent asks with
-`request_browser` in the sidebar: one open request per thread (the insert asks in the same
-statement), for 30 minutes. Anyone who may work the thread connects their terminal from its card
-(enroll, below) or denies it; a deny names `approved_at IS NULL`, an approval `status =
-'pending'`, so the two cannot both win. Once the listener is trusted, ThreadLease's next check
-tells the agent, as a sidebar message of who connected it: `connected_at` is set where it is
-NULL, so two checks or a second enrollment tell it once, and it is set back when telling fails,
-so the next check tries again. `start` needs the open request unapproved, and a job that does
-not fit it (src/agent/browserscope.js `leaseFits`: every site the same or narrower, and reading
-only, no `--can`) is retired before the terminal can fetch it (its `/job/<id>` answers 410; the
-notice the terminal may already have carries no scope) and refuses the request. A request is
-read-only: the host admits no `slicc lease expand` and no op beyond reading (`READS`), even one
-native granted. A result needs the job's request still open. A job's end
-makes an approved request done; a native denial before approval denies it; anything else (a
-stop, a review that timed out) is no answer and leaves it pending. Expired (pending past its
-deadline, never approved) and done (approved, past `expires_at`) are read off the clock.
-[BrowserRequest.tla](models/BrowserRequest.tla) checks that no terminal is offered a wider
-lease or shown an ask to widen one (`Expand`), no text is returned for a request no longer open,
-and the agent is told once and never lost.
+(`browser_requests`, src/browserrequests.js, migrations 0157 and 0159). The agent asks with
+`request_browser` in the sidebar, for up to eight sites (`sites`, the first also `allow`) and
+the scopes it needs (`can`: read, and any of interact, eval and storage), each shown on its card:
+what the person saw there is the most a lease of it may hold. One open request per thread (the
+insert asks in the same statement), for 30 minutes. Anyone who may work the thread connects their
+terminal from its card (enroll, below) or denies it; a deny names `approved_at IS NULL`, an
+approval `status = 'pending'`, so the two cannot both win. Once the listener is trusted,
+ThreadLease's next check tells the agent, as a sidebar message of who connected it:
+`connected_at` is set where it is NULL, so two checks or a second enrollment tell it once, and it
+is set back when telling fails, so the next check tries again. `start` needs the open request
+unapproved, and a job that does not fit it (src/agent/browserscope.js `leaseFits`: every site the
+same or narrower, every scope one it asked for, no longer) is retired before the terminal can
+fetch it (its `/job/<id>` answers 410; the notice the terminal may already have carries no scope)
+and refuses the request. Native grants all of it or less (`granted`). While the lease runs:
+
+- **A command** runs only with a scope both the request and the current grant have (`opFits`; a
+  grant the host cannot read is read alone), checked again before its result is returned.
+- **`slicc lease expand`** asks only within the request: the kernel's facade connection is
+  screened (src/agent/leasefacade.js `screened`, `expandFits`), and an ask past it is answered
+  EACCES before the requester, and so the terminal, sees it. More needs a new request.
+- **A scope record** (the operator extended, narrowed or widened it in the console) that widens
+  the lease past the request ends it: the requester has taken it already, and the host never sees
+  where a `goto` goes, so it could not hold the lease to fewer sites. `ThreadLease.job` throws, the
+  requester stops the job, and the request is done (`outcome` `E_WIDENED`).
+- **The grant and its deadline** are written to the request (`approvedBrowserRequest`, sets
+  `expires_at` and `granted`) at approval and at each record since, one write at a time and always
+  the latest (`ThreadLease.sync`); a failed write is written again at the minute's recheck. So the
+  request stays open, and its card counts down, for as long as the operator extended it. One past
+  its end stays done. The job's end is written after the write in flight.
+
+A result needs the job's request still open. A job's end makes an approved request done; a native
+denial before approval denies it; anything else (a stop, a review that timed out) is no answer and
+leaves it pending. Expired (pending past its deadline, never approved) and done (approved, past
+`expires_at`) are read off the clock. [BrowserRequest.tla](models/BrowserRequest.tla) checks that
+no terminal is offered a lease past the request or shown an ask past it (`Expand`), no running
+lease holds more (`Scope`, partial grants too), no command is admitted outside the request and
+the grant (`Run`), no text is returned for a request no longer open, and the agent is told once
+and never lost.
 
 **Operator's native browser session.** A live thread goes unenrolled → staff enrolled → broker
 pinned → waiting on a verified native terminal. It can cycle waiting → pending → individually
@@ -1037,8 +1056,9 @@ current image, agent, switches and assignment. An idle listener also rechecks on
 Migration 0128 versions assignments lazily; switching away and back is still a change. The
 kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](models/ThreadLease.tla)
 checks a late result across job or enrollment replacement, and across the operator's extension of
-the deadline (`Extend`). Authentication and native scope are slicc's, not implemented a second
-time in the inbox; the inbox only keeps a lease to its read-only request (above).
+the deadline (`Extend`), and that the request's record of the deadline follows the extensions in
+order (`InStep`). Authentication and native scope are slicc's, not implemented a second time in
+the inbox; the inbox only keeps a lease to its request (above).
 
 The enrollment is memory only, and its quiet WebSocket is no activity to the runtime, which
 evicts an object without requests or events after 70-140 s. So each enrollment holds the

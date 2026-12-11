@@ -2987,14 +2987,21 @@ async function api(req, res, url) {
         own.connected_at = at();
       }
       const phase = (since > 12000 && 'active') || (since > 8000 && 'pending') || (since > 4000 && 'waiting') || 'connecting';
+      // The agent's lease: one page of the request's first site, with the scopes it asked for;
+      // Dana's terminal grants it all.
       const scope = { kind: 'exact', url: `${own.allow}/orders/4711` };
+      const can = own.can || ['read'];
       if (phase === 'active' && !own.approved_at) {
-        Object.assign(own, { status: 'reading', approved_at: at(), expires_at: new Date(Date.now() + 5 * 60000).toISOString() });
+        Object.assign(own, {
+          status: 'reading', approved_at: at(), expires_at: new Date(Date.now() + 5 * 60000).toISOString(), granted: { sites: [scope], can },
+        });
       }
       Object.assign(
         lease.view,
         { phase },
-        phase === 'pending' || phase === 'active' ? { scope, ttlSeconds: 300 } : {},
+        phase === 'pending' || phase === 'active' ? {
+          scope, scopes: [scope], can, ttlSeconds: 300,
+        } : {},
         phase === 'active' ? { expires: Date.parse(own.expires_at) } : {},
       );
     } else if (own && own.status === 'reading') {

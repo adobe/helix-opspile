@@ -4978,15 +4978,15 @@ optional `LEASE_LIMIT` binding (README). Keep Access on all staff routes; native
 to the separate `/lease/<object>/<enrollment>` WebSocket or its `/job/<id>` child. It follows no
 login redirect. Do **not** exempt any part of `/api` or enable the dev computer shell for this.
 
-1. The agent asks. While it answers a sidebar message, `request_browser` asks for the
-   smallest https origin or exact URL and the least time (at most an hour), with a reason
-   (src/browserrequests.js, migration 0157). The request shows as a card under its answer, open
-   for 30 minutes, one per thread. Nobody starts a session without one, and the agent starts no
-   lease without one: a lease wider than the request is refused before the terminal can fetch it,
-   and one lease ends its request. A narrower one (an exact page, less time) is fine. A request is
-   read-only, as its card says: a lease with another site (a second `--allow`) or a scope beyond
-   reading (`--can interact`, `eval` or `storage`, which slicc 1.89.0 offers) is wider, and the
-   host admits no `slicc lease expand` and no op beyond reading (`browserscope.js`, `READS`).
+1. The agent asks. While it answers a sidebar message, `request_browser` asks for the least
+   the task needs: up to eight https origins or exact URLs (`allow`), the scopes (`can`: read,
+   always, and any of interact, eval and storage, as slicc 1.89.0 offers them) and the least time
+   (at most an hour), with a reason (src/browserrequests.js, migrations 0157 and 0159). The
+   request shows as a card under its answer, every site and scope with a line in plain words,
+   open for 30 minutes, one per thread. That card is the ceiling. Nobody starts a session without
+   one, and the agent starts no lease without one: a lease wider than the request (another site,
+   another scope, longer) is refused before the terminal can fetch it, and one lease ends its
+   request. A narrower one (fewer sites or scopes, an exact page, less time) is fine.
 2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
    card, or **Deny**. Only who connected sees the listen command and the fingerprints; the
    others see whose browser it is. The card's numbered steps: run the command with native
@@ -5001,24 +5001,34 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    `r`). A changed fingerprint stops the connection. Investigate it; to forget an old pin
    deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
 3. Once the terminal is linked and trusted, the agent is told in a sidebar message of who
-   connected it, and starts the lease (`slicc lease start --allow … --for …`, no `--can`). Review
-   its sites, scopes and duration in the terminal before approving; the card shows "Approve in
-   your terminal", then "Reading" with the time left, by itself. Trust never approves a lease.
-4. During the grant only that job's handle may navigate and read visible text in scope, and only
-   while its request is open. The native deadline runs from approval, not the last read. In the
-   console the operator may extend it (`e`, `E`) or revoke it (`r r`); `ThreadLease` withholds a
-   result whose deadline changes while its release is checked. Denial, expiry, stop or revoke
-   ends that job. The terminal stays linked; the next request goes straight to approval in it,
-   and even an identical one needs fresh approval.
+   connected it, and starts the lease (`slicc lease start --allow … --can … --for …`). Review its
+   sites, scopes and duration in the terminal before approving; `space` leaves a row out, so
+   native may grant less. The card shows "Approve in your terminal", then what was granted (and
+   what was not) with the time left, by itself. Trust never approves a lease.
+4. During the grant only that job's handle may act, within the granted sites, and only while its
+   request is open. The host admits a command only of a scope both the request and the current
+   grant have (`opFits`; the broker checks too), and an `slicc lease expand` only within the
+   request: the kernel's facade connection is screened (`leasefacade.js`), so an ask past it never
+   reaches the terminal. The native deadline runs from approval, not the last read. In the
+   console the operator may extend it (`e`, `E`), change the sites and scopes, or revoke it
+   (`r r`); the request's `expires_at` and `granted` follow (`ThreadLease.sync`), so the card's
+   time left does too. A change that widens the lease past the request ends it (`E_WIDENED`): the
+   requester has taken it already, and the host does not see where a `goto` goes. `ThreadLease`
+   withholds a result whose deadline changes while its release is checked. Denial, expiry, stop
+   or revoke ends that job. The terminal stays linked; the next request goes straight to approval
+   in it, and even an identical one needs fresh approval.
 5. **Disconnect** or **End now** on the card, or disconnect the terminal, to withdraw the
    connection and job.
    A linked terminal with no request for an hour is disconnected, as native slicc does itself;
    so is every terminal when the Worker is deployed.
    A new enrollment after disconnect or eviction can authenticate the same thread identity,
    but cannot restore a grant. The signing identity alone lives in private DO KV, not the
-   Workspace. Reassignment rotates it on the next enrollment. No native shell, filesystem,
-   cookies or general CDP are exposed. Revocation does not recall text already delivered to the
-   model, transcript or saved tool output.
+   Workspace. Reassignment rotates it on the next enrollment. No native shell, filesystem or
+   general CDP are exposed; cookies and web storage only to a lease granted `storage`, read only.
+   Page text, eval results, cookies and storage are untrusted output to the agent, like a page's
+   text, and its guide tells it never to put cookie or storage values into the thread or send
+   them anywhere. Revocation does not recall text already delivered to the model, transcript or
+   saved tool output.
 
 **The computer's shell** is GNU bash and real programs on the
 [SLICC kernel](https://github.com/ai-ecoverse/slicc-kernel) (`src/agent/kernel.js`). It

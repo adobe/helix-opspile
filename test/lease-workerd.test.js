@@ -211,7 +211,8 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   // Busy, and its request is approved already: one lease per request.
   refused(await run('a', `slicc lease start --allow ${scope} --for 20m`));
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
-  // A browser request is read-only: the host admits no op of another scope, nor an expansion.
+  // A read-only request's lease: the host admits no op of another scope, nor an expansion past
+  // the request (src/agent/leasefacade.js answers it EACCES before the requester sees it).
   refused(await act('a', h, 'eval document.title'));
   refused(await run('a', `slicc lease expand ${h} --can eval`));
   a.send('inspect');
@@ -226,6 +227,14 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   await ask('a');
   refused(await run('a', `slicc lease start --allow ${scope} --for 10m --can eval`), /E_UNAVAILABLE/);
   await a.see('gone');
+  await phase('a', 'waiting');
+  // A request that asks for eval: a lease with it fits, and its offer carries it to review.
+  await session('a', 'ask', { allow: scope, for: '10m', can: ['eval'] });
+  const scoped = await run('a', `slicc lease start --allow ${scope} --for 10m --can eval`);
+  assert.equal(scoped.exitCode, 0, scoped.stderr);
+  assert.deepEqual((await a.see('offer')).can, ['read', 'eval']);
+  a.send('deny');
+  await a.see('ended');
   await phase('a', 'waiting');
   const second = await start('a'); // no second enrollment, command, or pin
   assert.notEqual(second, h);
