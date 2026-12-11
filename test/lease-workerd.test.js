@@ -213,7 +213,8 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
   refused(await act('a', h, 'eval document.title'), /E_SCOPE/);
   a.send('inspect');
-  assert.deepEqual(await a.see('registry'), [grant]);
+  // A lease whose offer carried `can` is live (its scope can change) once its data connection is.
+  assert.deepEqual(await a.see('registry'), [{ ...grant, live: true }]);
   a.send('revoke');
   await a.see('ended');
   await phase('a', 'waiting');
