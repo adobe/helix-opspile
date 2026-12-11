@@ -5265,15 +5265,23 @@ function hunchMenu(data, key) {
   const one = (h) => {
     const status = HUNCH_STATUS[h.status] || h.status;
     const sure = h.p != null ? `Clef ${pct(h.p)}` : '';
-    const head = `<div class="hmi hunch-head"><span>${esc(`${h.count} threads of ${h.orgs} customers`)}</span><small>${esc([status, sure, h.first_at ? `since ${ago(h.first_at)}` : ''].filter(Boolean).join(' · '))}</small></div>`;
+    const what = h.alerts ? `${h.count} alerts and threads of ${h.orgs} teams and customers` : `${h.count} threads of ${h.orgs} customers`;
+    const head = `<div class="hmi hunch-head"><span>${esc(what)}</span><small>${esc([status, sure, h.first_at ? `since ${ago(h.first_at)}` : ''].filter(Boolean).join(' · '))}</small></div>`;
     const acts = state.as ? '' : `<div class="hmi hunch-acts">${['confirmed', 'dismissed', 'resolved', 'open']
       .filter((s) => s !== h.status && !(s === 'open' && h.status === 'open'))
       .map((s) => `<button type="button" class="linkish" data-hunch-status="${s}" data-hunch="${esc(h.id)}" data-version="${esc(h.version)}" data-key="${esc(key)}">${esc({
         confirmed: 'Confirm', dismissed: 'Not one problem', resolved: 'Resolved', open: 'Open again',
       }[s])}</button>`).join('')}</div>`;
     const memberRow = (t) => {
+      // A feed's item (a status page's incident, a post): its link, to who sees its scope.
+      if (t.signal) {
+        const meta = `<small>${esc([t.can_see ? t.source_name : 'A signal', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
+        const label = `<span>${esc(t.can_see ? t.title || '(no title)' : 'Another team\'s or customer\'s feed')}</span>${meta}`;
+        const body = t.can_see && t.url ? `<a class="lkt" href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : `<span class="lkt">${label}</span>`;
+        return `<div class="hmi lkrel"><span class="fav"></span>${body}</div>`;
+      }
       const where = t.can_see ? [t.org_name || t.org, t.channel_name ? `#${t.channel_name}` : platform(t)].filter(Boolean).join(' · ') : `${t.team}'s inbox`;
-      const meta = `<small>${esc([where, t.hub ? 'hub' : '', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
+      const meta = `<small>${esc([where, t.alert ? `${t.count} alerts` : '', t.hub && !t.alert ? 'hub' : '', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
       const no = t.dismissed ? 'Part of it after all' : 'Not part of it';
       const x = state.as || t.thread === key ? '' : `<button type="button" class="lkx" data-hunch-thread="${esc(t.thread)}" data-hunch="${esc(h.id)}" data-undo="${t.dismissed ? '1' : ''}" data-key="${esc(key)}" title="${esc(no)}" aria-label="${esc(no)}"><span class="s2-cross" aria-hidden="true"></span></button>`;
       const body = t.can_see
@@ -5283,21 +5291,28 @@ function hunchMenu(data, key) {
     };
     const shown = h.threads.filter((t) => t.shown || t.dismissed);
     const facts = (h.facts || []).filter((f) => f.value).map((f) => `<div class="hmi"><span>${esc(f.value)}</span><small>${esc(f.field)}</small></div>`);
-    const changes = (h.changes || []).map((c) => (c.url
-      ? `<a class="hmi link" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(c.title)}</span><small>${esc(`${c.source}/${c.kind} · ${ago(c.at)}`)}</small></a>`
-      : `<div class="hmi"><span>${esc(c.title)}</span><small>${esc(`${c.source}/${c.kind} · ${ago(c.at)}`)}</small></div>`));
+    // The signals that started about then (src/signals.js): an alert thread's burst, an incident.
+    const signalRow = (e) => {
+      const said = e.source_kind === 'channel' ? `${e.count} alerts${e.usual != null ? `, usually ${e.usual}` : ''}` : e.kind || e.source_kind;
+      const meta = `<small>${esc(`${e.source_name} · ${said} · ${ago(e.start)}`)}</small>`;
+      return e.url
+        ? `<a class="hmi link" href="${esc(e.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(e.title || '(no title)')}</span>${meta}</a>`
+        : `<div class="hmi"><span>${esc(e.title || '(no title)')}</span>${meta}</div>`;
+    };
+    const about = h.alerts ? [] : (h.signals || []).map(signalRow);
     const update = state.as || h.status === 'dismissed' ? [] : [`<div class="hmi hunch-update"><label class="fld"><span>One update for every thread of it you work, without any customer's name</span><textarea rows="3" data-hunch-text="${esc(h.id)}"></textarea></label><button type="button" class="linkish" data-hunch-drafts="${esc(h.id)}" data-key="${esc(key)}">Draft it in each</button></div>`,
       ...(h.status === 'resolved' ? [`<div class="hmi hunch-acts"><button type="button" class="linkish" data-hunch-close="${esc(h.id)}" data-key="${esc(key)}">Resolve the threads of it you work</button></div>`] : [])];
     return hmSection(list.length > 1 ? `Hunch ${h.id}` : 'Hunch', [head, acts].filter(Boolean))
       + hmSection('Its threads', shown.map(memberRow))
       + hmSection('News among them', facts)
-      + hmSection('Changed just before', changes)
+      + hmSection('Signals about then', about)
       + hmSection('Update them', update);
   };
-  const n = top.orgs ? `<span class="n">· ${top.orgs} customers</span>` : '';
+  const n = top.orgs ? `<span class="n">· ${top.orgs} ${top.alerts ? 'feeds' : 'customers'}</span>` : '';
+  const name = `${top.status === 'resolved' ? 'Resolved ' : ''}${top.alerts ? 'alert hunch' : 'hunch'}`;
   return headMenu('hunch', {
-    button: `<span class="wf wf-layers" aria-hidden="true"></span><span class="lb">${esc(top.status === 'resolved' ? 'Resolved hunch' : 'Hunch')}</span>${n}`,
-    label: `Part of ${list.length === 1 ? 'a hunch' : `${list.length} hunches`}: ${top.count} threads of ${top.orgs} customers that seem to report one problem`,
+    button: `<span class="wf wf-layers" aria-hidden="true"></span><span class="lb">${esc(name[0].toUpperCase() + name.slice(1))}</span>${n}`,
+    label: `Part of ${list.length === 1 ? 'a hunch' : `${list.length} hunches`}: ${top.count} ${top.alerts ? 'alerts and threads of' : 'threads of'} ${top.orgs} ${top.alerts ? 'teams and customers' : 'customers'} that seem to report one problem`,
     list: list.map(one).join(''),
   });
 }

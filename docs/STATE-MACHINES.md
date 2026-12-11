@@ -1561,9 +1561,22 @@ wins), `ON CONFLICT DO NOTHING` (a thread people took out, `hunch_threads.dismis
 out). A person decides from the version they read (`updated_at`): another write meanwhile is a 409.
 A thread's Clef answer (`hunch_threads.p`) is written `WHERE p IS NULL`; its agents are told before
 `told_at` is written (rule 1), so a run that dies in between tells them again, which the agent's
-operation id drops. The change feed's read is kept with `changes_at` only once every backend
-answered. [Hunch.tla](models/Hunch.tla) checks that two runs never make two hunches of one group,
+operation id drops. The signals of before it are kept with `signals_at` only once the signals
+database answered; an alert hunch has them from when it is made. The alert pass (`alertGroups`)
+and its joiners (`joinAlerts`) take the same steps, the same guards. [Hunch.tla](models/Hunch.tla) checks that two runs never make two hunches of one group,
 that a dismissed or resolved hunch never grows, and that every hunch kept has an answer Clef gave.
+
+**Signal source.** declared → polled → polled again every POLL_MS, or failed → retried after
+RETRY_MS; off and on again; removed with its items (`sources` in the signals database,
+`src/signals.js`). A poll holds the source's lease (`leaseSource`: `UPDATE … WHERE leased_until <
+now`), writes what it read (`items`, `ON CONFLICT DO UPDATE` by ref: a repeat is the same set),
+then the cursor, the validators and `polled_at`, `WHERE lease = <its own>`, which gives the lease
+back; a failure writes `failed_at` and `error` alone, the same way (rule 2: the items and the cursor
+stay). A poll that died keeps the lease until it lapses, five minutes, long after its fetch's ten
+seconds. Items older than KEEP_DAYS go. [SignalPoll.tla](models/SignalPoll.tla) checks that the
+cursor never passes a message that is not an item (the items first, rule 1), that it never moves
+back (the lease, and the write as its holder), and, with the lease lapsing under a live poll
+(`SignalPollTiming.cfg`), that the holder's guard keeps both.
 
 **Mention model.** none → fit → a day old → fit again (`mention_models`, `src/mentionmodels.js`).
 The cron fits one in a single run and writes a row when it is done; the newest three are kept. A

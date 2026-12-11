@@ -277,7 +277,7 @@ describe('the prompt experiment\'s short arm', () => {
     // Every tool it names is one a thread agent may have: here, or where feedback and the
     // memory are set up, or Hunch Engineering is on.
     const offered = new Set([...names(full), 'send_feedback', 'query_memory', 'list_hunches',
-      'query_changes', 'tell_thread_agent']);
+      'query_signals', 'tell_thread_agent']);
     assert.deepEqual(Object.keys(TOOL_TOPICS).filter((name) => !offered.has(name)), []);
   });
 

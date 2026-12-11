@@ -2903,9 +2903,21 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
   `REASK_GROWTH` more threads joined it. A thread that joins later is asked about alone
   (`MEMBER_QUESTION`), `ASK_MEMBERS` a run. Clef not answering is no answer: nothing is kept, and
   the next run asks again.
-- **What changed before.** A shown hunch reads the change feed (`src/changes.js`, below) of the
-  72 hours before its first thread (`changesAround`): the status page's incidents first, then what
-  is closest before; kept with it (`changes`) once every backend answered (`changes_at`).
+- **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
+  burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
+  before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
+  (`alertGroups`), asked with `ALERT_QUESTION` ("one problem that set all of them off, rather than
+  alerts that only fired at the same time"). Its threads are its channels' alert threads and
+  `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
+  episode (`episodeText`), never by its messages: an alert thread holds every firing of its
+  alert. An alert hunch (`hunches.alerts`, migration 0146) counts scopes where another counts
+  customers, and is found before any customer writes in; the customers' incidents that start from
+  `JOIN_BEFORE_HOURS` before it and read like one of its episodes (their thread vectors and the
+  episodes' words embedded, centred together, `EDGE_MIN`; with too few to centre on, `RAW_JOIN`)
+  join it (`joinAlerts`), each asked about alone.
+- **What started before.** A shown hunch reads the signals of the 72 hours before its first
+  thread and the 24 after (`signalsAround`), the closest before first; kept with it (`signals`)
+  once the signals database answered (`signals_at`).
 - **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
   src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',
   counted, never named, unless it may read them. A hub's agent hears of each thread that joins,
@@ -2916,43 +2928,73 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
   an hour, and each is kept (`agent_tells`). The other agent hears it as a colleague's note
   (`toldByAgent`), to check, never to post as it is.
 
-**The change feed** (`src/changes.js`) reads what changed and what broke where it is kept, and
-copies none of it into opspile: each backend answers for a window with rows of one shape, `{ at,
-source, kind, service, title, body, url, ref }`. `clickhouse` (`CHANGES_CLICKHOUSE_*`, a
-read-only user): klickhaus' `releases` (the Edge Delivery services' GitHub releases, Fastly
-service versions, and the certificate rotation's DNS, TLS and CDN runs; two weeks of them) and
-`incidents` (the alerts that fired, with their alert's description). `aemstatus`: the status
-page's `/incidents/index.json`, each incident with its postmortem. `fastly` (`FASTLY_*`): the
-account's event log, its TLS, version, purge and backend events. `recentChanges` merges them for a
-window; a backend that fails is named in `errors`, never taken for "nothing changed".
-`queryChanges` runs one SELECT (`readQuery`: no second statement, no write, no table function that
-reaches elsewhere) over all of them as one table, `changes`, in ClickHouse: the HTTP backends'
-rows inlined (`format(JSONEachRow, …)` in a heredoc), as the read-only user, with `readonly`, ten
-seconds and `MAX_ROWS` rows.
+**Signals** (`src/signals.js`, `SIGNALS`, a D1 database of its own, `signals/migrations`): what
+a team's or a customer's alert channels and feeds say. Its access is the inbox's database's
+opposite (feeds polled every few minutes, a day's counts over weeks, the agents' own SQL), so it
+is apart. A team or a customer declares its **sources** on its page (the Signals card of its
+Manage section, `GET`/`POST /api/signals/…`; the team's managers, a customer's those of the teams
+that own it, and the admin team change them; every member of an ops team reads them):
+
+- an **alert channel**, one of the scope's own (`scopeChannels`: a channel its threads are filed
+  under): its bots' messages and an alert thread's every one, or, with `include` all, every
+  message. It stays the channel it was in the inbox (a channel the rules file as alerts, or whose
+  bots' threads are alerts, `identities.alerts`, as before); declaring it only reads it. Its new
+  messages are read from the inbox's database after the source's cursor (`pollChannel`: its
+  threads active since, then their messages, `CHANNEL_BATCH` a poll), an item per message, `grp`
+  its inbox entry;
+- an **Atlassian Statuspage** (`/api/v2/incidents.json` of its base address: Cloudflare's,
+  GitHub's and many vendors'), an item per incident, written again as it changes;
+- an **RSS or Atom feed** (a vendor's status history, release notes), an item per entry, its HTML
+  taken down to its words (src/signalfeeds.js).
+
+Feeds are public https addresses (`feedUrl`: no IP, no internal name) and polled with their
+validators (ETag, Last-Modified). The cron (`pollSignals`, every twenty minutes) polls the sources
+due (`POLL_MS`; a failed one after `RETRY_MS`), `POLLS_A_RUN` of them, each under its lease
+(`leaseSource`): the items written first, then the cursor and validators, as the lease's holder
+only; a failure writes `failed_at` and `error` alone, so its items and cursor stay (a failure is
+no "nothing new"). Items are kept `KEEP_DAYS` (90). docs/models/SignalPoll.tla checks that the
+cursor never passes a message that is not an item, and never moves back.
+
+**Episodes** (`episodes`): an alert thread's burst is its rate: `EPISODE_HOURS` with
+`EPISODE_MIN` items or more and `EPISODE_LIFT` times what the `BASE_DAYS` before had in as long
+(a chatty alert is its usual self); a Statuspage's incident or a feed's entry is an episode of
+its own.
+
+**SQL** (`querySignals`; the agents' and the MCP server's `query_signals`): one SELECT
+(src/sqlguard.js `readOnly`: lexed in one pass, literals, heredocs, quoted names and comments
+included, so none hides another; nothing that writes, sets, attaches or reads the schema; only the
+views it is given) over two views, `signals` and `signal_sources`, of the scopes its asker reads,
+as a subquery with a `LIMIT` of `MAX_ROWS`, in the signals database only. Adobe's people read
+every scope; an agent its thread's team and customer (an individual channel's: its team only), a
+team's knowledge base its team and the customers it owns, a customer's its own and the teams that
+own it, and the admin team's scope always (`agentScopes`).
 
 **Who sees what.** A hunch is Adobe's people's: `/api/hunches`, `/api/hunch` and the MCP tools
 answer nobody else. A viewer sees a hunch where they may see one of its threads (`canSee`); the
 threads they may not are named by their team only, and counted; a fact's value only where a thread
-they may see names it. The change feed is Adobe's own data (releases, alerts, incidents), and no
-customer's. An agent names another customer's thread only where it may read it (`readable`).
+they may see names it. Its signals are Adobe's people's (an agent's: those of its scopes), and a
+feed's item one may not see is named by nothing. An agent names another customer's thread only
+where it may read it (`readable`).
 
 **In the inbox.** The open thread's header has a Hunch dropdown (`hunchMenu`, ui/inbox.js): how
-many threads of how many customers, how sure Clef is and since when; its threads, each with ×,
-"not part of it" (`POST /api/hunch/thread`, which the cron keeps); the news among their facts; what
-changed just before; and what the team does with it: Confirm, Not one problem, Resolved, Open again
+many threads of how many customers (an alert hunch's: of how many teams and customers), how sure
+Clef is and since when; its threads, an alert thread with its count, a feed's item with its link,
+each with ×, "not part of it" (`POST /api/hunch/thread`, which the cron keeps); the news among
+their facts; the signals that started about then; and what the team does with it: Confirm, Not one problem, Resolved, Open again
 (`POST /api/hunch` from the version read, `updated_at`: another write meanwhile is a conflict);
 one update drafted in every thread of it the viewer works that has no draft
 (`POST /api/hunch/drafts`); and once it is resolved, those threads resolved
 (`/api/hunch/workable`, then `/api/resolve` each). `GET /api/thread` has the thread's `hunches`.
 
 **The agents' tools** (the `hunches` switch, on for every team, migration 0145): `list_hunches`,
-`query_changes` (the feed listed, or with `sql`), and `tell_thread_agent` (a hub's thread only);
-in a knowledge base's conversations the same, for every hunch. The MCP server has
-`list_hunches`, `get_hunch`, `update_hunch`, `query_changes` and `related_threads`, and
-`list_threads` takes `since` and `until`.
+`query_signals` (the signals of its scopes, with `sql`, or the latest), and `tell_thread_agent` (a
+hub's thread only); in a knowledge base's conversations the same, for every hunch. The MCP server
+has `list_hunches`, `get_hunch`, `update_hunch`, `query_signals`, `list_signal_sources` and
+`related_threads`, and `list_threads` takes `since` and `until`.
 
 docs/models/Hunch.tla checks the run's lease, that a hunch people dismissed or resolved never gets
-another thread, and that a hunch is kept only with an answer Clef gave.
+another thread, and that a hunch is kept only with an answer Clef gave; the alert pass takes the
+same steps.
 
 ### Translation
 

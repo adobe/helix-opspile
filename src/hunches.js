@@ -10,7 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
-import { changesAround } from './changes.js';
+import {
+  episodes, episodeText, signalsAround, signalsOn,
+} from './signals.js';
 import { linkFact, SKIP_FIELDS } from './factweights.js';
 import { CLEF } from './label.js';
 import { EMBEDDING_MODEL } from './rethread.js';
@@ -44,9 +46,16 @@ import { threadVectorId } from './vectors.js';
  *    answer, and shown from HUNCH_P on. A thread that joins later is asked about on its own
  *    (`MEMBER_QUESTION`), ASK_MEMBERS a run. Clef not answering is no answer: nothing is stored,
  *    and the next run asks again.
- * 4. The change feed (src/changes.js) is read for what changed in the days before a shown hunch
+ * 4. **Alerts** (src/signals.js): the episodes of the teams' and customers' alert channels and
+ *    feeds that started in the last EPISODE_HOURS, close together (ALERT_GAP_HOURS), of
+ *    ALERT_MIN_SCOPES scopes or more, are a group too (`alertGroups`), asked about with
+ *    ALERT_QUESTION: an incident before any customer wrote in. Its threads are its channels'
+ *    alert threads and `signal:<source>:<ref>` for a feed's item, and the customers' incidents
+ *    that start after it, alike by meaning to its episodes, join it (`joinAlerts`), each asked
+ *    about alone.
+ * 5. The signals (src/signals.js) are read for what started in the days before a shown hunch
  *    started, once every backend answered.
- * 5. The agents of the threads of a shown hunch are told, once each (`told_at`, written after):
+ * 6. The agents of the threads of a shown hunch are told, once each (`told_at`, written after):
  *    a customer's that its thread is one of several customers' (counted, never named), the hubs'
  *    (a vendor's or Adobe's own thread) of each thread that joined, which they may read and whose
  *    agent they may tell what they know (src/agent/tell.js).
@@ -97,6 +106,21 @@ const HOWTO = new Set(['doc', 'tool', 'config_file', 'header']);
 /** Facts of few values: news among them is shown to Clef, but links nothing. */
 const CATEGORICAL = new Set(['http_status', 'admin_api', 'error']);
 
+/** Alert hunches: their episodes started within this of each other, in this many scopes. */
+export const ALERT_GAP_HOURS = 3;
+export const ALERT_MIN_SCOPES = 2;
+export const MAX_EPISODES = 8;
+/** Customers' incidents that start this long before an alert hunch, or after it, may join it. */
+export const JOIN_BEFORE_HOURS = 2;
+export const JOIN_DAYS = 2;
+/** Without enough incidents to centre on, the raw bge similarity a joiner needs. */
+export const RAW_JOIN = 0.82;
+export const JOINS_A_RUN = 3;
+const HOUR = 3600 * 1000;
+
+export const ALERT_QUESTION = 'Do these alerts, status incidents and threads come from the same'
+  + ' underlying problem: one outage, regression or change that set all of them off, rather than'
+  + ' alerts that only fired at the same time?';
 export const GROUP_QUESTION = 'Do these threads report the same underlying problem: one outage,'
   + ' one regression, or one change that broke something for all of them, rather than problems'
   + ' that are only of the same kind or about the same product?';
@@ -109,6 +133,13 @@ async function rows(env, sql, ...args) {
 }
 
 const iso = (ms) => new Date(ms).toISOString();
+const parse = (s, fallback) => {
+  try {
+    return JSON.parse(s || '') ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
 const dot = (a, b) => {
   let s = 0;
   for (let i = 0; i < a.length; i += 1) {
@@ -421,25 +452,31 @@ const LETTERS = 'ABCDEFGH';
 
 /** What Clef is shown of a group: its most central threads (a hub among them), the facts. */
 export async function groupState(env, members, {
-  facts = [], shown = GROUP_SHOWN, extra = null,
+  facts = [], shown = GROUP_SHOWN, extra = null, described = new Map(), alerts = false,
 } = {}) {
+  // An alert thread or a feed's item by its episode (`described`), never by its messages: an
+  // alert thread holds every firing of its alert, thousands of messages.
+  const say = async (letter, entry) => (described.has(entry)
+    ? `${alerts ? 'Signal' : 'Thread'} ${letter}: ${described.get(entry)}` : describeEntry(env, letter, entry));
   const hub = members.find((m) => m.hub);
-  const picked = [...members.filter((m) => !m.hub).slice(0, hub ? shown - 1 : shown),
-    ...(hub ? [hub] : [])];
-  const told = (await Promise.all(picked.map((m, i) => describeEntry(env, LETTERS[i], m.entry))))
-    .filter(Boolean);
+  const picked = alerts ? members.slice(0, shown)
+    : [...members.filter((m) => !m.hub).slice(0, hub ? shown - 1 : shown), ...(hub ? [hub] : [])];
+  const told = (await Promise.all(picked.map((m, i) => say(LETTERS[i], m.entry)))).filter(Boolean);
   if (told.length < 2) {
     return null;
   }
   const orgs = new Set(members.filter((m) => !m.hub).map((m) => m.org)).size;
-  const lead = `Threads of an ops inbox at Adobe, in the channels of ${orgs} different customers`
-    + `${hub ? ' and of a vendor of Adobe\'s or Adobe\'s own channel' : ''}, organizations that do not`
-    + ' work together as far as the inbox knows, which started within days of each other.';
+  const scopes = new Set(members.map((m) => m.scope || `org:${m.org}`)).size;
+  const lead = alerts
+    ? `Alerts, status incidents and threads of an ops inbox at Adobe, from the alert channels and feeds of ${scopes} teams and customers, which started within hours of each other.`
+    : `Threads of an ops inbox at Adobe, in the channels of ${orgs} different customers`
+      + `${hub ? ' and of a vendor of Adobe\'s or Adobe\'s own channel' : ''}, organizations that do not`
+      + ' work together as far as the inbox knows, which started within days of each other.';
   const named = facts.length ? `\n\nSeveral of them name these, which threads of other weeks did not: ${facts
     .slice(0, 6).map((f) => `${f.field} ${f.value}`).join('; ')}.` : '';
   let last = '';
   if (extra) {
-    last = `\n\n${await describeEntry(env, 'X', extra)}`;
+    last = `\n\n${await say('X', extra)}`;
     if (last.trim() === 'null') {
       return null;
     }
@@ -462,6 +499,20 @@ export async function keptHunches(env, now = new Date()) {
     by.get(m.hunch)?.members.push(m);
   }
   return [...by.values()];
+}
+
+/** What an alert hunch's members are, by entry, from its episodes (`hunches.signals`). */
+function describedOf(h) {
+  const out = new Map();
+  if (!Number(h.alerts)) {
+    return out;
+  }
+  for (const e of parse(h.signals, [])) {
+    if (e && e.grp && e.scope) {
+      out.set(e.grp, episodeText(e));
+    }
+  }
+  return out;
 }
 
 /** Whether a hunch is shown: a person confirmed it, or it is open and Clef said one problem. */
@@ -488,9 +539,13 @@ export function matchOf(group, hunches) {
 
 const newId = () => `h_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-/** The customers (hubs are none) of the threads a hunch shows. */
-const orgsShown = (members) => new Set(members.filter((m) => shownMember(m) && !m.hub)
-  .map((m) => m.org)).size;
+/**
+ * The customers (hubs are none) of the threads a hunch shows; of an alert hunch, its scopes (a
+ * team's alert channel counts, as a customer's feed does).
+ */
+const orgsShown = (members, alerts = false) => new Set(members
+  .filter((m) => shownMember(m) && (alerts || !m.hub))
+  .map((m) => (alerts ? m.scope || `org:${m.org}` : m.org))).size;
 
 /**
  * Adds the threads of `group` that `h` lacks, only while it may grow (`growing`: a person's
@@ -502,11 +557,11 @@ async function grow(env, h, group, entries, at) {
   let added = 0;
   for (const m of group.members.filter((x) => !have.has(x.entry))) {
     // eslint-disable-next-line no-await-in-loop
-    const res = await env.DB.prepare(`INSERT INTO hunch_threads (hunch, entry, org, hub, score, added_at)
-      SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM hunches WHERE id = ?1
+    const res = await env.DB.prepare(`INSERT INTO hunch_threads (hunch, entry, org, hub, score, added_at,
+        scope) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM hunches WHERE id = ?1
         AND status IN ('open', 'confirmed'))
       ON CONFLICT (hunch, entry) DO NOTHING`)
-      .bind(h.id, m.entry, m.org, Number(m.hub), m.score, at).run();
+      .bind(h.id, m.entry, m.org, Number(m.hub), m.score, at, m.scope || null).run();
     if (res.meta && res.meta.changes) {
       added += 1;
       h.members.push({
@@ -517,6 +572,7 @@ async function grow(env, h, group, entries, at) {
         score: m.score,
         p: null,
         added_at: at,
+        scope: m.scope || null,
       });
     }
   }
@@ -524,14 +580,14 @@ async function grow(env, h, group, entries, at) {
   if (added || (last && last > h.last_at)) {
     await env.DB.prepare(`UPDATE hunches SET last_at = MAX(last_at, ?), orgs = ?, updated_at = ?
       WHERE id = ? AND status IN ('open', 'confirmed')`)
-      .bind(last || h.last_at, orgsShown(h.members), at, h.id).run();
+      .bind(last || h.last_at, orgsShown(h.members, Number(h.alerts)), at, h.id).run();
   }
   return added;
 }
 
 /** A new hunch of `group`, with Clef's answer `p` for all of its threads. */
 async function create(env, group, {
-  via, p, facts, entries, at,
+  via, p, facts, entries, at, alerts = false, signals = null,
 }) {
   const id = newId();
   const times = group.members.map((m) => entries.get(m.entry)).filter(Boolean);
@@ -540,7 +596,8 @@ async function create(env, group, {
   const members = group.members.map((m) => ({ ...m, p, dismissed_at: null }));
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO hunches (id, via, status, p, asked_members, central, first_at, last_at,
-        orgs, facts, created_at, updated_at) VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        orgs, facts, created_at, updated_at, alerts, signals, signals_at)
+        VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(
         id,
         via,
@@ -549,14 +606,17 @@ async function create(env, group, {
         group.central,
         first,
         last,
-        orgsShown(members),
+        orgsShown(members, alerts),
         facts.length ? JSON.stringify(facts) : null,
         at,
         at,
+        alerts ? 1 : 0,
+        signals ? JSON.stringify(signals) : null,
+        signals ? at : null,
       ),
     ...group.members.map((m) => env.DB.prepare(`INSERT INTO hunch_threads (hunch, entry, org, hub, score,
-        p, asked_at, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, m.entry, m.org, Number(m.hub), m.score, p, at, at)),
+        p, asked_at, added_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, m.entry, m.org, Number(m.hub), m.score, p, at, at, m.scope || null)),
   ]);
   return id;
 }
@@ -674,7 +734,7 @@ async function causeGroups(env, now) {
  * (ASK_GROUPS a run; without an answer, nothing, and the next run asks again).
  */
 async function settle(env, {
-  groups, entries, burst = null, via, kept, budget, at,
+  groups, entries, burst = null, via, kept, budget, at, alerts = false,
 }) {
   let created = 0;
   let added = 0;
@@ -689,17 +749,25 @@ async function settle(env, {
       // eslint-disable-next-line no-param-reassign
       budget.groups -= 1;
       const facts = burst ? groupFacts(g, burst) : [];
+      const described = new Map((g.episodes || []).map((e) => [e.grp, episodeText(e)]));
       // eslint-disable-next-line no-await-in-loop
-      const state = await groupState(env, g.members, { facts });
+      const state = await groupState(env, g.members, { facts, described, alerts });
       // eslint-disable-next-line no-await-in-loop
-      const p = state ? await askClef(env, state, GROUP_QUESTION) : null;
+      const p = state ? await askClef(env, state, alerts ? ALERT_QUESTION : GROUP_QUESTION) : null;
       if (p != null) {
         // eslint-disable-next-line no-await-in-loop
         const id = await create(env, g, {
-          via, p, facts, entries, at,
+          via, p, facts, entries, at, alerts, signals: g.episodes || null,
         });
         kept.push({
-          id, status: 'open', p, asked_members: g.members.length, members: g.members.map((m) => ({ ...m, p })), last_at: at,
+          id,
+          status: 'open',
+          p,
+          alerts: alerts ? 1 : 0,
+          signals: g.episodes ? JSON.stringify(g.episodes) : null,
+          asked_members: g.members.length,
+          members: g.members.map((m) => ({ ...m, p })),
+          last_at: at,
         });
         created += 1;
       }
@@ -721,10 +789,13 @@ async function askPending(env, kept, budget, at) {
       && live.length >= (h.asked_members || 0) + REASK_GROWTH) {
       // eslint-disable-next-line no-param-reassign
       budget.groups -= 1;
+      const alerts = Boolean(Number(h.alerts));
       // eslint-disable-next-line no-await-in-loop
-      const state = await groupState(env, live.sort((a, b) => b.score - a.score));
+      const state = await groupState(env, live.sort((a, b) => b.score - a.score), {
+        described: describedOf(h), alerts,
+      });
       // eslint-disable-next-line no-await-in-loop
-      const p = state ? await askClef(env, state, GROUP_QUESTION) : null;
+      const p = state ? await askClef(env, state, alerts ? ALERT_QUESTION : GROUP_QUESTION) : null;
       if (p != null) {
         // eslint-disable-next-line no-await-in-loop
         await env.DB.batch([
@@ -751,7 +822,12 @@ async function askPending(env, kept, budget, at) {
         // eslint-disable-next-line no-param-reassign
         budget.members -= 1;
         // eslint-disable-next-line no-await-in-loop
-        const state = await groupState(env, known, { shown: MEMBER_SHOWN, extra: m.entry });
+        const state = await groupState(env, known, {
+          shown: MEMBER_SHOWN,
+          extra: m.entry,
+          described: describedOf(h),
+          alerts: Boolean(Number(h.alerts)),
+        });
         // eslint-disable-next-line no-await-in-loop
         const p = state ? await askClef(env, state, MEMBER_QUESTION) : null;
         if (p != null) {
@@ -764,29 +840,129 @@ async function askPending(env, kept, budget, at) {
       }
       // eslint-disable-next-line no-await-in-loop
       await env.DB.prepare('UPDATE hunches SET orgs = ? WHERE id = ? AND status IN (\'open\', \'confirmed\')')
-        .bind(orgsShown(h.members), h.id).run();
+        .bind(orgsShown(h.members, Number(h.alerts)), h.id).run();
     }
   }
   return asked;
 }
 
-/** The change feed of the days before each shown hunch started, once every backend answered. */
-async function lookUpChanges(env, kept) {
+/** The signals of the days before each shown hunch started, once the signals database answered. */
+async function lookUpSignals(env, kept) {
+  if (!signalsOn(env)) {
+    return 0;
+  }
   let read = 0;
-  for (const h of kept.filter((x) => shownHunch(x) && !x.changes_at).slice(0, 5)) {
-    try {
+  for (const h of kept.filter((x) => shownHunch(x) && !x.signals_at).slice(0, 5)) {
+    // eslint-disable-next-line no-await-in-loop
+    const { signals, error } = await signalsAround(env, h.first_at);
+    if (!error) {
       // eslint-disable-next-line no-await-in-loop
-      const { changes, errors } = await changesAround(env, h.first_at);
-      const at = new Date().toISOString();
-      // eslint-disable-next-line no-await-in-loop
-      await env.DB.prepare('UPDATE hunches SET changes = ?, changes_at = ? WHERE id = ? AND changes_at IS NULL')
-        .bind(JSON.stringify(changes), errors.length ? null : at, h.id).run();
+      await env.DB.prepare('UPDATE hunches SET signals = ?, signals_at = ? WHERE id = ? AND signals_at IS NULL')
+        .bind(JSON.stringify(signals), new Date().toISOString(), h.id).run();
       read += 1;
-    } catch (e) {
-      console.warn(JSON.stringify({ route: 'hunches', changes: 'failed', error: e.message }));
     }
   }
   return read;
+}
+
+/**
+ * The alert groups: the episodes of the last EPISODE_HOURS (src/signals.js `episodes`), those
+ * that started within ALERT_GAP_HOURS of the one before together, of ALERT_MIN_SCOPES scopes or
+ * more, the latest MAX_EPISODES of each. A channel's episode is its alert thread (the inbox
+ * entry, its org's), a feed's item `signal:<source>:<ref>` (a hub of no customer).
+ */
+export async function alertGroups(env, now) {
+  const list = await episodes(env, { now });
+  if (!list.length) {
+    return { groups: [], entries: new Map() };
+  }
+  const threads = list.filter((e) => e.source_kind === 'channel').map((e) => e.grp);
+  const info = threads.length ? await rows(
+    env,
+    `SELECT t.thread, t.org, COALESCE(o.type, 'customer') AS org_type
+    FROM threads t LEFT JOIN orgs o ON o.slug = t.org WHERE t.thread IN (SELECT value FROM json_each(?))`,
+    JSON.stringify(threads),
+  ) : [];
+  const orgOf = new Map(info.map((r) => [r.thread, r]));
+  const runs = [];
+  for (const e of list) {
+    const last = runs.at(-1);
+    if (last && Date.parse(e.start) - Date.parse(last.at(-1).start) <= ALERT_GAP_HOURS * HOUR) {
+      last.push(e);
+    } else {
+      runs.push([e]);
+    }
+  }
+  const groups = [];
+  const entries = new Map();
+  for (const run of runs) {
+    const kept = run.filter((e) => e.source_kind !== 'channel' || orgOf.has(e.grp)).slice(-MAX_EPISODES);
+    if (new Set(kept.map((e) => e.scope)).size >= ALERT_MIN_SCOPES) {
+      const members = kept.map((e) => {
+        const r = orgOf.get(e.grp);
+        return {
+          entry: e.grp,
+          org: r ? r.org : e.scope.split(':')[1],
+          hub: r ? HUB_TYPES.has(r.org_type) : true,
+          score: null,
+          scope: e.scope,
+        };
+      });
+      kept.forEach((e) => entries.set(e.grp, { first: e.start, last: e.start }));
+      groups.push({
+        members,
+        orgs: new Set(kept.map((e) => e.scope)).size,
+        central: members[0].entry,
+        episodes: kept,
+      });
+    }
+  }
+  return { groups, entries };
+}
+
+/**
+ * The customers' incidents that join each shown alert hunch of the last JOIN_DAYS, JOINS_A_RUN
+ * hunches a run: those that started from JOIN_BEFORE_HOURS before it, alike by meaning to one of
+ * its episodes (their thread vectors and the episodes' words, centred together, EDGE_MIN; with
+ * too few to centre on, RAW_JOIN). Added unasked, for `askPending`. The number added.
+ */
+async function joinAlerts(env, kept, now, at) {
+  const due = kept.filter((h) => Number(h.alerts) && growing(h) && shownHunch(h)
+    && Date.parse(h.first_at) >= now.getTime() - JOIN_DAYS * DAY).slice(0, JOINS_A_RUN);
+  if (!due.length || !env.AI) {
+    return 0;
+  }
+  const list = await candidates(env, now);
+  const vectors = await vectorsOf(env, list);
+  let added = 0;
+  for (const h of due) {
+    const have = new Set(h.members.map((m) => m.entry));
+    const near = list.filter((e) => vectors.has(e.entry) && !have.has(e.entry)
+      && Date.parse(e.first) >= Date.parse(h.first_at) - JOIN_BEFORE_HOURS * HOUR);
+    const texts = [...describedOf(h).values()];
+    if (near.length && texts.length) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await env.AI.run(EMBEDDING_MODEL, { text: texts.slice(0, MAX_EPISODES) });
+      const mine = res.data.map(unit);
+      const theirs = near.map((e) => vectors.get(e.entry));
+      const centre = theirs.length + mine.length >= 8;
+      const X = centre ? centred([...theirs, ...mine]) : [...theirs, ...mine].map(unit);
+      const min = centre ? EDGE_MIN : RAW_JOIN;
+      const joiners = near.map((e, i) => ({
+        e, score: Math.max(...mine.map((_, j) => dot(X[i], X[theirs.length + j]))),
+      })).filter((x) => x.score >= min);
+      if (joiners.length) {
+        const group = {
+          members: joiners.map(({ e, score }) => ({
+            entry: e.entry, org: e.org, hub: e.hub, score: Math.round(score * 1000) / 1000, scope: `org:${e.org}`,
+          })),
+        };
+        // eslint-disable-next-line no-await-in-loop
+        added += await grow(env, h, group, new Map(near.map((e) => [e.entry, e])), at);
+      }
+    }
+  }
+  return added;
 }
 
 /**
@@ -800,8 +976,10 @@ async function tellAgents(env, kept, at) {
   }
   let told = 0;
   for (const h of kept.filter(shownHunch)) {
-    const fresh = h.members.filter((m) => shownMember(m) && !m.told_at);
-    const hubs = h.members.filter((m) => shownMember(m) && m.hub);
+    // A feed's item has no agent: nobody to tell.
+    const agentOf = (m) => !String(m.entry).startsWith('signal:');
+    const fresh = h.members.filter((m) => shownMember(m) && !m.told_at && agentOf(m));
+    const hubs = h.members.filter((m) => shownMember(m) && m.hub && agentOf(m));
     for (const m of fresh) {
       try {
         const stub = env.AGENTS.get(env.AGENTS.idFromName(m.entry));
@@ -843,7 +1021,7 @@ export async function sweepHunches(env, now = new Date()) {
   }
   const at = now.toISOString();
   const result = {
-    result: 'ran', created: 0, added: 0, asked: 0, changes: 0, told: 0,
+    result: 'ran', created: 0, added: 0, asked: 0, signals: 0, told: 0,
   };
   let cause = false;
   try {
@@ -866,10 +1044,20 @@ export async function sweepHunches(env, now = new Date()) {
       result.created += s2.created;
       result.added += s2.added;
     }
+    if (signalsOn(env)) {
+      const a = await alertGroups(env, now);
+      const s3 = await settle(env, {
+        ...a, via: 'burst', kept, budget, at, alerts: true,
+      });
+      result.alerts = a.groups.length;
+      result.created += s3.created;
+      result.added += s3.added;
+      result.added += await joinAlerts(env, await keptHunches(env, now), now, at);
+    }
     // As written: what this run created and grew, and what people decided meanwhile.
     const fresh = await keptHunches(env, now);
     result.asked = await askPending(env, fresh, budget, at);
-    result.changes = await lookUpChanges(env, fresh);
+    result.signals = await lookUpSignals(env, fresh);
     result.told = await tellAgents(env, fresh, at);
   } catch (e) {
     result.result = 'error';
@@ -883,21 +1071,17 @@ export async function sweepHunches(env, now = new Date()) {
 
 // ---- what people read and decide --------------------------------------------------------------
 
-const parse = (s, fallback) => {
-  try {
-    return JSON.parse(s || '') ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
-
 /**
  * A hunch as the viewer may see it (`canSee(key)`): its threads they may see named, with titles
  * and links, the others counted by team and kind of org only; its facts' values only where a
  * thread they may see names one; the change feed for Adobe's people only (`internal`).
  */
-export async function hunchView(env, h, canSee, { internal = false } = {}) {
+export async function hunchView(env, h, canSee, { internal = false, scopes = null } = {}) {
   const { members } = h;
+  // The signals Adobe's people see, and an agent those of the scopes it reads.
+  const seesScope = (scope) => internal && (!scopes || scopes.includes(scope));
+  const signals = parse(h.signals, []).filter((e) => e && seesScope(e.scope));
+  const episodeOf = new Map(parse(h.signals, []).filter((e) => e && e.grp).map((e) => [e.grp, e]));
   const keys = members.map((m) => m.entry);
   const info = keys.length ? await rows(env, `SELECT t.thread, t.org, t.team, t.source, t.channel_name,
       t.last_at, COALESCE(l.title, t.title) AS title, o.name AS org_name, o.icon AS org_icon,
@@ -909,6 +1093,28 @@ export async function hunchView(env, h, canSee, { internal = false } = {}) {
   const threads = [];
   for (const m of members.sort((a, b) => (b.score || 0) - (a.score || 0))) {
     const r = byKey.get(m.entry);
+    const e = episodeOf.get(m.entry);
+    if (!r && e) {
+      // A feed's item: shown as its episode, to who sees its scope.
+      const may = seesScope(e.scope);
+      threads.push({
+        thread: m.entry,
+        signal: true,
+        hub: true,
+        score: m.score,
+        p: m.p,
+        shown: shownMember(m),
+        dismissed: Boolean(m.dismissed_at),
+        team: null,
+        org_type: 'signal',
+        source: e.source_kind,
+        last_at: e.start,
+        can_see: may,
+        ...(may ? {
+          title: e.title || null, source_name: e.source_name, scope: e.scope, url: e.url || null,
+        } : {}),
+      });
+    }
     if (r) {
       // eslint-disable-next-line no-await-in-loop
       const may = Boolean(await canSee(m.entry));
@@ -917,6 +1123,7 @@ export async function hunchView(env, h, canSee, { internal = false } = {}) {
       }
       threads.push({
         thread: m.entry,
+        ...(e ? { alert: true, count: e.count, usual: e.usual } : {}),
         hub: Boolean(m.hub),
         score: m.score,
         p: m.p,
@@ -944,6 +1151,7 @@ export async function hunchView(env, h, canSee, { internal = false } = {}) {
   return {
     id: h.id,
     via: h.via,
+    alerts: Boolean(Number(h.alerts)),
     status: h.status,
     shown: shownHunch(h),
     p: h.p,
@@ -955,11 +1163,11 @@ export async function hunchView(env, h, canSee, { internal = false } = {}) {
     count: threads.filter((t) => t.shown).length,
     unseen: threads.filter((t) => t.shown && !t.can_see).length,
     facts,
-    // The change feed and what people wrote of it (a note may name any of its customers):
-    // Adobe's people only.
+    // The signals, and what people wrote of it (a note may name any of its customers): Adobe's
+    // people only (an agent: the signals of its scopes).
     ...(internal ? {
-      changes: parse(h.changes, []),
-      changes_at: h.changes_at || null,
+      signals,
+      signals_at: h.signals_at || null,
       decided_by: h.decided_by || null,
       note: h.note || null,
     } : {}),
@@ -1076,7 +1284,7 @@ export async function dismissMember(env, me, { id, thread, undo = false }) {
   const h = await hunchRow(env, id);
   if (h) {
     await env.DB.prepare('UPDATE hunches SET orgs = ?, updated_at = ? WHERE id = ?')
-      .bind(orgsShown(h.members), new Date().toISOString(), h.id).run();
+      .bind(orgsShown(h.members, Number(h.alerts)), new Date().toISOString(), h.id).run();
   }
   return {
     ok: true, id, thread, dismissed: !undo,

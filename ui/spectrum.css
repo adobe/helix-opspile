@@ -438,6 +438,7 @@ header .note { white-space: nowrap; }
    which is gone once you type and reads as a value while you do not. What else there is to
    say (a format, an example, what happens with it) is help text under the field. */
 .spectrum .fld { display: flex; flex-direction: column; gap: var(--spectrum-spacing-75); min-width: 0; }
+.spectrum .fld[hidden] { display: none; }
 .spectrum .fld > span { color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); line-height: var(--spectrum-line-height-100); white-space: nowrap; }
 .spectrum .fld.grow { flex: 1; }
 .spectrum .fld > :is(input, select) { width: 100%; }

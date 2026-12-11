@@ -2326,6 +2326,7 @@ async function showTeam(slug) {
       <p class="hint">The matching rule with the lowest priority wins. Example: channel name starts with <code>aem-</code>.</p>
       ${templates.length ? `<p class="hint">${templates.length} rule${templates.length === 1 ? '' : 's'} name the team from the match ($1) and may also apply.</p>` : ''}</div>` : ''}` : ''}
     ${channelsCard('team')}
+    ${real ? signalsCard() : ''}
     ${real ? `<div class="card"><h2>Following</h2><div id="followsTable"></div>
       <form class="form" id="followForm"><label class="fld grow"><span>Follow a topic or a technology</span><select id="fTech"></select></label>
       <button class="primary" id="fAdd">Follow</button></form>
@@ -2343,6 +2344,7 @@ async function showTeam(slug) {
   if ($('requestsTable')) renderRequests();
   if ($('portalTable')) renderPortal();
   if (!real) return;
+  loadSignals(`team:${slug}`, v);
   renderMembers();
   if ($('memberRequestsTable')) renderMemberRequests();
   wireMemberPicker();
@@ -2394,6 +2396,87 @@ async function showTeam(slug) {
       if (state.tab === 'teams' && state.sel === slug) switchTab('teams'); else renderList();
     });
   }
+}
+
+// ---- signals --------------------------------------------------------------------------------
+//
+// A team's or a customer's signal sources (src/signals.js, GET and POST /api/signals/…): its
+// alert channels and the Statuspages and feeds it watches, which Hunch Engineering reads. Every
+// member of an ops team sees them; the team's managers (a customer's: those of the teams that own
+// it) and the admin team add and remove them.
+
+const SIGNAL_KIND = { channel: 'Alert channel', statuspage: 'Statuspage', rss: 'RSS or Atom feed' };
+
+/** The card, read once it is drawn (`loadSignals`). */
+const signalsCard = () => `<div class="card" id="signalsCard"><h2>Signals</h2>
+  <div id="signalsBody"><div class="empty">Reading the signals…</div></div>
+  <p class="hint">Alert channels and feeds that Hunch Engineering watches: bursts of alerts, and status incidents, of several teams and customers at once become hunches, and show next to the customers' threads they come with.</p></div>`;
+
+/** The scope's sources, and where you may change them, the form to add one. */
+async function loadSignals(scope, v) {
+  const r = await call(`/api/signals/sources?scope=${encodeURIComponent(scope)}`);
+  if (state.view !== v || !$('signalsBody')) return;
+  if (!r.ok) {
+    $('signalsBody').innerHTML = `<div class="empty">${esc(r.body.off ? 'Signals are not set up in this deployment.' : r.body.error || `failed (${r.status})`)}</div>`;
+    return;
+  }
+  const channels = r.body.may ? await call(`/api/signals/channels?scope=${encodeURIComponent(scope)}`) : null;
+  if (state.view !== v || !$('signalsBody')) return;
+  drawSignals(scope, v, r.body.sources, r.body.may, channels && channels.ok ? channels.body.channels : []);
+}
+
+function drawSignals(scope, v, sources, may, channels) {
+  const when = (at) => (at ? new Date(at).toLocaleString() : 'not yet');
+  const rows = sources.map((x) => `<tr>
+    <td>${esc(x.name)}${x.enabled ? '' : ' <span class="sub">(off)</span>'}</td><td>${esc(SIGNAL_KIND[x.kind] || x.kind)}${x.kind === 'channel' ? ` <span class="sub">${x.include === 'all' ? 'every message' : 'bots\' messages'}</span>` : ''}</td>
+    <td class="sub mono">${esc(x.url || x.channel || '')}</td>
+    <td class="n">${x.items ?? 0}</td><td class="sub">${esc(x.error ? `failed: ${x.error}` : when(x.polled_at))}</td>
+    <td>${may ? `<button class="link" data-sig-enable="${esc(x.id)}" data-on="${x.enabled ? '' : '1'}">${x.enabled ? 'Turn off' : 'Turn on'}</button>
+      <button class="link" data-sig-remove="${esc(x.id)}">Remove</button>` : ''}</td></tr>`).join('');
+  const have = new Set(sources.map((x) => x.channel).filter(Boolean));
+  const picks = channels.filter((c) => !have.has(c.channel));
+  const form = may ? `<form class="form" id="sigForm">
+    <label class="fld"><span>Kind</span><select id="sigKind">${Object.entries(SIGNAL_KIND).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+    <label class="fld grow" id="sigChannelFld"><span>Channel</span><select id="sigChannel">${picks.length ? picks.map((c) => `<option value="${esc(c.channel)}">#${esc(c.name)} (${esc(c.platform)})</option>`).join('') : '<option value="">No channel of its own left</option>'}</select></label>
+    <label class="fld" id="sigIncludeFld"><span>Messages</span><select id="sigInclude"><option value="bots">Bots' only</option><option value="all">Every one</option></select></label>
+    <label class="fld grow" id="sigUrlFld" hidden><span>Address (https)</span><input id="sigUrl" class="mono" autocomplete="off"></label>
+    <label class="fld"><span>Name</span><input id="sigName" autocomplete="off"></label>
+    <button class="primary" id="sigAdd">Add</button></form>` : '<p class="hint">The team\'s managers and the admin team add and remove them.</p>';
+  $('signalsBody').innerHTML = `${sources.length ? `<table><tr><th>Name</th><th>Kind</th><th>From</th><th>Items</th><th>Last read</th><th></th></tr>${rows}</table>`
+    : '<div class="empty">No signals yet.</div>'}${form}`;
+  const again = (r, what) => {
+    if (!r.ok) { failed(what, r); return; }
+    status('ok', `${what}: done.`);
+    if (state.view === v) drawSignals(scope, v, r.body.sources, may, channels);
+  };
+  for (const b of $('signalsBody').querySelectorAll('[data-sig-remove]')) {
+    b.onclick = async () => (await confirmFirst('Remove this signal source?', 'What it said goes with it.', 'Remove'))
+      && hold(b, `signal:${b.dataset.sigRemove}`, async () => again(await call('/api/signals/sources/remove', 'POST', { id: b.dataset.sigRemove }), 'Remove'));
+  }
+  for (const b of $('signalsBody').querySelectorAll('[data-sig-enable]')) {
+    b.onclick = () => hold(b, `signal:${b.dataset.sigEnable}`, async () => again(await call('/api/signals/sources/enable', 'POST', {
+      id: b.dataset.sigEnable, enabled: Boolean(b.dataset.on),
+    }), b.dataset.on ? 'Turn on' : 'Turn off'));
+  }
+  if (!may) return;
+  const kindChanged = () => {
+    const channel = $('sigKind').value === 'channel';
+    $('sigChannelFld').hidden = !channel;
+    $('sigIncludeFld').hidden = !channel;
+    $('sigUrlFld').hidden = channel;
+  };
+  $('sigKind').onchange = kindChanged;
+  kindChanged();
+  $('sigForm').onsubmit = (e) => {
+    e.preventDefault();
+    const kind = $('sigKind').value;
+    hold($('sigAdd'), `signal:add:${scope}`, async () => again(await call('/api/signals/sources', 'POST', {
+      scope,
+      kind,
+      name: $('sigName').value.trim(),
+      ...(kind === 'channel' ? { channel: $('sigChannel').value, include: $('sigInclude').value } : { url: $('sigUrl').value.trim() }),
+    }), 'Add'));
+  };
 }
 
 // ---- merging teams --------------------------------------------------------------------------
@@ -3190,11 +3273,13 @@ async function showOrg(slug) {
       ${sectionsNav()}
       <div class="status" id="status"></div>
       ${followCard()}
-      ${orgChannelsCard()}`;
+      ${orgChannelsCard()}
+      ${signalsCard()}`;
     showStatus();
     tabInView();
     renderOrgFollows();
     renderChannels();
+    loadSignals(`org:${slug}`, v);
     return;
   }
   $('detail').innerHTML = `
@@ -3210,6 +3295,7 @@ async function showOrg(slug) {
       <label>Suggestions</label><div class="icons" id="oIcons"><span class="sub">Looking for icons…</span>${ICON_GHOST}</div>
     </div><p class="hint">Icon: a domain (uses the favicon) or an https image URL.${domain ? ` Defaults to the favicon of ${esc(domain)}.` : ''}</p></div>
     ${orgChannelsCard()}
+    ${signalsCard()}
     ${orgMergeCard(slug, merged)}
     ${rules.length ? `<div class="card"><h2>Rules naming this org</h2><table><tr><th>Field</th><th>Pattern</th><th>Value</th><th>Priority</th><th>Note</th></tr>
       ${rules.filter((x) => x.field !== 'channel_id' || x.note !== 'manual assignment').map((x) => `<tr><td>${esc(FIELD_LABEL[x.field] || x.field)}</td><td>${describe(x)}</td><td><code>${esc(x.value)}</code></td><td class="n">${x.priority}</td><td class="sub">${esc(x.note || '')}</td></tr>`).join('')}</table></div>` : ''}`;
@@ -3218,6 +3304,7 @@ async function showOrg(slug) {
   renderOrgFollows();
   renderChannels();
   wireChannelPicker();
+  loadSignals(`org:${slug}`, v);
   wireOrgMerge(slug);
   if (!state.dups) loadDups().then(() => {
     if (state.view === v && $('oPairs')) $('oPairs').innerHTML = orgPairList(slug);

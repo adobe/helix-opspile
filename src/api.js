@@ -121,6 +121,10 @@ import {
 import {
   decideHunch, dismissMember, getHunch, hunchesOf, listHunches, workableThreads,
 } from './hunches.js';
+import {
+  addSource, listSources, mayManage, parseScope, removeSource, scopeChannels, setEnabled, signalsOn,
+  sourceRow,
+} from './signals.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
 import { openAsked, waitingFor } from './waiting.js';
@@ -1847,6 +1851,49 @@ async function route(request, env, url, {
         internal: true,
       }),
     });
+  }
+  // Signals (src/signals.js): a team's or a customer's alert channels and feeds, which Adobe's
+  // people read and the scope's managers change.
+  if (url.pathname.startsWith('/api/signals/')) {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    if (!signalsOn(env)) {
+      return json({ error: 'Signals are not set up here.', off: true }, 503);
+    }
+    if (request.method === 'GET' && (url.pathname === '/api/signals/sources'
+      || url.pathname === '/api/signals/channels')) {
+      const scope = url.searchParams.get('scope');
+      if (!parseScope(scope)) {
+        return json({ error: 'give a scope: team:<slug> or org:<slug>' }, 400);
+      }
+      const may = await mayManage(env, me, scope);
+      if (url.pathname === '/api/signals/channels') {
+        return may ? json({ channels: await scopeChannels(env, scope) }) : json({ error: 'not allowed' }, 403);
+      }
+      return json({ sources: await listSources(env, [scope]), may });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const row = url.pathname === '/api/signals/sources' ? null : await sourceRow(env, body.id);
+      const scope = row ? row.scope : body.scope;
+      if (!(await mayManage(env, me, scope))) {
+        return json({ error: 'only the managers of its team, or the admin team' }, 403);
+      }
+      let res;
+      if (url.pathname === '/api/signals/sources') {
+        res = await addSource(env, me, body);
+      } else if (url.pathname === '/api/signals/sources/remove' && row) {
+        res = await removeSource(env, row.id);
+      } else if (url.pathname === '/api/signals/sources/enable' && row) {
+        res = await setEnabled(env, row.id, Boolean(body.enabled));
+      } else {
+        return json({ error: 'not found' }, 404);
+      }
+      return res.error ? json({ error: res.error }, res.status || 400)
+        : json({ ...res, sources: await listSources(env, [scope]) });
+    }
+    return json({ error: 'not found' }, 404);
   }
   if (url.pathname === '/api/hunch' || url.pathname.startsWith('/api/hunch/')) {
     if (!internal(env, me)) {
