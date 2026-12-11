@@ -13,8 +13,9 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
-  ALERT_QUESTION, burstFacts, centred, cluster, decideHunch, dismissMember, GROUP_QUESTION,
-  getHunch, HUNCH_P, lease, listHunches, MEMBER_QUESTION, sweepHunches, workableThreads,
+  ALERT_QUESTION, alertGroups, burstFacts, centred, cluster, decideHunch, dismissMember,
+  GROUP_QUESTION, getHunch, HUNCH_P, independentScopes, lease, listHunches, MEMBER_QUESTION,
+  sweepHunches, workableThreads,
 } from '../src/hunches.js';
 import { api } from '../src/api.js';
 import { forgetHubs } from '../src/threadlinks.js';
@@ -392,6 +393,22 @@ describe('alert hunches', () => {
     assert.ok(!e.told.some((x) => x.name.startsWith('signal:')));
     // Found again the next run: nothing new.
     assert.equal((await sweepHunches(e, new Date(NOW.getTime() + 2 * 3600 * 1000))).created, 0);
+  });
+
+  it('counts one feed\'s event once, however many scopes follow it', async () => {
+    const e = alerting();
+    const S = e.SIGNALS.sqlite;
+    // No bursts: only the Statuspage's incident, which a customer follows too.
+    S.prepare("DELETE FROM items WHERE source != 's_status'").run();
+    const at = new Date(NOW.getTime() - 3600 * 1000).toISOString();
+    S.prepare(`INSERT INTO sources (id, scope, kind, name, url, created_at, updated_at)
+      VALUES ('s_status2', 'org:acme', 'statuspage', 'status', 'https://status.example/', ?, ?)`).run(at, at);
+    S.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
+      SELECT 's_status2', ref, grp, at, kind, title, seen_at FROM items WHERE source = 's_status'`).run();
+    assert.equal((await alertGroups(e, NOW)).groups.length, 0, 'one incident, two copies');
+    assert.equal(independentScopes([{ scope: 'a', event: 'x|1' }, { scope: 'b', event: 'x|1' }]), 1);
+    assert.equal(independentScopes([{ scope: 'a', event: 'x|1' }, { scope: 'b', event: 'x|2' }]), 2);
+    assert.equal(independentScopes([{ scope: 'a', event: 'x|1' }, { scope: 'b' }]), 2);
   });
 
   it('takes in a customer\'s incident that starts after it and reads like it, asked about alone', async () => {

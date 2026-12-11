@@ -2951,7 +2951,9 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
 - **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
   burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
   before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
-  (`alertGroups`), asked with `ALERT_QUESTION` ("one problem that set all of them off, rather than
+  (`alertGroups`; `independentScopes`: a feed's event, its feed's host and group, counts once,
+  so one vendor incident that two scopes follow, or one Adobe event on two products' pages of
+  status.adobe.com, is no group by itself), asked with `ALERT_QUESTION` ("one problem that set all of them off, rather than
   alerts that only fired at the same time"). Its threads are its channels' alert threads and
   `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
   episode (`episodeText`), never by its messages: an alert thread holds every firing of its
