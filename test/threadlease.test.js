@@ -40,6 +40,11 @@ const req = (url, init) => new Request(url, {
  */
 function fixture(t, { hold } = {}) {
   let now = 1000;
+  // The thread's open browser request (src/browserrequests.js), as `request` reads it.
+  let asked = {
+    id: 'r1', status: 'pending', allow: site, scope_kind: 'origin', ttl_seconds: 600,
+  };
+  const events = [];
   let policy = { version: 'initial', assignment: 'assigned', expires: Infinity };
   let opts;
   let trusted;
@@ -52,6 +57,9 @@ function fixture(t, { hold } = {}) {
     clock: () => now,
     image: () => 'slicc',
     ...(hold ? { hold } : {}),
+    request: async () => asked,
+    events: Object.fromEntries(['linked', 'refused', 'approved', 'ended'].map((e) => [e,
+      (...args) => { events.push([e, ...args]); }])),
     policy: async (op) => (op === operator ? policy : null),
     create: (options) => {
       opts = options;
@@ -96,6 +104,21 @@ function fixture(t, { hold } = {}) {
     setPolicy(p) {
       policy = p;
     },
+    setAsked(r) {
+      asked = r;
+    },
+    events,
+    /** `slicc lease start`, as the requester runs it: the request-stage check, then pending. */
+    async start(jkt = 'holder', scope = { kind: 'origin', url: site }, ttl = 600) {
+      if (!await opts.check(stamp, { op: 'start', stage: 'request', signal: AbortSignal.timeout(3000) })) {
+        return false;
+      }
+      job = {
+        phase: 'pending', jkt, scope, ttlSeconds: ttl, expires: undefined,
+      };
+      opts.onJob(job);
+      return true;
+    },
     disconnect() {
       closed = true;
     },
@@ -135,7 +158,7 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     a.trust();
     assert.equal(await a.result(), false);
     assert.equal((await a.control('status')).phase, 'waiting');
-    a.job('pending');
+    assert.equal(await a.start(), true);
     assert.equal(await a.result(), false);
     assert.equal((await a.lease.control(operator, { action: 'status' })).session, a.session);
     assert.deepEqual(await a.lease.control(2, { action: 'status' }), { phase: 'none' });
@@ -169,6 +192,7 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     const { session } = await a.enroll();
     await a.control('link', { fingerprint: pin });
     a.trust();
+    assert.equal(await a.start('first'), true);
     a.job('active', 'first', 5000);
     assert.equal(await a.result(), true);
     a.tick(4000);
@@ -176,7 +200,10 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     a.job('ended');
     a.tick(600000);
     assert.equal((await a.control('status')).phase, 'waiting');
-    a.job('pending', 'second');
+    a.setAsked({
+      id: 'r2', status: 'pending', allow: site, scope_kind: 'origin', ttl_seconds: 600,
+    });
+    assert.equal(await a.start('second'), true);
     assert.equal(await a.result(), false);
     a.job('active', 'second');
     assert.equal(await a.result(), true);
@@ -191,6 +218,7 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     await a.enroll();
     await a.control('link', { fingerprint: pin });
     a.trust();
+    await a.start('first');
     a.job('active', 'first');
     const { policy } = a.lease;
     const delay = Promise.withResolvers();
@@ -262,7 +290,7 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     a.trust();
     assert.equal((await a.control('status')).phase, 'waiting');
     a.tick(59 * 60000);
-    a.job('pending');
+    await a.start();
     a.job('active', 'holder', Infinity);
     a.tick(90 * 60000);
     assert.equal((await a.control('status')).phase, 'active');
@@ -272,6 +300,53 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     a.tick(60001);
     assert.equal((await a.control('status')).status, 404);
     assert.equal(a.session, undefined);
+  });
+
+  it('starts a lease only for an open request, and only one that fits it', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    assert.equal((await a.control('status')).phase, 'waiting');
+    assert.deepEqual(a.events.map(([e]) => e), ['linked']);
+    assert.equal((await a.control('status')).phase, 'waiting');
+    assert.equal(a.events.length, 1); // told once per enrollment, however often it is checked
+    a.setAsked(null);
+    assert.equal(await a.start(), false);
+    a.setAsked({
+      id: 'r1', status: 'reading', allow: site, scope_kind: 'origin', ttl_seconds: 600,
+    });
+    assert.equal(await a.start(), false); // one lease per request
+    a.setAsked({
+      id: 'r1', status: 'pending', allow: site, scope_kind: 'origin', ttl_seconds: 600,
+    });
+    // Wider than asked: another origin, or longer. The requester ends a job onJob throws for.
+    await assert.rejects(a.start('wide', { kind: 'origin', url: 'https://other.example' }), /fit/);
+    await assert.rejects(a.start('long', { kind: 'origin', url: site }, 601), /fit/);
+    assert.deepEqual(a.events.slice(1).map(([e, r]) => [e, r.id]), [['refused', 'r1'], ['refused', 'r1']]);
+    // Narrower is fine: one exact page of the origin, for less time.
+    assert.equal(await a.start('page', { kind: 'exact', url: `${site}/orders/1` }, 300), true);
+    a.job('active', 'page');
+    assert.equal(await a.result(), true);
+    a.job('ended', 'page');
+    assert.deepEqual(a.events.slice(3).map(([e, r]) => [e, r]), [['approved', 'r1'], ['ended', 'r1']]);
+  });
+
+  it('returns no page text once the request was denied in the inbox', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    await a.control('status');
+    await a.start();
+    a.job('active');
+    assert.equal(await a.result(), true);
+    a.setAsked(null); // denied (or done): no longer open
+    assert.equal(await a.result(), false);
+    a.setAsked({
+      id: 'r2', status: 'pending', allow: site, scope_kind: 'origin', ttl_seconds: 600,
+    });
+    assert.equal(await a.result(), false); // another request is not this job's
   });
 
   it('enforces the setup deadline before trust, even without a timer callback', async (t) => {
@@ -291,7 +366,10 @@ function setup() {
     VALUES ('a','root','tenant','acme','support','portal','one','fixture','now');
     INSERT INTO agent_tool_options VALUES ('computer','support','image','slicc','Ada','now');
     INSERT INTO agent_tool_switches VALUES ('local_browser','team','support',1,'Ada','now'),
-      ('computer','team','support',1,'Ada','now');`);
+      ('computer','team','support',1,'Ada','now');
+    INSERT INTO browser_requests (id, thread, allow, scope_kind, ttl_seconds, reason, status,
+      created_at, deadline) VALUES ('r1','a','https://acme.example','origin',600,'fixture',
+      'pending','2000-01-01T00:00:00Z','9999-01-01T00:00:00Z');`);
   return {
     DB,
     AGENT_CHANNELS: 'one',
@@ -316,7 +394,11 @@ describe('browser session policy and ingress', () => {
     assert.equal(await leasePolicy(env, 'kb:support:'), null);
     assert.equal(await leasePolicy(env, 'missing'), null);
     const me = { id: 1, staff: true };
-    const call = (who, may) => staffLease(env, who, { thread: 'a', action: 'enroll' }, () => may);
+    const call = (who, may, request = 'r1') => staffLease(env, who, {
+      thread: 'a', action: 'enroll', request,
+    }, () => may);
+    // Only for the thread's open browser request: the agent asks first.
+    assert.equal((await call(me, true, 'other')).status, 409);
     assert.equal((await call({ ...me, readonly: true }, true)).status, 403);
     assert.equal((await call({ ...me, staff: false }, true)).status, 403);
     assert.equal((await call(me, false)).status, 404);

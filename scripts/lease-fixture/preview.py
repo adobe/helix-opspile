@@ -41,7 +41,9 @@ with tempfile.TemporaryDirectory() as profile:
     session = None
     try:
         rows = ready(origin + "/api/inbox?team=platform")["threads"]
-        thread = next(r["thread"] for r in rows if r["channel_id"] == "C0ACMEAEM")
+        # The thread whose agent asked to read a page in a browser (scripts/dev-ui-fixtures.mjs).
+        thread = next(r["thread"] for r in rows if r["channel_id"] == "C0ACMEAEM"
+                      and call(origin + "/api/thread?thread=" + quote(r["thread"]))["browser_requests"])
         ready(driver + "/status")
         caps = {"browserName": "chrome", "goog:chromeOptions": {"args": [
             "--headless", "--no-first-run", "--disable-background-networking",
@@ -58,18 +60,11 @@ with tempfile.TemporaryDirectory() as profile:
             found = call(session + "/element", {"using": "css selector", "value": selector})["value"]
             return session + "/element/" + next(iter(found.values()))
 
-        call(element("[data-lease-thread]") + "/click", {})
-        call(element('dialog [data-act="enroll"]') + "/click", {})
-        element('dialog [data-act="link"]')
-        # The controls can be ready while the entering dialog is still transparent.
-        call(session + "/execute/async", {"args": [], "script": """
-            const done = arguments[0];
-            requestAnimationFrame(async () => {
-              const dialog = document.querySelector('dialog[aria-labelledby="lease-title"]');
-              await Promise.allSettled(dialog.getAnimations().map(a => a.finished));
-              requestAnimationFrame(() => done(true));
-            });"""})
-        image = call(element('dialog[aria-labelledby="lease-title"]') + "/screenshot")["value"]
+        # The sidebar, then the open request's card: Connect my browser, to the first step.
+        call(element("[data-side-enter]") + "/click", {})
+        call(element('[data-browser-act="enroll"]') + "/click", {})
+        element('[data-browser-act="link"]')
+        image = call(element('.bq[data-browser-request]') + "/screenshot")["value"]
         Path(sys.argv[1]).write_bytes(base64.b64decode(image))
     finally:
         if session:

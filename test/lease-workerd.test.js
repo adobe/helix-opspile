@@ -103,7 +103,10 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   };
   const session = (thread, action, data) => post(`/fixture/session?thread=${thread}`, { action, ...data });
   const run = (thread, command) => post(`/?thread=${thread}`, { image: 'slicc', command });
+  // The agent's browser request, as request_browser stores it: every lease needs an open one.
+  const ask = async (thread) => (await session(thread, 'ask', { allow: scope, for: '10m' })).request;
   const start = async (thread, duration = '10m') => {
+    await ask(thread);
     const out = await run(thread, `slicc lease start --allow ${scope} --for ${duration}`);
     assert.equal(out.exitCode, 0, out.stderr);
     return /^Lease: ([a-f0-9-]+)$/m.exec(out.stdout)[1];
@@ -137,7 +140,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
     assert.fail(`expected ${wanted}, last phase ${last}`);
   };
   const link = async (thread, mode = 'once') => {
-    const view = await session(thread, 'enroll');
+    const view = await session(thread, 'enroll', { request: await ask(thread) });
     assert.equal(view.phase, 'enrolled');
     const native = broker(t, view, mode, dir);
     const fingerprint = await native.see('pin');
@@ -195,7 +198,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   assert.ok((await session('b', 'evict')).interrupted);
   await phase('b', 'none');
   refused(await act('b', evicted, 'snapshot'));
-  const restored = await session('b', 'enroll');
+  const restored = await session('b', 'enroll', { request: await ask('b') });
   assert.equal(restored.fingerprint, b.view.fingerprint); // just identity survived
   assert.notEqual(restored.session, b.view.session);
   assert.equal(restored.pinned, false);
@@ -203,7 +206,8 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   assert.equal((await act('a', h, `goto ${scope}/page`)).exitCode, 0);
   assert.equal((await act('a', h, 'snapshot')).stdout.trim(), 'Synthetic document');
   assert.equal((await act('a', h, 'snapshot')).stdout.trim(), 'Synthetic document');
-  refused(await run('a', `slicc lease start --allow ${scope} --for 20m`), /E_BUSY/);
+  // Busy, and its request is approved already: one lease per request.
+  refused(await run('a', `slicc lease start --allow ${scope} --for 20m`));
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
   a.send('inspect');
   assert.deepEqual(await a.see('registry'), [grant]);
