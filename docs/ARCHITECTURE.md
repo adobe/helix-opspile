@@ -4993,6 +4993,8 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    native deadline runs from approval, not the last read. Denial, expiry, stop or revoke ends
    that job. The terminal stays linked; even an identical second request needs fresh approval.
 5. End enrollment in the dialog or disconnect the terminal to withdraw the connection and job.
+   A linked terminal with no request for an hour is disconnected, as native slicc does itself;
+   so is every terminal when the Worker is deployed.
    A new enrollment after disconnect or eviction can authenticate the same thread identity,
    but cannot restore a grant. The signing identity alone lives in private DO KV, not the
    Workspace. Reassignment rotates it on the next enrollment. No native shell, filesystem,

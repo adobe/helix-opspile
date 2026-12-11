@@ -38,7 +38,7 @@ const req = (url, init) => new Request(url, {
 /** Test the host boundary at the waiting requester's public API; signing and native approval
  * are exercised in the workerd fixture, not reimplemented here.
  */
-function fixture(t) {
+function fixture(t, { hold } = {}) {
   let now = 1000;
   let policy = { version: 'initial', assignment: 'assigned', expires: Infinity };
   let opts;
@@ -51,6 +51,7 @@ function fixture(t) {
     id,
     clock: () => now,
     image: () => 'slicc',
+    ...(hold ? { hold } : {}),
     policy: async (op) => (op === operator ? policy : null),
     create: (options) => {
       opts = options;
@@ -213,6 +214,63 @@ describe('a waiting native terminal serves independent read-only leases', () => 
     assert.equal(a.session, fresh.session);
     a.setPolicy(null);
     assert.equal(await a.result(), false);
+    assert.equal(a.session, undefined);
+  });
+
+  it('holds the object in memory from enrollment until it is retired, never longer', async (t) => {
+    const holds = new Set();
+    let n = 0;
+    const later = [];
+    const hold = async () => {
+      n += 1;
+      const h = n;
+      if (h === 2) {
+        await new Promise((r) => {
+          later.push(r);
+        });
+      }
+      holds.add(h);
+      return () => holds.delete(h);
+    };
+    const a = fixture(t, { hold });
+    await a.enroll();
+    await new Promise(setImmediate);
+    assert.deepEqual([...holds], [1]);
+    await a.control('end');
+    assert.deepEqual([...holds], []);
+    // Retired before its hold arrives (the SDK's first heartbeat is a storage write).
+    await a.enroll();
+    a.lease.retire();
+    later.forEach((r) => r());
+    await new Promise(setImmediate);
+    assert.deepEqual([...holds], []);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    assert.equal((await a.control('status')).phase, 'waiting');
+    await new Promise(setImmediate);
+    assert.deepEqual([...holds], [3]);
+    a.disconnect();
+    assert.equal((await a.control('status')).status, 404);
+    assert.deepEqual([...holds], []);
+  });
+
+  it('ends a linked listener after an hour without a job, never during one', async (t) => {
+    const a = fixture(t);
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    assert.equal((await a.control('status')).phase, 'waiting');
+    a.tick(59 * 60000);
+    a.job('pending');
+    a.job('active', 'holder', Infinity);
+    a.tick(90 * 60000);
+    assert.equal((await a.control('status')).phase, 'active');
+    a.job('ended');
+    a.tick(59 * 60000);
+    assert.equal((await a.control('status')).phase, 'waiting');
+    a.tick(60001);
+    assert.equal((await a.control('status')).status, 404);
     assert.equal(a.session, undefined);
   });
 

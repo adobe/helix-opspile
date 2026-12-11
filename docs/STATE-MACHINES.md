@@ -1017,6 +1017,15 @@ kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](mode
 checks a late result across job or enrollment replacement. Authentication and native read-only
 scope are slicc's, not implemented a second time in the inbox.
 
+The enrollment is memory only, and its quiet WebSocket is no activity to the runtime, which
+evicts an object without requests or events after 70-140 s. So each enrollment holds the
+object (`keep`, `touch`, the Agents SDK's `keepAlive` heartbeat) from enroll until `retire` releases
+it; a hold that arrives after its enrollment was retired is released at once. A linked
+listener that has had no job for an hour (`IDLE_MS`, native slicc's own idle limit) is retired,
+so the hold is bounded. A deploy or runtime restart still drops the enrollment: enroll again.
+[ThreadLeaseHold.tla](models/ThreadLeaseHold.tla) checks that no quiet eviction drops a live
+enrollment and that no hold outlives its enrollment.
+
 **Computer's browser session.** none → made → ended (`browser-session` in the agent's storage,
 `browserHost` in `src/agent/browser.js`). The first CDP connection of a computer's program makes
 a Chromium session on Browser Run and keeps its id; every later one connects to it, after an

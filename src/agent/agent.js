@@ -197,6 +197,8 @@ export class ThreadAgent extends Agent {
       policy: (operator) => this.leasePolicy(operator),
       image: () => this.image,
       create: (...args) => this.createLeaseRequester(...args),
+      // The SDK's heartbeat alarm: an enrollment is memory only, and a quiet object is evicted.
+      hold: () => this.keepAlive(),
     });
     // The commands a person started here that are still running (src/agent/bashrequest.js).
     this.bashRuns = new Map();
