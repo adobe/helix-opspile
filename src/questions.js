@@ -43,6 +43,75 @@ export const MAX_OPEN = 2;
 export const DEADLINE_MS = 3 * 24 * 60 * 60 * 1000;
 const LIMIT = 100;
 
+/**
+ * How likely a person is to leave an agent's question to them without an answer (`missOdds`), for
+ * the bar the agent's next question to them must clear (src/agent/question.js `barOf`): the share
+ * of their agent questions that ended without one, each weighing half as much every
+ * HALF_LIFE_DAYS since it was asked, and smoothed toward everyone's share with PRIOR questions'
+ * worth of it, so that one or two of theirs do not decide it and a new person has everyone's.
+ * Everyone's starts from BASE_MISS, with PRIOR questions' worth too, before there are any. A
+ * question that still waits does not count; one asked more than six half-lives ago weighs too
+ * little to read. Measured on production in docs/ARCHITECTURE.md, "Questions".
+ */
+export const HALF_LIFE_DAYS = 30;
+export const PRIOR = 4;
+export const BASE_MISS = 0.75;
+
+/**
+ * SQL: how much of a miss an agent's question that no longer waits at `?2` was. Answered, none;
+ * passed on, half (it declines the question, but names whom to ask: the agent learns where the
+ * answer is, and the person did answer the inbox); "don't know", expired (by `status`, or open
+ * past its deadline) and any other ending, a whole one. Decided after `?2` is still waiting then,
+ * for a measurement as of an earlier time (scripts/question-bar-measure.mjs).
+ */
+const MISS = `CASE WHEN decided_at IS NULL OR decided_at > ?2 THEN 1
+    WHEN status = 'answered' THEN 0 WHEN status = 'passed' THEN 0.5 ELSE 1 END`;
+
+/** SQL: whose odds are asked for, by `?1`: lowercase addresses, or people's ids. */
+const WHO = {
+  emails: 'SELECT value AS key, LOWER(value) AS email FROM json_each(?1)',
+  people: `SELECT p.id AS key, LOWER(p.email) AS email FROM people p
+    WHERE p.id IN (SELECT value FROM json_each(?1)) AND p.email IS NOT NULL`,
+};
+
+/**
+ * How likely each of `emails` (or of `people`, by id) is to leave an agent's question without an
+ * answer at `now`: a map of each to `{ odds, asked }`, `asked` the questions of theirs that
+ * counted. One read of the agent questions of the last six half-lives, which the partial index of
+ * migration 0149 covers; everyone's share comes with it. `halfLife` and `prior` are for measuring
+ * others (scripts/question-bar-measure.mjs).
+ */
+export async function missOdds(env, { emails = null, people = null }, now = new Date(), {
+  halfLife = HALF_LIFE_DAYS, prior = PRIOR,
+} = {}) {
+  const list = (people || emails || []).filter((x) => x !== null && x !== undefined && x !== '');
+  if (!list.length) {
+    return new Map();
+  }
+  const at = now.toISOString();
+  const { results } = await env.DB.prepare(`WITH q AS (SELECT email,
+        exp(-0.6931471805599453 * (julianday(?2) - julianday(asked_at)) / ?3) AS w, ${MISS} AS miss
+      FROM questions WHERE asked_by IS NULL AND asked_at >= ?4 AND asked_at < ?2
+        AND (decided_at <= ?2 OR deadline <= ?2)),
+    everyone AS (SELECT TOTAL(w) AS w, TOTAL(w * miss) AS miss FROM q),
+    who AS (${people ? WHO.people : WHO.emails})
+    SELECT who.key, everyone.w AS allW, everyone.miss AS allMiss, TOTAL(q.w) AS ownW,
+      TOTAL(q.w * q.miss) AS ownMiss, COUNT(q.email) AS asked
+    FROM who CROSS JOIN everyone LEFT JOIN q ON q.email = who.email GROUP BY who.key`)
+    .bind(
+      JSON.stringify(people ? list : list.map((e) => String(e).toLowerCase())),
+      at,
+      halfLife,
+      new Date(now.getTime() - 6 * halfLife * 24 * 60 * 60 * 1000).toISOString(),
+    ).all();
+  const out = new Map();
+  for (const r of results || []) {
+    const everyone = (r.allMiss + prior * BASE_MISS) / (r.allW + prior);
+    out.set(r.key, { odds: (r.ownMiss + prior * everyone) / (r.ownW + prior), asked: r.asked });
+  }
+  return out;
+}
+
 const clean = (v, n) => String(v ?? '').trim().slice(0, n);
 const parse = (s, fallback) => {
   try {
@@ -148,6 +217,32 @@ export async function openQuestions(env, email, now = new Date()) {
   return { open: (r && r.n) || 0, team: (r && r.team) || null };
 }
 
+/** What createQuestion and `mayAsk` answer when a question waits for the person already. */
+const waitsAlready = (row, email, now) => ({
+  error: `question ${row.id} waits for ${row.name || email} already`, question: shape(row, now),
+});
+const FULL = { error: `${MAX_OPEN} of your questions wait for an answer already` };
+
+/**
+ * Whether thread `thread`'s agent may ask `email` now, as createQuestion would answer, reading
+ * only: null, or `{ error, question? }`. For a check that costs more to run first (the bar,
+ * src/agent/question.js); createQuestion checks again as it writes.
+ */
+export async function mayAsk(env, thread, email, now = new Date()) {
+  const at = now.toISOString();
+  const mail = String(email).toLowerCase();
+  const [waiting, open] = await Promise.all([
+    env.DB.prepare(`${SELECT} WHERE q.thread = ? AND q.email = ? AND q.status = 'open'
+      AND q.deadline > ?`).bind(thread, mail, at).first(),
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM questions WHERE thread = ? AND status = 'open'
+      AND deadline > ?`).bind(thread, at).first(),
+  ]);
+  if (waiting) {
+    return waitsAlready(waiting, mail, now);
+  }
+  return open && open.n >= MAX_OPEN ? { ...FULL } : null;
+}
+
 /**
  * Stores a question of thread `thread`'s agent for `person` (`{ email, name }`): `{ question }`,
  * or `{ error, question? }` (the one waiting for them already). An open one of theirs that expired
@@ -163,12 +258,12 @@ export async function createQuestion(env, id, {
   const waiting = await env.DB.prepare(`${SELECT} WHERE q.thread = ? AND q.email = ?
     AND q.status = 'open'`).bind(thread, email).first();
   if (waiting) {
-    return { error: `question ${waiting.id} waits for ${waiting.name || email} already`, question: shape(waiting, now) };
+    return waitsAlready(waiting, email, now);
   }
   const open = await env.DB.prepare(`SELECT COUNT(*) AS n FROM questions WHERE thread = ?
     AND status = 'open' AND deadline > ?`).bind(thread, at).first();
   if (open && open.n >= MAX_OPEN) {
-    return { error: `${MAX_OPEN} of your questions wait for an answer already` };
+    return { ...FULL };
   }
   await env.DB.prepare(`INSERT INTO questions (id, thread, team, title, email, name, purpose, why,
       items, sidebar, asked_at, deadline, asked_by, asked_by_name)

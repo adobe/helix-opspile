@@ -1065,7 +1065,51 @@ to file: a knowledge-base page may stay unfinished. The tool refuses a question 
 (`ASKS_FOR`); an admin's (**Ask a colleague**, below) is for one. Only staff on one of the teams
 whose inbox has the thread are asked (they can open it), never the person the agent is answering in
 the sidebar, one open question per person and thread and two per thread at a time; one waits three
-days. Unlike the requests above, it is theirs,
+days.
+
+The more likely a colleague is to leave a question unanswered, the more it must need them
+(`barOf` in `src/agent/question.js`). Their odds (`missOdds` in `src/questions.js`) are the share
+of their agent questions that ended without an answer: expired, **I don't know**, and **Ask someone
+else** as half of one (it declines the question, but names whom to ask, so the agent learns where
+the answer is). Each weighs half as much every 30 days (`HALF_LIFE_DAYS`), and the share is
+smoothed toward everyone's with four questions' worth of it (`PRIOR`), so that one or two of theirs
+do not decide it and a new person has everyone's (0.75, `BASE_MISS`, before there are any). One
+that still waits does not count. It is one read at ask time, of the agent questions of the last six
+half-lives, everyone's and theirs at once, which migration 0149's partial index covers; nothing is
+kept. Up to odds of 0.7 (`FLOOR_MISS`) there is no bar, and the rules above alone decide; above,
+the bar rises in a line to 0.9 (`BAR_MAX`) at odds of 1, and Clef is asked one question
+(`needQuestion`) on the thread as the agent may read it (`stateOf`, without what is withheld from
+it) and the question as its person would read it: whether it asks what only they can tell, which
+the reply or the runbook waits on, and not a status, whether they did what they said they would,
+nor what the thread, a knowledge base or a tool could give. Its p is the need. Below the bar, or
+without an answer from Clef (it failed, timed out, or there is no `AI`), the question is refused
+before anything is written and nobody is told; the agent is told to leave it out, or to ask someone
+`list_experts` gives it who is more likely to answer, and never how likely anyone is to. Clef is
+not asked about a question that would be refused anyway (one waits for them already, or two for
+the thread: `mayAsk`). Its
+`list_experts`, and only its, says of a colleague whose bar is 0.3 or more (`HINT_BAR`), from two
+questions of their own, that they answer few of the agents' questions, for it alone: the prompt
+tells it never to repeat that, and the expert finder's list on the page (`shape` in
+`src/experts.js`) never says it. No person sees anyone's odds, their own included.
+
+Measured on production, read-only, by `scripts/question-bar-measure.mjs` (counts only): 32 agent
+questions in their first 16 days, to 22 people, of which 5 were answered, 16 expired and 11
+still waited, none passed on or not known. No one had more than three that ended (seven none, nine
+one that expired, two one answered, four two or three). One number for everyone foretold the 21
+that ended better than any odds of a person's own (log loss 0.55, against 0.56 to 0.63 for
+half-lives of 7 to 90 days and priors of 1 to 16), so people cannot be told apart yet: with a prior
+of four, two questions of their own make a third of their odds, and the half-life, which barely
+mattered, lets a holiday's expiries fade within two months. The odds at asking ranged from 0.62 to
+0.83 (median 0.76), so 22 of the 24 questions for a reply or a runbook would have had a bar. Clef
+gave 0.76 to 0.97 to the ten of those that asked what only the person did, decided or knew (every
+runbook among them), and 0.07 to 0.35 to six of the seven that asked for a status or a reminder (the
+seventh 0.80); asked only whether the reply or runbook waits on an answer nothing else could give,
+it ranked them little better than chance. The bar would have refused 7 of the 24 (29%), and 3 of
+the 6 (50%) asked of the quarter least likely to answer: none of the ten, four of the seven, three
+of the seven that asked some of each, and one that was answered. With the eight for a fact alone,
+which `ASKS_FOR` refuses, 15 of last month's 32.
+
+Unlike the requests above, it is theirs,
 not the admin team's: a thread of their inbox ("Requests as threads", kind `question`, **Questions
 for you**), in their personal view and in the inbox of the first of the thread's teams they are on,
 with the red badge until they answer, counted on **Inbox** in the header with everything else
@@ -4342,11 +4386,11 @@ verdict.
 | `search_threads` | a knowledge-base agent's, in the conversations of its knowledge base's sidebar only (see "The knowledge base's sidebar"): every thread of the inbox about a query, best first, as the inbox's search finds them, each with its key, title, channel, customer, team, link, why it matched and the message that matched best; `customer` keeps one customer's. There, `read_file`, `list_topics` and `list_experts` take a thread of the inbox instead of the agent's own |
 | `find_channels` | with `org_threads`: the customer's other channels, all of them, those a query names first; with `any_thread`: the inbox's channels, on every platform, that a customer's name, a channel's or Teams team's name, a domain's name, or a site or repository (`owner/name`, or an Edge Delivery host) names, best first, the agent's own left out: id, platform and name, customer, ops teams, conversations and latest activity, why it matched, and the channel's link on its platform |
 | `list_any_channel_threads` | with `read_any_thread`: as `list_channel_threads`, for another channel (with `org_threads` the customer's, and of it the customer's threads only), by its id from `find_channels`, a link to it, or a thread key or message link in it |
-| `list_experts`, `list_topics`, `suggest_expert` | colleagues not in the thread yet who could help, with the similar threads they worked on and the topics those are in (`about`: what the thread is about, in the agent's words), the topic map's topics and who works each, and a suggestion to the team to pull one in (see "Expert finder"). It tells nobody: a person decides |
+| `list_experts`, `list_topics`, `suggest_expert` | colleagues not in the thread yet who could help, with the similar threads they worked on and the topics those are in (`about`: what the thread is about, in the agent's words), the topic map's topics and who works each, and a suggestion to the team to pull one in (see "Expert finder"); `list_experts` also says, to the agent alone, of a colleague who answers few of the agents' questions (see "Questions"). It tells nobody: a person decides |
 | `channel_assignment`, `list_teams`, `request_channel_reassignment`, `request_team_membership` | where the channel is filed and why (every rule that matches it, in the order they are tried, the shares, Clef's pick and the open requests), the ops teams with their rules and members, and, only while it answers a sidebar message, a channel request for its author: move the channel to another team, or add it to that team's inbox (see "Channel requests"), which the admin team decides; or a membership request: add its author, or someone they name, to an ops team (see "Membership requests"), which an admin or that team's managers decide |
 | `request_partner_link` | asks the admin team, with evidence (threads and messages it may read, each with why), that a partner works for a customer (`link`, since when), no longer does (`end`, until when), or that it look at a pair that seems wrong or uncertain (`review`), from what its thread says or the person in its sidebar tells it, on its own or for them; or records that a quiet pair still works together (`active`: Clef's request to end it withdrawn, the pair not quiet until it is again; no decision). A request of the pair that waits takes the evidence instead of a second one, and the answer says so; the customer and the partner default to the thread's org, by its type (see "Partners"). The knowledge base's agent has it too, for the person in its conversation, whose evidence is any thread it reads there or what the person told it (their words) |
 | `request_account_link` | proposes to the admin team that an account of its thread that is staff by itself and that nobody linked (a Discord account with a staff role, the Teams tenant's admin accounts) is a colleague's, by their mail address, from what its thread or the person in its sidebar says, or a colleague's knowledge-base Contact whose `aliases` name it; on its own or for them. It links nothing: the admin team confirms or declines it in the account's thread (see "Adobe's accounts that say nothing of whose they are") |
-| `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a runbook, a reply or a fact; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
+| `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a reply or a runbook, never a fact alone; the more likely the colleague is to leave it unanswered, the more Clef must find it needs them, or it is refused and nobody is asked; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
 | `request_tool` | only while it answers a sidebar message: the tools and MCP servers it does not have that it could ask for (its channel's, those of the other teams on its thread, the global ones), with whose each is and who grants it, and a request for one, also by id or name for one the list does not name; anyone on the team grants it to the thread for a day or denies it, in the sidebar, but another team's server only its managers or the admin team, in their inbox too; what it cannot have is said with who could turn it on, and where (see "Tool requests") |
 | `sidebar_followup` | tells the person who asked something in the sidebar (`message`, its `sb_…` id) what has happened since, from a later turn on the thread's messages (`addSidebarFollowup` in `src/sidebar.js`): a new answer of the agent's to them, under their question; refused while it answers a sidebar message, for a message it did not answer yet, over a week old, or followed up three times |
 | `find_member` | whether someone is in the agent's channel (on Teams, its Teams team), by name or mail address (`src/mention-match.js`), from the platform's list of members in `channel_members`, listed again when over an hour old; two accounts of one mail address are one match. With no complete list to go by (a failed listing, a Teams shared channel, over 2000 members) it says it cannot tell |
