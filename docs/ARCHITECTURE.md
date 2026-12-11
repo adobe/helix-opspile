@@ -3748,6 +3748,9 @@ A card has two levels, each with its own token, so the brief card's token never 
   people, whether Adobe or the customer wrote last, when. No title, channel, name, picture of anyone
   or technology (`briefOf`).
 
+The customer's icon is the inbox's: its `orgs.icon`, else the favicon of its usual mail domain, its
+confirmed partners' left out (`orgMailDomains`), as most customers have no `orgs.icon`.
+
 The pictures are fetched by the Worker (`cardImages`: the customer's icon as `GET /api/favicon` has
 it, the faces' from their addresses, raster images of at most 256 KB, never an SVG) and put in the
 page as `data:` addresses, so Browser Run's page asks nobody for anything and a picture that is gone

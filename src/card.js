@@ -36,6 +36,7 @@ import { browserAccount, browserConfigured } from './agent/browser.js';
 import { techNames } from './extract.js';
 import { DOMAIN, faviconProxy, sniff } from './favicons.js';
 import { TECH_MIN } from './label.js';
+import { orgMailDomains } from './orgpartners.js';
 import { spectrumTokens } from './pagecore.js';
 import { sha256 } from './raw.js';
 import {
@@ -163,6 +164,20 @@ const iconOf = (icon) => {
   return DOMAIN.test(v) || /^https:\/\//.test(v) ? v : null;
 };
 
+/**
+ * The icon of org `slug` (its `orgs` row `row`) as the inbox shows it: its `orgs.icon`, else the
+ * favicon of its usual mail domain, its confirmed partners' left out (src/orgpartners.js
+ * `orgMailDomains`), else null. Most customers have no `orgs.icon`.
+ */
+async function orgIconOf(env, slug, row) {
+  const own = iconOf(row && row.icon);
+  if (own || !slug) {
+    return own;
+  }
+  const domains = await orgMailDomains(env, slug);
+  return iconOf((domains.get(slug) || [])[0]);
+}
+
 /** A name's initials, for a face without a picture: `Pat Example` is `PE`. */
 export function initialsOf(name) {
   const words = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/)
@@ -276,7 +291,7 @@ export async function cardFacts(env, key) {
     lastAuthor: (latestPost && latestPost.author) || null,
     // A bot nobody marked as Adobe's is no customer: the card says a bot.
     lastBot: Boolean(latestPost && latestPost.author_kind === 'bot' && !Number(latestPost.staff)),
-    icon: iconOf(org && org.icon),
+    icon: await orgIconOf(env, first.org, org),
     faces: (faces || []).map((p) => ({
       avatar: /^https:\/\//.test(p.avatar || '') ? p.avatar : null,
       initials: initialsOf(p.name),
