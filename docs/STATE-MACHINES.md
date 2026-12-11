@@ -1029,12 +1029,14 @@ only, never approval. The enrollment and each fresh job have separate lifetimes.
 
 `ThreadLease` (src/agent/threadlease.js) compares the generation across setup and policy reads;
 request/result gates also check the live enrollment and a result's particular active holder and
-fixed native deadline. Primary reads recheck the operator's right to work the anchor thread,
+native deadline, which only the operator moves (a result whose deadline changed while its release
+is checked is withheld). Primary reads recheck the operator's right to work the anchor thread,
 current image, agent, switches and assignment. An idle listener also rechecks once a minute.
 Migration 0128 versions assignments lazily; switching away and back is still a change. The
 kernel hook of an old image cannot reach its replacement. [ThreadLease.tla](models/ThreadLease.tla)
-checks a late result across job or enrollment replacement. Authentication and native read-only
-scope are slicc's, not implemented a second time in the inbox.
+checks a late result across job or enrollment replacement. Authentication and native scopes (read,
+and the `interact`, `eval` and `storage` the operator grants) are slicc's, not implemented a
+second time in the inbox.
 
 The enrollment is memory only, and its quiet WebSocket is no activity to the runtime, which
 evicts an object without requests or events after 70-140 s. So each enrollment holds the

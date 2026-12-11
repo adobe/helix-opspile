@@ -4983,27 +4983,33 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    (src/browserrequests.js, migration 0157). The request shows as a card under its answer, open
    for 30 minutes, one per thread. Nobody starts a session without one, and the agent starts no
    lease without one: a lease wider than the request is refused before the terminal can fetch it,
-   and one lease ends its request. A narrower one (an exact page, less time) is fine.
+   and one lease ends its request. A narrower one (an exact page, less time) is fine. A request is
+   read-only, as its card says: a lease with another site (a second `--allow`) or a scope beyond
+   reading (`--can interact`, `eval` or `storage`, which slicc 1.89.0 offers) is wider, and the
+   host admits no `slicc lease expand` and no op beyond reading (`browserscope.js`, `READS`).
 2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
    card, or **Deny**. Only who connected sees the listen command and the fingerprints; the
    others see whose browser it is. The card's numbered steps: run the command with native
-   [slicc](https://get.sliccy.ai) 1.88.3 (the pinned WASI guest's release) in an interactive
-   terminal (TTY); without one, add `--headless`: the listener then prints
+   [slicc](https://get.sliccy.ai) 1.89.0 (the pinned WASI guest's release) in an interactive
+   terminal (TTY), where a full-screen console walks through linking, trust and each request
+   (`--plain` keeps line prompts); without one, add `--headless`: the listener then prints
    `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
    terminal of the same OS account; stdin is never read for a decision. Paste the terminal's
    **broker fingerprint** into the card and choose **Link** *before* confirming CONNECT in the
-   terminal. Then compare its verified **requester fingerprint** with the card. Reject, trust
-   once, or remember it for this origin and immutable thread ID. A changed fingerprint stops
-   the connection. Investigate it; to forget an old pin deliberately, stop the terminal and use
-   `slicc lease trust forget <origin> <thread-id>`.
+   terminal (`c` in the console). Then compare its verified **requester fingerprint** with the
+   card. Reject, trust once, or remember it for this origin and immutable thread ID (`d`, `o`,
+   `r`). A changed fingerprint stops the connection. Investigate it; to forget an old pin
+   deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
 3. Once the terminal is linked and trusted, the agent is told in a sidebar message of who
-   connected it, and starts the lease (`slicc lease start --allow … --for …`). Review its scope
-   and duration in the terminal before approving; the card shows "Approve in your terminal",
-   then "Reading" with the time left, by itself. Trust never approves a lease.
+   connected it, and starts the lease (`slicc lease start --allow … --for …`, no `--can`). Review
+   its sites, scopes and duration in the terminal before approving; the card shows "Approve in
+   your terminal", then "Reading" with the time left, by itself. Trust never approves a lease.
 4. During the grant only that job's handle may navigate and read visible text in scope, and only
-   while its request is open. The native deadline runs from approval, not the last read. Denial,
-   expiry, stop or revoke ends that job. The terminal stays linked; the next request goes
-   straight to approval in it, and even an identical one needs fresh approval.
+   while its request is open. The native deadline runs from approval, not the last read. In the
+   console the operator may extend it (`e`, `E`) or revoke it (`r r`); `ThreadLease` withholds a
+   result whose deadline changes while its release is checked. Denial, expiry, stop or revoke
+   ends that job. The terminal stays linked; the next request goes straight to approval in it,
+   and even an identical one needs fresh approval.
 5. **Disconnect** or **End now** on the card, or disconnect the terminal, to withdraw the
    connection and job.
    A linked terminal with no request for an hour is disconnected, as native slicc does itself;
