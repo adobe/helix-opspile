@@ -27,6 +27,9 @@
                 its own (topic_writes, `split` T). WWrite: the file, where there is none; a 409 or
                 a failure deletes its own record and leaves it `new`. WDone: its record done, the
                 candidate written. Die: at any step, what it did kept.
+     Checked(m) Clef's check of the part (checkCandidates, named and checked abstracted into
+                `new`) says no, or failed CHECK_TRIES times: `no`, for its map, never written. A
+                check that failed fewer times leaves it `named`, which is still `new` here.
      Person     confirms (a follow) or dismisses a draft part, in its file.
      Compile    CRead, CStore, MaxCompile times; an older read may land last.
      Expire(m)  the record is OPEN_MS old: by then what its write pushed is compiled.
@@ -48,7 +51,8 @@
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
      src/topicdrafts.js writeDrafts adf09bfb
      src/topicdrafts.js writeDraft 7f9ba442
-     src/topicdrafts.js reconcileMap 2a559a7a
+     src/topicdrafts.js checkCandidates 0417df4a
+     src/topicdrafts.js reconcileMap 0aefaab9
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -203,6 +207,10 @@ WDone(w) == /\ wpc[w] = "done"
             /\ wpc' = [wpc EXCEPT ![w] = "idle"]
             /\ UNCHANGED <<newest, split, file, d1, comp, fresh, wmap, wrec, fails, resplit>>
 
+Checked(m) == /\ cand[m] = "new"
+              /\ cand' = [cand EXCEPT ![m] = "no"]
+              /\ UNCHANGED <<newest, split, file, d1, comp, rec, fresh, writers, fails, resplit>>
+
 \* ---- people, the compile, the clock ----------------------------------------------------------
 
 Confirm(m) == /\ file[m] = "draft"
@@ -229,6 +237,7 @@ Expire(m, r) == /\ fresh[m][r] /\ d1[m] = file[m] /\ ~(cpc = "store" /\ csnap[m]
              /\ UNCHANGED <<newest, cand, split, file, d1, comp, rec, writers, fails, resplit>>
 
 Next == \/ \E m \in M : Build(m) \/ SRead(m) \/ SStore(m) \/ Confirm(m) \/ Dismiss(m)
+                        \/ Checked(m)
                         \/ \E r \in R : Expire(m, r)
         \/ \E w \in W : WStart(w) \/ WClaim(w) \/ WEnd(w) \/ Die(w) \/ WRematch(w)
                         \/ WRecord(w) \/ WWrite(w) \/ WFail(w) \/ WDone(w)
