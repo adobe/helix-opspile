@@ -345,23 +345,45 @@ export function reviewChanges(path, files) {
 }
 
 /**
- * Records review `review`'s commit (kb_write's `res`, its `review` files) on its row, once:
- * what it changed, where the draft is now, and which paths' answers are stale. A move takes the
- * draft's centre and counts with it (`topic_centres`), so the reconcile matches it and stage 4's
- * removal finds it where it went.
+ * Claims review `review`'s one write, in one statement: only while its row is open, has no commit
+ * and no other write holds it (`writing`). The claim, or null: another call of the session is
+ * writing, or wrote. Taken away only where nothing landed (releaseReviewWrite); a write that died
+ * keeps it, so the review writes nothing more rather than a second commit
+ * (docs/models/TopicReview.tla, `OneCommit`).
  */
-export async function recordReviewWrite(env, review, res) {
+export async function claimReviewWrite(env, review, now = new Date()) {
+  const claim = `${now.toISOString()} ${crypto.randomUUID()}`;
+  const res = await env.DB.prepare(`UPDATE topic_reviews SET writing = ?1 WHERE id = ?2
+      AND ended_at IS NULL AND agent_commit IS NULL AND writing IS NULL`)
+    .bind(claim, Number(review.id)).run();
+  return res?.meta?.changes ? claim : null;
+}
+
+/** Takes `claim` away from review `review`: its write landed nothing. */
+export async function releaseReviewWrite(env, review, claim) {
+  await env.DB.prepare(`UPDATE topic_reviews SET writing = NULL WHERE id = ? AND writing = ?
+      AND agent_commit IS NULL`).bind(Number(review.id), claim).run();
+}
+
+/**
+ * Records review `review`'s commit (kb_write's `res`, its `review` files) on its row, once, under
+ * its `claim`: what it changed, where the draft is now, and which paths' answers are stale. A move
+ * takes the draft's centre and counts with it (`topic_centres`), so the reconcile matches it and
+ * stage 4's removal finds it where it went.
+ */
+export async function recordReviewWrite(env, review, res, claim) {
   const path = String(review.input?.path || '');
   const { changed, now, stale } = reviewChanges(path, res.review || []);
   const db = env.DB;
   const statements = [db.prepare(`UPDATE topic_reviews SET agent_commit = ?, changed = ?,
-      now_path = ?, stale = ? WHERE id = ? AND agent_commit IS NULL`)
+      now_path = ?, stale = ? WHERE id = ? AND agent_commit IS NULL AND writing = ?`)
     .bind(
       res.commit,
       JSON.stringify(changed),
       now,
       stale.length ? JSON.stringify(stale) : null,
       Number(review.id),
+      claim,
     )];
   if (now && changed.includes('moved')) {
     statements.push(db.prepare(`UPDATE topic_centres SET path = ?2 WHERE path = ?1

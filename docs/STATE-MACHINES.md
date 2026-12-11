@@ -1726,19 +1726,26 @@ draft of the inbox's by then ends at once, `gone`, and is asked nothing. Then th
 run asks an unsubmitted row again, and a taken one where it stands (`unknown`, a session made but
 nothing submitted, is asked again: the session is made once and the prompt submitted once, as a
 dream's, DreamStart.tla). Settled, it ends with its outcome and closing sentences; open for
-MAX_REVIEW_MS it ends as `timeout`. Its session writes the inbox's drafts only: the pin refuses
+MAX_REVIEW_MS it ends as `timeout`; its closing sentences are kept only where they name nobody of
+the topic's threads (`reviewNote`). Its session writes the inbox's drafts only: the pin refuses
 any tool but those that read and kb_write, and kb_write to anything but kb-team's `areas/`, before
 the call runs; kb_write refuses a review that ended or has its commit, a followed path, another
-team's path and a customer's name; and kbwrite's `review` checks, in the clone it commits from, at
+team's path and a customer's name, and claims the review's one write (`writing`, set in one
+statement only while the row has no commit and no claim), taken away only where nothing landed:
+a write that died after its push keeps it, and the review writes no more rather than twice; and
+kbwrite's `review` checks, in the clone it commits from, at
 every attempt, that every file it changes or deletes is the blob the agent read (`base`) and a
 draft of the inbox's, so a confirmation that lands between the read and the write is a 409 or a
 refusal, never written over (a push it lost is done again from a fresh clone, and checked again).
 The commit keeps the drafts the inbox's (`generated`), is recorded on the row once
 (`agent_commit`), and is no row of `topic_writes`, so it starts no review. A changed question's
 answers are reset after the row ended, once D1 has compiled it, in one batch with `reset_at`, so
-the backfill asks them again and no write of the review comes after. Model:
+the backfill asks them again and no write of the review comes after; five rows a run, the runs
+taking turns (by their scheduled time), so a row whose question never compiles holds up none.
+Model:
 [TopicReview.tla](models/TopicReview.tla) (two cron runs, the agent failing to answer or a run
-dying, the session's read and write and a confirmation at once; `Broken` configurations: the check
+dying, the session's read and two kb_write calls and a confirmation at once; `Broken`
+configurations: the one-commit rule read before the write (two commits), the check
 and the insert as two statements (two reviews of one write), the sweep not asking an unsubmitted
 row again, the draft checked on the agent's read and written unconditionally (the confirmation
 between them written over), and no draft check at all (a confirmed topic written)).

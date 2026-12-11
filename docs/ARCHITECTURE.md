@@ -2507,9 +2507,11 @@ and an unchanged thread is never labeled twice):
   same write, listing the old path in `moved_from`), or a merge into a draft beside it (which
   lists it in `moved_from`). Its session is pinned: before each call, pi-durable-extras' hook
   refuses every tool but those that read and kb_write, and kb_write to anything but kb-team's
-  `areas/` (`reviewPin`); kb_write refuses a review that ended or made its commit already (one a
-  review), a path somebody follows (their follow confirms it), a path another team's tree has and
-  a title or description that names a customer of the topic's threads (`reviewRefusal`); and
+  `areas/` (`reviewPin`); kb_write refuses a review that ended or made its commit already, a path
+  somebody follows (their follow confirms it), a path another team's tree has and a title or
+  description that names a customer of the topic's threads (`reviewRefusal`), then claims the
+  review's one write in one statement (`topic_reviews.writing`, `claimReviewWrite`), so of two
+  calls at once one writes, the claim taken away only where nothing landed; and
   kbwrite's `review` (src/agent/kbwrite.js `checkReview`, `reviewProblem`), the one agent write
   under `areas/`, takes only topics (no area's file), each written a draft with no `confirmed`,
   each file it changes or deletes read (`base`) and a draft of the inbox's in the clone it commits
@@ -2525,11 +2527,17 @@ and an unchanged thread is never labeled twice):
   stale (a merge's too: the draft it went into has the other's answers): once the review ended
   and D1 has compiled the new question, the path's rows of `thread_areas` and its key of
   `labels.subtopics` on its parent's threads are deleted, in one batch with `reset_at`, and
-  stage 2's backfill asks them again, by path, under its daily cap. On the Topics page a draft
+  stage 2's backfill asks them again, by path, under its daily cap: five reviews a run, the runs
+  taking turns as the confirmations of followed drafts do, so one whose question never compiles
+  (a person changed it since) holds up no other. The agent's closing sentences are kept as text
+  (from the markdown's tree), at most MAX_NOTE (500) characters, and not at all where they name a
+  customer, an author or a title of three words or more of the topic's threads, or hold an
+  address or a thread's key (`reviewNote`): its prompt asks for none, and this holds when it
+  does not listen, as the note is shown to everyone. On the Topics page a draft
   says what its review did, "The agent changed the question" (renamed it, moved it here, merged a
   draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
-  "the agent is reviewing it", or "reviewed by the agent", with its closing sentences, which name
-  no customer, thread or person, in the title (`review` in `GET /api/topics`).
+  "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
+  title (`review` in `GET /api/topics`).
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.

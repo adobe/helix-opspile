@@ -12,9 +12,10 @@
 
 import { modelProblem } from './agent/model.js';
 import { agentStub } from './agent/stub.js';
-import { DRAFT } from './topicconfirm.js';
-import { BY } from './topicnames.js';
+import { DRAFT, RUN_MS } from './topicconfirm.js';
+import { BY, namesOne } from './topicnames.js';
 import { parentOf } from './areas.js';
+import { readMarkdown } from './mdast.js';
 
 /*
  * The knowledge-base agent reviews what the cron wrote (docs/ARCHITECTURE.md, "Labels and facts";
@@ -41,6 +42,8 @@ import { parentOf } from './areas.js';
 export const REVIEWS_PER_RUN = 2;
 /** A review open this long ends as `timeout`, whatever the agent still does. */
 export const MAX_REVIEW_MS = 2 * 60 * 60 * 1000;
+/** Reviews whose stale answers are reset a cron run, at most. */
+export const RESETS_PER_RUN = 5;
 /** Writes older than this are not reviewed: a draft people have had for weeks is theirs. */
 export const REVIEW_WITHIN_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -88,6 +91,78 @@ async function submit(env, row, now) {
   return true;
 }
 
+/** The longest closing note kept, in characters of its text. */
+export const MAX_NOTE = 500;
+/** The threads of a topic whose customers, authors and titles a note is checked against. */
+const NOTE_THREADS = 2000;
+
+/** The text of markdown `src`, from its tree: words only, no addresses, no markup. */
+export function noteText(src) {
+  const out = [];
+  const walk = (node) => {
+    if (node.type === 'text' || node.type === 'inlineCode') {
+      out.push(node.value);
+    } else if (node.type !== 'image' && node.type !== 'html' && node.type !== 'code') {
+      (node.children || []).forEach(walk);
+      if (/^(paragraph|heading|listItem|tableCell|blockquote)$/.test(node.type)) {
+        out.push(' ');
+      }
+    }
+  };
+  walk(readMarkdown(src));
+  return out.join('').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Review `row`'s closing note as the Topics page may show it to everyone, or null (withheld,
+ * `why` logged): the text of the agent's markdown, at most MAX_NOTE characters, and none that
+ * names a customer, a person who wrote in or a title of the topic's threads (those Clef put in
+ * it, and of its cluster, where it is now and where it was), nor an address or a thread's key.
+ * The agent read threads the viewer may not see; its prompt asks it for none of that, and this
+ * holds when it does not listen.
+ */
+export async function reviewNote(env, row, note) {
+  const text = noteText(note || '');
+  if (!text) {
+    return null;
+  }
+  const withheld = (why) => {
+    console.log(JSON.stringify({
+      route: 'topics', action: 'review note', review: row.id, withheld: why,
+    }));
+    return null;
+  };
+  if (/https?:\/\/|www\.|\b(slack|teams|discord|portal):\S+:/i.test(text)) {
+    return withheld('address');
+  }
+  const paths = JSON.stringify([...new Set([row.path, row.now_path].filter(Boolean))]);
+  const { results } = await env.DB.prepare(`WITH k(thread) AS (
+      SELECT thread FROM thread_areas WHERE area IN (SELECT value FROM json_each(?1))
+      UNION SELECT j.value FROM topic_candidates c, json_each(c.threads) j
+        WHERE c.path IN (SELECT value FROM json_each(?1)) LIMIT ?2)
+    SELECT 'org' AS kind, o.slug AS a, o.name AS b FROM threads t JOIN k ON k.thread = t.thread
+      JOIN orgs o ON o.slug = t.org
+    UNION SELECT 'person', m.author, NULL FROM messages m JOIN k ON k.thread = m.thread
+      WHERE m.author IS NOT NULL
+    UNION SELECT 'title', COALESCE(l.title, t.title), NULL FROM threads t JOIN k ON k.thread = t.thread
+      LEFT JOIN labels l ON l.thread = t.thread`).bind(paths, NOTE_THREADS).all();
+  const of = (kind) => (results || []).filter((r) => r.kind === kind).flatMap((r) => [r.a, r.b])
+    .filter(Boolean);
+  if (namesOne(text, of('org'))) {
+    return withheld('customer');
+  }
+  // A person by their whole name as it is shown, and by each part of it of four letters or more.
+  const people = of('person').flatMap((n) => [n, ...String(n).split(/\s+/).filter((w) => w.length >= 4)]);
+  if (namesOne(text, people)) {
+    return withheld('person');
+  }
+  // A title of three words or more, quoted.
+  if (namesOne(text, of('title').filter((t) => String(t).trim().split(/\s+/).length >= 3))) {
+    return withheld('title');
+  }
+  return text.length > MAX_NOTE ? `${text.slice(0, MAX_NOTE - 1).replace(/\s+\S*$/, '')}…` : text;
+}
+
 /** Ends review `row` with `outcome` and the agent's `note`, once. */
 async function end(env, row, now, { outcome, note = null }) {
   await env.DB.prepare(`UPDATE topic_reviews SET ended_at = ?, outcome = ?, note = ?
@@ -99,8 +174,8 @@ async function end(env, row, now, { outcome, note = null }) {
  * where it stands (ended when it settled), and any open for MAX_REVIEW_MS ended as `timeout`.
  */
 export async function sweepReviews(env, now = Date.now()) {
-  const { results } = await env.DB.prepare(`SELECT id, team, path, action, commit_id, started_at,
-      submitted_at FROM topic_reviews WHERE ended_at IS NULL ORDER BY started_at, id LIMIT 20`).all();
+  const { results } = await env.DB.prepare(`SELECT id, team, path, now_path, action, commit_id,
+      started_at, submitted_at FROM topic_reviews WHERE ended_at IS NULL ORDER BY started_at, id LIMIT 20`).all();
   const counts = { open: 0, ended: 0, submitted: 0 };
   for (const row of results || []) {
     if (now - Date.parse(row.started_at) > MAX_REVIEW_MS) {
@@ -118,7 +193,9 @@ export async function sweepReviews(env, now = Date.now()) {
     }
     if (state.state === 'settled') {
       // eslint-disable-next-line no-await-in-loop
-      await end(env, row, now, { outcome: state.status, note: state.note || null });
+      const note = await reviewNote(env, row, state.note);
+      // eslint-disable-next-line no-await-in-loop
+      await end(env, row, now, { outcome: state.status, note });
       counts.ended += 1;
     } else if (state.state === 'unknown') {
       // Never taken, or its agent does not know it: asked again, the same review.
@@ -155,13 +232,21 @@ export async function startReview(env, w, now = Date.now()) {
  * ask the old one), the path's rows of thread_areas and its key of labels.subtopics on its
  * parent's threads, in one batch with `reset_at`. Unasked, the backfill (src/topicbackfill.js)
  * asks them again, under its daily cap. Done after the review ended, so no write of it follows.
+ * RESETS_PER_RUN a run, the runs taking turns by `now` (the run's scheduled time), as
+ * src/topicconfirm.js `confirmFollowedDrafts` does: a row whose question never compiles (a
+ * person changed it since, or removed the draft) waits its turn and takes no other's, until it
+ * is REVIEW_WITHIN_MS old.
  */
 export async function resetStaleAnswers(env, now = Date.now()) {
-  const { results } = await env.DB.prepare(`SELECT id, team, stale FROM topic_reviews
+  const { results: all } = await env.DB.prepare(`SELECT id, team, stale FROM topic_reviews
     WHERE stale IS NOT NULL AND reset_at IS NULL AND ended_at IS NOT NULL AND ended_at >= ?
-    ORDER BY id LIMIT 5`).bind(iso(now - REVIEW_WITHIN_MS)).all();
+    ORDER BY id`).bind(iso(now - REVIEW_WITHIN_MS)).all();
+  const rows = all || [];
+  const from = rows.length > RESETS_PER_RUN
+    ? (Math.floor(now / RUN_MS) * RESETS_PER_RUN) % rows.length : 0;
+  const results = [...rows.slice(from), ...rows.slice(0, from)].slice(0, RESETS_PER_RUN);
   let reset = 0;
-  for (const r of results || []) {
+  for (const r of results) {
     const stale = parse(r.stale, []);
     // eslint-disable-next-line no-await-in-loop
     const compiled = await Promise.all(stale.map((s) => env.DB.prepare(`SELECT 1 FROM areas

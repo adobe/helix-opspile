@@ -58,7 +58,8 @@ import {
 import { findChannels, MAX_CHANNELS, resolveChannel } from './channelfind.js';
 import { writeKnowledge } from './kbwrite.js';
 import {
-  recordReviewWrite, REVIEW_STAMP, reviewReads, reviewRefusal,
+  claimReviewWrite, recordReviewWrite, releaseReviewWrite, REVIEW_STAMP, reviewReads,
+  reviewRefusal,
 } from './topicreview.js';
 import {
   pageText, READ_RESULT, readPages, scriptValue,
@@ -1046,6 +1047,12 @@ export function opspileExtension(ctx) {
         if (refusal) {
           return fail(refusal);
         }
+        // A review is one commit: its row claimed first, conditionally, so of two calls at once
+        // one writes (claimReviewWrite); released only where nothing landed.
+        const claim = review ? await claimReviewWrite(env, review) : null;
+        if (review && !claim) {
+          return fail('This review is writing its change already, or has made it: a review is one commit. Nothing was written.');
+        }
         let from = dream ? 'a dream, consolidating it' : 'knowledge shared by staff';
         if (review) {
           from = 'a review of the inbox\'s draft topic';
@@ -1066,6 +1073,11 @@ export function opspileExtension(ctx) {
           guard: true,
           review: review ? REVIEW_STAMP : null,
         });
+        // Nothing landed: the claim goes. A write that threw keeps it, as its push may have
+        // landed: the review then writes nothing more, rather than a second commit.
+        if (claim && !res.commit) {
+          await releaseReviewWrite(env, review, claim);
+        }
         if (res.error || res.conflict) {
           return fail(res.error || res.conflict);
         }
@@ -1075,9 +1087,10 @@ export function opspileExtension(ctx) {
         if (review) {
           // The commit is in: a record D1 did not take is logged, and the commit's trailer names
           // the review.
-          await recordReviewWrite(env, review, res).catch((e) => console.error(JSON.stringify({
-            route: 'topics', action: 'review', review: review.id, commit: res.commit, error: e.message,
-          })));
+          await recordReviewWrite(env, review, res, claim)
+            .catch((e) => console.error(JSON.stringify({
+              route: 'topics', action: 'review', review: review.id, commit: res.commit, error: e.message,
+            })));
         }
         await recordAgentAction(env, {
           agent: ctx.name || t.key,
