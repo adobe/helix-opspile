@@ -160,6 +160,22 @@ describe('cardFacts', () => {
     assert.equal(await cardFacts({ DB: world() }, 'teams:nope'), null);
   });
 
+  it('show the favicon of a customer\'s usual mail domain where it has no icon, as the inbox does', async () => {
+    const db = world();
+    db.sqlite.prepare("UPDATE orgs SET icon = NULL WHERE slug = 'acme'").run();
+    db.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, email, staff, fetched_at)
+      VALUES ('teams', 'T1', 'c', 'person', 'Sam Example', 'sam@acme-mail.example', 0, ?)`).run('2026-12-10T14:00:00Z');
+    db.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, author_key,
+        author, staff, counted) VALUES ('teams', 'T1', 'G1:C1', '103', ?, ?, 'teams:T1:c', 'Sam Example', 0, 1)`)
+      .run(KEY, '2026-12-10T14:28:00Z');
+    const env = { DB: db, STAFF_DOMAINS: 'adobe.example' };
+    assert.equal((await cardFacts(env, KEY)).icon, 'acme-mail.example');
+    assert.equal(briefOf(await cardFacts(env, KEY)).icon, 'acme-mail.example');
+    // Without one either, none.
+    db.sqlite.prepare("DELETE FROM messages WHERE id = '103'").run();
+    assert.equal((await cardFacts(env, KEY)).icon, null);
+  });
+
   it('counts the agent\'s posts, as the inbox shows them, and says an open thread is open', async () => {
     const db = world();
     // The agent answered last, after Adobe's own person: nobody's turn, and the thread is open.
