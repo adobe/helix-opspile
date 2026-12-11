@@ -1157,8 +1157,9 @@ curl localhost:8788 -d '{"image":"browser","command":"playwright-cli resize 390 
 
 The opt-in `slicc` image adds the in-kernel SLICC CLI to `browser`; its commands are
 `slicc` and `playwright-cli` in addition to Base's. Choosing this image does not connect
-to an owner's browser or grant a lease. The pinned WASI 1.82.1 includes the waiting requester.
-Use matching native slicc 1.82.1 in an interactive terminal for trust and per-request approval. See
+to an owner's browser or grant a lease. The pinned WASI 1.88.3 includes the waiting requester.
+Use matching native slicc 1.88.3 in a terminal (or `--headless` with `slicc lease review`) for
+trust and per-request approval. See
 [Native browser sessions](docs/ARCHITECTURE.md#native-browser-sessions) for setup and operator steps.
 
 Use it for a new version of `@ai-ecoverse/slicc-kernel`, or for a new image, layer or program

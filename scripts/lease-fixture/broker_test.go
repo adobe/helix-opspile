@@ -78,7 +78,7 @@ func TestSyntheticDocument(t *testing.T) {
 		if _, err := readPin(r.path(dir)); err != nil {
 			t.Fatal("expected a remembered public identity")
 		}
-		release, err := trustDecision(ctx, io.Discard, r)
+		release, err := trustDecision(ctx, io.Discard, r, nil)
 		if mode == "changed" {
 			if err == nil || !strings.Contains(err.Error(), "fingerprint CHANGED") {
 				t.Fatal("changed key not rejected")
