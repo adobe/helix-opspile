@@ -4184,6 +4184,12 @@ channel the request is for, as it would if they had asked it there, never with t
 and only an input that starts with it is one: a customer quoting it is told inside a delivery.
 The inboxes of the thread's teams hear of each message and answer through the team's room
 (`{ type: 'sidebar' }`).
+Who wrote a message is named as their card names them (src/personsql.js `NAME`, their accounts
+found by person with migration 0152's index): their row's name, else their accounts', else their
+mail address's start, never "someone" for a colleague whose row has no name; and writing one
+names that row, from the name they are signed in with or their accounts' (`nameFill`;
+docs/STATE-MACHINES.md, "A person's name"). The agent's follow-ups to them, the questions it
+asked while it answered them and the drafts they saved name them the same way.
 What the agent learns later about a sidebar question goes back there too: the thread's note
 reaches nobody who asked in the sidebar, so in a turn on the thread's messages the agent tells
 them with `sidebar_followup` (the request they waited on went through, what it said turned out

@@ -261,7 +261,7 @@ export async function talkToAgent(env, me, body, canSee) {
   const by = me.name || me.email || 'staff';
   // Written first: the agent's answer is kept only for a message the thread has.
   const message = await addSidebarMessage(env, t.entry.key, {
-    id: sidebarId(), person: me.id, name: by, text,
+    id: sidebarId(), person: me.id, name: me.name, text,
   });
   const agent = await agentStub(env, t.entry.key);
   const res = await agent.sidebar({ id: message.id, by, text })
@@ -636,7 +636,7 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
   }
   const text = action === 'grant' ? grantText(decided) : denyText(decided);
   const message = await addSidebarMessage(env, t.entry.key, {
-    id: sidebarId(), person: me.id, name: by, text,
+    id: sidebarId(), person: me.id, name: me.name, text,
   });
   const res = await agent.sidebar({ id: message.id, by, text })
     .catch((e) => ({ error: e.message }));
@@ -723,7 +723,7 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
   }));
   const text = releaseText(id, row.p);
   const message = await addSidebarMessage(env, t.entry.key, {
-    id: sidebarId(), person: me.id, name: by, text,
+    id: sidebarId(), person: me.id, name: me.name, text,
   });
   const res = await agent.sidebar({ id: message.id, by, text })
     .catch((e) => ({ error: e.message }));

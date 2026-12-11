@@ -628,6 +628,16 @@ describe('questions as threads of the inbox of whom they ask', () => {
     assert.deepEqual([done.resolution.verdict, done.sideNew], ['resolved', undefined]);
   });
 
+  it('name whom the agent answered in the sidebar as their card does, where their row has none', async () => {
+    const e = env();
+    const key = await asked(e);
+    // Lee's row without a name, as a row made from a mail address alone: not "someone".
+    e.DB.sqlite.exec('UPDATE people SET name = NULL WHERE id = 2');
+    const res = await as(RAY, e, 'POST', '/api/requests/resolve', { key, action: 'answer', values: { pick0: 'the org config' } });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.match(e.told[0].text, new RegExp(`You asked while you answered lee in the sidebar \\(message ${SIDEBAR}\\)`));
+  });
+
   it('passed on or not known, tell the agent so; read-only, nothing is decided', async () => {
     const e = env();
     const key = await asked(e);
