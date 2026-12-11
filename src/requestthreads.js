@@ -1960,7 +1960,7 @@ const caughtHref = (r) => inboxHref({
   team: r.team, query: { [r.kind === 'tech' ? 'f.tech' : 'f.topic']: r.target },
 });
 const REPORT_DONE = {
-  seen: 'Seen', kept: 'Kept', unfollowed: 'Unfollowed', back: 'Back',
+  seen: 'Seen', kept: 'Kept', unfollowed: 'Unfollowed', back: 'Back', moved: 'Moved',
 };
 
 /** The likely cause of report `r`'s move, as its thread says it: a line for each, or one. */
@@ -2048,6 +2048,7 @@ const followKind = {
         kept: `**Kept**${by}: not told again while it stays gone.`,
         unfollowed: `**Unfollowed**${by || `: ${team} no longer follows it`}.`,
         back: `**Back**: a team has ${md(name)} again.`,
+        moved: `**Moved**: a team's file took it in (\`moved_from\`), and ${team} follows it as **${md(r.movedName || r.movedTo)}**${r.movedName ? ` (${code(r.movedTo)})` : ''} now.`,
       }[r.status] || null;
     }
     return {

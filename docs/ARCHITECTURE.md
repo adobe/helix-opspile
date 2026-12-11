@@ -228,7 +228,9 @@ the window's conversations or more labeled again without a new message since), o
 happened; and a link to its threads in the team's inbox. Never a thread or a customer. **Seen**
 (a move) and **Keep it** (a gone follow, not told again while it stays gone) end it, and
 **Unfollow** ends the follow too (`PUT /api/follows`' rules: a manager or the admin team); the
-cron ends one whose follow ended elsewhere and a gone one whose target a team has again (`back`),
+cron ends one whose follow ended elsewhere, one whose follow a compile moved to another id
+(`moved`, saying which: `tech_moves`, `topic_moves`) and a gone one whose target a team has again
+(`back`),
 and never ends a follow itself. A person's own follows show it where they manage them, their
 menu's Following: what moved in the last week, its counts in place of the kind ("6 → 130", the
 counts and the day in its tooltip), and "gone" (`followState`'s `moved`, `personNotes`). Each move

@@ -7328,7 +7328,7 @@ const rq = {
 const RQ_LABEL = {
   asked: 'Waiting for your answer', answered: 'Answered', passed: 'Passed on', unknown: 'Did not know', expired: 'Expired',
   pending: 'Waiting for a decision', granted: 'Granted', denied: 'Denied', revoked: 'Ended early',
-  review: 'To look at', seen: 'Seen', unfollowed: 'Unfollowed', back: 'Back',
+  review: 'To look at', seen: 'Seen', unfollowed: 'Unfollowed', back: 'Back', moved: 'Moved',
   waiting: 'Waiting for the admin team', confirmed: 'Confirmed', declined: 'Declined', withdrawn: 'Withdrawn', opened: 'Opened', merged: 'Merged', ended: 'Ended', dismissed: 'Not partners', adobe: 'Adobe\'s', external: 'External', linked: 'Linked', kept: 'Kept as it is', gone: 'Settled', mentioned: 'Mentioned only',
 };
 

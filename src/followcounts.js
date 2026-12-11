@@ -246,6 +246,56 @@ const stillFollowed = (r) => `((${r}.kind = 'tech' AND EXISTS (SELECT 1 FROM tea
       WHERE f.team = ${r}.team AND f.kind = 'area' AND f.target = ${r}.target)))`;
 
 /**
+ * Where each id moved, followed to its end (a file moved twice): `{ tech: { [old]: id }, area: {
+ * [old]: path } }`, from the compiles' `tech_moves` and `topic_moves`, the admin team's first
+ * where two teams say otherwise (as src/catalog.js `techMoves`).
+ */
+async function movesNow(env) {
+  const [tech, area] = await Promise.all([
+    rows(env, "SELECT old, tech AS id FROM tech_moves ORDER BY team = 'admin', team DESC"),
+    rows(env, "SELECT old, topic AS id FROM topic_moves ORDER BY team = 'admin', team DESC"),
+  ]);
+  const ends = (list) => {
+    const map = {};
+    list.forEach((m) => {
+      map[m.old] = m.id;
+    });
+    const end = (id) => {
+      let cur = id;
+      for (let i = 0; i < 8 && map[cur] && map[cur] !== cur; i += 1) {
+        cur = map[cur];
+      }
+      return cur;
+    };
+    return Object.fromEntries(Object.keys(map).map((k) => [k, end(k)]));
+  };
+  return { tech: ends(tech), area: ends(area) };
+}
+
+/**
+ * The statements that end the open or kept reports whose team no longer follows their target but
+ * follows where it moved (`movesNow`): `moved`, with `moved_to`, each only while it is open or
+ * kept and the team follows the new id when the batch runs, so a manager's decision meanwhile, or
+ * an unfollow, stands. They go before the statement that ends the others as `unfollowed`.
+ */
+async function movedStatements(env, at) {
+  const left = await rows(env, `SELECT id, team, kind, target FROM follow_reports
+    WHERE status IN ('open', 'kept') AND NOT ${stillFollowed('follow_reports')}`);
+  if (!left.length) {
+    return [];
+  }
+  const moves = await movesNow(env);
+  return left.filter((r) => moves[r.kind]?.[r.target] && moves[r.kind][r.target] !== r.target)
+    .map((r) => env.DB.prepare(`UPDATE follow_reports SET status = 'moved', moved_to = ?1,
+        decided_by = ?2, decided_at = ?3 WHERE id = ?4 AND status IN ('open', 'kept')
+        AND ((kind = 'tech' AND EXISTS (SELECT 1 FROM team_follows f
+            WHERE f.team = follow_reports.team AND f.tech = ?1))
+          OR (kind = 'area' AND EXISTS (SELECT 1 FROM team_follows_by f
+            WHERE f.team = follow_reports.team AND f.kind = 'area' AND f.target = ?1)))`)
+      .bind(moves[r.kind][r.target], CRON_BY, at, r.id));
+}
+
+/**
  * The teams that followed each of `targets` (`[{ kind, target }]`) before `at` (ISO; all of them
  * without): `Map<'kind:target', [team]>`.
  */
@@ -292,9 +342,11 @@ async function followingPeople(env, targets) {
  * Files the reports of snapshot `day` as stored (never a run's own counts): for each team that
  * followed a target that moved since the previous snapshot (and followed it then), a `moved`
  * report; for each team that follows one that is gone, a `gone` report, unless one is open or
- * kept; then ends those whose follow ended (`unfollowed`) and the gone ones whose target is back
- * (`back`); then writes the snapshot's `reported_at`. Each insert is keyed (migration 0150), so
- * two runs at once file each once. Logs each move and each gone target (`route: 'follows'`).
+ * kept; then ends those whose follow the compile moved to another id (`moved`, saying where:
+ * `tech_moves`, `topic_moves`), those whose follow ended (`unfollowed`) and the gone ones whose
+ * target is back (`back`); then writes the snapshot's `reported_at`. Each insert is keyed
+ * (migration 0150), so two runs at once file each once. Logs each move and each gone target
+ * (`route: 'follows'`).
  */
 export async function reportSnapshot(env, day, now = new Date()) {
   const snap = await snapshotOf(env, day);
@@ -353,8 +405,11 @@ export async function reportSnapshot(env, day, now = new Date()) {
           day, created_at) VALUES (?, ?, ?, 'gone', ?, ?)`).bind(team, g.kind, g.target, day, at));
     }
   }
+  const moved = await movedStatements(env, at);
   const results = await env.DB.batch([
     ...inserts,
+    // A follow the compile moved to another id ends its reports as moved, saying where.
+    ...moved,
     // A follow that ended elsewhere ends its reports: nobody is told of what they do not follow.
     env.DB.prepare(`UPDATE follow_reports SET status = 'unfollowed', decided_by = ?1,
         decided_at = ?2 WHERE status IN ('open', 'kept') AND NOT ${stillFollowed('follow_reports')}`)
@@ -370,7 +425,7 @@ export async function reportSnapshot(env, day, now = new Date()) {
   ]);
   const changed = (r) => Number(r?.meta?.changes || 0);
   const reported = results.slice(0, inserts.length).reduce((n, r) => n + changed(r), 0);
-  const ended = results.slice(inserts.length, inserts.length + 2)
+  const ended = results.slice(inserts.length, inserts.length + moved.length + 2)
     .reduce((n, r) => n + changed(r), 0);
   if (reported || ended) {
     await announceRequest(env, 'follow', null, { teams: [...new Set(filed)] });
@@ -537,6 +592,8 @@ function reportShape(r) {
     cause: parse(r.cause, null),
     causeTeams: r.cause_teams ? parse(r.cause_teams, {}) : {},
     status: r.status,
+    movedTo: r.moved_to || null,
+    movedName: r.moved_name || null,
     decidedBy: r.decided_by && r.decided_by !== CRON_BY ? { email: r.decided_by } : null,
     decidedAt: r.decided_at || null,
     createdAt: r.created_at,
@@ -552,6 +609,10 @@ const SHAPED = `SELECT r.*, t.name AS team_name,
       ORDER BY s.team = r.team DESC, s.team = 'admin' DESC, s.team LIMIT 1)
     ELSE (SELECT a.name FROM areas a WHERE a.id = r.target
       ORDER BY a.team = r.team DESC, a.team = 'admin' DESC, a.team LIMIT 1) END AS name,
+    CASE r.kind WHEN 'tech' THEN (SELECT s.name FROM tech_stack s WHERE s.tech = r.moved_to
+      ORDER BY s.team = r.team DESC, s.team = 'admin' DESC, s.team LIMIT 1)
+    ELSE (SELECT a.name FROM areas a WHERE a.id = r.moved_to
+      ORDER BY a.team = r.team DESC, a.team = 'admin' DESC, a.team LIMIT 1) END AS moved_name,
     (SELECT json_group_object(x.slug, x.name) FROM teams x
       WHERE x.slug IN (SELECT value FROM json_each(json_extract(r.cause, '$.catalog')))) AS cause_teams,
     (r.team = 'admin' OR NOT EXISTS (SELECT 1 FROM team_members m

@@ -39,7 +39,9 @@ CREATE TABLE follow_counts (
 -- the teams whose catalog or areas were compiled since; `relabeled` and `total`); or `gone`,
 -- its target is no team's any more. Open until a manager says they saw it (`seen`), keeps a gone
 -- follow (`kept`: not told again while it stays gone) or unfollows it (`unfollowed`, also when the
--- follow ends elsewhere); a gone one is `back` once its target is a team's again. One per team,
+-- follow ends elsewhere); a gone one is `back` once its target is a team's again. One whose
+-- follow the compile moved to another id (`tech_moves`, `topic_moves`: a file that lists the old
+-- id in `moved_from`) is `moved`, to `moved_to`, the id the team follows now. One per team,
 -- target and snapshot for a move, one open or kept per team and target for a gone one: two cron
 -- runs at once file one.
 CREATE TABLE follow_reports (
@@ -54,7 +56,8 @@ CREATE TABLE follow_reports (
   after INTEGER,
   cause TEXT,
   status TEXT NOT NULL DEFAULT 'open'
-    CHECK (status IN ('open', 'seen', 'kept', 'unfollowed', 'back')),
+    CHECK (status IN ('open', 'seen', 'kept', 'unfollowed', 'back', 'moved')),
+  moved_to TEXT,
   decided_by TEXT,
   decided_at TEXT,
   created_at TEXT NOT NULL

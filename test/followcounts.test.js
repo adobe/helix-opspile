@@ -22,6 +22,8 @@ import { describe, it } from 'node:test';
 import {
   causeOf, KEPT, movesOf, personNotes, reportSnapshot, sweepFollowCounts, takeSnapshot,
 } from '../src/followcounts.js';
+import { compileAreas } from '../src/areas.js';
+import { compileCatalog, storeCatalog } from '../src/catalog.js';
 import { followState } from '../src/following.js';
 import { requestEntries, requestThread, resolveRequest } from '../src/requestthreads.js';
 import { openAsked } from '../src/waiting.js';
@@ -397,6 +399,35 @@ describe('what a follow catches', () => {
     env.DB.sqlite.exec("DELETE FROM team_follows WHERE tech = 'vendor/deploy'");
     await logsOf(() => sweepFollowCounts(env, T2));
     assert.deepEqual(reports(env).filter((r) => r.what === 'moved').map((r) => r.status), ['unfollowed']);
+  });
+
+  it('a gone target that moved ends its report as moved, where to, not unfollowed', async () => {
+    const env = world();
+    env.DB.sqlite.exec(`INSERT INTO team_follows_by (team, kind, target, added_by, added_at)
+      VALUES ('loose', 'area', 'seo-old', 'dee@staff.example', '2026-11-01T00:00:00Z')`);
+    await logsOf(() => sweepFollowCounts(env, T0));
+    const gone = () => env.DB.sqlite.prepare(`SELECT id, kind, target, status, moved_to FROM follow_reports
+      WHERE team = 'loose' ORDER BY kind, target`).all().map((r) => ({ ...r }));
+    assert.deepEqual(gone().map((r) => [r.kind, r.target, r.status]), [
+      ['area', 'seo-old', 'open'], ['tech', 'vendor/retired', 'open'],
+    ]);
+    // Loose team writes the area and the product again, each listing the id it had: the compile
+    // rewrites the follows to the new ids (topic_moves, tech_moves).
+    const file = (type, title, old) => `---\ntype: ${type}\ntitle: ${title}\ndescription: ${title}\nmoved_from: [${old}]\n---\n\nIt.\n`;
+    await logsOf(() => storeCatalog(env, { team: 'loose', repo: 'kb-team-loose', commit: 'l1' }, {
+      ...compileCatalog([{ path: 'products/vendor/renewed.md', text: file('Product', 'Renewed', 'vendor/retired') }]),
+      areas: compileAreas([{ path: 'areas/search.md', text: file('Area', 'Search', 'seo-old') }]),
+    }));
+    assert.ok(env.DB.sqlite.prepare("SELECT 1 FROM team_follows_by WHERE team = 'loose' AND target = 'search'").get());
+    await logsOf(() => sweepFollowCounts(env, T1));
+    assert.deepEqual(gone().map((r) => [r.target, r.status, r.moved_to]), [
+      ['seo-old', 'moved', 'search'], ['vendor/retired', 'moved', 'vendor/renewed'],
+    ]);
+    // Its thread says where it went, for the admin team (Loose team has no manager).
+    const t = await requestThread(env, viewer(CY), `request:follow:${gone()[0].id}`);
+    assert.equal(t.request.status, 'moved');
+    assert.match(t.messages.at(-1).body, /\*\*Moved\*\*.*\*\*Search\*\*/);
+    assert.deepEqual(t.request.actions, []);
   });
 
   it('a person sees it in their menu\'s Following', async () => {
