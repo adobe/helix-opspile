@@ -13,6 +13,9 @@
 import { leaseAddress } from './leaseaddress.js';
 
 const SETUP_MS = 5 * 60 * 1000;
+// Native slicc closes a listener that has had no offer for an hour; a linked enrollment without
+// a job for as long ends here too, so its hold on the object (`hold`) is bounded.
+const IDLE_MS = 60 * 60 * 1000;
 const RECHECK_MS = 60000;
 const stampOK = (s) => s?.users === 'enforce' && s.uid === 0;
 const forbidden = () => new Response(null, { status: 403 });
@@ -21,15 +24,21 @@ const denied = { status: 403, error: 'This thread is not eligible for a browser 
 
 /** One waiting connection in one ThreadAgent. Trust permits notices, never reads. Only the
  * native broker approves a holder, scope and time. Only the thread identity is durable.
+ *
+ * The enrollment lives in this object's memory, and the terminal's WebSocket is no activity to
+ * the runtime: a quiet object is evicted after 70-140 s, which drops both. So each enrollment
+ * holds the object (`hold`, the Agents SDK's keepAlive) from enroll until it is retired.
  */
 export class ThreadLease {
   constructor({
-    origin, id, policy, create, image, clock = Date.now,
+    origin, id, policy, create, image, clock = Date.now, hold = async () => () => {},
   }) {
     Object.assign(this, {
-      origin, id, policy, create, image, clock,
+      origin, id, policy, create, image, clock, hold,
     });
     this.generation = 0;
+    // The release of each enrollment's hold, while it is current.
+    this.held = new WeakMap();
   }
 
   /** Invalidate even an enrollment that is still awaiting its policy read. */
@@ -41,8 +50,29 @@ export class ThreadLease {
     this.current = undefined;
     if (s) {
       clearTimeout(s.timer);
+      this.held.get(s)?.();
+      this.held.delete(s);
       s.requester?.close();
     }
+  }
+
+  /** Hold the object for `s`. A hold that arrives after `s` was retired is released at once. */
+  keep(s) {
+    Promise.resolve().then(() => this.hold()).then((release) => {
+      if (this.current === s) {
+        this.held.set(s, release);
+      } else {
+        release();
+      }
+    }, (e) => {
+      console.log(JSON.stringify({ route: 'agent', lease: 'hold failed', error: e?.message }));
+    });
+  }
+
+  /** The current listener is linked; it stays so until it has had no job for IDLE_MS. */
+  touch() {
+    this.current.linked = true;
+    this.current.idleBy = Math.max(this.current.idleBy || 0, this.clock() + IDLE_MS);
   }
 
   live(s) {
@@ -50,12 +80,13 @@ export class ThreadLease {
       return false;
     }
     const conn = s.requester?.connection();
-    // waiting is false during a job. Once trusted, only the setup deadline goes away.
-    if (conn?.waiting) {
-      this.current.linked = true;
+    // waiting is false during a job. Once trusted, the idle deadline replaces the setup one.
+    if ((conn?.waiting && !s.linked)
+      || (s.linked && ['pending', 'active'].includes(s.requester?.job()?.phase))) {
+      this.touch();
     }
     return !conn?.closed && this.clock() < s.policy.expires
-      && (s.linked || this.clock() < s.setupBy);
+      && this.clock() < (s.linked ? s.idleBy : s.setupBy);
   }
 
   /** A late policy read must neither authorize nor close a replacement connection. */
@@ -78,7 +109,7 @@ export class ThreadLease {
   arm() {
     const s = this.current;
     clearTimeout(s.timer);
-    const until = Math.min(s.policy.expires, s.linked ? Infinity : s.setupBy);
+    const until = Math.min(s.policy.expires, s.linked ? s.idleBy : s.setupBy);
     s.timer = setTimeout(async () => {
       if (await this.check(s) && this.current === s) {
         this.arm();
@@ -125,6 +156,7 @@ export class ThreadLease {
     this.generation += 1;
     this.current = s;
     this.arm();
+    this.keep(s);
     try {
       const requester = await this.create({
         endpoint,
@@ -133,8 +165,9 @@ export class ThreadLease {
         onJob: (job) => {
           // Only a trusted connection receives a pending notice. Ending *one job* must not
           // close that listener. The requester closes both when its parent socket disconnects.
-          if (this.current === s && job.phase === 'pending') {
-            s.linked = true;
+          // Every job of a linked listener starts its idle hour again.
+          if (this.current === s && (job.phase === 'pending' || s.linked)) {
+            this.touch();
           }
         },
       }, policy.assignment, () => this.live(s));
