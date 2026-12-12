@@ -82,7 +82,7 @@ function env() {
     clef: [],
     AI: {
       async run(model, input) {
-        assert.equal(model, '@cf/cloudflare/clef');
+        assert.equal(model, '@cf/cloudflare/clef-2');
         e.clef.push(input);
         if (e.need instanceof Error) {
           throw e.need;

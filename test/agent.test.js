@@ -166,7 +166,7 @@ const MESSAGES = [
 /** Clef: flags the message that mentions instructions. */
 const clef = {
   async run(model, input) {
-    assert.equal(model, '@cf/cloudflare/clef');
+    assert.equal(model, '@cf/cloudflare/clef-2');
     assert.ok(input.questions.injection);
     return { answers: { injection: { noul: /instructions/i.test(input.state) ? 0.97 : 0.02 } } };
   },

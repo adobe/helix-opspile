@@ -125,6 +125,7 @@ describe('cogs: prices', () => {
 
   it('prices models: Workers AI by id, Bedrock by the model behind the inference profile', () => {
     close(costOf('workers_ai', 'input_tokens', '@cf/cloudflare/clef', 1e6), 0.24);
+    close(costOf('workers_ai', 'input_tokens', '@cf/cloudflare/clef-2', 1e6), 0.24);
     close(costOf('workers_ai', 'output_tokens', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', 1e6), 2.253);
     assert.equal(unitPrice('workers_ai', 'input_tokens', '@cf/unknown/model'), null);
     assert.equal(bedrockModel('us.anthropic.claude-opus-5-5'), 'claude-opus-5-5');

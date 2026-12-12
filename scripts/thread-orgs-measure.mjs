@@ -33,7 +33,9 @@ import { promisify } from 'node:util';
 import { orgPartners, ownerOf } from '../src/orgpartners.js';
 import { partnerDomains } from '../src/partners.js';
 import { partnerOf } from '../src/profiles.js';
-import { stateOf, threadMessages } from '../src/label.js';
+import {
+  CLEF, CLEF_MODEL, stateOf, threadMessages,
+} from '../src/label.js';
 import {
   ABOUT_MIN, aboutOf, aboutQuestion, aboutScores, ASK_CUSTOMERS,
 } from '../src/threadlinks.js';
@@ -47,6 +49,9 @@ const at = rest.indexOf('--profile');
 const profile = at >= 0 ? ['--profile', rest[at + 1]] : [];
 const opt = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : null);
 const sample = Number(opt('--clef')) || 0;
+// `--model clef`: another Clef than the Worker's, to compare (scripts/clef-measure.mjs).
+const clefModel = opt('--model') || CLEF_MODEL;
+const clefId = opt('--model') ? `@cf/cloudflare/${clefModel}` : CLEF;
 const bucket = opt('--bucket');
 const run = promisify(execFile);
 
@@ -249,7 +254,7 @@ if (sample && bucket) {
     const state = `This channel is of ${partner}, a partner of Adobe's (an agency or system integrator)`
       + ` that works for several of Adobe's customers.\n${stateOf({ ...t, org_type: 'partner' }, messages)}`;
     const questions = Object.fromEntries(ask.map((c, i) => [`about_${i}`, aboutQuestion(c, partner)]));
-    const said = messages.length ? await AI.run('@cf/cloudflare/clef', { model: 'clef', state, questions })
+    const said = messages.length ? await AI.run(clefId, { model: clefModel, state, questions })
       .catch(() => null) : null;
     const clef = new Map();
     ask.forEach((c, i) => {

@@ -178,7 +178,7 @@ describe('favicons: finding an org\'s', () => {
     // Sites are asked as a browser asks.
     assert.deepEqual([...agents].map((a) => /^Mozilla\/5\.0 \(Macintosh.*Chrome\/[\d.]+ Safari/.test(a)), [true]);
     assert.equal(icons[0].image, undefined);
-    // Four images per question set; Clef is told where each is from.
+    // The four images in one question set; Clef is told where each is from.
     assert.deepEqual(asked.map((b) => b.images.length), [4]);
     assert.match(asked[0].state, /1\. the favicon of acme\.example \(the site's title: "ACME"\)/);
     assert.match(asked[0].state, /an icon the website www\.acme\.example names, www\.acme\.example\/touch\.png/);

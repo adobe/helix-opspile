@@ -1440,7 +1440,7 @@ describe('backfill, mentions and labels', () => {
     const AI = {
       async run(model, input) {
         calls.push({ model, input });
-        return model.endsWith('/clef') ? {
+        return model.endsWith('/clef-2') ? {
           model: 'clef',
           answers: { next_actor: { type: 'choice', choice: 'vendor', probabilities: { vendor: 0.8 } } },
         } : { model: 'clairic', answers: {} };
@@ -1458,7 +1458,7 @@ describe('backfill, mentions and labels', () => {
       ON CONFLICT (slug) DO UPDATE SET type = 'vendor'`).run(org, NOW_ISO);
     const r = await labelThread(e, 'slack:E1:C1:1.1', new Date(NOW_ISO));
     assert.equal(r.next_actor, 'vendor');
-    const first = calls.find((c) => c.model.endsWith('/clef') && c.input.questions.next_actor);
+    const first = calls.find((c) => c.model.endsWith('/clef-2') && c.input.questions.next_actor);
     assert.match(first.input.questions.next_actor.instructions, /Adobe is the customer/);
     assert.deepEqual(Object.keys(first.input.questions.next_actor.criteria), ['us', 'vendor', 'nobody']);
     assert.match(first.input.state, /\nVendor: .* \(Adobe is its customer here\)\n/);
@@ -1470,7 +1470,7 @@ describe('backfill, mentions and labels', () => {
     const AI = {
       async run(model, input) {
         calls.push({ model, input });
-        if (model.endsWith('/clef')) {
+        if (model.endsWith('/clef-2')) {
           return {
             model: 'clef',
             answers: {
@@ -1515,7 +1515,7 @@ describe('backfill, mentions and labels', () => {
     assert.deepEqual([r.result, r.next_actor, r.kind, r.facts], ['labeled', 'us', 'incident', 1]);
     // Clef is asked in calls of at most MAX_QUESTIONS: the labels first, then topics and the
     // tech stack the admin team configured (migration 0043).
-    const clef = calls.filter((c) => c.model.endsWith('/clef'));
+    const clef = calls.filter((c) => c.model.endsWith('/clef-2'));
     const sizes = clef.map((c) => Object.keys(c.input.questions).length);
     assert.ok(sizes.length > 1 && sizes.every((n) => n <= MAX_QUESTIONS));
     const asked = clef.flatMap((c) => Object.keys(c.input.questions));
@@ -1607,7 +1607,7 @@ describe('backfill, mentions and labels', () => {
   it('keeps "about" unasked, not empty, when its call fails', async () => {
     const AI = {
       async run(model, input) {
-        if (model.endsWith('/clef')) {
+        if (model.endsWith('/clef-2')) {
           if (Object.keys(input.questions).some((k) => k.startsWith('about.'))) {
             throw new Error('3040: capacity');
           }
@@ -1650,11 +1650,11 @@ describe('backfill, mentions and labels', () => {
           }
           return { response: (typeof answer === 'function' ? answer() : answer) ?? 'None' };
         }
-        if (model.endsWith('/clef') && input.questions.title) {
+        if (model.endsWith('/clef-2') && input.questions.title) {
           const title = /the title "([^"]*)"/.exec(input.questions.title.instructions)[1];
           return { model: 'clef', answers: { title: { type: 'noul', noul: fit[title] ?? 0.9 } } };
         }
-        return model.endsWith('/clef') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
+        return model.endsWith('/clef-2') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
       },
     };
     const keys = {

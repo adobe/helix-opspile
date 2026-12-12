@@ -64,6 +64,7 @@ import {
   PROMPT_VERSION, QUESTION, agreement, bradleyTerry, elo, firstP, fit, loadClassic, loadRank,
   pairKey, pairState, random, shuffle, swiss, withModel,
 } from './rank-lib.mjs';
+import { CLEF, CLEF_MODEL } from '../src/label.js';
 import { agreementWithYou, judge, readHuman } from './rank-judge.mjs';
 import { llm } from './rank-llm.mjs';
 import { behavior } from './rank-behavior.mjs';
@@ -88,7 +89,6 @@ const EXPERT_EVENTS = join(DIR, 'expert-events.jsonl');
 // Today's kind of every thread trained on (`labels`), kept across samples.
 const LABELS = join(DIR, 'labels.json');
 const RANK_JS = join(ROOT, 'ui', 'rank.js');
-const CLEF = '@cf/cloudflare/clef';
 
 function options(argv) {
   const out = { _: [] };
@@ -291,7 +291,7 @@ function clef(opts) {
     const r = await fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'clef', state, questions: QUESTION }),
+      body: JSON.stringify({ model: CLEF_MODEL, state, questions: QUESTION }),
     });
     if ((r.status === 429 || r.status >= 500) && tries > 1) {
       await new Promise((ok) => {
