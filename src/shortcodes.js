@@ -14,7 +14,7 @@ import {
   EMOJI_ALIASES, EMOJI_KEYWORDS, SKIN_TONES, SLACK_EMOJI,
 } from './emoji.js';
 import { emojiLookup, squash } from './emojinames.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { appFor, slackApps } from './slackapps.js';
 
 /**
@@ -328,7 +328,7 @@ export async function askClef(env, code, list, timeoutMs = CLEF_TIMEOUT_MS) {
   };
   try {
     const res = await inTime(() => env.AI.run(CLEF, {
-      model: 'clef',
+      model: CLEF_MODEL,
       state: `A person wrote the emoji shortcode :${code}: in a chat message, but no emoji has`
         + ' that name.',
       questions: {
@@ -404,7 +404,7 @@ export async function rankEmoji(env, typed, timeoutMs = SUGGEST_TIMEOUT_MS, { wa
   const list = candidates(q);
   try {
     const res = await inTime(() => env.AI.run(CLEF, {
-      model: 'clef',
+      model: CLEF_MODEL,
       state: `A person is typing an emoji shortcode in a chat message and has typed :${q} so`
         + ' far; they have not finished the name, and may not know its exact spelling.',
       questions: {

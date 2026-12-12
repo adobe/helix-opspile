@@ -12,7 +12,7 @@
 
 import { parse, render } from './channels.js';
 import { sweepDelay, sweepsNow } from './deadjobs.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { QUOTE_HEAD, quotesAsText } from './markdown.js';
 import { fold } from './mention-match.js';
 import { notifyRoom } from './notify.js';
@@ -206,7 +206,7 @@ export async function askClef(env, text, candidates) {
     criteria[`c${i}`] = `Continues this earlier thread${when}: ${c.text.slice(0, SNIPPET)}`;
   });
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     state: text.slice(0, MAX_TEXT * 2),
     questions: {
       continues: {
@@ -553,7 +553,7 @@ export async function askClefConversation(env, text, at, convs, opts = {}) {
     criteria[`c${i}`] = `Continues conversation ${LABELS[i]} (${c.messages[0].text.slice(0, 80)})`;
   });
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     state,
     questions: {
       continues: { type: 'choice', instructions: CONVERSATION_INSTRUCTIONS, criteria },
@@ -711,7 +711,7 @@ async function separate(env, prev, prevBody, next, nextBody) {
   }
   const gap = Math.max(0, Math.round((Date.parse(next.root_at) - Date.parse(prev.root_at)) / 1000));
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     state: `Previous message, by the same person, ${gap} seconds before:\n${String(prevBody).slice(0, MAX_TEXT)}`
       + `\n\nNew message:\n${String(nextBody).slice(0, MAX_TEXT)}`,
     questions: { separate: { type: 'noul', instructions: SEPARATE_INSTRUCTIONS } },

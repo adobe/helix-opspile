@@ -1367,7 +1367,8 @@ thread key   slack:<enterpriseId>:<channelId>:<thread_ts>
 
 **Enrichment on write.** When a message is copied into this pile:
 
-- **[Clef](https://blog.cloudflare.com/clairic-extraction-model/)** (a decision model)
+- **[Clef](https://blog.cloudflare.com/clairic-extraction-model/)** (a decision model: Clef 2,
+  `@cf/cloudflare/clef-2`, `CLEF` in src/label.js; README, "Measure Clef against another")
   classifies the thread: who has to act next (`us`, `customer`, `vendor`, `nobody`), what kind
   of thread it is (incident, security, question, request, alert), and urgency. Thread-level
   results live in the index (pile 4).

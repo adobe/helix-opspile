@@ -46,7 +46,7 @@ import {
   explainFacts, FACTS_DAYS, FACTS_K, FACTS_MIN, RELATED_MIN, RELATED_P, RELATED_SURE, SAME_QUESTION,
   sameState, sharedFacts,
 } from '../src/threadlinks.js';
-import { CLEF } from '../src/label.js';
+import { CLEF, CLEF_MODEL } from '../src/label.js';
 import { threadVectorId } from '../src/vectors.js';
 
 const [db, ...rest] = process.argv.slice(2);
@@ -58,6 +58,9 @@ const opt = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : null
 const profile = opt('--profile') ? ['--profile', opt('--profile')] : [];
 const vectorIndex = opt('--vectors');
 const sample = Number(opt('--clef')) || 0;
+// `--model clef`: another Clef than the Worker's, to compare (scripts/clef-measure.mjs).
+const clefModel = opt('--model') || CLEF_MODEL;
+const clefId = opt('--model') ? `@cf/cloudflare/${clefModel}` : CLEF;
 const bucket = opt('--bucket');
 const days = Number(opt('--days')) || FACTS_DAYS;
 const run = promisify(execFile);
@@ -411,8 +414,8 @@ if (vectorIndex && kept.length) {
       if (!state) {
         return null;
       }
-      const res = await cfJson(['ai', 'run', CLEF, '--body', JSON.stringify({
-        model: 'clef', state, questions: { same: { type: 'noul', instructions: SAME_QUESTION } },
+      const res = await cfJson(['ai', 'run', clefId, '--body', JSON.stringify({
+        model: clefModel, state, questions: { same: { type: 'noul', instructions: SAME_QUESTION } },
       })]).catch(() => null);
       const p = res && res.answers && res.answers.same && res.answers.same.noul;
       return typeof p === 'number' ? p : null;

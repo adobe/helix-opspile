@@ -28,6 +28,7 @@
     "response:waits": "node scripts/wait-backtest.mjs",
     "partners:threads": "node scripts/thread-orgs-measure.mjs",
     "facts:links": "node scripts/fact-links-measure.mjs",
+  "clef:measure": "node scripts/clef-measure.mjs",
     "topics:splits": "node scripts/topic-split-measure.mjs",
     "truth": "node scripts/truth.mjs",
     "models": "node scripts/models.mjs",

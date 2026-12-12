@@ -17,7 +17,9 @@ import {
   combined, factIndex, keysOf, keyWeight, MIN_WEIGHT, SPECIFIC, spreadOf,
 } from './factweights.js';
 import { registrable } from './favicons.js';
-import { CLEF, stateOf, threadMessages } from './label.js';
+import {
+  CLEF, CLEF_MODEL, stateOf, threadMessages,
+} from './label.js';
 import {
   customersOf, OWNER_SPREAD, ownerOf, partnersOf, standingOf,
 } from './orgpartners.js';
@@ -309,7 +311,7 @@ async function timed(what, fn) {
 async function askAbout(env, state, customers, partner) {
   const keys = new Map(customers.map((c, i) => [`about_${i}`, c.slug]));
   const questions = Object.fromEntries(customers.map((c, i) => [`about_${i}`, aboutQuestion(c, partner)]));
-  const res = await timed('about', () => env.AI.run(CLEF, { model: 'clef', state, questions }));
+  const res = await timed('about', () => env.AI.run(CLEF, { model: CLEF_MODEL, state, questions }));
   const out = new Map();
   for (const [k, slug] of keys) {
     const p = Number(res && res.answers && res.answers[k] && res.answers[k].noul);
@@ -913,7 +915,7 @@ async function askSame(env, a, b, opts = {}) {
     return null;
   }
   const res = await timed('same', () => env.AI.run(CLEF, {
-    model: 'clef', state, questions: { same: { type: 'noul', instructions: SAME_QUESTION } },
+    model: CLEF_MODEL, state, questions: { same: { type: 'noul', instructions: SAME_QUESTION } },
   }));
   const p = Number(res && res.answers && res.answers.same && res.answers.same.noul);
   return Number.isFinite(p) ? p : null;

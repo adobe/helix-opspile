@@ -1377,6 +1377,30 @@ forward a day at a time over the last `--days`, estimating each wait from what w
 before it, and prints counts and errors only, no message and no name. The error is on the log
 of the minutes, so 0.7 is about a factor of two.
 
+### Measure Clef against another
+
+The Worker's Clef (`CLEF` and `CLEF_MODEL` in src/label.js) beside another (`--a`, the first
+Clef by default), on the same threads of a database and pile 2, read-only:
+
+```sh
+npm run clef:measure -- <D1 id> --bucket <pile 2's bucket> [--profile <cf profile>] \
+  [--a clef] [--threads 40] [--cuts 60] [--screen 0] [--days 30] \
+  [--roots 0 --roots-index <VECTORS index>] [--details <a file of your own>]
+```
+
+`--threads` threads are labeled again by `labelThread` itself, every Clef call it makes asked of
+both models with the same input (Clairic and the title model are not asked); per kind of question
+it prints how often the two agree at the threshold the code reads it at, and at which threshold
+the other would say yes as often. `--cuts` places in customers' threads where the other side
+posted next are asked who has to act next, the one who did being the truth. `--screen` customers'
+messages from those threads and a few made-up ones are screened for prompt injection as the
+agents' deliveries do. `--roots` roots are re-threaded once with each model as they arrived (no
+reply of their own yet), and whether somebody answered one in its own platform thread since tells
+a new topic. Label reviews are asked again too. It prints counts, shares and times only, sends no
+write, and with `--details` writes what the two disagreed on, with the text they read, to that
+file for a person to read (make it with mktemp, delete it after, never commit it). The scripts
+below that ask Clef take `--model clef` to ask the first Clef instead.
+
 ### Measure the thread links
 
 How many partner threads get a customer, and how surely (src/threadlinks.js, docs/ARCHITECTURE.md,

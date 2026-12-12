@@ -18,7 +18,7 @@ import {
 } from './factweights.js';
 import { orgDomain } from './favicons.js';
 import { json } from './http.js';
-import { CLEF, threadMessages } from './label.js';
+import { CLEF, CLEF_MODEL, threadMessages } from './label.js';
 import { facts as orgFacts, mailDomains } from './orgmerge.js';
 import { partnerDomainLookup, partnerDomains, withoutPartners } from './partners.js';
 import {
@@ -848,7 +848,7 @@ async function askNoul(env, state, name, instructions, wait = ASK_TIMEOUT_MS) {
   });
   try {
     const res = await Promise.race([env.AI.run(CLEF, {
-      model: 'clef', state, questions: { [name]: { type: 'noul', instructions } },
+      model: CLEF_MODEL, state, questions: { [name]: { type: 'noul', instructions } },
     }), timeout]);
     // A timeout answers null, and Number(null) is 0: only a number Clef gave is a verdict.
     const p = res && res.answers && res.answers[name] && res.answers[name].noul;

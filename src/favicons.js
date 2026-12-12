@@ -10,7 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { icoToPng } from './ico.js';
 import { domainList } from './lookup.js';
 
@@ -43,8 +43,8 @@ const CC_SLD = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu', 'ne', 'or
 const MAX_HOSTS = 10;
 const MAX_SITE_ICONS = 4;
 const MAX_CANDIDATES = 8;
-/** Clef reads at most this many images per question set. */
-const IMAGES_PER_ASK = 4;
+/** Clef 2 answers of each image apart in a question set of at most this many (32 in all). */
+const IMAGES_PER_ASK = 12;
 const MAX_IMAGE_BYTES = 512 * 1024;
 const MAX_HTML_BYTES = 256 * 1024;
 const FETCH_MS = 4000;
@@ -300,9 +300,9 @@ function describe(c) {
 }
 
 /**
- * Clef's probability that each of up to four candidates is the org's icon: that its website is
- * the org's (a question about the name, which Clef knows more about than about logos) and
- * that its image is a real logo, not a placeholder (a question about the image).
+ * Clef's probability that each of up to IMAGES_PER_ASK candidates is the org's icon: that its
+ * website is the org's (a question about the name, which Clef knows more about than about logos)
+ * and that its image is a real logo, not a placeholder (a question about the image).
  */
 async function askClef(env, org, batch) {
   const who = org.name ? `"${org.name}" (slug ${org.slug})` : `"${org.slug}"`;
@@ -326,7 +326,7 @@ async function askClef(env, org, batch) {
     };
   });
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     images: batch.map((c) => ({ content_type: c.image.type, base64: c.image.base64 })),
     state,
     questions,

@@ -13,7 +13,7 @@
 import { platformName } from './platforms.js';
 import { cachedGraph } from './graph.js';
 import { BACKGROUND } from './graphretry.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import {
   getChannel, isStaffDomain, loadRules, slackApi,
 } from './lookup.js';
@@ -405,7 +405,9 @@ export function channelQuestions(criteria) {
 export async function classifyChannel(env, ch, ctx, now = Date.now()) {
   const f = await channelFacts(env, ch, ctx);
   const state = channelState(f);
-  const res = await env.AI.run(CLEF, { model: 'clef', state, questions: channelQuestions(ctx.criteria) });
+  const res = await env.AI.run(CLEF, {
+    model: CLEF_MODEL, state, questions: channelQuestions(ctx.criteria),
+  });
   const a = (res && res.answers) || {};
   const pick = (q) => (a[q]
     ? [a[q].choice, a[q].probabilities?.[a[q].choice] ?? a[q].confidence ?? null]
@@ -429,7 +431,7 @@ export async function classifyChannel(env, ch, ctx, now = Date.now()) {
       kindP,
       f.through || '',
       ctx.options,
-      (res && res.model) || 'clef',
+      (res && res.model) || CLEF_MODEL,
       new Date(now).toISOString(),
     )
     .run();
