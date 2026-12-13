@@ -331,7 +331,12 @@ export const STARRED = ['tyrell'];
  * comes from: the thread in the inbox, and beside it the thread on its platform ("in Slack", and
  * the header's icon opens it there, src/requestthreads.js `originOf`). One from the customer
  * portal has no platform of its own: only the inbox's link. `ago` in days, `answers` for one
- * answered (`decided` days ago).
+ * answered (`decided` days ago); `status` and `note` for one closed otherwise: a reply Dana typed
+ * in its thread is her answer in her own words (answered, no `answers`) or, declining, "I don't
+ * know" (`unknown`); one asked more than three days ago that nobody answered has expired.
+ * `notes` are what she wrote in its thread (`[days ago, text]`), `read` when she last read it:
+ * closed, none of them is unread for her, so "Questions for you" is bold, and counted, for those
+ * that wait only (src/requestthreads.js `closedRead`).
  */
 export const QUESTIONS = [
   {
@@ -356,6 +361,46 @@ export const QUESTIONS = [
     ago: 0.02,
     answers: [{ pick: 'Yes, it replaces it', text: 'So it has to list the blocks of the site\'s too.' }],
     decided: 0.01,
+  },
+  // Expired after Dana wrote in it and read it: the deadline's line came later, and it is read.
+  {
+    id: 'd9e0f1a2b3c4',
+    thread: 'Own CDN in front of the managed CDN',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Jonas asks for a guideline on a CDN of their own in front of the managed one. kb-team has the managed CDN\'s docs, not whether a second one in front is supported.',
+    items: [{ text: 'Is a customer CDN in front of the managed CDN supported?', guess: 'Yes, with the origin shield off', choices: ['Yes, with the origin shield off', 'No, not supported'] }],
+    ago: 4.5,
+    notes: [[4.2, 'Checking with the CDN folks first.']],
+    read: 4.2,
+  },
+  // Answered with a reply Dana typed in its thread: her words are the answer.
+  {
+    id: 'e0f1a2b3c4d5',
+    thread: 'Release 42 cut',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Tom asks whether anything else lands before the freeze. The release notes list only the cache header fix.',
+    items: [{ text: 'Does anything besides the cache header fix land before the freeze?', guess: 'No, only that fix' }],
+    ago: 1.2,
+    status: 'answered',
+    note: 'Only the cache header fix; the redirect change waits for release 43.',
+    decided: 1,
+    read: 1.1,
+  },
+  // Declined with a reply Dana typed in its thread: closed as "I don't know".
+  {
+    id: 'f1a2b3c4d5e6',
+    thread: 'Preview restarts after the cache flush',
+    team: 'platform',
+    purpose: 'runbook',
+    why: 'Lena says the cache flush job restarts the preview workers after every deploy. kb-team has no runbook for a preview that answers 503 meanwhile.',
+    items: [{ text: 'How long may the preview answer 503 after a deploy?', guess: 'About a minute' }],
+    ago: 0.6,
+    status: 'unknown',
+    note: 'Please don\'t ask me about the preview workers, I don\'t work on them.',
+    decided: 0.5,
+    read: 0.55,
   },
 ];
 

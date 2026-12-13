@@ -612,12 +612,22 @@ theirs is: it does not come back unread for them.
 
 **Question.** open → answered, passed or unknown; open → expired (`questions.status`, migration
 0104, `src/questions.js`, `src/agent/question.js`). The agent asks (`ask_teammate`), and only the
-person it asks closes it, from its thread in their inbox (src/requestthreads.js, kind `question`);
+person it asks closes it, from its thread in their inbox (src/requestthreads.js, kind `question`):
+with a button (Answer, Ask someone else, I don't know), or with a reply typed in its thread's box
+(`addNote`, the kind's `reply`), which is their answer in their own words (answered, no answer item
+by item, the words its note), or unknown when Clef says it declines (`replyClosing`; without Clef's
+answer, answered). The typed reply's words go in one batch before the close, into the thread's log
+on the opposite condition (`noteUnlessOpen`): the question's note when the close closes it, else a
+note of the thread's, never both and never neither. Someone else's reply closes nothing (the
+question is only its person's to open, and `reply` checks it is them);
 `CHECK` keeps the status to those five, and the close is `WHERE status = 'open' AND deadline > now`,
 so of two answers, or an answer at the deadline, one wins. Expired is read off the clock (an open one
 past its `deadline`, three days) and written only when the agent asks the same person on the same
 thread again, which closes it first so that the partial unique index (one open per thread and
-person) makes room. `told_at` is written after the agent took the answer (`ThreadAgent.answered`);
+person) makes room. A closed question is never unread for its person (`closedRead` in
+`requestEntries`): nothing comes into its thread after it for them (the expiry's line is the
+inbox's, at the deadline), so neither its line nor anything else of it counts. `told_at` is
+written after the agent took the answer (`ThreadAgent.answered`);
 one it could not be told stays closed, untold, and its thread says so. An admin asks the same way
 from a request of the admin team's inbox ("Ask a colleague", src/requestthreads.js; `asked_by`,
 migration 0117): its `thread` is the request's key, and closing it writes how it ended into that
@@ -626,8 +636,10 @@ request's `request_log`, as a note of whoever answered, and `told_at`, in one ba
 there. An ask `askTeammate` refuses writes nothing and tells nobody, and is no transition: a fact
 alone, nobody it may ask, and a question that does not clear the bar of the person it asks (Clef's
 need below `barOf` of their odds, or no answer from Clef while they have a bar). The odds are read
-anew at each ask, from the rows above, and kept nowhere. [Question.tla](models/Question.tla)
-models both.
+anew at each ask, from the rows above, and kept nowhere: a typed decline is unknown, a miss as an
+I don't know is. [Question.tla](models/Question.tla) models both, typed replies among the answers
+(QuestionBrokenWho.cfg: someone else's reply closes it; QuestionBrokenReply.cfg: its note apart
+from its close, lost when the close lost and the isolate went).
 
 **Membership request.** open → confirmed (added, or member: on the team already), declined or
 withdrawn (`member_requests`, migration 0096; `src/memberrequests.js`). One open request per team and

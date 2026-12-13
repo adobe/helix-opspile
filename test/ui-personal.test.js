@@ -22,6 +22,8 @@ import assert from 'node:assert/strict';
 import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
+import { requestEntries } from '../src/requestthreads.js';
+import { d1 } from './d1.js';
 import { SCRIPTS } from './ui.js';
 
 const html = SCRIPTS['inbox.js'];
@@ -984,6 +986,38 @@ describe('the simple personal view', () => {
       assert.equal(page.youCount({ ...q, unread: false, request: { open: false } }), 0);
       // A thread's bot reply for you counts as a person's (unreadForYou), once it is unread.
       assert.equal(page.youCount({ thread: 't', unread: true, unreadForYou: 1 }), 1);
+    });
+
+    it('leaves a closed question out: Questions for you is bold and counted for the open one only', async () => {
+      // As GET /api/requests?mine=1 gives them (src/requestthreads.js): made-up questions of the
+      // viewer's, one expired after they last read it, one answered since, one still waiting.
+      const DB = d1({
+        people: [{
+          id: ME, email: 'ada@staff.example', name: 'Ada', staff: 1, teams: ['edge'],
+        }],
+        teams: [{ slug: 'edge', name: 'Edge ops' }],
+      });
+      const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
+      const ask = DB.sqlite.prepare(`INSERT INTO questions (id, thread, team, email, purpose, why,
+          items, status, asked_at, deadline, answers, decided_at)
+        VALUES (?, ?, 'edge', 'ada@staff.example', 'reply', 'Why', '[{"text":"Q?"}]', ?, ?, ?, ?, ?)`);
+      ask.run('0000000000e1', 'slack:E1:C1:1', 'open', day(4), day(1), null, null);
+      ask.run('0000000000a1', 'slack:E1:C1:2', 'answered', day(3), day(-1), '[{"text":"A"}]', day(1));
+      DB.sqlite.prepare(`INSERT INTO watermarks (person, thread, read_at, via, updated_at)
+        VALUES (?, ?, ?, 'open', ?)`).run(ME, 'request:question:0000000000e1', day(3), day(3));
+      const me = { id: ME, email: 'ada@staff.example', teams: [{ slug: 'edge', role: 'member' }] };
+      const entries = async () => (await requestEntries({ DB, STAFF_DOMAINS: 'staff.example' }, me, { mine: true })).threads;
+      // Its "customer" (the column names it as the page's customerName does: here, by its slug).
+      const questions = '_request-question';
+      state.data.threads = [...inbox(), ...await entries()];
+      assert.match(columnRow(questions), /<span class="lab">_request-question<\/span>/);
+      assert.equal(badge(columnRow(questions)), null);
+      assert.equal(badge(columnRow('')), '3');
+      ask.run('0000000000b1', 'slack:E1:C1:3', 'open', day(0.1), day(-2.9), null, null);
+      state.data.threads = [...inbox(), ...await entries()];
+      assert.match(columnRow(questions), /<span class="lab new">_request-question<\/span>/);
+      assert.equal(badge(columnRow(questions)), '1');
+      assert.equal(badge(columnRow('')), '4');
     });
 
     it('counts the unread messages that mention you: beside each customer, in all, and on the rows', () => {

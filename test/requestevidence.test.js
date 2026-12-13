@@ -196,6 +196,33 @@ describe('the evidence of a request', () => {
     assert.equal(notes().length, 1);
   });
 
+  it('takes a colleague\'s typed reply as their answer, into the request\'s log', async () => {
+    const e = env();
+    const r = await quiet(() => call(e, BO, 'POST', '/api/admin/org-partner-requests', {
+      customer: 'globex', partner: 'agency', action: 'link', note: 'Do they work for Globex?',
+    }));
+    const key = requestKey('partner', r.body.request.id);
+    await quiet(() => call(e, ADA, 'POST', '/api/requests/resolve', {
+      key, action: 'ask', values: { who: 'cy@staff.example', question: 'Does the agency run Globex\'s site?' },
+    }));
+    const [q] = rows(e, 'SELECT id FROM questions');
+    const thread = requestKey('question', q.id);
+    // Bo, who is not asked, closes nothing.
+    const bo = await quiet(() => call(e, BO, 'POST', '/api/requests/note', { key: thread, text: 'They do.' }));
+    assert.equal(bo.status, 404);
+    const res = await quiet(() => call(e, CY, 'POST', '/api/requests/note', { key: thread, text: 'Yes, since the spring.' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.done, 'Sent to the admin team as your answer. The admin team reads it in its request.');
+    assert.equal(res.body.thread.request.status, 'answered');
+    assert.deepEqual(rows(e, 'SELECT status, note FROM questions').map((x) => [x.status, x.note]), [['answered', 'Yes, since the spring.']]);
+    assert.ok(rows(e, 'SELECT told_at FROM questions')[0].told_at);
+    // In the request's log as Cy's, once; the question's thread has no note besides its close.
+    const after = await quiet(() => call(e, ADA, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`));
+    const last = after.body.messages.at(-1);
+    assert.deepEqual([last.author.name, last.body], ['Cy', 'Answered, in their own words:\n\n> Yes, since the spring.']);
+    assert.deepEqual(rows(e, `SELECT body FROM request_log WHERE request = '${thread}'`), []);
+  });
+
   it('shows Clef the deciding messages, and asks again on no new thread', async () => {
     const e = env();
     const load = () => quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));

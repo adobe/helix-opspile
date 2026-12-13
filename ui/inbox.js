@@ -7555,9 +7555,16 @@ function rqCard(key, req) {
     <div class="rq-acts">${buttons}</div>${off}${open ? rqForm(open) : ''}</div>`;
 }
 
-/** The reply box's place: the decision log's box (a question's: notes of yours). */
-function rqComposer(key) {
+/**
+ * The reply box's place: the decision log's box (a question's: notes of yours). While a question
+ * waits for you, what you write there is your answer, in your own words: it closes the question,
+ * as your answer, or as your "I don't know" when it declines (src/requestthreads.js `reply`).
+ */
+function rqComposer(key, req) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span></div>`;
+  if (isQuestionKey(key) && req?.open) {
+    return `<div class="composer rqbox"><label class="rq-lbl" for="rqnote">Or answer in your own words: it closes the question, as your answer, or as your "I don't know"</label><textarea id="rqnote" rows="1"></textarea><button class="send" id="rqsend"${rq.noting ? ' disabled' : ''}>Send</button></div>`;
+  }
   const what = {
     question: 'Your notes: only you see them, and the agent does not',
     tool: 'Decision log: what you write here, only who decides it sees, and the agent does not',
@@ -7604,7 +7611,7 @@ function drawRequest(key, data, view) {
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}</div><div class="l2"></div></div>`;
   renderPane(pane, key, {
-    head, items, reply: rqComposer(key), patch: !view.switching,
+    head, items, reply: rqComposer(key, req), patch: !view.switching,
   });
   placeSidePanel(key, thread, []);
   syncSideTab();
@@ -7709,6 +7716,11 @@ async function rqNote(key) {
   state.composers.delete(key);
   if ($('rqnote') && state.open === key) $('rqnote').value = '';
   state.cache.set(key, { data: res.body.thread, at: Date.now() });
+  // A question's answer, typed: what came of it, as its buttons say.
+  if (res.body.done) {
+    Object.assign(rq, { open: null, values: {}, preview: {} });
+    toast(plain(res.body.done));
+  }
   rqList.at = 0;
   redrawRequest(key);
   loadInbox();

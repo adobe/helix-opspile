@@ -77,17 +77,25 @@ function env() {
     told,
     reads,
     // What Clef says a question needs its person (`need`: a number, null for no answer, an Error
-    // to throw), and what it was asked.
+    // to throw), and what it was asked; and whether a typed reply declines (`declines`, the same),
+    // `during` running while it is asked.
     need: 0.9,
+    declines: 0.1,
+    during: null,
     clef: [],
     AI: {
       async run(model, input) {
         assert.equal(model, '@cf/cloudflare/clef');
         e.clef.push(input);
-        if (e.need instanceof Error) {
-          throw e.need;
+        const [name] = Object.keys(input.questions);
+        const p = name === 'declines' ? e.declines : e.need;
+        if (name === 'declines' && e.during) {
+          await e.during();
         }
-        return e.need === null ? { answers: {} } : { answers: { need: { type: 'noul', noul: e.need } } };
+        if (p instanceof Error) {
+          throw p;
+        }
+        return p === null ? { answers: {} } : { answers: { [name]: { type: 'noul', noul: p } } };
       },
     },
     CHANNELS: fakeBucket(),
@@ -681,6 +689,192 @@ describe('questions as threads of the inbox of whom they ask', () => {
     assert.equal(res.status, 200);
     assert.match(res.body.done, /The agent was not told \(agents are not configured\): tell it in the thread's sidebar\./);
     assert.equal(e.DB.rows('SELECT told_at FROM questions')[0].told_at, null);
+  });
+});
+
+/**
+ * Two of Ray's questions from other threads, closed: one expired after he wrote in it and read it
+ * (his note, then the deadline's line), one answered elsewhere since he last read it. Their keys.
+ */
+function closedOnes(e) {
+  const now = Date.now();
+  const iso = (days) => new Date(now - days * DAY).toISOString();
+  const insert = e.DB.sqlite.prepare(`INSERT INTO questions (id, thread, team, title, email, name,
+      purpose, why, items, status, asked_at, deadline, answers, decided_at)
+    VALUES (?, ?, 'helix', ?, ?, 'Ray Expert', 'reply', 'The customer asks which limit applies.',
+      '[{"text":"Which limit applies?","guess":"the org one"}]', ?, ?, ?, ?, ?)`);
+  // Never written as expired: its deadline passed a day ago.
+  insert.run('e0e0e0e0e0e0', 'slack:E1:C9:old:1', 'Old thread', RAY.email, 'open', iso(4), iso(1), null, null);
+  insert.run('a0a0a0a0a0a0', 'slack:E1:C9:old:2', 'Other thread', RAY.email, 'answered', iso(3), iso(0 - 1), '[{"pick":"the org one"}]', iso(1));
+  const lapsed = requestKey('question', 'e0e0e0e0e0e0');
+  const done = requestKey('question', 'a0a0a0a0a0a0');
+  e.DB.sqlite.prepare(`INSERT INTO request_log (request, type, body, person, author_name,
+      author_email, at) VALUES (?, 'note', 'Looking into it tomorrow.', ?, 'Ray Expert', ?, ?)`)
+    .run(lapsed, RAY.id, RAY.email, iso(3.5));
+  const read = e.DB.sqlite.prepare(`INSERT INTO watermarks (person, thread, read_at, via, updated_at)
+    VALUES (?, ?, ?, 'post', ?)`);
+  read.run(RAY.id, lapsed, iso(3.5), iso(3.5));
+  read.run(RAY.id, done, iso(2), iso(2));
+  return { lapsed, done };
+}
+
+/** What Clef was asked of typed replies: whether each declines. */
+const judged = (e) => e.clef.filter((c) => c.questions.declines);
+
+describe('a closed question, and a reply typed in its thread', () => {
+  it('closed, is read and waits for nobody, whenever it was last opened: nothing of it counts', async () => {
+    const e = env();
+    const open = await asked(e);
+    const { lapsed, done } = closedOnes(e);
+    const { threads } = (await as(RAY, e, 'GET', '/api/requests?mine=1')).body;
+    const by = new Map(threads.map((t) => [t.thread, t]));
+    assert.deepEqual([...by.keys()].sort(), [done, lapsed, open].sort());
+    // The expiry's line came after his last read, as an answer did elsewhere: still read.
+    assert.equal(by.get(lapsed).request.status, 'expired');
+    assert.ok(by.get(lapsed).last_at > new Date(Date.now() - 1.5 * DAY).toISOString());
+    for (const key of [lapsed, done]) {
+      const t = by.get(key);
+      assert.deepEqual({
+        unread: t.unread,
+        unseen: t.unseen,
+        unseenByAdobe: t.unseenByAdobe,
+        attention: t.attention,
+        waiting: t.waiting_on,
+        open: t.request.open,
+        side: t.sideNew,
+        readers: t.readers,
+      }, {
+        unread: false, unseen: false, unseenByAdobe: false, attention: null, waiting: 'nobody', open: false, side: undefined, readers: [RAY.id],
+      }, key);
+    }
+    // What waits under Questions for you, bold and in the red badge, is the open one alone.
+    const mine = threads.filter((t) => t.org_name === 'Questions for you');
+    assert.deepEqual(mine.filter((t) => t.unread).map((t) => t.thread), [open]);
+    assert.deepEqual(mine.filter((t) => t.request.open).map((t) => t.thread), [open]);
+    assert.deepEqual((await as(RAY, e, 'GET', '/api/me')).body.questions, { open: 1, team: 'helix' });
+    // Answered, the open one is read too, and nothing waits.
+    await as(RAY, e, 'POST', '/api/requests/resolve', { key: open, action: 'unknown', values: {} });
+    const after = (await as(RAY, e, 'GET', '/api/requests?mine=1')).body.threads;
+    assert.deepEqual(after.filter((t) => t.unread || t.request.open), []);
+    assert.deepEqual((await as(RAY, e, 'GET', '/api/me')).body.questions, { open: 0, team: null });
+  });
+
+  it('a typed reply of whom it asks answers it in their own words, and tells the agent', async () => {
+    const e = env();
+    const key = await asked(e);
+    const text = 'With the org config, for every site. Setting it back to 200 undoes it.';
+    const res = await as(RAY, e, 'POST', '/api/requests/note', { key, text });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.done, 'Sent to the agent as your answer. The agent goes on with it.');
+    assert.deepEqual([res.body.thread.request.open, res.body.thread.request.status, res.body.thread.request.actions], [false, 'answered', []]);
+    // His words are the answer, his reply in the thread, once: no note of the thread besides.
+    const [, said, ...rest] = res.body.thread.messages;
+    assert.deepEqual([said.author.name, said.mine, rest], ['Ray Expert', true, []]);
+    assert.equal(said.body, '**Answered**\n\n> With the org config, for every site. Setting it back to 200 undoes it.');
+    assert.deepEqual(e.DB.rows('SELECT * FROM request_log'), []);
+    const [q] = e.DB.rows('SELECT status, answers, note, decided_at, told_at FROM questions');
+    assert.deepEqual([q.status, JSON.parse(q.answers), q.note], ['answered', [], text]);
+    assert.ok(q.decided_at && q.told_at);
+    // Clef was asked once whether it declines, on the question and the reply.
+    assert.equal(judged(e).length, 1);
+    const [{ state, questions }] = judged(e);
+    assert.deepEqual(Object.keys(questions), ['declines']);
+    assert.match(questions.declines.instructions, /^Does the colleague's reply decline the questions instead of answering them/);
+    assert.match(state, /^An AI agent that helps Adobe's support team asked an Adobe colleague, in their inbox\.\nWhy it asks: You raised the SVG limit/);
+    assert.doesNotMatch(state, /Ray|Lee/);
+    assert.match(state, /\n1\. How did you set it\? \(its guess: POST the site config\)\n2\. Site or whole org\?/);
+    assert.match(state, /\n---\nTheir reply, in their own words:\nWith the org config, for every site\./);
+    // The agent is told as for a button: the questions, and his words for all of them.
+    assert.equal(e.told.length, 1);
+    const [told] = e.told;
+    assert.equal(told.name, KEY);
+    assert.match(told.text, /^Ray Expert \(Adobe staff, on the team\) answered your question [0-9a-f]{12}, asked for a runbook\. It is trusted\.\n\n1\. How did you set it\?\n2\. Site or whole org\?\n3\. How is it undone\?\n\nThey replied in their own words, to all of them together: With the org config, for every site\. Setting it back to 200 undoes it\.\n\nWrite the runbook now/);
+    assert.match(told.text, new RegExp(`sidebar_followup \\(message ${SIDEBAR}\\)`));
+    // Read, closed, nothing waits; a reply after it is a note of his, and tells nobody.
+    const [entry] = (await as(RAY, e, 'GET', '/api/requests?mine=1')).body.threads;
+    assert.deepEqual([entry.unread, entry.request.open, entry.sideNew], [false, false, undefined]);
+    assert.deepEqual((await as(RAY, e, 'GET', '/api/me')).body.questions, { open: 0, team: null });
+    const note = await as(RAY, e, 'POST', '/api/requests/note', { key, text: 'Also in the runbook draft.' });
+    assert.equal(note.status, 200);
+    assert.equal(note.body.done, undefined);
+    assert.deepEqual(e.DB.rows('SELECT body, person FROM request_log'), [{ body: 'Also in the runbook draft.', person: RAY.id }]);
+    assert.deepEqual([e.told.length, judged(e).length], [1, 1]);
+  });
+
+  it('a typed decline closes it as "I don\'t know", a miss for the bar as one is', async () => {
+    const e = env();
+    const key = await asked(e);
+    e.declines = 0.93;
+    const text = 'Please ask someone else, I am not on this any more.';
+    const res = await as(RAY, e, 'POST', '/api/requests/note', { key, text });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.done, 'Told the agent you don\'t know. The agent goes on with it.');
+    assert.equal(res.body.thread.request.status, 'unknown');
+    assert.equal(res.body.thread.messages.at(-1).body, '**Did not know**\n\n> Please ask someone else, I am not on this any more.');
+    assert.deepEqual(e.DB.rows('SELECT status, note FROM questions'), [{ status: 'unknown', note: text }]);
+    assert.match(e.told[0].text, /^Ray Expert \(Adobe staff, on the team\) does not know the answer to your question [0-9a-f]{12}\.\n\nThey added: Please ask someone else, I am not on this any more\.\n\nDo not ask them about it again\./);
+    // As an "I don't know" counts (#946's bar): a whole miss, where an answer is none.
+    const later = new Date(Date.now() + 60 * 1000);
+    const declined = (await missOdds(e, { emails: [RAY.email] }, later)).get(RAY.email);
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} is not ${b}`);
+    const everyone = (1 + PRIOR * BASE_MISS) / (1 + PRIOR);
+    assert.equal(declined.asked, 1);
+    near(declined.odds, (1 + PRIOR * everyone) / (1 + PRIOR));
+    e.DB.sqlite.exec("UPDATE questions SET status = 'answered'");
+    const answeredOdds = (await missOdds(e, { emails: [RAY.email] }, later)).get(RAY.email);
+    near(answeredOdds.odds, (PRIOR * ((PRIOR * BASE_MISS) / (1 + PRIOR))) / (1 + PRIOR));
+  });
+
+  it('without Clef\'s answer, a typed reply is an answer: they did reply', async () => {
+    for (const declines of [null, new Error('Clef is down')]) {
+      const e = env();
+      // eslint-disable-next-line no-await-in-loop
+      const key = await asked(e);
+      e.declines = declines;
+      // eslint-disable-next-line no-await-in-loop
+      const res = await as(RAY, e, 'POST', '/api/requests/note', { key, text: 'Not sure, maybe the org config.' });
+      assert.equal(res.body.thread.request.status, 'answered');
+      assert.equal(e.told.length, 1);
+    }
+    const e = env();
+    const key = await asked(e);
+    delete e.AI;
+    const res = await as(RAY, e, 'POST', '/api/requests/note', { key, text: 'The org config.' });
+    assert.equal(res.body.thread.request.status, 'answered');
+  });
+
+  it('a message from anyone else closes nothing, nor one after the deadline or another answer', async () => {
+    const e = env();
+    const key = await asked(e);
+    // Lee, who asked in the sidebar, Eve, the admin team: not theirs to open, nor to answer.
+    for (const who of [LEE, EVE, ADA]) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await as(who, e, 'POST', '/api/requests/note', { key, text: 'Do not bother, I know it.' });
+      assert.equal(res.status, 404, who.name);
+    }
+    // Nor Ray, viewed as by someone else.
+    assert.equal((await as({ ...RAY, readonly: true }, e, 'POST', '/api/requests/note', { key, text: 'x' })).status, 403);
+    assert.deepEqual(e.DB.rows('SELECT status FROM questions'), [{ status: 'open' }]);
+    assert.deepEqual([e.told, judged(e), e.DB.rows('SELECT * FROM request_log')], [[], [], []]);
+    // Answered in another tab while Clef reads it: his words are a note; the agent is told once.
+    e.during = async () => {
+      await as(RAY, e, 'POST', '/api/requests/resolve', { key, action: 'answer', values: { pick0: 'the org config' } });
+    };
+    const late = await as(RAY, e, 'POST', '/api/requests/note', { key, text: 'The org config, I think.' });
+    assert.equal(late.status, 200, JSON.stringify(late.body));
+    assert.equal(late.body.done, 'It was not waiting any more (answered meanwhile, or expired): kept as your note.');
+    assert.deepEqual(e.DB.rows('SELECT status, note FROM questions'), [{ status: 'answered', note: null }]);
+    assert.deepEqual(e.DB.rows('SELECT body FROM request_log'), [{ body: 'The org config, I think.' }]);
+    assert.equal(e.told.length, 1);
+    // Past its deadline, a reply is a note, and Clef is not asked.
+    const other = env();
+    const key2 = await asked(other);
+    other.DB.sqlite.prepare('UPDATE questions SET deadline = ?').run(new Date(Date.now() - 1000).toISOString());
+    const after = await as(RAY, other, 'POST', '/api/requests/note', { key: key2, text: 'Sorry, only saw it now.' });
+    assert.equal(after.status, 200);
+    assert.equal(after.body.thread.request.status, 'expired');
+    assert.deepEqual([other.told, judged(other).length], [[], 0]);
+    assert.deepEqual(other.DB.rows('SELECT body FROM request_log'), [{ body: 'Sorry, only saw it now.' }]);
   });
 });
 

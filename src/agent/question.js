@@ -15,7 +15,7 @@ import { CLEF, stateOf } from '../label.js';
 import { isStaffDomain } from '../lookup.js';
 import { announceRequest } from '../requestkeys.js';
 import {
-  cleanItems, createQuestion, mayAsk, MAX_WHY, missOdds,
+  cleanItems, createQuestion, inOwnWords, mayAsk, MAX_WHY, missOdds,
 } from '../questions.js';
 import { modelProblem } from './model.js';
 import { sidebarAuthor } from './channelrequest.js';
@@ -346,8 +346,14 @@ export function answerNote(q, by) {
   if (q.status === 'unknown') {
     return `${by} (Adobe staff, on the team) does not know the answer to your question ${q.id}.${note}\n\nDo not ask them about it again. Leave the gap open where you keep it (say so in the knowledge base, not as a guess), and say in your note who else might know.${sidebarLine(q)}`;
   }
+  const todo = `${DO[q.purpose].replace('{by}', by)}${sidebarLine(q)}`;
+  // A reply they typed in the question's thread (src/questions.js replyClosing): one for all.
+  if (inOwnWords(q)) {
+    const asked = q.items.map((item, i) => `${i + 1}. ${item.text}`).join('\n');
+    return `${head}\n\n${asked}\n\nThey replied in their own words, to all of them together: ${q.note}\n\n${todo}`;
+  }
   const lines = q.items.map((item, i) => answerLine(item, q.answers[i], i)).join('\n');
-  return `${head}\n\n${lines}${note}\n\n${DO[q.purpose].replace('{by}', by)}${sidebarLine(q)}`;
+  return `${head}\n\n${lines}${note}\n\n${todo}`;
 }
 
 /** ThreadAgent.answered: the answer to one of its questions, as an input of its own. */

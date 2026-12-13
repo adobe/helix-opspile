@@ -1085,6 +1085,18 @@ function seedDiscordAccounts(DB, store) {
 }
 
 /**
+ * Clef, made up, for a reply Dana types in a question's thread (src/questions.js replyClosing):
+ * one that says she does not know, or to ask someone else, declines; any other answers it.
+ */
+const DEV_REPLY_CLEF = {
+  run: async (model, { state }) => {
+    const reply = state.split('Their reply, in their own words:\n').pop();
+    const declines = /don.?t know|no idea|ask (?:someone|somebody|them)|not me|don.?t ask/i.test(reply);
+    return { answers: { declines: { type: 'noul', noul: declines ? 0.9 : 0.1 } } };
+  },
+};
+
+/**
  * The thread agents the answers to their questions go to, and what is decided of the tools they
  * asked for (src/agent/stub.js decideTool): they take them, and do nothing.
  */
@@ -1302,12 +1314,19 @@ export function createAdmin(store, {
   // And those of a Slack thread and of a customer portal's (dev-ui-fixtures.mjs QUESTIONS). Each
   // thread's root, with its link on its platform where it has one, as D1 has it: what a question's
   // card opens the thread there with (src/requestthreads.js `originOf`), as the thread's view.
+  // Closed ones too: answered, expired (open past its deadline, as the clock reads it), and
+  // closed by a reply Dana typed, with what she wrote in them and when she last read them.
   const question = DB.sqlite.prepare(`INSERT INTO questions (id, thread, team, title, email, name,
-      purpose, why, items, status, asked_at, deadline, answers, decided_at)
-    VALUES (?, ?, ?, ?, 'dana@example.com', 'Dana Ops', ?, ?, ?, ?, ?, ?, ?, ?)`);
+      purpose, why, items, status, asked_at, deadline, answers, note, decided_at)
+    VALUES (?, ?, ?, ?, 'dana@example.com', 'Dana Ops', ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const noted = DB.sqlite.prepare(`INSERT INTO request_log (request, type, body, person,
+      author_name, author_email, at) VALUES (?, 'note', ?, 1, 'Dana Ops', 'dana@example.com', ?)`);
+  const read = DB.sqlite.prepare(`INSERT OR IGNORE INTO watermarks (person, thread, read_at, via,
+      updated_at) VALUES (1, ?, ?, 'open', ?)`);
   for (const q of QUESTIONS) {
     const from = [...store.threads.values()].find(({ row }) => row.title === q.thread);
     if (from) {
+      const status = q.status || (q.answers ? 'answered' : 'open');
       question.run(
         q.id,
         from.row.thread,
@@ -1316,12 +1335,20 @@ export function createAdmin(store, {
         q.purpose,
         q.why,
         JSON.stringify(q.items),
-        q.answers ? 'answered' : 'open',
+        status,
         ago(q.ago),
         new Date(Date.now() + 3 * 86400000 - q.ago * 86400000).toISOString(),
-        q.answers ? JSON.stringify(q.answers) : null,
-        q.answers ? ago(q.decided) : null,
+        status === 'open' ? null : JSON.stringify(q.answers || []),
+        q.note || null,
+        status === 'open' ? null : ago(q.decided),
       );
+      const key = `request:question:${q.id}`;
+      for (const [days, text] of q.notes || []) {
+        noted.run(key, text, ago(days));
+      }
+      if (q.read !== undefined) {
+        read.run(key, ago(q.read), ago(q.read));
+      }
     }
   }
   const questioned = new Set(DB.sqlite.prepare('SELECT thread FROM questions').all()
@@ -1918,8 +1945,9 @@ export function createAdmin(store, {
       return new Response(null, { status: 204 });
     }
     const run = { '/api/requests/note': addNote, '/api/requests/resolve': resolveRequest }[url.pathname];
-    // A question's answer goes to its thread's agent (src/agent/question.js): here, nowhere.
-    const told = { ...env, AGENTS: DEV_AGENTS };
+    // A question's answer goes to its thread's agent (src/agent/question.js): here, nowhere. A
+    // reply typed in its thread is judged by a made-up Clef.
+    const told = { ...env, AGENTS: DEV_AGENTS, AI: DEV_REPLY_CLEF };
     const res = run ? await run(told, me, body || {}) : Response.json({ error: 'not found' }, { status: 404 });
     // Re-filing runs right away here.
     while (queued.length) {
