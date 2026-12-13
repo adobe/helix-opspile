@@ -1112,8 +1112,8 @@ days.
 
 The more likely a colleague is to leave a question unanswered, the more it must need them
 (`barOf` in `src/agent/question.js`). Their odds (`missOdds` in `src/questions.js`) are the share
-of their agent questions that ended without an answer: expired, **I don't know**, and **Ask someone
-else** as half of one (it declines the question, but names whom to ask, so the agent learns where
+of their agent questions that ended without an answer: expired, **I don't know** (a typed reply
+that declines too, below), and **Ask someone else** as half of one (it declines the question, but names whom to ask, so the agent learns where
 the answer is). Each weighs half as much every 30 days (`HALF_LIFE_DAYS`), and the share is
 smoothed toward everyone's with four questions' worth of it (`PRIOR`), so that one or two of theirs
 do not decide it and a new person has everyone's (0.75, `BASE_MISS`, before there are any). One
@@ -1156,9 +1156,18 @@ Unlike the requests above, it is theirs,
 not the admin team's: a thread of their inbox ("Requests as threads", kind `question`, **Questions
 for you**), in their personal view and in the inbox of the first of the thread's teams they are on,
 with the red badge until they answer, counted on **Inbox** in the header with everything else
-that waits for them ("What waits for you"). A personal listing has none of the admin team's kinds, and leaves what
+that waits for them ("What waits for you"). Once closed (answered, passed on, not known or expired)
+it is read for them, whenever they last opened it (`closedRead` in `src/requestthreads.js`): its
+thread is theirs alone and nothing comes into it after, so the expiry's line, written at the
+deadline, makes neither its row nor **Questions for you** bold, and nothing of it is counted. A personal listing has none of the admin team's kinds, and leaves what
 `request_threads` tracks of them alone. Its card answers instead of deciding: **Answer** (a choice for each
 guess, preset to it, and the person's own words), **Ask someone else** (whom) or **I don't know**.
+A reply they type in its thread's box while it waits answers it too, as a button does, and the
+agent is told the same way: their answer in their own words, or their **I don't know** when Clef
+says it declines (`replyClosing` in `src/questions.js`, one yes/no question, `DECLINE_QUESTION`, on
+the question and the reply; without Clef's answer it is an answer, since they did reply), their
+words its note either way. One that comes after another answer or the deadline is a note of the
+thread's, kept in the same batch as the close it lost (docs/STATE-MACHINES.md, "Question").
 It says where the question comes from: the thread in the inbox, and beside it, for a thread on
 Slack, Teams or Discord, the thread there ("in Slack": the link the thread's own view opens it
 there with, `permalinkStatement` in `src/threads.js`; `originOf` in `src/requestthreads.js`), so

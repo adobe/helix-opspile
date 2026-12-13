@@ -25,9 +25,14 @@
  * colleague", src/requestthreads.js): the question's `thread` is then the request's key, `asked_by`
  * the admin (migration 0117), and the answer goes into the request's decision log, not to an agent.
  *
+ * The person may also just reply in the question's thread, in their own words: while it waits for
+ * them, that closes it as their answer, or as their "I don't know" when Clef says the reply
+ * declines (`replyClosing`), their words its note either way.
+ *
  * This module keeps the rows.
  */
 
+import { CLEF } from './label.js';
 import { NAME } from './personsql.js';
 
 /** What a question may be for: an agent's only a reply or a runbook, an admin's a fact. */
@@ -38,7 +43,8 @@ export const MAX_TEXT = 300;
 export const MAX_GUESS = 200;
 export const MAX_CHOICE = 120;
 export const MAX_WHY = 500;
-export const MAX_NOTE = 1000;
+/** What the person adds; a reply typed in the question's thread is kept whole (its box's limit). */
+export const MAX_NOTE = 4000;
 /** How many of a thread's questions may wait at a time, each for another person. */
 export const MAX_OPEN = 2;
 /** How long a question waits for its answer. */
@@ -296,6 +302,78 @@ export function closing({
 }) {
   return {
     status, answers, note: clean(note, MAX_NOTE) || null, passedTo: clean(passedTo, 200) || null,
+  };
+}
+
+/**
+ * Whether question `q` was answered in the person's own words, a reply typed in its thread
+ * (`replyClosing`), not item by item: answered with a note, and none of its answers picks or says
+ * anything, which the Answer form refuses.
+ */
+export const inOwnWords = (q) => q.status === 'answered' && Boolean(q.note)
+  && !(q.answers || []).some((a) => a && (a.pick || a.text));
+
+/**
+ * Clef's question whether a reply the person typed in question `q`'s thread declines it
+ * (`replyClosing`): they do not know, someone else should be asked, or they do not want to be
+ * asked, without telling what was asked. One call per typed reply, which is rare.
+ */
+export const DECLINE_QUESTION = {
+  declines: {
+    type: 'noul',
+    instructions: 'Does the colleague\'s reply decline the questions instead of answering them:'
+      + ' they say they do not know, that someone else should be asked, or that they do not want'
+      + ' to be asked, without telling what was asked?',
+  },
+};
+/** Clef's p from which a typed reply declines; below it, or without an answer, it answers. */
+export const DECLINE_P = 0.5;
+/** How long Clef may take: the person waits for their reply to be sent. */
+const DECLINE_TIMEOUT_MS = 10000;
+
+/** What Clef is shown of a reply `text` to question `q` (`DECLINE_QUESTION`). */
+export function replyState(q, text) {
+  const who = q.askedBy ? 'Someone of Adobe\'s admin team' : 'An AI agent that helps Adobe\'s support team';
+  const asks = q.items.map((x, i) => `${i + 1}. ${x.text}${x.guess ? ` (its guess: ${x.guess})` : ''}`)
+    .join('\n');
+  return `${who} asked an Adobe colleague, in their inbox.`
+    + `\nWhy it asks: ${q.why}\nIts questions:\n${asks}\n\n---\nTheir reply, in their own words:`
+    + `\n${text}`;
+}
+
+/** Clef's p that reply `text` declines question `q`, or null: no answer (a failure, a timeout). */
+export async function declinesOf(env, q, text) {
+  if (!env.AI) {
+    return null;
+  }
+  let timer;
+  try {
+    const res = await Promise.race([
+      env.AI.run(CLEF, { model: 'clef', state: replyState(q, text), questions: DECLINE_QUESTION }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), DECLINE_TIMEOUT_MS);
+      }),
+    ]);
+    const p = Number(res && res.answers && res.answers.declines && res.answers.declines.noul);
+    return Number.isFinite(p) ? p : null;
+  } catch (e) {
+    console.warn(JSON.stringify({ route: 'questions', reply: 'declines', error: e.message }));
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * How a reply `text` the person typed in question `q`'s thread closes it (`closing`'s input): as
+ * "I don't know" (`unknown`) when Clef says it declines, else as their answer in their own words
+ * (`inOwnWords`), since they did reply; without Clef's answer too. Their words are its note either
+ * way. A decline counts as a miss for the bar as a "don't know" does (`missOdds`).
+ */
+export async function replyClosing(env, q, text) {
+  const p = await declinesOf(env, q, text);
+  return {
+    status: p !== null && p >= DECLINE_P ? 'unknown' : 'answered', answers: [], note: text, passedTo: '',
   };
 }
 

@@ -42,7 +42,8 @@ import {
 } from './githubrequests.js';
 import { getRequest, listRequests } from './requests.js';
 import {
-  closeQuestion, closeStatement, closing, createQuestion, getQuestion, listQuestions, markTold,
+  closeQuestion, closeStatement, closing, createQuestion, getQuestion, inOwnWords, listQuestions,
+  markTold, replyClosing,
 } from './questions.js';
 import { answerNote } from './agent/question.js';
 import { agentStub, decideTool } from './agent/stub.js';
@@ -207,7 +208,10 @@ async function logEntry(env, me, key, type, body) {
 // off? }` for the thread view, with `run(values, dryRun)` (the admin route it takes: `{ method,
 // path, body }`), `done(answer, values)` (what came of it, markdown) and `previewed(answer)`
 // (what a dry run says, markdown) here. `question` is what an admin asks a colleague of it
-// (the title, without one).
+// (the title, without one). `reply(env, me, key, text)`, of a kind whose thread takes a typed reply
+// as a decision (an open question: its answer), decides with what `me` wrote in the thread's box
+// (`addNote`): `{ ok, done, at }`, `{ error, at }` when it lost (its words are a note then), or
+// null when it is no decision of theirs.
 //
 // A kind may say what its request is based on: `evidence(env, r, me)`, `{ sections, people }`
 // (src/requestevidence.js), the threads behind what it says and who at Adobe could know, which its
@@ -1623,6 +1627,10 @@ function answerLog(q) {
   if (q.status === 'unknown') {
     return `Does not know.${note}`;
   }
+  // A reply typed in the question's thread: their words are the answer.
+  if (inOwnWords(q)) {
+    return `Answered, in their own words:${note}`;
+  }
   return `Answered:\n\n${answersText(q)}${note}`;
 }
 
@@ -1631,11 +1639,11 @@ function answerLog(q) {
  * `shut`, if it still waits: how it ended goes into the request's decision log, as a note of
  * whoever answered (`me`), in one batch with the close and its `told_at`, so that an answered
  * question has its note there, once (docs/models/Question.tla); then the admin team's inboxes
- * hear of it. Whether it closed it.
+ * hear of it. `also` goes into the batch before the close, at its time `at` (a typed reply's note,
+ * `noteUnlessOpen`). Whether it closed it.
  */
-async function tellRequest(env, q, shut, me) {
-  const at = now();
-  const [, closed] = await env.DB.batch([
+async function tellRequest(env, q, shut, me, { at = now(), also = [] } = {}) {
+  const res = await env.DB.batch([
     // Written when the close after it closes the question: the same condition, in one transaction.
     env.DB.prepare(`INSERT INTO request_log (request, type, body, person, author_name,
         author_email, at) SELECT ?, 'note', ?, ?, ?, ?, ?
@@ -1650,8 +1658,10 @@ async function tellRequest(env, q, shut, me) {
         q.id,
         at,
       ),
+    ...also,
     closeStatement(env, q.id, shut, at, { told: true }),
   ]);
+  const closed = res[res.length - 1];
   if (!(closed && closed.meta && closed.meta.changes)) {
     return false;
   }
@@ -1660,6 +1670,19 @@ async function tellRequest(env, q, shut, me) {
     await announceRequest(env, parsed.kind, parsed.id);
   }
   return true;
+}
+
+/**
+ * The statement that writes `text` into the log of question `q`'s thread (`key`) as a note of
+ * `me`'s at `at`, unless `q` still waits then. In one batch before the close, a reply typed in its
+ * thread is the question's note when the close closes it, else a note of the thread's as any other:
+ * never both, never neither (docs/models/Question.tla, `Kept`).
+ */
+function noteUnlessOpen(env, me, key, q, text, at) {
+  return env.DB.prepare(`INSERT INTO request_log (request, type, body, person, author_name,
+      author_email, at) SELECT ?, 'note', ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM questions WHERE id = ? AND status = 'open' AND deadline > ?)`)
+    .bind(key, text, me.id || null, me.name || null, me.email || null, at, q.id, at);
 }
 
 /**
@@ -1763,20 +1786,30 @@ const questionKind = {
       note: values.note || '',
       passedTo: values.who || '',
     });
+    const gone = { error: 'it is not waiting any more: answered meanwhile, or expired', status: 409 };
+    // Closes it as `shut`, and tells whoever asked: `{ ok, told }`, or `gone`. `also` goes into the
+    // close's batch before it, at its time `at` (a typed reply's note, `noteUnlessOpen`).
+    const settle = async (env, me, shut, { at = now(), also = [] } = {}) => {
+      if (fromRequest) {
+        const logged = await tellRequest(env, q, shut, me, { at, also });
+        return logged ? { ok: true, told: { ok: true } } : gone;
+      }
+      const changed = (r) => Boolean(r && r.meta && r.meta.changes);
+      const won = also.length
+        ? changed((await env.DB.batch([...also, closeStatement(env, q.id, shut, at)])).pop())
+        : await closeQuestion(env, q.id, shut, new Date(at));
+      if (!won) {
+        return gone;
+      }
+      const closed = await getQuestion(env, q.id);
+      return { ok: true, told: await tellAgent(env, closed, me.name || me.email) };
+    };
     const act = (status) => async (env, me, values) => {
       const shut = close(status, values);
       if (status === 'answered' && !shut.answers.some((a) => a.pick || a.text)) {
         return { error: 'answer at least one of the questions', status: 400 };
       }
-      const gone = { error: 'it is not waiting any more: answered meanwhile, or expired', status: 409 };
-      if (fromRequest) {
-        return await tellRequest(env, q, shut, me) ? { ok: true, told: { ok: true } } : gone;
-      }
-      if (!await closeQuestion(env, q.id, shut)) {
-        return gone;
-      }
-      const closed = await getQuestion(env, q.id);
-      return { ok: true, told: await tellAgent(env, closed, me.name || me.email) };
+      return settle(env, me, shut);
     };
     const told = (a) => {
       if (fromRequest) {
@@ -1784,11 +1817,28 @@ const questionKind = {
       }
       return a.told && a.told.error ? ` The agent was not told (${md(a.told.error)}): tell it in the thread's sidebar.` : ' The agent goes on with it.';
     };
+    // A reply typed in its thread (`addNote`, key `key`) while it waits, by whom it asks: their
+    // answer in their own words, or their "I don't know" when Clef says it declines
+    // (src/questions.js replyClosing), their words its note. One that loses to another answer or to
+    // the deadline is a note of the thread's instead, in the close's batch. Anyone else's, or one
+    // viewed as someone, is no answer (null): only whom it asks closes it.
+    const reply = async (env, me, key, text) => {
+      if (me.readonly || q.person.email !== String(me.email || '').toLowerCase()) {
+        return null;
+      }
+      const shut = await replyClosing(env, q, text);
+      const at = now();
+      const also = [noteUnlessOpen(env, me, key, q, text, at)];
+      const res = await settle(env, me, shut, { at, also });
+      const said = shut.status === 'unknown' ? `Told ${by} you don't know.` : `Sent to ${by} as your answer.`;
+      return { ...res, at, done: res.ok ? `${said}${told(res)}` : null };
+    };
     let decision = null;
     if (!open) {
       const then = QUESTION_DONE[q.status] || q.status;
       const how = {
-        answered: `\n\n${answersText(q)}`,
+        // Typed in its thread, the answer is their words, the note below.
+        answered: inOwnWords(q) ? '' : `\n\n${answersText(q)}`,
         passed: q.passedTo ? `: ask ${md(q.passedTo)}` : '',
         expired: ': nobody answered it in time',
       }[q.status] || '';
@@ -1812,6 +1862,7 @@ const questionKind = {
       // What they answered is theirs to say, as a reply in the thread; an expiry is the inbox's.
       answeredBy: q.status === 'expired' ? null : q.person,
       decision,
+      reply: open ? reply : null,
       actions: open ? [
         {
           id: 'answer',
@@ -2319,6 +2370,17 @@ const goneOf = (row) => ({
 });
 
 /**
+ * The closed questions of `entries`, read up to their end by whom they ask, as `readState` takes a
+ * post of theirs (`own`): never unread, unseen nor waiting, whenever they last opened them. A
+ * question's thread is its person's alone, and once it is closed nothing comes into it for them to
+ * read: the expiry's line is the inbox's (written at the deadline, after they last looked), and a
+ * note is their own. Whom a question asks is Adobe's (`askTeammate`, `askColleague`).
+ */
+const closedRead = (entries) => new Map(entries
+  .filter((t) => t.request.kind === 'question' && !t.request.open)
+  .map((t) => [t.thread, { at: t.last_at, staff: 1 }]));
+
+/**
  * GET /api/requests: the admin team's requests as entries of its inbox (`threads`, shaped as
  * src/api.js `inbox` shapes a thread's, with `request: { kind, status, open }`), every one that
  * waits and the latest decided of each kind, with the viewer's read state.
@@ -2365,7 +2427,7 @@ export async function requestEntries(env, me, { mine = false } = {}) {
     },
   )));
   const marks = await marksOf(env, entries.map((e) => e.thread));
-  return { threads: readState(entries, marks, [], me.id) };
+  return { threads: readState(entries, marks, [], me.id, new Map(), closedRead(entries)) };
 }
 
 /** What an admin asks a colleague of a request: its title as a question, without one. */
@@ -2625,7 +2687,10 @@ const announce = (env, key, x = null) => {
 
 /**
  * POST /api/requests/note `{ key, text }`: what `me` writes in request `key`'s thread, its
- * decision log; it is read by them up to it. Answers with the thread as it is now.
+ * decision log; it is read by them up to it. Answers with the thread as it is now. In a question's
+ * thread while it waits for them, it is their answer (its kind's `reply`): it closes the question
+ * and tells whoever asked, as a button does, with `done`; one that lost to another answer or to the
+ * deadline is a note as any other.
  */
 export async function addNote(env, me, body) {
   const key = clean(body && body.key, 600);
@@ -2637,11 +2702,23 @@ export async function addNote(env, me, body) {
   if (!x) {
     return json({ error: 'no such request' }, 404);
   }
-  const at = await logEntry(env, me, key, 'note', text);
+  const replied = x.d.reply ? await x.d.reply(env, me, key, text) : null;
+  if (replied && replied.ok) {
+    // Read up to the decision, their words, before the room says the thread changed.
+    const thread = await decidedThread(env, me, key);
+    await announce(env, key, x);
+    console.log(JSON.stringify({
+      route: 'requests', resolved: x.kind, action: 'reply', by: me.id,
+    }));
+    return json({ ok: true, done: replied.done, thread });
+  }
+  // A reply that lost is in the log already, written in its close's batch.
+  const at = replied ? replied.at : await logEntry(env, me, key, 'note', text);
   await advanceWatermark(env.DB, me.id, key, at, 'post');
   console.log(JSON.stringify({ route: 'requests', note: x.kind, by: me.id }));
   await announce(env, key, x);
-  return json({ ok: true, thread: await requestThread(env, me, key) });
+  const lost = replied ? { done: 'It was not waiting any more (answered meanwhile, or expired): kept as your note.' } : {};
+  return json({ ok: true, ...lost, thread: await requestThread(env, me, key) });
 }
 
 /**
