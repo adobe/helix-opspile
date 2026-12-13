@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: ai-ecoverse/slicc-cli
-          ref: 1f2d3dc49fbee48a55a7651b02a07043b364de5e
+          ref: de1a5447a5eae2572f6383cf75627738668cc537
           path: upstream
           persist-credentials: false
       - uses: actions/setup-go@v6

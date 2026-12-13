@@ -3,9 +3,9 @@
    notice that a terminal is linked, from two checks of the enrollment at once (the card's
    status poll and the minute's recheck) and across a new enrollment after an eviction.
 
-   Promises: no terminal can fetch a lease wider than the request for review (NoWideOffer: its
-   notice, job id and holder without the scope, may reach it first; the job is retired, and its
-   `/job/<id>` answers 410); no page text
+   Promises: no terminal can fetch a lease wider than the request for review, nor is shown an
+   ask to widen it (NoWideOffer: its notice, job id and holder without the scope, may reach it
+   first; the job is retired, and its `/job/<id>` answers 410); no page text
    is returned for a request that is no longer open (NoDeadText: denied in the card while the
    lease was starting, or refused); the agent is told at most once that a terminal is linked
    (TellOnce); and a request marked connected was told, or is being told (NoLostTell).
@@ -22,9 +22,14 @@
      Check      ThreadLease.operation, request stage of `start`: the open request must be
                 pending and unapproved (`asked`). The agent picks a scope that fits or not.
      Offer      the requester's onJob(pending), after its scope-less notice: ThreadLease.job
-                throws for a lease that does not fit (FitCheck = FALSE lets it through), which
-                retires the job, and refuseBrowserRequest; else the terminal may fetch it.
+                throws for a lease that does not fit (leaseFits: every site within the request,
+                reading only; FitCheck = FALSE lets it through), which retires the job, and
+                refuseBrowserRequest; else the terminal may fetch it.
      Approve    native approval: approvedBrowserRequest, where still pending and unapproved.
+     Expand     the agent asks for more on its running lease (`slicc lease expand`, slicc
+                1.89.0): ThreadLease.operation's request stage admits only the ops of reading
+                (READS), so the ask never reaches the terminal's console (ExpandCheck = FALSE
+                lets it through, a wider ask for review).
      Read       a result: ThreadLease.operation's result stage needs the job's request open
                 (ResultCheck = FALSE skips it).
      End        the job ends: endedBrowserRequest makes an approved request done.
@@ -40,12 +45,12 @@
      src/browserrequests.js approvedBrowserRequest 7e6354ed
      src/browserrequests.js endedBrowserRequest 7c63c479
      src/agent/browserrequest.js browserEvents f5e96613
-     src/agent/threadlease.js ThreadLease.job d3bcc3b0
-     src/agent/threadlease.js ThreadLease.operation 36060afe
+     src/agent/threadlease.js ThreadLease.job afe7f207
+     src/agent/threadlease.js ThreadLease.operation f1866382
      src/agent/threadlease.js ThreadLease.live dc36ca73
 *)
 EXTENDS Naturals
-CONSTANTS CondWrite, Revert, FitCheck, ResultCheck
+CONSTANTS CondWrite, Revert, FitCheck, ResultCheck, ExpandCheck
 VARIABLES status, approved, connected, told, inflight, flag, enrollments, job, fit,
           wideOffer, deadText
 vars == <<status, approved, connected, told, inflight, flag, enrollments, job, fit,
@@ -85,6 +90,8 @@ Offer == /\ job = "checked"
 Approve == /\ job = "offered" /\ job' = "active"
            /\ approved' = (approved \/ status = "pending")
            /\ UNCHANGED <<status, connected, told, inflight, flag, enrollments, fit, wideOffer, deadText>>
+Expand == /\ job = "active" /\ wideOffer' = (wideOffer \/ ~ExpandCheck)
+          /\ UNCHANGED <<status, approved, connected, told, inflight, flag, enrollments, job, fit, deadText>>
 Read == /\ job = "active" /\ (~ResultCheck \/ Open)
         /\ deadText' = (deadText \/ ~Open)
         /\ UNCHANGED <<status, approved, connected, told, inflight, flag, enrollments, job, fit, wideOffer>>
@@ -93,7 +100,7 @@ End == /\ job \in {"offered", "active"} /\ job' = "ended"
        /\ UNCHANGED <<approved, connected, told, inflight, flag, enrollments, fit, wideOffer, deadText>>
 
 Next == Deny \/ (\E c \in Checks : Tell(c)) \/ TellOk \/ TellFail \/ Reenroll \/ Check \/ Offer
-        \/ Approve \/ Read \/ End
+        \/ Approve \/ Expand \/ Read \/ End
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ status \in {"pending", "denied", "refused", "done"} /\ approved \in BOOLEAN

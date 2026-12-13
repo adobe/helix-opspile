@@ -26,7 +26,9 @@ import {
 import {
   browserEvents, requestBrowser, requestedText, startCommand,
 } from '../src/agent/browserrequest.js';
-import { fits, scopeOf, ttlOf } from '../src/agent/browserscope.js';
+import {
+  fits, leaseFits, READS, scopeOf, ttlOf,
+} from '../src/agent/browserscope.js';
 import { staffLease } from '../src/agent/stub.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
@@ -101,6 +103,29 @@ describe('the scope a lease must fit', () => {
     assert.ok(!fits(page, { kind: 'exact', url: `${SITE}/b` }, 60));
     assert.ok(!fits(page, { kind: 'origin', url: SITE }, 60));
     assert.ok(!fits(null, { kind: 'origin', url: SITE }, 60));
+  });
+
+  it('lets a lease of wasi-slicc 1.89.0 fit only with every site in it, reading only', () => {
+    const origin = { allow: SITE, scope_kind: 'origin', ttl_seconds: 600 };
+    const rule = (url) => ({ kind: url === SITE ? 'origin' : 'exact', url });
+    const job = (sites, can, ttl = 600) => ({
+      scope: rule(sites[0]), scopes: sites.map(rule), can, ttlSeconds: ttl,
+    });
+    assert.ok(leaseFits(origin, job([SITE], ['read'])));
+    assert.ok(leaseFits(origin, job([`${SITE}/a`, `${SITE}/b`], ['read'])));
+    // An older requester's view: one site, no `can`.
+    assert.ok(leaseFits(origin, { scope: rule(SITE), ttlSeconds: 600 }));
+    // A second site outside the request: its first site alone would have fit.
+    assert.ok(!leaseFits(origin, job([SITE, 'https://other.example'], ['read'])));
+    for (const can of [['read', 'interact'], ['read', 'eval'], ['read', 'storage'], [], ['eval'], 'read']) {
+      assert.ok(!leaseFits(origin, job([SITE], can)), JSON.stringify(can));
+    }
+    assert.ok(!leaseFits(origin, job([SITE], ['read'], 601)));
+    assert.ok(!leaseFits(origin, { scopes: [], can: ['read'], ttlSeconds: 60 }));
+    assert.ok(!leaseFits(null, job([SITE], ['read'])));
+    assert.ok(!leaseFits(origin, null));
+    // The ops of reading, and nothing of interact, eval, storage or expand.
+    assert.deepEqual([...READS].sort(), ['back', 'forward', 'goto', 'pair', 'reload', 'snapshot', 'start', 'status', 'stop']);
   });
 });
 
