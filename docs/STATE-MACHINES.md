@@ -2122,8 +2122,10 @@ resort), to be assigned on a team's page.
 **Integration access request.** pending → approved | declined → (30 days) pending
 (`integration_requests.status` in the portal, `src/portal/integration-requests.js`; the inbox keeps
 nothing of it, `src/integrationrequests.js`). A verified caller of a user-token host with no member
-row in its tenant's channel is recorded on a `not_enrolled` (one row per host, tenant and subject,
-`UNIQUE`), refreshed at most every 15 minutes, and only within the bounds (1,000 pending per host,
+row in its tenant's channel is recorded on a `not_enrolled` send (`threads:create`; a read,
+`/changes` or a reply records nothing and is only told the row's state, `accessState`), one row
+per host, tenant and subject (`UNIQUE`), refreshed at most every 15 minutes (every minute on a
+host that approves every organization), and only within the bounds (1,000 pending per host,
 100 per tenant, 120 new per host and hour, all in the `INSERT … WHERE NOT EXISTS` itself). A
 member row of any state, or an approved row, stops capture: those are an operator's. Approving is
 claimed by the row's status in the same batch that inserts the actor and the member and enables
@@ -2132,7 +2134,7 @@ nothing. A new tenant's mapping is reserved first (`integration_customers.approv
 then routed in the inbox, then enrolled and enabled (`enabled_at`, set by trigger on the first
 enable): a routing failure leaves it reserved, and approving again finishes it; a mapping enabled
 once and disabled since, or made by hand and never enabled, is never re-enabled from here. A
-decline is conditional on `pending`, and a later call after 30 days makes the row pending again,
+decline is conditional on `pending`, and a later send after 30 days makes the row pending again,
 with the decision cleared. Decided rows and pending rows not seen for 180 days are pruned by the
 cron, a thousand at a time.
 
@@ -2151,14 +2153,16 @@ on the host whose tenant, extra org ID or, failing both, exact verified mail dom
 enabled channel is enrolled in one batch: the actor only if the channel is still enabled and on
 and fewer than 30 were auto-approved in the last hour, the member only if that actor exists, and
 their request approved only if that member exists. Anything that stops it (off, disabled, cap, a
-uniqueness conflict) leaves a pending request instead. Off stops new ones; members stay. A
+uniqueness conflict) leaves the caller unadmitted, and a send of theirs a pending request. Off
+stops new ones; members stay. A
 provider host's subject is one member per host (trigger `integration_member_host`), resolved by
 subject; a domain-caught member (`via` `domain:…`) is bound to its verified address.
 
 **Auto-approval of every organization of a host.** off ⇄ on (`integration_hosts.auto_approve`,
 who and when in `auto_by`, `auto_at`, portal migration 0012; a trigger refuses it on for a host
 without an identity provider). On, a new or retold access request (`captureAccess` tells the inbox
-again on the person's calls, every 15 minutes at most, while the host is on) is approved by the
+again on the person's sends, every minute at most, while the host is on; reads tell it nothing,
+so an organization that never sends gets no channel) is approved by the
 inbox itself (src/admin.js `autoApproveIntegration`, from `accessRequested`), as `auto_by`: the
 organization's channel is reserved only WHERE the host is still on and fewer than 10 were reserved
 so in the last hour (`integration_customers.auto_reserved`), auto-approving from then on; it is
@@ -2166,10 +2170,16 @@ filed under the team the host is delegated to (else the team of its product) and
 by the verified mail domain, else a new slug (`-2`, `-3` when one is taken, the channel's name with
 it); and only then the person is enrolled and the channel enabled, in one batch claimed by the
 request's `pending` AND the host on.
+The send that asked waits for the run up to five seconds (src/portal/integration-auth.js `ask`,
+`SEND_WAIT_MS`), then finds the person again and goes on only as an admitted member of an enabled
+channel; anything else, the wait running out too, answers the pending request, and their next
+send retells it.
 A run that stops half way leaves the reservation, which the next run (or the admin team) resumes
 and finishes; turned off meanwhile, nobody is enrolled and the request waits for the admin team. An
 organization with an enabled channel, or a host with no team of its own or of its product, is left to the channel's own
-auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla).
+auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla) (a read
+that announces, `HostAutoApproveBrokenRead`, and a send that goes on without finding the person
+again, `HostAutoApproveBrokenRefind`, fail it).
 
 **An integration host's own settings.** (portal migration 0013, src/portal/integration-admin.js
 `setHost`, the inbox's Portal page). `default_audience`: shared ⇄ individual, the audience a new
@@ -2191,8 +2201,8 @@ with `state_by`, `state_at`, portal migration 0013, `setChannelState`). Only a c
 (`enabled_at`) is resumed, conditionally in the write (`WHERE … enabled_at IS NOT NULL`): one reserved
 and never enabled is finished by approving its request, which files it in the inbox first. A
 suspended channel admits none of its members, and captures none of their calls (a member row stops
-capture); a newcomer of its organization is captured, and waits (an approval refuses a suspended
-mapping) until it is resumed.
+capture); a newcomer of its organization who sends is captured, and waits (an approval refuses a
+suspended mapping) until it is resumed.
 
 **An integration member revoked.** active → revoked → active (`integration_members.active`, with
 `active_by`, `active_at`, `setMember`). Revoked, their calls are refused and not captured (a member

@@ -33,7 +33,7 @@ describe('the Portal page', () => {
     const mill = w.handMade('panel', ORG, 'agents-mill', BO);
     w.handMade('console', 'account-1', 'console-one');
     const bearer = await w.token({ user: ADA, profile: { ownerOrg: OTHER_ORG } });
-    assert.equal((await quiet(() => w.list({ bearer }))).status, 403);
+    assert.equal((await quiet(() => w.send({ bearer }))).status, 403);
     const { status, body } = await get(w, 'portal');
     assert.equal(status, 200, JSON.stringify(body));
     assert.deepEqual(body.hosts.map((h) => [h.host, h.mode, h.channels, h.members, h.pending]), [
@@ -66,7 +66,7 @@ describe('the Portal page', () => {
     assert.equal((await put(w, 'portal/host', { host: 'panel', product: 'Not A Product!' })).status, 400);
     assert.equal((await put(w, 'portal/host', { host: 'nope', audience: 'shared' })).status, 404);
 
-    await quiet(() => w.list());
+    await quiet(() => w.send());
     const key = 'request:integration:1';
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
     const field = thread.request.actions.find((x) => x.id === 'approve').fields.find((f) => f.name === 'audience');
@@ -258,11 +258,11 @@ describe('an app delegated to a team', () => {
     assert.equal((await put(w, 'portal/host', { host: 'panel', team: 'edge' })).status, 200);
     w.inbox.DB.sqlite.prepare("INSERT INTO team_members (team, person, role) VALUES ('edge', 2, 'manager')").run();
     const edge = { ...MANAGER, teams: [{ slug: 'agents', role: 'manager' }, { slug: 'edge', role: 'manager' }] };
-    await quiet(() => w.list());
+    await quiet(() => w.send());
     const { body } = await get(w, 'portal', edge);
     assert.deepEqual(body.requests.map((r) => [r.hostTeam, r.suggest.team]), [['edge', 'edge']]);
     // Another app's request is not theirs to decide.
-    assert.equal((await quiet(() => w.list({ host: 'desk' }))).status, 403);
+    assert.equal((await quiet(() => w.send({ host: 'desk' }))).status, 403);
     const [deskRequest] = w.db.rows("SELECT id FROM integration_requests WHERE host = 'desk'");
     assert.equal((await post(w, 'portal/integration/decline', { id: deskRequest.id }, edge)).status, 403);
     assert.equal((await post(w, 'portal/integration/decline', { host: 'panel', id: deskRequest.id }, edge)).status, 403);
