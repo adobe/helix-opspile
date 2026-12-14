@@ -179,7 +179,7 @@ describe('individual integration channels', () => {
 
   it('makes a new organization\'s channel individual before its first message', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const key = 'request:integration:1';
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
     const approve = thread.request.actions.find((x) => x.id === 'approve');
@@ -201,7 +201,7 @@ describe('individual integration channels', () => {
 
   it('finishes an individual reservation as the admin says now, shared too', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     // A first approval reserved it individual, then failed before anyone was enrolled.
     const reserved = await platform.reserve(w.portal, {
       id: 1, customer: 'agents-mill', name: 'agents-mill', by: { email: w.admin.email }, audience: 'individual',
