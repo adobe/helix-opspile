@@ -14,7 +14,7 @@ import {
   episodes, episodeText, signalsAround, signalsOn,
 } from './signals.js';
 import { linkFact, SKIP_FIELDS } from './factweights.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { EMBEDDING_MODEL } from './rethread.js';
 import { describeEntry, HUB_TYPES, HUB_URGENCY } from './threadlinks.js';
 import { threadVectorId } from './vectors.js';
@@ -438,7 +438,7 @@ async function timed(fn) {
 async function askClef(env, state, question) {
   try {
     const res = await timed(() => env.AI.run(CLEF, {
-      model: 'clef', state, questions: { one: { type: 'noul', instructions: question } },
+      model: CLEF_MODEL, state, questions: { one: { type: 'noul', instructions: question } },
     }));
     const p = Number(res && res.answers && res.answers.one && res.answers.one.noul);
     return Number.isFinite(p) ? p : null;

@@ -48,9 +48,9 @@
    2) hold too, by hand (1.8 M states, 40 s with the native checker).
 
    Code (compared with this model; `npm run models -- --stamp TopicBackfill` after comparing again):
-     src/label.js labelThread a81e440f
+     src/label.js labelThread c6f971d8
      src/label.js askDown 466f9fc9
-     src/label.js askTopics 0341e39b
+     src/label.js askTopics d0a71fc5
      src/label.js topicsToAsk f28c2316
      src/label.js keepFailed 3bd1f9be
      src/follows.js threadAreaStatements 3161fda5

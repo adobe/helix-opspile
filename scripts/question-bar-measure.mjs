@@ -35,7 +35,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { d1 } from '../test/d1.js';
-import { CLEF } from '../src/label.js';
+import { CLEF, CLEF_MODEL } from '../src/label.js';
 import {
   BAR_MAX, barOf, FLOOR_MISS, needQuestion, needState,
 } from '../src/agent/question.js';
@@ -51,6 +51,8 @@ const { values: args } = parseArgs({
     days: { type: 'string', default: '30' },
     clef: { type: 'boolean', default: false },
     bucket: { type: 'string' },
+    // Another Clef than the Worker's, to compare (`clef`).
+    model: { type: 'string' },
   },
 });
 if (!args.database || (args.clef && !args.bucket)) {
@@ -271,8 +273,8 @@ if (args.clef) {
     }, messages, {
       name: r.name || 'a colleague', purpose: r.purpose, why: r.why, items,
     });
-    const res = await cfJson(['ai', 'run', CLEF, '--body', JSON.stringify({
-      model: 'clef', state, questions: needQuestion(r.purpose),
+    const res = await cfJson(['ai', 'run', args.model ? `@cf/cloudflare/${args.model}` : CLEF, '--body', JSON.stringify({
+      model: args.model || CLEF_MODEL, state, questions: needQuestion(r.purpose),
     })]).catch(() => null);
     const p = Number(res && res.answers && res.answers.need && res.answers.need.noul);
     return Number.isFinite(p) ? p : null;

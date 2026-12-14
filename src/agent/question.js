@@ -11,7 +11,7 @@
  */
 
 import { entryOf } from '../drafts.js';
-import { CLEF, stateOf } from '../label.js';
+import { CLEF, CLEF_MODEL, stateOf } from '../label.js';
 import { isStaffDomain } from '../lookup.js';
 import { announceRequest } from '../requestkeys.js';
 import {
@@ -118,7 +118,7 @@ export async function needOf(env, state, purpose) {
   let timer;
   try {
     const res = await Promise.race([
-      env.AI.run(CLEF, { model: 'clef', state, questions: needQuestion(purpose) }),
+      env.AI.run(CLEF, { model: CLEF_MODEL, state, questions: needQuestion(purpose) }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('timeout')), NEED_TIMEOUT_MS);
       }),

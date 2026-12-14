@@ -516,7 +516,9 @@ describe('thread agents in the knowledge-base editor', () => {
         ('slack:E1:C2:1', 'slack', 'E1', 'C2', '1', 'initech', 'helix', 'channel', 'aem-initech', 'p', '2026-10-21T00:00:00Z', '2026-10-21T00:00:00Z', '2026-10-21T00:00:00Z');
       INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_at) VALUES
         ('computer', 'team', 'helix', 1, 'x'), ('post_message', 'channel', 'C2', 1, 'x'),
-        ('computer', 'channel', 'C2', 1, 'x'), ('post_message', 'channel', 'C1', 0, 'x');
+        ('computer', 'channel', 'C2', 1, 'x'), ('post_message', 'channel', 'C1', 0, 'x'),
+        -- A tool that is none any more (migration 0130's, for every team): it counts for nothing.
+        ('ask_bots', 'team', 'helix', 1, 'x'), ('ask_bots', 'channel', 'C1', 1, 'x');
       INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_at) VALUES
         ('browser', 'channel', 'C1', 1, 'x');
       INSERT INTO mcp_servers (scope, slug, name, url, enabled, updated_at) VALUES

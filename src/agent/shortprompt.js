@@ -51,7 +51,7 @@ export const GUIDED = [
   'knowledge', 'team-members', 'stack-drawing', 'channel-assignment', 'team-membership',
   'ask-teammate', 'partner-links', 'account-links', 'tool-requests', 'wakeups', 'watches',
   'script-requests', 'feedback', 'computer', 'extraction', 'membership', 'any-thread',
-  'org-threads', 'resolving', 'labeling', 'web-search', 'memory', 'bots', 'codemode', 'kb-chat',
+  'org-threads', 'resolving', 'labeling', 'web-search', 'memory', 'codemode', 'kb-chat',
   'hunches', 'kb-hunches',
 ];
 
@@ -163,7 +163,6 @@ const ABOUT = {
   labeling: 'correcting Clef\'s labels of your thread',
   'web-search': 'searching the web, and what a query may say',
   memory: 'your team\'s agents\' memory',
-  bots: 'asking Adobe\'s bots',
   hunches: 'hunches, the signals, and telling another thread\'s agent',
   codemode: 'codemode scripts and the tools they can call',
   'mcp-servers': 'the MCP servers, from scripts',
@@ -218,8 +217,6 @@ export const TOOL_TOPICS = {
   set_title: ['labeling'],
   web_search: ['web-search'],
   query_memory: ['memory'],
-  ask_bot: ['bots'],
-  read_bot_conversation: ['bots'],
   list_hunches: ['hunches'],
   query_signals: ['hunches'],
   tell_thread_agent: ['hunches'],

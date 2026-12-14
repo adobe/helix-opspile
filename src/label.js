@@ -35,7 +35,14 @@ import { fold } from './mention-match.js';
  * Clef asks about, and the rules, are the teams' configuration (src/extract.js).
  */
 
-export const CLEF = '@cf/cloudflare/clef';
+/**
+ * Clef 2 (`@cf/cloudflare/clef-2`), and the `model` every call names: change both together. Its
+ * probabilities are sharper than the first Clef's. Measured beside it (scripts/clef-measure.mjs,
+ * December 2026) the thresholds the code reads Clef at held, so they are as they were tuned on
+ * the first Clef: a threshold measured since says so.
+ */
+export const CLEF = '@cf/cloudflare/clef-2';
+export const CLEF_MODEL = 'clef-2';
 export const CLAIRIC = '@cf/cloudflare/clairic';
 export const TITLER = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 /** How long a title is at most, in characters. */
@@ -267,13 +274,15 @@ export async function askClef(env, state, ...groups) {
     const entries = Object.entries(questions);
     for (let i = 0; i < entries.length; i += MAX_QUESTIONS) {
       calls.push(env.AI.run(CLEF, {
-        model: 'clef', state, questions: Object.fromEntries(entries.slice(i, i + MAX_QUESTIONS)),
+        model: CLEF_MODEL,
+        state,
+        questions: Object.fromEntries(entries.slice(i, i + MAX_QUESTIONS)),
       }));
     }
   }
   const all = await Promise.all(calls);
   return {
-    model: (all[0] && all[0].model) || 'clef',
+    model: (all[0] && all[0].model) || CLEF_MODEL,
     answers: Object.assign({}, ...all.map((r) => (r && r.answers) || {})),
   };
 }
@@ -354,7 +363,7 @@ export async function askTopics(env, state, ...groups) {
     }
   }
   const settled = await Promise.allSettled(calls.map((list) => env.AI.run(CLEF, {
-    model: 'clef', state, questions: subtopicQuestions(list),
+    model: CLEF_MODEL, state, questions: subtopicQuestions(list),
   })));
   const answers = {};
   const failed = [];
@@ -1157,7 +1166,7 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
       a.urgency ? a.urgency.score : null,
       a.resolved ? a.resolved.noul : null,
       through,
-      `${clef.model || 'clef'}+${clairic.model || 'clairic'}`,
+      `${clef.model || CLEF_MODEL}+${clairic.model || 'clairic'}`,
       now.toISOString(),
       title.keep ? null : title.title,
       topics ? JSON.stringify(topics) : null,

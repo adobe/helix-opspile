@@ -16,6 +16,8 @@ import { api, accountAuthor } from '../src/api.js';
 import { render } from '../src/channels.js';
 import { loadRules, toAuthor } from '../src/lookup.js';
 import { plan, refile } from '../src/refile.js';
+import { requestKey } from '../src/requestkeys.js';
+import { requestThread } from '../src/requestthreads.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
 
@@ -314,108 +316,27 @@ describe('Adobe\'s bots', () => {
     assert.deepEqual(e.DB.rows(`SELECT kind FROM threads WHERE thread = '${ALERT}'`), [{ kind: 'channel' }]);
   });
 
-  it('may be messaged by the agents, as the admin team says: an Adobe Slack bot, in a channel of Adobe\'s it is in', async () => {
-    const e = { ...env(), SLACK_BOT_TOKEN: 'xoxb-made-up' };
-    e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, fetched_at)
-      VALUES ('slack', 'E1', 'UHELPER', 'bot', 'helper-claude', ?), ('slack', 'E1', 'B0NOUSER', 'bot', 'webhook', ?)`)
-      .run(AT, AT);
+  it('are no longer offered to the agents to ask: a bot once said to be is Adobe\'s bot, no more', async () => {
+    const e = env();
+    // What migration 0130's columns may still hold: a Slack bot of Adobe's the admin team once
+    // said the agents may message, in a channel, with a note. Kept, unread.
+    e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, ours,
+        askable, ask_channel, ask_about, ask_by, ask_at, fetched_at)
+      VALUES ('slack', 'E1', 'UHELPER', 'bot', 'helper-claude', 1, 1, 'C0ASKHELP',
+        'Knows the deploy pipelines.', 'ada@staff.example', ?, ?)`).run(AT, AT);
     const BOT = 'slack:E1:UHELPER';
-    const channels = {
-      C0ASKHELP: { name: 'ask-helper', is_member: false, members: ['UHELPER', 'UAPP'] },
-      C0PRIVATE: {
-        name: 'private-one', is_member: false, is_private: true, members: ['UHELPER'],
-      },
-      C0SHARED1: {
-        name: 'with-a-customer', is_member: true, is_ext_shared: true, members: ['UHELPER'],
-      },
-      C0EMPTY01: { name: 'without-it', is_member: true, members: ['UAPP'] },
-    };
-    const calls = [];
-    const { fetch } = globalThis;
-    globalThis.fetch = async (url) => {
-      const u = new URL(url);
-      const method = u.pathname.split('/').pop();
-      const c = channels[u.searchParams.get('channel')];
-      calls.push(method);
-      const answer = (body) => new Response(JSON.stringify(body));
-      if (!c) {
-        return answer({ ok: false, error: 'channel_not_found' });
-      }
-      if (method === 'conversations.join') {
-        c.is_member = true;
-        return answer({ ok: true });
-      }
-      if (method === 'conversations.members') {
-        return answer({ ok: true, members: c.members, response_metadata: { next_cursor: '' } });
-      }
-      return answer({ ok: true, channel: { id: u.searchParams.get('channel'), ...c } });
-    };
-    try {
-      const put = (body) => quiet(() => call(e, ADA, 'PUT', '/api/admin/bots', { key: BOT, ...body }));
-      // Only Adobe's.
-      let r = await put({ askable: true, channel: 'C0ASKHELP' });
-      assert.equal(r.status, 400);
-      assert.match(r.body.error, /Adobe's first/);
-      assert.deepEqual(calls, []);
-      // A bot without a user of its own cannot be mentioned.
-      r = await quiet(() => call(e, ADA, 'PUT', '/api/admin/bots', {
-        key: 'slack:E1:B0NOUSER', ours: true, askable: true, channel: 'C0ASKHELP',
-      }));
-      assert.equal(r.status, 400);
-      assert.match(r.body.error, /user of their own/);
-      // Nor a Teams bot.
-      r = await quiet(() => call(e, ADA, 'PUT', '/api/admin/bots', {
-        key: HELPER, ours: true, askable: true, channel: 'C0ASKHELP',
-      }));
-      assert.equal(r.status, 400);
-      for (const [channel, why] of [
-        ['C0UNKNOWN', /invite it there first/],
-        ['C0PRIVATE', /not in #private-one/],
-        ['C0SHARED1', /shared outside Adobe/],
-        ['C0EMPTY01', /the bot is not in #without-it/],
-        ['nonsense', /its id/],
-      ]) {
-        // eslint-disable-next-line no-await-in-loop
-        r = await put({ ours: true, askable: true, channel });
-        assert.equal(r.status, 400, channel);
-        assert.match(r.body.error, why, channel);
-      }
-      // Nothing was changed by a refusal.
-      assert.equal(e.DB.rows('SELECT ours, askable FROM identities WHERE user_id = \'UHELPER\'')[0].ours, null);
-      // A link to the channel does; the app joins a public channel it is not in.
-      r = await put({
-        ours: true, askable: true, channel: 'https://example.slack.com/archives/C0ASKHELP/p1700000000000100', about: '  Knows the deploy pipelines.  ',
-      });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.ok(calls.includes('conversations.join'));
-      assert.deepEqual(
-        e.DB.rows('SELECT askable, ask_channel, ask_about, ask_by FROM identities WHERE user_id = \'UHELPER\''),
-        [{
-          askable: 1, ask_channel: 'C0ASKHELP', ask_about: 'Knows the deploy pipelines.', ask_by: ADA.email,
-        }],
-      );
-      assert.equal(r.body.bot.askable, true);
-      // The note alone changes without asking Slack.
-      calls.length = 0;
-      r = await put({ about: 'Knows the deploy pipelines, and the runbooks.' });
-      assert.equal(r.status, 200);
-      assert.deepEqual(calls, []);
-      assert.equal(r.body.bot.askAbout, 'Knows the deploy pipelines, and the runbooks.');
-      assert.equal(r.body.bot.askChannel, 'C0ASKHELP');
-      // Not Adobe's any more: none may message it.
-      r = await put({ ours: false });
-      assert.equal(r.status, 200);
-      assert.equal(r.body.bot.askable, false);
-      // The channel and the note stay for the next time.
-      r = await put({ ours: true, askable: true });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.equal(r.body.bot.askable, true);
-      assert.equal(r.body.bot.askAbout, 'Knows the deploy pipelines, and the runbooks.');
-      // Only the admin team says so.
-      r = await quiet(() => call(e, BO, 'PUT', '/api/admin/bots', { key: BOT, askable: false }));
-      assert.equal(r.status, 403);
-    } finally {
-      globalThis.fetch = fetch;
-    }
+    const { body } = await call(e, ADA, 'GET', `/api/admin/bot?key=${BOT}`);
+    assert.equal(body.bot.ours, true);
+    assert.deepEqual(Object.keys(body.bot).filter((k) => /^ask/.test(k)), []);
+    // Its thread of the admin team's inbox says whose it is, and offers nothing to ask it.
+    const t = await requestThread(e, ADA, requestKey('bot', BOT));
+    assert.deepEqual(t.request.actions.map((a) => a.id).filter((id) => /ask/.test(id)), []);
+    assert.doesNotMatch(t.messages.map((m) => m.body).join('\n'), /may message|deploy pipelines|C0ASKHELP/);
+    // Saying it may be messaged says nothing, and changes nothing of what is kept.
+    const r = await quiet(() => call(e, ADA, 'PUT', '/api/admin/bots', { key: BOT, askable: false }));
+    assert.equal(r.status, 400);
+    assert.deepEqual(e.DB.rows('SELECT askable, ask_channel FROM identities WHERE user_id = \'UHELPER\''), [{
+      askable: 1, ask_channel: 'C0ASKHELP',
+    }]);
   });
 });

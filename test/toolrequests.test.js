@@ -147,7 +147,7 @@ describe('what an agent may ask for', () => {
     // Off, and working here: posting (a Slack bot), extraction rules, membership needs the
     // admin bots, the computer a Worker Loader, web search Workers AI; read any thread is the
     // admin team's, as is slack_channels. Resolving and labeling need nothing.
-    assert.deepEqual(ids, ['post_message', 'extraction_rules', 'org_threads', 'resolve', 'label', 'ask_bots', 'hunches', 'mcp:2', 'mcp:global:fluffyjaws']);
+    assert.deepEqual(ids, ['post_message', 'extraction_rules', 'org_threads', 'resolve', 'label', 'hunches', 'mcp:2', 'mcp:global:fluffyjaws']);
     e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by,
       changed_at) VALUES ('extraction_rules', 'team', 'helix', 1, 'Ada', 't')`);
     assert.ok(!(await requestableFor(e, TARGET)).some((x) => x.id === 'extraction_rules'));
@@ -255,7 +255,7 @@ describe('a person decides on a tool request', () => {
     }), null);
     // Nothing more to ask for of those.
     const left = (await requestableFor(e, TARGET)).map((x) => x.id);
-    assert.deepEqual(left, ['post_message', 'org_threads', 'resolve', 'label', 'ask_bots', 'hunches']);
+    assert.deepEqual(left, ['post_message', 'org_threads', 'resolve', 'label', 'hunches']);
 
     // A day later it is over, and the agent may ask again.
     e.DB.sqlite.exec('UPDATE tool_requests SET expires_at = \'2020-01-01T00:00:00.000Z\'');
