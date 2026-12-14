@@ -88,7 +88,7 @@ export function orgShort(name) {
 /**
  * What tells organization `name` apart from its customer's others, for its channel's name: the
  * words IMS added after ` - `, `:`, `|` or `(` (`Acme Inc. - Marketing (Stage)` gives
- * `marketing-stage`), else those before (`Acme Reference Demo` gives `reference-demo`), without
+ * `marketing-stage`), else those before (`Acme Training Sandbox` gives `training-sandbox`), without
  * filler words and without the words of `own` (the customer part, the customer's name), the
  * first that fit in twenty characters. Environments count here: they tell organizations apart.
  * '' when nothing is left (`Acme Inc.` of customer `acme`).

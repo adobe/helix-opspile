@@ -326,7 +326,7 @@ describe('channel names for integration requests', () => {
     // What IMS added after the company's name first, environments included.
     assert.equal(orgWords('Mill Paper Products Inc. - Marketing (Stage)', ['mill', 'Mill Paper Products Inc.']), 'marketing-stage');
     // Else the words of the name that are not the customer's.
-    assert.equal(orgWords('Mill Reference Demo Shared', ['mill']), 'reference-demo');
+    assert.equal(orgWords('Mill Training Sandbox Shared', ['mill']), 'training-sandbox');
     assert.equal(orgWords('Other Mill GmbH', ['mill']), 'other');
     // When what IMS added is the customer's own, the name's other words.
     assert.equal(orgWords('Mill Labs - Marketing (Prod)', ['mill', 'Mill Inc. - Marketing (Prod)']), 'labs');

@@ -283,8 +283,8 @@ suggested as the customer.
 
 When a portal channel of the inbox has that name already, the customer has another organization,
 and the name gets what tells this one apart: the words its IMS name adds after ` - `, `:`, `|` or
-`(` (`marketing-prod`), else its other words (`Mill Reference Demo` gives `reference-demo`),
-without filler words and the customer's own, in 20 characters (`agents-mill-reference-demo`).
+`(` (`marketing-prod`), else its other words (`Mill Training Sandbox` gives `training-sandbox`),
+without filler words and the customer's own, in 20 characters (`agents-mill-training-sandbox`).
 Only when nothing is left (the same organization on another host, say) is it numbered: `-2`,
 `-3`. A channel keeps the name it was made with.
 
