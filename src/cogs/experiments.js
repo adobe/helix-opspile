@@ -47,6 +47,8 @@ import {
 import {
   balance, crossCells, interaction, overlapOf,
 } from '../experimentoverlap.js';
+import { candidateModels } from '../agent/model.js';
+import { modelRun } from '../modelruns.js';
 import { PAST_DAYS, readPasts } from '../experimentpast.js';
 import { windowThreads } from '../experimentstates.js';
 import {
@@ -70,7 +72,7 @@ const BY_MEASURE = {
 };
 
 /** An experiment registered in D1 only, not in the code yet: its plan's window, unit and arms. */
-const plannedOf = (id, plan) => ({
+const plannedOf = (id, plan) => (plan.modelTest ? modelRun(id, plan) : {
   id,
   title: plan.title || id,
   from: plan.from,
@@ -86,6 +88,9 @@ const plannedOf = (id, plan) => ({
 function statusOf(x, env, now) {
   if (x.planned) {
     return 'planned';
+  }
+  if (x.modelTest && now >= Date.parse(x.until)) {
+    return 'ended';
   }
   if (x.applies && !x.applies(env)) {
     return 'off';
@@ -331,14 +336,15 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
   const register = await readRegister(env);
   const planned = Object.entries(register.plans).filter(([id]) => !codeOf(id))
     .map(([id, versions]) => plannedOf(id, versions.at(-1).plan));
-  const started = EXPERIMENTS.filter((x) => Date.parse(x.from) <= now);
+  const all = [...EXPERIMENTS, ...planned];
+  const runs = all.filter((x) => !x.planned);
+  const started = runs.filter((x) => Date.parse(x.from) <= now);
   const first = started.map((x) => Date.parse(x.from)).sort((a, b) => a - b)[0] ?? now;
   const from = dayOf(first);
   const to = dayOf(now);
   // The unpinned experiments that ran at once, and the time any of them did: whose threads the
   // pairs' balance is counted over.
   const pairs = [];
-  const all = [...EXPERIMENTS, ...planned];
   all.forEach((a, i) => all.slice(i + 1).forEach((b) => {
     const span = overlapOf(spanOf(a, Infinity), spanOf(b, Infinity));
     if (span) {
@@ -360,8 +366,8 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
       .then((r) => Object.fromEntries((r.results || []).map((o) => [o.slug, o.name])))
       .catch(() => ({})))),
   ]);
-  const summaries = new Map((await periodExperiments(env, { from, to }, pick, rows, now, built))
-    .map((s) => [s.id, s]));
+  const period = await periodExperiments(env, { from, to, runs }, pick, rows, now, built);
+  const summaries = new Map(period.map((s) => [s.id, s]));
 
   const metricsOf = (x, state) => {
     if (state) {
@@ -389,6 +395,8 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
     const { named, defs } = metricsOf(x, state);
     const locked = state?.locked ? versions.find((v) => v.version === state.locked) : null;
     const summary = summaries.get(x.id) || null;
+    const actual = x.modelTest && summary?.arms.find((a) => a.id === 'candidate')?.models;
+    const fallback = actual && Object.keys(actual).some((m) => m !== x.modelTest.candidate);
     const units = built ? pastUnits(x, built, pick) : null;
     const scorecard = scorecardOf(
       x,
@@ -415,6 +423,7 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
       arms: eff.arms,
       baseline: eff.baseline,
       pinned: Boolean(x.pinned),
+      ...(fallback ? { candidateFallback: Object.hasOwn(actual, x.modelTest.candidate) ? 'some' : 'all' } : {}),
       released: x.released || null,
       holding: Boolean(x.pinned && holding(x, now) && status === 'ended'),
       measure: x.measure || null,
@@ -510,6 +519,8 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
     experiments: experiments.map((x) => (x.id === only ? x : light(x))),
     overlaps: overlaps.map((o) => (o.a === only || o.b === only ? o : { ...o, cells: undefined })),
     events: register.events,
+    control: env.AGENT_MODEL || null,
+    modelCandidates: candidateModels(env.AGENT_MODEL),
     levels: LEVELS,
     metrics: Object.values(register.metrics),
     facts: Object.entries(FACTS).map(([id, f]) => ({

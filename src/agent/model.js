@@ -11,13 +11,16 @@
  */
 
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
+import { AMAZON_BEDROCK_MODELS } from '@earendil-works/pi-ai/providers/amazon-bedrock.models';
 import { createProvider } from '@earendil-works/pi-ai/models';
 import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { fitImages } from './images.js';
 
 /**
- * The agents' model: Claude on Amazon Bedrock, through Cloudflare AI Gateway. Bedrock's
+ * The agents' models on Amazon Bedrock through Cloudflare AI Gateway: Claude by default,
+ * GPT candidates via /openai/v1/responses, on the same endpoint and credentials. Bedrock's
  * `bedrock-runtime` endpoint speaks the Anthropic Messages API at `/anthropic` and accepts a
  * Bedrock API key as `Authorization: Bearer`; AI Gateway passes it through, with a Cloudflare
  * token in `cf-aig-authorization` when the gateway is authenticated. (`bedrock-mantle` speaks
@@ -31,6 +34,51 @@ import { fitImages } from './images.js';
 
 export const PROVIDER = 'opspile-bedrock';
 const DEFAULT_REGION = 'us-east-2';
+
+// Not in the pinned pi-ai catalog yet. Per million tokens, including the long-context tier:
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html
+function astra(id, input, output, cacheRead, cacheWrite) {
+  return {
+    id,
+    name: 'GPT-6.3 Astra',
+    reasoning: true,
+    input: ['text'],
+    contextWindow: 1050000,
+    maxTokens: 130000,
+    cost: {
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      tiers: [{
+        inputTokensAbove: 272000,
+        input: input * 2,
+        output: output * 1.5,
+        cacheRead: cacheRead * 2,
+        cacheWrite: cacheWrite * 2,
+      }],
+    },
+  };
+}
+
+const bedrock = {
+  ...AMAZON_BEDROCK_MODELS,
+  'global.openai.gpt-6.3-astra': astra('global.openai.gpt-6.3-astra', 8, 40, 0.4, 10),
+  'us.openai.gpt-6.3-astra': astra('us.openai.gpt-6.3-astra', 8.8, 44, 0.44, 11),
+};
+
+const responses = (id) => /^(us|global)\.openai\.gpt-/.test(id);
+
+/** Candidates use the deployed geography and one of the two protocols, never a supplied URL. */
+export function compatibleModel(control, id) {
+  const geo = /^(us|global|eu|apac)\.anthropic\.claude-/.exec(control)?.[1];
+  return Boolean(geo && typeof id === 'string' && id !== control && id.startsWith(`${geo}.`)
+    && id.length <= 100 && (responses(id) || id.includes('.anthropic.claude-'))
+    && /^[a-z]+\.(anthropic\.claude|openai\.gpt)-[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]+)?$/.test(id));
+}
+
+export const candidateModels = (control) => Object.keys(bedrock)
+  .filter((id) => compatibleModel(control, id) && bedrock[id].cost.input > 0).sort().reverse();
 
 /** Why agents cannot run with this environment, or null. */
 export function modelProblem(env) {
@@ -65,8 +113,9 @@ export function catalogEntry(bedrockId) {
  * The model as pi-ai describes it: what pi-ai knows about the Claude model (adaptive
  * thinking, limits, prices, prompt caching), at Bedrock's address.
  */
-export function agentModel(env, id = env.AGENT_MODEL) {
-  const known = catalogEntry(id);
+export function agentModel(env, id = env.AGENT_MODEL, cost = null) {
+  const gpt = responses(id);
+  const known = gpt ? bedrock[id] : catalogEntry(id) || bedrock[id];
   return {
     reasoning: true,
     input: ['text'],
@@ -76,17 +125,20 @@ export function agentModel(env, id = env.AGENT_MODEL) {
       input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
     },
     ...(known || {}),
+    ...(cost ? { cost } : {}),
     id,
     name: known ? `${known.name} (Bedrock)` : id,
-    api: 'anthropic-messages',
+    api: gpt ? 'openai-responses' : 'anthropic-messages',
     provider: PROVIDER,
-    baseUrl: gatewayBaseUrl(env),
+    baseUrl: gpt ? gatewayBaseUrl(env).replace(/\/anthropic$/, '/openai/v1') : gatewayBaseUrl(env),
+    // Bedrock's implicit cache, not OpenAI's 24h retention or a session id in the payload.
+    ...(gpt ? { compat: { supportsLongCacheRetention: false, promptCacheKeyMode: 'disabled' } } : {}),
     ...(Number(env.AGENT_CONTEXT_WINDOW)
       ? { contextWindow: Number(env.AGENT_CONTEXT_WINDOW) } : {}),
     ...(Number(env.AGENT_MAX_TOKENS) ? { maxTokens: Number(env.AGENT_MAX_TOKENS) } : {}),
     // AGENT_ANTHROPIC_BETA overrides the beta features pi asks for (`none`: none at all), in
     // case an endpoint refuses one.
-    ...(env.AGENT_ANTHROPIC_BETA ? {
+    ...(!gpt && env.AGENT_ANTHROPIC_BETA ? {
       headers: { 'anthropic-beta': env.AGENT_ANTHROPIC_BETA === 'none' ? null : env.AGENT_ANTHROPIC_BETA },
     } : {}),
   };
@@ -182,6 +234,22 @@ export function fallbackStream(first, fallback, onFallback = () => {}) {
 }
 
 /**
+ * GPT comparisons send text and tools only. Do not mutate the session: a later request on
+ * the original model needs the original transcript.
+ */
+function textOnly(context) {
+  const messages = context.messages.map((m) => {
+    if (!Array.isArray(m.content) || !m.content.some((c) => c.type === 'image')) {
+      return m;
+    }
+    const content = m.content.map((c) => (c.type === 'image'
+      ? { type: 'text', text: '[Attachment omitted from text-only request]' } : c));
+    return { ...m, content };
+  });
+  return { ...context, messages };
+}
+
+/**
  * The API as the agent's experiment arms (src/experiments.js) and AGENT_MODEL have it at each
  * request, since they change while the agent runs: `retention()`, the prompt cache retention
  * instead of the one the request asks for (one that asks for none, a compaction's, keeps asking
@@ -196,14 +264,21 @@ export function armApi(api, { env = {}, retention, model } = {}) {
   }
   const keep = (options) => (!retention || (options && options.cacheRetention === 'none') ? options
     : { ...options, cacheRetention: retention() });
+  const openai = openAIResponsesApi();
   const swap = (method) => (base, context, options) => {
     const opts = keep(options);
-    const id = model ? model() : null;
+    const choice = model?.();
+    const id = choice?.id || choice;
     if (!id || id === base.id || !usable(id)) {
       return api[method](base, context, opts);
     }
+    const target = agentModel(env, id, choice.cost);
     return fallbackStream(
-      () => api[method]({ ...agentModel(env, id), baseUrl: base.baseUrl }, context, opts),
+      () => (responses(id)
+        ? openai[method](target, textOnly(context), {
+          ...opts, sessionId: undefined, apiKey: env.BEDROCK_API_KEY, headers: authHeaders(env),
+        })
+        : api[method]({ ...target, baseUrl: base.baseUrl }, context, opts)),
       () => api[method](base, context, opts),
       (error) => {
         unusable.set(id, Date.now() + UNUSABLE_MS);

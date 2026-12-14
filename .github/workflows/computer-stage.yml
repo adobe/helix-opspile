@@ -105,6 +105,7 @@ on:
       - 'src/mention-model.js'
       - 'src/mentionmodels.js'
       - 'src/messagelinks.js'
+      - 'src/modelruns.js'
       - 'src/normalize.js'
       - 'src/notify.js'
       - 'src/orgicon.js'

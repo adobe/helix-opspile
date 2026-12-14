@@ -36,7 +36,7 @@ import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armTags, cacheRetention, hasShortPrompt } from '../experiments.js';
 import { quietCost } from '../quiet.js';
-import { askedModel, pinnedArm, threadModel } from './arms.js';
+import { pinnedArm, requestModel, threadModel } from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
@@ -236,7 +236,7 @@ export class ThreadAgent extends Agent {
         // where the session was started with another model.
         models.setProvider(agentProvider(env, {
           cacheRetention: () => cacheRetention(this.name),
-          model: () => askedModel(env, this.modelArm),
+          model: () => requestModel(env, this.modelArm),
         }));
         const agent = {
           env,
@@ -396,9 +396,13 @@ export class ThreadAgent extends Agent {
   /** The model experiment's arm this thread is pinned to, or null (src/agent/arms.js). */
   async currentArm() {
     if (this.modelArm === undefined) {
-      this.modelArm = await pinnedArm({
-        storage: this.ctx.storage, env: this.env, name: this.name,
-      });
+      // The D1 schedule read can yield to another open. Share the decision, not a failed read.
+      this.pinning ||= pinnedArm({ storage: this.ctx.storage, env: this.env, name: this.name })
+        .catch((error) => {
+          this.pinning = null;
+          throw error;
+        });
+      this.modelArm = await this.pinning;
     }
     return this.modelArm;
   }

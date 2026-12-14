@@ -29,12 +29,13 @@
  *   deploy), drawn on the timeline, so that a figure across one is read as such.
  *
  * Versions are written with their number (`version`, the primary key): two saves of the same
- * version meet there, and the second is told to load the plan again. Nothing else reads a version
- * to decide, so nothing else can interleave.
+ * version meet there, and the second is told to load the plan again. Model comparisons also
+ * reserve their window at the insert (src/modelruns.js).
  */
 
 import { EXPERIMENTS } from './experiments.js';
-import { checkMetric, METRIC_ID } from './experimentmetrics.js';
+import { comparison, schedule } from './modelruns.js';
+import { checkMetric, isDaily, METRIC_ID } from './experimentmetrics.js';
 import { json } from './http.js';
 
 /** An experiment's id, as src/experiments.js names them. */
@@ -191,10 +192,10 @@ export const namedMetrics = (plan) => [...new Set([plan.primary, ...(plan.second
  */
 export function checkPlan(id, input, metrics, code) {
   const p = input || {};
-  if (!EXPERIMENT_ID.test(id)) {
+  if (!EXPERIMENT_ID.test(id) || Object.hasOwn(Object.prototype, id)) {
     return { error: 'experiment: lowercase letters, digits and dashes' };
   }
-  const known = (m) => Boolean(metrics[m]);
+  const known = (m) => Object.hasOwn(metrics, m);
   const primary = text(p.primary, 48);
   if (!known(primary)) {
     return { error: 'primary: a metric of the catalog' };
@@ -270,9 +271,41 @@ export async function savePlan(env, me, body, now = Date.now()) {
   const id = text(body?.experiment, 32);
   const { metrics, plans } = await readRegister(env);
   const code = codeOf(id);
-  const checked = checkPlan(id, body?.plan, metrics, code);
+  const registered = plans[id]?.[0]?.plan;
+  const test = registered?.modelTest;
+  let input = body?.plan;
+  let setup;
+  if (test) {
+    // Only the judgement changes. Even an old client cannot turn routing off or replace it.
+    const {
+      from, until, unit, arms, baseline,
+    } = registered;
+    setup = {
+      from, until, unit, arms, baseline, modelTest: test,
+    };
+  } else if (input?.modelTest) {
+    if (registered || code || id !== body.experiment) {
+      return json({ error: 'Schedule a model test under a new experiment id.' }, 400);
+    }
+    setup = comparison(env, input, now);
+    if (setup.error) {
+      return json(setup, 400);
+    }
+  }
+  if (setup) {
+    input = { ...input, ...setup };
+  }
+  const checked = checkPlan(id, input, metrics, code);
   if (checked.error) {
     return json({ error: checked.error }, 400);
+  }
+  if (setup) {
+    // A catalog-priced model has total cost only, not a separate prompt cost.
+    if (!Object.values(checked.plan.metrics).every((m) => isDaily(m)
+      && m.num !== 'prompt_usd' && m.den !== 'prompt_usd')) {
+      return json({ error: 'Pinned threads have only token, cost, tool, draft and reply metrics.' }, 400);
+    }
+    Object.assign(checked.plan, { modelTest: setup.modelTest, arms: setup.arms });
   }
   const versions = plans[id] || [];
   const latest = versions.at(-1)?.version || 0;
@@ -292,9 +325,15 @@ export async function savePlan(env, me, body, now = Date.now()) {
   }
   const at = new Date(now).toISOString();
   try {
-    await env.DB.prepare(`INSERT INTO experiment_plans (experiment, version, plan, why, at, by)
-      VALUES (?, ?, ?, ?, ?, ?)`)
-      .bind(id, latest + 1, JSON.stringify(checked.plan), why || null, at, who(me)).run();
+    const values = [id, latest + 1, JSON.stringify(checked.plan), why || null, at, who(me)];
+    if (setup && !latest) {
+      if (!await schedule(env, values, checked.plan)) {
+        return json({ error: 'Another model comparison occupies this window. Choose different dates.' }, 409);
+      }
+    } else {
+      await env.DB.prepare(`INSERT INTO experiment_plans (experiment, version, plan, why, at, by)
+        VALUES (?, ?, ?, ?, ?, ?)`).bind(...values).run();
+    }
   } catch (e) {
     if (taken(e)) {
       return json({ error: 'the plan was saved meanwhile: load it again' }, 409);

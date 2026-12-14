@@ -14,6 +14,7 @@ import {
   costOf, isStock, metricOf, priceList, serviceOf, SERVICES, unitPrice, VOLUME,
 } from './prices.js';
 import { dayOf, HOUR_DAYS } from './rollup.js';
+import { modelRuns } from '../modelruns.js';
 import {
   assignedArm, BY_DRAFTS, EXPERIMENTS, QUIET, tagsOf, unitOf,
 } from '../experiments.js';
@@ -407,13 +408,13 @@ export function countDraft(c, r) {
  * by when they were posted. Of what `pick` selects (customer and team).
  * `{ [experiment]: { [arm]: counts } }`.
  */
-export async function experimentDrafts(env, { from, to }, pick = () => true) {
+export async function experimentDrafts(env, { from, to }, pick = () => true, runs = EXPERIMENTS) {
   const out = {};
   const start = `${from}T00:00:00.000Z`;
   const end = new Date(ms(to) + DAY_MS).toISOString();
-  for (const x of EXPERIMENTS.filter((e) => BY_DRAFTS.has(e.measure))) {
+  for (const x of runs.filter((e) => BY_DRAFTS.has(e.measure))) {
     const iso = (t) => new Date(Date.parse(t)).toISOString();
-    const since = x.pinned || iso(x.from) < start ? start : iso(x.from);
+    const since = iso(x.from) < start ? start : iso(x.from);
     const last = x.pinned ? x.released : x.until;
     const until = !last || iso(last) > end ? end : iso(last);
     if (since >= until) {
@@ -646,6 +647,7 @@ export function experimentsOf(
   turns = {},
   pasts = {},
   outcomes = {},
+  runs = EXPERIMENTS,
 ) {
   const found = new Map();
   const armIn = (experiment, arm) => {
@@ -698,7 +700,7 @@ export function experimentsOf(
     }
   }
   return [...found].map(([id, arms]) => {
-    const def = EXPERIMENTS.find((e) => e.id === id);
+    const def = runs.find((e) => e.id === id);
     const measure = def?.measure || 'prompt';
     const did = done[id];
     const actionsOf = (a) => {
@@ -757,6 +759,7 @@ export function experimentsOf(
         ...(turns[id] ? { turns: turns[id][a.id] || null } : {}),
         ...(outcomes[id] ? { outcomes: outcomes[id][a.id] || noOutcomes() } : {}),
         label: def?.arms.find((x) => x.id === a.id)?.label || a.id,
+        ...(def?.modelTest ? { requestedModel: def.modelTest[a.id] } : {}),
         output: a.metrics.output_tokens?.quantity || 0,
         hitRate: a.prompt > 0 ? read / a.prompt : null,
         toolErrorRate: a.toolCalls > 0 ? a.toolErrors / a.toolCalls : null,
@@ -1293,9 +1296,10 @@ async function trendsOf(env, win, {
  * (src/experimentpast.js; without it, why not: no memory, or not built yet; one no longer built
  * again, without the memory, is `stale` once it missed a build), read here unless `kept` is it.
  */
-export async function periodExperiments(env, { from, to }, pick, rows, now, kept = null) {
+export async function periodExperiments(env, window, pick, rows, now, kept = null) {
+  const { from, to, runs = EXPERIMENTS } = window;
   return experimentsOf(rows, ...await Promise.all([
-    experimentDrafts(env, { from, to }, pick),
+    experimentDrafts(env, { from, to }, pick, runs),
     experimentActions(env, { from, to }, pick),
     experimentTurns(env, { from, to }, pick),
     (kept ? Promise.resolve(kept) : readPasts(env)).then((built) => Object.fromEntries(PASTS
@@ -1314,7 +1318,7 @@ export async function periodExperiments(env, { from, to }, pick, rows, now, kept
       console.log(JSON.stringify({ route: 'cogs', action: 'outcomes', error: e.message }));
       return {};
     }),
-  ]));
+  ]), runs);
 }
 
 /**
@@ -1555,10 +1559,13 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
     estimate: draftEstimate,
   };
 
-  const [orgNames, teamNames] = await Promise.all([
+  const [orgNames, teamNames, scheduled] = await Promise.all([
     env.DB.prepare('SELECT slug, name, type FROM orgs').all().then((r) => r.results || []).catch(() => []),
     env.DB.prepare('SELECT slug, name FROM teams').all().then((r) => r.results || []).catch(() => []),
+    modelRuns(env),
   ]);
+  const runs = [...EXPERIMENTS, ...scheduled];
+  const span = { from, to, runs };
   const orgInfo = new Map(orgNames.map((o) => [o.slug, o]));
   const teamInfo = new Map(teamNames.map((t) => [t.slug, t]));
   const trends = trending ? await trending : null;
@@ -1598,10 +1605,10 @@ export async function cogsReport(env, url, { now = Date.now() } = {}) {
     // The experiments' arms in the period, asked for (`experiments=arms`): the dashboard has them
     // on a page of their own (src/cogs/experiments.js), over each experiment's own window.
     ...(url.searchParams.get('experiments') === 'arms' ? {
-      experiments: await periodExperiments(env, { from, to }, pick, [...chosen, ...all.tools], now),
+      experiments: await periodExperiments(env, span, pick, [...chosen, ...all.tools], now),
     } : {}),
     // The experiments' names and arms', for the metrics' details (`…#prompt=short`).
-    arms: EXPERIMENTS.map((x) => ({
+    arms: runs.map((x) => ({
       id: x.id,
       title: x.title,
       from: x.from,

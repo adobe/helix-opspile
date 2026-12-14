@@ -508,6 +508,14 @@ bases (OKF; see ARCHITECTURE, "Thread agents"). To turn them on:
 4. Turn agents on or off per channel on the team's page in Teams (**Thread agents**): the
    admin team for every channel, team managers for their teams' channels.
 
+**Compare models.** In **COGS → Experiments → Compare models**, an admin can test a Bedrock
+profile against the deployed Claude model without a deploy. For example, choose
+`us.openai.gpt-6.3-astra` for a US control, give the comparison a title and a new ID such as
+`astra-63`, then review the UTC dates and metrics. Check that the Bedrock key may invoke the
+profile first. **Schedule comparison** commits the dates and models and splits new thread agents
+50/50 for that window. The default is two weeks starting tomorrow. Check the actual models in
+the arms' totals for fallbacks. See "Scheduled model comparisons" in docs/ARCHITECTURE.md.
+
 GitHub repositories the agents may read are rows in `agent_repos`, data like the rules:
 `INSERT INTO agent_repos (scope, slug, url, note) VALUES ('org', 'acme', 'https://github.com/acme/site', 'their site')`
 (`scope` is `all`, `team` or `org`). The cron mirrors them into Artifacts within 20 minutes.

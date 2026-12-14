@@ -171,7 +171,9 @@ function draftArms(x, vs) {
     // its threads were pinned to.
     const all = models.map(([m, v]) => `${esc(m)} ${usd(v)}`).join(', ');
     let ran = `<div class="sub">${esc(models[0]?.[0] || '')}</div>`;
-    if (models.length > 1) ran = `<div class="sub${x.models ? ' worse' : ''}">${all}</div>`;
+    if (a.requestedModel && models.length && !models.some(([id]) => id === a.requestedModel)) {
+      ran = `<div class="sub worse">Fallback only: ${all}</div>`;
+    } else if (models.length > 1) ran = `<div class="sub${x.models ? ' worse' : ''}">${all}</div>`;
     const margin = a.margin === null ? '' : `<div class="sub">± ${Math.round(a.margin * 100)}%</div>`;
     return `<tr><td>${esc(a.label)}${ran}</td>
       <td class="n">${num(r.started)}</td>
@@ -570,6 +572,7 @@ function registration(x) {
   const p = x.plan;
   if (!p) return badge('Not registered', 'warn');
   const out = [p.late ? badge('Registered late', 'warn') : badge('Pre-registered', 'good')];
+  if (x.candidateFallback) out.push(badge(x.candidateFallback === 'all' ? 'Fallback only' : 'Some fallback', 'warn'));
   if (p.amendments.length) out.push(badge(`${p.amendments.length} amendment${p.amendments.length > 1 ? 's' : ''}`));
   // An extension the plan registered and the code does not have yet is not a deviation of its own.
   const differs = p.deviations.filter((v) => !(x.extension && v.field === 'until'));
@@ -610,7 +613,7 @@ function runningCard(d) {
   const reach = reachOf(running.map((x) => x.scorecard.find((m) => m.role === 'primary')?.judged));
   const rows = running.map((x) => scoreRow(x, reach, d.now)).join('');
   const next = coming.map((x) => `<li><a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a> <span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</span> ${statusBadge(x)} ${registration(x)}</li>`).join('');
-  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, the other arm against the baseline, 95%</span></span><button type="button" class="link" data-edit="new">Register an experiment</button></h2>
+  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, the other arm against the baseline, 95%</span></span><span>${d.modelCandidates?.length ? '<button type="button" class="link" data-edit="models">Compare models</button> · ' : ''}<button type="button" class="link" data-edit="new">Register an experiment</button></span></h2>
     ${rows ? `<div class="scroll"><table class="score">
       <thead><tr><th>Experiment</th><th>Primary metric</th><th class="plot"><span class="axis"><span>−${Math.round(reach * 100)}%</span><span>0</span><span>+${Math.round(reach * 100)}%</span></span></th><th class="n">Change</th><th>Guardrails</th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : '<p class="empty">None running.</p>'}
@@ -876,7 +879,7 @@ function powerCard(x) {
         ? `${esc(days(p.needs))}<div class="sub">to ${esc(md(lastDay(p.until)))}, ${p.factor.toFixed(1)}× the window</div>`
         : `<span class="worse">more than ${num(Math.min(4 * length, 90))} days</span><div class="sub">${p.factor.toFixed(1)}× the window</div>`;
     }
-    const action = m.role === 'primary' && !p.enough && p.reachable && x.status === 'running' && !x.extension
+    const action = m.role === 'primary' && !p.enough && p.reachable && x.status === 'running' && !x.extension && !x.plan?.plan.modelTest
       ? `<button type="button" class="link" data-extend>Extend to ${esc(md(lastDay(p.until)))}</button>` : '';
     return `<tr><td>${esc(m.label)}<div class="badges">${badge({ primary: 'Primary', secondary: 'Secondary', guardrail: 'Guardrail' }[m.role])} ${levelBadge(m)}</div></td>
       <td class="n">${findsText(p.finds, p.seeks)}</td><td class="n">${findsText(p.target, p.seeks)}<div class="sub">${m.role === 'guardrail' ? 'worse, its margin' : 'the plan\'s smallest effect'}</div></td>
@@ -904,6 +907,7 @@ function experimentView() {
   return `<p class="back"><a href="${esc(hrefOf())}">← Experiments</a></p>
     <div class="card"><h2 class="split"><span>${esc(x.title)} ${statusBadge(x)}</span><span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))} (UTC), split by ${esc(many)}${x.pinned ? ', pinned' : ''}</span></h2><p>${arms}</p></div>
     ${state.edit?.kind === 'plan' ? planForm(x) : planCard(x)}
+    ${x.candidateFallback ? `<p class="hint warn">${x.candidateFallback === 'all' ? 'Only the fallback ran in the candidate arm. These results do not compare the two models.' : 'Some candidate requests ran on the fallback. Check the models in the arm totals before interpreting the scorecard.'}</p>` : ''}
     ${scorecardCard(x)}
     ${powerCard(x)}
     ${seriesCard(x)}
@@ -1125,13 +1129,42 @@ const definitionOf = (m, retired) => ({
 const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
 const dateOf = (t) => (t ? new Date(Date.parse(t)).toISOString().slice(0, 10) : '');
 
+/** A ready-to-review comparison. Nothing is scheduled by opening the form. */
+function comparisonDraft(d) {
+  const today = Date.parse(d.now);
+  return {
+    from: new Date(today + DAY_MS).toISOString(),
+    until: new Date(today + 15 * DAY_MS).toISOString(),
+    primary: 'cost_per_reply', mde: 0.2,
+    hypothesis: 'The candidate lowers cost per reply without reducing draft acceptance or increasing tool errors.',
+    guardrails: [{ metric: 'acceptance', margin: 0.1 }, { metric: 'tool_error_rate', margin: 0.1 }],
+    decision: 'Check that the candidate served its traffic. Adopt only if cost per reply falls and both guardrails hold.',
+  };
+}
+
+function modelFields(d, p) {
+  const rates = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+  return `<p>Split new thread agents equally between <b>${esc(d.control)}</b> and the candidate. Existing threads and knowledge bases stay on their current model. GPT candidates receive text and tools only.</p>
+    <div class="row"><label class="fld grow"><span>Candidate · Bedrock profile</span><input name="candidate" list="profiles" value="${esc(d.modelCandidates[0])}" required maxlength="100" autocomplete="off"></label>
+      <datalist id="profiles">${d.modelCandidates.map((id) => `<option value="${esc(id)}"></option>`).join('')}</datalist>
+      <input type="hidden" name="control" value="${esc(d.control)}">
+      <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${dateOf(p.from)}" required></label>
+      <label class="fld"><span>Until (exclusive, UTC)</span><input type="date" name="until" value="${dateOf(p.until)}" required></label></div>
+    <details><summary>Unlisted profile?</summary><p class="hint">For a new Claude or GPT profile in the same geography, enter its ID above and flat prices in USD per million tokens. Listed profiles use catalog prices.</p>
+      <div class="row">${rates.map(([k, label]) => `<label class="fld"><span>${label}</span><input type="number" name="${k}" min="0" step="any"></label>`).join('')}</div></details>
+    <p class="hint">Scheduling locks the models and dates. Only one comparison can run at a time, for up to 28 days. All threads return to the deployed model at the end.</p>`;
+}
+
 /** A plan's form: a new experiment's (`x` null), or a version of `x`'s. */
 function planForm(x) {
-  const p = x?.plan?.plan || {};
   const d = state.data;
+  const compare = state.edit?.models;
+  const p = x?.plan?.plan || (compare ? comparisonDraft(d) : {});
+  const supported = new Set(d.facts.filter((f) => f.daily && f.id !== 'prompt_usd').map((f) => f.id));
   // A retired metric only where the plan names it already (src/metricreview.js).
   const named = new Set([p.primary, ...(p.secondary || []), ...(p.guardrails || []).map((g) => g.metric)]);
   const metrics = [...d.metrics].filter((m) => !m.retired || named.has(m.id))
+    .filter((m) => !(compare || p.modelTest) || (supported.has(m.num) && supported.has(m.den)))
     .sort((a, b) => a.label.localeCompare(b.label));
   const inCode = x && x.status !== 'planned';
   const now = Date.parse(d.now);
@@ -1142,17 +1175,19 @@ function planForm(x) {
   // Extending for power: the plan's new end, which the code then follows (powerCard).
   const extend = state.edit?.extend;
   const ends = extend ? `<div class="row"><label class="fld"><span>Ends (UTC), the day after its last</span><input type="date" name="until" value="${esc(dateOf(extend.until))}" min="${esc(dateOf(x.until))}" required></label></div>` : '';
-  const window = inCode
-    ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.${x.extension ? ` Its plan extends it to ${esc(md(lastDay(x.extension)))}.` : ''}</p>${ends}`
-    : `<div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(x?.id || '')}" pattern="[a-z][a-z0-9-]{1,31}" required${x ? ' readonly' : ''}></label>
+  const window = compare ? modelFields(d, p) : p.modelTest
+    ? '<p class="hint">The comparison’s models and dates are fixed. You can amend its plan.</p>'
+    : inCode
+      ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.${x.extension ? ` Its plan extends it to ${esc(md(lastDay(x.extension)))}.` : ''}</p>${ends}`
+      : `<div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(x?.id || '')}" pattern="[a-z][a-z0-9-]{1,31}" required${x ? ' readonly' : ''}></label>
       <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${esc(dateOf(p.from))}" required></label>
       <label class="fld"><span>Until (UTC)</span><input type="date" name="until" value="${esc(dateOf(p.until))}" required></label>
       <label class="fld"><span>Split by</span><select name="unit">${['thread', 'org', 'channel'].map((u) => opt(u, unitWords[u][0], (p.unit || 'thread') === u)).join('')}</select></label></div>
       <div class="row">${arms.map((a, i) => `<label class="fld"><span>Arm ${i + 1}</span><input name="arm${i}" value="${esc(a.id)}" pattern="[a-z0-9][a-z0-9_-]{0,31}" required></label><label class="fld grow"><span>Its label</span><input name="label${i}" value="${esc(a.label)}" required></label>`).join('')}
       <label class="fld"><span>Baseline</span><select name="baseline">${arms.map((a, i) => opt(String(i), `Arm ${i + 1}`, a.id === (p.baseline || arms[0].id))).join('')}</select></label></div>`;
   return `<form class="card form plan" id="planForm">
-    <h2>${x ? `The plan of ${esc(x.title)}` : 'Register an experiment'} <span class="sub">${open ? 'its window is open: this is an amendment' : 'before its window opens'}</span></h2>
-    <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label></div>
+    <h2>${x ? `The plan of ${esc(x.title)}` : compare ? 'Compare models' : 'Register an experiment'} <span class="sub">${open ? 'its window is open: this is an amendment' : 'before its window opens'}</span></h2>
+    <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label>${compare ? '<label class="fld"><span>Experiment ID</span><input name="id" required pattern="[a-z][a-z0-9\\-]{1,31}" maxlength="32"></label>' : ''}</div>
     ${window}
     <div class="row"><label class="fld grow"><span>Hypothesis</span><textarea name="hypothesis" rows="2" maxlength="2000">${esc(p.hypothesis || '')}</textarea></label></div>
     <div class="row"><label class="fld"><span>Primary metric</span><select name="primary" required>${opt('', '–', !p.primary)}${Object.entries(LEVEL).map(([lv, [name]]) => {
@@ -1167,7 +1202,7 @@ function planForm(x) {
       <label class="fld grow"><span>Conclusion</span><textarea name="conclusion" rows="2" maxlength="2000">${esc(p.conclusion || '')}</textarea></label></div>` : ''}
     ${open ? `<div class="row"><label class="fld grow"><span>Why it is amended</span><textarea name="why" rows="2" maxlength="1000" required>${esc(extend?.why || '')}</textarea></label></div>` : ''}
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
-    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>Save version ${num((x?.plan?.version || 0) + 1)}</button><button type="button" data-cancel>Cancel</button></div></form>`;
+    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>${compare ? 'Schedule comparison' : `Save version ${num((x?.plan?.version || 0) + 1)}`}</button><button type="button" data-cancel>Cancel</button></div></form>`;
 }
 
 /** The plan in the form, as PUT /api/admin/cogs/experiments/plans takes it. */
@@ -1191,7 +1226,14 @@ function planOf(form, x) {
     const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.extension;
     if (until) plan.until = until;
   }
-  if (!x || x.status === 'planned') {
+  if (!x && f.get('candidate')) {
+    plan.from = `${f.get('from')}T00:00:00Z`;
+    plan.until = `${f.get('until')}T00:00:00Z`;
+    plan.modelTest = {
+      control: f.get('control'), candidate: f.get('candidate').trim(),
+      prices: Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, f.get(k)])),
+    };
+  } else if (!x || x.status === 'planned') {
     const arms = [0, 1, 2, 3].filter((i) => f.get(`arm${i}`)).map((i) => ({ id: f.get(`arm${i}`), label: f.get(`label${i}`) }));
     Object.assign(plan, {
       from: `${f.get('from')}T00:00:00Z`,
@@ -1227,9 +1269,12 @@ function metricForm(d) {
 
 /** Sends a form's write, and loads the page again once it is saved. */
 async function save(method, path, body) {
+  if (state.saving) return null;
   state.saving = true;
   state.formError = '';
-  render();
+  const form = path === 'plans' && $('planForm');
+  if (form) form.querySelector('button.primary').disabled = true;
+  else render();
   try {
     const res = await fetch(`/api/admin/cogs/experiments/${path}`, {
       method, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -1244,7 +1289,14 @@ async function save(method, path, body) {
   } catch (e) {
     state.saving = false;
     state.formError = e.message;
-    render();
+    if (form) {
+      form.querySelector('button.primary').disabled = false;
+      const error = form.querySelector('.err') || document.createElement('p');
+      error.className = 'hint err';
+      error.setAttribute('role', 'alert');
+      error.textContent = e.message;
+      form.querySelector('.actions').before(error);
+    } else render();
     return null;
   }
 }
@@ -1293,7 +1345,7 @@ function wire() {
     if (e.target.closest('a[href]') && (e.metaKey || e.ctrlKey || e.shiftKey)) return;
     const edit = e.target.closest('[data-edit]');
     if (edit) {
-      state.edit = { kind: 'plan', id: edit.dataset.edit === 'new' ? null : state.id };
+      state.edit = { kind: 'plan', id: edit.dataset.edit === 'plan' ? state.id : null, models: edit.dataset.edit === 'models' };
       state.formError = '';
       render();
       $('planForm')?.scrollIntoView({ block: 'start' });
