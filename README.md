@@ -1561,6 +1561,10 @@ puts one in line, and it merges once CI's `test` and the AI review's `ai-review 
 passed, on the pull request and again on the queue's merge of it with `main`. Both workflows
 run on `merge_group` for that, where the review passes without reviewing again.
 
+**At least one commit of a pull request is a conventional commit** (`feat: …`, `fix(kb): …`;
+.github/workflows/conventional-commits.yml), or the check `conventional-commits` fails: a pull
+request without one is not released. On `merge_group` it passes, as the pull request passed it.
+
 To deploy by hand instead: deploys go through the new Cloudflare CLI,
 [`cf`](https://developers.cloudflare.com/cf/), which reads `cloudflare.config.ts` (`--mode
 prod` or `--mode stage` selects the Worker; the [customer portal](#customer-portal)'s Worker
