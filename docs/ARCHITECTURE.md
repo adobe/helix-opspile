@@ -3071,9 +3071,10 @@ twice its share of all the map's threads). The lift keeps what is
   twenty-minute cron run takes up to 10 s besides, which the cron's map's build and reconcile
   share. One map per Rebuild: its build is taken first (`started_at`, migration 0163) and its map
   recorded, so a job delivered again after its invocation died builds no second map, but splits a
-  map reconciled and not split, or ends the Rebuild with what stopped it. The cron ends a Rebuild
-  open longer than ASK_MS (twenty minutes), as one whose job died; one asked while another is
-  open is a 409. Inside the day a Rebuild builds a map only, in the request, as
+  map reconciled and not split, or ends the Rebuild with what stopped it, giving back a turn its
+  map took whose reconcile never landed. The cron ends a Rebuild open longer than ASK_MS (twenty
+  minutes), as one whose job died, and gives back its map's turn so too; one asked while another
+  is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
   before, and says why and from when; it holds no week off, as the cron counts from the newest
   reconciled map (counted from the newest map, a Rebuild on the sixth day would put the cron's
   reconcile off to the thirteenth), and a Rebuild's reconcile starts the week again. The page

@@ -1714,13 +1714,17 @@ reconcile's report, and the Rebuild ended. So the build and reconcile, and the s
 invocation's CPU. A job delivered again after its invocation died (CPU, the isolate) builds no
 second map: one whose row has a map goes on from it (reconciled and not split: the split, in that
 invocation; split: the end), and else ends with what stopped it ("the job stopped while it built
-the map", "before map N was reconciled"), keeping a turn the map holds, as its batch may have
-landed (no double count). A split's job delivered again after it was done splits nothing. The cron
-ends every Rebuild open longer than ASK_MS, longer than a queue job lives ("the job did not
-finish"), so the page shows no Rebuild under way for one whose job is gone; a split that did not
+the map", "before map N was reconciled"), giving back a turn the map took whose batch never landed
+(`WHERE NOT EXISTS` its `topic_reconciles` row: a landed batch keeps it, no double count), so it
+holds off neither the next Rebuild nor the cron's week. A delivery again comes after the invocation
+that took the turn ended, so no batch is still to come. A split's job delivered again after it was
+done splits nothing. The cron ends every Rebuild open longer than ASK_MS, longer than a queue job
+lives ("the job did not finish"), giving back its map's turn the same way, in one batch before, so
+the page shows no Rebuild under way for one whose job is gone; a split that did not
 run (its job not queued, its run dead or failed) the page says so. The cron's own map is
 reconciled in its run and split by the same job (a cron run is not delivered again: one that
-dies between the reconcile and the queue leaves the map unsplit, which the page says). Model:
+dies between the reconcile and the queue leaves the map unsplit, which the page says; one that
+dies between its turn and its batch, seconds, keeps the turn without a reconcile). Model:
 [TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two consumers of their jobs and of the
 splits' jobs, one dying, after the reconcile too, and its job delivered again, the cron, two
 reconciles failing, the clock between any two statements; `Broken` configurations: the turn's
@@ -1730,8 +1734,9 @@ the newest map, which a map only puts off (`TopicRebuildBrokenStale.cfg`), and n
 failing reconcile having the cron build a map every run (`TopicRebuildBrokenStorm.cfg`), the
 back-off counted from the maps the cron built rather than its tries, a failing build having it
 build every run (`TopicRebuildBrokenAttempt.cfg`), the try read before it is written, two cron
-runs at once both building (`TopicRebuildBrokenTwice.cfg`), and a job delivered again that builds
-again, a second map of one Rebuild (`TopicRebuildBrokenResume.cfg`); builds that fail,
+runs at once both building (`TopicRebuildBrokenTwice.cfg`), a job delivered again that builds
+again, a second map of one Rebuild (`TopicRebuildBrokenResume.cfg`), and one that keeps the turn of
+a reconcile that never landed (`TopicRebuildBrokenGiveBack.cfg`); builds that fail,
 `TopicRebuildFails.cfg`, and two cron runs at once, `TopicRebuildCrons.cfg`, hold).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or

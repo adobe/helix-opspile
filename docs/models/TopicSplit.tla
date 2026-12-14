@@ -60,7 +60,7 @@
    (800 k states, ten seconds with one worker, four with `-workers auto`).
 
    Code (compared with this model; `npm run models -- --stamp TopicSplit` after comparing again):
-     src/topicsplit.js splitMap c6daf911
+     src/topicsplit.js splitMap b295579a
      src/topicsplit.js OPEN_SPLIT f9634690
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
      src/topicdrafts.js writeDrafts 7d82bf07

@@ -530,7 +530,9 @@ export async function splitMap(env, built, now = new Date()) {
       taken += n;
     }
   }
-  let cluster = parts.clusters.length + parts.dissolved.length;
+  // After the reconcile's numbers (its clusters and dissolved ones, reconcileMap's candidates):
+  // a map read back has no dissolved ones, and says where its reconcile's numbers end (`first`).
+  let cluster = parts.first ?? parts.clusters.length + parts.dissolved.length;
   const statements = [
     db.prepare('DELETE FROM topic_splits WHERE map < ?').bind(input.previousId ?? built.id),
   ];
@@ -609,11 +611,16 @@ export async function splitMap(env, built, now = new Date()) {
  * Map `id` as its split reads it, from what D1 keeps of it and the vectors CONTENT has of its
  * threads now (src/topicmap.js buildTopicMap keeps them nowhere): `{ id, map, parts }`, `parts`
  * as buildTopicMap's (its clusters, the threads' team, customer, likeliest area and vector, the
- * mean of the vectors), but no dissolved clusters, which the split does not read. A thread CONTENT
- * has no vector of any more is in no part. Null for a map that is gone.
+ * mean of the vectors), but no dissolved clusters, which the split does not read but for their
+ * numbers: `first` is where the reconcile's end, after which the split numbers its parts. A
+ * thread CONTENT has no vector of any more is in no part. Null for a map that is gone.
  */
 export async function storedMap(env, id) {
-  const row = await env.DB.prepare('SELECT id, map FROM topic_maps WHERE id = ?').bind(id).first();
+  const row = await env.DB.prepare(`SELECT m.id, m.map, json_extract(r.report, '$.clusters') AS n,
+      (SELECT MAX(c.cluster) FROM topic_candidates c WHERE c.map = m.id
+        AND c.kind NOT IN ('${SPLIT}', '${FEATURE}')) AS last
+    FROM topic_maps m LEFT JOIN topic_reconciles r ON r.map = m.id WHERE m.id = ?`)
+    .bind(id).first();
   if (!row) {
     return null;
   }
@@ -651,7 +658,17 @@ export async function storedMap(env, id) {
     id: row.id,
     map,
     parts: {
-      mean, clusters, dissolved: [], threads: out,
+      mean,
+      clusters,
+      dissolved: [],
+      threads: out,
+      // Where the reconcile's numbers end: its clusters and dissolved ones (its report), and no
+      // fewer than its candidates and the map's topics.
+      first: Math.max(
+        Number(row.n) || 0,
+        row.last == null ? 0 : Number(row.last) + 1,
+        (map.topics || []).length,
+      ),
     },
   };
 }
