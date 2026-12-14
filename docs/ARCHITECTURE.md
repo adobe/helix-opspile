@@ -11,8 +11,8 @@ plain JavaScript, fed by separate ingestion services, with the data store doing 
 lifting.
 
 Everything runs on Cloudflare (Workers, R2, D1, Durable Objects, Workers AI, Vectorize,
-Artifacts, AI Gateway) in a single account; the thread agents' model is Claude on Amazon
-Bedrock, reached through AI Gateway.
+Artifacts, AI Gateway) in a single account; thread agents use Claude by default, or a model
+under comparison, on Amazon Bedrock through AI Gateway.
 
 ## The four piles
 
@@ -4310,6 +4310,26 @@ off for it. A week's knowledge-base writes per turn fell from 0.97 to 0.14 as So
 Opus costs twice as much per token, and the experiment found it 2.2 times as much per accepted
 draft; the experiments running beside the switch compare their arms at one model, from it on.
 
+**Scheduled model comparisons.** The admin team's **Compare models** on the Experiments page
+reserves a future window of up to 28 days against the deployed Claude profile. Only this action
+starts a test: registering an ordinary plan never routes traffic. The first version of a new
+plan with `modelTest` fixes the profiles, window, unit and arms. The insert refuses a window that
+overlaps another comparison (`src/modelruns.js`, [ModelRuns.tla](models/ModelRuns.tla)). An
+amendment changes only how it is judged. A fresh thread agent looks up the comparison once before
+it runs. Half the new threads by salted hash get the candidate, the rest the control. Existing
+agents and knowledge bases do not join. Both pins release at the exclusive end, and neither
+applies while AGENT_MODEL differs from the control. There is no automatic promotion.
+
+Claude candidates use Messages; GPT candidates use Responses (`/openai/v1/responses`, text and
+tools only, `store: false`) on the same Bedrock runtime, region, gateway and credentials. The
+profile must match the control's geography. The catalog lists candidates, not account access.
+For an unlisted profile the admin supplies four flat token prices; GPT-6.3 Astra has both price
+tiers in `src/agent/model.js`. COGS uses the ledger's total cost where it has no token prices of
+its own. As above, an unavailable model falls back: check which profiles actually ran under the
+arms' totals. Pinned comparisons judge cost, tokens, tools, drafts and replies, not unpinned
+threads' activity or outcomes. The default is cost per reply with acceptance and tool errors as
+guardrails. As the Sonnet test showed, also review what the agents did before switching models.
+
 **Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
 session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):
 the session still names its first model, which pi resolves before each request, and the provider
@@ -6175,10 +6195,10 @@ That is what the window's totals can say. A **plan** (`experiment_plans`) says, 
 its hypothesis, its primary metric, its secondary metrics, its guardrails (each a metric and how
 much worse it may get), the smallest effect worth finding and the decision rule; its window, unit
 and arms (the code's for an experiment in `src/experiments.js`; its own for one not in the code
-yet, which shows as planned); and once its window closed, what came of it (shipped, dropped, a tie,
-extended) and why. Every save is a new version with its number as the key (two saves of one
-version meet there, and the second is told to load it again), the definitions of the metrics it
-names copied in, so that a later change of a metric does not change what a plan said; a metric is
+yet, shown as planned unless it schedules a model comparison); and once its window closed, what
+came of it (shipped, dropped, a tie, extended) and why. Every save is a new version with its
+number as the key (two saves of one version meet there, and the second is told to load it again),
+with the metric definitions copied in, so that changing a metric does not change a plan. A metric is
 versioned the same way. A version saved before the window opened is the registration, and the
 latest of those is **locked** when it opens: one saved after it is an **amendment**, which says
 why, and the page lists each with what it changed. Each version is read by the window in force
@@ -6188,7 +6208,7 @@ start later does not turn the earlier ones into a registration, nor dodge its ow
 late, which the page says (the nine experiments that were in the code when the register came are
 registered late, from their code and this document, migration 0139, with the events of their
 windows). Where the code's window, unit, arms or baseline differ from the plan's, the page shows
-the **deviation**: the agents follow the code, so a plan cannot move an experiment, but a
+the **deviation**: a plan cannot move an experiment defined in code, but a
 difference is not lost either. The admin team writes all of it on the page (`PUT
 /api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
 

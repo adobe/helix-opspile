@@ -37,7 +37,7 @@ import { seedVendorProfile } from './dev-ui-vendor.mjs';
 import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
-import { FOLLOW_COUNTS, QUESTIONS } from './dev-ui-fixtures.mjs';
+import { FOLLOW_COUNTS, PREVIEW_MODEL, QUESTIONS } from './dev-ui-fixtures.mjs';
 import { sweepFollowCounts } from '../src/followcounts.js';
 
 /**
@@ -1611,7 +1611,7 @@ export function createAdmin(store, {
       setMemberActive: (a) => portalPlatform.memberActive({ DB: portalDb }, a),
       accessLog: (a) => portalPlatform.accessLog({ DB: portalDb }, a),
     },
-    AGENT_MODEL: 'dev',
+    AGENT_MODEL: PREVIEW_MODEL,
     AGENT_CHANNELS: 'C0ACMEAEM',
     // The fake inbox's staff (the team wizard counts only them).
     STAFF_DOMAINS: 'example.com',

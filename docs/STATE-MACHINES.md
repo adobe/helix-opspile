@@ -975,6 +975,15 @@ tabs saving at once, a clock, and a save that moves the start; without the key, 
 or the window in force, each of which breaks it. **Experiment events.** none → added
 → removed (`experiment_events`): drawn on the timeline, read by nothing else.
 
+**Scheduled model comparisons.** A new plan with a model test reserves its window in the insert
+of version 1 (`schedule` in `src/modelruns.js`). Later versions change no routing. On a thread's
+first open, callers share one decision (`ThreadAgent.currentArm`): no pin → reading → pinned to
+an arm or to none → recorded in D1 for drafts. A failed read clears the promise, not a decision;
+a failed insert leaves the pin in storage to record on reopening. A pin stops routing and tagging
+at the end of its window. [ModelRuns.tla](models/ModelRuns.tla) checks three competing windows
+and two callers with a clock: without the insert guard two overlapping comparisons can run;
+without sharing the decision, two opens on opposite sides of an insert can store different pins.
+
 **Experiments' past.** none → built → an hour old → built again → each experiment built after its
 window closed, for good → all built for good (`snapshots/experiment-pasts.json` in the `CHANNELS`
 bucket, its `at` and, once every experiment with `past` is built for good, `done` in the object's

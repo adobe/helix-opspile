@@ -315,6 +315,9 @@ export function consentCases() {
   };
 }
 
+// COGS → Experiments can compare Bedrock models without credentials or any live inference.
+export const PREVIEW_MODEL = 'us.anthropic.claude-opus-5-5';
+
 /** The thread agent, which saves shared drafts as this person (src/agent/tools.js). */
 export const AGENT = { id: 900, name: 'opspile agent' };
 
