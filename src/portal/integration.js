@@ -16,7 +16,7 @@ import {
 } from './integration-auth.js';
 import { markRead, readChanges, readThreads } from './integration-read.js';
 import { deliver } from './events.js';
-import { theirs, writeMessage } from './store.js';
+import { integrationCompany, theirs, writeMessage } from './store.js';
 
 const respond = (body, status = 200, headers = {}) => Response.json(body, {
   status, headers: { 'cache-control': 'private, no-store', ...headers },
@@ -67,7 +67,7 @@ function provision(db, m, lobby, at) {
   return [
     db.prepare(`INSERT INTO lobbies(domain, company, created_by, created_at, updated_at, status)
       VALUES (?, ?, ?, ?, ?, 'open') ON CONFLICT(domain) DO NOTHING`)
-      .bind(lobby, m.channelName, m.actor, at, at),
+      .bind(lobby, integrationCompany(m), m.actor, at, at),
     db.prepare(`INSERT INTO channels(id, lobby, name, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(id) DO NOTHING`).bind(m.channel, lobby, m.channelName, at),
   ];
@@ -113,8 +113,9 @@ async function post(request, env, m, root, now, waitUntil) {
     invalid();
   }
   const lobby = `${m.channel}.embed.invalid`;
+  // No `company`: the event reads the customer's name when it is written, not when `m` was.
   const channel = {
-    id: m.channel, name: m.channelName, company: m.channelName, lobby, audience: m.audience,
+    id: m.channel, name: m.channelName, lobby, audience: m.audience,
   };
   let wrote;
   try {

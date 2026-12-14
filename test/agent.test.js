@@ -1421,6 +1421,19 @@ describe('the earlier conversations of the channel', () => {
       assert.equal((await call('list_any_channel_threads', { channel: 'slack:E1:C1', query: 'call the inbox' })).text.split('\n').length, 2);
       assert.equal((await call('list_any_channel_threads', { channel: 'slack:E1:C9' })).error, true);
       assert.equal((await call('list_any_channel_threads', { channel: 'slack:E1:C404' })).error, true);
+      // A customer portal channel is its organization's; one named after it is not said twice.
+      for (const [id, name, group] of [['cp1', 'aem-acme-2', 'Acme Inc.'], ['cp2', 'aem-acme', 'AEM-acme']]) {
+        const tenant = `${id}.embed.invalid`;
+        sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_id, group_name,
+            shared, connected, fetched_at) VALUES ('portal', ?, ?, ?, ?, ?, 1, '[]', ?)`)
+          .run(tenant, id, name, tenant, group, AT);
+        sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+            kind, channel_name, path, root_at, last_at, messages, updated_at)
+          VALUES (?, 'portal', ?, ?, 'm1', 'acme', 'helix', 'channel', ?, ?, ?, ?, 1, ?)`)
+          .run(`portal:${tenant}:${id}:m1`, tenant, id, name, `channels/${id}/`, AT, AT, AT);
+      }
+      assert.match((await call('list_any_channel_threads', { channel: 'portal:cp1.embed.invalid:cp1' })).text, /^portal:cp1\.embed\.invalid:cp1 \| [\w ]+ #aem-acme-2 of the organization Acme Inc\. \| customer acme /);
+      assert.match((await call('list_any_channel_threads', { channel: 'portal:cp2.embed.invalid:cp2' })).text, /^portal:cp2\.embed\.invalid:cp2 \| [\w ]+ #aem-acme \| customer acme /);
 
       sqlite.exec('UPDATE agent_tool_switches SET enabled = 0');
       assert.equal((await call('find_channels', { query: 'acme' })).error, true);

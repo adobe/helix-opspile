@@ -1961,10 +1961,11 @@ function thread(asked) {
     }) => ({
       person, thread: t, read_at: readAt, via,
     }));
-  // As src/api.js: the Teams team the channel is in (channels.group_name).
+  // As src/api.js: the channel's group (channels.group_name), the Teams team it is in or a
+  // customer portal channel's customer.
   const { ch } = entry;
   const teamName = ch.teamId
-    ? ch.groupName || store.teams.find((t) => t.slug === ch.team)?.name : null;
+    ? ch.groupName || store.teams.find((t) => t.slug === ch.team)?.name : ch.groupName || null;
   const named = mentionCandidates(messages.map((m) => m.body))
     .map((name) => [name, [...store.people.values(), ...store.members]
       .find((p) => p.name === name)])
@@ -3194,7 +3195,9 @@ async function api(req, res, url) {
         ref,
         source: ch.source,
         name: ch.name,
-        group: ch.teamId ? ch.groupName || store.teams.find((t) => t.slug === ch.team)?.name : null,
+        group: ch.teamId
+          ? ch.groupName || store.teams.find((t) => t.slug === ch.team)?.name
+          : ch.groupName || null,
         org: ch.org,
         orgName: ch.org,
         teams: [ch.team],

@@ -762,9 +762,9 @@ See ARCHITECTURE, "Agent tools".
 
 Rows in the `rules` table map a channel to an ops team, an org and a kind: for each target,
 the matching rule with the lowest `priority` wins. `field` is `channel_id`, `name`,
-`group_name` (the Teams team) or `connected` (Slack Connect team ids); `pattern` is a
-case-insensitive regular expression and `value` may use `$1`. For example
-`org | name | ^aem-(.+)$ | $1` files `aem-acme` under the org `acme`.
+`group_name` (the Teams team, or a customer portal channel's customer) or `connected` (Slack
+Connect team ids); `pattern` is a case-insensitive regular expression and `value` may use `$1`.
+For example `org | name | ^aem-(.+)$ | $1` files `aem-acme` under the org `acme`.
 
 A rule of target `follow` files nothing: every follow rule that matches a channel shares it with
 its team (`value`), unless the channel is filed under that team, as a share by hand does

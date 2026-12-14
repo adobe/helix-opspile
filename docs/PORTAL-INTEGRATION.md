@@ -574,6 +574,12 @@ text, one line, up to 120 characters (200 for a provider's name). It is optional
 
 It is each channel's: another host's channel of the same organization says its own.
 
+Adobe's inbox shows the same name as the channel's group, before the channel's name (`Paper Mill ›
+#aem-paper-mill-2`): in the thread's header, the channel lists and the agents' channel search,
+for a shared or an individual channel. Without a name the group is the channel's own name, and a
+group that only repeats the channel's name (letters and digits alike) is not shown. Setting the
+name, or recording the provider's, tells the inbox at once.
+
 ### Keeping the host's UI current
 
 1. Load the list, badge and `changeCursor` together. Poll `/changes` every 10 seconds while the

@@ -1447,18 +1447,31 @@ export function createAdmin(store, {
   // has the Portal page for it alone (src/portaladmin.js `portalScope`).
   portalDb.sqlite.prepare(`UPDATE integration_hosts SET team = 'edge', settings_by = 'priya@example.com',
       settings_at = ? WHERE id = 'panel-prod'`).run(sec(4));
-  // A thread its people started, so the channel is among Wonka's in Customers, which links it
-  // back here (`platformHtml` in ui/admin.js): an app's channel is its own tenant.
-  {
-    const tenant = `${wonkaChannel}.embed.invalid`;
-    const at = new Date(Date.now() - 2 * 86400000).toISOString();
-    DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, fetched_at)
-      VALUES ('portal', ?, ?, 'agents-wonka', ?)`).run(tenant, wonkaChannel, at);
+  // Wonka's second organization at the host, Wonka Labs: a channel of its own, numbered, which
+  // the name IMS gave its organization tells apart from the first.
+  const { channel: labsChannel } = portalDb.sqlite.prepare(`INSERT INTO integration_customers
+      (host, tenant, customer, name, org_name, enabled) VALUES ('panel-prod',
+      '0000000000000000000000B1@AdobeOrg', 'agents-wonka-2', 'agents-wonka-2', 'Wonka Labs', 1)
+    RETURNING channel`).get();
+  for (const [target, value] of [['team', 'edge'], ['org', 'wonka']]) {
+    DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
+      VALUES (?, 10, 'portal', 'channel_id', ?, ?, 'manual assignment')`).run(target, `^${labsChannel}$`, value);
+  }
+  // A thread its people started, so each channel is among Wonka's in Customers, which links it
+  // back here (`platformHtml` in ui/admin.js): an app's channel is its own tenant, grouped under
+  // its customer's name (src/portal/store.js `integrationCompany`).
+  for (const [channel, name, group, root, days] of [
+    [wonkaChannel, 'agents-wonka', 'Wonka', 'm0wonka0000001', 2],
+    [labsChannel, 'agents-wonka-2', 'Wonka Labs', 'm0wonkalabs001', 1]]) {
+    const tenant = `${channel}.embed.invalid`;
+    const at = new Date(Date.now() - days * 86400000).toISOString();
+    DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_id, group_name,
+        fetched_at) VALUES ('portal', ?, ?, ?, ?, ?, ?)`).run(tenant, channel, name, tenant, group, at);
     DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
         kind, channel_name, path, root_at, last_at, any_at, messages, updated_at)
-      VALUES (?, 'portal', ?, ?, 'm0wonka0000001', 'wonka', 'edge', 'channel', 'agents-wonka', ?, ?, ?, ?, 1, ?)`)
-      .run(...[`portal:${tenant}:${wonkaChannel}:m0wonka0000001`, tenant, wonkaChannel,
-        `channels/wonka/edge/portal-${wonkaChannel}/m0wonka0000001/`, at, at, at, at]);
+      VALUES (?, 'portal', ?, ?, ?, 'wonka', 'edge', 'channel', ?, ?, ?, ?, ?, 1, ?)`)
+      .run(...[`portal:${tenant}:${channel}:${root}`, tenant, channel, root, name,
+        `channels/wonka/edge/portal-${channel}/${root}/`, at, at, at, at]);
   }
   const access = portalDb.sqlite.prepare(`INSERT INTO integration_requests (host, tenant, subject,
       name, email, org_name, status, requested_at, seen_at, attempts, decided_at, decided_by,

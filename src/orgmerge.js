@@ -19,7 +19,7 @@ import { isolateCache } from './isolatecache.js';
 import { ensureKnowledgeBase, repoName } from './kb.js';
 import { CLEF, CLEF_MODEL } from './label.js';
 import { domainList, loadRules } from './lookup.js';
-import { platformName } from './platforms.js';
+import { channelText as platformChannelText, platformName } from './platforms.js';
 import {
   byThread, md, namedIn, postedFrom, quoteLines, threadSection, threadsOf,
   whoCouldKnow, withQuotes,
@@ -164,7 +164,7 @@ async function memberOverlap(env) {
   };
 }
 
-const channelText = (c) => (c.source === 'teams' && c.group_name ? `${c.group_name} › ${c.name}` : `#${c.name || c.channel_id}`);
+const channelText = (c) => platformChannelText(c, c.name || c.channel_id);
 
 /**
  * Every org but the merged ones, with what the duplicate search compares: `{ orgs: Map<slug,

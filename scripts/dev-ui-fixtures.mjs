@@ -786,6 +786,12 @@ const CHANNELS = {
   portal: {
     source: 'portal', channelId: 'c0wayne0000001', name: 'wayne-enterprises', org: 'wayne', team: 'edge', tech: ['eds', 'ue', 'da'],
   },
+  // A channel of an app's integration (docs/PORTAL-INTEGRATION.md) for Wayne's second
+  // organization: numbered after the first, and grouped under the organization's name, which the
+  // inbox shows with it (`channelTitle`).
+  portalApp: {
+    source: 'portal', channelId: 'c0wayne0000002', name: 'agents-wayne-2', groupName: 'Wayne Applied Sciences', org: 'wayne', team: 'edge',
+  },
   // Customers of Dana's personal view she has nothing unread from, for the blocks of its
   // customer column (src/standing.js): Hooli she posts to most (a regular); Vandelay, Aperture and
   // Stark now and then, which go by how much she posted there lately (`standing.score`), not by
@@ -2408,6 +2414,18 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     ],
     label: {
       kind: 'question', next_actor: 'us', urgency: 0.6, resolved_p: 0.1,
+    },
+  });
+
+  // Wayne's second organization, through the app's support panel.
+  seed({
+    ch: CHANNELS.portalApp,
+    messages: [
+      ['lucius', 90, 'Preview of the press pages returns 404 since this morning\nEvery page under `/press` answers 404 on preview. Publishing still works.'],
+      ['lena', 60, 'Thanks, Lucius. Which branch do you preview from?'],
+    ],
+    label: {
+      kind: 'question', next_actor: 'them', urgency: 0.4, resolved_p: 0.2,
     },
   });
 

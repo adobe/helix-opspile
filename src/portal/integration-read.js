@@ -11,7 +11,7 @@
  */
 
 import { cursorCodec, fail } from './integration-auth.js';
-import { theirs, titleOf } from './store.js';
+import { audienceName, theirs, titleOf } from './store.js';
 
 /**
  * Every read of an individual channel (portal migration 0008) is of the member's own threads
@@ -21,19 +21,6 @@ import { theirs, titleOf } from './store.js';
  * a cursor's head.
  */
 const scope = (m) => (m.audience === 'individual' ? JSON.stringify(m.people || [m.actor]) : null);
-
-/**
- * The customer's display name of a member's channel: the admin team's, else the provider's name
- * of its tenant; never the channel's `<product>-<customer>` name or an organization ID.
- */
-export function audienceName(m) {
-  const name = String(m.audienceNameSet || m.orgName || '').trim();
-  if (!name || name.length > 200 || name.toLowerCase() === String(m.channelName || '').toLowerCase()
-    || name === m.channelTenant || /^[A-Za-z0-9]{1,64}@AdobeOrg$/.test(name)) {
-    return null;
-  }
-  return name;
-}
 
 // Capture the list, its badge and its change watermark in one DB.batch snapshot. Head never
 // goes backwards when old rows expire. A continuation either uses that snapshot or must relist.

@@ -58,6 +58,26 @@ export function allowed(env, email) {
   return domain !== null && !domain.endsWith('.embed.invalid') && portalDomains(env).includes(domain);
 }
 
+/**
+ * The customer's display name of a member's channel: the admin team's, else the provider's name
+ * of its tenant; never the channel's `<product>-<customer>` name or an organization ID.
+ */
+export function audienceName(m) {
+  const name = String(m.audienceNameSet || m.orgName || '').trim();
+  if (!name || name.length > 200 || name.toLowerCase() === String(m.channelName || '').toLowerCase()
+    || name === m.channelTenant || /^[A-Za-z0-9]{1,64}@AdobeOrg$/.test(name)) {
+    return null;
+  }
+  return name;
+}
+
+/**
+ * An integration mapping's channel's company, as its events name it (`channel.company`, the
+ * inbox's group of the channel): its customer's display name, else the channel's own name.
+ * `m` as `audienceName` takes it.
+ */
+export const integrationCompany = (m) => audienceName(m) || m.channelName;
+
 /** A name for someone who has not given one: `ada.lovelace@…` is Ada Lovelace. */
 export function nameFromMail(email) {
   const local = mailOf(email).split('@')[0].replace(/\+.*$/, '');
@@ -622,15 +642,29 @@ export async function threadOf(env, channel, root, user, now = Date.now()) {
   };
 }
 
+/** `integrationCompany` of an integration mapping's channel (`<id>.embed.invalid`), or null. */
+async function mappedCompany(env, channel) {
+  if (!String(channel.lobby || '').endsWith('.embed.invalid')) {
+    return null;
+  }
+  const c = await env.DB.prepare(`SELECT name AS channelName, tenant AS channelTenant,
+      org_name AS orgName, audience_name AS audienceNameSet FROM integration_customers
+    WHERE channel = ?`).bind(String(channel.id || '')).first();
+  return c ? integrationCompany(c) : null;
+}
+
 /**
  * A channel as an event names it. `audience` only for an individual channel: an event without it
- * is of a shared one, as every event before individual channels was.
+ * is of a shared one, as every event before individual channels was. `company` is the inbox's
+ * group of the channel: the lobby's, and for an integration mapping's channel its customer's
+ * display name (`integrationCompany`), whichever path the event takes, so none undoes another.
  */
 const channelInfo = async (env, channel) => ({
   id: channel.id,
   name: channel.name,
   topic: channel.topic || null,
-  company: channel.company || (await lobbyOf(env, channel.lobby) || {}).company || null,
+  company: channel.company || await mappedCompany(env, channel)
+    || (await lobbyOf(env, channel.lobby) || {}).company || null,
   ...(isIndividual(await withAudience(env, channel)) ? { audience: 'individual' } : {}),
 });
 

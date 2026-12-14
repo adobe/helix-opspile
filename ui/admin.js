@@ -1221,19 +1221,33 @@ function hl(text, words = []) {
   return open ? `${out}</mark>` : out;
 }
 
+/** Letters and digits only, lowercased: `Acme Corp` and `acme-corp` are the same name. */
+const bareName = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/**
+ * A customer portal channel's customer, when it says more than the channel's name: a customer's
+ * second channel is only numbered (`aem-acme-2`), so its organization tells it apart (as
+ * src/platforms.js `portalGroup`).
+ */
+const portalOrg = (c) => (c.source === 'portal' && c.groupName
+  && bareName(c.groupName) !== bareName(c.name) ? c.groupName.trim() : '');
 /**
  * A channel's name as people know it: on Teams the team first (`acme-support › Main`), since a
- * Teams team has many channels called Main or General; on Slack `#name`.
+ * Teams team has many channels called Main or General; on the customer portal its customer's
+ * organization first (`Acme Inc. › #aem-acme-2`); on Slack `#name`.
  */
 function channelName(c, words) {
   if (c.source === 'teams') {
     return `${c.groupName ? `${hl(c.groupName, words)} <span class="sep">›</span> ` : ''}${hl(c.name || c.channelId, words)}`;
   }
-  return `#${hl(c.name || c.channelId, words)}`;
+  const org = portalOrg(c);
+  return `${org ? `${hl(org, words)} <span class="sep">›</span> ` : ''}#${hl(c.name || c.channelId, words)}`;
 }
 /** A channel's name as text, for the status line. */
-const plainName = (c) => (c.source === 'teams'
-  ? `${c.groupName ? `${c.groupName} › ` : ''}${c.name || c.channelId}` : `#${c.name || c.channelId}`);
+const plainName = (c) => {
+  if (c.source === 'teams') return `${c.groupName ? `${c.groupName} › ` : ''}${c.name || c.channelId}`;
+  const org = portalOrg(c);
+  return `${org ? `${org} › ` : ''}#${c.name || c.channelId}`;
+};
 const platform = (c) => ({ teams: 'Teams', discord: 'Discord', portal: 'Portal' }[c.source] || `Slack${c.shared ? ' Connect' : ''}`);
 /**
  * A channel's platform, as the sub line under its name says it: for the admin team, a portal

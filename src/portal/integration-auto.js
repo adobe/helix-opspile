@@ -11,6 +11,7 @@
  */
 
 import { domainOf, domainParts, isPublicMail } from './ids.js';
+import { channelOf, tellChannel } from './store.js';
 
 /**
  * Auto-approval of the integration's user-token hosts (portal migration 0007,
@@ -466,6 +467,12 @@ export async function setAudienceName(env, args = {}, now = Date.now()) {
   }
   await db.prepare(`UPDATE integration_customers SET audience_name = ?, audience_name_by = ?,
     audience_name_at = ? WHERE channel = ?`).bind(name || null, by, Math.floor(now / 1000), c.channel).run();
+  // The inbox groups the channel by this name (`integrationCompany`): told now, once the channel
+  // has its first message, rather than with its next one.
+  const row = await channelOf(env, `${c.channel}.embed.invalid`, c.channel);
+  if (row) {
+    await tellChannel(env, row, now);
+  }
   console.log(JSON.stringify({ route: 'portal', integration: 'audience name', set: Boolean(name) }));
   return listChannels(env, { channel: c.channel }, now);
 }

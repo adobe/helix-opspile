@@ -1130,12 +1130,24 @@ function openSlackChoice(a) {
   el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - h - 8))}px`;
   el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
 }
+/** Letters and digits only, lowercased: `Acme Corp` and `acme-corp` are the same name. */
+const bareName = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/**
+ * A customer portal channel's customer, when it says more than the channel's name: a customer's
+ * second channel is only numbered (`aem-acme-2`), so its organization tells it apart (as
+ * src/platforms.js `portalGroup`).
+ */
+const portalGroup = (source, name, group) => (source === 'portal' && group
+  && bareName(group) !== bareName(name) ? String(group).trim() : '');
 /**
  * A channel's name as people know it: on Teams with its team first (`acme › Releases`), and a
  * team's default channel (Main, General before Teams renamed it) as the team alone, since every
- * team has one; elsewhere its name.
+ * team has one; on the customer portal with its customer's organization first (`Acme Inc. ›
+ * aem-acme-2`); elsewhere its name.
  */
 const channelTitle = (source, name, group) => {
+  const org = portalGroup(source, name, group);
+  if (org) return `${org} › ${name}`;
   if (source !== 'teams' || !group) return name;
   return /^(main|general)$/i.test(String(name || '').trim()) ? group : `${group} › ${name}`;
 };
@@ -12663,7 +12675,9 @@ async function saveSettings(patch) {
 /** The open thread's channel, as the menu names it. */
 function channelLabel(t) {
   const name = t.channel_name || t.channel_id;
-  return t.source === 'teams' ? channelTitle(t.source, name, t.channel_group) : `#${name}`;
+  if (t.source === 'teams') return channelTitle(t.source, name, t.channel_group);
+  const org = portalGroup(t.source, name, t.channel_group);
+  return org ? `${org} › #${name}` : `#${name}`;
 }
 
 function renderTraces() {

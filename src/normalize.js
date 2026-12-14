@@ -844,7 +844,13 @@ export function normalizePortal(key, event) {
     return {
       op: 'channel',
       channel: {
-        source: 'portal', tenant, channelId: ch.id, name: ch.name, at: e.at, ...heard,
+        source: 'portal',
+        tenant,
+        channelId: ch.id,
+        name: ch.name,
+        groupName: ch.company || null,
+        at: e.at,
+        ...heard,
       },
     };
   }
