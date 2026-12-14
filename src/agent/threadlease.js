@@ -338,7 +338,13 @@ export class ThreadLease {
     }
     // A lease starts only for a request nobody approved a lease for yet, and a command or a
     // result only while the job's request is still open: not denied, nor ended in the inbox.
-    const open = await this.request().catch(() => null);
+    // A read that fails refuses it too; the log tells that apart from an ended request.
+    const open = await this.request().catch((e) => {
+      console.log(JSON.stringify({
+        route: 'agent', lease: 'request', op, stage, error: e?.message,
+      }));
+      return null;
+    });
     if (signal.aborted || !this.live(s)) {
       return false;
     }

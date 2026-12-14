@@ -25,7 +25,7 @@
    Code (compared with this model):
      src/agent/threadlease.js ThreadLease.enroll e7cb96f6
      src/agent/threadlease.js ThreadLease.control b447e7dc
-     src/agent/threadlease.js ThreadLease.operation 7763d210
+     src/agent/threadlease.js ThreadLease.operation 85139003
      src/agent/threadlease.js ThreadLease.job 40046ffc
      src/agent/threadlease.js ThreadLease.sync 1005b15f
      src/agent/threadlease.js ThreadLease.arm 294d10b5
