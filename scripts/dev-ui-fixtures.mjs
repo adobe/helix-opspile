@@ -524,6 +524,35 @@ export const TOPIC_PAGE = {
 };
 
 /**
+ * The Topics page's Rebuild in the preview (src/topicrebuild.js), by `--rebuild=<case>` of
+ * scripts/dev-ui.mjs, of the made-up map: `propose` (its topics were proposed two days ago: a
+ * Rebuild proposes them again, and does in the preview, a few seconds a step), `map-only` (three
+ * hours ago: a map only, which says from when it would), `reconciling` (a Rebuild Dana asked three
+ * minutes ago, its map built and being reconciled). `ago` the minutes since the map was
+ * reconciled, `report` what its reconcile and split counted (`topic_reconciles`), `asked` the
+ * minutes since the Rebuild was asked, or none.
+ */
+const REPORT = {
+  clusters: 31,
+  matched: 14,
+  areas: 2,
+  candidates: 4,
+  proposed: 1,
+  once: 9,
+  missed: 2,
+  ms: 2140,
+  split: {
+    split: 2, candidates: 1, proposed: 1, ms: 4870,
+  },
+};
+export const TOPIC_REBUILDS = {
+  propose: { ago: 2 * 24 * 60, report: REPORT, asked: null },
+  'map-only': { ago: 3 * 60, report: REPORT, asked: null },
+  reconciling: { ago: 1, report: null, asked: 3 },
+};
+export const TOPIC_REBUILD_REPORT = REPORT;
+
+/**
  * The drafts of TOPIC_FILES the cron proposed (src/topicdrafts.js), as D1 has them: `[team, path,
  * threads, customers, at]`, a row of topic_writes and of topic_centres each.
  */

@@ -2536,7 +2536,7 @@ and an unchanged thread is never labeled twice):
   of December's map no two clusters' centres were nearer than 0.74). A match updates the path's
   centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
   that topic's, in part, and updates nothing (a reason to split it, below). A cluster that
-  matches nothing, and was a cluster of the cron's map before too (Jaccard at MATCH over the
+  matches nothing, and was a cluster of the reconciled map before (Jaccard at MATCH over the
   threads both have), of two customers or more, is a candidate (`topic_candidates`); one that is
   the whole of its area (a small area `areaTopics` does not split) is the area's. Of December's
   maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
@@ -2546,8 +2546,8 @@ and an unchanged thread is never labeled twice):
   for that team's knowledge base; one product's is kept as `proposed` (its product in `target`)
   and not written, as the catalog has no drafts (a Feature is asked everywhere at once, and a first
   Feature under a Product stops the Product being asked); one customer's is dissolved as ever. Every
-  cron run then takes a few of the newest cron map's candidates: the namer names those not named
-  yet in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
+  cron run then takes a few of the newest reconciled map's candidates: the namer names the new ones
+  in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
   answer, and its path, `<area>/<slug>`, is written once; a path some team's tree has is a match,
   never a second file, and a name or description that names one of the cluster's customers is
   none. Clef's check asks the description on the candidate's CHECK_THREADS (8) most typical threads
@@ -2632,7 +2632,8 @@ and an unchanged thread is never labeled twice):
   "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
   title (`review` in `GET /api/topics`).
   **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): in the
-  same run, after the reconcile and while the map's vectors are at hand, each confirmed area and
+  same run, after the reconcile (none after a failed one) and while the map's vectors are at hand,
+  each confirmed area and
   topic (not a part: the tree has no level under it) is split when its threads of the last
   SPLIT_WEEKS (26) weeks, of the map's, as Clef answered them (`thread_areas`; a topic once Clef
   asked it on ANSWERED of its parent's), are more than SPLIT_SHARE (0.25) of its parent's (two of
@@ -2647,7 +2648,7 @@ and an unchanged thread is never labeled twice):
   about one a week) threads and two customers each, and none one customer's (`areaTopics`' rule,
   against the path's own shares). Each part is matched against the files under the path as a
   cluster is (`matchCluster`, dismissed files too); one that matches none and was a part of the
-  path's split of the cron's map before too (MATCH) is a candidate of `topic_candidates` (kind
+  path's split of the reconciled map before (MATCH) is a candidate of `topic_candidates` (kind
   `split`, its area the path), named, checked (against the path's other threads) and written by
   the writer above as a draft under the path, recorded in `topic_writes` with the path it is a
   part of (`split`). The splits share the writer's DRAFTS_PER_MAP, and take half of it at most
@@ -3032,11 +3033,42 @@ twice its share of all the map's threads). The lift keeps what is
   parts. On the production threads (835, Nov 2026) a thread's main Adobe poster could be told
   from its vector 52% of the time and from what is left once those parts are out 17% (chance
   22%), its customer 77% and 21% (26%), its topic 52% and 46%.
-- The cron builds one when the newest is a week old, and the admin team with **Rebuild**; a row
-  of `topic_maps` each (the map as JSON), the newest five kept. The cron's maps, not a rebuild's,
-  are reconciled with the topic files after they are built, and propose draft topics and
-  splits (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"): the map itself is as it
-  was.
+- The cron builds one when the newest **reconciled** map is a week old, and the admin team and
+  team managers with **Rebuild**; a row of `topic_maps` each (the map as JSON), the newest five
+  kept, and the newest reconciled one too, which the next reconcile compares with. A map is
+  reconciled with the topic files after it is built, and proposes draft topics and splits
+  (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"), when it takes its turn
+  (`topic_maps.reconciled_at`, migration 0161; src/topicmap.js `claimReconcile`): in one
+  statement, only while no map took one in the last MIN_RECONCILE_GAP (a day). Every reconcile
+  counts a map more of each draft no cluster matched (STALE_MAPS) and compares its clusters with
+  the previous reconciled map's, so two builds hours apart must not both count; a day is longer
+  than the cron takes to name, check and write a map's drafts (two checks and one write a run:
+  some five hours for thirty candidates), so a reconcile never lets go of the previous map's
+  candidates half done, and it is the backfill's daily cap of their answers. At one a day, a
+  draft is removed three days after its cluster went, at the soonest. A reconcile that fails
+  gives the turn back (a failure is no reconcile), and the cron builds no map while its own last
+  one is younger than CRON_RETRY_MS (four hours), so one that fails every time is tried six times
+  a day. The map itself is as it was. A **Rebuild** (src/topicrebuild.js, `POST /api/topics`)
+  proposes topics once the newest reconciled map is a day old: the button says so ("Rebuild and
+  propose topics", else "Rebuild map only", whose title says from when it would and when the
+  cron will). It is asked (`topic_rebuilds`: inserted in one
+  statement only while no other is open and the day has passed; 202) and a job of the normalize
+  queue (`{ topicmap: id }`) builds the map, reconciles and splits it in one invocation: under
+  the queue's limits (fifteen minutes, and CPU of its own, which the request's budget and its
+  client's connection would not give, a reconcile and split taking some seven seconds of CPU for
+  4,400 threads), and while the map's vectors are at hand, which no row keeps (some 13 MB). A
+  Rebuild open longer than ASK_MS (twenty minutes) is let go, as one whose job died; one asked
+  while another is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
+  before, and says why and from when; it holds no week off, as the cron counts from the newest
+  reconciled map (counted from the newest map, a Rebuild on the sixth day would put the cron's
+  reconcile off to the thirteenth), and a Rebuild's reconcile starts the week again. The page
+  follows one under way (`GET /api/topics/rebuild`, every ten seconds, without the map):
+  "Proposing topics: building the map…", "Reconciling…", then what the newest reconcile came to
+  (`topic_reconciles.report`: candidates, splits, the drafts written since and those in the
+  works, its timings; a reconcile is done once its report has its split), or a Rebuild that
+  came to nothing. Each is logged: `route: 'topics'`, `action: 'reconcile'` (`ms`), `split`
+  (`ms`) and `rebuild` (`build_ms`, `reconcile_ms`, `split_ms`, `ms`). `POST /api/admin/topics`
+  builds a map only, as before.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
   similar threads are in, and list who works a topic (`list_topics`).
@@ -3111,13 +3143,13 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   stays its own). Neither moves a topic with parts under it. Both are conditional writes of the
   kind docs/models/TopicMoves.tla models: one that a confirmation, the cron's removal or another
   tab wrote first is a 409, answered with what the files say now.
-- **Splits**: a topic a cron map split (`topic_splits`), its parts under it: the drafts written of
+- **Splits**: a topic a map split (`topic_splits`), its parts under it: the drafts written of
   it (`topic_writes.split`), with all of the above, and those still to be (`topic_candidates` of
   kind `split`: to be named, checked, written, waiting).
 - **Alike enough to merge** (`mergeSuggestions`): a draft and a topic beside it, under one parent,
   that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
   MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
-  at CENTRE_MATCH in the newest cron map's space while either has too few answers. The draft goes
+  at CENTRE_MATCH in the reconciled map's space while either has too few answers. The draft goes
   into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can (the
   target looked up in the tree when it is no draft).
 - **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind

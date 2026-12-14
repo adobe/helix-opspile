@@ -2327,7 +2327,8 @@ async function orgIcons(env, slug, fresh) {
 
 /**
  * POST /api/admin/topics: builds a topic map now (src/topicmap.js), which takes a while (half a
- * minute for a few hundred threads), and answers with it as GET /api/admin/topics does.
+ * minute for a few hundred threads), and answers with it as GET /api/admin/topics does. A map
+ * only, never reconciled: the Topics page's Rebuild is what proposes topics (src/topicrebuild.js).
  */
 async function buildTopics(env, me) {
   const built = await buildTopicMap(env, { by: (me && me.name) || 'admin' });

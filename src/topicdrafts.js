@@ -13,7 +13,8 @@
 /**
  * Drafts from the cron (docs/ARCHITECTURE.md, "Labels and facts"; docs/STATE-MACHINES.md, "Topic
  * drafts"; docs/models/TopicDrafts.tla). The weekly topic map (src/topicmap.js) stays as it is;
- * after the cron builds one, it is reconciled with the topic files (`reconcileMap`):
+ * after the cron or a Rebuild builds one that takes its turn (src/topicmap.js claimReconcile, at
+ * most one a MIN_RECONCILE_GAP), it is reconciled with the topic files (`reconcileMap`):
  *
  * 1. Each cluster of an area is matched against every file under that area, confirmed, draft and
  *    dismissed (`matchCluster`): by the threads Clef put in the file's topic against the cluster's
@@ -354,12 +355,13 @@ export async function filesOf(env, keys) {
 }
 
 /**
- * The clusters of the cron's map before map `id`, as key lists, theirs and its dissolved ones (not
- * the parts of its splits, src/topicsplit.js), and its threads' keys.
+ * The clusters of the reconciled map before map `id` (`reconciled_at`: a map that only showed is
+ * none), as key lists, theirs and its dissolved ones (not the parts of its splits,
+ * src/topicsplit.js), and its threads' keys.
  */
 export async function previousOf(env, id) {
-  const prev = await env.DB.prepare(`SELECT id FROM topic_maps WHERE built_by = 'cron' AND id < ?
-    ORDER BY built_at DESC, id DESC LIMIT 1`).bind(id).first();
+  const prev = await env.DB.prepare(`SELECT id FROM topic_maps WHERE reconciled_at IS NOT NULL
+    AND id < ? ORDER BY built_at DESC, id DESC LIMIT 1`).bind(id).first();
   if (!prev) {
     return { id: null, clusters: [], keys: new Set() };
   }
@@ -394,14 +396,16 @@ export const centreStatement = (db, path, c, map, at) => db.prepare(`INSERT INTO
  * the paths matched get their centre and counts, the drafts no cluster matched a map more of
  * `missed`, and the clusters that matched nothing are rows of `topic_candidates`, the
  * candidates among them those that were a cluster of the map before too. Every statement holds
- * once per map, so a reconcile run again changes nothing. `{ map, matched, candidates, missed }`,
- * logged.
+ * once per map, so a reconcile run again changes nothing. `{ map, matched, candidates, missed,
+ * ms }`, logged: `ms` from its first read to its batch (the Workers' clock moves at I/O only, so it
+ * holds the CPU in between).
  */
 export async function reconcileMap(env, built, now = new Date()) {
   const parts = built?.parts;
   if (!env.DB || !parts) {
     return { skipped: 'no map' };
   }
+  const started = Date.now();
   const at = now.toISOString();
   const keys = [...parts.threads.keys()];
   const [files, previous] = await Promise.all([filesOf(env, keys), previousOf(env, built.id)]);
@@ -475,12 +479,13 @@ export async function reconcileMap(env, built, now = new Date()) {
     candidates: candidates.filter((c) => c.state === 'new').length,
     proposed: candidates.filter((c) => c.state === 'proposed').map((c) => c.target),
     missed: missed.length,
+    ms: Date.now() - started,
   };
   console.log(JSON.stringify({ route: 'topics', action: 'reconcile', ...report }));
   return report;
 }
 
-/** Cron: the topic map when it is due (src/topicmap.js sweepTopicMap), reconciled. */
+/** The topic map whose turn it is (src/topicmap.js afterBuilt), reconciled. */
 export const reconcileAfter = (env, built) => reconcileMap(env, built)
   .catch((e) => ({ error: e.message }));
 
@@ -1026,7 +1031,7 @@ export async function removeStaleDrafts(env, { io = KB_IO, now = new Date() } = 
 // ---- the cron -----------------------------------------------------------------------------
 
 /**
- * Cron, every run: the newest cron map's candidates named, checked and one written, and the
+ * Cron, every run: the newest reconciled map's candidates named, checked and one written, and the
  * stale drafts removed. `{ map, named?, checked?, written?, removed }`.
  */
 export async function proposeTopics(env, { io = KB_IO, now = new Date() } = {}) {
@@ -1034,7 +1039,7 @@ export async function proposeTopics(env, { io = KB_IO, now = new Date() } = {}) 
     return { skipped: 'no database' };
   }
   const kb = io !== KB_IO || Boolean(env.ARTIFACTS);
-  const map = await env.DB.prepare(`SELECT id FROM topic_maps WHERE built_by = 'cron'
+  const map = await env.DB.prepare(`SELECT id FROM topic_maps WHERE reconciled_at IS NOT NULL
     ORDER BY built_at DESC, id DESC LIMIT 1`).first('id').catch(() => null);
   const out = { map: map || null };
   if (map && env.AI) {

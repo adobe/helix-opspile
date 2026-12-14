@@ -24,8 +24,8 @@ import { packVectors } from '../src/trends.js';
 import { KB_IO } from '../src/topicconfirm.js';
 import {
   BY, centreSim, checkCandidate, checkCandidates, cronWrites, DRAFTS_PER_MAP, draftFile,
-  matchCluster, nameCandidates, namesOne, parseDraftNames, proposeTopics, reconcile, reconcileMap,
-  removeDraft, removeStaleDrafts, routeOf, slugOf, STALE_MAPS, writeDrafts,
+  matchCluster, nameCandidates, namesOne, parseDraftNames, previousOf, proposeTopics, reconcile,
+  reconcileMap, removeDraft, removeStaleDrafts, routeOf, slugOf, STALE_MAPS, writeDrafts,
 } from '../src/topicdrafts.js';
 
 const NOW = new Date('2026-12-14T12:00:00.000Z');
@@ -250,8 +250,8 @@ async function world(srv, { clef = () => 0.1 } = {}) {
     srv.commitElsewhere('kb-team-admin', 'areas/cdn.md', AREA);
     await syncCatalogs(e);
   }
-  DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
-    VALUES (7, ?, 'cron', 0, 0, '{"threads":[]}')`).run(NOW.toISOString());
+  DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map, reconciled_at)
+    VALUES (7, ?1, 'cron', 0, 0, '{"threads":[]}', ?1)`).run(NOW.toISOString());
   const thread = (key, text, org = 'acme') => {
     const path = `slack/E1/C1/${key}`;
     DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
@@ -294,6 +294,15 @@ const stateOf = (e, cluster) => ({ ...e.DB.sqlite.prepare('SELECT state, outcome
 const centreRow = (e, path) => e.DB.sqlite.prepare('SELECT * FROM topic_centres WHERE path = ?').get(path);
 
 describe('the reconcile in D1', () => {
+  it('compares with the reconciled map before, and works on the newest reconciled one', async () => {
+    const { e } = await world(null);
+    // Map 8, a Rebuild's that only showed, is newer than 7, the reconciled one, and is neither.
+    e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
+      VALUES (8, ?, 'Ada', 0, 0, '{"threads":[]}')`).run(new Date(NOW.getTime() + 1000).toISOString());
+    assert.equal((await previousOf(e, 9)).id, 7);
+    assert.equal((await proposeTopics({ DB: e.DB }, { now: NOW })).map, 7);
+  });
+
   it('updates the centres it matched, keeps the candidates, and counts a map\'s misses once', async () => {
     const { e } = await world(null);
     const add = (id, status, by = null) => e.DB.sqlite.prepare(`INSERT INTO areas (team, id, name,
@@ -305,8 +314,8 @@ describe('the reconcile in D1', () => {
     e.DB.sqlite.prepare("INSERT INTO topic_centres (path, centre, threads) VALUES ('cdn/old-draft', ?, 9), ('cdn/redirects', ?, 9)")
       .run(packVectors([vec(50)]), packVectors([vec(1, 3)]));
     // The map before, a cron's: the cluster of b's was one of it.
-    e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
-      VALUES (5, '2026-12-01T00:00:00Z', 'cron', 0, 0, ?)`)
+    e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map,
+        reconciled_at) VALUES (5, '2026-12-01T00:00:00Z', 'cron', 0, 0, ?, '2026-12-01T00:00:00Z')`)
       .run(JSON.stringify({ threads: keys('b', 10).map((key) => ({ key, topic: 0 })) }));
     const threads = new Map();
     for (const [p, axis] of [['a', 1], ['b', 2]]) {

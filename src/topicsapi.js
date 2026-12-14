@@ -48,6 +48,7 @@ import { underlying } from './d1batch.js';
 import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
+import { askRebuild, rebuildState, unqueued } from './topicrebuild.js';
 import { foundTopics } from './topicdrafts.js';
 import { reviewedTopics } from './topicreviews.js';
 import { KB_IO } from './topicconfirm.js';
@@ -129,12 +130,13 @@ async function allAreas(env) {
 
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
-  const [latest, areas, teams, names, memberships, icons, clusters] = await Promise.all([
+  const [latest, areas, teams, names, memberships, icons, clusters, rebuild] = await Promise.all([
     latestTopicMap(env), allAreas(env), areaTeams(env, me),
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY slug').all(),
     env.DB.prepare('SELECT person, team FROM team_members ORDER BY person, team').all(),
     iconMaps(env).catch(() => ({ tech: {}, product: {} })),
     clusterPaths(env).catch(() => ({})),
+    rebuildState(env).catch(() => null),
   ]);
   // The map's threads by path (Clef's answers): the bubbles of the tree (src/topicpage.js).
   const tree = latest ? await topicTree(env, latest.map.threads.map((t) => t.key))
@@ -158,6 +160,8 @@ export async function topicsPage(env, me, follows) {
     // for now, for the addresses of clusters from before (`topic:<n>`).
     tree,
     clusters,
+    // What a Rebuild does now, and what the last reconcile came to (src/topicrebuild.js).
+    rebuild,
     may: { areas: teams, rebuild: teams.length > 0 },
   });
 }
@@ -168,18 +172,53 @@ export async function proposedPage(env, me) {
   return json({ ...proposed, may: { areas: teams } });
 }
 
-/** POST /api/topics: a map now, for whoever may change areas. */
-export async function rebuildTopics(env, me) {
+/**
+ * POST /api/topics: a Rebuild, for whoever may change areas. Once the newest reconciled map is
+ * MIN_RECONCILE_GAP old it proposes topics: asked, and built, reconciled and split by a queue job
+ * (src/topicrebuild.js), 202 with `rebuild`, which GET /api/topics/rebuild then follows. Else a
+ * map only, built here as before, with `why` no topics are proposed and from when they are; a 409
+ * while one that proposes topics is under way.
+ */
+export async function rebuildTopics(env, me, now = new Date()) {
   if (!(await areaTeams(env, me)).length) {
     return json({ error: 'the admin team and team managers build the topic map' }, 403);
   }
-  const built = await buildTopicMap(env, { by: (me && me.name) || 'someone' });
+  if (!env.CONTENT || !env.AI) {
+    return json({ error: 'a topic map needs the CONTENT index and Workers AI' }, 503);
+  }
+  const by = (me && me.name) || 'someone';
+  const id = await askRebuild(env, by, now);
+  if (id) {
+    try {
+      await env.NORMALIZE.send({ topicmap: id });
+    } catch (e) {
+      await unqueued(env, id, e);
+      return json({ error: `could not queue the rebuild: ${e.message}` }, 503);
+    }
+    return json({ rebuild: await rebuildState(env, now) }, 202);
+  }
+  const state = await rebuildState(env, now);
+  if (state.asked) {
+    return json({ error: 'a rebuild that proposes topics is under way', rebuild: state }, 409);
+  }
+  const built = await buildTopicMap(env, { by });
   if (built.error) {
-    return json({ error: built.error }, env.CONTENT && env.AI ? 400 : 503);
+    return json({ error: built.error }, 400);
   }
   await assignPending(env);
   trendsCache.delete(underlying(env.DB));
-  return json({ latest: await latestTopicMap(env), available: true });
+  return json({
+    latest: await latestTopicMap(env),
+    available: true,
+    rebuild: state,
+    why: state.last ? `a map only: topics were proposed from a map at ${state.last.at}, and a`
+      + ` rebuild proposes them again from ${state.next}` : 'a map only',
+  });
+}
+
+/** GET /api/topics/rebuild: what a Rebuild does now, and what the last reconcile came to. */
+export async function rebuildPage(env) {
+  return json({ rebuild: await rebuildState(env) });
 }
 
 /**

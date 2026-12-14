@@ -12,8 +12,8 @@
 
 /**
  * Splitting (docs/ARCHITECTURE.md, "Labels and facts"; docs/STATE-MACHINES.md, "Topic splits";
- * docs/models/TopicSplit.tla). After the weekly map's reconcile (src/topicdrafts.js), in the same
- * run, while the map's vectors are at hand (`splitMap`):
+ * docs/models/TopicSplit.tla). After a map's reconcile (src/topicdrafts.js), the cron's or a
+ * Rebuild's, in the same run, while the map's vectors are at hand (`splitMap`):
  *
  * 1. Each confirmed area and topic (a part, at the third level, has no level under it) whose
  *    threads of the last SPLIT_WEEKS weeks (Clef's answers by path, `thread_areas`, of the map's
@@ -477,13 +477,14 @@ async function splitInput(env, built, keys) {
  * nor dismissed (DISMISSED_SPLIT), and its path is of those with the most threads whose parts
  * add up to SPLIT_PARTS; a technology's parts `proposed` Features, never written. Every
  * statement holds once per map, so a split run again changes nothing. `{ map, split, candidates,
- * proposed }`, logged.
+ * proposed, ms }`, logged, `ms` as the reconcile's (src/topicdrafts.js reconcileMap).
  */
 export async function splitMap(env, built, now = new Date()) {
   const parts = built?.parts;
   if (!env.DB || !parts) {
     return { skipped: 'no map' };
   }
+  const started = Date.now();
   const at = now.toISOString();
   const keys = [...parts.threads.keys()];
   const lastOf = new Map((built.map?.threads || []).map((t) => [t.key, t.last]));
@@ -598,14 +599,35 @@ export async function splitMap(env, built, now = new Date()) {
     split: plans.filter((p) => p.kind === 'topic' && p.k).map((p) => `${p.path}:${p.k}`),
     candidates: [...chosen],
     proposed: plans.filter((p) => p.kind === 'tech' && p.k).map((p) => `${p.path.slice(5)}:${p.k}`),
+    ms: Date.now() - started,
   };
   console.log(JSON.stringify({ route: 'topics', action: 'split', ...report }));
   return report;
 }
 
-/** Cron: the topic map, when it is due, reconciled (src/topicdrafts.js) and then split. */
+/**
+ * The topic map whose turn it is (src/topicmap.js afterBuilt), reconciled (src/topicdrafts.js)
+ * and then split; a map the reconcile failed on is not split. What the split came to, counted, is
+ * added to the reconcile's report (`topic_reconciles`), which the Topics page shows: the reconcile
+ * is done once it has `split`.
+ */
 export async function afterMap(env, built) {
   const reconciled = await reconcileAfter(env, built);
+  if (reconciled.error || reconciled.skipped) {
+    return reconciled;
+  }
   const split = await splitMap(env, built).catch((e) => ({ error: e.message }));
+  const counted = split.error ? { error: split.error } : {
+    split: split.split?.length || 0,
+    candidates: split.candidates?.length || 0,
+    proposed: split.proposed?.length || 0,
+    ms: split.ms,
+  };
+  await env.DB.prepare(`UPDATE topic_reconciles SET report = json_set(COALESCE(report, '{}'),
+      '$.ms', ?2, '$.split', json(?3)) WHERE map = ?1`)
+    .bind(built.id, reconciled.ms ?? null, JSON.stringify(counted)).run()
+    .catch((e) => console.error(JSON.stringify({
+      route: 'topics', action: 'split', map: built.id, error: e.message,
+    })));
   return { ...reconciled, split };
 }
