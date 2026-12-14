@@ -1057,7 +1057,8 @@ and refuses the request. Native grants all of it or less (`granted`). While the 
   grant the host cannot read is read alone), checked again before its result is returned; only
   while the job's request is still open (a D1 read at the command's check: End now, below, ends
   the request first); and only with a scope the grant's record has (`recorded`: a widening is
-  used once its audit row is written, a narrowing at once).
+  used once its audit row is written, a command waiting for the write in flight, a narrowing at
+  once). One of a lease not approved yet goes on for the requester to refuse (E_PENDING).
 - **`slicc lease expand`** asks only within the request: the kernel's facade connection is
   screened (src/agent/leasefacade.js `screened`, `expandFits`), and an ask past it is answered
   EACCES before the requester, and so the terminal, sees it. More needs a new request.

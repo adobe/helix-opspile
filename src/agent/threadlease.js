@@ -355,14 +355,45 @@ export class ThreadLease {
       a.asked = open;
       return true;
     }
-    const now = s.requester.job();
-    const ours = !!job?.jkt && job.phase === 'active' && now?.phase === 'active'
-      && now.jkt === job.jkt && !!held && a.held === held && open?.id === held;
     if (stage === 'request' && op !== 'expand') {
-      return ours && opFits(op, a.request, now) && opFits(op, a.request, { can: a.recorded || [] });
+      return this.command(s, op, { jkt: job?.jkt, held, open }, signal);
     }
-    return ours && now.expires === job.expires && this.clock() < now.expires
+    const now = s.requester.job();
+    return !!job?.jkt && job.phase === 'active' && now?.phase === 'active'
+      && now.jkt === job.jkt && !!held && a.held === held && open?.id === held
+      && now.expires === job.expires && this.clock() < now.expires
       && (op === 'expand' || opFits(op, a.request, now));
+  }
+
+  /**
+   * Whether the request stage admits command `op` of the job of `s` (`jkt`, holding request
+   * `held`; `open` the thread's open request as read): of the job's request, still open, and of
+   * a scope it asked for and the lease holds now. Not yet approved, it goes on for the requester
+   * to refuse (E_PENDING): it runs nothing for a job not active, and the approval comes over the
+   * wire, another event than this check's, so not in between. Approved, its scope must be on the
+   * record too (`recorded`): one the record lacks waits for the write in flight (`sync`), so a
+   * command right after an approval or a widening runs once its audit row is written.
+   */
+  async command(s, op, { jkt, held, open }, signal) {
+    const a = this.ask(s);
+    const ours = (now) => !!jkt && now?.jkt === jkt && !!held && a.held === held
+      && open?.id === held && opFits(op, a.request, now);
+    let now = s.requester.job();
+    if (now?.phase === 'pending') {
+      return ours(now);
+    }
+    const recorded = () => opFits(op, a.request, { can: a.recorded || [] });
+    if (now?.phase !== 'active' || !ours(now)) {
+      return false;
+    }
+    if (!recorded() && a.writing) {
+      await a.writing;
+      if (signal.aborted || !this.live(s)) {
+        return false;
+      }
+      now = s.requester.job();
+    }
+    return now?.phase === 'active' && ours(now) && recorded();
   }
 
   async enroll(operator, version) {

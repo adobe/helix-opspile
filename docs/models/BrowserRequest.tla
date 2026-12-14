@@ -58,11 +58,14 @@
                 throws for one past the request, and the requester stops the job, as End
                 (ScopeCheck = FALSE keeps it running with it); else the grant is `g`, which
                 Sync records.
-     Run(x)     a command of scope `x`: ThreadLease.operation's request stage admits it only
-                where both the request and the current grant have `x` (opFits; OpCheck = FALSE
-                admits any), the grant on the record has it (`recorded`; AuditGate = FALSE
-                skips it), and the job's request is still open (EndGate = FALSE skips it). The
-                broker checks the scope too; this is the host's own promise.
+     Run(x)     a command of scope `x`: ThreadLease.operation's request stage
+                (ThreadLease.command) admits it only where both the request and the current
+                grant have `x` (opFits; OpCheck = FALSE admits any), the grant on the record has
+                it (`recorded`, after the write in flight; AuditGate = FALSE skips it), and the
+                job's request is still open (EndGate = FALSE skips it). The broker checks the
+                scope too; this is the host's own promise. One of a job not approved yet goes on
+                for the requester to refuse (E_PENDING): no Run, as the approval is another
+                event than the check, never in between.
      Read       a result: ThreadLease.operation's result stage needs the job's request open
                 (ResultCheck = FALSE skips it).
      End        the job ends (a revoke or a change in the terminal, its time, the agent's own
@@ -105,7 +108,8 @@
      src/agent/threadlease.js ThreadLease.stop a6974997
      src/agent/threadlease.js ThreadLease.closed dd46568c
      src/agent/threadlease.js ThreadLease.arm 294d10b5
-     src/agent/threadlease.js ThreadLease.operation 85139003
+     src/agent/threadlease.js ThreadLease.command 880a991d
+     src/agent/threadlease.js ThreadLease.operation 5af8c3fb
      src/agent/threadlease.js ThreadLease.open 9dfed07d
      src/agent/threadlease.js ThreadLease.live dc36ca73
 *)

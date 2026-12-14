@@ -629,6 +629,9 @@ describe('a waiting native terminal serves independent leases, each within its r
     await a.control('status');
     const first = { kind: 'origin', url: site };
     await a.start('holder', first, 600, { scopes: [first], can: ['read', 'interact', 'eval'] });
+    // Not approved yet: on to the requester, which runs nothing and says so (E_PENDING).
+    assert.equal(await a.ask('snapshot'), true);
+    assert.equal(await a.ask('cookies'), false); // never asked for
     const writes = [];
     a.lease.events.approved = (request, job, asked) => {
       const w = Promise.withResolvers();
@@ -637,29 +640,48 @@ describe('a waiting native terminal serves independent leases, each within its r
       });
       return w.promise;
     };
+    /** `op`'s check, and whether it was answered before the next turn of the event loop. */
+    const asking = async (op) => {
+      let answered = false;
+      const answer = a.ask(op).then((ok) => {
+        answered = true;
+        return ok;
+      });
+      await new Promise(setImmediate);
+      return { answer, answered: () => answered };
+    };
     a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'interact'] });
-    // Approved in the terminal, its audit row not written yet: nothing runs.
-    assert.equal(await a.ask('goto'), false);
-    writes[0].resolve(true);
-    await new Promise(setImmediate);
+    // Approved in the terminal, its audit row being written: a command waits for it. A write
+    // that does not land (End now won, D1 failed) puts nothing on the record: refused.
+    let check = await asking('goto');
+    assert.equal(check.answered(), false);
+    writes[0].resolve(false);
+    assert.equal(await check.answer, false);
+    // Written at the next change (or the recheck): then it runs.
+    a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'interact'] });
+    check = await asking('click');
+    assert.equal(check.answered(), false);
+    writes[1].resolve(true);
+    assert.equal(await check.answer, true);
     assert.equal(await a.ask('goto'), true);
-    assert.equal(await a.ask('click'), true);
     // The agent asks for eval (`slicc lease expand`), and the operator grants it: its write says
     // so, and eval runs once it is written.
     asks(a, {
       kind: 'lease', op: 'expand', handle: 'h', args: { can: ['eval'] },
     });
     a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'interact', 'eval'] });
-    assert.equal(await a.ask('eval'), false);
-    assert.deepEqual(writes[1].asked, { sites: [], can: ['eval'] });
-    writes[1].resolve(true);
-    await new Promise(setImmediate);
-    assert.equal(await a.ask('eval'), true);
-    // Interact taken away in the console: refused at once, before its write lands.
+    check = await asking('eval');
+    assert.deepEqual(writes[2].asked, { sites: [], can: ['eval'] });
+    assert.equal(check.answered(), false);
+    writes[2].resolve(true);
+    assert.equal(await check.answer, true);
+    // Interact taken away in the console: refused at once, its write still in flight.
     a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'eval'] });
-    assert.equal(await a.ask('click'), false);
+    check = await asking('click');
+    assert.equal(check.answered(), true);
+    assert.equal(await check.answer, false);
     assert.equal(await a.ask('eval'), true);
-    assert.deepEqual(writes.map((w) => w.request), ['r1', 'r1', 'r1']);
+    assert.deepEqual(writes.map((w) => w.request), ['r1', 'r1', 'r1', 'r1']);
   });
 
   it('tells the agent\'s own stop apart from a revoke in the terminal', async (t) => {
