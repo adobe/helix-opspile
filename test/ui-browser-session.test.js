@@ -82,7 +82,10 @@ const asked = (extra = {}) => ({
   ...extra,
 });
 
-it('walks whoever connects through linking first, then CONNECT, with one action each', async () => {
+/** The step of `slicc lease listen`'s console a card says it is on, by its name. */
+const stepOf = (html) => html.match(/<li class="now" aria-current="step"><span aria-hidden="true">●<\/span>(\w+)<\/li>/)?.[1];
+
+it('walks whoever connects through the console\'s steps, saying where each is done', async () => {
   const ui = cardOf();
   const r = asked();
   ui.state.cache.set(KEY, { data: { browser_requests: [r] } });
@@ -101,8 +104,19 @@ it('walks whoever connects through linking first, then CONNECT, with one action 
   html = ui.browserCard(KEY, { ...r, operator: { id: 1, name: 'Ada' } });
   assert.match(html, /slicc lease listen --endpoint E --thread T/);
   assert.match(html, /href="https:\/\/get\.sliccy\.ai"/);
-  assert.match(html, /Don't confirm CONNECT yet/);
-  assert.match(html, /Step 1 of 3/);
+  assert.match(html, /1\.92\.1 or later/);
+  // The terminal's steps, in its order: the browser is chosen there first, then the card links it.
+  const steps = [...html.matchAll(/<li class="\w+"[^>]*><span aria-hidden="true">.<\/span>(\w+)<\/li>/g)];
+  assert.deepEqual(steps.map((m) => m[1]), ['Browser', 'Link', 'Trust', 'Request', 'Access']);
+  assert.equal(stepOf(html), 'Browser');
+  assert.match(html, /<div class="bq-where">In your terminal<\/div><div class="bq-t">Run this, then choose the browser in the terminal/);
+  assert.match(html, /<div class="bq-where">Here<\/div><div class="bq-t">Paste the broker fingerprint it shows, and choose Link terminal/);
+  assert.match(html, /data-browser-act="link">Link terminal</);
+  assert.match(html, /Your turn · [45]:\d\d to link/);
+  // Nothing to confirm in the console: CONNECT only for the line prompts.
+  assert.equal(html.match(/CONNECT/g).length, 1);
+  assert.match(html, /--plain<\/code> or <code>--headless<\/code>, type CONNECT/);
+  assert.doesNotMatch(html, /ONCE|REMEMBER|1\.89/);
   assert.doesNotMatch(html, /REQUESTER/); // compared only once linked
   ui.browserTyped.set('r1', ' ab12 ');
   ui.answer({
@@ -113,10 +127,22 @@ it('walks whoever connects through linking first, then CONNECT, with one action 
     thread: KEY, action: 'link', request: 'r1', session: 's1', fingerprint: 'ab12',
   });
   html = ui.browserCard(KEY, { ...r, operator: { id: 1, name: 'Ada' } });
-  assert.match(html, /Step 3 of 3/);
-  assert.match(html, /confirm CONNECT/);
-  assert.match(html, /exactly <code class="bq-fp">REQUESTER<\/code>/);
-  assert.doesNotMatch(html, /slicc lease listen/);
+  assert.equal(stepOf(html), 'Trust');
+  assert.match(html, /Your turn · in your terminal/);
+  assert.match(html, /Is this the thread you linked\?/);
+  assert.match(html, /Press <kbd>o<\/kbd> only if the requester fingerprint it shows is exactly <code class="bq-fp">REQUESTER<\/code>, or <kbd>r<\/kbd> to also remember it/);
+  assert.match(html, /A remembered thread skips this\. Trusting it approves nothing\./);
+  assert.doesNotMatch(html, /slicc lease listen|CONNECT|ONCE|REMEMBER/);
+  // Trusted: the terminal waits for the agent's request, with nothing to do.
+  ui.answer({
+    session: 's1', phase: 'waiting', pinned: true, command: 'x', fingerprint: 'REQUESTER',
+  });
+  await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
+  html = ui.browserCard(KEY, { ...r, operator: { id: 1, name: 'Ada' } });
+  assert.equal(stepOf(html), 'Request');
+  assert.match(html, /Waiting for the agent/);
+  assert.match(html, /Nothing to do yet/);
+  assert.match(html, /data-browser-act="end">Disconnect/);
 });
 
 it('follows native approval, and shows a colleague no command, fingerprint or page', async () => {
@@ -128,7 +154,10 @@ it('follows native approval, and shows a colleague no command, fingerprint or pa
   });
   await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
   let html = ui.browserCard(KEY, r);
-  assert.match(html, /Approve in your terminal/);
+  assert.equal(stepOf(html), 'Request');
+  assert.match(html, /Your turn · in your terminal/);
+  assert.match(html, /<kbd>space<\/kbd> leaves one out, <kbd>a<\/kbd> approves the rest, <kbd>d<\/kbd> denies/);
+  assert.match(html, /Nothing is read until you approve it there/);
   assert.match(html, /orders\/1/);
   assert.match(html, /5 min/);
   ui.answer({
@@ -137,22 +166,25 @@ it('follows native approval, and shows a colleague no command, fingerprint or pa
   await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
   html = ui.browserCard(KEY, r);
   assert.match(html, /is reading in your browser/);
-  assert.match(html, /Reading · [45]:\d\d left/);
+  assert.match(html, /Active · [45]:\d\d left/);
+  assert.equal(stepOf(html), 'Access');
+  assert.match(html, /<kbd>y<\/kbd> or <kbd>n<\/kbd> answers when the agent asks for more, and <kbd>r<\/kbd> <kbd>r<\/kbd> ends it/);
   assert.match(html, /End now/);
   // The enrollment went away (Ctrl-C, an idle hour, a deploy): the request stays open.
   ui.answer({ error: 'No such browser session.' }, 404);
   await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
   html = ui.browserCard(KEY, r);
   assert.match(html, /Terminal disconnected/);
+  assert.match(html, /Nothing was read\. To go on, choose Connect again and run the new command\./);
   assert.match(html, /Connect again/);
 
   const other = cardOf({ me: 2 });
   html = other.browserCard(KEY, r);
   assert.match(html, /Ada(?:'|&#39;)s terminal is linked/);
-  assert.doesNotMatch(html, /slicc lease|REQUESTER|Connect/);
+  assert.doesNotMatch(html, /slicc lease|REQUESTER|Connect|bq-flow/);
   html = other.browserCard(KEY, asked({ status: 'reading', operator: { id: 1, name: 'Ada' }, expires_at: new Date(Date.now() + 60000).toISOString() }));
   assert.match(html, /In Ada(?:'|&#39;)s browser\. Only they, or the admin team, can end it\./);
-  assert.doesNotMatch(html, /End now/);
+  assert.doesNotMatch(html, /End now|bq-flow/);
 });
 
 it('says in a line how a request ended', () => {
@@ -175,7 +207,7 @@ it('says in a line how a request ended', () => {
 const SITES = ['https://portal.example', 'https://admin.example/orders/1'];
 const wide = (extra = {}) => asked({ sites: SITES, can: ['read', 'interact', 'eval'], ...extra });
 
-it('shows every site and scope asked for, a line each in plain words, before anyone grants it', async () => {
+it('shows every site and scope asked for, a line each in the terminal\'s words, before anyone grants it', async () => {
   const ui = cardOf();
   const r = wide();
   ui.state.cache.set(KEY, { data: { browser_requests: [r] } });
@@ -185,13 +217,13 @@ it('shows every site and scope asked for, a line each in plain words, before any
       assert.ok(html.includes(`<code>${site}</code>`), site);
     }
     assert.match(html, /up to 10 min/);
-    assert.match(html, /<b>Read<\/b><span>Open pages of these sites and read what they show/);
-    assert.match(html, /<b>Interact<\/b><span>Click, type, fill in and send forms/);
-    assert.match(html, /<b>Run JavaScript<\/b><span>Run scripts in the page/);
-    assert.doesNotMatch(html, /Cookies and storage/); // not asked for
+    assert.match(html, /<b>read<\/b><span>Open pages and read what they show\.<\/span>/);
+    assert.match(html, /<b>interact<\/b><span>Click, type and fill in forms\.<\/span>/);
+    assert.match(html, /<b>eval<\/b><span>Run its own JavaScript in the page\.<\/span>/);
+    assert.doesNotMatch(html, /<b>storage<\/b>/); // not asked for
   }
   // Storage says what it reads.
-  assert.match(ui.browserCard(KEY, wide({ can: ['read', 'storage'] })), /cookies, sign-in cookies too, and their local and session storage/);
+  assert.match(ui.browserCard(KEY, wide({ can: ['read', 'storage'] })), /<b>storage<\/b><span>Read cookies and site storage\.<\/span>/);
   // A read-only request reads a page, as before.
   assert.match(ui.browserCard(KEY, asked()), /asks to read a page in your browser/);
   // What the agent's lease asks for, as the terminal shows it for approval.
@@ -200,9 +232,9 @@ it('shows every site and scope asked for, a line each in plain words, before any
   });
   await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
   const html = ui.browserCard(KEY, { ...r, operator: { id: 1, name: 'Ada' } });
-  assert.match(html, /Approve in your terminal/);
-  assert.match(html, /<b>Run JavaScript<\/b>/);
-  assert.doesNotMatch(html, /<b>Interact<\/b>|admin\.example/);
+  assert.match(html, /Your turn · in your terminal/);
+  assert.match(html, /<b>eval<\/b>/);
+  assert.doesNotMatch(html, /<b>interact<\/b>|admin\.example/);
 });
 
 it('shows what native granted while the lease runs, and the time left as the terminal extends it', async () => {
@@ -216,17 +248,17 @@ it('shows what native granted while the lease runs, and the time left as the ter
   await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
   let html = ui.browserCard(KEY, r);
   assert.match(html, /is using your browser/);
-  assert.match(html, /In use · [45]:\d\d left/);
-  assert.match(html, /<b>Interact<\/b><span>Click/);
+  assert.match(html, /Active · [45]:\d\d left/);
+  assert.match(html, /<b>interact<\/b><span>Click/);
   // Asked for, not granted: the second site and eval.
   assert.match(html, /<code class="off" title="Asked for, not granted">https:\/\/admin\.example\/orders\/1<\/code>/);
-  assert.match(html, /<li class="off"><b>Run JavaScript<\/b><span>Asked for, not granted\.<\/span><\/li>/);
+  assert.match(html, /<li class="off"><b>eval<\/b><span>Asked for, not granted\.<\/span><\/li>/);
   assert.match(html, /Only what is granted here/);
   // The operator extends it by an hour in the console: the card's time follows the job's.
   ui.answer(active(Date.now() + 3900000));
   await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
   html = ui.browserCard(KEY, { ...r, status: 'reading', expires_at: new Date(Date.now() + 300000).toISOString() });
-  assert.match(html, /In use · 6[45]:\d\d left/);
+  assert.match(html, /Active · 6[45]:\d\d left/);
   // A colleague sees what the inbox recorded of the grant and its end.
   const other = cardOf({ me: 2 });
   html = other.browserCard(KEY, {
@@ -237,10 +269,10 @@ it('shows what native granted while the lease runs, and the time left as the ter
     granted: { sites: [{ kind: 'exact', url: SITES[1] }], can: ['read', 'eval'] },
   });
   assert.match(html, /is using a browser/);
-  assert.match(html, /In use · (?:9|10):\d\d left/);
+  assert.match(html, /Active · (?:9|10):\d\d left/);
   assert.match(html, /<code class="off" title="Asked for, not granted">https:\/\/portal\.example<\/code>/);
-  assert.match(html, /<li class="off"><b>Interact<\/b>/);
-  assert.match(html, /<li><b>Run JavaScript<\/b>/);
+  assert.match(html, /<li class="off"><b>interact<\/b>/);
+  assert.match(html, /<li><b>eval<\/b>/);
   assert.match(html, /Only they, or the admin team, can end it/);
 });
 
