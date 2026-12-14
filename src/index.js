@@ -75,7 +75,7 @@ import { sweepFollowCounts } from './followcounts.js';
 import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics } from './topicdrafts.js';
 import { runReviews } from './topicreviews.js';
-import { afterMap } from './topicsplit.js';
+import { endStaleRebuilds, reconcileThenSplit } from './topicrebuild.js';
 import { sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -292,11 +292,16 @@ function cronJobs(controller, env) {
       .then((r) => console.log(JSON.stringify({ route: 'cron', followCounts: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', followCounts: 'error', error: e.message }))),
     // The Topics page's map (src/topicmap.js), once the newest reconciled one is a week old,
-    // reconciled with the topic files (src/topicdrafts.js) and split (src/topicsplit.js) when it
-    // takes its turn: a Rebuild's reconcile (src/topicrebuild.js) starts the week again.
-    topicMap: () => sweepTopicMap(env, new Date(), { after: afterMap })
+    // reconciled with the topic files (src/topicdrafts.js) when it takes its turn, and split
+    // (src/topicsplit.js) by a queue job of its own (src/topicrebuild.js): a Rebuild's reconcile
+    // starts the week again.
+    topicMap: () => sweepTopicMap(env, new Date(), { after: reconcileThenSplit })
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicMap: 'error', error: e.message }))),
+    // The Rebuilds whose job died, ended as such (src/topicrebuild.js).
+    topicRebuilds: () => endStaleRebuilds(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', topicRebuilds: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', topicRebuilds: 'error', error: e.message }))),
     // The Topics page's trends (src/trends.js): the topics of the threads the newest topic map
     // does not have.
     trends: () => sweepTrends(env)

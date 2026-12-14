@@ -71,7 +71,7 @@ export const SCHEDULE = [
   // Slot 1 (:05, :25, :45).
   ...entries({ every: 20, slot: 1 }, [
     'rethreads', 'suggest', 'dreams', 'githubRequests', 'claims', 'slackJoin', 'followRules',
-    'deadJobs',
+    'deadJobs', 'topicRebuilds',
   ], ['profiles', 'exports', 'topicMap', 'kbSearch']),
   // Slot 2 (:10, :30, :50).
   ...entries({ every: 20, slot: 2 }, [
