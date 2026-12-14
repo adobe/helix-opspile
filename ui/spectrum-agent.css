@@ -94,6 +94,11 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 :where(.agent) .switch[aria-checked="true"] { background: var(--green); }
 :where(.agent) .switch[aria-checked="true"]::after { left: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); }
 :where(.agent) .switch:focus-visible { outline: var(--spectrum-border-width-200) solid var(--accent); outline-offset: var(--spectrum-spacing-50); }
+/* A portal app's organizations: its header, then their channels indented under it. */
+:where(.agent) .appgroup > .ch:not(.app) { margin-left: var(--spectrum-spacing-300); padding-left: var(--spectrum-spacing-200); border-left: var(--spectrum-border-width-200) solid var(--line); }
+:where(.agent) .ch.app { border-bottom: 0; padding-bottom: var(--spectrum-spacing-75); }
+:where(.agent) .ch.app .sub a { margin-left: var(--spectrum-spacing-75); }
+:where(.agent) .ch.global .per .row2 span.via { flex: none; color: var(--faint); font-size: var(--spectrum-font-size-75); }
 /* MCP servers of the agents: one row per server, as the channels above, its form below. */
 :where(.agent) .ch .tags { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-75); margin-top: calc(var(--spectrum-spacing-75) + var(--spectrum-border-width-100)); }
 :where(.agent) .ch .tags .src { padding: 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)); border-radius: var(--spectrum-corner-radius-600); border: var(--spectrum-border-width-100) solid var(--line); color: var(--mute);

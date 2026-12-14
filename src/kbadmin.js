@@ -27,6 +27,7 @@ import {
   access, mayEdit, mayRead, mayWrite,
 } from './kbaccess.js';
 import { isAdmin, managesTeam } from './roles.js';
+import { portalCall } from './portalsource.js';
 import { toolAdmin } from './tooladmin.js';
 import { extractionAdmin } from './extractadmin.js';
 import { decideKbChatBash, kbChatView, talkInKbChat } from './agent/stub.js';
@@ -327,6 +328,51 @@ async function change(env, me, body, remove) {
 const agentsConfigured = (env) => Boolean(env.AGENTS && env.AGENT_MODEL);
 
 /**
+ * The portal apps of `rows`' portal channels (src/portal/integration-auto.js `listChannels`):
+ * `{ of, apps, warning }`, `of` each channel's `{ app, orgName }` by its ID, `apps` each app
+ * once (`host`, `product`; `may`, whether `me` opens it on the Portal page: the admin team and
+ * the managers of the team it is delegated to; `delegated`, whether it is delegated to `team`,
+ * the knowledge base's). A standalone portal's channels are of no app. When the portal does not
+ * answer, nothing is grouped and `warning` says so.
+ */
+async function portalApps(env, me, rows, team) {
+  const none = { of: new Map(), apps: [], warning: null };
+  if (!rows.some((r) => r.source === 'portal')) {
+    return none;
+  }
+  const res = await portalCall(env, 'accessChannels', { every: true });
+  if (!res.ok) {
+    // The portal's own error stays in the log: members may read this page.
+    console.error(JSON.stringify({
+      route: 'kb', kb: 'portal-apps', error: res.error || 'no answer',
+    }));
+    return { ...none, warning: 'Portal channels are not grouped by app: the portal did not answer.' };
+  }
+  const ids = new Set(rows.filter((r) => r.source === 'portal').map((r) => r.channel_id));
+  const listed = res.channels || [];
+  const of = new Map();
+  const apps = new Map();
+  for (const c of listed) {
+    if (ids.has(c.channel)) {
+      // The organization by the name its members are told (the admin team's, else its identity
+      // provider's), as the inbox names the channel's group.
+      of.set(c.channel, { app: c.host, orgName: c.shownName || null });
+      apps.set(c.host, {
+        host: c.host,
+        product: c.product || null,
+        may: c.hostTeam ? managesTeam(me, c.hostTeam) : isAdmin(me),
+        delegated: Boolean(team && c.hostTeam === team),
+      });
+    }
+  }
+  // The portal lists at most 500 channels (`listChannels`): any of these past them stay
+  // ungrouped. A row missing from a full list may be one (or a standalone portal's, in no list).
+  const warning = listed.length >= 500 && [...ids].some((id) => !of.has(id))
+    ? 'Some portal channels may not be grouped by app: the portal listed only its first 500.' : null;
+  return { of, apps: [...apps.values()], warning };
+}
+
+/**
  * GET /api/kb/channels?repo=: the channels whose threads this knowledge base learns from (a
  * team's: the team's channels; a customer's: theirs, in every team), newest first, each with
  * its agent's state and whether `me` may switch it (the admin team, and managers of the team
@@ -350,19 +396,24 @@ async function channels(env, me, base) {
   // A channel being re-filed has threads in two places for a while: its latest place counts.
   const seen = new Set();
   const rows = (results || []).filter((r) => !seen.has(r.channel_id) && seen.add(r.channel_id));
-  const [states, byDefault] = await Promise.all([
+  const [states, byDefault, portal] = await Promise.all([
     agentStates(env, rows.map((r) => r.channel_id), {
       // Alert channels have no agents: their team's default does not turn them on.
       teams: new Map(rows.filter((r) => r.kind === 'channel').map((r) => [r.channel_id, r.team])),
     }),
     base.kind === 'team' ? teamDefault(env, base.slug) : null,
+    portalApps(env, me, rows, base.kind === 'team' ? base.slug : null),
   ]);
   return json({
     repo: base.repo,
     configured: agentsConfigured(env),
     // A team's knowledge base: whether the channels nobody switched have agents.
     teamDefault: base.kind === 'team' ? { ...byDefault, may: managesTeam(me, base.slug) } : null,
+    // The portal apps whose organizations' channels are below (each channel's `app`).
+    apps: portal.apps,
+    ...(portal.warning ? { warning: portal.warning } : {}),
     channels: rows.map((r) => ({
+      ...(portal.of.get(r.channel_id) || {}),
       source: r.source,
       channelId: r.channel_id,
       name: r.name || r.channel_name || null,
