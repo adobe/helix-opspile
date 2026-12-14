@@ -17,6 +17,7 @@ import { asSystemPrompt, systemPromptBody } from '../src/agent/okf.js';
 import { agentEnabled } from '../src/agent/enabled.js';
 import { api } from '../src/api.js';
 import { countEntries } from '../src/kbadmin.js';
+import { channelOwner } from '../src/mcpadmin.js';
 import { d1 } from './d1.js';
 import { fakeRepo, quiet } from './fakes.js';
 import { gitServer, hasGit } from './git-server.js';
@@ -502,6 +503,26 @@ describe('thread agents in the knowledge-base editor', () => {
     assert.deepEqual(bases.bases.map((b) => [b.repo, b.agents]), [['kb-team-edge', 0], ['kb-team-helix', 1], ['kb-org-acme', 0]]);
     await quietly(() => call(env, MANAGER, 'PUT', '/api/kb/agent', { team: 'helix', enabled: false }));
     assert.equal(await agentEnabled(env, 'C5', 'helix'), false);
+
+    // A channel with conversations and an alert bot's threads is a conversation channel, also
+    // while the bot's thread is the latest: listed with its agent's switch, and switched.
+    DB.sqlite.exec(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        channel_name, path, last_at, any_at, updated_at) VALUES
+      ('slack:E1:C6:1', 'slack', 'E1', 'C6', '1', 'adobe', 'helix', 'channel', 'helix-ops', 'p',
+        '2026-10-24T00:00:00Z', '2026-10-24T00:00:00Z', '2026-10-24T00:00:00Z'),
+      ('slack:E1:C6:2', 'slack', 'E1', 'C6', '2', 'adobe', 'helix', 'alert', 'helix-ops', 'p',
+        '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z'),
+      ('slack:E1:C6:3', 'slack', 'E1', 'C6', '3', 'adobe', 'helix', 'alert', 'helix-ops', 'p',
+        '2026-10-26T00:00:00Z', '2026-10-26T00:00:00Z', '2026-10-26T00:00:00Z')`);
+    res = await (await call(env, MANAGER, 'GET', '/api/kb/channels?repo=kb-team-helix')).json();
+    assert.deepEqual(res.channels.filter((c) => c.channelId === 'C6').map((c) => [c.kind, c.threads, c.may]), [
+      ['channel', 3, true],
+    ]);
+    assert.deepEqual(await channelOwner(env, 'C6'), { team: 'helix', org: 'adobe', kind: 'channel' });
+    assert.deepEqual(await channelOwner(env, 'C3'), { team: 'helix', org: 'acme', kind: 'alert' });
+    res = await quietly(() => call(env, MANAGER, 'PUT', '/api/kb/agent', { channel: 'C6', enabled: true }));
+    assert.equal(res.status, 200);
+    assert.equal(await agentEnabled(env, 'C6', 'helix'), true);
   });
 
   it('list the knowledge bases with their entries and the tools turned on', async () => {

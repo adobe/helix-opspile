@@ -22,7 +22,7 @@ import {
   commitLog, countFiles, listFiles, readBlobs, readText,
 } from './agent/repos.js';
 import { json } from './http.js';
-import { mcpAdmin } from './mcpadmin.js';
+import { channelOwner, mcpAdmin } from './mcpadmin.js';
 import {
   access, mayEdit, mayRead, mayWrite,
 } from './kbaccess.js';
@@ -330,11 +330,14 @@ const agentsConfigured = (env) => Boolean(env.AGENTS && env.AGENT_MODEL);
  * GET /api/kb/channels?repo=: the channels whose threads this knowledge base learns from (a
  * team's: the team's channels; a customer's: theirs, in every team), newest first, each with
  * its agent's state and whether `me` may switch it (the admin team, and managers of the team
- * that owns the channel). Ignored channels are left out; alert channels have no agents.
+ * that owns the channel). Ignored channels are left out; alert channels have no agents. A
+ * channel with conversations and alerts (an alert bot's threads, src/alertbots.js, in a channel
+ * the rules make a conversation) is a conversation channel, whichever posted last.
  */
 async function channels(env, me, base) {
   const column = base.kind === 'team' ? 'team' : 'org';
-  const { results } = await env.DB.prepare(`SELECT t.source, t.channel_id, t.team, t.org, t.kind,
+  const { results } = await env.DB.prepare(`SELECT t.source, t.channel_id, t.team, t.org,
+      CASE WHEN MAX(t.kind = 'channel') = 1 THEN 'channel' ELSE MAX(t.kind) END AS kind,
       MAX(t.channel_name) AS channel_name, c.name, c.group_name, COUNT(*) AS threads,
       MAX(COALESCE(t.last_at, t.any_at)) AS latest, tm.name AS team_name
     FROM threads t
@@ -342,7 +345,7 @@ async function channels(env, me, base) {
         AND c.channel_id = t.channel_id
       LEFT JOIN teams tm ON tm.slug = t.team
     WHERE t.${column} = ? AND t.kind != 'ignore'
-    GROUP BY t.source, t.tenant, t.channel_id, t.team, t.org, t.kind
+    GROUP BY t.source, t.tenant, t.channel_id, t.team, t.org
     ORDER BY latest DESC`).bind(base.slug).all();
   // A channel being re-filed has threads in two places for a while: its latest place counts.
   const seen = new Set();
@@ -400,8 +403,7 @@ async function switchAgent(env, me, body) {
     }));
     return json({ ok: true, team, teamDefault: { ...teamDefaults, may: true } });
   }
-  const owner = await env.DB.prepare(`SELECT team, kind FROM threads WHERE channel_id = ?
-    ORDER BY COALESCE(last_at, any_at) DESC LIMIT 1`).bind(channel).first();
+  const owner = await channelOwner(env, channel);
   if (!owner || owner.kind === 'ignore' || !(isAdmin(me) || managesTeam(me, owner.team))) {
     return json({ error: 'no such channel' }, 404);
   }
