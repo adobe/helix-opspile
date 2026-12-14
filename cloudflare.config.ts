@@ -354,9 +354,9 @@ export default defineConfig(({ mode }) => {
         BrowserBox: workerExports.durableObject({ state: 'deleted' }),
       },
       triggers: deployed
-        // Every five minutes too, for the GitHub items thread agents watch alone (src/index.js).
-        ? [triggers.scheduled({ schedule: '*/20 * * * *' }), triggers.scheduled({ schedule: '*/5 * * * *' }),
-          ...consumers(mode)]
+        // Every five minutes: each tick runs its slot's jobs (src/schedule.js), so that they do not
+        // all start at once, as the twenty-minute trigger's did.
+        ? [triggers.scheduled({ schedule: '*/5 * * * *' }), ...consumers(mode)]
         : [],
       env: {
         ...vars(deployed),
