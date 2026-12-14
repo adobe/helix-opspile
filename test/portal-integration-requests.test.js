@@ -310,6 +310,11 @@ describe('integration access requests', () => {
     assert.equal(res.status, 409);
     assert.equal(w.db.rows('SELECT COUNT(*) AS n FROM integration_members WHERE subject = ?', ADA)[0].n, 1);
     assert.equal(requests(w)[0].status, 'pending');
+    // Revoked by the operator: a read says no more of the request than a send.
+    w.db.sqlite.prepare('UPDATE integration_members SET active = 0 WHERE subject = ?').run(ADA);
+    const plain = { error: { code: 'not_enrolled' } };
+    assert.deepEqual((await quiet(() => w.list())).body, plain);
+    assert.deepEqual((await quiet(() => w.send())).body, plain);
   });
 });
 

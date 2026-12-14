@@ -77,8 +77,15 @@ const declined = (row, sec) => (row && row.status === 'declined' && row.decided_
  * reading asks for nothing.
  */
 export async function accessState(env, host, c, { now = Date.now() } = {}) {
-  const row = await env.DB.prepare(`SELECT status, decided_at, reason FROM integration_requests
-    WHERE host = ? AND tenant = ? AND subject = ?`).bind(host.id, c.tenant || '', c.sub).first();
+  const [row, member] = await Promise.all([
+    env.DB.prepare(`SELECT status, decided_at, reason FROM integration_requests
+      WHERE host = ? AND tenant = ? AND subject = ?`).bind(host.id, c.tenant || '', c.sub).first(),
+    memberOnHost(env.DB, host.id, c.sub),
+  ]);
+  if (member) {
+    // Revoked, or enrolled under another verified email: no request, as a send says.
+    return null;
+  }
   if (row && row.status === 'pending') {
     return { request: 'pending' };
   }
