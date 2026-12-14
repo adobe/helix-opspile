@@ -16,7 +16,9 @@
  * A channel's agent is on or off as the admin team or a manager of the channel's team last
  * set it in the knowledge-base editor (a row in `agent_channels`). A channel nobody has set
  * yet follows its team's default (a row in `agent_teams`, set in the same editor), and
- * `AGENT_CHANNELS`, the deployment's default: it is on when either turns it on.
+ * `AGENT_CHANNELS`, the deployment's default: it is on when either turns it on. A portal app's
+ * channels are switched together in the editor too, or reset: their rows go, and they follow
+ * the defaults again.
  */
 
 /** Channel ids (Slack or Teams) where thread agents run unless someone turned them off. */
@@ -126,16 +128,50 @@ export async function agentEnabled(env, channelId, team) {
   return switchedOn(env, id, row);
 }
 
-/** Turns the agent of a channel on or off, as `by` (a name), now. */
-export async function setAgent(env, channelId, enabled, by) {
+const SWITCH = `INSERT INTO agent_channels (channel_id, enabled, changed_by, changed_at)
+  VALUES (?, ?, ?, ?) ON CONFLICT (channel_id) DO UPDATE SET enabled = excluded.enabled,
+    changed_by = excluded.changed_by, changed_at = excluded.changed_at`;
+
+/**
+ * Turns the agents of the channels `ids` on or off, as `by` (a name), now, all or none (one
+ * batch is one transaction). Returns their state, the same for each.
+ */
+export async function setAgents(env, ids, enabled, by) {
   const at = new Date().toISOString();
-  await env.DB.prepare(`INSERT INTO agent_channels (channel_id, enabled, changed_by, changed_at)
-    VALUES (?, ?, ?, ?) ON CONFLICT (channel_id) DO UPDATE SET enabled = excluded.enabled,
-      changed_by = excluded.changed_by, changed_at = excluded.changed_at`)
-    .bind(String(channelId), enabled ? 1 : 0, by, at).run();
+  const list = [...new Set(ids.map(String))];
+  if (list.length === 1) {
+    await env.DB.prepare(SWITCH).bind(list[0], enabled ? 1 : 0, by, at).run();
+  } else if (list.length) {
+    await env.DB.batch(list.map((id) => env.DB.prepare(SWITCH).bind(id, enabled ? 1 : 0, by, at)));
+  }
   return {
     enabled: Boolean(enabled), set: true, by, at, via: null,
   };
+}
+
+/** Turns the agent of a channel on or off, as `by` (a name), now. */
+export async function setAgent(env, channelId, enabled, by) {
+  return setAgents(env, [channelId], enabled, by);
+}
+
+/**
+ * Forgets who switched the channels `ids`: they follow their team's default (and the
+ * deployment's) again, as if nobody had ever switched them. All or none, as `setAgents`.
+ */
+export async function unsetAgents(env, ids) {
+  const list = [...new Set(ids.map(String))];
+  // D1 allows 100 bound parameters per statement.
+  const parts = [];
+  for (let i = 0; i < list.length; i += 90) {
+    const part = list.slice(i, i + 90);
+    parts.push(env.DB.prepare(`DELETE FROM agent_channels
+      WHERE channel_id IN (${part.map(() => '?').join(', ')})`).bind(...part));
+  }
+  if (parts.length === 1) {
+    await parts[0].run();
+  } else if (parts.length) {
+    await env.DB.batch(parts);
+  }
 }
 
 /**

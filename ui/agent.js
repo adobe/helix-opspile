@@ -873,7 +873,8 @@ function bindTraces() {
 /**
  * A portal app's header above its organizations' channels: how many have an agent, its Portal
  * page for those who open it, and, in the knowledge base of the team it is delegated to, that
- * new organizations follow the team's default (each gets a channel of that team).
+ * new organizations follow the team's default (each gets a channel of that team). For whoever
+ * switches some of them, buttons that switch them all at once, or reset them to the default.
  */
 function appHeader(app, channels) {
   const b = base();
@@ -885,12 +886,20 @@ function appHeader(app, channels) {
   const d = state.teamDefault;
   const follows = b.kind === 'team' && app.delegated && d
     ? `New organizations follow the default of ${esc(b.name)} (${d.enabled ? 'on' : 'off'}).` : '';
+  const mine = of.filter((c) => c.may);
+  const act = (how, label, can, why, not) => `<button data-bulk="${how}" title="${esc(can ? why : not)}"${can ? '' : ' disabled'}>${label}</button>`;
+  const acts = mine.length ? `<span class="acts">
+      ${act('on', 'Turn all on', mine.some((c) => !c.agent.enabled), `Turn on the agents of ${app.host}'s organizations`, 'They are all on.')}
+      ${act('off', 'Turn all off', mine.some((c) => c.agent.enabled), `Turn off the agents of ${app.host}'s organizations`, 'They are all off.')}
+      ${act('reset', 'Reset to default', mine.some((c) => c.agent.set), `Let ${app.host}'s organizations follow the default again`, 'Nobody switched them: they follow the default.')}
+    </span>` : '';
   return `<div class="ch app" data-app="${esc(app.host)}">
       <div class="who">
         <div class="nm">${esc(app.host)}<span class="src">Portal app</span></div>
         <div class="sub">${esc(`${orgs}, agents on in ${on} of ${of.length}`)}.${link}</div>
         ${follows ? `<div class="sub by">${follows}</div>` : ''}
       </div>
+      ${acts}
     </div>`;
 }
 
@@ -946,6 +955,9 @@ function renderAgents(note) {
     el.onclick = () => switchAgent(state.channels.find((c) => c.channelId === el.dataset.channel), el);
   }
   if ($('teamDefault')) $('teamDefault').onclick = () => switchTeamDefault($('teamDefault'));
+  for (const el of $('editor').querySelectorAll('[data-bulk]')) {
+    el.onclick = () => switchApp(el.closest('[data-app]').dataset.app, el.dataset.bulk, el);
+  }
   bindTraces();
   // Opened from a thread's agent in the inbox: its channel, marked for a moment.
   const focus = state.focusChannel && $('editor').querySelector(`[data-row="${CSS.escape(state.focusChannel)}"]`);
@@ -1005,6 +1017,63 @@ async function switchTeamDefault(el) {
   refreshBases();
   counted();
   renderAgents({ kind: 'ok', text: on ? `Thread agents are on by default in ${b.name}.` : `Thread agents are off by default in ${b.name}.` });
+}
+
+const orgsN = (n) => `${n} organization${n === 1 ? '' : 's'}`;
+
+/**
+ * A portal app's buttons (`how`: on, off or reset): switch the agents of all its organizations'
+ * channels that you may switch, or let them follow the default again. Asks first, as the team's
+ * default does, since it changes many channels at once.
+ */
+async function switchApp(app, how, el) {
+  const b = base();
+  const of = (state.channels || []).filter((c) => c.app === app && c.kind === 'channel');
+  const mine = of.filter((c) => c.may);
+  const others = of.length - mine.length;
+  const left = others ? ` ${orgsN(others)} of teams you do not manage stay as they are.` : '';
+  const d = state.teamDefault;
+  const fallback = b.kind === 'team' && d ? `the default of ${b.name} (${d.enabled ? 'on' : 'off'})` : 'their team\'s default';
+  // New organizations of an app delegated to this team get channels of this team.
+  const later = b.kind === 'team' && d && state.apps.find((a) => a.host === app)?.delegated ? ` Organizations added later follow ${fallback}.` : '';
+  let question;
+  let detail;
+  let yes;
+  if (how === 'reset') {
+    const set = mine.filter((c) => c.agent.set).length;
+    question = `Reset the thread agents of ${app} to the default?`;
+    detail = `${orgsN(set)} somebody switched follow ${fallback} again.${left}`;
+    yes = 'Reset';
+  } else {
+    const on = how === 'on';
+    const todo = mine.filter((c) => c.agent.enabled !== on).length;
+    question = on ? `Turn on the thread agents of every organization of ${app}?` : `Turn off the thread agents of every organization of ${app}?`;
+    detail = on ? `${orgsN(todo)} get${todo === 1 ? 's' : ''} an agent now.${left}${later}`
+      : `The agents of ${orgsN(todo)} stop at their next message; existing drafts stay.${left}${later}`;
+    yes = on ? 'Turn on' : 'Turn off';
+  }
+  if (!await ask(question, detail, yes)) return;
+  const repo = state.repo;
+  el.disabled = true;
+  const { status, ok, body } = await call('/api/kb/agent', {
+    method: 'PUT',
+    body: JSON.stringify(how === 'reset' ? { repo, app, reset: true } : { repo, app, enabled: how === 'on' }),
+  });
+  if (state.repo !== repo || state.view !== 'agents') return;
+  if (!ok) { renderAgents({ kind: 'err', text: body.error || `Switching failed (${status}).` }); return; }
+  await loadChannels(repo);
+  if (state.repo !== repo || state.view !== 'agents') return;
+  b.agents = agentCount();
+  refreshBases();
+  counted();
+  const skipped = body.skipped ? ` ${orgsN(body.skipped)} of other teams were left as they are.` : '';
+  let text;
+  if (how === 'reset') text = `${orgsN(body.changed)} of ${app} follow${body.changed === 1 ? 's' : ''} the default again.${skipped}`;
+  else {
+    const was = body.unchanged ? ` ${orgsN(body.unchanged)} already ${body.unchanged === 1 ? 'was' : 'were'}.` : '';
+    text = `Thread agents turned ${how} in ${orgsN(body.changed)} of ${app}.${was}${skipped}`;
+  }
+  renderAgents({ kind: 'ok', text });
 }
 
 // ---- MCP servers ------------------------------------------------------------------------
