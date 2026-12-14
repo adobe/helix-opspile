@@ -259,6 +259,15 @@ describe('polling', () => {
     assert.deepEqual(asked.slice(1).map((x) => x.headers['if-none-match']), ['"a1"', '"a1"']);
   });
 
+  it('finds a channel\'s active threads by index, not by reading every one of them', () => {
+    const e = world();
+    const plan = e.sql.prepare(`EXPLAIN QUERY PLAN SELECT t.thread FROM threads t
+      LEFT JOIN labels l ON l.thread = t.thread
+      WHERE t.channel_id = ?1 AND t.source = ?2 AND t.tenant = ?3 AND t.any_at >= ?4`)
+      .all('CAL', 'slack', 'E1', ago(1)).map((r) => r.detail).join('\n');
+    assert.match(plan, /threads_channel_any \(source=\? AND tenant=\? AND channel_id=\? AND any_at>\?\)/);
+  });
+
   it('catches a channel up on more than a batch in one poll', async () => {
     const e = world();
     const n = CHANNEL_BATCH * 2 + 7;
