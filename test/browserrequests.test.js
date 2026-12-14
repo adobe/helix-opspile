@@ -13,15 +13,18 @@
 /*
  * Browser requests (src/browserrequests.js, src/agent/browserrequest.js): the agent's
  * request_browser, the scope a lease must fit, the record's lifecycle, the agent told once a
- * terminal is linked, and a person's Deny.
+ * terminal is linked, a person's Deny, the audit trail of each grant (`browser_grants`) and End
+ * now in the inbox.
  */
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
+import { admin } from '../src/admin.js';
 import {
-  approvedBrowserRequest, browserRequestOf, denyBrowserRequest, endedBrowserRequest,
-  insertBrowserRequest, openBrowserRequest, refuseBrowserRequest,
+  approvedBrowserRequest, browserRequestOf, browserRequestsFor, changeOf, denyBrowserRequest,
+  endedBrowserRequest, insertBrowserRequest, linkedBrowserRequest, openBrowserRequest,
+  refuseBrowserRequest, revokeBrowserRequest,
 } from '../src/browserrequests.js';
 import {
   browserEvents, requestBrowser, requestedText, startCommand,
@@ -29,7 +32,7 @@ import {
 import {
   canOf, expandFits, fits, leaseFits, opFits, scopeOf, sitesOf, ttlOf,
 } from '../src/agent/browserscope.js';
-import { staffLease } from '../src/agent/stub.js';
+import { mayEndBrowser, staffLease } from '../src/agent/stub.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
 
@@ -43,9 +46,13 @@ const at = (m) => new Date(T0.getTime() + m * MIN);
 
 function env() {
   const DB = d1({
-    teams: [{ slug: 'helix', name: 'Helix' }],
+    teams: [{ slug: 'helix', name: 'Helix' }, { slug: 'admin', name: 'Admin' }],
     people: [{
       id: 1, email: 'ada@staff.example', name: 'Ada', staff: 1, teams: ['helix'],
+    }, {
+      id: 2, email: 'bo@staff.example', name: 'Bo', staff: 1, teams: ['helix'],
+    }, {
+      id: 3, email: 'cy@staff.example', name: 'Cy', staff: 1, teams: ['admin'],
     }],
   });
   DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
@@ -53,9 +60,12 @@ function env() {
     'E1', 'C1', '1.1', 'acme', 'helix', 'channel', 'aem-acme', 'p/1.1/', '2026-10-21T10:00:00Z',
     '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z', 1, '2026-10-21T10:00:00Z')`).run(THREAD);
   const told = [];
+  // The leases the thread agents were told to end (ThreadAgent.stopBrowser).
+  const stopped = [];
   return {
     DB,
     told,
+    stopped,
     ROOMS: {
       idFromName: (n) => n,
       get: () => ({ fetch: async () => new Response(null, { status: 204 }) }),
@@ -67,6 +77,10 @@ function env() {
         sidebar: async (m) => {
           told.push(m);
           return { ok: true };
+        },
+        stopBrowser: async (id) => {
+          stopped.push(id);
+          return true;
         },
       }),
     },
@@ -397,5 +411,221 @@ describe('the agent asks, and hears once a terminal is linked', () => {
     assert.equal((await deny('r1')).status, 409);
     const enroll = await staffLease(e, me, { thread: THREAD, action: 'enroll', request: 'r1' }, () => true);
     assert.equal(enroll.status, 409);
+  });
+});
+
+// Made-up sites of a request for more than reading, and the grants native may make of it.
+const ADMIN_SITE = 'https://admin.example/orders/1';
+const origin = { kind: 'origin', url: SITE };
+const page = { kind: 'exact', url: ADMIN_SITE };
+const ALL = ['read', 'interact', 'eval', 'storage'];
+/** Request `id`, asking for both sites and every scope, its terminal Ada's. */
+async function wideRequest(e, id = 'r1', now = T0) {
+  await request(e, id, now, { sites: [SITE, ADMIN_SITE], can: ALL });
+  assert.ok(await linkedBrowserRequest(e, id, 1, now));
+}
+/** Native's grant of `sites` and `can` of request `id` at minute `minutes`, until `until`. */
+function grant(e, id, minutes, sites, can, until = 30, expand = undefined) {
+  return approvedBrowserRequest(e, id, {
+    expires: at(until).getTime(), sites, can, expand,
+  }, at(minutes));
+}
+const rows = (e) => e.DB.rows('SELECT * FROM browser_grants ORDER BY id');
+
+describe('the audit trail of a browser grant', () => {
+  it('writes one row for each change of the grant: who approved it, its scopes, its end, when', async () => {
+    const e = env();
+    await wideRequest(e);
+    // Approved with less than asked, then the same grant again (a write retried): one row.
+    assert.ok(await grant(e, 'r1', 1, [origin], ['read', 'interact']));
+    assert.ok(await grant(e, 'r1', 2, [origin], ['read', 'interact']));
+    // The operator adds eval in the console; grants the agent's expand of storage; takes
+    // interact away; extends it; swaps the origin for the exact page and drops eval.
+    assert.ok(await grant(e, 'r1', 3, [origin], ['read', 'interact', 'eval']));
+    assert.ok(await grant(e, 'r1', 4, [origin], ['read', 'interact', 'eval', 'storage'], 30, { sites: [], can: ['storage'] }));
+    assert.ok(await grant(e, 'r1', 5, [origin], ['read', 'eval', 'storage']));
+    assert.ok(await grant(e, 'r1', 6, [origin], ['read', 'eval', 'storage'], 45));
+    assert.ok(await grant(e, 'r1', 7, [page], ['read', 'storage'], 45));
+    assert.ok(await endedBrowserRequest(e, 'r1', 'E_EXPIRED', at(8)));
+    const all = rows(e);
+    assert.deepEqual(all.map((g) => g.change), ['approved', 'widened', 'expanded', 'narrowed', 'extended', 'changed', 'ended']);
+    for (const g of all) {
+      assert.deepEqual([g.request, g.thread, g.operator], ['r1', THREAD, 1]);
+    }
+    assert.deepEqual(all.map((g) => g.at), [1, 3, 4, 5, 6, 7, 8].map((m) => at(m).toISOString()));
+    assert.deepEqual(all.map((g) => JSON.parse(g.can)), [['read', 'interact'], ['read', 'interact', 'eval'],
+      ALL, ['read', 'eval', 'storage'], ['read', 'eval', 'storage'], ['read', 'storage'], ['read', 'storage']]);
+    assert.deepEqual(JSON.parse(all[5].sites), [page]);
+    assert.deepEqual(all.map((g) => g.expires_at), [30, 30, 30, 30, 45, 45, 8]
+      .map((m) => at(m).toISOString()));
+    assert.equal(all[6].reason, 'E_EXPIRED');
+    // The request keeps what it holds now, as before; its history shows every change, named.
+    const r = await browserRequestOf(e, 'r1', at(9));
+    assert.deepEqual([r.status, r.approved_at, r.granted.can], ['done', at(1).toISOString(), ['read', 'storage']]);
+    assert.deepEqual(r.history.map((g) => [g.change, g.operator.name]), all.map((g) => [g.change, 'Ada']));
+    assert.deepEqual(r.history[1].can, ['read', 'interact', 'eval']);
+    assert.deepEqual((await browserRequestsFor(e, [THREAD], at(9)))[0].history, r.history);
+    // Never changed, nor deleted.
+    assert.throws(() => e.DB.sqlite.exec("UPDATE browser_grants SET change = 'approved'"), /append-only/);
+    assert.throws(() => e.DB.sqlite.exec('DELETE FROM browser_grants'), /append-only/);
+  });
+
+  it('names each change against the grant it starts from', () => {
+    const was = {
+      approved_at: 'x', expires_at: '2026-10-21T10:30:00.000Z', granted: JSON.stringify({ sites: [origin], can: ['read', 'eval'] }),
+    };
+    const next = (sites, can, until = was.expires_at) => ({ sites, can, expires_at: until });
+    assert.equal(changeOf({ ...was, approved_at: null }, next([origin], ['read'])), 'approved');
+    assert.equal(changeOf(was, next([origin], ['read', 'eval'])), null);
+    assert.equal(changeOf(was, next([origin, page], ['read', 'eval'])), 'widened');
+    assert.equal(changeOf(was, next([origin, page], ['read', 'eval']), { sites: [`exact ${ADMIN_SITE}`], can: [] }), 'expanded');
+    // More than the agent asked for is the operator's own widening.
+    assert.equal(changeOf(was, next([origin], ['read', 'eval', 'interact', 'storage']), { sites: [], can: ['storage'] }), 'widened');
+    assert.equal(changeOf(was, next([origin], ['read'])), 'narrowed');
+    assert.equal(changeOf(was, next([page], ['read', 'eval'])), 'changed');
+    assert.equal(changeOf(was, next([origin], ['read', 'eval'], '2026-10-21T10:45:00.000Z')), 'extended');
+    assert.equal(changeOf(was, next([origin], ['read', 'eval'], '2026-10-21T10:15:00.000Z')), 'shortened');
+  });
+
+  it('leaves one outcome where an End races an approval or a scope record', async () => {
+    const e = env();
+    await wideRequest(e);
+    // Nothing runs yet: End now has nothing to end, and the approval that follows stands.
+    assert.equal(await revokeBrowserRequest(e, 'r1', 1, at(1)), false);
+    assert.ok(await grant(e, 'r1', 1, [origin], ['read']));
+    // A scope record read the request before End now landed: its write, and its row, lose.
+    const { batch } = e.DB;
+    e.DB.batch = async (statements) => {
+      e.DB.batch = batch;
+      assert.ok(await revokeBrowserRequest(e, 'r1', 2, at(2)));
+      return batch(statements);
+    };
+    assert.equal(await grant(e, 'r1', 2, [origin], ['read', 'interact']), false);
+    // Nor does a later one, or the job's own end, write anything: End now was the end.
+    assert.equal(await grant(e, 'r1', 3, [origin], ['read', 'eval']), false);
+    assert.equal(await endedBrowserRequest(e, 'r1', 'E_REVOKED', at(3)), false);
+    assert.equal(await revokeBrowserRequest(e, 'r1', 1, at(3)), false);
+    const r = await browserRequestOf(e, 'r1', at(4));
+    assert.deepEqual([r.status, r.outcome, r.ended_by.name, r.granted.can], ['done', 'E_REVOKED', 'Bo', ['read']]);
+    assert.deepEqual(r.history.map((g) => [g.change, g.reason, g.ended_by?.name || null]), [
+      ['approved', null, null], ['ended', 'E_REVOKED', 'Bo']]);
+    assert.deepEqual(r.history[1].can, ['read']);
+    assert.equal(r.history[1].expires_at, at(2).toISOString());
+    // The other order: the approval's write lands first, then End now ends it.
+    await wideRequest(e, 'r2', at(5));
+    assert.ok(await grant(e, 'r2', 6, [origin], ['read', 'eval']));
+    assert.ok(await revokeBrowserRequest(e, 'r2', 3, at(7)));
+    assert.deepEqual((await browserRequestOf(e, 'r2', at(8))).history.map((g) => g.change), ['approved', 'ended']);
+    // Past its end, End now is too late: done off the clock, no row.
+    await wideRequest(e, 'r3', at(40));
+    assert.ok(await grant(e, 'r3', 41, [origin], ['read'], 45));
+    assert.equal(await revokeBrowserRequest(e, 'r3', 1, at(46)), false);
+    assert.equal(rows(e).filter((g) => g.request === 'r3').length, 1);
+  });
+});
+
+describe('End now in the inbox', () => {
+  const ada = {
+    id: 1, name: 'Ada', staff: true, teams: [{ slug: 'helix' }],
+  };
+  const bo = {
+    id: 2, name: 'Bo', staff: true, teams: [{ slug: 'helix' }],
+  };
+  const cy = {
+    id: 3, name: 'Cy', staff: true, teams: [{ slug: 'admin' }],
+  };
+  const end = (e, me, id = 'r1', thread = THREAD) => quiet(() => staffLease(e, me, { thread, action: 'revoke', request: id }, () => true));
+
+  it('ends a running lease, its operator\'s or the admin team\'s to end, and the agent\'s lease of it', async () => {
+    const e = env();
+    await wideRequest(e, 'r1', new Date());
+    assert.equal((await end(e, ada)).status, 409); // nothing runs yet
+    assert.ok(await approvedBrowserRequest(e, 'r1', { expires: Date.now() + 600000, sites: [origin], can: ['read', 'interact'] }));
+    // Whoever else works the thread, or looks as someone: there is nothing for them to end.
+    assert.equal((await end(e, bo)).status, 404);
+    assert.equal((await end(e, { ...ada, readonly: true })).status, 403);
+    assert.equal((await end(e, ada, 'r1', 'slack:E1:C1:2.2')).status, 404);
+    assert.equal((await end(e, ada, 'other')).status, 404);
+    assert.deepEqual(e.stopped, []);
+    const res = await end(e, ada);
+    assert.equal(res.status, 200);
+    const { request: r } = await res.json();
+    assert.deepEqual([r.status, r.outcome, r.ended_by.name], ['done', 'E_REVOKED', 'Ada']);
+    assert.deepEqual(r.history.map((g) => [g.change, g.ended_by?.name || null]), [['approved', null], ['ended', 'Ada']]);
+    assert.deepEqual(e.stopped, ['r1']);
+    assert.equal(await openBrowserRequest(e, THREAD), null);
+    assert.equal((await end(e, ada)).status, 409);
+    // The admin team ends anyone's.
+    await wideRequest(e, 'r2', new Date());
+    assert.ok(await approvedBrowserRequest(e, 'r2', { expires: Date.now() + 600000, sites: [origin], can: ['read'] }));
+    assert.equal((await end(e, cy, 'r2')).status, 200);
+    assert.equal((await browserRequestOf(e, 'r2')).ended_by.name, 'Cy');
+    assert.deepEqual(e.stopped, ['r1', 'r2']);
+  });
+
+  it('stands where the thread agent cannot be told: the request is ended first', async () => {
+    const e = env();
+    e.AGENTS.get = () => ({
+      __unsafe_ensureInitialized: async () => {},
+      stopBrowser: async () => { throw new Error('the agent did not answer'); },
+    });
+    await wideRequest(e, 'r1', new Date());
+    assert.ok(await approvedBrowserRequest(e, 'r1', { expires: Date.now() + 600000, sites: [origin], can: ['read'] }));
+    const res = await end(e, ada);
+    assert.equal(res.status, 200);
+    assert.equal((await browserRequestOf(e, 'r1')).status, 'done');
+    // Not open any more, so ThreadLease refuses the job's next command (test/threadlease.test.js).
+    assert.equal(await openBrowserRequest(e, THREAD), null);
+  });
+
+  it('is offered to its operator and the admin team only, as themselves', () => {
+    const r = { status: 'reading', operator: { id: 1, name: 'Ada' } };
+    assert.equal(mayEndBrowser(ada, r), true);
+    assert.equal(mayEndBrowser(cy, r), true);
+    assert.equal(mayEndBrowser(bo, r), false);
+    assert.equal(mayEndBrowser({ ...ada, readonly: true }, r), false);
+    assert.equal(mayEndBrowser({ ...cy, staff: false }, r), false);
+    assert.equal(mayEndBrowser(null, r), false);
+  });
+});
+
+describe('the admin team\'s listing of browser grants', () => {
+  const cy = {
+    id: 3, name: 'Cy', staff: true, teams: [{ slug: 'admin' }],
+  };
+  const list = async (e, query, me = cy) => {
+    const url = new URL(`https://inbox.example/api/admin/browser-grants${query}`);
+    return admin(new Request(url), e, url, me);
+  };
+
+  it('lists who approved what for which thread, and filters by thread, person and time', async () => {
+    const e = env();
+    const other = 'slack:E1:C1:2.2';
+    await wideRequest(e, 'r1');
+    assert.ok(await grant(e, 'r1', 1, [origin], ['read', 'interact']));
+    assert.ok(await grant(e, 'r1', 2, [origin], ['read']));
+    // Another thread's, Bo's terminal: ended in the inbox by Ada.
+    await insertBrowserRequest(e, 'r2', other, {
+      sidebar: SIDEBAR, allow: SITE, scope_kind: 'origin', ttl_seconds: 600, reason: 'fixture',
+    }, at(3));
+    assert.ok(await linkedBrowserRequest(e, 'r2', 2, at(3)));
+    assert.ok(await grant(e, 'r2', 4, [origin], ['read']));
+    assert.ok(await revokeBrowserRequest(e, 'r2', 1, at(5)));
+    const grants = async (q) => (await (await list(e, q)).json()).grants;
+    const all = await grants('');
+    assert.deepEqual(all.map((g) => [g.request, g.change]), [['r2', 'ended'], ['r2', 'approved'], ['r1', 'narrowed'], ['r1', 'approved']]);
+    assert.deepEqual([all[0].operator.name, all[0].ended_by.name, all[0].thread], ['Bo', 'Ada', other]);
+    assert.deepEqual(all[3].can, ['read', 'interact']);
+    assert.deepEqual(all[3].sites, [origin]);
+    assert.equal(all[3].at, at(1).toISOString());
+    assert.deepEqual((await grants(`?thread=${encodeURIComponent(THREAD)}`)).map((g) => g.request), ['r1', 'r1']);
+    // A person: whose terminal granted it, or who ended it.
+    assert.deepEqual((await grants('?person=2')).map((g) => g.change), ['ended', 'approved']);
+    assert.deepEqual((await grants('?person=1')).map((g) => [g.request, g.change]), [['r2', 'ended'], ['r1', 'narrowed'], ['r1', 'approved']]);
+    assert.deepEqual((await grants(`?person=1&thread=${encodeURIComponent(THREAD)}&since=${at(2).toISOString()}`)).map((g) => g.change), ['narrowed']);
+    assert.equal((await list(e, '?person=Ada')).status, 400);
+    assert.equal((await list(e, '?since=yesterday')).status, 400);
+    // For the admin team only: not for a team's manager.
+    assert.equal((await list(e, '', { id: 2, name: 'Bo', teams: [{ slug: 'helix', role: 'manager' }] })).status, 403);
   });
 });

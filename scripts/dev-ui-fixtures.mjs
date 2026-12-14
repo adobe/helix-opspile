@@ -1307,11 +1307,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    * the message it answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was
    * decided; `approvers` the team whose managers decide one that is its server; `id` its id.
    * `browser`: the pages the agent asked to read in a person's browser (src/browserrequests.js),
-   * `[{ asked, ago, allow, sites?, can?, ttl, reason, status?, operator?, outcome?, granted? }]`:
-   * `asked` the index in `sidebar` of the message it answered, `ago` minutes ago, `allow` its
-   * site (`sites` its sites, the first `allow`), `can` its scopes beyond read, `ttl` seconds;
-   * `status` (and `operator`, a person key, and `outcome`) for one that ended, or `reading` for one
-   * whose lease runs, `granted` (`{ sites, can }`) what native granted of it.
+   * `[{ asked, ago, allow, sites?, can?, ttl, reason, status?, operator?, outcome?, granted?,
+   * history? }]`: `asked` the index in `sidebar` of the message it answered, `ago` minutes ago,
+   * `allow` its site (`sites` its sites, the first `allow`), `can` its scopes beyond read, `ttl`
+   * seconds; `status` (and `operator`, a person key, and `outcome`) for one that ended, or
+   * `reading` for one whose lease runs, `granted` (`{ sites, can }`) what native granted of it;
+   * `history` its grant's audit rows (`browser_grants`), `[change, minutesAgo, { sites?, can?,
+   * until?, reason?, by? }]`: what it held after (`can` beyond read), until how many minutes from
+   * now, and an end's reason and who ended it in the inbox (a person key).
    * `imported`: the thread came in through the history import (src/history.js).
    */
   function seed({
@@ -1493,9 +1496,16 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         const sites = r.sites || [r.allow];
         const kind = (url) => (new URL(url).origin === url ? 'origin' : 'exact');
         const approved = ['done', 'reading'].includes(r.status);
+        // Twelve hex digits, as src/agent/browserrequest.js makes them.
+        const id = (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16)
+          .slice(-12);
+        const person = (k) => {
+          const p = k && byKey.get(k);
+          return p ? { id: p.id, name: p.name } : null;
+        };
+        const last = (r.history || []).at(-1);
         return {
-          // Twelve hex digits, as src/agent/browserrequest.js makes them.
-          id: (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
+          id,
           thread: key,
           sidebar: said[r.asked].id,
           allow: sites[0],
@@ -1520,6 +1530,21 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           ended_at: ended ? iso(at + 4 * MIN) : null,
           outcome: r.outcome || null,
           by: r.status === 'denied' && op && r.outcome === 'inbox' ? { id: op.id, name: op.name } : null,
+          ended_by: last?.[0] === 'ended' ? person(last[2]?.by) : null,
+          // As src/browserrequests.js: each change of its grant, oldest first.
+          history: (r.history || []).map(([change, ago, h = {}], j) => ({
+            id: j + 1,
+            request: id,
+            thread: key,
+            change,
+            operator: op ? { id: op.id, name: op.name } : null,
+            sites: (h.sites || r.granted?.sites || sites).map((url) => ({ kind: kind(url), url })),
+            can: ['read', ...(h.can || r.granted?.can || r.can || [])],
+            expires_at: iso(now + (h.until ?? 0) * MIN),
+            reason: h.reason || null,
+            ended_by: person(h.by),
+            at: iso(now - ago * MIN),
+          })),
         };
       }));
     }
@@ -2015,6 +2040,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         status: 'done',
         operator: 'priya',
         outcome: 'E_REVOKED',
+        history: [['approved', 81, { until: -76 }], ['ended', 80, { reason: 'E_REVOKED', until: -80 }]],
         reason: 'To compare order 4710, which shows as paid, with order 4711.',
       },
       {
@@ -2058,7 +2084,40 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         status: 'reading',
         operator: 'priya',
         granted: { sites: ['https://account.globex.example/address'], can: ['interact'] },
+        history: [['approved', 8, { until: 22 }]],
         reason: 'To fill in and save the address form as a signed-in customer, and read the error the page logs.',
+      },
+    ],
+  });
+  // A lease in Dana's own browser, whose grant her terminal changed since: approved with interact
+  // and storage, eval added, storage taken away. The card says each change with its time, and
+  // End now ends it from the inbox (its operator's, or the admin team's).
+  seed({
+    ch: CHANNELS.initech,
+    messages: [
+      ['jonas', 40, 'The coupon field in our checkout rejects every code since this morning.', { subject: 'Checkout rejects every coupon' }],
+      ['dana', 35, 'Looking into it.'],
+    ],
+    sidebar: [
+      ['dana', 20, 'Can you try a coupon in the checkout, signed in as a customer?'],
+      ['agent', 19, 'Only signed in: I asked to use your browser to enter a code and read what the page logs.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 19,
+        sites: ['https://shop.initech.example/checkout'],
+        can: ['interact', 'eval', 'storage'],
+        ttl: 1800,
+        status: 'reading',
+        operator: 'dana',
+        granted: { sites: ['https://shop.initech.example/checkout'], can: ['interact', 'eval'] },
+        history: [
+          ['approved', 16, { can: ['interact', 'storage'], until: 14 }],
+          ['widened', 12, { can: ['interact', 'eval', 'storage'], until: 14 }],
+          ['narrowed', 7, { can: ['interact', 'eval'], until: 14 }],
+        ],
+        reason: 'To enter a coupon code in the checkout as a signed-in customer, and read the error the page logs.',
       },
     ],
   });

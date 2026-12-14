@@ -5789,7 +5789,9 @@ async function decideToolRequest(key, id, act) {
 // less, and the card follows it: what was granted, and the time left, which the terminal may
 // extend. While the viewer's terminal connects or is linked, the card asks how it stands every
 // two seconds (`browserWatch`). Command, fingerprints and session are the operator's alone,
-// never stored.
+// never stored. The card says each change of the grant in short form (`browserHistory`, its
+// audit rows), and End now ends a running lease for its operator and the admin team
+// (`may_end`: POST /api/agent/lease `revoke`).
 const BROWSER_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 5.5h13"/></svg>';
 const SLICC_LINK = '<a href="https://get.sliccy.ai" target="_blank" rel="noopener noreferrer">slicc</a>';
 // By thread: the viewer's enrollment (`view`, as the Worker answers it), for which request, an
@@ -5840,7 +5842,51 @@ function browserScope(sites, can, rest, asked) {
   return `<div class="bq-scope">${list}<ul class="bq-can">${rows}</ul></div>`;
 }
 
-/** A request that ended, as one line. */
+/** The sites and scopes of an audit row `g` of a grant, as `kind url` and scope words. */
+const grantItems = (g) => [...(g?.sites || []).map((x) => `${x.kind} ${x.url}`), ...browserCan(g?.can)];
+/** The items of `a` not in `b`, as the card says them: a site's URL, a scope's word. */
+const grantMore = (a, b) => grantItems(a).filter((x) => !grantItems(b).includes(x)).map((x) => x.replace(/^\S+ /, ''));
+
+/**
+ * How browser request `r`'s lease ended, in an audit row `g` of its grant: who ended it in the
+ * inbox, the agent itself, its time, a change past the request, or the terminal.
+ */
+function grantEnd(g, name) {
+  if (g.reason === 'E_REVOKED' && g.ended_by) return `ended by ${name(g.ended_by)}`;
+  return {
+    E_STOPPED: 'stopped by the agent', E_EXPIRED: 'expired', E_WIDENED: 'ended: widened past the request',
+  }[g.reason] || 'ended';
+}
+
+/**
+ * Request `r`'s grant in short form, each change of it with its time, from its audit rows
+ * (`history`): `Ada granted read, interact · 10:02; added eval · 10:15; ended · 10:31`. Empty
+ * before anyone granted it.
+ */
+function browserHistory(r) {
+  const name = (p, first) => (p?.id === viewerId() ? (first ? 'You' : 'you') : (p?.name || (first ? 'A colleague' : 'a colleague')));
+  let was = null;
+  const parts = (Array.isArray(r.history) ? r.history : []).map((g) => {
+    const more = grantMore(g, was);
+    const less = grantMore(was, g);
+    const now = browserCan(g.can).join(', ');
+    const text = {
+      approved: () => `${name(g.operator, true)} granted ${now}`,
+      widened: () => (more.length ? `added ${more.join(', ')}` : `changed to ${now}`),
+      expanded: () => (more.length ? `added ${more.join(', ')}, as the agent asked` : `changed to ${now}`),
+      narrowed: () => (less.length ? `took ${less.join(', ')} away` : `changed to ${now}`),
+      changed: () => `changed to ${now}`,
+      extended: () => `extended to ${clockTime(g.expires_at)}`,
+      shortened: () => `shortened to ${clockTime(g.expires_at)}`,
+      ended: () => grantEnd(g, name),
+    }[g.change]?.() || g.change;
+    if (g.change !== 'ended') was = g;
+    return `${esc(text)} · ${esc(clockTime(g.at))}`;
+  });
+  return parts.join('; ');
+}
+
+/** A request that ended, as one line, with its grant's history where it had one. */
 function browserLine(r) {
   const by = (p) => (p?.id === viewerId() ? 'you' : (p?.name || 'a colleague'));
   const more = browserSites(r).length - 1;
@@ -5852,7 +5898,8 @@ function browserLine(r) {
     expired: r.connected_at ? 'expired: no lease was started' : 'expired: nobody connected',
     withdrawn: 'withdrawn: browser sessions are off here now',
   }[r.status] || r.status;
-  return `<div class="bq-line" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${more > 0 ? `+${more} · ` : ''}${esc(text)}</span></div>`;
+  const history = browserHistory(r);
+  return `<div class="bq-line${history ? ' has-history' : ''}" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${more > 0 ? `+${more} · ` : ''}${esc(text)}</span>${history ? `<span class="bq-history">${history}</span>` : ''}</div>`;
 }
 
 /** A step of connecting: `done`, `now` or `later`. */
@@ -5883,14 +5930,21 @@ function browserCard(key, r) {
     let granted = r.granted ? { sites: r.granted.sites.map((x) => x.url), can: browserCan(r.granted.can) } : asked;
     if (active) granted = { sites: viewSites(active), can: browserCan(active.can) };
     const only = granted.can.length === 1;
-    const note = mine ? `${only ? 'Navigation and visible text only. No clicks or forms.' : 'Only what is granted here.'} Your terminal can change it, or end it.` : `In ${esc(whose(r.operator))} browser. Only they can end it.`;
+    let note = `In ${esc(whose(r.operator))} browser. Only they, or the admin team, can end it.`;
+    if (mine) note = `${only ? 'Navigation and visible text only. No clicks or forms.' : 'Only what is granted here.'} Your terminal can change it, or end it.`;
+    else if (r.may_end) note = `In ${esc(whose(r.operator))} browser. You can end it, as the admin team.`;
     const when = r.approved_at ? `approved ${clockTime(r.approved_at)} · until ${clockTime(until)}` : `until ${clockTime(until)}`;
     const title = `<b>${AGENT_NAME}</b> is ${only ? 'reading in' : 'using'} ${mine ? 'your' : 'a'} browser`;
     const label = only ? 'Reading' : 'In use';
     const chip = browserChip('positive', `${label} · ${mmss(until - Date.now())} left`, until, label);
-    const end = mine && view?.session ? btn('end', 'End now', 'end') : '';
+    // End now: its operator's or the admin team's, recorded with who ended it (`revoke`); the
+    // operator's own enrollment ends it too, while the inbox has not recorded it running yet.
+    let end = '';
+    if (r.may_end) end = btn('revoke', 'End now', 'end');
+    else if (mine && view?.session) end = btn('end', 'End now', 'end');
+    const history = browserHistory(r);
     setTimeout(browserTick, 0);
-    return shell('reading', title, chip, browserScope(granted.sites, granted.can, when, asked), note, end);
+    return shell('reading', title, chip, `${browserScope(granted.sites, granted.can, when, asked)}${history ? `<p class="bq-history">${history}</p>` : ''}`, note, end);
   }
   if (r.operator && !mine) {
     const name = r.operator.name || 'A colleague';
@@ -5989,6 +6043,13 @@ async function browserAct(key, id, action, { quiet = false } = {}) {
       state.agents.set(key, entry);
       loadAgent(key);
     }
+  } else if (action === 'revoke' && (res?.ok || res?.status === 409)) {
+    // Ended (or ended already): the request as it is now. Its lease, and the viewer's own
+    // enrollment where it was theirs, ended with it.
+    const r = res.data?.request;
+    if (data && r) data.browser_requests = (data.browser_requests || []).map((x) => (x.id === r.id ? r : x));
+    browserLive.set(key, { request: id });
+    if (!res.ok) toast(`${res.data?.error || 'This browser session is not running any more.'}`);
   } else if (res?.ok && action === 'end') {
     browserLive.set(key, { request: id });
     // Its lease ends with the enrollment: done at once, as the Worker records it.
@@ -6001,7 +6062,7 @@ async function browserAct(key, id, action, { quiet = false } = {}) {
       Object.assign(next, { view: null, gone: Boolean(live.view) });
     }
     browserLive.set(key, next);
-  } else if (res?.status === 404 && action !== 'deny') {
+  } else if (res?.status === 404 && action !== 'deny' && action !== 'revoke') {
     browserLive.set(key, { ...next, view: null, gone: Boolean(live.view) });
   } else if (res?.status === 503 || res?.data?.busy) {
     // Transient: the next check tries again.

@@ -11,7 +11,7 @@
  */
 
 import {
-  CONTROL, expandFits, grantedCan, leaseFits, opFits, OPS,
+  canOf, CONTROL, expandFits, grantedCan, leaseFits, opFits, OPS, sitesOf,
 } from './browserscope.js';
 import { leaseAddress } from './leaseaddress.js';
 import { screened } from './leasefacade.js';
@@ -39,8 +39,11 @@ const denied = { status: 403, error: 'This thread is not eligible for a browser 
  * native may grant less, a scope record (the operator's console) that widens the lease past it
  * ends the lease, an op runs only with a scope both have (`opFits`), and an expansion asks only
  * within it (`expandFits`). `events` hears what the request's record follows: the listener
- * `linked`, a job `refused`, `approved` (and each change of its grant since), `ended`. A result
- * is returned only while its request is still open.
+ * `linked`, a job `refused`, `approved` (and each change of its grant since), `ended`. A command
+ * runs, and a result is returned, only while its request is still open: End now in the inbox
+ * ends the request first, then its job here (`stop`). A command runs only of a scope whose grant
+ * is on the record (`approved` wrote it, and its audit row), so the agent never uses a grant the
+ * audit trail does not have.
  */
 export class ThreadLease {
   constructor({
@@ -143,7 +146,12 @@ export class ThreadLease {
     s.timer = setTimeout(async () => {
       if (await this.check(s) && this.current === s) {
         this.sync(s);
-        this.arm();
+        // A job whose request ended without this object being told (End now, a denial) ends.
+        if (await this.closed(s)) {
+          this.retire(s);
+        } else if (this.current === s) {
+          this.arm();
+        }
       }
     }, Math.max(0, Math.min(RECHECK_MS, until - this.clock())));
   }
@@ -192,8 +200,20 @@ export class ThreadLease {
       this.sync(s);
     } else if (job.phase === 'ended' && a.held) {
       const id = a.held;
-      const ended = a.widened ? { ...job, reason: 'E_WIDENED' } : job;
-      Object.assign(a, { held: undefined, request: undefined, widened: false });
+      // The host's own reasons: a scope record widened it past its request, or the agent
+      // stopped it itself (native says E_REVOKED for that too).
+      let { reason } = job;
+      if (a.widened) {
+        reason = 'E_WIDENED';
+      } else if (a.stopped === id && reason === 'E_REVOKED') {
+        reason = 'E_STOPPED';
+      }
+      const ended = reason === job.reason ? job : { ...job, reason };
+      // Nothing of this job is the next one's: its request, grant on the record, asks.
+      for (const k of ['held', 'request', 'stopped', 'recorded', 'expanding']) {
+        a[k] = undefined;
+      }
+      a.widened = false;
       // After the grant's write in flight, so that the two land in order.
       if (a.writing) {
         a.writing.then(() => this.tell('ended', id, ended));
@@ -204,10 +224,11 @@ export class ThreadLease {
   }
 
   /**
-   * Write what the job of `s` holds (sites, scopes and deadline) to its request
-   * (`events.approved`), so the card and the request's end follow native: one write at a time,
-   * of the latest. A scope record that arrives meanwhile is written after it; a failed write is
-   * written again at the next recheck (`arm`).
+   * Write what the job of `s` holds (sites, scopes and deadline) to its request, with its audit
+   * row (`events.approved`, with what the agent asked for with `expand`), so the card and the
+   * request's end follow native: one write at a time, of the latest. A scope record that
+   * arrives meanwhile is written after it; a failed write is written again at the next recheck
+   * (`arm`). Once one is written, its scopes are `recorded`: what a command may use.
    */
   sync(s) {
     const a = this.ask(s);
@@ -219,13 +240,62 @@ export class ThreadLease {
     if (grant === a.wrote) {
       return;
     }
-    a.writing = this.tell('approved', a.held, job).then((ok) => {
+    const { held, expanding } = a;
+    const asked = expanding && { sites: [...expanding.sites], can: [...expanding.can] };
+    a.writing = this.tell('approved', held, job, asked).then((ok) => {
       a.writing = undefined;
       if (ok) {
         a.wrote = grant;
+        if (a.held === held) {
+          a.recorded = grantedCan(job);
+        }
         this.sync(s);
       }
     });
+  }
+
+  /**
+   * What the agent asked for on the job of `s` with `slicc lease expand` (`args`, within its
+   * request), so that the change that grants it is recorded as such (`expanded`).
+   */
+  // eslint-disable-next-line class-methods-use-this
+  expanding(a, args) {
+    const sites = args.allow === undefined ? [] : sitesOf(args.allow).sites || [];
+    const can = (canOf(args.can).can || []).filter((c) => c !== 'read');
+    // eslint-disable-next-line no-param-reassign
+    a.expanding ??= { sites: new Set(), can: new Set() };
+    sites.forEach((x) => a.expanding.sites.add(`${x.kind} ${x.url}`));
+    can.forEach((c) => a.expanding.can.add(c));
+  }
+
+  /**
+   * End now in the inbox, recorded already (src/browserrequests.js `revokeBrowserRequest`): the
+   * job of request `id`, where this enrollment holds it, ends as a revoke in the terminal does.
+   * The enrollment is retired, which closes the requester and so its job (E_REVOKED, whose
+   * record is the End's). Whether it held it.
+   */
+  stop(id) {
+    const s = this.current;
+    if (!s || !id || this.ask(s).held !== id) {
+      return false;
+    }
+    this.retire(s);
+    return true;
+  }
+
+  /**
+   * Whether the job of `s` holds a request that is no longer open, as D1 answered (ended in the
+   * inbox while this object was not told, or denied): never when D1 did not answer.
+   */
+  async closed(s) {
+    const { held } = this.ask(s);
+    if (!held) {
+      return false;
+    }
+    const open = await Promise.resolve().then(() => this.request())
+      .then((r) => r ?? null, () => undefined);
+    return open !== undefined && open?.id !== held && this.current === s
+      && this.ask(s).held === held;
   }
 
   /** The request state of enrollment `s`. */
@@ -241,10 +311,13 @@ export class ThreadLease {
    * which only the operator extends (a result whose deadline changed meanwhile is withheld),
    * never a timestamp touched by a read.
    *
-   * An op runs only with a scope both the job's request asked for and the lease holds now
-   * (`opFits`; an unknown grant is read alone), as the broker checks too; its result returns
+   * An op runs only with a scope the job's request asked for, the lease holds now (`opFits`;
+   * an unknown grant is read alone), as the broker checks too, and the record of its grant has
+   * (`recorded`: a widening is used once its audit row is written, a narrowing at once); and only
+   * while the job's request is still open, not ended in the inbox (End now). Its result returns
    * only while the lease still holds it. An expansion (`expand`, its asks screened by `open`)
-   * needs the job's request open, as a result does.
+   * needs the job's request open, as a result does. Stopping, pairing and the status are no
+   * command: the agent's own stop is told apart from a revoke (E_STOPPED).
    */
   async operation(s, stamp, { op, stage, signal }) {
     const job = s.requester?.job();
@@ -257,12 +330,21 @@ export class ThreadLease {
       || !await this.check(s) || signal.aborted || !this.live(s)) {
       return false;
     }
-    if (stage === 'request' && !asking && op !== 'expand') {
-      return CONTROL.has(op) || opFits(op, a.request, s.requester.job());
+    if (stage === 'request' && !asking && CONTROL.has(op)) {
+      if (op === 'stop' && held) {
+        a.stopped = held;
+      }
+      return true;
     }
-    // A lease starts only for a request nobody approved a lease for yet, and a result returns
-    // only while the job's request is still open: not denied in the card meanwhile.
-    const open = await this.request().catch(() => null);
+    // A lease starts only for a request nobody approved a lease for yet, and a command or a
+    // result only while the job's request is still open: not denied, nor ended in the inbox.
+    // A read that fails refuses it too; the log tells that apart from an ended request.
+    const open = await this.request().catch((e) => {
+      console.log(JSON.stringify({
+        route: 'agent', lease: 'request', op, stage, error: e?.message,
+      }));
+      return null;
+    });
     if (signal.aborted || !this.live(s)) {
       return false;
     }
@@ -273,11 +355,45 @@ export class ThreadLease {
       a.asked = open;
       return true;
     }
+    if (stage === 'request' && op !== 'expand') {
+      return this.command(s, op, { jkt: job?.jkt, held, open }, signal);
+    }
     const now = s.requester.job();
     return !!job?.jkt && job.phase === 'active' && now?.phase === 'active'
-      && now.jkt === job.jkt && now.expires === job.expires && this.clock() < now.expires
-      && !!held && a.held === held && open?.id === held
+      && now.jkt === job.jkt && !!held && a.held === held && open?.id === held
+      && now.expires === job.expires && this.clock() < now.expires
       && (op === 'expand' || opFits(op, a.request, now));
+  }
+
+  /**
+   * Whether the request stage admits command `op` of the job of `s` (`jkt`, holding request
+   * `held`; `open` the thread's open request as read): of the job's request, still open, and of
+   * a scope it asked for and the lease holds now. Not yet approved, it goes on for the requester
+   * to refuse (E_PENDING): it runs nothing for a job not active, and the approval comes over the
+   * wire, another event than this check's, so not in between. Approved, its scope must be on the
+   * record too (`recorded`): one the record lacks waits for the write in flight (`sync`), so a
+   * command right after an approval or a widening runs once its audit row is written.
+   */
+  async command(s, op, { jkt, held, open }, signal) {
+    const a = this.ask(s);
+    const ours = (now) => !!jkt && now?.jkt === jkt && !!held && a.held === held
+      && open?.id === held && opFits(op, a.request, now);
+    let now = s.requester.job();
+    if (now?.phase === 'pending') {
+      return ours(now);
+    }
+    const recorded = () => opFits(op, a.request, { can: a.recorded || [] });
+    if (now?.phase !== 'active' || !ours(now)) {
+      return false;
+    }
+    if (!recorded() && a.writing) {
+      await a.writing;
+      if (signal.aborted || !this.live(s)) {
+        return false;
+      }
+      now = s.requester.job();
+    }
+    return now?.phase === 'active' && ours(now) && recorded();
   }
 
   async enroll(operator, version) {
@@ -396,6 +512,8 @@ export class ThreadLease {
 
   /** Only the requester's scoped link facade reaches the kernel. An expansion beyond the job's
    * request never reaches it (`screened`): the requester's check sees the op, not what it asks.
+   * What one within it asks for is kept (`expanding`), for the audit row of the change that
+   * grants it.
    */
   open(stamp) {
     const s = this.current;
@@ -403,8 +521,17 @@ export class ThreadLease {
       throw new Error('EACCES');
     }
     const why = 'more than the browser request asked for; ask with a new request_browser';
-    return screened(s.requester.facades.link.hook(stamp), (o) => o.op !== 'expand'
-      || expandFits(this.ask(s).request, o.args), why);
+    return screened(s.requester.facades.link.hook(stamp), (o) => {
+      const a = this.ask(s);
+      if (o.op !== 'expand') {
+        return true;
+      }
+      if (!expandFits(a.request, o.args)) {
+        return false;
+      }
+      this.expanding(a, o.args);
+      return true;
+    }, why);
   }
 
   /** Both paths go through the same live object and policy gate. Only fetchBroker knows the
