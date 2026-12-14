@@ -428,11 +428,16 @@ async function globalsView(env, me, owner, only) {
 
 /**
  * The team a channel is filed under (its latest thread's), its customer and its kind; null if
- * unknown.
+ * unknown. Its kind is its latest thread's, but a conversation channel's where it has a
+ * conversation in that team: an alert bot's latest thread (src/alertbots.js) leaves a channel
+ * with conversations one, as GET /api/kb/channels lists it.
  */
 export async function channelOwner(env, channel) {
-  return env.DB.prepare(`SELECT team, org, kind FROM threads WHERE channel_id = ?
-    ORDER BY COALESCE(last_at, any_at) DESC LIMIT 1`).bind(channel).first();
+  return env.DB.prepare(`SELECT t.team, t.org, CASE WHEN t.kind = 'alert' AND EXISTS (
+      SELECT 1 FROM threads x WHERE x.channel_id = t.channel_id AND x.source = t.source
+        AND x.team IS t.team AND x.kind = 'channel') THEN 'channel' ELSE t.kind END AS kind
+    FROM threads t WHERE t.channel_id = ?
+    ORDER BY COALESCE(t.last_at, t.any_at) DESC LIMIT 1`).bind(channel).first();
 }
 
 /**
