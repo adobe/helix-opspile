@@ -858,10 +858,37 @@ describe('topic map: a Rebuild that proposes topics', () => {
     const built = await buildTopicMap(env, { by: 'Ada' });
     env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ?, map = ? WHERE id = ?')
       .run(new Date().toISOString(), built.id, next);
+    // Its turn was taken (claimReconcile) and the batch never landed: the turn is given back.
+    assert.equal(await claimReconcile(env, built.id), true);
     const stopped = await runRebuild(env, next);
     assert.equal(stopped.error, `the job stopped before map ${built.id} was reconciled`);
     assert.equal(count(env), 1);
     assert.ok(row(env, next).done_at);
+    assert.equal(of(env, built.id).reconciled_at, null);
+    assert.equal((await rebuildState(env)).reconciles, true);
+  });
+
+  it('keeps a turn whose reconcile landed, and gives back one of a Rebuild let go', async () => {
+    const env = await queued();
+    const id = await askRebuild(env, 'Ada');
+    const built = await buildTopicMap(env, { by: 'Ada' });
+    env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ?, map = ? WHERE id = ?')
+      .run(new Date().toISOString(), built.id, id);
+    assert.equal(await claimReconcile(env, built.id), true);
+    // Let go after ASK_MS, with no reconcile: the cron gives the turn back as it ends it.
+    const later = new Date(Date.now() + ASK_MS + 1000);
+    assert.deepEqual(await endStaleRebuilds(env, later), { ended: 1 });
+    assert.equal(of(env, built.id).reconciled_at, null);
+    // One whose batch landed keeps it.
+    env.DB.sqlite.exec('DELETE FROM topic_rebuilds');
+    const next = await askRebuild(env, 'Ada');
+    env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ?, map = ? WHERE id = ?')
+      .run(new Date().toISOString(), built.id, next);
+    assert.equal(await claimReconcile(env, built.id), true);
+    env.DB.sqlite.prepare('INSERT INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(built.id, new Date().toISOString(), '{"clusters":1}');
+    await endStaleRebuilds(env, later);
+    assert.ok(of(env, built.id).reconciled_at);
   });
 
   it('says the split did not run when its job could not be queued or failed', async () => {

@@ -158,6 +158,15 @@ export async function reconcileThenSplit(env, built, rebuild = null) {
   }
 }
 
+/**
+ * Map `map`'s turn given back when no reconcile of it landed (`topic_reconciles`): a turn whose
+ * batch never came. Only once the invocation that took it is over (a job delivered again, a
+ * Rebuild let go after ASK_MS): one under way may still land it.
+ */
+const giveBack = (env, map) => env.DB.prepare(`UPDATE topic_maps SET reconciled_at = NULL
+    WHERE id = ?1 AND reconciled_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM topic_reconciles WHERE map = ?1)`).bind(map).run();
+
 /** What a split that did not run says, in the Rebuild's row. */
 const unsplit = (error) => `the split did not run: ${error}`;
 
@@ -184,10 +193,10 @@ export async function runSplit(env, map, rebuild = null) {
  * per Rebuild: the build is taken first (`started_at`, in one statement) and its map recorded
  * after it, so a job delivered again (its invocation died: CPU, the isolate) builds no second
  * map. It goes on from where the first stopped: a map reconciled and not split is split in this
- * invocation; else it ends the Rebuild with what stopped it, and a turn the map holds is kept, as
- * a reconcile may have landed (no double count). A Rebuild ended or let go (ASK_MS) is not built
- * again. Logged with how long the build and the reconcile took. `{ rebuild, map?, reconciled?,
- * skipped?, error? }`.
+ * invocation; else it ends the Rebuild with what stopped it, giving back a turn the map took
+ * whose reconcile never landed (a landed batch keeps it: no double count). A Rebuild ended or
+ * let go (ASK_MS) is not built again. Logged with how long the build and the reconcile took.
+ * `{ rebuild, map?, reconciled?, skipped?, error? }`.
  */
 export async function runRebuild(env, id, now = new Date()) {
   const ask = await env.DB.prepare(`SELECT asked_by, asked_at, started_at, map, done_at
@@ -212,6 +221,11 @@ export async function runRebuild(env, id, now = new Date()) {
       const { split } = parse(was.report);
       await end(env, id, split.error ? unsplit(split.error) : null);
       return { rebuild: id, map: ask.map, skipped: 'split' };
+    }
+    // A turn taken whose batch never landed is no reconcile: given back, so that it holds off
+    // neither the next Rebuild nor the cron's week (a batch that landed keeps it).
+    if (was?.reconciled_at) {
+      await giveBack(env, ask.map);
     }
     return stop(`the job stopped before map ${ask.map} was reconciled`, { map: ask.map });
   }
@@ -253,11 +267,19 @@ export async function runRebuild(env, id, now = new Date()) {
 
 /**
  * Cron: the Rebuilds open longer than ASK_MS (their job died and was not delivered again, or
- * never ran) ended as such, so that the page says so and another may be asked.
+ * never ran) ended as such, so that the page says so and another may be asked; a turn their map
+ * took whose reconcile never landed given back (giveBack: by then no invocation of it runs), in
+ * the same batch, before.
  */
 export async function endStaleRebuilds(env, now = new Date()) {
-  const res = await env.DB.prepare(`UPDATE topic_rebuilds SET done_at = ?1,
+  const before = new Date(now.getTime() - ASK_MS).toISOString();
+  const [, res] = await env.DB.batch([
+    env.DB.prepare(`UPDATE topic_maps SET reconciled_at = NULL WHERE reconciled_at IS NOT NULL
+      AND id IN (SELECT map FROM topic_rebuilds WHERE done_at IS NULL AND asked_at <= ?1)
+      AND NOT EXISTS (SELECT 1 FROM topic_reconciles r WHERE r.map = topic_maps.id)`).bind(before),
+    env.DB.prepare(`UPDATE topic_rebuilds SET done_at = ?1,
       error = 'the job did not finish' WHERE done_at IS NULL AND asked_at <= ?2`)
-    .bind(now.toISOString(), new Date(now.getTime() - ASK_MS).toISOString()).run();
+      .bind(now.toISOString(), before),
+  ]);
   return { ended: res?.meta?.changes || 0 };
 }
