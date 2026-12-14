@@ -99,7 +99,7 @@ import { resetTeamVendors } from './vendors.js';
 import { CONFIRMED, TOPIC_ROWS } from './areas.js';
 import {
   getIntegrationChannel, getIntegrationRequest, integrationOpenCount, listIntegrationChannels,
-  listIntegrationRequests, mailCompany,
+  listIntegrationRequests, mailCompany, nameSuffixes, nthCustomer, nthName,
 } from './integrationrequests.js';
 import {
   deletePartnerDomain, forgetPartnerDomains, listPartnerDomains, savePartnerDomain,
@@ -1351,12 +1351,6 @@ async function orgTaken(env, slug) {
 }
 
 /**
- * Names a new organization's channel is tried by when the first is another's on the host: its
- * name, then `-2` to `-99`. Two digits fit `nth`'s cut of the name to 77 and the customer to 60.
- */
-const AUTO_NAMES = 99;
-
-/**
  * Approves access request `id` by itself, as the admin team would, when its host auto-approves
  * every organization (`integration_hosts.auto_approve`, portal migration 0012): the portal told
  * the inbox of it (src/portalentry.js `accessRequested`). Only a new organization's request is
@@ -1395,18 +1389,19 @@ export async function autoApproveIntegration(env, id) {
   const me = {
     id: r.hostAuto.by, email: r.hostAuto.by, name: 'auto-approved', teams: [{ slug: ADMIN_TEAM, role: 'member' }],
   };
-  const base = (m && m.name) || r.suggest.name;
-  const nth = (s, i, n) => (i === 1 ? s : `${s.slice(0, n)}-${i}`);
+  // The names tried when the first is another's on the host: with the organization's own words,
+  // then numbered (`nameSuffixes`); a new customer's slug likewise.
+  const suffixes = nameSuffixes(r.suggest.words);
   // A reservation resumed without its customer filed: the customer that goes with its name, if
   // still nobody's; else the admin team decides.
-  const names = Array.from({ length: AUTO_NAMES }, (_, k) => k + 1);
-  const resumed = m && !known ? names.find((i) => nth(r.suggest.name, i, 77) === m.name) : null;
-  if (m && !known && !resumed) {
+  const resumed = m && !known
+    ? suffixes.find((s) => nthName(r.suggest.base, s) === m.name) : undefined;
+  if (m && !known && resumed === undefined) {
     return null;
   }
   let res = null;
-  for (const i of resumed ? [resumed] : names) {
-    const customer = known || nth(r.suggest.fresh, i, 60);
+  for (const s of resumed === undefined ? suffixes : [resumed]) {
+    const customer = known || nthCustomer(r.suggest.fresh, s);
     // eslint-disable-next-line no-await-in-loop
     if (!known && await orgTaken(env, customer)) {
       // eslint-disable-next-line no-continue
@@ -1417,7 +1412,7 @@ export async function autoApproveIntegration(env, id) {
       id: r.id,
       team: toTeam,
       org: customer,
-      name: resumed ? base : nth(base, i, 77),
+      name: m ? m.name : nthName(r.suggest.base, s),
       person: r.suggest.person,
     }, { auto: true });
     // eslint-disable-next-line no-await-in-loop

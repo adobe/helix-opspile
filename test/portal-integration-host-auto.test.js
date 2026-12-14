@@ -86,7 +86,7 @@ describe('auto-approval of every organization of a host', () => {
     assert.deepEqual(w.db.rows('SELECT status FROM integration_requests').map((r) => r.status), ['pending', 'pending']);
   });
 
-  it('gives a second organization of the same name a customer and a channel of its own', async () => {
+  it('gives a second organization of the same name a customer and a channel of its own, by its own words', async () => {
     const w = world();
     assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
     await quiet(() => w.list());
@@ -94,16 +94,16 @@ describe('auto-approval of every organization of a host', () => {
     const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG, email: 'bo@mill.test' } });
     assert.deepEqual((await quiet(() => w.list({ bearer: bo }))).body, pending);
     const [first, second] = channels(w);
-    assert.deepEqual([first.name, second.name, second.tenant, second.enabled], ['agents-mill', 'agents-mill-2', OTHER_ORG, 1]);
+    assert.deepEqual([first.name, second.name, second.tenant, second.enabled], ['agents-mill', 'agents-mill-other', OTHER_ORG, 1]);
     assert.deepEqual(routes(w, first.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
-    assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill-2' }, { target: 'team', value: 'agents' }]);
+    assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill-other' }, { target: 'team', value: 'agents' }]);
     assert.equal((await w.list({ bearer: bo })).status, 200);
   });
 
   it('numbers a new organization\'s channel and customer past five names the host has', async () => {
     const w = world();
-    // Other organizations' channels, each its own customer.
-    ['agents-mill', ...[2, 3, 4, 5, 6].map((n) => `agents-mill-${n}`)].forEach((name, i) => w.db.sqlite
+    // Other organizations' channels, each its own customer, by every name tried before `-7`.
+    ['agents-mill', 'agents-mill-marketing-prod', ...[2, 3, 4, 5, 6].map((n) => `agents-mill-${n}`)].forEach((name, i) => w.db.sqlite
       .prepare(`INSERT INTO integration_customers (host, tenant, customer, name, enabled, approved_by,
         approved_at) VALUES ('panel', ?, ?, ?, 1, 'x@staff.example', ?)`)
       .run(`T${i}@AdobeOrg`, name, name, Math.floor(now / 1000) - 7200));
@@ -122,7 +122,7 @@ describe('auto-approval of every organization of a host', () => {
     const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } });
     await quiet(() => w.list({ bearer: bo }));
     const [, second] = channels(w);
-    assert.equal(second.name, 'agents-mill-2');
+    assert.equal(second.name, 'agents-mill-other');
     assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
   });
 

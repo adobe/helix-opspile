@@ -12,7 +12,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { channelName, customerPart, mailCompany } from '../src/integrationrequests.js';
+import {
+  channelName, customerPart, mailCompany, nameSuffixes, nthCustomer, nthName, orgWords,
+} from '../src/integrationrequests.js';
 import { DECLINE_TTL } from '../src/portal/integration-requests.js';
 import * as platform from '../src/portal/platform.js';
 import { quiet } from './fakes.js';
@@ -108,7 +110,7 @@ describe('integration access requests', () => {
     assert.equal(body.open, 1);
     assert.deepEqual([r.host, r.product, r.tenant, r.status, r.mapping], ['panel', 'agents', ORG, 'pending', null]);
     assert.deepEqual(r.suggest, {
-      name: 'agents-mill', org: 'mill', orgName: r.orgName, known: false, byDomain: false, fresh: 'mill', team: 'agents', person: 'Ada Example',
+      name: 'agents-mill', base: 'agents-mill', words: 'marketing-prod', org: 'mill', orgName: r.orgName, known: false, byDomain: false, fresh: 'mill', team: 'agents', person: 'Ada Example',
     });
     assert.equal((await w.staff(w.admin, 'GET', '/api/admin/requests?count=1')).body.open, 1);
 
@@ -201,6 +203,12 @@ describe('integration access requests', () => {
     assert.equal((await w.list()).status, 200);
     assert.deepEqual((await w.list({ host: 'desk' })).body.error, { code: 'not_enrolled', request: 'pending' });
     assert.deepEqual((await w.list({ bearer: other })).body.error, { code: 'not_enrolled', request: 'pending' });
+    // The inbox has a portal channel by the customer's name now: another organization is
+    // suggested with its own words, the same one on another host by number, and a decided
+    // request keeps its plain suggestion.
+    const listed = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
+    const suggested = Object.fromEntries(listed.map((r) => [r.id, r.suggest.name]));
+    assert.deepEqual(suggested, { 1: 'agents-mill', 2: 'agents-mill-2', 3: 'agents-mill-other' });
     // The other organization gets its own channel, and sees none of the first's threads.
     const thread = await w.call('POST', '/threads', { body: { title: 'Mine', body: 'Only ours.' } });
     const second = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', {
@@ -312,5 +320,36 @@ describe('channel names for integration requests', () => {
     assert.equal(mailCompany('ada@eu.mill.co.uk'), 'mill');
     assert.equal(channelName(null, 'mill'), 'mill');
     assert.ok(channelName('agents', customerPart('A Really Very Extraordinarily Long Organization Name', null)).length <= 27);
+  });
+
+  it('tells a customer\'s organizations apart by their own words, then by number', () => {
+    // What IMS added after the company's name first, environments included.
+    assert.equal(orgWords('Mill Paper Products Inc. - Marketing (Stage)', ['mill', 'Mill Paper Products Inc.']), 'marketing-stage');
+    // Else the words of the name that are not the customer's.
+    assert.equal(orgWords('Mill Reference Demo Shared', ['mill']), 'reference-demo');
+    assert.equal(orgWords('Other Mill GmbH', ['mill']), 'other');
+    // When what IMS added is the customer's own, the name's other words.
+    assert.equal(orgWords('Mill Labs - Marketing (Prod)', ['mill', 'Mill Inc. - Marketing (Prod)']), 'labs');
+    // The organization that is the customer itself, or none: nothing, so it is numbered.
+    assert.equal(orgWords('Mill Inc.', ['mill']), '');
+    assert.equal(orgWords('', ['mill']), '');
+    assert.equal(orgWords(null, ['mill']), '');
+    // Short: the first words within twenty characters, a long one cut.
+    assert.equal(orgWords('Mill Extraordinarily Longwinded Subsidiary', ['mill']), 'extraordinarily');
+    assert.equal(orgWords('Mill Supercalifragilisticexpialidocious', ['mill']), 'supercalifragilistic');
+
+    assert.deepEqual(nameSuffixes('other', 5), ['', 'other', '2', '3', '4']);
+    assert.deepEqual(nameSuffixes('', 5), ['', '2', '3', '4', '5']);
+    assert.deepEqual(nameSuffixes('2', 5), ['', '2', '3', '4', '5']);
+    assert.equal(nthName('agents-mill', ''), 'agents-mill');
+    assert.equal(nthName('agents-mill', 'other'), 'agents-mill-other');
+    assert.equal(nthName('agents-mill', '2'), 'agents-mill-2');
+    assert.equal(nthCustomer('mill', 'other'), 'mill-other');
+    // Within the limits: 80 characters for a channel name, 63 for a customer.
+    const long = channelName('agents', 'x'.repeat(90));
+    assert.equal(long.length, 80);
+    assert.equal(nthName(long, 'supercalifragilistic').length, 79);
+    assert.ok(nthName(long, 'supercalifragilistic').endsWith('x-supercalifragilistic'));
+    assert.equal(nthCustomer('y'.repeat(63), 'supercalifragilistic').length, 62);
   });
 });

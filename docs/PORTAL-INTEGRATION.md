@@ -281,6 +281,13 @@ than that (`ada@mill.example` gives `mill`; public mail providers give nothing),
 suggests that instead. A customer the inbox already knows (by that domain, slug or name) is
 suggested as the customer.
 
+When a portal channel of the inbox has that name already, the customer has another organization,
+and the name gets what tells this one apart: the words its IMS name adds after ` - `, `:`, `|` or
+`(` (`marketing-prod`), else its other words (`Mill Reference Demo` gives `reference-demo`),
+without filler words and the customer's own, in 20 characters (`agents-mill-reference-demo`).
+Only when nothing is left (the same organization on another host, say) is it numbered: `-2`,
+`-3`. A channel keeps the name it was made with.
+
 **The error body.** `403` keeps the code `not_enrolled`, so a host that knows only the code
 still works:
 
@@ -375,7 +382,9 @@ reviews who gets a channel. It is off by default, and assertion hosts never have
   customer, and turns on the channel's auto-approval. The customer is one the inbox already knows
   only when it matches the person's **verified** mail domain. The organization's name is free
   text, so a name match is never enough: without a domain match the organization becomes a new
-  customer (`-2`, `-3` when the name is taken, its channel likewise). Then it enrolls the person and enables the channel. Their
+  customer. When the name is another organization's on the host, it tries the organization's own
+  words, then `-2`, `-3` ("The suggested name" under [Access requests](#access-requests)), the
+  customer and its channel likewise. Then it enrolls the person and enables the channel. Their
   next call, a few seconds later, is a member's, so the host should simply call again. Everyone
   else of the organization is then enrolled on their first call, by the channel.
 - **What stays with the admin team.** An organization that has a channel already keeps that
