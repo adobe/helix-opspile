@@ -1350,8 +1350,11 @@ async function orgTaken(env, slug) {
     UNION ALL SELECT 1 FROM rules WHERE target = 'org' AND value = ?1 LIMIT 1`).bind(slug).first());
 }
 
-/** Names a new organization's channel is tried by when the first is another's on the host. */
-const AUTO_NAMES = 5;
+/**
+ * Names a new organization's channel is tried by when the first is another's on the host: its
+ * name, then `-2` to `-99`. Two digits fit `nth`'s cut of the name to 77 and the customer to 60.
+ */
+const AUTO_NAMES = 99;
 
 /**
  * Approves access request `id` by itself, as the admin team would, when its host auto-approves
