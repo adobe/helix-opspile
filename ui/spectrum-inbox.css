@@ -2392,7 +2392,7 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .sc-body .bq-field input { flex: 1; min-width: 0; }
 .spectrum .sc-body .bq-field input { min-height: var(--spectrum-component-height-75); padding: 0 var(--spectrum-spacing-100);
   border-radius: var(--spectrum-corner-radius-medium-default); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-500);
-  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-50); font-family: var(--spectrum-code-font-family); }
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-50); font-family: var(--s2-code); }
 .spectrum .sc-body .bq-fp { padding: 0 var(--spectrum-spacing-50); border-radius: var(--spectrum-corner-radius-small-default);
   color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-100); overflow-wrap: anywhere; }
 .spectrum .sc-body .bq button.quiet { border-color: transparent; }
