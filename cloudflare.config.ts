@@ -54,7 +54,8 @@ const VARS = [
 // they are on (switched in the knowledge-base editor; AGENT_CHANNELS, comma-separated channel
 // ids, is the default for channels nobody switched). AGENT_GATEWAY names the AI Gateway in front of Amazon Bedrock,
 // in the account AI_GATEWAY_ACCOUNT (default: the Worker's); AGENT_REGION is the Bedrock
-// region (default us-east-2).
+// region (default us-east-2). QUIET_EXEMPT, comma-separated channel ids or `<channel>/<bot user
+// id>` pairs: threads the quiet experiment leaves out (src/quiet.js `exemptions`).
 // The sign-in allow list (Cloudflare Access policy of the inbox) follows the ops teams when
 // these are set, with the secret ACCESS_API_TOKEN (Access: Apps and Policies Write). With
 // Access: Audit Logs Read too, the token counts the account's Access seats for COGS.
@@ -126,8 +127,8 @@ const CLICKHOUSE_CLOUD_VARS = ['CLICKHOUSE_CLOUD_ORG', 'CLICKHOUSE_CLOUD_SERVICE
 // FEEDBACK_REPO (`owner/name`), with the secret FEEDBACK_GITHUB_TOKEN: the repository the
 // agents' send_feedback files its issues in (src/agent/feedback.js); off without both.
 const AGENT_VARS = [
-  'AGENT_MODEL', 'AGENT_CHANNELS', 'AGENT_GATEWAY', 'AGENT_REGION', 'AI_GATEWAY_ACCOUNT',
-  'AGENT_ANTHROPIC_BETA', 'AGENT_BASE_URL', 'TEAMS_APP_ID', 'TEAMS_BOT_SERVICE_URL',
+  'AGENT_MODEL', 'AGENT_CHANNELS', 'QUIET_EXEMPT', 'AGENT_GATEWAY', 'AGENT_REGION',
+  'AI_GATEWAY_ACCOUNT', 'AGENT_ANTHROPIC_BETA', 'AGENT_BASE_URL', 'TEAMS_APP_ID', 'TEAMS_BOT_SERVICE_URL',
   'WEB_SEARCH_PROVIDER', 'WEB_SEARCH_GATEWAY', 'FEEDBACK_REPO', 'BROWSER_RUN_ACCOUNT',
 ] as const;
 
