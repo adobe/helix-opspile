@@ -15,7 +15,7 @@ import {
 } from '../drafts.js';
 import { chatRequests, requestOf } from '../bashrequests.js';
 import { json } from '../http.js';
-import { managesTeam } from '../roles.js';
+import { isAdmin, managesTeam } from '../roles.js';
 import { ensureKnowledgeBase, repoName } from '../kb.js';
 import { notifyRoom } from '../notify.js';
 import {
@@ -35,6 +35,7 @@ import { switchedOn } from './enabled.js';
 import { leasePolicy } from './leasepolicy.js';
 import {
   browserRequestOf, connectBrowserRequest, denyBrowserRequest, openBrowserRequest,
+  revokeBrowserRequest,
 } from '../browserrequests.js';
 import { browserChanged, deniedText } from './browserrequest.js';
 import { liveTurn } from './kept.js';
@@ -80,6 +81,40 @@ async function denyBrowser(env, me, r, working) {
   return json({ request: await browserRequestOf(env, r.id), ...(res.error ? {} : { message }) });
 }
 
+/**
+ * Whether `me` may end browser request `r`'s running lease in the inbox (End now): whose browser
+ * it is, or one of the admin team, as themselves.
+ */
+export const mayEndBrowser = (me, r) => Boolean(me?.id && me.staff && !me.readonly
+  && (r?.operator?.id === me.id || (Array.isArray(me.teams) && isAdmin(me))));
+
+/**
+ * End now on browser request `id` of `thread`, by `me` (`mayEndBrowser`; anyone else is told
+ * there is none): its running lease ends, recorded first, with who ended it and its audit row
+ * (`revokeBrowserRequest`), then the thread agent's lease of it (ThreadAgent.stopBrowser), as a
+ * revoke in the terminal ends it. Were the agent not told, its next command is refused anyway,
+ * as the request is no longer open, and its next recheck ends the lease.
+ */
+async function revokeBrowser(env, me, thread, id) {
+  const r = typeof id === 'string' && id ? await browserRequestOf(env, id) : null;
+  if (!r || r.thread !== thread || !mayEndBrowser(me, r)) {
+    return json({ error: 'Not found.' }, 404);
+  }
+  if (!await revokeBrowserRequest(env, r.id, me.id)) {
+    return json({
+      error: 'This browser session is not running any more.',
+      request: await browserRequestOf(env, r.id),
+    }, 409);
+  }
+  if (env.AGENTS) {
+    await agentStub(env, thread).then((agent) => agent.stopBrowser(r.id)).catch((e) => {
+      console.log(JSON.stringify({ route: 'agent', lease: 'stop', error: e?.message }));
+    });
+  }
+  await browserChanged(env, thread);
+  return json({ request: await browserRequestOf(env, r.id) });
+}
+
 /** POST /api/agent/lease: an authenticated staff decision for one anchor thread. Read policy
  * before checking who may work that assignment: the DO compares the same generation before
  * installing anything. Never accept staff, holder identity, endpoint or policy from the body.
@@ -91,9 +126,13 @@ export async function staffLease(env, me, body, working) {
   const {
     thread, action, session, fingerprint, request: asked,
   } = body || {};
-  if (!['enroll', 'status', 'link', 'end', 'deny'].includes(action) || typeof thread !== 'string'
-    || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
+  if (!['enroll', 'status', 'link', 'end', 'deny', 'revoke'].includes(action)
+    || typeof thread !== 'string' || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
     return json({ error: 'Expected a thread and a browser session action.' }, 400);
+  }
+  // End now on a running lease: its operator's, or the admin team's (`mayEndBrowser`).
+  if (action === 'revoke') {
+    return revokeBrowser(env, me, thread, asked);
   }
   // Enrolling and denying are for the thread's open browser request: the agent asks first. One
   // still reading after its object lost the lease is settled first (ThreadAgent.settleBrowser).

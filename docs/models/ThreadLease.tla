@@ -16,15 +16,19 @@
    at a time (InOrder = FALSE writes each change at once, and they land in any order); a write
    that lands for a job whose deadline moved meanwhile is followed by one of the new deadline,
    and one that fails is written again at the next recheck (Recheck, `arm`). InStep: with no
-   write in flight and none failed, the record is native's deadline.
+   write in flight and none failed, the record is native's deadline. A write that does not land
+   because the request ended meanwhile (End now, `approvedBrowserRequest` answers false) is one
+   that fails; End now's own end of the job (ThreadLease.stop) and the recheck's of a job whose
+   request is no longer open (`closed`) are Retire, which may come at any point. What a command
+   may use of the grant once it is written (`recorded`) is BrowserRequest.tla's.
 
    Code (compared with this model):
      src/agent/threadlease.js ThreadLease.enroll e7cb96f6
      src/agent/threadlease.js ThreadLease.control b447e7dc
-     src/agent/threadlease.js ThreadLease.operation 9e950fa0
-     src/agent/threadlease.js ThreadLease.job 3a7b1f91
-     src/agent/threadlease.js ThreadLease.sync 4c9282b0
-     src/agent/threadlease.js ThreadLease.arm adc1ec93
+     src/agent/threadlease.js ThreadLease.operation 7763d210
+     src/agent/threadlease.js ThreadLease.job 40046ffc
+     src/agent/threadlease.js ThreadLease.sync 1005b15f
+     src/agent/threadlease.js ThreadLease.arm 294d10b5
      src/agent/threadlease.js ThreadLease.retire ad9daa72
      src/agent/threadlease.js ThreadLease.live dc36ca73
      src/agent/threadlease.js ThreadLease.check 087232b4
@@ -134,7 +138,8 @@ Land(w) == /\ w \in writes
                  ELSE writes' = writes \ {w} /\ UNCHANGED failed
            /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued, deadline,
                           clock, version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
-\* It fails (D1 busy, the room's notice): `tell` answers false, and nothing is marked written.
+\* It fails (D1 busy, the room's notice, the request ended meanwhile): `tell` answers false, and
+\* nothing is marked written.
 Fail(w) == /\ w \in writes /\ writes' = writes \ {w} /\ failed' = TRUE /\ UNCHANGED record
            /\ UNCHANGED <<epoch, current, count, setup, cancelled, phase, holder, issued, deadline,
                           clock, version, admittedAt, staff, result, sampled, void, badSetup, leaked>>
@@ -149,7 +154,8 @@ Finish == /\ (phase = "active" \/ phase = "pending") /\ phase' = "waiting" /\ ho
           /\ UNCHANGED <<epoch, current, count, setup, cancelled, issued, clock, version,
                          admittedAt, staff, result, sampled, badSetup, leaked>>
           /\ UNCHANGED Rec
-\* Parent disconnect, image replacement, object loss, idle or ingress policy failure.
+\* Parent disconnect, image replacement, object loss, idle or ingress policy failure, End now in
+\* the inbox (ThreadLease.stop), or a recheck that finds the job's request no longer open.
 Retire == /\ (current # 0 \/ setup >= 0) /\ epoch < 4 /\ epoch' = epoch + 1
           /\ current' = 0 /\ phase' = "none" /\ holder' = 0 /\ deadline' = 0
           /\ cancelled' = (setup >= 0) /\ void' = (result # NoResult)

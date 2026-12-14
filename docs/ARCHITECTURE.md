@@ -5386,19 +5386,32 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    native may grant less. The card shows "Approve in your terminal", then what was granted (and
    what was not) with the time left, by itself. Trust never approves a lease.
 4. During the grant only that job's handle may act, within the granted sites, and only while its
-   request is open. The host admits a command only of a scope both the request and the current
-   grant have (`opFits`; the broker checks too), and an `slicc lease expand` only within the
-   request: the kernel's facade connection is screened (`leasefacade.js`), so an ask past it never
-   reaches the terminal. The native deadline runs from approval, not the last read. In the
-   console the operator may extend it (`e`, `E`), change the sites and scopes, or revoke it
-   (`r r`); the request's `expires_at` and `granted` follow (`ThreadLease.sync`), so the card's
-   time left does too. A change that widens the lease past the request ends it (`E_WIDENED`): the
-   requester has taken it already, and the host does not see where a `goto` goes. `ThreadLease`
-   withholds a result whose deadline changes while its release is checked. Denial, expiry, stop
-   or revoke ends that job. The terminal stays linked; the next request goes straight to approval
-   in it, and even an identical one needs fresh approval.
-5. **Disconnect** or **End now** on the card, or disconnect the terminal, to withdraw the
-   connection and job.
+   request is open. The host admits a command only of a scope both the request and the current grant
+   have (`opFits`; the broker checks too), and that the record of the grant has: a change that
+   widens the grant is used once its audit row is written, one that narrows it at once. It admits an
+   `slicc lease expand` only within the request: the kernel's facade connection is screened
+   (`leasefacade.js`), so an ask past it never reaches the terminal. The native deadline runs from
+   approval, not the last read. In the console the operator may extend it (`e`, `E`), change the
+   sites and scopes, or revoke it (`r r`); the request's `expires_at` and `granted` follow
+   (`ThreadLease.sync`), so the card's time left does too. A change that widens the lease past the
+   request ends it (`E_WIDENED`): the requester has taken it already, and the host does not see
+   where a `goto` goes. `ThreadLease` withholds a result whose deadline changes while its release is
+   checked. Denial, expiry, stop or revoke ends that job. The terminal stays linked; the next
+   request goes straight to approval in it, and even an identical one needs fresh approval.
+5. **Disconnect** on the card, or disconnect the terminal, to withdraw the connection and job.
+   **End now** on the card of a running lease ends it from the inbox, for its operator (in any
+   tab, without their terminal's session) and for the admin team: the request ends first,
+   recorded with who ended it (`E_REVOKED`, `ended_by`), then the thread agent ends the job as a
+   revoke in the terminal does. The agent's next command is refused, even where the agent was not
+   told (it reads the request), and its next recheck ends the lease.
+   Approval is per scope, not per access: the operator approves the lease once, all of it or
+   less, and the agent then runs any command of a granted scope until its time is up, with no
+   prompt for each. Each change of the grant is on the record (`browser_grants`, migration 0160):
+   who approved which sites and scopes for which thread's agent, each change in the console or
+   of an expansion since, and how it ended, with their times. The card says it in short form
+   ("Ada granted read, interact · 10:02; added eval · 10:15; ended · 10:31"), and the admin team
+   lists it with `GET /api/admin/browser-grants` (README). The rows are never changed or
+   deleted.
    A linked terminal with no request for an hour is disconnected, as native slicc does itself;
    so is every terminal when the Worker is deployed.
    A new enrollment after disconnect or eviction can authenticate the same thread identity,

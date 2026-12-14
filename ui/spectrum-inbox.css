@@ -2406,6 +2406,13 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .sc-body .bq-line svg { flex: none; width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
 .sc-body .bq-line code { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sc-body .bq-line span { flex: 1 1 auto; min-width: 0; }
+/* The grant's history in short form (browserHistory, ui/inbox.js): under the scope of a lease
+   that runs, and under the line of one that ended, beside its site and how it ended. */
+.sc-body .bq-history { margin: 0; overflow-wrap: anywhere; }
+.spectrum .sc-body .bq-history { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.sc-body .bq-line.has-history { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+  row-gap: var(--spectrum-spacing-50); }
+.sc-body .bq-line .bq-history { grid-column: 2 / -1; }
 .spectrum .sc-body .tq button:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
 .spectrum .sc-body .tq button:disabled { color: var(--spectrum-disabled-content-color); background: var(--spectrum-disabled-background-color); border-color: transparent; }
 /* A request's card: the layer's fill and corner of a card, in the notice color's subtle fill

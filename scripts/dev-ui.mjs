@@ -2031,8 +2031,13 @@ function thread(asked) {
     })(),
     // As src/api.js: whether the thread has an agent, and what the sidebar said to it.
     agent: agentTurn(entry) !== undefined,
-    // As src/api.js: what the agent asked to read in a person's browser.
-    browser_requests: store.browserRequests.get(key) || [],
+    // As src/api.js: what the agent asked to read in a person's browser, with its grant's
+    // history, and whether Dana may end its running lease here (her own, or as the admin team).
+    browser_requests: (store.browserRequests.get(key) || []).map((r) => ({
+      ...r,
+      may_end: r.status === 'reading' && (r.operator?.id === ME
+        || (!MANAGER && !MEMBER && !NO_TEAM && (ADMIN || Boolean(store.me.admin)))),
+    })),
     may_connect: mayWork(entry),
     // As src/api.js: whether Dana may work it, or only see it and talk to its agent.
     can_work: mayWork(entry),
@@ -3093,6 +3098,28 @@ async function api(req, res, url) {
         status: 'denied', outcome: 'inbox', by: { id: ME, name: 'Dana Ops' }, ended_at: at(),
       });
       delete entry.previewLease;
+      return json(res, { request: r });
+    }
+    if (action === 'revoke') {
+      // As src/agent/stub.js revokeBrowser: End now on a running lease, Dana's own (or any, as
+      // the admin team), with who ended it and its audit row.
+      const admin = !MANAGER && !MEMBER && !NO_TEAM && (ADMIN || Boolean(store.me.admin));
+      if (!r || (r.operator?.id !== ME && !admin)) {
+        return json(res, { error: 'Not found.' }, 404);
+      }
+      if (r.status !== 'reading') {
+        return json(res, { error: 'This browser session is not running any more.', request: r }, 409);
+      }
+      const held = r.history?.at(-1);
+      Object.assign(r, {
+        status: 'done', outcome: 'E_REVOKED', ended_at: at(), expires_at: at(), ended_by: { id: ME, name: 'Dana Ops' },
+      });
+      r.history = [...(r.history || []), {
+        ...(held || {}), id: (r.history?.length || 0) + 1, change: 'ended', expires_at: at(), reason: 'E_REVOKED', ended_by: { id: ME, name: 'Dana Ops' }, at: at(),
+      }];
+      if (lease?.request === r.id) {
+        delete entry.previewLease;
+      }
       return json(res, { request: r });
     }
     if (action === 'end') {

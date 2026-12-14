@@ -151,7 +151,7 @@ it('follows native approval, and shows a colleague no command, fingerprint or pa
   assert.match(html, /Ada(?:'|&#39;)s terminal is linked/);
   assert.doesNotMatch(html, /slicc lease|REQUESTER|Connect/);
   html = other.browserCard(KEY, asked({ status: 'reading', operator: { id: 1, name: 'Ada' }, expires_at: new Date(Date.now() + 60000).toISOString() }));
-  assert.match(html, /In Ada(?:'|&#39;)s browser\. Only they can end it\./);
+  assert.match(html, /In Ada(?:'|&#39;)s browser\. Only they, or the admin team, can end it\./);
   assert.doesNotMatch(html, /End now/);
 });
 
@@ -241,11 +241,85 @@ it('shows what native granted while the lease runs, and the time left as the ter
   assert.match(html, /<code class="off" title="Asked for, not granted">https:\/\/portal\.example<\/code>/);
   assert.match(html, /<li class="off"><b>Interact<\/b>/);
   assert.match(html, /<li><b>Run JavaScript<\/b>/);
-  assert.match(html, /Only they can end it/);
+  assert.match(html, /Only they, or the admin team, can end it/);
 });
 
 it('says in a line how a wider request ended', () => {
   const ui = cardOf();
   assert.match(ui.browserCard(KEY, wide({ status: 'done', operator: { id: 2, name: 'Bo' } })), /<code>https:\/\/portal\.example<\/code><span>\+1 · used in Bo(?:'|&#39;)s browser/);
   assert.match(ui.browserCard(KEY, wide({ status: 'done', outcome: 'E_WIDENED', operator: { id: 1 } })), /ended: your terminal widened the lease past the request/);
+});
+
+// A grant's audit rows (src/browserrequests.js `browser_grants`), as the thread carries them:
+// Ada's terminal approved read and interact, added eval, took interact away.
+const T = (m) => new Date(Date.UTC(2026, 9, 21, 10, m)).toISOString();
+const row = (id, change, can, m, extra = {}) => ({
+  id, change, operator: { id: 1, name: 'Ada' }, sites: [{ kind: 'origin', url: SITES[0] }], can, expires_at: T(40), reason: null, ended_by: null, at: T(m), ...extra,
+});
+const HISTORY = [row(1, 'approved', ['read', 'interact'], 2), row(2, 'widened', ['read', 'interact', 'eval'], 15),
+  row(3, 'narrowed', ['read', 'eval'], 20)];
+const clock = (m) => new Date(T(m)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+it('shows each change of the grant with its time, and End now for its operator and the admin team', async () => {
+  const running = wide({
+    status: 'reading',
+    operator: { id: 1, name: 'Ada' },
+    approved_at: T(2),
+    expires_at: new Date(Date.now() + 600000).toISOString(),
+    granted: { sites: [{ kind: 'origin', url: SITES[0] }], can: ['read', 'eval'] },
+    history: HISTORY,
+  });
+  const said = `Ada granted read, interact · ${clock(2)}; added eval · ${clock(15)}; took interact away · ${clock(20)}`;
+  // A colleague: the history, and no End now.
+  let html = cardOf({ me: 2 }).browserCard(KEY, running);
+  assert.ok(html.includes(`<p class="bq-history">${said}</p>`), html);
+  assert.doesNotMatch(html, /End now/);
+  // The admin team (`may_end`): End now, which revokes it in the inbox.
+  const admin = cardOf({ me: 3 });
+  html = admin.browserCard(KEY, { ...running, may_end: true });
+  assert.match(html, /<button type="button" class="end" data-browser-act="revoke">End now<\/button>/);
+  assert.match(html, /You can end it, as the admin team/);
+  // Its operator, without a terminal session in this tab: End now too, the history as theirs.
+  const own = cardOf({ me: 1 });
+  html = own.browserCard(KEY, { ...running, may_end: true });
+  assert.match(html, /data-browser-act="revoke">End now/);
+  assert.ok(html.includes(`You granted read, interact · ${clock(2)}`));
+  // Ending it: the request as the Worker answers it, ended by them, in one line with its history.
+  const ended = {
+    ...running,
+    status: 'done',
+    outcome: 'E_REVOKED',
+    ended_by: { id: 3, name: 'Cy' },
+    history: [...HISTORY, row(4, 'ended', ['read', 'eval'], 31, { reason: 'E_REVOKED', ended_by: { id: 3, name: 'Cy' } })],
+  };
+  admin.state.cache.set(KEY, { data: { browser_requests: [{ ...running, may_end: true }] } });
+  admin.answer({ request: ended });
+  await admin.browserAct(KEY, 'r1', 'revoke');
+  assert.deepEqual(admin.sent.at(-1), {
+    thread: KEY, action: 'revoke', request: 'r1', session: undefined,
+  });
+  const shown = admin.state.cache.get(KEY).data.browser_requests[0];
+  assert.equal(shown.status, 'done');
+  html = admin.browserCard(KEY, shown);
+  assert.match(html, /class="bq-line has-history"/);
+  assert.ok(html.includes(`took interact away · ${clock(20)}; ended by you · ${clock(31)}</span>`), html);
+  // How else one ends: its time, the agent's own stop, a change past the request, the terminal.
+  for (const [reason, words] of [['E_EXPIRED', 'expired'], ['E_STOPPED', 'stopped by the agent'],
+    ['E_WIDENED', 'ended: widened past the request'], ['E_REVOKED', 'ended']]) {
+    const line = admin.browserCard(KEY, { ...ended, history: [HISTORY[0], row(2, 'ended', ['read'], 9, { reason })] });
+    assert.ok(line.includes(`; ${words} · ${clock(9)}</span>`), reason);
+  }
+  // An extension, the agent's expand, and a change of both kinds.
+  const more = admin.browserCard(KEY, {
+    ...ended,
+    history: [HISTORY[0], row(2, 'extended', ['read', 'interact'], 5, { expires_at: T(55) }),
+      row(3, 'expanded', ['read', 'interact', 'storage'], 6), row(4, 'changed', ['read', 'storage'], 7, { sites: [{ kind: 'exact', url: SITES[1] }] })],
+  });
+  assert.ok(more.includes(`extended to ${clock(55)} · ${clock(5)}; added storage, as the agent asked · ${clock(6)}; changed to read, storage · ${clock(7)}`), more);
+  // One that no longer runs answers 409 with how it is now: the card shows that.
+  const late = cardOf({ me: 1 });
+  late.state.cache.set(KEY, { data: { browser_requests: [{ ...running, may_end: true }] } });
+  late.answer({ error: 'This browser session is not running any more.', request: ended }, 409);
+  await late.browserAct(KEY, 'r1', 'revoke');
+  assert.equal(late.state.cache.get(KEY).data.browser_requests[0].status, 'done');
 });

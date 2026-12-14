@@ -636,6 +636,15 @@ export class ThreadAgent extends Agent {
     }
   }
 
+  /**
+   * End now in the inbox (src/agent/stub.js `revokeBrowser`), recorded in D1 already: this
+   * object's lease of browser request `id` ends as a revoke in the terminal does. Whether it
+   * held one; none (an eviction took it) is ended already.
+   */
+  stopBrowser(id) {
+    return this.browserLease.stop(id);
+  }
+
   /** The Worker only forwards the lease path. Never dispatch it through the Agents SDK. */
   fetch(request) {
     return new URL(request.url).pathname.startsWith('/lease/')

@@ -114,14 +114,18 @@ export function browserEvents(agent) {
         await changed();
       }
     },
-    // Approved, or its grant changed since (ThreadLease.sync): its end and what it holds.
-    async approved(id, job) {
+    // Approved, or its grant changed since (ThreadLease.sync): its end and what it holds, with
+    // its audit row. False when it was not written (an End or a denial won, D1 failed): the
+    // host admits no command of a grant until its row is written.
+    async approved(id, job, expand) {
       const sites = Array.isArray(job.scopes) ? job.scopes : [job.scope];
-      if (await approvedBrowserRequest(env, id, {
-        expires: job.expires, sites, can: grantedCan(job),
-      })) {
+      const ok = await approvedBrowserRequest(env, id, {
+        expires: job.expires, sites, can: grantedCan(job), expand,
+      });
+      if (ok) {
         await changed();
       }
+      return ok;
     },
     async ended(id, job) {
       if (await endedBrowserRequest(env, id, job.reason)) {

@@ -76,6 +76,7 @@ import {
 } from './accountlinks.js';
 import { decideAccountPair, undecidedPairCount } from './accountpairs.js';
 import { routedOpen } from './toolrequests.js';
+import { browserGrants } from './browserrequests.js';
 import { reportsOpen } from './followcounts.js';
 import {
   followable, setTeamFollow, teamFollows, teamFollowsBy,
@@ -1749,6 +1750,31 @@ async function agentMemory(env, url) {
   return json(await agent.memoryRows({ cursor }));
 }
 
+/**
+ * GET /api/admin/browser-grants?thread=&person=&since=&limit=: the audit trail of the agents'
+ * browser grants (src/browserrequests.js `browserGrants`), newest first: who approved which
+ * sites and scopes for which thread's agent, each change since, and how each ended. `thread` an
+ * inbox entry's key, `person` a person's id (whose terminal granted it, or who ended it in the
+ * inbox), `since` a time (ISO), `limit` at most 500 (200). For the admin team.
+ */
+async function listBrowserGrants(env, url) {
+  const q = (k) => clean(url.searchParams.get(k));
+  const person = q('person') ? Number(q('person')) : null;
+  if (person !== null && !(Number.isSafeInteger(person) && person > 0)) {
+    return bad('person is a person\'s id');
+  }
+  const since = q('since') ? new Date(q('since')) : null;
+  if (since && Number.isNaN(since.getTime())) {
+    return bad('since is a time, as 2026-12-14T10:00:00Z');
+  }
+  const limit = Math.min(Math.max(Number(q('limit')) || 200, 1), 500);
+  return json({
+    grants: await browserGrants(env, {
+      thread: q('thread') || null, person, since: since && since.toISOString(), limit,
+    }),
+  });
+}
+
 /** POST /api/admin/teams `{ slug, name }`: a new team, with what new teams start with. */
 async function createTeam(env, me, body) {
   const slug = clean(body.slug).toLowerCase();
@@ -2475,6 +2501,7 @@ async function adminRoute(request, env, url, me) {
   switch (route) {
     case 'GET teams': return listTeams(env, me);
     case 'GET agent-memory': return agentMemory(env, url);
+    case 'GET browser-grants': return listBrowserGrants(env, url);
     case 'POST teams': return createTeam(env, me, body);
     case 'PUT teams': return updateTeam(env, body);
     // The apps it was delegated to are the admin team's again (src/portaladmin.js `moveApps`).

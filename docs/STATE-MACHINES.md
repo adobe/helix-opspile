@@ -1038,7 +1038,7 @@ feedback issue when it is filed becomes a new issue instead. A crash between the
 `filed_at` files it twice; the footer's `fb_…` says which.
 
 **Browser request.** pending → (connected) → (approved) → done, or pending → denied | refused
-(`browser_requests`, src/browserrequests.js, migrations 0157 and 0159). The agent asks with
+(`browser_requests`, src/browserrequests.js, migrations 0157, 0159 and 0160). The agent asks with
 `request_browser` in the sidebar, for up to eight sites (`sites`, the first also `allow`) and
 the scopes it needs (`can`: read, and any of interact, eval and storage), each shown on its card:
 what the person saw there is the most a lease of it may hold. One open request per thread (the
@@ -1054,7 +1054,10 @@ fetch it (its `/job/<id>` answers 410; the notice the terminal may already have 
 and refuses the request. Native grants all of it or less (`granted`). While the lease runs:
 
 - **A command** runs only with a scope both the request and the current grant have (`opFits`; a
-  grant the host cannot read is read alone), checked again before its result is returned.
+  grant the host cannot read is read alone), checked again before its result is returned; only
+  while the job's request is still open (a D1 read at the command's check: End now, below, ends
+  the request first); and only with a scope the grant's record has (`recorded`: a widening is
+  used once its audit row is written, a narrowing at once).
 - **`slicc lease expand`** asks only within the request: the kernel's facade connection is
   screened (src/agent/leasefacade.js `screened`, `expandFits`), and an ask past it is answered
   EACCES before the requester, and so the terminal, sees it. More needs a new request.
@@ -1067,6 +1070,28 @@ and refuses the request. Native grants all of it or less (`granted`). While the 
   the latest (`ThreadLease.sync`); a failed write is written again at the minute's recheck. So the
   request stays open, and its card counts down, for as long as the operator extended it. One past
   its end stays done. The job's end is written after the write in flight.
+- **The audit trail** (`browser_grants`, migration 0160) has a row for each change of the grant:
+  the approval, each change a scope record brings (`changeOf`: widened, narrowed, changed,
+  extended, shortened, or expanded, by what the agent asked for with `slicc lease expand`), and
+  the end (its reason: native's E_REVOKED or E_EXPIRED, the host's E_WIDENED, or E_STOPPED for the
+  agent's own `slicc lease stop`; who ended it in the inbox). Each row is the request's id,
+  thread, operator, sites, scopes, `expires_at`, the kind of change and its time, and is written
+  in the same D1 batch as the change of `browser_requests` it records, on the same condition: the
+  approval's on the state it read (`approved_at`, `expires_at`, `granted`), an end's on the
+  request still running. So the two never disagree, and a write that loses a race writes no row.
+  A change that is none (the same grant written again) is no write. Rows are never updated or
+  deleted (triggers refuse it). An end the host never heard of (the object was evicted past the
+  lease's time) has no end row; the last row's `expires_at` bounds it.
+- **End now** on the card (POST /api/agent/lease `revoke`, src/agent/stub.js `revokeBrowser`), for
+  the lease's operator and the admin team: the request is made done first, from pending, approved
+  and before its end, with `outcome` E_REVOKED, `ended_by` and its end row in one batch
+  (`revokeBrowserRequest`), so it races an approval's or a scope record's write by the state
+  each names (an End before the approval was recorded ends nothing: 409). Then the thread agent
+  is told (`ThreadAgent.stopBrowser`, `ThreadLease.stop`): it retires the enrollment, which closes
+  the requester, and the job ends as a terminal's revoke ends it; its end writes nothing, the
+  request being done. Should the agent not answer, the job's next command is refused (its request
+  is no longer open), and its minute's recheck retires it (`closed`; never on a D1 read that
+  failed).
 
 A result needs the job's request still open. A job's end makes an approved request done; a native
 denial before approval denies it; anything else (a stop, a review that timed out) is no answer and
@@ -1074,8 +1099,10 @@ leaves it pending. Expired (pending past its deadline, never approved) and done 
 `expires_at`) are read off the clock. [BrowserRequest.tla](models/BrowserRequest.tla) checks that
 no terminal is offered a lease past the request or shown an ask past it (`Expand`), no running
 lease holds more (`Scope`, partial grants too), no command is admitted outside the request and
-the grant (`Run`), no text is returned for a request no longer open, and the agent is told once
-and never lost.
+the grant (`Run`), no text is returned for a request no longer open, the agent is told once
+and never lost, the request's grant and its audit trail never disagree (`Agree`; a row written
+apart from its change breaks it), no command runs on a grant without its audit row
+(`AuditedRun`), and none after End now, told to the agent or not (`NoRunAfterEnd`).
 
 **Operator's native browser session.** A live thread goes unenrolled → staff enrolled → broker
 pinned → waiting on a verified native terminal. It can cycle waiting → pending → individually
