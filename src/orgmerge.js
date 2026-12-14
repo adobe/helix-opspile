@@ -17,7 +17,7 @@ import { orgDomain } from './favicons.js';
 import { json } from './http.js';
 import { isolateCache } from './isolatecache.js';
 import { ensureKnowledgeBase, repoName } from './kb.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { domainList, loadRules } from './lookup.js';
 import { platformName } from './platforms.js';
 import {
@@ -566,7 +566,7 @@ async function askPair(env, state) {
   });
   try {
     const res = await Promise.race([env.AI.run(CLEF, {
-      model: 'clef', state, questions: { one: { type: 'noul', instructions: QUESTION } },
+      model: CLEF_MODEL, state, questions: { one: { type: 'noul', instructions: QUESTION } },
     }), timeout]);
     // A timeout answers null, and Number(null) is 0: only a number Clef gave is a verdict.
     const p = res && res.answers && res.answers.one && res.answers.one.noul;

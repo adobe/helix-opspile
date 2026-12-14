@@ -62,7 +62,7 @@ function fakeAI({ fail = [], during = null } = {}) {
     calls,
     async run(model, input) {
       calls.push({ model, input });
-      if (!model.endsWith('/clef')) {
+      if (!model.endsWith('/clef-2')) {
         return model.endsWith('/clairic') ? { model: 'clairic', answers: {} } : { response: '' };
       }
       const answers = {};
@@ -133,7 +133,7 @@ function setup(AI, { tree = TREE } = {}) {
   };
 }
 
-const clefCalls = (ai) => ai.calls.filter((c) => c.model.endsWith('/clef'))
+const clefCalls = (ai) => ai.calls.filter((c) => c.model.endsWith('/clef-2'))
   .map((c) => c.input.questions);
 const whats = (questions) => Object.values(questions).map((q) => /about (.*)\?$/.exec(q.instructions)?.[1]);
 

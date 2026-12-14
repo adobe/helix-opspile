@@ -11,7 +11,7 @@
  */
 
 import { entryOf } from '../drafts.js';
-import { CLEF, threadMessages } from '../label.js';
+import { CLEF, CLEF_MODEL, threadMessages } from '../label.js';
 
 export { agentEnabled } from './enabled.js';
 
@@ -52,7 +52,9 @@ export async function screen(env, m) {
   const who = m.author && m.author.kind === 'person' ? 'a customer' : `a ${(m.author && m.author.kind) || 'bot'}`;
   const state = `A message posted by ${who} in a support channel:\n\n${String(m.body || '').slice(0, MAX_BODY)}`;
   try {
-    const res = await env.AI.run(CLEF, { model: 'clef', state, questions: { injection: INJECTION } });
+    const res = await env.AI.run(CLEF, {
+      model: CLEF_MODEL, state, questions: { injection: INJECTION },
+    });
     const answer = res && res.answers && res.answers.injection;
     const p = answer ? Number(answer.noul) : NaN;
     if (!Number.isFinite(p)) {

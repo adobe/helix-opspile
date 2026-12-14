@@ -229,7 +229,7 @@ async function world(srv, { clef = () => 0.1 } = {}) {
   const AI = {
     namer: '[]',
     async run(model, input) {
-      if (!model.endsWith('/clef')) {
+      if (!model.endsWith('/clef-2')) {
         return { response: this.namer };
       }
       const answers = {};

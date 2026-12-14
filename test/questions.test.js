@@ -85,7 +85,7 @@ function env() {
     clef: [],
     AI: {
       async run(model, input) {
-        assert.equal(model, '@cf/cloudflare/clef');
+        assert.equal(model, '@cf/cloudflare/clef-2');
         e.clef.push(input);
         const [name] = Object.keys(input.questions);
         const p = name === 'declines' ? e.declines : e.need;
