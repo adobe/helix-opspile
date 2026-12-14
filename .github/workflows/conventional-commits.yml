@@ -1,0 +1,42 @@
+name: Conventional commits
+
+on:
+  pull_request:
+    # `edited` too, so a pull request retargeted at main is checked again.
+    types: [opened, synchronize, reopened, edited]
+  # In the merge queue, the check passes without looking again: the pull request passed it to
+  # get in line, and its commits are the same. The queue requires it as the pull request does.
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # A pull request needs at least one commit whose subject is a conventional commit,
+  # `type(scope)!: subject` (scope and `!` optional), or it is not released. The types are
+  # those of the Conventional Commits convention (@commitlint/config-conventional).
+  conventional-commits:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the commits' subjects
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+          subjects=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --paginate \
+            --jq '.[].commit.message | split("\n")[0]')
+          echo "$subjects"
+          if grep -qE "^($types)(\([^()]+\))?!?: [^ ]" <<< "$subjects"; then
+            exit 0
+          fi
+          echo "::error title=No conventional commit::None of this pull request's commits is a" \
+            "conventional commit, so it is not released. Reword one (git commit --amend, or git" \
+            "rebase -i) to start with 'feat: ' for a feature or 'fix: ' for a fix, optionally" \
+            "with a scope ('fix(kb): ...'); one of $types."
+          exit 1
+      - name: Pass in the merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "Checked on the pull request."
