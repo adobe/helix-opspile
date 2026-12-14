@@ -5,8 +5,8 @@
    `sweepTopicMap`; src/topicdrafts.js `reconcileMap` (its miss counts, one batch).
    docs/STATE-MACHINES.md, "Topic rebuild"; docs/models/README.md runs it.
 
-   Time is counted in steps (`now`, Tick), Gap of them MIN_RECONCILE_GAP and Stale of them
-   STALE_DAYS. Each map is a row of topic_maps: built (`built`, at `bat`), its turn taken at `rat`
+   Time is counted in steps (`now`, Tick), Gap of them MIN_RECONCILE_GAP, Stale of them
+   STALE_DAYS and Backoff CRON_RETRY_MS. Each map is a row of topic_maps: built (`built`, at `bat`), its turn taken at `rat`
    (`reconciled_at`, None for none), its reconcile's batch landed `recs` times.
      Rebuild   two people (or one in two tabs), once each. Ask: the INSERT of topic_rebuilds,
                only while no other is open and no map took its turn in the last Gap, and the
@@ -16,8 +16,9 @@
                a failure, which gives the turn back with FixRelease), JEnd. A consumer dies at any
                step (Die), MaxDie in all: the queue delivers that job again.
      Cron      a run, any number of times: CCheck (with FixStale, due when the newest map that
-               took a turn is Stale old, or none did; else when the newest map is), CBuild, CClaim
-               and CReconcile as the job's.
+               took a turn is Stale old, or none did; else when the newest map is; and, with
+               FixBackoff, the cron's own last map is Backoff old), CBuild, CClaim and CReconcile
+               as the job's; two reconciles may fail (MaxFail).
      Claim     with FixClaim, one statement: the map takes its turn only while it has none and no
                map took one in the last Gap; else (the guard read, then written: Broken) CRead
                decides from what it read and CWrite writes the turn whatever happened between.
@@ -28,8 +29,9 @@
 
    Promises: a map's reconcile lands once at most (OnePerMap); two maps that took their turns
    took them Gap apart or more, so a draft's misses (STALE_MAPS) and the candidates' "again" are
-   counted at most once a Gap (Paced); a reconcile that failed holds no turn (NoFailedTurn); and the
-   cron never takes Stale since the last reconcile for fresh (NoLostWeek).
+   counted at most once a Gap (Paced); a reconcile that failed holds no turn (NoFailedTurn); the
+   cron never takes Stale since the last reconcile for fresh (NoLostWeek); and a reconcile that
+   fails again and again has the cron build a map once a Backoff, not every run (NoStorm).
 
    Code (compared with this model; `npm run models -- --stamp TopicRebuild` after comparing again):
      src/topicrebuild.js askRebuild c4584edd
@@ -37,7 +39,7 @@
      src/topicsapi.js rebuildTopics 3afec345
      src/topicmap.js claimReconcile a48013e9
      src/topicmap.js afterBuilt 979fad30
-     src/topicmap.js sweepTopicMap e20584cd
+     src/topicmap.js sweepTopicMap 7d66ca4b
      src/topicsplit.js afterMap 4b8ba297
      src/topicdrafts.js reconcileMap 378cb4c4
 *)
@@ -51,7 +53,9 @@ CONSTANTS Gap,        \* steps of the clock: MIN_RECONCILE_GAP
           MaxFail,    \* reconciles that fail, in all
           FixClaim,   \* the turn taken in one conditional statement
           FixRelease, \* a failed reconcile gives its turn back
-          FixStale    \* the cron counts its week from the newest map that took a turn
+          FixStale,   \* the cron counts its week from the newest map that took a turn
+          Backoff,    \* steps of the clock: CRON_RETRY_MS
+          FixBackoff  \* the cron builds no map while its own last one is Backoff young
 
 None == 99
 Maps == 1..MaxMaps
@@ -60,9 +64,12 @@ Consumers == {"w1", "w2"}
 Crons == {"c1"}
 
 VARIABLES now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-          cpc, cmap, cok, dies, fails, lost
+          cpc, cmap, cok, dies, fails, lost, cbuilt, storm
 vars == <<now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-          cpc, cmap, cok, dies, fails, lost>>
+          cpc, cmap, cok, dies, fails, lost, cbuilt, storm>>
+\* When the cron last built a map (None: never), and whether it built one again sooner than
+\* Backoff after that.
+cronv == <<cbuilt, storm>>
 
 Init == /\ now = 0 /\ nmaps = 0
         /\ built = [m \in Maps |-> FALSE] /\ bat = [m \in Maps |-> 0]
@@ -73,7 +80,7 @@ Init == /\ now = 0 /\ nmaps = 0
         /\ wmap = [w \in Consumers |-> 1] /\ wok = [w \in Consumers |-> FALSE]
         /\ cpc = [c \in Crons |-> "idle"] /\ cmap = [c \in Crons |-> 1]
         /\ cok = [c \in Crons |-> FALSE]
-        /\ dies = 0 /\ fails = 0 /\ lost = FALSE
+        /\ dies = 0 /\ fails = 0 /\ lost = FALSE /\ cbuilt = None /\ storm = FALSE
 
 Turned == {m \in Maps : rat[m] # None}
 \* No map took its turn in the last Gap (the claim's and the ask's NOT EXISTS).
@@ -84,7 +91,7 @@ Newest == IF nmaps = 0 THEN None ELSE bat[nmaps]
 
 Tick == /\ now < MaxTime /\ now' = now + 1
         /\ UNCHANGED <<nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-                       cpc, cmap, cok, dies, fails, lost>>
+                       cpc, cmap, cok, dies, fails, lost, cronv>>
 
 \* A new map, of the clock now (buildTopicMap's INSERT).
 Build(m) == /\ built' = [built EXCEPT ![m] = TRUE] /\ bat' = [bat EXCEPT ![m] = now]
@@ -100,7 +107,7 @@ Ask(a) == /\ ask[a] = "none"
                     /\ IF (\A b \in Asks : ask[b] # "open") /\ nmaps < MaxMaps
                          THEN Build(nmaps + 1) ELSE UNCHANGED <<nmaps, built, bat>>
           /\ UNCHANGED <<now, rat, recs, failed, wpc, wask, wmap, wok, cpc, cmap, cok, dies, fails,
-                         lost>>
+                         lost, cronv>>
 
 \* The claim, of map m by a process whose pc and flag are updated by the caller: with FixClaim
 \* the conditional UPDATE; else the read (`ok` what it saw) and later the unconditional write.
@@ -124,7 +131,7 @@ WTake(w) == /\ wpc[w] = "idle"
                                /\ wask' = [wask EXCEPT ![w] = a]
             /\ wpc' = [wpc EXCEPT ![w] = "start"]
             /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, wmap, wok, cpc, cmap,
-                           cok, dies, fails, lost>>
+                           cok, dies, fails, lost, cronv>>
 \* runRebuild: an ended Rebuild builds nothing; else the map.
 WStart(w) == /\ wpc[w] = "start"
              /\ IF ask[wask[w]] = "open" /\ nmaps < MaxMaps
@@ -133,7 +140,7 @@ WStart(w) == /\ wpc[w] = "start"
                   ELSE /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
                        /\ UNCHANGED <<nmaps, built, bat>>
              /\ UNCHANGED <<now, rat, recs, failed, ask, queue, cpc, cmap, cok, dies, fails,
-                            lost>>
+                            lost, cronv>>
 WClaim(w) == /\ wpc[w] = "claim"
              /\ LET m == wmap[w] IN
                   IF FixClaim
@@ -144,45 +151,51 @@ WClaim(w) == /\ wpc[w] = "claim"
                          /\ wpc' = [wpc EXCEPT ![w] = "write"]
              /\ IF FixClaim THEN UNCHANGED wok ELSE TRUE
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wask, wmap, cpc, cmap,
-                            cok, dies, fails, lost>>
+                            cok, dies, fails, lost, cronv>>
 WWrite(w) == /\ wpc[w] = "write"
              /\ IF wok[w] THEN TakeTurn(wmap[w]) ELSE UNCHANGED rat
              /\ wpc' = [wpc EXCEPT ![w] = IF wok[w] THEN "reconcile" ELSE "end"]
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wask, wmap, wok, cpc,
-                            cmap, cok, dies, fails, lost>>
+                            cmap, cok, dies, fails, lost, cronv>>
 WReconcile(w) == /\ wpc[w] = "reconcile"
                  /\ Land(wmap[w]) \/ Fail(wmap[w])
                  /\ wpc' = [wpc EXCEPT ![w] = "end"]
                  /\ UNCHANGED <<now, nmaps, built, bat, ask, queue, wask, wmap, wok, cpc, cmap,
-                                cok, dies, lost>>
+                                cok, dies, lost, cronv>>
 \* The Rebuild ended (topic_rebuilds.done_at), whatever came of it.
 WEnd(w) == /\ wpc[w] = "end"
            /\ ask' = [ask EXCEPT ![wask[w]] = "done"]
            /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
            /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, queue, cpc, cmap, cok, dies,
-                          fails, lost>>
+                          fails, lost, cronv>>
 \* The consumer dies (CPU, the isolate): the queue delivers the job again.
 WDie(w) == /\ wpc[w] \in {"start", "claim", "write", "reconcile", "end"} /\ dies < MaxDie
            /\ dies' = dies + 1
            /\ queue' = [queue EXCEPT ![wask[w]] = @ + 1]
            /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
            /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, cpc, cmap, cok, fails,
-                          lost>>
+                          lost, cronv>>
 
 \* ---- the cron ---------------------------------------------------------------------------------
-Due == IF FixStale THEN LastTurn = None \/ now >= LastTurn + Stale
-                   ELSE Newest = None \/ now >= Newest + Stale
+Stale_ == IF FixStale THEN LastTurn = None \/ now >= LastTurn + Stale
+                     ELSE Newest = None \/ now >= Newest + Stale
+\* CRON_RETRY_MS: not while the cron's own last map is younger, whatever its reconcile came to.
+Rested == ~FixBackoff \/ cbuilt = None \/ now >= cbuilt + Backoff
+Due == Stale_ /\ Rested
 ShouldBe == LastTurn = None \/ now >= LastTurn + Stale
 CCheck(c) == /\ cpc[c] = "idle"
-             /\ lost' = (lost \/ (~Due /\ ShouldBe))
+             /\ lost' = (lost \/ (~Stale_ /\ ShouldBe))
              /\ cpc' = [cpc EXCEPT ![c] = IF Due /\ nmaps < MaxMaps THEN "build" ELSE "idle"]
              /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap,
-                            wok, cmap, cok, dies, fails>>
+                            wok, cmap, cok, dies, fails, cronv>>
 CBuild(c) == /\ cpc[c] = "build"
              /\ IF nmaps < MaxMaps
-                  THEN Build(nmaps + 1) /\ cmap' = [cmap EXCEPT ![c] = nmaps + 1]
+                  THEN /\ Build(nmaps + 1) /\ cmap' = [cmap EXCEPT ![c] = nmaps + 1]
                        /\ cpc' = [cpc EXCEPT ![c] = "claim"]
-                  ELSE UNCHANGED <<nmaps, built, bat, cmap>> /\ cpc' = [cpc EXCEPT ![c] = "idle"]
+                       /\ storm' = (storm \/ (cbuilt # None /\ now < cbuilt + Backoff))
+                       /\ cbuilt' = now
+                  ELSE /\ UNCHANGED <<nmaps, built, bat, cmap, cronv>>
+                       /\ cpc' = [cpc EXCEPT ![c] = "idle"]
              /\ UNCHANGED <<now, rat, recs, failed, ask, queue, wpc, wask, wmap, wok, cok, dies,
                             fails, lost>>
 CClaim(c) == /\ cpc[c] = "claim"
@@ -196,19 +209,19 @@ CClaim(c) == /\ cpc[c] = "claim"
              /\ IF FixClaim THEN UNCHANGED cok ELSE TRUE
              /\ cmap' = [cmap EXCEPT ![c] = IF FixClaim /\ ~ClaimNow(cmap[c]) THEN 1 ELSE @]
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-                            dies, fails, lost>>
+                            dies, fails, lost, cronv>>
 CWrite(c) == /\ cpc[c] = "write"
              /\ IF cok[c] THEN TakeTurn(cmap[c]) ELSE UNCHANGED rat
              /\ cpc' = [cpc EXCEPT ![c] = IF cok[c] THEN "reconcile" ELSE "idle"]
              /\ cok' = [cok EXCEPT ![c] = FALSE]
              /\ cmap' = [cmap EXCEPT ![c] = IF cok[c] THEN @ ELSE 1]
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-                            dies, fails, lost>>
+                            dies, fails, lost, cronv>>
 CReconcile(c) == /\ cpc[c] = "reconcile"
                  /\ Land(cmap[c]) \/ Fail(cmap[c])
                  /\ cpc' = [cpc EXCEPT ![c] = "idle"] /\ cmap' = [cmap EXCEPT ![c] = 1]
                  /\ UNCHANGED <<now, nmaps, built, bat, ask, queue, wpc, wask, wmap, wok, cok,
-                                dies, lost>>
+                                dies, lost, cronv>>
 
 Next == \/ Tick
         \/ \E a \in Asks : Ask(a)
@@ -230,4 +243,6 @@ Paced == \A m1, m2 \in Turned : m1 # m2 =>
 NoFailedTurn == \A m \in Maps : failed[m] => rat[m] = None
 
 NoLostWeek == ~lost
+
+NoStorm == ~storm
 ====

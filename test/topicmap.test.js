@@ -14,8 +14,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, KEEP, kmeans, latestTopicMap,
-  MIN_RECONCILE_GAP, MIN_THREADS, NAMER_ALL,
+  afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, CRON_RETRY_MS, KEEP, kmeans,
+  latestTopicMap, MIN_RECONCILE_GAP, MIN_THREADS, NAMER_ALL,
   areaTopics, shares, parseNames, productKey, productsOf, sweepTopicMap, techIndex, topicCount,
   topicFacts,
 } from '../src/topicmap.js';
@@ -622,6 +622,24 @@ describe('topic map: building', () => {
     const due = await sweepTopicMap(env, later(7), { after });
     assert.equal(due.k, 3);
     assert.deepEqual(due.topics, { map: due.built });
+  });
+
+  it('builds again a few hours after a reconcile that failed, not every run', async () => {
+    const env = await setup();
+    const after = async () => ({ error: 'D1 overloaded' });
+    const at = (ms) => new Date(NOW.getTime() + ms);
+    const first = await sweepTopicMap(env, NOW, { after });
+    assert.deepEqual(first.topics, { error: 'D1 overloaded' });
+    const waiting = { waiting: NOW.toISOString() };
+    assert.deepEqual(await sweepTopicMap(env, at(20 * 60000), { after }), waiting);
+    assert.deepEqual(await sweepTopicMap(env, at(CRON_RETRY_MS - 1), { after }), waiting);
+    // A Rebuild's map that only shows, built meanwhile, is none of the cron's: it counts not.
+    await buildTopicMap(env, { now: at(60000), by: 'Ada' });
+    const ok = async (e, b) => ({ map: b.id });
+    const again = await sweepTopicMap(env, at(CRON_RETRY_MS), { after: ok });
+    assert.deepEqual(again.topics, { map: again.built });
+    const cron = env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM topic_maps WHERE built_by = 'cron'");
+    assert.equal(cron.get().n, 2);
   });
 
   it('reconciles one map a MIN_RECONCILE_GAP, and a failed reconcile gives its turn back', async () => {

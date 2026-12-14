@@ -3046,7 +3046,8 @@ twice its share of all the map's threads). The lift keeps what is
   some five hours for thirty candidates), so a reconcile never lets go of the previous map's
   candidates half done, and it is the backfill's daily cap of their answers. At one a day, a
   draft is removed three days after its cluster went, at the soonest. A reconcile that fails
-  gives the turn back (a failure is no reconcile). The map itself is as it was. A **Rebuild**
+  gives the turn back (a failure is no reconcile), and the cron builds no map while its own last
+  one is CRON_RETRY_MS (four hours) old, so one that fails every time is tried six times a day. The map itself is as it was. A **Rebuild**
   (src/topicrebuild.js, `POST /api/topics`) proposes topics once the newest reconciled map is a
   day old: the button says so ("Rebuild and propose topics", else "Rebuild map only", whose title
   says from when it would and when the cron will). It is asked (`topic_rebuilds`: inserted in one

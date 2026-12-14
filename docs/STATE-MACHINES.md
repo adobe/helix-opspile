@@ -1632,7 +1632,9 @@ statement, only while it has none and no map took one in the last MIN_RECONCILE_
 built at once (the cron's and a Rebuild's, two Rebuilds' jobs) one is reconciled; a reconcile that
 fails gives it back (`WHERE NOT EXISTS` its `topic_reconciles` row: a batch that landed keeps it),
 and one whose run died keeps it, which the page shows as unfinished. The cron builds when the newest
-reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile.
+reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile, and the last map
+the cron built is CRON_RETRY_MS (four hours) old, so a reconcile that fails every time is tried six
+times a day, not every run.
 
 **Topic rebuild.** none → asked → built → reconciled, not reconciled or failed → ended, or let go
 (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked in one
@@ -1651,8 +1653,9 @@ as one whose job died, and the page says it did not finish. Model:
 and its job delivered again, the cron, a reconcile failing, the clock between any two statements;
 `Broken` configurations: the turn's guard read before its write (two maps reconciled within the
 gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
-(`TopicRebuildBrokenRelease.cfg`), and the cron's week counted from the newest map, which a map
-only puts off (`TopicRebuildBrokenStale.cfg`)).
+(`TopicRebuildBrokenRelease.cfg`), the cron's week counted from the newest map, which a map
+only puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having
+the cron build a map every run (`TopicRebuildBrokenStorm.cfg`)).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in

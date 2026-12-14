@@ -77,6 +77,12 @@ export const KEEP = 5;
  * one a day, a draft is removed three days after its cluster went, at the soonest.
  */
 export const MIN_RECONCILE_GAP = 86400000;
+/**
+ * The cron builds no map while the last one it built is this young, whatever came of its
+ * reconcile: one that fails gives its turn back, and would otherwise have the cron build a map
+ * every run (CONTENT's reads, the namer, the maps kept), where now it tries six times a day.
+ */
+export const CRON_RETRY_MS = 4 * 3600000;
 /** Vectors per CONTENT.getByIds call. */
 const GET_BATCH = 20;
 /** Titles the namer reads per topic, the most typical first. */
@@ -1074,8 +1080,9 @@ export async function afterBuilt(env, built, after, now = new Date()) {
 
 /**
  * Cron: builds a topic map when the newest reconciled one is STALE_DAYS old, or there is none, or
- * the newest has no space. `after`, given, reconciles it (afterBuilt), and what it answers is
- * `topics`. A Rebuild's map that only shows holds nothing off: the week counts from a reconcile.
+ * the newest has no space, and the last map the cron built is CRON_RETRY_MS old. `after`, given,
+ * reconciles it (afterBuilt), and what it answers is `topics`. A Rebuild's map that only shows
+ * holds nothing off: the week counts from a reconcile.
  */
 export async function sweepTopicMap(env, now = new Date(), { after = null } = {}) {
   if (!env.CONTENT || !env.AI) {
@@ -1083,10 +1090,15 @@ export async function sweepTopicMap(env, now = new Date(), { after = null } = {}
   }
   const row = await env.DB.prepare(`SELECT (SELECT vectors IS NOT NULL FROM topic_maps
       ORDER BY built_at DESC, id DESC LIMIT 1) AS space,
-    (SELECT MAX(reconciled_at) FROM topic_maps) AS at`).first();
+    (SELECT MAX(reconciled_at) FROM topic_maps) AS at,
+    (SELECT MAX(built_at) FROM topic_maps WHERE built_by = 'cron') AS cron`).first();
   // One from before maps kept their space is built again: the trends need it (src/trends.js).
   if (row && row.at && row.space && now.getTime() - Date.parse(row.at) < STALE_DAYS * 86400000) {
     return { fresh: row.at };
+  }
+  // A map of its own whose reconcile failed is tried again a few hours on, not every run.
+  if (row && row.cron && now.getTime() - Date.parse(row.cron) < CRON_RETRY_MS) {
+    return { waiting: row.cron };
   }
   const built = await buildTopicMap(env, { now });
   if (built.error) {
