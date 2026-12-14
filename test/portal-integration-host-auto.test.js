@@ -100,6 +100,20 @@ describe('auto-approval of every organization of a host', () => {
     assert.equal((await w.list({ bearer: bo })).status, 200);
   });
 
+  it('numbers a new organization\'s channel and customer past five names the host has', async () => {
+    const w = world();
+    // Other organizations' channels, each its own customer.
+    ['agents-mill', ...[2, 3, 4, 5, 6].map((n) => `agents-mill-${n}`)].forEach((name, i) => w.db.sqlite
+      .prepare(`INSERT INTO integration_customers (host, tenant, customer, name, enabled, approved_by,
+        approved_at) VALUES ('panel', ?, ?, ?, 1, 'x@staff.example', ?)`)
+      .run(`T${i}@AdobeOrg`, name, name, Math.floor(now / 1000) - 7200));
+    assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
+    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    const c = channels(w).find((x) => x.tenant === ORG);
+    assert.deepEqual([c.name, c.enabled], ['agents-mill-7', 1]);
+    assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill-7' }, { target: 'team', value: 'agents' }]);
+  });
+
   it('files under a customer the inbox knows only by the verified mail domain', async () => {
     const w = world();
     assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
@@ -204,13 +218,13 @@ describe('auto-approval of every organization of a host', () => {
     w.portal.OPSPILE.accessRequested = away;
     const by = { email: ADMIN.email, name: 'auto-approved' };
     await platform.reserve(w.portal, {
-      id: 1, customer: 'agents-mill-2', name: 'agents-mill-2', by, auto: true,
+      id: 1, customer: 'agents-mill-12', name: 'agents-mill-12', by, auto: true,
     });
     const res = await quiet(() => autoApproveIntegration(w.inbox, 1));
     assert.equal(res.status, 200);
     const [c] = channels(w);
-    assert.deepEqual([c.name, c.enabled], ['agents-mill-2', 1]);
-    assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill-2' }, { target: 'team', value: 'agents' }]);
+    assert.deepEqual([c.name, c.enabled], ['agents-mill-12', 1]);
+    assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill-12' }, { target: 'team', value: 'agents' }]);
   });
 
   it('is for the admin team, and for user-token hosts only', async () => {
