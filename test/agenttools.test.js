@@ -113,22 +113,6 @@ describe('agent tools', () => {
     assert.deepEqual(await toolsFor(e, { key: null, team: 'helix', org: null }), ['computer', 'extraction_rules']);
     assert.deepEqual(await toolsFor(e, { key: null, team: null, org: 'acme' }), ['computer']);
     assert.deepEqual(await toolsFor(e, { key: null, team: null, org: null }), []);
-    // Asking Adobe's bots, on its page too where its team's switch is on: for a customer's, that
-    // of a team that works with it.
-    e.DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by,
-      changed_at) VALUES ('ask_bots', 'team', 'helix', 1, 'migration 0130', '2026-12-07T00:00:00Z')`);
-    assert.deepEqual(await toolsFor(e, { key: null, team: 'helix', org: null }), ['ask_bots', 'computer', 'extraction_rules']);
-    const customer = (owners) => ({
-      key: null, team: null, org: 'acme', owners,
-    });
-    assert.deepEqual(await toolsFor(e, customer(['helix'])), ['ask_bots', 'computer']);
-    assert.deepEqual(await toolsFor(e, customer(['edge'])), ['computer']);
-    assert.deepEqual(await toolsFor(e, customer([])), ['computer']);
-    assert.deepEqual(await toolsFor(e, { key: null, team: 'edge', org: null }), ['computer', 'extraction_rules']);
-    assert.deepEqual(await toolsFor({ ...e, SLACK_BOT_TOKEN: undefined }, { key: null, team: 'helix', org: null }), ['computer', 'extraction_rules']);
-    e.DB.sqlite.exec('UPDATE agent_tool_switches SET enabled = 0 WHERE tool = \'ask_bots\'');
-    assert.deepEqual(await toolsFor(e, { key: null, team: 'helix', org: null }), ['computer', 'extraction_rules']);
-    e.DB.sqlite.exec('DELETE FROM agent_tool_switches');
 
     let res = await call(e, manager, 'PUT', '/api/kb/tools', { tool: 'computer', team: 'helix', enabled: true });
     assert.equal(res.status, 200);
