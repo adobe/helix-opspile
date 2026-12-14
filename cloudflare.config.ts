@@ -341,6 +341,11 @@ export default defineConfig(({ mode }) => {
       ...(deployed && domains().length ? { domains: domains() } : {}),
       // Workers Logs; logs carry event metadata only, never message content.
       observability: { enabled: true },
+      // CPU per invocation, the Paid plan's most (default 30 s): every invocation, the queue's
+      // consumers and the cron's runs too. A topic map's build takes some 15 s of CPU and its
+      // reconcile a few more (src/topicrebuild.js), and a twenty-minute cron run up to 10 s
+      // besides; at 30 s the first Rebuild's job was killed after its reconcile (exceededCpu).
+      limits: { cpuMs: 300_000 },
       // Pi (thread agents) and isomorphic-git use Node's Buffer and friends.
       compatibilityFlags: ['nodejs_compat'],
       // Renews the Graph subscription, which lives at most 60 minutes (#5), and creates

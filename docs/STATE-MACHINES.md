@@ -1669,9 +1669,9 @@ job or a Rebuild inside the gap builds one in a single run, a row when it is don
 five are kept, and the newest reconciled one. A build that fails (too few threads, no index, D1
 overloaded) writes nothing and leaves the last map on the page; two at once both write a row, and
 the newer is shown.
-A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`) is taken in one
-statement, only while it has none and no map took one in the last MIN_RECONCILE_GAP, so of two maps
-built at once (the cron's and a Rebuild's, two Rebuilds' jobs) one is reconciled; a reconcile that
+A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`, of when it is taken)
+is taken in one statement, only while it has none and no map took one in the last
+MIN_RECONCILE_GAP, so of two maps built at once (the cron's and a Rebuild's, two Rebuilds' jobs) one is reconciled; a reconcile that
 fails gives it back (`WHERE NOT EXISTS` its `topic_reconciles` row: a batch that landed keeps it),
 and one whose run died keeps it, which the page shows as unfinished. The cron builds when the newest
 reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile, and its last try
@@ -1681,30 +1681,42 @@ src/crontries.js `claimTry`), taken before the build in one statement (an upsert
 map, waits as a reconcile that fails does: either is tried six times a day, not every run. The try
 is no outcome: it makes nothing fresh or reconciled, and a Rebuild neither reads nor takes it.
 
-**Topic rebuild.** none → asked → built → reconciled, not reconciled or failed → ended, or let go
-(`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked in one
-statement (`INSERT … SELECT … WHERE NOT EXISTS` an open one, of the last ASK_MS, `AND NOT EXISTS` a
-map reconciled in the last MIN_RECONCILE_GAP), so two clicks at once ask one, the other a 409, and
-its queue job (`{ topicmap: id }`) is sent after the insert; a send that fails ends it at once with
-its error. The job builds nothing for one that ended or was let go (a delivery after its end, or a
-late one); else it builds the map, records it (`map`), takes the map's turn (above: the cron may
-have taken one meanwhile, and then the Rebuild ends with "another map was reconciled meanwhile"),
-reconciles and splits it in the same invocation, and ends it (`done_at`, its `error`). A job that
-dies half way is delivered again by the queue, and builds again while the Rebuild is open: a map
-it built before took no turn (the next delivery's may) or holds it (the next takes none in the
-gap), and nothing is counted twice. One open longer than ASK_MS, longer than a queue job lives,
-is let go, as one whose job died, and the page says it did not finish. Model:
-[TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two consumers of their jobs, one dying
-and its job delivered again, the cron, two reconciles failing, the clock between any two statements;
-`Broken` configurations: the turn's guard read before its write (two maps reconciled within the
-gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
-(`TopicRebuildBrokenRelease.cfg`), the cron's week counted from the newest map, which a map
-only puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having
-the cron build a map every run (`TopicRebuildBrokenStorm.cfg`), the back-off counted from the maps
-the cron built rather than its tries, a failing build having it build every run
-(`TopicRebuildBrokenAttempt.cfg`), and the try read before it is written, two cron runs at once
-both building (`TopicRebuildBrokenTwice.cfg`); builds that fail, `TopicRebuildFails.cfg`, and two
-cron runs at once, `TopicRebuildCrons.cfg`, hold).
+**Topic rebuild.** none → asked → started → built → reconciled → split, or ended on the way with
+what stopped it (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is
+asked in one statement (`INSERT … SELECT … WHERE NOT EXISTS` an open one, of the last ASK_MS, `AND
+NOT EXISTS` a map reconciled in the last MIN_RECONCILE_GAP), so two clicks at once ask one, the
+other a 409, and its queue job (`{ topicmap: id }`) is sent after the insert; a send that fails
+ends it at once with its error. The job builds nothing for one that ended or was let go (a
+delivery after its end, or a late one). Else it takes the build (`started_at`, one statement
+`WHERE started_at IS NULL`), builds the map and records it (`map`, `WHERE done_at IS NULL`: one
+ended meanwhile only shows), takes the map's turn (above: another map may have taken one, and
+then the Rebuild ends with "another map was reconciled meanwhile"), reconciles it and queues its
+split, `{ topicsplit: map, rebuild }`, a job of its own (`runSplit`): the map read back with its
+threads' vectors from CONTENT (src/topicsplit.js `storedMap`; buildTopicMap keeps them nowhere),
+split (`splitMap`, which changes nothing run again), the split's counts or its error added to the
+reconcile's report, and the Rebuild ended. So the build and reconcile, and the split, each have an
+invocation's CPU. A job delivered again after its invocation died (CPU, the isolate) builds no
+second map: one whose row has a map goes on from it (reconciled and not split: the split, in that
+invocation; split: the end), and else ends with what stopped it ("the job stopped while it built
+the map", "before map N was reconciled"), keeping a turn the map holds, as its batch may have
+landed (no double count). A split's job delivered again after it was done splits nothing. The cron
+ends every Rebuild open longer than ASK_MS, longer than a queue job lives ("the job did not
+finish"), so the page shows no Rebuild under way for one whose job is gone; a split that did not
+run (its job not queued, its run dead or failed) the page says so. The cron's own map is
+reconciled in its run and split by the same job (a cron run is not delivered again: one that
+dies between the reconcile and the queue leaves the map unsplit, which the page says). Model:
+[TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two consumers of their jobs and of the
+splits' jobs, one dying, after the reconcile too, and its job delivered again, the cron, two
+reconciles failing, the clock between any two statements; `Broken` configurations: the turn's
+guard read before its write (two maps reconciled within the gap: `TopicRebuildBroken.cfg`), a
+failed reconcile keeping its turn (`TopicRebuildBrokenRelease.cfg`), the cron's week counted from
+the newest map, which a map only puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a
+failing reconcile having the cron build a map every run (`TopicRebuildBrokenStorm.cfg`), the
+back-off counted from the maps the cron built rather than its tries, a failing build having it
+build every run (`TopicRebuildBrokenAttempt.cfg`), the try read before it is written, two cron
+runs at once both building (`TopicRebuildBrokenTwice.cfg`), and a job delivered again that builds
+again, a second map of one Rebuild (`TopicRebuildBrokenResume.cfg`); builds that fail,
+`TopicRebuildFails.cfg`, and two cron runs at once, `TopicRebuildCrons.cfg`, hold).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in
@@ -1947,10 +1959,10 @@ between them written over), and no draft check at all (a confirmed topic written
 
 **Topic splits.** a path too big → split → its parts candidates, waiting (a split of it open),
 later (other paths' first), no (dismissed) or once → written as drafts under it, as any candidate
-(src/topicsplit.js, then "Topic drafts"). After the reconcile, in the same run, one batch per map
-writes each split's row (`topic_splits`), the centre of each part that matched a file, and a row of
-`topic_candidates` for each other part, its state decided in the batch: a split is open while a
-part of another map's may still be written (`new` to `writing`: a run that read that map as the
+(src/topicsplit.js, then "Topic drafts"). After the reconcile, in a queue job of its own ("Topic
+rebuild"), one batch per map writes each split's row (`topic_splits`), the centre of each part
+that matched a file, and a row of `topic_candidates` for each other part, its state decided in
+the batch: a split is open while a part of another map's may still be written (`new` to `writing`: a run that read that map as the
 newest writes it after the next map is built), while a write of a part is recorded
 (`topic_writes.split`) in the last day (under way, or a run that died after its push, which the
 cron compiles long before), or while a part is a draft; it is dismissed once a person dismissed a

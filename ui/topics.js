@@ -1446,7 +1446,7 @@ function renderBar() {
     text = 'Building…';
   } else if (r?.asked) {
     text = 'Proposing topics…';
-    title = `A rebuild ${r.asked.by ? `${r.asked.by} asked for ` : ''}${ago(r.asked.at)} builds a map and proposes topics from it`;
+    title = `A rebuild ${r.asked.by ? `${r.asked.by} asked for ` : ''}${ago(r.asked.at)} builds a map, reconciles it and splits its big topics`;
   } else if (state.available && r?.reconciles) {
     text = `${verb} and propose topics`;
     title = 'Builds a new topic map, then reconciles it with the topic files and splits the big topics, as the weekly cron does: it proposes draft topics. It takes a few minutes.';
@@ -1470,8 +1470,11 @@ function reconcileText(r) {
   if (!r) return ['', ''];
   const last = r.last;
   if (r.asked && !r.asked.map) return ['Proposing topics: building the map…', `Asked ${ago(r.asked.at)}`];
+  if (last?.state === 'splitting') {
+    return ['Splitting the big topics…', `Reconciled ${ago(last.at)}: ${plural(last.report?.candidates || 0, 'candidate')}. The big topics are split in a job of their own: the page says what it came to once it is done`];
+  }
   if (r.asked || last?.state === 'reconciling') {
-    return ['Reconciling…', 'The map is reconciled with the topic files and its big topics split: the page says what it came to once it is done'];
+    return ['Reconciling…', 'The map is reconciled with the topic files, then its big topics split: the page says what it came to once it is done'];
   }
   if (r.failed) return [`The last rebuild proposed no topics: ${r.failed.error}`, `Ended ${ago(r.failed.at)}`];
   if (!last) return ['', ''];
@@ -1482,13 +1485,13 @@ function reconcileText(r) {
   const split = rep.split || {};
   const parts = [
     plural(rep.candidates || 0, 'candidate'),
-    split.error ? 'the split failed' : plural(split.split || 0, 'split'),
+    last.state === 'unsplit' ? 'the split did not run' : plural(split.split || 0, 'split'),
     `${plural(last.written, 'draft')} written${last.pending ? ` (${last.pending} in the works)` : ''}`,
   ];
   const title = [
     `Reconciled ${ago(last.at)}: ${rep.matched ?? 0} clusters matched a topic file, ${rep.missed ?? 0} drafts matched none, ${rep.once ?? 0} clusters found once (a candidate the next time), ${(rep.proposed || 0)} proposed as Features.`,
-    split.error ? `The split failed: ${split.error}.` : `${plural(split.candidates || 0, 'topic')} split into draft parts, ${plural(split.proposed || 0, 'technology', 'technologies')} into proposed Features.`,
-    rep.ms != null ? `The reconcile took ${rep.ms} ms, the split ${split.ms ?? '?'} ms.` : '',
+    last.state === 'unsplit' ? `The split did not run: ${split.error || 'its job stopped before it'}.` : `${plural(split.candidates || 0, 'topic')} split into draft parts, ${plural(split.proposed || 0, 'technology', 'technologies')} into proposed Features.`,
+    rep.ms != null ? `The reconcile took ${rep.ms} ms${split.ms != null ? `, the split ${split.ms} ms` : ''}.` : '',
   ].filter(Boolean).join(' ');
   return [`Topics proposed ${ago(last.at)}: ${parts.join(', ')}`, title];
 }
@@ -1509,7 +1512,7 @@ function until(iso) {
 const POLL_MS = 10000;
 let watching = 0;
 function watchRebuild() {
-  const busy = (r) => Boolean(r?.asked || r?.last?.state === 'reconciling');
+  const busy = (r) => Boolean(r?.asked || ['reconciling', 'splitting'].includes(r?.last?.state));
   clearTimeout(watching);
   if (!busy(state.rebuild)) return;
   watching = setTimeout(async () => {
