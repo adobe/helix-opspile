@@ -1647,10 +1647,10 @@ have taken one meanwhile, and then the Rebuild ends with "another map was reconc
 reconciles and splits it in the same invocation, and ends it (`done_at`, its `error`). A job that
 dies half way is delivered again by the queue, and builds again while the Rebuild is open: a map
 it built before took no turn (the next delivery's may) or holds it (the next takes none in the
-gap), and nothing is counted twice. One open longer than ASK_MS, longer than a queue job lives, is let go,
-as one whose job died, and the page says it did not finish. Model:
+gap), and nothing is counted twice. One open longer than ASK_MS, longer than a queue job lives,
+is let go, as one whose job died, and the page says it did not finish. Model:
 [TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two consumers of their jobs, one dying
-and its job delivered again, the cron, a reconcile failing, the clock between any two statements;
+and its job delivered again, the cron, two reconciles failing, the clock between any two statements;
 `Broken` configurations: the turn's guard read before its write (two maps reconciled within the
 gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
 (`TopicRebuildBrokenRelease.cfg`), the cron's week counted from the newest map, which a map

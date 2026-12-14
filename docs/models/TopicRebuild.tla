@@ -6,8 +6,9 @@
    docs/STATE-MACHINES.md, "Topic rebuild"; docs/models/README.md runs it.
 
    Time is counted in steps (`now`, Tick), Gap of them MIN_RECONCILE_GAP, Stale of them
-   STALE_DAYS and Backoff CRON_RETRY_MS. Each map is a row of topic_maps: built (`built`, at `bat`), its turn taken at `rat`
-   (`reconciled_at`, None for none), its reconcile's batch landed `recs` times.
+   STALE_DAYS and Backoff CRON_RETRY_MS. Each map is a row of topic_maps: built (`built`, at
+   `bat`), its turn taken at `rat` (`reconciled_at`, None for none), its reconcile's batch landed
+   `recs` times.
      Rebuild   two people (or one in two tabs), once each. Ask: the INSERT of topic_rebuilds,
                only while no other is open and no map took its turn in the last Gap, and the
                queue job sent; else a map only, built in the request, which takes no turn.
