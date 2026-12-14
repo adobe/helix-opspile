@@ -1666,16 +1666,20 @@ version it names, and that a page shows only the translation of the draft text i
 **Topic map.** none → built → its turn taken (reconciled) or not → the newest reconciled a week
 old → built again (`topic_maps`, `src/topicmap.js`). No state in between: the cron, a Rebuild's
 job or a Rebuild inside the gap builds one in a single run, a row when it is done, and the newest
-five are kept, and the newest reconciled one. A build that fails (too few threads, no index) writes
-nothing and leaves the last map on the page; two at once both write a row, and the newer is shown.
+five are kept, and the newest reconciled one. A build that fails (too few threads, no index, D1
+overloaded) writes nothing and leaves the last map on the page; two at once both write a row, and
+the newer is shown.
 A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`) is taken in one
 statement, only while it has none and no map took one in the last MIN_RECONCILE_GAP, so of two maps
 built at once (the cron's and a Rebuild's, two Rebuilds' jobs) one is reconciled; a reconcile that
 fails gives it back (`WHERE NOT EXISTS` its `topic_reconciles` row: a batch that landed keeps it),
 and one whose run died keeps it, which the page shows as unfinished. The cron builds when the newest
-reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile, and the last map
-the cron built is CRON_RETRY_MS (four hours) old, so a reconcile that fails every time is tried six
-times a day, not every run.
+reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile, and its last try
+is CRON_RETRY_MS (four hours) old: never tried → tried → tried again four hours on (`cron_tries`,
+src/crontries.js `claimTry`), taken before the build in one statement (an upsert `WHERE tried_at
+<=` four hours ago), so two runs at once build once, and a build that fails or throws, writing no
+map, waits as a reconcile that fails does: either is tried six times a day, not every run. The try
+is no outcome: it makes nothing fresh or reconciled, and a Rebuild neither reads nor takes it.
 
 **Topic rebuild.** none → asked → built → reconciled, not reconciled or failed → ended, or let go
 (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked in one
@@ -1696,7 +1700,11 @@ and its job delivered again, the cron, two reconciles failing, the clock between
 gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
 (`TopicRebuildBrokenRelease.cfg`), the cron's week counted from the newest map, which a map
 only puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having
-the cron build a map every run (`TopicRebuildBrokenStorm.cfg`)).
+the cron build a map every run (`TopicRebuildBrokenStorm.cfg`), the back-off counted from the maps
+the cron built rather than its tries, a failing build having it build every run
+(`TopicRebuildBrokenAttempt.cfg`), and the try read before it is written, two cron runs at once
+both building (`TopicRebuildBrokenTwice.cfg`); builds that fail, `TopicRebuildFails.cfg`, and two
+cron runs at once, `TopicRebuildCrons.cfg`, hold).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in
