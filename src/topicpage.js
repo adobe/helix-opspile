@@ -300,9 +300,9 @@ export async function examplesOf(env, me, groups) {
  * (`[{ from, into, by, score }]`, `from` the draft that would go into `into`): as the reconcile
  * matches a cluster with a file (src/topicdrafts.js matchCluster), by Clef's answers, the
  * yes-threads of the two at MATCH (Jaccard) where Clef asked both on ANSWERED of their parent's
- * threads, else by their centres (`topic_centres`, CENTRE_MATCH in the newest cron map's space)
- * while either has too few answers. Into a confirmed one before a draft, into the bigger of two
- * drafts.
+ * threads, else by their centres (`topic_centres`, CENTRE_MATCH in the newest reconciled map's
+ * space) while either has too few answers. Into a confirmed one before a draft, into the bigger of
+ * two drafts.
  */
 export async function mergeSuggestions(env, rows) {
   const live = [...rows.values()].filter((r) => r.depth > 1 && r.enabled
@@ -328,7 +328,7 @@ export async function mergeSuggestions(env, rows) {
     env.DB.prepare(`SELECT path, centre FROM topic_centres WHERE removed_at IS NULL
       AND path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all(),
     env.DB.prepare(`SELECT r.mean FROM topic_reconciles r JOIN topic_maps m ON m.id = r.map
-      WHERE m.built_by = 'cron' ORDER BY m.built_at DESC, m.id DESC LIMIT 1`).first(),
+      WHERE m.reconciled_at IS NOT NULL ORDER BY m.built_at DESC, m.id DESC LIMIT 1`).first(),
   ]).catch(() => [{ results: [] }, { results: [] }, { results: [] }, { results: [] }, null]);
   const yesOf = new Map();
   for (const r of yes || []) {
@@ -403,8 +403,8 @@ async function techOf(env, ids) {
  *   Clef's check of the cron's (`check`: `{ own, others, pass }`), the agent's review (`review`),
  *   what the map that matched it last counted (`found`), the split it is a part of (`split`), and
  *   examples;
- * - `splits`: the paths a cron map split, each with its parts: drafts (by path) and the parts not
- *   written yet (`{ state, threads, customers, name? }`);
+ * - `splits`: the paths a reconciled map split, each with its parts: drafts (by path) and the
+ *   parts not written yet (`{ state, threads, customers, name? }`);
  * - `features`: the catalog's proposals (stage 4's one product's cluster, `kind: product`, and
  *   stage 6's parts of a technology, `kind: feature`), each with its technology, the catalog teams
  *   whose agent is asked, its counts and examples; written nowhere;
@@ -422,7 +422,7 @@ export async function proposedTopics(env, me) {
     env.DB.prepare(`SELECT path, split, MIN(done_at) AS at FROM topic_writes
       WHERE split IS NOT NULL AND action = 'draft' AND done_at IS NOT NULL GROUP BY path, split`).all()
       .catch(() => ({ results: [] })),
-    // The newest split of each path a cron map split (`k`), of the kept maps.
+    // The newest split of each path a reconciled map split (`k`), of the kept maps.
     env.DB.prepare(`SELECT s.map, s.path, s.threads, s.customers, s.why, s.k, s.found_at
       FROM topic_splits s WHERE s.kind = 'topic' AND s.k IS NOT NULL AND s.map = (SELECT MAX(x.map)
         FROM topic_splits x WHERE x.kind = 'topic' AND x.path = s.path AND x.k IS NOT NULL)`).all()

@@ -273,7 +273,7 @@ describe('the map and the trends on the tree (src/topicpage.js)', () => {
     const DB = db();
     const env = { DB };
     await compile(env, 'edge', [['cdn', AREA('CDN')], ['cdn/purges', TOPIC('Purges', 'moved_from: [cdn/stale]\n')], ['cdn/loops', DRAFT('Loops')]]);
-    DB.sqlite.exec(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map) VALUES (5, 'x', 'cron', 1, 3, '{}');
+    DB.sqlite.exec(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map, reconciled_at) VALUES (5, 'x', 'cron', 1, 3, '{}', 'x');
       INSERT INTO topic_matches (map, cluster, path, by, score) VALUES (5, 0, 'cdn/stale', 'answers', 0.7),
         (5, 1, 'cdn/gone', 'centre', 0.9), (4, 0, 'cdn/purges', 'answers', 0.8);
       INSERT INTO topic_candidates (map, cluster, area, kind, threads, path, state, found_at)

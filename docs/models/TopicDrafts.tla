@@ -57,7 +57,7 @@
    for it (OneFile).
 
    Code (compared with this model; `npm run models -- --stamp TopicDrafts` after comparing again):
-     src/topicdrafts.js reconcileMap 895e0325
+     src/topicdrafts.js reconcileMap 378cb4c4
      src/topicdrafts.js reconcile ed79d466
      src/topicdrafts.js matchCluster d789b9e9
      src/topicdrafts.js nameCandidates 20558ccf

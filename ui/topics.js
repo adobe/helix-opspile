@@ -43,7 +43,9 @@
  * node (a team's overview links its people's areas and products here, ui/team.js) opens its group
  * and adds its line to the chart, as a click on it does; a team's and its people's panels link
  * back to the team's overview in Teams. Rebuild clusters
- * the threads again (POST /api/admin/topics).
+ * the threads again (POST /api/topics): once the topics were last proposed a day ago or more, it
+ * proposes them again as the weekly cron does (src/topicrebuild.js), and the bar follows it until
+ * it is done (GET /api/topics/rebuild); else it builds a map only, and says from when it would.
  *
  * Under the graph, how much the channels talk about what is picked, week by week, and what else is
  * compared (ui/trendview.js, its global `TrendView`); in the sidebar on the left (ui/sidenav.js,
@@ -105,6 +107,9 @@ const state = {
   note: null,
   error: '',
   building: false,
+  // What a Rebuild does now, and what the last reconcile came to (GET /api/topics `rebuild`,
+  // src/topicrebuild.js `rebuildState`).
+  rebuild: null,
   // Every team's name (GET /api/topics), for the bubbles of the teams.
   teams: {},
   // The teams each Adobe person is on (GET /api/topics), for their team bubbles.
@@ -1427,13 +1432,100 @@ function renderBar() {
   $('names').innerHTML = m && state.graph ? [...state.graph.all.values()].map((n) => `<option value="${esc(n.label)}">${esc(n.one)}</option>`).join('') : '';
   const built = state.latest;
   $('built').textContent = built ? `Built ${ago(built.built_at)}${built.built_by === 'cron' ? '' : ` by ${built.built_by}`}` : '';
+  const r = state.rebuild;
+  const [said, more] = reconcileText(r);
+  $('reconcile').textContent = said;
+  $('reconcile').title = more;
+  $('reconcile').hidden = !said;
   $('rebuild').hidden = !state.may.rebuild;
-  $('rebuild').disabled = state.building || !state.available;
-  $('rebuild').title = state.available
-    ? 'Rebuild the topic map (about 30 s)'
-    : 'Topic maps are not set up for this inbox';
-  $('rebuild').textContent = state.building ? 'Building…' : (built ? 'Rebuild' : 'Build');
+  $('rebuild').disabled = state.building || !state.available || Boolean(r?.asked);
+  const verb = built ? 'Rebuild' : 'Build';
+  let text = verb;
+  let title = 'Topic maps are not set up for this inbox';
+  if (state.building) {
+    text = 'Building…';
+  } else if (r?.asked) {
+    text = 'Proposing topics…';
+    title = `A rebuild ${r.asked.by ? `${r.asked.by} asked for ` : ''}${ago(r.asked.at)} builds a map and proposes topics from it`;
+  } else if (state.available && r?.reconciles) {
+    text = `${verb} and propose topics`;
+    title = 'Builds a new topic map, then reconciles it with the topic files and splits the big topics, as the weekly cron does: it proposes draft topics. It takes a few minutes.';
+  } else if (state.available && r) {
+    text = `${verb} map only`;
+    title = `Builds a new topic map only (about 30 s): topics were proposed ${r.last ? `from a map ${ago(r.last.at)}` : 'lately'}, and a rebuild proposes them again ${until(r.next)} (${new Date(r.next).toLocaleString()}).${r.cron ? ` The weekly cron proposes them ${until(r.cron)}.` : ''}`;
+  } else if (state.available) {
+    title = 'Rebuild the topic map (about 30 s)';
+  }
+  $('rebuild').textContent = text;
+  $('rebuild').title = title;
   $('rebuild').classList.toggle('primary', !built);
+}
+
+/**
+ * What the bar says of the topics proposed (`r`, GET /api/topics `rebuild`): `[text, title]`. A
+ * Rebuild under way, the reconcile of the newest reconciled map while it runs, then what it came
+ * to (the drafts written since, as the cron writes them), or a Rebuild that came to nothing.
+ */
+function reconcileText(r) {
+  if (!r) return ['', ''];
+  const last = r.last;
+  if (r.asked && !r.asked.map) return ['Proposing topics: building the map…', `Asked ${ago(r.asked.at)}`];
+  if (r.asked || last?.state === 'reconciling') {
+    return ['Reconciling…', 'The map is reconciled with the topic files and its big topics split: the page says what it came to once it is done'];
+  }
+  if (r.failed) return [`The last rebuild proposed no topics: ${r.failed.error}`, `Ended ${ago(r.failed.at)}`];
+  if (!last) return ['', ''];
+  if (last.state === 'unfinished') {
+    return [`No report of the last reconcile, of the map of ${ago(last.built_at)}`, 'Its reconcile did not finish, or the map is from before reconciles were reported'];
+  }
+  const rep = last.report || {};
+  const split = rep.split || {};
+  const parts = [
+    plural(rep.candidates || 0, 'candidate'),
+    split.error ? 'the split failed' : plural(split.split || 0, 'split'),
+    `${plural(last.written, 'draft')} written${last.pending ? ` (${last.pending} in the works)` : ''}`,
+  ];
+  const title = [
+    `Reconciled ${ago(last.at)}: ${rep.matched ?? 0} clusters matched a topic file, ${rep.missed ?? 0} drafts matched none, ${rep.once ?? 0} clusters found once (a candidate the next time), ${(rep.proposed || 0)} proposed as Features.`,
+    split.error ? `The split failed: ${split.error}.` : `${plural(split.candidates || 0, 'topic')} split into draft parts, ${plural(split.proposed || 0, 'technology', 'technologies')} into proposed Features.`,
+    rep.ms != null ? `The reconcile took ${rep.ms} ms, the split ${split.ms ?? '?'} ms.` : '',
+  ].filter(Boolean).join(' ');
+  return [`Topics proposed ${ago(last.at)}: ${parts.join(', ')}`, title];
+}
+
+/** How long until `iso`, said as `ago` says how long since. */
+function until(iso) {
+  const s = (Date.parse(iso) - Date.now()) / 1000;
+  if (s < 60) return 'now';
+  if (s < 5400) return `in ${Math.round(s / 60)} minutes`;
+  if (s < 129600) return `in ${Math.round(s / 3600)} hours`;
+  return `in ${Math.round(s / 86400)} days`;
+}
+
+/**
+ * While a Rebuild or a reconcile is under way, its state again every POLL_MS (GET
+ * /api/topics/rebuild, without the map); once it is done, the page again, with the new map.
+ */
+const POLL_MS = 10000;
+let watching = 0;
+function watchRebuild() {
+  const busy = (r) => Boolean(r?.asked || r?.last?.state === 'reconciling');
+  clearTimeout(watching);
+  if (!busy(state.rebuild)) return;
+  watching = setTimeout(async () => {
+    const res = await fetch('/api/topics/rebuild', { credentials: 'same-origin' }).catch(() => null);
+    const body = res && res.ok ? await res.json().catch(() => null) : null;
+    if (body?.rebuild) {
+      const was = state.rebuild;
+      state.rebuild = body.rebuild;
+      renderBar();
+      if (busy(was) && !busy(body.rebuild)) {
+        load();
+        return;
+      }
+    }
+    watchRebuild();
+  }, POLL_MS);
 }
 
 function ago(iso) {
@@ -1535,8 +1627,10 @@ async function load() {
     state.icons = body.icons || { tech: {}, product: {} };
     state.tree = body.tree || null;
     state.clusters = body.clusters || {};
+    state.rebuild = body.rebuild || null;
     state.error = '';
     legacyLinks();
+    watchRebuild();
   } catch (e) {
     state.error = e.message;
   }
@@ -1600,12 +1694,21 @@ function legacyLinks() {
 }
 
 async function rebuild() {
+  // One that proposes topics is a queue job's (src/topicrebuild.js): asked, then followed.
+  const proposes = Boolean(state.rebuild?.reconciles);
   state.building = true;
   renderBar();
-  $('body').classList.add('busy');
+  if (!proposes) $('body').classList.add('busy');
   try {
-    const res = await fetch('/api/topics', { method: 'POST', credentials: 'same-origin', redirect: 'manual' });
+    const res = await fetch('/api/topics', { method: 'POST', credentials: 'same-origin' });
     const body = await res.json().catch(() => ({}));
+    if (body.rebuild) state.rebuild = body.rebuild;
+    if (res.status === 202 || res.status === 409) {
+      state.building = false;
+      renderBar();
+      watchRebuild();
+      return;
+    }
     if (!res.ok) throw new Error(body.error || `failed (${res.status})`);
     state.latest = body.latest;
     state.error = '';
@@ -1617,7 +1720,11 @@ async function rebuild() {
     if (clusterId(state.q.only)) state.q.only = '';
     toUrl({ push: false });
   } catch (e) {
-    state.error = `Could not build the map: ${e.message}`;
+    if (proposes) {
+      state.rebuild = { ...state.rebuild, failed: { at: new Date().toISOString(), error: e.message } };
+    } else {
+      state.error = `Could not build the map: ${e.message}`;
+    }
   }
   state.building = false;
   $('body').classList.remove('busy');

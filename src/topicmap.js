@@ -50,8 +50,11 @@ export {
  * are centred (their mean taken away) before they are clustered: bge's vectors share a large
  * common part, and without it the clusters are fewer big ones and many of one or two threads.
  *
- * A map is built by the cron once it is STALE_DAYS old, and by the admin team on the page; one
- * row of `topic_maps` each, the newest KEEP kept. The expert finder reads the newest
+ * A map is built by the cron once the newest reconciled one is STALE_DAYS old, and by the admin
+ * team and team managers on the page (src/topicrebuild.js); one row of `topic_maps` each, the
+ * newest KEEP kept, and the newest reconciled one too, which the next reconcile compares with. A
+ * map is reconciled with the topic files and split (`afterBuilt`) when it takes its turn
+ * (`claimReconcile`): at most one map every MIN_RECONCILE_GAP. The expert finder reads the newest
  * (src/topicindex.js).
  */
 
@@ -64,6 +67,16 @@ export const PER_TOPIC = 12;
 export const MIN_THREADS = 24;
 export const STALE_DAYS = 7;
 export const KEEP = 5;
+/**
+ * A map is reconciled (src/topicdrafts.js) and split (src/topicsplit.js) only once the newest
+ * reconciled map is this old: every reconcile counts a map more of each draft no cluster matched
+ * (STALE_MAPS), and compares its clusters with the previous reconciled map's ("again"). A day is
+ * longer than the cron takes to name, check and write a map's drafts (two checks and one write a
+ * twenty-minute run: some five hours for thirty candidates), so a reconcile never lets go of the
+ * previous map's candidates half done, and is the backfill's daily cap of the answers to them; at
+ * one a day, a draft is removed three days after its cluster went, at the soonest.
+ */
+export const MIN_RECONCILE_GAP = 86400000;
 /** Vectors per CONTENT.getByIds call. */
 const GET_BATCH = 20;
 /** Titles the namer reads per topic, the most typical first. */
@@ -968,8 +981,12 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
   await saveAssignments(env, built.id, rows.map((t, i) => ({
     thread: t.thread, embedded: t.embedded, topic: topicOf[i], sim: sims[i],
   })));
+  // The newest reconciled map is kept too, however many were built since: the next reconcile's
+  // previous map (src/topicdrafts.js previousOf), whose candidates the cron works on.
   await env.DB.prepare(`DELETE FROM topic_maps WHERE id NOT IN
-    (SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT ?)`).bind(KEEP).run();
+    (SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT ?)
+    AND id NOT IN (SELECT id FROM topic_maps WHERE reconciled_at IS NOT NULL
+      ORDER BY built_at DESC, id DESC LIMIT 1)`).bind(KEEP).run();
   // Only the newest's space is used (src/trends.js): the older keep their maps, not it.
   await env.DB.prepare('UPDATE topic_maps SET vectors = NULL WHERE id != ? AND vectors IS NOT NULL')
     .bind(built.id).run();
@@ -1014,23 +1031,59 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
   };
 }
 
-/** The newest topic map: `{ id, built_at, built_by, map }`, or null. */
+/** The newest topic map: `{ id, built_at, built_by, reconciled_at, map }`, or null. */
 export async function latestTopicMap(env) {
-  const row = await env.DB.prepare(`SELECT id, built_at, built_by, map FROM topic_maps
+  const row = await env.DB.prepare(`SELECT id, built_at, built_by, reconciled_at, map FROM topic_maps
     ORDER BY built_at DESC, id DESC LIMIT 1`).first();
   return row ? { ...row, map: JSON.parse(row.map) } : null;
 }
 
 /**
- * Cron: builds a topic map when the newest is STALE_DAYS old, or there is none. `after`, given,
- * is called with the map built (src/topicdrafts.js reconciles it) and what it answers is `topics`.
+ * Takes map `id`'s turn to be reconciled (`topic_maps.reconciled_at`), in one statement: only while
+ * it has none and no map was reconciled in the last MIN_RECONCILE_GAP, so a Rebuild's job and the
+ * cron, or two jobs, at once reconcile one map (docs/models/TopicRebuild.tla). True when taken.
+ */
+export async function claimReconcile(env, id, now = new Date()) {
+  const res = await env.DB.prepare(`UPDATE topic_maps SET reconciled_at = ?1
+    WHERE id = ?2 AND reconciled_at IS NULL AND NOT EXISTS (SELECT 1 FROM topic_maps
+      WHERE reconciled_at IS NOT NULL AND reconciled_at > ?3)`)
+    .bind(now.toISOString(), id, new Date(now.getTime() - MIN_RECONCILE_GAP).toISOString()).run();
+  return Boolean(res?.meta?.changes);
+}
+
+/**
+ * Map `built` (buildTopicMap's, with its `parts`), reconciled and split by `after`
+ * (src/topicsplit.js afterMap) when it takes its turn (claimReconcile). A reconcile that failed
+ * gives the turn back, unless its batch landed (`topic_reconciles`): a failure is no reconcile,
+ * and the next Rebuild may try again. What `after` answered, or `{ reconciled: false }`.
+ */
+export async function afterBuilt(env, built, after, now = new Date()) {
+  if (!(await claimReconcile(env, built.id, now))) {
+    console.log(JSON.stringify({
+      route: 'topics', action: 'reconcile', map: built.id, outcome: 'not its turn',
+    }));
+    return { reconciled: false };
+  }
+  const topics = await after(env, built);
+  if (topics?.error || topics?.skipped) {
+    await env.DB.prepare(`UPDATE topic_maps SET reconciled_at = NULL WHERE id = ?1
+      AND NOT EXISTS (SELECT 1 FROM topic_reconciles WHERE map = ?1)`).bind(built.id).run();
+  }
+  return topics;
+}
+
+/**
+ * Cron: builds a topic map when the newest reconciled one is STALE_DAYS old, or there is none, or
+ * the newest has no space. `after`, given, reconciles it (afterBuilt), and what it answers is
+ * `topics`. A Rebuild's map that only shows holds nothing off: the week counts from a reconcile.
  */
 export async function sweepTopicMap(env, now = new Date(), { after = null } = {}) {
   if (!env.CONTENT || !env.AI) {
     return { skipped: 'no CONTENT index' };
   }
-  const row = await env.DB.prepare(`SELECT built_at AS at, vectors IS NOT NULL AS space
-    FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1`).first();
+  const row = await env.DB.prepare(`SELECT (SELECT vectors IS NOT NULL FROM topic_maps
+      ORDER BY built_at DESC, id DESC LIMIT 1) AS space,
+    (SELECT MAX(reconciled_at) FROM topic_maps) AS at`).first();
   // One from before maps kept their space is built again: the trends need it (src/trends.js).
   if (row && row.at && row.space && now.getTime() - Date.parse(row.at) < STALE_DAYS * 86400000) {
     return { fresh: row.at };
@@ -1043,6 +1096,6 @@ export async function sweepTopicMap(env, now = new Date(), { after = null } = {}
     built: built.id,
     threads: built.threads,
     k: built.k,
-    ...(after ? { topics: await after(env, built) } : {}),
+    ...(after ? { topics: await afterBuilt(env, built, after, now) } : {}),
   };
 }

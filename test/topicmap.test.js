@@ -14,13 +14,18 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  buildTopicMap, centered, coveredBy, KEEP, kmeans, latestTopicMap, MIN_THREADS, NAMER_ALL,
+  afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, KEEP, kmeans, latestTopicMap,
+  MIN_RECONCILE_GAP, MIN_THREADS, NAMER_ALL,
   areaTopics, shares, parseNames, productKey, productsOf, sweepTopicMap, techIndex, topicCount,
   topicFacts,
 } from '../src/topicmap.js';
 import { factWeights } from '../src/factweights.js';
 import { threadVectorId } from '../src/vectors.js';
 import { d1 } from './d1.js';
+import {
+  ASK_MS, askRebuild, rebuildState, runRebuild,
+} from '../src/topicrebuild.js';
+import { afterMap } from '../src/topicsplit.js';
 
 // Made-up people, customers, channels and titles only.
 const ADA = {
@@ -603,14 +608,58 @@ describe('topic map: building', () => {
     assert.equal(rows[KEEP - 1].built_at, newest);
   });
 
-  it('is built by the cron once the newest is a week old', async () => {
+  it('is built by the cron once the newest reconciled map is a week old', async () => {
     const env = await setup();
+    const after = async (e, built) => ({ map: built.id });
     assert.deepEqual(await sweepTopicMap({ DB: env.DB }, NOW), { skipped: 'no CONTENT index' });
-    const first = await sweepTopicMap(env, NOW);
+    const first = await sweepTopicMap(env, NOW, { after });
     assert.equal(first.threads, 30);
+    assert.deepEqual(first.topics, { map: first.built });
     const later = (days) => new Date(NOW.getTime() + days * 86400000);
-    assert.deepEqual(await sweepTopicMap(env, later(6)), { fresh: NOW.toISOString() });
-    assert.equal((await sweepTopicMap(env, later(7))).k, 3);
+    assert.deepEqual(await sweepTopicMap(env, later(6), { after }), { fresh: NOW.toISOString() });
+    // A map that only shows, built since (a Rebuild inside the gap), holds the week off no more.
+    await buildTopicMap(env, { now: later(6.5), by: 'Ada' });
+    const due = await sweepTopicMap(env, later(7), { after });
+    assert.equal(due.k, 3);
+    assert.deepEqual(due.topics, { map: due.built });
+  });
+
+  it('reconciles one map a MIN_RECONCILE_GAP, and a failed reconcile gives its turn back', async () => {
+    const env = await setup();
+    const a = await buildTopicMap(env, { now: NOW });
+    const b = await buildTopicMap(env, { now: NOW });
+    const calls = [];
+    const after = async (e, built) => {
+      calls.push(built.id);
+      return { map: built.id };
+    };
+    assert.deepEqual(await afterBuilt(env, a, after, NOW), { map: a.id });
+    // The other map, or the same one again, inside the gap: no turn.
+    assert.deepEqual(await afterBuilt(env, b, after, NOW), { reconciled: false });
+    assert.deepEqual(await afterBuilt(env, a, after, NOW), { reconciled: false });
+    const inside = new Date(NOW.getTime() + MIN_RECONCILE_GAP - 1);
+    assert.equal(await claimReconcile(env, b.id, inside), false);
+    assert.deepEqual(calls, [a.id]);
+    // A day on, a reconcile that fails leaves the map unreconciled, and another may take its turn.
+    const day = new Date(NOW.getTime() + MIN_RECONCILE_GAP + 1);
+    assert.deepEqual(await afterBuilt(env, b, async () => ({ error: 'D1 overloaded' }), day), { error: 'D1 overloaded' });
+    const of = (id) => env.DB.sqlite.prepare('SELECT reconciled_at FROM topic_maps WHERE id = ?').get(id).reconciled_at;
+    assert.equal(of(b.id), null);
+    assert.equal(of(a.id), NOW.toISOString());
+    assert.equal(await claimReconcile(env, b.id, day), true);
+  });
+
+  it('keeps the newest reconciled map, however many were built since', async () => {
+    const env = await setup();
+    const first = await buildTopicMap(env, { now: NOW });
+    assert.equal(await claimReconcile(env, first.id, NOW), true);
+    for (let i = 1; i < KEEP + 2; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await buildTopicMap(env, { now: new Date(NOW.getTime() + i * 1000), by: 'Ada' });
+    }
+    const ids = env.DB.sqlite.prepare('SELECT id FROM topic_maps ORDER BY built_at').all().map((r) => r.id);
+    assert.equal(ids.length, KEEP + 1);
+    assert.equal(ids[0], first.id);
   });
 });
 
@@ -631,5 +680,76 @@ describe('topic map: the admin API', () => {
     assert.equal((await call(env, ADA, 'GET')).body.latest.id, built.body.latest.id);
     assert.equal((await call(env, BO, 'GET')).status, 403);
     assert.equal((await call({ ...env, CONTENT: undefined }, ADA, 'POST')).status, 503);
+  });
+});
+
+describe('topic map: a Rebuild that proposes topics', () => {
+  const call = async (env, me, method, path = '/api/topics') => {
+    const url = new URL(`https://opspile.example${path}`);
+    const res = await api(new Request(url, { method }), env, url, { viewer: asMe(me) });
+    return { status: res.status, body: await res.json() };
+  };
+  const queued = async () => {
+    const env = await setup();
+    const sent = [];
+    return {
+      ...env, STAFF_DOMAINS: 'staff.example', NORMALIZE: { send: async (b) => sent.push(b) }, sent,
+    };
+  };
+  const of = (env, id) => env.DB.sqlite.prepare('SELECT * FROM topic_maps WHERE id = ?').get(id);
+
+  it('is asked and queued, built, reconciled and split by the job, and a map only within the gap', async () => {
+    const env = await queued();
+    const asked = await call(env, ADA, 'POST');
+    assert.equal(asked.status, 202);
+    assert.equal(asked.body.rebuild.asked.by, 'Ada');
+    assert.equal(env.sent.length, 1);
+    const id = env.sent[0].topicmap;
+    // One at a time: the second waits for the first.
+    assert.equal((await call(env, ADA, 'POST')).status, 409);
+    assert.equal(env.sent.length, 1);
+    const done = await runRebuild(env, id);
+    assert.equal(done.reconciled, true);
+    const map = of(env, done.map);
+    assert.equal(map.built_by, 'Ada');
+    assert.ok(map.reconciled_at);
+    const state = (await call(env, BO, 'GET', '/api/topics/rebuild')).body.rebuild;
+    assert.equal(state.asked, null);
+    assert.equal(state.reconciles, false);
+    assert.equal(state.last.map, done.map);
+    assert.equal(state.last.state, 'done');
+    assert.equal(typeof state.last.report.split.ms, 'number');
+    assert.equal(typeof state.last.report.ms, 'number');
+    // Delivered again, it builds nothing.
+    assert.equal((await runRebuild(env, id)).skipped, 'ended');
+    // Within the gap, a map only, which says why and from when; and no turn taken.
+    const only = await call(env, ADA, 'POST');
+    assert.equal(only.status, 200);
+    assert.equal(only.body.latest.reconciled_at, null);
+    assert.match(only.body.why, /^a map only: .* again from /);
+    const next = new Date(Date.parse(map.reconciled_at) + MIN_RECONCILE_GAP).toISOString();
+    assert.equal(only.body.rebuild.next, next);
+    assert.equal(env.sent.length, 1);
+    // Who may not change areas may not rebuild.
+    assert.equal((await call(env, BO, 'POST')).status, 403);
+  });
+
+  it('builds no map of a Rebuild let go, and the cron takes no turn inside the gap', async () => {
+    const env = await queued();
+    const old = await askRebuild(env, 'Ada', new Date(Date.now() - ASK_MS - 1000));
+    assert.equal((await runRebuild(env, old)).skipped, 'ended');
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n, 0);
+    // Let go, it is a failure the page shows, and another may be asked.
+    const id = await askRebuild(env, 'Ada');
+    assert.ok(id);
+    assert.equal((await rebuildState(env)).failed.error, 'it did not finish');
+    // The cron at once: it built its map as the job built its own, and the job took the turn.
+    const cron = await buildTopicMap(env);
+    const done = await runRebuild(env, id);
+    assert.ok(of(env, done.map).reconciled_at);
+    assert.deepEqual(await afterBuilt(env, cron, afterMap), { reconciled: false });
+    assert.equal(of(env, cron.id).reconciled_at, null);
+    const fresh = await sweepTopicMap(env, new Date(), { after: afterMap });
+    assert.deepEqual(fresh, { fresh: of(env, done.map).reconciled_at });
   });
 });

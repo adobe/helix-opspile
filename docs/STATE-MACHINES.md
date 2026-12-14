@@ -1622,10 +1622,37 @@ or went meanwhile), or a failure, is asked again a minute later, and nothing sho
 [DraftTranslation.tla](models/DraftTranslation.tla) checks that an answer is of the text of the
 version it names, and that a page shows only the translation of the draft text it shows.
 
-**Topic map.** none → built → a week old → built again (`topic_maps`, `src/topicmap.js`). No state in
-between: the cron or Rebuild builds one in a single request, a row when it is done, and the newest
-five are kept. A build that fails (too few threads, no index) writes nothing and leaves the last map
-on the page; two at once both write a row, and the newer is shown.
+**Topic map.** none → built → its turn taken (reconciled) or not → the newest reconciled a week
+old → built again (`topic_maps`, `src/topicmap.js`). No state in between: the cron, a Rebuild's
+job or a Rebuild inside the gap builds one in a single run, a row when it is done, and the newest
+five are kept, and the newest reconciled one. A build that fails (too few threads, no index) writes
+nothing and leaves the last map on the page; two at once both write a row, and the newer is shown.
+A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`) is taken in one
+statement, only while it has none and no map took one in the last MIN_RECONCILE_GAP, so of two maps
+built at once (the cron's and a Rebuild's, two Rebuilds' jobs) one is reconciled; a reconcile that
+fails gives it back (`WHERE NOT EXISTS` its `topic_reconciles` row: a batch that landed keeps it),
+and one whose run died keeps it, which the page shows as unfinished. The cron builds when the newest
+reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile.
+
+**Topic rebuild.** none → asked → built → reconciled, not reconciled or failed → ended, or let go
+(`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked in one
+statement (`INSERT … SELECT … WHERE NOT EXISTS` an open one, of the last ASK_MS, `AND NOT EXISTS` a
+map reconciled in the last MIN_RECONCILE_GAP), so two clicks at once ask one, the other a 409, and
+its queue job (`{ topicmap: id }`) is sent after the insert; a send that fails ends it at once with
+its error. The job builds nothing for one that ended or was let go (a delivery after its end, or a
+late one); else it builds the map, records it (`map`), takes the map's turn (above: the cron may
+have taken one meanwhile, and then the Rebuild ends with "another map was reconciled meanwhile"),
+reconciles and splits it in the same invocation, and ends it (`done_at`, its `error`). A job that
+dies half way is delivered again by the queue, and builds again while the Rebuild is open: a map
+it built before took no turn (the next delivery's may) or holds it (the next takes none in the
+gap), and nothing is counted twice. One open longer than ASK_MS, longer than a queue job lives, is let go,
+as one whose job died, and the page says it did not finish. Model:
+[TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two consumers of their jobs, one dying
+and its job delivered again, the cron, a reconcile failing, the clock between any two statements;
+`Broken` configurations: the turn's guard read before its write (two maps reconciled within the
+gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
+(`TopicRebuildBrokenRelease.cfg`), and the cron's week counted from the newest map, which a map
+only puts off (`TopicRebuildBrokenStale.cfg`)).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in
@@ -1785,14 +1812,14 @@ topic dismissed, the cron not confirming the followed drafts, a compile dropping
 follows, and every run taking the first drafts by id while one of them fails forever).
 
 **Topic drafts.** a cluster → a candidate → named → checked → written as a draft, or matched; a
-draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After the cron builds a topic
-map, one batch reconciles it with the topic files: each path a cluster matched gets its centre and
+draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After a map takes its turn,
+one batch reconciles it with the topic files: each path a cluster matched gets its centre and
 counts (`topic_centres`), each draft no cluster matched a miss (`missed`, a map counted once of it,
 `missed_map`), and each cluster that matched nothing a row of `topic_candidates`, a candidate when
 it was a cluster of the map before too (one that is the whole of its area, fewer than CHECK_MIN of
 the area's threads left beside it, is the area's and none); run again, the batch changes nothing.
 A failed reconcile leaves that map unreconciled: no candidate and no miss, and the next map goes
-on. The cron runs work on the newest cron map's candidates only: a candidate's name and path are
+on. The cron runs work on the newest reconciled map's candidates: a candidate's name and path are
 written once (from `new` to `named`), a check is claimed for CLAIM_MS and leaves it `named` when
 Clef failed, keeping its claim's time so that the runs take turns (those never tried first, then
 the oldest attempt), and `no` for the map after CHECK_TRIES failures; a write is claimed only

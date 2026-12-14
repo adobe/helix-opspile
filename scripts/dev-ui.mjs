@@ -24,6 +24,9 @@
  *   node scripts/dev-ui.mjs --no-team  # signed in on no team (no-team mode): Personal only
  *   node scripts/dev-ui.mjs --new      # as --no-team, signed in for the first time: nothing yet
  *   node scripts/dev-ui.mjs --big      # a prod-sized inbox (some 250 threads, long ones too)
+ *   node scripts/dev-ui.mjs --rebuild=map-only  # the Topics page's Rebuild builds a map only
+ *                                               # (`reconciling`: one under way; default
+ *                                               # `propose`; TOPIC_REBUILDS of dev-ui-fixtures.mjs)
  *   node scripts/dev-ui.mjs --latency=400  # every /api answer waits 400 ms, as production's do
  *   GRAPHVIZ_ORIGIN=http://localhost:8789 npm run ui:dev  # diagrams drawn by `npm run graphviz:dev`
  *   node scripts/dev-ui.mjs --send=4000    # a reply takes 4 s to send (default: 900 ms, as in
@@ -146,6 +149,7 @@ import { orgPartnerLinks } from '../src/orgpartners.js';
 import { personCard } from '../src/person.js';
 import { weeksTo } from '../src/trends.js';
 import { latestTopicMap } from '../src/topicmap.js';
+import { askRebuild, rebuildState } from '../src/topicrebuild.js';
 import { seedTopicTree, trendPaths, trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
@@ -153,7 +157,7 @@ import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
-  TOPIC_ANSWERS, TOPIC_PAGE,
+  TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
   TRANSLATIONS,
 } from './dev-ui-fixtures.mjs';
 import {
@@ -184,6 +188,8 @@ const NO_TEAM = process.argv.includes('--no-team') || process.argv.includes('--n
 // Dana on no team, and new: signed in for the first time, never posted or mentioned in a channel
 // the inbox follows, so her personal view is empty.
 const NEWCOMER = process.argv.includes('--new');
+// What the Topics page's Rebuild does (TOPIC_REBUILDS of dev-ui-fixtures.mjs).
+const REBUILD = process.argv.find((a) => a.startsWith('--rebuild='))?.slice(10) || 'propose';
 const SIM_EVERY_MS = 25 * 1000;
 // A new root is re-threaded this long after it arrives (src/rethread.js: 30 s).
 const RETHREAD_MS = 30 * 1000;
@@ -342,6 +348,24 @@ for (const [team, path, review] of TOPIC_REVIEWS) {
   }
   seedTopicTree(adminApi.env.DB, { answers: TOPIC_ANSWERS, page: TOPIC_PAGE });
 }
+// The made-up map's reconcile, and a Rebuild under way (`--rebuild=`), as src/topicrebuild.js
+// keeps them.
+{
+  const c = TOPIC_REBUILDS[REBUILD] || TOPIC_REBUILDS.propose;
+  const db = adminApi.env.DB.sqlite;
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const { id } = db.prepare('SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
+    .run(ago(c.ago), id);
+  if (c.report) {
+    db.prepare('INSERT INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(id, ago(c.ago), JSON.stringify(c.report));
+  }
+  if (c.asked) {
+    db.prepare('INSERT INTO topic_rebuilds (asked_by, asked_at, map) VALUES (?, ?, ?)')
+      .run(store.me.name, ago(c.asked), id);
+  }
+}
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
 const orgStacks = {};
 const readOrgStack = async (repo) => {
@@ -469,6 +493,42 @@ function topicsViewer() {
     teams.push({ slug: 'admin', role: 'member' });
   }
   return { ...store.me, teams };
+}
+
+/**
+ * POST /api/topics in the preview: `[body, status]`. One that proposes topics is asked as
+ * src/topicrebuild.js asks it, and its job is played a few seconds a step: the map (the made-up
+ * one again) takes its turn, then its reconcile's report lands. A map only, the preview cannot
+ * build: it has no CONTENT index.
+ */
+async function previewRebuild() {
+  const { env } = adminApi;
+  if (MEMBER) {
+    return [{ error: 'the admin team and team managers build the topic map' }, 403];
+  }
+  const id = await askRebuild(env, store.me.name);
+  if (!id) {
+    const state = await rebuildState(env);
+    return state.asked
+      ? [{ error: 'a rebuild that proposes topics is under way', rebuild: state }, 409]
+      : [{ error: 'the preview has no CONTENT index to build a map from', rebuild: state }, 503];
+  }
+  const db = env.DB.sqlite;
+  const { id: map } = db.prepare('SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  setTimeout(() => {
+    db.prepare('UPDATE topic_rebuilds SET map = ? WHERE id = ?').run(map, id);
+    db.prepare('DELETE FROM topic_reconciles WHERE map = ?').run(map);
+    // The made-up map again, as the one the job built.
+    db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
+      .run(new Date().toISOString(), map);
+  }, 4000);
+  setTimeout(() => {
+    const at = new Date().toISOString();
+    db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(map, at, JSON.stringify(TOPIC_REBUILD_REPORT));
+    db.prepare('UPDATE topic_rebuilds SET done_at = ? WHERE id = ?').run(at, id);
+  }, 15000);
+  return [{ rebuild: await rebuildState(env) }, 202];
 }
 
 /** POST, PUT or DELETE /api/areas in the preview: `[body, status]`, as src/topicsapi.js. */
@@ -2759,10 +2819,12 @@ async function api(req, res, url) {
   // knowledge bases have, and Dana's follows; areas are written to the fake knowledge bases.
   if (url.pathname === '/api/topics') {
     if (req.method === 'POST') {
-      return json(res, { error: 'the preview has no CONTENT index to build a map from' }, 503);
+      return json(res, ...await previewRebuild());
     }
     const r = await topicsPage(adminApi.env, topicsViewer(), await followsNow(req));
     const body = await r.json();
+    // As where maps are built: the Rebuild is offered.
+    body.available = true;
     // The made-up map's people are on no team in the preview's D1: on the map's.
     for (const [p, who] of Object.entries(body.latest?.map?.peopleOf || {})) {
       if (who.team && !body.members[p]) {
@@ -2770,6 +2832,9 @@ async function api(req, res, url) {
       }
     }
     return json(res, body, r.status);
+  }
+  if (url.pathname === '/api/topics/rebuild') {
+    return json(res, { rebuild: await rebuildState(adminApi.env) });
   }
   if (url.pathname === '/api/areas') {
     return json(res, ...await previewArea(req.method, await readJson(req)));

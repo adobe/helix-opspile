@@ -173,9 +173,10 @@ function world({ previous = true } = {}) {
     }
   }
   const json = JSON.stringify({ threads: [...threads.keys()].map((key) => ({ key, topic: 0 })) });
-  DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
-    VALUES (6, '2026-12-07T00:00:00Z', 'cron', 0, 0, ?), (7, ?, 'cron', 0, 0, ?)`)
-    .run(json, NOW.toISOString(), json);
+  DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map, reconciled_at)
+    VALUES (6, '2026-12-07T00:00:00Z', 'cron', 0, 0, ?1, '2026-12-07T00:00:00Z'),
+      (7, ?2, 'cron', 0, 0, ?1, ?2)`)
+    .run(json, NOW.toISOString());
   if (previous) {
     // Map 6 split cdn and the technology the same way.
     const part = (cluster, kind, of, target, list, state) => DB.sqlite.prepare(`INSERT INTO
@@ -336,8 +337,9 @@ describe('the cron writes a split\'s parts', { skip: !hasGit() && 'git is not in
       assert.equal(e.DB.sqlite.prepare('SELECT split FROM topic_writes').get().split, 'cdn');
       // The next map's split of cdn waits while its part is a draft.
       const next = { ...built, id: 8 };
-      e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
-        VALUES (8, ?, 'cron', 0, 0, (SELECT map FROM topic_maps WHERE id = 7))`).run(NOW.toISOString());
+      e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map,
+          reconciled_at) VALUES (8, ?1, 'cron', 0, 0, (SELECT map FROM topic_maps WHERE id = 7), ?1)`)
+        .run(NOW.toISOString());
       await splitMap(e, next, new Date(NOW.getTime() + 2 * 86400000));
       const later = rows(8).filter((x) => x.kind === 'split');
       // The written part is its file's now (its centre); the other waits.
