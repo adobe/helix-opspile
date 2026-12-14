@@ -175,6 +175,7 @@ Nothing below is committed; set it on the Worker.
 | `ACCESS_AUD` | var | Audience tag of the Access application in front of `/inbox` and `/api` |
 | `AGENT_MODEL` | var | Optional: the Bedrock inference profile of the thread agents' model, e.g. `us.anthropic.claude-opus-5-5`. A change reaches every agent at its next request, those started with another model too (docs/ARCHITECTURE.md, "Changing AGENT_MODEL"). Agents are off without it. |
 | `AGENT_CHANNELS` | var | Optional: comma-separated channel ids (Slack or Teams) where thread agents run until someone turns them off on the team's page (Teams, **Thread agents**, which also turns them on elsewhere) |
+| `QUIET_EXEMPT` | var | Optional: comma-separated channel ids, or `<channel id>/<bot user id>` pairs, whose threads (all of them, or those the bot starts) the quiet experiment leaves out: their agents take every turn, however quiet the channel (`src/quiet.js`) |
 | `AGENT_GATEWAY` | var | The AI Gateway (id) agents call Bedrock through |
 | `AGENT_REGION` | var | Optional: Bedrock region, default `us-east-2` |
 | `AI_GATEWAY_ACCOUNT` | var | Optional: the gateway's account id; the deploy fills in `CLOUDFLARE_ACCOUNT_ID` |

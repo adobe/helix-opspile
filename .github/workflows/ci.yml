@@ -76,6 +76,8 @@ jobs:
       # Thread agents (optional; off while AGENT_MODEL is empty).
       AGENT_MODEL: ${{ secrets.AGENT_MODEL }}
       AGENT_CHANNELS: ${{ secrets.AGENT_CHANNELS }}
+      # Channels, or channel/bot pairs, out of the quiet experiment (optional).
+      QUIET_EXEMPT: ${{ secrets.QUIET_EXEMPT }}
       # Sign-in allow list follows the teams (optional).
       ACCESS_ACCOUNT_ID: ${{ secrets.ACCESS_ACCOUNT_ID }}
       ACCESS_APP_ID: ${{ secrets.ACCESS_APP_ID }}

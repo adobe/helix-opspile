@@ -1504,7 +1504,11 @@ agent turned off. [QuietChannel.tla](models/QuietChannel.tla) models it; without
 (QuietChannelBrokenOrder), an agent of an awake channel keeps its messages. The turns are counted
 in both arms (`quiet_turns`: a statement per turn, an upsert that adds one), and the model's cost
 after each to the last one taken (`quiet:turn` in the agent's storage); a count that fails is
-not made again.
+not made again. A thread `QUIET_EXEMPT` lists (its channel, or its channel and the bot that
+posted its root) is out of the experiment, as outside the window: every turn taken, none counted;
+one on messages deletes the row it left before it was listed. QuietChannel.tla lists a thread at
+any time (`List`): once a message comes after it, every message is told
+(QuietChannelBrokenExempt, which lets the channel decide for it, leaves one in a quiet channel).
 
 **Idle compaction.** none → armed → compacted, or skipped (`compact-idle` in the agent's storage,
 `src/agent/idlecompact.js`, and the session doc `pi-durable-extras.compact-on-idle` in pi's storage;

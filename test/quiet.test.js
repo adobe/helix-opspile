@@ -19,7 +19,7 @@ import {
 import { processKey } from '../src/normalizer.js';
 import { recordAppPost } from '../src/postapp.js';
 import {
-  awake, isQuiet, noteInboxPost, QUIET_DAYS, quietCost,
+  awake, exemptions, isQuiet, noteInboxPost, QUIET_DAYS, quietCost,
 } from '../src/quiet.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet as silenced } from './fakes.js';
@@ -428,5 +428,52 @@ describe('an agent in a quiet channel', () => {
     // Outside the window, nothing.
     await quietCost(agent, 1, Date.parse(QUIET.until));
     assert.equal(rows(e, 'SELECT SUM(usd) AS usd FROM quiet_turns')[0].usd, 0.75);
+  });
+});
+
+describe('a thread out of the quiet experiment', () => {
+  it('is listed by channel, or by channel and the bot that starts it', () => {
+    assert.deepEqual(exemptions({}), new Map());
+    assert.deepEqual(exemptions({ QUIET_EXEMPT: ' C1/U1, C1/U2,C2,, C3/U3 ,C3' }), new Map([
+      ['C1', new Set(['U1', 'U2'])], ['C2', null], ['C3', null],
+    ]));
+  });
+
+  it('takes every turn in a quiet channel, uncounted, where its root\'s author is listed', async () => {
+    const e = env();
+    mock.timers.enable({ apis: ['Date'], now: DURING });
+    try {
+      const root = ts(DURING - 3 * 3600000);
+      const other = ts(DURING - 2 * 3600000);
+      const key = `slack:E1:${QUIET_CH}:${root}`;
+      const otherKey = `slack:E1:${QUIET_CH}:${other}`;
+      await silenced(() => ingest(e, QUIET_CH, [
+        { ts: root, user: 'U2', text: 'Errors over threshold' },
+        { ts: other, user: 'U3', text: 'Something else' },
+      ]));
+      const agent = fakeAgent(e, { key, channelId: QUIET_CH });
+      // Let pass before it was listed: its row is kept, and a turn it was counted for.
+      assert.equal(await silenced(() => awake(agent, { key, channelId: QUIET_CH }, 'messages', DURING)), false);
+      agent.kept.set('quiet:turn', { arm: 'quiet', kind: 'sidebar' });
+      assert.deepEqual(skips(e), [{ channel_id: QUIET_CH, thread: key }]);
+      const before = turns(e);
+
+      e.QUIET_EXEMPT = `${QUIET_CH}/U2`;
+      for (const kind of ['messages', 'idle', 'wakeup', 'watch']) {
+        // eslint-disable-next-line no-await-in-loop
+        assert.equal(await awake(agent, { key, channelId: QUIET_CH }, kind, DURING), true, kind);
+      }
+      assert.deepEqual(skips(e), []);
+      assert.deepEqual(turns(e), before);
+      assert.equal(agent.kept.has('quiet:turn'), false);
+      // Another author's thread of the channel stays in.
+      assert.equal(await silenced(() => awake(agent, { key: otherKey, channelId: QUIET_CH }, 'messages', DURING)), false);
+      // A channel listed whole: all of its threads are out.
+      e.QUIET_EXEMPT = `C0,${QUIET_CH}`;
+      assert.equal(await awake(agent, { key: otherKey, channelId: QUIET_CH }, 'messages', DURING), true);
+      assert.deepEqual(skips(e), []);
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
