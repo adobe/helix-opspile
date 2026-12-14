@@ -20,7 +20,7 @@ import { mayWork } from '../../src/shares.js';
 import { staffLease } from '../../src/agent/stub.js';
 import { leaseUpgrade } from '../../src/leaseroute.js';
 import { insertBrowserRequest, openBrowserRequest } from '../../src/browserrequests.js';
-import { scopeOf, ttlOf } from '../../src/agent/browserscope.js';
+import { canOf, scopeOf, ttlOf } from '../../src/agent/browserscope.js';
 
 export class ComputerAgent extends Computer {
   evictFixture() {
@@ -73,7 +73,11 @@ export default {
         const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
         const scope = scopeOf(data.allow);
         await insertBrowserRequest(env, id, thread, {
-          allow: scope.url, scope_kind: scope.kind, ttl_seconds: ttlOf(data.for).seconds, reason: 'fixture',
+          allow: scope.url,
+          scope_kind: scope.kind,
+          can: canOf(data.can).can,
+          ttl_seconds: ttlOf(data.for).seconds,
+          reason: 'fixture',
         });
         return Response.json({ request: id, status: 'pending' });
       }

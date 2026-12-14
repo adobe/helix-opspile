@@ -5782,11 +5782,14 @@ async function decideToolRequest(key, id, act) {
 }
 
 // A page the agent asked to read in the browser of whoever works the thread (request_browser,
-// src/browserrequests.js): a card under its answer. Connect my browser enrolls the viewer's
-// native terminal (POST /api/agent/lease), and the card walks them through linking it; native
-// slicc approves each lease in the terminal, and the card follows it. While the viewer's
-// terminal connects or is linked, the card asks how it stands every two seconds
-// (`browserWatch`). Command, fingerprints and session are the operator's alone, never stored.
+// src/browserrequests.js): a card under its answer, with every site and scope it asked for, a
+// line each in plain words (`BROWSER_CAN`), so whoever connects sees what they would grant.
+// Connect my browser enrolls the viewer's native terminal (POST /api/agent/lease), and the card
+// walks them through linking it; native slicc approves each lease in the terminal, all of it or
+// less, and the card follows it: what was granted, and the time left, which the terminal may
+// extend. While the viewer's terminal connects or is linked, the card asks how it stands every
+// two seconds (`browserWatch`). Command, fingerprints and session are the operator's alone,
+// never stored.
 const BROWSER_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 5.5h13"/></svg>';
 const SLICC_LINK = '<a href="https://get.sliccy.ai" target="_blank" rel="noopener noreferrer">slicc</a>';
 // By thread: the viewer's enrollment (`view`, as the Worker answers it), for which request, an
@@ -5803,21 +5806,53 @@ const mmss = (ms) => {
 };
 const browserTime = (s) => (s % 60 ? `${s} s` : `${s / 60} min`);
 const clockTime = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const browserChip = (tone, text, until) => `<span class="bq-chip ${tone}"${until ? ` data-browser-until="${esc(String(until))}"` : ''}>${esc(text)}</span>`;
-const browserScope = (url, rest) => `<div class="bq-scope"><code>${esc(url)}</code><span>${esc(rest)}</span></div>`;
+const browserChip = (tone, text, until, label) => `<span class="bq-chip ${tone}"${until ? ` data-browser-until="${esc(String(until))}" data-browser-label="${esc(label)}"` : ''}>${esc(text)}</span>`;
 const whose = (p) => (p?.id === viewerId() ? 'your' : `${p?.name || 'a colleague'}'s`);
+
+// What each scope of a lease lets the agent do, in the order native lists them (the slicc-cli
+// README's "Scopes" table): read is always granted.
+const BROWSER_CAN = [
+  ['read', 'Read', 'Open pages of these sites and read what they show: text, links, buttons and form fields (not passwords).'],
+  ['interact', 'Interact', 'Click, type, fill in and send forms, press keys and scroll, as you.'],
+  ['eval', 'Run JavaScript', 'Run scripts in the page and read what they return.'],
+  ['storage', 'Cookies and storage', 'Read the sites\u2019 cookies, sign-in cookies too, and their local and session storage.'],
+];
+/** Scopes `list` in their order, read first. */
+const browserCan = (list) => BROWSER_CAN.map(([c]) => c).filter((c) => c === 'read' || (Array.isArray(list) && list.includes(c)));
+/** The sites of request `r`: `sites`, or `allow` alone. */
+const browserSites = (r) => (Array.isArray(r.sites) && r.sites.length ? r.sites : [r.allow]);
+/** The sites of job view `view` (`scopes`, or `scope` alone) as URLs. */
+const viewSites = (view) => (Array.isArray(view.scopes) ? view.scopes : [view.scope]).map((x) => x?.url).filter(Boolean);
+
+/**
+ * What a lease may do: each site, `rest` (its time), and each scope with a line in plain words.
+ * With `asked` (the request's `{ sites, can }`), a lease that runs: what it asked for and was not
+ * granted shows as such.
+ */
+function browserScope(sites, can, rest, asked) {
+  const off = (url) => `<code class="off" title="Asked for, not granted">${esc(url)}</code>`;
+  const missing = asked ? asked.sites.filter((url) => !sites.includes(url)) : [];
+  const list = `<div class="bq-sites">${sites.map((url) => `<code>${esc(url)}</code>`).join('')}${missing.map(off).join('')}<span>${esc(rest)}</span></div>`;
+  const rows = BROWSER_CAN.filter(([c]) => can.includes(c) || asked?.can.includes(c))
+    .map(([c, name, does]) => (can.includes(c)
+      ? `<li><b>${name}</b><span>${does}</span></li>`
+      : `<li class="off"><b>${name}</b><span>Asked for, not granted.</span></li>`)).join('');
+  return `<div class="bq-scope">${list}<ul class="bq-can">${rows}</ul></div>`;
+}
 
 /** A request that ended, as one line. */
 function browserLine(r) {
   const by = (p) => (p?.id === viewerId() ? 'you' : (p?.name || 'a colleague'));
+  const more = browserSites(r).length - 1;
   const text = {
-    done: `read in ${whose(r.operator)} browser`,
+    done: r.outcome === 'E_WIDENED' ? `ended: ${whose(r.operator)} terminal widened the lease past the request`
+      : `${browserCan(r.can).length > 1 ? 'used' : 'read'} in ${whose(r.operator)} browser`,
     denied: r.outcome === 'terminal' ? `denied in ${whose(r.operator)} terminal` : `denied by ${by(r.by)}`,
     refused: 'refused: the lease was wider than asked',
     expired: r.connected_at ? 'expired: no lease was started' : 'expired: nobody connected',
     withdrawn: 'withdrawn: browser sessions are off here now',
   }[r.status] || r.status;
-  return `<div class="bq-line" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${esc(text)}</span></div>`;
+  return `<div class="bq-line" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${more > 0 ? `+${more} · ` : ''}${esc(text)}</span></div>`;
 }
 
 /** A step of connecting: `done`, `now` or `later`. */
@@ -5835,20 +5870,27 @@ function browserCard(key, r) {
   const btn = (act, label, cls = '') => `<button type="button"${cls ? ` class="${cls}"` : ''} data-browser-act="${act}"${off}>${label}</button>`;
   const deny = works && r.status === 'pending' ? btn('deny', 'Deny') : '';
   const shell = (tone, title, chip, body, note, acts) => `<div class="tq bq ${tone}" data-browser-request="${esc(r.id)}"><div class="tq-head">${BROWSER_ICON}<span>${title}</span>${chip}</div>${body}${live.error ? `<p class="bq-bad">${esc(live.error)}</p>` : ''}<div class="tq-foot"><span class="tq-note">${note}</span>${acts ? `<span class="acts">${acts}</span>` : ''}</div></div>`;
-  const asks = `<b>${AGENT_NAME}</b> asks to read a page in ${mine || !r.operator ? 'your' : 'a'} browser`;
-  const scope = browserScope(r.allow, ` · up to ${browserTime(r.ttl_seconds)} · read-only`);
+  const asked = { sites: browserSites(r), can: browserCan(r.can) };
+  const reads = asked.can.length === 1;
+  const asks = `<b>${AGENT_NAME}</b> asks to ${reads ? 'read a page in' : 'use'} ${mine || !r.operator ? 'your' : 'a'} browser`;
+  const scope = browserScope(asked.sites, asked.can, `up to ${browserTime(r.ttl_seconds)}`);
   const why = `<p class="tq-why">${esc(r.reason)}</p>`;
-  // Reading: so in D1, or the viewer's job is active already.
-  let until = r.status === 'reading' ? Date.parse(r.expires_at) : null;
-  if (!until && mine && view?.phase === 'active') until = view.expires;
+  // Running: so in D1, or the viewer's job is active already. The viewer's own job says what
+  // native granted and until when (the terminal may extend it), else D1 does, as it last heard.
+  const active = mine && view?.phase === 'active' && view.expires ? view : null;
+  const until = active ? active.expires : (r.status === 'reading' && Date.parse(r.expires_at)) || null;
   if (until) {
-    const note = mine ? 'Navigation and visible text only. No clicks or forms.' : `In ${esc(whose(r.operator))} browser. Only they can end it.`;
-    const when = r.approved_at ? ` · approved ${clockTime(r.approved_at)} · until ${clockTime(until)}` : ` · until ${clockTime(until)}`;
-    const title = `<b>${AGENT_NAME}</b> is reading in ${mine ? 'your' : 'a'} browser`;
-    const chip = browserChip('positive', `Reading · ${mmss(until - Date.now())} left`, until);
+    let granted = r.granted ? { sites: r.granted.sites.map((x) => x.url), can: browserCan(r.granted.can) } : asked;
+    if (active) granted = { sites: viewSites(active), can: browserCan(active.can) };
+    const only = granted.can.length === 1;
+    const note = mine ? `${only ? 'Navigation and visible text only. No clicks or forms.' : 'Only what is granted here.'} Your terminal can change it, or end it.` : `In ${esc(whose(r.operator))} browser. Only they can end it.`;
+    const when = r.approved_at ? `approved ${clockTime(r.approved_at)} · until ${clockTime(until)}` : `until ${clockTime(until)}`;
+    const title = `<b>${AGENT_NAME}</b> is ${only ? 'reading in' : 'using'} ${mine ? 'your' : 'a'} browser`;
+    const label = only ? 'Reading' : 'In use';
+    const chip = browserChip('positive', `${label} · ${mmss(until - Date.now())} left`, until, label);
     const end = mine && view?.session ? btn('end', 'End now', 'end') : '';
     setTimeout(browserTick, 0);
-    return shell('reading', title, chip, browserScope(view?.scope?.url || r.allow, when), note, end);
+    return shell('reading', title, chip, browserScope(granted.sites, granted.can, when, asked), note, end);
   }
   if (r.operator && !mine) {
     const name = r.operator.name || 'A colleague';
@@ -5861,7 +5903,7 @@ function browserCard(key, r) {
     const typed = browserTyped.get(r.id) || '';
     const command = `<div class="bq-cmd"><code>${esc(view.command)}</code>${btn('copy', copied ? 'Copied' : 'Copy', copied ? '' : 'grant')}</div>`;
     const field = `<div class="bq-field"><input data-browser-fp aria-label="Broker fingerprint" autocomplete="off" spellcheck="false" maxlength="64" value="${esc(typed)}"${off}>${btn('link', 'Link', copied ? 'grant' : '')}</div>`;
-    const steps = `<ol class="bq-steps">${browserStep(1, copied ? 'done' : 'now', 'Run this in a terminal', `With ${SLICC_LINK} 1.88.3 or later. Leave it running.${command}`)}
+    const steps = `<ol class="bq-steps">${browserStep(1, copied ? 'done' : 'now', 'Run this in a terminal', `With ${SLICC_LINK} 1.89.0 or later. Leave it running.${command}`)}
       ${browserStep(2, 'now', 'Paste the broker fingerprint it shows', `The line after “Broker fingerprint:”. <b>Don't confirm CONNECT yet.</b>${field}`)}
       ${browserStep(3, 'later', 'Confirm CONNECT, then check the requester fingerprint')}</ol>`;
     const again = live.error ? btn('restart', 'Start over', 'grant') : '';
@@ -5873,8 +5915,10 @@ function browserCard(key, r) {
     return shell('pending', 'Connect your browser', browserChip('info', 'Step 3 of 3 · in your terminal'), steps, 'Updates when your terminal answers.', cancel);
   }
   if (mine && view?.session && view.phase === 'pending') {
-    const asked = view.scope?.url ? browserScope(view.scope.url, ` · ${browserTime(view.ttlSeconds)} · read-only`) : scope;
-    return shell('pending', asks, browserChip('notice', 'Approve in your terminal'), asked, 'Your terminal shows the same site and time. Approve it there, or deny it.', deny);
+    // What the agent's lease asks for, as the terminal shows it for approval.
+    const sites = viewSites(view);
+    const offer = sites.length ? browserScope(sites, browserCan(view.can), browserTime(view.ttlSeconds)) : scope;
+    return shell('pending', asks, browserChip('notice', 'Approve in your terminal'), offer, 'Your terminal shows the same sites, scopes and time. Approve all of it there, or less, or deny it.', deny);
   }
   if (mine && view?.session) {
     return shell('pending', asks, browserChip('info', 'Your terminal is linked'), scope + why, `The agent starts the lease; you approve it in your terminal. Open for ${timeLeft(r.deadline)}.`, `${deny}${btn('end', 'Disconnect', 'quiet')}`);
@@ -6002,7 +6046,7 @@ function browserTick() {
   if (browserTicker) return;
   browserTicker = setInterval(() => {
     const shown = document.querySelectorAll('[data-browser-until]');
-    for (const el of shown) el.textContent = `Reading · ${mmss(Number(el.dataset.browserUntil) - Date.now())} left`;
+    for (const el of shown) el.textContent = `${el.dataset.browserLabel || 'Reading'} · ${mmss(Number(el.dataset.browserUntil) - Date.now())} left`;
     if (!shown.length) { clearInterval(browserTicker); browserTicker = null; }
   }, 1000);
 }

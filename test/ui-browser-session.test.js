@@ -170,3 +170,82 @@ it('says in a line how a request ended', () => {
   assert.match(html, /Only staff who work this thread, as themselves, can connect a browser/);
   assert.doesNotMatch(html, /data-browser-act/);
 });
+
+// A request for more than reading, on two sites (made-up).
+const SITES = ['https://portal.example', 'https://admin.example/orders/1'];
+const wide = (extra = {}) => asked({ sites: SITES, can: ['read', 'interact', 'eval'], ...extra });
+
+it('shows every site and scope asked for, a line each in plain words, before anyone grants it', async () => {
+  const ui = cardOf();
+  const r = wide();
+  ui.state.cache.set(KEY, { data: { browser_requests: [r] } });
+  for (const html of [ui.browserCard(KEY, r), cardOf({ me: 2 }).browserCard(KEY, { ...r, operator: { id: 1, name: 'Ada' } })]) {
+    assert.match(html, /asks to use (?:your|a) browser/);
+    for (const site of SITES) {
+      assert.ok(html.includes(`<code>${site}</code>`), site);
+    }
+    assert.match(html, /up to 10 min/);
+    assert.match(html, /<b>Read<\/b><span>Open pages of these sites and read what they show/);
+    assert.match(html, /<b>Interact<\/b><span>Click, type, fill in and send forms/);
+    assert.match(html, /<b>Run JavaScript<\/b><span>Run scripts in the page/);
+    assert.doesNotMatch(html, /Cookies and storage/); // not asked for
+  }
+  // Storage says what it reads.
+  assert.match(ui.browserCard(KEY, wide({ can: ['read', 'storage'] })), /cookies, sign-in cookies too, and their local and session storage/);
+  // A read-only request reads a page, as before.
+  assert.match(ui.browserCard(KEY, asked()), /asks to read a page in your browser/);
+  // What the agent's lease asks for, as the terminal shows it for approval.
+  ui.answer({
+    session: 's1', phase: 'pending', pinned: true, scope: { kind: 'origin', url: SITES[0] }, scopes: [{ kind: 'origin', url: SITES[0] }], can: ['read', 'eval'], ttlSeconds: 300,
+  });
+  await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
+  const html = ui.browserCard(KEY, { ...r, operator: { id: 1, name: 'Ada' } });
+  assert.match(html, /Approve in your terminal/);
+  assert.match(html, /<b>Run JavaScript<\/b>/);
+  assert.doesNotMatch(html, /<b>Interact<\/b>|admin\.example/);
+});
+
+it('shows what native granted while the lease runs, and the time left as the terminal extends it', async () => {
+  const ui = cardOf();
+  const r = wide({ operator: { id: 1, name: 'Ada' }, connected_at: '2026-10-21T10:01:00Z' });
+  ui.state.cache.set(KEY, { data: { browser_requests: [r] } });
+  const active = (expires) => ({
+    session: 's1', phase: 'active', pinned: true, scope: { kind: 'origin', url: SITES[0] }, scopes: [{ kind: 'origin', url: SITES[0] }], can: ['read', 'interact'], ttlSeconds: 600, expires,
+  });
+  ui.answer(active(Date.now() + 300000));
+  await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
+  let html = ui.browserCard(KEY, r);
+  assert.match(html, /is using your browser/);
+  assert.match(html, /In use · [45]:\d\d left/);
+  assert.match(html, /<b>Interact<\/b><span>Click/);
+  // Asked for, not granted: the second site and eval.
+  assert.match(html, /<code class="off" title="Asked for, not granted">https:\/\/admin\.example\/orders\/1<\/code>/);
+  assert.match(html, /<li class="off"><b>Run JavaScript<\/b><span>Asked for, not granted\.<\/span><\/li>/);
+  assert.match(html, /Only what is granted here/);
+  // The operator extends it by an hour in the console: the card's time follows the job's.
+  ui.answer(active(Date.now() + 3900000));
+  await ui.browserAct(KEY, 'r1', 'status', { quiet: true });
+  html = ui.browserCard(KEY, { ...r, status: 'reading', expires_at: new Date(Date.now() + 300000).toISOString() });
+  assert.match(html, /In use · 6[45]:\d\d left/);
+  // A colleague sees what the inbox recorded of the grant and its end.
+  const other = cardOf({ me: 2 });
+  html = other.browserCard(KEY, {
+    ...r,
+    status: 'reading',
+    approved_at: '2026-10-21T10:02:00Z',
+    expires_at: new Date(Date.now() + 600000).toISOString(),
+    granted: { sites: [{ kind: 'exact', url: SITES[1] }], can: ['read', 'eval'] },
+  });
+  assert.match(html, /is using a browser/);
+  assert.match(html, /In use · (?:9|10):\d\d left/);
+  assert.match(html, /<code class="off" title="Asked for, not granted">https:\/\/portal\.example<\/code>/);
+  assert.match(html, /<li class="off"><b>Interact<\/b>/);
+  assert.match(html, /<li><b>Run JavaScript<\/b>/);
+  assert.match(html, /Only they can end it/);
+});
+
+it('says in a line how a wider request ended', () => {
+  const ui = cardOf();
+  assert.match(ui.browserCard(KEY, wide({ status: 'done', operator: { id: 2, name: 'Bo' } })), /<code>https:\/\/portal\.example<\/code><span>\+1 · used in Bo(?:'|&#39;)s browser/);
+  assert.match(ui.browserCard(KEY, wide({ status: 'done', outcome: 'E_WIDENED', operator: { id: 1 } })), /ended: your terminal widened the lease past the request/);
+});

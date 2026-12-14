@@ -18,27 +18,43 @@ import { entryOf } from '../drafts.js';
 import { personById } from '../inboxperson.js';
 import { notifyRoom } from '../notify.js';
 import { addSidebarMessage, sidebarId } from '../sidebar.js';
-import { scopeOf, spoken, ttlOf } from './browserscope.js';
+import {
+  canOf, grantedCan, requestCan, sitesOf, spoken, ttlOf,
+} from './browserscope.js';
+import { leaseOrigin } from './leasepolicy.js';
 
 /**
  * The agent's side of browser requests (the record is src/browserrequests.js): `request_browser`
- * asks, while it answers a sidebar message, to read a page in the signed-in browser of whoever
- * works the thread; the enrollment's events (src/agent/threadlease.js) move the request on. The
- * agent hears that a terminal is linked as a sidebar message of whoever linked it
- * (`connectedText`), and a denial as theirs (`deniedText`, src/agent/stub.js).
+ * asks, while it answers a sidebar message, to use the signed-in browser of whoever works the
+ * thread, on up to eight sites, with the scopes it needs; the enrollment's events
+ * (src/agent/threadlease.js) move the request on. The agent hears that a terminal is linked as a
+ * sidebar message of whoever linked it (`connectedText`), and a denial as theirs (`deniedText`,
+ * src/agent/stub.js).
  */
 
 /** `s` as one word for a POSIX shell: an exact URL may have `&`, `;` or `'` in it. */
 const word = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 
-/** `slicc lease start` for request `r`, as the agent is to run it: its very scope and time. */
-export const startCommand = (r) => `slicc lease start --allow ${word(r.allow)} --for ${r.ttl_seconds % 60 ? `${r.ttl_seconds}s` : `${r.ttl_seconds / 60}m`}`;
+/** The sites of request `r`: `sites`, or `allow` alone. */
+const sitesIn = (r) => (Array.isArray(r.sites) && r.sites.length ? r.sites : [r.allow]);
+
+/** The scopes beyond read that request `r` asks for. */
+const beyond = (r) => requestCan(r).filter((c) => c !== 'read');
+
+/** `slicc lease start` for request `r`, as the agent is to run it: its sites, scopes and time. */
+export const startCommand = (r) => {
+  const more = beyond(r);
+  return `slicc lease start ${sitesIn(r).map((url) => `--allow ${word(url)}`).join(' ')}${more.length ? ` --can ${more.join(',')}` : ''} --for ${r.ttl_seconds % 60 ? `${r.ttl_seconds}s` : `${r.ttl_seconds / 60}m`}`;
+};
+
+/** Request `r`'s sites and scopes in words: `https://a.example, https://b.example (read, eval)`. */
+const asking = (r) => `${sitesIn(r).join(', ')}${beyond(r).length ? ` (${requestCan(r).join(', ')})` : ''}`;
 
 /** What the agent is told when a terminal is linked for request `r`. */
-export const connectedText = (r, name) => `${name || 'A colleague'} linked their browser for your browser request ${r.id}. Start the lease now: \`${startCommand(r)}\`, or narrower (one exact URL, less time). They approve it in their terminal. Then read with \`slicc lease exec playwright-cli --lease <handle> goto <url>\` and \`snapshot\`, and \`slicc lease stop\` when you have what you need.`;
+export const connectedText = (r, name) => `${name || 'A colleague'} linked their browser for your browser request ${r.id}. Start the lease now: \`${startCommand(r)}\`, or narrower (fewer sites or scopes, one exact URL, less time). They approve it in their terminal, and may grant less: \`slicc lease status\` shows what you hold. Then read with \`slicc lease exec playwright-cli --lease <handle> goto <url>\` and \`snapshot\`${beyond(r).length ? ', and the commands of the scopes you hold' : ''}, and \`slicc lease stop\` when you have what you need.`;
 
 /** What the agent is told when request `r` is denied in the inbox. */
-export const deniedText = (r) => `Denied: no browser session for ${r.allow} (browser request ${r.id}). Go on without it.`;
+export const deniedText = (r) => `Denied: no browser session for ${sitesIn(r).join(', ')} (browser request ${r.id}). Go on without it.`;
 
 /** The inboxes of `key`'s teams draw its sidebar again. */
 export async function browserChanged(env, key) {
@@ -98,8 +114,12 @@ export function browserEvents(agent) {
         await changed();
       }
     },
+    // Approved, or its grant changed since (ThreadLease.sync): its end and what it holds.
     async approved(id, job) {
-      if (await approvedBrowserRequest(env, id, job.expires)) {
+      const sites = Array.isArray(job.scopes) ? job.scopes : [job.scope];
+      if (await approvedBrowserRequest(env, id, {
+        expires: job.expires, sites, can: grantedCan(job),
+      })) {
         await changed();
       }
     },
@@ -112,9 +132,10 @@ export function browserEvents(agent) {
 }
 
 /**
- * `request_browser`'s request, `args` `{ allow, for, reason }`: `{ request, linked }` (whether
- * a terminal is linked already, by whom), or `{ error }`. `ctx.browserLinked()` is the operator
- * of a linked terminal of this thread, or null.
+ * `request_browser`'s request, `args` `{ allow, can?, for, reason }` (`allow` a site or up to
+ * eight, `can` the scopes; both as native takes them, `sitesOf` and `canOf`): `{ request,
+ * linked }` (whether a terminal is linked already, by whom), or `{ error }`.
+ * `ctx.browserLinked()` is the operator of a linked terminal of this thread, or null.
  */
 export async function requestBrowser(ctx, args, now = new Date()) {
   const { env } = ctx;
@@ -123,10 +144,15 @@ export async function requestBrowser(ctx, args, now = new Date()) {
   if (!t.key || !sidebar) {
     return { error: 'Only while you answer a sidebar message, for the person you talk to there: nothing was requested.' };
   }
-  const scope = scopeOf(args && args.allow);
+  const { sites, error: siteError } = sitesOf(args && args.allow);
+  const { can, error: canError } = canOf(args && args.can);
   const ttl = ttlOf(args && args.for);
   const reason = cleanReason(args && args.reason);
-  const bad = scope.error || ttl.error || reason.error;
+  // As native's requester refuses a lease of the endpoint's own origin (E_SCOPE).
+  const inbox = leaseOrigin(env);
+  const own = sites?.find((site) => inbox && new URL(site.url).origin === inbox);
+  const bad = siteError || (own && `${own.url} is the inbox itself, not a site to ask for`)
+    || canError || ttl.error || reason.error;
   if (bad) {
     return { error: `${bad}. Nothing was requested.` };
   }
@@ -137,8 +163,10 @@ export async function requestBrowser(ctx, args, now = new Date()) {
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
   const request = await insertBrowserRequest(env, id, t.key, {
     sidebar,
-    allow: scope.url,
-    scope_kind: scope.kind,
+    allow: sites[0].url,
+    scope_kind: sites[0].kind,
+    sites: sites.map((site) => site.url),
+    can,
     ttl_seconds: ttl.seconds,
     reason: reason.reason,
   }, now);
@@ -146,7 +174,13 @@ export async function requestBrowser(ctx, args, now = new Date()) {
     return { error: 'Another browser request was asked at the same time. Nothing was requested.' };
   }
   console.log(JSON.stringify({
-    route: 'agent', action: 'browser_request', id, kind: scope.kind, ttl: ttl.seconds,
+    route: 'agent',
+    action: 'browser_request',
+    id,
+    kind: sites[0].kind,
+    sites: sites.length,
+    can: can.join(','),
+    ttl: ttl.seconds,
   }));
   const operator = ctx.browserLinked ? ctx.browserLinked() : null;
   const linked = operator && await linkedBrowserRequest(env, id, operator, now) ? operator : null;
@@ -158,7 +192,7 @@ export async function requestBrowser(ctx, args, now = new Date()) {
 export async function requestedText(env, { request: r, linked }) {
   if (linked) {
     const p = await personById(env, linked);
-    return `requested (browser request ${r.id}): ${(p && p.name) || 'a colleague'} has a terminal linked already. Start the lease now: \`${startCommand(r)}\`, or narrower; they approve it in their terminal.`;
+    return `requested (browser request ${r.id}): ${(p && p.name) || 'a colleague'} has a terminal linked already. Start the lease now: \`${startCommand(r)}\`, or narrower; they approve it in their terminal, and may grant less.`;
   }
-  return `requested (browser request ${r.id}): ${r.allow} for ${spoken(r.ttl_seconds)}, open for 30 minutes. The team sees it under your answer; whoever connects their browser links their terminal, and you are told in a sidebar message of theirs. Do not start a lease before that: end your turn, and say what you asked for and why.`;
+  return `requested (browser request ${r.id}): ${asking(r)} for ${spoken(r.ttl_seconds)}, open for 30 minutes. The team sees it under your answer, every site and scope of it; whoever connects their browser links their terminal, and you are told in a sidebar message of theirs. Do not start a lease before that: end your turn, and say what you asked for and why.`;
 }

@@ -11,14 +11,16 @@
  */
 
 /**
- * Browser requests (migration 0157): while it answers a sidebar message, a thread agent asks to
- * read a page in the signed-in browser of whoever works the thread (`request_browser`). The
- * inbox shows the request under its answer. Anyone who may work the thread connects their
- * native slicc terminal from there (src/agent/threadlease.js), or denies it. Once the terminal
- * is linked, the agent is told, as a sidebar message of whoever connected it, and starts a lease
- * (`slicc lease start`) that must fit the request (src/agent/browserscope.js `fits`); native
- * slicc approves it in the terminal. A lease that does not fit is refused before the terminal can
- * fetch it for review, and one lease ends its request.
+ * Browser requests (migrations 0157, 0159): while it answers a sidebar message, a thread agent
+ * asks to use the signed-in browser of whoever works the thread (`request_browser`): up to eight
+ * sites, the scopes (read, and any of interact, eval and storage) and a time. The inbox shows
+ * the request under its answer, every site and scope of it. Anyone who may work the thread
+ * connects their native slicc terminal from there (src/agent/threadlease.js), or denies it. Once
+ * the terminal is linked, the agent is told, as a sidebar message of whoever connected it, and
+ * starts a lease (`slicc lease start`) that must fit the request (src/agent/browserscope.js
+ * `leaseFits`); native slicc approves it in the terminal, all of it or less (`granted`). A lease
+ * that does not fit is refused before the terminal can fetch it for review, one widened past it
+ * later is ended, and one lease ends its request.
  *
  *   pending -> connected -> approved -> done
  *   pending -> denied            (in the card, or in the terminal)
@@ -40,6 +42,24 @@ const SHOWN = 20;
 const changed = (res) => Boolean(res && res.meta && res.meta.changes);
 const who = (id, name) => (id ? { id, name: name || null } : null);
 
+/** The JSON value of column `raw`, or undefined for none or one that does not parse. */
+const parsed = (raw) => {
+  try {
+    return raw ? JSON.parse(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const strings = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
+
+/** What the running lease of row `r` holds (`granted`), or null. */
+function grantOf(r) {
+  const g = parsed(r.granted);
+  const sites = Array.isArray(g?.sites) ? g.sites.filter((x) => typeof x?.url === 'string') : [];
+  return sites.length && strings(g.can)
+    ? { sites: sites.map((x) => ({ kind: String(x.kind), url: x.url })), can: g.can } : null;
+}
+
 /** A request's status at `at` (ISO): the clock's `expired` and `done` included. */
 export function statusAt(r, at) {
   if (r.status !== 'pending') {
@@ -57,6 +77,9 @@ const shape = (r, now) => ({
   sidebar: r.sidebar,
   allow: r.allow,
   scope_kind: r.scope_kind,
+  // Every site and scope asked for: one before 0159, read alone.
+  sites: strings(parsed(r.sites)) ? parsed(r.sites) : [r.allow],
+  can: strings(parsed(r.can)) ? parsed(r.can) : ['read'],
   ttl_seconds: r.ttl_seconds,
   reason: r.reason,
   status: statusAt(r, now.toISOString()),
@@ -66,6 +89,7 @@ const shape = (r, now) => ({
   connected_at: r.connected_at,
   approved_at: r.approved_at,
   expires_at: r.expires_at,
+  granted: grantOf(r),
   ended_at: r.ended_at,
   outcome: r.outcome,
   by: who(r.decided_by, r.decider),
@@ -106,14 +130,15 @@ export async function openBrowserRequest(env, thread, now = new Date()) {
 }
 
 /**
- * Stores request `id` of `thread`, `{ sidebar, allow, scope_kind, ttl_seconds, reason }`, pending
- * for DEADLINE_MS. Null when the thread has an open one as it is stored: one statement.
+ * Stores request `id` of `thread`, `{ sidebar, allow, scope_kind, sites?, can?, ttl_seconds,
+ * reason }` (`sites` the URLs, `allow` the first; `can` read alone where none), pending for
+ * DEADLINE_MS. Null when the thread has an open one as it is stored: one statement.
  */
 export async function insertBrowserRequest(env, id, thread, r, now = new Date()) {
   const at = now.toISOString();
   const res = await env.DB.prepare(`INSERT INTO browser_requests (id, thread, sidebar, allow,
-      scope_kind, ttl_seconds, reason, status, created_at, deadline)
-    SELECT ?3, ?2, ?4, ?5, ?6, ?7, ?8, 'pending', ?1, ?9
+      scope_kind, ttl_seconds, reason, status, created_at, deadline, sites, can)
+    SELECT ?3, ?2, ?4, ?5, ?6, ?7, ?8, 'pending', ?1, ?9, ?10, ?11
     WHERE NOT EXISTS (SELECT 1 FROM browser_requests WHERE thread = ?2 AND ${open()})`)
     .bind(
       at,
@@ -125,6 +150,8 @@ export async function insertBrowserRequest(env, id, thread, r, now = new Date())
       r.ttl_seconds,
       r.reason,
       new Date(now.getTime() + DEADLINE_MS).toISOString(),
+      JSON.stringify(r.sites || [r.allow]),
+      JSON.stringify(r.can || ['read']),
     ).run();
   return changed(res) ? browserRequestOf(env, id, now) : null;
 }
@@ -162,11 +189,19 @@ export async function refuseBrowserRequest(env, id, now = new Date()) {
     .bind(now.toISOString(), id).run());
 }
 
-/** Native slicc approved its lease, until `expires` (epoch ms). */
-export async function approvedBrowserRequest(env, id, expires, now = new Date()) {
-  return changed(await env.DB.prepare(`UPDATE browser_requests SET approved_at = ?,
-      expires_at = ? WHERE id = ? AND status = 'pending' AND approved_at IS NULL`)
-    .bind(now.toISOString(), new Date(expires).toISOString(), id).run());
+/**
+ * Native slicc approved its lease, until `expires` (epoch ms), granting `sites` (`{ kind, url }`
+ * each) and `can` of it; or changed it since (a scope record: the operator extended or narrowed
+ * it). The first approves the request; a change of one still reading moves its end and grant.
+ * One past its end stays done: a late change does not open it again.
+ */
+export async function approvedBrowserRequest(env, id, { expires, sites, can }, now = new Date()) {
+  const at = now.toISOString();
+  const grant = Array.isArray(sites) && Array.isArray(can) ? JSON.stringify({ sites, can }) : null;
+  return changed(await env.DB.prepare(`UPDATE browser_requests SET
+      approved_at = COALESCE(approved_at, ?1), expires_at = ?2, granted = ?3
+    WHERE id = ?4 AND status = 'pending' AND (approved_at IS NULL OR expires_at > ?1)`)
+    .bind(at, new Date(expires).toISOString(), grant, id).run());
 }
 
 /**

@@ -27,7 +27,7 @@ import {
   browserEvents, requestBrowser, requestedText, startCommand,
 } from '../src/agent/browserrequest.js';
 import {
-  fits, leaseFits, READS, scopeOf, ttlOf,
+  canOf, expandFits, fits, leaseFits, opFits, scopeOf, sitesOf, ttlOf,
 } from '../src/agent/browserscope.js';
 import { staffLease } from '../src/agent/stub.js';
 import { d1 } from './d1.js';
@@ -124,12 +124,101 @@ describe('the scope a lease must fit', () => {
     assert.ok(!leaseFits(origin, { scopes: [], can: ['read'], ttlSeconds: 60 }));
     assert.ok(!leaseFits(null, job([SITE], ['read'])));
     assert.ok(!leaseFits(origin, null));
-    // The ops of reading, and nothing of interact, eval, storage or expand.
-    assert.deepEqual([...READS].sort(), ['back', 'forward', 'goto', 'pair', 'reload', 'snapshot', 'start', 'status', 'stop']);
+    // A site of a kind native does not have is not within any.
+    assert.ok(!leaseFits(origin, { scopes: [{ kind: 'wildcard', url: SITE }], can: ['read'], ttlSeconds: 60 }));
+  });
+
+  it('takes up to eight sites and the scopes as native does, read always among them', () => {
+    const other = 'https://admin.example/orders/1';
+    assert.deepEqual(sitesOf(SITE), { sites: [{ kind: 'origin', url: SITE }] });
+    assert.deepEqual(sitesOf([SITE, other]).sites.map((x) => x.kind), ['origin', 'exact']);
+    assert.ok(sitesOf(Array.from({ length: 8 }, (_, i) => `https://s${i}.example`)).sites);
+    for (const bad of [[], Array.from({ length: 9 }, (_, i) => `https://s${i}.example`), [SITE, SITE],
+      [SITE, 'http://admin.example'], [SITE, 7], undefined]) {
+      assert.ok(sitesOf(bad).error, JSON.stringify(bad));
+    }
+    // In native's order, read first and always, as browser-lease.mjs's canList.
+    assert.deepEqual(canOf(undefined), { can: ['read'] });
+    assert.deepEqual(canOf([]), { can: ['read'] });
+    assert.deepEqual(canOf('eval'), { can: ['read', 'eval'] });
+    assert.deepEqual(canOf(['storage', 'interact', 'read', 'eval']), { can: ['read', 'interact', 'eval', 'storage'] });
+    for (const bad of [['click'], ['eval', 'write'], [1], 'all']) {
+      assert.ok(canOf(bad).error, JSON.stringify(bad));
+    }
+  });
+
+  it('lets a lease have what its request asked for or less: sites, scopes and time', () => {
+    const r = {
+      allow: SITE,
+      scope_kind: 'origin',
+      sites: [SITE, 'https://admin.example/orders/1'],
+      can: ['read', 'interact', 'eval'],
+      ttl_seconds: 600,
+    };
+    const job = (sites, can, ttl = 600) => ({
+      scope: sites[0], scopes: sites, can, ttlSeconds: ttl,
+    });
+    const origin = { kind: 'origin', url: SITE };
+    const page = { kind: 'exact', url: 'https://admin.example/orders/1' };
+    assert.ok(leaseFits(r, job([origin, page], ['read', 'interact', 'eval'])));
+    // Less of it: one site, one page of it, fewer scopes, less time.
+    assert.ok(leaseFits(r, job([{ kind: 'exact', url: `${SITE}/a` }], ['read', 'eval'], 60)));
+    assert.ok(leaseFits(r, job([page], ['read'])));
+    // More: a scope it did not ask for, another site, the exact page's whole origin, longer.
+    assert.ok(!leaseFits(r, job([origin], ['read', 'storage'])));
+    assert.ok(!leaseFits(r, job([origin, { kind: 'origin', url: 'https://other.example' }], ['read'])));
+    assert.ok(!leaseFits(r, job([{ kind: 'origin', url: 'https://admin.example' }], ['read'])));
+    assert.ok(!leaseFits(r, job([{ kind: 'path-prefix', url: 'https://admin.example/orders/' }], ['read'])));
+    assert.ok(!leaseFits(r, job([origin], ['read'], 601)));
+  });
+
+  it('admits an op only of a scope both the request and the grant have, an unknown grant reading', () => {
+    const r = { allow: SITE, can: ['read', 'interact', 'eval'] };
+    const granted = { can: ['read', 'interact'] };
+    for (const op of ['goto', 'snapshot', 'back', 'forward', 'reload', 'click', 'fill', 'type', 'press', 'select', 'scroll']) {
+      assert.ok(opFits(op, r, granted), op);
+    }
+    // Asked for, not granted; granted, not asked for; neither; and no op of no scope.
+    assert.ok(!opFits('eval', r, granted));
+    assert.ok(!opFits('cookies', r, { can: ['read', 'storage'] }));
+    assert.ok(!opFits('storage', r, granted));
+    for (const op of ['start', 'stop', 'expand', 'unknown', 'constructor', '__proto__', undefined]) {
+      assert.ok(!opFits(op, r, granted), String(op));
+    }
+    // A grant it cannot read is read alone; so is a request from before scopes.
+    assert.ok(opFits('goto', r, {}));
+    assert.ok(!opFits('click', r, {}));
+    assert.ok(!opFits('click', r, { can: 'interact' }));
+    assert.ok(!opFits('click', { allow: SITE }, { can: ['read', 'interact'] }));
+  });
+
+  it('lets an expansion ask only within its request', () => {
+    const r = { allow: SITE, sites: [SITE, 'https://admin.example/orders/1'], can: ['read', 'eval'] };
+    assert.ok(expandFits(r, { can: ['eval'] }));
+    assert.ok(expandFits(r, { can: 'eval', allow: `${SITE}/b` }));
+    assert.ok(expandFits(r, { allow: ['https://admin.example/orders/1'] }));
+    assert.ok(!expandFits(r, { can: ['interact'] }));
+    assert.ok(!expandFits(r, { can: ['eval', 'storage'] }));
+    assert.ok(!expandFits(r, { allow: 'https://admin.example' }));
+    assert.ok(!expandFits(r, { allow: 'https://other.example' }));
+    for (const bad of [{}, null, [], { can: ['eval'], also: 1 }, { allow: [] }, { can: ['bogus'] }]) {
+      assert.ok(!expandFits(r, bad), JSON.stringify(bad));
+    }
+    assert.ok(!expandFits(null, { can: ['eval'] }));
   });
 });
 
 describe('the command the agent is told to run', () => {
+  it('passes slicc every site and scope asked for, through a shell', () => {
+    const r = {
+      allow: SITE, sites: [SITE, "https://admin.example/it's"], can: ['read', 'interact', 'storage'], ttl_seconds: 300,
+    };
+    const args = execFileSync('sh', ['-c', `slicc() { printf '%s\\n' "$@"; }; ${startCommand(r)}`], { encoding: 'utf8' })
+      .trimEnd().split('\n');
+    assert.deepEqual(args, ['lease', 'start', '--allow', SITE, '--allow', "https://admin.example/it's",
+      '--can', 'interact,storage', '--for', '5m']);
+  });
+
   it('passes slicc the very scope and time asked for, through a shell, which then fit', () => {
     for (const [allow, ttl, wanted] of [
       ['https://portal.example/orders?id=4711&tab=payment', 90, '90s'],
@@ -160,7 +249,7 @@ describe('a browser request', () => {
   it('is done when its approved lease ends; a deny and an approval that cross, one wins', async () => {
     const e = env();
     await request(e);
-    assert.ok(await approvedBrowserRequest(e, 'r1', at(10).getTime(), at(1)));
+    assert.ok(await approvedBrowserRequest(e, 'r1', { expires: at(10).getTime() }, at(1)));
     assert.equal((await browserRequestOf(e, 'r1', at(2))).status, 'reading');
     assert.equal(await denyBrowserRequest(e, 'r1', 1, at(2)), false);
     assert.equal(await refuseBrowserRequest(e, 'r1', at(2)), false);
@@ -170,8 +259,39 @@ describe('a browser request', () => {
     assert.equal(done.expires_at, at(3).toISOString());
     assert.ok(await request(e, 'r2', at(4)));
     assert.ok(await denyBrowserRequest(e, 'r2', 1, at(5)));
-    assert.equal(await approvedBrowserRequest(e, 'r2', at(10).getTime(), at(5)), false);
+    assert.equal(await approvedBrowserRequest(e, 'r2', { expires: at(10).getTime() }, at(5)), false);
     assert.equal((await browserRequestOf(e, 'r2', at(5))).by.name, 'Ada');
+  });
+
+  it('keeps every site and scope asked for, and what native granted, until when', async () => {
+    const e = env();
+    await request(e, 'r1', T0, {
+      sites: [SITE, 'https://admin.example/orders/1'], can: ['read', 'interact', 'eval'],
+    });
+    let r = await browserRequestOf(e, 'r1', T0);
+    assert.deepEqual(r.sites, [SITE, 'https://admin.example/orders/1']);
+    assert.deepEqual(r.can, ['read', 'interact', 'eval']);
+    assert.equal(r.granted, null);
+    // Native granted less: one site, no eval.
+    const part = { sites: [{ kind: 'origin', url: SITE }], can: ['read', 'interact'] };
+    assert.ok(await approvedBrowserRequest(e, 'r1', { expires: at(10).getTime(), ...part }, at(1)));
+    r = await browserRequestOf(e, 'r1', at(2));
+    assert.equal(r.status, 'reading');
+    assert.deepEqual(r.granted, part);
+    // The operator extends it in the console: the request stays open for as long.
+    assert.ok(await approvedBrowserRequest(e, 'r1', { expires: at(25).getTime(), ...part }, at(9)));
+    r = await browserRequestOf(e, 'r1', at(11));
+    assert.equal(r.status, 'reading');
+    assert.equal(r.expires_at, at(25).toISOString());
+    assert.equal(r.approved_at, at(1).toISOString());
+    assert.equal((await openBrowserRequest(e, THREAD, at(20))).id, 'r1');
+    // A change that comes after its end opens it no more.
+    assert.equal(await approvedBrowserRequest(e, 'r1', { expires: at(40).getTime(), ...part }, at(26)), false);
+    assert.equal((await browserRequestOf(e, 'r1', at(27))).status, 'done');
+    // One from before 0159: its one site, reading only.
+    e.DB.sqlite.prepare('UPDATE browser_requests SET sites = NULL, can = NULL, granted = \'{bad\' WHERE id = ?').run('r1');
+    r = await browserRequestOf(e, 'r1', at(27));
+    assert.deepEqual([r.sites, r.can, r.granted], [[SITE], ['read'], null]);
   });
 
   it('takes only a native denial as an answer: a stopped or timed-out review leaves it open', async () => {
@@ -205,6 +325,28 @@ describe('the agent asks, and hears once a terminal is linked', () => {
     assert.equal(res.linked, null);
     assert.match(await requestedText(e, res), /Do not start a lease before that/);
     assert.match((await requestBrowser(ctx(e), args, T0)).error, /open already/);
+  });
+
+  it('asks for the sites and scopes it needs, as native takes them, and keeps them', async () => {
+    const e = { ...env(), PUBLIC_ORIGIN: 'https://inbox.example', LEASE_LIMIT: {} };
+    const args = {
+      allow: [SITE, 'https://admin.example/orders/1'], can: ['eval', 'interact'], for: '10m', reason: 'To fill in the form.',
+    };
+    assert.match((await requestBrowser(ctx(e), { ...args, can: ['write'] })).error, /`can` as scopes among read, interact, eval, storage/);
+    assert.match((await requestBrowser(ctx(e), { ...args, allow: [SITE, SITE] })).error, /once/);
+    assert.match((await requestBrowser(ctx(e), { ...args, allow: Array.from({ length: 9 }, (_, i) => `https://s${i}.example`) })).error, /1 to 8 sites/);
+    // The inbox itself: native refuses a lease of its own endpoint's origin.
+    assert.match((await requestBrowser(ctx(e), { ...args, allow: ['https://inbox.example/x'] })).error, /inbox itself/);
+    const res = await quiet(() => requestBrowser(ctx(e), args, T0));
+    const r = await browserRequestOf(e, res.request.id, T0);
+    assert.deepEqual([r.allow, r.scope_kind], [SITE, 'origin']);
+    assert.deepEqual(r.sites, [SITE, 'https://admin.example/orders/1']);
+    assert.deepEqual(r.can, ['read', 'interact', 'eval']);
+    assert.match(await requestedText(e, res), /https:\/\/portal.example, https:\/\/admin.example\/orders\/1 \(read, interact, eval\) for 10 min/);
+    // A read-only one keeps read alone, and the command its one site.
+    const e2 = env();
+    const one = await quiet(() => requestBrowser(ctx(e2), { allow: [SITE], for: '5m', reason: 'To read.' }, T0));
+    assert.deepEqual((await browserRequestOf(e2, one.request.id, T0)).can, ['read']);
   });
 
   it('starts at once where a terminal of the thread is linked already', async () => {
