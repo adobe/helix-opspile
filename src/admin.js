@@ -1400,7 +1400,8 @@ export async function autoApproveIntegration(env, id) {
     return null;
   }
   let res = null;
-  for (const s of resumed === undefined ? suffixes : [resumed]) {
+  // A reservation keeps its name, so it is tried once.
+  for (const s of m ? [resumed ?? suffixes[0]] : suffixes) {
     const customer = known || nthCustomer(r.suggest.fresh, s);
     // eslint-disable-next-line no-await-in-loop
     if (!known && await orgTaken(env, customer)) {
