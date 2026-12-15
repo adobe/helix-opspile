@@ -99,8 +99,8 @@ import {
 import { resetTeamVendors } from './vendors.js';
 import { CONFIRMED, TOPIC_ROWS } from './areas.js';
 import {
-  getIntegrationChannel, getIntegrationRequest, integrationOpenCount, listIntegrationChannels,
-  listIntegrationRequests, mailCompany,
+  consolidateIntegration, getIntegrationChannel, getIntegrationRequest, integrationOpenCount,
+  listIntegrationChannels, listIntegrationRequests, mailCompany,
 } from './integrationrequests.js';
 import {
   deletePartnerDomain, forgetPartnerDomains, listPartnerDomains, savePartnerDomain,
@@ -1255,7 +1255,7 @@ async function approveIntegration(env, me, body, customers = null) {
     if (!SLUG.test(customer)) {
       return bad('a customer is lowercase letters, digits and -, like acme');
     }
-    const name = toSlug(clean(body.name, 80) || r.suggest.name).slice(0, 80);
+    const name = toSlug(clean(body.name, 80) || m?.name || r.suggest.name).slice(0, 80);
     if (!SLUG.test(name)) {
       return bad('a channel name is lowercase letters, digits and -, like agents-acme');
     }
@@ -2547,6 +2547,10 @@ async function adminRoute(request, env, url, me) {
     case 'POST portal/open': return openPortal(env, me, body);
     case 'POST portal/decline': return declinePortal(env, me, body);
     case 'POST portal/integration/approve': return approveIntegration(env, me, body);
+    case 'POST portal/integration/consolidate': {
+      const result = await consolidateIntegration(env, me, body);
+      return result.ok ? json(result) : portalRefused(result);
+    }
     case 'POST portal/integration/decline': return declineIntegration(env, me, body);
     case 'GET portal/integration/channels': return json({
       channels: await listIntegrationChannels(env), portalBound: portalBound(env),
@@ -2644,6 +2648,7 @@ async function adminRoute(request, env, url, me) {
 const DECIDING = new Set(['DELETE requests', 'POST member-requests/confirm',
   'POST member-requests/decline', 'POST portal/open', 'POST portal/decline',
   'POST portal/integration/approve', 'POST portal/integration/decline',
+  'POST portal/integration/consolidate',
   'PUT portal/integration/auto', 'PUT portal/integration/host-auto', 'PUT portal/host', 'PUT portal/channel', 'PUT portal/member', 'PUT portal/integration/audience', 'PUT portal/integration/audience-name', 'DELETE org-merge-requests', 'POST org-merge-requests/decline', 'POST org-merge',
   'DELETE org-merge', 'POST members', 'POST assign', 'DELETE assign', 'POST rules', 'PUT rules',
   'DELETE rules', 'PUT bots', 'PUT accounts', 'POST accounts/decline', 'PUT account-pairs', 'POST conflicts',

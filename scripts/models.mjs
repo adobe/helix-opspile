@@ -12,7 +12,7 @@
 
 /**
  * The TLA+ models of docs/models (docs/models/README.md), checked with everystate's WebAssembly
- * build, and the fingerprints of the functions each was compared with.
+ * build, and the fingerprints of the functions (and workflow jobs) each was compared with.
  *
  *   npm run models                 checks every model, as `npm test` does (test/models.test.js)
  *   npm run models -- Watch        checks one
@@ -29,6 +29,7 @@ import { Worker } from 'node:worker_threads';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
+import { parse as parseYaml } from 'yaml';
 
 /** The repository; OPSPILE_MODELS_ROOT for another (test/models.test.js stamps a copy). */
 export const ROOT = process.env.OPSPILE_MODELS_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,8 +54,32 @@ const POLL_MS = 250;
 /** Configurations checked at once, each in a worker thread of its own. */
 export const AT_ONCE = Math.max(1, Math.min(8, availableParallelism() - 1));
 
-/** A line of a model's `Code:` block: a file, a function in it, its fingerprint (8 hex). */
-const CODE_LINE = /^[ \t]*((?:src|ui|scripts|portal)\/\S+\.m?js)[ \t]+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)[ \t]+([0-9a-f]{8}|-{8})[ \t]*$/gm;
+/**
+ * A line of a model's `Code:` block: a file, a function in it, its fingerprint (8 hex). The file
+ * may be a workflow of .github/workflows, and the function one of its jobs, by its id.
+ */
+const CODE_LINE = /^[ \t]*((?:src|ui|scripts|portal)\/\S+\.m?js|\.github\/workflows\/\S+\.ya?ml)[ \t]+([A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$]*)?)[ \t]+([0-9a-f]{8}|-{8})[ \t]*$/gm;
+
+/** Whether `file` is a workflow, whose "functions" are its jobs. */
+const isWorkflow = (file) => /\.ya?ml$/.test(file);
+
+/**
+ * The job `name` of the workflow `source`, as parsed (its comments and layout are not in it),
+ * without the `env` of the job and of its steps: that hands the bindings to the deploy (README,
+ * "Bindings"), and a new binding changes neither what the steps do nor their order.
+ */
+function findJob(source, name) {
+  const job = parseYaml(source)?.jobs?.[name];
+  if (!job || typeof job !== 'object') {
+    return null;
+  }
+  const withoutEnv = (x) => Object.fromEntries(Object.entries(x).filter(([key]) => key !== 'env'));
+  const out = withoutEnv(job);
+  if (Array.isArray(out.steps)) {
+    out.steps = out.steps.map(withoutEnv);
+  }
+  return out;
+}
 
 /** The top-level function (or `Class.method`) `name` of the module `source`, as its AST node. */
 function findFunction(source, name) {
@@ -78,22 +103,31 @@ function findFunction(source, name) {
   return null;
 }
 
-/**
- * The fingerprint of function `name` in `file` (relative to the repository): its tokens, so that
- * a change of comments or layout leaves it, and any change of code changes it.
- */
-export function fingerprint(file, name) {
-  const source = readFileSync(join(ROOT, file), 'utf8');
+/** The fingerprint of function (or job) `name` of `source`, the text of `file`. */
+export function fingerprintOf(file, source, name) {
+  const hash = createHash('sha256');
+  if (isWorkflow(file)) {
+    const job = findJob(source, name);
+    return job ? hash.update(JSON.stringify(job)).digest('hex').slice(0, 8) : null;
+  }
   const node = findFunction(source, name);
   if (!node) {
     return null;
   }
   const text = source.slice(node.start, node.end);
-  const hash = createHash('sha256');
   for (const t of acorn.tokenizer(text, { ecmaVersion: 'latest', sourceType: 'module' })) {
     hash.update(text.slice(t.start, t.end)).update('\u0001');
   }
   return hash.digest('hex').slice(0, 8);
+}
+
+/**
+ * The fingerprint of function `name` in `file` (relative to the repository): its tokens, so that
+ * a change of comments or layout leaves it, and any change of code changes it. Of a workflow's
+ * job, the job without its `env` (findJob).
+ */
+export function fingerprint(file, name) {
+  return fingerprintOf(file, readFileSync(join(ROOT, file), 'utf8'), name);
 }
 
 /** Every model: its module name, source, the functions it names and its configurations. */
@@ -213,7 +247,7 @@ export function stamp(model) {
   for (const c of model.code) {
     const now = fingerprint(c.file, c.fn);
     if (!now) {
-      throw new Error(`${c.fn} is no top-level function of ${c.file}`);
+      throw new Error(`${c.fn} is no top-level function (or job) of ${c.file}`);
     }
     source = source.replace(new RegExp(`^([ \\t]*${c.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]+${c.fn.replace('.', '\\.')}[ \\t]+)(?:[0-9a-f]{8}|-{8})`, 'm'), `$1${now}`);
     stamped.push({ ...c, hash: now });

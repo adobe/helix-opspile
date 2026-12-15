@@ -1649,6 +1649,20 @@ together now start in different ticks, or, the heavy ones of a tick, one after a
 the one before is done or HEAVY_WAIT_MS after it started): no job relied on another of the same
 run, and every one already ran beside the others in any order.
 
+**Deploy.** pushed → tested → waiting → deploying or skipped → live (CI's `deploy` job,
+.github/workflows/ci.yml; docs/models/DeployOrder.tla). Each push to `main` runs its tests, then
+its deploy, in one concurrency group (`deploy-prod`), one at a time, in the order the runs' tests
+finished, not the order of their commits: an older commit's run may be the last. So every deploy
+waits its turn (`queue: max`; without it GitHub keeps one waiting and cancels it for the next,
+which could be the newest commit's), and a deploy goes on only while its run's commit is
+`main`'s head (`git ls-remote`, once its turn came), else skips every other step: the newer
+commit's own run comes after it, with that commit's code and workflow. `main` only moves on, so
+no deploy is of a commit older than the one before it, and the newest commit's own run deploys
+it. Main's head unknown fails the job; it is not a skip. Assumed: the head's own run deploys,
+its tests passing as its commit's did in the merge queue. One that does not (its tests fail, a
+`[skip ci]` commit, a push past the queue that fails them) leaves its commit, and the older ones
+that skipped for it, undeployed until it is re-run or a newer commit's run deploys.
+
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet
 for a week.
@@ -2361,6 +2375,21 @@ nonce per admitted operation, for the same rate limits. A write's receipt lasts 
 A host has one mode (`integration_hosts.identity` or assertion keys, never both), and a user
 token's verification and profile are cached at most five minutes and one minute.
 A receipt, its message and the inbox outbox event commit or roll back together.
+
+**Empty reservation → verified-domain channel.** The admin team's access request offers the
+move after checking both inbox routes and the portal's `eligible` predicate. The portal repeats
+that predicate in the first statement of `consolidationBatch` (src/portal/consolidate.js): the
+receipt in `integration_log` pins the source, destination and request, with a fresh claim token.
+Only that claim may approve the pending request or move its sole active member, bind the address,
+issue a fresh cursor and remove the unused reservation, all in one transaction. A first post
+that materialized the source channel prevents the claim; if the move won, migration 0004's
+`integration_channel` rejects a late insert for the removed mapping and rolls the message back.
+The inbox deletes only its unused channel stub, audience and exact manual rules in a separate
+batch. A lost answer or a concurrent approval writing the stub late can leave cleanup to repeat:
+the portal checks the receipt and the missing source, without enrolling anyone again. Model:
+[PortalConsolidation](models/PortalConsolidation.tla), one competing decision and first post;
+without the claim check a changed rule is ignored, without the post guard a late send can
+recreate the removed channel. Concurrent edits of inbox configuration are outside the model.
 
 **Managed viewer.** Snapshot → following changes → relist on expiry. Public mutations write
 `integration_changes` in the same transaction; an inbox resend writes no change. Only advancing

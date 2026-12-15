@@ -542,9 +542,9 @@ const integrationKind = {
       ],
     };
     const fields = into ? [personField, ...autoField] : [
-      {
-        name: 'name', label: 'Channel name', type: 'text', max: 80, required: true, value: m ? m.name : r.suggest.name,
-      },
+      ...(m ? [] : [{
+        name: 'name', label: 'Channel name', type: 'text', max: 80, required: true, value: r.suggest.name,
+      }]),
       {
         name: 'org', label: `Customer${r.suggest.known ? `: ${r.suggest.orgName || r.suggest.org}` : ' (new)'}`, type: 'text', max: 63, required: true, value: (m && m.route && m.route.org) || r.suggest.org,
       },
@@ -559,15 +559,17 @@ const integrationKind = {
       ...autoField,
       audienceField,
     ];
+    const approveLabel = m ? `Finish #${m.name}` : 'Approve';
+    const start = m ? `Finishes the reservation for #${md(m.name)}` : 'Creates the channel';
     const actions = open ? [
       {
-        id: 'approve',
-        label: into ? `Add to #${m.name}` : 'Approve',
+        id: m?.resumable ? `resume:${m.channel}` : 'approve',
+        label: into ? `Add to #${m.name}` : approveLabel,
         tone: 'accent',
         off,
         hint: into
           ? `Enrolls ${md(person)} in the channel ${md(org)} has on ${md(r.host)}: ${m.audience === 'individual' ? 'they see the threads they start or are added to, never another member\'s,' : 'they see its threads'} and write there. Recorded as approved by you.`
-          : 'Makes the organization\'s channel in the portal, files it under the team and the customer by hand (a channel-id rule with priority 10 each), then enrolls the person and enables the channel, in that order. Recorded as approved by you.',
+          : `${start}, files it under the selected team and customer, then enrolls the person and enables the channel. Recorded as approved by you.`,
         fields,
         run: (v) => ({
           method: 'POST',
@@ -577,7 +579,7 @@ const integrationKind = {
             person: v.person,
             auto: Boolean(v.auto),
             ...(into ? {} : {
-              name: v.name, org: v.org, team: v.team, audience: v.audience === 'individual' ? 'individual' : 'shared',
+              name: m ? m.name : v.name, org: v.org, team: v.team, audience: v.audience === 'individual' ? 'individual' : 'shared',
             }),
           },
         }),
@@ -592,6 +594,38 @@ const integrationKind = {
         done: () => `Declined ${md(person)}.`,
       },
     ] : [];
+    if (r.destination && m && bound) {
+      const { channel: intoId, name } = r.destination;
+      actions.push({
+        id: `consolidate:${r.status}:${m.channel}:${intoId}`,
+        label: `${open ? 'Approve in' : 'Move to'} #${name}`,
+        hint: `Enroll ${md(person)} in **#${md(name)}** using their verified email address. This removes the empty **#${md(m.name)}** reservation. Threads stay individual. No other member moves.`,
+        run: () => ({
+          method: 'POST',
+          path: 'portal/integration/consolidate',
+          body: {
+            id: r.id, channel: m.channel, into: intoId, status: r.status,
+          },
+        }),
+        done: () => `Enrolled ${md(person)} in #${md(name)} and removed empty #${md(m.name)}.`,
+      });
+    }
+    const moved = r.consolidation;
+    if (moved && r.cleanup && bound) {
+      actions.push({
+        id: `cleanup:${moved.channel}:${r.channel}`,
+        label: `Finish removing #${moved.name}`,
+        hint: 'Remove the unused inbox entry. The membership has already moved.',
+        run: () => ({
+          method: 'POST',
+          path: 'portal/integration/consolidate',
+          body: {
+            id: r.id, channel: moved.channel, into: r.channel, status: 'approved',
+          },
+        }),
+        done: () => `Removed empty #${md(moved.name)} from the inbox.`,
+      });
+    }
     const status = { pending: 'waiting', approved: 'approved', declined: 'declined' }[r.status] || r.status;
     return {
       title: `${person} (${org.length > 40 ? `${org.slice(0, 39).trim()}…` : org}) asks for ${r.product || r.host}`,
@@ -599,10 +633,15 @@ const integrationKind = {
       status,
       askedAt: r.requestedAt,
       askedBy: { name: r.name, email: r.email, customer: true },
-      body: `Asks to use Enterprise Support in ${md(hostOf(r))}, signed in with the host's identity provider, which verified who they are. Nobody has enrolled them yet.\n\n${facts}`,
+      body: `Asks to use Enterprise Support in ${md(hostOf(r))}, signed in with the host's identity provider, which verified who they are.${open ? ' Nobody has enrolled them yet.' : ''}\n\n${facts}`,
+      events: moved ? [{
+        id: 'consolidated',
+        at: new Date(moved.at * 1000).toISOString(),
+        body: `${md(moved.by)} consolidated empty #${md(moved.name)} into #${md(moved.destination)} using the verified mail domain.`,
+      }] : [],
       decidedAt: open ? null : r.decidedAt,
       decidedBy: r.decidedBy,
-      decision: open ? null : rowDecision(r, r.status === 'approved' ? `enrolled${r.channel ? ` in ${code(r.channel)}` : ''}` : ''),
+      decision: open ? null : rowDecision(r, r.status === 'approved' && !moved ? `enrolled${r.channel ? ` in ${code(r.channel)}` : ''}` : ''),
       actions,
     };
   },

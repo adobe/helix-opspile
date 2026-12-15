@@ -40,8 +40,8 @@
 
    Code (compared with this model; `npm run models -- --stamp HostAutoApprove` after comparing):
      src/admin.js autoApproveIntegration 0323fb93
-     src/admin.js approveIntegration 51b484f4
-     src/portal/integration-requests.js reserveAccess 8d41804f
+     src/admin.js approveIntegration f504e769
+     src/portal/integration-requests.js reserveAccess 80b7294e
      src/portal/integration-requests.js enrollBatch edce2a00
      src/portal/integration-requests.js enrollAccess c8941455
      src/portal/integration-auto.js autoEnroll 875f253c

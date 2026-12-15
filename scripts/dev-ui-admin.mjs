@@ -38,7 +38,7 @@ import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
 import {
-  FOLLOW_COUNTS, NEW_RELIC_SECRET, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
+  EMPTY_RESERVATIONS, FOLLOW_COUNTS, NEW_RELIC_SECRET, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
 } from './dev-ui-fixtures.mjs';
 import { sweepFollowCounts } from '../src/followcounts.js';
 
@@ -1586,6 +1586,39 @@ export function createAdmin(store, {
     sec(0.6),
     sec(0.5),
   );
+  // A reservation can be finished in place, or removed in favor of the verified domain.
+  const portal = portalDb.sqlite;
+  for (const r of EMPTY_RESERVATIONS) {
+    const tenant = `T${r.id}@AdobeOrg`;
+    const subject = `U${r.id}@AdobeID`;
+    const name = `assist-initech-${r.id}`;
+    const { channel } = portal.prepare(`INSERT INTO integration_customers (host, tenant, customer,
+      name, approved_by, approved_at, auto_approve, auto_by, auto_at, auto_reserved)
+      VALUES ('assist-prod', ?, ?, ?, 'admin@example.com', ?, 1, 'admin@example.com', ?, 1)
+      RETURNING channel`).get(tenant, name, name, sec(1), sec(1));
+    portal.prepare("INSERT INTO channel_audiences VALUES (?, 'individual', 'admin@example.com', ?)")
+      .run(channel, sec(1));
+    let actor = null;
+    if (r.status === 'approved') {
+      portal.prepare('UPDATE integration_customers SET enabled = 1 WHERE channel = ?').run(channel);
+      ({ actor } = portal.prepare(`INSERT INTO integration_actors (channel, name) VALUES (?, ?)
+        RETURNING actor`).get(channel, r.name));
+      portal.prepare(`INSERT INTO integration_members (channel, subject, actor, approved_by,
+        approved_at) VALUES (?, ?, ?, 'admin@example.com', ?)`)
+        .run(channel, subject, actor, sec(1));
+      for (const [target, value] of [['team', 'forms'], ['org', 'initech']]) {
+        DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value)
+          VALUES (?, 10, 'portal', 'channel_id', ?, ?)`).run(target, `^${channel}$`, value);
+      }
+    }
+    portal.prepare(`INSERT INTO integration_requests (id, host, tenant, subject, name, email,
+      org_name, status, requested_at, seen_at, channel, actor, decided_at, decided_by)
+      VALUES (?, 'assist-prod', ?, ?, ?, ?, 'Initech', ?, ?, ?, ?, ?, ?, ?)`)
+      .run(r.id, tenant, subject, r.name, r.email, r.status, sec(1), sec(1), channel, actor, actor ? sec(1) : null, actor ? 'admin@example.com' : null);
+  }
+  portal.prepare(`INSERT INTO integration_catches VALUES ('assist-prod', ?, 'domain',
+    'initech.example', 'admin@example.com', ?)`)
+    .run(initechChannel, sec(0.5));
   // Wonka's customer name, as an admin set it on its page.
   portalDb.sqlite.prepare(`UPDATE integration_customers SET audience_name = 'Wonka',
       audience_name_by = 'priya@example.com', audience_name_at = ? WHERE channel = ?`).run(sec(2.5), wonkaChannel);
@@ -1618,6 +1651,7 @@ export function createAdmin(store, {
       decline: async () => ({ ok: true }),
       accessRequests: (a) => portalPlatform.accessRequests({ DB: portalDb }, a),
       reserveAccess: (a) => portalPlatform.reserve({ DB: portalDb }, a),
+      consolidateAccess: (a) => portalPlatform.consolidateAccess({ DB: portalDb }, a),
       enrollAccess: (a) => portalPlatform.enroll({ DB: portalDb }, a),
       declineAccess: (a) => portalPlatform.declineRequest({ DB: portalDb }, a),
       accessChannels: (a) => portalPlatform.accessChannels({ DB: portalDb }, a),

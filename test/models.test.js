@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import {
-  AT_ONCE, fingerprint, LIMIT_MS, models, pool, ROOT, run, WALL_MS,
+  AT_ONCE, fingerprint, fingerprintOf, LIMIT_MS, models, pool, ROOT, run, WALL_MS,
 } from '../scripts/models.mjs';
 
 /** What a broken configuration may end in: a property it breaks, not a model that does not run. */
@@ -59,7 +59,7 @@ describe('the models of docs/models', () => {
         assert.ok(m.code.length, `${m.file} names no code: add a Code: block (docs/models/README.md)`);
         for (const c of m.code) {
           const now = fingerprint(c.file, c.fn);
-          assert.ok(now, `${m.file} names ${c.fn} in ${c.file}, which has no such top-level function`);
+          assert.ok(now, `${m.file} names ${c.fn} in ${c.file}, which has no such top-level function (or job)`);
           assert.equal(c.hash, now, `${c.fn} (${c.file}) changed since ${m.file} was compared with it. `
             + 'Compare the model with the code, change the model where they differ, then '
             + `npm run models -- --stamp ${m.name}`);
@@ -86,6 +86,46 @@ describe('the models of docs/models', () => {
       }
     });
   }
+});
+
+describe('the fingerprint of a workflow\'s job', () => {
+  const WORKFLOW = '.github/workflows/example.yml';
+  const source = [
+    'jobs:',
+    '  deploy:',
+    '    concurrency:',
+    '      group: deploy-prod',
+    '    env:',
+    '      A: a',
+    '    steps:',
+    '      - uses: actions/checkout@v6',
+    '        with:',
+    '          ref: main',
+    '      - run: npm run deploy',
+    '        env:',
+    '          B: b',
+    '',
+  ].join('\n');
+  const of = (text) => fingerprintOf(WORKFLOW, text, 'deploy');
+
+  it('is of the job\'s steps and settings, not its comments, layout or env', () => {
+    assert.match(of(source), /^[0-9a-f]{8}$/);
+    assert.equal(of(`# The deploy.\n${source}`), of(source));
+    assert.equal(of(source.replace('ref: main', 'ref: main   # its head')), of(source));
+    // A new binding passed to the deploy, as the job's or a step's env.
+    assert.equal(of(source.replace('      A:', '      C: x\n      A:')), of(source));
+    assert.equal(of(source.replace('          B:', '          D: y\n          B:')), of(source));
+  });
+
+  it('changes with a step or a setting', () => {
+    assert.notEqual(of(source.replace('ref: main', 'ref: other')), of(source));
+    assert.notEqual(of(source.replace('npm run deploy', 'npm run deploy:other')), of(source));
+    assert.notEqual(of(source.replace('group: deploy-prod', 'group: other')), of(source));
+  });
+
+  it('is none for a job the workflow does not have', () => {
+    assert.equal(fingerprintOf(WORKFLOW, source, 'test'), null);
+  });
 });
 
 describe('npm run models -- --stamp', () => {

@@ -14,8 +14,8 @@
    Code:
      src/admin.js takenOrgs fa090efe
      src/admin.js autoApproveIntegration 0323fb93
-     src/admin.js approveIntegration 51b484f4
-     src/portal/integration-requests.js reserveAccess 8d41804f
+     src/admin.js approveIntegration f504e769
+     src/portal/integration-requests.js reserveAccess 80b7294e
 *)
 EXTENDS Naturals
 CONSTANT FixPair

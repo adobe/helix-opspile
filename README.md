@@ -946,6 +946,12 @@ customer writes there and Adobe answers from the inbox. In the inbox the portal 
 like Slack, with the source `portal`. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#customer-portal) for the design.
 
+For an embedded app, the admin team can
+[redirect an empty reservation](docs/PORTAL-INTEGRATION.md#empty-reservations) from the access
+request, including one already approved. The inbox API is
+`POST /api/admin/portal/integration/consolidate` with `{ id, channel, into, status }`. This is
+not a channel rename or a way to move history.
+
 It is a **second Worker** of this repository (`src/portal/`, its page `ui/portal.*`), deployed
 from [portal/](portal/cloudflare.config.ts) with the repository's packages, as the renderer
 Worker is from `graphviz/`: `helix-opspile-portal` (`npm run deploy:portal:prod`) and
@@ -958,7 +964,7 @@ it, as CI does. It has its own D1 database, of the Worker's name, with the schem
 | `GET /`, `/channel/<channel>[/<thread>]` | The portal's page (`ui/portal.html`), behind the portal's Cloudflare Access application. Its address keeps what is on screen: `/channel/<channel>/<thread>`, at a message `#<message>` (see "Addresses"); another channel or thread is a new entry in the history. The addresses from before, `/?c=<channel>&t=<thread>`, redirect (301) there. |
 | `/api/*` | Its API (`src/portal/api.js`), for whoever Access signed in, by their mail address: `me`, `profile`, `lobby`, `lobby/request`, `invite`, `threads`, `thread`, `people` (who can be mentioned), `status` (Adobe's side of a thread: how many listen, the typical wait, who is writing, whether the agent works on it or a draft waits, and a `stamp` that changes with the thread), `post` and `edit` (`html`, the page's rich text, which the portal makes markdown of, or `text`, markdown), `delete`, `react`, `upload` (a file for a message, as the request's body), `file/<id>/<name>`, `avatar` (one's picture; `avatar/<account>` someone's), `logo` (the customer's). Writes are JSON, or a file's bytes, from the portal's own page. `403` with `closed` for a mail domain the portal is not open to. |
 | `/integrations/portal/v1/*` | [Backend integration for registered embedding hosts](docs/PORTAL-INTEGRATION.md): provision a managed channel on first post, read/reply and resume public updates. Separate service authentication and enrollment, not the page's sign-in. |
-| entrypoint `PortalPlatform` | Not a route: what the inbox does in the portal, through its `PORTAL` binding (`src/portal/platform.js`): `post`, `edit`, `react`, `typing` (someone writes a reply), `upload` (a file for a message), `open` (a channel for a lobby), `decline`, `resend`, the integration's access requests and channels (`accessRequests`, `reserveAccess`, `enrollAccess`, `declineAccess`, `accessChannels`, `setAutoApprove`, `accessHosts`, `setHostAutoApprove`; [docs/PORTAL-INTEGRATION.md](docs/PORTAL-INTEGRATION.md#access-requests)), and as responses `file`, `avatar` and `logo`. |
+| entrypoint `PortalPlatform` | Not a route: what the inbox does in the portal, through its `PORTAL` binding (`src/portal/platform.js`): `post`, `edit`, `react`, `typing` (someone writes a reply), `upload` (a file for a message), `open` (a channel for a lobby), `decline`, `resend`, the integration's access requests and channels (`accessRequests`, `reserveAccess`, `enrollAccess`, `consolidateAccess`, `declineAccess`, `accessChannels`, `setAutoApprove`, `accessHosts`, `setHostAutoApprove`; [docs/PORTAL-INTEGRATION.md](docs/PORTAL-INTEGRATION.md#access-requests)), and as responses `file`, `avatar` and `logo`. |
 | cron `*/2 * * * *` | Delivers the events the inbox has not heard of yet, asks the inbox for its technologies, and deletes delivered events older than a week and the files no message took within a day. |
 
 Its bindings, from the environment, `portal/.env` or the repository's `.env` at deploy, as the
@@ -1586,11 +1592,16 @@ extension.
 
 **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, tests and a build
 check on every pull request. A push to `main` applies the D1 migrations and deploys
-`helix-opspile-prod`. It authenticates with the repository secrets `CLOUDFLARE_API_TOKEN`
-(an account token scoped to Workers scripts, R2, Queues, D1, Artifacts and Workers
-Observability; it expires after a year) and `CLOUDFLARE_ACCOUNT_ID`, and reads the plain-text vars from the
-secrets of the same name. Migrations must be additive, because they run before the new code
-is live.
+`helix-opspile-prod`, one deploy at a time (`deploy-prod`). The deploys run in the order their
+runs' tests finish, not that of their commits, so every one waits its turn (`queue: max`), and
+only the run of `main`'s head deploys. An older commit's run skips its deploy: the newer
+commit's own run comes after it, and the older commit would roll production back
+(docs/models/DeployOrder.tla). To deploy again (a changed secret), re-run the deploy of
+`main`'s newest run; to roll back, revert on `main`. It authenticates with the repository
+secrets `CLOUDFLARE_API_TOKEN` (an account token scoped to Workers scripts, R2, Queues, D1,
+Artifacts and Workers Observability; it expires after a year) and `CLOUDFLARE_ACCOUNT_ID`, and
+reads the plain-text vars from the secrets of the same name. Migrations must be additive,
+because they run before the new code is live.
 
 **D1 read replication** is a setting of the database, not of the deploy: `cf d1 update <database
 id> --read-replication-mode auto` (or the dashboard's D1 settings) turns it on, `disabled` off.
