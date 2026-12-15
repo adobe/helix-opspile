@@ -26,20 +26,45 @@ import { portalBound, portalCall } from './portalsource.js';
  *
  * This module shapes what the portal answers, with what approving would start from (`suggest`):
  * a channel name of our convention, `<product>-<customer>`, the customer part short, from the
- * verified mail domain or the organization's name.
+ * verified mail domain or the organization's name. When a customer has a portal channel by that
+ * name already, the name gets the organization's own words (`<product>-<customer>-<org words>`),
+ * then `-2`, `-3` (`nameSuffixes`).
  */
 
-/** Words of a company's name that are not its name. */
-const NOISE = new Set(['inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'llc', 'llp',
+/** Words of a company's name that are not its name, nor tell its organizations apart. */
+const FILLER = new Set(['inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'llc', 'llp',
   'ltd', 'limited', 'gmbh', 'ag', 'se', 'sa', 'sas', 'sarl', 'srl', 'spa', 'bv', 'nv', 'oy', 'ab',
   'as', 'aps', 'kk', 'pty', 'pte', 'plc', 'group', 'holding', 'holdings', 'international', 'intl',
-  'global', 'worldwide', 'the', 'and', 'of', 'org', 'organization', 'organisation', 'enterprise',
-  'prod', 'production', 'stage', 'test', 'dev']);
+  'global', 'worldwide', 'the', 'and', 'of', 'org', 'organization', 'organisation', 'enterprise']);
+/** Words of a company's name that are not its name: the filler and its environments. */
+const NOISE = new Set([...FILLER, 'prod', 'production', 'stage', 'test', 'dev']);
 /** The longest customer part suggested: IMS names are often long. */
 const SHORT = 20;
 const LIMIT = 100;
+/**
+ * Names a new organization's channel is tried by when the first is another's on the host: its
+ * name, its organization's words, then `-2` up to `-99` (`nameSuffixes`).
+ */
+const AUTO_NAMES = 99;
 
 const clean = (v, n = 200) => String(v ?? '').trim().slice(0, n);
+const plain = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+const wordsOf = (s) => plain(s).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** Where IMS names add to the company's name: ` - `, `:`, `|` or `(`. */
+const ADDED = /\s[-–—:|]\s|[:|([]/;
+
+/** The first of `words` that fit in twenty characters, joined by `-`; else the first, cut. */
+function fit(words) {
+  let out = '';
+  for (const w of words.slice(0, 3)) {
+    const next = out ? `${out}-${w}` : w;
+    if (next.length > SHORT) {
+      break;
+    }
+    out = next;
+  }
+  return out || (words[0] || '').slice(0, SHORT);
+}
 
 /** An address's company label (`mail.acme.co.uk` → `acme`), or '' for a public mail domain. */
 export function mailCompany(email) {
@@ -57,19 +82,42 @@ export function mailCompany(email) {
  * in twenty characters. '' when nothing is left.
  */
 export function orgShort(name) {
-  const head = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .split(/\s[-–—:|]\s|[:|([]/)[0];
-  const words = head.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !NOISE.has(w));
-  let out = '';
-  for (const w of words.slice(0, 3)) {
-    const next = out ? `${out}-${w}` : w;
-    if (next.length > SHORT) {
-      break;
-    }
-    out = next;
-  }
-  return out || (words[0] || '').slice(0, SHORT);
+  return fit(wordsOf(plain(name).split(ADDED)[0]).filter((w) => !NOISE.has(w)));
 }
+
+/**
+ * What tells organization `name` apart from its customer's others, for its channel's name: the
+ * words IMS added after ` - `, `:`, `|` or `(` (`Acme Inc. - Marketing (Stage)` gives
+ * `marketing-stage`), else those before (`Acme Training Sandbox` gives `training-sandbox`), without
+ * filler words and without the words of `own` (the customer part, the customer's name), the
+ * first that fit in twenty characters. Environments count here: they tell organizations apart.
+ * '' when nothing is left (`Acme Inc.` of customer `acme`).
+ */
+export function orgWords(name, own = []) {
+  const skip = new Set(own.flatMap(wordsOf));
+  const keep = (s) => wordsOf(s).filter((w) => !FILLER.has(w) && !skip.has(w));
+  const text = plain(name);
+  const at = text.search(ADDED);
+  const added = at < 0 ? [] : keep(text.slice(at));
+  return fit(added.length ? added : keep(at < 0 ? text : text.slice(0, at)));
+}
+
+/** `s` and `suffix` joined by `-`, `s` cut so the whole fits in `max`; `s` itself without one. */
+export const withSuffix = (s, suffix, max) => (suffix
+  ? `${s.slice(0, Math.max(1, max - suffix.length - 1)).replace(/-+$/, '')}-${suffix}` : s);
+
+/**
+ * The suffixes a new organization's channel name is tried with, in order: none, the
+ * organization's words (`orgWords`, when it has any), then `2`, `3`, … up to `n` names.
+ */
+export function nameSuffixes(words, n = AUTO_NAMES) {
+  const numbered = Array.from({ length: n }, (_, k) => String(k + 2));
+  return [...new Set(['', ...(words ? [words] : []), ...numbered])].slice(0, n);
+}
+
+/** A new organization's channel name with suffix `s`, and its new customer's slug with it. */
+export const nthName = (name, s) => withSuffix(name, s, 79);
+export const nthCustomer = (customer, s) => withSuffix(customer, s, 62);
 
 /**
  * The customer part of a new channel's name: the mail domain's company when there is one and it
@@ -111,6 +159,19 @@ async function routeOf(env, channelId) {
   return { team: by.team || null, org: by.org || null };
 }
 
+/**
+ * The first of a new organization's names (`nameSuffixes`) that no portal channel of the inbox
+ * has: what the approval form suggests. Only the portal knows what its host has; approving with a
+ * name another channel of the host has is refused, and the admin picks another.
+ */
+async function freeName(env, base, words) {
+  const names = nameSuffixes(words).map((s) => nthName(base, s));
+  const { results } = await env.DB.prepare(`SELECT name FROM channels WHERE source = 'portal'
+      AND name IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(names)).all();
+  const taken = new Set((results || []).map((x) => x.name));
+  return names.find((n) => !taken.has(n)) || base;
+}
+
 /** A request as the portal answers it, with where approving would start from. */
 async function shape(env, r) {
   const part = customerPart(r.orgName, r.email);
@@ -121,11 +182,17 @@ async function shape(env, r) {
       WHERE slug IN (SELECT value FROM json_each(?1)) ORDER BY slug != ?2 LIMIT 1`)
     .bind(JSON.stringify(slugs), slugs[0]).first() : null;
   const mapping = r.mapping ? { ...r.mapping, route: await routeOf(env, r.mapping.channel) } : null;
+  const base = channelName(r.product, part);
+  const words = orgWords(r.orgName, [part, org ? org.name : '']);
   return {
     ...r,
     mapping,
     suggest: {
-      name: channelName(r.product, part),
+      name: r.status === 'pending' && !r.mapping ? await freeName(env, base, words) : base,
+      // `<product>-<customer>`, and what tells the organization apart from the customer's others:
+      // the names a new channel is tried by (`nameSuffixes`).
+      base,
+      words,
       org: org ? org.slug : toSlug(part),
       orgName: org ? org.name || org.slug : r.orgName || null,
       known: Boolean(org),

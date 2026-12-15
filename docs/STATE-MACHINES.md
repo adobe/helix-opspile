@@ -2171,9 +2171,10 @@ inbox itself (src/admin.js `autoApproveIntegration`, from `accessRequested`), as
 organization's channel is reserved only WHERE the host is still on and fewer than 10 were reserved
 so in the last hour (`integration_customers.auto_reserved`), auto-approving from then on; it is
 filed under the team the host is delegated to (else the team of its product) and a customer, a rule each: one the inbox knows only
-by the verified mail domain, else a new slug (`-2`, `-3` when one is taken, the channel's name with
-it); and only then the person is enrolled and the channel enabled, in one batch claimed by the
-request's `pending` AND the host on.
+by the verified mail domain, else a new slug (when one is taken, with the organization's own words,
+then `-2`, `-3`, the channel's name with it; src/integrationrequests.js `nameSuffixes`); and only
+then the person is enrolled and the channel enabled, in one batch claimed by the request's
+`pending` AND the host on.
 A run that stops half way leaves the reservation, which the next run (or the admin team) resumes
 and finishes; turned off meanwhile, nobody is enrolled and the request waits for the admin team. An
 organization with an enabled channel, or a host with no team of its own or of its product, is left to the channel's own
