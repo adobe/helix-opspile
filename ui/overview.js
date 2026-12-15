@@ -607,8 +607,16 @@ globalThis.Overview = (() => {
    * What an overview does in `el`: the chart's weeks under the pointer (`p.weeks`, `p.activity`),
    * and its tabs: `onTab(button)` for a click on one (`[data-tab]`), after it is picked.
    */
+  /**
+   * A technology's icon (`t.icon`, its catalog's, its product's or its vendor's: src/techicon.js),
+   * an address of the inbox's own; none without one. One that does not load goes (`wire`).
+   */
+  const techIcon = (t) => (/^\/api\/tech-icon\/[a-z0-9-]+\/[0-9a-f]{40}$/.test(t?.icon || '')
+    ? `<img class="tv-ico" src="${esc(t.icon)}" alt="" loading="lazy" data-tv-ico>` : '');
+
   function wire(el, p, { onTab = null } = {}) {
     tintIcons(el);
+    el.addEventListener('error', (e) => { if (e.target.matches?.('img[data-tv-ico]')) e.target.remove(); }, true);
     const plot = el.querySelector('[data-chart] .tv-plot');
     if (plot) {
       const tip = plot.querySelector('.tv-tip');
@@ -648,6 +656,6 @@ globalThis.Overview = (() => {
   return {
     esc, face, plural, ago, often, wait, link, spark, bar, chart, bars, wireBars, stats, chip, teamChips, ranked, tabs,
     layers, knowledge, wire, threads, waitTag, num, faces, balance, partsBar, strip, days, waitDots, statusWeeks, crews,
-    bubbles, caseTags,
+    bubbles, caseTags, techIcon,
   };
 })();

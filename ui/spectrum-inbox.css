@@ -38,7 +38,6 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 #filters { padding: var(--spectrum-spacing-200) var(--spectrum-spacing-200) calc(var(--spectrum-spacing-200) + var(--safe-bottom)); background: var(--bg); display: flex; flex-direction: column; gap: var(--spectrum-spacing-200); }
 .card { background: var(--card); }
 .card h3 { display: flex; align-items: center; margin: 0 0 var(--spectrum-spacing-100); }
-.card h3::before { content: ""; border-radius: 50%; }
 .card h3 .clear { margin-left: auto; cursor: pointer; }
 .card h3 .clear:hover { color: var(--ink); }
 .fr { display: grid; grid-template-columns: var(--spectrum-spacing-75) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)) 1fr auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-600)); align-items: center;
@@ -72,6 +71,10 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 @media (hover: none) { .fr .not { opacity: 0.6; pointer-events: auto; } }
 .fr .ind { width: calc(var(--spectrum-spacing-50) + var(--spectrum-border-width-100)); height: var(--spectrum-spacing-300); background: var(--faint); }
 .fr .ico { width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
+/* A product's icon is a logo (src/techicon.js): whole, never cut. */
+.fr img.ico.tkico { object-fit: contain; }
+/* On white in either theme, as a logo is drawn for a light background. */
+.spectrum img.tkico { box-sizing: border-box; padding: var(--spectrum-border-width-200); background: var(--spectrum-white); border-radius: var(--spectrum-corner-radius-75); }
 .fr .lw { display: flex; align-items: center; gap: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)); min-width: 0; }
 .fr .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Unread mentions of you, counted as Slack and Teams count them. */
@@ -190,12 +193,18 @@ main > section { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 #threads .count .found { flex: none; }
 #threads .count .clearq:hover { color: var(--ink); }
 /* A search result: a third line with the message that matched, the query's words marked. */
-.t.hit { height: calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); contain-intrinsic-size: auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); }
-.t .l3 { min-width: 0; padding-left: calc(var(--spectrum-component-height-50) + 3 * var(--spectrum-spacing-100)); font-size: var(--spectrum-font-size-75); color: var(--mute); overflow: hidden;
+.t:is(.hit, .handy) { height: calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); grid-template-rows: calc(var(--spectrum-spacing-400) - var(--spectrum-spacing-50)) var(--spectrum-spacing-400) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); contain-intrinsic-size: auto calc(var(--spectrum-spacing-1000) - var(--spectrum-spacing-200)); }
+.t .l3, .t .hand { min-width: 0; padding-left: calc(var(--spectrum-component-height-50) + 3 * var(--spectrum-spacing-100)); font-size: var(--spectrum-font-size-75); color: var(--mute); overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; }
 .t .l3 b { color: var(--ink); font-weight: 600; }
 .t .l3 .tag { margin-right: calc(var(--spectrum-spacing-50) + var(--spectrum-border-width-100)); }
 .t .l3.dim { color: var(--faint); }
+/* Needs a hand: the third line says why the row is here, with Not for me at its end. */
+.t .hand { display: flex; align-items: center; gap: var(--spectrum-spacing-100); min-width: 0; }
+.t .hand .hb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.t .hand .hs { flex: none; }
+.t .hand .hno { flex: none; padding: 0 var(--spectrum-spacing-100); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-100); background: none; color: inherit; font: inherit; cursor: pointer; }
+.t .hand .hno:hover { background: var(--hover); color: var(--ink); }
 #threads .rows.stale { opacity: .55; transition: opacity var(--spectrum-animation-duration-200); }
 /* The knowledge bases' entries a search found, above its threads (ui/inbox.js kbSection). */
 #threads .kbhits { display: flex; flex-direction: column; padding: var(--spectrum-spacing-100) 0; border-bottom: var(--spectrum-border-width-100) solid var(--line); }
@@ -412,7 +421,6 @@ dialog.confirm { max-width: min(calc(var(--spectrum-spacing-100) * 70), 92vw); b
   border-radius: var(--spectrum-corner-radius-800); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); box-shadow: 0 var(--spectrum-spacing-200) var(--spectrum-spacing-600) var(--spectrum-transparent-black-500); }
 dialog.confirm::backdrop { background: rgb(var(--spectrum-black-rgb), var(--spectrum-overlay-opacity)); }
 dialog.confirm p { margin: 0 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-100)); }
-dialog.confirm .lease-review code { overflow-wrap: anywhere; }
 dialog.confirm .bubble { max-height: 40vh; overflow: auto; }
 dialog.confirm .apply { display: flex; justify-content: flex-end; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-200); }
 dialog.confirm .send { border-radius: var(--spectrum-corner-radius-100); padding: var(--spectrum-spacing-75) calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); background: var(--me); color: var(--spectrum-white); border: 0; }
@@ -508,6 +516,10 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .ph .hmi.link { align-items: center; justify-content: flex-start; gap: var(--spectrum-spacing-100); }
 .ph .hmi.link small { margin-left: auto; padding-left: var(--spectrum-spacing-100); }
 .ph .hm .fav { flex: none; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); object-fit: contain; }
+/* A technology with its icon (ui/inbox.js `techMenu`): the icon, the name, its odds, its Follow. */
+.ph .hmi.tk { align-items: center; justify-content: flex-start; gap: var(--spectrum-spacing-100); }
+.ph .hmi.tk > span:not(.fav):not(.fo) { flex: 1; }
+.ph .hm .hmi.tk > span.fav { flex: none; }
 .ph .hm a.top .fav { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
 .ph .hmi .url { display: flex; min-width: 0; white-space: nowrap; }
 .ph .hmi .url > span { overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
@@ -524,6 +536,12 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .ph .hmi .lkt small { flex: none; }
 .ph .hm .hmi .lkx { flex: none; display: flex; align-items: center; justify-content: center; width: var(--s2-ctl); height: var(--s2-ctl); padding: 0; }
 .ph .hmi .lkx .s2-cross { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
+/* The hunch dropdown (ui/inbox.js hunchMenu): its actions in a row, and one update for all. */
+.ph .hmi.hunch-acts { justify-content: flex-start; flex-wrap: wrap; gap: var(--spectrum-spacing-200); }
+.ph .hmi.hunch-update { flex-direction: column; align-items: stretch; gap: var(--spectrum-spacing-75); }
+.ph .hmi.hunch-update .fld span { white-space: normal; }
+.ph .hmi.hunch-update textarea { width: 100%; box-sizing: border-box; padding: var(--spectrum-spacing-75); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); font: inherit; color: inherit; background: var(--spectrum-gray-50); resize: vertical; }
+.ph .hmi.hunch-update button { align-self: flex-end; }
 /* A row's tag of the same: "About Acme", "With Agency". */
 .t .lkd { flex: none; max-width: 30%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 var(--spectrum-spacing-75); }
 .experts { position: relative; display: flex; align-items: stretch; min-width: 0; max-width: 100%; }
@@ -627,6 +645,8 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .sc-body .tq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-200); }
 .sc-body .tq-foot :is(.tq-note, .tq-st) { flex: 1 1 auto; min-width: 0; }
 .sc-body .tq-foot .acts { flex: none; display: flex; gap: var(--spectrum-spacing-100); margin-left: auto; }
+/* Who grants one that is another team's (`deciders`): a line of its own, under the deadline. */
+.sc-body .tq-foot .tq-whose { flex-basis: 100%; }
 .sc-body .tq button { cursor: pointer; }
 /* A request of the admin team's (requestsShown in ui/inbox.js): under its thread, the card of
    what can be decided, each an ActionButton that opens its form; the log's box in the reply box's
@@ -909,6 +929,8 @@ main.side-sliding #side { transform: translateX(calc((1 - var(--side-open)) * 10
 .linkpick { position: fixed; z-index: 21; display: flex; flex-direction: column; min-width: calc(var(--spectrum-spacing-100) * 21); padding: var(--spectrum-spacing-75);
   background: var(--card); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-700); box-shadow: 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-400) var(--spectrum-transparent-black-400); }
 .linkpick[hidden] { display: none; }
+.linkpick [aria-checked="true"] { font-weight: var(--spectrum-bold-font-weight); }
+#threads .count .order .chev { flex: none; width: var(--spectrum-workflow-icon-size-50); height: var(--spectrum-workflow-icon-size-50); }
 .linkpick :is(a, button) { color: var(--ink); text-decoration: none; font-size: var(--spectrum-font-size-75); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-400); }
 .linkpick :is(a, button):hover, .linkpick :is(a, button):focus-visible { background: var(--sel); outline: none; }
 /* A message's menu (its ⋮): its items are buttons, which copy. */
@@ -1772,12 +1794,6 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
   font-weight: var(--spectrum-bold-font-weight);
   color: var(--spectrum-heading-color);
 }
-/* The card's light: a StatusLight's dot, positive. */
-.spectrum .card h3::before {
-  width: var(--spectrum-status-light-dot-size-medium);
-  height: var(--spectrum-status-light-dot-size-medium);
-  background: var(--spectrum-positive-visual-color);
-}
 .spectrum .card h3 .clear {
   padding: 0 var(--spectrum-spacing-75);
   border-radius: var(--spectrum-corner-radius-100);
@@ -1888,8 +1904,11 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .t .title { color: var(--spectrum-neutral-content-color-default); }
 .spectrum .t.unread .title { font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .t.resolved:not(.unread) .title { color: var(--spectrum-neutral-subdued-content-color-default); }
-.spectrum .t .when, .spectrum .t .l2, .spectrum .t .l3 { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .t .when, .spectrum .t .l2, .spectrum .t .l3, .spectrum .t .hand { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .t .l3 b { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .t .hand .hno { border-color: var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); }
+.spectrum .t .hand .hno:hover { background: var(--s2-hover); color: var(--spectrum-neutral-content-color-hover); }
+.spectrum .t .hand a.hc { color: var(--spectrum-accent-content-color-default); }
 .spectrum .t .l3.dim { color: var(--spectrum-disabled-content-color); }
 .spectrum #threads .kbhits { background: var(--spectrum-background-layer-1-color); }
 .spectrum #threads .kbhits h3 { font-family: var(--s2-font); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-subdued-content-color-default); }
@@ -2309,6 +2328,7 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .sc-body .tq-head b { font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .sc-body .tq-head svg { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
 .spectrum .sc-body .tq-why { font-size: var(--spectrum-font-size-100); color: var(--spectrum-neutral-content-color-default); }
+.spectrum .sc-body .tq-whose { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .sc-body .tq.granted .tq-st { color: var(--spectrum-positive-visual-color); }
 .spectrum .sc-body .tq button {
   min-height: var(--spectrum-component-height-75);
@@ -2324,6 +2344,77 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .sc-body .tq button.grant { color: var(--spectrum-white); background: var(--spectrum-accent-background-color-default); border-color: transparent; }
 .spectrum .sc-body .tq button.grant:hover:not(:disabled) { color: var(--spectrum-white); background: var(--spectrum-accent-background-color-hover); }
 .spectrum .sc-body .tq button.grant:active:not(:disabled) { background: var(--spectrum-accent-background-color-down); }
+/* A browser request (browserCard, ui/inbox.js): the tool request's card, with its state as a
+   chip in the head, the scope asked for, the steps of the terminal's console, and a request
+   that ended as one line. */
+.sc-body .bq .tq-head > span:not(.bq-chip) { flex: 1 1 auto; min-width: 0; }
+.spectrum .sc-body .bq.reading { background: var(--spectrum-positive-subtle-background-color-default); }
+.spectrum .sc-body .bq-chip { flex: none; margin-left: auto; white-space: nowrap;
+  padding: 0 var(--spectrum-spacing-100); border-radius: calc(var(--spectrum-component-height-75) / 2);
+  font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-component-height-75);
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-200); }
+.spectrum .sc-body .bq-chip.info { background: var(--spectrum-informative-subtle-background-color-default); }
+.spectrum .sc-body .bq-chip.notice { background: var(--spectrum-notice-background-color-default); color: var(--spectrum-black); }
+.spectrum .sc-body .bq-chip.positive { background: var(--spectrum-positive-background-color-default); color: var(--spectrum-white); }
+.spectrum .sc-body .bq-chip.negative { background: var(--spectrum-negative-subtle-background-color-default); }
+.spectrum .sc-body .bq-scope { display: flex; flex-direction: column; gap: var(--spectrum-spacing-75);
+  padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); border-radius: var(--spectrum-corner-radius-medium-default);
+  background: var(--spectrum-gray-100); }
+/* Its sites and time on a line, then a row per scope: its name, and what it lets the agent do.
+   What was asked for and not granted is struck through. */
+.sc-body .bq-sites { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-75); min-width: 0; }
+.spectrum .sc-body .bq-scope code { color: var(--spectrum-neutral-content-color-default); overflow-wrap: anywhere; }
+.sc-body .bq-can { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--spectrum-spacing-50) var(--spectrum-spacing-100);
+  margin: 0; padding: 0; list-style: none; }
+.sc-body .bq-can li { display: contents; }
+.spectrum .sc-body .bq-can b { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .sc-body :is(.bq-scope code.off, .bq-can li.off > *) { color: var(--spectrum-neutral-subdued-content-color-default); }
+.sc-body :is(.bq-scope code.off, .bq-can li.off b) { text-decoration: line-through; }
+.spectrum .sc-body .bq-bad { margin: 0; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100);
+  border-radius: var(--spectrum-corner-radius-medium-default); background: var(--spectrum-negative-subtle-background-color-default);
+  color: var(--spectrum-neutral-content-color-default); }
+/* The console's line of steps (browserFlow), five columns that fit a narrow card: each its mark
+   over its name, done ticked, the one it is on filled and bold, the rest open and subdued. */
+.sc-body .bq-flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--spectrum-spacing-50);
+  margin: 0; padding: 0; list-style: none; text-align: center; }
+.sc-body .bq-flow li { display: flex; flex-direction: column; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.spectrum .sc-body .bq-flow { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .sc-body .bq-flow li.done { color: var(--spectrum-positive-visual-color); }
+.spectrum .sc-body .bq-flow li.now { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+/* What to do now, under a label that says where: in the terminal, or here. */
+.spectrum .sc-body .bq-where { font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight);
+  color: var(--spectrum-accent-content-color-default); }
+.spectrum .sc-body .bq-t { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .sc-body .bq-d { margin-top: var(--spectrum-spacing-50); }
+.sc-body :is(.bq-cmd, .bq-field) { display: flex; align-items: center; gap: var(--spectrum-spacing-75); margin-top: var(--spectrum-spacing-75); min-width: 0; }
+.spectrum .sc-body .bq-cmd { padding: var(--spectrum-spacing-50) var(--spectrum-spacing-50) var(--spectrum-spacing-50) var(--spectrum-spacing-100);
+  border-radius: var(--spectrum-corner-radius-medium-default); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300);
+  background: var(--spectrum-gray-50); }
+.sc-body .bq-cmd code { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sc-body .bq-field input { flex: 1; min-width: 0; }
+.spectrum .sc-body .bq-field input { min-height: var(--spectrum-component-height-75); padding: 0 var(--spectrum-spacing-100);
+  border-radius: var(--spectrum-corner-radius-medium-default); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-500);
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-50); font-family: var(--s2-code); }
+.spectrum .sc-body .bq-fp { padding: 0 var(--spectrum-spacing-50); border-radius: var(--spectrum-corner-radius-small-default);
+  color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-100); overflow-wrap: anywhere; }
+.spectrum .sc-body .bq button.quiet { border-color: transparent; }
+.spectrum .sc-body .bq button.end { color: var(--spectrum-negative-content-color-default); border-color: var(--spectrum-negative-border-color-default); }
+.sc-body .bq-line { display: flex; align-items: center; gap: var(--spectrum-spacing-75); min-width: 0;
+  max-width: min(80%, calc(var(--spectrum-spacing-100) * 95));
+  margin: 0 0 0 calc(var(--spectrum-spacing-75) + var(--spectrum-spacing-500) + var(--spectrum-spacing-100));
+  padding: var(--spectrum-spacing-75) var(--spectrum-spacing-200); }
+.spectrum .sc-body .bq-line { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default);
+  border-radius: var(--spectrum-corner-radius-large-default); background: var(--spectrum-gray-75); }
+.sc-body .bq-line svg { flex: none; width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
+.sc-body .bq-line code { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sc-body .bq-line span { flex: 1 1 auto; min-width: 0; }
+/* The grant's history in short form (browserHistory, ui/inbox.js): under the scope of a lease
+   that runs, and under the line of one that ended, beside its site and how it ended. */
+.sc-body .bq-history { margin: 0; overflow-wrap: anywhere; }
+.spectrum .sc-body .bq-history { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.sc-body .bq-line.has-history { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+  row-gap: var(--spectrum-spacing-50); }
+.sc-body .bq-line .bq-history { grid-column: 2 / -1; }
 .spectrum .sc-body .tq button:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
 .spectrum .sc-body .tq button:disabled { color: var(--spectrum-disabled-content-color); background: var(--spectrum-disabled-background-color); border-color: transparent; }
 /* A request's card: the layer's fill and corner of a card, in the notice color's subtle fill
@@ -2488,6 +2579,40 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
   box-shadow: 0 0 0 var(--spectrum-border-width-200) var(--pane);
 }
 .spectrum .rx button:hover { background: var(--spectrum-gray-100); }
+/* A chip a click does nothing on (your own message's, or viewing as someone): it names who left
+   it all the same, and does not look pressable. */
+.spectrum .rx button[aria-disabled="true"] { cursor: default; }
+.spectrum .rx button[aria-disabled="true"]:not(.mine):hover { background: var(--spectrum-background-layer-2-color); }
+/* Who left a reaction (ui/inbox.js, `showReactionTip`): a Tooltip over its chip, the emoji, then
+   a line for each of them with their side as a Badge, then what a click on the chip does. */
+.rxtip { position: fixed; z-index: 20; max-width: calc(var(--spectrum-spacing-100) * 32); pointer-events: none; }
+.rxtip[hidden] { display: none; }
+.spectrum .rxtip {
+  padding: var(--spectrum-spacing-100) var(--spectrum-spacing-200);
+  background: var(--spectrum-neutral-background-color-default);
+  color: var(--spectrum-gray-25);
+  border-radius: var(--s2-radius);
+  font-size: var(--spectrum-font-size-75);
+  box-shadow: var(--s2-elevated);
+}
+.spectrum .rxtip .em { display: flex; align-items: center; gap: var(--spectrum-spacing-75); font-size: var(--spectrum-font-size-300); }
+.spectrum .rxtip .em img.emoji { height: var(--spectrum-font-size-300); }
+.spectrum .rxtip .em .nm { font-size: var(--spectrum-font-size-75); }
+.spectrum .rxtip ul { display: grid; gap: var(--spectrum-spacing-50); margin: var(--spectrum-spacing-75) 0 0; padding: 0; list-style: none; }
+.spectrum .rxtip li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spectrum-spacing-300); }
+.spectrum .rxtip .who { overflow-wrap: anywhere; }
+.spectrum .rxtip .side {
+  flex: none;
+  padding: 0 var(--spectrum-spacing-75);
+  border-radius: var(--spectrum-corner-radius-100);
+  font-size: var(--spectrum-font-size-50);
+  font-weight: var(--spectrum-bold-font-weight);
+  color: var(--spectrum-white);
+}
+.spectrum .rxtip .side.adobe { background: var(--spectrum-accent-background-color-default); }
+.spectrum .rxtip .side.customer { background: var(--spectrum-cinnamon-background-color-default); }
+.spectrum .rxtip .side.bot { background: var(--spectrum-gray-600); }
+.spectrum .rxtip .more, .spectrum .rxtip .how { margin: var(--spectrum-spacing-75) 0 0; color: var(--spectrum-gray-300); }
 .spectrum .rx button.mine { background: var(--spectrum-accent-subtle-background-color-default); border-color: var(--spectrum-accent-visual-color); }
 /* The quick reactions and the emoji picker: a Popover holding quiet ActionButtons. */
 .spectrum .msg .quick, .spectrum .picker {
@@ -3289,7 +3414,6 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 main.simple .fr { grid-template-columns: var(--spectrum-spacing-300) 1fr auto auto; gap: var(--spectrum-spacing-100); }
 main.simple .fr .lab, main.simple .fr .not { grid-column: 2; }
 main.simple .fr.all { margin-bottom: var(--spectrum-spacing-75); }
-.spectrum main.simple .card.simple h3::before { display: none; }
 /* A logo: the icon over the customer's initial, which shows where there is none. */
 .logo { position: relative; flex: none; width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
 .logo > * { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -3312,7 +3436,7 @@ main.simple .fr.all { margin-bottom: var(--spectrum-spacing-75); }
 .t .cust .logo.cl .pm + .pm { margin-left: calc(-1 * var(--spectrum-spacing-50)); }
 .t .cust .logo.cl .av { font-size: var(--spectrum-font-size-50); }
 .t .cust .logo.cl .pm .av { font-size: 0; }
-main.simple .t .l2 { padding-left: 0; }
+main.simple .t :is(.l2, .hand) { padding-left: 0; }
 main.simple .t.dotted .l2 { padding-left: calc(var(--spectrum-spacing-300) + var(--spectrum-border-width-100)); }
 main.simple .t .cust { flex: none; }
 main.simple .t .snip:empty { flex: 1; }
@@ -3365,21 +3489,6 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 .spectrum #threads .rows > .grp .back { font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); }
 .spectrum #threads .rows > .grp-more:hover { text-decoration: underline; }
 .spectrum #threads .rows > .grp-quiet { color: var(--spectrum-neutral-subdued-content-color-default); }
-/* Mentions, at the top right of the personal view's customers: a quiet ActionButton, in its
-   selected state while it filters. On narrower screens the Customers button shows it is on. */
-.spectrum .card h3 .atme {
-  display: grid; place-items: center; margin-left: auto; padding: 0;
-  width: var(--spectrum-component-height-75); height: var(--spectrum-component-height-75);
-  color: var(--spectrum-neutral-content-color-default); background: transparent; border: 0;
-  border-radius: var(--s2-radius); cursor: pointer;
-  transition: background-color var(--s2-ease), color var(--s2-ease);
-}
-.spectrum .card h3 .atme svg { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); }
-.spectrum .card h3 .atme:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--spectrum-gray-200); }
-.spectrum .card h3 .atme[aria-pressed="true"] { color: var(--spectrum-gray-25); background: var(--spectrum-neutral-background-color-selected-default); }
-.spectrum .card h3 .atme[aria-pressed="true"]:hover { background: var(--spectrum-neutral-background-color-selected-hover); }
-.spectrum .card h3 .clear + .atme { margin-left: var(--spectrum-spacing-75); }
-.spectrum #threads .count .filt .at { display: inline-grid; margin-left: var(--spectrum-spacing-75); }
 
 /* ==== The app frame ============================================================================
    Spectrum 2's app frame (ui/spectrum.css): the header and the filters, which navigate, are on
@@ -3416,10 +3525,8 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 @media (max-width: 699px) {
   .spectrum main { background: var(--content); border-radius: var(--content-radius) var(--content-radius) 0px 0px; }
 }
-/* A group's title stands alone: no light before it, which said nothing. Its values are written
-   as they are stored (critical, high); here they start with a capital, as every label does. A
-   customer's name is its own. */
-.spectrum .card h3::before { display: none; }
+/* A group's title stands alone. Its values are written as they are stored (critical, high);
+   here they start with a capital, as every label does. A customer's name is its own. */
 .spectrum .card:not([data-f="customer"]) .fr .lab::first-letter { text-transform: uppercase; }
 
 /* ==== Workflow icons ===========================================================================
@@ -3636,9 +3743,26 @@ main.simple .t .you { flex: none; width: calc(var(--spectrum-spacing-100) + var(
 .spectrum .wf-bell.ringed { --wf: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNOS41NyAxLjUyTDEwLjQ4IDEuNTJMMTEuMSAxLjU5TDExLjk0IDEuNzhMMTIuNTYgMi4wMUwxMy4yNyAyLjM2TDEzLjc3IDIuNjdMMTQuMzcgMy4xNUwxNS4wMiAzLjgxTDE1LjQgNC4zMUwxNS43NCA0Ljg1TDE2LjAyIDUuNEwxNi4yMSA1LjlMMTYuNDkgNy4xTDE2LjU3IDguMjdMMTYuNjggOC43N0wxNy4wNiA5LjU2TDE3LjgyIDEwLjk0TDE4LjAzIDExLjUyTDE4LjE1IDEyLjE5TDE4LjEzIDEzLjMxTDE4IDEzLjg1TDE3LjgyIDE0LjMxTDE3LjM1IDE1LjFMMTYuNiAxNS44NkwxNi4wMiAxNi4yNUwxNS42NSAxNi40M0wxNS4xOSAxNi41OEwxNC40OCAxNi43M0wxMy42OSAxNi43NEwxMy4wNiAxNy40NkwxMi42IDE3LjgzTDEyLjE3IDE4LjFMMTEuMzUgMTguNDZMMTAuNzMgMTguNkwxMC4zNSAxOC42NUw5LjQ0IDE4LjYzTDguNDggMTguNEw3LjkgMTguMTRMNy4zNSAxNy44TDYuODMgMTcuMzVMNi4zMSAxNi43NEw1LjU2IDE2LjczTDQuOTQgMTYuNjJMNC4zMSAxNi40MUwzLjc0IDE2LjFMMy4yMyAxNS43MUwyLjczIDE1LjJMMi40NyAxNC44NUwyLjIzIDE0LjQ0TDIuMDMgMTMuOTRMMS45IDEzLjQ0TDEuODUgMTMuMDZMMS44NiAxMi4wNkwyLjAxIDExLjM1TDIuMyAxMC42OUwzLjE5IDkuMTVMMy40IDguNjlMMy41NSA4LjA2TDMuNjMgNi45OEwzLjgzIDYuMUw0LjIzIDUuMUw0LjczIDQuMjdMNS4xIDMuNzlMNS44NSAzLjA0TDYuMjcgMi43Mkw2Ljk0IDIuM0w3LjQ4IDIuMDNMOC4xOSAxLjc4TDguNzMgMS42NFpNOS42MyAyLjc3TDEwLjQgMi43NkwxMC45IDIuODJMMTEuNiAyLjk4TDEyLjEgMy4xN0wxMi43MSAzLjQ4TDEzLjIzIDMuODJMMTMuNzMgNC4yN0wxNC4yMiA0LjgxTDE0LjY2IDUuNDhMMTQuODkgNS45NEwxNS4wNiA2LjRMMTUuMjcgNy4zNUwxNS4yOCA3Ljk4TDE1LjM2IDguNjVMMTUuNTIgOS4yM0wxNS45NyAxMC4xOUwxNi42NiAxMS40TDE2LjgyIDExLjgxTDE2LjkgMTIuMjdMMTYuODkgMTMuMUwxNi44MSAxMy40OEwxNi42OCAxMy44MUwxNi4zNSAxNC4zNUwxNS43NyAxNC45M0wxNS4yMyAxNS4yNEwxNC43MyAxNS40MUwxNC4zMSAxNS40OEwxMy4yMyAxNS40OUwxMy4wMiAxNS41NEwxMi44NSAxNS42OEwxMi42MiAxNi4wNkwxMi4zMiAxNi40NEwxMS44MiAxNi44NUwxMS40IDE3LjFMMTEuMDIgMTcuMjVMMTAuMjcgMTcuNEw5LjY5IDE3LjRMOS4zMSAxNy4zNEw4Ljk0IDE3LjI0TDguNDggMTcuMDRMOC4xMiAxNi44MUw3LjczIDE2LjQ4TDcuNCAxNi4wOUw3LjEgMTUuNjNMNi45NCAxNS41Mkw2Ljc3IDE1LjQ5TDUuNTYgMTUuNDdMNC45IDE1LjI5TDQuNDggMTUuMUw0LjE0IDE0Ljg1TDMuNTYgMTQuMjNMMy4zNiAxMy45TDMuMjIgMTMuNTZMMy4xIDEyLjk4TDMuMSAxMi4xOUwzLjIxIDExLjczTDMuNDIgMTEuMjNMNC4yOCA5Ljc3TDQuNjUgOC45NEw0LjggOC4xOUw0Ljg2IDcuMTlMNS4wMSA2LjUyTDUuMzQgNS42OUw1LjYgNS4yM0w1Ljk4IDQuNjlMNi42NSA0LjAyTDcuMzEgMy41M0w3LjkgMy4yMUw4LjQ4IDNMOC45NCAyLjg3WiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwIDEwKSBzY2FsZSgwLjcpIHRyYW5zbGF0ZSgtMTAgLTEwKSI+PHBhdGggZD0ibTE3Ljc4NjEzLDEyLjY3NTc4Yy0uMTY4NDYtLjMwODU5LS4zNDA4Mi0uNjA3NDItLjUxMTIzLS45MDIzNC0uODI2NjYtMS40MzQ1Ny0xLjU0MTAyLTIuNjcyODUtMS41NDEwMi00LjYyMDEyLDAtMy4xMTkxNC0yLjUzNzYtNS42NTcyMy01LjY1NzIzLTUuNjU3MjNzLTUuNjU3MjMsMi41MzgwOS01LjY1NzIzLDUuNjU3MjNjMCwxLjc2NjYtLjc1ODc5LDMuMDQ4ODMtMS41NjIwMSw0LjQwNTI3LS4yMjAyMS4zNzIwNy0uNDQxNDEuNzQ2MDktLjY0OTQxLDEuMTMwODYtLjM3NTk4LjY5NjI5LS4zNTY5MywxLjUyMDUxLjA1MDc4LDIuMjA0MS40MTIxMS42OTA0MywxLjEzNjcyLDEuMTAyNTQsMS45Mzg0OCwxLjEwMjU0aDMuMDUyMjVjMCwxLjUxNjYsMS4yMzM0LDIuNzUsMi43NSwyLjc1czIuNzUtMS4yMzM0LDIuNzUtMi43NWgzLjA1NTE4Yy44MDMyMiwwLDEuNTI3ODMtLjQxMzA5LDEuOTM4OTYtMS4xMDU0Ny40MDc3MS0uNjg3NS40MjM4My0xLjUxNTYyLjA0MjQ4LTIuMjE0ODRabS03Ljc4NjYyLDQuNTcwMzFjLS42ODk0NSwwLTEuMjUtLjU2MDU1LTEuMjUtMS4yNWgyLjVjMCwuNjg5NDUtLjU2MDU1LDEuMjUtMS4yNSwxLjI1Wm02LjQ1NDEtMy4xMjEwOWMtLjA2NjQxLjExMTMzLS4yNjIyMS4zNzEwOS0uNjQ4OTMuMzcxMDlINC4xOTcyN2MtLjI2ODU1LDAtLjUxMTcyLS4xMzg2Ny0uNjUwMzktLjM3MTA5LS4wNjQ0NS0uMTA4NC0uMTk1MzEtLjM5NTUxLS4wMTg1NS0uNzIyNjYuMTk4MjQtLjM2ODE2LjQwOTY3LS43MjQ2MS42MTk2My0xLjA3OTEuODcxMDktMS40NzA3LDEuNzcxNDgtMi45OTIxOSwxLjc3MTQ4LTUuMTY5OTIsMC0yLjI1MzkxLDEuOTAzODEtNC4xNTcyMyw0LjE1NzIzLTQuMTU3MjNzNC4xNTcyMywxLjkwMzMyLDQuMTU3MjMsNC4xNTcyM2MwLDIuMzQ4NjMuODg1MjUsMy44ODM3OSwxLjc0MTcsNS4zNjkxNC4xNjQ1NS4yODUxNi4zMzA1Ny41NzMyNC40OTM2NS44NzIwNy4xODA2Ni4zMzEwNS4wNDkzMi42MjEwOS0uMDE1NjIuNzMwNDdaIi8+PC9nPjwvc3ZnPg=="); }
 .spectrum .wf-comment.ringed { --wf: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAyMCI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNS43MyAxLjlMMTQuMDYgMS44OUwxNC40NCAxLjkyTDE1LjA2IDIuMDVMMTUuNTIgMi4xOUwxNi4xOSAyLjUxTDE2Ljk0IDMuMDFMMTcuNjUgMy43MUwxOC4xMyA0LjRMMTguMzUgNC44MUwxOC42NCA1LjU2TDE4Ljc5IDYuMzFMMTguODIgNi42OUwxOC44MiAxMS4zNUwxOC43NyAxMS43M0wxOC42MiAxMi4zNUwxOC40NSAxMi44NUwxOC4yMyAxMy4zMUwxNy43NyAxNC4wMkwxNy4xMiAxNC43M0wxNi42OSAxNS4wN0wxNi4xNSAxNS40MUwxNS40NCAxNS43M0wxNC44MSAxNS45MkwxNC4wNiAxNi4wM0wxMS41MiAxNi4wNEw5LjI3IDE4LjE5TDguNjUgMTguNTZMOC4xNSAxOC43NEw3LjczIDE4LjgxTDcuMTUgMTguODJMNi43NyAxOC43OEw2LjQ0IDE4LjY5TDUuNjUgMTguMzFMNS4zNSAxOC4wOEw1LjAyIDE3Ljc0TDQuNzMgMTcuMzRMNC40OSAxNi44MUw0LjMzIDE2LjE5TDQuMyAxNS42NUwzLjczIDE1LjM0TDMuMyAxNS4wNkwyLjg4IDE0LjczTDIuNTQgMTQuNEwyLjE5IDEzLjk3TDEuODkgMTMuNTJMMS40OSAxMi42OUwxLjI5IDEyLjAyTDEuMTggMTEuMzVMMS4xOCA2LjU2TDEuMzUgNS42TDEuNjMgNC44NUwxLjkgNC4zNkwyLjQ0IDMuNjJMMy4xIDIuOThMMy45IDIuNDZMNC4zNSAyLjI0TDQuODEgMi4wOFpNNS43OSAzLjE1TDE0LjE5IDMuMTRMMTQuNzcgMy4yNkwxNS4yMyAzLjQyTDE1Ljg1IDMuNzZMMTYuMjMgNC4wNkwxNi43MyA0LjU3TDE3LjE0IDUuMTlMMTcuNDMgNS45TDE3LjU3IDYuNjVMMTcuNTUgMTEuNDRMMTcuNDMgMTEuOThMMTcuMjcgMTIuNDNMMTcuMDMgMTIuOUwxNi41MyAxMy41NkwxNi4wMiAxNC4wMUwxNS42MyAxNC4yN0wxNC45OCAxNC41N0wxNC41MiAxNC43TDE0LjAyIDE0Ljc4TDExLjIzIDE0Ljc4TDExLjAyIDE0LjgzTDEwLjE5IDE1LjU2TDguNTIgMTcuMTlMOC4zMSAxNy4zM0w3Ljk0IDE3LjVMNy41NiAxNy41N0w2Ljk0IDE3LjU0TDYuNDQgMTcuMzNMNi4xNSAxNy4xMUw1Ljg1IDE2Ljc3TDUuNjUgMTYuMzVMNS41NiAxNS45TDUuNTUgMTUuMDZMNS40OCAxNC44MUw1LjI3IDE0LjY2TDQuNzMgMTQuNDVMNC4zMSAxNC4yNEwzLjczIDEzLjgxTDMuNCAxMy40OEwyLjk3IDEyLjlMMi43MSAxMi40TDIuNTYgMTEuOTRMMi40MyAxMS4yN0wyLjQzIDYuNkwyLjU2IDUuOTRMMi43OCA1LjM1TDIuOTMgNS4wNkwzLjI3IDQuNTZMMy44MSA0LjAyTDQuMDggMy44MUw0Ljg1IDMuMzlMNS4yMyAzLjI2WiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwIDEwKSBzY2FsZSgwLjcpIHRyYW5zbGF0ZSgtMTAgLTEwKSI+PHBhdGggZD0ibTYuMjUsMTljLS4wOTkxMiwwLS4xOTg3My0uMDE5NTMtLjI5MzQ2LS4wNTk1Ny0uMjc2ODYtLjExODE2LS40NTY1NC0uMzg5NjUtLjQ1NjU0LS42OTA0M3YtMy4yNWgtLjc1Yy0yLjA2Nzg3LDAtMy43NS0xLjY4MjYyLTMuNzUtMy43NXYtNS41YzAtMi4wNjczOCwxLjY4MjEzLTMuNzUsMy43NS0zLjc1aDEwLjVjMi4wNjc4NywwLDMuNzUsMS42ODI2MiwzLjc1LDMuNzV2NS41YzAsMi4wNjczOC0xLjY4MjEzLDMuNzUtMy43NSwzLjc1aC00LjU0Mjk3bC0zLjkzNzAxLDMuNzkwMDRjLS4xNDI1OC4xMzc3LS4zMjk1OS4yMDk5Ni0uNTIwMDIuMjA5OTZabS0xLjUtMTUuNWMtMS4yNDA3MiwwLTIuMjUsMS4wMDk3Ny0yLjI1LDIuMjV2NS41YzAsMS4yNDAyMywxLjAwOTI4LDIuMjUsMi4yNSwyLjI1aDEuNWMuNDE0MDYsMCwuNzUuMzM1OTQuNzUuNzV2Mi4yMzczbDIuODg0NzctMi43NzczNGMuMTM5NjUtLjEzNDc3LjMyNjE3LS4yMDk5Ni41MjAwMi0uMjA5OTZoNC44NDUyMWMxLjI0MDcyLDAsMi4yNS0xLjAwOTc3LDIuMjUtMi4yNXYtNS41YzAtMS4yNDAyMy0xLjAwOTI4LTIuMjUtMi4yNS0yLjI1SDQuNzVaIi8+PC9nPjwvc3ZnPg=="); }
 /* End of the ringed kinds. */
-/* The customer column's sections (sectionOf in ui/inbox.js), within each of its piles: your
-   regulars first, with a star, then the others, then the inactive ones, faded until they have
-   something unread. A line goes between two sections of the same place. */
+/* The personal view's Show and Following cards (showCard, simpleFollows in ui/inbox.js), over
+   its customers: Show's picks one at a time, Following's follows as the customers are, and on
+   Following's title the mark of new suggestions of what to follow, an accent dot and how many. */
+.logo.sh { display: grid; place-items: center; }
+.logo.sh > .wf { position: static; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); }
+.spectrum .logo.sh { color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .fr.on .logo.sh { color: var(--spectrum-accent-content-color-default); }
+main.simple #facets > .card + .card { margin-top: var(--spectrum-spacing-300); }
+.card h3 .fsugg { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75); margin-left: auto; cursor: pointer; border: 0; background: none; font: inherit; }
+.card h3 .clear + .fsugg { margin-left: var(--spectrum-spacing-75); }
+.spectrum .card h3 .fsugg { padding: 0px var(--spectrum-spacing-75); min-height: var(--spectrum-component-height-50); border-radius: var(--spectrum-corner-radius-100);
+  font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); color: var(--spectrum-neutral-subdued-content-color-default);
+  transition: background-color var(--s2-ease), color var(--s2-ease); }
+.spectrum .card h3 .fsugg:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-hover); }
+.spectrum .card h3 .fsugg.new { font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-accent-content-color-default); background: var(--spectrum-blue-100); }
+.spectrum .card h3 .fsugg.new:hover { background: var(--spectrum-blue-200); }
+.spectrum .card h3 .fsugg .dot { width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); border-radius: 50%; background: var(--spectrum-accent-visual-color); }
+/* The customer column's blocks (blockOf in ui/inbox.js): starred, unread, your regulars, the
+   others, the inactive ones, faded until they have something unread. A line goes between two
+   blocks. */
 main.simple .fr.cut { margin-top: var(--spectrum-spacing-200); }
 main.simple .fr.cut::before { content: ""; position: absolute; left: var(--spectrum-spacing-75); right: var(--spectrum-spacing-75);
   top: calc(var(--spectrum-spacing-100) * -1 - var(--spectrum-border-width-100) / 2); pointer-events: none; }

@@ -28,7 +28,7 @@ main > .page { min-width: 0; min-height: 0; overflow: auto; }
 .empty { padding: var(--spectrum-spacing-400) var(--spectrum-spacing-100); }
 .pa-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-200); }
 .pa-tags { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-75); }
-.pa-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--spectrum-spacing-1000) * 2), 1fr)); gap: var(--spectrum-spacing-200); }
+.pa-kpis { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-300) var(--spectrum-spacing-800); }
 .pa-kpi { display: flex; flex-direction: column; text-decoration: none; }
 .pa-facts { display: grid; grid-template-columns: calc(var(--spectrum-spacing-100) * 16) minmax(0, 1fr); align-items: baseline; margin: 0; }
 .pa-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -82,16 +82,12 @@ td.nw { white-space: nowrap; }
 .spectrum .pa-err { margin: 0; color: var(--spectrum-negative-content-color-default); font-size: var(--spectrum-font-size-75); }
 .spectrum code { font-size: var(--spectrum-code-size-xs); padding: 0 var(--spectrum-spacing-50); background: var(--spectrum-gray-100); border-radius: var(--spectrum-corner-radius-75); }
 
-/* The overview's numbers: quiet Cards, the number large. */
+/* The overview's numbers: a row of them, the number large over what it counts, apart by space
+   alone; each a link to its list, its words underlined under the pointer. */
 .spectrum .pa-kpis { margin-bottom: var(--spectrum-spacing-600); }
-.spectrum .pa-kpi {
-  padding: var(--spectrum-spacing-300);
-  color: var(--spectrum-neutral-content-color-default);
-  background: var(--spectrum-gray-75);
-  border-radius: var(--spectrum-corner-radius-large-default);
-  transition: background-color var(--s2-ease);
-}
-.spectrum .pa-kpi:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--spectrum-gray-100); }
+.spectrum .pa-kpi { color: var(--spectrum-neutral-content-color-default); }
+.spectrum .pa-kpi:hover { color: var(--spectrum-neutral-content-color-hover); }
+.spectrum .pa-kpi:hover span { text-decoration: underline; }
 .spectrum .pa-kpi b { font-size: var(--spectrum-heading-size-l); font-weight: var(--spectrum-heading-sans-serif-font-weight); line-height: var(--spectrum-line-height-100); }
 .spectrum .pa-kpi span { color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
 

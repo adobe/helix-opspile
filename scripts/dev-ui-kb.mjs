@@ -13,12 +13,24 @@
 import git from 'isomorphic-git';
 import { checkChanges, commitChanges } from '../src/agent/kbwrite.js';
 import { memfs } from '../src/agent/memfs.js';
-import { isEntry, SYSTEM_PROMPT } from '../src/agent/okf.js';
+import { isEntry, isProductIcon, SYSTEM_PROMPT } from '../src/agent/okf.js';
+import { PRODUCT_ICONS, TOPIC_FILES } from './dev-ui-fixtures.mjs';
 import { encodePng } from '../src/ico.js';
 import { inCatalog } from '../src/catalog.js';
-import { areaFile, isArea } from '../src/areas.js';
+import {
+  areaFile, isArea, TOPIC_TYPE, withAreaFields,
+} from '../src/areas.js';
 import { BUILT_IN_AREAS } from '../src/label.js';
 import { stackFile } from '../src/stack.js';
+
+/** The topics of TOPIC_FILES of knowledge base `repo`, as files under areas/ (src/areas.js). */
+const topicFiles = (repo) => Object.fromEntries((TOPIC_FILES[repo] || [])
+  .map(([id, title, what, status, confirmed]) => {
+    const file = areaFile({
+      title, what, status, type: TOPIC_TYPE,
+    });
+    return [`areas/${id}.md`, confirmed ? withAreaFields(file, { confirmed }) : file];
+  }));
 
 /**
  * Fake knowledge bases for `npm run ui:dev`: real git repos in memory, written by the same
@@ -296,7 +308,8 @@ const SEED = {
       // Two vendors' products (dev-ui-vendor.mjs): the vendors' pages list their customers.
       'products/initech/edge.md': [
         '---', 'type: Product', 'title: Initech Edge', 'description: Initech\'s edge network in front of the site',
-        'layer: edge', '---', '', 'A few customers run it in front of Edge Delivery.', '',
+        'layer: edge', 'signals:', '  - kind: statuspage', '    url: https://status.example/',
+        '    monitor: true', '---', '', 'A few customers run it in front of Edge Delivery.', '',
       ].join('\n'),
       'products/vandelay/translate.md': [
         '---', 'type: Product', 'title: Vandelay Translate', 'description: Vandelay\'s translation service',
@@ -354,6 +367,7 @@ const SEED = {
         '---', 'type: Product', 'title: Fastly', 'description: Fastly as CDN, with Compute at the edge',
         'layer: edge', '---', '', 'Edge ops\' own words for it, in its channels.', '',
       ].join('\n'),
+      ...topicFiles('kb-team-edge'),
     },
   },
   // The admin team's: its extraction rules and tech stack apply to every channel.
@@ -361,7 +375,10 @@ const SEED = {
   'kb-team-admin': {
     name: 'Admin',
     kind: 'team',
-    files: Object.fromEntries(BUILT_IN_AREAS.map((a) => [`areas/${a.id}.md`, areaFile({ title: a.name, what: a.what })])),
+    files: {
+      ...Object.fromEntries(BUILT_IN_AREAS.map((a) => [`areas/${a.id}.md`, areaFile({ title: a.name, what: a.what })])),
+      ...topicFiles('kb-team-admin'),
+    },
   },
   'kb-team-forms': { name: 'Forms ops', kind: 'team', files: formsFiles() },
   'kb-org-acme': {
@@ -429,6 +446,29 @@ export function fakeIcon() {
   return encodePng({ width: n, height: n, rgba });
 }
 
+/**
+ * A made-up product's logo, drawn here: three white bars rising on a rounded square of `rgb`, 64
+ * pixels a side, as a product's icon file is kept (`products/<id>.png`, src/techicon.js).
+ */
+export function fakeLogo(rgb = [234, 88, 12]) {
+  const n = 64;
+  const rgba = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) {
+      const i = (y * n + x) * 4;
+      const cx = Math.max(0, Math.abs(x - n / 2 + 0.5) - 20);
+      const cy = Math.max(0, Math.abs(y - n / 2 + 0.5) - 20);
+      const square = cx * cx + cy * cy <= 144;
+      // Three bars, each taller than the one before.
+      const bar = [14, 28, 42].findIndex((x0) => x >= x0 && x < x0 + 8);
+      const white = bar >= 0 && y < 50 && y > 38 - bar * 12;
+      const [r, g, b] = white ? [255, 255, 255] : rgb;
+      rgba.set(square ? [r, g, b, 255] : [0, 0, 0, 0], i);
+    }
+  }
+  return encodePng({ width: n, height: n, rgba });
+}
+
 export async function createKnowledgeBases() {
   const repos = new Map();
   for (const [repo, seed] of Object.entries(SEED)) {
@@ -441,6 +481,10 @@ export async function createKnowledgeBases() {
     if (seed.icon) {
       // eslint-disable-next-line no-await-in-loop
       changes.push({ path: 'icon.png', bytes: await fakeIcon() });
+    }
+    for (const [path, rgb] of PRODUCT_ICONS[repo] || []) {
+      // eslint-disable-next-line no-await-in-loop
+      changes.push({ path, bytes: await fakeLogo(rgb) });
     }
     if (changes.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -514,6 +558,12 @@ export async function createKnowledgeBases() {
       const invalid = checkChanges(changes, { staff: true, kind });
       return invalid ? { error: invalid }
         : commitChanges(repos.get(repo).fs, changes, { ...options, catalog: kind === 'team' });
+    },
+    /** The products' icons of a team's knowledge base, `[{ path, hash }]` (src/techicon.js). */
+    async icons(repo) {
+      const r = repos.get(repo);
+      const paths = (await tracked(r)).filter(isProductIcon);
+      return Promise.all(paths.map(async (path) => ({ path, hash: await blobHash(r.fs, path) })));
     },
     /** The catalog files of a team's knowledge base, `[{ path, text }]` (src/catalog.js). */
     async catalog(repo) {

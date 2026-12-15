@@ -24,6 +24,10 @@
  *   node scripts/dev-ui.mjs --no-team  # signed in on no team (no-team mode): Personal only
  *   node scripts/dev-ui.mjs --new      # as --no-team, signed in for the first time: nothing yet
  *   node scripts/dev-ui.mjs --big      # a prod-sized inbox (some 250 threads, long ones too)
+ *   node scripts/dev-ui.mjs --rebuild=map-only  # the Topics page's Rebuild builds a map only
+ *                                               # (`reconciling`, `splitting`: one under way;
+ *                                               # `unsplit`: its split did not run; default
+ *                                               # `propose`; TOPIC_REBUILDS of dev-ui-fixtures.mjs)
  *   node scripts/dev-ui.mjs --latency=400  # every /api answer waits 400 ms, as production's do
  *   GRAPHVIZ_ORIGIN=http://localhost:8789 npm run ui:dev  # diagrams drawn by `npm run graphviz:dev`
  *   node scripts/dev-ui.mjs --send=4000    # a reply takes 4 s to send (default: 900 ms, as in
@@ -45,10 +49,20 @@
  * For scripts/perf-ui.mjs, `POST /__dev/simulate?thread=<key>` posts a message into a thread
  * (a random one without `thread`) and sends the live update, as the simulation does; with
  * `&mention=1` the message mentions Dana, who gets a notification (once the browser allows it).
+ * `GET /__dev/card?case=<name>[&level=brief]` is a thread's link preview card, the page Browser
+ * Run takes the picture of (src/card.js; its cases are `cardCases` of dev-ui-fixtures.mjs).
+ * `GET /__dev/consent?case=<name>[&scheme=light|dark]` is the page that connects an agent
+ * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs).
  * `GET /__dev/notify` has a button for each way the inbox notifies (the page's own, the service
  * worker's, a mention in the inbox) and opens the inbox's notification troubleshooter.
  * `POST /__dev/rethread?into=<key>&after=<ms>` starts a thread in the channel of `into` and
  * folds it into `into`'s group `after` ms later (30 s by default), as re-threading does.
+ * `POST /__dev/terminal?step=<step>[&thread=<key>]` holds Dana's terminal for the open browser
+ * request of `thread` (the first Dana may connect, by default) at a step of `slicc lease
+ * listen`'s console: `browser`, `trust`, `waiting`, `request` or `access` (`terminalStep` of
+ * dev-ui-fixtures.mjs), or `end` disconnects it, as Ctrl-C does. A card that follows a terminal
+ * already shows it within two seconds; reload for one that does not. Link on a held card plays
+ * the rest by itself, as without.
  *
  * What is shared with the Worker: the pages of ui/ and their scripts (ui/*.js), served from
  * disk on every request (the Worker imports the same files) as src/page.js puts them together,
@@ -83,6 +97,7 @@ import { CHANNEL_REF } from '../src/markdown.js';
 import { ICONS } from '../src/icons.js';
 import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
+import { consentHead, consentResponse } from '../src/oauth.js';
 import { releaseText } from '../src/agent/withheld.js';
 import { legacy as legacyAddress, pageOf } from '../src/address.js';
 import { cleanPick } from '../src/rankevents.js';
@@ -95,7 +110,9 @@ import {
   askClef, candidates, rankEmoji, resolveShortcodes,
 } from '../src/shortcodes.js';
 import { mentionCandidates, partnerOf, relationOf } from '../src/profiles.js';
-import { resolution } from '../src/resolve.js';
+import { isResolved, resolution, signalOf } from '../src/resolve.js';
+import { HAND_DAYS, HAND_MAX, signalsOf } from '../src/hand.js';
+import { IN_HAND } from '../src/experts.js';
 import { throttledRefusal } from '../src/graphretry.js';
 import { PERSONAL_CHANNEL_DAYS, PERSONAL_DRAFTED_DAYS, isInternal } from '../src/shares.js';
 import { statsFor } from '../src/klickhaus.js';
@@ -118,12 +135,19 @@ import { parseStack, STACK_PATH, stackView } from '../src/stack.js';
 import { createAdmin, devFavicon } from './dev-ui-admin.mjs';
 import { isRequestKey } from '../src/requestkeys.js';
 import { openQuestions } from '../src/questions.js';
+import { decidersText } from '../src/toolrequests.js';
+import { openAsked } from '../src/waiting.js';
 import { faviconProxy } from '../src/favicons.js';
 import { orgIconResponse } from '../src/orgicon.js';
+import { techIconResponse } from '../src/techiconfile.js';
 import { createKnowledgeBases } from './dev-ui-kb.mjs';
 import { compileCatalog, inCatalog, storeCatalog } from '../src/catalog.js';
-import { areaFile, compileAreas, isArea } from '../src/areas.js';
-import { topicsPage } from '../src/topicsapi.js';
+import {
+  areaFile, compileAreas, isArea, isTopicId, TOPIC_ROWS, typeOf, withAreaFields,
+} from '../src/areas.js';
+import {
+  mergeArea, moveArea, proposedPage, topicsPage, withTree,
+} from '../src/topicsapi.js';
 import { techInfo } from '../src/techinfo.js';
 import { teamDirectory, teamProfile } from '../src/teamprofile.js';
 import { teamVendors } from '../src/vendors.js';
@@ -132,17 +156,25 @@ import { orgPartnerLinks } from '../src/orgpartners.js';
 import { personCard } from '../src/person.js';
 import { weeksTo } from '../src/trends.js';
 import { latestTopicMap } from '../src/topicmap.js';
-import { trendsFixture } from './dev-ui-topics.mjs';
+import { askRebuild, rebuildState } from '../src/topicrebuild.js';
+import { seedTopicTree, trendPaths, trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
+import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
-  AGENT, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture, OTHER_SLACK_TENANT,
-  STARRED, TRANSLATIONS,
+  AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
+  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
+  TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
+  TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
+import {
+  briefOf, cardCss, cardDocument, cardImages,
+} from '../src/card.js';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
 import { followable, followsOfTeams } from '../src/follows.js';
 import { changeFollow, followState } from '../src/following.js';
+import { confirmTopic } from '../src/topicconfirm.js';
 import { followOrg } from '../src/admin.js';
 import { cleanQuery, suggestionsOf, TREND_DAYS } from '../src/followsuggest.js';
 
@@ -163,6 +195,8 @@ const NO_TEAM = process.argv.includes('--no-team') || process.argv.includes('--n
 // Dana on no team, and new: signed in for the first time, never posted or mentioned in a channel
 // the inbox follows, so her personal view is empty.
 const NEWCOMER = process.argv.includes('--new');
+// What the Topics page's Rebuild does (TOPIC_REBUILDS of dev-ui-fixtures.mjs).
+const REBUILD = process.argv.find((a) => a.startsWith('--rebuild='))?.slice(10) || 'propose';
 const SIM_EVERY_MS = 25 * 1000;
 // A new root is re-threaded this long after it arrives (src/rethread.js: 30 s).
 const RETHREAD_MS = 30 * 1000;
@@ -183,6 +217,13 @@ const ORG_NAMES = {
 };
 const SESSION_FILE = join(root, '.dev-ui-session.json');
 const VALIDATE_MS = 60 * 1000;
+
+// Request to join (src/join.js): when Dana asked admin-bot for a Teams team, by channel, and how
+// long its admins take to approve it here.
+const joinAsked = new Map();
+const JOIN_APPROVED_MS = 60 * 1000;
+const joinedTeam = (ch) => joinAsked.has(ch.channelId)
+  && Date.now() - joinAsked.get(ch.channelId) >= JOIN_APPROVED_MS;
 
 const store = createStore(Date.now(), {
   big: process.argv.includes('--big'), admin: ADMIN,
@@ -205,7 +246,7 @@ const compileKb = async (repo) => {
       const where = { team: b.slug, repo };
       const files = await kb.catalog(repo);
       await storeCatalog(adminApi.env, where, {
-        ...compileCatalog(files.filter((f) => inCatalog(f.path))),
+        ...compileCatalog(files.filter((f) => inCatalog(f.path)), await kb.icons(repo)),
         areas: compileAreas(files.filter((f) => isArea(f.path))),
       });
     }
@@ -226,6 +267,111 @@ const compileKb = async (repo) => {
 for (const b of kb.list()) {
   // eslint-disable-next-line no-await-in-loop
   await compileKb(b.repo);
+}
+// The drafts the cron proposed (src/topicdrafts.js): what it recorded of them in D1.
+for (const [team, path, threads, customers, at] of TOPIC_FOUND) {
+  const db = adminApi.env.DB.sqlite;
+  db.prepare(`INSERT INTO topic_writes (team, path, action, map, at, commit_id, done_at)
+    VALUES (?, ?, 'draft', NULL, ?, NULL, ?)`).run(team, path, at, at);
+  db.prepare(`INSERT INTO topic_centres (path, threads, customers, matched_at)
+    VALUES (?, ?, ?, ?)`).run(path, threads, customers, at);
+}
+// Their reviews by the knowledge base's agent (src/topicreviews.js): the draft written as the
+// cron writes it (`generated.by` the inbox's), and the agent's own commit through kbwrite's
+// `review`, as a review's kb_write makes it; or the review still open.
+for (const [team, path, review] of TOPIC_REVIEWS) {
+  const repo = `kb-team-${team}`;
+  const file = `areas/${path}.md`;
+  const db = adminApi.env.DB.sqlite;
+  const write = db.prepare('SELECT id, at FROM topic_writes WHERE team = ? AND path = ?').get(team, path);
+  // eslint-disable-next-line no-await-in-loop
+  const was = await kb.read(repo, file);
+  // eslint-disable-next-line no-await-in-loop
+  await kb.write(repo, [{ path: file, base: was.hash, content: was.text }], {
+    message: `Propose the topic ${path}`, by: REVIEW_STAMP.stamp, at: write.at, logEntry: `**Update**: Propose the topic ${path}`,
+  });
+  let commit = null;
+  if (review.what) {
+    // eslint-disable-next-line no-await-in-loop
+    const cron = await kb.read(repo, file);
+    // eslint-disable-next-line no-await-in-loop
+    const content = withAreaFields(cron.text, { description: review.what });
+    // eslint-disable-next-line no-await-in-loop
+    const res = await kb.write(repo, [{ path: file, base: cron.hash, content }], {
+      message: 'Ask about the origin\'s redirects too: its threads loop between both',
+      by: 'opspile-agent/dev',
+      at: review.at,
+      logEntry: '**Update**: Ask about the origin\'s redirects too (a review of the inbox\'s draft topic)',
+      review: REVIEW_STAMP,
+    });
+    ({ commit } = res);
+  }
+  db.prepare(`INSERT INTO topic_reviews (write_id, team, repo, path, action, started_at,
+      submitted_at, ended_at, outcome, note, agent_commit, changed)
+    VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?)`).run(
+    write.id,
+    team,
+    repo,
+    path,
+    review.at,
+    review.at,
+    commit ? review.at : null,
+    commit ? 'done' : null,
+    review.note || null,
+    commit,
+    commit ? JSON.stringify(['question']) : null,
+  );
+  // eslint-disable-next-line no-await-in-loop
+  await compileKb(repo);
+}
+// The purge topic's part the cron split off (src/topicsplit.js): its draft the inbox's, its write
+// recorded as the split's; then the tree's answers and the rest of New and proposed
+// (dev-ui-topics.mjs `seedTopicTree`).
+{
+  const { split } = TOPIC_PAGE;
+  const repo = `kb-team-${split.team}`;
+  const file = `areas/${split.part}.md`;
+  const was = await kb.read(repo, file);
+  await kb.write(repo, [{ path: file, base: was.hash, content: was.text }], {
+    message: `Propose the topic ${split.part}`, by: REVIEW_STAMP.stamp, at: split.at, logEntry: `**Update**: Propose the topic ${split.part}`,
+  });
+  await compileKb(repo);
+  const db = adminApi.env.DB.sqlite;
+  db.prepare(`INSERT INTO topic_writes (team, path, action, map, at, commit_id, done_at, split)
+    VALUES (?, ?, 'draft', NULL, ?, NULL, ?, ?)`).run(split.team, split.part, split.at, split.at, split.path);
+  db.prepare(`INSERT INTO topic_centres (path, threads, customers, matched_at)
+    VALUES (?, 18, 7, ?)`).run(split.part, split.at);
+  // People's drafts, as they wrote them (New and proposed says whose).
+  for (const [team, path, who] of [['edge', 'cdn/redirect-chains', 'priya@example.com'], ['edge', 'cdn/edge-rules', store.me.email]]) {
+    const at = `kb-team-${team}`;
+    // eslint-disable-next-line no-await-in-loop
+    const f = await kb.read(at, `areas/${path}.md`);
+    // eslint-disable-next-line no-await-in-loop
+    await kb.write(at, [{ path: `areas/${path}.md`, base: f.hash, content: f.text }], {
+      message: `Add the topic ${path}`, by: `human:${who}`, at: '2026-12-09T11:00:00.000Z', logEntry: `**Update**: Add the topic ${path}`,
+    });
+    // eslint-disable-next-line no-await-in-loop
+    await compileKb(at);
+  }
+  seedTopicTree(adminApi.env.DB, { answers: TOPIC_ANSWERS, page: TOPIC_PAGE });
+}
+// The made-up map's reconcile, and a Rebuild under way (`--rebuild=`), as src/topicrebuild.js
+// keeps them.
+{
+  const c = TOPIC_REBUILDS[REBUILD] || TOPIC_REBUILDS.propose;
+  const db = adminApi.env.DB.sqlite;
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const { id } = db.prepare('SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
+    .run(ago(c.ago), id);
+  if (c.report) {
+    db.prepare('INSERT INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(id, ago(c.ago), JSON.stringify(c.report));
+  }
+  if (c.asked) {
+    db.prepare(`INSERT INTO topic_rebuilds (asked_by, asked_at, started_at, map)
+      VALUES (?1, ?2, ?2, ?3)`).run(store.me.name, ago(c.asked), id);
+  }
 }
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
 const orgStacks = {};
@@ -288,6 +434,17 @@ if (!NO_TEAM) {
     fdb.prepare(`INSERT OR IGNORE INTO person_follows_by (person, kind, target, added_at)
       VALUES (?, 'person', ?, ?)`).run(ME, String(colleague.id), followAt);
   }
+  // Her colleagues' follows, for the suggestions' "Your colleagues follow it" and their faces.
+  for (const [id, tech] of COLLEAGUE_FOLLOWS) {
+    if (store.people.get(id)?.staff) {
+      fdb.prepare('INSERT OR IGNORE INTO person_follows (person, tech, added_at) VALUES (?, ?, ?)').run(id, tech, followAt);
+    }
+  }
+  // A customer and a topic of her own, for the "Needs a hand" list's reasons.
+  for (const [kind, target] of [['org', 'initech'], ['area', 'seo']]) {
+    fdb.prepare(`INSERT OR IGNORE INTO person_follows_by (person, kind, target, added_at)
+      VALUES (?, ?, ?, ?)`).run(ME, kind, target, followAt);
+  }
   const area = fdb.prepare('SELECT id FROM areas WHERE enabled = 1 ORDER BY id LIMIT 1').get();
   if (area && store.teams.some((t) => t.slug === 'edge')) {
     fdb.prepare(`INSERT OR IGNORE INTO team_follows_by (team, kind, target, added_by, added_at)
@@ -335,12 +492,6 @@ const followsNow = async (req) => ({
 });
 const reloadClients = new Set();
 
-/** An area's file as its fields (src/areas.js), for the preview's changes. */
-const parseArea = (text) => {
-  const [row] = compileAreas([{ path: 'areas/x.md', text }]);
-  return row ? { title: row.name, what: row.what, enabled: row.enabled } : {};
-};
-
 /** Dana as src/topicsapi.js sees her: the admin team's, a manager or a member (`--member`). */
 function topicsViewer() {
   // As /api/me on the admin pages: the admin team's, unless --manager or --member.
@@ -351,28 +502,92 @@ function topicsViewer() {
   return { ...store.me, teams };
 }
 
+/**
+ * POST /api/topics in the preview: `[body, status]`. One that proposes topics is asked as
+ * src/topicrebuild.js asks it, and its job is played a few seconds a step: the map (the made-up
+ * one again) takes its turn, then its reconcile's report lands. A map only, the preview cannot
+ * build: it has no CONTENT index.
+ */
+async function previewRebuild() {
+  const { env } = adminApi;
+  if (MEMBER) {
+    return [{ error: 'the admin team and team managers build the topic map' }, 403];
+  }
+  const id = await askRebuild(env, store.me.name);
+  if (!id) {
+    const state = await rebuildState(env);
+    return state.asked
+      ? [{ error: 'a rebuild that proposes topics is under way', rebuild: state }, 409]
+      : [{ error: 'the preview has no CONTENT index to build a map from', rebuild: state }, 503];
+  }
+  const db = env.DB.sqlite;
+  const { id: map } = db.prepare('SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  setTimeout(() => {
+    db.prepare('UPDATE topic_rebuilds SET map = ? WHERE id = ?').run(map, id);
+    db.prepare('DELETE FROM topic_reconciles WHERE map = ?').run(map);
+    // The made-up map again, as the one the job built.
+    db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
+      .run(new Date().toISOString(), map);
+  }, 4000);
+  // Reconciled: its report, without the split, which is a job of its own.
+  setTimeout(() => {
+    db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(map, new Date().toISOString(), JSON.stringify({
+        ...TOPIC_REBUILD_REPORT, split: undefined,
+      }));
+  }, 12000);
+  setTimeout(() => {
+    const at = new Date().toISOString();
+    db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(map, at, JSON.stringify(TOPIC_REBUILD_REPORT));
+    db.prepare('UPDATE topic_rebuilds SET done_at = ? WHERE id = ?').run(at, id);
+  }, 24000);
+  return [{ rebuild: await rebuildState(env) }, 202];
+}
+
 /** POST, PUT or DELETE /api/areas in the preview: `[body, status]`, as src/topicsapi.js. */
 async function previewArea(method, b) {
   if (MEMBER) {
     return [{ error: 'the admin team changes every team\'s areas, a team\'s managers their team\'s' }, 403];
   }
   const repo = `kb-team-${b.team}`;
-  const path = `areas/${String(b.id || '')}.md`;
+  const id = String(b.id || '');
+  const path = `areas/${id}.md`;
   if (!kb.has(repo)) {
     return [{ error: `no team ${b.team}` }, 400];
+  }
+  if (!isTopicId(id)) {
+    return [{ error: 'an area\'s id is lower case letters, digits and -; a topic\'s its area\'s and its own' }, 400];
   }
   const now = await kb.read(repo, path);
   let change;
   if (method === 'DELETE') {
+    // As src/topicsapi.js: its topics go first.
+    const under = await adminApi.env.DB.prepare('SELECT id FROM areas WHERE team = ? AND parent = ? ORDER BY id LIMIT 1')
+      .bind(b.team, id).first();
+    if (under) {
+      return [{ error: `${id} has topics under it in ${b.team}'s knowledge base (${under.id}): delete or move them first` }, 409];
+    }
     change = { path, delete: true, base: now.hash };
   } else if (method === 'POST') {
-    change = { path, content: areaFile({ title: b.title, what: b.what }), create: true };
-  } else {
-    const old = parseArea(now.text || '');
-    const area = {
-      title: b.title ?? old.title, what: b.what ?? old.what, enabled: b.enabled ?? old.enabled,
+    change = {
+      path,
+      content: areaFile({
+        title: b.title, what: b.what, status: b.status, type: typeOf(id),
+      }),
+      create: true,
     };
-    change = { path, base: now.hash, content: areaFile(area) };
+  } else {
+    // As src/topicsapi.js: the fields set, the rest of the file kept.
+    const fields = {
+      ...(b.title === undefined ? {} : { title: b.title }),
+      ...(b.what === undefined ? {} : { description: b.what }),
+      ...(b.enabled === undefined ? {} : { enabled: b.enabled ? null : 'false' }),
+      ...(b.status === undefined ? {} : { status: b.status === 'confirmed' ? null : b.status }),
+      // A topic that is not confirmed names no confirmer.
+      ...(b.status === undefined || b.status === 'confirmed' ? {} : { confirmed: null }),
+    };
+    change = { path, base: now.hash, content: withAreaFields(now.text || '', fields) };
   }
   const w = await kb.write(repo, [change], {
     message: `Area ${path}`,
@@ -509,7 +724,8 @@ const inTeam = (team) => store.teams.some((t) => t.slug === team && t.members.in
 function showsOf(e) {
   const label = store.labels.get(e.row.thread);
   return {
-    tech: label?.tech ? Object.keys(label.tech) : (e.ch.tech || []),
+    // labels.tech is JSON, as the fixtures keep it.
+    tech: label?.tech ? Object.keys(JSON.parse(label.tech)) : (e.ch.tech || []),
     areas: label?.topics || [],
   };
 }
@@ -546,6 +762,29 @@ const mayWork = (entry) => mayPost(entry) || followedByMe(entry);
 const maySee = (entry) => isInternal(adminApi.env, store.me) || mayWork(entry)
   || (store.sidebars.get(entry.row.logical_thread || entry.row.thread) || [])
     .some((m) => m.role === 'person' && m.by?.id === ME);
+/**
+ * As src/toolrequests.js `mayApprove`: whether Dana decides a tool request routed to `approvers`
+ * (another team's MCP server: its managers, and the admin team): with `--admin` all of them; with
+ * `--manager` Edge ops', which she manages.
+ */
+const approves = (approvers) => Boolean(approvers) && !MEMBER && !NO_TEAM
+  && (ADMIN || (MANAGER && approvers === 'edge'));
+/** As src/api.js `shownToolRequests`: whether Dana decides each, and who does a routed one. */
+const shownTools = (entry, list) => list.map((r) => {
+  const name = store.teams.find((t) => t.slug === r.approvers)?.name;
+  return {
+    ...r,
+    may_decide: r.approvers ? approves(r.approvers) : mayWork(entry),
+    deciders: r.approvers ? decidersText(r.approvers, name) : null,
+  };
+});
+/**
+ * As src/waiting.js `openAsked`: the questions thread agents asked Dana, and with `--manager` the
+ * tool requests routed to Edge ops, which she manages.
+ */
+const askedOfDana = (email) => (MANAGER
+  ? openAsked(adminApi.env, { email, teams: [{ slug: 'edge', role: 'manager' }] })
+  : openQuestions(adminApi.env, email));
 /** As src/agent/stub.js `notTheirs`: a 403 that names the team the thread is filed under. */
 const notTheirs = (res, entry, what) => json(res, {
   error: `the thread is filed under ${store.teams.find((t) => t.slug === entry.row.team)?.name || entry.row.team}, and only its team may ${what}`,
@@ -635,12 +874,18 @@ function reactionsOn(key, id) {
     let e = out.find((x) => x.emoji === r.emoji);
     if (!e) {
       e = {
-        emoji: r.emoji, count: 0, names: [], mine: false,
+        emoji: r.emoji, count: 0, names: [], who: [], mine: false,
       };
       out.push(e);
     }
+    // As src/api.js's `threadReactions`: each one's name, side and whether it is the viewer.
+    const p = store.people.get(r.person);
     e.count += 1;
-    e.names.push(store.people.get(r.person)?.name || '?');
+    if (p) {
+      e.names.push(p.name);
+      const me = r.person === ME ? { me: true } : {};
+      e.who.push({ name: p.name, staff: Boolean(p.staff), ...me });
+    }
     e.mine = e.mine || r.person === ME;
   }
   return out;
@@ -1063,6 +1308,93 @@ function relatedOf(keys) {
     }).filter(Boolean);
 }
 
+/**
+ * As src/hunches.js `hunchesOf`: the fixtures' hunches the threads `keys` are in, their threads
+ * the viewer may not see counted, the facts' values only where a thread they may see names one.
+ */
+function hunchesOf(keys) {
+  return (store.hunches || []).filter((h) => h.members.some((m) => keys.includes(m.entry)))
+    .map((h) => {
+      const seen = new Set();
+      const episodeOf = new Map((h.signals || []).map((e) => [e.grp, e]));
+      const threads = h.members.map((m) => {
+        const other = store.threads.get(m.entry);
+        const e = episodeOf.get(m.entry);
+        if (!other && e) {
+          return {
+            thread: m.entry,
+            signal: true,
+            hub: true,
+            score: m.score,
+            p: m.p,
+            shown: !m.dismissed && m.p >= 0.5,
+            dismissed: Boolean(m.dismissed),
+            team: null,
+            org_type: 'signal',
+            source: e.source_kind,
+            last_at: e.start,
+            can_see: true,
+            title: e.title,
+            source_name: e.source_name,
+            scope: e.scope,
+            url: e.url || null,
+          };
+        }
+        if (!other) {
+          return null;
+        }
+        const r = other.row;
+        const may = Boolean(maySee(other));
+        if (may) {
+          seen.add(m.entry);
+        }
+        return {
+          thread: m.entry,
+          ...(e ? { alert: true, count: e.count, usual: e.usual } : {}),
+          hub: m.hub,
+          score: m.score,
+          p: m.p,
+          shown: !m.dismissed && m.p >= 0.5,
+          dismissed: Boolean(m.dismissed),
+          team: r.team,
+          org_type: ORG_TYPES[r.org] || 'customer',
+          source: r.source,
+          last_at: r.last_at,
+          can_see: may,
+          ...(may ? {
+            title: store.labels.get(r.thread)?.title || r.title,
+            org: r.org,
+            org_name: ORG_NAMES[r.org] || null,
+            org_icon: null,
+            channel_name: r.channel_name,
+          } : {}),
+        };
+      }).filter(Boolean);
+      const central = threads.find((t) => t.can_see && t.thread === h.central);
+      return {
+        id: h.id,
+        via: h.via,
+        alerts: Boolean(h.alerts),
+        status: h.status,
+        shown: h.status === 'confirmed' || (h.status === 'open' && h.p >= 0.5),
+        p: h.p,
+        first_at: h.first_at,
+        last_at: h.last_at,
+        orgs: h.orgs,
+        title: central ? central.title : null,
+        threads,
+        count: threads.filter((t) => t.shown).length,
+        unseen: threads.filter((t) => t.shown && !t.can_see).length,
+        facts: h.facts.map((f) => (f.entries.some((e) => seen.has(e))
+          ? { field: f.field, value: f.value, w: f.w } : { field: f.field, w: f.w })),
+        // An alert hunch's signals are its threads; another's, what started about then.
+        signals: h.alerts ? [] : h.signals,
+        signals_at: h.signals_at,
+        version: h.updated_at,
+      };
+    });
+}
+
 /** A team's inbox, or with `personal` (no team) the personal view, as src/api.js's `inbox`. */
 function inbox(team, before = null, personal = false, only = null, limit = null, fade = true) {
   // `limit`, as the Worker takes it: 1 to 300, the page size without one.
@@ -1178,6 +1510,98 @@ function inbox(team, before = null, personal = false, only = null, limit = null,
     ...(personal && !only && !page.next ? { elsewhere: elsewhereCounts() } : {}),
     ...(personal && !only && !before ? { standing: standing() } : {}),
   };
+}
+
+// Entries Dana dismissed from "Needs a hand" (POST /api/hand/dismiss; src/hand.js): entry key to
+// when. Kept in memory: a restart brings them back.
+const handDismissed = new Map();
+
+/** The keys of the entry `g` (a group's key, or a thread's): its members', and its own. */
+const handMembers = (g) => [...new Set([g, ...[...store.threads.values()]
+  .filter((e) => e.row.logical_thread === g).map((e) => e.key)])];
+
+/** Which of Dana's follows entry `g`'s members match, as src/hand.js `matches` finds them. */
+function handMatches(g) {
+  const by = followsBy();
+  const mine = follows();
+  const out = new Map();
+  const add = (kind, target) => out.set(`${kind}:${target}`, { kind, target: String(target) });
+  for (const key of handMembers(g)) {
+    const e = store.threads.get(key);
+    const { tech, areas } = showsOf(e);
+    tech.filter((t) => mine.includes(t)).forEach((t) => add('tech', t));
+    if (by.org.includes(e.row.org)) {
+      add('org', e.row.org);
+    }
+    areas.filter((a) => by.area.includes(a)).forEach((a) => add('area', a));
+    for (const id of by.person) {
+      if (e.messages.some((m) => store.people.get(id)?.name === m.author.name)) {
+        add('person', id);
+      }
+    }
+    if (by.thread.includes(e.row.thread)) {
+      add('thread', e.row.thread);
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * GET /api/inbox?view=hand as src/hand.js answers it: Dana's personal view's entries that wait on
+ * us in what she follows, with `hand` (what matched, and how often Adobe answered). The overdue
+ * threshold is the page's.
+ */
+async function handNow(req, as) {
+  const since = Date.now() - HAND_DAYS * 24 * 60 * 60 * 1000;
+  const groupOf = (r) => r.logical_thread || r.thread;
+  const keys = new Set();
+  for (const e of store.threads.values()) {
+    const { row } = e;
+    const active = Date.parse(row.last_at || row.any_at);
+    if (!['alert', 'ignore'].includes(row.kind) && !row.imported && e.ch.source !== 'discord'
+      && followedByMe(e) && active >= since
+      && !handMembers(groupOf(row)).some((k) => handDismissed.has(k))) {
+      keys.add(groupOf(row));
+    }
+  }
+  const view = inbox(null, null, true, keys, 300);
+  const names = (await followsNow(req)).names || {};
+  const threads = [];
+  for (const t of view.threads) {
+    const group = handMembers(t.thread).map((k) => store.threads.get(k)).filter(Boolean);
+    const signals = group.flatMap((e) => e.messages
+      .flatMap((m) => reactions.get(`${e.key}|${m.id}`) || []))
+      .map((r) => ({
+        signal: signalOf(r.emoji),
+        person: r.person,
+        staff: Boolean(store.people.get(r.person)?.staff),
+        at: r.at,
+      }))
+      .filter((x) => x.signal);
+    const entry = { ...t, signals };
+    const staff = group.reduce((n, e) => n + e.messages.filter((m) => m.author.kind === 'person'
+      && m.author.staff && !m.deletedAt).length, 0);
+    const sig = signalsOf(entry, as ? as.id : ME);
+    const first = store.threads.get(t.thread);
+    if (t.waiting_on === 'us' && !t.imported && !isResolved(t.resolution?.verdict, t.label)
+      && !sig.others && (staff < IN_HAND || sig.help)
+      && (first.ch.source === 'portal' ? mayPost(first) : mayWork(first))) {
+      threads.push({
+        ...t,
+        signals,
+        hand: {
+          reasons: handMatches(t.thread)
+            .map((r) => ({ ...r, name: names[`${r.kind}:${r.target}`] || r.target })),
+          staff,
+          send: first.ch.source === 'portal' ? 'portal' : 'person',
+          // The made-up Dana has both accounts connected, except the other Slack org's.
+          ...(first.ch.source === 'slack' && first.ch.tenant === OTHER_SLACK_TENANT
+            ? { connect: true } : {}),
+        },
+      });
+    }
+  }
+  return { ...view, threads: threads.slice(0, HAND_MAX) };
 }
 
 /**
@@ -1650,6 +2074,7 @@ function thread(asked) {
     links,
     linked: linkedOf(group.map(({ row: m }) => m.thread)) || { about: [], with: [] },
     related: relatedOf(group.map(({ row: m }) => m.thread)),
+    hunches: hunchesOf(group.map(({ row: m }) => m.thread)),
     watermarks,
     label: store.labels.get(key) || null,
     model: store.labels.get(key) || null,
@@ -1671,7 +2096,7 @@ function thread(asked) {
     draft: drafts.get(key) || null,
     // As src/api.js: the commands the agent asked a person to run (src/bashrequests.js).
     bash_requests: store.bashRequests.get(key) || [],
-    tool_requests: store.toolRequests.get(key) || [],
+    tool_requests: shownTools(entry, store.toolRequests.get(key) || []),
     // As src/api.js: the agent's latest finished turn, kept when it ended; one of the
     // sidebar's is not.
     agent_turn: (() => {
@@ -1680,19 +2105,32 @@ function thread(asked) {
     })(),
     // As src/api.js: whether the thread has an agent, and what the sidebar said to it.
     agent: agentTurn(entry) !== undefined,
-    ...(ch?.leasePreview && mayWork(entry) ? { lease_thread: key } : {}),
+    // As src/api.js: what the agent asked to read in a person's browser, with its grant's
+    // history, and whether Dana may end its running lease here (her own, or as the admin team).
+    browser_requests: (store.browserRequests.get(key) || []).map((r) => ({
+      ...r,
+      may_end: r.status === 'reading' && (r.operator?.id === ME
+        || (!MANAGER && !MEMBER && !NO_TEAM && (ADMIN || Boolean(store.me.admin)))),
+    })),
+    may_connect: mayWork(entry),
     // As src/api.js: whether Dana may work it, or only see it and talk to its agent.
     can_work: mayWork(entry),
     // As src/api.js: whether she replies in it as herself (not in the portal by a follow alone).
     can_post: mayWork(entry) && (entry.row.source !== 'portal' || mayPost(entry)),
+    // As src/join.js: Dana is known not to be in the thread's Teams team.
+    ...(ch?.notInTeam && mayWork(entry) && !joinedTeam(ch) ? { team_join: 'out' } : {}),
     sidebar: store.sidebars.get(key) || [],
   };
 }
 
 /**
- * GET /api/follows/suggest from the fake data, as src/followsuggest.js makes it from D1: what
- * Dana's channels were about, what every team's were about in the last TREND_DAYS (and the
- * TREND_DAYS before), and the customers whose name has the query.
+ * GET /api/follows/suggest from the fake data, as src/followsuggest.js makes it from D1 and
+ * Vectorize: Dana's signals (src/followsignals.js; where she replied, her channels, what her
+ * colleagues follow, her teams' follows, and "like her work" made up from the products and topics
+ * of the threads of other channels that share one with hers, as the preview has no vectors), what
+ * every team's were about in the last TREND_DAYS (and the TREND_DAYS before), ranked by the
+ * follow model's prior; with each, the customers at work in it lately and the colleagues who
+ * follow it (with their faces).
  */
 async function suggestNow(q) {
   const query = cleanQuery(q);
@@ -1701,15 +2139,24 @@ async function suggestNow(q) {
   const split = new Date(now - TREND_DAYS * day).toISOString();
   const from = new Date(now - 2 * TREND_DAYS * day).toISOString();
   const trend = { tech: new Map(), area: new Map() };
-  const own = { tech: new Map(), area: new Map(), org: new Map() };
+  const signals = { tech: new Map(), area: new Map(), org: new Map() };
+  const bump = (kind, id, field, by = 1) => {
+    const was = signals[kind].get(id) || {
+      replied: 0, channels: 0, meaning: 0, peers: 0, team: 0,
+    };
+    signals[kind].set(id, { ...was, [field]: was[field] + by });
+  };
   const add = (map, id, field) => {
     const was = map.get(id) || { recent: 0, before: 0 };
     map.set(id, { ...was, [field]: was[field] + 1 });
   };
   const mine = myChannels();
+  const { name: me } = store.people.get(ME);
   // Conversations, one an entry (a re-threaded group as its first thread).
   const entries = [...store.threads.values()]
     .filter((e) => !['alert', 'ignore'].includes(e.row.kind) && !e.row.logical_thread);
+  const customers = new Map();
+  const theirs = new Set();
   for (const e of entries) {
     const at = e.row.last_at || e.row.any_at || '';
     const { tech, areas } = showsOf(e);
@@ -1718,10 +2165,49 @@ async function suggestNow(q) {
       tech.forEach((t) => add(trend.tech, t, field));
       areas.forEach((a) => add(trend.area, a, field));
     }
-    if (mine.has(`${e.ch.source}:${e.ch.channelId}`)) {
-      tech.forEach((t) => own.tech.set(t, (own.tech.get(t) || 0) + 1));
-      areas.forEach((a) => own.area.set(a, (own.area.get(a) || 0) + 1));
-      own.org.set(e.row.org, (own.org.get(e.row.org) || 0) + 1);
+    if (at >= split && e.row.org && !ORG_TYPES[e.row.org]) {
+      for (const k of [...tech.map((t) => `tech:${t}`), ...areas.map((a) => `area:${a}`)]) {
+        const by = customers.get(k) || new Map();
+        by.set(e.row.org, (by.get(e.row.org) || 0) + 1);
+        customers.set(k, by);
+      }
+    }
+    const here = mine.has(`${e.ch.source}:${e.ch.channelId}`);
+    if (here && e.messages.some((m) => m.author.name === me)) {
+      tech.forEach((t) => bump('tech', t, 'replied'));
+      areas.forEach((a) => bump('area', a, 'replied'));
+      bump('org', e.row.org, 'replied');
+      tech.forEach((t) => theirs.add(t));
+    }
+    if (here) {
+      tech.forEach((t) => bump('tech', t, 'channels'));
+      areas.forEach((a) => bump('area', a, 'channels'));
+      bump('org', e.row.org, 'channels');
+    }
+  }
+  // Like her work: what the other channels' threads that share a product with hers are about.
+  const near = entries.filter((e) => !mine.has(`${e.ch.source}:${e.ch.channelId}`)
+    && showsOf(e).tech.some((t) => theirs.has(t)));
+  for (const e of near) {
+    const { tech, areas } = showsOf(e);
+    tech.filter((t) => !theirs.has(t)).forEach((t) => bump('tech', t, 'meaning', 1 / near.length));
+    areas.forEach((a) => bump('area', a, 'meaning', 1 / near.length));
+  }
+  // The preview has no vectors: what it says is like her work, in channels she is not in.
+  for (const [kind, id, share] of LIKE_HER_WORK) {
+    bump(kind, id, 'meaning', share);
+  }
+  // Her colleagues' follows (those of the people she posts with), and the people who follow each.
+  const followers = new Map();
+  for (const r of fdb.prepare(`SELECT person, 'tech' AS kind, tech AS target, added_at FROM person_follows
+    UNION ALL SELECT person, kind, target, added_at FROM person_follows_by WHERE kind IN ('area', 'org')
+    ORDER BY added_at DESC`).all()) {
+    const p = r.person !== ME && store.people.get(r.person);
+    if (p) {
+      const k = `${r.kind}:${r.target}`;
+      const face = { id: p.id, name: p.name, avatar: faceOf(p) };
+      followers.set(k, [...(followers.get(k) || []), face]);
+      bump(r.kind, r.target, 'peers', 0.25);
     }
   }
   const teamFollows = await followsOfTeams(adminApi.env, store.teams.map((t) => t.slug));
@@ -1730,6 +2216,9 @@ async function suggestNow(q) {
     const name = store.teams.find((x) => x.slug === slug)?.name || slug;
     for (const t of list) {
       teams.set(t, [...(teams.get(t) || []), name]);
+      if (store.me.teams.some((x) => (x.slug || x) === slug)) {
+        bump('tech', t, 'team');
+      }
     }
   }
   const areaTeams = new Map();
@@ -1738,22 +2227,42 @@ async function suggestNow(q) {
     areaTeams.set(r.target, [...(areaTeams.get(r.target) || []), r.name]);
   }
   const { results: areaRows } = await adminApi.env.DB
-    .prepare('SELECT DISTINCT id, name FROM areas WHERE enabled = 1').all();
+    .prepare(`SELECT id, name FROM (${TOPIC_ROWS}) WHERE enabled = 1 AND status = 'confirmed'`).all();
   const slugs = [...new Set([...store.threads.values()].map((e) => e.row.org).filter(Boolean))];
   const low = query.toLowerCase();
-  return suggestionsOf({
+  const names = new Map(slugs.map((o) => [o, { name: ORG_NAMES[o] || o, icon: `${o}.example` }]));
+  const out = suggestionsOf({
     query,
     techs: await followable(adminApi.env),
     areaList: areaRows || [],
     teams,
     areaTeams,
     trend,
-    own,
+    signals,
     followed: follows(),
     followedBy: followsBy(),
-    orgs: query ? slugs.filter((o) => o.includes(low)) : [...own.org.keys()],
-    names: new Map(),
+    orgs: (query ? slugs.filter((o) => o.includes(low))
+      : [...signals.org].filter(([, c]) => c.replied || c.channels).map(([o]) => o))
+      .filter((o) => !ORG_TYPES[o] && !o.startsWith('_')),
+    names,
   });
+  for (const kind of ['tech', 'area', 'org']) {
+    out[kind] = out[kind].map((x) => {
+      const by = customers.get(`${kind}:${x.id}`) || new Map();
+      const f = followers.get(`${kind}:${x.id}`) || [];
+      return {
+        ...x,
+        ...(kind === 'org' ? {} : {
+          customers: [...by].sort((a, b) => b[1] - a[1]).slice(0, 3)
+            .map(([o]) => ({ id: o, name: ORG_NAMES[o] || o, icon: `${o}.example` })),
+          customerCount: by.size,
+        }),
+        followers: f.slice(0, 4),
+        followerCount: f.length,
+      };
+    });
+  }
+  return out;
 }
 
 async function readJson(req) {
@@ -2137,6 +2646,18 @@ async function api(req, res, url) {
       .end(Buffer.from(await r.arrayBuffer()));
     return true;
   }
+  const techIcon = /^\/api\/tech-icon\/([a-z0-9-]+)\/([0-9a-f]{40})$/.exec(url.pathname);
+  if (techIcon) {
+    // A product's icon from its team's fake knowledge base, as the Worker serves it
+    // (src/techiconfile.js): the same answer, from the same code, with the catalog's D1.
+    const bytes = await kb.bytes(`kb-team-${techIcon[1]}`, techIcon[2]);
+    const readBlob = async () => (bytes ? new Blob([bytes]) : null);
+    const fake = { DB: adminApi.env.DB, ARTIFACTS: { get: async () => ({ readBlob }) } };
+    const r = await techIconResponse(fake, techIcon[1], techIcon[2], { cache: null });
+    res.writeHead(r.status, Object.fromEntries(r.headers))
+      .end(Buffer.from(await r.arrayBuffer()));
+    return true;
+  }
   if (url.pathname === '/api/favicon') {
     // The fake customers' favicons (dev-ui-admin.mjs), and the platforms' from Google through
     // the Worker's proxy (src/favicons.js).
@@ -2171,7 +2692,7 @@ async function api(req, res, url) {
     }
     return json(res, {
       threads: waitingThreads(),
-      questions: await openQuestions(adminApi.env, store.me.email),
+      questions: await askedOfDana(store.me.email),
     });
   }
   if (url.pathname === '/api/me' && as) {
@@ -2203,8 +2724,9 @@ async function api(req, res, url) {
     const {
       id, name, email, teams, staff,
     } = store.me;
-    // The questions thread agents asked Dana (src/questions.js), on Inbox.
-    const questions = await openQuestions(adminApi.env, email);
+    // The questions thread agents asked Dana (src/questions.js), and with `--manager` the tool
+    // requests routed to Edge ops (src/toolrequests.js), on Inbox.
+    const questions = await askedOfDana(email);
     // Dana is not in the admin team (unless --admin), except on the admin pages (and COGS), so
     // they can be tried; with --no-team, never, as staff on no team see them (Inbox and Topics).
     const admin = !MANAGER && !MEMBER && !NO_TEAM
@@ -2262,7 +2784,9 @@ async function api(req, res, url) {
     if (url.pathname === '/api/topics/trends/preview') {
       return json(res, linkPreviewFixture(url.searchParams.get('url')));
     }
-    trends ||= trendsFixture(Date.now(), weeksTo(new Date()), await latestTopicMap(adminApi.env));
+    trends ||= trendsFixture(Date.now(), weeksTo(new Date()), {
+      ...await latestTopicMap(adminApi.env), paths: trendPaths(TOPIC_ANSWERS),
+    });
     if (req.method === 'POST') {
       return json(res, { error: 'the preview has no CONTENT index to find topics in' }, 503);
     }
@@ -2272,7 +2796,8 @@ async function api(req, res, url) {
     if (url.pathname === '/api/topics/trends/threads') {
       return json(res, { threads: trends.threads((url.searchParams.get('ids') || '').split(',')) });
     }
-    return json(res, trends.data);
+    // The tree's names and marks (src/topicsapi.js), over the admin pages' D1, as it is now.
+    return json(res, await withTree(adminApi.env, trends.data));
   }
   // A team's overview (src/teamprofile.js), over the admin pages' D1: its half year of made-up
   // posts (dev-ui-team.mjs), as whoever the preview signs in as sees it.
@@ -2313,10 +2838,12 @@ async function api(req, res, url) {
   // knowledge bases have, and Dana's follows; areas are written to the fake knowledge bases.
   if (url.pathname === '/api/topics') {
     if (req.method === 'POST') {
-      return json(res, { error: 'the preview has no CONTENT index to build a map from' }, 503);
+      return json(res, ...await previewRebuild());
     }
     const r = await topicsPage(adminApi.env, topicsViewer(), await followsNow(req));
     const body = await r.json();
+    // As where maps are built: the Rebuild is offered.
+    body.available = true;
     // The made-up map's people are on no team in the preview's D1: on the map's.
     for (const [p, who] of Object.entries(body.latest?.map?.peopleOf || {})) {
       if (who.team && !body.members[p]) {
@@ -2325,8 +2852,35 @@ async function api(req, res, url) {
     }
     return json(res, body, r.status);
   }
+  if (url.pathname === '/api/topics/rebuild') {
+    return json(res, { rebuild: await rebuildState(adminApi.env) });
+  }
   if (url.pathname === '/api/areas') {
     return json(res, ...await previewArea(req.method, await readJson(req)));
+  }
+  // New and proposed (src/topicpage.js), as Dana may see it, and its Move under and Merge into,
+  // written to the fake knowledge bases and compiled, as src/topicsapi.js does in the real ones.
+  if (url.pathname === '/api/topics/proposed') {
+    const r = await proposedPage(adminApi.env, topicsViewer());
+    return json(res, await r.json(), r.status);
+  }
+  if (url.pathname === '/api/areas/move' || url.pathname === '/api/areas/merge') {
+    if (MEMBER) {
+      return json(res, { error: 'the admin team changes every team\'s topics, a team\'s managers their team\'s' }, 403);
+    }
+    const io = {
+      read: (_, repo, file) => kb.read(repo, file),
+      write: async (_, repo, changes, options) => {
+        const w = await kb.write(repo, changes, options);
+        if (w.commit) {
+          await compileKb(repo);
+        }
+        return w;
+      },
+    };
+    const fn = url.pathname === '/api/areas/move' ? moveArea : mergeArea;
+    const r = await fn(adminApi.env, topicsViewer(), await readJson(req), io);
+    return json(res, await r.json(), r.status);
   }
   if (url.pathname === '/api/follows/suggest') {
     return json(res, await suggestNow(url.searchParams.get('q')));
@@ -2357,9 +2911,26 @@ async function api(req, res, url) {
         }
         return json(res, { ...await followsNow(req), changed: true });
       }
-      const r = await changeFollow(adminApi.env, followMe(req), body, { followOrg });
+      // A draft topic followed is confirmed in the fake knowledge bases, as src/topicconfirm.js
+      // does in the real ones, and compiled.
+      const named = (who) => ({ ...who, name: who.name || store.me.name });
+      const confirm = (env, path, who) => confirmTopic(env, path, named(who), {
+        read: (_, repo, file) => kb.read(repo, file),
+        write: async (_, repo, changes, options) => {
+          const w = await kb.write(repo, changes, options);
+          if (w.commit) {
+            await compileKb(repo);
+          }
+          return w;
+        },
+      });
+      const r = await changeFollow(adminApi.env, followMe(req), body, { followOrg, confirm });
       return r.error ? json(res, { error: r.error }, r.status || 400)
-        : json(res, { ...await followsNow(req), changed: r.changed });
+        : json(res, {
+          ...await followsNow(req),
+          changed: r.changed,
+          ...(r.confirmed ? { confirmed: r.confirmed } : {}),
+        });
     }
     return json(res, { ...await followsNow(req), tech: await followable(adminApi.env) });
   }
@@ -2385,6 +2956,32 @@ async function api(req, res, url) {
   if (url.pathname === '/api/people') {
     // The fake user is not in the admin team, so "View as" answers as it does for her.
     return json(res, { error: 'viewing as someone is for the admin team' }, 403);
+  }
+  if (url.pathname === '/api/inbox' && url.searchParams.get('view') === 'hand') {
+    const view = await handNow(req, as);
+    return json(res, as ? { ...view, me: { id: as.id, name: as.name, readonly: true } } : view);
+  }
+  if (url.pathname === '/api/hand/dismiss') {
+    // As src/hand.js: the entry's key, where she may work it; read-only while viewing as someone.
+    if (as) {
+      return json(res, { error: 'read-only while viewing as someone else' }, 403);
+    }
+    const body = await readJson(req);
+    const entry = store.threads.get(String(body.thread || ''));
+    if (req.method === 'POST') {
+      if (!entry || !mayWork(entry)) {
+        return json(res, { error: 'no such thread' }, 404);
+      }
+      const key = entry.row.logical_thread || entry.key;
+      handDismissed.set(key, handDismissed.get(key) || new Date().toISOString());
+      return json(res, { ok: true, thread: key });
+    }
+    if (req.method === 'DELETE') {
+      const key = entry ? entry.row.logical_thread || entry.key : String(body.thread || '');
+      handMembers(key).forEach((k) => handDismissed.delete(k));
+      return json(res, { ok: true, thread: key });
+    }
+    return json(res, { error: 'POST or DELETE' }, 405);
   }
   if (url.pathname === '/api/inbox' && url.searchParams.get('view') === 'personal') {
     // `g`: those entries only, as src/api.js has them.
@@ -2560,29 +3157,124 @@ async function api(req, res, url) {
     return res.end(Buffer.from(f.bytes));
   }
   if (url.pathname === '/api/agent/lease' && req.method === 'POST') {
-    // Fixture only: the example command has no live endpoint; never store the submitted pin.
-    const { thread: key, action } = await readJson(req);
+    // As src/agent/stub.js staffLease, for Dana's enrollment, which plays itself: once linked,
+    // her terminal is trusted (4 s), the agent starts a lease (8 s) and she approves it (12 s).
+    // The example command has no live endpoint; the submitted pin is never stored.
+    const { thread: key, action, request: asked } = await readJson(req);
     const entry = store.threads.get(key);
-    if (!entry?.ch?.leasePreview || !mayWork(entry)) {
+    const list = store.browserRequests.get(key) || [];
+    const r = list.find((x) => x.id === asked);
+    if (!entry || !mayWork(entry) || !list.length) {
       return json(res, { error: 'Not found.' }, 404);
     }
-    if (action === 'end') {
+    const at = () => new Date().toISOString();
+    const lease = entry.previewLease;
+    if (['enroll', 'deny'].includes(action) && (!r || r.status !== 'pending' || r.approved_at)) {
+      return json(res, { error: 'This browser request is no longer open.' }, 409);
+    }
+    if (action === 'deny') {
+      Object.assign(r, {
+        status: 'denied', outcome: 'inbox', by: { id: ME, name: 'Dana Ops' }, ended_at: at(),
+      });
       delete entry.previewLease;
+      return json(res, { request: r });
+    }
+    if (action === 'revoke') {
+      // As src/agent/stub.js revokeBrowser: End now on a running lease, Dana's own (or any, as
+      // the admin team), with who ended it and its audit row.
+      const admin = !MANAGER && !MEMBER && !NO_TEAM && (ADMIN || Boolean(store.me.admin));
+      if (!r || (r.operator?.id !== ME && !admin)) {
+        return json(res, { error: 'Not found.' }, 404);
+      }
+      if (r.status !== 'reading') {
+        return json(res, { error: 'This browser session is not running any more.', request: r }, 409);
+      }
+      const held = r.history?.at(-1);
+      Object.assign(r, {
+        status: 'done', outcome: 'E_REVOKED', ended_at: at(), expires_at: at(), ended_by: { id: ME, name: 'Dana Ops' },
+      });
+      r.history = [...(r.history || []), {
+        ...(held || {}), id: (r.history?.length || 0) + 1, change: 'ended', expires_at: at(), reason: 'E_REVOKED', ended_by: { id: ME, name: 'Dana Ops' }, at: at(),
+      }];
+      if (lease?.request === r.id) {
+        delete entry.previewLease;
+      }
+      return json(res, { request: r });
+    }
+    if (action === 'end') {
+      const open = list.find((x) => x.status === 'reading');
+      if (open) {
+        Object.assign(open, {
+          status: 'done', outcome: 'E_REVOKED', ended_at: at(), expires_at: at(),
+        });
+      }
+      delete entry.previewLease;
+      return json(res, { phase: 'ended' });
     }
     if (action === 'enroll') {
+      if (lease) {
+        return json(res, { error: 'A terminal is already enrolled.' }, 409);
+      }
       const session = crypto.randomUUID();
       const id = 'a'.repeat(64);
-      entry.previewLease ||= {
-        phase: 'enrolled',
-        session,
-        fingerprint: 'a'.repeat(43),
-        command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+      entry.previewLease = {
+        request: r.id,
+        view: {
+          phase: 'enrolled',
+          session,
+          pinned: false,
+          fingerprint: 'a'.repeat(43),
+          command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+        },
       };
+      r.operator = { id: ME, name: 'Dana Ops' };
+      return json(res, entry.previewLease.view);
     }
-    if (action === 'link' && entry.previewLease) {
-      Object.assign(entry.previewLease, { phase: 'connecting', pinned: true });
+    if (!lease && action === 'status') {
+      return json(res, { phase: 'none' });
     }
-    return json(res, entry.previewLease || { phase: 'none' });
+    if (!lease) {
+      return json(res, { error: 'No such browser session.' }, 404);
+    }
+    // Held at a step (POST /__dev/terminal) until Link plays the rest.
+    if (lease.hold && action !== 'link') {
+      return json(res, lease.view);
+    }
+    delete lease.hold;
+    if (action === 'link') {
+      Object.assign(lease.view, { phase: 'connecting', pinned: true });
+      lease.linked = Date.now();
+    }
+    const own = list.find((x) => x.id === lease.request);
+    const since = lease.linked ? Date.now() - lease.linked : 0;
+    if (own && lease.linked && own.status === 'pending') {
+      if (since > 4000 && !own.connected_at) {
+        own.connected_at = at();
+      }
+      const phase = (since > 12000 && 'active') || (since > 8000 && 'pending') || (since > 4000 && 'waiting') || 'connecting';
+      // The agent's lease: one page of the request's first site, with the scopes it asked for;
+      // Dana's terminal grants it all.
+      const scope = { kind: 'exact', url: `${own.allow}/orders/4711` };
+      const can = own.can || ['read'];
+      if (phase === 'active' && !own.approved_at) {
+        Object.assign(own, {
+          status: 'reading', approved_at: at(), expires_at: new Date(Date.now() + 5 * 60000).toISOString(), granted: { sites: [scope], can },
+        });
+      }
+      Object.assign(
+        lease.view,
+        { phase },
+        phase === 'pending' || phase === 'active' ? {
+          scope, scopes: [scope], can, ttlSeconds: 300,
+        } : {},
+        phase === 'active' ? { expires: Date.parse(own.expires_at) } : {},
+      );
+    } else if (own && own.status === 'reading') {
+      Object.assign(lease.view, { phase: 'active', expires: Date.parse(own.expires_at) });
+    } else if (lease.linked) {
+      Object.assign(lease.view, { phase: 'waiting' });
+    }
+    return json(res, lease.view);
   }
   if (url.pathname === '/api/agent' && req.method === 'GET') {
     const entry = store.threads.get(url.searchParams.get('thread'));
@@ -2808,6 +3500,11 @@ async function api(req, res, url) {
       && (store.toolRequests.get(key) || []).find((r) => r.id === id);
     if (!request) {
       return json(res, { error: 'not found' }, 404);
+    }
+    // Another team's MCP server: only its managers or the admin team grant it.
+    if (tool[1] === 'grant' && request.approvers && !approves(request.approvers)) {
+      const name = store.teams.find((t) => t.slug === request.approvers)?.name;
+      return json(res, { error: `only ${decidersText(request.approvers, name)} may grant it: it is theirs`, request }, 403);
     }
     const me = store.people.get(ME);
     const at = new Date().toISOString();
@@ -3115,6 +3812,23 @@ async function api(req, res, url) {
       ...(agentDraft ? postingOfferFor(entry) : {}),
     });
   }
+  // As src/join.js: asking admin-bot to add Dana to a Teams team she is not in. Here the admins
+  // approve it a minute later (`JOIN_APPROVED_MS`), and GET /api/join says she is in then.
+  if (url.pathname === '/api/join') {
+    const key = req.method === 'POST' ? (await readJson(req)).thread : url.searchParams.get('thread');
+    const entry = store.threads.get(key);
+    const ch = entry && entry.ch;
+    if (!entry || !mayWork(entry)) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    if (req.method === 'POST') {
+      if (ch.notInTeam) {
+        joinAsked.set(ch.channelId, Date.now());
+      }
+      return json(res, ch.notInTeam ? { ok: true, requested: true } : { ok: true, member: true });
+    }
+    return json(res, { member: ch.notInTeam ? (joinedTeam(ch) && 'in') || 'out' : null });
+  }
   // Writing a reply in a customer portal's thread: the portal is told, which is not here.
   if (url.pathname === '/api/typing' && req.method === 'POST') {
     res.writeHead(204).end();
@@ -3207,6 +3921,85 @@ async function api(req, res, url) {
     found.dismissed = !body.undo;
     broadcast(entry.row.team, { type: 'thread', thread: body.thread });
     return json(res, { ok: true, thread: body.thread, dismissed: !body.undo });
+  }
+  // As src/api.js's /api/signals/…: the fixtures' signal sources of a team or a customer.
+  if (url.pathname.startsWith('/api/signals/')) {
+    const sources = store.signalSources || [];
+    const body = req.method === 'POST' ? await readJson(req) : {};
+    const scope = req.method === 'POST' ? (sources.find((x) => x.id === body.id)?.scope || body.scope) : url.searchParams.get('scope');
+    const listed = () => sources.filter((x) => x.scope === scope);
+    if (url.pathname === '/api/signals/channels') {
+      const [kind, slug] = String(scope || '').split(':');
+      const channels = [...new Map([...store.threads.values()].map((t) => t.row)
+        .filter((r) => (kind === 'team' ? r.team : r.org) === slug)
+        .map((r) => [`${r.source}:${r.tenant}:${r.channel_id}`, { channel: `${r.source}:${r.tenant}:${r.channel_id}`, name: r.channel_name || r.channel_id, platform: r.source }])).values()];
+      return json(res, { channels });
+    }
+    if (url.pathname === '/api/signals/sources' && req.method === 'GET') {
+      return json(res, { sources: listed(), may: true, kinds: store.signalKinds });
+    }
+    if (url.pathname === '/api/signals/sources' && req.method === 'POST') {
+      if (body.kind !== 'channel' && !/^https:\/\/[^/]+\.[^/]+/.test(String(body.url || ''))) {
+        return json(res, { error: 'Give the feed\'s https address (a public host name).' }, 400);
+      }
+      sources.push({
+        id: `sig_fx_${sources.length + 1}`, scope: body.scope, kind: body.kind, name: body.name || body.url || body.channel, url: body.url || null, channel: body.channel || null, include: body.include || 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: null, failed_at: null, error: null, items: 0, last_at: null,
+      });
+      return json(res, { ok: true, sources: listed() });
+    }
+    const x = sources.find((y) => y.id === body.id);
+    if (!x) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    if (url.pathname === '/api/signals/sources/remove') {
+      sources.splice(sources.indexOf(x), 1);
+    } else {
+      x.enabled = Boolean(body.enabled);
+    }
+    return json(res, { ok: true, sources: listed() });
+  }
+  // As src/api.js's /api/hunch…: the fixtures' hunches decided, a thread taken out, drafts.
+  if (url.pathname.startsWith('/api/hunch') && req.method === 'POST') {
+    const body = await readJson(req);
+    const h = (store.hunches || []).find((x) => x.id === body.id);
+    if (!h) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    const touched = () => {
+      h.updated_at = new Date().toISOString();
+      for (const m of h.members) {
+        const entry = store.threads.get(m.entry);
+        if (entry) {
+          broadcast(entry.row.team, { type: 'thread', thread: m.entry });
+        }
+      }
+    };
+    const mine = h.members.filter((m) => !m.dismissed && m.p >= 0.5)
+      .map((m) => m.entry).filter((k) => inTeam(store.threads.get(k)?.row.team));
+    if (url.pathname === '/api/hunch') {
+      if (body.version !== h.updated_at) {
+        return json(res, { error: 'changed meanwhile: read it again' }, 409);
+      }
+      h.status = body.status;
+      touched();
+      return json(res, { ok: true, id: h.id, status: h.status });
+    }
+    if (url.pathname === '/api/hunch/thread') {
+      const m = h.members.find((x) => x.entry === body.thread);
+      if (!m) {
+        return json(res, { error: 'not in this hunch' }, 404);
+      }
+      m.dismissed = !body.undo;
+      touched();
+      return json(res, { ok: true });
+    }
+    if (url.pathname === '/api/hunch/drafts') {
+      console.log(`hunch drafts for ${mine.length} threads: ${String(body.text || '').slice(0, 60)}`);
+      return json(res, { ok: true, drafted: mine, kept: [] });
+    }
+    if (url.pathname === '/api/hunch/workable') {
+      return json(res, { ok: true, threads: mine });
+    }
   }
   if (url.pathname === '/api/resolve' && req.method === 'POST') {
     const { thread: key, undo } = await readJson(req);
@@ -3505,19 +4298,24 @@ const RAIL_CLIENT = `<div id="dev-rail" style="position:fixed;right:8px;bottom:c
   width(); apply();
 })();</script>`;
 
+/**
+ * A page in color scheme `scheme` (UI_SCHEME=light or dark), whatever the browser prefers (for
+ * screenshots of both); in the browser's without one.
+ */
+function schemed(served, scheme = process.env.UI_SCHEME) {
+  if (scheme !== 'light' && scheme !== 'dark') {
+    return served;
+  }
+  const other = scheme === 'light' ? 'dark' : 'light';
+  return served.replaceAll(`(prefers-color-scheme: ${scheme})`, 'all')
+    .replaceAll(`(prefers-color-scheme: ${other})`, 'not all')
+    .replace('</head>', `<style>:root { color-scheme: ${scheme} !important; }</style>\n</head>`);
+}
+
 /** ui/<name>.html as the Worker serves it, with the banner and live reload. */
 async function uiPage(name) {
   const html = await readFile(join(uiDir, name), 'utf8');
-  let served = (name === 'inbox.html' ? servedInbox : servedPage)(html, await scripts());
-  // UI_SCHEME=light or dark: the pages in that color scheme, whatever the browser prefers
-  // (for screenshots of both).
-  const scheme = process.env.UI_SCHEME;
-  if (scheme === 'light' || scheme === 'dark') {
-    const other = scheme === 'light' ? 'dark' : 'light';
-    served = served.replaceAll(`(prefers-color-scheme: ${scheme})`, 'all')
-      .replaceAll(`(prefers-color-scheme: ${other})`, 'not all')
-      .replace('</head>', `<style>:root { color-scheme: ${scheme} !important; }</style>\n</head>`);
-  }
+  const served = schemed((name === 'inbox.html' ? servedInbox : servedPage)(html, await scripts()));
   const rail = name === 'inbox.html' ? RAIL_CLIENT : '';
   return served.replace('</body>', `${banner()}${rail}${RELOAD_CLIENT}\n</body>`);
 }
@@ -3597,6 +4395,38 @@ function simulate(key, mention = Math.random() < 0.2) {
     at,
   });
   console.log(`[sim] ${sender.name} in ${entry.row.channel_name}`);
+}
+
+/**
+ * Dana's terminal for the open browser request of thread `key` (the first one she may connect,
+ * by default) held at `step` of the listen console (`terminalStep`), or disconnected (`end`):
+ * `{ thread, view }`, or `{ error }`. POST /__dev/terminal?step=<step>&thread=<key>.
+ */
+let heldRequest = null;
+function holdTerminal(step, key) {
+  // The request held before, or one nobody connected yet (or Dana did).
+  const open = (r) => r.id === heldRequest
+    || (r.status === 'pending' && (!r.operator || r.operator.id === ME));
+  const found = [...store.browserRequests].find(([k, list]) => (key ? k === key : list.some(open))
+    && mayWork(store.threads.get(k)));
+  const r = found && found[1].find(open);
+  if (!r) {
+    return { error: 'No open browser request Dana may connect.' };
+  }
+  heldRequest = r.id;
+  const entry = store.threads.get(found[0]);
+  if (step === 'end') {
+    delete entry.previewLease;
+    return { thread: found[0], view: { phase: 'none' } };
+  }
+  r.operator = { id: ME, name: 'Dana Ops' };
+  const held = terminalStep(step, r, entry.previewLease?.view.session || crypto.randomUUID());
+  if (!held) {
+    return { error: 'Expected step browser, trust, waiting, request, access or end.' };
+  }
+  Object.assign(r, held.request);
+  entry.previewLease = { request: r.id, view: held.view, hold: true };
+  return { thread: found[0], view: held.view };
 }
 
 /**
@@ -3744,6 +4574,46 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(join(dirname(fileURLToPath(import.meta.url)), 'dev-notify.html')));
       return;
     }
+    // A thread's link preview card (src/card.js), the page Browser Run takes its picture of:
+    // `?case=` one of `cardCases` (dev-ui-fixtures.mjs), `&level=brief` Teams' brief card. At
+    // 600 by 315 CSS pixels, twice over, it is the picture Slack and Teams show.
+    if (url.pathname === '/__dev/card') {
+      const cases = cardCases();
+      const name = url.searchParams.get('case') || 'incident';
+      const level = url.searchParams.get('level') === 'brief' ? 'brief' : 'full';
+      if (!cases[name]) {
+        res.writeHead(404, { 'content-type': 'text/plain' }).end(`no card case ${name}: ${Object.keys(cases).join(', ')}\n`);
+        return;
+      }
+      const css = cardCss(
+        await readFile(join(uiDir, 'spectrum-fonts.css'), 'utf8'),
+        await readFile(join(uiDir, 'spectrum-card.css'), 'utf8'),
+      );
+      const f = level === 'brief' ? briefOf(cases[name]) : cases[name];
+      // Its pictures fetched as the Worker does, so the page is the one Browser Run is given.
+      const images = await cardImages(f, level, { cache: null });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+      res.end(cardDocument(f, level, css, images));
+      return;
+    }
+    // The page that connects an agent (src/oauth.js), with its headers, CSP too: `?case=` one of
+    // `consentCases` (dev-ui-fixtures.mjs), `&scheme=light` or `dark` over UI_SCHEME. Its
+    // buttons post to /api/oauth/authorize, which the preview does not have.
+    if (url.pathname === '/__dev/consent') {
+      const cases = consentCases();
+      const name = url.searchParams.get('case') || 'remote';
+      if (!cases[name]) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+          .end(`no consent case ${name}: ${Object.keys(cases).join(', ')}\n`);
+        return;
+      }
+      const head = consentHead(await scripts());
+      const page = consentResponse({ ...cases[name], head, person: store.me });
+      const scheme = url.searchParams.get('scheme') || undefined;
+      const html = schemed(await page.text(), scheme);
+      res.writeHead(page.status, Object.fromEntries(page.headers)).end(html);
+      return;
+    }
     // The FMC gallery: the guidelines' figures and the stacks, as the inbox draws them.
     if (url.pathname === '/__dev/fmc') {
       const { galleryPage } = await import(`./fmc-gallery.mjs?${Date.now()}`);
@@ -3785,6 +4655,11 @@ const server = createServer(async (req, res) => {
       } else {
         json(res, { error: 'no thread to fold into' }, 404);
       }
+      return;
+    }
+    if (url.pathname === '/__dev/terminal' && req.method === 'POST') {
+      const done = holdTerminal(url.searchParams.get('step'), url.searchParams.get('thread'));
+      json(res, done, done.error ? 404 : 200);
       return;
     }
     if (url.pathname === '/__dev/simulate' && req.method === 'POST') {

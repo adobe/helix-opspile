@@ -25,6 +25,7 @@
  */
 
 import { json } from './http.js';
+import { assemble, spectrumColor } from './pagecore.js';
 
 const CODE_TTL = 5 * 60;
 const ACCESS_TTL = 60 * 60;
@@ -145,29 +146,52 @@ async function clientOf(env, id) {
   return c ? { ...c, redirect_uris: JSON.parse(c.redirect_uris) } : null;
 }
 
+/**
+ * The consent page's head, as a page of ui/ has it (README, "Spectrum 2"): Spectrum 2's
+ * typefaces, the tokens its stylesheets use, what every page shares (ui/spectrum.css) and its
+ * own look (ui/spectrum-consent.css), all inlined where they are named (src/pagecore.js). It
+ * has no script: its CSP allows none.
+ */
+const HEAD = `<!doctype html>
+<html lang="en" class="spectrum consent">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect an agent to Enterprise Support</title>
+<link rel="icon" href="/favicon.ico">
+<meta name="theme-color" content="${spectrumColor('spectrum-background-layer-1-color', 'dark').replace('rgba', 'rgb')}" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="${spectrumColor('spectrum-background-layer-1-color', 'light').replace('rgba', 'rgb')}" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="spectrum-fonts.css">
+<link rel="stylesheet" href="spectrum-tokens.css">
+<link rel="stylesheet" href="spectrum.css">
+<link rel="stylesheet" href="spectrum-consent.css">
+</head>
+`;
+
+/** The stylesheets of ui/ the consent page's head names. */
+export const CONSENT_STYLES = ['spectrum-fonts.css', 'spectrum.css', 'spectrum-consent.css'];
+
+/**
+ * The consent page's head with its stylesheets inlined, built once where the Worker loads
+ * (src/pages.js, `CONSENT_HEAD`) and given to `oauth` as `head`.
+ *
+ * @param {Record<string, string>} files ui/*.css by file name, `CONSENT_STYLES` at least
+ */
+export const consentHead = (files) => assemble(HEAD, files);
+
 function consentPage({
-  client, redirect, person, params, nonce,
+  head, client, redirect, person, params, nonce,
 }) {
+  if (typeof head !== 'string') {
+    throw new Error('no head for the consent page (src/pages.js, CONSENT_HEAD)');
+  }
   const { host } = new URL(redirect);
   const local = /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(host);
   const hidden = Object.entries(params)
     .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect an agent to Enterprise Support</title><link rel="icon" href="/favicon.ico">
-<style>
-  body { font: 15px/1.5 system-ui, sans-serif; background: #f4f5f7; color: #1d1d1f; margin: 0;
-    display: grid; place-items: center; min-height: 100vh; }
-  main { background: #fff; border-radius: 14px; box-shadow: 0 6px 30px rgba(0,0,0,.12); padding: 28px 32px;
-    max-width: 460px; }
-  h1 { font-size: 19px; margin: 0 0 14px; }
-  .host { font: 600 20px ui-monospace, monospace; padding: 10px 12px; background: #fff7e0;
-    border: 1px solid #e8c45c; border-radius: 8px; word-break: break-all; margin: 6px 0 14px; }
-  .mute { color: #6b6b70; font-size: 13px; }
-  .row { display: flex; gap: 10px; margin-top: 20px; }
-  button { font: inherit; padding: 8px 18px; border-radius: 18px; border: 1px solid #c9c9ce; background: #fff; cursor: pointer; }
-  button.ok { background: #2f6fed; border-color: #2f6fed; color: #fff; }
-</style></head><body><main>
+  // The address the key goes to is the notice to check before approving; Approve is the accent
+  // Button, Deny, which declines, the secondary (outline) one (ui/spectrum.css, `.danger`).
+  return `${head}<body><main>
 <h1>Connect <q>${esc(client.name)}</q> to Enterprise Support?</h1>
 <p>It will act as <b>${esc(person.name || person.email)}</b>: read the inbox of your teams, and
 reply, react and resolve as you.</p>
@@ -176,9 +200,25 @@ reply, react and resolve as you.</p>
 <p class="mute">${local ? 'That is a program on your own computer.' : 'Only approve if you know this site and started connecting it just now.'}
 The client named itself; the address above is what counts.</p>
 <form method="post" action="/api/oauth/authorize">${hidden}<input type="hidden" name="nonce" value="${esc(nonce)}">
-<div class="row"><button class="ok" name="decision" value="approve">Approve</button>
-<button name="decision" value="deny">Deny</button></div></form>
+<div class="row"><button class="primary" name="decision" value="approve">Approve</button>
+<button class="danger" name="decision" value="deny">Deny</button></div></form>
 </main></body></html>`;
+}
+
+/**
+ * The consent page's response. Its stylesheets are inline; its typefaces come from Adobe Fonts
+ * (ui/spectrum-fonts.css).
+ */
+export function consentResponse(page) {
+  return new Response(consentPage(page), {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      // form-action also governs where the POST redirects: the client's callback.
+      'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; font-src https://use.typekit.net; img-src 'self'; form-action 'self' ${new URL(page.redirect).origin}; frame-ancestors 'none'`,
+      'x-frame-options': 'DENY',
+    },
+  });
 }
 
 const back = (redirect, params) => {
@@ -249,7 +289,7 @@ async function startAuthorize(request, env, url, now) {
   });
 }
 
-async function authorize(request, env, url, now, who) {
+async function authorize(request, env, url, now, who, head) {
   const form = request.method === 'POST' ? Object.fromEntries(await request.formData()) : null;
   let p = form || Object.fromEntries(url.searchParams);
   if (!form && url.pathname.startsWith(CONSENT)) {
@@ -294,16 +334,8 @@ async function authorize(request, env, url, now, who) {
   if (!form) {
     // The nonce ties the POST to this page, for this person: no cross-site approval.
     const nonce = `${now}.${await sha256(`${env.TOKEN_KEY || ''}|${person.id}|${p.client_id}|${now}`)}`;
-    return new Response(consentPage({
-      client, redirect, person, params, nonce,
-    }), {
-      headers: {
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
-        // form-action also governs where the POST redirects: the client's callback.
-        'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self' ${new URL(redirect).origin}; frame-ancestors 'none'`,
-        'x-frame-options': 'DENY',
-      },
+    return consentResponse({
+      head, client, redirect, person, params, nonce,
     });
   }
   const [t, mac] = String(form.nonce || '').split('.');
@@ -414,8 +446,9 @@ export const challenge = (request, env) => `Bearer resource_metadata="${originOf
  * Routes the OAuth endpoints; null for any other path.
  *
  * @param {(request: Request) => Promise<object|null>} who the signed-in person (Access)
+ * @param {string} head the consent page's head (`consentHead`)
  */
-export async function oauth(request, env, url, { now = Date.now(), who } = {}) {
+export async function oauth(request, env, url, { now = Date.now(), who, head } = {}) {
   const { pathname } = url;
   const publicPaths = ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
     '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/token', '/oauth/revoke'];
@@ -447,10 +480,10 @@ export async function oauth(request, env, url, { now = Date.now(), who } = {}) {
     return startAuthorize(request, env, url, now);
   }
   if (pathname.startsWith(CONSENT) && request.method === 'GET') {
-    return authorize(request, env, url, now, who);
+    return authorize(request, env, url, now, who, head);
   }
   if (pathname === '/api/oauth/authorize' && ['GET', 'POST'].includes(request.method)) {
-    return authorize(request, env, url, now, who);
+    return authorize(request, env, url, now, who, head);
   }
   return null;
 }

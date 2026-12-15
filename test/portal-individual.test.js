@@ -179,7 +179,7 @@ describe('individual integration channels', () => {
 
   it('makes a new organization\'s channel individual before its first message', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const key = 'request:integration:1';
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
     const approve = thread.request.actions.find((x) => x.id === 'approve');
@@ -201,7 +201,7 @@ describe('individual integration channels', () => {
 
   it('finishes an individual reservation as the admin says now, shared too', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     // A first approval reserved it individual, then failed before anyone was enrolled.
     const reserved = await platform.reserve(w.portal, {
       id: 1, customer: 'agents-mill', name: 'agents-mill', by: { email: w.admin.email }, audience: 'individual',
@@ -215,14 +215,15 @@ describe('individual integration channels', () => {
     assert.deepEqual([resumed.reserved, resumed.channel.audience], [false, 'individual']);
     const key = 'request:integration:1';
     const thread = (await w.staff(w.admin, 'GET', `/api/thread?thread=${encodeURIComponent(key)}`)).body;
-    const field = thread.request.actions.find((x) => x.id === 'approve').fields.find((f) => f.name === 'audience');
+    const resume = thread.request.actions.find((x) => x.id === `resume:${reserved.channel.id}`);
+    const field = resume.fields.find((f) => f.name === 'audience');
     assert.equal(field.value, 'individual');
     // Shared this time: the channel is shared, as the admin now sees it.
     const done = await quiet(() => w.staff(w.admin, 'POST', '/api/requests/resolve', {
       key,
-      action: 'approve',
+      action: resume.id,
       values: {
-        name: 'agents-mill', org: 'mill', team: 'agents', person: 'Ada', audience: 'shared',
+        org: 'mill', team: 'agents', person: 'Ada', audience: 'shared',
       },
     }));
     assert.equal(done.status, 200, JSON.stringify(done.body));

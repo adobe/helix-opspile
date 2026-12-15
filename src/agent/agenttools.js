@@ -66,10 +66,6 @@ import { searchProblem } from './websearch.js';
  *   only (src/agentlabels.js), and gives it its title (`set_title`, src/label.js `setTitle`),
  *   which it is asked to where Clef rejected the title model's (src/agent/retitle.js). On for
  *   every team (migration 0091) and every new one.
- * - `ask_bots`: the agent asks Adobe's Slack bots that the admin team said it may message, in
- *   the Slack channel it named, as the opspile app, and waits for the answer
- *   (src/agent/askbot.js); on any platform, since the bot is on Slack. On for every team
- *   (migration 0130) and every new one: it does nothing until a bot may be messaged.
  *
  * Those marked `newTeams` are turned on for a team when it is created (src/admin.js).
  *
@@ -120,10 +116,11 @@ export const AGENT_TOOLS = [
     tool: 'local_browser',
     title: 'Request a native browser session',
     names: ['slicc lease'],
-    description: 'On the slicc computer image only: the thread can ask to read visible page text'
-      + ' from an operator’s browser. Turning this on does not grant access.',
-    note: 'A staff operator links a terminal and reviews each request’s HTTPS scope and duration in'
-      + ' native slicc. The agent can use the page text as people in the thread instruct it.',
+    description: 'With Computer on and the Browser + SLICC CLI image selected, the agent can ask'
+      + ' to use a staff member’s browser. Turning this on does not grant access.',
+    note: 'The person connecting approves the sites, permissions and duration in their terminal.'
+      + ' The agent can read pages and, with extra permissions, fill in forms, run JavaScript or'
+      + ' read cookies and site storage.',
     platforms: null,
   },
   {
@@ -212,7 +209,7 @@ export const AGENT_TOOLS = [
       + ' asks it to in the sidebar, and takes that back',
     note: 'In the inbox only, as a person\'s ✅ on the first message counts: nothing is'
       + ' posted or reacted in the channel. A customer\'s next message opens the thread again,'
-      + ' and anyone on the team does with the ✅ button.',
+      + ' and anyone on the team does with the Resolve button.',
     platforms: null,
     newTeams: true,
   },
@@ -232,16 +229,18 @@ export const AGENT_TOOLS = [
     newTeams: true,
   },
   {
-    tool: 'ask_bots',
-    title: 'Ask Adobe\'s bots',
-    names: ['ask_bot', 'read_bot_conversation'],
-    description: 'The agent asks Adobe\'s Slack bots that the admin team said it may message (in'
-      + ' the bot\'s thread of the admin team\'s inbox) what they know, such as a product team\'s'
-      + ' assistant, and waits for the answer',
-    note: 'Its questions go to the bot, as the opspile Slack app, in the Slack channel the admin'
-      + ' team named for it, which only Adobe is in and whose members read along. The agents are'
-      + ' told to put in only what the question needs, no secrets and no personal data of the'
-      + ' customer\'s people, and to check what the bot answers.',
+    tool: 'hunches',
+    title: 'Hunch Engineering',
+    names: ['list_hunches', 'query_signals', 'tell_thread_agent'],
+    description: 'The agent reads the hunches its thread is in (several customers\' threads, or'
+      + ' alert channels and status feeds, that seem to report one problem, which Clef agreed with),'
+      + ' and with SQL the signals of its team and customer: their alert channels\' alerts, status'
+      + ' pages\' incidents and feeds\' posts. In a hub\'s thread (a vendor\'s or Adobe\'s own) it'
+      + ' tells the agents of the hunch\'s threads what it knows',
+    note: 'Other customers\' threads are counted, never named, unless the agent may read them. A'
+      + ' hub\'s messages to other agents may not name another of the hunch\'s customers, at most 20'
+      + ' an hour, and are kept (agent_tells). Its SQL reads only the signals database, and in it only'
+      + ' the signals of the team and the customer of its thread.',
     platforms: null,
     newTeams: true,
   },
@@ -294,9 +293,6 @@ export function toolProblem(env, tool) {
   if (tool === 'web_search') {
     return searchProblem(env);
   }
-  if (tool === 'ask_bots' && !slackOn(env)) {
-    return 'The opspile Slack app is not set up in this deployment.';
-  }
   return null;
 }
 
@@ -319,18 +315,20 @@ export async function toolSwitches(env, { team, channelId }) {
 export const switchedOn = ({ team, channel }) => Boolean((channel || team || {}).enabled);
 
 /**
- * Whether a channel is internal: filed under an org of type `internal`, and not shared with
+ * Whether a channel (at `thread` if given, else its latest) is internal: filed under an org
+ * of type `internal`, and not shared with
  * anyone (Slack Connect, a Teams shared channel). Not knowing is no. The org alone would not
  * do: an internal org can have shared channels. Neither proves that nobody outside is in the
  * channel (a guest, say), which is why someone has to turn such a tool on as well.
  */
-export async function internalChannel(env, channelId) {
+export async function internalChannel(env, channelId, thread = null) {
   const row = await env.DB.prepare(`SELECT o.type, c.shared, c.connected FROM threads t
       LEFT JOIN orgs o ON o.slug = t.org
       LEFT JOIN channels c ON c.source = t.source AND c.tenant = t.tenant
         AND c.channel_id = t.channel_id
-    WHERE t.channel_id = ? ORDER BY COALESCE(t.last_at, t.any_at) DESC LIMIT 1`)
-    .bind(channelId || '').first();
+    WHERE t.channel_id = ? AND (?2 IS NULL OR t.thread = ?2)
+    ORDER BY COALESCE(t.last_at, t.any_at) DESC LIMIT 1`)
+    .bind(channelId || '', thread).first();
   return Boolean(row) && row.type === 'internal' && row.shared === 0
     && JSON.parse(row.connected || '[]').length === 0;
 }
@@ -398,7 +396,9 @@ export async function memoryScope(env, target) {
  * granted }`: `tools` a sorted list of their keys, on, or granted to its thread
  * (src/toolrequests.js), working in this deployment and on the thread's platform; `granted`
  * those of them that only a grant gives it. A knowledge-base agent's (no `key`):
- * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's.
+ * KB_AGENT_TOOLS, those that work here, the extraction rules only for a team's. A stored switch
+ * or grant of a tool that is no longer one (`ask_bots`, removed) gives nothing: only AGENT_TOOLS
+ * are read.
  */
 export async function toolGrantsFor(env, target) {
   if (target && !target.key && (target.team || target.org)) {

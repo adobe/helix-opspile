@@ -191,7 +191,7 @@ describe('the knowledge base\'s sidebar', () => {
     assert.deepEqual(submitted[0][1], { operationId: `chat:${asked.id}`, session: 's1', whenBusy: 'followUp' });
     assert.equal(submitted[0][0], chatNote(note));
     assert.match(submitted[0][0], /Ada is on its team: they may change/);
-    assert.match(chatNote({ ...note, write: false }), /Ada is not on its team: they may read .* kb_write, draw_stack, bash, request_bash/);
+    assert.match(chatNote({ ...note, write: false }), /Ada is not on its team: they may read .* kb_write, draw_stack, product_icon's set and remove, bash, request_bash/);
     // Pinned, so kb_write and draw_stack write kb-team only, and known as the conversation.
     assert.equal(await seedPin(agent, 's1'), 'team');
     assert.deepEqual(await chatOf(agent, 's1'), {

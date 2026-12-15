@@ -19,7 +19,13 @@
  * thread's messages, folded. The agent's answer is its closing text of that turn, kept when the
  * turn ends (ThreadAgent.keepTurn). While it answers one, its `post_message` and `add_reaction`
  * are refused (src/agent/tools.js): `sidebarOf` reads the turn's input. No SDK import here.
+ *
+ * Who wrote a message is named as their card names them (src/personsql.js `NAME`): their row's
+ * name, else their accounts', else the start of their mail address. Writing one records the name
+ * their row lacks (`nameFill`).
  */
+
+import { NAME, nameFill } from './personsql.js';
 
 export const MAX_SIDEBAR = 8000;
 /** What the agent's answer keeps: more than a note, as it answers a person. */
@@ -84,22 +90,32 @@ export async function sidebarFor(env, keys) {
   if (!env.DB || !list.length) {
     return [];
   }
-  const { results } = await env.DB.prepare(`SELECT s.*, p.name FROM sidebar_messages s
-    LEFT JOIN people p ON p.id = s.person
+  const { results } = await env.DB.prepare(`SELECT s.*,
+      CASE WHEN s.role = 'person' THEN ${NAME('p.id')} END AS name
+    FROM sidebar_messages s LEFT JOIN people p ON p.id = s.person
     WHERE s.thread IN (SELECT value FROM json_each(?)) ORDER BY s.at, s.role DESC`)
     .bind(JSON.stringify(list)).all();
   return (results || []).map(shape);
 }
 
-/** Writes a person's sidebar message to entry `key`; returns it as `sidebarFor` does. */
+/**
+ * Writes a person's sidebar message to entry `key`, and their name where their row has none:
+ * `name`, the one they are signed in with, else their accounts' (`nameFill`). `person` is the
+ * signed-in person. Returns the message as `sidebarFor` does.
+ */
 export async function addSidebarMessage(env, key, {
   id, person, name, text,
 }) {
   const at = new Date().toISOString();
-  await env.DB.prepare(`INSERT INTO sidebar_messages (id, thread, role, person, body, at)
-    VALUES (?, ?, 'person', ?, ?, ?)`).bind(id, key, person, text, at).run();
+  const [, , named] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO sidebar_messages (id, thread, role, person, body, at)
+      VALUES (?, ?, 'person', ?, ?, ?)`).bind(id, key, person, text, at),
+    nameFill(env.DB, person, name),
+    env.DB.prepare(`SELECT ${NAME('p.id')} AS name FROM people p WHERE p.id = ?`).bind(person),
+  ]);
+  const row = named && named.results && named.results[0];
   return shape({
-    id, role: 'person', person, name, body: text, state: 'done', at,
+    id, role: 'person', person, name: (row && row.name) || name, body: text, state: 'done', at,
   });
 }
 
@@ -149,7 +165,7 @@ export async function addSidebarFollowup(env, key, { to, text }, now = new Date(
   if (!body) {
     return { error: 'write what to tell them' };
   }
-  const q = await env.DB.prepare(`SELECT q.id, q.person, q.at, p.name,
+  const q = await env.DB.prepare(`SELECT q.id, q.person, q.at, ${NAME('p.id')} AS name,
       (SELECT COUNT(*) FROM sidebar_messages a WHERE a.reply_to = q.id AND a.role = 'agent'
         AND a.id = q.id || ':answer') AS answered,
       (SELECT COUNT(*) FROM sidebar_messages a WHERE a.reply_to = q.id AND a.role = 'agent'

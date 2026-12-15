@@ -193,4 +193,32 @@ describe('Follow (ui/follow.js)', () => {
     assert.equal(Follow.follows('tech', 'da', 'platform'), false);
     assert.deepEqual(said.at(-1), { text: 'Could not follow Document Authoring: you do not manage this team', undo: false });
   });
+
+  it('follows a draft topic as Follow and confirm, and says what became of it', async () => {
+    let next = null;
+    const { Follow, said } = load(() => next);
+    Follow.set(STATE);
+    const changes = [];
+    Follow.on((c) => changes.push(c));
+    const draft = Follow.button({ kind: 'area', id: 'cdn/purges', name: 'Purges' }, { confirm: true });
+    assert.match(draft, /data-fo-confirm/);
+    assert.match(draft, />Follow and confirm<\/button>/);
+    assert.match(draft, /title="Follow to confirm the draft Purges, as you, and see threads about Purges in Personal once it is\."/);
+    assert.match(Follow.button({ kind: 'area', id: 'seo', name: 'SEO' }), />Follow<\/button>/);
+    const confirmed = {
+      path: 'cdn/purges', team: 'edge', status: 'confirmed', by: 'mo@staff.example', name: 'Mo', via: 'follow', commit: 'c1',
+    };
+    next = { ok: true, status: 200, data: { ...STATE, me: { ...STATE.me, area: ['cdn/purges'] }, confirmed } };
+    await Follow.toggle('area', 'cdn/purges', 'Purges');
+    assert.equal(said.at(-1).text, 'Following Purges. You confirmed it.');
+    assert.deepEqual(changes.at(-1).confirmed, confirmed);
+    // Followed, it says Following, as any.
+    assert.match(Follow.button({ kind: 'area', id: 'cdn/purges', name: 'Purges' }, { confirm: true }), />Following<\/button>/);
+    // Its write failed: the cron confirms it.
+    next = {
+      ok: true, status: 200, data: { ...STATE, confirmed: { path: 'cdn/rules', status: 'draft', pending: true } },
+    };
+    await Follow.toggle('area', 'cdn/rules', 'Rules');
+    assert.match(said.at(-1).text, /^Following Rules\. It is confirmed as soon as/);
+  });
 });

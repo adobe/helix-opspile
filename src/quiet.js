@@ -50,6 +50,44 @@ const iso = (ms) => new Date(ms).toISOString();
 const dayOf = (ms) => iso(ms).slice(0, 10);
 
 /**
+ * The deployment's exceptions to the experiment (`QUIET_EXEMPT`, comma-separated): a channel id
+ * (`C…`), all of whose threads are out of it, or a channel id and a bot's user id
+ * (`C…/U…`), the threads that bot starts there. As a Map of channel id to `null` (all) or the
+ * Set of those bots.
+ */
+export function exemptions(env) {
+  const map = new Map();
+  for (const entry of String((env && env.QUIET_EXEMPT) || '').split(',')) {
+    const [channel, bot] = entry.trim().split('/').map((s) => s.trim());
+    if (channel && !(map.has(channel) && map.get(channel) === null)) {
+      map.set(channel, bot ? new Set([...(map.get(channel) || []), bot]) : null);
+    }
+  }
+  return map;
+}
+
+/**
+ * Whether thread `t` is out of the experiment (`exemptions`): its channel is, or the bot that
+ * posted its root (the earliest message of its inbox entry, its group's root after a re-thread)
+ * is, in that channel. The root is read only for a channel listed with bots.
+ */
+async function exempt(env, t) {
+  const listed = exemptions(env);
+  const channel = String(t.channelId);
+  if (!listed.has(channel)) {
+    return false;
+  }
+  const bots = listed.get(channel);
+  if (!bots) {
+    return true;
+  }
+  const root = await env.DB.prepare('SELECT author_key FROM messages WHERE thread = ? ORDER BY at LIMIT 1')
+    .bind(t.key).first();
+  const user = root && root.author_key ? String(root.author_key).split(':').pop() : '';
+  return bots.has(user);
+}
+
+/**
  * Whether the posts are kept: until the experiment ends, from before it starts, so that it
  * starts with them (migration 0133 wrote the earlier ones).
  */
@@ -139,6 +177,9 @@ async function count(env, t, arm, kind, quiet, taken, now) {
  * finds the row (`wake`; docs/models/QuietChannel.tla). A turn on messages that is taken clears
  * the row. The arm and what the channel was are kept for `quietCost`. A read or write that fails
  * is a turn taken, as without the experiment.
+ *
+ * A thread out of it (`exempt`: `QUIET_EXEMPT`) takes every turn, uncounted, as outside the
+ * window; one on messages clears a row it left before it was listed.
  */
 export async function awake(agent, t, kind, now = Date.now()) {
   const { env } = agent;
@@ -148,6 +189,17 @@ export async function awake(agent, t, kind, now = Date.now()) {
   }
   const channel = String(t.channelId);
   try {
+    if (await exempt(env, t)) {
+      if (WAITS.has(kind)) {
+        await env.DB.prepare('DELETE FROM quiet_skips WHERE channel_id = ? AND thread = ?')
+          .bind(channel, t.key).run();
+      }
+      // Its model's cost is not added to a turn it was counted for before it was listed.
+      if (agent.ctx && agent.ctx.storage) {
+        await agent.ctx.storage.delete('quiet:turn');
+      }
+      return true;
+    }
     let state = await stateOf(env, channel, t.key, now);
     let pass = arm.id === 'quiet' && state.quiet && !ALWAYS.has(kind);
     if (pass && WAITS.has(kind)) {

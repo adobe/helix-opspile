@@ -18,7 +18,7 @@
    Promise: once no job is queued or running, the agent was told of every message.
 
    Code (compared with this model; `npm run models -- --stamp Watch` after comparing again):
-     src/watches.js notifyWatched 04976534
+     src/watches.js notifyWatched 182ed4b3
      src/agent/watches.js watchUpdate b56cfca5
 *)
 EXTENDS Naturals, FiniteSets

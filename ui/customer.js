@@ -598,6 +598,8 @@ globalThis.CustomerView = (() => {
       n: a.threads,
       count: plural(a.threads, 'thread'),
       name: `<span class="tv-line">${link(ctx.topicHref(`tag:${a.id}`), esc(a.name), { title: 'Open on the Topics page' })}${ctx.follow?.({ kind: 'area', id: a.id, name: a.name }) || ''}</span>`,
+      // Its confirmed topics, of its threads (src/orgprofile.js): inside the row, never summed.
+      sub: (a.topics || []).length ? `of them ${(a.topics || []).map((t) => `${link(ctx.topicHref(Address.topicNode(t.id)), esc(t.name), { title: 'Open on the Topics page' })} ${t.threads}`).join(', ')}` : '',
       weekly: a.weekly,
     }));
     return `<section class="tv-sec" aria-labelledby="tvAreas"><h2 id="tvAreas">${p.vendor ? 'What the cases are about' : 'What they ask about'}</h2>
@@ -638,7 +640,7 @@ globalThis.CustomerView = (() => {
       const href = t.tech ? ctx.topicHref(`product:tech:${t.tech}`) : null;
       const name = href ? `<a href="${esc(href)}" title="Open on the Topics page">${esc(t.name)}</a>` : esc(t.name);
       const button = (t.tech && ctx.follow?.({ kind: 'tech', id: t.tech, name: t.name })) || '';
-      return `<li><span class="tv-name"><span class="tv-line">${name}${button}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
+      return `<li><span class="tv-name"><span class="tv-line">${Overview.techIcon(t)}${name}${button}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
         <span class="tv-meter">${bar(t.threads / most)}<span class="sub">${esc(plural(t.threads, 'thread'))}</span></span>${spark(t.weekly, { cls: 'tech', label: `messages about ${t.name}, week by week` })}</li>`;
     };
     return Overview.layers(p.tech.filter((t) => techIn(t, tab)), p.layers, row);

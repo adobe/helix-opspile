@@ -648,6 +648,20 @@ function teamsNotification(key, item, { receivedAt } = {}) {
 const attachmentTag = (id) => new RegExp(`<attachment\\s+id="${String(id || '')
   .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*>\\s*</attachment>`, 'i');
 
+/**
+ * `mentionPeople`: whom each entry of a Teams message's mentions names (a user, bot, channel,
+ * team or tag, by its id), by the entry's `<at id>`; none without any.
+ */
+function mentionPeople(mentions) {
+  const entries = (Array.isArray(mentions) ? mentions : []).map((x) => {
+    const m = (x && x.mentioned) || {};
+    const who = ['user', 'application', 'conversation', 'tag']
+      .map((k) => m[k] && m[k].id && `${k}:${m[k].id}`).find(Boolean);
+    return x && x.id !== undefined && x.id !== null && who ? [String(x.id), who] : null;
+  }).filter(Boolean);
+  return entries.length ? { mentionPeople: Object.fromEntries(entries) } : {};
+}
+
 export function normalizeTeams(key, msg, meta = {}) {
   const [, tenant] = key.split('/');
   if (key.split('/').pop().startsWith('notification-')) {
@@ -758,6 +772,9 @@ export function normalizeTeams(key, msg, meta = {}) {
     mentionIds: [...new Set((msg.mentions || [])
       .map((x) => x && x.mentioned && x.mentioned.user && x.mentioned.user.id)
       .filter(Boolean))],
+    // Whom each `<at id>` of the body mentions: Teams writes a person as one per word of their
+    // name, which htmlToMarkdown (src/html.js) makes one mention again.
+    ...(html && mentionPeople(msg.mentions)),
     // Bots people mentioned, by the name they used (the mention text), for mentions in replies.
     botMentions: [...new Map((msg.mentions || [])
       .filter((x) => x && x.mentioned && x.mentioned.application && x.mentioned.application.id

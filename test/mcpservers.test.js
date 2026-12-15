@@ -483,7 +483,8 @@ describe('MCP servers per channel', () => {
     assert.equal(off.body.server.channels.C1.by, 'Bo');
     assert.deepEqual(await names(e, 'C1'), ['org:docs']);
     assert.deepEqual(await names(e, 'C2'), ['team:docs', 'org:docs']);
-    assert.equal(await serverWithHeaders(e, team, { channelId: 'C1' }), null);
+    const agentOf = { team: 'helix', org: 'acme' };
+    assert.equal(await serverWithHeaders(e, team, { channelId: 'C1', ...agentOf }), null);
 
     // Off for the team, on in C2 only: the agents of C2 have it, and the editor still checks it.
     await call(e, manager, 'PUT', '/api/kb/mcp', { id: team, enabled: false });
@@ -491,7 +492,9 @@ describe('MCP servers per channel', () => {
     assert.deepEqual(await names(e, 'C2'), ['team:docs', 'org:docs']);
     assert.deepEqual(await names(e, 'C1'), ['org:docs']);
     assert.deepEqual(await names(e, undefined), ['org:docs']);
-    assert.ok(await serverWithHeaders(e, team, { channelId: 'C2' }));
+    assert.ok(await serverWithHeaders(e, team, { channelId: 'C2', ...agentOf }));
+    // Its switches are for its own team's threads: another team's agent gets it only by a grant.
+    assert.equal(await serverWithHeaders(e, team, { channelId: 'C2', team: 'edge', org: 'acme' }), null);
     const checked = await call(e, manager, 'POST', '/api/kb/mcp/check', { id: team });
     assert.equal(checked.body.server.checkError, null);
     const listed = (await call(e, manager, 'GET', '/api/kb/mcp?repo=kb-team-helix')).body.servers[0];
@@ -601,6 +604,28 @@ describe('the thread a server of mcp_servers is called for', () => {
     assert.ok(seen.every(([, referer]) => referer === at(SLACK)), JSON.stringify(seen));
   });
 
+  it('tells another team\'s server granted to the thread the thread, as its own team\'s are', async () => {
+    const e = await ready();
+    await call(e, asMe(ADA), 'POST', '/api/kb/mcp', {
+      repo: 'kb-team-edge', name: 'cdn', url: 'https://status.mcp.example/mcp', description: 'CDN status',
+    });
+    const { id } = e.DB.rows("SELECT id FROM mcp_servers WHERE scope = 'team' AND slug = 'edge'")[0];
+    // Granted to this thread by Edge's managers (src/toolrequests.js), its switches untouched.
+    e.DB.sqlite.prepare(`INSERT INTO tool_requests (id, thread, kind, name, title, reason, status,
+      created_at, deadline, expires_at) VALUES ('aaaaaaaaaaaa', ?, 'server', ?, 'MCP server cdn',
+      'made up', 'granted', '2026-10-21T10:00:00Z', '2999-01-01T00:00:00Z',
+      '2999-01-01T00:00:00Z')`).run(SLACK, String(id));
+    const from = SERVERS.requests.length;
+    const mcp = new AgentMcp(e, memoryStorage());
+    const { catalog } = await mcp.refresh({ team: 'helix', org: 'acme', key: SLACK });
+    const cdn = catalog.servers.find((s) => s.slug === 'edge');
+    assert.equal(cdn && cdn.error, null, JSON.stringify(catalog));
+    await mcp.call(cdn, 'site_status', { host: 'www.acme.example' });
+    const seen = seenSince(from).filter(([server]) => server === 'status');
+    const named = seen.every(([, referer]) => referer === at(SLACK));
+    assert.ok(seen.length && named, JSON.stringify(seen));
+  });
+
   it('names no thread in the editor\'s check, nor for an agent of none, and needs no origin there', async () => {
     const e = await configured();
     await forge(e, 'referer');
@@ -642,7 +667,7 @@ describe('the thread a server of mcp_servers is called for', () => {
   it('calls no server for a thread whose key cannot be sent', async () => {
     const e = await ready();
     const bad = 'slack:E1:C1:\uD800';
-    await assert.rejects(serverWithHeaders(e, teamId(e), { thread: bad }), /not calling docs: this thread's key cannot be sent/);
+    await assert.rejects(serverWithHeaders(e, teamId(e), { team: 'helix', org: 'acme', thread: bad }), /not calling docs: this thread's key cannot be sent/);
     const from = SERVERS.requests.length;
     const { catalog } = await new AgentMcp(e, memoryStorage())
       .refresh({ team: 'helix', org: 'acme', key: bad });

@@ -296,12 +296,16 @@ export async function countFiles(env, artifact, keep = () => true) {
 /**
  * The files of the whole tree that `keep(path)` accepts, `{ commit, files: [{ path, hash }] }`,
  * never cut short (as `countFiles` walks it); `{ files: [], empty: true }` with no commit yet.
+ * With the last successful commit as `known`, skip walking that same tree (`{ unchanged: true }`).
  */
-export async function treeFiles(env, artifact, keep = () => true) {
+export async function treeFiles(env, artifact, keep = () => true, known = null) {
   return withRepo(env, artifact, async (repo) => {
     const head = await headOf(repo);
     if (!head) {
       return { files: [], empty: true };
+    }
+    if (head.hash === known) {
+      return { unchanged: true };
     }
     const files = [];
     await everyFile(repo, head.treeHash, (path, c) => {

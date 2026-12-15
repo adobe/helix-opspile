@@ -162,10 +162,10 @@
      src/refile.js refile b2cc36fa
      src/admin.js applyRules a89b20b0
      src/lookup.js getChannel 61132b7b
-     src/threads.js indexMessage 8791ae17
+     src/threads.js indexMessage 43b397d1
      src/threads.js withoutFolders 414ab57c
      src/threads.js withFolder 04a58c38
-     src/normalizer.js processKey 7b33a3ec
+     src/normalizer.js processKey 8df158d7
 *)
 EXTENDS Integers, FiniteSets
 

@@ -125,6 +125,10 @@ export const LAYERS = {
   slicc: [
     { name: '@ai-ecoverse/wasi-slicc' },
   ],
+  // The fork ships both builds. Keep the read-only command and its imports, not newrelic.wasm.
+  newrelic: [
+    { name: '@ai-ecoverse/wasi-ai-aligned-newrelic', commands: ['newrelic-ro'] },
+  ],
   // Graphviz's dot, its layouts and its core renderers (svg, json, xdot): for the diagrams of the
   // knowledge bases (src/dot.js), in the agents' computers and in the renderer Worker
   // (src/graphviz/worker.js), whose image it is alone.
@@ -214,12 +218,14 @@ export const IMAGES = [
   },
   {
     name: 'slicc',
-    from: 'browser',
+    from: 'data-browser',
     title: 'Browser + SLICC CLI',
-    description: 'Base with playwright-cli and the in-kernel slicc CLI.'
+    description: 'Data (sqlite3 and strings) with playwright-cli, the in-kernel slicc CLI and'
+      + ' newrelic-ro (read-only New Relic CLI). Give the team a NEW_RELIC_API_KEY secret for'
+      + ' api.newrelic.com (US) or its regional API host. Set Account ID on the key to pin reads.'
       + ' Installing the commands does not pair or grant access to a local browser.',
-    tools: `${BASE_TOOLS}, playwright-cli, slicc`,
-    layers: ['slicc'],
+    tools: `${BASE_TOOLS}, sqlite3, strings, playwright-cli, slicc, newrelic-ro`,
+    layers: ['slicc', 'newrelic'],
   },
   // The renderer Worker's (src/graphviz/worker.js): dot alone, no shell. Not offered to teams
   // (`internal`: not in the index the knowledge-base editor lists).

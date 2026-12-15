@@ -37,6 +37,10 @@ import { seedVendorProfile } from './dev-ui-vendor.mjs';
 import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
+import {
+  EMPTY_RESERVATIONS, FOLLOW_COUNTS, NEW_RELIC_SECRET, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
+} from './dev-ui-fixtures.mjs';
+import { sweepFollowCounts } from '../src/followcounts.js';
 
 /**
  * Teams and Customers (`/inbox/admin`) for `npm run ui:dev`: the real src/admin.js over an
@@ -269,6 +273,24 @@ const MCP = fakeMcpServers([
     ], 'host'),
   },
   {
+    url: 'https://forms.mcp.example/mcp',
+    name: 'forms-docs',
+    token: PREVIEW_TOKEN,
+    tools: tools([
+      ['known_issues', 'Known issues of the Forms service, by error or symptom', true],
+      ['read_runbook', 'One runbook of Forms ops, as markdown', true],
+    ], 'query'),
+  },
+  {
+    url: 'https://cdnlogs.mcp.example/mcp',
+    name: 'cdn-logs',
+    token: PREVIEW_TOKEN,
+    tools: tools([
+      ['requests', 'Requests to a host or path, by region and cache status', true],
+      ['latency', 'Latency percentiles of a host, by region', true],
+    ], 'host'),
+  },
+  {
     url: 'https://status.acme.example/mcp',
     name: 'acme-status',
     tools: tools([
@@ -464,10 +486,18 @@ const SEED_MCP = [
   {
     repo: 'kb-org-acme', name: 'acme-status', url: 'https://status.acme.example/mcp', description: 'ACME\'s own status service: uptime and their open incidents',
   },
+  // Other teams' own, which the agents of Platform ops' threads ask for (src/toolrequests.js).
+  {
+    repo: 'kb-team-forms', name: 'forms-docs', url: 'https://forms.mcp.example/mcp', description: 'Forms ops\' documentation of the Forms service: its known issues, limits and runbooks', headers: auth,
+  },
+  {
+    repo: 'kb-team-edge', name: 'cdn-logs', url: 'https://cdnlogs.mcp.example/mcp', description: 'Edge ops\' CDN logs: requests, cache status and latency by region, for the last 7 days', headers: auth,
+  },
 ];
 
-// The computer's secrets (src/agent/secrets.js): platform ops' own two, and one of ACME's.
+// The computer's secrets (src/agent/secrets.js): platform ops' own, and one of ACME's.
 const SEED_SECRETS = [
+  NEW_RELIC_SECRET,
   {
     repo: 'kb-team-platform', name: 'TICKETS_API_KEY', value: 'made-up-preview-key', hosts: 'tickets.internal.example', description: 'The ticket tracker\'s REST API, as a bearer token',
   },
@@ -860,21 +890,6 @@ function seedBots(DB, store) {
     {
       name: 'Deploy Notifier', handle: 'deploy', source: 'teams', id: 'BOT-DEPLOY', ours: 0, at: 9, alerts: 1,
     },
-    // A product team's assistant the agents may ask (ask_bots), in a channel of its own.
-    {
-      name: 'pipeline-assistant',
-      handle: 'pipeline-assistant',
-      source: 'slack',
-      id: 'U0PIPEBOT',
-      ours: 1,
-      at: 2,
-      ask: {
-        channel: 'C0ASKPIPES',
-        name: 'ask-pipeline-assistant',
-        about: 'Knows the deployment pipelines: why a build or deploy failed, and what a step does. Give it the program and pipeline ids.',
-        asks: [['slack:T0FAKE:C0INITECH1:1.1', 3], ['slack:T0FAKE:C0GLOBEX01:2.2', 1]],
-      },
-    },
   ];
   for (const b of BOTS) {
     const tenants = new Set();
@@ -899,9 +914,6 @@ function seedBots(DB, store) {
       }
     }
     const said = b.ours === undefined ? null : new Date(Date.now() - b.at * 86400000).toISOString();
-    if (b.ask) {
-      tenants.add([...store.threads.values()].find((e) => e.row.source === b.source).row.tenant);
-    }
     for (const tenant of tenants.size ? tenants : ['T-FAKE']) {
       db.prepare(`INSERT OR IGNORE INTO identities (source, tenant, user_id, kind, name, handle,
           fetched_at, ours, ours_by, ours_at, display_name, display_avatar, alerts)
@@ -920,18 +932,6 @@ function seedBots(DB, store) {
           b.picture || null,
           b.alerts || null,
         );
-      if (b.ask) {
-        db.prepare(`UPDATE identities SET askable = 1, ask_channel = ?, ask_about = ?, ask_by = ?,
-            ask_at = ? WHERE source = ? AND tenant = ? AND user_id = ?`)
-          .run(b.ask.channel, b.ask.about, saidBy.email, said, b.source, tenant, b.id);
-        db.prepare(`INSERT OR IGNORE INTO channels (source, tenant, channel_id, name, fetched_at)
-            VALUES (?, ?, ?, ?, ?)`)
-          .run(b.source, tenant, b.ask.channel, b.ask.name, new Date().toISOString());
-        b.ask.asks.forEach(([agent, asks], i) => db.prepare(`INSERT OR IGNORE INTO bot_asks
-            (agent, root, bot, channel, team, asked_at, last_at, asks)
-            VALUES (?, ?, ?, ?, 'platform', ?, ?, ?)`)
-          .run(agent, `1800000000.00010${i}`, `${b.source}:${tenant}:${b.id}`, b.ask.channel, said, said, asks));
-      }
     }
   }
 }
@@ -1057,10 +1057,31 @@ function seedDiscordAccounts(DB, store) {
     .run(`request:account:${key}`, `Proposes that it is **Tom Okafor**'s (${tom.email}): ${note}`, at(1));
 }
 
-/** The thread agents the answers to their questions go to: they take them, and do nothing. */
+/**
+ * Clef, made up, for a reply Dana types in a question's thread (src/questions.js replyClosing):
+ * one that says she does not know, or to ask someone else, declines; any other answers it.
+ */
+const DEV_REPLY_CLEF = {
+  run: async (model, { state }) => {
+    const reply = state.split('Their reply, in their own words:\n').pop();
+    const declines = /don.?t know|no idea|ask (?:someone|somebody|them)|not me|don.?t ask/i.test(reply);
+    return { answers: { declines: { type: 'noul', noul: declines ? 0.9 : 0.1 } } };
+  },
+};
+
+/**
+ * The thread agents the answers to their questions go to, and what is decided of the tools they
+ * asked for (src/agent/stub.js decideTool): they take them, and do nothing.
+ */
 const DEV_AGENTS = {
   idFromName: (name) => name,
-  get: () => ({ __unsafe_ensureInitialized: async () => {}, answered: async () => ({ ok: true }) }),
+  get: () => ({
+    __unsafe_ensureInitialized: async () => {},
+    answered: async () => ({ ok: true }),
+    sidebar: async () => ({ ok: true }),
+    syncTools: async () => {},
+    syncMcp: async () => {},
+  }),
 };
 
 export function createAdmin(store, {
@@ -1263,6 +1284,62 @@ export function createAdmin(store, {
         ago(7.8),
       );
   }
+  // And those of a Slack thread and of a customer portal's (dev-ui-fixtures.mjs QUESTIONS). Each
+  // thread's root, with its link on its platform where it has one, as D1 has it: what a question's
+  // card opens the thread there with (src/requestthreads.js `originOf`), as the thread's view.
+  // Closed ones too: answered, expired (open past its deadline, as the clock reads it), and
+  // closed by a reply Dana typed, with what she wrote in them and when she last read them.
+  const question = DB.sqlite.prepare(`INSERT INTO questions (id, thread, team, title, email, name,
+      purpose, why, items, status, asked_at, deadline, answers, note, decided_at)
+    VALUES (?, ?, ?, ?, 'dana@example.com', 'Dana Ops', ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const noted = DB.sqlite.prepare(`INSERT INTO request_log (request, type, body, person,
+      author_name, author_email, at) VALUES (?, 'note', ?, 1, 'Dana Ops', 'dana@example.com', ?)`);
+  const read = DB.sqlite.prepare(`INSERT OR IGNORE INTO watermarks (person, thread, read_at, via,
+      updated_at) VALUES (1, ?, ?, 'open', ?)`);
+  for (const q of QUESTIONS) {
+    const from = [...store.threads.values()].find(({ row }) => row.title === q.thread);
+    if (from) {
+      const status = q.status || (q.answers ? 'answered' : 'open');
+      question.run(
+        q.id,
+        from.row.thread,
+        q.team,
+        from.row.title,
+        q.purpose,
+        q.why,
+        JSON.stringify(q.items),
+        status,
+        ago(q.ago),
+        new Date(Date.now() + 3 * 86400000 - q.ago * 86400000).toISOString(),
+        status === 'open' ? null : JSON.stringify(q.answers || []),
+        q.note || null,
+        status === 'open' ? null : ago(q.decided),
+      );
+      const key = `request:question:${q.id}`;
+      for (const [days, text] of q.notes || []) {
+        noted.run(key, text, ago(days));
+      }
+      if (q.read !== undefined) {
+        read.run(key, ago(q.read), ago(q.read));
+      }
+    }
+  }
+  const questioned = new Set(DB.sqlite.prepare('SELECT thread FROM questions').all()
+    .map((r) => r.thread));
+  for (const { row } of store.threads.values()) {
+    if (row.permalink && questioned.has(row.thread)) {
+      DB.sqlite.prepare(`INSERT OR IGNORE INTO messages (source, tenant, channel_id, id, thread,
+          at, permalink) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+        row.source,
+        row.tenant,
+        row.channel_id,
+        row.root_id,
+        row.thread,
+        row.root_at || row.any_at,
+        row.permalink,
+      );
+    }
+  }
 
   // Lena asks for Wonka's two orgs to be one (src/orgmerge.js): it waits in the admin team's inbox.
   DB.sqlite.prepare(`INSERT INTO org_merge_requests (slug, into_slug, note, requested_by, requested_name,
@@ -1386,6 +1463,25 @@ export function createAdmin(store, {
       .run(...[`portal:${tenant}:${wonkaChannel}:m0wonka0000001`, tenant, wonkaChannel,
         `channels/wonka/edge/portal-${wonkaChannel}/m0wonka0000001/`, at, at, at, at]);
   }
+  // A second organization of Wonka's on the app, with its channel numbered (src/admin.js
+  // `autoApproveIntegration`): Thread agents shows both under the app, each by its organization.
+  {
+    const { channel } = portalDb.sqlite.prepare(`INSERT INTO integration_customers (host, tenant,
+        customer, name, enabled, org_name) VALUES ('panel-prod', '0000000000000000000000B1@AdobeOrg',
+        'agents-wonka-2', 'agents-wonka-2', 1, 'Wonka Industries - Chocolate Room (Stage)')
+      RETURNING channel`).get();
+    DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
+      VALUES ('team', 10, 'portal', 'channel_id', ?, 'edge', 'manual assignment')`).run(`^${channel}$`);
+    const tenant = `${channel}.embed.invalid`;
+    const at = new Date(Date.now() - 5 * 3600000).toISOString();
+    DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, fetched_at)
+      VALUES ('portal', ?, ?, 'agents-wonka-2', ?)`).run(tenant, channel, at);
+    DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+        kind, channel_name, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'portal', ?, ?, 'm0wonka0000002', 'wonka', 'edge', 'channel', 'agents-wonka-2', ?, ?, ?, ?, 1, ?)`)
+      .run(...[`portal:${tenant}:${channel}:m0wonka0000002`, tenant, channel,
+        `channels/wonka/edge/portal-${channel}/m0wonka0000002/`, at, at, at, at]);
+  }
   const access = portalDb.sqlite.prepare(`INSERT INTO integration_requests (host, tenant, subject,
       name, email, org_name, status, requested_at, seen_at, attempts, decided_at, decided_by,
       decided_name, reason) VALUES ('panel-prod', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -1490,6 +1586,39 @@ export function createAdmin(store, {
     sec(0.6),
     sec(0.5),
   );
+  // A reservation can be finished in place, or removed in favor of the verified domain.
+  const portal = portalDb.sqlite;
+  for (const r of EMPTY_RESERVATIONS) {
+    const tenant = `T${r.id}@AdobeOrg`;
+    const subject = `U${r.id}@AdobeID`;
+    const name = `assist-initech-${r.id}`;
+    const { channel } = portal.prepare(`INSERT INTO integration_customers (host, tenant, customer,
+      name, approved_by, approved_at, auto_approve, auto_by, auto_at, auto_reserved)
+      VALUES ('assist-prod', ?, ?, ?, 'admin@example.com', ?, 1, 'admin@example.com', ?, 1)
+      RETURNING channel`).get(tenant, name, name, sec(1), sec(1));
+    portal.prepare("INSERT INTO channel_audiences VALUES (?, 'individual', 'admin@example.com', ?)")
+      .run(channel, sec(1));
+    let actor = null;
+    if (r.status === 'approved') {
+      portal.prepare('UPDATE integration_customers SET enabled = 1 WHERE channel = ?').run(channel);
+      ({ actor } = portal.prepare(`INSERT INTO integration_actors (channel, name) VALUES (?, ?)
+        RETURNING actor`).get(channel, r.name));
+      portal.prepare(`INSERT INTO integration_members (channel, subject, actor, approved_by,
+        approved_at) VALUES (?, ?, ?, 'admin@example.com', ?)`)
+        .run(channel, subject, actor, sec(1));
+      for (const [target, value] of [['team', 'forms'], ['org', 'initech']]) {
+        DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value)
+          VALUES (?, 10, 'portal', 'channel_id', ?, ?)`).run(target, `^${channel}$`, value);
+      }
+    }
+    portal.prepare(`INSERT INTO integration_requests (id, host, tenant, subject, name, email,
+      org_name, status, requested_at, seen_at, channel, actor, decided_at, decided_by)
+      VALUES (?, 'assist-prod', ?, ?, ?, ?, 'Initech', ?, ?, ?, ?, ?, ?, ?)`)
+      .run(r.id, tenant, subject, r.name, r.email, r.status, sec(1), sec(1), channel, actor, actor ? sec(1) : null, actor ? 'admin@example.com' : null);
+  }
+  portal.prepare(`INSERT INTO integration_catches VALUES ('assist-prod', ?, 'domain',
+    'initech.example', 'admin@example.com', ?)`)
+    .run(initechChannel, sec(0.5));
   // Wonka's customer name, as an admin set it on its page.
   portalDb.sqlite.prepare(`UPDATE integration_customers SET audience_name = 'Wonka',
       audience_name_by = 'priya@example.com', audience_name_at = ? WHERE channel = ?`).run(sec(2.5), wonkaChannel);
@@ -1522,6 +1651,7 @@ export function createAdmin(store, {
       decline: async () => ({ ok: true }),
       accessRequests: (a) => portalPlatform.accessRequests({ DB: portalDb }, a),
       reserveAccess: (a) => portalPlatform.reserve({ DB: portalDb }, a),
+      consolidateAccess: (a) => portalPlatform.consolidateAccess({ DB: portalDb }, a),
       enrollAccess: (a) => portalPlatform.enroll({ DB: portalDb }, a),
       declineAccess: (a) => portalPlatform.declineRequest({ DB: portalDb }, a),
       accessChannels: (a) => portalPlatform.accessChannels({ DB: portalDb }, a),
@@ -1537,7 +1667,7 @@ export function createAdmin(store, {
       setMemberActive: (a) => portalPlatform.memberActive({ DB: portalDb }, a),
       accessLog: (a) => portalPlatform.accessLog({ DB: portalDb }, a),
     },
-    AGENT_MODEL: 'dev',
+    AGENT_MODEL: PREVIEW_MODEL,
     AGENT_CHANNELS: 'C0ACMEAEM',
     // The fake inbox's staff (the team wizard counts only them).
     STAFF_DOMAINS: 'example.com',
@@ -1555,6 +1685,8 @@ export function createAdmin(store, {
     // which runs extraction scripts (src/extract.js) in this process, with network access: the
     // preview's scripts are your own.
     SLACK_BOT_TOKEN: 'xoxb-made-up-preview-token',
+    // Native sessions are simulated by /__dev/terminal, never a live lease.
+    LEASE_LIMIT: { limit: async () => ({ success: false }) },
     // The images of the computers on the SLICC kernel, as the bucket lists them
     // (scripts/computer-images.mjs): the real ones' names and layers, with made-up sizes, and
     // not the renderer Worker's, which the index leaves out.
@@ -1614,23 +1746,24 @@ export function createAdmin(store, {
     DB.sqlite.exec(`INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('fluffyjaws', 'channel', 'C0INITECH1', 1, 'Dana', '2026-10-26T09:05:00Z')`);
   });
-  // The computer is on for the platform team already, and posting in one of its channels: the
-  // per-channel lists put the channels switched on their own first. Web search is on for the
+  for (const [team, image] of Object.entries(TEAM_IMAGES)) {
+    DB.sqlite.prepare(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by, changed_at)
+      VALUES ('computer', 'team', ?, 1, 'Dana', '2026-10-24T09:00:00Z')`).run(team);
+    DB.sqlite.prepare(`INSERT INTO agent_tool_options (tool, team, name, value, changed_by, changed_at)
+      VALUES ('computer', ?, 'image', ?, 'Dana', '2026-10-27T09:00:00Z')`).run(team, image);
+  }
+  // Posting is on in one of the platform team's channels: the per-channel lists put the
+  // channels switched on their own first. Web search is on for the
   // team as migration 0077 turned it on (without Workers AI here, the page says it cannot run),
   // and reading the customer's channels as migration 0102 did, with one channel opted out.
   DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by, changed_at) VALUES
-    ('computer', 'team', 'platform', 1, 'Dana', '2026-10-24T09:00:00Z'),
     ('post_message', 'channel', 'C0INITECH1', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('any_thread', 'channel', 'C0EDGEQ01', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('web_search', 'team', 'platform', 1, 'migration 0077', '2026-11-18T00:00:00Z'),
     ('org_threads', 'team', 'platform', 1, 'migration 0102', '2026-11-25T00:00:00Z'),
-    ('ask_bots', 'team', 'platform', 1, 'migration 0130', '2026-12-07T00:00:00Z'),
     ('org_threads', 'channel', 'C0INITECH1', 0, 'Dana', '2026-11-25T09:00:00Z');
     INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('github', 'channel', 'C0GLOBEX01', 1, 'Dana', '2026-10-25T09:00:00Z')`);
-  // The admin team gave platform ops' computers the image for working on data.
-  DB.sqlite.exec(`INSERT INTO agent_tool_options (tool, team, name, value, changed_by, changed_at)
-    VALUES ('computer', 'platform', 'image', 'data', 'Dana', '2026-10-27T09:00:00Z')`);
   // Platform ops' own extraction rules, one saved by its agent (without a label: the inbox shows
   // its field as it is), and its own tech stack: one technology of its own, and one of the admin
   // team's turned off for its channels. The admin team's rule for Figma files, added after
@@ -1717,9 +1850,95 @@ export function createAdmin(store, {
       checkUrl,
       admins,
     ))));
+  // What the agents of two ACME threads asked for in their sidebars (src/toolrequests.js): another
+  // team's MCP server each, routed to that team's managers (scripts/dev-ui-fixtures.mjs has the
+  // sidebar's cards, by the same ids; what is decided in one is not in the other). Edge ops' waits
+  // for Dana with `--manager`, in her personal view and Edge ops' inbox; Forms ops has no manager,
+  // so its own waits in the admin team's (`--admin`), and so does Edge ops' without `--manager`.
+  const routed = [
+    ['Contact form submissions fail', 'forms', 'forms-docs', 'Dana asks whether failing submissions of the Forms block are a known issue. Forms ops document those in this server: I would look this error up there.', 0.76],
+    ['Slow images in Asia', 'edge', 'cdn-logs', 'Dana asks what the CDN logs say about slow images on /products in Asia; only Edge ops\' server has them.', 1.06],
+  ];
+  const toolsAsked = seeded.then(() => {
+    for (const [title, team, name, reason, hours] of routed) {
+      const t = [...store.threads.values()].find(({ row }) => row.title === title);
+      const server = DB.sqlite.prepare('SELECT id, description FROM mcp_servers WHERE scope = \'team\' AND slug = ? AND name = ?').get(team, name);
+      if (t && server) {
+        // Its title as the inbox's fixtures say it, where the labels gave it none.
+        DB.sqlite.prepare('UPDATE threads SET title = COALESCE(title, ?) WHERE thread = ?').run(title, t.row.thread);
+        const sidebar = `sb_dev_tool_${team}`;
+        DB.sqlite.prepare(`INSERT OR IGNORE INTO sidebar_messages (id, thread, role, person, body, at)
+          VALUES (?, ?, 'person', 1, 'Can you look it up?', ?)`).run(sidebar, t.row.thread, new Date(Date.now() - hours * 3600000).toISOString());
+        DB.sqlite.prepare(`INSERT OR IGNORE INTO tool_requests (id, thread, sidebar, kind, name, title,
+            about, reason, approvers, status, created_at, deadline)
+          VALUES (?, ?, ?, 'server', ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
+          `${team === 'forms' ? '7f0a' : '7e0d'}c0de51ab`,
+          t.row.thread,
+          sidebar,
+          String(server.id),
+          `MCP server ${name}`,
+          server.description,
+          reason,
+          team,
+          new Date(Date.now() - hours * 3600000).toISOString(),
+          new Date(Date.now() + (24 - hours) * 3600000).toISOString(),
+        );
+      }
+    }
+  });
+
+  // What follows catch (dev-ui-fixtures.mjs FOLLOW_COUNTS): yesterday's snapshot and today's,
+  // stored as the cron stores them, and today's reported by the real sweep (src/followcounts.js),
+  // which files Edge ops' reports on the first ask, once dev-ui.mjs has seeded who follows what.
+  const followsCounted = seeded.then(() => {
+    const db = DB.sqlite;
+    const day = (n) => new Date(Date.now() - n * 86400000);
+    const long = day(40).toISOString();
+    for (const tech of FOLLOW_COUNTS.follows) {
+      db.prepare(`INSERT OR IGNORE INTO team_follows (team, tech, added_by, added_at)
+        VALUES ('edge', ?, 'dana@adobe.example', ?)`).run(tech, long);
+    }
+    // The topic Edge ops follows, as dev-ui.mjs picks it.
+    const area = db.prepare('SELECT id FROM areas WHERE enabled = 1 ORDER BY id LIMIT 1').get()?.id || 'cdn';
+    const since = day(182).toISOString();
+    const days = [[1, '{"platform":"c1"}', day(1).toISOString()], [0, '{"platform":"c2"}', null]];
+    for (const [n, catalog, reported] of days) {
+      const d = day(n);
+      db.prepare(`INSERT OR IGNORE INTO follow_snapshots (day, at, since, total, relabeled, catalog,
+          reported_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          d.toISOString().slice(0, 10),
+          d.toISOString(),
+          since,
+          FOLLOW_COUNTS.total,
+          n ? 4 : FOLLOW_COUNTS.relabeled,
+          catalog,
+          reported,
+        );
+      for (const [kind, target, before, after] of FOLLOW_COUNTS.counts) {
+        db.prepare(`INSERT OR IGNORE INTO follow_counts (day, kind, target, threads, gone)
+          VALUES (?, ?, ?, ?, 0)`).run(d.toISOString().slice(0, 10), kind, target || area, n ? before : after);
+      }
+      for (const [kind, target] of FOLLOW_COUNTS.gone) {
+        db.prepare(`INSERT OR IGNORE INTO follow_counts (day, kind, target, threads, gone)
+          VALUES (?, ?, ?, 0, 1)`).run(d.toISOString().slice(0, 10), kind, target);
+      }
+    }
+  });
+  let followReports = null;
+  const reportFollows = () => {
+    followReports ||= followsCounted.then(() => {
+      DB.sqlite.prepare('UPDATE team_follows_by SET added_at = ? WHERE team = \'edge\'')
+        .run(new Date(Date.now() - 40 * 86400000).toISOString());
+      return sweepFollowCounts({ ...env, ROOMS: null });
+    });
+    return followReports;
+  };
+
   // The follow rules' shares, as the Worker writes them after a rule change and on the cron; and
   // the GitHub App requests, as the cron files them (src/githubrequests.js).
-  const followed = Promise.all([syncFollowRules(env), seeded.then(() => syncGithubRequests(env))]);
+  const followed = Promise.all([syncFollowRules(env), seeded.then(() => syncGithubRequests(env)),
+    toolsAsked, followsCounted]);
   /** `/api/kb`, its channels, agents and MCP servers, by the real src/kbadmin.js. */
   const kb = async (req, url, body) => {
     await seeded;
@@ -1740,6 +1959,7 @@ export function createAdmin(store, {
     }
     await seeded;
     await followed;
+    await reportFollows();
     // The inbox's viewer: an admin in the admin team's inbox only (the questions asked of them
     // everywhere, `mine`), as src/api.js.
     if (url.pathname === '/api/requests') {
@@ -1754,8 +1974,9 @@ export function createAdmin(store, {
       return new Response(null, { status: 204 });
     }
     const run = { '/api/requests/note': addNote, '/api/requests/resolve': resolveRequest }[url.pathname];
-    // A question's answer goes to its thread's agent (src/agent/question.js): here, nowhere.
-    const told = { ...env, AGENTS: DEV_AGENTS };
+    // A question's answer goes to its thread's agent (src/agent/question.js): here, nowhere. A
+    // reply typed in its thread is judged by a made-up Clef.
+    const told = { ...env, AGENTS: DEV_AGENTS, AI: DEV_REPLY_CLEF };
     const res = run ? await run(told, me, body || {}) : Response.json({ error: 'not found' }, { status: 404 });
     // Re-filing runs right away here.
     while (queued.length) {
@@ -1782,6 +2003,7 @@ export function createAdmin(store, {
       asked = { ...env, AI: DEV_PARTNER_CLEF };
     }
     await followed;
+    await reportFollows();
     const res = await admin(toRequest(req, url, body), asked, url, me);
     // Re-filing runs right away here.
     while (queued.length) {

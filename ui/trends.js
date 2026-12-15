@@ -13,8 +13,9 @@
 /*
  * The counting of the Topics page's trends (ui/trendview.js draws them), over what
  * GET /api/topics/trends sends (src/trends.js `trendsData`): a thread is
- * `[id, week, channel, org, team, source, kind, topic, areas, tech, weeks, facts]`, `weeks` its
- * messages as `[week, count, …]`, `facts` its docs and links (indexes into the data's `facts`).
+ * `[id, week, channel, org, team, source, kind, topic, areas, tech, weeks, facts, paths]`, `weeks`
+ * its messages as `[week, count, …]`, `facts` its docs and links (indexes into the data's
+ * `facts`), `paths` the topics and parts below its areas Clef put it in (the data's `paths`).
  * Its global `Trends`, with nothing of the page in it, so Node tests it.
  *
  * A week counts in one of three units:
@@ -60,7 +61,7 @@
   const SPIKE_LIFT = 3;
 
   const I = {
-    id: 0, week: 1, channel: 2, org: 3, team: 4, source: 5, kind: 6, topic: 7, areas: 8, tech: 9, weeks: 10, facts: 11,
+    id: 0, week: 1, channel: 2, org: 3, team: 4, source: 5, kind: 6, topic: 7, areas: 8, tech: 9, weeks: 10, facts: 11, paths: 12,
   };
 
   /** The weeks a thread counts in, with how much, in `unit`. */

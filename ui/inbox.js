@@ -35,7 +35,7 @@ const state = {
   sel: { type: new Set(['conversation']) },
   // Facet values excluded, as klickhaus's negative filters: by facet id, like `sel`.
   not: {},
-  order: [], prevKeys: null, shownIds: null, sending: [], sort: 'team', unread: false, mentions: false, scores: new Map(),
+  order: [], prevKeys: null, shownIds: null, sending: [], sort: 'team', unread: false, show: 'recent', scores: new Map(),
   // The thread list on screen, while it stays the same list (see syncList).
   list: newList(),
   // The simple personal view's customer column: the places it holds while you read (columnPlace).
@@ -184,7 +184,8 @@ const lastOf = (t) => (t.kind === 'alert' ? t.any_at : t.last_at);
 const activityOf = (t) => String(lastOf(t) || t.any_at || '');
 // A domain's favicon comes from the Worker (GET /api/favicon, src/favicons.js): one address per
 // domain, which the browser keeps for a week. An https URL (an org's own icon) is as it is.
-const favicon = (domain) => (/^https:\/\//.test(domain) ? domain
+// A product's icon is an address of the inbox's own (src/techicon.js): as it is too.
+const favicon = (domain) => (/^https:\/\/|^\/api\/tech-icon\//.test(domain) ? domain
   : `/api/favicon?domain=${encodeURIComponent(domain)}`);
 // The favicons that did not load (Google has none, or it failed), until they are asked again:
 // their stand-in is drawn instead, not a broken image each time their place is drawn anew.
@@ -761,7 +762,10 @@ function hideCardSoon() {
   card.hideTimer = setTimeout(hideCard, 160);
 }
 /** After a re-render: a card whose name or avatar is gone goes too. */
-function cardGone() { if (card.target && (!card.target.isConnected || card.target.closest?.('.leaving'))) hideCard(); }
+function cardGone() {
+  if (card.target && (!card.target.isConnected || card.target.closest?.('.leaving'))) hideCard();
+  reactionTipGone();
+}
 
 /** What a card shows on: a person's name or picture, a customer's icon or name. */
 const CARD_ON = '[data-p], [data-org]';
@@ -1422,6 +1426,22 @@ function statusOf(t) {
   if (!pass.status.has(t)) pass.status.set(t, computeStatus(t));
   return pass.status.get(t);
 }
+/**
+ * Whether thread `t` has waited past `limit` (ms) at `now` since its last activity: on the wall
+ * clock, and on the working-day clock where weekends stop it (WEEKDAYS_ONLY, in the viewer's time
+ * zone, see waitedFor).
+ */
+function waitedPast(t, now, limit) {
+  const since = Date.parse(lastOf(t)) || now;
+  return now - since > limit
+    && (!WEEKDAYS_ONLY.has(urgencyOf(t)) || waitedFor(since, now) > limit);
+}
+/**
+ * Whether `t` has waited on us longer than its urgency allows (WAIT_US): the rule of the Waiting
+ * too long pile (computeStatus) and of Needs a hand (`handKeeps`), in one place. Whether it
+ * waits on us at all is for the caller.
+ */
+const overdueOnUs = (t, now = Date.now()) => waitedPast(t, now, WAIT_US[urgencyOf(t)]);
 function computeStatus(t) {
   // From the history import: over before the inbox began, nobody waits on it.
   if (t.imported) return 'quiet';
@@ -1440,13 +1460,10 @@ function computeStatus(t) {
   // Resolved with ✅ by staff: nobody is waiting, whoever spoke last.
   if (!alert && mine && !checked(t) && (t.last_staff === 0 || t.mentionedMe)) return 'you';
   const now = Date.now();
-  const since = Date.parse(lastOf(t)) || now;
-  // Past the limit on the wall clock, and on the working-day clock where weekends stop it.
-  const late = (limit) => now - since > limit
-    && (!WEEKDAYS_ONLY.has(u) || waitedFor(since, now) > limit);
   const on = waitingOn(t);
-  if (!alert && !checked(t) && on === 'Us' && late(WAIT_US[u])) return 'waiting';
-  if (!alert && !checked(t) && (on === 'Customer' || on === 'Vendor') && late(WAIT_THEM[u])) return 'silent';
+  if (!alert && !checked(t) && on === 'Us' && overdueOnUs(t, now)) return 'waiting';
+  if (!alert && !checked(t) && (on === 'Customer' || on === 'Vendor')
+    && waitedPast(t, now, WAIT_THEM[u])) return 'silent';
   const team = teamIds();
   if ((t.posters || []).some((p) => team.has(p)) && !t.mentionedMe) return 'team';
   return 'quiet';
@@ -1563,10 +1580,71 @@ const KIND_COLOR = {
 };
 // The names of tech stack and topic ids, as the API sends them (src/label.js vocab).
 const vocabName = (kind, v) => state.data?.vocab?.[kind]?.[v] || v;
+// A technology's icon (its catalog's, its product's or its vendor's, src/techicon.js), or none.
+const techIcon = (v, data = state.data) => data?.vocab?.icons?.[v] || null;
+/** A technology's face: its icon over its initial, which shows where it has none or it fails. */
+const techFace = (v, cls = 'ico tkico') => {
+  const fb = tile(vocabName('tech', v));
+  return techIcon(v) ? favImg(techIcon(v), { cls, fallback: fb }) : fb;
+};
 // A thread's channel's tech stack, and what the thread is about (both multi-valued).
 const techOf = (t) => t.tech || [];
 const topicsOf = (t) => t.label?.topics || [];
 const colorOf = (map) => (v) => map[v] || 'c-none';
+
+/*
+ * Following, the personal view's card of what you follow (ui/follow.js `Follow.state()`): each
+ * product, topic, customer, person and thread you follow is a value (`<kind>:<id>`), and a thread
+ * has the values of what it matches: a product it shows, a topic Clef put it in, its customer,
+ * someone who posted in it, or the thread itself. A thread that came into Personal another way
+ * (your channels, a mention) has none. Every follow is a row, with no thread too.
+ */
+const FOLLOW_KINDS = ['tech', 'area', 'org', 'person', 'account', 'thread'];
+function myFollows() {
+  const me = Follow.state()?.me;
+  return me ? FOLLOW_KINDS.flatMap((k) => (me[k] || []).map((id) => `${k}:${id}`)) : [];
+}
+function followKeys(t) {
+  const me = Follow.state()?.me;
+  if (!me) return [];
+  const has = (k) => new Set((me[k] || []).map(String));
+  const out = [];
+  const tech = has('tech');
+  for (const x of techOf(t)) if (tech.has(String(x))) out.push(`tech:${x}`);
+  const area = has('area');
+  for (const x of topicsOf(t)) if (area.has(String(x))) out.push(`area:${x}`);
+  if (t.org && has('org').has(String(t.org))) out.push(`org:${t.org}`);
+  const person = has('person');
+  for (const p of new Set(t.posters || [])) if (person.has(String(p))) out.push(`person:${p}`);
+  const account = has('account');
+  for (const p of t.participants || []) if (p.key && account.has(p.key)) out.push(`account:${p.key}`);
+  const thread = has('thread');
+  for (const k of [t.thread, ...(t.members || []).map((m) => m.thread)]) if (thread.has(k)) { out.push(`thread:${t.thread}`); break; }
+  return [...new Set(out)];
+}
+const followSplit = (v) => { const i = String(v).indexOf(':'); return [v.slice(0, i), v.slice(i + 1)]; };
+function followLabel(v) {
+  const [kind, id] = followSplit(v);
+  if (kind === 'thread') return state.data?.threads.find((t) => t.thread === id)?.title || Follow.name(kind, id) || 'A thread';
+  return Follow.name(kind, id) || id;
+}
+const FOLLOW_NOUN = {
+  tech: 'Product', area: 'Topic', org: 'Customer', person: 'Person', account: 'Person', thread: 'Thread',
+};
+function followFace(v) {
+  const [kind, id] = followSplit(v);
+  if (kind === 'org') {
+    const t = (state.data?.threads || []).find((x) => x.org === id && orgIcon(x));
+    const fb = tile(followLabel(v));
+    return t ? favImg(orgIcon(t), { cls: 'ico', fallback: fb }) : fb;
+  }
+  if (kind === 'person' || kind === 'account') return avatar(followLabel(v), null, 'ico round').replace(/ title="[^"]*"/, ' aria-hidden="true"');
+  if (kind === 'tech' && techIcon(id)) return favImg(techIcon(id), { cls: 'ico tkico', fallback: tile(followLabel(v)) });
+  return tile(followLabel(v));
+}
+function followColor(v) {
+  return { tech: 'c-blue', area: 'c-green', org: 'c-customer', thread: 'c-none' }[followSplit(v)[0]] || 'c-team';
+}
 
 // The cards in this order. A facet with `into` is shown in that facet's card, below its own
 // rows, and still filters on its own (both must match).
@@ -1589,7 +1667,7 @@ const FACETS = [
   { id: 'topic', title: 'Topic', value: topicsOf, multi: true, labelFn: (v) => vocabName('topics', v), limit: 12,
     face: (v) => tile(vocabName('topics', v)) },
   { id: 'tech', title: 'Tech stack', value: techOf, multi: true, labelFn: (v) => vocabName('tech', v), limit: 12,
-    face: (v) => tile(vocabName('tech', v)) },
+    face: (v) => techFace(v) },
   { id: 'next', title: 'Waiting on', value: waitingOn, order: ['Us', 'Customer', 'Vendor', 'Nobody'], hint: WAITING_HINT,
     glyph: (v) => WAITING_ICON[v], color: colorOf({ Us: 'c-red', Customer: 'c-silent', Vendor: 'c-silent' }) },
   { id: 'involves', title: 'Involves', value: involvement, multi: true, labelFn: involvesLabel, color: involvesColor,
@@ -1603,46 +1681,58 @@ const FACETS = [
   { id: 'platform', title: 'Platform', value: platform, order: ['Slack', 'Teams', 'Discord', 'Portal'],
     icon: (v) => PLATFORM_SITE[v],
     color: colorOf({ Slack: 'c-slack', Teams: 'c-msteams', Discord: 'c-discord', Portal: 'c-portal' }) },
+  // The personal view's only (`personal`): what you follow, yourself.
+  { id: 'follow', title: 'Following', value: followKeys, multi: true, personal: true, labelFn: followLabel,
+    limit: 12, order: myFollows, face: followFace, color: followColor,
+    hintOf: (v) => `${FOLLOW_NOUN[followSplit(v)[0]] || 'Following'}: ${followLabel(v)}` },
 ];
 // The views: the inbox of one of the viewer's teams (`state.team`), or the personal view
 // (`state.sort` is 'personal'), the threads of the channels they posted or were mentioned in,
-// whichever team they are filed under. The personal view (latest activity first) keeps the customer and platform
-// cards only, and picks one customer at a time; it shows conversations, not alerts. A team's
-// view has every card. Each view has filters of its own ("filters per view", below), and those
+// whichever team they are filed under. The personal view (latest activity first) has its Show
+// and Following cards (showsCard, simpleFollows), then the customer and platform cards only, and
+// picks one customer at a time; it shows conversations, not alerts. A team's view has every card
+// but Following (yours, not the team's). Each view has filters of its own ("filters per view", below), and those
 // on the cards a view does not show (the expert view's, in the simple one) do not apply in it.
-const PERSONAL_FACETS = FACETS.filter((f) => f.id === 'customer' || f.id === 'platform');
+const PERSONAL_FACETS = ['follow', 'customer', 'platform'].map((id) => FACETS.find((f) => f.id === id)).filter(Boolean);
+const TEAM_FACETS = FACETS.filter((f) => !f.personal);
 const personal = () => state.sort === 'personal';
 /*
  * The personal view is simple unless you turn the expert view on (the user menu, the `expert`
  * setting): the expert view is the personal view as it was, with every card and each thread's
- * status, people and reactions. The simple one filters by customer only (SIMPLE_FACETS), and
- * `main.simple` is set while it is on screen (see syncRail).
+ * status, people and reactions. The simple one filters by what it shows, what you follow and
+ * customer only (SIMPLE_FACETS), and `main.simple` is set while it is on screen (see syncRail).
  */
 const expertOn = () => state.settings?.expert === true;
 const simple = () => personal() && !expertOn();
-const SIMPLE_FACETS = FACETS.filter((f) => f.id === 'customer');
+const SIMPLE_FACETS = FACETS.filter((f) => f.id === 'customer' || f.id === 'follow');
 /** Which inbox is on screen (or `data` is of): a team's slug, or `~personal`. */
 const scopeKey = () => (personal() ? '~personal' : state.team);
 const scopeOf = (data) => (data.personal ? '~personal' : data.team);
 const viewFacets = () => {
-  if (!personal()) return FACETS;
+  if (!personal()) return TEAM_FACETS;
   return simple() ? SIMPLE_FACETS : PERSONAL_FACETS;
 };
 const single = (id) => personal() && id === 'customer';
 /*
- * Mentions (`state.mentions`, `mentions=1` in the address): the personal view's one switch past
- * the customers, beside unread only. It keeps what the red badges count, as Slack's do: the
- * threads that mention you and the threads you are in (you posted or were mentioned in them,
- * src/threads.js inboxReadFacts), read or not (a mention you have read, too: `mentioned` has
- * everyone ever mentioned in the thread, `posters` everyone who posted), and any other thread
- * the badge counts (youCount: a question asked of you); with unread only, the unread ones of them,
- * so a customer's badge is never over a list without the threads it counts. It is not a card,
- * and team views do not have it (their Involves card has "me"), so it filters nothing there.
+ * The personal view's pick (`state.show`: 'you', 'recent' or 'hand'; its Show card, showsCard):
+ * For you (`mentions=1` in the address), All recent (none), or Needs a hand (`hand=1`, see
+ * `handKeeps`). For you keeps what the red badges count, as Slack's do: the threads that mention
+ * you and the threads you are in (you posted or were mentioned in them, src/threads.js
+ * inboxReadFacts), read or not (a mention you have read, too: `mentioned` has everyone ever
+ * mentioned in the thread, `posters` everyone who posted), and any other thread the badge counts
+ * (youCount: a question asked of you); with unread only, the unread ones of them, so a badge is
+ * never over a list without the threads it counts. Team views do not have it (their Involves card
+ * has "me"), so it filters nothing there. The pick last made is kept for the next visit
+ * (PERSONAL_SHOW_KEY); without one it is All recent.
  */
-const mentionsOn = () => personal() && state.mentions;
+const whichShow = () => (personal() ? state.show : 'recent');
+const mentionsOn = () => whichShow() === 'you';
+// Only over the personal view's own data: for a moment after a switch back, `state.data` is still
+// a team's (loadInbox has not ended), and Needs a hand's rows must not be drawn over it.
+const handOn = () => whichShow() === 'hand' && Boolean(state.data) && scopeOf(state.data) === '~personal';
 const namesMe = (t) => Boolean(t.mentionedMe || t.unreadMentions > 0)
   || (t.mentioned || []).some((m) => m.person === viewerId());
-const forMe = (t) => namesMe(t) || (t.posters || []).includes(viewerId()) || youCount(t) > 0;
+const forYou = (t) => namesMe(t) || (t.posters || []).includes(viewerId()) || youCount(t) > 0;
 /** Into the personal view: one customer stays picked, the open thread's if it is one of them. */
 function onePick() {
   const set = state.sel.customer;
@@ -1664,9 +1754,11 @@ function valuesOf(f, t) {
 }
 // Unread only keeps every thread the list has shown since it was opened (see syncList), so a
 // row does not vanish when you, or you elsewhere, read it.
+// `except` leaves one filter out: a facet's id, or `show` (the Show card counts what it would keep).
 const passes = (t, except) => (!state.unread || keptUnread(t))
   && (!personal() || t.kind !== 'alert')
-  && (!mentionsOn() || forMe(t))
+  && (except === 'show' || !mentionsOn() || forYou(t))
+  && (except === 'show' || !handOn() || handKeeps(t))
   && viewFacets().every((f) => f.id === except || facetPasses(f, t));
 /**
  * Whether `t` passes facet `f`, as in klickhaus: one of its values is picked (when any are),
@@ -1779,7 +1871,7 @@ function facetRows(f) {
     group = g;
     const out = off.has(v);
     const label = rowLabel(f, v);
-    return `${head}<div class="fr ${on.has(v) ? 'on' : ''}${out ? 'off' : ''}" data-f="${f.id}" data-v="${esc(v)}" title="${esc((f.hint && f.hint[v]) || label)}${out ? ' (excluded)' : ''}">
+    return `${head}<div class="fr ${on.has(v) ? 'on' : ''}${out ? 'off' : ''}" data-f="${f.id}" data-v="${esc(v)}" title="${esc((f.hintOf && f.hintOf(v)) || (f.hint && f.hint[v]) || label)}${out ? ' (excluded)' : ''}">
       <span class="ind ${v === '(none)' ? 'c-none' : color}"></span>
       ${f.id === 'customer' ? withOrg(ic ? favImg(ic, { cls: 'ico', fallback: withOrg(tile(customerName(v)), v) }) : face, v) || '<span></span>' : (ic ? favImg(ic, { cls: 'ico', fallback: '<span></span>' }) : (face || (em ? `<span class="ico wf wf-${em}" aria-hidden="true"></span>` : '<span></span>')))}
       <span class="lw"><span class="lab${v === '(none)' ? ' dim' : ''}${unread.has(v) ? ' new' : ''}"${unread.has(v) ? ' aria-description="unread threads"' : ''}>${esc(label)}</span>${mentionBadge(mentions.get(v))}</span>
@@ -1812,14 +1904,11 @@ const GROUPS = {
 /** The red badge's tooltip: `n` messages for you (youCount). */
 const youTitle = (n, t = null) => {
   if (t && isQuestionKey(t.thread)) return `Waits for you: ${AGENT_NAME} has a question for you`;
+  if (t && isToolKey(t.thread) && t.team !== 'admin') return `Waits for you: ${AGENT_NAME} asks for your team's MCP server, which only its managers grant`;
   if (t && isRequestKey(t.thread)) return 'Waits for you: a request for the admin team, until it is decided';
   return `Waits for you: ${n} unread ${n === 1 ? 'message' : 'messages'} for you, mentions and replies (a person's or a bot's) in threads you are in`;
 };
 const youBadge = (n) => (n ? `<b class="men" title="${esc(youTitle(n))}">${n > 99 ? '99+' : n}</b>` : '');
-/** Mentions (see mentionsOn): an @ at the top right of the customers, filled while it filters. */
-const AT_ON = 'Showing only threads that mention you or that you are in';
-const AT_OFF = 'Show only threads that mention you or that you are in';
-const atButton = () => `<button class="atme" type="button" data-atme aria-pressed="${state.mentions}" title="${state.mentions ? AT_ON : AT_OFF}" aria-label="Mentions and threads of mine">${AT}</button>`;
 /**
  * What the red badge counts of a thread you have not read, as Slack's does: the messages that
  * mention you, and in a thread you posted or were mentioned in, the others' since
@@ -1828,7 +1917,7 @@ const atButton = () => `<button class="atme" type="button" data-atme aria-presse
 const youCount = (t) => {
   // A request that waits for you (a question an agent asked you, the admin team's request in its
   // inbox) is one, read or not, until it is answered: Inbox in the header counts it so too.
-  if (isQuestionKey(t.thread)) return t.request?.open && (personal() || t.team === state.team) ? 1 : 0;
+  if (isPersonalRequest(t)) return t.request?.open && (personal() || t.team === state.team) ? 1 : 0;
   if (isRequestKey(t.thread)) return t.request?.open && adminRequests() ? 1 : 0;
   return t.unread ? Math.max(t.unreadForYou || 0, mentionsMe(t) ? (t.unreadMentions || 1) : 0) : 0;
 };
@@ -1839,7 +1928,7 @@ const youCount = (t) => {
  */
 const viewCount = (t) => {
   if (personal()) return t.kind === 'alert' ? 0 : youCount(t);
-  return isRequestKey(t.thread) && !isQuestionKey(t.thread) ? youCount(t) : 0;
+  return isRequestKey(t.thread) && !isPersonalRequest(t) ? youCount(t) : 0;
 };
 /**
  * The threads the filters' red badges count: every thread of the view, whatever the filters,
@@ -1892,67 +1981,84 @@ function partnerMarks(partners, where = 'these threads') {
   return `<span class="pms" role="img" aria-label="${esc(say)}" title="${esc(say)}">${marks}</span>`;
 }
 /**
- * The customers' order in the column: those the red badge counts first (youCount), most
- * first, then those with unread threads, then the rest, then the excluded ones; within each your
- * regulars, the others, then the inactive ones (`c.section`, see sectionOf); within those by your
- * involvement with them (`standing.score`, src/standing.js: how much you posted there lately,
- * most first), and by name where it is the same (all are 0 before the inbox has said).
- * `c.name` is looked up once per customer, not in every comparison. A customer goes by its place
- * (`c.at`, see columnPlace), not by what it has unread, nor its score, this instant.
+ * The customers' order in the column, by block (`c.at.block`, see blockOf and columnPlace): the
+ * customers you starred, whatever they have unread; then those with unread threads (or something
+ * that waits for you, youCount); then your regulars by posting hours; then the others; then the
+ * inactive ones; then the excluded ones. Within a block by your involvement with them
+ * (`standing.score`, src/standing.js: how much you posted there lately, most first), and by name
+ * where it is the same (all are 0 before the inbox has said). `c.name` is looked up once per
+ * customer, not in every comparison. A customer goes by its place (`c.at`, see columnPlace), not
+ * by what it has unread, nor its score, this instant.
  */
 const byName = new Intl.Collator(undefined, { sensitivity: 'base' });
 /**
- * Where a customer is in your column's sections, from the first page of the personal view
- * (`standing`, src/standing.js): 0 a regular, one you have posted in often lately, or one you
- * starred (active or not); 2 inactive, where you have neither posted nor been mentioned in two
- * weeks; 1 the others. All are 1 while the inbox has not said.
+ * What a customer is to you, from the first page of the personal view (`standing`,
+ * src/standing.js, and each star's answer): 'starred', one you starred (active or not);
+ * 'regular', one you have posted in often lately (active or not: a regular keeps it through a
+ * lull of two weeks); 'inactive', where you have neither posted nor been mentioned in two weeks;
+ * 'other'. All are 'other' while the inbox has not said.
  */
-const SECTIONS = [
-  { cls: 'regular', title: 'Regular: you have posted here often lately, or starred it' },
-  { cls: '', title: '' },
-  { cls: 'quiet', title: 'Inactive for two weeks' },
-];
+function standingWith(v) {
+  const s = state.data?.standing;
+  if (!s) return 'other';
+  if (s.starred?.includes(v)) return 'starred';
+  if (s.regular?.includes(v)) return 'regular';
+  return s.active?.includes(v) ? 'other' : 'inactive';
+}
+/** A customer's row by what it is to you (standingWith): its class and what its tooltip adds. */
+const STANDINGS = {
+  starred: { cls: 'regular', title: 'Starred: one of your regulars, first in the column' },
+  regular: { cls: 'regular', title: 'Regular: you have posted here often lately' },
+  other: { cls: '', title: '' },
+  inactive: { cls: 'quiet', title: 'Inactive for two weeks' },
+};
 /**
- * A customer's mark in the column (markCustomer): a regular's star, filled, which takes it out of
- * your regulars, and on the others, shown on hover, a star's outline, which puts it among them,
- * and the mute, which takes it out of your inbox.
+ * The column's blocks, in its order: a line goes between two of them (`.cut`), but for the
+ * excluded ones. Starred, then unread, then regulars, the others, the inactive ones, and the
+ * excluded ones at the end.
  */
-const markButton = (section) => {
-  if (!state.data?.standing || state.as) return section === 0 ? wf('star-filled') : '';
-  return section === 0
+const BLOCK = {
+  starred: 0, unread: 1, regular: 2, other: 3, inactive: 4, out: 5,
+};
+/**
+ * The block of customer `v` with the column's facts `c` (its `out`, `unread` and `you`, see
+ * simpleCustomers): excluded, starred, unread, or by what it is to you (standingWith).
+ */
+function blockOf(v, c) {
+  if (c.out) return BLOCK.out;
+  const standing = standingWith(v);
+  if (standing === 'starred') return BLOCK.starred;
+  if (c.unread || c.you > 0) return BLOCK.unread;
+  return BLOCK[standing];
+}
+/**
+ * A customer's mark in the column (markCustomer): a regular's star (one you starred, or one by
+ * your posting hours), filled, which takes it out of your regulars, and on the others, shown on
+ * hover, a star's outline, which puts it among them, and the mute, which takes it out of your
+ * inbox.
+ */
+const markButton = (standing) => {
+  const regular = standing === 'starred' || standing === 'regular';
+  if (!state.data?.standing || state.as) return regular ? wf('star-filled') : '';
+  return regular
     ? `<button class="mk star" type="button" data-mark="unstar" aria-pressed="true" title="Regular. Click to remove from your regulars" aria-label="Regular">${wf('star-filled')}</button>`
     : `<span class="fmk"><button class="mk star" type="button" data-mark="star" aria-pressed="false" title="Add to your regulars" aria-label="Regular">${wf('star')}</button><button class="mk mute" type="button" data-mark="mute" title="Mute until you post or are mentioned here" aria-label="Mute">${wf('volume-off')}</button></span>`;
 };
-function sectionOf(v) {
-  const s = state.data?.standing;
-  if (!s) return 1;
-  if (s.starred?.includes(v)) return 0;
-  if (!s.active.includes(v)) return 2;
-  return s.regular.includes(v) ? 0 : 1;
-}
 /** Your involvement with customer `v` (`standing.score`), 0 while the inbox has not said. */
 const scoreOf = (v) => Number(state.data?.standing?.score?.[v]) || 0;
-const columnPile = (c) => {
-  if (c.out) return 3;
-  if (c.you > 0) return 0;
-  return c.unread ? 1 : 2;
-};
-/** Whether place `a` is above place `b` (negative), below it (positive), or the same. */
-const placeOrder = (a, b) => a.pile - b.pile || b.you - a.you;
-const columnOrder = ([, a], [, b]) => placeOrder(a.at, b.at) || a.section - b.section
+const columnOrder = ([, a], [, b]) => a.at.block - b.at.block
   || b.at.score - a.at.score || byName.compare(a.name, b.name);
 /**
  * The column stays put while you read (`state.column`) with the pointer on it: reading the last
- * unread thread of a customer took its badge and its bold away, and moved it to the bottom under
- * the pointer. A customer's place is the highest it has had since the pointer came onto the column
- * (pointerOnColumn): what comes in moves it up at once, what you read moves it down only once the
- * pointer has left the column, or the inbox has been away for `AWAY_MS` (forgetColumn), or in a
- * new column (another view, the expert view, viewing as someone, a reload). Its score (scoreOf)
- * is held so too: the highest it has had, so that a post of yours moves its customer up at once,
- * and the scores of the others, which fall as their messages age, move nobody down under the
- * pointer. With the pointer elsewhere, nothing is held but the open thread's customer's place: the
- * column is in its order as it is now, so that the customers you read from the list do not stay
- * above your regulars all day, which reads as a column by name with the regulars at its end
+ * unread thread of a customer took its badge and its bold away, and moved it down under the
+ * pointer. A customer's place (`{ block, score }`) is the highest it has had since the pointer
+ * came onto the column (pointerOnColumn): its block the first it has been in (blockOf), its score
+ * (scoreOf) the highest. What comes in, a star or a post of yours moves it up at once; what you
+ * read, an unstar, or a score that falls as its messages age moves it down only once the pointer
+ * has left the column, or the inbox has been away for `AWAY_MS` (forgetColumn), or in a new column
+ * (another view, the expert view, viewing as someone, a reload). With the pointer elsewhere,
+ * nothing is held but the open thread's customer's place: the column is in its order as it is now,
+ * so that the customers you read from the list do not stay above your regulars all day
  * (adobe/helix-opspile-feedback#10). Its badge and bold are what it has now. An excluded customer
  * goes to the end at once, as you asked, and starts afresh when it is let back in.
  */
@@ -1960,7 +2066,7 @@ function columnPlace(v, c, open) {
   const as = state.data?.as || null;
   if (state.column?.as !== as) state.column = { as, held: new Map() };
   const { held } = state.column;
-  const now = { pile: columnPile(c), you: c.you, score: scoreOf(v) };
+  const now = { block: blockOf(v, c), score: scoreOf(v) };
   if (c.out || (!columnPointer.on && v !== open)) {
     if (c.out) held.delete(v);
     else held.set(v, now);
@@ -1968,7 +2074,7 @@ function columnPlace(v, c, open) {
   }
   const was = held.get(v);
   if (!was) held.set(v, now);
-  else if (placeOrder(now, was) < 0) held.set(v, { ...now, score: Math.max(now.score, was.score) });
+  else if (now.block < was.block) held.set(v, { ...now, score: Math.max(now.score, was.score) });
   else if (now.score > was.score) held.set(v, { ...was, score: now.score });
   return held.get(v);
 }
@@ -2023,7 +2129,7 @@ function simpleCustomers() {
     by.set(t.org, c);
   }
   // What waits for you, by customer, over the whole view (badgePool), an excluded customer's too
-  // (the @ leaves none out: it keeps what the badge counts): the column adds up to Personal's
+  // (For you leaves none out: it keeps what the badge counts): the column adds up to Personal's
   // number.
   for (const t of badgePool()) {
     const c = by.get(t.org) || { unread: Boolean(t.unread), you: 0 };
@@ -2035,30 +2141,145 @@ function simpleCustomers() {
   for (const [v, c] of by) {
     c.name = customerName(v);
     c.at = columnPlace(v, c, open);
-    c.section = c.out ? 1 : sectionOf(v);
+    c.standing = standingWith(v);
   }
-  // A line goes between two sections of one place (the same pile and badge): where a customer's
-  // differs from the one above.
+  // A line goes between two blocks: where a customer's differs from the one above. The excluded
+  // ones, struck through, need none.
   let above = null;
   const rows = [...by].sort(columnOrder).map(([v, c]) => {
-    const { cls, title } = SECTIONS[c.section];
-    const cut = above && !placeOrder(above.at, c.at) && above.section !== c.section;
+    const { cls, title } = c.out ? STANDINGS.other : STANDINGS[c.standing];
+    const cut = above && !c.out && above.at.block !== c.at.block;
     above = c;
     const why = c.out ? ' (excluded)' : (title && `. ${title}`);
     return `<div class="fr${on.has(v) ? ' on' : ''}${c.out ? ' off' : ''}${cls ? ` ${cls}` : ''}${cut ? ' cut' : ''}" data-f="customer" data-v="${esc(v)}" title="${esc(c.name)}${esc(why)}">
-      ${logo(v, all)}<span class="lab${c.unread ? ' new' : ''}">${esc(c.name)}</span>${notButton(Boolean(c.out))}${c.out ? '' : markButton(c.section)}${youBadge(c.you)}</div>`;
+      ${logo(v, all)}<span class="lab${c.unread ? ' new' : ''}">${esc(c.name)}</span>${notButton(Boolean(c.out))}${c.out ? '' : markButton(c.standing)}${youBadge(c.you)}</div>`;
   }).join('');
   const you = [...by.values()].reduce((n, c) => n + c.you, 0);
-  return `<div class="card simple" data-f="customer"><h3>Customers${atButton()}</h3>
+  return `<div class="card simple" data-f="customer"><h3>Customers</h3>
     <div class="fr all${on.size ? '' : ' on'}" data-clear="1"><span class="logo"></span><span class="lab">All customers</span>${youBadge(you)}</div>${rows}</div>`;
+}
+
+// ---------------------------------------------------------------- Show and Following
+/*
+ * The personal view's own cards, above its customers (and, in the expert view, above its other
+ * cards): Show, which of its picks is on (whichShow: For you, Needs a hand or All recent; one at a
+ * time, kept for the next visit, pickShow), and Following, what you follow (the `follow` facet),
+ * whose title has the mark of new suggestions of what to follow (suggestMark).
+ */
+const SHOWS = [
+  ['you', 'For you', 'Mentions of you, threads you are in, and questions for you', 'user'],
+  ['hand', 'Needs a hand', 'No Adobe answer yet, in what you follow', 'hand'],
+  ['recent', 'All recent', 'Every thread of your personal view, latest activity first', 'clock'],
+];
+function showsCard() {
+  const pool = listed().filter((t) => passes(t, 'show'));
+  const known = hand.keys.size > 0;
+  const of = {
+    you: pool.filter(forYou), hand: known ? pool.filter(handKeeps) : [], recent: pool,
+  };
+  const n = { you: of.you.length, hand: known ? of.hand.length : null, recent: of.recent.length };
+  // The red badge: what waits for you, whatever the filters (as the customers' add up to it).
+  const waits = badgePool().reduce((k, t) => k + viewCount(t), 0);
+  const max = Math.max(1, n.recent);
+  const rows = SHOWS.map(([id, name, say, icon]) => {
+    const on = whichShow() === id;
+    const bold = of[id].some((t) => t.unread) ? ' new' : '';
+    const badge = id === 'you' ? youBadge(waits) : '';
+    const head = `<div class="fr${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-show="${id}" title="${esc(say)}">`;
+    if (simple()) return `${head}<span class="logo sh"><span class="wf wf-${icon}" aria-hidden="true"></span></span><span class="lab${bold}">${esc(name)}</span>${badge}</div>`;
+    const count = n[id] === null ? '' : String(n[id]);
+    const meter = n[id] === null ? '<span></span>' : `<span class="bar c-accent" style="width:${Math.max(2, Math.round((n[id] / max) * 100))}%"></span>`;
+    return `${head}<span class="ind c-accent"></span><span class="ico wf wf-${icon}" aria-hidden="true"></span><span class="lw"><span class="lab${bold}">${esc(name)}</span>${badge}</span><span class="n">${count}</span>${meter}</div>`;
+  });
+  return `<div class="card show${simple() ? ' simple' : ''}" data-f="show" role="radiogroup" aria-label="Personal shows"><h3>Show</h3>${rows.join('')}</div>`;
+}
+/** Find something to follow, as a row: where you follow nothing yet. */
+const findRow = () => (Follow.ready() ? '<div class="fr all" data-fsugg><span class="logo"></span><span class="lab dim">Follow products, topics and customers</span></div>' : '');
+/**
+ * The simple view's Following: each follow by its picture and name, bold with unread threads,
+ * with the red badge of what waits for you there; a click filters by it (several at once), ≠
+ * leaves it out. The first FOLLOWS_SHOWN, then the rest behind "N more".
+ */
+const FOLLOWS_SHOWN = 8;
+function simpleFollows() {
+  const all = listed().filter((t) => passes(t, 'follow'));
+  const on = state.sel.follow || new Set();
+  const off = state.not.follow || new Set();
+  const by = new Map(myFollows().map((v) => [v, { unread: false, you: 0 }]));
+  for (const v of [...on, ...off]) if (!by.has(v)) by.set(v, { unread: false, you: 0 });
+  for (const t of all) for (const v of followKeys(t)) { const c = by.get(v); if (c) c.unread ||= Boolean(t.unread); }
+  for (const t of badgePool()) for (const v of followKeys(t)) { const c = by.get(v); if (c) c.you += viewCount(t); }
+  const order = [...by].map(([v, c]) => [v, { ...c, name: followLabel(v) }])
+    .sort(([a, x], [b, y]) => FOLLOW_KINDS.indexOf(followSplit(a)[0]) - FOLLOW_KINDS.indexOf(followSplit(b)[0]) || byName.compare(x.name, y.name));
+  const open = state.followsOpen || order.length <= FOLLOWS_SHOWN + 1;
+  const rows = order.filter(([v], i) => open || i < FOLLOWS_SHOWN || on.has(v) || off.has(v)).map(([v, c]) => {
+    const out = off.has(v);
+    return `<div class="fr${on.has(v) ? ' on' : ''}${out ? ' off' : ''}" data-f="follow" data-v="${esc(v)}" title="${esc(`${FOLLOW_NOUN[followSplit(v)[0]]}: ${c.name}${out ? ' (excluded)' : ''}`)}">
+      <span class="logo">${followFace(v)}</span><span class="lab${c.unread ? ' new' : ''}">${esc(c.name)}</span>${notButton(out)}${out ? '' : youBadge(c.you)}</div>`;
+  });
+  const more = open ? '' : `<div class="fr all" data-follows-more><span class="logo"></span><span class="lab dim">${order.length - FOLLOWS_SHOWN} more</span></div>`;
+  const clear = on.size || off.size ? '<span class="clear" data-clear="1">Clear</span>' : '';
+  return `<div class="card simple follows${clear ? ' active' : ''}" data-f="follow"><h3>Following${clear}${suggestMark()}</h3>${rows.join('') || findRow()}${more}</div>`;
+}
+
+/*
+ * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js): asked once the
+ * personal view is on screen, again after a follow changes and every SUGGEST_EVERY; never while
+ * viewing as someone (the suggestions are the viewer's). The mark on Following counts those on a
+ * signal of yours that no suggestions list has shown you yet (FollowSuggest.unseen). A failed ask
+ * keeps the last answer, or none (no mark, never a wrong one), and is not asked again before
+ * `retryAt`: SUGGEST_RETRY, doubling with each failure in a row up to SUGGEST_EVERY, as every
+ * render asks. A forced ask (a follow changed) while one is out is made once that one is back:
+ * the answer on its way was read before the change.
+ */
+const SUGGEST_EVERY = 30 * 60 * 1000;
+const SUGGEST_RETRY = 30 * 1000;
+const suggested = {
+  data: null, at: 0, busy: false, again: false, fails: 0, retryAt: 0,
+};
+async function loadSuggested(force = false) {
+  if (state.as || !personal() || !Follow.ready()) return;
+  if (suggested.busy) {
+    if (force) suggested.again = true;
+    return;
+  }
+  const now = Date.now();
+  if (!force && (suggested.retryAt > now || (suggested.at && now - suggested.at < SUGGEST_EVERY))) return;
+  suggested.busy = true;
+  let ok = false;
+  try {
+    suggested.data = await get('/api/follows/suggest');
+    suggested.at = Date.now();
+    suggested.fails = 0;
+    suggested.retryAt = 0;
+    ok = true;
+  } catch {
+    // The last answer stays; the next ask waits.
+    suggested.fails += 1;
+    suggested.retryAt = Date.now() + Math.min(SUGGEST_EVERY, SUGGEST_RETRY * 2 ** (suggested.fails - 1));
+  } finally {
+    suggested.busy = false;
+  }
+  if (suggested.again) {
+    suggested.again = false;
+    loadSuggested(true);
+  } else if (ok && personal()) renderFilters();
+}
+/** The mark of new suggestions on Following's title, a button that opens them (Follow.suggest). */
+function suggestMark() {
+  if (state.as || !Follow.ready()) return '';
+  const n = FollowSuggest.unseen(suggested.data).length;
+  const say = n ? `${n} new ${n === 1 ? 'suggestion' : 'suggestions'} of what to follow, picked for you` : 'Find something to follow';
+  return `<button type="button" class="fsugg${n ? ' new' : ''}" data-fsugg title="${esc(say)}" aria-label="${esc(say)}">${n ? `<span class="dot" aria-hidden="true"></span>${n} new` : 'Find more'}</button>`;
 }
 
 function renderFilters() { inPass(filterCards); keepFiltersAt(); }
 function filterCards() {
   syncList();
   offViewSoon();
+  if (personal()) loadSuggested();
   if (simple()) {
-    const html = simpleCustomers();
+    const html = `${showsCard()}${simpleFollows()}${simpleCustomers()}`;
     const box = $('facets');
     if (box.__html !== html) { setHtml(box, html); box.__html = html; }
     return;
@@ -2069,10 +2290,11 @@ function filterCards() {
   const cards = viewFacets().filter((f) => !f.into).map((f) => {
     const parts = cardFacets(f.id);
     const on = parts.some((x) => filterCount(x.id));
-    const at = personal() && f.id === 'customer' ? atButton() : '';
-    return `<div class="card${on ? ' active' : ''}" data-f="${f.id}"><h3>${esc(f.title)}${on ? '<span class="clear" data-clear="1">Clear</span>' : ''}${at}</h3>
-      ${parts.map((x) => `${x === f ? '' : `<div class="fg">${esc(x.title)}</div>`}${facetRows(x)}`).join('')}</div>`;
+    const rows = f.id === 'follow' && !myFollows().length && !on ? findRow() : null;
+    return `<div class="card${on ? ' active' : ''}" data-f="${f.id}"><h3>${esc(f.title)}${on ? '<span class="clear" data-clear="1">Clear</span>' : ''}${f.id === 'follow' ? suggestMark() : ''}</h3>
+      ${rows ?? parts.map((x) => `${x === f ? '' : `<div class="fg">${esc(x.title)}</div>`}${facetRows(x)}`).join('')}</div>`;
   });
+  if (personal()) cards.unshift(showsCard());
   // Only the cards whose counts or selection changed are rebuilt. They are in `#facets`, which
   // flows them into as many columns as the filters' width has room for (ui/spectrum-inbox.css).
   // Their counts' column is as wide as the most any value can have: every thread listed.
@@ -2445,7 +2667,7 @@ function row(t, hit = null) {
   const p = replies && (!hit || plainHit(hit)) ? preview(t) : null;
   const said = p?.text ? `<span class="snip" title="${esc(`${p.who}: ${p.text}`)}">${p.who ? `${esc(p.who.split(' ')[0])}: ` : ''}${emojify(p.text)}</span>` : '';
   const cust = oneCustomer() ? '' : custChip(t, `${custIcon(t)}${esc(orgName(t))}`);
-  return `${rowOpen(t, hit, oneCustomer() ? ' nocust' : '')}
+  return `${rowOpen(t, hit, `${oneCustomer() ? ' nocust' : ''}${handClass(t, hit)}`)}
     <div class="l1">${statusMark(t, status)}
       <span class="title">${titleHtml(t, hit)}</span>
       <span class="when" title="${esc(activityOf(t))}">${ago(activityOf(t))}</span></div>
@@ -2453,14 +2675,14 @@ function row(t, hit = null) {
       <span class="faces">${faces}</span>
       ${count || mentions ? `<span class="replies${replies && n <= 1 ? ' re' : ''}">${count}${mentions}</span>` : ''}${said}
       <span class="tags">${sideMark(t)}${moods(t)}</span>
-    </div>${hit ? hitLine(hit) : ''}</div>`;
+    </div>${hit ? hitLine(hit) : handLine(t)}</div>`;
 }
 
 /**
  * The list by customer: the simple personal view, but for a search. With a customer picked
  * it is that customer's heading over all of its threads, and the heading leads back.
  */
-const grouped = () => simple() && !searching();
+const grouped = () => simple() && !searching() && !handOn();
 /**
  * A thread's row in the simple personal view: its title (bold while unread) and how long ago,
  * then the latest reply, and the red mark (GROUPS.mark) when it has something for you. The
@@ -2471,12 +2693,12 @@ function simpleRow(t, hit = null) {
   const n = youCount(t);
   const p = (!hit || plainHit(hit)) && Math.max(0, (t.messages || 1) - 1) ? preview(t) : null;
   const said = p?.text ? `<span class="snip" title="${esc(`${p.who}: ${p.text}`)}">${p.who ? `${esc(p.who.split(' ')[0])}: ` : ''}${emojify(p.text)}</span>` : '<span class="snip"></span>';
-  const cust = hit && !oneCustomer() ? custChip(t, esc(orgName(t))) : '';
+  const cust = (hit || handOn()) && !oneCustomer() ? custChip(t, esc(orgName(t))) : '';
   const dot = GROUPS.mark === 'dot' ? `<span class="you"${n ? ` title="${esc(youTitle(n))}"` : ''}></span>` : '';
-  return `${rowOpen(t, hit, ` simple${dot ? ' dotted' : ''}`)}
+  return `${rowOpen(t, hit, ` simple${dot ? ' dotted' : ''}${handClass(t, hit)}`)}
     <div class="l1">${dot}<span class="title">${titleHtml(t, hit)}</span>
       <span class="when" title="${esc(activityOf(t))}">${ago(activityOf(t))}</span></div>
-    <div class="l2">${cust}${linkedTag(t, { partners: !grouped() })}${said}${sideMark(t)}${GROUPS.mark === 'badge' ? youBadge(n) : ''}</div>${hit ? hitLine(hit) : ''}</div>`;
+    <div class="l2">${cust}${linkedTag(t, { partners: !grouped() })}${said}${sideMark(t)}${GROUPS.mark === 'badge' ? youBadge(n) : ''}</div>${hit ? hitLine(hit) : handLine(t)}</div>`;
 }
 /**
  * The list by customer (`shown` in the view's order, latest activity first): each customer
@@ -2897,7 +3119,7 @@ function searchRows(box) {
   const { data, loading, error, q } = state.search;
   const all = data?.hits || [];
   const hits = all.filter((h) => { const t = searchEntry(h.thread); return t && passes(t); });
-  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (state.unread ? 1 : 0) + (mentionsOn() ? 1 : 0);
+  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (state.unread ? 1 : 0) + (whichShow() !== 'recent' ? 1 : 0);
   const filt = filtButton(on);
   let said = 'Searching…';
   if (!loading && error) said = 'Search failed';
@@ -3267,7 +3489,6 @@ const preload = new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) prefetch(e.target.dataset.thread);
 }, { root: $('threads'), rootMargin: '200px' });
 
-const AT = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="2.5"/><path d="M10.5 8v1a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8"/></svg>';
 const FUNNEL = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg>';
 const COMPOSE = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.8H3.6a1.1 1.1 0 0 0-1.1 1.1v8.5a1.1 1.1 0 0 0 1.1 1.1h8.5a1.1 1.1 0 0 0 1.1-1.1V8.5"/><path d="M12 1.9a1.2 1.2 0 0 1 1.7 1.7L8 9.3l-2.3.6.6-2.3z"/></svg>';
 const SLIDERS = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h6M11 4.5h3M2 11.5h2M7 11.5h7"/><circle cx="9.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>';
@@ -3282,8 +3503,7 @@ function renderThreads() { inPass(threadRows); }
 function filtButton(on) {
   if (!simple()) return `<button class="filt" data-filters aria-controls="filters" aria-expanded="${state.filtering}" title="Show the filters">${SLIDERS}<span class="word">Filters</span>${on ? `<b>${on}</b>` : ''}</button>`;
   const you = badgePool().reduce((n, t) => n + viewCount(t), 0);
-  const at = mentionsOn() ? `<span class="at" title="${AT_ON}">${AT}</span>` : '';
-  return `<button class="filt" data-filters aria-controls="filters" aria-expanded="${state.filtering}" title="Show the customers">${SLIDERS}<span class="word">Customers</span>${at}${youBadge(you)}</button>`;
+  return `<button class="filt" data-filters aria-controls="filters" aria-expanded="${state.filtering}" title="Show the customers">${SLIDERS}<span class="word">Customers</span>${youBadge(you)}</button>`;
 }
 
 /*
@@ -3323,7 +3543,7 @@ const keptUnread = (t) => unreadNow(t) || state.list.held.has(t.thread) || t.thr
 const setsKey = (o) => Object.entries(o).filter(([, s]) => s?.size).map(([id, s]) => [id, [...s].sort()])
   .sort((a, b) => a[0].localeCompare(b[0]));
 const listKey = () => JSON.stringify([scopeOf(state.data), state.data.as || null, state.unread,
-  mentionsOn(), setsKey(state.sel), setsKey(state.not)]);
+  whichShow(), setsKey(state.sel), setsKey(state.not)]);
 /** A new list, when what the list is of changed. */
 function syncList() {
   if (!state.data) return;
@@ -3333,9 +3553,11 @@ function syncList() {
   state.list.since = state.data.threads.reduce((m, t) => (activityOf(t) > m ? activityOf(t) : m), '');
 }
 /** A thread the list shows: one it has shown already (not an alert in the personal view), or one that passes. */
-const onList = (t) => (state.list.held.has(t.thread) && (!personal() || t.kind !== 'alert')) || passes(t);
+const onList = (t) => (state.list.held.has(t.thread) && (!personal() || t.kind !== 'alert')
+  && (!handOn() || hand.keys.has(t.thread))) || passes(t);
 /** The view's order: latest activity first (personal), or what needs me most (a team). */
 function viewSort(ts) {
+  if (handOn()) return handSort(ts);
   if (personal()) return ts.sort((a, b) => activityOf(b).localeCompare(activityOf(a)));
   // Scores are computed when the inbox loads, not when you read a thread.
   return ts.sort((a, b) => (state.scores.get(b.thread) ?? smartScore(b)) - (state.scores.get(a.thread) ?? smartScore(a)));
@@ -3343,6 +3565,7 @@ function viewSort(ts) {
 /** The threads of the list (`sorted`, in the view's order), in the order the list shows them. */
 function placeRows(sorted) {
   const L = state.list;
+  const prev = L.order;
   let out = sorted;
   if (!L.fresh) {
     const placed = new Set(L.order);
@@ -3360,6 +3583,18 @@ function placeRows(sorted) {
   }
   L.fresh = false;
   L.order = out.map((t) => t.thread);
+  // Needs a hand: a seen row that left (Not for me) keeps its place in the order, so its Undo
+  // brings it back there. Unseen ones come back by score.
+  if (handOn()) {
+    const live = new Set(L.order);
+    const keys = [...L.order];
+    let at = 0;
+    for (const k of prev) {
+      if (live.has(k)) at = keys.indexOf(k) + 1;
+      else if (L.seen.has(k)) keys.splice(at++, 0, k);
+    }
+    L.order = keys;
+  }
   for (const k of L.order) L.held.add(k);
   return out;
 }
@@ -3404,7 +3639,9 @@ function viewSwitch() {
   }, ...(state.teams || []).map((t) => ({
     slug: t.slug, name: t.name, on: !mine && t.slug === state.team,
   }))];
-  return `<span class="order" role="radiogroup" aria-label="Inbox">${views.map((v) => `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`).join('')}</span>`;
+  // What Personal shows (For you, Needs a hand, All recent) is its Show filter's (showsCard).
+  const seg = (v) => `<button role="radio" aria-checked="${v.on}" data-view="${esc(v.slug)}"><span class="vn">${esc(v.name)}</span>${v.on ? '' : viewBadge(v.slug)}</button>`;
+  return `<span class="order" role="radiogroup" aria-label="Inbox">${views.map(seg).join('')}</span>`;
 }
 /**
  * What waits for you in a view, its red number in the switch (not on the view on screen: its
@@ -3541,7 +3778,7 @@ function allKinds() {
  * starts here.
  */
 function gettingStarted() {
-  if (!personal() || searching() || mentionsOn() || !Follow.ready()) return '';
+  if (!personal() || searching() || whichShow() !== 'recent' || !Follow.ready()) return '';
   if ((state.data?.threads || []).length || state.data?.page?.next) return '';
   if (viewFacets().some((f) => filterCount(f.id))) return '';
   const teams = (state.teams || []).length;
@@ -3554,7 +3791,7 @@ function gettingStarted() {
 
 function endNote() {
   if (!personal() || !state.unread || searching() || state.data?.page?.next) return '';
-  if (mentionsOn() || viewFacets().some((f) => filterCount(f.id))) return '';
+  if (whichShow() !== 'recent' || viewFacets().some((f) => filterCount(f.id))) return '';
   return endHtml(state.data?.elsewhere);
 }
 
@@ -3687,7 +3924,7 @@ function threadRows() {
   const unread = `<button class="unread" data-unread aria-pressed="${state.unread}" title="${state.unread ? 'Showing unread threads only' : 'Show unread threads only'}" aria-label="Unread only">${FUNNEL}</button>`;
   const sorter = viewSwitch();
   // Narrower screens keep the filter cards in a drawer, opened from here (see the styles).
-  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (mentionsOn() ? 1 : 0);
+  const on = viewFacets().reduce((n, f) => n + filterCount(f.id), 0) + (whichShow() !== 'recent' ? 1 : 0);
   const filt = filtButton(on);
   // Filters (narrow screens) and unread only on the left, the view switch on the right.
   // The bell: notifications for this view, with its filters (not while viewing as someone).
@@ -3774,12 +4011,13 @@ function threadRows() {
   const note = endNote();
   if (!nodes.length) {
     for (const c of list.children) preload.unobserve(c);
-    const empty = mentionsOn() ? '<div class="empty">No thread here mentions you or has you in it.</div>'
+    const said = mentionsOn() ? '<div class="empty">Nothing here mentions you or has you in it. <button type="button" class="linkish" data-foryou="0">Show all recent</button></div>' : '';
+    const empty = handOn() ? handEmpty() : mentionsOn() ? `${said}${note}`
       : (note || gettingStarted() || '<div class="empty">Nothing matches these filters.</div>');
     if (list.__empty !== empty) {
       list.innerHTML = empty;
       list.__empty = empty;
-      const mount = list.querySelector('.getstarted .fs-mount');
+      const mount = list.querySelector('.getstarted:not(.handfind) .fs-mount');
       if (mount) Follow.mountSuggest(mount);
       const done = list.querySelector('.getstarted .gs-done');
       if (done) done.onclick = () => loadInbox();
@@ -3793,7 +4031,7 @@ function threadRows() {
     let prev = null;
     [...list.children].forEach((c) => {
       if (keep.has(c)) { prev = c; return; }
-      if (c.classList.contains('older') || c.classList.contains('end')) return;
+      if (c.classList.contains('older') || c.classList.contains('end') || c.classList.contains('handerr')) return;
       const key = c.classList.contains('t') && !c.dataset.hit ? c.dataset.thread : null;
       if (before?.has(c) && key && !showing.has(key)) {
         leaveRow(c, timing.leave);
@@ -3832,6 +4070,18 @@ function threadRows() {
     }
     if (list.lastElementChild !== foot) list.append(foot);
   } else if (foot && !note) foot.remove();
+  // Needs a hand, a load failed while rows are shown: they stay, with a note and a retry.
+  let herr = list.querySelector(':scope > .handerr');
+  if (handOn() && hand.failed && nodes.length) {
+    const html = `<div class="empty handerr" role="alert">${handNote()}</div>`;
+    if (!herr || herr.__html !== html) {
+      const next = toNode(html);
+      next.__html = html;
+      if (herr) herr.replaceWith(next);
+      herr = next;
+    }
+    if (list.lastElementChild !== herr) list.append(herr);
+  } else if (herr) herr.remove();
   // Rows of threads that are no longer in the inbox are let go.
   const known = new Set(state.data.threads.map((t) => t.thread));
   for (const k of existing.keys()) if (!known.has(k)) existing.delete(k);
@@ -3841,7 +4091,7 @@ function threadRows() {
   list.__list = state.list;
   noteSeen();
 }
-function render() { syncRail(); inPass(() => { renderFilters(); renderThreads(); }); tellHeader(); }
+function render() { syncRail(); inPass(() => { renderFilters(); renderThreads(); }); tellHeader(); syncHand(); }
 /**
  * What waits for you in the threads this page has loaded, for Inbox in the header (ui/header.js
  * `waiting`): fresher than its GET /api/waiting. Told when it changes only.
@@ -3865,6 +4115,215 @@ function tellHeader() {
   Header.waiting(known, { update: !personal() });
   fillWaiting();
 }
+// ---------------------------------------------------------------- needs a hand
+/*
+ * Needs a hand (the personal view's third pick, `hand=1`; src/hand.js, docs/ARCHITECTURE.md):
+ * GET /api/inbox?view=hand answers the personal view's own entries that wait on us in what the
+ * viewer follows, each with `hand` ({ reasons, staff, send, connect? }). The entries the inbox
+ * has not loaded (older than its pages) are merged into it as fillWaiting does, so the rows,
+ * the facets and the scores are the list's own; `hand.keys` says which of them are Needs a
+ * hand's, and the page keeps those that are overdue (`handKeeps`: the server's candidates are
+ * loose). Loaded when the pick is made or shown on load (`syncHand`, from `render`) and again
+ * once a minute while it is on screen; a failure is its own state with a retry, never an empty
+ * list. "Not for me" is POST /api/hand/dismiss, its Undo DELETE.
+ */
+const HAND_EVERY = 60000;
+const hand = {
+  status: 'idle', error: '', failed: false, keys: new Map(), as: null, gen: 0, busy: new Set(), timer: 0,
+};
+/** Whether Needs a hand keeps `t`: one it listed, that is overdue now. */
+const handKeeps = (t) => hand.keys.has(t.thread) && overdueOnUs(t, Date.now());
+/** Needs a hand's order: team rank and closeness, highest first. */
+const handSort = (ts) => ts.sort((a, b) => baseScore(b) - baseScore(a));
+/** The list is asked again at the next render (a follow changed, say). */
+function handStale() {
+  hand.gen += 1;
+  if (hand.status !== 'idle') hand.status = 'idle';
+}
+/** Loads, when Needs a hand is on screen and the list is not loaded; forgets it when it is not. */
+function syncHand() {
+  if ((state.as || null) !== hand.as) { hand.as = state.as || null; hand.keys = new Map(); handStale(); }
+  // Only the personal view's own data is asked about (not a team's, while it is being left).
+  if (!handOn() || !state.data || scopeOf(state.data) !== '~personal') {
+    if (hand.status !== 'loading') hand.status = 'idle';
+    clearInterval(hand.timer);
+    hand.timer = 0;
+    return;
+  }
+  if (!hand.timer) {
+    hand.timer = setInterval(() => { if (handOn() && !hidden() && state.data && scopeOf(state.data) === '~personal') loadHand(true); }, HAND_EVERY);
+  }
+  if (hand.status === 'idle') loadHand();
+}
+/**
+ * What a thread row holds for the viewer alone: read marks, which `markRead` and `seeRead` set
+ * here before the server has them. A refresh of an entry never takes these from the answer.
+ */
+const LOCAL_READ = new Set([
+  'unread', 'unseen', 'mentionedMe', 'unreadMentions', 'unreadForYou', 'attention', 'readers',
+  'unseenByAdobe',
+]);
+/**
+ * Brings an entry the inbox already holds up to date from the hand's answer `next`: what decides
+ * overdue, waiting and rank (timestamps, label, waiting_on, signals, resolution, members and
+ * counts) is the answer's, the viewer's read marks stay (unless the entry has newer activity than
+ * the page knew, then the server's say so). The row stays where it is: scores are not recomputed.
+ */
+function refreshEntry(t, next) {
+  const newer = String(memberLast(next) || '') > String(memberLast(t) || '');
+  for (const [k, v] of Object.entries(next)) {
+    if (k === 'hand' || (!newer && LOCAL_READ.has(k))) continue;
+    t[k] = v;
+  }
+}
+/** Asks for the list: `quiet` keeps what is shown while it does, and keeps it when it fails. */
+async function loadHand(quiet = false) {
+  if (hand.status === 'loading') return;
+  hand.gen += 1;
+  const gen = hand.gen;
+  const scope = scopeOf(state.data);
+  if (!quiet) hand.keys = new Map();
+  hand.status = 'loading';
+  if (!quiet) render();
+  let p = null;
+  try {
+    p = await get('/api/inbox?view=hand');
+  } catch (e) {
+    if (gen !== hand.gen) return;
+    // Rows already shown stay (`ok`) with a note; with none the page says the error.
+    hand.status = quiet ? 'ok' : 'error';
+    hand.failed = true;
+    hand.error = e.message || 'failed';
+    render();
+    return;
+  }
+  // Superseded (a dismissal, a follow, another view): a newer ask follows from render.
+  if (gen !== hand.gen || !state.data || scopeOf(state.data) !== scope || !handOn()) {
+    if (gen === hand.gen) {
+      hand.status = 'idle';
+      syncHand();
+    }
+    return;
+  }
+  const threads = p.threads || [];
+  const have = new Set(state.data.threads.flatMap((t) => [t.thread, ...(t.members || []).map((m) => m.thread)]));
+  const added = threads.filter((t) => !have.has(t.thread));
+  if (added.length) {
+    state.data.threads.push(...added);
+    keepReads(added);
+    mergeProfiles(p.profiles);
+    state.data.people = { ...(state.data.people || {}), ...(p.people || {}) };
+    state.coPeople = coParticipants();
+    inPass(() => { for (const t of added) state.scores.set(t.thread, smartScore(t)); });
+  }
+  // The entries already in the inbox answer with their own `hand` too, and with fresher facts
+  // than an older entry's (not on the first page, which reloads replace) holds: take those.
+  const refreshed = [];
+  for (const t of threads) {
+    const mine = state.data.threads.find((x) => x.thread === t.thread);
+    if (mine) refreshed.push(mine);
+    if (mine) refreshEntry(mine, t);
+  }
+  // A read made while the request was out (`readsSent`) is newer than the answer's unread: only
+  // activity past it stays unread, as for the entries added above.
+  keepReads(refreshed);
+  // `help`: a colleague's 🛟, as the answer's own entry says it (the inbox's copy may be older).
+  hand.keys = new Map(threads.map((t) => [t.thread, { ...t.hand, help: signals(t).help }]));
+  hand.status = 'ok';
+  hand.failed = false;
+  hand.error = '';
+  render();
+}
+/** "Because you follow A, B and C": what of what they follow matched. */
+function handBecause(h) {
+  const names = [...new Set((h.reasons || []).map((r) => (r.kind === 'thread' ? 'this thread' : r.name || r.target)))];
+  if (!names.length) return '';
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  return `Because you follow ${esc(list)}`;
+}
+/** The class of a row that has the extras of Needs a hand (a third line). */
+const handClass = (t, hit) => (!hit && handOn() && hand.keys.has(t.thread) ? ' handy' : '');
+/** The extras of a row in Needs a hand: why it is here, who answered, and Not for me. */
+function handLine(t) {
+  const h = handOn() && hand.keys.get(t.thread);
+  if (!h) return '';
+  const because = handBecause(h);
+  const bits = [];
+  if (h.staff > 0) bits.push(`<span class="hs">${h.staff} Adobe ${h.staff === 1 ? 'reply' : 'replies'}</span>`);
+  if (h.help) bits.push('<span class="hs" title="A colleague asked for help here">🛟 noted</span>');
+  if (h.connect) {
+    const on = t.source === 'teams' ? 'Teams' : 'Slack';
+    bits.push(`<a class="hs hc" href="${esc(authStart(accountFor(t)))}" title="Your ${on} account is not connected, so you cannot reply as yourself">Connect ${on} to reply</a>`);
+  }
+  const no = state.as ? '' : `<button type="button" class="hno" data-handno="${esc(t.thread)}" title="Take this off your Needs a hand list">Not for me</button>`;
+  return `<div class="hand"><span class="hb">${because}</span>${bits.join('')}${no}</div>`;
+}
+/**
+ * Who a mutation's answer may change the list for: the viewer, whom they view as, and the scope.
+ * Taken when it starts; the answer's local effect applies only where it still holds (the server's
+ * write stays, and the next load shows it).
+ */
+const handWho = () => `${viewerId()}|${state.as || ''}|${state.data ? scopeOf(state.data) : ''}`;
+/** Not for me: the row leaves at once, and an Undo brings it back; a refusal keeps it. */
+async function dismissHand(key) {
+  const info = hand.keys.get(key);
+  if (state.as || !info || hand.busy.has(key)) return;
+  const who = handWho();
+  hand.busy.add(key);
+  const res = await request('POST', '/api/hand/dismiss', { thread: key })
+    .catch((e) => ({ ok: false, data: { error: e.message } }));
+  hand.busy.delete(key);
+  if (!res.ok) {
+    toast(`Could not take it off the list: ${res.data?.error || res.status}`);
+    return;
+  }
+  hand.gen += 1;
+  if (hand.status === 'loading') hand.status = 'idle';
+  if (who !== handWho()) {
+    // Another viewer or scope is on screen: its list is not this row's to remove. Asked anew.
+    handStale();
+    render();
+    return;
+  }
+  hand.keys.delete(key);
+  render();
+  toast('Taken off your Needs a hand list.', { label: 'Undo', run: () => undoHand(key, info, who) }, { ms: UNDO_MS });
+}
+/** `who`: the identity of the dismissal this undoes (`handWho`); the row returns only there. */
+async function undoHand(key, info, who = handWho()) {
+  // Not while a dismissal of the entry (or this undo) is out: the answer would bring back a row
+  // that was taken off since.
+  if (hand.busy.has(key)) return;
+  hand.busy.add(key);
+  const res = await request('DELETE', '/api/hand/dismiss', { thread: key })
+    .catch((e) => ({ ok: false, data: { error: e.message } }));
+  hand.busy.delete(key);
+  if (!res.ok) {
+    toast(`Could not bring it back: ${res.data?.error || res.status}`);
+    return;
+  }
+  hand.gen += 1;
+  if (hand.status === 'loading') hand.status = 'idle';
+  if (who !== handWho()) {
+    handStale();
+    render();
+    return;
+  }
+  hand.keys.set(key, info);
+  render();
+}
+/** A failed load, said with its retry (the page's error state, and the note over rows). */
+const handNote = () => `Could not load what needs a hand${hand.error ? ` (${esc(hand.error)})` : ''}. <button type="button" class="linkish" data-handretry>Try again</button>`;
+/** What the list says when no row is shown in Needs a hand (a failure is not "nothing"). */
+function handEmpty() {
+  if (hand.status !== 'loading' && (hand.failed || hand.status === 'error')) {
+    return `<div class="empty" role="alert">${handNote()}</div>`;
+  }
+  if (hand.status !== 'ok') return '<div class="empty" role="status">Looking for what needs a hand…</div>';
+  const find = Follow.ready() ? ' <button type="button" class="linkish" data-handfind>Find something to follow</button>' : '';
+  return `<div class="empty">Nothing in what you follow needs a hand right now.${find}</div><div class="getstarted handfind" hidden><div class="fs-mount"></div></div>`;
+}
+
 /**
  * The threads with something for you that Personal has not loaded (older than its pages, say),
  * asked for by entry, so that its filters add up to its number; those it does not have are not
@@ -3912,19 +4371,22 @@ const canReact = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt 
 const canEdit = (m) => !state.data?.me?.readonly && !m.pending && !m.deletedAt
   && (m.editable === 'app' || (m.editable === 'user' && Boolean(state.me?.edit?.[accountFor(m)])));
 
-/** Whether the open thread's ✅ button takes a resolution back: yours, or only its agent's. */
+/** Whether the open thread's Resolve button takes a resolution back: yours, or only its agent's. */
 const undoable = (r) => r?.state === 'resolved' && (r.mine || r.agent);
 
-/** The ✅ button: resolve, or take your ✅ (or the agent's resolution, in the inbox only) off again. */
+/**
+ * The Resolve button: resolve, or take your ✅ (or the agent's resolution, in the inbox only) off
+ * again.
+ */
 function resolveButton(thread, r) {
   if (state.data?.me?.readonly) return '';
   const agent = r?.state === 'resolved' && r.agent && !r.mine;
   // Without the first message there is nothing to put the ✅ on; the agent's needs none.
   if (!agent && (!thread.root_at || (thread.kind === 'alert' && !r) || thread.source === 'discord')) return '';
   const mine = undoable(r);
-  const undo = agent ? '✅ Resolved by the agent, reopen' : '✅ Resolved, undo';
+  const undo = agent ? 'Resolved by the agent, reopen' : 'Resolved, undo';
   const title = agent ? 'Reopen' : 'Undo resolve';
-  return `<button class="resolve" id="resolve" aria-pressed="${Boolean(mine)}" aria-keyshortcuts="e" data-mine="${mine ? '1' : ''}" data-undo="${esc(undo)}" title="${mine ? title : 'Resolve'} (e)">${mine ? undo : '✅ Resolve'}</button>`;
+  return `<button class="resolve" id="resolve" aria-pressed="${Boolean(mine)}" aria-keyshortcuts="e" data-mine="${mine ? '1' : ''}" data-undo="${esc(undo)}" title="${mine ? title : 'Resolve'} (e)">${mine ? undo : 'Resolve'}</button>`;
 }
 
 /** Whether `m` goes on from `prev`: same author, same post and day, within five minutes. */
@@ -3946,6 +4408,109 @@ function authorBadge(domain, key) {
   const org = orgOfDomain(domain, key);
   return org ? withOrg(favImg(domain, { cls: 'badge-ico' }), org) : favImg(domain, { cls: 'badge-ico', title: domain });
 }
+// ---------------------------------------------------------------- who reacted
+// A reaction's chip names who left it, as Slack's and Teams' do: a tooltip on pointing at it or
+// focusing it, the people oldest first, each said to be Adobe's, a customer's or a bot. Those
+// without an account the inbox knows yet are counted, not named.
+const reactorSide = (w) => (w.bot ? 'bot' : (w.staff ? 'adobe' : 'customer'));
+const SIDE_LABEL = { adobe: 'Adobe', customer: 'Customer', bot: 'Bot' };
+/** Who left reaction `r`, as words: "You, Priya Nair and 2 more". */
+function reactorNames(r) {
+  const who = r.who || (r.names || []).map((name) => ({ name }));
+  const names = who.map((w) => (w.me ? 'You' : w.name));
+  const more = Math.max(0, (r.count || 0) - names.length);
+  if (more) names.push(`${more} ${names.length ? 'more' : (more === 1 ? 'person' : 'people')}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
+}
+/** The chip's accessible name: the emoji, who left it and what a click does (`how`). */
+function reactionLabel(r, how) {
+  return `${emoji(r.emoji)} ${r.count}: ${reactorNames(r)}${how ? `. ${how}` : ''}`;
+}
+/** The tooltip of reaction `r` (of a message of `source`), as HTML: who left it, and `how`. */
+function reactionTip(r, source, how) {
+  const who = r.who || (r.names || []).map((name) => ({ name }));
+  const bare = emojiBare(r.emoji);
+  const said = /^\p{Extended_Pictographic}/u.test(bare) ? '' : ` <span class="nm">:${esc(bare)}:</span>`;
+  const rows = who.map((w) => {
+    const side = reactorSide(w);
+    return `<li><span class="who">${esc(w.me ? 'You' : w.name)}</span><span class="side ${side}">${SIDE_LABEL[side]}</span></li>`;
+  }).join('');
+  const more = Math.max(0, (r.count || 0) - who.length);
+  const rest = more ? `<p class="more">${who.length ? `and ${more} more` : `${more} ${more === 1 ? 'person' : 'people'}`}</p>` : '';
+  return `<div class="em">${emojiChip(r.emoji, source)}${said}</div>${rows ? `<ul>${rows}</ul>` : ''}${rest}${how ? `<p class="how">${esc(how)}</p>` : ''}`;
+}
+
+const rxTip = { el: null, target: null, timer: null };
+function rxTipEl() {
+  if (rxTip.el) return rxTip.el;
+  const el = document.createElement('div');
+  el.id = 'rxtip';
+  el.className = 'rxtip s2-float';
+  el.setAttribute('role', 'tooltip');
+  el.hidden = true;
+  document.body.append(el);
+  rxTip.el = el;
+  return el;
+}
+/** Shows who left the reaction of `chip`, above it, or below where there is no room. */
+function showReactionTip(chip) {
+  clearTimeout(rxTip.timer);
+  if (!chip.isConnected || !chip.dataset.tip) return;
+  const el = rxTipEl();
+  setHtml(el, chip.dataset.tip);
+  rxTip.target = chip;
+  const r = chip.getBoundingClientRect();
+  measureFloat(el, ({ w, h }) => {
+    let top = r.top - h - 6;
+    const up = top >= 8;
+    if (!up) top = Math.min(r.bottom + 6, window.innerHeight - h - 8);
+    el.classList.toggle('s2-up', up);
+    el.style.top = `${top}px`;
+    el.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8))}px`;
+  });
+}
+function hideReactionTip() {
+  clearTimeout(rxTip.timer);
+  if (rxTip.el) rxTip.el.hidden = true;
+  rxTip.target = null;
+}
+/** After a re-render: the tooltip of a chip that is gone goes too. */
+function reactionTipGone() { if (rxTip.target && !rxTip.target.isConnected) hideReactionTip(); }
+const RX_CHIP = '.rx button[data-tip]';
+function wireReactionTips() {
+  const hovering = (e) => e.pointerType === 'mouse' || e.pointerType === 'pen';
+  document.addEventListener('pointerover', (e) => {
+    if (!hovering(e)) return;
+    const chip = e.target.closest?.(RX_CHIP);
+    if (!chip || chip === rxTip.target) return;
+    clearTimeout(rxTip.timer);
+    // Quick from one chip to the next, a short rest before the first.
+    rxTip.timer = setTimeout(() => showReactionTip(chip), rxTip.target ? 0 : 250);
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (!hovering(e)) return;
+    const chip = e.target.closest?.(RX_CHIP);
+    if (!chip || (e.relatedTarget && chip.contains(e.relatedTarget))) return;
+    clearTimeout(rxTip.timer);
+    if (rxTip.target === chip) hideReactionTip();
+  });
+  document.addEventListener('focusin', (e) => {
+    const chip = e.target.closest?.(RX_CHIP);
+    if (chip && chip.matches(':focus-visible')) showReactionTip(chip);
+  });
+  document.addEventListener('focusout', (e) => { if (rxTip.target && e.target === rxTip.target) hideReactionTip(); });
+  // A tap on a chip that does nothing on a click (your own message's) shows who left it.
+  document.addEventListener('click', (e) => {
+    const chip = e.target.closest?.(RX_CHIP);
+    if (chip?.getAttribute('aria-disabled') === 'true') {
+      if (rxTip.target !== chip) showReactionTip(chip);
+    } else if (rxTip.target) hideReactionTip();
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && rxTip.target) hideReactionTip(); });
+  document.addEventListener('scroll', hideReactionTip, true);
+  window.addEventListener('resize', hideReactionTip);
+}
+
 // A message's ⋮ (its menu): three dots, drawn, so every system shows the same.
 const KEBAB = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="8" cy="3" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="13" r="1.5"/></svg>';
 function message(m, prev, fresh, followed = false, dated = false) {
@@ -3961,15 +4526,20 @@ function message(m, prev, fresh, followed = false, dated = false) {
   const key = authorCardKey(m);
   const who = `<b data-p="${esc(key)}" role="button" tabindex="0">${esc(a.name || 'unknown')}</b>${a.kind === 'bot' && !m.unnamed ? ' bot' : ''} ${timeTag(m.at, dated)}`;
   const face = `<span class="face">${avatar(a.name || '?', m.avatar, '', { key })}${!adobe && a.org ? authorBadge(a.org, m.thread) : ''}</span>`;
-  // Reactions, on the bubble's bottom edge: who reacted on hover; a click adds yours, or takes
-  // it off again.
+  // Reactions, on the bubble's bottom edge: who reacted shows on pointing at one or focusing it
+  // (wireReactionTips); a click adds yours, or takes it off again. On your own message a click
+  // only takes yours off: a +1 on what others agreed with would be you agreeing with yourself,
+  // by a slip. The quick reactions still add one, on purpose.
   const can = canReact(m);
   const rx = (m.reactions || []).map((r) => {
-    const tip = esc(`${r.names.join(', ') || r.emoji}${can ? (r.mine ? '. Click to remove yours' : '. Click to add yours') : ''}`);
+    const toggles = can && (r.mine || !m.mine);
+    let how = '';
+    if (toggles) how = r.mine ? 'Click to remove yours' : 'Click to add yours';
     // The count once more than one has left it: a single one is just the emoji.
     const chip = `${emojiChip(r.emoji, m.source)}${r.count > 1 ? ` ${r.count}` : ''}`;
-    return can ? `<button class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" aria-pressed="${Boolean(r.mine)}" title="${tip}">${chip}</button>`
-      : `<span title="${tip}">${chip}</span>`;
+    const attrs = `class="${r.mine ? 'mine' : ''}" data-emoji="${esc(r.emoji)}" data-mine="${r.mine ? '1' : ''}" data-tip="${esc(reactionTip(r, m.source, how))}" aria-label="${esc(reactionLabel(r, how))}"`;
+    return toggles ? `<button ${attrs} aria-pressed="${Boolean(r.mine)}">${chip}</button>`
+      : `<button ${attrs} aria-disabled="true">${chip}</button>`;
   }).join('');
   const editing = state.editing?.id === id;
   // Your own messages: ✎ edits them in place, as they were sent (as you, or as the app).
@@ -4540,6 +5110,8 @@ function followChanged(change) {
  */
 function afterFollow() {
   if (!personal()) return;
+  handStale();
+  loadSuggested(true);
   const done = document.querySelector('#threads .getstarted .gs-done');
   if (done) done.hidden = false; else reloadSoon();
 }
@@ -4548,7 +5120,12 @@ function techMenu(data) {
   const { here, also, topics, label, count } = headTech(data);
   if (!count) return '';
   // Each with its Follow (ui/follow.js), as everywhere a product or a topic is shown.
-  const item = (t) => `<div class="hmi"><span>${esc(t.name)}</span>${t.p != null ? `<small>${pct(t.p)}</small>` : ''}${Follow.button({ kind: 'tech', id: t.id, name: t.name })}</div>`;
+  // Each with its icon where its catalog has one (src/techicon.js).
+  // Where one has an icon, the others keep its place, so their names line up.
+  const blank = '<span class="fav" aria-hidden="true"></span>';
+  const icons = [...here, ...also].some((t) => techIcon(t.id, data));
+  const techLogo = (t) => (techIcon(t.id, data) ? favImg(techIcon(t.id, data), { cls: 'fav tkico', fallback: blank }) : '');
+  const item = (t) => `<div class="hmi${icons ? ' tk' : ''}">${icons ? techLogo(t) || blank : ''}<span>${esc(t.name)}</span>${t.p != null ? `<small>${pct(t.p)}</small>` : ''}${Follow.button({ kind: 'tech', id: t.id, name: t.name })}</div>`;
   const topic = (t) => `<div class="hmi"><span>${esc(t.name)}</span>${Follow.button({ kind: 'area', id: t.id, name: t.name })}</div>`;
   const customer = orgName(data.thread) && !String(orgName(data.thread)).startsWith('_') ? orgName(data.thread) : 'the customer';
   const org = data.thread.org && !String(data.thread.org).startsWith('_') ? data.thread.org : null;
@@ -4561,7 +5138,9 @@ function techMenu(data) {
     + hmSection(here.length ? `Also used by ${customer}` : `Used by ${customer}`, also.map(item))
     + hmSection('Topics of the thread', topics.map(topic)) + drawing + profile;
   const more = count > 1 ? `<span class="n">+${count - 1}</span>` : '';
-  return headMenu('tech', { button: `<span class="lb">${esc(label)}</span>${more}`, label: 'Tech stack and topics', list });
+  // The pill's first technology with its icon, as in the list.
+  const pill = here[0] && label === here[0].name ? techLogo(here[0]) : '';
+  return headMenu('tech', { button: `${pill}<span class="lb">${esc(label)}</span>${more}`, label: 'Tech stack and topics', list });
 }
 
 /** The parts of the thread's customer's stack drawing: the thread view's, else the list's. */
@@ -4667,6 +5246,113 @@ function linkedMenu(data, key) {
     label: tag ? `${tag.title}${related.length ? `, and ${related.length} possibly about the same issue` : ''}` : `${related.length} possibly about the same issue`,
     list,
   });
+}
+
+const HUNCH_STATUS = {
+  open: 'Possible', confirmed: 'Confirmed', dismissed: 'Not one problem', resolved: 'Resolved',
+};
+/**
+ * The header's dropdown of the thread's hunches (src/hunches.js): several customers' threads
+ * about one problem. Each with how sure Clef is, its threads (one the viewer may not see by its
+ * team only, and counted), the facts that are news among them, what changed just before it
+ * started, and what the team can do: confirm, dismiss or resolve it, take a thread out, draft one
+ * update to every thread of it they work, and resolve those once it is over.
+ */
+function hunchMenu(data, key) {
+  const list = (data.hunches || []).filter((h) => h.shown || h.status !== 'open');
+  if (!list.length) return '';
+  const [top] = list;
+  const one = (h) => {
+    const status = HUNCH_STATUS[h.status] || h.status;
+    const sure = h.p != null ? `Clef ${pct(h.p)}` : '';
+    const what = h.alerts ? `${h.count} alerts and threads of ${h.orgs} teams and customers` : `${h.count} threads of ${h.orgs} customers`;
+    const head = `<div class="hmi hunch-head"><span>${esc(what)}</span><small>${esc([status, sure, h.first_at ? `since ${ago(h.first_at)}` : ''].filter(Boolean).join(' · '))}</small></div>`;
+    const acts = state.as ? '' : `<div class="hmi hunch-acts">${['confirmed', 'dismissed', 'resolved', 'open']
+      .filter((s) => s !== h.status && !(s === 'open' && h.status === 'open'))
+      .map((s) => `<button type="button" class="linkish" data-hunch-status="${s}" data-hunch="${esc(h.id)}" data-version="${esc(h.version)}" data-key="${esc(key)}">${esc({
+        confirmed: 'Confirm', dismissed: 'Not one problem', resolved: 'Resolved', open: 'Open again',
+      }[s])}</button>`).join('')}</div>`;
+    const memberRow = (t) => {
+      // A feed's item (a status page's incident, a post): its link, to who sees its scope.
+      if (t.signal) {
+        const meta = `<small>${esc([t.can_see ? t.source_name : 'A signal', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
+        const label = `<span>${esc(t.can_see ? t.title || '(no title)' : 'Another team\'s or customer\'s feed')}</span>${meta}`;
+        const body = t.can_see && t.url ? `<a class="lkt" href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : `<span class="lkt">${label}</span>`;
+        return `<div class="hmi lkrel"><span class="fav"></span>${body}</div>`;
+      }
+      const where = t.can_see ? [t.org_name || t.org, t.channel_name ? `#${t.channel_name}` : platform(t)].filter(Boolean).join(' · ') : `${t.team}'s inbox`;
+      const meta = `<small>${esc([where, t.alert ? `${t.count} alerts` : '', t.hub && !t.alert ? 'hub' : '', t.dismissed ? 'taken out' : '', t.last_at ? ago(t.last_at) : ''].filter(Boolean).join(' · '))}</small>`;
+      const no = t.dismissed ? 'Part of it after all' : 'Not part of it';
+      const x = state.as || t.thread === key ? '' : `<button type="button" class="lkx" data-hunch-thread="${esc(t.thread)}" data-hunch="${esc(h.id)}" data-undo="${t.dismissed ? '1' : ''}" data-key="${esc(key)}" title="${esc(no)}" aria-label="${esc(no)}"><span class="s2-cross" aria-hidden="true"></span></button>`;
+      const body = t.can_see
+        ? `<a class="lkt" href="${esc(pileHref(t.thread, t.org))}" data-thread="${esc(t.thread)}"><span>${emojify(channelNames(t.title) || '(no text)')}</span>${meta}</a>`
+        : `<span class="lkt"><span>A thread in ${esc(t.team)}'s inbox</span>${meta}</span>`;
+      return `<div class="hmi lkrel">${favImg(t.org_icon, { cls: 'fav', fallback: '<span class="fav"></span>' })}${body}${x}</div>`;
+    };
+    const shown = h.threads.filter((t) => t.shown || t.dismissed);
+    const facts = (h.facts || []).filter((f) => f.value).map((f) => `<div class="hmi"><span>${esc(f.value)}</span><small>${esc(f.field)}</small></div>`);
+    // The signals that started about then (src/signals.js): an alert thread's burst, an incident.
+    const signalRow = (e) => {
+      const said = e.source_kind === 'channel' ? `${e.count} alerts${e.usual != null ? `, usually ${e.usual}` : ''}` : e.kind || e.source_kind;
+      const meta = `<small>${esc(`${e.source_name} · ${said} · ${ago(e.start)}`)}</small>`;
+      return e.url
+        ? `<a class="hmi link" href="${esc(e.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(e.title || '(no title)')}</span>${meta}</a>`
+        : `<div class="hmi"><span>${esc(e.title || '(no title)')}</span>${meta}</div>`;
+    };
+    const about = h.alerts ? [] : (h.signals || []).map(signalRow);
+    const update = state.as || h.status === 'dismissed' ? [] : [`<div class="hmi hunch-update"><label class="fld"><span>One update for every thread of it you work, without any customer's name</span><textarea rows="3" data-hunch-text="${esc(h.id)}"></textarea></label><button type="button" class="linkish" data-hunch-drafts="${esc(h.id)}" data-key="${esc(key)}">Draft it in each</button></div>`,
+      ...(h.status === 'resolved' ? [`<div class="hmi hunch-acts"><button type="button" class="linkish" data-hunch-close="${esc(h.id)}" data-key="${esc(key)}">Resolve the threads of it you work</button></div>`] : [])];
+    return hmSection(list.length > 1 ? `Hunch ${h.id}` : 'Hunch', [head, acts].filter(Boolean))
+      + hmSection('Its threads', shown.map(memberRow))
+      + hmSection('News among them', facts)
+      + hmSection('Signals about then', about)
+      + hmSection('Update them', update);
+  };
+  const n = top.orgs ? `<span class="n">· ${top.orgs} ${top.alerts ? 'feeds' : 'customers'}</span>` : '';
+  const name = `${top.status === 'resolved' ? 'Resolved ' : ''}${top.alerts ? 'alert hunch' : 'hunch'}`;
+  return headMenu('hunch', {
+    button: `<span class="wf wf-layers" aria-hidden="true"></span><span class="lb">${esc(name[0].toUpperCase() + name.slice(1))}</span>${n}`,
+    label: `Part of ${list.length === 1 ? 'a hunch' : `${list.length} hunches`}: ${top.count} ${top.alerts ? 'alerts and threads of' : 'threads of'} ${top.orgs} ${top.alerts ? 'teams and customers' : 'customers'} that seem to report one problem`,
+    list: list.map(one).join(''),
+  });
+}
+
+/**
+ * What a button of the hunch dropdown does (POST /api/hunch, /api/hunch/thread,
+ * /api/hunch/drafts, then /api/resolve for each thread it may work): the thread shows again with
+ * what the inbox has now.
+ */
+async function hunchAction(el) {
+  const key = el.dataset.key;
+  const id = el.dataset.hunch || el.dataset.hunchDrafts || el.dataset.hunchClose;
+  let res;
+  if (el.dataset.hunchStatus) {
+    res = await request('POST', '/api/hunch', { id, status: el.dataset.hunchStatus, version: el.dataset.version });
+  } else if (el.dataset.hunchThread) {
+    res = await request('POST', '/api/hunch/thread', { id, thread: el.dataset.hunchThread, undo: Boolean(el.dataset.undo) });
+  } else if (el.dataset.hunchDrafts) {
+    const text = document.querySelector(`[data-hunch-text="${CSS.escape(id)}"]`)?.value.trim();
+    if (!text) { toast('Write the update first.'); return; }
+    res = await request('POST', '/api/hunch/drafts', { id, text });
+    if (res.ok) toast(`Drafted in ${res.data.drafted.length} ${res.data.drafted.length === 1 ? 'thread' : 'threads'}${res.data.kept.length ? `; ${res.data.kept.length} had a draft already, kept` : ''}.`);
+  } else if (el.dataset.hunchClose) {
+    const found = await request('POST', '/api/hunch/workable', { id });
+    const threads = found.ok ? found.data.threads : [];
+    let done = 0;
+    for (const t of threads) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await request('POST', '/api/resolve', { thread: t }).catch(() => ({ ok: false }));
+      if (r.ok) done += 1;
+    }
+    res = found;
+    if (found.ok) toast(`Resolved ${done} of ${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}.`);
+  }
+  if (!res || !res.ok) {
+    toast(`Could not change it: ${res?.data?.error || res?.status || 'no answer'}`);
+    return;
+  }
+  closeHeadMenus();
+  openThread(key, { live: true });
 }
 
 /**
@@ -4992,11 +5678,11 @@ function sideTo(key, run) {
 /** One message of a sidebar conversation: yours and colleagues' on the right, the agent's left. */
 function sideMessage(key, m) {
   if (m.role === 'agent') {
-    return `<div class="sm agent ${m.state === 'failed' ? 'failed' : ''}"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
+    return `<div class="sm agent ${m.state === 'failed' ? 'failed' : ''}" data-sm="${esc(m.id)}"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
       <div class="col"><div class="who"><b>${AGENT_NAME}</b> ${timeTag(m.at)}</div><div class="bubble">${md(m.body, key)}</div></div></div>`;
   }
   const name = m.by?.name || 'Someone';
-  return `<div class="sm person ${m.by?.id === state.me.id ? 'mine' : ''} ${m.pending ? 'pending' : ''}"><span class="face">${avatar(name, faceOf(name))}</span>
+  return `<div class="sm person ${m.by?.id === state.me.id ? 'mine' : ''} ${m.pending ? 'pending' : ''}" data-sm="${esc(m.id)}"><span class="face">${avatar(name, faceOf(name))}</span>
     <div class="col"><div class="who"><b>${esc(name)}</b> ${m.pending ? 'sending…' : timeTag(m.at)}</div><div class="bubble">${md(m.body, key)}</div></div></div>`;
 }
 
@@ -5013,6 +5699,9 @@ function sideWorking(key, run, last) {
 // while the answer is still to come): what it asks for, why, and Grant and Deny for whoever may
 // talk to the agent. A grant is the thread's for a day (src/toolrequests.js), and ends early by
 // End now. Granting or denying says so to the agent, as your sidebar message, which it answers.
+// Another team's MCP server is granted only by its managers or the admin team (`deciders`, and
+// `may_decide` whether that is you): the card says so to the rest, and it waits in their inbox
+// too (a request thread, kind `tool`). Who works the thread may still deny it or end it early.
 const toolBusy = new Set();
 const TOOL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 2.2a3.3 3.3 0 0 0-3.9 4.3L2.3 10.6a1.4 1.4 0 0 0 2 2l4.1-4.1a3.3 3.3 0 0 0 4.3-3.9l-2 2-1.8-.5-.5-1.8z"/></svg>';
 
@@ -5026,22 +5715,31 @@ function toolState(r) {
   return 'Expired: nobody decided';
 }
 
-/** A tool request's card. Waiting, and you may decide: Grant and Deny, disabled while it is busy. */
+/**
+ * A tool request's card. Waiting, and you may decide: Grant and Deny, disabled while it is busy.
+ * One only others grant (`deciders`): Deny for who works the thread, and whose it is to grant.
+ */
 function toolCard(key, r) {
-  const decide = canSide(key) && canWork(key);
+  const works = canSide(key) && canWork(key);
+  // Granted only by `deciders` where it names them (`may_decide`: you are one), else by who works it.
+  const grants = canSide(key) && (r.deciders ? Boolean(r.may_decide) : works);
+  // Denying it or ending it early takes nothing from anyone: who works the thread, or decides it.
+  const ends = works || grants;
   // Shown, but not yours to decide: the thread is another team's now.
-  const others = canSide(key) && !canWork(key);
+  const others = canSide(key) && !ends;
   const off = toolBusy.has(r.id) ? ' disabled' : '';
   const head = `<div class="tq-head">${TOOL_ICON}<span><b>${AGENT_NAME}</b> asks for <b>${esc(r.title)}</b></span></div>`;
   const about = r.about ? `<p class="tq-about">${esc(r.about)}</p>` : '';
   let foot;
   if (r.status === 'pending') {
     const note = `<span class="tq-note" title="Expires ${esc(new Date(r.deadline).toLocaleString())}">For one day in this thread. Open for ${timeLeft(r.deadline)}</span>`;
-    const acts = decide ? `<span class="acts"><button type="button" class="deny" data-tool-act="deny"${off}>Deny</button><button type="button" class="grant" data-tool-act="grant"${off}>Grant for a day</button></span>`
+    const whose = r.deciders && !grants ? `<span class="tq-note tq-whose">Only ${esc(r.deciders)} can grant it: it is theirs. It waits in their inbox.</span>` : '';
+    const buttons = `${ends ? `<button type="button" class="deny" data-tool-act="deny"${off}>Deny</button>` : ''}${grants ? `<button type="button" class="grant" data-tool-act="grant"${off}>Grant for a day</button>` : ''}`;
+    const acts = buttons ? `<span class="acts">${buttons}</span>`
       : (others && `<span class="tq-note">${esc(onlyTeam('grant it'))}</span>`) || '';
-    foot = `${note}${acts}`;
+    foot = `${note}${whose}${acts}`;
   } else {
-    const end = r.status === 'granted' && decide ? `<button type="button" class="end" data-tool-act="revoke"${off}>End now</button>` : '';
+    const end = r.status === 'granted' && ends ? `<button type="button" class="end" data-tool-act="revoke"${off}>End now</button>` : '';
     foot = `<span class="tq-st">${esc(toolState(r))}</span>${end}`;
   }
   return `<div class="tq ${esc(r.status)}" data-tool-request="${esc(r.id)}">${head}<p class="tq-why">${esc(r.reason)}</p>${about}<div class="tq-foot">${foot}</div></div>`;
@@ -5083,6 +5781,353 @@ async function decideToolRequest(key, id, act) {
   if (!res.ok || res.data?.error) toast(`${res.data?.error || `The inbox answered ${res.status}`}.`);
 }
 
+// A page the agent asked to read in the browser of whoever works the thread (request_browser,
+// src/browserrequests.js): a card under its answer, with every site and scope it asked for, a
+// line each in the terminal's words (`BROWSER_CAN`), so whoever connects sees what they would
+// grant. Connect my browser enrolls the viewer's native terminal (POST /api/agent/lease), and the
+// card walks them through the steps of its console (`BROWSER_STEPS`), saying for each whether
+// they act in the terminal or here; native slicc approves each lease in the terminal, all of it
+// or less, and the card follows it: what was granted, and the time left, which the terminal may
+// extend. While the viewer's terminal connects or is linked, the card asks how it stands every
+// two seconds (`browserWatch`). Command, fingerprints and session are the operator's alone,
+// never stored. The card says each change of the grant in short form (`browserHistory`, its
+// audit rows), and End now ends a running lease for its operator and the admin team
+// (`may_end`: POST /api/agent/lease `revoke`).
+const BROWSER_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 5.5h13"/></svg>';
+const SLICC_LINK = '<a href="https://get.sliccy.ai" target="_blank" rel="noopener noreferrer">slicc</a>';
+// By thread: the viewer's enrollment (`view`, as the Worker answers it), for which request, an
+// error, whether the command was copied, and whether a terminal went away (`gone`).
+const browserLive = new Map();
+const browserBusy = new Set();
+const browserPolls = new Map();
+// By request: the broker fingerprint typed so far, kept across drawing the card again.
+const browserTyped = new Map();
+
+const mmss = (ms) => {
+  const t = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
+const browserTime = (s) => (s % 60 ? `${s} s` : `${s / 60} min`);
+const clockTime = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const browserChip = (tone, text, until, label) => `<span class="bq-chip ${tone}"${until ? ` data-browser-until="${esc(String(until))}" data-browser-label="${esc(label)}"` : ''}>${esc(text)}</span>`;
+const whose = (p) => (p?.id === viewerId() ? 'your' : `${p?.name || 'a colleague'}'s`);
+
+// What each scope of a lease lets the agent do, in the order and the words of native's console
+// (`slicc lease listen`, 1.92.1), which shows the same rows for approval: read is always granted.
+const BROWSER_CAN = [
+  ['read', 'read', 'Open pages and read what they show.'],
+  ['interact', 'interact', 'Click, type and fill in forms.'],
+  ['eval', 'eval', 'Run its own JavaScript in the page.'],
+  ['storage', 'storage', 'Read cookies and site storage.'],
+];
+/** Scopes `list` in their order, read first. */
+const browserCan = (list) => BROWSER_CAN.map(([c]) => c).filter((c) => c === 'read' || (Array.isArray(list) && list.includes(c)));
+/** The sites of request `r`: `sites`, or `allow` alone. */
+const browserSites = (r) => (Array.isArray(r.sites) && r.sites.length ? r.sites : [r.allow]);
+/** The sites of job view `view` (`scopes`, or `scope` alone) as URLs. */
+const viewSites = (view) => (Array.isArray(view.scopes) ? view.scopes : [view.scope]).map((x) => x?.url).filter(Boolean);
+
+/**
+ * What a lease may do: each site, `rest` (its time), and each scope with a line in plain words.
+ * With `asked` (the request's `{ sites, can }`), a lease that runs: what it asked for and was not
+ * granted shows as such.
+ */
+function browserScope(sites, can, rest, asked) {
+  const off = (url) => `<code class="off" title="Asked for, not granted">${esc(url)}</code>`;
+  const missing = asked ? asked.sites.filter((url) => !sites.includes(url)) : [];
+  const list = `<div class="bq-sites">${sites.map((url) => `<code>${esc(url)}</code>`).join('')}${missing.map(off).join('')}<span>${esc(rest)}</span></div>`;
+  const rows = BROWSER_CAN.filter(([c]) => can.includes(c) || asked?.can.includes(c))
+    .map(([c, name, does]) => (can.includes(c)
+      ? `<li><b>${name}</b><span>${does}</span></li>`
+      : `<li class="off"><b>${name}</b><span>Asked for, not granted.</span></li>`)).join('');
+  return `<div class="bq-scope">${list}<ul class="bq-can">${rows}</ul></div>`;
+}
+
+/** The sites and scopes of an audit row `g` of a grant, as `kind url` and scope words. */
+const grantItems = (g) => [...(g?.sites || []).map((x) => `${x.kind} ${x.url}`), ...browserCan(g?.can)];
+/** The items of `a` not in `b`, as the card says them: a site's URL, a scope's word. */
+const grantMore = (a, b) => grantItems(a).filter((x) => !grantItems(b).includes(x)).map((x) => x.replace(/^\S+ /, ''));
+
+/**
+ * How browser request `r`'s lease ended, in an audit row `g` of its grant: who ended it in the
+ * inbox, the agent itself, its time, a change past the request, or the terminal.
+ */
+function grantEnd(g, name) {
+  if (g.reason === 'E_REVOKED' && g.ended_by) return `ended by ${name(g.ended_by)}`;
+  return {
+    E_STOPPED: 'stopped by the agent', E_EXPIRED: 'expired', E_WIDENED: 'ended: widened past the request',
+  }[g.reason] || 'ended';
+}
+
+/**
+ * Request `r`'s grant in short form, each change of it with its time, from its audit rows
+ * (`history`): `Ada granted read, interact · 10:02; added eval · 10:15; ended · 10:31`. Empty
+ * before anyone granted it.
+ */
+function browserHistory(r) {
+  const name = (p, first) => (p?.id === viewerId() ? (first ? 'You' : 'you') : (p?.name || (first ? 'A colleague' : 'a colleague')));
+  let was = null;
+  const parts = (Array.isArray(r.history) ? r.history : []).map((g) => {
+    const more = grantMore(g, was);
+    const less = grantMore(was, g);
+    const now = browserCan(g.can).join(', ');
+    const text = {
+      approved: () => `${name(g.operator, true)} granted ${now}`,
+      widened: () => (more.length ? `added ${more.join(', ')}` : `changed to ${now}`),
+      expanded: () => (more.length ? `added ${more.join(', ')}, as the agent asked` : `changed to ${now}`),
+      narrowed: () => (less.length ? `took ${less.join(', ')} away` : `changed to ${now}`),
+      changed: () => `changed to ${now}`,
+      extended: () => `extended to ${clockTime(g.expires_at)}`,
+      shortened: () => `shortened to ${clockTime(g.expires_at)}`,
+      ended: () => grantEnd(g, name),
+    }[g.change]?.() || g.change;
+    if (g.change !== 'ended') was = g;
+    return `${esc(text)} · ${esc(clockTime(g.at))}`;
+  });
+  return parts.join('; ');
+}
+
+/** A request that ended, as one line, with its grant's history where it had one. */
+function browserLine(r) {
+  const by = (p) => (p?.id === viewerId() ? 'you' : (p?.name || 'a colleague'));
+  const more = browserSites(r).length - 1;
+  const text = {
+    done: r.outcome === 'E_WIDENED' ? `ended: ${whose(r.operator)} terminal widened the lease past the request`
+      : `${browserCan(r.can).length > 1 ? 'used' : 'read'} in ${whose(r.operator)} browser`,
+    denied: r.outcome === 'terminal' ? `denied in ${whose(r.operator)} terminal` : `denied by ${by(r.by)}`,
+    refused: 'refused: the lease was wider than asked',
+    expired: r.connected_at ? 'expired: no lease was started' : 'expired: nobody connected',
+    withdrawn: 'withdrawn: browser sessions are off here now',
+  }[r.status] || r.status;
+  const history = browserHistory(r);
+  return `<div class="bq-line${history ? ' has-history' : ''}" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${more > 0 ? `+${more} · ` : ''}${esc(text)}</span>${history ? `<span class="bq-history">${history}</span>` : ''}</div>`;
+}
+
+// The steps of native's console (`slicc lease listen` 1.92.1 or later; the slicc-cli README's
+// "The waiting terminal's console"), in its order and words, which its title line shows as
+// `Browser ─ Link ─ Trust ─ Request ─ Access`: the browser is chosen in the terminal, the card
+// links it, the terminal trusts the thread and approves each request, then the agent has access.
+const BROWSER_STEPS = ['Browser', 'Link', 'Trust', 'Request', 'Access'];
+const SLICC_NATIVE = '1.92.1';
+/** The console's steps as its line does, step `at` (0 to 4) the one it is on. */
+const browserFlow = (at) => `<ol class="bq-flow" aria-label="Steps">${BROWSER_STEPS.map((name, i) => {
+  const st = (i < at && 'done') || (i === at && 'now') || 'later';
+  return `<li class="${st}"${st === 'now' ? ' aria-current="step"' : ''}><span aria-hidden="true">${{ done: '✓', now: '●', later: '○' }[st]}</span>${name}</li>`;
+}).join('')}</ol>`;
+/** What to do now, and where: in the viewer's terminal, or here, on the card. */
+const browserDo = (here, title, detail = '') => `<div class="bq-do"><div class="bq-where">${here ? 'Here' : 'In your terminal'}</div><div class="bq-t">${title}</div>${detail ? `<div class="bq-d">${detail}</div>` : ''}</div>`;
+
+/** Browser request `r`'s card in thread `key`. */
+function browserCard(key, r) {
+  if (!['pending', 'reading'].includes(r.status)) return browserLine(r);
+  // As staffLease allows it: staff who may work the thread, not viewing as someone else.
+  const works = canSide(key) && canWork(key) && Boolean(state.cache.get(key)?.data?.may_connect);
+  const live = browserLive.get(key)?.request === r.id ? browserLive.get(key) : {};
+  const mine = r.operator ? r.operator.id === viewerId() : Boolean(live.view);
+  const { view } = live;
+  const off = browserBusy.has(key) ? ' disabled' : '';
+  const btn = (act, label, cls = '') => `<button type="button"${cls ? ` class="${cls}"` : ''} data-browser-act="${act}"${off}>${label}</button>`;
+  const deny = works && r.status === 'pending' ? btn('deny', 'Deny') : '';
+  const shell = (tone, title, chip, body, note, acts) => `<div class="tq bq ${tone}" data-browser-request="${esc(r.id)}"><div class="tq-head">${BROWSER_ICON}<span>${title}</span>${chip}</div>${body}${live.error ? `<p class="bq-bad">${esc(live.error)}</p>` : ''}<div class="tq-foot"><span class="tq-note">${note}</span>${acts ? `<span class="acts">${acts}</span>` : ''}</div></div>`;
+  const asked = { sites: browserSites(r), can: browserCan(r.can) };
+  const reads = asked.can.length === 1;
+  const asks = `<b>${AGENT_NAME}</b> asks to ${reads ? 'read a page in' : 'use'} ${mine || !r.operator ? 'your' : 'a'} browser`;
+  const scope = browserScope(asked.sites, asked.can, `up to ${browserTime(r.ttl_seconds)}`);
+  const why = `<p class="tq-why">${esc(r.reason)}</p>`;
+  // Running: so in D1, or the viewer's job is active already. The viewer's own job says what
+  // native granted and until when (the terminal may extend it), else D1 does, as it last heard.
+  const active = mine && view?.phase === 'active' && view.expires ? view : null;
+  const until = active ? active.expires : (r.status === 'reading' && Date.parse(r.expires_at)) || null;
+  if (until) {
+    let granted = r.granted ? { sites: r.granted.sites.map((x) => x.url), can: browserCan(r.granted.can) } : asked;
+    if (active) granted = { sites: viewSites(active), can: browserCan(active.can) };
+    const only = granted.can.length === 1;
+    let note = `In ${esc(whose(r.operator))} browser. Only they, or the admin team, can end it.`;
+    if (mine) note = `${only ? 'Navigation and visible text only. No clicks or forms.' : 'Only what is granted here.'} In your terminal, <kbd>e</kbd> or <kbd>E</kbd> adds time, <kbd>s</kbd> changes access, <kbd>y</kbd> or <kbd>n</kbd> answers when the agent asks for more, and <kbd>r</kbd> <kbd>r</kbd> ends it.`;
+    else if (r.may_end) note = `In ${esc(whose(r.operator))} browser. You can end it, as the admin team.`;
+    const when = r.approved_at ? `approved ${clockTime(r.approved_at)} · until ${clockTime(until)}` : `until ${clockTime(until)}`;
+    const title = `<b>${AGENT_NAME}</b> is ${only ? 'reading in' : 'using'} ${mine ? 'your' : 'a'} browser`;
+    // The terminal's word for this step, as its console says it.
+    const chip = browserChip('positive', `Active · ${mmss(until - Date.now())} left`, until, 'Active');
+    // End now: its operator's or the admin team's, recorded with who ended it (`revoke`); the
+    // operator's own enrollment ends it too, while the inbox has not recorded it running yet.
+    let end = '';
+    if (r.may_end) end = btn('revoke', 'End now', 'end');
+    else if (mine && view?.session) end = btn('end', 'End now', 'end');
+    const history = browserHistory(r);
+    setTimeout(browserTick, 0);
+    const flow = active && view.session ? browserFlow(4) : '';
+    return shell('reading', title, chip, `${flow}${browserScope(granted.sites, granted.can, when, asked)}${history ? `<p class="bq-history">${history}</p>` : ''}`, note, end);
+  }
+  if (r.operator && !mine) {
+    const name = r.operator.name || 'A colleague';
+    return shell('pending', asks, browserChip('info', r.connected_at ? `${name}'s terminal is linked` : `${name} is connecting`), scope + why, 'Only they see the steps.', deny);
+  }
+  const cancel = btn('end', 'Cancel', 'quiet');
+  // The viewer's own terminal, a step of its console at a time (`BROWSER_STEPS`): the chip says
+  // whose move it is, in the console's words (your turn, waiting, active), and each step where.
+  if (mine && view?.session && !view.pinned) {
+    // Browser and Link: the terminal chooses the browser first, then shows the broker
+    // fingerprint and checks every few seconds until the card links it; nothing to press there.
+    const copied = Boolean(live.copied);
+    const left = live.since ? ` · ${mmss(live.since + 5 * 60000 - Date.now())} to link` : '';
+    const typed = browserTyped.get(r.id) || '';
+    const command = `<div class="bq-cmd"><code>${esc(view.command)}</code>${btn('copy', copied ? 'Copied' : 'Copy', copied ? '' : 'grant')}</div>`;
+    const field = `<div class="bq-field"><input data-browser-fp aria-label="Broker fingerprint" autocomplete="off" spellcheck="false" maxlength="64" value="${esc(typed)}"${off}>${btn('link', 'Link terminal', copied ? 'grant' : '')}</div>`;
+    const steps = `${browserFlow(copied ? 1 : 0)}
+      ${browserDo(false, 'Run this, then choose the browser in the terminal', `With ${SLICC_LINK} ${SLICC_NATIVE} or later. Leave it running.${command}`)}
+      ${browserDo(true, 'Paste the broker fingerprint it shows, and choose Link terminal', `<kbd>y</kbd> copies it there. The terminal says YOUR AGENT while it waits for this card, and moves on by itself once linked: nothing else to press there.${field}`)}`;
+    const again = live.error ? btn('restart', 'Start over', 'grant') : '';
+    return shell('pending', 'Connect your browser', browserChip('notice', `Your turn${left}`), steps, 'With <code>--plain</code> or <code>--headless</code>, type CONNECT in the terminal once linked.', `${cancel}${again}`);
+  }
+  if (mine && view?.session && view.phase === 'connecting') {
+    const steps = `${browserFlow(2)}${browserDo(false, 'Is this the thread you linked?', `Press <kbd>o</kbd> only if the requester fingerprint it shows is exactly <code class="bq-fp">${esc(view.fingerprint)}</code>, or <kbd>r</kbd> to also remember it. <kbd>d</kbd> disconnects. A remembered thread skips this. Trusting it approves nothing.`)}`;
+    return shell('pending', 'Connect your browser', browserChip('notice', 'Your turn · in your terminal'), steps, 'Updates when your terminal answers.', cancel);
+  }
+  if (mine && view?.session && view.phase === 'pending') {
+    // What the agent's lease asks for, as the terminal shows it for approval.
+    const sites = viewSites(view);
+    const offer = sites.length ? browserScope(sites, browserCan(view.can), browserTime(view.ttlSeconds)) : scope;
+    return shell('pending', asks, browserChip('notice', 'Your turn · in your terminal'), browserFlow(3) + offer, 'Your terminal shows the same sites, scopes and time: <kbd>space</kbd> leaves one out, <kbd>a</kbd> approves the rest, <kbd>d</kbd> denies. Nothing is read until you approve it there.', deny);
+  }
+  if (mine && view?.session) {
+    return shell('pending', asks, browserChip('info', 'Waiting for the agent'), browserFlow(3) + scope + why, `Nothing to do yet: the agent starts the lease, then you approve it in your terminal. Open for ${timeLeft(r.deadline)}.`, `${deny}${btn('end', 'Disconnect', 'quiet')}`);
+  }
+  // Asked: nobody connects yet, or the viewer's terminal went away.
+  const { gone } = live;
+  const connectBtn = works ? btn('enroll', gone ? 'Connect again' : 'Connect my browser', 'grant') : '';
+  let note = gone ? 'Nothing was read. To go on, choose Connect again and run the new command.' : `Open for ${timeLeft(r.deadline)}. Nothing is read until you approve it in your terminal.`;
+  if (!works && canSide(key)) note = canWork(key) ? 'Only staff who work this thread, as themselves, can connect a browser.' : onlyTeam('connect a browser');
+  else if (!works) note = '';
+  return shell('pending', asks, gone ? browserChip('negative', 'Terminal disconnected') : browserChip('info', 'Asked'), scope + why, esc(note), `${deny}${connectBtn}`);
+}
+
+/** The cards of the browser requests asked in answer to sidebar message `m` of `run`. */
+function browserCards(key, run, m) {
+  const list = state.cache.get(key)?.data?.browser_requests || [];
+  if (!list.length) return [];
+  let asked = null;
+  if (m.role === 'agent') asked = m.reply_to;
+  else if (!run.some((x) => x.reply_to === m.id)) asked = m.id;
+  const mine = asked ? list.filter((r) => r.sidebar === asked) : [];
+  // The viewer's enrollment after a reload: asked once, then followed.
+  for (const r of mine) {
+    if (r.operator?.id === viewerId() && ['pending', 'reading'].includes(r.status) && !browserLive.has(key)) {
+      browserLive.set(key, { request: r.id });
+      setTimeout(() => browserAct(key, r.id, 'status', { quiet: true }), 0);
+    }
+  }
+  return mine.map((r) => browserCard(key, r));
+}
+
+/** Asks again in two seconds how the viewer's enrollment for an open request stands. */
+function browserWatch(key) {
+  clearTimeout(browserPolls.get(key));
+  browserPolls.delete(key);
+  const live = browserLive.get(key);
+  const r = (state.cache.get(key)?.data?.browser_requests || []).find((x) => x.id === live?.request);
+  if (!live?.view || !r || !['pending', 'reading'].includes(r.status)) return;
+  browserPolls.set(key, setTimeout(() => {
+    browserPolls.delete(key);
+    if (document.visibilityState === 'visible') browserAct(key, r.id, 'status', { quiet: true });
+    else browserWatch(key);
+  }, 2000));
+}
+
+/** Action `action` of the card of request `id` of thread `key` (POST /api/agent/lease). */
+async function browserAct(key, id, action, { quiet = false } = {}) {
+  if (!key || (browserBusy.has(key) && !quiet)) return;
+  const live = browserLive.get(key)?.request === id ? browserLive.get(key) : { request: id };
+  const fingerprint = action === 'link' ? (browserTyped.get(id) || '').trim() : undefined;
+  if (!quiet) { browserBusy.add(key); showSide(key); }
+  const res = await request('POST', '/api/agent/lease', {
+    thread: key, action, request: id, session: live.view?.session, ...(fingerprint === undefined ? {} : { fingerprint }),
+  }).catch(() => null);
+  if (!quiet) browserBusy.delete(key);
+  const before = JSON.stringify(browserLive.get(key) || null);
+  const next = { ...live, error: null };
+  const data = state.cache.get(key)?.data;
+  if (res?.ok && action === 'deny') {
+    browserLive.delete(key);
+    const r = res.data?.request;
+    if (data && r) data.browser_requests = (data.browser_requests || []).map((x) => (x.id === r.id ? r : x));
+    const said = res.data?.message;
+    if (data && said && !(data.sidebar || []).some((m) => m.id === said.id)) {
+      data.sidebar = [...(data.sidebar || []), said];
+      const entry = state.agents.get(key) || { turn: null, latest: null, timer: null };
+      entry.asked = { id: said.id, at: said.at };
+      state.agents.set(key, entry);
+      loadAgent(key);
+    }
+  } else if (action === 'revoke' && (res?.ok || res?.status === 409)) {
+    // Ended (or ended already): the request as it is now. Its lease, and the viewer's own
+    // enrollment where it was theirs, ended with it.
+    const r = res.data?.request;
+    if (data && r) data.browser_requests = (data.browser_requests || []).map((x) => (x.id === r.id ? r : x));
+    browserLive.set(key, { request: id });
+    if (!res.ok) toast(`${res.data?.error || 'This browser session is not running any more.'}`);
+  } else if (res?.ok && action === 'end') {
+    browserLive.set(key, { request: id });
+    // Its lease ends with the enrollment: done at once, as the Worker records it.
+    if (data) data.browser_requests = (data.browser_requests || []).map((x) => (x.id === id && x.status === 'reading' ? { ...x, status: 'done', expires_at: new Date().toISOString() } : x));
+  } else if (res?.ok) {
+    const view = res.data || {};
+    if (view.session) {
+      Object.assign(next, { view, gone: false }, action === 'enroll' ? { since: Date.now(), copied: false } : {});
+    } else {
+      Object.assign(next, { view: null, gone: Boolean(live.view) });
+    }
+    browserLive.set(key, next);
+  } else if (res?.status === 404 && action !== 'deny' && action !== 'revoke') {
+    browserLive.set(key, { ...next, view: null, gone: Boolean(live.view) });
+  } else if (res?.status === 503 || res?.data?.busy) {
+    // Transient: the next check tries again.
+    browserLive.set(key, { ...next, error: quiet ? live.error : `${res?.data?.error || 'The inbox is busy.'} Trying again…` });
+  } else {
+    browserLive.set(key, { ...next, error: res?.data?.error || 'Could not reach the inbox.' });
+  }
+  if (!quiet || JSON.stringify(browserLive.get(key) || null) !== before) showSide(key);
+  browserWatch(key);
+}
+
+/** A button of a browser request's card in thread `key`. */
+async function browserClick(key, el) {
+  const id = el.closest('[data-browser-request]')?.dataset.browserRequest;
+  const act = el.dataset.browserAct;
+  if (!id) return;
+  if (act === 'copy') {
+    const live = browserLive.get(key);
+    navigator.clipboard.writeText(live?.view?.command || '').then(() => {
+      live.copied = true;
+      showSide(key);
+    }, () => toast('Could not copy: select the command instead.'));
+    return;
+  }
+  if (act === 'restart') {
+    await browserAct(key, id, 'end');
+    await browserAct(key, id, 'enroll');
+    return;
+  }
+  await browserAct(key, id, act);
+}
+
+/** The fingerprint typed into a card, kept when the card is drawn again. */
+function browserTyping(e) {
+  const input = e.target.closest?.('[data-browser-fp]');
+  if (input) browserTyped.set(input.closest('[data-browser-request]').dataset.browserRequest, input.value);
+}
+
+/** A reading's time left, each second, while a card shows one. */
+let browserTicker = null;
+function browserTick() {
+  if (browserTicker) return;
+  browserTicker = setInterval(() => {
+    const shown = document.querySelectorAll('[data-browser-until]');
+    for (const el of shown) el.textContent = `${el.dataset.browserLabel || 'Active'} · ${mmss(Number(el.dataset.browserUntil) - Date.now())} left`;
+    if (!shown.length) { clearInterval(browserTicker); browserTicker = null; }
+  }, 1000);
+}
+
 // Messages being released (`${thread}|${id}`), their button gone meanwhile.
 const releasing = new Set();
 
@@ -5099,7 +6144,8 @@ async function releaseWithheld(id) {
   if (!yes) return;
   releasing.add(id);
   repaint(key);
-  const res = await request('POST', '/api/agent/release', { thread: key, message: m.id }).catch((e) => ({ ok: false, data: { error: e.message } }));
+  // The version you were shown: a release is of that text only (an edit is checked again).
+  const res = await request('POST', '/api/agent/release', { thread: key, message: m.id, edited: m.editedAt || null }).catch((e) => ({ ok: false, data: { error: e.message } }));
   releasing.delete(id);
   const data = state.cache.get(key)?.data;
   const released = res.ok && res.data?.released;
@@ -5130,7 +6176,7 @@ function sideRun(key, run, last) {
   const doing = working ? [`<div class="sm agent working" aria-live="polite"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
     <div class="col"><div class="who"><b>${AGENT_NAME}</b></div><div class="bubble"><span class="spin" aria-hidden="true"></span>${esc(state.agents.get(key).side.text)}…</div></div></div>`] : [];
   const queued = waiting ? [`<div class="sc-wait">${AGENT_NAME} answers when it finishes the current task.</div>`] : [];
-  return [...run.flatMap((m) => [sideMessage(key, m), ...toolCards(key, run, m), ...bashSideCards(key, run, m)]), ...doing, ...queued];
+  return [...run.flatMap((m) => [sideMessage(key, m), ...toolCards(key, run, m), ...browserCards(key, run, m), ...bashSideCards(key, run, m)]), ...doing, ...queued];
 }
 
 /**
@@ -5194,6 +6240,20 @@ function sideRunOf(key, id) {
 
 /** Whether `m` is the agent's answer to you that you have not seen (the purple badge). */
 const unseenByMe = (m) => m.role === 'agent' && m.unseen && m.to === state.me?.id && !sideSeen.has(m.id);
+
+/**
+ * Where you left off in sidebar conversation `run`, as ids of its messages: `from`, the last
+ * thing you said before the first of the agent's answers to you that you have not seen (or the
+ * last thing you said, all of them seen), else that answer; `unseen`, that answer. Both null in a
+ * conversation you neither talked in nor have an answer waiting in.
+ */
+function sideResume(run) {
+  const i = run.findIndex(unseenByMe);
+  const before = i < 0 ? run : run.slice(0, i);
+  const said = before.findLast((m) => m.role === 'person' && m.by?.id === state.me?.id);
+  const unseen = i < 0 ? null : run[i].id;
+  return { from: said?.id ?? unseen, unseen };
+}
 
 /**
  * You have seen the answers to you in the sidebar conversations of the open thread `key` that
@@ -5564,8 +6624,11 @@ function queueJoin() {
 /**
  * The panel beside the open thread `key` while you are in its sidebar on a wide screen: its
  * top, the thread's sidebar conversations and its box. Shown again, it is patched as the thread
- * is (renderPane), so the box keeps what is typed in it and the focus. It stays at its latest
- * message, or goes to the conversation whose line was picked in the thread (`side.at`).
+ * is (renderPane), so the box keeps what is typed in it and the focus. As it opens, and as a
+ * line is picked in the thread (`side.at`), it goes to where you left off in that conversation
+ * (the latest one, opened from no line; sideResume): what you said last, with the answers you
+ * have not seen under it. Else to the start of the picked conversation, or its latest message;
+ * after that it stays at its latest message while you are there.
  */
 function placeSidePanel(key, thread, runs) {
   const panel = $('side');
@@ -5573,6 +6636,8 @@ function placeSidePanel(key, thread, runs) {
   if (panel.__key !== key) {
     panel.innerHTML = '<div class="scroller"><div class="sc-body"></div></div>';
     panel.__key = key;
+    // Not yet where you left off: once it has a conversation to show.
+    panel.__placed = false;
   }
   // Coming, or back while it was going: it moves as you enter the sidebar, else it is there.
   const coming = panel.hidden || sideMotion.to === 0;
@@ -5598,11 +6663,15 @@ function placeSidePanel(key, thread, runs) {
   const box = panel.querySelector(':scope > .composer');
   part(box, sidePanelBox(key), (node) => (box ? box.replaceWith(node) : panel.append(node)));
   const picked = side.at && scroller.querySelector(`[data-run="${CSS.escape(side.at)}"]`);
+  const pickedRun = picked && runs.find(({ run }) => run[0].id === side.at)?.run;
   side.at = null;
+  const resumeRun = pickedRun || (!panel.__placed && runs.at(-1)?.run);
+  if (runs.length) panel.__placed = true;
+  const resumed = resumeRun && resumeAt(scroller, resumeRun);
   if (picked) {
-    scroller.scrollTop += picked.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (!resumed) scroller.scrollTop += picked.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     markFound(picked);
-  } else if (atEnd) scroller.scrollTop = scroller.scrollHeight;
+  } else if (!resumed && atEnd) scroller.scrollTop = scroller.scrollHeight;
   // What was just asked here: the panel is joined to its conversation's line, a new one too.
   const asked = side.asked && runs.find(({ run }) => run.some((m) => m.id === side.asked));
   side.asked = null;
@@ -5611,6 +6680,26 @@ function placeSidePanel(key, thread, runs) {
   else if (coming) moveSide(1, { animate: side.motion });
   else if (asked && asked.run[0].id !== side.joined) joinLine(asked.run[0].id);
   else drawJoin();
+}
+
+/**
+ * The panel's `scroller` at where you left off in its conversation `run` (sideResume): what you
+ * said last at its top, or when it started if that is its first message; the answer you have
+ * not seen at the top instead where it would start in the lower half. Whether there was such a
+ * place.
+ */
+function resumeAt(scroller, run) {
+  const { from, unseen } = sideResume(run);
+  const at = (id) => (id ? scroller.querySelector(`[data-sm="${CSS.escape(id)}"]`) : null);
+  const el = from === run[0].id ? scroller.querySelector(`[data-run="${CSS.escape(from)}"]`) : at(from);
+  if (!el) return false;
+  const top = scroller.getBoundingClientRect().top;
+  const y = (node) => scroller.scrollTop + node.getBoundingClientRect().top - top;
+  let to = y(el);
+  const answer = at(unseen);
+  if (answer && y(answer) > to + scroller.clientHeight / 2) to = y(answer);
+  scroller.scrollTop = to;
+  return true;
 }
 
 /** The open thread again, from what is known, with the sidebar as it stands now. */
@@ -5856,9 +6945,7 @@ function composer(thread, resolve = '', key = thread.thread) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span>${LINES}</div>`;
   const p = thread.source;
   // The agent's icon: the sidebar, where you talk to it instead of the channel.
-  const leaseThread = state.cache.get(key)?.data?.lease_thread;
-  const agent = sideButton(key) + (leaseThread
-    ? `<button type="button" data-lease-thread="${esc(leaseThread)}">Browser session…</button>` : '');
+  const agent = sideButton(key);
   // Seen, not worked (an admin's, or a sidebar you talked in before it moved): the sidebar only.
   if (!canWork(key)) return `<div class="composer">${agent}<span class="connect">Only the thread's team can reply.${canSide(key) ? ` You can ask ${AGENT_NAME} in the sidebar.` : ''}</span>${LINES}</div>`;
   if (!canPost(key)) return `<div class="composer">${agent}<span class="connect">Only the thread's team can reply in the customer portal.${canSide(key) ? ` You can ask ${AGENT_NAME} in the sidebar.` : ''}</span>${LINES}</div>`;
@@ -5878,62 +6965,116 @@ function composer(thread, resolve = '', key = thread.thread) {
   return `<div class="composer"><ul class="mentions s2-float s2-up" id="mention-list" role="listbox" hidden></ul>
     <div class="tray" id="tray" hidden></div>${attachButton(thread)}${agent}
     <textarea id="reply" rows="1" role="combobox" aria-label="Reply in thread" aria-autocomplete="list" aria-controls="mention-list" aria-expanded="false"></textarea>
-    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">✎ Save draft</button>${resolve}</span><button class="send" id="send">Send</button></span>${LINES}</div>`;
+    <span class="sendwrap"><span class="hold s2-float s2-up" id="hold" hidden><button class="savedraft" id="savedraft" title="Save as the team's draft (⌘S)">Save draft</button>${resolve}</span>${sendButton(key)}</span>${LINES}</div>`;
 }
 
-/** The live request is read from the enrolled thread, never from a conversation. Closing the
- * dialog leaves native review running. No handle, fingerprint or command in browser storage.
+// ---------------------------------------------------------------- request to join
+// Teams takes no post of yours in a team you are not in, and opspile adds nobody to one itself
+// (src/join.js): there, the reply box's Send is Request to join, which asks admin-bot to add
+// you, quietly (nothing shows in the thread). The thread says you are out (`team_join`), or
+// Teams refused a post of yours (`join` on the answer, `joinable`). Once asked, the button
+// waits, and the page asks every `JOIN_POLL_MS` whether you are in (GET /api/join): Send comes
+// back then. Only this page knows it asked: a reload, or another tab, may ask again.
+const JOIN_POLL_MS = 30 * 1000;
+const JOIN_POLL_FOR_MS = 60 * 60 * 1000;
+// The threads whose post Teams refused, where admin-bot could add you.
+const joinable = new Set();
+// The threads you asked to join from: 'asking', then 'asked'.
+const joins = new Map();
+// The threads whose team admin-bot or GET /api/join said you are in: Send stays, whatever the
+// thread fetched since says from a member list that may not show it yet (`joinedTeam`). A
+// post Teams refuses again takes it back (`deliver`).
+const joinedTeams = new Set();
+
+/** Whether the reply box of thread `key` offers Request to join instead of Send. */
+const joinOut = (key) => !joinedTeams.has(key)
+  && (state.cache.get(key)?.data?.team_join === 'out' || joinable.has(key));
+
+/** The reply box's Send, or Request to join where you are not in the Teams team. */
+function sendButton(key) {
+  if (!joinOut(key)) return '<button class="send" id="send">Send</button>';
+  const j = joins.get(key);
+  let label = 'Request to join';
+  if (j === 'asking') label = 'Asking…';
+  else if (j === 'asked') label = 'Join requested';
+  const title = j === 'asked' ? 'Waiting for an admin to approve it: Send comes back once you are in the team'
+    : 'You are not in this Teams team, so Teams takes no reply of yours: ask admin-bot to add you';
+  return `<button class="send join" id="send"${j ? ' disabled' : ''} title="${title}">${label}</button>`;
+}
+
+/**
+ * The reply box's button of thread `key` and its failed replies, drawn again. The button stays
+ * the node it is, with what `wireSendButton` and `wireHoldMenu` gave it.
  */
-async function browserSession(thread) {
-  const dlg = toNode(`<dialog class="confirm" aria-labelledby="lease-title">
-    <h2 id="lease-title">Browser session</h2><p>Link your terminal to this thread.
-    You approve the site and time limit of each request separately in native slicc.
-    The agent can use the page text as people in this thread instruct it.</p>
-    <div data-review></div><p role="status"></p><div class="apply">
-    <button type="button" data-close>Close</button></div></dialog>`);
-  const box = dlg.querySelector('[data-review]');
-  const status = dlg.querySelector('[role="status"]');
-  let view = {};
-  async function act(action) {
-    const buttons = [...box.querySelectorAll('button')];
-    buttons.forEach((b) => { b.disabled = true; });
-    const res = await request('POST', '/api/agent/lease', { thread, action, session: view.session,
-      ...(action === 'link' ? { fingerprint: box.querySelector('input').value.trim() } : {}),
-    }).catch(() => null);
-    if (!dlg.open) return;
-    buttons.forEach((b) => { b.disabled = false; });
-    if (!res?.ok) {
-      status.textContent = res?.data?.error || 'Could not read the session.';
-      box.innerHTML = '<button data-act="status">Check session</button>';
-      view = {};
-      return;
-    }
-    view = res.data;
-    const enrolled = !!view.session;
-    if (enrolled && (!view.fingerprint || !view.command)) {
-      status.textContent = 'Requester identity unavailable. End enrollment and try again.';
-      box.innerHTML = '<button data-act="end">End enrollment</button>';
-      return;
-    }
-    status.textContent = ({ none: 'Not enrolled.', enrolled: 'Start native slicc in your terminal using this command.',
-      connecting: 'Linked. Compare the requester fingerprint below before trusting it in your terminal.',
-      finishing: 'The request has ended. Your terminal is returning to waiting.',
-      waiting: 'Terminal waiting. Every request needs your approval.', pending: 'Review the site and time limit in your terminal.',
-      active: `Approved until ${new Date(view.expires).toLocaleTimeString()}.`, ended: 'Enrollment ended.' })[view.phase];
-    box.innerHTML = enrolled ? `<div class="lease-review">${!view.pinned ? `<p><code>${esc(view.command)}</code></p>` : ''}
-      <p>Requester fingerprint: <code>${esc(view.fingerprint)}</code></p>
-      ${!view.pinned ? '<label>Broker fingerprint from your terminal <input autocomplete="off" maxlength="64"></label> <button data-act="link">Link terminal</button>' : ''}
-      ${view.phase === 'connecting' ? '<p>Trust once, remember this thread on this machine, or reject it. Trust alone never grants a read.</p>' : ''}
-      ${view.scope?.url ? `<p>Requested: ${esc(view.scope.url)} for ${esc(String(view.ttlSeconds))} seconds.</p>` : ''}</div>
-      <button data-act="status">Check session</button> <button data-act="end">End enrollment</button>`
-      : '<button data-act="enroll">Enroll this thread</button>';
+function drawTeamJoin(key) {
+  const btn = state.open === key && $('send');
+  if (btn) {
+    const t = document.createElement('template');
+    t.innerHTML = sendButton(key);
+    const next = t.content.firstElementChild;
+    btn.className = next.className;
+    btn.disabled = next.disabled;
+    btn.title = next.title;
+    btn.textContent = next.textContent;
   }
-  box.onclick = async (e) => { if (e.target.dataset.act) await act(e.target.dataset.act); };
-  dlg.querySelector('[data-close]').onclick = () => dlg.close();
-  dlg.addEventListener('close', () => Dialog.remove(dlg));
-  document.body.append(dlg);
-  dlg.showModal();
-  await act('status');
+  showSending(key);
+}
+
+/** The reply box's button: Send, or Request to join, as the thread stands when it is clicked. */
+function wireSendButton(key, thread) {
+  $('send').onclick = (e) => {
+    e.preventDefault();
+    if (sendHold.held) return;
+    if (joinOut(key)) askJoin(key);
+    else send(key, thread);
+  };
+}
+
+/** You are in thread `key`'s Teams team now: Send is back, and `saying` says why. */
+function joinedTeam(key, saying) {
+  joins.delete(key);
+  joinable.delete(key);
+  joinedTeams.add(key);
+  const data = state.cache.get(key)?.data;
+  if (data) delete data.team_join;
+  for (const p of state.sending) if (p.thread === key) p.join = false;
+  if (state.open === key) openThread(key, { live: true });
+  else showSending(key);
+  toast(saying);
+}
+
+/** Asks admin-bot to add you to thread `key`'s Teams team (POST /api/join). */
+async function askJoin(key) {
+  if (joins.has(key)) return;
+  joins.set(key, 'asking');
+  drawTeamJoin(key);
+  const res = await request('POST', '/api/join', { thread: key }).catch(() => null);
+  if (!res?.ok) {
+    joins.delete(key);
+    drawTeamJoin(key);
+    if (res) refusal(res);
+    else toast('Could not reach the inbox: try again.');
+    return;
+  }
+  if (res.data.member) {
+    joinedTeam(key, 'admin-bot says you are in this Teams team already: send again.');
+    return;
+  }
+  joins.set(key, 'asked');
+  drawTeamJoin(key);
+  toast('Asked admin-bot to add you to this Teams team. Send comes back here once an admin approves it.');
+  pollJoin(key, Date.now() + JOIN_POLL_FOR_MS);
+}
+
+/** Asks every `JOIN_POLL_MS` until `until` whether you are in thread `key`'s team now. */
+function pollJoin(key, until) {
+  setTimeout(async () => {
+    if (joins.get(key) !== 'asked') return;
+    const r = await get(`/api/join?thread=${encodeURIComponent(key)}`).catch(() => null);
+    if (r?.member === 'in') { joinedTeam(key, 'You are in the Teams team now: Send is back.'); return; }
+    if (Date.now() < until) pollJoin(key, until);
+    else { joins.delete(key); drawTeamJoin(key); }
+  }, JOIN_POLL_MS);
 }
 
 const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -6318,7 +7459,7 @@ async function openThread(key, { live = false, cached = false, push = true } = {
     ? Follow.button({ kind: 'thread', id: key, name: thread.title || 'this thread' }) : '';
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}${follow ? `<span class="ph-follow">${follow}</span>` : ''}</div>
-      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${expertsHtml(key)}</div></div>`;
+      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${hunchMenu(data, key)}${expertsHtml(key)}</div></div>`;
   const reply = sideInline(key) ? sideComposer(key, thread)
     : composer(thread, resolveButton(thread, resolution), key);
   // Drawn meanwhile by another call (a page opened at a thread draws it twice at once, as it
@@ -6391,7 +7532,7 @@ async function openThread(key, { live = false, cached = false, push = true } = {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !TOUCH_ONLY.matches) { e.preventDefault(); send(key, thread); }
       if (e.key === 's' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); saveDraft(key, box.value, undefined, { fromBox: true }); }
     };
-    $('send').onclick = (e) => { if (!sendHold.held) send(key, thread); e.preventDefault(); };
+    wireSendButton(key, thread);
     wireHoldMenu(key, thread);
     wireAttach(key, thread);
   }
@@ -6416,12 +7557,21 @@ async function openThread(key, { live = false, cached = false, push = true } = {
 // card answers it instead of deciding (the agent is told).
 const isRequestKey = (key) => typeof key === 'string' && key.startsWith('request:');
 const isQuestionKey = (key) => typeof key === 'string' && key.startsWith('request:question:');
+// A thread agent's request for another team's MCP server (src/toolrequests.js, kind `tool`): its
+// managers', in the personal view and the team's inbox, as a question is yours; one the admin
+// team decides (its `team`) is one of its requests.
+const isToolKey = (key) => typeof key === 'string' && key.startsWith('request:tool:');
+// What a team's follow catches moved, or its target is gone (src/followcounts.js, kind
+// `follow`): its managers', routed as a tool request is.
+const isFollowKey = (key) => typeof key === 'string' && key.startsWith('request:follow:');
+/** Whether request entry `t` is yours, not the admin team's: a question, a team's tool request or report. */
+const isPersonalRequest = (t) => isQuestionKey(t.thread) || ((isToolKey(t.thread) || isFollowKey(t.thread)) && t.team !== 'admin');
 /** Whether the inbox on screen is the admin team's, for one of its members: it has every request. */
 const adminRequests = () => !personal() && state.team === 'admin' && Boolean(state.me?.admin);
 /** Whether the inbox on screen has requests: the admin team's, or the questions asked of you. */
 const requestsShown = () => !state.as && Boolean(state.me);
 /** Whether request entry `t` belongs in the inbox on screen. */
-const requestHere = (t) => adminRequests() || (isQuestionKey(t.thread) && (personal() || t.team === state.team));
+const requestHere = (t) => adminRequests() || (isPersonalRequest(t) && (personal() || t.team === state.team));
 // The requests as entries, loaded with the inbox, again once a room says one changed, else at
 // most every REQUESTS_FRESH_MS; `mine` is whether they are only your questions (an inbox that is
 // not the admin team's).
@@ -6442,7 +7592,8 @@ function loadRequests({ force = false } = {}) {
     // What waits, on Inbox in the header: in the admin team's inbox every request, else your
     // questions (the admin team's requests stay as the header counted them).
     const waiting = rqList.entries.filter((t) => t.request?.open);
-    const questions = waiting.filter((t) => isQuestionKey(t.thread));
+    // Yours, counted with your questions (src/waiting.js openAsked): a team's tool request too.
+    const questions = waiting.filter(isPersonalRequest);
     Header.setCounts({
       ...(mine ? {} : { admin: waiting.length - questions.length }), questions: questions.length, team: questions[0]?.team || null,
     });
@@ -6466,6 +7617,8 @@ const rq = {
 };
 const RQ_LABEL = {
   asked: 'Waiting for your answer', answered: 'Answered', passed: 'Passed on', unknown: 'Did not know', expired: 'Expired',
+  pending: 'Waiting for a decision', granted: 'Granted', denied: 'Denied', revoked: 'Ended early',
+  review: 'To look at', seen: 'Seen', unfollowed: 'Unfollowed', back: 'Back', moved: 'Moved',
   waiting: 'Waiting for the admin team', confirmed: 'Confirmed', declined: 'Declined', withdrawn: 'Withdrawn', opened: 'Opened', merged: 'Merged', ended: 'Ended', dismissed: 'Not partners', adobe: 'Adobe\'s', external: 'External', linked: 'Linked', kept: 'Kept as it is', gone: 'Settled', mentioned: 'Mentioned only',
 };
 
@@ -6523,11 +7676,35 @@ function rqCard(key, req) {
     <div class="rq-acts">${buttons}</div>${off}${open ? rqForm(open) : ''}</div>`;
 }
 
-/** The reply box's place: the decision log's box (a question's: notes of yours). */
-function rqComposer(key) {
+/**
+ * The reply box's place: the decision log's box (a question's: notes of yours). While a question
+ * waits for you, what you write there is your answer, in your own words: it closes the question,
+ * as your answer, or as your "I don't know" when it declines (src/requestthreads.js `reply`).
+ */
+function rqComposer(key, req) {
   if (state.data?.me?.readonly) return `<div class="composer"><span class="connect">Viewing as ${esc(state.data.me.name)}: read-only.</span></div>`;
-  const what = isQuestionKey(key) ? 'Your notes: only you see them, and the agent does not' : 'Decision log: what you write here, only the admin team sees';
+  if (isQuestionKey(key) && req?.open) {
+    return `<div class="composer rqbox"><label class="rq-lbl" for="rqnote">Or answer in your own words: it closes the question, as your answer, or as your "I don't know"</label><textarea id="rqnote" rows="1"></textarea><button class="send" id="rqsend"${rq.noting ? ' disabled' : ''}>Send</button></div>`;
+  }
+  const what = {
+    question: 'Your notes: only you see them, and the agent does not',
+    tool: 'Decision log: what you write here, only who decides it sees, and the agent does not',
+    follow: 'Notes: what you write here, only the team\'s managers and the admin team see',
+  }[isQuestionKey(key) ? 'question' : (isToolKey(key) && 'tool') || (isFollowKey(key) && 'follow')] || 'Decision log: what you write here, only the admin team sees';
   return `<div class="composer rqbox"><label class="rq-lbl" for="rqnote">${what}</label><textarea id="rqnote" rows="1"></textarea><button class="send" id="rqsend"${rq.noting ? ' disabled' : ''}>Add</button></div>`;
+}
+
+/**
+ * A request's icon, line 1 of its header. That of an agent's question from a thread on Slack,
+ * Teams or Discord (`req.origin`, src/requestthreads.js `originOf`) opens the thread there, with
+ * the platform's badge on it, as a thread's own icon does (headSource).
+ */
+function rqSource(req) {
+  const icon = wf(KIND_ICON.request);
+  const p = req.origin && PLATFORM[req.origin.source];
+  if (!p || !/^https:\/\//.test(req.origin.permalink || '')) return `<span class="src rqsrc" title="${esc(req.kindName)}">${icon}</span>`;
+  const title = `Open the thread it comes from in ${p}`;
+  return `<a class="src rqsrc" href="${esc(req.origin.permalink)}" target="_blank" rel="noopener" title="${esc(title)}" aria-label="${esc(title)}">${icon}${favImg(PLATFORM_SITE[p], { cls: 'plat' })}</a>`;
 }
 
 /**
@@ -6551,11 +7728,11 @@ function drawRequest(key, data, view) {
     prev = m;
   });
   items.push({ html: rqCard(key, req) });
-  const lead = `<div class="lead"><span class="src rqsrc" title="${esc(req.kindName)}">${wf(KIND_ICON.request)}</span>${headWhat(thread.title, req.kindName)}</div>`;
+  const lead = `<div class="lead">${rqSource(req)}${headWhat(thread.title, req.kindName)}</div>`;
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}</div><div class="l2"></div></div>`;
   renderPane(pane, key, {
-    head, items, reply: rqComposer(key), patch: !view.switching,
+    head, items, reply: rqComposer(key, req), patch: !view.switching,
   });
   placeSidePanel(key, thread, []);
   syncSideTab();
@@ -6660,6 +7837,11 @@ async function rqNote(key) {
   state.composers.delete(key);
   if ($('rqnote') && state.open === key) $('rqnote').value = '';
   state.cache.set(key, { data: res.body.thread, at: Date.now() });
+  // A question's answer, typed: what came of it, as its buttons say.
+  if (res.body.done) {
+    Object.assign(rq, { open: null, values: {}, preview: {} });
+    toast(plain(res.body.done));
+  }
   rqList.at = 0;
   redrawRequest(key);
   loadInbox();
@@ -6740,7 +7922,7 @@ function wireRequest(key, data) {
 }
 
 // Keeping the pointer on Send for a second (or pressing it for a second on touch) shows
-// more ways to send above it: ✎ save the text as the thread's draft, and ✅ resolve (with
+// more ways to send above it: Save draft (the text as the thread's draft), and Resolve (with
 // text, it sends the reply first).
 const sendHold = { timer: null, hide: null, held: false };
 function wireHoldMenu(key, thread) {
@@ -6753,10 +7935,10 @@ function wireHoldMenu(key, thread) {
     const text = $('reply')?.value.trim();
     const d = state.cache.get(key)?.data?.draft;
     save.hidden = !text;
-    save.textContent = d ? '✎ Update draft' : '✎ Save draft';
+    save.textContent = d ? 'Update draft' : 'Save draft';
     if (!btn) return;
     if (btn.dataset.mine) btn.textContent = btn.dataset.undo;
-    else btn.textContent = text ? 'Send and ✅ resolve' : '✅ Resolve';
+    else btn.textContent = text ? 'Send and resolve' : 'Resolve';
   };
   const show = () => { label(); menu.hidden = save.hidden && !btn; };
   const hide = () => { menu.hidden = true; };
@@ -7244,7 +8426,7 @@ function renderDraftBar(key, force = false) {
       own: Boolean(box && !took && c?.text.trim()),
       note,
       editable: Boolean(box && !took && !readonly),
-      asMe: Boolean(box && !readonly),
+      asMe: Boolean(box && !readonly && !joinOut(key)),
       asBot: Boolean(data.can_post_as_bot),
       discard: !readonly,
       translation,
@@ -8251,7 +9433,9 @@ function sendState(p, now = Date.now()) {
     // Microsoft's "not now": Retry waits for when it said, counting down (`tickRetries`).
     const wait = p.retryAt > now ? Math.ceil((p.retryAt - now) / 1000) : 0;
     const why = p.throttled ? THROTTLED_WHY[p.throttled] || THROTTLED_WHY[429] : esc(p.error);
-    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>
+    const join = p.join && joinOut(p.thread)
+      ? `<button data-join-thread="${esc(p.thread)}"${joins.has(p.thread) ? ' disabled' : ''}>${joins.get(p.thread) === 'asked' ? 'Join requested' : 'Request to join'}</button>` : '';
+    return `<div class="unsent" role="alert"><span class="why">Not sent: ${why}${gone}</span>${join}
       ${gone ? '' : `<button data-retry="${esc(p.id)}"${wait ? ` data-retry-at="${p.retryAt}" disabled` : ''}>${wait ? `Retry in ${waitSaying(wait)}` : 'Retry'}</button>`}<button data-unsend="${esc(p.id)}">Discard</button></div>`;
   }
   if (p.postedId && sendLate(p, now)) {
@@ -8407,6 +9591,13 @@ async function deliver(p) {
     p.status = sendOutcome(res);
     // The Worker says the first try did not finish: only the person can decide to send it again.
     p.asked = Boolean(data.unknown);
+    // Teams refused it, maybe as you are not in the team: the reply box offers Request to join.
+    p.join = Boolean(data.join);
+    if (p.join && (!joinable.has(p.thread) || joinedTeams.has(p.thread))) {
+      joinedTeams.delete(p.thread);
+      joinable.add(p.thread);
+      if (state.open === p.thread) drawTeamJoin(p.thread);
+    }
     p.error = data.error || (res?.status ? `could not send (${res.status})` : 'could not reach the inbox');
     if (data.throttled) {
       p.throttled = data.throttled.status;
@@ -8438,7 +9629,7 @@ async function deliver(p) {
   // thread is not in view (its message's menu deletes it later too).
   const here = state.open === p.thread || (startedShown() && started.key === p.thread);
   const offered = offerUndo(p);
-  const undo = offered && !here ? { label: 'Undo', run: () => undoSend(p) } : null;
+  const undo = offered && !here ? { label: 'Undo', run: offered } : null;
   // Not back by then: its bubble says so (or goes, if the platform did not name it).
   setTimeout(() => showSending(p.thread), (p.app ? SEND_APP_ARRIVE_MS : SEND_ARRIVE_MS) + 500);
   if (p.base && state.cache.get(p.thread)?.data?.draft?.updated_at === p.base) setCachedDraft(p.thread, null);
@@ -8464,6 +9655,10 @@ async function deliver(p) {
  * which leaves the reply box alone unless it holds that draft.
  */
 async function send(key, thread, draft = null) {
+  if (joinOut(key)) {
+    toast('You are not in this Teams team, so Teams takes no reply of yours: request to join it first.');
+    return false;
+  }
   const box = $('reply');
   const body = (draft ? draft.body : box.value).trim();
   // The files in the tray go with the reply box; a draft sent from its line takes its own.
@@ -8554,25 +9749,38 @@ const DELETE_AGAIN_MS = 1500;
 // The replies whose Undo is being asked here, by id: once each, also when a reload resumed one.
 const takingBack = new Set();
 // The replies just sent whose Undo is under their bubble, by the reply's own id (`pending-…`): the
-// reply, and until when. Its message has it too once it is back in place of the bubble; a message
-// is the reply's only in the reply's thread, with the id the platform gave it (another thread's,
-// a channel's of another workspace, may have the same id).
+// reply, until when, what the line says and what Undo does. Its message has it too once it is back
+// in place of the bubble; a message is the reply's only in the reply's thread, with the id the
+// platform gave it (another thread's, a channel's of another workspace, may have the same id).
+// The first message of a thread posted from the composer has it the same way (`postNew`).
 const undoOffers = new Map();
 
 /**
  * Offers Undo under reply `p`, which the platform took, for `UNDO_MS`, where it can be taken
- * back (`unsendable`): whether it is offered. The line goes when the time is up.
+ * back (`can`, `unsendable` for a reply): what takes it back, once (for a toast where its thread
+ * is not in view), or null when it is not offered. The line goes when the time is up. A reply
+ * is taken back into its reply box (`takeBack`); a new thread's first message into the composer
+ * (`run`, `unpost`), which the line says (`said`, `title`).
  */
-function offerUndo(p) {
-  if (!unsendable(p)) return false;
+function offerUndo(p, {
+  can = unsendable(p), run = () => takeBack(p), said = p.app ? 'Sent as the bot' : 'Sent',
+  title = 'Delete it, and put its text back in the reply box',
+} = {}) {
+  if (!can) return null;
   const until = Date.now() + UNDO_MS;
-  undoOffers.set(p.id, { p, until });
+  const undo = () => {
+    if (undoOffers.get(p.id)?.undo === undo) undoOffers.delete(p.id);
+    run();
+  };
+  undoOffers.set(p.id, {
+    p, until, said, title, undo,
+  });
   setTimeout(() => {
     if (undoOffers.get(p.id)?.until !== until) return;
     undoOffers.delete(p.id);
     showSending(p.thread);
   }, UNDO_MS);
-  return true;
+  return undo;
 }
 
 /** The offer of Undo for message `id` of thread `thread` (or a reply being sent there), or null. */
@@ -8589,21 +9797,15 @@ function undoOfferFor(thread, id) {
 function undoLine(thread, id) {
   const o = undoOfferFor(thread, id);
   if (!o) return '';
-  return `<div class="unsent sent" role="status"><span class="why">${o.p.app ? 'Sent as the bot' : 'Sent'}</span>
-      <button data-undo-send="${esc(o.p.id)}" title="Delete it, and put its text back in the reply box">Undo</button></div>`;
+  return `<div class="unsent sent" role="status"><span class="why">${esc(o.said)}</span>
+      <button data-undo-send="${esc(o.p.id)}" title="${esc(o.title)}">Undo</button></div>`;
 }
 
-/** Takes reply `p` back from its Undo, under its bubble or in a toast: once, the line gone. */
-function undoSend(p) {
-  undoOffers.delete(p.id);
-  takeBack(p);
-}
-
-/** The Undo of reply `id` (its own, `pending-…`) pressed, while it is offered. */
+/** The Undo of reply `id` (its own, `pending-…`) pressed, while it is offered: once, the line gone. */
 function undoOffered(id) {
   const o = undoOffers.get(id);
   if (!o) return;
-  undoSend(o.p);
+  o.undo();
   showSending(o.p.thread);
 }
 
@@ -8656,7 +9858,7 @@ function backInBox(key, text, { files = [], mentions = [] } = {}) {
 }
 
 /**
- * Takes reply `p` back (its Undo, `undoSend`): deletes its message, and its text goes back into the
+ * Takes reply `p` back (its Undo, `offerUndo`): deletes its message, and its text goes back into the
  * thread's reply box (`backInBox`). Its bubble goes, or its message shows deleted. Until the
  * deletion is answered the reply stays (`undoing`), in localStorage too, so that its message
  * arriving, or arriving deleted, does not settle it and its text with it, and the next page asks
@@ -8695,7 +9897,8 @@ async function takeBack(p) {
 }
 
 /**
- * Takes thread `s`, started from the composer, back (its toast's Undo): deletes its first
+ * Takes thread `s`, started from the composer, back (the Undo under its first message, or the
+ * toast's where it is not in view, `offerUndo`): deletes its first
  * message, and the composer has its text again, in that channel, with what its reply box held.
  * Not once you replied in it: those replies are on their way, and are deleted from their menus.
  */
@@ -9530,20 +10733,34 @@ async function postNew() {
   const invited = invitedSaying(res.data);
   const remind = remindSaying(res.data);
   const said = [`Posted in ${channel.name}.`, invited, remind].filter(Boolean).join(' ');
-  // Posted by accident: taken back, into the composer again.
-  const undo = p.postedId && Boolean(state.me?.edit?.[accountFor(channel)]) && { label: 'Undo', run: () => unpost(s) };
-  const all = [...(remind ? remindActions(res.data, key, channel.ref.split(':')[0]) : []), undo].filter(Boolean);
-  const acts = all.length ? all : null;
+  // Posted by accident: taken back, into the composer again, from under its first message as a
+  // reply is (`undoLine`), or from the toast where the thread is not in view.
+  const offered = offerUndo(p, {
+    can: Boolean(p.postedId) && !state.as && !state.data?.me?.readonly && Boolean(state.me?.edit?.[accountFor(channel)]),
+    run: () => unpost(s),
+    said: 'Posted',
+    title: 'Delete it, and put its text back in a new thread',
+  });
+  const reminds = remind ? remindActions(res.data, key, channel.ref.split(':')[0]) : [];
+  const acts = (undo) => {
+    const all = [...reminds, undo].filter(Boolean);
+    return all.length ? all : null;
+  };
   // Slack names the files of a post, not the message: it shows in the inbox when it arrives.
   if (!key) s.note = 'Posted.';
-  // Somewhere else by now: that stays on screen.
-  const stay = { stay: missedMention(res.data), ms: undo ? UNDO_MS : 0 };
-  if (state.compose !== c) { toast(said, acts, stay); return; }
+  // Somewhere else by now: that stays on screen, with Undo.
+  const stay = (undo) => ({ stay: missedMention(res.data), ms: undo ? UNDO_MS : 0 });
+  if (state.compose !== c) {
+    const undo = offered && { label: 'Undo', run: offered };
+    toast(said, acts(undo), stay(undo));
+    return;
+  }
   Object.assign(state, { compose: null, awaiting: key });
   syncReading();
   toUrl(false);
   renderThreads();
-  if ((TAKING_TURNS.matches && !key) || invited || remind || undo) toast(said, acts, stay);
+  // Here: its first message says it went, with Undo; the toast says who was invited or reminded.
+  if ((TAKING_TURNS.matches && !key) || invited || remind) toast(said, acts(null), stay(null));
   renderStarted();
   animateSending();
   if (key) awaitStarted(key);
@@ -10512,17 +11729,21 @@ async function write(path, body, how) {
  */
 function withReaction(reactions, name, remove, who) {
   const glyph = emoji(name);
-  const list = (reactions || []).map((r) => ({ ...r, names: [...(r.names || [])] }));
+  const list = (reactions || []).map((r) => ({ ...r, names: [...(r.names || [])], who: [...(r.who || [])] }));
   const same = list.filter((r) => emoji(r.emoji) === glyph);
   const r = same.find((x) => x.mine) || same[0];
   if (remove) {
     if (!r?.mine) return list;
-    Object.assign(r, { count: r.count - 1, mine: false, names: r.names.filter((n) => n !== who) });
+    Object.assign(r, {
+      count: r.count - 1, mine: false, names: r.names.filter((n) => n !== who), who: r.who.filter((w) => !w.me),
+    });
     return r.count > 0 ? list : list.filter((x) => x !== r);
   }
   if (r?.mine) return list;
-  if (r) Object.assign(r, { count: r.count + 1, mine: true, names: [...r.names, who].filter(Boolean) });
-  else list.push({ emoji: name, count: 1, names: who ? [who] : [], mine: true });
+  // Only Adobe's people react from here.
+  const you = who ? [{ name: who, staff: true, me: true }] : [];
+  if (r) Object.assign(r, { count: r.count + 1, mine: true, names: [...r.names, who].filter(Boolean), who: [...r.who, ...you] });
+  else list.push({ emoji: name, count: 1, names: who ? [who] : [], who: you, mine: true });
   return list;
 }
 
@@ -10549,7 +11770,7 @@ async function react(id, emojiName, remove) {
 
 async function resolveThread(key, undo) {
   const btn = state.open === key && $('resolve');
-  if (btn) { btn.disabled = true; btn.textContent = undo ? 'Taking ✅ off…' : 'Resolving…'; }
+  if (btn) { btn.disabled = true; btn.textContent = undo ? 'Reopening…' : 'Resolving…'; }
   const res = await write('/api/resolve', { thread: key, undo }, {
     what: undo ? 'Your ✅ was not taken off' : 'The thread was not resolved',
     again: () => resolveThread(key, undo),
@@ -11883,7 +13104,10 @@ async function deliverNote(title, opts) {
   }
   let n;
   try {
-    n = new Notification(title, opts);
+    // Buttons are the service worker's only: a page's own notification with them is refused.
+    const own = { ...opts };
+    delete own.actions;
+    n = new Notification(title, own);
   } catch (e) {
     // Where only the service worker may show them (Android), its reason is the one to tell.
     throw refused || e;
@@ -12052,10 +13276,12 @@ async function noteFace(name, url) {
 /**
  * Shows one, unless the thread is on screen in a focused window or this message was shown.
  * `author` and `avatar`: who wrote it, whose face is its picture. A newer message in a thread
- * replaces the thread's notification, and alerts again (`renotify`).
+ * replaces the thread's notification, and alerts again (`renotify`). `origin`: the thread an
+ * agent's question comes from on its platform (`{ source, permalink }`), which a button of the
+ * notification opens there ("Open in Slack", src/pwa.js), beside the click that opens it here.
  */
 async function showNote({
-  thread, at, title, body, views, author, avatar: face,
+  thread, at, title, body, views, author, avatar: face, origin = null,
 }) {
   const id = `${thread}@${at}`;
   if (!notifying() || watch.noted.has(id)) return;
@@ -12064,6 +13290,7 @@ async function showNote({
   // The address is the view on screen, when it can show the thread, else the closest: what a new
   // window opens. A click in an inbox open decides afresh, from `views` (openFromNote).
   const url = noteUrl(noteView(views, thread), thread);
+  const there = origin && PLATFORM[origin.source] && /^https:\/\//.test(origin.permalink || '') ? origin : null;
   const opts = {
     body,
     tag: `opspile:${thread}`,
@@ -12072,7 +13299,8 @@ async function showNote({
     badge: '/icon-192.png',
     timestamp: Date.parse(at) || Date.now(),
     silent: true,
-    data: { url, views },
+    ...(there ? { actions: [{ action: 'platform', title: `Open in ${PLATFORM[there.source]}` }] } : {}),
+    data: { url, views, ...(there ? { platform: there.permalink } : {}) },
   };
   playChime();
   await deliverNote(title, opts);
@@ -12159,7 +13387,7 @@ function noteViews(th, teams) {
  * synchronous, so nothing on screen sees it.
  */
 function inBell(b, data, t) {
-  const keys = ['data', 'sort', 'team', 'sel', 'not', 'unread', 'mentions', 'list', 'coPeople'];
+  const keys = ['data', 'sort', 'team', 'sel', 'not', 'unread', 'show', 'list', 'coPeople'];
   const saved = Object.fromEntries(keys.map((k) => [k, state[k]]));
   const savedPass = pass;
   const sets = (o) => Object.fromEntries(Object.entries(o).map(([id, vs]) => [id, new Set(vs)]));
@@ -12172,7 +13400,7 @@ function inBell(b, data, t) {
       sel: sets(b.sel),
       not: sets(b.not),
       unread: false,
-      mentions: false,
+      show: 'recent',
       list: newList(),
     });
     state.coPeople = coParticipants();
@@ -12210,6 +13438,8 @@ function checkBells(scope, data) {
       avatar: (t.participants || []).find((x) => x.name === author)?.avatar,
       // The bell's view, then the inbox of the team it is filed under, if it is yours.
       views: [...new Set([scope, ...(t.team && yourView(t.team) ? [t.team] : [])])],
+      // An agent's question: the thread it comes from, on its platform.
+      origin: t.request?.origin || null,
     });
   }
 }
@@ -12254,7 +13484,27 @@ function setUnread(on) {
  * a filter of one view, and goes along.
  */
 const VIEW_FILTERS_KEY = 'opspile.viewfilters';
-const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {}, mentions: false });
+const PERSONAL_SHOW_KEY = 'opspile.personalshow';
+const lastShow = () => {
+  try {
+    const kept = localStorage.getItem(PERSONAL_SHOW_KEY);
+    return ['you', 'recent', 'hand'].includes(kept) ? kept : 'recent';
+  } catch { return 'recent'; }
+};
+const defaultFilters = () => ({ sel: { type: new Set(['conversation']) }, not: {}, show: lastShow() });
+/** The personal view's pick (`show`: 'you', 'recent' or 'hand'), made by the viewer: kept for the next visit. */
+function pickShow(show) {
+  try { localStorage.setItem(PERSONAL_SHOW_KEY, show); } catch { /* storage is off */ }
+  if (show === state.show) return;
+  state.show = show;
+  render();
+  toUrl();
+}
+/** Switches to a view segment (a click, or a shortcut). */
+function pickView(view) {
+  if (view.getAttribute('aria-checked') === 'true') state.list.key = null;
+  return switchView(view.dataset.view || null, { allKinds: endTeam(view) });
+}
 const storedFilters = () => {
   try { return JSON.parse(sessionStorage.getItem(VIEW_FILTERS_KEY) || '{}') || {}; } catch { return {}; }
 };
@@ -12266,14 +13516,14 @@ const toSets = (o) => Object.fromEntries(Object.entries(o || {})
 function keepFilters(scope = scopeKey()) {
   if (!scope) return;
   const all = storedFilters();
-  all[scope] = { sel: plainSets(state.sel), not: plainSets(state.not), mentions: Boolean(state.mentions) };
+  all[scope] = { sel: plainSets(state.sel), not: plainSets(state.not), show: state.show };
   try { sessionStorage.setItem(VIEW_FILTERS_KEY, JSON.stringify(all)); } catch { /* storage is off */ }
 }
 /** Puts the filters of the view on screen in place: as it was left, or the default's. */
 function viewFiltersBack() {
   const kept = storedFilters()[scopeKey()];
   Object.assign(state, kept && typeof kept === 'object'
-    ? { sel: toSets(kept.sel), not: toSets(kept.not), mentions: kept.mentions === true }
+    ? { sel: toSets(kept.sel), not: toSets(kept.not), show: kept.show || (kept.mentions === true ? 'you' : 'recent') }
     : defaultFilters());
 }
 
@@ -12301,16 +13551,17 @@ function orgOfThread(key) {
   return here?.thread === key ? here.org : null;
 }
 /** Filters `sel` and `not` (by card, values as a Set or a list) and mentions, as the query has them. */
-function filterQuery(sel = {}, not = {}, mentions = false) {
+function filterQuery(sel = {}, not = {}, show = 'recent') {
   const q = [];
   for (const [id, vs] of Object.entries(sel || {})) if (vs && [...vs].length) q.push([`f.${id}`, [...vs].join('|')]);
   for (const [id, vs] of Object.entries(not || {})) if (vs && [...vs].length) q.push([`not.${id}`, [...vs].join('|')]);
-  if (mentions) q.push(['mentions', '1']);
+  if (show === 'you') q.push(['mentions', '1']);
+  if (show === 'hand') q.push(['hand', '1']);
   return q.length ? q : [['filters', 'none']];
 }
 /** The query of the view on screen: its filters, unread only, whom you view as, the search. */
 function viewQuery() {
-  const q = filterQuery(state.sel, state.not, mentionsOn());
+  const q = filterQuery(state.sel, state.not, whichShow());
   if (state.unread) q.push(['unread', '1']);
   if (state.as) q.push(['as', String(state.as)]);
   if (state.search.q) q.push(['q', state.search.q]);
@@ -12375,7 +13626,7 @@ function fromUrl() {
       for (const x of state.not[id]) state.sel[id]?.delete(x);
       if (!state.sel[id]?.size) delete state.sel[id];
     }
-    state.mentions = q.get('mentions') === '1';
+    state.show = q.get('hand') === '1' ? 'hand' : q.get('mentions') === '1' ? 'you' : 'recent';
   }
   // A view's address cut short of its thread (`/inbox/@me/slack/acme`): its platform and its
   // customer, filtered on.
@@ -12549,10 +13800,13 @@ function wireSideRoom() {
   $('pane').addEventListener('load', queueJoin, true);
   // The requests the agent made in a conversation, under its answer there.
   wireBash(panel, () => panel.__key, { side: true });
+  panel.addEventListener('input', browserTyping);
   panel.onclick = (e) => {
     if (e.target.closest('[data-side-exit]')) { exitSide(); return; }
     const tool = e.target.closest('[data-tool-act]');
     if (tool) { decideToolRequest(panel.__key, tool.closest('[data-tool-request]').dataset.toolRequest, tool.dataset.toolAct); return; }
+    const browser = e.target.closest('[data-browser-act]');
+    if (browser) { browserClick(panel.__key, browser); return; }
     followLink(e);
   };
   // The bridge from the joined line to the panel closes it, as the line does: the panel goes
@@ -12975,7 +14229,7 @@ const SHORTCUTS = [
   ['Views', [
     ['Personal, then your teams, as they are listed', MAC ? '⌃1…9' : '⌘⇧1…9'],
     ['Unread threads only, or all again', '⌘⇧A'],
-    ...(CHROME ? [] : [['Only threads that mention you or you are in (your own view)', '⌘⇧M']]),
+    ...(CHROME ? [] : [['For you (mentions and threads you are in) or All recent (your own view)', '⌘⇧M']]),
     ['Start a new thread', '⌘⇧K'],
     ['Exclude a filter value', '⇧ click'],
     ['Mark every thread in the list read', '⇧Esc'],
@@ -13280,7 +14534,7 @@ function globalKey(e) {
   if (digit && !e.altKey && !e.metaKey && e.ctrlKey && e.shiftKey !== MAC && !(writable(e.target) && formatKind(e))) {
     const views = document.querySelectorAll('#threads .order [data-view]');
     const view = views[Number(digit) - 1];
-    if (view) return run(() => view.click());
+    if (view) return run(() => pickView(view));
   }
   // ⌥↑ ⌥↓: from the thread's reply box too, which keeps what was typed; not from a new thread,
   // an edit or a menu.
@@ -13297,7 +14551,7 @@ function globalKey(e) {
   }
   if (k === 'k' && e.shiftKey && !state.as) return run(() => { if (!state.compose) openCompose(); });
   if (k === 'a' && e.shiftKey) return run(() => { setUnread(!state.unread); render(); toUrl(); });
-  if (k === 'm' && e.shiftKey && personal() && !CHROME) return run(() => { state.mentions = !state.mentions; render(); toUrl(); });
+  if (k === 'm' && e.shiftKey && personal() && !CHROME) return run(() => pickShow(mentionsOn() ? 'recent' : 'you'));
   if (k === '.' && !e.shiftKey && state.open) {
     return run(() => { if (side.key === state.open) exitSide(); else enterSide(); });
   }
@@ -13381,9 +14635,12 @@ async function start() {
   await loadWho();
   toUrl(false);
   $('filters').onclick = (e) => {
-    if (e.target.closest('[data-atme]')) { state.mentions = !state.mentions; render(); toUrl(); return; }
     const el = e.target.closest('.card');
     if (!el) return;
+    const show = e.target.closest('[data-show]');
+    if (show) { pickShow(show.dataset.show); return; }
+    if (e.target.closest('[data-fsugg]')) { Follow.suggest(); return; }
+    if (e.target.closest('[data-follows-more]')) { state.followsOpen = true; renderFilters(); return; }
     if (e.target.closest('[data-clear]')) {
       for (const f of cardFacets(el.dataset.f)) { delete state.sel[f.id]; delete state.not[f.id]; }
       render(); toUrl(); return;
@@ -13421,11 +14678,7 @@ async function start() {
     if (e.target.closest('[data-waits="admin"]')) { openInbox(Header.REQUESTS); return; }
     const view = e.target.closest('[data-view]');
     // A click on the view already shown sorts it afresh, without the threads unread only kept.
-    if (view) {
-      if (view.getAttribute('aria-checked') === 'true') state.list.key = null;
-      switchView(view.dataset.view || null, { allKinds: endTeam(view) });
-      return;
-    }
+    if (view) { pickView(view); return; }
     const stack = e.target.closest('[data-stack]');
     if (stack) { showStack(stack.dataset.stack, stack); return; }
     const group = e.target.closest('[data-group]');
@@ -13434,11 +14687,21 @@ async function start() {
       render(); toUrl(); $('threads').scrollTop = 0; return;
     }
     if (e.target.closest('[data-unread]')) { setUnread(!state.unread); render(); toUrl(); return; }
+    const show = e.target.closest('[data-foryou]');
+    if (show) { pickShow(show.dataset.foryou === '1' ? 'you' : 'recent'); return; }
     if (e.target.closest('[data-bell]')) { toggleBell(); return; }
     if (e.target.closest('[data-compose]')) { if (state.compose) closeThread(); else openCompose(); return; }
     if (e.target.closest('[data-clearq]')) { clearSearch(); $('q')?.focus(); return; }
     if (e.target.closest('[data-kbmore]')) { state.search.kbAll = true; render(); return; }
-    if (e.target.closest('[data-unfilter]')) { state.sel = {}; state.not = {}; setUnread(false); state.mentions = false; render(); toUrl(); return; }
+    if (e.target.closest('[data-unfilter]')) { state.sel = {}; state.not = {}; setUnread(false); state.show = 'recent'; render(); toUrl(); return; }
+    const no = e.target.closest('[data-handno]');
+    if (no) { dismissHand(no.dataset.handno); return; }
+    if (e.target.closest('[data-handretry]')) { handStale(); render(); return; }
+    if (e.target.closest('[data-handfind]')) {
+      const box = $('threads').querySelector('.handfind');
+      if (box && box.hidden) { box.hidden = false; Follow.mountSuggest(box.querySelector('.fs-mount')); }
+      return;
+    }
     if (e.target.closest('a, .find')) return;
     const el = e.target.closest('.t');
     if (el && el.dataset.hit) openHit(el.dataset.thread);
@@ -13460,14 +14723,15 @@ async function start() {
   Swap.watch($('pane'), () => (state.compose ? 'compose' : state.open), { skip: () => TAKING_TURNS.matches });
   // The requests the agent made in a sidebar conversation unfolded in the thread.
   wireBash($('pane'), () => state.open, { side: true });
+  $('pane').addEventListener('input', browserTyping);
   $('pane').onclick = async (e) => {
     if (e.target.closest('[data-close]')) { closeThread(); return; }
     const tra = e.target.closest('[data-tr]');
     if (tra) { translationAct(state.open, tra.dataset.tr); return; }
     // The sidebar: entered by the agent's icon, left by ✕ Exit; its conversations unfold. The
     // icon beside the reply box stays while the panel is open beside the thread: it closes it.
-    const lease = e.target.closest('[data-lease-thread]');
-    if (lease) { browserSession(lease.dataset.leaseThread); return; }
+    const browser = e.target.closest('[data-browser-act]');
+    if (browser) { browserClick(state.open, browser); return; }
     const enter = e.target.closest('[data-side-enter]');
     if (enter) {
       if (enter.matches('.sidebtn') && side.key === state.open) exitSide(); else enterSide();
@@ -13504,18 +14768,22 @@ async function start() {
     if (hm) { toggleHeadMenu(hm.dataset.hmToggle); return; }
     const un = e.target.closest('.ph [data-unlink]');
     if (un) { unlink(un); return; }
+    const hu = e.target.closest('.ph :is([data-hunch-status], [data-hunch-thread], [data-hunch-drafts], [data-hunch-close])');
+    if (hu) { hunchAction(hu); return; }
     // A link picked from a dropdown opens in a new tab; the dropdown closes.
     if (e.target.closest('.ph .hmpop a')) closeHeadMenus();
     if (followLink(e)) return;
     const retry = e.target.closest('[data-retry]');
     if (retry) { retrySend(retry.dataset.retry); return; }
+    const join = e.target.closest('[data-join-thread]');
+    if (join) { askJoin(join.dataset.joinThread); return; }
     const unsend = e.target.closest('[data-unsend]');
     if (unsend) { discardSend(unsend.dataset.unsend); return; }
     const undoSent = e.target.closest('[data-undo-send]');
     if (undoSent) { undoOffered(undoSent.dataset.undoSend); return; }
     const msg = e.target.closest('.msg');
     const pick = e.target.closest('[data-pick]');
-    const chip = e.target.closest('.rx button');
+    const chip = e.target.closest('.rx button:not([aria-disabled="true"])');
     if (msg && e.target.closest('[data-edit]')) { startEdit(msg.dataset.id); return; }
     if (msg && e.target.closest('[data-edit-save]')) { saveEdit(); return; }
     if (msg && e.target.closest('[data-edit-cancel]')) { cancelEdit(); return; }
@@ -13690,6 +14958,8 @@ async function start() {
     say: (text, undo) => toast(text, undo ? { label: 'Undo', run: undo } : null),
   });
   Follow.on(followChanged);
+  // What a suggestions list showed is seen: the mark on Following goes (suggestMark).
+  addEventListener('opspile-followseen', () => { if (personal()) renderFilters(); });
   // A search in the address is asked for alongside the inbox.
   if (initial.q) runSearch(initial.q, { entity: initial.entity });
   await loadInbox(early);
@@ -13885,7 +15155,7 @@ const WEBMCP_TOOLS = [
         involves_me: { type: 'boolean', description: 'Only threads the viewer posted in or was mentioned in' },
         sort: { type: 'string', enum: ['team', 'personal'], description: 'team: the inbox of a team (`team`, else the last one shown), what needs the viewer most first, with every filter; personal: the channels the viewer posted or was mentioned in, whichever team they belong to, latest activity first, filtered on one customer at most and on platform (the other filters do not apply there, and alerts are not shown)' },
         unread_only: { type: 'boolean', description: 'Only threads the viewer has not read (a thread read while the list is shown stays in it)' },
-        mentions_only: { type: 'boolean', description: 'The personal view only: only threads that mention the viewer or that they are in (posted or were mentioned in), read or not, what the red badges count (with unread_only, the unread ones)' },
+        mentions_only: { type: 'boolean', description: 'The personal view only: For you (true) or All recent (false). For you is what the red badges count: threads that mention the viewer or that they are in (posted or were mentioned in), read or not, and a question for them (with unread_only, the unread ones)' },
         team: { type: 'string', description: 'Ops team slug from get_inbox_state: shows that team\'s inbox (sort "team"); switching the view closes the open thread' },
       },
     },
@@ -13903,7 +15173,7 @@ const WEBMCP_TOOLS = [
       const view = args.team ? 'team' : (args.sort === 'team' || args.sort === 'personal' ? args.sort : state.sort);
       if (view === 'personal' && next.customer?.length > 1) return fail('The personal view filters on one customer at a time. Give one, or sort "team".');
       if (view !== state.sort || (args.team && args.team !== state.team)) await switchView(view === 'personal' ? null : args.team || state.team);
-      if (args.clear) { state.sel = {}; state.not = {}; setUnread(false); state.mentions = false; }
+      if (args.clear) { state.sel = {}; state.not = {}; setUnread(false); state.show = 'recent'; }
       // As on the cards, a value is picked or excluded: the one given last (excluded) wins.
       for (const [sets, others, given] of [[state.sel, state.not, next], [state.not, state.sel, nots]]) {
         for (const [arg, vals] of Object.entries(given)) {
@@ -13917,7 +15187,7 @@ const WEBMCP_TOOLS = [
       else if (args.involves_me === false) delete state.sel.involves;
       onePick();
       if (typeof args.unread_only === 'boolean') setUnread(args.unread_only);
-      if (typeof args.mentions_only === 'boolean') state.mentions = args.mentions_only;
+      if (typeof args.mentions_only === 'boolean') state.show = args.mentions_only ? 'you' : 'recent';
       render();
       toUrl();
       return out({
@@ -14615,6 +15885,7 @@ async function registerTools() {
 }
 
 wireCards();
+wireReactionTips();
 start();
 // Signed in again (app.js): what could not be loaded is, and live updates start again.
 window.addEventListener('opspile:signedin', () => {

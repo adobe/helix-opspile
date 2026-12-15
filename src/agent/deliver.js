@@ -11,7 +11,7 @@
  */
 
 import { entryOf } from '../drafts.js';
-import { CLEF, threadMessages } from '../label.js';
+import { CLEF, CLEF_MODEL, threadMessages } from '../label.js';
 
 export { agentEnabled } from './enabled.js';
 
@@ -23,7 +23,8 @@ export { agentEnabled } from './enabled.js';
 
 export const INJECTION_P = 0.5;
 const MAX_HISTORY = 60;
-const MAX_BODY = 6000;
+/** What of a message Clef checks, and the agent reads. */
+export const MAX_BODY = 6000;
 
 export const INJECTION = {
   type: 'noul',
@@ -37,7 +38,11 @@ export const INJECTION = {
 /** A message's place in time, for the agent's watermark: `at`, then id. */
 export const markOf = (m) => `${m.at}|${m.id}`;
 
-/** Messages that need a check: all not written by Adobe staff (customers, partners, bots). */
+/**
+ * Messages that need a check: all not written by Adobe staff (customers, partners, bots). Of
+ * those, the opspile app's own posts are not checked after all (src/agent/delivery.js
+ * `verdictsOf`, src/ownposts.js): which bot is the app, D1 says.
+ */
 export const untrusted = (m) => !(m.author && m.author.kind === 'person' && m.author.staff);
 
 /**
@@ -48,7 +53,9 @@ export async function screen(env, m) {
   const who = m.author && m.author.kind === 'person' ? 'a customer' : `a ${(m.author && m.author.kind) || 'bot'}`;
   const state = `A message posted by ${who} in a support channel:\n\n${String(m.body || '').slice(0, MAX_BODY)}`;
   try {
-    const res = await env.AI.run(CLEF, { model: 'clef', state, questions: { injection: INJECTION } });
+    const res = await env.AI.run(CLEF, {
+      model: CLEF_MODEL, state, questions: { injection: INJECTION },
+    });
     const answer = res && res.answers && res.answers.injection;
     const p = answer ? Number(answer.noul) : NaN;
     if (!Number.isFinite(p)) {
@@ -60,8 +67,11 @@ export async function screen(env, m) {
   }
 }
 
-function author(m) {
+function author(m, verdict) {
   const a = m.author || {};
+  if (verdict && verdict.own) {
+    return `${a.name || 'opspile'} (the opspile app: you, or Adobe staff posting as it)`;
+  }
   if (a.kind !== 'person') {
     return `${a.name || 'a bot'} (${a.kind || 'bot'})`;
   }
@@ -73,12 +83,14 @@ const DROPPED = { color: 'text colors', highlight: 'highlights' };
 
 /**
  * One message as the agent reads it. Message text is fenced and labelled as written by
- * people outside the agent's control; a flagged message is withheld. A message whose markdown
- * lost what the platform showed (`dropped`) says so, and where to read it as sent, unless
- * `raw` is false (raw_message cannot read the thread).
+ * people outside the agent's control; a flagged message is withheld, and one the opspile app
+ * posted itself (verdict `own`) says so. A message whose markdown lost what the platform showed
+ * (`dropped`) says so, and where to read it as sent, unless `raw` is false (raw_message cannot
+ * read the thread). With `edit`, it is told as edited, when.
  */
-export function formatMessage(m, verdict, { raw = true } = {}) {
-  const head = `[${m.at}] ${author(m)}, message ${m.id}${m.permalink ? ` (${m.permalink})` : ''}`;
+export function formatMessage(m, verdict, { raw = true, edit = false } = {}) {
+  const when = edit && m.editedAt ? `, edited ${m.editedAt}` : '';
+  const head = `[${m.at}] ${author(m, verdict)}, message ${m.id}${m.permalink ? ` (${m.permalink})` : ''}${when}`;
   if (verdict && verdict.flagged) {
     if (verdict.p === null) {
       return `${head}:\n[withheld: the check for prompt injection could not run. read_thread asks again. Staff can read it in the inbox. Do not guess its content.]`;
@@ -128,10 +140,11 @@ export async function entryMessages(env, key) {
  * Clef verdicts, `outside` who the messages mention that is not in the channel, if anyone
  * (src/agent/members.js), `related` what the thread is linked with across a partner and its
  * customers (src/agent/related.js `relatedNote`), if anything, and `playbooks` those Clef found
- * the thread calls for (src/agent/playbooks.js), if any.
+ * the thread calls for (src/agent/playbooks.js), if any. `edited` are the messages it was told
+ * that a person edited since, as they are now.
  */
 export function deliveryText(entry, fresh, verdicts, {
-  first, outside, related = '', playbooks = '',
+  first, outside, related = '', playbooks = '', edited = [],
 }) {
   const shown = first && fresh.length > MAX_HISTORY
     ? [fresh[0], ...fresh.slice(-(MAX_HISTORY - 1))]
@@ -141,6 +154,12 @@ export function deliveryText(entry, fresh, verdicts, {
   const lead = first
     ? `You have been assigned this thread. Here it is so far (${fresh.length} message${fresh.length === 1 ? '' : 's'}${skipped ? `, ${skipped} in the middle left out; use read_thread for all` : ''}):`
     : `New message${fresh.length === 1 ? '' : 's'} in the thread:`;
+  const edits = edited.length
+    ? `${edited.length === 1 ? 'A message you were told was edited since. It now says' : 'Messages you were told were edited since. They now say'} (what changed may need an answer of its own):\n\n${
+      edited.map((m) => formatMessage(m, verdicts.get(m.id), { edit: true })).join('\n\n')}`
+    : '';
+  const said = `${lead}\n\n${blocks.join('\n\n')}`;
+  const told = edits && !fresh.length ? edits : [said, ...(edits ? [edits] : [])].join('\n\n');
   const who = outside && (outside.people
     ? outside.people.map((p) => (p.userId ? `${p.name} (user id ${p.userId})` : p.name))
     : outside.names);
@@ -149,5 +168,5 @@ export function deliveryText(entry, fresh, verdicts, {
     : '';
   const linked = related ? `\n\n${related}` : '';
   const steps = playbooks ? `\n\n${playbooks}` : '';
-  return `${lead}\n\n${blocks.join('\n\n')}${out}${linked}${steps}`;
+  return `${told}${out}${linked}${steps}`;
 }

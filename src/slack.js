@@ -14,6 +14,7 @@ import { joinOnEvent } from './autojoin.js';
 import { text } from './http.js';
 import { dayPath, putRaw, segment } from './raw.js';
 import { slackApp, slackAppNamed } from './slackapps.js';
+import { unfurlOnEvent } from './unfurl.js';
 
 /** Slack rejects requests older than this; so do we (replay window). */
 export const MAX_SKEW_SECONDS = 5 * 60;
@@ -136,8 +137,9 @@ function describe(payload, request) {
  *
  * Each Slack app (src/slackapps.js) has an endpoint of its own: the first `/slack/events`, the
  * others `/slack/events/<name>`, `name` here; each request is verified with its app's secret.
+ * `cardCss` is the link preview card's (src/cardstyle.js), for the unfurls (src/unfurl.js).
  */
-export async function slackEvents(request, env, ctx, name = '') {
+export async function slackEvents(request, env, ctx, name = '', { cardCss = '' } = {}) {
   const app = slackAppNamed(env, name);
   if (!app) {
     return text('not found\n', 404);
@@ -189,6 +191,16 @@ export async function slackEvents(request, env, ctx, name = '') {
   })));
   if (ctx) {
     ctx.waitUntil(join);
+  }
+  // A link to a thread: the app unfurls it (src/unfurl.js), after the event is acknowledged.
+  const unfurl = unfurlOnEvent(env, payload, {
+    app, css: cardCss, waitUntil: ctx && ((p) => ctx.waitUntil(p)),
+  }).then((r) => r && console.log(JSON.stringify({ route: 'unfurl', eventId: payload.event_id, ...r })))
+    .catch((e) => console.warn(JSON.stringify({
+      route: 'unfurl', eventId: payload.event_id, error: e.message,
+    })));
+  if (ctx) {
+    ctx.waitUntil(unfurl);
   }
   return text('', 200);
 }

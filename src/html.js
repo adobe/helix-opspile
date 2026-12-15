@@ -45,8 +45,12 @@ const hasCell = (node) => (node.children || []).some((c) => c.type === 'element'
  * of what it does not know as code): a code block is a `pre`, its language on its `code`;
  * mentions and emoji are text; a no-break space is a space, and a paragraph of nothing else
  * (Teams' empty line) goes; a table's first row is its header, and a table without cells goes.
+ *
+ * Teams writes a mention of a person as one `<at id>` per word of their name, each its own
+ * entry of the message's mentions: `people` (an `<at id>` to whom its entry mentions) makes
+ * the words of one person, with only white space between them, one mention again.
  */
-function prepare(node) {
+function prepare(node, people = {}) {
   if (node.type === 'text') {
     node.value = node.value.replace(NBSP, ' ');
     return;
@@ -74,16 +78,32 @@ function prepare(node) {
     }
   }
   // Mentions and emoji are text: as elements, the white space around them would go.
-  node.children = node.children.map((c) => {
+  const whom = new Map();
+  const children = [];
+  for (const c of node.children) {
     if (el(c, 'at')) {
-      return { type: 'text', value: `@${toText(c)}` };
+      const who = people[String(c.properties.id)];
+      let j = children.length - 1;
+      while (j >= 0 && children[j].type === 'text' && !whom.has(children[j])
+        && !children[j].value.trim()) {
+        j -= 1;
+      }
+      if (who && j >= 0 && whom.get(children[j]) === who) {
+        children[j].value += ` ${toText(c)}`;
+        children.length = j + 1;
+      } else {
+        const text = { type: 'text', value: `@${toText(c)}` };
+        whom.set(text, who);
+        children.push(text);
+      }
+    } else if (el(c, 'emoji')) {
+      children.push({ type: 'text', value: String(c.properties.alt || '') });
+    } else {
+      children.push(c);
     }
-    if (el(c, 'emoji')) {
-      return { type: 'text', value: String(c.properties.alt || '') };
-    }
-    return c;
-  });
-  node.children.forEach(prepare);
+  }
+  node.children = children;
+  node.children.forEach((c) => prepare(c, people));
   node.children = node.children.filter((c) => !(c.type === 'element' && c.tagName === 'p'
     && !c.children.some((x) => x.type !== 'text' || x.value.trim())));
 }
@@ -183,17 +203,18 @@ const typed = {
 /**
  * Teams message HTML to markdown. With `typed`, the HTML is a text box's, which a person (or
  * whatever writes in their name) sends: its images and its links to anything but the web or a
- * mail address are left out.
+ * mail address are left out. `mentions` names whom each `<at id>` mentions (src/normalize.js
+ * `mentionPeople`).
  *
  * @param {string} html
- * @param {{ typed?: boolean }} [options]
+ * @param {{ typed?: boolean, mentions?: Record<string, string> }} [options]
  */
 export function htmlToMarkdown(html, options = {}) {
   if (!html) {
     return '';
   }
   const tree = fromHtml(String(html), { fragment: true });
-  prepare(tree);
+  prepare(tree, options.mentions || {});
   const mdast = toMdast(tree, { handlers: options.typed ? typed : fromHast });
   return writeMarkdown(mdast);
 }

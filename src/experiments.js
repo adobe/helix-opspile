@@ -269,6 +269,10 @@ export const EXPERIMENTS = [
   CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT, WRAPUP, QUIET,
 ];
 
+/** An admin-scheduled model pin is good only during its window, on the same deployment. */
+export const activePin = (env, pin, now) => pin?.experiment && pin.control === env.AGENT_MODEL
+  && now < Date.parse(pin.until);
+
 /** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
 export const BY_DRAFTS = new Set(['drafts', 'replies']);
 
@@ -388,12 +392,14 @@ export function armTags(
   org = null,
   channel = null,
 ) {
-  return EXPERIMENTS.map((x) => {
+  const pin = pins.model;
+  const tag = activePin(env, pin, now) ? `#${pin.experiment}=${pin.arm}` : '';
+  return tag + EXPERIMENTS.map((x) => {
     if (!x.pinned) {
       const unit = unitOf(x, { name, org, channel });
       return [x, unit ? armOf(x, unit, now, env)?.id : null];
     }
-    return [x, (holding(x, now) && pins[x.id]) || null];
+    return [x, (holding(x, now) && typeof pins[x.id] === 'string' && pins[x.id]) || null];
   }).filter(([, arm]) => arm).map(([x, arm]) => `#${x.id}=${arm}`).join('');
 }
 

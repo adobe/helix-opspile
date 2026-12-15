@@ -125,6 +125,7 @@ describe('cogs: prices', () => {
 
   it('prices models: Workers AI by id, Bedrock by the model behind the inference profile', () => {
     close(costOf('workers_ai', 'input_tokens', '@cf/cloudflare/clef', 1e6), 0.24);
+    close(costOf('workers_ai', 'input_tokens', '@cf/cloudflare/clef-2', 1e6), 0.24);
     close(costOf('workers_ai', 'output_tokens', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', 1e6), 2.253);
     assert.equal(unitPrice('workers_ai', 'input_tokens', '@cf/unknown/model'), null);
     assert.equal(bedrockModel('us.anthropic.claude-opus-5-5'), 'claude-opus-5-5');
@@ -369,6 +370,7 @@ describe('cogs: meter', () => {
   it('names the thread of a queue job', () => {
     assert.deepEqual(jobSubject({ label: 't1' }), { thread: 't1' });
     assert.deepEqual(jobSubject({ backfill: { thread: 't2' } }), { thread: 't2' });
+    assert.deepEqual(jobSubject({ topics: 't5' }), { thread: 't5' });
     assert.deepEqual(jobSubject({ export: ['t3'] }), { thread: 't3' });
     assert.deepEqual(jobSubject({ export: ['t3', 't4'] }), {});
     assert.deepEqual(jobSubject({ key: 'slack/E1/C1/x.json' }), {});
@@ -915,11 +917,12 @@ describe('cogs: report', () => {
     assert.equal(x.measure, 'drafts');
     const [o, s] = x.arms;
     assert.deepEqual([o.id, s.id], ['opus', 'sonnet']);
+    // `changed`: how much of the sent drafts' text a person changed, added up.
     assert.deepEqual(o.drafts, {
-      started: 2, sent: 1, edited: 1, discarded: 0, withdrawn: 0, posts: 0,
+      started: 2, sent: 1, edited: 1, discarded: 0, withdrawn: 0, posts: 0, changed: 0.2,
     });
     assert.deepEqual(s.drafts, {
-      started: 3, sent: 1, edited: 0, discarded: 1, withdrawn: 1, posts: 1,
+      started: 3, sent: 1, edited: 0, discarded: 1, withdrawn: 1, posts: 1, changed: 0,
     });
     assert.equal(o.accepted, 2);
     assert.equal(o.acceptance, 1);

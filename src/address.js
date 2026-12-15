@@ -24,7 +24,9 @@
  *   /inbox/@<view>/<platform>/<customer>/<thread>      a thread in it: its key's platform, its
  *                                                      customer (`-` where not known), the rest
  *                                                      of its key
- *       ?f.<card>=<value>|…&not.<card>=…&mentions=1    the filters (`filters=none`: none)
+ *       ?f.<card>=<value>|…&not.<card>=…&mentions=1    the filters (`filters=none`: none);
+ *                                                      `mentions=1` is For you, `hand=1` Needs a
+ *                                                      hand (Personal's pick; none: All recent)
  *       &unread=1&q=<search>&in=<name>&as=<person>
  *       #m=<message>&at=<message>                      the message in focus, the one at the top
  *       #compose  #tour  #notify=help
@@ -32,7 +34,10 @@
  *   /inbox/admin/customers[/<org>[/<section>[/…]]]     Customers, the same
  *   /inbox/admin/{teams,customers}/_review[/<queue>[/…]]   their Review, a queue, an entry
  *       #channel=<id>                                  the thread agents, at a channel
- *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…#open=<group>…
+ *   /inbox/topics[/<node>]?team=…&tl=…&tq=…&hide=…&only=…&view=…&drafts=1&map=…#open=<group>…
+ *                                                      a node: `tag:<area>`, `topic:<path>`
+ *                                                      (`topicNode`), a cluster `topic:<n>` of
+ *                                                      map `map` (`clusterOf`), `product:…`, …
  *   /inbox/cogs?range=…                                COGS
  *   /inbox/cogs/experiments[/<id>|/_metrics]?org=…     its Experiments: the list, one, the metrics
  *   /inbox/portal[/waiting|/activity|/lobbies]         Portal, the admin team's: what waits, …
@@ -81,7 +86,7 @@ const PATH_TAB = { teams: 'teams', customers: 'orgs' };
 
 /** The query of an inbox address that are its filters (ui/inbox.js `fromUrl`). */
 export const hasFilters = (q) => [...q.keys()].some((k) => k.startsWith('f.') || k.startsWith('not.')
-  || k === 'mentions' || k === 'filters');
+  || k === 'mentions' || k === 'hand' || k === 'filters');
 
 // ---- writing --------------------------------------------------------------------------------
 
@@ -442,6 +447,25 @@ export function topicsHref({ sel = null, query: q = null, hash = null } = {}) {
   return `/inbox/topics${sel ? `/${segment(sel)}` : ''}${query(q)}${fragment(hash)}`;
 }
 
+/**
+ * The node of the Topics page that stands for topic path `path` (src/areas.js): an area's
+ * (`cdn`) is `tag:cdn`, a topic's or a part's (`cdn/purges`) `topic:cdn/purges`, as `sel`,
+ * `only`, `open` and the chart's terms (`tq`) name it, the same path every week.
+ */
+export function topicNode(path) {
+  const p = String(path || '');
+  return p.includes('/') ? `topic:${p}` : `tag:${p}`;
+}
+
+/**
+ * The number of the topic map's cluster node `id` names (`topic:3`, as the page named its topics
+ * before the tree, and names the clusters now, with `map=`), or null for a path's (`topic:cdn/x`).
+ */
+export function clusterOf(id) {
+  const m = /^topic:(\d+)$/.exec(String(id || ''));
+  return m ? Number(m[1]) : null;
+}
+
 /** Whether `pathname` is the Topics page. */
 export const isTopics = (pathname) => /^\/inbox\/topics(\/|$)/.test(pathname);
 
@@ -671,6 +695,9 @@ export function route(pathname) {
   }
   if (p[0] === 'api' && p[1] === 'org-icon' && p[2]) {
     return '/api/org-icon/:org/:hash';
+  }
+  if (p[0] === 'api' && p[1] === 'tech-icon' && p[2]) {
+    return '/api/tech-icon/:team/:hash';
   }
   return String(pathname || '');
 }

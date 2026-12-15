@@ -160,3 +160,42 @@
 .spectrum form.form fieldset.checks { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-300); margin: 0; padding: 0; border: 0; }
 .spectrum form.form fieldset.checks legend { margin-bottom: var(--spectrum-spacing-75); color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
 .spectrum td.when { width: 1%; white-space: nowrap; color: var(--spectrum-neutral-subdued-content-color-default); font-variant-numeric: tabular-nums; }
+
+/* ---- the metrics' review --------------------------------------------------------------------
+   What to drop: a list, each its badge, what it says and its action at the end; the pairs a
+   heat map, shaded by how much even the near end of the interval overlaps. */
+.spectrum ul.drops { padding-left: 0; list-style: none; }
+.spectrum ul.drops li.drop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spectrum-spacing-300);
+  padding: var(--spectrum-spacing-200) 0;
+  border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
+}
+.spectrum ul.drops li.drop:last-child { border-bottom: 0; }
+.spectrum ul.drops li.drop .act { flex: none; display: flex; gap: var(--spectrum-spacing-100); }
+.spectrum table.heat td { font-variant-numeric: tabular-nums; }
+.spectrum table.heat td sub { margin-left: var(--spectrum-spacing-50); color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-50); }
+.spectrum table.heat td.h1 { background: var(--spectrum-gray-100); }
+.spectrum table.heat td.h2 { background: var(--spectrum-notice-subtle-background-color-default); }
+.spectrum table.heat td.h3 { background: var(--spectrum-negative-subtle-background-color-default); font-weight: var(--spectrum-bold-font-weight); }
+
+/* ---- the hierarchy: a metric's level, as a badge in its own hue ----------------------------- */
+.spectrum .badge.lv-outcome { background: var(--spectrum-accent-subtle-background-color-default); }
+.spectrum .badge.lv-value { background: var(--spectrum-purple-subtle-background-color-default); }
+.spectrum .badge.lv-leading { background: var(--spectrum-seafoam-subtle-background-color-default); }
+.spectrum .badge.lv-guardrail { background: var(--spectrum-neutral-subtle-background-color-default); }
+.spectrum table.levels tr.stratum th { padding-top: var(--spectrum-spacing-300); color: var(--spectrum-neutral-content-color-default); font-size: var(--spectrum-font-size-100); }
+
+/* ---- extending for power: the extension on the timeline, and the note of what the code lacks */
+.spectrum .timeline .ext { fill: var(--spectrum-notice-subtle-background-color-default); stroke: var(--spectrum-notice-visual-color); stroke-width: var(--spectrum-border-width-100); stroke-dasharray: 4 3; }
+.spectrum .pending {
+  margin: 0 0 var(--spectrum-spacing-200);
+  padding: var(--spectrum-spacing-200) var(--spectrum-spacing-300);
+  background: var(--spectrum-notice-subtle-background-color-default);
+  border-radius: var(--spectrum-corner-radius-100);
+  line-height: var(--spectrum-line-height-200);
+}
+.spectrum .pending code { font-family: var(--spectrum-code-font-family-stack); font-size: var(--spectrum-font-size-75); }
+.spectrum .legend .key.ext { background: var(--spectrum-notice-subtle-background-color-default); border: var(--spectrum-border-width-100) dashed var(--spectrum-notice-visual-color); }

@@ -15,7 +15,7 @@ import { describe, it } from 'node:test';
 import { render } from '../src/channels.js';
 import {
   chunks, MAX_CHUNK, MAX_CHUNKS, mean, messageVectorId, sweepVectors, threadChunks,
-  threadVectorId, vectorizeThread,
+  threadVectorId, vectorizeThread, vectorsByIds, GET_BY_IDS,
 } from '../src/vectors.js';
 import { d1 } from './d1.js';
 import { fakeBucket } from './fakes.js';
@@ -212,5 +212,26 @@ describe('message and thread vectors', () => {
     assert.deepEqual(await sweepVectors(env, now), { queued: 1 });
     await vectorizeThread(env, KEY);
     assert.deepEqual(await sweepVectors(env, now), { queued: 0 });
+  });
+});
+
+describe('vectorsByIds', () => {
+  it('asks Vectorize at most GET_BY_IDS ids at a time, as its getByIds allows', async () => {
+    const calls = [];
+    const index = {
+      async getByIds(ids) {
+        calls.push(ids.length);
+        if (ids.length > 20) {
+          throw new Error('VECTOR_GET_ERROR (code = 40007): too many ids in payload');
+        }
+        return ids.map((id) => ({ id, values: [1] }));
+      },
+    };
+    const ids = Array.from({ length: 2 * GET_BY_IDS + 4 }, (_, i) => `v${i}`);
+    const found = await vectorsByIds(index, ids);
+    assert.deepEqual(found.map((v) => v.id), ids);
+    assert.deepEqual(calls, [20, 20, 4]);
+    assert.deepEqual(await vectorsByIds(index, []), []);
+    assert.deepEqual(calls, [20, 20, 4]);
   });
 });

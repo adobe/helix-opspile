@@ -27,7 +27,7 @@
 
    Code (compared with this model; `npm run models -- --stamp DraftTranslation` after comparing
    again):
-     src/drafts.js draftsFor 347af486
+     src/drafts.js draftsFor d6d0a2c6
      src/drafts.js draftTranslation 274b1c1b
      src/translate.js keep dfe78a03
      src/translate.js translateDraft 8dcb15ee

@@ -75,6 +75,8 @@ button{border-color:#dadada;background:#e9e9e9}}</style></head><body><main><h1>Y
  * inbox forward and has it open the thread (`opspile:open`, with the views that can show it: the
  * inbox keeps the view on screen if it is one of them), or opens the address the notification
  * was shown with (the view that inbox was on, when it could show the thread, else the closest).
+ * Its button for the thread on its platform (`platform`, an agent's question's "Open in Slack")
+ * opens that thread there instead.
  */
 export const SERVICE_WORKER = `// opspile service worker: no cache, only an offline page, and notification clicks.
 const OFFLINE = ${JSON.stringify(OFFLINE)};
@@ -89,6 +91,12 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const data = e.notification.data || {};
+  // The button that opens the thread on its platform, in a window of its own.
+  if (e.action === 'platform') {
+    const there = String(data.platform || '');
+    if (there.startsWith('https://')) e.waitUntil(self.clients.openWindow(there));
+    return;
+  }
   const url = new URL(data.url || '/inbox', self.location.origin);
   if (url.origin !== self.location.origin) return;
   e.waitUntil((async () => {

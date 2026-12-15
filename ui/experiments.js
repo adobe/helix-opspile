@@ -171,7 +171,9 @@ function draftArms(x, vs) {
     // its threads were pinned to.
     const all = models.map(([m, v]) => `${esc(m)} ${usd(v)}`).join(', ');
     let ran = `<div class="sub">${esc(models[0]?.[0] || '')}</div>`;
-    if (models.length > 1) ran = `<div class="sub${x.models ? ' worse' : ''}">${all}</div>`;
+    if (a.requestedModel && models.length && !models.some(([id]) => id === a.requestedModel)) {
+      ran = `<div class="sub worse">Fallback only: ${all}</div>`;
+    } else if (models.length > 1) ran = `<div class="sub${x.models ? ' worse' : ''}">${all}</div>`;
     const margin = a.margin === null ? '' : `<div class="sub">± ${Math.round(a.margin * 100)}%</div>`;
     return `<tr><td>${esc(a.label)}${ran}</td>
       <td class="n">${num(r.started)}</td>
@@ -284,7 +286,7 @@ const perDay = (v) => (Number.isFinite(v) ? v.toFixed(v >= 10 ? 1 : 2) : '–');
  * built again (no memory any more), in a hint; '' for neither.
  */
 function pastNote(p) {
-  if (p.missing === 'memory') return '<p class="hint">Not set against its past: that comparison reads the agents\' transcripts in their memory (MEMORY_CLICKHOUSE_*), which is not set up.</p>';
+  if (p.missing === 'memory') return '<p class="hint">Not set against its past: that comparison reads the agents\' transcripts in their memory, which is not set up.</p>';
   if (p.missing) return '<p class="hint">Its comparison with its past is built within the hour.</p>';
   return '';
 }
@@ -384,18 +386,24 @@ function fromUrl() {
   state.q.team = csv(r.query.get('team'));
 }
 
+/** Which answer a view reads: the metrics' review, or the experiments. */
+const kindOf = (view) => (view === '_metrics' ? 'metrics' : 'experiments');
+
 /** The answer for the view on screen (an experiment's every table with `id`). */
 async function load() {
   const p = new URLSearchParams();
   if (state.q.org.length) p.set('org', state.q.org.join(','));
   if (state.q.team.length) p.set('team', state.q.team.join(','));
   if (state.view === 'experiment' && state.id) p.set('id', state.id);
+  // The metrics' view has its review (src/metricreview.js), the others the experiments.
+  const kind = kindOf(state.view);
   $('body').classList.add('busy');
   try {
-    const res = await fetch(`/api/admin/cogs/experiments?${p}`, { credentials: 'same-origin' });
+    const res = await fetch(`/api/admin/cogs/experiments${kind === 'metrics' ? '/metrics' : ''}?${p}`, { credentials: 'same-origin' });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-    state.data = body;
+    if (kindOf(state.view) !== kind) return;
+    state.data = { ...body, kind };
     state.error = '';
   } catch (e) {
     state.error = `Could not load the experiments: ${e.message}`;
@@ -532,12 +540,13 @@ function drawTimeline() {
     g.push(`<rect class="row" x="0" y="${y}" width="${width}" height="${rowH}"/>`);
     if (x.pre) g.push(`<rect class="pre" x="${X(x.pre.from)}" y="${y + 7}" width="${Math.max(1, X(x.pre.until) - X(x.pre.from))}" height="${rowH - 14}"><title>The ${esc(String(Math.round((Date.parse(x.pre.until) - Date.parse(x.pre.from)) / DAY_MS)))} days it is set against</title></rect>`);
     g.push(`<rect class="win ${cls}" x="${X(x.from)}" y="${y + 6}" width="${Math.max(2, X(x.until) - X(x.from))}" height="${rowH - 12}" rx="3"><title>${esc(x.title)}: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</title></rect>`);
+    if (x.extension) g.push(`<rect class="ext" x="${X(x.until)}" y="${y + 6}" width="${Math.max(1, X(x.extension) - X(x.until))}" height="${rowH - 12}" rx="3"><title>Extended to ${esc(md(lastDay(x.extension)))} in its plan, waiting for the code</title></rect>`);
     if (x.pinned && x.released && x.released > x.until) g.push(`<rect class="held" x="${X(x.until)}" y="${y + 6}" width="${Math.max(1, X(x.released) - X(x.until))}" height="${rowH - 12}"><title>Its threads kept their arm until ${esc(md(x.released))}</title></rect>`);
     for (const a of x.plan?.amendments || []) {
       const cx = X(a.at);
       g.push(`<path class="amend" d="M${cx} ${y + 3} l4 4 l-4 4 l-4 -4 z"><title>Amended ${esc(md(a.at))}: ${esc(a.why)}</title></path>`);
     }
-    if (x.plan?.deviations?.length) g.push(`<circle class="dev" cx="${label - 8}" cy="${y + rowH / 2}" r="3"><title>The code does otherwise than its plan</title></circle>`);
+    if (x.plan?.deviations?.some((v) => !(x.extension && v.field === 'until'))) g.push(`<circle class="dev" cx="${label - 8}" cy="${y + rowH / 2}" r="3"><title>The code does otherwise than its plan</title></circle>`);
     g.push(`<text class="name" x="6" y="${y + rowH / 2 + 4}">${esc(fit(x.title, label - 20))}</text>`);
     parts.push(`<g class="exp" data-go="${esc(x.id)}" tabindex="0" role="link" aria-label="${esc(x.title)}">${g.join('')}</g>`);
   });
@@ -563,8 +572,16 @@ function registration(x) {
   const p = x.plan;
   if (!p) return badge('Not registered', 'warn');
   const out = [p.late ? badge('Registered late', 'warn') : badge('Pre-registered', 'good')];
+  if (x.candidateFallback) out.push(badge(x.candidateFallback === 'all' ? 'Fallback only' : 'Some fallback', 'warn'));
   if (p.amendments.length) out.push(badge(`${p.amendments.length} amendment${p.amendments.length > 1 ? 's' : ''}`));
-  if (p.deviations.length) out.push(badge(`Code differs: ${p.deviations.map((v) => v.field).join(', ')}`, 'bad'));
+  // An extension the plan registered and the code does not have yet is not a deviation of its own.
+  const differs = p.deviations.filter((v) => !(x.extension && v.field === 'until'));
+  if (x.extension) out.push(badge(`Extension to ${md(lastDay(x.extension))} pending`, 'warn'));
+  if (differs.length) out.push(badge(`Code differs: ${differs.map((v) => v.field).join(', ')}`, 'bad'));
+  const primary = x.scorecard?.find((m) => m.role === 'primary');
+  if (!x.extension && x.status === 'running' && primary?.power && !primary.power.enough) {
+    out.push(badge(primary.power.reachable ? `Underpowered: needs until ${md(lastDay(primary.power.until))}` : 'Underpowered: no extension reaches it', 'warn'));
+  }
   return out.join(' ');
 }
 
@@ -596,7 +613,7 @@ function runningCard(d) {
   const reach = reachOf(running.map((x) => x.scorecard.find((m) => m.role === 'primary')?.judged));
   const rows = running.map((x) => scoreRow(x, reach, d.now)).join('');
   const next = coming.map((x) => `<li><a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a> <span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</span> ${statusBadge(x)} ${registration(x)}</li>`).join('');
-  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, the other arm against the baseline, 95%</span></span><button type="button" class="link" data-edit="new">Register an experiment</button></h2>
+  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, the other arm against the baseline, 95%</span></span><span>${d.modelCandidates?.length ? '<button type="button" class="link" data-edit="models">Compare models</button> · ' : ''}<button type="button" class="link" data-edit="new">Register an experiment</button></span></h2>
     ${rows ? `<div class="scroll"><table class="score">
       <thead><tr><th>Experiment</th><th>Primary metric</th><th class="plot"><span class="axis"><span>−${Math.round(reach * 100)}%</span><span>0</span><span>+${Math.round(reach * 100)}%</span></span></th><th class="n">Change</th><th>Guardrails</th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : '<p class="empty">None running.</p>'}
@@ -664,7 +681,7 @@ function eventsCard(d) {
 function listView(d) {
   return `${state.edit?.kind === 'plan' ? planForm(null) : ''}
     <div class="card"><h2>Timeline <span class="sub">each window, the days before it that it is set against outlined, the events that changed every arm dashed</span></h2><div class="timeline" id="timeline"></div>
-      <p class="hint legend"><span class="key s-running"></span>running <span class="key o-ship"></span>shipped <span class="key o-drop"></span>dropped <span class="key s-ended"></span>ended <span class="key s-planned"></span>planned <span class="key held"></span>threads held in their arm <span class="key pre"></span>the days before <span class="key amend"></span>amended</p></div>
+      <p class="hint legend"><span class="key s-running"></span>running <span class="key o-ship"></span>shipped <span class="key o-drop"></span>dropped <span class="key s-ended"></span>ended <span class="key s-planned"></span>planned <span class="key held"></span>threads held in their arm <span class="key ext"></span>extension pending <span class="key pre"></span>the days before <span class="key amend"></span>amended</p></div>
     ${runningCard(d)}
     ${overlapsCard(d)}
     ${endedCard(d)}
@@ -734,7 +751,8 @@ function scorecardCard(x) {
       ? `${esc(GUARD[m.guard])}<div class="sub">at most ${Math.round((m.margin || 0) * 100)}% worse</div>`
       : esc(VERDICT[m.verdict]);
     const past = m.past ? `<tr class="past-row"><td></td><td colspan="6"><span class="sub">Before the window</span> ${changeText(m.past.before)} <span class="sub">· in it, per unit</span> ${changeText(m.past.within)} <span class="sub">· adjusted for each unit's past</span> ${changeText(m.past.adjusted)}${m.past.adjusted?.reduction ? ` <span class="sub">(the variance ${Math.round(m.past.adjusted.reduction * 100)}% less)</span>` : ''} <span class="sub">· counts</span> ${changeText(m.counts)}</td></tr>` : '';
-    return `<tr><td>${esc(m.label)}<div class="badges">${badge(role[m.role])}${m.exploratory ? ` ${badge('Exploratory', 'warn')}` : ''}</div></td>
+    const final = m.final ? ` ${badge(`Final ${md(m.final)}`, 'warn')}` : '';
+    return `<tr><td>${esc(m.label)}<div class="badges">${badge(role[m.role])} ${levelBadge(m)}${m.exploratory ? ` ${badge('Exploratory', 'warn')}` : ''}${final}</div></td>
       <td class="n">${val(x.baseline)}</td><td class="n">${val(other)}</td>
       <td class="plot">${forest(m.judged, m.exploratory ? 'unclear' : toneOf(m), reach)}</td>
       <td class="n">${changeText(m.judged)}<div class="sub">${esc(judgedBy(m))}</div></td>
@@ -837,6 +855,50 @@ function totalsCard(x) {
   return `<details class="card experiment"><summary>The arms' totals, what the agents did, and the difference in differences</summary>${armsTables({ ...x.summary, default: x.baseline })}</details>`;
 }
 
+/** The change a metric finds, the way it is sought: "−18%" for a fall, "+18%" for a rise. */
+const findsText = (v, better) => (Number.isFinite(v) ? `${better === 'higher' ? '+' : '−'}${Math.round(v * 100)}%` : '–');
+
+/**
+ * Whether the window lets each metric find what the plan means to (src/experimentpower.js), from
+ * its noise, never from what it shows: what it finds by the window's end, what the plan means to
+ * find (a guardrail its margin), and the window it needs. For the primary metric of a running
+ * experiment that has too short a one, **Extend** opens the plan with the end that reaches it and
+ * its reason; an extension the plan has and the code does not yet says the line to change.
+ */
+function powerCard(x) {
+  const rows = x.scorecard.filter((m) => m.power);
+  if (!rows.length && !x.extension) return '';
+  const days = (n) => `${num(n)} day${n === 1 ? '' : 's'}`;
+  const length = Math.round((Date.parse(x.until) - Date.parse(x.from)) / DAY_MS);
+  const ended = x.status !== 'running' && x.status !== 'scheduled';
+  const body = rows.map((m) => {
+    const p = m.power;
+    let needs = `<span class="better">enough</span><div class="sub">${esc(days(p.needs))} of ${esc(days(length))}</div>`;
+    if (!p.enough) {
+      needs = p.reachable
+        ? `${esc(days(p.needs))}<div class="sub">to ${esc(md(lastDay(p.until)))}, ${p.factor.toFixed(1)}× the window</div>`
+        : `<span class="worse">more than ${num(Math.min(4 * length, 90))} days</span><div class="sub">${p.factor.toFixed(1)}× the window</div>`;
+    }
+    const action = m.role === 'primary' && !p.enough && p.reachable && x.status === 'running' && !x.extension && !x.plan?.plan.modelTest
+      ? `<button type="button" class="link" data-extend>Extend to ${esc(md(lastDay(p.until)))}</button>` : '';
+    return `<tr><td>${esc(m.label)}<div class="badges">${badge({ primary: 'Primary', secondary: 'Secondary', guardrail: 'Guardrail' }[m.role])} ${levelBadge(m)}</div></td>
+      <td class="n">${findsText(p.finds, p.seeks)}</td><td class="n">${findsText(p.target, p.seeks)}<div class="sub">${m.role === 'guardrail' ? 'worse, its margin' : 'the plan\'s smallest effect'}</div></td>
+      <td class="n">${needs}</td><td>${action}</td></tr>`;
+  }).join('');
+  const units = rows.some((m) => m.power.units)
+    ? `<p class="hint warn">Split by ${esc(unitWords[x.unit][1])}: more days add less than these say, as the ${esc(unitWords[x.unit][1])}' own differences do not shrink. More ${esc(unitWords[x.unit][1])}, or a larger effect, help more.</p>` : '';
+  const primary = x.scorecard.find((m) => m.role === 'primary');
+  const tooFar = primary?.power && !primary.power.enough && !primary.power.reachable
+    ? '<p class="hint warn">No extension within four times the window (90 days at most) lets its primary metric find what the plan means to: aim for a larger effect, or judge by a metric that finds it (Metrics).</p>' : '';
+  const pending = x.extension
+    ? `<div class="pending"><b>Extension to ${esc(md(lastDay(x.extension)))} registered, waiting for the code.</b> The agents follow the window in <code>src/experiments.js</code>: set this experiment's <code>until: '${esc(x.extension.replace('.000Z', 'Z'))}'</code> there and deploy. Until then it ends ${esc(md(lastDay(x.until)))}.</div>` : '';
+  return `<div class="card"><h2>Power <span class="sub">${ended ? 'what its window let each metric find' : 'whether its window will let each metric find what the plan means to, by its end'}</span></h2>
+    ${pending}
+    ${rows.length ? `<div class="scroll"><table class="score"><thead><tr><th>Metric</th><th class="n" title="The smallest change it finds by the window's end, at 80% power and 95% both sided, from its noise so far">Finds by the end</th><th class="n">Means to find</th><th class="n" title="The window it needs to find that, at the rate its data come">Needs</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` : ''}
+    ${units}${tooFar}
+    <p class="hint">From each metric's noise so far, which shrinks with the square root of its days, never from what it shows: an extension decided this way keeps the 95% the interval promises, where running until the interval leaves out no change, looking every day, does not. An extension is an amendment of the plan, with its reason.</p></div>`;
+}
+
 function experimentView() {
   const x = byId(state.id);
   if (!x) return `<div class="empty">No experiment ${esc(state.id)}. <a href="${esc(hrefOf())}">All the experiments</a></div>`;
@@ -845,7 +907,9 @@ function experimentView() {
   return `<p class="back"><a href="${esc(hrefOf())}">← Experiments</a></p>
     <div class="card"><h2 class="split"><span>${esc(x.title)} ${statusBadge(x)}</span><span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))} (UTC), split by ${esc(many)}${x.pinned ? ', pinned' : ''}</span></h2><p>${arms}</p></div>
     ${state.edit?.kind === 'plan' ? planForm(x) : planCard(x)}
+    ${x.candidateFallback ? `<p class="hint warn">${x.candidateFallback === 'all' ? 'Only the fallback ran in the candidate arm. These results do not compare the two models.' : 'Some candidate requests ran on the fallback. Check the models in the arm totals before interpreting the scorecard.'}</p>` : ''}
     ${scorecardCard(x)}
+    ${powerCard(x)}
     ${seriesCard(x)}
     ${crossCard(x)}
     ${preCard(x)}
@@ -854,60 +918,291 @@ function experimentView() {
 
 // ---- the metrics ----------------------------------------------------------------------------
 
+/**
+ * The levels of the hierarchy (src/experimentmetrics.js LEVELS), as the page names them, and what
+ * each is for.
+ */
+const LEVEL = {
+  outcome: ['Outcome', 'What became of the threads: decide by it where the experiment is large enough'],
+  value: ['Agent value', 'What the agent\'s work came to: close to the outcome, and noisier'],
+  leading: ['Leading', 'What moves first and often: it checks the mechanism, and decides nothing'],
+  guardrail: ['Guardrail', 'Clear-cut: it vetoes, whatever the primary metric says'],
+};
+const levelOf = (m) => (LEVEL[m?.level] ? m.level : 'leading');
+const levelBadge = (m) => `<span class="badge lv-${levelOf(m)}" title="${esc(LEVEL[levelOf(m)][1])}">${esc(LEVEL[levelOf(m)][0])}</span>`;
+
+/** What the review says of a metric (src/metricreview.js), as a badge. */
+const REVIEW = {
+  useful: ['Useful', 'good'],
+  duplicate: ['Duplicate', 'bad'],
+  redundant: ['Redundant', 'bad'],
+  noisy: ['Too noisy', 'warn'],
+  unused: ['Unused', ''],
+  unknown: ['Not measured yet', ''],
+  retired: ['Retired', ''],
+};
+const rhoText = (v) => (Number.isFinite(v) ? v.toFixed(2).replace('-', '−') : '–');
+const plusMinus = (v) => (Number.isFinite(v) ? `±${Math.round(v * 100)}%` : '–');
+/** The smallest change a metric could find, the way it is sought: a fall, or a rise. */
+const finds = (v, better) => (Number.isFinite(v) ? `${better === 'higher' ? '+' : '−'}${Math.round(v * 100)}%` : '–');
+const sourceText = (w) => (w.source === 'units'
+  ? `${num(w.n)} units of ${num(w.of)} experiment${w.of === 1 ? '' : 's'}`
+  : `${num(w.n)} days of ${num(w.of)} experiment${w.of === 1 ? '' : 's'}`);
+
+/** The best candidate that would find what the plans mean to, for the noisy metric `id`. */
+function insteadOf(d, id) {
+  const m = d.metrics.find((x) => x.id === id);
+  return (d.candidates || []).find((c) => c.status === 'useful' && c.better === m?.better) || null;
+}
+
+/**
+ * Where most metrics are too noisy, what that says: not that they measure the wrong thing, but
+ * that the experiments are too small for the effects the plans mean to find; and what would help.
+ */
+function noiseCard(d) {
+  const all = Object.values(d.review).filter((v) => v.status !== 'retired');
+  const noisy = all.filter((v) => v.status === 'noisy');
+  if (noisy.length < Math.max(2, all.length / 2)) return '';
+  const target = d.candidates?.[0]?.target;
+  const good = (d.candidates || []).filter((c) => c.status === 'useful');
+  return `<div class="card"><h2>Why ${num(noisy.length)} of ${num(all.length)} metrics are too noisy</h2>
+    <p>Not because they measure the wrong thing: the experiments are too small for them. Most of them divide by what is rare. The agents' replies and accepted drafts are a few a day, almost all from one team, and a ratio over a few dozen counts cannot tell ${target ? `a ${Math.round(target * 100)}% change` : 'a small change'} from chance in two weeks. A few threads also carry most of the cost.</p>
+    <ul class="plain">
+      <li><b>Divide by what is plentiful.</b> Turns, tool calls and the units themselves come in hundreds or thousands${good.length ? `: ${good.slice(0, 3).map((c) => `${esc(c.label)} would find ${finds(c.mde.median, c.better)}`).join(', ')} (below)` : ''}. Keep the cost per reply as the outcome's guardrail, not as the primary metric.</li>
+      <li><b>Run longer, or on more.</b> The smallest change found falls with the square root of the data: four times the days, or the threads, halve it.</li>
+      <li><b>Mean to find more.</b> A plan that means to find 20% where its metric can find 50% will end unclear whatever happens. Say a larger smallest effect, or use a metric that can find yours.</li>
+    </ul></div>`;
+}
+
+/** The metrics the catalog could have, each with what it would find and what it overlaps. */
+function candidatesCard(d, label) {
+  const FINDS = {
+    useful: ['Would find it', 'good'], noisy: ['Too noisy too', 'warn'], redundant: ['Measures the same', 'bad'], unknown: ['Not measured', ''],
+  };
+  const facts = Object.fromEntries(d.facts.map((f) => [f.id, f]));
+  const rows = d.candidates.map((c) => {
+    const [text, tone] = FINDS[c.status] || FINDS.unknown;
+    const overlap = c.with.slice(0, 2).map((w) => `${esc(label(w.id))} ${rhoText(w.rho)}`).join(', ');
+    const action = c.status === 'redundant' ? `<span class="sub">as ${esc(label(c.keep))}</span>` : `<button type="button" class="link" data-add-metric="${esc(c.id)}">Add</button>`;
+    return `<tr><td>${esc(c.label)}<div class="sub">${esc(c.id)}</div></td><td>${badge(text, tone)}${overlap ? `<div class="sub">with ${overlap}</div>` : ''}</td>
+      <td class="n">${finds(c.mde.median, c.better)}<div class="sub">${c.mde.source === 'units' ? 'per unit' : ''}</div></td>
+      <td>${esc(facts[c.num]?.label || c.num)} <span class="sub">over</span> ${esc(facts[c.den]?.label || c.den)}<div class="sub">${esc(c.better)} is better</div></td>
+      <td class="wrap sub">${esc(c.description)}</td><td class="n">${action}</td></tr>`;
+  }).join('');
+  const target = d.candidates[0]?.target;
+  return `<div class="card"><h2>Metrics the catalog could have <span class="sub">what each would find in the same experiments${target ? `, against the ${Math.round(target * 100)}% the plans mean to find` : ''}</span></h2>
+    <div class="scroll"><table class="score"><thead><tr><th>Metric</th><th>Finds it?</th><th class="n">Finds</th><th>Ratio</th><th>What it is</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">From the units of the experiments that ran, by their windows' end. Add one to the catalog, then name it in a plan: one that has begun keeps what it registered, so a new metric there is exploratory.</p></div>`;
+}
+
+/**
+ * What to drop, and why: the duplicates and the redundant first (each with the one to keep, how
+ * much they move together and over what), then the too noisy, then the unused; a button retires
+ * each. Nothing where every metric says something the others do not.
+ */
+function dropCard(d, label, defs) {
+  const r = d.review || {};
+  const order = ['duplicate', 'redundant', 'noisy', 'unused'];
+  const list = Object.entries(r).filter(([, v]) => order.includes(v.status))
+    .sort(([a, p], [b, q]) => order.indexOf(p.status) - order.indexOf(q.status) || a.localeCompare(b));
+  if (!list.length) {
+    return '<div class="card"><h2>What to drop</h2><p class="empty">Nothing: every metric tells something the others do not.</p></div>';
+  }
+  const plans = (u) => (u.named ? `${num(u.named)} plan${u.named === 1 ? '' : 's'} name it${u.open ? `, ${num(u.open)} not ended: they keep their copy` : ''}` : 'no plan names it');
+  const leans = (u) => (u.primary ? `the primary metric of ${num(u.primary)} plan${u.primary === 1 ? '' : 's'}` : `named by ${num(u.named)} plan${u.named === 1 ? '' : 's'}`);
+  const items = list.map(([id, v]) => {
+    // Its own link into the group it measures the same as (`via`), and the one the group keeps.
+    const via = v.via && v.with.find((w) => w.id === v.via);
+    const k = v.keep && r[v.keep];
+    const through = v.via && v.via !== v.keep ? `, which measures what ${esc(label(v.keep))} does` : '';
+    let why = '';
+    if (v.status === 'duplicate') {
+      why = `is ${esc(label(v.via))} by definition: the same ratio of the same counts${through}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}.`;
+    } else if (v.status === 'redundant') {
+      why = `measures what ${esc(label(v.via))} does${through}: what an experiment estimates of the two moves together, ρ ${rhoText(via.rho)} (at least ${rhoText(via.least)}), over ${esc(sourceText(via))}. Keep ${esc(label(v.keep))}, ${esc(leans(k.uses))}${Number.isFinite(k.mde.median) ? `, which finds ${finds(k.mde.median, defs[v.keep]?.better)} where this finds ${finds(v.mde.median, defs[id]?.better)}` : ''}.`;
+    } else if (v.status === 'noisy') {
+      const outcome = v.level === 'outcome' ? ' Outcomes are noisy: keep it, read it as context where the experiment is too small, and judge such experiments by the agent\'s value.' : '';
+      const lean = outcome || (v.uses.primary ? ` It is the primary metric of ${num(v.uses.primary)} plan${v.uses.primary === 1 ? '' : 's'}: their windows are too short for what they mean to find, or their units too few.` : ' Count it over more, or keep it as context only.');
+      const instead = insteadOf(d, id);
+      why = `finds no change smaller than ${finds(v.mde.median, defs[id]?.better)} in the median experiment by its window's end (80% power, from ${v.mde.source === 'units' ? 'its units' : 'its counts'}), more than the plans naming it mean to find.${lean}${instead ? ` ${esc(instead.label)} would find ${finds(instead.mde.median, instead.better)}, below.` : ''}`;
+    } else {
+      why = `is named by no plan${Number.isFinite(v.mde.median) ? `, though it would find ${finds(v.mde.median, defs[id]?.better)}: a candidate for the next plan, or for retiring` : ''}.`;
+    }
+    // A primary metric too noisy for its plans wants longer windows, not retiring.
+    let button = state.confirm === `retire:${id}`
+      ? `<button type="button" class="danger" data-retire="${esc(id)}">Retire ${esc(label(id))}</button> <button type="button" data-ask="">Cancel</button>`
+      : `<button type="button" class="link" data-ask="retire:${esc(id)}">Retire</button>`;
+    if (v.status === 'noisy' && (v.uses.primary || v.level === 'outcome')) button = '';
+    return `<li class="drop"><div>${badge(REVIEW[v.status][0], REVIEW[v.status][1])} <b>${esc(label(id))}</b> ${why} <span class="sub">${esc(plans(v.uses))}.</span></div><div class="act">${button}</div></li>`;
+  }).join('');
+  return `<div class="card"><h2>What to drop <span class="sub">a metric that says what another does, or nothing, only lengthens the scorecards</span></h2>
+    <ul class="plain drops">${items}</ul>
+    <p class="hint">Redundant: the two metrics' estimated changes correlate at |ρ| ${rhoText(d.thresholds.redundant)} or more at the near end of the 95% interval, per unit (the comparison with the past) where both are counted per unit, else per day. Too noisy: the smallest change it could find is over the largest of what the plans naming it mean to find (${plusMinus(d.thresholds.noisy)} where none says). Of metrics that measure the same, through one another too, one is kept. A retired metric stays in the plans that named it; new plans are not offered it.</p></div>`;
+}
+
+/** How the metrics move together: a matrix of every pair's correlation, the strong ones shaded. */
+function matrixCard(d, label) {
+  const ids = Object.entries(d.review || {}).filter(([, v]) => v.status !== 'retired').map(([id]) => id).sort();
+  if (ids.length < 2) return '';
+  const pair = (a, b) => d.pairs.find((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a));
+  const cell = (a, b) => {
+    if (a === b) return '<td class="self"></td>';
+    const p = pair(a, b);
+    if (p?.same) return `<td class="h3" title="${esc(`${label(a)} and ${label(b)}: the same definition`)}">=</td>`;
+    if (!Number.isFinite(p?.rho)) return '<td class="none">·</td>';
+    const w = d.review[a].with.find((x) => x.id === b);
+    const least = w?.least ?? 0;
+    let level = '';
+    if (least >= d.thresholds.redundant) level = 'h3';
+    else if (least >= d.thresholds.overlaps) level = 'h2';
+    else if (Math.abs(p.rho) >= d.thresholds.overlaps) level = 'h1';
+    return `<td class="${level}" title="${esc(`${label(a)} and ${label(b)}: ρ ${rhoText(p.rho)} over ${sourceText(p)}`)}">${rhoText(p.rho)}<sub>${p.source === 'units' ? 'u' : 'd'}</sub></td>`;
+  };
+  return `<div class="card"><h2>How they move together <span class="sub">the correlation of what an experiment estimates of each two</span></h2>
+    <div class="scroll"><table class="matrix heat"><thead><tr><th></th>${ids.map((c) => `<th class="n" title="${esc(label(c))}">${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${ids.map((r) => `<tr><th title="${esc(label(r))}">${esc(r)}</th>${ids.map((c) => cell(r, c)).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="hint">u: per unit, over the units of the comparison with the past; d: per day, over the experiments' days (fewer points: a high one may be chance, which the shade discounts). Shaded where even the near end of the interval overlaps (dark: redundant), lightly where only the estimate does; a dot where the two are not counted alike.</p></div>`;
+}
+
 function metricsView(d) {
   const facts = Object.fromEntries(d.facts.map((f) => [f.id, f]));
-  const rows = [...d.metrics].sort((a, b) => a.id.localeCompare(b.id)).map((m) => `<tr>
+  const defs = Object.fromEntries([...(d.candidates || []), ...d.metrics].map((m) => [m.id, m]));
+  const label = (id) => defs[id]?.label || id;
+  const review = d.review || {};
+  const ORDER = ['duplicate', 'redundant', 'noisy', 'unused', 'unknown', 'useful'];
+  const rank = (m) => ORDER.indexOf(review[m.id]?.status ?? 'useful');
+  const order = Object.keys(LEVEL);
+  const live = d.metrics.filter((m) => !m.retired)
+    .sort((a, b) => order.indexOf(levelOf(a)) - order.indexOf(levelOf(b)) || rank(a) - rank(b)
+      || a.label.localeCompare(b.label));
+  const retired = d.metrics.filter((m) => m.retired);
+  const row = (m) => {
+    const v = review[m.id];
+    const overlaps = (v?.with || []).slice(0, 2).map((w) => `${esc(label(w.id))} ${w.same ? '=' : rhoText(w.rho)}`).join(', ');
+    const u = v?.uses;
+    return `<tr>
     <td>${esc(m.label)}<div class="sub">${esc(m.id)}</div></td>
-    <td>${esc(facts[m.num]?.label || m.num)} <span class="sub">over</span> ${esc(facts[m.den]?.label || m.den)}${m.scale !== 1 ? ` <span class="sub">× ${num(m.scale)}</span>` : ''}</td>
-    <td>${esc(m.type)}</td><td>${esc(m.better)}</td><td class="wrap sub">${esc(m.description)}</td>
+    <td>${v ? badge(REVIEW[v.status][0], REVIEW[v.status][1]) : ''}${overlaps ? `<div class="sub">with ${overlaps}</div>` : ''}</td>
+    <td class="n">${finds(v?.mde?.median, m.better)}<div class="sub">${Number.isFinite(v?.mde?.now) && v.mde.now !== v.mde.median ? `${finds(v.mde.now, m.better)} so far` : ''}${v?.mde?.source === 'units' ? ' per unit' : v?.mde?.source ? ' from counts' : ''}</div></td>
+    <td class="n">${u ? `${num(u.primary)} / ${num(u.named)}` : '–'}</td>
+    <td>${esc(facts[m.num]?.label || m.num)} <span class="sub">over</span> ${esc(facts[m.den]?.label || m.den)}${m.scale !== 1 ? ` <span class="sub">× ${num(m.scale)}</span>` : ''}<div class="sub">${esc(m.type)}, ${esc(m.better)} is better</div></td>
+    <td class="wrap sub">${esc(m.description)}</td>
     <td class="n">v${num(m.version)}<div class="sub">${esc(md(m.at))}${m.by ? ` ${esc(m.by)}` : ''}</div></td>
-    <td class="n"><button type="button" class="link" data-edit-metric="${esc(m.id)}">Edit</button></td></tr>`).join('');
+    <td class="n">${m.retired ? `<button type="button" class="link" data-restore="${esc(m.id)}">Restore</button>` : `<button type="button" class="link" data-edit-metric="${esc(m.id)}">Edit</button>`}</td></tr>`;
+  };
+  // The catalog by level, a heading row each: from the outcomes down.
+  const grouped = order.map((lv) => {
+    const of = live.filter((m) => levelOf(m) === lv);
+    return of.length ? `<tr class="stratum"><th colspan="8" title="${esc(LEVEL[lv][1])}">${esc(LEVEL[lv][0])} <span class="sub">${esc(LEVEL[lv][1])}</span></th></tr>${of.map(row).join('')}` : '';
+  }).join('');
+  const head = '<thead><tr><th>Metric</th><th>Useful?</th><th class="n" title="The smallest change it could find in the median experiment by the end of its window (and so far): 80% power, 95% both sided, a fall where lower is better">Finds</th><th class="n" title="Plans naming it as their primary metric, and at all">Plans</th><th>Ratio</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead>';
   return `${state.edit?.kind === 'metric' ? metricForm(d) : ''}
+    ${state.formError && state.edit?.kind !== 'metric' ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
+    ${d.review ? noiseCard(d) : ''}
+    ${d.review ? dropCard(d, label, defs) : ''}
+    ${d.candidates?.length ? candidatesCard(d, label) : ''}
     <div class="card"><h2 class="split"><span>Metrics <span class="sub">what the plans judge by, each a ratio of what the code counts</span></span><button type="button" class="link" data-edit-metric="">New metric</button></h2>
-    <div class="scroll"><table><thead><tr><th>Metric</th><th>Ratio</th><th>Type</th><th>Better</th><th>What it is</th><th class="n">Version</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="hint">A save is a new version; a plan keeps the definitions it was saved with, so a change here does not change what a plan said. A share (proportion) counts a part of its denominator.</p></div>
+    <div class="scroll"><table class="score levels">${head}<tbody>${grouped}</tbody></table></div>
+    <p class="hint">A plan's primary metric is the highest of these the experiment is large enough for, its finds against the effect it means to find: an outcome where it can, else the agent's value. Its leading metrics check how it got there, and its guardrails veto. A save is a new version; a plan keeps the definitions it was saved with, so a change here does not change what a plan said. A share (proportion) counts a part of its denominator.</p></div>
+    ${d.review ? matrixCard(d, label) : ''}
+    ${retired.length ? `<div class="card"><h2>Retired <span class="sub">kept for the plans that name them, offered to no new one</span></h2><div class="scroll"><table class="score">${head}<tbody>${retired.map(row).join('')}</tbody></table></div></div>` : ''}
     <div class="card"><h2>What the code counts <span class="sub">per arm</span></h2><div class="scroll"><table><tbody>${d.facts.map((f) => `<tr><td>${esc(f.label)}<div class="sub">${esc(f.id)}</div></td><td>${esc({ count: 'a count', usd: 'dollars', tokens: 'tokens', units: 'the arm\'s units' }[f.kind] || f.kind)}</td><td class="sub">${f.daily ? 'by day' : ''}</td><td class="sub">${f.past ? 'per unit, before and in the window' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
+
+/** A metric's definition, to save a version of it as it is but `retired`. */
+const definitionOf = (m, retired) => ({
+  id: m.id,
+  label: m.label,
+  description: m.description,
+  num: m.num,
+  den: m.den,
+  type: m.type,
+  better: m.better,
+  format: m.format,
+  scale: m.scale,
+  level: m.level,
+  retired,
+});
 
 // ---- the forms --------------------------------------------------------------------------------
 
 const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
 const dateOf = (t) => (t ? new Date(Date.parse(t)).toISOString().slice(0, 10) : '');
 
+/** A ready-to-review comparison. Nothing is scheduled by opening the form. */
+function comparisonDraft(d) {
+  const today = Date.parse(d.now);
+  return {
+    from: new Date(today + DAY_MS).toISOString(),
+    until: new Date(today + 15 * DAY_MS).toISOString(),
+    primary: 'cost_per_reply', mde: 0.2,
+    hypothesis: 'The candidate lowers cost per reply without reducing draft acceptance or increasing tool errors.',
+    guardrails: [{ metric: 'acceptance', margin: 0.1 }, { metric: 'tool_error_rate', margin: 0.1 }],
+    decision: 'Check that the candidate served its traffic. Adopt only if cost per reply falls and both guardrails hold.',
+  };
+}
+
+function modelFields(d, p) {
+  const rates = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+  return `<p>Split new thread agents equally between <b>${esc(d.control)}</b> and the candidate. Existing threads and knowledge bases stay on their current model. GPT candidates receive text and tools only.</p>
+    <div class="row"><label class="fld grow"><span>Candidate · Bedrock profile</span><input name="candidate" list="profiles" value="${esc(d.modelCandidates[0])}" required maxlength="100" autocomplete="off"></label>
+      <datalist id="profiles">${d.modelCandidates.map((id) => `<option value="${esc(id)}"></option>`).join('')}</datalist>
+      <input type="hidden" name="control" value="${esc(d.control)}">
+      <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${dateOf(p.from)}" required></label>
+      <label class="fld"><span>Until (exclusive, UTC)</span><input type="date" name="until" value="${dateOf(p.until)}" required></label></div>
+    <details><summary>Unlisted profile?</summary><p class="hint">For a new Claude or GPT profile in the same geography, enter its ID above and flat prices in USD per million tokens. Listed profiles use catalog prices.</p>
+      <div class="row">${rates.map(([k, label]) => `<label class="fld"><span>${label}</span><input type="number" name="${k}" min="0" step="any"></label>`).join('')}</div></details>
+    <p class="hint">Scheduling locks the models and dates. Only one comparison can run at a time, for up to 28 days. All threads return to the deployed model at the end.</p>`;
+}
+
 /** A plan's form: a new experiment's (`x` null), or a version of `x`'s. */
 function planForm(x) {
-  const p = x?.plan?.plan || {};
   const d = state.data;
-  const metrics = [...d.metrics].sort((a, b) => a.label.localeCompare(b.label));
+  const compare = state.edit?.models;
+  const p = x?.plan?.plan || (compare ? comparisonDraft(d) : {});
+  const supported = new Set(d.facts.filter((f) => f.daily && f.id !== 'prompt_usd').map((f) => f.id));
+  // A retired metric only where the plan names it already (src/metricreview.js).
+  const named = new Set([p.primary, ...(p.secondary || []), ...(p.guardrails || []).map((g) => g.metric)]);
+  const metrics = [...d.metrics].filter((m) => !m.retired || named.has(m.id))
+    .filter((m) => !(compare || p.modelTest) || (supported.has(m.num) && supported.has(m.den)))
+    .sort((a, b) => a.label.localeCompare(b.label));
   const inCode = x && x.status !== 'planned';
   const now = Date.parse(d.now);
   const open = x && now >= Date.parse(x.from);
   const closed = x && now >= Date.parse(x.until);
   const arms = p.arms || x?.arms || [{ id: 'off', label: '' }, { id: 'on', label: '' }];
   const guards = [...(p.guardrails || []), { metric: '', margin: '' }, { metric: '', margin: '' }].slice(0, Math.max(2, (p.guardrails || []).length + 1));
-  const window = inCode
-    ? `<p class="hint">Its window, unit and arms are the code's (src/experiments.js): ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.</p>`
-    : `<div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(x?.id || '')}" pattern="[a-z][a-z0-9-]{1,31}" required${x ? ' readonly' : ''}></label>
+  // Extending for power: the plan's new end, which the code then follows (powerCard).
+  const extend = state.edit?.extend;
+  const ends = extend ? `<div class="row"><label class="fld"><span>Ends (UTC), the day after its last</span><input type="date" name="until" value="${esc(dateOf(extend.until))}" min="${esc(dateOf(x.until))}" required></label></div>` : '';
+  const window = compare ? modelFields(d, p) : p.modelTest
+    ? '<p class="hint">The comparison’s models and dates are fixed. You can amend its plan.</p>'
+    : inCode
+      ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.${x.extension ? ` Its plan extends it to ${esc(md(lastDay(x.extension)))}.` : ''}</p>${ends}`
+      : `<div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(x?.id || '')}" pattern="[a-z][a-z0-9-]{1,31}" required${x ? ' readonly' : ''}></label>
       <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${esc(dateOf(p.from))}" required></label>
       <label class="fld"><span>Until (UTC)</span><input type="date" name="until" value="${esc(dateOf(p.until))}" required></label>
       <label class="fld"><span>Split by</span><select name="unit">${['thread', 'org', 'channel'].map((u) => opt(u, unitWords[u][0], (p.unit || 'thread') === u)).join('')}</select></label></div>
       <div class="row">${arms.map((a, i) => `<label class="fld"><span>Arm ${i + 1}</span><input name="arm${i}" value="${esc(a.id)}" pattern="[a-z0-9][a-z0-9_-]{0,31}" required></label><label class="fld grow"><span>Its label</span><input name="label${i}" value="${esc(a.label)}" required></label>`).join('')}
       <label class="fld"><span>Baseline</span><select name="baseline">${arms.map((a, i) => opt(String(i), `Arm ${i + 1}`, a.id === (p.baseline || arms[0].id))).join('')}</select></label></div>`;
   return `<form class="card form plan" id="planForm">
-    <h2>${x ? `The plan of ${esc(x.title)}` : 'Register an experiment'} <span class="sub">${open ? 'its window is open: this is an amendment' : 'before its window opens'}</span></h2>
-    <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label></div>
+    <h2>${x ? `The plan of ${esc(x.title)}` : compare ? 'Compare models' : 'Register an experiment'} <span class="sub">${open ? 'its window is open: this is an amendment' : 'before its window opens'}</span></h2>
+    <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label>${compare ? '<label class="fld"><span>Experiment ID</span><input name="id" required pattern="[a-z][a-z0-9\\-]{1,31}" maxlength="32"></label>' : ''}</div>
     ${window}
     <div class="row"><label class="fld grow"><span>Hypothesis</span><textarea name="hypothesis" rows="2" maxlength="2000">${esc(p.hypothesis || '')}</textarea></label></div>
-    <div class="row"><label class="fld"><span>Primary metric</span><select name="primary" required>${opt('', '–', !p.primary)}${metrics.map((m) => opt(m.id, m.label, m.id === p.primary)).join('')}</select></label>
+    <div class="row"><label class="fld"><span>Primary metric</span><select name="primary" required>${opt('', '–', !p.primary)}${Object.entries(LEVEL).map(([lv, [name]]) => {
+  const of = metrics.filter((m) => levelOf(m) === lv);
+  return of.length ? `<optgroup label="${esc(name)}">${of.map((m) => opt(m.id, m.label, m.id === p.primary)).join('')}</optgroup>` : '';
+}).join('')}</select></label>
       <label class="fld"><span>Smallest effect worth finding (%)</span><input type="number" name="mde" min="1" max="500" step="1" value="${p.mde ? Math.round(p.mde * 100) : ''}"></label></div>
     <fieldset class="checks"><legend>Secondary metrics</legend>${metrics.map((m) => `<label class="check"><input type="checkbox" name="secondary" value="${esc(m.id)}"${(p.secondary || []).includes(m.id) ? ' checked' : ''}> ${esc(m.label)}</label>`).join('')}</fieldset>
     <div class="row">${guards.map((g, i) => `<label class="fld"><span>Guardrail ${i + 1}</span><select name="guard${i}">${opt('', '–', !g.metric)}${metrics.map((m) => opt(m.id, m.label, m.id === g.metric)).join('')}</select></label><label class="fld"><span>May get worse by (%)</span><input type="number" name="margin${i}" min="0" max="1000" step="1" value="${g.margin === '' ? '' : Math.round(g.margin * 100)}"></label>`).join('')}</div>
     <div class="row"><label class="fld grow"><span>Decision rule</span><textarea name="decision" rows="2" maxlength="1000">${esc(p.decision || '')}</textarea></label></div>
     ${closed ? `<div class="row"><label class="fld"><span>What came of it</span><select name="outcome">${opt('', '–', !p.outcome)}${Object.entries(OUTCOME).map(([k, v]) => opt(k, v, p.outcome === k)).join('')}</select></label>
       <label class="fld grow"><span>Conclusion</span><textarea name="conclusion" rows="2" maxlength="2000">${esc(p.conclusion || '')}</textarea></label></div>` : ''}
-    ${open ? '<div class="row"><label class="fld grow"><span>Why it is amended</span><textarea name="why" rows="2" maxlength="1000" required></textarea></label></div>' : ''}
+    ${open ? `<div class="row"><label class="fld grow"><span>Why it is amended</span><textarea name="why" rows="2" maxlength="1000" required>${esc(extend?.why || '')}</textarea></label></div>` : ''}
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
-    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>Save version ${num((x?.plan?.version || 0) + 1)}</button><button type="button" data-cancel>Cancel</button></div></form>`;
+    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>${compare ? 'Schedule comparison' : `Save version ${num((x?.plan?.version || 0) + 1)}`}</button><button type="button" data-cancel>Cancel</button></div></form>`;
 }
 
 /** The plan in the form, as PUT /api/admin/cogs/experiments/plans takes it. */
@@ -925,7 +1220,20 @@ function planOf(form, x) {
     outcome: f.get('outcome') || null,
     conclusion: f.get('conclusion') || '',
   };
-  if (!x || x.status === 'planned') {
+  if (x && x.status !== 'planned') {
+    // Only an end the form sets, or an extension pending: else the code's, as checkPlan fills it,
+    // so that a save brings a stale end back in line with the code rather than call it pending.
+    const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.extension;
+    if (until) plan.until = until;
+  }
+  if (!x && f.get('candidate')) {
+    plan.from = `${f.get('from')}T00:00:00Z`;
+    plan.until = `${f.get('until')}T00:00:00Z`;
+    plan.modelTest = {
+      control: f.get('control'), candidate: f.get('candidate').trim(),
+      prices: Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, f.get(k)])),
+    };
+  } else if (!x || x.status === 'planned') {
     const arms = [0, 1, 2, 3].filter((i) => f.get(`arm${i}`)).map((i) => ({ id: f.get(`arm${i}`), label: f.get(`label${i}`) }));
     Object.assign(plan, {
       from: `${f.get('from')}T00:00:00Z`,
@@ -941,16 +1249,18 @@ function planOf(form, x) {
 }
 
 function metricForm(d) {
-  const m = d.metrics.find((x) => x.id === state.edit.id) || {};
+  const m = d.metrics.find((x) => x.id === state.edit.id) || state.edit.draft || {};
+  const fresh = !d.metrics.some((x) => x.id === m.id);
   const facts = d.facts;
   const pick = (name, v) => `<select name="${name}" required>${facts.map((f) => opt(f.id, f.label, f.id === v)).join('')}</select>`;
-  return `<form class="card form" id="metricForm"><h2>${m.id ? `${esc(m.label)} <span class="sub">version ${num(m.version + 1)}</span>` : 'A new metric'}</h2>
-    <div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(m.id || '')}" pattern="[a-z][a-z0-9_]{1,47}" required${m.id ? ' readonly' : ''}></label>
+  return `<form class="card form" id="metricForm"><h2>${fresh ? 'A new metric' : `${esc(m.label)} <span class="sub">version ${num(m.version + 1)}</span>`}</h2>
+    <div class="row"><label class="fld"><span>Id</span><input name="id" value="${esc(m.id || '')}" pattern="[a-z][a-z0-9_]{1,47}" required${fresh ? '' : ' readonly'}></label>
       <label class="fld grow"><span>Label</span><input name="label" value="${esc(m.label || '')}" required maxlength="80"></label></div>
     <div class="row"><label class="fld"><span>Of</span>${pick('num', m.num)}</label><label class="fld"><span>Over</span>${pick('den', m.den)}</label>
       <label class="fld"><span>Times</span><input type="number" name="scale" min="0" step="any" value="${esc(m.scale ?? 1)}"></label></div>
     <div class="row"><label class="fld"><span>Type</span><select name="type">${opt('ratio', 'a ratio', m.type !== 'proportion')}${opt('proportion', 'a share of it', m.type === 'proportion')}</select></label>
       <label class="fld"><span>Better</span><select name="better">${opt('lower', 'lower', m.better !== 'higher')}${opt('higher', 'higher', m.better === 'higher')}</select></label>
+      <label class="fld"><span>Level</span><select name="level">${Object.entries(LEVEL).map(([v, [name]]) => opt(v, name, levelOf(m) === v)).join('')}</select></label>
       <label class="fld"><span>Shown as</span><select name="format">${['usd', 'pct', 'number'].map((v) => opt(v, { usd: 'dollars', pct: 'a percentage', number: 'a number' }[v], (m.format || 'number') === v)).join('')}</select></label></div>
     <div class="row"><label class="fld grow"><span>What it is</span><textarea name="description" rows="2" maxlength="500">${esc(m.description || '')}</textarea></label></div>
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
@@ -959,9 +1269,12 @@ function metricForm(d) {
 
 /** Sends a form's write, and loads the page again once it is saved. */
 async function save(method, path, body) {
+  if (state.saving) return null;
   state.saving = true;
   state.formError = '';
-  render();
+  const form = path === 'plans' && $('planForm');
+  if (form) form.querySelector('button.primary').disabled = true;
+  else render();
   try {
     const res = await fetch(`/api/admin/cogs/experiments/${path}`, {
       method, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -976,7 +1289,14 @@ async function save(method, path, body) {
   } catch (e) {
     state.saving = false;
     state.formError = e.message;
-    render();
+    if (form) {
+      form.querySelector('button.primary').disabled = false;
+      const error = form.querySelector('.err') || document.createElement('p');
+      error.className = 'hint err';
+      error.setAttribute('role', 'alert');
+      error.textContent = e.message;
+      form.querySelector('.actions').before(error);
+    } else render();
     return null;
   }
 }
@@ -991,9 +1311,15 @@ function render() {
     return;
   }
   if (!d) return;
-  let html = listView(d);
+  // The answer of another view, until this one's comes.
+  if (d.kind !== kindOf(state.view)) {
+    $('body').innerHTML = '<div class="empty">Loading…</div>';
+    return;
+  }
+  let html;
   if (state.view === 'experiment') html = experimentView();
-  if (state.view === '_metrics') html = metricsView(d);
+  else if (state.view === '_metrics') html = metricsView(d);
+  else html = listView(d);
   $('body').innerHTML = `${state.error ? `<p class="hint err">${esc(state.error)}</p>` : ''}${html}`;
   drawTimeline();
   drawSeries();
@@ -1019,10 +1345,38 @@ function wire() {
     if (e.target.closest('a[href]') && (e.metaKey || e.ctrlKey || e.shiftKey)) return;
     const edit = e.target.closest('[data-edit]');
     if (edit) {
-      state.edit = { kind: 'plan', id: edit.dataset.edit === 'new' ? null : state.id };
+      state.edit = { kind: 'plan', id: edit.dataset.edit === 'plan' ? state.id : null, models: edit.dataset.edit === 'models' };
       state.formError = '';
       render();
       $('planForm')?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const ext = e.target.closest('[data-extend]');
+    if (ext) {
+      const x = byId(state.id);
+      const m = x?.scorecard.find((s) => s.role === 'primary');
+      if (x && m?.power) {
+        state.edit = {
+          kind: 'plan',
+          id: x.id,
+          extend: {
+            until: m.power.until,
+            why: `Extended for power: ${m.label}, its primary metric, would find ${findsText(m.power.finds, m.power.seeks)} by the window's end, and the plan means to find ${Math.round(m.power.target * 100)}%. At the rate its data come, that needs ${m.power.needs} days, to ${md(lastDay(m.power.until))} (UTC). Decided from the metric's noise, not from what it shows.`,
+          },
+        };
+        state.formError = '';
+        render();
+        $('planForm')?.scrollIntoView({ block: 'start' });
+      }
+      return;
+    }
+    const add = e.target.closest('[data-add-metric]');
+    if (add) {
+      const draft = state.data.candidates.find((c) => c.id === add.dataset.addMetric);
+      state.edit = { kind: 'metric', id: null, draft };
+      state.formError = '';
+      render();
+      $('metricForm')?.scrollIntoView({ block: 'start' });
       return;
     }
     const metric = e.target.closest('[data-edit-metric]');
@@ -1036,6 +1390,13 @@ function wire() {
       state.edit = null;
       state.formError = '';
       render();
+      return;
+    }
+    const retire = e.target.closest('[data-retire], [data-restore]');
+    if (retire) {
+      const id = retire.dataset.retire || retire.dataset.restore;
+      const m = state.data.metrics.find((x) => x.id === id);
+      if (m) save('PUT', 'metrics', { metric: definitionOf(m, Boolean(retire.dataset.retire)), version: m.version });
       return;
     }
     const ask = e.target.closest('[data-ask]');
@@ -1066,20 +1427,20 @@ function wire() {
   $('body').addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
-    if (form.id === 'planForm') {
+    if (form.getAttribute('id') === 'planForm') {
       const x = state.edit?.id ? byId(state.edit.id) : null;
       const body = planOf(form, x);
       save('PUT', 'plans', body).then((out) => {
         if (out && !x) go(hrefOf({ id: body.experiment }));
       });
-    } else if (form.id === 'metricForm') {
+    } else if (form.getAttribute('id') === 'metricForm') {
       const f = new FormData(form);
       const old = state.data.metrics.find((m) => m.id === f.get('id'));
       save('PUT', 'metrics', {
-        metric: Object.fromEntries(['id', 'label', 'num', 'den', 'type', 'better', 'format', 'scale', 'description'].map((k) => [k, f.get(k)])),
+        metric: Object.fromEntries(['id', 'label', 'num', 'den', 'type', 'better', 'format', 'scale', 'description', 'level'].map((k) => [k, f.get(k)])),
         version: old && state.edit?.id ? old.version : 0,
       });
-    } else if (form.id === 'eventForm') {
+    } else if (form.getAttribute('id') === 'eventForm') {
       const f = new FormData(form);
       save('POST', 'events', { at: `${f.get('at')}:00Z`, title: f.get('title'), note: f.get('note') });
     }

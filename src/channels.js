@@ -70,8 +70,9 @@ const union = (a = [], b = []) => [...new Set([...a, ...b])].sort();
  * have format 1. 4: Teams system notices say what happened (meetings, members), not nothing.
  * 5: `dropped` says what a Teams message showed that its markdown cannot (colours, highlights).
  * 6: a Slack bot's legacy attachments are read (src/slackmd.js), not left out.
+ * 7: a Teams mention Teams splits per word of the name is one (src/html.js).
  */
-export const FORMAT = 6;
+export const FORMAT = 7;
 
 /**
  * Merges an incoming operation with the file that is already there.

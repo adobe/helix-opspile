@@ -80,9 +80,9 @@ globalThis.TopicSpace = (() => {
   const len = (a) => Math.hypot(a[0], a[1], a[2]);
   const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 
-  /** A group a click opens: children, and more than one (a customer, any). */
+  /** A group a click opens: children, and more than one (a customer, or a file's, any). */
   function opens(n) {
-    return Boolean(n.children?.length) && (n.type === 'org' || n.children.length > 1);
+    return Boolean(n.children?.length) && (n.type === 'org' || Boolean(n.stays) || n.children.length > 1);
   }
   /**
    * The color `n` is drawn in, as the stylesheet's `data-type` (ui/spectrum-topics.css), the same
@@ -140,16 +140,52 @@ globalThis.TopicSpace = (() => {
     return out;
   }
 
+  /** A direction of its own for `text`, the same every time (two FNV-1a hashes, as angles). */
+  function direction(text) {
+    const hash = (salt) => {
+      let h = 2166136261 ^ salt;
+      for (let i = 0; i < text.length; i += 1) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (h >>> 0) / 4294967296;
+    };
+    const y = 2 * hash(17) - 1;
+    const turn = 2 * Math.PI * hash(91);
+    const ring = Math.sqrt(1 - y * y);
+    return [Math.cos(turn) * ring, y, Math.sin(turn) * ring];
+  }
+  /** How far a path's place is from its parent's, by its depth: an area's from the middle. */
+  const TREE_STEPS = [0.75, 0.2, 0.08];
+  /**
+   * The place of a file's path on the tree (`cdn`, `cdn/purges`), from its path alone: an area
+   * in a direction of its own, its topics around it, their parts around them. The same topic is
+   * in the same place every week, whatever the map's clusters; a move is a new path, so a new
+   * place. "Not in an area" below the rest.
+   */
+  function treePlace(path) {
+    if (path === '_none') return [0, -0.95, 0];
+    const names = String(path).split('/');
+    let p = [0, 0, 0];
+    names.forEach((_, i) => {
+      p = add(p, direction(names.slice(0, i + 1).join('/')), TREE_STEPS[i] || TREE_STEPS[2]);
+    });
+    return p;
+  }
+
   /**
    * Where every node of `graph` (TopicGraph.build of all the map's threads, every kind shown) is:
-   * a Map id → [x, y, z], for its leaves; a group's place is `centre`.
+   * a Map id → [x, y, z], for its leaves; a group's place is `centre`. On the tree, the topics'
+   * places are their paths' (`treePlace`), else the map's.
    */
   function places(map, graph) {
-    const at = map.topics.some((t) => Array.isArray(t.at)) ? null : topicsByArea(map, graph.areas);
+    const at = graph.tree || map.topics.some((t) => Array.isArray(t.at)) ? null : topicsByArea(map, graph.areas);
     const leaves = [...graph.all.values()].filter((n) => !n.children?.length);
     const pos = new Map();
     for (const n of leaves) {
-      if (n.type === 'topic') {
+      if (graph.tree && n.family === 'topic') {
+        pos.set(n.id, scale(treePlace(n.key), SCALE));
+      } else if (n.type === 'topic') {
         const t = map.topics[Number(n.key)];
         pos.set(n.id, scale((at ? at[Number(n.key)] : t?.at) || [0, 0, 0], SCALE));
       }
@@ -434,6 +470,6 @@ globalThis.TopicSpace = (() => {
 
   return {
     SCALE, HUB, radius, scales, opens, never, colorKey, places, centre, drawn, hub, pack, collide, repel,
-    sphere,
+    sphere, treePlace,
   };
 })();

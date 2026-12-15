@@ -14,6 +14,7 @@ import {
   defineExtension, defineTool, wrapSection, wrapTool,
 } from '@earendil-works/pi-durable';
 import { Type } from 'typebox';
+import { fitTools } from './fit.js';
 import { CONTACTS, LAYOUT } from './okf.js';
 
 /*
@@ -51,7 +52,8 @@ export const GUIDED = [
   'knowledge', 'team-members', 'stack-drawing', 'channel-assignment', 'team-membership',
   'ask-teammate', 'partner-links', 'account-links', 'tool-requests', 'wakeups', 'watches',
   'script-requests', 'feedback', 'computer', 'extraction', 'membership', 'any-thread',
-  'org-threads', 'resolving', 'labeling', 'web-search', 'memory', 'bots', 'codemode', 'kb-chat',
+  'org-threads', 'resolving', 'labeling', 'web-search', 'memory', 'codemode', 'kb-chat',
+  'hunches', 'kb-hunches',
 ];
 
 const dirs = LAYOUT.filter((r) => !r.team).map((r) => (r.type === 'Contact'
@@ -144,7 +146,7 @@ const ABOUT = {
   repositories: 'the repositories and knowledge bases you can read or write',
   'channel-assignment': 'which team your channel is filed under, and moving it',
   'team-membership': 'asking for someone to be added to an ops team',
-  'ask-teammate': 'asking a colleague what only they know',
+  'ask-teammate': 'asking a colleague, only when the team needs the answer now',
   'partner-links': 'which partner works for which customer',
   'account-links': 'whose an account of Adobe\'s is',
   'tool-requests': 'asking for a tool your channel does not have',
@@ -162,7 +164,7 @@ const ABOUT = {
   labeling: 'correcting Clef\'s labels of your thread',
   'web-search': 'searching the web, and what a query may say',
   memory: 'your team\'s agents\' memory',
-  bots: 'asking Adobe\'s bots',
+  hunches: 'hunches, the signals, and telling another thread\'s agent',
   codemode: 'codemode scripts and the tools they can call',
   'mcp-servers': 'the MCP servers, from scripts',
   'instructions-from-staff': 'the admin team\'s instructions',
@@ -216,8 +218,9 @@ export const TOOL_TOPICS = {
   set_title: ['labeling'],
   web_search: ['web-search'],
   query_memory: ['memory'],
-  ask_bot: ['bots'],
-  read_bot_conversation: ['bots'],
+  list_hunches: ['hunches'],
+  query_signals: ['hunches'],
+  tell_thread_agent: ['hunches'],
   codemode: ['codemode', 'mcp-servers'],
 };
 
@@ -412,7 +415,7 @@ export function shortPromptExtension({ short = false } = {}) {
   })));
   return defineExtension({
     name: 'opspile-short-prompt',
-    tools: [guideTool()],
+    tools: fitTools([guideTool()]),
     wraps: [...sections, ...tools],
   });
 }

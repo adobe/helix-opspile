@@ -219,6 +219,7 @@ function sentence(e, { here = '' } = {}) {
     case 'channel.auto': return `${by} turned auto-approval${chOf} <b>${onOff ? 'on' : 'off'}</b>`;
     case 'channel.shown': return e.value ? `${by} named the customer${chOf} “${esc(e.value)}”${e.was ? ` <span class="sub">(was “${esc(e.was)}”)</span>` : ''}` : `${by} gave the customer${chOf} the identity provider's name back`;
     case 'channel.audience': return `${by} made${ch || ' the channel'} <b>${esc(e.value)}</b>${was}`;
+    case 'channel.consolidated': return `${by} moved the access request from empty #${esc(e.value)} to${ch || ' this channel'}`;
     case 'channel.catch': return `${by} let ${catchText(e.value)} into${ch || ' the channel'}`;
     case 'channel.uncatch': return `${by} took ${catchText(e.value)} off${ch || ' the channel'}`;
     case 'member.added': return e.value === 'auto'
@@ -475,7 +476,7 @@ function hostView(h) {
       </form>
     </section>
     ${teamCard(h)}
-    <section class="card"><h2>Sign-in</h2>${signIn}<p class="hint">Registered by an operator, with its public keys or its identity provider and its Access service token (docs/PORTAL-INTEGRATION.md, "Operator setup"): none of it is changed here.</p></section>
+    <section class="card"><h2>Sign-in</h2>${signIn}<p class="hint">Registered by an operator, with its public keys or its identity provider and its Access service token: none of it is changed here.</p></section>
     <section class="card"><h2>Organizations</h2>${channelTable(cs)}</section>
     ${rs.length ? `<section class="card"><h2>Waiting</h2><ul class="pa-list">${rs.map((r) => `<li><a href="${href('waiting')}" data-go="waiting">${esc(r.name || r.email || 'Someone')}</a> <span class="sub">${esc(r.orgName || r.tenant || '')}, ${time(r.requestedAt)}</span></li>`).join('')}</ul></section>` : ''}
     <section class="card"><h2>${h.suspended ? 'Suspended' : 'Suspend'}</h2>
@@ -535,6 +536,7 @@ function orgView(c) {
   const h = hostOf(c.host);
   const user = c.mode === 'user-token';
   const route = c.route || {};
+  const request = !scoped() && c.autoReserved && requests().find((r) => r.channel === c.channel);
   const facts = dl([
     ['App', `<a href="${href('host', c.host)}" data-go="host" data-id="${esc(c.host)}">${esc(c.host)}</a>${c.product ? ` <span class="sub">${esc(c.product)}</span>` : ''}`],
     ['Customer', route.org ? `${customerLink(route.org)} <span class="sub">in Customers, where its threads are filed</span>` : '<span class="pa-err">none: no rule files it under a customer, so its threads land unassigned</span>'],
@@ -542,6 +544,7 @@ function orgView(c) {
     ['Signs in as', `${esc(c.orgName || 'its name was not readable')} <code>${esc(c.tenant)}</code> <span class="sub">the organization of the app's identity provider</span>`],
     ['Made', c.approvedBy ? `approved by ${esc(c.approvedBy)} ${time(c.approvedAt)}${c.autoReserved ? ', by the app\'s own auto-approval' : ''}` : 'by an operator'],
     ['Channel', `<code>${esc(c.channel)}</code> · <a href="${esc(inboxOf(c))}">Its threads in the inbox</a>`],
+    ...(request ? [['Access', `<a href="${esc(requestThread('integration', request.id))}">Review the access request</a>`]] : []),
   ]);
   const shown = c.audienceName || '';
   const filed = route.org ? `The channel of ${customerLink(route.org)}${route.team ? `, worked by ${teamLink(route.team)},` : ''}` : `${esc(c.shownName || c.orgName || c.tenant)}'s channel, filed under no customer,`;
@@ -602,7 +605,7 @@ function requestCard(r) {
       <label class="fld"><span>Their name, as the channel shows it</span><input name="person" required maxlength="120" value="${esc(r.suggest?.person || '')}"></label>
       ${m.autoApprove ? '' : '<label class="pa-check"><input type="checkbox" name="auto"><span><b>Auto-approve the organization\'s next people</b></span></label>'}` : `
       <div class="pa-row">
-        <label class="fld grow"><span>Channel name</span><input name="name" required maxlength="80" value="${esc(m ? m.name : r.suggest?.name || '')}"></label>
+        <label class="fld grow"><span>Channel name</span><input name="name" ${m ? 'readonly' : 'required'} maxlength="80" value="${esc(m ? m.name : r.suggest?.name || '')}"></label>
         <label class="fld grow"><span>Customer${r.suggest?.known ? `: ${esc(r.suggest.orgName || r.suggest.org)}` : ' (new)'}</span><input name="org" required maxlength="63" value="${esc((m && m.route && m.route.org) || r.suggest?.org || '')}"></label>
         <label class="fld grow"><span>Team</span><select name="team"${scoped() ? ' disabled' : ''}>${teams.map((t) => `<option value="${esc(t.slug)}"${t.slug === team ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       </div>
@@ -620,7 +623,7 @@ function requestCard(r) {
     ['Lands in', where],
   ])}
     ${off ? `<p class="pa-err">${esc(off)}</p>` : `<form class="pa-form" data-form="approve" data-id="${esc(r.id)}" data-into="${into ? 1 : 0}">${fields}
-      <div class="pa-actions"><button class="primary" type="submit">${into ? `Add to #${esc(m.name)}` : 'Approve'}</button><button type="button" class="danger" data-decline="${esc(r.id)}">Decline</button></div>
+      <div class="pa-actions"><button class="primary" type="submit">${into ? `Add to #${esc(m.name)}` : (m ? `Finish #${esc(m.name)}` : 'Approve')}</button><button type="button" class="danger" data-decline="${esc(r.id)}">Decline</button></div>
     </form>`}
     ${declining ? `<form class="pa-form pa-decline" data-form="decline" data-id="${esc(r.id)}">
       <label class="fld"><span>Reason, which ${esc(person)} is shown (optional)</span><input name="reason" maxlength="500"></label>

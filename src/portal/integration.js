@@ -73,7 +73,7 @@ function provision(db, m, lobby, at) {
   ];
 }
 
-async function post(request, env, m, root, now, waitUntil) {
+async function postInput(request, root) {
   const key = request.headers.get('idempotency-key') || '';
   if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) {
     invalid();
@@ -83,6 +83,15 @@ async function post(request, env, m, root, now, waitUntil) {
     || (topic !== undefined && !text(topic, 80))) {
     invalid();
   }
+  return {
+    key, title, body, topic,
+  };
+}
+
+async function post(inputPost, env, m, root, now, waitUntil) {
+  const {
+    key, title, body, topic,
+  } = inputPost;
   const db = env.DB;
   // A reply goes to a thread of the channel, and in an individual one to one of the member's.
   if (root && !await db.prepare(`SELECT 1 FROM messages WHERE channel = ?1 AND id = ?2
@@ -180,10 +189,17 @@ export async function integration(request, env, options = {}) {
         notFound();
       }
     }
-    const m = await authorize(request, env, scope, options);
+    // An unenrolled sender must have a valid post before we request a channel. Read the body
+    // only after authentication, and reuse it if the first send is approved immediately.
+    let parsed;
+    const readPost = () => {
+      parsed ??= postInput(request, root);
+      return parsed;
+    };
+    const m = await authorize(request, env, scope, { ...options, readPost });
     const now = options.now ?? Date.now();
     if (method === 'POST') {
-      return await post(request, env, m, root, now, options.waitUntil || (() => {}));
+      return await post(await readPost(), env, m, root, now, options.waitUntil || (() => {}));
     }
     if (method === 'PUT') {
       const { through } = await input(request, ['through']);
