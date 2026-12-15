@@ -987,9 +987,9 @@ without sharing the decision, two opens on opposite sides of an insert can store
 **Experiments' past.** none → built → an hour old → built again → each experiment built after its
 window closed, for good → all built for good (`snapshots/experiment-pasts.json` in the `CHANNELS`
 bucket, its `at` and, once every experiment with `past` is built for good, `done` in the object's
-custom metadata; `sweepPasts` in `src/experimentpast.js`). The five-minute cron, in the runs that are
-not a twenty-minute one's (`offPeak`), builds it once its `at` is STALE_MS old, from when the first
-window opens; only where the agents' memory is set up. A build reads the last one, keeps the
+custom metadata; `sweepPasts` in `src/experimentpast.js`). The five-minute cron, in turn with the
+tick's other heavy jobs ("Cron schedule"), builds it once its `at` is STALE_MS old, from when the
+first window opens; only where the agents' memory is set up. A build reads the last one, keeps the
 experiments in it built for good (`settled`: SETTLE_MS after the window closed with every team read,
 or RETRY_MS after it whatever failed), reads everything again for the others (every team's memory as
 its user, a page at a time, and three reads of D1) and replaces the object whole, its metadata
@@ -1626,6 +1626,22 @@ untried, but a job on its last delivery is tried anyway (a `refile` that handed 
 "Channel filing", is done, and sheds the rest the same); at most five batches run at once
 (`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.
 
+**Cron schedule.** No state: which jobs a trigger runs is a function of its `scheduledTime`
+(`due` in src/schedule.js). One trigger, every five minutes; a twenty-minute job runs in one of the
+four ticks of each twenty minutes, its slot, so its period is the same as before, its phase
+whatever its slot says (0 to 15 minutes after :00, :20 and :40). A late trigger runs its own
+tick's jobs, a doubled one the same jobs again (as a doubled twenty-minute trigger did before:
+each job's own guards, its leases, claims and conditional writes, are what make two runs at once
+safe), and the twenty-minute trigger of before, until the deploy that drops it, runs nothing, so
+no job runs twice a scheduled time. The turns a job counts from its scheduled time
+(`confirmFollowedDrafts`, `resetStaleAnswers`: `floor(now / RUN_MS)`, RUN_MS the twenty-minute
+period) stay one a run, each the one after the last: a slot is at most fifteen minutes and some
+seconds into its period, never in the next. What a job assumes of "every twenty minutes" (a
+lease, a claim, a rate a run) holds as it did, its runs twenty minutes apart; jobs that started
+together now start in different ticks, or, the heavy ones of a tick, one after another (each once
+the one before is done or HEAVY_WAIT_MS after it started): no job relied on another of the same
+run, and every one already ran beside the others in any order.
+
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet
 for a week.
@@ -1806,9 +1822,9 @@ marked reported has its move told unless the follow ended.
 
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
-cron builds them, in the runs that are not also a twenty-minute one's (`offPeak`), once they are
+cron builds them, in turn with the tick's other heavy jobs ("Cron schedule"), once they are
 STALE_MS old or missing; a failed build (D1 overloaded) writes nothing, the last ones stay, and the
-next such run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
+next run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
 and an isolate keeps what it read KEEP_MS, so a new build reaches the page within KEEP_MS and the
 browser's MAX_AGE. No request builds them: before the first build it answers none, for
 EMPTY_MAX_AGE, and keeps nothing. Its ETag is the build's `at`. The page (`ui/searchnames.js`) keeps

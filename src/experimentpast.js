@@ -435,10 +435,11 @@ async function readStored(env) {
 const doneIds = () => PASTS.map((x) => x.id).join(',');
 
 /**
- * The cron (src/index.js, the five-minute runs between the twenty-minute ones): the comparison
- * again once it is STALE_MS old, from when the first window opens until every experiment's was
- * built for good (`settled`). Only where the agents' memory is set up. A failed build writes
- * nothing. Says what it built, its rows, the teams that failed and how long it took (`ms`).
+ * The cron (src/schedule.js: every five minutes, in turn with the tick's other heavy jobs): the
+ * comparison again once it is STALE_MS old, from when the first window opens until every
+ * experiment's was built for good (`settled`). Only where the agents' memory is set up. A failed
+ * build writes nothing. Says what it built, its rows, the teams that failed and how long it took
+ * (`ms`).
  */
 export async function sweepPasts(env, now = Date.now(), options = {}) {
   if (!env.CHANNELS || !env.DB || !memoryEnabled(env)) {

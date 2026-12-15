@@ -1982,8 +1982,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
   type. The Worker never reads D1 for them in a request either: the cron builds them at most once
   an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,
-  about a second of D1), in a five-minute run between the twenty-minute ones (whose many jobs at
-  once can overload D1), and writes them to pile 2's read cache (`snapshots/search-names.json`,
+  about a second of D1), in the five-minute runs, in turn with the tick's other heavy jobs
+  (src/schedule.js), and writes them to pile 2's read cache (`snapshots/search-names.json`,
   beside the folder snapshots), which an isolate keeps five minutes. Before the first build the
   answer is no names, which the page asks for again a minute on. Names, numbers and team slugs only: no mail address, for
   every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
@@ -4572,7 +4572,7 @@ update, as an input of its own, with `why` given back:
   for the agent's channel (its `github` server on there, asked again before every poll and again
   before the agent is told: one whose channel lost it ends, and the agent hears only that; one
   whose access could not be checked, D1 or GitHub not answering, is kept and asked again later). A cron
-  of its own (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
+  job (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
   installation's token. A poll is one conditional request (`If-None-Match`): an unchanged item is
   a 304, which GitHub does not count against the rate limit; only a changed one asks for its pull
   request, comments and reviews. A quiet item is polled slower (a twelfth of how long it has been
@@ -6178,7 +6178,7 @@ agent did in a stretch inside one period of each experiment (the experiments by 
 customer, a customer's knowledge-base agents too, which dream); and by channel and hour, for the
 quiet experiment. The replies come from `draft_events`, by thread: a draft by when it was started,
 accepted where a person sent it. The five-minute cron builds it all once an hour while a window is
-open, between the twenty-minute runs, and an experiment once more an hour after its window closed
+open, in turn with the heavy jobs, and an experiment once more an hour after its window closed
 (again hourly for a day, where a team could not be read), after which it is kept as it is and not
 read again, into `snapshots/experiment-pasts.json` in `CHANNELS`; the dashboard only reads it, once
 for every card. On production data a build takes about 8 seconds: some 85 queries of the memory
