@@ -385,6 +385,11 @@ reviews who gets a channel. It is off by default, and assertion hosts never have
   every 15 minutes.
 - **Who approved it.** Whoever turned the host on (`approved_by`, `decided_by`), with the request
   marked `auto-approved`. The admin team sees each one as a decided request in its inbox.
+- **When the name is taken.** The inbox sends up to 99 choices in one reservation: the suggested
+  name, then `-2` through `-99`. For a new customer it skips any suffix whose customer slug already
+  belongs to an org, merge or rule. The portal reserves the first available key on this host,
+  counting disabled channels too. That suffix goes on the new customer's slug as well. A known
+  customer's slug stays the same. If no choice is left, the request waits for the admin team.
 - **Turning it off** stops it for organizations still to come, even one half way. Their requests
   then wait for the admin team. Channels made so far, and their auto-approval, stay as they are.
 

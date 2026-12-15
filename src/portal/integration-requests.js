@@ -25,7 +25,7 @@
  * or bot, and never moves a subject that has (or had) a member row.
  */
 
-import { domainOf } from './ids.js';
+import { AUTO_NAMES, domainOf } from './ids.js';
 import {
   HOST_AUTO_HOURLY, memberOnHost, resolveChannel, verifiedEmail,
 } from './integration-auto.js';
@@ -282,6 +282,7 @@ const audienceOf = (db, r, by, sec, audience = 'individual') => db.prepare(`INSE
  * With `auto` (the inbox approving for a host that auto-approves every organization, portal
  * migration 0012), a new mapping is reserved only while the host is on and under its hourly cap,
  * approved by whoever turned it on, and auto-approving the organization's next members.
+ * With `names` the first available customer key is both the key and the channel's name.
  * `{ ok, channel: { id, name, audience? }, reserved, existing }`.
  */
 export async function reserveAccess(env, args = {}, now = Date.now()) {
@@ -327,16 +328,28 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
   }
   const sec = Math.floor(now / 1000);
   const auto = args.auto === true;
-  // The host's own auto-approval: while it is on, within its hour, as who turned it on.
+  const names = auto && args.names !== undefined ? args.names : [customer];
+  if (!Array.isArray(names) || names.length > AUTO_NAMES || names[0] !== customer
+      || names.some((n) => typeof n !== 'string' || !SLUG.test(n))) {
+    return fail('invalid channel name candidates');
+  }
+  // Choose and reserve in the same statement. A second tenant racing for the same names sees
+  // the first one's key taken. During rollout the old inbox passes no list: leave its display
+  // name and the unique constraint's specific conflict answer intact so it can try the next key.
+  const display = args.names === undefined ? name : null;
   const made = auto ? db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
       approved_by, approved_at, org_name, auto_approve, auto_by, auto_at, auto_reserved)
-    SELECT h.id, ?2, ?3, ?4, h.auto_by, ?5, ?6, 1, h.auto_by, ?5, 1 FROM integration_hosts h
+    SELECT h.id, ?2, n.value, COALESCE(?4, n.value), h.auto_by, ?5, ?6, 1, h.auto_by, ?5, 1
+    FROM integration_hosts h CROSS JOIN json_each(?3) n
     WHERE h.id = ?1 AND h.auto_approve = 1 AND h.auto_by IS NOT NULL
       AND (SELECT COUNT(*) FROM integration_customers WHERE host = ?1 AND auto_reserved = 1
         AND approved_at > ?5 - 3600) < ${HOST_AUTO_HOURLY}
-    RETURNING channel`).bind(r.host, r.tenant, customer, name, sec, r.orgName || null)
+      AND (?4 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM integration_customers
+        WHERE host = ?1 AND customer = n.value))
+    ORDER BY n.key LIMIT 1 RETURNING channel, name`)
+    .bind(r.host, r.tenant, JSON.stringify(names), display, sec, r.orgName || null)
     : db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
-      approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel`)
+      approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel, name`)
       .bind(r.host, r.tenant, customer, name, by.email, sec, r.orgName || null);
   for (let i = 0; i < 3; i += 1) {
     try {
@@ -348,14 +361,14 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
       ]);
       const row = inserted.results[0];
       if (!row) {
-        return fail('the host does not auto-approve organizations now, or has reserved its hour\'s share: the admin team decides', 409);
+        return fail('auto-approval is off, its hourly cap is reached or all names are taken: the admin team decides', 409);
       }
       // eslint-disable-next-line no-await-in-loop
       await db.prepare(`UPDATE integration_requests SET channel = ? WHERE id = ?
         AND status = 'pending'`).bind(row.channel, r.id).run();
       return {
         ok: true,
-        channel: { id: row.channel, name, audience: individual ? 'individual' : 'shared' },
+        channel: { id: row.channel, name: row.name, audience: individual ? 'individual' : 'shared' },
         reserved: true,
         existing: false,
       };
