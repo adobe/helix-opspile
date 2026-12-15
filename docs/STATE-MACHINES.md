@@ -1658,9 +1658,10 @@ which could be the newest commit's), and a deploy goes on only while its run's c
 `main`'s head (`git ls-remote`, once its turn came), else skips every other step: the newer
 commit's own run comes after it, with that commit's code and workflow. `main` only moves on, so
 no deploy is of a commit older than the one before it, and the newest commit's own run deploys
-it. Main's head unknown fails the job; it is not a skip. Assumed: each run's tests pass, as its
-commit's did in the merge queue; a run whose tests fail leaves its commit, and the older ones
-that skipped for it, undeployed until it is re-run.
+it. Main's head unknown fails the job; it is not a skip. Assumed: the head's own run deploys,
+its tests passing as its commit's did in the merge queue. One that does not (its tests fail, a
+`[skip ci]` commit, a push past the queue that fails them) leaves its commit, and the older ones
+that skipped for it, undeployed until it is re-run or a newer commit's run deploys.
 
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet
