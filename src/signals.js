@@ -252,10 +252,11 @@ export async function leaseSource(env, id, now = new Date()) {
 /**
  * A channel's poll: its messages after `cursor` (`<at>|<id>`), from the inbox's database, by its
  * threads active since then: the bots' (and an alert thread's any) or, with `include` all, every
- * one. `{ items, cursor }`, `cursor` the last read: CHANNEL_PAGES of CHANNEL_BATCH at most a
- * poll, and of a cron run's (`memo`) RUN_PAGES those its earlier polls left, one at least.
+ * one. A channel with no cursor yet starts a week before `now`, the poll's time (the cron's), not
+ * the clock's. `{ items, cursor }`, `cursor` the last read: CHANNEL_PAGES of CHANNEL_BATCH at most
+ * a poll, and of a cron run's (`memo`) RUN_PAGES those its earlier polls left, one at least.
  */
-export async function pollChannel(env, src, memo = null) {
+export async function pollChannel(env, src, now = new Date(), memo = null) {
   const [source, tenant, ...rest] = String(src.channel || '').split(':');
   const channelId = rest.join(':');
   // A channel that became individual since it was declared is read no more: a failure, which
@@ -264,7 +265,7 @@ export async function pollChannel(env, src, memo = null) {
     throw new Error('an individual channel: each thread is one end user\'s, never a signal');
   }
   const [atAfter = '', idAfter = ''] = String(src.cursor || '').split('|');
-  const since = atAfter || iso(Date.now() - 7 * DAY);
+  const since = atAfter || iso(now.getTime() - 7 * DAY);
   const threads = await all(env.DB, `SELECT t.thread, COALESCE(t.logical_thread, t.thread) AS grp, t.kind,
       t.channel_name, COALESCE(l.title, t.title) AS title
     FROM threads t LEFT JOIN labels l ON l.thread = t.thread
@@ -351,7 +352,7 @@ async function writeItems(env, id, items, at) {
 export async function pollSource(env, src, lease, now = new Date(), memo = null) {
   const at = now.toISOString();
   try {
-    const got = src.kind === 'channel' ? await pollChannel(env, src, memo) : await pollFeed(src, memo);
+    const got = src.kind === 'channel' ? await pollChannel(env, src, now, memo) : await pollFeed(src, memo);
     if (!got.unchanged) {
       const keep = iso(now.getTime() - KEEP_DAYS * DAY);
       await writeItems(env, src.id, got.items.filter((x) => x.at >= keep), at);
@@ -602,9 +603,12 @@ export async function querySignals(env, { sql, scopes = null }) {
   }
 }
 
-/** The latest signals of `scopes` (null: all), without SQL, narrowed by `query`: `{ rows }`. */
+/**
+ * The latest signals of `scopes` (null: all), without SQL, narrowed by `query`, of the `days`
+ * before `now`: `{ rows }`.
+ */
 export async function recentSignals(env, {
-  scopes = null, days = 7, query = '', limit = 50,
+  scopes = null, days = 7, query = '', limit = 50, now = new Date(),
 } = {}) {
   if (!signalsOn(env)) {
     return { error: 'Signals are not set up here (no SIGNALS database).' };
@@ -618,7 +622,7 @@ export async function recentSignals(env, {
       i.service, i.title, SUBSTR(i.body, 1, 300) AS body, i.url FROM items i JOIN sources s ON s.id = i.source
     WHERE i.at >= ?1 AND (?2 IS NULL OR s.scope IN (SELECT value FROM json_each(?2))) ${like}
     ORDER BY i.at DESC LIMIT ?3`,
-    iso(Date.now() - Math.max(1, Math.min(KEEP_DAYS, Number(days) || 7)) * DAY),
+    iso(now.getTime() - Math.max(1, Math.min(KEEP_DAYS, Number(days) || 7)) * DAY),
     scopes ? JSON.stringify(scopes) : null,
     Math.max(1, Math.min(MAX_ROWS, Number(limit) || 50)),
     ...words.map((w) => `%${w.replace(/[%_]/g, '')}%`),

@@ -135,6 +135,7 @@ on:
       - 'src/rethread.js'
       - 'src/roles.js'
       - 'src/rules.js'
+      - 'src/schedule.js'
       - 'src/search.js'
       - 'src/scripttools.js'
       - 'src/shares.js'

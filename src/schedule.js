@@ -1,0 +1,152 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+
+/**
+ * When the cron's jobs run (src/index.js `scheduled`): one trigger every five minutes, and this
+ * table. A job runs every five minutes, or every twenty in one of the four five-minute slots of
+ * the twenty, its slot. Which tick it is comes from the trigger's `scheduledTime`, never the
+ * clock, so a late trigger runs what its own tick runs and a doubled one what it ran.
+ *
+ * Before, a second trigger started every twenty-minute job at once, some fifty of them, and D1
+ * turned many away ("DB is overloaded", within the tick's first ten seconds), and the inbox's
+ * requests of the same seconds with them. Now each slot carries about a quarter of them, and a
+ * tick's heavy ones run in turn (`inTurn`): each starts once the one before it is done, or
+ * HEAVY_WAIT_MS after it started.
+ *
+ * A heavy job is one that costs D1 most (D1_MS, measured), or a lot on the runs it works (a
+ * daily model, the weekly map, a compile). Fifteen twenty-minute jobs are, and four slots cannot
+ * give each its own, so each slot has three or four, which run in turn.
+ */
+
+/** The one trigger (cloudflare.config.ts). */
+export const CRON = '*/5 * * * *';
+
+/** A tick: the trigger's period. */
+export const TICK_MS = 5 * 60000;
+
+/** The twenty-minute jobs' period, whose slots are the ticks in it. */
+export const PERIOD_MS = 20 * 60000;
+
+export const SLOTS = PERIOD_MS / TICK_MS;
+
+/**
+ * How long a heavy job holds up the next one of its tick at most: past the slowest heavy job's
+ * 90th percentile (40 s, the profiles'), so one that hangs costs the others under a minute each,
+ * and the last of a tick's six heavy jobs at most starts within four minutes, before the next
+ * tick.
+ */
+export const HEAVY_WAIT_MS = 45000;
+
+/** `when`, for each of `light` and each of `heavy`. */
+function entries(when, light, heavy) {
+  return [
+    ...light.map((job) => ({ job, ...when, heavy: false })),
+    ...heavy.map((job) => ({ job, ...when, heavy: true })),
+  ];
+}
+
+/**
+ * Every job of the cron, by the name its log line has (`{ route: 'cron', <name>: … }`; `kb:
+ * 'catalog'` is kbCatalog), in the order a tick runs its heavy ones.
+ */
+export const SCHEDULE = [
+  // Every five minutes: the GitHub items agents watch; the search box's names and the
+  // experiments' past, each once an hour by its own age (two scans of D1, about a second; three
+  // reads of D1 and the agents' memory, some 8 seconds).
+  ...entries({ every: 5 }, ['watches'], ['searchNames', 'pasts']),
+  // Slot 0 (:00, :20, :40): the partner pairs, the costliest of all, nearly alone.
+  ...entries({ every: 20, slot: 0 }, [
+    'subscription', 'kbTeams', 'kbEntries', 'kbStacks', 'accessSync', 'mirrors', 'discord',
+    'mcpOauth', 'mcpGlobals', 'oauth',
+  ], ['partners', 'mentionModel', 'kbCatalog']),
+  // Slot 1 (:05, :25, :45).
+  ...entries({ every: 20, slot: 1 }, [
+    'rethreads', 'suggest', 'dreams', 'githubRequests', 'claims', 'slackJoin', 'followRules',
+    'deadJobs', 'topicRebuilds',
+  ], ['profiles', 'exports', 'topicMap', 'kbSearch']),
+  // Slot 2 (:10, :30, :50).
+  ...entries({ every: 20, slot: 2 }, [
+    'experimentStates', 'bots', 'channels', 'topicBackfill', 'kbTopics', 'kbReviews', 'kbConfirm',
+    'backfills', 'feedback',
+  ], ['followModel', 'labels', 'trends', 'followCounts']),
+  // Slot 3 (:15, :35, :55).
+  ...entries({ every: 20, slot: 3 }, [
+    'vectors', 'domainCounts', 'signals', 'draftUndo', 'rankEvents', 'postKeys', 'translations',
+    'expertEvents',
+  ], ['previews', 'hunches', 'cogs', 'kbSignalRefs']),
+];
+
+/**
+ * What a run cost D1, in milliseconds of query time over the queries' own of the same seconds
+ * five minutes on (events.d1Queries, the first two minutes of 93 twenty-minute ticks, December 13
+ * and 14); a job not named cost too little to tell, or works too seldom (the models, the map).
+ */
+export const D1_MS = {
+  partners: 2250,
+  exports: 400,
+  profiles: 300,
+  followModel: 300,
+  labels: 200,
+  previews: 160,
+  hunches: 150,
+  trends: 100,
+  vectors: 90,
+  domainCounts: 90,
+  cogs: 40,
+  signals: 35,
+  experimentStates: 21,
+  bots: 18,
+  rethreads: 14,
+  suggest: 12,
+  dreams: 7,
+  channels: 3,
+};
+
+/** The slot of the tick a trigger was scheduled for: 0 at :00, :20 and :40. */
+export const slotOf = (scheduledTime) => Math.floor(scheduledTime / TICK_MS) % SLOTS;
+
+/**
+ * What a trigger runs (`controller`: its `cron` and `scheduledTime`): `{ slot, light, heavy }`,
+ * the jobs' names, the heavy ones in the order they run. Nothing for another trigger than CRON:
+ * the twenty-minute one of before, until the deploy that drops it, would run its jobs twice.
+ */
+export function due({ cron, scheduledTime } = {}) {
+  if (cron && cron !== CRON) {
+    return { slot: null, light: [], heavy: [] };
+  }
+  const slot = slotOf(scheduledTime || Date.now());
+  const jobs = SCHEDULE.filter((j) => j.every === 5 || j.slot === slot);
+  return {
+    slot,
+    light: jobs.filter((j) => !j.heavy).map((j) => j.job),
+    heavy: jobs.filter((j) => j.heavy).map((j) => j.job),
+  };
+}
+
+/**
+ * Runs `runs` (functions that start a job) in turn: each once the one before it settled, or
+ * `waitMs` after it started, whichever comes first. Settles when all of them have.
+ */
+export async function inTurn(runs, { waitMs = HEAVY_WAIT_MS } = {}) {
+  const started = [];
+  for (const run of runs) {
+    const p = Promise.resolve().then(run).catch(() => {});
+    started.push(p);
+    let timer;
+    // eslint-disable-next-line no-await-in-loop
+    await Promise.race([p, new Promise((resolve) => {
+      timer = setTimeout(resolve, waitMs);
+    })]);
+    clearTimeout(timer);
+  }
+  await Promise.all(started);
+}

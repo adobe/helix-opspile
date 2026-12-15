@@ -1982,8 +1982,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
   type. The Worker never reads D1 for them in a request either: the cron builds them at most once
   an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,
-  about a second of D1), in a five-minute run between the twenty-minute ones (whose many jobs at
-  once can overload D1), and writes them to pile 2's read cache (`snapshots/search-names.json`,
+  about a second of D1), in the five-minute runs, in turn with the tick's other heavy jobs
+  (src/schedule.js), and writes them to pile 2's read cache (`snapshots/search-names.json`,
   beside the folder snapshots), which an isolate keeps five minutes. Before the first build the
   answer is no names, which the page asks for again a minute on. Names, numbers and team slugs only: no mail address, for
   every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
@@ -3374,9 +3374,10 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
 - **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
   burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
   before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
-  (`alertGroups`; `independentScopes`: two signals or more, a feed's event, its feed's host and
-  group, one signal however many scopes follow it, so one vendor incident that two scopes follow,
-  or one Adobe event on two products' pages of status.adobe.com, is no group by itself), asked
+  (`alertGroups`; `independentScopes`: two origins or more, a feed's host or an alert channel,
+  each one origin however many scopes follow it and however many events or bursts it has, so
+  one vendor incident that two scopes follow, or one Adobe problem filed twice on several
+  products' pages of status.adobe.com, is no group by itself), asked
   with `ALERT_QUESTION` ("one problem that set all of them off, rather than alerts that only
   fired at the same time"). Its threads are its channels' alert threads and
   `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
@@ -3386,8 +3387,10 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
   `JOIN_BEFORE_HOURS` before it and read like one of its episodes (their thread vectors and the
   episodes' words embedded, centred together, `EDGE_MIN`; with too few to centre on, `RAW_JOIN`)
   join it (`joinAlerts`), each asked about alone.
-- **What started before.** A shown hunch reads the signals of the 72 hours before its first
-  thread and the 24 after (`signalsAround`), the closest before first; kept with it (`signals`)
+- **What started before.** A shown hunch reads the signals of the 72 hours before it started and
+  the 24 after (`signalsAround`), the closest before first; it started when most of its threads
+  did (`anchorOf`: the median of its members' starts, so one stray old thread does not pull it
+  days back); kept with it (`signals`)
   once the signals database answered (`signals_at`).
 - **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
   src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',
@@ -4604,7 +4607,7 @@ update, as an input of its own, with `why` given back:
   for the agent's channel (its `github` server on there, asked again before every poll and again
   before the agent is told: one whose channel lost it ends, and the agent hears only that; one
   whose access could not be checked, D1 or GitHub not answering, is kept and asked again later). A cron
-  of its own (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
+  job (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
   installation's token. A poll is one conditional request (`If-None-Match`): an unchanged item is
   a 304, which GitHub does not count against the rate limit; only a changed one asks for its pull
   request, comments and reviews. A quiet item is polled slower (a twelfth of how long it has been
@@ -6210,7 +6213,7 @@ agent did in a stretch inside one period of each experiment (the experiments by 
 customer, a customer's knowledge-base agents too, which dream); and by channel and hour, for the
 quiet experiment. The replies come from `draft_events`, by thread: a draft by when it was started,
 accepted where a person sent it. The five-minute cron builds it all once an hour while a window is
-open, between the twenty-minute runs, and an experiment once more an hour after its window closed
+open, in turn with the heavy jobs, and an experiment once more an hour after its window closed
 (again hourly for a day, where a team could not be read), after which it is kept as it is and not
 read again, into `snapshots/experiment-pasts.json` in `CHANNELS`; the dashboard only reads it, once
 for every card. On production data a build takes about 8 seconds: some 85 queries of the memory

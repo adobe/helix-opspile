@@ -29,6 +29,7 @@ import { writeKnowledge } from './agent/kbwrite.js';
 import {
   CONFIRMED, parseArea, TOPIC_ROWS, withAreaFields,
 } from './areas.js';
+import { PERIOD_MS } from './schedule.js';
 
 export const DRAFT = 'draft';
 /** How a follow's confirmation says it came about (`confirmed.via`). */
@@ -180,8 +181,12 @@ async function firstFollower(env, path) {
   return (results || [])[0] || null;
 }
 
-/** How often the cron runs (src/index.js, the twenty-minute runs): a run's turn. */
-export const RUN_MS = 20 * 60000;
+/**
+ * How often the cron runs this (src/schedule.js, a twenty-minute job): a run's turn. Its slot's
+ * minutes in the period do not move a run's scheduled time to another period, so each period's run
+ * has a turn of its own, the one after the last.
+ */
+export const RUN_MS = PERIOD_MS;
 
 /**
  * Cron: the drafts somebody follows that are not confirmed yet (their follow's write failed, or

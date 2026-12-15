@@ -343,7 +343,7 @@ export default defineConfig(({ mode }) => {
       observability: { enabled: true },
       // CPU per invocation, the Paid plan's most (default 30 s): every invocation, the queue's
       // consumers and the cron's runs too. A topic map's build takes some 15 s of CPU and its
-      // reconcile a few more (src/topicrebuild.js), and a twenty-minute cron run up to 10 s
+      // reconcile a few more (src/topicrebuild.js), and a cron run (all its slot's jobs) up to 10 s
       // besides; at 30 s the first Rebuild's job was killed after its reconcile (exceededCpu).
       limits: { cpuMs: 300_000 },
       // Pi (thread agents) and isomorphic-git use Node's Buffer and friends.
@@ -359,9 +359,9 @@ export default defineConfig(({ mode }) => {
         BrowserBox: workerExports.durableObject({ state: 'deleted' }),
       },
       triggers: deployed
-        // Every five minutes too, for the GitHub items thread agents watch alone (src/index.js).
-        ? [triggers.scheduled({ schedule: '*/20 * * * *' }), triggers.scheduled({ schedule: '*/5 * * * *' }),
-          ...consumers(mode)]
+        // Every five minutes: each tick runs its slot's jobs (src/schedule.js), so that they do not
+        // all start at once, as the twenty-minute trigger's did.
+        ? [triggers.scheduled({ schedule: '*/5 * * * *' }), ...consumers(mode)]
         : [],
       env: {
         ...vars(deployed),

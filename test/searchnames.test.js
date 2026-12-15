@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { api, searchInbox } from '../src/api.js';
 import {
-  buildNames, forgetSearchNames, NAMES_KEY, offPeak, personName, STALE_MS, sweepSearchNames,
+  buildNames, forgetSearchNames, NAMES_KEY, personName, STALE_MS, sweepSearchNames,
 } from '../src/searchnames.js';
 import { findEntity, parseEntity } from '../src/searchentity.js';
 import { d1 } from './d1.js';
@@ -212,13 +212,6 @@ describe('search names', () => {
     // Once the cron wrote them, the next request has them: none was kept.
     await sweepSearchNames(env, NOW);
     assert.ok((await (await call()).json()).names.length > 0);
-  });
-
-  it('is built by the five-minute runs between the twenty-minute ones', () => {
-    const at = (m) => ({ scheduledTime: Date.parse(`2026-10-22T10:${m}:00.000Z`) });
-    assert.deepEqual(['00', '05', '15', '20', '25', '40', '55'].map((m) => offPeak(at(m))), [
-      false, true, true, false, true, false, true,
-    ]);
   });
 });
 
