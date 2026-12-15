@@ -11,7 +11,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { afterEach, describe, it } from 'node:test';
+import {
+  afterEach, beforeEach, describe, it, mock,
+} from 'node:test';
 import {
   addSource, agentScopes, CHANNEL_BATCH, episodes, feedUrl, GLOBAL, leaseSource, listSources,
   mayManage, RUN_PAGES,
@@ -84,7 +86,14 @@ function world() {
 }
 
 const realFetch = globalThis.fetch;
+// The wall clock is a year past NOW in every test here: what a poll or a read takes in is of the
+// time it is given (the cron's), so one that reads the clock instead fails them, whatever the
+// day they run on.
+beforeEach(() => {
+  mock.timers.enable({ apis: ['Date'], now: NOW.getTime() + 365 * 24 * 3600 * 1000 });
+});
 afterEach(() => {
+  mock.timers.reset();
   globalThis.fetch = realFetch;
 });
 
@@ -374,7 +383,7 @@ describe('SQL over the signals', () => {
       .all(JSON.stringify(['org:acme'])).map((r) => r.title);
     assert.deepEqual(raw.sort(), ['Acme post', 'https://a.example/rss'].sort());
     assert.match((await querySignals(e, { sql: 'SELECT nope FROM signals', scopes: ['org:acme'] })).error, /^D1:/);
-    assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post' })).rows.map((r) => r.title), ['Globex post']);
+    assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post', now: NOW })).rows.map((r) => r.title), ['Globex post']);
     assert.deepEqual((await listSources(e, ['org:acme'])).map((x) => x.items), [1]);
     assert.match((await querySignals({}, { sql: 'SELECT 1' })).error, /not set up/);
   });
