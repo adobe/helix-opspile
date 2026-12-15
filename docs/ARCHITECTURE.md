@@ -1811,6 +1811,17 @@ deletes them. A channel nobody switched has an agent when its team's default or
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
 their drafts and what they filed stay.
 
+The channels of a [portal app](PORTAL-INTEGRATION.md)'s organizations show as one group under the
+app (`apps` in `GET /api/kb/channels`, one `accessChannels` call to the `PORTAL` binding when any
+row is a portal channel): its host, how many of them have an agent, a link to the app on the
+Portal page for those who may open it, and in a team's knowledge base which default the app's new
+organizations follow. Each row is titled with its organization's name as its members are told it
+(the name the admin team set on the Portal page, else its IMS name), its channel name after it.
+A portal that fails leaves the rows ungrouped, with a note above them saying so; the portal's own
+error goes only to the log. A row missing from a full list (the portal lists its first 500
+channels) stays ungrouped with a note too.
+The per-channel switches of MCP servers and tools name the app too, and their filter finds it.
+
 **MCP servers.** **Tools and MCP servers** lists a knowledge base's **MCP
 servers**: those of its team (`kb-team-*`) or its customer (`kb-org-*`), which the agents of
 that team's or customer's threads may call from code mode (see [Thread agents](#thread-agents)).
@@ -1820,8 +1831,9 @@ credentials (sent once, sealed with `TOKEN_KEY`, then shown by name only) and op
 only tools agents may call. Adding or changing one connects to it and lists its tools. Above
 them are the [global servers](#global-mcp-servers), with a switch for the team (in a team's
 knowledge base) and one per channel the knowledge base learns from. In a team's knowledge base
-the per-channel switches fold, the channels switched on their own first and then by name, with a
-filter when there are many; in a customer's they are all there is, so they are shown unfolded.
+the per-channel switches fold, the channels switched on their own first and then by portal app and
+name, with a filter when there are many; in a customer's they are all there is, so they are shown
+unfolded.
 
 Every page has the same header (`ui/header.js`, `ui/header.css`): a switch between **Inbox**,
 **Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
