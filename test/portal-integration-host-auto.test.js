@@ -38,6 +38,36 @@ const requests = (w) => w.db.rows('SELECT status, seen_at, attempts FROM integra
 const routes = (w, channel) => w.inbox.DB.rows(`SELECT target, value FROM rules WHERE source = 'portal'
   AND pattern = ? ORDER BY target`, `^${channel}$`);
 
+/** Hold the announcements so the test can race the runs and count their reservation calls. */
+async function waiting(w, other = false) {
+  await hostAuto(w, { host: 'panel', on: true });
+  const { OPSPILE } = w.portal;
+  const { PORTAL } = w.inbox;
+  OPSPILE.accessRequested = async () => ({ ok: true });
+  const body = { title: 'Help', body: 'Please check.' };
+  assert.deepEqual((await w.call('POST', '/threads', { body })).body, pending);
+  if (other) {
+    const bearer = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG, email: 'bo@mill.test' } });
+    assert.deepEqual((await w.call('POST', '/threads', { body, bearer })).body, pending);
+  }
+  const calls = [];
+  const reserve = PORTAL.reserveAccess;
+  PORTAL.reserveAccess = (args) => {
+    calls.push(args.name);
+    return reserve(args);
+  };
+  return calls;
+}
+
+const occupy = (w, n) => {
+  const insert = w.db.sqlite.prepare(`INSERT INTO integration_customers (host, tenant, customer,
+    name, enabled) VALUES ('panel', ?, ?, ?, 0)`);
+  for (let i = 1; i <= n; i += 1) {
+    const name = i === 1 ? 'agents-mill' : `agents-mill-${i}`;
+    insert.run(`T${i}@AdobeOrg`, name, name);
+  }
+};
+
 describe('auto-approval of every organization of a host', () => {
   it('approves a new organization on its first send, which lands in its channel, and lets its next members in', async () => {
     const w = world();
@@ -109,6 +139,67 @@ describe('auto-approval of every organization of a host', () => {
     assert.deepEqual(routes(w, first.channel), [{ target: 'org', value: 'mill' }, { target: 'team', value: 'agents' }]);
     assert.deepEqual(routes(w, second.channel), [{ target: 'org', value: 'mill-2' }, { target: 'team', value: 'agents' }]);
     assert.equal((await w.list({ bearer: bo })).status, 200);
+  });
+
+  it('skips dozens of occupied names in one reservation and keeps the verified customer', async () => {
+    const w = world();
+    const calls = await waiting(w);
+    occupy(w, 50);
+    w.inbox.DB.sqlite.prepare(`INSERT INTO orgs (slug, type, icon, updated_at)
+      VALUES ('paper', 'customer', 'mill.example', '2026-01-01')`).run();
+    // A key is taken only on its own host. Disabled reservations still count.
+    w.handMade('desk', ORG, 'agents-mill-51');
+    const res = await quiet(() => autoApproveIntegration(w.inbox, 1));
+    assert.equal(res.status, 200);
+    assert.deepEqual(calls, ['agents-mill']);
+    const { channel } = await res.json();
+    assert.deepEqual([channel.name, channel.org], ['agents-mill-51', 'paper']);
+    assert.deepEqual(routes(w, channel.channelId), [{ target: 'org', value: 'paper' }, { target: 'team', value: 'agents' }]);
+  });
+
+  it('reserves competing names once each and files each under its own free slug', async () => {
+    const w = world();
+    const calls = await waiting(w, true);
+    occupy(w, 2);
+    w.inbox.DB.sqlite.exec(`INSERT INTO orgs (slug, type, updated_at)
+        VALUES ('mill-3', 'customer', '2026-01-01');
+      INSERT INTO org_merges (slug, into_slug, merged_at) VALUES ('mill-4', 'mill-3', '2026-01-01');
+      INSERT INTO rules (target, priority, source, field, pattern, value)
+        VALUES ('org', 10, 'portal', 'channel_id', '^other$', 'mill-5');`);
+    const results = await quiet(() => Promise.all([
+      autoApproveIntegration(w.inbox, 1), autoApproveIntegration(w.inbox, 2),
+    ]));
+    assert.deepEqual(results.map((r) => r.status), [200, 200]);
+    assert.deepEqual(calls, ['agents-mill', 'agents-mill']);
+    const made = channels(w).filter((c) => c.enabled);
+    assert.deepEqual(made.map((c) => c.name), ['agents-mill-6', 'agents-mill-7']);
+    for (const c of made) {
+      assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: c.name.slice(7) }, { target: 'team', value: 'agents' }]);
+      assert.deepEqual(members(w, c.channel).map((m) => m.subject), [c.tenant === ORG ? ADA : BO]);
+    }
+  });
+
+  it('still reports the conflict an older inbox retries during rollout', async () => {
+    const w = world();
+    await waiting(w);
+    occupy(w, 1);
+    const conflict = await platform.reserve(w.portal, {
+      id: 1, by: ADMIN, auto: true, name: 'agents-mill', customer: 'agents-mill',
+    });
+    assert.equal(conflict.status, 409);
+    assert.match(conflict.error, /has a channel for customer/);
+  });
+
+  it('leaves an exhausted host pending after one reservation attempt', async () => {
+    const w = world();
+    const calls = await waiting(w);
+    occupy(w, 99);
+    const res = await quiet(() => autoApproveIntegration(w.inbox, 1));
+    assert.equal(res.status, 409);
+    assert.deepEqual(calls, ['agents-mill']);
+    assert.deepEqual(w.db.rows('SELECT status, channel FROM integration_requests'), [{ status: 'pending', channel: null }]);
+    assert.equal(channels(w).length, 99);
+    assert.equal(w.db.rows('SELECT COUNT(*) AS n FROM integration_members')[0].n, 0);
   });
 
   it('numbers a new organization\'s channel and customer past five names the host has', async () => {

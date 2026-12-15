@@ -2239,6 +2239,14 @@ auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApp
 that announces, `HostAutoApproveBrokenRead`, and a send that goes on without finding the person
 again, `HostAutoApproveBrokenRefind`, fail it).
 
+**Competing channel names.** The inbox rules out occupied fresh customer slugs in one read,
+then sends the eligible channel names to the portal in order. A single `INSERT … SELECT` chooses
+and reserves the first key still free on this host, subject to the same host and hourly checks.
+Filing uses the customer paired with the returned name, not the first one proposed. No name left:
+the request stays pending. A retry resumes its own reservation. Model:
+[PortalNames](models/PortalNames.tla) (two new tenants on one host; filing under the first
+proposal instead of the winner breaks `Paired`).
+
 **An integration host's own settings.** (portal migration 0013, src/portal/integration-admin.js
 `setHost`, the inbox's Portal page). `default_audience`: shared ⇄ individual, the audience a new
 organization's channel is reserved with when the approval says none (`reserveAccess`), which the

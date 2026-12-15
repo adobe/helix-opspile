@@ -16,6 +16,9 @@
  * the other made without asking it.
  */
 
+/** Auto-approval tries a base name, then -2 to -99. Both Workers allow two suffix digits. */
+export const AUTO_NAMES = 99;
+
 const hex = async (value) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
