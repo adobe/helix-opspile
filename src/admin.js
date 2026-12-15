@@ -82,6 +82,7 @@ import {
   followable, setTeamFollow, teamFollows, teamFollowsBy,
 } from './follows.js';
 import { portalAuthor, portalBound, portalCall } from './portalsource.js';
+import { AUTO_NAMES } from './portal/ids.js';
 import {
   APP_ROUTES, moveApps, portalLog, portalMembers, portalOverview, portalScope, setPortalChannel,
   setPortalHost, setPortalMember,
@@ -1228,11 +1229,11 @@ const portalRefused = (res, extra = {}) => json(
  * auto-approves the organization's next members from then on (`portal/integration/auto`). With
  * `audience: 'individual'`, a new organization's channel is an individual one from the start
  * (`portal/integration/audience`): each member sees only their own threads.
- * With `auto` (a host that approves every organization, `autoApproveIntegration`), the portal
- * reserves and enrolls only while the host is still on, and the channel auto-approves the
- * organization's next members from its reservation.
+ * Only the host's own approval passes `customers`: candidate channel name → inbox customer.
+ * The portal reserves the first free name and enrolls only while the host is still on.
  */
-async function approveIntegration(env, me, body, { auto = false } = {}) {
+async function approveIntegration(env, me, body, customers = null) {
+  const auto = customers !== null;
   const { request: r, error } = await pendingIntegration(env, body.id);
   if (error) {
     return error;
@@ -1250,7 +1251,7 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
     if (!await env.DB.prepare('SELECT 1 FROM teams WHERE slug = ?').bind(slug).first()) {
       return bad('give the team the channel is for');
     }
-    const customer = toSlug(clean(body.org) || r.suggest.org);
+    let customer = toSlug(clean(body.org) || r.suggest.org);
     if (!SLUG.test(customer)) {
       return bad('a customer is lowercase letters, digits and -, like acme');
     }
@@ -1265,12 +1266,19 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
       name,
       by,
       audience: ['individual', 'shared'].includes(body.audience) ? body.audience : undefined,
-      ...(auto ? { auto: true } : {}),
+      ...(auto ? { auto: true, names: [...customers.keys()] } : {}),
     });
     if (reserved.error || !reserved.channel) {
       return portalRefused(reserved);
     }
     channel = { ...reserved.channel, existing: Boolean(reserved.existing) };
+    if (auto && !channel.existing) {
+      // A concurrent approval can have reserved a different name. Never guess its customer.
+      customer = customers.get(channel.name);
+      if (!customer) {
+        return json({ error: 'the reservation changed: check its route again' }, 409);
+      }
+    }
     if (reserved.channel.audience) {
       // Either way: a reservation resumed as shared was individual in the inbox until now.
       await recordAudience(env, {
@@ -1343,18 +1351,15 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
   });
 }
 
-/** Whether customer slug `slug` is someone's already: an org, a merged one, or a rule's. */
-async function orgTaken(env, slug) {
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM orgs WHERE slug = ?1
-    UNION ALL SELECT 1 FROM org_merges WHERE slug = ?1
-    UNION ALL SELECT 1 FROM rules WHERE target = 'org' AND value = ?1 LIMIT 1`).bind(slug).first());
+/** Which candidate slugs already belong to an org, a merged one or a rule, in one read. */
+async function takenOrgs(env, slugs) {
+  const { results } = await env.DB.prepare(`WITH candidates AS (SELECT value FROM json_each(?))
+    SELECT slug FROM orgs WHERE slug IN candidates
+    UNION SELECT slug FROM org_merges WHERE slug IN candidates
+    UNION SELECT value FROM rules WHERE target = 'org' AND value IN candidates`)
+    .bind(JSON.stringify(slugs)).all();
+  return new Set(results.map((row) => row.slug));
 }
-
-/**
- * Names a new organization's channel is tried by when the first is another's on the host: its
- * name, then `-2` to `-99`. Two digits fit `nth`'s cut of the name to 77 and the customer to 60.
- */
-const AUTO_NAMES = 99;
 
 /**
  * Approves access request `id` by itself, as the admin team would, when its host auto-approves
@@ -1395,43 +1400,38 @@ export async function autoApproveIntegration(env, id) {
   const me = {
     id: r.hostAuto.by, email: r.hostAuto.by, name: 'auto-approved', teams: [{ slug: ADMIN_TEAM, role: 'member' }],
   };
-  const base = (m && m.name) || r.suggest.name;
+  // The channel and a fresh customer take the same suffix. A known customer never changes.
+  // A resumed reservation can only use its own name, not the next available pair.
   const nth = (s, i, n) => (i === 1 ? s : `${s.slice(0, n)}-${i}`);
-  // A reservation resumed without its customer filed: the customer that goes with its name, if
-  // still nobody's; else the admin team decides.
-  const names = Array.from({ length: AUTO_NAMES }, (_, k) => k + 1);
-  const resumed = m && !known ? names.find((i) => nth(r.suggest.name, i, 77) === m.name) : null;
-  if (m && !known && !resumed) {
-    return null;
-  }
-  let res = null;
-  for (const i of resumed ? [resumed] : names) {
-    const customer = known || nth(r.suggest.fresh, i, 60);
-    // eslint-disable-next-line no-await-in-loop
-    if (!known && await orgTaken(env, customer)) {
-      // eslint-disable-next-line no-continue
-      continue;
+  const customers = new Map();
+  if (m && known) {
+    customers.set(m.name, known);
+  } else {
+    for (let i = 1; i <= AUTO_NAMES; i += 1) {
+      const name = nth(r.suggest.name, i, 77);
+      if (!m || name === m.name) {
+        customers.set(name, known || nth(r.suggest.fresh, i, 60));
+      }
     }
-    // eslint-disable-next-line no-await-in-loop
-    res = await approveIntegration(env, me, {
-      id: r.id,
-      team: toTeam,
-      org: customer,
-      name: resumed ? base : nth(base, i, 77),
-      person: r.suggest.person,
-    }, { auto: true });
-    // eslint-disable-next-line no-await-in-loop
-    const why = res.status === 409 ? (await res.clone().json().catch(() => ({}))).error : null;
-    if (!why || !/has a channel for customer/.test(why)) {
-      break;
+    if (!known) {
+      const taken = await takenOrgs(env, [...customers.values()]);
+      for (const [name, customer] of customers) {
+        if (taken.has(customer)) {
+          customers.delete(name);
+        }
+      }
     }
   }
-  if (!res) {
+  if (!customers.size) {
     console.log(JSON.stringify({
       route: 'admin', integration: 'not auto-approved', id: r.id, why: 'customer taken',
     }));
+    return null;
   }
-  return res;
+  const [name, customer] = customers.entries().next().value;
+  return approveIntegration(env, me, {
+    id: r.id, team: toTeam, org: customer, name, person: r.suggest.person,
+  }, customers);
 }
 
 /**
@@ -1572,7 +1572,7 @@ async function setIntegrationAudienceName(env, me, body) {
 /**
  * POST /api/admin/portal/integration/decline `{ id, reason? }`: the admin team declines access
  * request `id`, with a reason the person is told (the error body's `reason`). After 30 days their
- * next call asks again.
+ * next send asks again.
  */
 async function declineIntegration(env, me, body) {
   const { request: r, error } = await pendingIntegration(env, body.id);

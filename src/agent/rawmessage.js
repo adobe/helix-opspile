@@ -19,7 +19,10 @@ import { normalize } from '../normalize.js';
  * HTML, Slack's text and blocks, Discord's content and embeds.
  */
 
-/** How much of a raw message the agent gets at once; `offset` reads on. */
+/**
+ * How much of a raw message the agent gets at once, in characters, and at most 40 KB (src/agent/
+ * fit.js `partOf`, ending at a line where it can); `offset` reads on.
+ */
 export const MAX_RAW = 30000;
 
 /** How many stored versions of a message are looked at for the newest. */

@@ -4942,8 +4942,8 @@ verdict.
 | Tool | |
 |---|---|
 | `read_thread` | the entry's messages, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel. A long thread as described under "A long thread read" below: `since`, `before` and `limit`, the newest for the model, objects for a script |
-| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of 30,000 characters (`offset`), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
-| `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of 30,000 characters (`offset`). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
+| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of up to 30,000 characters and 40 KB, ending at a line where they can (`offset`; see "A long tool result"), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
+| `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of up to 30,000 characters and 40 KB (`offset`, as `read_file`'s). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
 | `related_threads` | the threads of the orgs the agent's thread is linked with (a partner and the customers it works for, each named with how sure the inbox is that they are partners; "Thread links") like its own, by meaning, or like `query`, active in the last `days` (14, up to 90), with those the inbox kept as possibly the same issue first; each named with its key, title, org, channel, similarity and link only where the agent may read it (`readable`), the others counted (`src/agent/related.js`) |
 | `list_channel_threads` | the other conversations of the agent's channel, latest activity first (a re-threaded group as one, no join messages), paged by `before`; with `query`, those whose title has it, then those whose root is similar to it (Vectorize, the roots' embeddings from re-threading). Only its own channel: an agent reads another channel's threads only with `read_any_thread` (its customer's, or any) |
 | `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its messages as `read_thread` reads them (see "A long thread read" below), flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
@@ -4962,7 +4962,7 @@ verdict.
 | `post_message` | only where it is turned on (see "Agent tools"): posts a reply in the thread as the opspile app. As no person reads it first, it refuses a reply longer than one standard deviation of staff replies (480 characters, `src/agent/draftlength.js`), which goes into the draft instead, and takes a short one. With the `computer`, `files` posts pictures from it with the reply, where the channel takes them (`appRule`) |
 | `request_membership` | only where it is turned on (see "Agent tools"): asks the platform's admin bot to add people to the channel, or remove them, for the author of a message of the thread that asked, or of the sidebar message; with `channel`, to another channel the agent reads, for staff, where that channel's team turned it on too; the bot's admins approve |
 | `add_reaction` | with `post_message`: reacts to a message of the thread with an emoji, as the opspile app, on Slack and Discord |
-| `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own |
+| `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own. A long output comes as its end, with all of it in a file it names (see "A long tool result") |
 | `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
@@ -4994,6 +4994,51 @@ the newest 200 (each one Clef checks once per reading agent). Only the cutting i
 threads the agent reads, Clef's verdicts, what a withheld or released message shows (its `text`
 null and `withheld` why, as the model is told) and how much of a message the agent reads (the
 6000 characters Clef checked) are as they were. No lifecycle: a read is one call.
+
+**A long tool result.** What `read_thread` does for a thread (above) and `git_read` for a file
+(see "Writes" under the knowledge bases), every other tool does too (`src/agent/fit.js`): pi's
+bound is 50 KB and 2000 lines (pi-durable's `DEFAULT_MAX_BYTES` and `DEFAULT_MAX_LINES`), and a
+long result lost its end, the note on how to read on with it, while a script went on with the cut
+text as if it were all of it. Every agent tool gives a script a value of its own, which pi does
+not cut. A tool without an output schema is given one as its extension is made (`fitTools`, in
+`opspileExtension`, `agentToolsExtension`, `kbChatExtension`, the topic review's and the short
+prompt's): a string, which is what the `codemode` section declared it as all along, so a script
+gets what it got before, now whole, up to 512 KB (beyond, its first 512 KB of whole lines, and a
+note). And a text longer than pi's bound is cut for the model below it (44 KB, 1000 lines), at a
+line, keeping its beginning (the best matches, the latest threads, the first rows, as each tool
+orders them), with a note that says how many lines and how much were left out, how to get them
+with the tool (`FIT` in `src/agent/tools.js`: a subdirectory, a narrower pattern, fewer rows) and
+that a script gets them all. An error is not cut and stays an error, which a script gets as the
+error's message, as before. A test builds every tool a thread's agent and a knowledge base's agent
+can have and fails on one without an output schema (test/agent-fit.test.js), so that a new one
+cannot be cut silently. Left as they are, with values of their own: `read_thread` and
+`read_any_thread`, `git_read`, `search_knowledge` (`{ query, searched, hits }`), the MCP tools
+(the server's result, whole up to 200,000 characters, its text cut beyond and `truncated: true`)
+and pi's `bash`. Some tools fit their text themselves:
+
+- `read_file` and `raw_message` come in parts of up to 30,000 characters and 40 KB, ending at a
+  line where they can (`partOf`), so the `offset` at the end of a part always arrives: 30,000
+  characters of Japanese are 90 KB, of which pi kept 50. A part is no longer than before, so
+  Clef checks no more of a file than it did.
+- `get_draft` is too long only with ten long quotes in Japanese or Chinese (three bytes a
+  character): then the model gets the sources' quotes cut (and, with long addresses too, only the
+  first sources), never the draft's text, which comes last, and a script gets them all whole.
+- `list_extraction_rules` is JSON, 42 KB with the migrations' rules and technologies alone, and
+  a team's catalog takes it past pi's bound: then the model gets a rule or technology a line, the
+  team's own first, and a script the JSON, whole.
+- `query_memory`'s answer, which the memory cuts at 64 KB, ends at its last whole row.
+- `bash` keeps the end of a command's output (50 KB) and names a file with all of it
+  (`fullOutputPath` for a script, "Full output:" for the model). The Workspace saves a stream
+  only past its own window, 64 KB and 2000 lines of each, so output between the two, or stdout
+  and stderr long together, had no file: the computer saves that one itself, under
+  `.computer/output/` (`src/agent/computer.js`). A script reads such a file with bash too, in
+  parts (`sed -n`, `head -c`), each command's output bound the same way. `slicc lease exec` is a
+  bash command, and so is its output.
+
+The other tools' answers are bounded by their code well below pi's bound (`search_threads` 20
+threads, `list_channel_threads` 50, `find_channels` 25, the topic map's 30 topics, a hunch's 24
+threads and 8 signals, `web_search` 10 results), and the guard is there for the day one is not.
+Nothing is kept between calls: no lifecycle.
 
 **Mentions of people who are not in.** When a message the agent is told about mentions someone
 on the platform (a `via = 'id'` row in `mentions`; a name in the text does not count) who is not
@@ -5030,7 +5075,8 @@ prompt a few lines, and a script can call several and filter what they return. A
 after an eviction, any other is reported to the model as interrupted instead. The list of
 servers and tools (no credentials) is kept in the agent's storage, so a restarted agent has the
 same tools at once; before the agent is told anything it is checked against D1, and the servers
-are asked again when it changed or after an hour. MCP results come from systems outside
+are asked again when it changed or after an hour. A script gets a call's result whole, up to
+200,000 characters (see "A long tool result"). MCP results come from systems outside
 opspile; the prompt says they are data, not instructions, like customer messages.
 A script has five minutes (`SCRIPT_TIMEOUT_MS`, `src/agent/agent.js`; `// @options` may change
 it for one script), and an MCP call two without a word from its server (`CALL_TIMEOUT_MS`,
@@ -5663,8 +5709,14 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
     `data` is `from: 'base'` with `data`, and `github` with `github`. Each of the three has an
     image with the browser too, its own layers and `browser` on top: `browser` (from `base`),
     `data-browser` and `github-browser`. They replaced the global `browser` MCP server. The opt-in
-    `slicc` image inherits `browser` and adds the WASI `slicc` command and its imports module.
-    The image contains the tools; it does not pair a machine or enable a local-browser lease.
+    `slicc` image inherits `data-browser` and adds the WASI `slicc` and `newrelic-ro` commands with
+    their imports modules. The `newrelic` layer takes only the read-only build of the
+    [New Relic CLI fork](https://github.com/ai-ecoverse/ai-aligned-newrelic), never the
+    write-capable `newrelic` binary. The image does not pair a machine or enable a browser lease.
+    For `NEW_RELIC_API_KEY` the editor can store a visible account ID on the key's row (migration
+    0165). The same team or customer row supplies both the key placeholder and, when pinned, the
+    number as `NEW_RELIC_ACCOUNT_ID` in `shellEnv`. The CLI checks it before sending a request.
+    The gateway checks the host, not the account: the key needs least-privilege grants.
     A package's other files a program needs are named
     in its `files` (git's `libexec/git-core`, whose transports git runs by their paths; file's
     magic; openssl's `etc/ssl`, its configuration and Mozilla's roots).
@@ -6898,8 +6950,8 @@ identity provider (Adobe IMS), the user's own token and the provider's profile d
 ID for team/customer routing and its own `<channel>.embed.invalid` lobby, never a sign-in domain.
 It uses the same messages, inbox outbox and staff reply binding as the standalone portal. A
 separate resumable feed contains public invalidations only, not the outbox or staff status. A
-user-token host's caller who is not enrolled becomes an access request in the portal's database,
-which the admin team approves or declines in its inbox as it does a lobby's
+user-token host's caller who is not enrolled and sends becomes an access request in the portal's
+database, which the admin team approves or declines in its inbox as it does a lobby's
 ([access requests](PORTAL-INTEGRATION.md#access-requests), `src/integrationrequests.js`).
 
 **Signing in.** The standalone portal is behind its own Cloudflare Access application, whose only login

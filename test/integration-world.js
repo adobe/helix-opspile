@@ -224,6 +224,10 @@ export function world() {
     return { status: res.status, body: await res.json() };
   }
   const list = (opts) => call('GET', '/threads', opts);
+  /** A new thread: how a person who is not a member asks for access. */
+  const send = (opts) => call('POST', '/threads', {
+    body: { title: 'Exports', body: 'Exports fail.' }, ...opts,
+  });
 
   async function staff(me, method, path, body) {
     const url = new URL(`https://opspile.example${path}`);
@@ -251,7 +255,7 @@ export function world() {
   }
 
   return {
-    inbox, portal, db, call, list, token, staff, admin, announced, upstream, handMade, time,
+    inbox, portal, db, call, list, send, token, staff, admin, announced, upstream, handMade, time,
   };
 }
 

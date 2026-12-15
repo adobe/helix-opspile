@@ -385,6 +385,16 @@ export const PREVIEW_MODEL = 'us.anthropic.claude-opus-5-5';
 /** The thread agent, which saves shared drafts as this person (src/agent/tools.js). */
 export const AGENT = { id: 900, name: 'opspile agent' };
 
+// Computer > Edit NEW_RELIC_API_KEY shows the account pin, never the key.
+export const NEW_RELIC_SECRET = {
+  repo: 'kb-team-platform',
+  name: 'NEW_RELIC_API_KEY',
+  value: 'made-up-preview-key',
+  hosts: 'api.newrelic.com',
+  newRelicAccountId: 42,
+  description: 'Read application metrics',
+};
+
 /**
  * The customers Dana starred in her customer column (customer_marks.starred_at, src/standing.js
  * `withStarred`): regulars whatever her messages say. Tyrell she has not posted to in weeks.

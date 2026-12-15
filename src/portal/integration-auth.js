@@ -12,7 +12,7 @@
 
 import { accessClaims, signedClaims } from '../access.js';
 import { hostIdentity, tokenUser, UpstreamError } from './integration-identity.js';
-import { captureAccess, pruneAccess } from './integration-requests.js';
+import { accessState, captureAccess, pruneAccess } from './integration-requests.js';
 import { autoEnroll, verifiedEmail } from './integration-auto.js';
 
 export const BASE = '/integrations/portal/v1';
@@ -135,6 +135,58 @@ async function recordOrgName(db, channel, c) {
   }
 }
 
+/**
+ * How long a send waits for the auto-approval of its new organization: well within how long a
+ * host's backend waits for its call.
+ */
+export const SEND_WAIT_MS = 5000;
+
+/**
+ * Verified caller `c` of a provider host is not admitted. Only sending (`threads:create`) asks for
+ * access: it records the request for the admin team, and on a host that approves every
+ * organization by itself waits up to `SEND_WAIT_MS` for that approval, then goes on as the new
+ * member's when it let them in (`find`, `admitted`). Reading, its poll and replying ask for nothing
+ * and create nothing: they only see how a request made by sending stands. Otherwise `403`, the
+ * body saying how it stands.
+ */
+async function ask(env, host, c, scope, {
+  find, admitted, announce, readPost, now,
+}) {
+  if (scope !== 'threads:create') {
+    fail(403, 'not_enrolled', await accessState(env, host, c, { now }));
+  }
+  const { topic } = await readPost();
+  if (topic !== undefined && !JSON.parse(host.topics).includes(topic)) {
+    fail(400, 'invalid_input');
+  }
+  let told = null;
+  const detail = await captureAccess(env, host, c, {
+    now,
+    organization: c.organization,
+    notify: (requestId) => {
+      told = announce({ id: requestId });
+    },
+  }).catch(() => {
+    console.warn('portal integration: access request not recorded');
+    return null;
+  });
+  if (told && host.auto_approve) {
+    // The run goes on without the send (`waitUntil`); a later send finds what it did.
+    let timer;
+    await Promise.race([told, new Promise((resolve) => {
+      timer = setTimeout(resolve, SEND_WAIT_MS);
+    })]);
+    clearTimeout(timer);
+    // Only what the portal holds now admits them, never the run's word: it may have stopped half
+    // way, or the host been turned off (docs/models/HostAutoApprove.tla, `FixRefind`).
+    const member = await find();
+    if (admitted(member)) {
+      return member;
+    }
+  }
+  return fail(403, 'not_enrolled', detail);
+}
+
 /** Only Access's signed service identity selects the host and therefore how it names users. */
 export async function authorize(request, env, scope, options = {}) {
   const aud = env.PORTAL_INTEGRATION_AUD;
@@ -196,6 +248,7 @@ export async function authorize(request, env, scope, options = {}) {
       .then(() => env.OPSPILE?.accessRequested?.(what))
       .catch(() => console.warn('portal integration: access request not announced'));
     options.waitUntil?.(told);
+    return told;
   };
   let member = await find();
   if (!member && identity) {
@@ -210,17 +263,11 @@ export async function authorize(request, env, scope, options = {}) {
     member = enrolled ? await find() : null;
   }
   if (!admitted(member)) {
-    // A verified caller of a provider host asks for access by calling: recorded for the admin
-    // team, and the body says how it stands. An assertion host enrolls its users by hand.
-    const detail = identity ? await captureAccess(env, host, c, {
-      now: options.now ?? Date.now(),
-      organization: c.organization,
-      notify: (requestId) => announce({ id: requestId }),
-    }).catch(() => {
-      console.warn('portal integration: access request not recorded');
-      return null;
-    }) : null;
-    fail(403, 'not_enrolled', detail);
+    // A verified caller of a provider host asks for access by sending (`ask`). An assertion host
+    // enrolls its users by hand.
+    member = identity ? await ask(env, host, c, scope, {
+      find, admitted, announce, readPost: options.readPost, now: options.now ?? Date.now(),
+    }) : fail(403, 'not_enrolled');
   }
   // One atomic admission: count only authenticated operations in the last minute. The nonce
   // lives at least the full assertion lifetime, including for a host that issues shorter JWTs.

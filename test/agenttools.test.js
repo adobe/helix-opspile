@@ -703,6 +703,11 @@ describe('the agent\'s switchable tools', () => {
     assert.match(browser, /, playwright-cli\. curl reaches the internet;/);
     assert.match(browser, / playwright-cli drives a browser, Chromium on Cloudflare Browser Run, signed in nowhere\. Each command is a process of its own, and the browser keeps its tabs/);
     assert.doesNotMatch(base, /playwright-cli/);
+    const slicc = await guide(shellOf(images.find((i) => i.name === 'slicc')));
+    assert.match(slicc, /sqlite3, strings, playwright-cli, slicc, newrelic-ro\./);
+    assert.match(slicc, /newrelic-ro nrql query .*\$NEW_RELIC_API_KEY for api\.newrelic\.com/);
+    assert.match(slicc, /NEW_RELIC_ACCOUNT_ID pins the account when configured; never unset or override it/);
+    assert.doesNotMatch(browser, /newrelic-ro|NEW_RELIC_API_KEY|NEW_RELIC_ACCOUNT_ID/);
     const data = await guide(shellOf(images[1]));
     assert.match(data, /curl, dig, host, nslookup, openssl, git, qjs, dot \(Graphviz\), sqlite3, strings\. curl reaches the internet;/);
     for (const text of [base, data]) {

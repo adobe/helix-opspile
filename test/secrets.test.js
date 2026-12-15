@@ -20,6 +20,7 @@ import { Bash, InMemoryFs } from 'just-bash';
 import { COMPUTER_CWD, computerEnv } from '../src/agent/computer.js';
 import {
   agentScope, forward, hostAllowed, nameProblem, parseHosts, placeholder, scrubber, secretsFor,
+  shellEnv,
 } from '../src/agent/secrets.js';
 import { agentToolsExtension } from '../src/agent/tools.js';
 import { kbAdmin } from '../src/kbadmin.js';
@@ -172,6 +173,61 @@ describe('agent secrets', () => {
     res = await call(e, manager, 'DELETE', '/api/kb/tools/secrets', { id: secret.id });
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.secrets, []);
+  });
+
+  it('takes the New Relic account pin and key from the same owner', async () => {
+    const e = env();
+    const path = '/api/kb/tools/secrets';
+    const key = { name: 'NEW_RELIC_API_KEY', hosts: 'api.newrelic.com', value: KEY };
+    const team = { ...key, repo: 'kb-team-helix' };
+    const vars = async (who) => shellEnv(await secretsFor(e, who));
+    const both = { team: 'helix', org: 'acme' };
+    const org = await call(e, admin, 'POST', path, {
+      ...key, repo: 'kb-org-acme', value: ORG_KEY, newRelicAccountId: 43,
+    });
+    assert.equal(org.status, 200);
+    const added = await call(e, manager, 'POST', path, { ...team, newRelicAccountId: '42' });
+    const { id } = added.body.secret;
+    assert.equal(added.body.secret.newRelicAccountId, 42);
+    assert.ok(!JSON.stringify(added.body).includes(KEY));
+    assert.deepEqual(await vars(both), {
+      NEW_RELIC_API_KEY: placeholder(key.name), NEW_RELIC_ACCOUNT_ID: '42',
+    });
+    assert.equal((await vars({ team: 'edge', org: 'acme' })).NEW_RELIC_ACCOUNT_ID, '43');
+    assert.deepEqual(await vars({ team: 'edge', org: 'globex' }), {});
+    const list = await call(e, member, 'GET', '/api/kb/tools?repo=kb-team-helix');
+    assert.equal(computerOf(list).secrets[0].newRelicAccountId, 42);
+    assert.equal((await call(e, outsider, 'PUT', path, { id, newRelicAccountId: 44 })).status, 404);
+    const edit = (fields) => call(e, manager, 'PUT', path, { id, ...fields });
+    assert.equal((await edit({ value: 'rotated-key' })).body.secret.newRelicAccountId, 42);
+    const net = network();
+    const request = new Request('https://api.newrelic.com/graphql', {
+      method: 'POST', headers: { 'API-Key': (await vars(both)).NEW_RELIC_API_KEY },
+    });
+    await quietly(() => forward(e, { agent: SLACK }, request, { fetch: net.fetch }));
+    assert.equal(net.sent[0].request.headers.get('API-Key'), 'rotated-key');
+    assert.equal((await edit({ newRelicAccountId: null })).status, 200);
+    // An unpinned team key still wins over the pinned customer key.
+    assert.deepEqual(await vars(both), { NEW_RELIC_API_KEY: placeholder(key.name) });
+    assert.equal((await edit({ newRelicAccountId: 42 })).status, 200);
+    assert.equal((await edit({ name: 'OTHER' })).body.secret.newRelicAccountId, undefined);
+    assert.equal((await vars(both)).NEW_RELIC_ACCOUNT_ID, '43');
+    assert.equal((await vars({ team: 'helix' })).NEW_RELIC_ACCOUNT_ID, undefined);
+  });
+
+  it('rejects invalid New Relic pins, prefixed keys and an ID stored as a secret', async () => {
+    const e = env();
+    const post = (fields) => call(e, manager, 'POST', '/api/kb/tools/secrets', {
+      repo: 'kb-team-helix', name: 'NEW_RELIC_API_KEY', hosts: 'api.newrelic.com', value: KEY, ...fields,
+    });
+    for (const newRelicAccountId of ['-1', 0, 1.5, '1e2', '42:token', 2147483648, ['42'], true]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await post({ newRelicAccountId })).status, 400);
+    }
+    assert.equal((await post({ name: 'OTHER', newRelicAccountId: 42 })).status, 400);
+    assert.equal((await post({ name: 'NEW_RELIC_ACCOUNT_ID' })).status, 400);
+    assert.equal((await post({ value: `42:${KEY}` })).status, 400);
+    assert.deepEqual(await secretsFor(e, { team: 'helix' }), []);
   });
 
   it('of the team win over the customer\'s, for its agents', async () => {
@@ -355,6 +411,9 @@ function fakeWorkspace() {
 describe('the agent\'s computer', () => {
   it('has the secrets as placeholders, and is told about them', async () => {
     const e = await withSecrets();
+    await call(e, manager, 'POST', '/api/kb/tools/secrets', {
+      repo: 'kb-team-helix', name: 'NEW_RELIC_API_KEY', hosts: 'api.newrelic.com', value: KEY, newRelicAccountId: 42,
+    });
     const faux = fauxProvider({ provider: 'faux', models: [{ id: 'faux-model' }] });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -395,9 +454,13 @@ describe('the agent\'s computer', () => {
     assert.match(system, /Secrets: the team keeps API keys for you/);
     assert.match(system, /- \$ACME_API_KEY, sent to api\.acme\.example: The ticket API/);
     assert.ok(!system.includes(KEY));
+    assert.match(system, /NEW_RELIC_ACCOUNT_ID=42/);
     assert.equal(echoed.trim(), `${placeholder('ACME_API_KEY')} ${placeholder('ACME_USER')}`);
     assert.deepEqual(ws.runs[0].options.env, {
-      ACME_API_KEY: placeholder('ACME_API_KEY'), ACME_USER: placeholder('ACME_USER'),
+      ACME_API_KEY: placeholder('ACME_API_KEY'),
+      ACME_USER: placeholder('ACME_USER'),
+      NEW_RELIC_API_KEY: placeholder('NEW_RELIC_API_KEY'),
+      NEW_RELIC_ACCOUNT_ID: '42',
     });
   });
 });

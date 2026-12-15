@@ -14,10 +14,12 @@
  * Access requests of the integration's user-token hosts (portal migration 0006,
  * docs/PORTAL-INTEGRATION.md "Access requests"): what the customer portal's lobby requests are
  * for the standalone portal. A caller the host's identity provider verified, of a host that allows
- * the operation, who is not enrolled, is recorded (`captureAccess`): one row per (host, tenant,
- * subject), refreshed at most every 15 minutes, bounded per host and tenant. The inbox's admin
- * team lists them through `PortalPlatform` (`listAccess`), and approves one (`reserveAccess`, then
- * `enrollAccess`, with the inbox's routing rules in between) or declines it (`declineAccess`).
+ * sending, who is not enrolled, is recorded when they send (`captureAccess`): one row per (host,
+ * tenant, subject), refreshed at most every 15 minutes (every minute on a host that approves every
+ * organization by itself), bounded per host and tenant. Their reads only see its state
+ * (`accessState`). The inbox's admin team lists them through `PortalPlatform` (`listAccess`), and
+ * approves one (`reserveAccess`, then `enrollAccess`, with the inbox's routing rules in between)
+ * or declines it (`declineAccess`).
  *
  * Only a provider's verified caller gets here: a host signing its own assertions names its users
  * itself and keeps enrolling them by hand. Nothing here keeps a token. An approval creates a new
@@ -25,14 +27,16 @@
  * or bot, and never moves a subject that has (or had) a member row.
  */
 
-import { domainOf } from './ids.js';
+import { AUTO_NAMES, domainOf } from './ids.js';
 import {
   HOST_AUTO_HOURLY, memberOnHost, resolveChannel, verifiedEmail,
 } from './integration-auto.js';
 
 /** Unix seconds a pending request is refreshed after at the earliest. */
 const REFRESH = 15 * 60;
-/** After this long, a declined request is pending again on the person's next call. */
+/** The same on a host that approves every organization, whose inbox is told again each time. */
+const RETELL = 60;
+/** After this long, a declined request is pending again on the person's next send. */
 export const DECLINE_TTL = 30 * 24 * 60 * 60;
 /** Bounds: pending per host, pending per tenant of a host, new per host per hour. */
 const HOST_PENDING = 1000;
@@ -63,13 +67,38 @@ async function mappingOf(db, host, { tenant, email }, subject) {
 /** A mapping an approval made and never enabled: approving again finishes it. */
 const resumable = (m) => Boolean(m && !m.enabled && m.enabled_at === null && m.approved_by);
 
+/** A declined request's part of the error body, while the decline holds. */
+const declined = (row, sec) => (row && row.status === 'declined' && row.decided_at > sec - DECLINE_TTL
+  ? { request: 'declined', ...(row.reason ? { reason: row.reason } : {}) } : null);
+
+/**
+ * The state of the access request verified caller `c` of `host` made by sending, for the error
+ * body of their other calls (`{ request, reason? }`, or null without one). It writes nothing:
+ * reading asks for nothing.
+ */
+export async function accessState(env, host, c, { now = Date.now() } = {}) {
+  const [row, member] = await Promise.all([
+    env.DB.prepare(`SELECT status, decided_at, reason FROM integration_requests
+      WHERE host = ? AND tenant = ? AND subject = ?`).bind(host.id, c.tenant || '', c.sub).first(),
+    memberOnHost(env.DB, host.id, c.sub),
+  ]);
+  if (member) {
+    // Revoked, or enrolled under another verified email: no request, as a send says.
+    return null;
+  }
+  if (row && row.status === 'pending') {
+    return { request: 'pending' };
+  }
+  return declined(row, Math.floor(now / 1000));
+}
+
 /**
  * Records (or refreshes) the access request of verified caller `c` (`{ tenant, sub, email,
- * email_verified, name }`) of `host`, who has no enabled membership: `{ request, reason? }` for
- * the error body (`pending`, `declined`), or null when nothing was recorded (a member row exists,
- * revoked or with another email; the bounds are reached). `organization(tenant)` is the
- * provider's name of the tenant, asked only when the row is written. `notify(id)` tells the inbox
- * of a request that is new or pending again.
+ * email_verified, name }`) of `host`, who has no enabled membership and sends: `{ request,
+ * reason? }` for the error body (`pending`, `declined`), or null when nothing was recorded (a
+ * member row exists, revoked or with another email; the bounds are reached).
+ * `organization(tenant)` is the provider's name of the tenant, asked only when the row is
+ * written. `notify(id)` tells the inbox of a request that is new or pending again.
  */
 export async function captureAccess(env, host, c, {
   now = Date.now(), organization = async () => null, notify = () => {},
@@ -94,15 +123,15 @@ export async function captureAccess(env, host, c, {
     // Its member row was removed by hand: the operator decides.
     return null;
   }
-  if (row && row.status === 'declined' && row.decided_at > sec - DECLINE_TTL) {
-    return { request: 'declined', ...(row.reason ? { reason: row.reason } : {}) };
-  }
-  if (row && row.status === 'pending' && row.seen_at > sec - REFRESH) {
-    return { request: 'pending' };
+  if (declined(row, sec)) {
+    return declined(row, sec);
   }
   // A host that auto-approves every organization is asked again when its approval did not happen
-  // (src/admin.js `autoApproveIntegration`): at most every 15 minutes, on the person's calls.
+  // (src/admin.js `autoApproveIntegration`): at most every minute, on the person's sends.
   const retell = Boolean(host.auto_approve);
+  if (row && row.status === 'pending' && row.seen_at > sec - (retell ? RETELL : REFRESH)) {
+    return { request: 'pending' };
+  }
   const name = clean(c.name, 120) || null;
   const orgName = c.tenant ? clean(await organization(c.tenant).catch(() => null), 200) || null
     : null;
@@ -282,6 +311,7 @@ const audienceOf = (db, r, by, sec, audience = 'individual') => db.prepare(`INSE
  * With `auto` (the inbox approving for a host that auto-approves every organization, portal
  * migration 0012), a new mapping is reserved only while the host is on and under its hourly cap,
  * approved by whoever turned it on, and auto-approving the organization's next members.
+ * With `names` the first available customer key is both the key and the channel's name.
  * `{ ok, channel: { id, name, audience? }, reserved, existing }`.
  */
 export async function reserveAccess(env, args = {}, now = Date.now()) {
@@ -327,16 +357,28 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
   }
   const sec = Math.floor(now / 1000);
   const auto = args.auto === true;
-  // The host's own auto-approval: while it is on, within its hour, as who turned it on.
+  const names = auto && args.names !== undefined ? args.names : [customer];
+  if (!Array.isArray(names) || names.length > AUTO_NAMES || names[0] !== customer
+      || names.some((n) => typeof n !== 'string' || !SLUG.test(n))) {
+    return fail('invalid channel name candidates');
+  }
+  // Choose and reserve in the same statement. A second tenant racing for the same names sees
+  // the first one's key taken. During rollout the old inbox passes no list: leave its display
+  // name and the unique constraint's specific conflict answer intact so it can try the next key.
+  const display = args.names === undefined ? name : null;
   const made = auto ? db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
       approved_by, approved_at, org_name, auto_approve, auto_by, auto_at, auto_reserved)
-    SELECT h.id, ?2, ?3, ?4, h.auto_by, ?5, ?6, 1, h.auto_by, ?5, 1 FROM integration_hosts h
+    SELECT h.id, ?2, n.value, COALESCE(?4, n.value), h.auto_by, ?5, ?6, 1, h.auto_by, ?5, 1
+    FROM integration_hosts h CROSS JOIN json_each(?3) n
     WHERE h.id = ?1 AND h.auto_approve = 1 AND h.auto_by IS NOT NULL
       AND (SELECT COUNT(*) FROM integration_customers WHERE host = ?1 AND auto_reserved = 1
         AND approved_at > ?5 - 3600) < ${HOST_AUTO_HOURLY}
-    RETURNING channel`).bind(r.host, r.tenant, customer, name, sec, r.orgName || null)
+      AND (?4 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM integration_customers
+        WHERE host = ?1 AND customer = n.value))
+    ORDER BY n.key LIMIT 1 RETURNING channel, name`)
+    .bind(r.host, r.tenant, JSON.stringify(names), display, sec, r.orgName || null)
     : db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
-      approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel`)
+      approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel, name`)
       .bind(r.host, r.tenant, customer, name, by.email, sec, r.orgName || null);
   for (let i = 0; i < 3; i += 1) {
     try {
@@ -348,14 +390,14 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
       ]);
       const row = inserted.results[0];
       if (!row) {
-        return fail('the host does not auto-approve organizations now, or has reserved its hour\'s share: the admin team decides', 409);
+        return fail('auto-approval is off, its hourly cap is reached or all names are taken: the admin team decides', 409);
       }
       // eslint-disable-next-line no-await-in-loop
       await db.prepare(`UPDATE integration_requests SET channel = ? WHERE id = ?
         AND status = 'pending'`).bind(row.channel, r.id).run();
       return {
         ok: true,
-        channel: { id: row.channel, name, audience: individual ? 'individual' : 'shared' },
+        channel: { id: row.channel, name: row.name, audience: individual ? 'individual' : 'shared' },
         reserved: true,
         existing: false,
       };

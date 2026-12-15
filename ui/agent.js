@@ -1310,6 +1310,9 @@ function secretForm(s) {
     <span class="hint">${s.id ? 'Leave empty to keep the current value. ' : ''}Stored encrypted and never shown again, not even to agents.</span>
     <label for="sHosts">Sent only to</label><input id="sHosts" class="mono" value="${esc((s.hosts || []).join(', '))}" required>
     <span class="hint">HTTPS hosts, separated by commas. *.example.com matches every subdomain.</span>
+    <label for="sAccount" data-nr hidden>Account ID</label>
+    <input id="sAccount" class="mono short" inputmode="numeric" aria-describedby="sAccountHint" value="${esc(s.newRelicAccountId || '')}" data-nr hidden disabled>
+    <span id="sAccountHint" class="hint" data-nr hidden>Optional and visible to agents. Pins newrelic-ro to this account. Enter the key without an account prefix.</span>
     <label for="sDesc">Description</label><input id="sDesc" value="${esc(s.description || '')}">
     <span class="hint">Shown to the agents, such as "The ticket API, as a bearer token".</span>
     <span class="apply"><button class="primary">${s.id ? 'Save' : 'Add'}</button><button type="button" id="sCancel">Cancel</button></span>
@@ -1322,7 +1325,7 @@ function secretsBlock(t) {
   const list = t.secrets || [];
   const whose = b.kind === 'team' ? `${b.name}'s agents` : `the agents of ${b.name}'s threads`;
   const rows = list.map((s) => `<div class="srow"><span class="what" title="${esc(s.updatedBy ? `Changed by ${s.updatedBy}, ${ago(s.updatedAt)}` : '')}"><b class="mono">$${esc(s.name)}</b>
-      to ${esc(s.hosts.join(', '))}${s.description ? `: ${esc(s.description)}` : ''}</span>
+      to ${esc(s.hosts.join(', '))}${s.newRelicAccountId ? ` (account ${esc(s.newRelicAccountId)})` : ''}${s.description ? `: ${esc(s.description)}` : ''}</span>
     ${mayEdit() ? `<span class="acts"><button type="button" data-sedit="${s.id}">Edit</button><button type="button" class="danger" data-sdel="${s.id}">Delete</button></span>` : ''}</div>`).join('');
   const editing = state.secretEditing === 'new' ? {} : list.find((s) => s.id === state.secretEditing);
   let form = '';
@@ -1355,6 +1358,19 @@ function bindSecrets(computer, stale) {
     };
   }
   if (!$('secretForm')) return;
+  const account = $('sAccount');
+  const showAccount = () => {
+    const visible = $('sName').value.trim() === 'NEW_RELIC_API_KEY';
+    for (const el of $('secretForm').querySelectorAll('[data-nr]')) el.hidden = !visible;
+    account.disabled = !visible;
+  };
+  $('sName').oninput = showAccount;
+  showAccount();
+  account.oninput = () => {
+    const id = account.value.trim();
+    const invalid = id && (!/^[1-9]\d{0,9}$/.test(id) || Number(id) > 2147483647);
+    account.setCustomValidity(invalid ? 'Enter an account ID from 1 to 2147483647.' : '');
+  };
   $('sCancel').onclick = () => { state.secretEditing = null; renderMcp(); };
   $('secretForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -1364,6 +1380,7 @@ function bindSecrets(computer, stale) {
       ...(id ? { id } : { repo }),
       name: $('sName').value.trim(),
       hosts: $('sHosts').value.trim(),
+      ...(account.disabled ? {} : { newRelicAccountId: account.value.trim() || null }),
       description: $('sDesc').value.trim(),
       ...(value ? { value } : {}),
     };

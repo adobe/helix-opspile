@@ -38,7 +38,7 @@ import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
 import {
-  FOLLOW_COUNTS, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
+  FOLLOW_COUNTS, NEW_RELIC_SECRET, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
 } from './dev-ui-fixtures.mjs';
 import { sweepFollowCounts } from '../src/followcounts.js';
 
@@ -495,8 +495,9 @@ const SEED_MCP = [
   },
 ];
 
-// The computer's secrets (src/agent/secrets.js): platform ops' own two, and one of ACME's.
+// The computer's secrets (src/agent/secrets.js): platform ops' own, and one of ACME's.
 const SEED_SECRETS = [
+  NEW_RELIC_SECRET,
   {
     repo: 'kb-team-platform', name: 'TICKETS_API_KEY', value: 'made-up-preview-key', hosts: 'tickets.internal.example', description: 'The ticket tracker\'s REST API, as a bearer token',
   },
