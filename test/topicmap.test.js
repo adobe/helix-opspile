@@ -14,7 +14,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, CRON_RETRY_MS, KEEP, kmeans,
+  afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, CRON_RETRY_MS, keyOrder, KEEP,
+  kmeans,
   latestTopicMap, MIN_RECONCILE_GAP, MIN_THREADS, NAMER_ALL,
   areaTopics, shares, parseNames, productKey, productsOf, sweepTopicMap, techIndex, topicCount,
   topicFacts, TRY_JOB,
@@ -24,7 +25,8 @@ import { factWeights } from '../src/factweights.js';
 import { threadVectorId } from '../src/vectors.js';
 import { d1 } from './d1.js';
 import {
-  ASK_MS, askRebuild, endStaleRebuilds, rebuildState, reconcileThenSplit, runRebuild, runSplit,
+  ASK_MS, askRebuild, consumeTopics, endStaleRebuilds, rebuildState, reconcileThenSplit,
+  runRebuild, runSplit,
 } from '../src/topicrebuild.js';
 import { storedMap } from '../src/topicsplit.js';
 
@@ -152,6 +154,17 @@ async function setup({ perGroup = 10 } = {}) {
     },
   };
 }
+
+describe('topic map: the posters of a thread', () => {
+  it('lists them as an object of them lists its keys: ids rising, then the accounts', () => {
+    const staff = new Map([['12', 1], ['3', 2]]);
+    const others = new Map([['a:slack:E1:U9', 1], ['7', 1], ['3', 1]]);
+    assert.deepEqual(keyOrder(staff, others), Object.keys({
+      ...Object.fromEntries(staff), ...Object.fromEntries(others),
+    }));
+    assert.deepEqual(keyOrder(undefined, undefined), []);
+  });
+});
 
 describe('topic map: clustering', () => {
   it('finds groups by cosine, the same ones from the same seed, and centres the vectors first', () => {
@@ -903,6 +916,44 @@ describe('topic map: a Rebuild that proposes topics', () => {
     assert.equal(state.last.state, 'unsplit');
     assert.equal(state.last.report.split.error, 'not queued: queue down');
     assert.equal(state.asked, null);
+  });
+
+  it('queues its jobs on the topic map\'s own queue, which runs them alone', async () => {
+    const env = await queued();
+    const topics = [];
+    const withQueue = { ...env, TOPICS: { send: async (b) => topics.push(b) } };
+    assert.equal((await call(withQueue, ADA, 'POST')).status, 202);
+    assert.equal(env.sent.length, 0);
+    assert.equal(topics.length, 1);
+    // Its consumer runs the job and acks it; the split's job goes on the same queue.
+    const msg = (body) => {
+      const m = { body, acked: false, retried: null };
+      m.ack = () => {
+        m.acked = true;
+      };
+      m.retry = (o) => {
+        m.retried = o;
+      };
+      return m;
+    };
+    const first = msg(topics[0]);
+    await consumeTopics({ queue: 'helix-opspile-topics', messages: [first] }, withQueue);
+    assert.equal(first.acked, true);
+    assert.equal(topics.length, 2);
+    assert.ok(topics[1].topicsplit);
+    const split = msg(topics[1]);
+    await consumeTopics({ queue: 'helix-opspile-topics', messages: [split] }, withQueue);
+    assert.equal(split.acked, true);
+    assert.equal((await rebuildState(env)).last.state, 'done');
+    // One that throws is delivered again a minute on.
+    const broken = msg({ topicmap: 99 });
+    const down = {
+      prepare: () => {
+        throw new Error('D1 down');
+      },
+    };
+    await consumeTopics({ messages: [broken] }, { ...withQueue, DB: down });
+    assert.deepEqual([broken.acked, broken.retried], [false, { delaySeconds: 60 }]);
   });
 
   it('ends the Rebuilds whose job never finished, as such', async () => {

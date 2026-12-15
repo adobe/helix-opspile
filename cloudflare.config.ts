@@ -241,6 +241,9 @@ function resources(mode: string | undefined) {
     // `npm run computer:images` uploads after a deploy made the bucket.
     IMAGES: bindings.r2({ name: `helix-opspile-images${suffix}` }),
     NORMALIZE: bindings.queue({ name: `helix-opspile-normalize${suffix}` }),
+    // The topic map's jobs (src/topicrebuild.js): a Rebuild's build and reconcile, and each map's
+    // split, one at a time, each alone in its invocation (the build holds some 80 MB of 128).
+    TOPICS: bindings.queue({ name: `helix-opspile-topics${suffix}` }),
     DB: bindings.d1({ name: `helix-opspile${suffix}` }),
     // Signals (src/signals.js): the teams' and customers' alert channels and feeds, apart from
     // the inbox's database (signals/migrations, applied by CI after the deploy creates it).
@@ -295,6 +298,18 @@ function consumers(mode: string | undefined) {
       maxConcurrency: 5,
       maxRetries: 5,
       deadLetterQueue: `helix-opspile-normalize-dlq${suffix}`,
+    }),
+    // One message a batch and one batch at a time: a topic map's build shares its invocation,
+    // and its isolate's 128 MB, with no other job of the queue. A job delivered again goes on
+    // from its Rebuild's row (src/topicrebuild.js runRebuild); one that ran out of retries is
+    // ended by the cron (endStaleRebuilds).
+    triggers.queue({
+      name: `helix-opspile-topics${suffix}`,
+      maxBatchSize: 1,
+      maxBatchTimeout: 1,
+      maxConcurrency: 1,
+      maxRetries: 3,
+      retryDelay: 60,
     }),
   ];
 }

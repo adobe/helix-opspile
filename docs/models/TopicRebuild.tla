@@ -14,7 +14,10 @@
      Rebuild   two people (or one in two tabs), once each. Ask: the INSERT of topic_rebuilds,
                only while no other is open and no map took its turn in the last Gap, and the
                queue job sent; else a map only, built in the request, which takes no turn.
-     Job       two queue consumers, each taking a delivery of an open Rebuild's job: WStart (an
+     Job       two queue consumers (the TOPICS queue runs one at a time, a batch of one; two
+               stand for that and for jobs the normalize queue still carries, queued there
+               before TOPICS was, or where it is not bound), each taking a delivery of an open
+               Rebuild's job: WStart (an
                ended Rebuild builds nothing; with FixResume one whose row has a map goes on from
                it, splitting a map reconciled and not split, else ending, and with FixGiveBack
                giving back a turn whose batch never landed; one whose build was
@@ -72,12 +75,12 @@
    Code (compared with this model; `npm run models -- --stamp TopicRebuild` after comparing again):
      src/topicrebuild.js askRebuild c4584edd
      src/topicrebuild.js runRebuild 4e60a3ca
-     src/topicsapi.js rebuildTopics 3afec345
+     src/topicsapi.js rebuildTopics 3ddcd5c5
      src/topicmap.js claimReconcile a48013e9
      src/topicmap.js afterBuilt 979fad30
      src/topicmap.js sweepTopicMap a831dcea
      src/crontries.js claimTry f28285f6
-     src/topicrebuild.js reconcileThenSplit ee38a557
+     src/topicrebuild.js reconcileThenSplit 96c46963
      src/topicrebuild.js runSplit 16788ce0
      src/topicdrafts.js reconcileMap 378cb4c4
 *)

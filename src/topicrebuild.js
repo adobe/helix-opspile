@@ -135,6 +135,13 @@ const end = (env, id, error, now = new Date()) => env.DB.prepare(`UPDATE topic_r
 export const unqueued = (env, id, e) => end(env, id, `not queued: ${e.message}`);
 
 /**
+ * Queues a topic map's job (`{ topicmap }`, `{ topicsplit }`) on the queue of its own
+ * (`TOPICS`: one message a batch, one batch at a time), or the normalize queue where that is
+ * not bound (the preview, the tests), which runs them the same way (src/normalizer.js).
+ */
+export const sendTopicJob = (env, body) => (env.TOPICS || env.NORMALIZE).send(body);
+
+/**
  * Map `built`, whose turn it took (src/topicmap.js afterBuilt), reconciled (src/topicdrafts.js),
  * and its split queued (`{ topicsplit: map, rebuild }`): a job of its own, so that the build and
  * the reconcile, and the split, each have an invocation's CPU, and a split that dies is delivered
@@ -149,7 +156,7 @@ export async function reconcileThenSplit(env, built, rebuild = null) {
   await env.DB.prepare(`UPDATE topic_reconciles SET report = json_set(COALESCE(report, '{}'),
       '$.ms', ?2) WHERE map = ?1`).bind(built.id, reconciled.ms ?? null).run().catch(() => null);
   try {
-    await env.NORMALIZE.send({ topicsplit: built.id, ...(rebuild ? { rebuild } : {}) });
+    await sendTopicJob(env, { topicsplit: built.id, ...(rebuild ? { rebuild } : {}) });
     return { ...reconciled, split: 'queued' };
   } catch (e) {
     const split = await recordSplit(env, built.id, { error: `not queued: ${e.message}` })
@@ -282,4 +289,35 @@ export async function endStaleRebuilds(env, now = new Date()) {
       .bind(now.toISOString(), before),
   ]);
   return { ended: res?.meta?.changes || 0 };
+}
+
+/** A topic map's job, as either queue delivers it: what it came to. */
+export async function runTopicJob(env, body) {
+  if (body.topicmap) {
+    return runRebuild(env, body.topicmap);
+  }
+  if (body.topicsplit) {
+    return runSplit(env, body.topicsplit, body.rebuild || null);
+  }
+  return { skipped: 'no topic job' };
+}
+
+/**
+ * The TOPICS queue's batch (of one): each job run (runTopicJob) and acked, or, when it threw,
+ * delivered again a minute on (the queue's retryDelay), which goes on from its Rebuild's row.
+ */
+export async function consumeTopics(batch, env) {
+  for (const msg of batch.messages) {
+    const body = msg.body || {};
+    const key = body.topicmap ? `topicmap:${body.topicmap}` : `topicsplit:${body.topicsplit}`;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await runTopicJob(env, body);
+      console.log(JSON.stringify({ route: 'topics-queue', key, ...r }));
+      msg.ack();
+    } catch (e) {
+      console.error(JSON.stringify({ route: 'topics-queue', key, error: e.message }));
+      msg.retry({ delaySeconds: 60 });
+    }
+  }
 }

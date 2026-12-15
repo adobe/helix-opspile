@@ -48,7 +48,9 @@ import { underlying } from './d1batch.js';
 import { linkPreview } from './linkpreview.js';
 import { ADMIN_TEAM, isAdmin, managedTeams } from './roles.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
-import { askRebuild, rebuildState, unqueued } from './topicrebuild.js';
+import {
+  askRebuild, rebuildState, sendTopicJob, unqueued,
+} from './topicrebuild.js';
 import { foundTopics } from './topicdrafts.js';
 import { reviewedTopics } from './topicreviews.js';
 import { KB_IO } from './topicconfirm.js';
@@ -190,7 +192,7 @@ export async function rebuildTopics(env, me, now = new Date()) {
   const id = await askRebuild(env, by, now);
   if (id) {
     try {
-      await env.NORMALIZE.send({ topicmap: id });
+      await sendTopicJob(env, { topicmap: id });
     } catch (e) {
       await unqueued(env, id, e);
       return json({ error: `could not queue the rebuild: ${e.message}` }, 503);

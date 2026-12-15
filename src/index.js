@@ -75,7 +75,7 @@ import { sweepFollowCounts } from './followcounts.js';
 import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics } from './topicdrafts.js';
 import { runReviews } from './topicreviews.js';
-import { endStaleRebuilds, reconcileThenSplit } from './topicrebuild.js';
+import { consumeTopics, endStaleRebuilds, reconcileThenSplit } from './topicrebuild.js';
 import { sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -576,11 +576,15 @@ export default {
     }
   },
 
-  /** NORMALIZE queue: pile 1 → pile 2 (#6). */
+  /** NORMALIZE queue: pile 1 → pile 2 (#6); TOPICS: a topic map's jobs, one at a time. */
   async queue(batch, env) {
     const meter = new Meter(env, { via: 'queue' });
     try {
-      await consume(batch, env, meter);
+      if (/^helix-opspile-topics/.test(batch.queue || '')) {
+        await consumeTopics(batch, meter.env({}));
+      } else {
+        await consume(batch, env, meter);
+      }
     } finally {
       await meter.flush();
     }
