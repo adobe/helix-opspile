@@ -33,7 +33,9 @@
    `never`, and serversFor and serverWithHeaders never take one); a global server only the admin
    team switches (its approvers are the admin team, whatever was stored: Recompute with an owner
    that is never the thread's team); the request's thread in the inbox of who decides
-   (src/requestthreads.js, kind `tool`), whose Grant, Deny and End now are decideTool's.
+   (src/requestthreads.js, kind `tool`), whose Grant, Deny and End now are decideTool's; the
+   thread's Referer that serverWithHeaders ends the headers with (withThread, src/agent/referer.js):
+   it fails a connection where the thread cannot be named, and never makes one.
 
    Promises: B's server is granted to a thread not B's only by B's managers or the admin team
    (OnlyApprovers); in a thread not B's, the agent connects to it only while a grant is in force
@@ -51,7 +53,7 @@
      src/agent/toolrequest.js approversNow 1a10133b
      src/agent/stub.js decideTool 87138495
      src/toolrequests.js mayApprove 74656234
-     src/agent/mcpclient.js serverWithHeaders 9a6b8bd3
+     src/agent/mcpclient.js serverWithHeaders b464e812
      src/agent/mcpclient.js serversFor 4ff3907e
 *)
 EXTENDS Naturals
