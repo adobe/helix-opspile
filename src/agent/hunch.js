@@ -51,7 +51,9 @@ const HUB_GUIDE = 'Your thread is a hub of this hunch (a vendor\'s case or Adobe
   + ' words. They draft for their own team.';
 
 /** How agent `t` reads a hunch: as Adobe's, the signals of its own scopes only. */
-const agentView = async (env, t) => ({ internal: true, scopes: await agentScopes(env, t) });
+const agentView = async (env, t) => ({
+  internal: true, scopes: await agentScopes(env, t), target: t,
+});
 
 /** A thread of a hunch the agent may read (or a feed's item of it), in a line. */
 function line(r) {
@@ -91,7 +93,7 @@ export async function hunchText(env, t, view) {
     }
   }
   const facts = view.facts.filter((f) => f.value).map((f) => `${f.field} ${f.value}`);
-  const signals = (view.signals || []).map((e) => `  - ${one(episodeText(e))}${e.url ? ` | ${e.url}` : ''}`);
+  const signals = (view.signals || []).map((e) => `  - ${e.why ? `[${e.why}] ` : ''}${one(episodeText(e))}${e.url ? ` | ${e.url}` : ''}`);
   return [
     `Hunch ${view.id} (${view.status}${view.via === 'cause' ? ', found by the problems Clef wrote' : ''}${view.alerts ? ', found from alerts before customers wrote in' : ''}): ${view.count} ${view.alerts ? `alerts, incidents and threads of ${view.orgs} teams and customers` : `threads of ${view.orgs} customers`} since ${String(view.first_at).slice(0, 16)}, last ${String(view.last_at).slice(0, 16)}; Clef ${view.p != null ? pct(view.p) : 'not asked'} that they report one problem.`,
     facts.length ? `Named by several of them and by few threads before: ${facts.join('; ')}.` : null,

@@ -1513,7 +1513,11 @@ links to its KB pages; use Turn off there to pause it right away. Manual sources
 channels are still managed on the card, independently of KB edits. The admin team's
 `GET /api/signals/discovery` compares the last good snapshots to configured feeds. Check
 `indexed` against `total` and `issues` before treating `unreferenced` as a complete list.
-See [Signal references](docs/ARCHITECTURE.md#signal-references) for how to add a feed kind.
+The agent's default signal query and individual hunch views put relevant feeds first. The
+`why` field says what matched, such as a thread product or customer stack, not what caused an
+incident. Explicit SQL keeps its own ordering. See
+[Signal references](docs/ARCHITECTURE.md#signal-references)
+for ranking rules and adding a feed kind.
 
 ### Bootstrap the teams' catalogs
 

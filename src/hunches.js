@@ -13,6 +13,7 @@
 import {
   episodes, episodeText, signalsAround, signalsOn,
 } from './signals.js';
+import { rankHunchSignals } from './signalrelevance.js';
 import { linkFact, SKIP_FIELDS } from './factweights.js';
 import { CLEF, CLEF_MODEL } from './label.js';
 import { EMBEDDING_MODEL } from './rethread.js';
@@ -883,8 +884,9 @@ async function lookUpSignals(env, kept) {
     // A start that could not be read is no start: the hunch is read again the next run.
     // eslint-disable-next-line no-await-in-loop
     const at = await anchorOf(env, h).catch(() => null);
+    // Keep a bounded time-ordered pool. Which members a viewer can see is known only on read.
     // eslint-disable-next-line no-await-in-loop
-    const { signals, error } = at ? await signalsAround(env, at) : { error: 'no start' };
+    const { signals, error } = at ? await signalsAround(env, at, { limit: 50 }) : { error: 'no start' };
     if (!error) {
       // eslint-disable-next-line no-await-in-loop
       await env.DB.prepare('UPDATE hunches SET signals = ?, signals_at = ? WHERE id = ? AND signals_at IS NULL')
@@ -1120,11 +1122,13 @@ export async function sweepHunches(env, now = new Date()) {
  * and links, the others counted by team and kind of org only; its facts' values only where a
  * thread they may see names one; the change feed for Adobe's people only (`internal`).
  */
-export async function hunchView(env, h, canSee, { internal = false, scopes = null } = {}) {
+export async function hunchView(env, h, canSee, {
+  internal = false, scopes = null, target = null, rank = true,
+} = {}) {
   const { members } = h;
   // The signals Adobe's people see, and an agent those of the scopes it reads.
   const seesScope = (scope) => internal && (!scopes || scopes.includes(scope));
-  const signals = parse(h.signals, []).filter((e) => e && seesScope(e.scope));
+  const visibleSignals = parse(h.signals, []).filter((e) => e && seesScope(e.scope));
   const episodeOf = new Map(parse(h.signals, []).filter((e) => e && e.grp).map((e) => [e.grp, e]));
   const keys = members.map((m) => m.entry);
   const info = keys.length ? await rows(env, `SELECT t.thread, t.org, t.team, t.source, t.channel_name,
@@ -1190,6 +1194,17 @@ export async function hunchView(env, h, canSee, { internal = false, scopes = nul
   }
   const central = threads.find((t) => t.can_see && t.thread === h.central)
     || threads.find((t) => t.can_see && t.shown && !t.hub) || threads.find((t) => t.can_see);
+  const evidence = threads.filter((t) => t.shown && t.can_see && !t.hub && !t.signal);
+  let signals = visibleSignals;
+  if (!Number(h.alerts)) {
+    signals = rank ? await rankHunchSignals(
+      env,
+      visibleSignals,
+      evidence.map((t) => t.thread),
+      scopes,
+      target,
+    ) : visibleSignals.slice(0, 10);
+  }
   const facts = parse(h.facts, []).map((f) => ((f.entries || []).some((e) => seen.has(e))
     ? { field: f.field, value: f.value, w: f.w } : { field: f.field, w: f.w }));
   return {
@@ -1253,7 +1268,7 @@ export async function hunchesOf(env, keys, canSee, opts = {}) {
  * statuses; `since` an ISO time their last activity is after.
  */
 export async function listHunches(env, canSee, {
-  status = 'shown', since = null, limit = 20, internal = false,
+  status = 'shown', since = null, limit = 20, internal = false, scopes = null,
 } = {}) {
   const list = await rows(
     env,
@@ -1266,8 +1281,9 @@ export async function listHunches(env, canSee, {
     if (want && out.length < limit) {
       // eslint-disable-next-line no-await-in-loop
       h.members = await rows(env, 'SELECT * FROM hunch_threads WHERE hunch = ?', h.id);
+      // Keep list reads cheap; full views rank with the evidence their viewer can read.
       // eslint-disable-next-line no-await-in-loop
-      const v = await hunchView(env, h, canSee, { internal });
+      const v = await hunchView(env, h, canSee, { internal, scopes, rank: false });
       if (v.threads.some((t) => t.can_see)) {
         out.push(v);
       }

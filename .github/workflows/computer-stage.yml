@@ -145,6 +145,7 @@ on:
       - 'src/signalfeeds.js'
       - 'src/signalkinds.js'
       - 'src/signalrefs.js'
+      - 'src/signalrelevance.js'
       - 'src/signals.js'
       - 'src/slackapps.js'
       - 'src/slackmd.js'

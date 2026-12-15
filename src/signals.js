@@ -640,7 +640,7 @@ export async function querySignals(env, { sql, scopes = null }) {
  * before `now`: `{ rows }`.
  */
 export async function recentSignals(env, {
-  scopes = null, days = 7, query = '', limit = 50, now = new Date(),
+  scopes = null, days = 7, query = '', limit = 50, now = new Date(), matches = null,
 } = {}) {
   if (!signalsOn(env)) {
     return { error: 'Signals are not set up here (no SIGNALS database).' };
@@ -648,16 +648,22 @@ export async function recentSignals(env, {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean)
     .slice(0, 6);
   const like = words.map((_, i) => `AND LOWER(COALESCE(i.title, '') || ' ' || COALESCE(i.body, '') || ' ' || COALESCE(i.service, '')) LIKE ?${i + 4}`).join(' ');
+  // Apply the score before the limit so a busy channel cannot crowd out a relevant feed.
+  // The scope predicate still decides access, even if the caller passes an unrelated ID.
+  const ranked = Boolean(matches?.size);
+  const score = ranked ? `LEFT JOIN json_each(?${words.length + 4}) m ON m.key = s.id` : '';
   const rows = await all(
     env.SIGNALS,
-    `SELECT i.at, s.scope, s.name AS source_name, s.kind AS source_kind, i.kind,
+    `SELECT ${ranked ? "m.value ->> 'why' AS why," : ''} i.at, s.scope, s.name AS source_name, s.kind AS source_kind, i.kind,
       i.service, i.title, SUBSTR(i.body, 1, 300) AS body, i.url FROM items i JOIN sources s ON s.id = i.source
+    ${score}
     WHERE i.at >= ?1 AND (?2 IS NULL OR s.scope IN (SELECT value FROM json_each(?2))) ${like}
-    ORDER BY i.at DESC LIMIT ?3`,
+    ORDER BY ${ranked ? "m.value ->> 'score' DESC," : ''} i.at DESC LIMIT ?3`,
     iso(now.getTime() - Math.max(1, Math.min(KEEP_DAYS, Number(days) || 7)) * DAY),
     scopes ? JSON.stringify(scopes) : null,
     Math.max(1, Math.min(MAX_ROWS, Number(limit) || 50)),
     ...words.map((w) => `%${w.replace(/[%_]/g, '')}%`),
+    ...(ranked ? [JSON.stringify(Object.fromEntries(matches))] : []),
   );
   return { rows };
 }
