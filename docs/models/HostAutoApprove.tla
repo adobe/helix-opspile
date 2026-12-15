@@ -8,7 +8,7 @@
    runs it.
 
    One organization, two people of it (a, b). A person who is not a member asks for access only by
-   sending (`ask`, `threads:create`): the portal records their request and tells the inbox of it,
+   sending a valid post (`ask`, `threads:create`): the portal records and announces their request,
    when it is new and again on their later sends (`captureAccess`'s retell), so a request may be
    approved by two runs at once. Their reads tell the inbox nothing. Each run (`Flows`) starts
    only once its person was told of, and is these steps, each one D1 statement or one call:
@@ -39,14 +39,14 @@
    organization nobody sent from; and a send posts only as a member of the enabled channel.
 
    Code (compared with this model; `npm run models -- --stamp HostAutoApprove` after comparing):
-     src/portal/integration-auth.js ask fd828b57
-     src/portal/integration-requests.js captureAccess 9f031b2b
      src/admin.js autoApproveIntegration 6fb70ee0
      src/admin.js approveIntegration d9cb0c9f
      src/portal/integration-requests.js reserveAccess 78b96604
      src/portal/integration-requests.js enrollBatch edce2a00
      src/portal/integration-requests.js enrollAccess c8941455
      src/portal/integration-auto.js autoEnroll 875f253c
+     src/portal/integration-auth.js ask c3f4c806
+     src/portal/integration-requests.js captureAccess 9f031b2b
 *)
 EXTENDS Naturals
 

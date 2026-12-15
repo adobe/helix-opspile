@@ -119,7 +119,7 @@ describe('auto-approval of every organization of a host', () => {
         approved_at) VALUES ('panel', ?, ?, ?, 1, 'x@staff.example', ?)`)
       .run(`T${i}@AdobeOrg`, name, name, Math.floor(now / 1000) - 7200));
     assert.equal((await hostAuto(w, { host: 'panel', on: true })).status, 200);
-    assert.deepEqual((await quiet(() => w.list())).body, pending);
+    assert.equal((await quiet(() => w.send())).status, 201);
     const c = channels(w).find((x) => x.tenant === ORG);
     assert.deepEqual([c.name, c.enabled], ['agents-mill-7', 1]);
     assert.deepEqual(routes(w, c.channel), [{ target: 'org', value: 'mill-7' }, { target: 'team', value: 'agents' }]);
@@ -254,6 +254,15 @@ describe('auto-approval of every organization of a host', () => {
       const res = await quiet(() => w.call(method, path, { body }));
       assert.deepEqual([res.status, res.body], [403, none], `${method} ${path}`);
     }
+    assert.deepEqual([requests(w), channels(w), w.announced], [[], [], []]);
+  });
+
+  it('does not ask or provision on a malformed first send', async () => {
+    const w = world();
+    await hostAuto(w, { host: 'panel', on: true });
+    assert.equal((await w.send({ key: '' })).status, 400);
+    assert.equal((await w.send({ body: { title: 'Missing body' } })).status, 400);
+    assert.equal((await w.send({ body: { title: 'Help', body: 'Help', topic: 'unknown' } })).status, 400);
     assert.deepEqual([requests(w), channels(w), w.announced], [[], [], []]);
   });
 

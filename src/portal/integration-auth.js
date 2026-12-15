@@ -150,10 +150,14 @@ export const SEND_WAIT_MS = 5000;
  * body saying how it stands.
  */
 async function ask(env, host, c, scope, {
-  find, admitted, announce, now,
+  find, admitted, announce, readPost, now,
 }) {
   if (scope !== 'threads:create') {
-    fail(403, 'not_enrolled', await accessState(env, host, c, { now }).catch(() => null));
+    fail(403, 'not_enrolled', await accessState(env, host, c, { now }));
+  }
+  const { topic } = await readPost();
+  if (topic !== undefined && !JSON.parse(host.topics).includes(topic)) {
+    fail(400, 'invalid_input');
   }
   let told = null;
   const detail = await captureAccess(env, host, c, {
@@ -262,7 +266,7 @@ export async function authorize(request, env, scope, options = {}) {
     // A verified caller of a provider host asks for access by sending (`ask`). An assertion host
     // enrolls its users by hand.
     member = identity ? await ask(env, host, c, scope, {
-      find, admitted, announce, now: options.now ?? Date.now(),
+      find, admitted, announce, readPost: options.readPost, now: options.now ?? Date.now(),
     }) : fail(403, 'not_enrolled');
   }
   // One atomic admission: count only authenticated operations in the last minute. The nonce

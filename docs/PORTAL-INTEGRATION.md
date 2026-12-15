@@ -231,13 +231,16 @@ On `401`, have the user sign in again; on `503`, back off and keep the session.
 
 A host with an identity provider ([User tokens](#user-tokens)) needs no SQL per person: a caller
 the provider verified, of a host that allows sending, who is not enrolled, **asks for access by
-sending** (`POST /threads`). The portal records one request per `(host, tenant, subject)` and
-answers `403 not_enrolled` with the request's state (below). Reading (`GET /threads`, a thread,
-`PUT …/read`), `/changes` and replying ask for nothing: they answer `403 not_enrolled` with the
-state of a request the person made by sending, if any, and write nothing. A host can therefore
-show its support view to everyone who signs in, and only those who write to support are asked
-about. The inbox's admin team (the people who open the portal's lobbies) sees a request in its
-inbox, as a thread of *Integration access*, with the host and its product, the organization's
+sending** a valid `POST /threads` (including an idempotency key). The portal records one request
+per `(host, tenant, subject)` and, unless approved in time to post, answers `403 not_enrolled` with
+the request's state (below). Reading (`GET /threads`, a thread, `PUT …/read`), `/changes` and
+replying ask for nothing: they answer `403 not_enrolled` with the
+state of a request the person made by sending, if any. A host should keep the composer available
+on a plain `403 not_enrolled` and retry a pending send with the same idempotency key. Only those
+who write to support need a new channel.
+
+The inbox's admin team (the people who open the portal's lobbies) sees a request in its inbox,
+as a thread of *Integration access*, with the host and its product, the organization's
 name and ID, the person's name, verified email and IMS user ID, and when they first asked. They
 decide it there (or with the admin API, README), unless the host approves
 [every organization](#every-organization-of-a-host) by itself:
