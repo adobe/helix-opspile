@@ -16,9 +16,10 @@ import { readInbox, threadHref } from '../address.js';
  * The thread an agent sends a request out for, named in the request's standard `Referer`: the
  * thread's address in the inbox, absolute, the one a person would open, which the server reads
  * back with what src/address.js `readInbox` does (docs/ARCHITECTURE.md, "The calling thread").
- * The runtime sets it, never the model. The agents' MCP clients send it (src/agent/mcpclient.js);
- * anything else an agent sends out for its thread can, from here. No imports but the addresses,
- * so that any caller can have it.
+ * The runtime sets it, never the model. The agents' MCP clients send it (src/agent/mcpclient.js),
+ * and so do the requests of an agent's computer that carry a secret (`forward`,
+ * src/agent/secrets.js); anything else an agent sends out for its thread can, from here. No
+ * imports but the addresses, so that any caller can have it.
  */
 
 export const REFERER = 'Referer';
