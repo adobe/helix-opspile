@@ -29,6 +29,10 @@ import {
 } from '../scripts/computer-images.mjs';
 import { d1 } from './d1.js';
 import { fakeBucket } from './fakes.js';
+import { imagesUnbuilt } from './images-installed.js';
+
+/** The images are built from node_modules: skipped where it is not what the lockfile pins. */
+const UNBUILT = imagesUnbuilt();
 
 // Made-up teams, packages and hosts only.
 
@@ -651,7 +655,7 @@ describe('the images this repository builds', () => {
     assert.equal(new Set(packages).size, packages.length);
   });
 
-  it('are built from the packages it pins, by content, with what the agent is told checked', async () => {
+  it('are built from the packages it pins, by content, with what the agent is told checked', { skip: UNBUILT }, async () => {
     const { devDependencies } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
     const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
     for (const { name } of Object.values(LAYERS).flat()) {
@@ -797,7 +801,7 @@ describe('the images this repository builds', () => {
     assert.deepEqual(Buffer.from(across), bash.subarray(PIECE_BYTES - 10, PIECE_BYTES + 10));
   });
 
-  it('have imports modules with the createAsyncImports the kernel\'s async host calls', async () => {
+  it('have imports modules with the createAsyncImports the kernel\'s async host calls', { skip: UNBUILT }, async () => {
     // The kernel loads a WASI command's imports module (`slicc.commands.<name>.imports`) and
     // runs the command in its async process host, which calls `createAsyncImports` and refuses
     // a module without it: every run exits 126 (wasi-slicc 1.78.2 had `createImports` only).
@@ -827,7 +831,7 @@ describe('the images this repository builds', () => {
     }
   });
 
-  it('are in one layer what they are in another: a layer\'s digest follows its files alone', async () => {
+  it('are in one layer what they are in another: a layer\'s digest follows its files alone', { skip: UNBUILT }, async () => {
     const modules = new URL('../node_modules', import.meta.url).pathname;
     const one = await buildLayer('net', LAYERS.net, modules);
     const same = await buildLayer('net', LAYERS.net, modules);
@@ -839,7 +843,7 @@ describe('the images this repository builds', () => {
     assert.deepEqual(paths, [...paths].sort());
   });
 
-  it('are uploaded as the objects the bucket lacks: blobs, layers, manifests, then the index', async () => {
+  it('are uploaded as the objects the bucket lacks: blobs, layers, manifests, then the index', { skip: UNBUILT }, async () => {
     const built = await build();
     const objects = objectsOf(built);
     const keys = objects.map((o) => o.key);

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import {
-  AT_ONCE, fingerprint, fingerprintOf, LIMIT_MS, models, pool, ROOT, run,
+  AT_ONCE, fingerprint, fingerprintOf, LIMIT_MS, models, pool, ROOT, run, WALL_MS,
 } from '../scripts/models.mjs';
 
 /** What a broken configuration may end in: a property it breaks, not a model that does not run. */
@@ -74,8 +74,9 @@ describe('the models of docs/models', () => {
       for (const c of m.configs) {
         it(c.broken ? `fails with ${c.file}` : `holds with ${c.file}`, { skip: QUICK && 'checked by CI\'s models job' }, () => {
           const r = results.get(`${m.name}/${c.file}`);
-          assert.notEqual(r.status, 'timeout', `${c.file} took more than ${LIMIT_MS / 1000} s: bound it `
-            + 'tighter for npm test, and check bigger bounds by hand (docs/models/README.md)');
+          assert.notEqual(r.status, 'timeout', `${c.file} took more than ${r.wall ? `${WALL_MS / 1000} s on the clock`
+            : `${LIMIT_MS / 1000} s of CPU`}: bound it tighter for npm test, and check bigger bounds by hand `
+            + '(docs/models/README.md)');
           if (c.broken) {
             assert.ok(VIOLATIONS.includes(r.status), `${c.file} must break a property, and ended ${r.status}${r.message ? `: ${r.message}` : ''}`);
           } else {

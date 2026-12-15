@@ -29,10 +29,10 @@ npx everystate -config docs/models/WatchBroken.cfg docs/models/Watch.tla   # a t
   check.
 - **`Foo.cfg`**, the configuration that must hold: the bounds (2 or 3 of each thing is usually
   enough) and the invariants or properties. It should check in a few seconds: `npm test` checks
-  every configuration at once, a worker thread each, and fails one that takes more than 15 s
-  (`LIMIT_MS` in scripts/models.mjs). In CI they are checked by a job of their own, `models`,
-  beside the tests, and are required to pass as the tests are. Bigger bounds are for
-  `npx everystate -workers auto` by hand.
+  every configuration at once, a worker thread each, and fails one that takes more than 15 s of
+  CPU time (`LIMIT_MS` in scripts/models.mjs: CPU, not the clock, so that a busy machine does not
+  fail it). In CI they are checked by a job of their own, `models`, beside the tests, and are
+  required to pass as the tests are. Bigger bounds are for `npx everystate -workers auto` by hand.
 - **`FooBroken.cfg`** (and other `FooBroken*.cfg`), at least one: the model with a guard of the
   code taken away (a constant that switches it off), which must break the promise. A model that
   never failed proves nothing.

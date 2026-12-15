@@ -32,6 +32,10 @@ import { kbAdmin } from '../src/kbadmin.js';
 import { d1 } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
 import { render } from '../src/channels.js';
+import { imagesUnbuilt } from './images-installed.js';
+
+/** The images are built from node_modules: skipped where it is not what the lockfile pins. */
+const UNBUILT = imagesUnbuilt();
 
 // Made-up people, teams, channels, ids and tokens only.
 const ADA = {
@@ -675,7 +679,7 @@ describe('the agent\'s switchable tools', () => {
     assert.equal((await stopped.exec(['ls'], {})).error.code, 'spawn_error');
   });
 
-  it('are told what the shell of their computer has, by the image their team chose', async () => {
+  it('are told what the shell of their computer has, by the image their team chose', { skip: UNBUILT }, async () => {
     const guide = (shell) => agentToolsExtension({
       env: env(),
       hasThread: true,

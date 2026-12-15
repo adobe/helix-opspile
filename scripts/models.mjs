@@ -37,9 +37,20 @@ export const DIR = join(ROOT, 'docs/models');
 /**
  * How long one configuration may take in `npm test` (the WebAssembly build, on a CI runner, about
  * half as fast as a laptop): a model that needs more is bounded too loosely for every push. Bigger
- * bounds are for `npx everystate -workers auto` by hand.
+ * bounds are for `npx everystate -workers auto` by hand. It is the CPU time of the check's
+ * thread, not the time on the clock: on a machine busy with the tests' other files (or anything
+ * else), a check gets a part of a core, and its time on the clock says more of the machine than
+ * of the model.
  */
 export const LIMIT_MS = 15_000;
+/**
+ * Time on the clock after which a check is ended all the same, CPU time or not: only so that a
+ * worker that does not finish cannot hold the run. Far over LIMIT_MS, so that it is never what a
+ * busy machine runs into first.
+ */
+export const WALL_MS = 20 * LIMIT_MS;
+/** How often the CPU time of a check is read while it runs. */
+const POLL_MS = 250;
 /** Configurations checked at once, each in a worker thread of its own. */
 export const AT_ONCE = Math.max(1, Math.min(8, availableParallelism() - 1));
 
@@ -159,13 +170,17 @@ const WORKER = `
   import { parentPort, workerData } from 'node:worker_threads';
   const { check, init } = await import(workerData.url);
   await init();
-  parentPort.postMessage(check(workerData.input).result);`;
+  const before = process.threadCpuUsage();
+  const { result } = check(workerData.input);
+  const { user, system } = process.threadCpuUsage(before);
+  parentPort.postMessage({ ...result, cpuMs: Math.round((user + system) / 1000) });`;
 
 /**
- * Checks configuration `config` of `model` in a worker thread: everystate's result, or
- * `{ status: 'timeout' }` once it took `limit` ms (the worker is ended then).
+ * Checks configuration `config` of `model` in a worker thread: everystate's result, with
+ * `cpuMs`, the CPU time of the check; or `{ status: 'timeout' }` once the worker's thread used
+ * `limit` ms of CPU time (or `wall` ms passed), the worker ended then.
  */
-export function run(model, config, { limit = LIMIT_MS } = {}) {
+export function run(model, config, { limit = LIMIT_MS, wall = WALL_MS } = {}) {
   const input = { root: model.name, modules: modules(), config: config.text };
   return new Promise((resolve, reject) => {
     const w = new Worker(WORKER, {
@@ -175,19 +190,37 @@ export function run(model, config, { limit = LIMIT_MS } = {}) {
       // WebAssembly recursion runs on the engine's stack (everystate's checkAsync does the same).
       resourceLimits: { stackSizeMb: 256 },
     });
-    const timer = setTimeout(() => {
+    // The whole thread's CPU time, its start too: never less than the check's. A Node without
+    // worker.cpuUsage (before 24.6) has the clock only, and ends the check at `limit` on it.
+    const cpu = typeof w.cpuUsage === 'function';
+    const timers = [];
+    let done = false;
+    const end = (r, e) => {
+      if (done) {
+        return;
+      }
+      done = true;
+      timers.forEach(clearTimeout);
       w.terminate();
-      resolve({ status: 'timeout', distinct: null });
-    }, limit);
-    w.once('message', (r) => {
-      clearTimeout(timer);
-      w.terminate();
-      resolve(r);
-    });
-    w.once('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
+      if (e) {
+        reject(e);
+      } else {
+        resolve(r);
+      }
+    };
+    if (cpu) {
+      timers.push(setInterval(() => {
+        w.cpuUsage().then(({ user, system }) => {
+          const cpuMs = Math.round((user + system) / 1000);
+          if (cpuMs > limit) {
+            end({ status: 'timeout', distinct: null, cpuMs });
+          }
+        }, () => {});
+      }, POLL_MS));
+    }
+    timers.push(setTimeout(() => end({ status: 'timeout', distinct: null, wall: cpu }), cpu ? wall : limit));
+    w.once('message', (r) => end(r.cpuMs > limit ? { status: 'timeout', distinct: r.distinct, cpuMs: r.cpuMs } : r));
+    w.once('error', (e) => end(null, e));
   });
 }
 
@@ -236,6 +269,9 @@ async function main(args) {
   if (names.length && all.length !== names.length) {
     throw new Error(`no such model: ${names.filter((n) => !all.some((m) => m.name === n)).join(', ')}`);
   }
+  console.log(typeof Worker.prototype.cpuUsage === 'function'
+    ? `limit: ${LIMIT_MS / 1000} s of CPU per configuration (Node ${process.versions.node})`
+    : `limit: ${LIMIT_MS / 1000} s on the clock per configuration: Node ${process.versions.node} has no worker.cpuUsage`);
   const jobs = [];
   for (const m of all) {
     if (stamping) {
@@ -248,7 +284,7 @@ async function main(args) {
         const t = Date.now();
         const r = await run(m, c);
         const ok = c.broken ? !['ok', 'timeout', 'error', 'init-error', 'assumption', 'incomplete'].includes(r.status) : r.status === 'ok';
-        console.log(`${ok ? 'ok  ' : 'FAIL'} ${relative(ROOT, join(DIR, c.file))}: ${r.status}${r.name ? ` ${r.name}` : ''}, ${r.distinct} states, ${Date.now() - t} ms${c.broken ? ' (must fail)' : ''}`);
+        console.log(`${ok ? 'ok  ' : 'FAIL'} ${relative(ROOT, join(DIR, c.file))}: ${r.status}${r.name ? ` ${r.name}` : ''}, ${r.distinct} states, ${r.cpuMs ?? '?'} ms CPU, ${Date.now() - t} ms${c.broken ? ' (must fail)' : ''}`);
         return ok;
       });
     }
