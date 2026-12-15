@@ -1251,9 +1251,9 @@ export async function hunchesOf(env, keys, canSee, opts = {}) {
     return [];
   }
   const ids = await rows(env, 'SELECT DISTINCT hunch FROM hunch_threads WHERE entry IN (SELECT value FROM json_each(?))', JSON.stringify(keys));
-  // The thread menu renders the order. Rank for this open entry once, lazily, not for all
-  // members of every hunch. Only a visible, shown entry can supply its evidence.
-  const entry = { key: keys[0] };
+  // A hunch can predate a merge and name only a folded member. Prefer the anchor, but
+  // share a ranking only between hunches using the same visible member of this entry.
+  const entry = { keys, matches: new Map() };
   const out = [];
   for (const { hunch } of ids) {
     // eslint-disable-next-line no-await-in-loop

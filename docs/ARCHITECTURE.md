@@ -3538,8 +3538,9 @@ return the site, path, stack contents or thread that supplied the reason. Explic
 server's recent feed query and the episodes that constitute an alert hunch keep their order.
 
 For a full hunch view, use only shown, readable members, excluding hubs. Thread agents use only
-their own entry. The thread menu shares one lazy ranking for the open thread across its hunches,
-only where it is a visible, shown member. Individual channels contribute no customer evidence.
+their own entry. The thread menu uses the anchor when it is a visible, shown non-hub member,
+otherwise the first merged thread that qualifies. Hunches using the same member share one lazy
+ranking per response. Individual channels contribute no customer evidence.
 List summaries take the first ten visible candidates without doing per-hunch ranking queries.
 A failed ranking read falls back to time order on this request only; neither scores nor a viewer's
 order are stored. Neither Clef's input nor the decision that threads belong together depends on

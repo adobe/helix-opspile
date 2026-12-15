@@ -165,16 +165,14 @@ export async function rankHunchSignals(env, signals, threads, scopes, target, en
   if (target?.key && ![target.key, ...(target.threads || [])].some((t) => threads.includes(t))) {
     return signals.slice(0, 10);
   }
-  if (entry && !threads.includes(entry.key)) {
+  const member = entry?.keys.find((k) => threads.includes(k));
+  if (entry && !member) {
     return signals.slice(0, 10);
   }
-  const matches = entry?.matches || await signalRelevance(env, {
-    scopes, threads: entry ? [entry.key] : threads, target,
+  const matches = entry?.matches.get(member) || await signalRelevance(env, {
+    scopes, threads: member ? [member] : threads, target,
   }).catch(() => new Map());
-  if (entry) {
-    // Only shared within this thread response, never across viewers.
-    Object.assign(entry, { matches });
-  }
+  entry?.matches.set(member, matches);
   const score = (s) => matches.get(s.source)?.score || 0;
   return [...signals].sort((a, b) => score(b) - score(a)).slice(0, 10)
     .map((s) => (score(s) ? { ...s, why: matches.get(s.source).why } : s));
