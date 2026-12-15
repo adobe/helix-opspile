@@ -144,7 +144,7 @@ export async function resolutionFacts(env, keys) {
  * @returns {null|{ state: 'resolved'|'reopened', verdict: 'resolved'|'open'|null, at: string,
  *   by: string[], mine: boolean, agent?: true, reopenedAt?: string }} null without a staff
  *   ✅; `verdict` is what the Resolved facet shows, null meaning "as Clef says"; `agent` when
- *   only the thread's agent resolved it (the ✅ button takes that back)
+ *   only the thread's agent resolved it (the Resolve button takes that back)
  */
 export function resolution(facts, label, me) {
   const { checks = [], customerAt = null } = facts || {};

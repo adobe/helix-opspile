@@ -19,6 +19,12 @@ import { join } from 'node:path';
 /**
  * A git smart-HTTP server on localhost (`git http-backend`), standing in for an Artifacts
  * remote, plus an Artifacts-shaped binding over its bare repositories. Only for tests.
+ *
+ * It runs in the test's own process, on the event loop of the code it serves, and the helpers
+ * below block that loop (execFileSync). So it never closes an idle connection itself (no
+ * keep-alive timeout): its timer would fire after a long block, in the same turn as the
+ * client's next request on that connection, and reset it (ECONNRESET on a busy machine). The
+ * client (fetch) closes its idle connections, and `close()` closes the rest.
  */
 export function hasGit() {
   try {
@@ -51,10 +57,24 @@ export async function gitServer() {
         REMOTE_ADDR: '127.0.0.1',
       },
     });
+    // A spawn that failed (a busy machine's process table) answers 500, not a crash.
+    let answered = false;
+    cgi.on('error', (e) => {
+      if (!answered) {
+        answered = true;
+        res.writeHead(500, { 'content-type': 'text/plain' });
+        res.end(`git http-backend: ${e.message}`);
+      }
+    });
+    cgi.stdin.on('error', () => {});
     req.pipe(cgi.stdin);
     const chunks = [];
     cgi.stdout.on('data', (c) => chunks.push(c));
     cgi.on('close', () => {
+      if (answered) {
+        return;
+      }
+      answered = true;
       const out = Buffer.concat(chunks);
       const split = out.indexOf('\r\n\r\n');
       const head = out.subarray(0, split).toString();
@@ -74,6 +94,7 @@ export async function gitServer() {
       res.end(out.subarray(split + 4));
     });
   });
+  server.keepAliveTimeout = 0;
   await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', resolve);
   });
@@ -92,6 +113,8 @@ export async function gitServer() {
     }
   };
   const show = (name, path) => execFileSync('git', ['-C', bare(name), 'show', `main:${path}`]).toString();
+  /** The whole message of the latest commit, its trailers too. */
+  const lastMessage = (name) => execFileSync('git', ['-C', bare(name), 'log', '-1', '--format=%B', 'main']).toString();
   const files = (name) => execFileSync('git', ['-C', bare(name), 'ls-tree', '-r', '--name-only', 'main'])
     .toString().trim().split('\n')
     .filter(Boolean);
@@ -151,11 +174,13 @@ export async function gitServer() {
     create,
     head,
     show,
+    lastMessage,
     files,
     commitElsewhere,
     async close() {
       await new Promise((resolve) => {
         server.close(resolve);
+        server.closeAllConnections();
       });
       rmSync(root, { recursive: true, force: true });
     },

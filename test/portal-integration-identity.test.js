@@ -387,8 +387,9 @@ describe('registered portal hosts with a trusted identity provider', () => {
     const stranger = 'FFFFFFFFFFFFFFFFFFFFFFFF@AdobeID';
     const unknown = { claims: { user_id: stranger }, profile: { userId: stranger } };
     assert.equal(await status(unknown), 403);
-    // Recorded as an access request for the admin team (test/portal-integration-requests.test.js).
-    assert.deepEqual((await list({ bearer: await token(unknown) })).error, { code: 'not_enrolled', request: 'pending' });
+    // A send is recorded as an access request for the admin team
+    // (test/portal-integration-requests.test.js).
+    assert.deepEqual((await create({ bearer: await token(unknown) })).error, { code: 'not_enrolled', request: 'pending' });
     assert.equal(db.rows('SELECT org_name FROM integration_requests')[0].org_name, null);
     assert.equal(await status({ profile: { userId: stranger } }), 401);
     // An alias enrollment takes only the verified email of the IMS profile.

@@ -16,10 +16,12 @@ import { notifyRoom } from './notify.js';
 import { cleanSources, lookAt, sourcesOf } from './sources.js';
 import { draftFileResponse, filesOf, savedFiles } from './draftfiles.js';
 import { PUBLIC_NOW } from './follows.js';
+import { underTopic, UNCOUNTED_TOPICS } from './areas.js';
 import { targetOf, translateDraft } from './translate.js';
 import {
   AGENT_EMAIL, changeOf, keepForUndo, recordDraftEvent, textHash, undoneDiscard,
 } from './draftevents.js';
+import { NAME } from './personsql.js';
 
 /**
  * Shared drafts: an inbox entry carries at most one unsent reply, which everyone in the teams
@@ -57,8 +59,9 @@ export const ENTRY_ROW = `WITH t AS (SELECT thread, org, team, logical_thread, s
       WHERE (x.thread = t.k OR x.logical_thread = t.k) AND x.kind = 'channel'
       UNION SELECT f.team FROM threads x
       JOIN thread_areas a ON a.thread = x.thread
-      JOIN team_follows_by f ON f.kind = 'area' AND f.target = a.area
+      JOIN team_follows_by f ON f.kind = 'area' AND ${underTopic('a.area', 'f.target')}
       WHERE (x.thread = t.k OR x.logical_thread = t.k) AND x.kind = 'channel'
+        AND a.area NOT IN (${UNCOUNTED_TOPICS})
       UNION SELECT r.value FROM threads x
       JOIN thread_orgs o ON o.thread = x.thread AND o.role = 'customer' AND o.dismissed_at IS NULL
         AND ${PUBLIC_NOW('o')}
@@ -131,7 +134,8 @@ export async function draftsFor(env, keys) {
   if (!list.length) {
     return new Map();
   }
-  const { results } = await env.DB.prepare(`SELECT d.*, p.name FROM drafts d
+  // Who saved it, as their card names them: a row without a name is not "someone".
+  const { results } = await env.DB.prepare(`SELECT d.*, ${NAME('p.id')} AS name FROM drafts d
     LEFT JOIN people p ON p.id = d.person
     WHERE d.thread IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(list)).all();
   return new Map((results || []).map((r) => [r.thread, shape(r)]));

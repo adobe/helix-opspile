@@ -11,20 +11,21 @@
  */
 
 import { accessEmail } from './access.js';
-import { admitted, personWhere } from './inboxperson.js';
+import { admitted, personWhere, withName } from './inboxperson.js';
 import { leasePolicy } from './agent/leasepolicy.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
-  agentStatus, decideBash, decideTool, releaseMessage, sawSidebar, seedAgent, staffLease,
-  talkToAgent, tellDiscarded,
+  agentStatus, decideBash, decideTool, mayEndBrowser, releaseMessage, sawSidebar, seedAgent,
+  staffLease, talkToAgent, tellDiscarded,
 } from './agent/stub.js';
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
 import { sidebarFor, unseenAnswers } from './sidebar.js';
-import { toolRequestsFor } from './toolrequests.js';
+import { decidersText, mayApprove, toolRequestsFor } from './toolrequests.js';
+import { browserRequestsFor } from './browserrequests.js';
 import {
   discardDraft, draftOf, draftsFor, draftSource, draftSummary, draftTranslation, entryOf, getDraft,
   getDraftFile, saveDraft,
@@ -36,7 +37,9 @@ import { refreshAttachment } from './discord.js';
 import { edit, remove } from './edit.js';
 import { expertEvents, recordExpertEvent } from './expertevents.js';
 import { experts } from './experts.js';
+import { dismissHand, handView, undoHand } from './hand.js';
 import { cachedGraph } from './graph.js';
+import { joinFields, joinState, requestJoin } from './join.js';
 import {
   attachable, connections, disconnect, editable, finishAuth, mentionable, post,
   postableChannels, reactable, slackAccounts, startAuth, typing,
@@ -80,7 +83,8 @@ import { DEFAULTS, readSettings, saveSettings } from './settings.js';
 import { logPost, sendKeyed } from './postkeys.js';
 import { postingOffer } from './postoffer.js';
 import {
-  ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, readState, waitingOn,
+  ATTENTION, botReplies, inboxReadFacts, latestMember, MESSAGE_MENTIONS, permalinkStatement,
+  readState, waitingOn,
 } from './threads.js';
 import {
   cleanQuery, find, MAX_RESULTS, queryVector, terms, withSnippets,
@@ -99,10 +103,11 @@ import { statsFor } from './klickhaus.js';
 import {
   saysNothing, TECH_MIN, topicList, vocab,
 } from './label.js';
+import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
-  changeArea, rebuildTopics, topicsPage, trendsApi,
+  changeArea, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics, topicsPage, trendsApi,
 } from './topicsapi.js';
 import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
@@ -110,14 +115,24 @@ import { teamVendors } from './vendors.js';
 import { orgDirectory, orgProfile } from './orgprofile.js';
 import { confirmedPairs, orgPartnerLinks } from './orgpartners.js';
 import { orgIconResponse } from './orgicon.js';
+import { ownPosts, postKey } from './ownposts.js';
+import { techIconResponse } from './techiconfile.js';
 import { notifyRoom } from './notify.js';
 import {
   aboutThreads, dismissAbout, dismissLink, entryLinks, linkedOrgsOf,
 } from './threadlinks.js';
+import {
+  decideHunch, dismissMember, getHunch, hunchesOf, listHunches, workableThreads,
+} from './hunches.js';
+import {
+  addSource, listSources, mayManage, parseScope, removeSource, scopeChannels, setEnabled, signalsOn,
+  sourceRow,
+} from './signals.js';
+import { signalDiscovery } from './signalrefs.js';
+import { SOURCE_KINDS } from './signalkinds.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
-import { openQuestions } from './questions.js';
-import { waitingFor } from './waiting.js';
+import { openAsked, waitingFor } from './waiting.js';
 import {
   addNote, readRoom, requestEntries, requestThread, resolveRequest,
 } from './requestthreads.js';
@@ -342,6 +357,9 @@ async function canSee(env, me, key) {
   return Boolean(row) && maySee(env, me)(await teamsOf(env, row), row);
 }
 
+/** `canSee`, for the MCP server's tools (src/mcp-tools.js). */
+export const canSeeThread = (env, me, key) => canSee(env, me, key);
+
 /**
  * Whose inbox it is, as SQL: `team_members.team` (or any column of team slugs) is in it with
  * `in(column)`, bound to `value`: the team, or for the personal view the viewer's teams.
@@ -444,6 +462,53 @@ export function fold(threads) {
       members: byRoot.map((m) => ({ thread: m.thread, last_at: m.last_at, any_at: m.any_at })),
     };
   }).sort((a, b) => String(b.last_at || b.any_at).localeCompare(String(a.last_at || a.any_at)));
+}
+
+/**
+ * The reactions of a thread's messages (rows of `reactions` with their reactor's identity and
+ * person, oldest first), by message key: one entry per emoji, with its count, whether the viewer
+ * gave it (`mine`), and who did (`who`: each one's name as `toAuthor` gives it, whether they are
+ * Adobe's, a bot, or the viewer; `names`, the names alone). A reactor with no account known yet is
+ * counted but not named: `count` may be more than `who`.
+ */
+function messageReactions(env, rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const list = by.get(r.message) || [];
+    let e = list.find((x) => x.emoji === r.emoji);
+    if (!e) {
+      e = {
+        emoji: r.emoji, count: 0, names: [], who: [], mine: false,
+      };
+      list.push(e);
+    }
+    e.count += 1;
+    e.mine = e.mine || Boolean(r.mine);
+    const a = r.kind || r.name || r.person_name ? toAuthor(env, r) : null;
+    if (a && a.name) {
+      e.names.push(a.name);
+      e.who.push({
+        name: a.name, staff: a.staff, ...(a.kind === 'bot' ? { bot: true } : {}), ...(r.mine ? { me: true } : {}),
+      });
+    }
+    by.set(r.message, list);
+  }
+  return by;
+}
+
+/**
+ * The reactions of threads `keys` (JSON) as `messageReactions` gives them, for viewer `me`; the
+ * thread view's, which only asks for threads they may read.
+ */
+export async function threadReactions(env, me, keys) {
+  const { results } = await env.DB.prepare(`SELECT r.message, r.emoji, i.kind, i.name, i.email,
+      i.staff, i.ours, i.display_name, p.name AS person_name, p.staff AS person_staff,
+      i.person = ? AS mine
+    FROM reactions r
+    LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +r.user_key
+    LEFT JOIN people p ON p.id = i.person
+    WHERE r.thread IN (SELECT value FROM json_each(?)) ORDER BY r.at`).bind(me.id, keys).all();
+  return messageReactions(env, results);
 }
 
 /**
@@ -675,7 +740,7 @@ export async function inbox(env, me, team, {
     { results: posted }, { results: named }, resolved, signals, { results: names },
     drafts, { results: teamRows }, teamMembers, orgs, partners, confirmed,
     { results: techRows }, stacks, techVocab, elsewhere, { yours, own },
-    unseen, agentLabels, standing,
+    unseen, agentLabels, standing, hiddenTopics,
   ] = await Promise.all([
     // Watermarks of every staff member (for "nobody at Adobe has seen it") and of the team
     // (the personal view: of the viewer's teams), the viewer's among them (someone on no team
@@ -695,7 +760,8 @@ export async function inbox(env, me, team, {
           SELECT m.person FROM team_members m WHERE ${scope.in('m.team')}))`)
       .bind(keys, me.id, scope.value).all(),
     env.DB.prepare(`SELECT thread, next_actor, next_actor_p,
-        kind AS label_kind, kind_p, urgency, resolved_p, labeled_through, title, topics FROM labels
+        kind AS label_kind, kind_p, urgency, resolved_p, labeled_through, title, topics, subtopics
+      FROM labels
       WHERE thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
     participants(env, keys),
     env.DB.prepare(`SELECT thread, emoji, COUNT(*) AS n FROM reactions
@@ -743,6 +809,8 @@ export async function inbox(env, me, team, {
     // The personal view's first page: the viewer's regulars and the customers they have been
     // active with lately, for the order of its customer column (src/standing.js).
     personal && !only && !before ? customerStanding(env.DB, me.id) : null,
+    // The drafts, dismissed and retired topics (src/areas.js): in no thread's topics, no filter.
+    uncountedTopics(env),
   ]);
   const by = (rows, f) => {
     const m = new Map();
@@ -758,10 +826,11 @@ export async function inbox(env, me, team, {
   const techBy = by(techRows, (r) => r.tech);
   const postersBy = by(posted, (r) => r.person);
   const namedBy = by(named, (r) => ({ person: r.person, staff: Boolean(r.staff) }));
-  const labelBy = new Map((labels || []).map(({ topics, ...l }) => [
+  const labelBy = new Map((labels || []).map(({ topics, subtopics, ...l }) => [
     l.thread, {
       ...applyAgentLabels(l, agentLabels.filter((r) => r.thread === l.thread)),
-      topics: topicList(topics),
+      // Its areas, and the topics under them it is in (labels.subtopics), none uncounted.
+      topics: topicList(topics, hiddenTopics, subtopics),
     },
   ]));
   // The viewer's teams.
@@ -973,6 +1042,39 @@ export function threadTech(labels) {
 }
 
 /**
+ * The tool requests of a thread (src/toolrequests.js) as its viewer `me` sees them: with
+ * `may_decide`, whether they grant or deny one (who may work the thread, `work`; for one routed
+ * to a team's managers or the admin team, only them), and `deciders`, who does, for a routed one.
+ * `decideTool` (src/agent/stub.js) asks again as one is clicked.
+ */
+async function shownToolRequests(env, me, list, work) {
+  const teams = [...new Set(list.map((r) => r.approvers).filter((x) => x && x !== 'admin'))];
+  const { results } = teams.length
+    ? await env.DB.prepare('SELECT slug, name FROM teams WHERE slug IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(teams)).all()
+    : { results: [] };
+  const names = new Map((results || []).map((t) => [t.slug, t.name]));
+  return list.map((r) => ({
+    ...r,
+    may_decide: !me.readonly && (r.approvers ? mayApprove(me, r.approvers) : work),
+    deciders: r.approvers ? decidersText(r.approvers, names.get(r.approvers)) : null,
+  }));
+}
+
+/**
+ * The browser requests of entry `key`, open ones `withdrawn` where it has no sessions now, each
+ * with whether `me` may end its running lease here (`may_end`, End now: its operator, or the
+ * admin team).
+ */
+async function shownBrowserRequests(env, me, key, list) {
+  const open = list.some((r) => r.status === 'pending' || r.status === 'reading');
+  const on = open && env.LEASE_LIMIT && await leasePolicy(env, key).catch(() => true);
+  const gone = (r) => open && !on && (r.status === 'pending' || r.status === 'reading');
+  return list.map((r) => (gone(r) ? { ...r, status: 'withdrawn', may_end: false }
+    : { ...r, may_end: r.status === 'reading' && mayEndBrowser(me, r) }));
+}
+
+/**
  * One inbox entry: the thread, or the group of re-threaded threads it stands for, with
  * every member's messages in order. Each message carries its platform `thread`. A member's
  * key opens its group (a root that is folded later was opened, linked or kept in a tab under
@@ -1015,16 +1117,14 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
   // Everything below depends only on the group: ask D1 and R2 at once, not one by one
   // (opening a thread waited for some fifteen round trips in a row).
   const [
-    link, files, { results: idx }, { results: rx }, { results: marks }, model, facts,
+    link, files, { results: idx }, reactionsBy, { results: marks }, model, facts,
     anchorLabel, { results: found }, drafts, rowOrgs, { results: appPosts }, agentOn,
     { results: memberTech }, { results: rootLinks }, place, bashRequests, sidebar, toolRequests,
-    agentLabels, { results: heldBack },
+    browserRequests,
+    agentLabels, { results: heldBack }, joining,
   ] = await Promise.all([
     // The first thread's root, else its first message, else (all of it deleted) the group's.
-    env.DB.prepare(`SELECT permalink FROM messages
-      WHERE thread IN (SELECT value FROM json_each(?1)) AND deleted = 0 AND permalink IS NOT NULL
-      ORDER BY (thread = ?2 AND id = ?3) DESC, (thread = ?2) DESC, at LIMIT 1`)
-      .bind(keys, key, row.root_id).first(),
+    permalinkStatement(env.DB, keys, key, row.root_id).first(),
     Promise.all(read.map((m) => folderFiles(env.CHANNELS, m.path, { waitUntil })))
       .then((lists) => lists.flat()),
     env.DB.prepare(`SELECT m.thread, m.id, m.source || ':' || m.tenant
@@ -1035,12 +1135,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
       FROM messages m ${identityJoin} LEFT JOIN people ap ON ap.id = i.person
       WHERE m.thread IN (SELECT value FROM json_each(?))`)
       .bind(me.id, readKeys).all(),
-    env.DB.prepare(`SELECT r.message, r.emoji, r.user_key,
-        COALESCE(p.name, i.name) AS name, i.person = ? AS mine
-      FROM reactions r
-      LEFT JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +r.user_key
-      LEFT JOIN people p ON p.id = i.person
-      WHERE r.thread IN (SELECT value FROM json_each(?)) ORDER BY r.at`).bind(me.id, readKeys).all(),
+    threadReactions(env, me, readKeys),
     env.DB.prepare(`SELECT w.person, w.thread, w.read_at, w.via
       FROM watermarks w JOIN team_members m ON m.person = w.person AND m.team = ?
       WHERE w.thread IN (SELECT value FROM json_each(?))`).bind(readers, keys).all(),
@@ -1081,39 +1176,38 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     sidebarFor(env, entryKeys),
     // The tools the agent asked for in the sidebar, and how each stands (src/toolrequests.js).
     toolRequestsFor(env, entryKeys),
+    browserRequestsFor(env, entryKeys),
     // What the agent said of the thread (src/agentlabels.js), in place of Clef's answers.
     agentLabelsFor(env.DB, [labelKey]),
     // The messages its agent was not shown, as possible prompt injections, and who let it read
-    // one since (src/agent/withheld.js): the inbox marks them.
-    row.kind === 'channel' ? env.DB.prepare(`SELECT thread, message, p, released_by_name, released_at
-      FROM agent_withheld WHERE thread IN (SELECT value FROM json_each(?))`).bind(readKeys).all()
+    // one since (src/agent/withheld.js), each of a version: the inbox marks them.
+    row.kind === 'channel' ? env.DB.prepare(`SELECT thread, message, p, edited, released_by_name,
+      released_at FROM agent_withheld WHERE thread IN (SELECT value FROM json_each(?))`).bind(readKeys).all()
       : { results: [] },
+    // Whether they are known not to be in its Teams team: the reply box offers Request to join
+    // (src/join.js).
+    posts ? joinFields(env, me, row, { waitUntil }) : {},
   ]);
   const withheld = new Map((heldBack || []).map((w) => [`${w.thread}|${w.message}`, {
     p: w.p,
+    edited: w.edited || null,
     released: w.released_at ? { by: w.released_by_name, at: w.released_at } : null,
   }]));
+  // The opspile app's own posts are never prompt injections (src/ownposts.js): a row kept of
+  // one before the agent knew it for its own says nothing. Looked up only where there are rows.
+  const heldMetas = withheld.size ? files.filter(Boolean).map((f) => f.meta)
+    .filter((meta) => withheld.has(`${meta.thread}|${meta.id}`)) : [];
+  const ownHeld = heldMetas.length ? await ownPosts(env, heldMetas) : new Set();
+  // A row is of the version the agent checked: beside an edit after it, which the agent checks
+  // again when it reads it, it says nothing (a release of the text before is not of this one).
+  const heldNow = (meta) => {
+    const w = !ownHeld.has(postKey(meta)) && withheld.get(`${meta.thread}|${meta.id}`);
+    return w && w.edited === (meta.editedAt || null) ? { p: w.p, released: w.released } : null;
+  };
   const rootLink = new Map((rootLinks || []).map((r) => [r.thread, r.permalink]));
   const asApp = new Set((appPosts || []).map((p) => `${p.thread}|${p.id}`));
   row.permalink = link ? link.permalink : null;
   const byId = new Map((idx || []).map((m) => [`${m.thread}|${m.id}`, m]));
-  const reactionsBy = new Map();
-  for (const r of rx || []) {
-    const list = reactionsBy.get(r.message) || [];
-    let e = list.find((x) => x.emoji === r.emoji);
-    if (!e) {
-      e = {
-        emoji: r.emoji, count: 0, names: [], mine: false,
-      };
-      list.push(e);
-    }
-    e.count += 1;
-    e.mine = e.mine || Boolean(r.mine);
-    if (r.name) {
-      e.names.push(r.name);
-    }
-    reactionsBy.set(r.message, list);
-  }
   const messages = files.filter(Boolean)
     .map(({ meta, body }) => {
       const m = byId.get(`${meta.thread}|${meta.id}`) || {};
@@ -1128,8 +1222,9 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
         // Whether, and as whom, the viewer may edit it (src/edit.js).
         editable: editableAs(meta, Boolean(m.mine), asApp),
         reactions: reactionsBy.get(m.mkey) || [],
-        // Withheld from the thread's agent as a possible prompt injection: `{ p, released }`.
-        withheld: withheld.get(`${meta.thread}|${meta.id}`) || null,
+        // Withheld from the thread's agent as a possible prompt injection, this version of it:
+        // `{ p, released }`.
+        withheld: heldNow(meta),
       };
     })
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -1164,6 +1259,19 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // issue in theirs (src/threadlinks.js): those the viewer may not see without their words.
     entryLinks(env, [...new Set(entryKeys)], (k) => canSee(env, me, k)),
   ]);
+  // The hunches it is in (src/hunches.js), for Adobe's people only, as /api/hunch is: its
+  // threads the viewer may not see are counted.
+  const hunches = isInternal(env, me)
+    ? await hunchesOf(env, [...new Set(entryKeys)], (k) => canSee(env, me, k), { internal: true })
+      .catch((e) => {
+        console.log(JSON.stringify({ route: 'thread', hunches: 'failed', error: e.message }));
+        return [];
+      })
+    : [];
+  // Both at once: the drafts, dismissed and retired topics (src/areas.js) are in no thread's
+  // topics (uncountedTopics never fails).
+  const vocabP = vocab(env, row.team);
+  const hiddenP = uncountedTopics(env);
   return {
     thread: {
       ...row,
@@ -1177,8 +1285,8 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     tech: [],
     thread_tech: threadTech(memberTech),
     stack: stacks[row.org] || [],
-    topics: topicList(model && model.topics),
-    vocab: await vocab(env, row.team),
+    topics: topicList(model && model.topics, await hiddenP, model && model.subtopics),
+    vocab: await vocabP,
     members: group.map((m) => ({
       thread: m.thread,
       root_at: m.root_at,
@@ -1201,6 +1309,7 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     links,
     linked: { about: joined.about, with: joined.with },
     related: joined.related,
+    hunches,
     watermarks: marks || [],
     label,
     model,
@@ -1213,12 +1322,20 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // Whether the viewer may work it (`mayWork`): reply, draft, and decide on the commands and
     // tools its agent asks for. Not so, they only see it, and talk to its agent (`maySee`).
     can_work: work,
-    ...(env.LEASE_LIMIT && me.staff && !me.readonly && work && await leasePolicy(env, key)
-      ? { lease_thread: key } : {}),
+    // What the agent asked to read in a person's browser (src/browserrequests.js), each with its
+    // grant's history. An open one of a thread that may no longer have browser sessions is
+    // `withdrawn`.
+    browser_requests: await shownBrowserRequests(env, me, key, browserRequests),
+    // Whether the viewer may connect their browser for one, or deny it (src/agent/stub.js
+    // staffLease): staff who may work the thread, not viewing as someone else.
+    may_connect: Boolean(me.staff && !me.readonly && work),
     // Whether they may reply in it as themselves (`mayReply`): not in the portal by a follow.
     can_post: posts,
+    ...joining,
     sidebar,
-    tool_requests: toolRequests,
+    // With whether the viewer decides each, and who does where that is not anyone who may work
+    // the thread (src/toolrequests.js `approvers`): another team's server is its managers'.
+    tool_requests: await shownToolRequests(env, me, toolRequests, work),
     bash_requests: bashRequests,
   };
 }
@@ -1380,7 +1497,8 @@ async function route(request, env, url, {
     // The header's Stats link (src/klickhaus.js), only where it is theirs.
     const stats = statsFor(env, me);
     return json({
-      ...me,
+      // Named as their accounts are where their row has no name yet (`withName`).
+      ...await withName(env, me),
       ...(stats ? { stats } : {}),
       // Their face in the header.
       avatar: await personAvatar(env, me),
@@ -1406,8 +1524,9 @@ async function route(request, env, url, {
       rooms: await roomsOf(env, me),
       // What they follow and mute, and what their teams follow (src/following.js).
       follows: await followsOf(env, me),
-      // The questions thread agents asked them that wait (src/questions.js): on Inbox.
-      questions: await openQuestions(env, me.email),
+      // The questions thread agents asked them that wait (src/questions.js), and the tool
+      // requests routed to the teams they manage (src/toolrequests.js): on Inbox.
+      questions: await openAsked(env, me),
       // The customer portal's apps delegated to a team they manage: the header's Portal page
       // (src/portaladmin.js), which the admin team has for every app.
       ...(isAdmin(me) ? {} : { portalApps: await managedApps(env, me) }),
@@ -1450,6 +1569,22 @@ async function route(request, env, url, {
     return json(await techInfo(env, me, {
       tech: url.searchParams.getAll('tech'), name: url.searchParams.get('name'),
     }));
+  }
+  // The Topics page's New and proposed (src/topicpage.js): the drafts, the splits and the
+  // catalog's proposals, with examples of the threads the viewer may see.
+  if (url.pathname === '/api/topics/proposed') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    return request.method === 'GET' ? proposedPage(env, me) : json({ error: 'GET' }, 405);
+  }
+  // What a Rebuild does now, and the last reconcile (src/topicrebuild.js): what the page follows
+  // while one is under way, without the whole map.
+  if (url.pathname === '/api/topics/rebuild') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    return request.method === 'GET' ? rebuildPage(env) : json({ error: 'GET' }, 405);
   }
   // The Topics page, for every internal user (src/topicsapi.js).
   if (url.pathname === '/api/topics') {
@@ -1515,6 +1650,17 @@ async function route(request, env, url, {
     }
     return changeArea(env, me, request.method, await request.json().catch(() => ({})));
   }
+  // A topic moved under another, or merged into one beside it, on the Topics page.
+  if (url.pathname === '/api/areas/move' || url.pathname === '/api/areas/merge') {
+    if (me.readonly) {
+      return json({ error: 'read-only while viewing as someone else' }, 403);
+    }
+    if (request.method !== 'POST') {
+      return json({ error: 'POST' }, 405);
+    }
+    const body = await request.json().catch(() => ({}));
+    return url.pathname === '/api/areas/move' ? moveArea(env, me, body) : mergeArea(env, me, body);
+  }
   if (url.pathname === '/api/standing') {
     // The star and the mute of the personal view's customer column (src/standing.js): `{ org,
     // mark: star | unstar | mute }` sets it now, with `at` (null or the `was` it answered) undoes
@@ -1541,7 +1687,8 @@ async function route(request, env, url, {
       return json({ ...await followsOf(env, me), tech: await followable(env) });
     }
     if (request.method === 'PUT') {
-      // `{ kind, target, follow, team? }` or `{ kind: 'org', target, mute }` (src/following.js).
+      // `{ kind, target, follow, team? }` or `{ kind: 'org', target, mute }` (src/following.js);
+      // a follow of a draft topic confirms it, and says so in `confirmed`.
       const body = await request.json().catch(() => ({}));
       // A thread, where they may work it (its entry, as its page has it).
       const mayFollowThread = async (key) => {
@@ -1552,7 +1699,12 @@ async function route(request, env, url, {
       if (res.error) {
         return json({ error: res.error }, res.status || 400);
       }
-      return json({ ...await followsOf(env, me), changed: res.changed });
+      // A draft topic followed: what became of it (src/topicconfirm.js).
+      return json({
+        ...await followsOf(env, me),
+        changed: res.changed,
+        ...(res.confirmed ? { confirmed: res.confirmed } : {}),
+      });
     }
     return json({ error: 'GET or PUT' }, 405);
   }
@@ -1714,6 +1866,15 @@ async function route(request, env, url, {
     const body = await request.json().catch(() => ({}));
     return decideBash(env, me, body, working, { run: bash[1] === 'run', seeing, inboxTools });
   }
+  // Asking admin-bot to be added to a Teams team one is not in, and whether one is in now
+  // (src/join.js).
+  if (url.pathname === '/api/join' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return requestJoin(env, me, body, working);
+  }
+  if (url.pathname === '/api/join' && request.method === 'GET') {
+    return joinState(env, me, url.searchParams.get('thread'), working);
+  }
   // Someone is writing a reply: the customer portal shows its customers (src/post.js).
   if (url.pathname === '/api/typing' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
@@ -1747,6 +1908,113 @@ async function route(request, env, url, {
     }
     await notifyRoom(env, await teamsOf(env, t), { type: 'thread', thread: res.thread });
     return json(res);
+  }
+  // Hunch Engineering (src/hunches.js): Adobe's people read the hunches whose threads they may
+  // see, and decide them; the others' threads are counted.
+  if (url.pathname === '/api/hunches' && request.method === 'GET') {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    return json({
+      hunches: await listHunches(env, (k) => canSee(env, me, k), {
+        status: url.searchParams.get('status') || 'shown',
+        since: url.searchParams.get('since'),
+        limit: Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 20)),
+        internal: true,
+      }),
+    });
+  }
+  // Signals (src/signals.js): a team's or a customer's alert channels and feeds, which Adobe's
+  // people read and the scope's managers change.
+  if (url.pathname.startsWith('/api/signals/')) {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    if (!signalsOn(env)) {
+      return json({ error: 'Signals are not set up here.', off: true }, 503);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/signals/discovery') {
+      return isAdmin(me) ? json(await signalDiscovery(env)) : json({ error: 'not found' }, 404);
+    }
+    if (request.method === 'GET' && (url.pathname === '/api/signals/sources'
+      || url.pathname === '/api/signals/channels')) {
+      const scope = url.searchParams.get('scope');
+      if (!parseScope(scope)) {
+        return json({ error: 'give a scope: team:<slug> or org:<slug>' }, 400);
+      }
+      const may = await mayManage(env, me, scope);
+      if (url.pathname === '/api/signals/channels') {
+        return may ? json({ channels: await scopeChannels(env, scope) }) : json({ error: 'not allowed' }, 403);
+      }
+      return json({ sources: await listSources(env, [scope]), may, kinds: SOURCE_KINDS });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const row = url.pathname === '/api/signals/sources' ? null : await sourceRow(env, body.id);
+      const scope = row ? row.scope : body.scope;
+      if (!(await mayManage(env, me, scope))) {
+        return json({ error: 'only the managers of its team, or the admin team' }, 403);
+      }
+      let res;
+      if (url.pathname === '/api/signals/sources') {
+        res = await addSource(env, me, body);
+      } else if (url.pathname === '/api/signals/sources/remove' && row) {
+        res = await removeSource(env, row.id);
+      } else if (url.pathname === '/api/signals/sources/enable' && row) {
+        res = await setEnabled(env, row.id, Boolean(body.enabled));
+      } else {
+        return json({ error: 'not found' }, 404);
+      }
+      return res.error ? json({ error: res.error }, res.status || 400)
+        : json({ ...res, sources: await listSources(env, [scope]) });
+    }
+    return json({ error: 'not found' }, 404);
+  }
+  if (url.pathname === '/api/hunch' || url.pathname.startsWith('/api/hunch/')) {
+    if (!internal(env, me)) {
+      return json({ error: 'not found' }, 404);
+    }
+    const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+    const id = request.method === 'POST' ? body.id : url.searchParams.get('id');
+    const view = await getHunch(env, id, (k) => canSee(env, me, k), { internal: true });
+    if (!view) {
+      return json({ error: 'not found' }, 404);
+    }
+    if (request.method === 'GET' && url.pathname === '/api/hunch') {
+      return json({ hunch: view });
+    }
+    if (request.method !== 'POST' || me.readonly) {
+      return json({ error: 'not allowed' }, 405);
+    }
+    const workable = async (k) => {
+      const e = await entryOf(env, k);
+      return e ? working(e.teams, e) : false;
+    };
+    let res;
+    if (url.pathname === '/api/hunch') {
+      res = await decideHunch(env, me, body);
+    } else if (url.pathname === '/api/hunch/thread') {
+      res = await dismissMember(env, me, body);
+    } else if (url.pathname === '/api/hunch/drafts') {
+      // One update for every thread of the hunch the viewer may work, where none has a draft.
+      const list = await workableThreads(env, id, workable);
+      const out = { drafted: [], kept: [] };
+      for (const k of list || []) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await saveDraft(env, me, { thread: k, text: body.text, base: null }, working);
+        (r.ok ? out.drafted : out.kept).push(k);
+      }
+      res = { ok: true, ...out };
+    } else if (url.pathname === '/api/hunch/workable') {
+      res = { ok: true, threads: await workableThreads(env, id, workable) };
+    } else {
+      return json({ error: 'not found' }, 404);
+    }
+    if (res.error) {
+      return json({ error: res.error }, res.status || 400);
+    }
+    const now = await getHunch(env, id, (k) => canSee(env, me, k), { internal: true });
+    return json({ ...res, hunch: now });
   }
   if (url.pathname === '/api/resolve' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
@@ -1811,6 +2079,19 @@ async function route(request, env, url, {
       limit: url.searchParams.get('limit'),
       groups: only.length ? only : null,
     }));
+  }
+  if (url.pathname === '/api/inbox' && url.searchParams.get('view') === 'hand') {
+    // Needs a hand (src/hand.js): the personal view's entries the viewer could help with. Under
+    // "view as" it is the person looked at's, read-only, as the personal view above.
+    return json(await handView(env, me, inbox));
+  }
+  if (url.pathname === '/api/hand/dismiss') {
+    const body = await request.json().catch(() => ({}));
+    if (request.method === 'POST') {
+      return dismissHand(env, me, body);
+    }
+    return request.method === 'DELETE' ? undoHand(env, me, body)
+      : json({ error: 'POST or DELETE' }, 405);
   }
   if (url.pathname === '/api/inbox') {
     if (!inTeam(me, team)) {
@@ -1926,6 +2207,12 @@ async function route(request, env, url, {
   const icon = /^\/api\/org-icon\/([a-z0-9-]{1,63})\/([0-9a-f]{40})$/.exec(url.pathname);
   if (icon && request.method === 'GET') {
     return orgIconResponse(env, icon[1], icon[2], { request, waitUntil });
+  }
+  // A product's icon, beside its file of a team's catalog (src/techiconfile.js): for anyone
+  // signed in to the inbox, as every page may show the product.
+  const techIcon = /^\/api\/tech-icon\/([a-z0-9-]{1,63})\/([0-9a-f]{40})$/.exec(url.pathname);
+  if (techIcon && request.method === 'GET') {
+    return techIconResponse(env, techIcon[1], techIcon[2], { request, waitUntil });
   }
   // What the customer portal keeps and the inbox shows: a picture someone uploaded there, a
   // customer's logo (src/portalsource.js). For anyone signed in to the inbox.

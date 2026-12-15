@@ -438,6 +438,7 @@ header .note { white-space: nowrap; }
    which is gone once you type and reads as a value while you do not. What else there is to
    say (a format, an example, what happens with it) is help text under the field. */
 .spectrum .fld { display: flex; flex-direction: column; gap: var(--spectrum-spacing-75); min-width: 0; }
+.spectrum .fld[hidden] { display: none; }
 .spectrum .fld > span { color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-regular-font-weight); line-height: var(--spectrum-line-height-100); white-space: nowrap; }
 .spectrum .fld.grow { flex: 1; }
 .spectrum .fld > :is(input, select) { width: 100%; }
@@ -768,27 +769,64 @@ header .note { white-space: nowrap; }
 dialog.followsheet .top { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
 dialog.followsheet .close { flex: none; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
 .spectrum .fs-lead { margin: 0; font-size: var(--spectrum-font-size-100); line-height: var(--spectrum-line-height-200); color: var(--spectrum-neutral-subdued-content-color-default); }
-dialog.followsheet { width: min(calc(var(--spectrum-spacing-100) * 70), 94vw); max-height: 86vh; padding: 0; overflow: hidden; }
+dialog.followsheet { width: min(calc(var(--spectrum-spacing-100) * 96), 94vw); max-height: 86vh; padding: 0; overflow: hidden; }
 dialog.followsheet form { display: flex; flex-direction: column; max-height: 86vh; }
 dialog.followsheet .fs-body { overflow: auto; }
 .fs { display: flex; flex-direction: column; gap: var(--spectrum-spacing-300); }
-.fs-list { display: flex; flex-direction: column; gap: var(--spectrum-spacing-300); }
-.fs-kind ul { margin: 0; padding: 0; list-style: none; }
-.fs-row { display: flex; align-items: center; gap: var(--spectrum-spacing-200); }
-.fs-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.spectrum dialog.followsheet { color: var(--ink); background: var(--spectrum-background-layer-2-color); border: 0; border-radius: var(--spectrum-corner-radius-extra-large-default); box-shadow: var(--s2-elevated); }
+.fs-list { display: flex; flex-direction: column; gap: var(--spectrum-spacing-400); }
+/* Each suggestion a row: its icon, name and Follow on one line, then why, where it is busy and
+   who follows it, as chips and faces (the names in their tooltips). Two columns where they fit,
+   the rows parted by rules rather than each in a box of its own. */
+.fs-kind ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0 var(--spectrum-spacing-400);
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--spectrum-spacing-100) * 40), 1fr)); }
+.fs-card { display: grid; grid-template-columns: auto minmax(0px, 1fr) auto; align-items: center;
+  column-gap: var(--spectrum-spacing-200); row-gap: var(--spectrum-spacing-100); }
+.fs-name { min-width: 0; display: flex; flex-direction: column; }
+.fs-nm, .fs-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-200); }
+.fs-why, .fs-at, .fs-by { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75); }
+.fs-stack { display: inline-flex; }
+.fs-stack .fs-av + .fs-av { margin-inline-start: calc(var(--spectrum-spacing-75) * -1); }
+.av.fs-av { position: relative; display: inline-grid; flex: none; place-items: center; overflow: hidden;
+  width: var(--spectrum-spacing-300); height: var(--spectrum-spacing-300); }
+.av.fs-av img { position: absolute; inset: 0px; width: 100%; height: 100%; object-fit: cover; }
+/* A product's icon is a logo (src/techicon.js): whole, with room around it, never cut. */
+.av.fs-av.logo img { box-sizing: border-box; padding: var(--spectrum-spacing-75); object-fit: contain; }
+/* On white in either theme: a logo is drawn for a light background (a black mark disappears on a
+   dark one). Above the theme's background of the faces, below. */
+.spectrum .av.fs-av.logo img { background: var(--spectrum-white); }
+.av.fs-av.big { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); }
+/* The faces of a stack are ringed in what is behind them: the dialog's layer, or the list's. */
+.spectrum dialog.followsheet { --fs-bg: var(--spectrum-background-layer-2-color); color: var(--ink); background: var(--spectrum-background-layer-2-color); border: 0; border-radius: var(--spectrum-corner-radius-extra-large-default); box-shadow: var(--s2-elevated); }
 .spectrum dialog.followsheet::backdrop { background: var(--spectrum-overlay-color); }
 .spectrum dialog.followsheet .top { padding: var(--spectrum-spacing-400) var(--spectrum-spacing-400) var(--spectrum-spacing-200); }
 .spectrum dialog.followsheet h2 { margin: 0; font-size: var(--spectrum-font-size-300); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum dialog.followsheet .close { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); border-radius: var(--s2-radius); color: var(--spectrum-neutral-content-color-default); background: transparent; }
 .spectrum dialog.followsheet .close:hover { background: var(--spectrum-gray-200); }
 .spectrum dialog.followsheet .fs-body { padding: 0 var(--spectrum-spacing-400) var(--spectrum-spacing-400); }
-.spectrum .fs-kind h3 { margin: 0 0 var(--spectrum-spacing-75); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-subdued-content-color-default); }
-.spectrum .fs-row { min-height: var(--s2-ctl); padding: var(--spectrum-spacing-75) 0; border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200); }
-.spectrum .fs-row:last-child { border-bottom: 0; }
-.spectrum .fs-nm { font-size: var(--spectrum-font-size-100); color: var(--spectrum-neutral-content-color-default); }
-.spectrum .fs-of, .spectrum .fs-why { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
-.spectrum .fs-note { margin: 0; font-size: var(--spectrum-font-size-100); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .fs-card { padding: var(--spectrum-spacing-200) 0; border-top: var(--spectrum-border-width-100) solid var(--spectrum-gray-200); }
+.spectrum .fs-av { font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-gray-25);
+  border-radius: 50%; box-shadow: 0px 0px 0px var(--spectrum-border-width-200) var(--fs-bg, var(--content)); }
+.spectrum .fs-av.sq { border-radius: var(--spectrum-corner-radius-75); }
+.spectrum .fs-av.big { font-size: var(--spectrum-font-size-200); border-radius: var(--spectrum-corner-radius-100); box-shadow: none; }
+.spectrum .fs-av img { background: var(--spectrum-background-layer-2-color); }
+.spectrum .fs-kind h3 { margin: 0px 0px var(--spectrum-spacing-100); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .fs-nm { font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-content-color-default); }
+.spectrum .fs-of { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .fs-lbl, .spectrum .fs-more, .spectrum .fs-team { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+/* Why: a Tag-like chip, tinted by the signal. */
+.spectrum .fs-why { padding: 0px var(--spectrum-spacing-100); min-height: var(--spectrum-component-height-75); border-radius: var(--spectrum-corner-radius-full);
+  font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-gray-100); }
+.spectrum .fs-why::before { content: ""; width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); border-radius: 50%; background: var(--spectrum-gray-500); }
+.spectrum .fs-why[data-why="reply"] { background: var(--spectrum-blue-100); }
+.spectrum .fs-why[data-why="reply"]::before { background: var(--spectrum-blue-800); }
+.spectrum .fs-why[data-why="spark"] { background: var(--spectrum-purple-100); }
+.spectrum .fs-why[data-why="spark"]::before { background: var(--spectrum-purple-800); }
+.spectrum .fs-why[data-why="people"] { background: var(--spectrum-seafoam-100); }
+.spectrum .fs-why[data-why="people"]::before { background: var(--spectrum-seafoam-800); }
+.spectrum .fs-why[data-why="chat"]::before { background: var(--spectrum-cyan-800); }
+.spectrum .fs-why[data-why="trend"]::before { background: var(--spectrum-orange-800); }
+.spectrum .fs-note { margin: 0px; font-size: var(--spectrum-font-size-100); color: var(--spectrum-neutral-subdued-content-color-default); }
 
 /* Following and muting (ui/follow.js), every page's: Follow a ToggleButton, quiet and small, or a
    split one whose chevron opens who follows it (a Menu of checkable rows); Mute a ToggleButton
@@ -859,6 +897,9 @@ dialog.followsheet .fs-body { overflow: auto; }
 .spectrum .menu .item .fo-who { flex: 1; text-align: start; }
 .spectrum .menu .item .fo-ico { width: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .menu .item small { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+/* A follow whose count moved, or whose target is gone (ui/follow.js, src/followcounts.js). */
+.spectrum .menu .item small.fo-moved { color: var(--spectrum-notice-visual-color); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .menu .item small.fo-gone { color: var(--spectrum-negative-visual-color); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .fo-pop .fo-another { display: grid; gap: var(--spectrum-spacing-50); padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); }
 .spectrum .fo-pop .fo-find { min-height: var(--s2-ctl); }
 .spectrum .fo-pop .fo-hint { margin: var(--spectrum-spacing-75) var(--spectrum-spacing-100) var(--spectrum-spacing-50); max-width: calc(var(--spectrum-spacing-100) * 34); font-size: var(--spectrum-font-size-75); }
@@ -1215,6 +1256,7 @@ dialog.followsheet .fs-body { overflow: auto; }
 }
 .sidenav .navsub .navrow { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100)); }
 .sidenav .navrow.d1 { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100)); }
+.sidenav .navrow.d2 { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + 2 * (var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100))); }
 .sidenav .navsub .navsub .navrow { padding-inline-start: calc(var(--spectrum-component-edge-to-text-100) + 2 * (var(--spectrum-workflow-icon-size-75) + var(--spectrum-text-to-visual-100))); }
 .sidenav .navnote, .sidenav .navempty {
   padding: var(--spectrum-spacing-75) var(--spectrum-component-edge-to-text-100);

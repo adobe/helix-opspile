@@ -12,7 +12,7 @@
 
 /**
  * The TLA+ models of docs/models (docs/models/README.md), checked with everystate's WebAssembly
- * build, and the fingerprints of the functions each was compared with.
+ * build, and the fingerprints of the functions (and workflow jobs) each was compared with.
  *
  *   npm run models                 checks every model, as `npm test` does (test/models.test.js)
  *   npm run models -- Watch        checks one
@@ -29,6 +29,7 @@ import { Worker } from 'node:worker_threads';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
+import { parse as parseYaml } from 'yaml';
 
 /** The repository; OPSPILE_MODELS_ROOT for another (test/models.test.js stamps a copy). */
 export const ROOT = process.env.OPSPILE_MODELS_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,14 +37,49 @@ export const DIR = join(ROOT, 'docs/models');
 /**
  * How long one configuration may take in `npm test` (the WebAssembly build, on a CI runner, about
  * half as fast as a laptop): a model that needs more is bounded too loosely for every push. Bigger
- * bounds are for `npx everystate -workers auto` by hand.
+ * bounds are for `npx everystate -workers auto` by hand. It is the CPU time of the check's
+ * thread, not the time on the clock: on a machine busy with the tests' other files (or anything
+ * else), a check gets a part of a core, and its time on the clock says more of the machine than
+ * of the model.
  */
 export const LIMIT_MS = 15_000;
+/**
+ * Time on the clock after which a check is ended all the same, CPU time or not: only so that a
+ * worker that does not finish cannot hold the run. Far over LIMIT_MS, so that it is never what a
+ * busy machine runs into first.
+ */
+export const WALL_MS = 20 * LIMIT_MS;
+/** How often the CPU time of a check is read while it runs. */
+const POLL_MS = 250;
 /** Configurations checked at once, each in a worker thread of its own. */
 export const AT_ONCE = Math.max(1, Math.min(8, availableParallelism() - 1));
 
-/** A line of a model's `Code:` block: a file, a function in it, its fingerprint (8 hex). */
-const CODE_LINE = /^[ \t]*((?:src|ui|scripts|portal)\/\S+\.m?js)[ \t]+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)[ \t]+([0-9a-f]{8}|-{8})[ \t]*$/gm;
+/**
+ * A line of a model's `Code:` block: a file, a function in it, its fingerprint (8 hex). The file
+ * may be a workflow of .github/workflows, and the function one of its jobs, by its id.
+ */
+const CODE_LINE = /^[ \t]*((?:src|ui|scripts|portal)\/\S+\.m?js|\.github\/workflows\/\S+\.ya?ml)[ \t]+([A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$]*)?)[ \t]+([0-9a-f]{8}|-{8})[ \t]*$/gm;
+
+/** Whether `file` is a workflow, whose "functions" are its jobs. */
+const isWorkflow = (file) => /\.ya?ml$/.test(file);
+
+/**
+ * The job `name` of the workflow `source`, as parsed (its comments and layout are not in it),
+ * without the `env` of the job and of its steps: that hands the bindings to the deploy (README,
+ * "Bindings"), and a new binding changes neither what the steps do nor their order.
+ */
+function findJob(source, name) {
+  const job = parseYaml(source)?.jobs?.[name];
+  if (!job || typeof job !== 'object') {
+    return null;
+  }
+  const withoutEnv = (x) => Object.fromEntries(Object.entries(x).filter(([key]) => key !== 'env'));
+  const out = withoutEnv(job);
+  if (Array.isArray(out.steps)) {
+    out.steps = out.steps.map(withoutEnv);
+  }
+  return out;
+}
 
 /** The top-level function (or `Class.method`) `name` of the module `source`, as its AST node. */
 function findFunction(source, name) {
@@ -67,22 +103,31 @@ function findFunction(source, name) {
   return null;
 }
 
-/**
- * The fingerprint of function `name` in `file` (relative to the repository): its tokens, so that
- * a change of comments or layout leaves it, and any change of code changes it.
- */
-export function fingerprint(file, name) {
-  const source = readFileSync(join(ROOT, file), 'utf8');
+/** The fingerprint of function (or job) `name` of `source`, the text of `file`. */
+export function fingerprintOf(file, source, name) {
+  const hash = createHash('sha256');
+  if (isWorkflow(file)) {
+    const job = findJob(source, name);
+    return job ? hash.update(JSON.stringify(job)).digest('hex').slice(0, 8) : null;
+  }
   const node = findFunction(source, name);
   if (!node) {
     return null;
   }
   const text = source.slice(node.start, node.end);
-  const hash = createHash('sha256');
   for (const t of acorn.tokenizer(text, { ecmaVersion: 'latest', sourceType: 'module' })) {
     hash.update(text.slice(t.start, t.end)).update('\u0001');
   }
   return hash.digest('hex').slice(0, 8);
+}
+
+/**
+ * The fingerprint of function `name` in `file` (relative to the repository): its tokens, so that
+ * a change of comments or layout leaves it, and any change of code changes it. Of a workflow's
+ * job, the job without its `env` (findJob).
+ */
+export function fingerprint(file, name) {
+  return fingerprintOf(file, readFileSync(join(ROOT, file), 'utf8'), name);
 }
 
 /** Every model: its module name, source, the functions it names and its configurations. */
@@ -125,13 +170,17 @@ const WORKER = `
   import { parentPort, workerData } from 'node:worker_threads';
   const { check, init } = await import(workerData.url);
   await init();
-  parentPort.postMessage(check(workerData.input).result);`;
+  const before = process.threadCpuUsage();
+  const { result } = check(workerData.input);
+  const { user, system } = process.threadCpuUsage(before);
+  parentPort.postMessage({ ...result, cpuMs: Math.round((user + system) / 1000) });`;
 
 /**
- * Checks configuration `config` of `model` in a worker thread: everystate's result, or
- * `{ status: 'timeout' }` once it took `limit` ms (the worker is ended then).
+ * Checks configuration `config` of `model` in a worker thread: everystate's result, with
+ * `cpuMs`, the CPU time of the check; or `{ status: 'timeout' }` once the worker's thread used
+ * `limit` ms of CPU time (or `wall` ms passed), the worker ended then.
  */
-export function run(model, config, { limit = LIMIT_MS } = {}) {
+export function run(model, config, { limit = LIMIT_MS, wall = WALL_MS } = {}) {
   const input = { root: model.name, modules: modules(), config: config.text };
   return new Promise((resolve, reject) => {
     const w = new Worker(WORKER, {
@@ -141,19 +190,37 @@ export function run(model, config, { limit = LIMIT_MS } = {}) {
       // WebAssembly recursion runs on the engine's stack (everystate's checkAsync does the same).
       resourceLimits: { stackSizeMb: 256 },
     });
-    const timer = setTimeout(() => {
+    // The whole thread's CPU time, its start too: never less than the check's. A Node without
+    // worker.cpuUsage (before 24.6) has the clock only, and ends the check at `limit` on it.
+    const cpu = typeof w.cpuUsage === 'function';
+    const timers = [];
+    let done = false;
+    const end = (r, e) => {
+      if (done) {
+        return;
+      }
+      done = true;
+      timers.forEach(clearTimeout);
       w.terminate();
-      resolve({ status: 'timeout', distinct: null });
-    }, limit);
-    w.once('message', (r) => {
-      clearTimeout(timer);
-      w.terminate();
-      resolve(r);
-    });
-    w.once('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
+      if (e) {
+        reject(e);
+      } else {
+        resolve(r);
+      }
+    };
+    if (cpu) {
+      timers.push(setInterval(() => {
+        w.cpuUsage().then(({ user, system }) => {
+          const cpuMs = Math.round((user + system) / 1000);
+          if (cpuMs > limit) {
+            end({ status: 'timeout', distinct: null, cpuMs });
+          }
+        }, () => {});
+      }, POLL_MS));
+    }
+    timers.push(setTimeout(() => end({ status: 'timeout', distinct: null, wall: cpu }), cpu ? wall : limit));
+    w.once('message', (r) => end(r.cpuMs > limit ? { status: 'timeout', distinct: r.distinct, cpuMs: r.cpuMs } : r));
+    w.once('error', (e) => end(null, e));
   });
 }
 
@@ -180,7 +247,7 @@ export function stamp(model) {
   for (const c of model.code) {
     const now = fingerprint(c.file, c.fn);
     if (!now) {
-      throw new Error(`${c.fn} is no top-level function of ${c.file}`);
+      throw new Error(`${c.fn} is no top-level function (or job) of ${c.file}`);
     }
     source = source.replace(new RegExp(`^([ \\t]*${c.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]+${c.fn.replace('.', '\\.')}[ \\t]+)(?:[0-9a-f]{8}|-{8})`, 'm'), `$1${now}`);
     stamped.push({ ...c, hash: now });
@@ -202,6 +269,9 @@ async function main(args) {
   if (names.length && all.length !== names.length) {
     throw new Error(`no such model: ${names.filter((n) => !all.some((m) => m.name === n)).join(', ')}`);
   }
+  console.log(typeof Worker.prototype.cpuUsage === 'function'
+    ? `limit: ${LIMIT_MS / 1000} s of CPU per configuration (Node ${process.versions.node})`
+    : `limit: ${LIMIT_MS / 1000} s on the clock per configuration: Node ${process.versions.node} has no worker.cpuUsage`);
   const jobs = [];
   for (const m of all) {
     if (stamping) {
@@ -214,7 +284,7 @@ async function main(args) {
         const t = Date.now();
         const r = await run(m, c);
         const ok = c.broken ? !['ok', 'timeout', 'error', 'init-error', 'assumption', 'incomplete'].includes(r.status) : r.status === 'ok';
-        console.log(`${ok ? 'ok  ' : 'FAIL'} ${relative(ROOT, join(DIR, c.file))}: ${r.status}${r.name ? ` ${r.name}` : ''}, ${r.distinct} states, ${Date.now() - t} ms${c.broken ? ' (must fail)' : ''}`);
+        console.log(`${ok ? 'ok  ' : 'FAIL'} ${relative(ROOT, join(DIR, c.file))}: ${r.status}${r.name ? ` ${r.name}` : ''}, ${r.distinct} states, ${r.cpuMs ?? '?'} ms CPU, ${Date.now() - t} ms${c.broken ? ' (must fail)' : ''}`);
         return ok;
       });
     }

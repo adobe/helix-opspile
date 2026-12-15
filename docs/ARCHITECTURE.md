@@ -11,8 +11,8 @@ plain JavaScript, fed by separate ingestion services, with the data store doing 
 lifting.
 
 Everything runs on Cloudflare (Workers, R2, D1, Durable Objects, Workers AI, Vectorize,
-Artifacts, AI Gateway) in a single account; the thread agents' model is Claude on Amazon
-Bedrock, reached through AI Gateway.
+Artifacts, AI Gateway) in a single account; thread agents use Claude by default, or a model
+under comparison, on Amazon Bedrock through AI Gateway.
 
 ## The four piles
 
@@ -157,12 +157,15 @@ Following lists what you follow and mute, on every page.
 **Following technologies.** A team follows technologies of the tech stack (`team_follows`, migration
 0072; its managers and the admin team pick them on its page, `PUT /api/admin/follows`), and so does a
 person (`person_follows`; from a thread's tech stack dropdown, or the Following section of their menu,
-`PUT /api/follows`). A thread that shows one is in the team's inbox, or the person's personal view,
-whichever team its channel is filed under, and they work it there as a shared channel's: read,
-reply, react, resolve, draft, search, live updates, notifications, the MCP server. What a thread
-shows is its own label's (`labels.tech`: what Clef is sure of, and what the rules detected), not its
-channel's or its customer's, so a team that follows Experience Workspace gets the threads about it,
-not every thread of a customer that uses it; and an inbox entry shows what any of its members does.
+`PUT /api/follows`); a follow is written only while its id is a technology of the tech stack as
+the insert runs, so a compile that moved it meanwhile leaves no follow of an id nobody has
+(docs/models/CatalogMoves.tla). A thread that shows one is in the team's inbox, or the person's
+personal view, whichever team its channel is filed under, and they work it there as a shared
+channel's: read, reply, react, resolve, draft, search, live updates, notifications, the MCP
+server. What a thread shows is its own label's (`labels.tech`: what Clef is sure of, and what the
+rules detected), not its channel's or its customer's, so a team that follows Experience Workspace
+gets the threads about it, not every thread of a customer that uses it; and an inbox entry shows
+what any of its members does.
 Conversations only: an alert channel's threads are followed by none. Anyone who may sign in
 follows, on an ops team or not: someone who signed in from `SIGNIN_DOMAINS` on no team follows as a
 team's member does, and their follows are how threads come into their personal view. What a follow
@@ -182,10 +185,17 @@ A person also follows a **customer**, a **person** or an **area** (`person_follo
 its people posted in, "Public channels"), the threads the person
 posted in, and those Clef puts in the area (`thread_areas`, by index, written with the label, as
 `thread_tech` is) are in their personal view the same way, and in `followersOf` for live updates
-and notifications. And (migration 0107) an **account**, a customer's person known by their identity
-key only (`messages.author_key`, by `messages_author`; the first of the accounts the Topics page
-counts as one), whose threads they posted in come the same way; and a **thread** itself (its key,
-its entry's members by it), a conversation they may work already (`mayWork`, asked by
+and notifications. An area's follow is of its path ("Labels and facts"), and catches the topics
+under it too: a `thread_areas` row of the path or of one under it (`cdn/purges` for `cdn`, not
+`cdn-x`; one index range per follow, src/areas.js `catchesTopic`), but none of a draft, a
+dismissed or a retired one. Nobody may follow a dismissed or a retired one, and a follow of a
+draft confirms it (src/topicconfirm.js, "Labels and facts"); the follow is written only while
+its path is a topic (an `INSERT … SELECT … WHERE`, so a compile that moved it in between leaves
+no follow of a path nobody has). And (migration 0107) an **account**, a customer's person known
+by their identity key only (`messages.author_key`, by `messages_author`; the first of the
+accounts the Topics page counts as one), whose threads they posted in come the same way; and a
+**thread** itself (its key, its entry's members by it), a conversation they may work already
+(`mayWork`, asked by
 `PUT /api/follows`): following it keeps it in their personal view, and never opens one to them. A team follows an **area** too (`team_follows_by`, migration 0105): the threads
 Clef puts in it are in the team's inbox as those that show a technology it follows are
 (`followedByTeam`, `followingTeams`; the relabel's room event names the areas it joined or left,
@@ -198,16 +208,100 @@ those that show a technology it follows are (`followedByTeam`, `entryFollows`' `
 channel of their team back to the admin team (`POST /api/admin/release`) or takes it out of their
 team's inbox where it is shared by hand, and asks for one of another team's (a request with `move`).
 
+**What a follow catches** (`src/followcounts.js`, migration 0150) is what Clef says, so it moves
+with the catalog and with a relabel, and a team should hear of it: in December 2026 a product
+split out of another's description, and the relabel after it, took one team's follow of the new
+product from 6 threads to about 130 and the other's down by a fifth. Once a day the cron counts,
+for every technology and area a team or a person follows, the conversations it catches that began
+in the last 26 weeks (`catches` in src/follows.js: the inbox's own predicate, by index), and
+keeps the snapshot (`follow_snapshots`, `follow_counts`), the newest eight. A target that went up
+or down by more than a tenth since the previous snapshot, and by five threads at least, moved; one
+no team has any more is gone: a technology in no team's `tech_stack` that no `tech_moves` maps,
+an area in no team's `areas` (a file deleted, or renamed without `moved_from`). Each team that
+follows it (and followed it before the previous snapshot, for a move) is told in its inbox: a
+thread (`follow_reports`, kind `follow` of "Requests as threads") for its managers, in their
+personal view and the team's inbox, counted with what waits for them, or for the admin team where
+the team has no manager, as a tool request is routed. It names the product or the topic, the
+counts before and after with the day, and the likely cause: a compile since of a team's catalog or
+areas (its `catalog_commit` is another than at the previous snapshot) and a relabel (a tenth of
+the window's conversations or more labeled again without a new message since), or that neither
+happened; and a link to its threads in the team's inbox. Never a thread or a customer. **Seen**
+(a move) and **Keep it** (a gone follow, not told again while it stays gone) end it, and
+**Unfollow** ends the follow too (`PUT /api/follows`' rules: a manager or the admin team); the
+cron ends one whose follow ended elsewhere, one whose follow a compile moved to another id
+(`moved`, saying which: `tech_moves`, `topic_moves`) and a gone one whose target a team has again
+(`back`),
+and never ends a follow itself. A person's own follows show it where they manage them, their
+menu's Following: what moved in the last week, its counts in place of the kind ("6 → 130", the
+counts and the day in its tooltip), and "gone" (`followState`'s `moved`, `personNotes`). Each move
+and each gone target is logged (`route: 'follows'`, `moved` or `gone`, with the teams and the
+number of people that follow it). A customer's follow is not counted: it is moved by the channels'
+filing, not by Clef, and a report could not name it. A failed count writes no snapshot, which is
+not zero; a snapshot whose reports failed is reported by the next run, on whatever day, before
+that day's own, and one whose reports keep failing holds up nothing else and is logged once a day
+(`route: 'follows'`, `report: 'error'`); two cron runs at once tell once (docs/STATE-MACHINES.md, "What a follow catches").
+
 **What to follow, suggested** (`GET /api/follows/suggest`, `src/followsuggest.js`): products
-(technologies), topics (areas) and customers, for everyone signed in. Without a query, what the
-channels of their personal view were about in the last 180 days (`thread_tech`, `thread_areas` and
-the customers of those channels' conversations), then the products and topics of the most
-conversations of every team in the last 30 days, with the 30 days before to say what is rising,
-less what they follow already; customers only from their own channels. With `q`, every product,
-topic and customer whose name has its words. Names and counts only, never a thread; the trending
-counts are the same for everyone, and an isolate keeps them an hour. The inbox shows them in place of
-an empty personal view (where someone on no team starts), and in a dialog from the Following
-section of the menu on every page (`ui/followsuggest.js`), each with its Follow button.
+(technologies), topics (areas) and customers, for everyone signed in, ranked by the **follow
+model** (`src/followmodel.js`): the odds that they work on it next month (reply in a conversation
+that shows it). Its signals are of the last 180 days (`src/followsignals.js`), each a number for
+each product, topic and customer:
+
+- `replied`: the entries they replied in (counted human posts, not deleted, accepted drafts too;
+  distinct entries, by `messages_person_at`);
+- `channels` (`mine` in the answer): the conversations of the channels they posted in;
+- `meaning`: like their work, of threads they were not in. The mean of the `CONTENT` vectors of
+  their latest 24 messages is the query; the 50 closest thread vectors (of threads begun before
+  the window ends, the person's own left out) each count for how much closer than the weakest
+  that still counts they are (0.5, or 0.15 under the closest), and a tag's share of that is its
+  number (0 to 1). Two Vectorize calls; without the index, nothing; when they fail, a signal less
+  for the suggestions, and no fit at all for the daily fit (below), never an answer;
+- `peers`: what the colleagues they post with most (ten Adobe people, by the threads they both
+  posted in) follow themselves, each colleague weighted by those threads (0 to 1);
+- `team`: one of their teams follows it (`team_follows`, `team_follows_by`, a follow rule of
+  field `org`);
+- `trend`: every team's conversations about it in the last 30 days (the 30 before say what is
+  rising);
+- and whether it is a topic or a customer.
+
+The model is a logistic regression with a ridge over those (log counts, shares, ones), fit once a
+day by the cron (`src/followmodels.js`, `follow_models`, migration 0143) on the Adobe people who
+replied at least five times in the 180 days before a cut 30 days ago and once since (the 60 who
+replied most): every product, topic and customer a signal of theirs named before the cut, and the
+eight products and topics most talked about then, is an example, a yes when they replied in it
+after the cut. One in five people (by id, the same every day) is held out to test a fit
+(`tested.auc`, and the prior's on the same people); then it is fit on everyone. Fewer than 20
+yeses or noes keep no model (a row of `null`), and until there is one, and whenever D1 cannot say,
+the model by hand stands in (`PRIOR`: where you replied, then what is like your work and your
+colleagues' follows, then your channels and your team's, then trending), so the order before the
+first fit is the one the suggestions had. An isolate keeps the newest model an hour, and a
+person's signals ten minutes. Weights, means and spreads only are kept, nothing of anyone.
+
+Each suggestion says which signal the model owes it most to (`why`: `replied`, `channels`,
+`similar`, `peers`, `team` or `trending`; the inbox says "You replied in 3 threads", "Like what you
+work on", "Your colleagues follow it" …) and its odds (`score`). Without a query, the six products,
+six topics and five customers with the best odds, less what they follow already, on a signal of
+theirs or trending (two threads or more); two of each kind's places are kept for what is new to them
+(a signal, but none of their replies or channels), when there is any, so that someone who replied in
+many things also sees what lies beyond them. With `q`, every product, topic and customer whose name
+has its words, in the same order.
+
+Who sees what: a customer is suggested only from the viewer's own channels (`replied` and
+`channels` narrowed to `inPersonalView`), and from every signal for an internal viewer
+(`isInternal`, who sees every thread). A product or a topic names the customers at work in it lately
+(`customers`: in the last 30 days, the three busiest, customers only, not Adobe's own nor public
+channels; `customerCount` all of them), for an internal viewer any, as the Topics page does, and
+for anyone else only those in their personal view (the others are counted). Each has who else
+follows it (`followers`: the four latest of the people who may still sign in, with their name and
+picture, for an internal viewer only; `followerCount` for everyone), and the names of the teams
+that follow it. Never a thread, a channel or a message.
+
+The inbox shows them in place of an empty personal view (where someone on no team starts), in a
+dialog from the Following section of the menu on every page and from the Following card of the
+personal view (`ui/followsuggest.js`): a card each, with its icon (a product's from its catalog,
+"A product's icon"; a customer's own, else the favicon of its usual mail domain as below; its
+initial without one), its Follow button, why as a chip,
+the customers' logos and the followers' faces (their names in the tooltips).
 
 An org is a slug. What it is called, its icon (a domain, whose favicon is shown, or an image
 URL) and whether it is a customer, a partner, a vendor, Adobe's own (`internal`) or public
@@ -598,6 +692,13 @@ two. A minute after each labelling of a thread (the normalizer queues `{ link: t
   own repositories, a repository move; between a partner and its customer only), where Clef said
   0.5 or more (`RELATED_P`), or, without Clef, where the vectors are 0.86 alike (`RELATED_SURE`);
   `via` says which. A link is kept once found, with its score, and not asked about again;
+- **possibly the same issue, with a hub** (`thread_links.hub`, migration 0145): a vendor's thread
+  (a CDN's case) or Adobe's own (an internal incident channel), where it is an incident or urgent
+  (`incidentish`), is looked for in every customer's and partner's channel by meaning
+  (`similarAnywhere`), and a customer's or partner's incident in the hubs' (`hubOrgs`); Clef is
+  asked about `HUB_ASK` of the new ones a job, told that one thread is a vendor's or Adobe's own,
+  and only its yes links them (`shownLink`: never the vectors alone). Hunch Engineering, below,
+  groups more than two;
 - **possibly the same issue, by the facts they share** (`thread_links.facts`, `shared`, migration
   0120): the threads of the last 30 days (`FACTS_DAYS`) that name the same specific facts as this
   one (`sharedFacts`, each value weighed as below, together `combined` 0.6 or more, `FACTS_MIN`):
@@ -852,21 +953,6 @@ picture is read from the account (the thread view, profile cards, the bots a rep
 mention). A Slack bot's own picture is the one its messages come with (`bot_profile.icons`),
 kept on its account when it has none (`botIdentity`).
 
-**Bots the agents may ask.** Some of Adobe's bots know what no knowledge base does (a product
-team's assistant, an LLM over its own docs and systems). The admin team says in a bot's thread
-which of them the thread agents may message (**Opspile may message it**: `identities.askable`,
-with who said it and when, `ask_by` and `ask_at`, migration 0130), in which Slack channel
-(`ask_channel`) and what they are told it knows (`ask_about`), and that only where it said the
-bot is Adobe's (`ours`; saying it is not takes it back). Only a Slack bot with a user (`U…`, so it
-can be mentioned; one known by its `bot_id` alone cannot) may be, and only in a channel of
-Adobe's: not shared with another org (`slackShared`), not a DM, and the bot a member of it;
-Slack lets no bot write to another one directly (`cannot_dm_bot`), so the agent posts as the
-opspile app there, which joins a public channel itself and must be invited into a private one.
-The thread agents must be off in that channel, or no question is posted there: every message of
-a channel where they are on starts its thread's agent, a bot's too, which could ask again.
-Where the `ask_bots` tool is on ([Agent tools](#agent-tools)), the agents are told the bots they
-may ask and what of each, and ask them (`src/agent/askbot.js`).
-
 **Administration.** The admin team manages all of this in Teams and Customers (`/inbox/admin/teams`,
 `/inbox/admin/customers`): ops teams and
 their members (found by name or email among the people and platform accounts opspile knows;
@@ -996,22 +1082,86 @@ the person on the team's page answers their open requests. As with channel reque
 files one only while it answers a sidebar message, never on the thread's messages. It is not
 `request_membership`, which asks a platform's admin bot to add people to the channel itself.
 
-**Questions.** The agent asks people too, for what it cannot find: when neither the knowledge
-bases nor the thread say something only a colleague knows (above all, how a staff-only change that
-someone made by hand in the thread is done, and kb-team has no runbook for it), `ask_teammate` asks
-one colleague up to three short questions, each with the agent's best guess and the other likely
-answers as choices, for a runbook, a reply or a fact (`questions`, migration 0104, `src/questions.js`,
-`src/agent/question.js`). Only staff on one of the teams whose inbox has the thread are asked (they
-can open it), never the person the agent is answering in the sidebar, one open question per person and
-thread and two per thread at a time; one waits three days. Unlike the requests above, it is theirs,
+**Questions.** The agent asks people too, but only when the answer unblocks what the team needs
+now and only a colleague knows it: a reply the thread waits on, or a runbook for a staff-only change
+someone made by hand in the thread that kb-team has none for. `ask_teammate` asks one colleague up
+to three short questions, each with the agent's best guess and the other likely answers as choices
+(`questions`, migration 0104, `src/questions.js`, `src/agent/question.js`). Colleagues are busy,
+so the prompt never has it ask for a status a tool can read, or could with a tool it can ask for
+(`request_tool`), nor whether someone did what they were asked or assigned to do, nor a fact only
+to file: a knowledge-base page may stay unfinished. The tool refuses a question for a fact alone
+(`ASKS_FOR`); an admin's (**Ask a colleague**, below) is for one. Only staff on one of the teams
+whose inbox has the thread are asked (they can open it), never the person the agent is answering in
+the sidebar, one open question per person and thread and two per thread at a time; one waits three
+days.
+
+The more likely a colleague is to leave a question unanswered, the more it must need them
+(`barOf` in `src/agent/question.js`). Their odds (`missOdds` in `src/questions.js`) are the share
+of their agent questions that ended without an answer: expired, **I don't know** (a typed reply
+that declines too, below), and **Ask someone else** as half of one (it declines the question, but names whom to ask, so the agent learns where
+the answer is). Each weighs half as much every 30 days (`HALF_LIFE_DAYS`), and the share is
+smoothed toward everyone's with four questions' worth of it (`PRIOR`), so that one or two of theirs
+do not decide it and a new person has everyone's (0.75, `BASE_MISS`, before there are any). One
+that still waits does not count. It is one read at ask time, of the agent questions of the last six
+half-lives, everyone's and theirs at once, which migration 0149's partial index covers; nothing is
+kept. Up to odds of 0.7 (`FLOOR_MISS`) there is no bar, and the rules above alone decide; above,
+the bar rises in a line to 0.9 (`BAR_MAX`) at odds of 1, and Clef is asked one question
+(`needQuestion`) on the thread as the agent may read it (`stateOf`, without what is withheld from
+it) and the question as its person would read it: whether it asks what only they can tell, which
+the reply or the runbook waits on, and not a status, whether they did what they said they would,
+nor what the thread, a knowledge base or a tool could give. Its p is the need. Below the bar, or
+without an answer from Clef (it failed, timed out, or there is no `AI`), the question is refused
+before anything is written and nobody is told; the agent is told to leave it out, or to ask someone
+`list_experts` gives it who is more likely to answer, and never how likely anyone is to. Clef is
+not asked about a question that would be refused anyway (one waits for them already, or two for
+the thread: `mayAsk`). Its
+`list_experts`, and only its, says of a colleague whose bar is 0.3 or more (`HINT_BAR`), from two
+questions of their own, that they answer few of the agents' questions, for it alone: the prompt
+tells it never to repeat that, and the expert finder's list on the page (`shape` in
+`src/experts.js`) never says it. No person sees anyone's odds, their own included.
+
+Measured on production, read-only, by `scripts/question-bar-measure.mjs` (counts only): 32 agent
+questions in their first 16 days, to 22 people, of which 5 were answered, 16 expired and 11
+still waited, none passed on or not known. No one had more than three that ended (seven none, nine
+one that expired, two one answered, four two or three). One number for everyone foretold the 21
+that ended better than any odds of a person's own (log loss 0.55, against 0.56 to 0.63 for
+half-lives of 7 to 90 days and priors of 1 to 16), so people cannot be told apart yet: with a prior
+of four, two questions of their own make a third of their odds, and the half-life, which barely
+mattered, lets a holiday's expiries fade within two months. The odds at asking ranged from 0.62 to
+0.83 (median 0.76), so 22 of the 24 questions for a reply or a runbook would have had a bar. Clef
+gave 0.76 to 0.97 to the ten of those that asked what only the person did, decided or knew (every
+runbook among them), and 0.07 to 0.35 to six of the seven that asked for a status or a reminder (the
+seventh 0.80); asked only whether the reply or runbook waits on an answer nothing else could give,
+it ranked them little better than chance. The bar would have refused 7 of the 24 (29%), and 3 of
+the 6 (50%) asked of the quarter least likely to answer: none of the ten, four of the seven, three
+of the seven that asked some of each, and one that was answered. With the eight for a fact alone,
+which `ASKS_FOR` refuses, 15 of last month's 32.
+
+Unlike the requests above, it is theirs,
 not the admin team's: a thread of their inbox ("Requests as threads", kind `question`, **Questions
 for you**), in their personal view and in the inbox of the first of the thread's teams they are on,
 with the red badge until they answer, counted on **Inbox** in the header with everything else
-that waits for them ("What waits for you"). A personal listing has none of the admin team's kinds, and leaves what
+that waits for them ("What waits for you"). Once closed (answered, passed on, not known or expired)
+it is read for them, whenever they last opened it (`closedRead` in `src/requestthreads.js`): its
+thread is theirs alone and nothing comes into it after, so the expiry's line, written at the
+deadline, makes neither its row nor **Questions for you** bold, and nothing of it is counted. A personal listing has none of the admin team's kinds, and leaves what
 `request_threads` tracks of them alone. Its card answers instead of deciding: **Answer** (a choice for each
 guess, preset to it, and the person's own words), **Ask someone else** (whom) or **I don't know**.
+A reply they type in its thread's box while it waits answers it too, as a button does, and the
+agent is told the same way: their answer in their own words, or their **I don't know** when Clef
+says it declines (`replyClosing` in `src/questions.js`, one yes/no question, `DECLINE_QUESTION`, on
+the question and the reply; without Clef's answer it is an answer, since they did reply), their
+words its note either way. One that comes after another answer or the deadline is a note of the
+thread's, kept in the same batch as the close it lost (docs/STATE-MACHINES.md, "Question").
+It says where the question comes from: the thread in the inbox, and beside it, for a thread on
+Slack, Teams or Discord, the thread there ("in Slack": the link the thread's own view opens it
+there with, `permalinkStatement` in `src/threads.js`; `originOf` in `src/requestthreads.js`), so
+that they can answer the customer there themselves. The question's header icon opens it there
+too, with the platform's badge, as a thread's does, and a bell's notification of it has a button
+that does (see "Notifications"). Only for whoever may see the thread (`maySee`, as its view); a
+thread of the customer portal has the inbox's link alone.
 The agent is told as an input of its own, trusted as the person's, with what it asked the answer for
-(write the runbook, update the draft, file the fact) and, when it asked while answering someone in the
+(write the runbook, update the draft) and, when it asked while answering someone in the
 sidebar, to tell them with `sidebar_followup`. Nothing reaches the customer, and a question can be
 asked in any turn: it changes nothing.
 
@@ -1025,7 +1175,11 @@ portal](#customer-portal).
 a membership request, a customer in the portal, a merge of customers, a bot or a staff account
 nobody said whose it is, two accounts of a customer's that may be one person, a conflict between the teams' technologies or their rules, one of
 Adobe's GitHub organizations to install the GitHub App on (see "`github`" under "Global MCP
-servers"). Its key is
+servers"), a thread agent's request for a global server only the admin team switches, or for the
+MCP server of a team without a manager (kind `tool`, see "Tool requests"; one of a team with
+managers is theirs, as a question is its person's), and what the follows of the admin team or of
+a team without a manager catch (kind `follow`, see "What a follow catches"; a team's with managers
+is theirs). Its key is
 `request:<kind>:<id>` (`src/requestkeys.js`: the row's id, a bot's or an account's identity key,
 a conflict's key), and the inbox lists it in the admin team's view only, with the team's own
 threads, under a "customer" of its kind (Channel requests, Bots, Rule conflicts, …), of kind
@@ -1060,7 +1214,8 @@ this goes to the agents, the labels or the search.
 add up: each thing that waits is counted in one view. **Personal** has the messages for you that
 you have not read, wherever their threads are filed (the red badge's, `GET /api/waiting`,
 `src/waiting.js`: your threads of the last 30 days with something after your last read), and the
-questions agents asked you; the **admin team's** view its open requests; a team's view nothing of
+questions agents asked you, with the tool requests routed to the teams you manage (`openAsked`);
+the **admin team's** view its open requests, those routed to it among them; a team's view nothing of
 its own (what is yours there is Personal's). Each view of the inbox's switch carries its number,
 but the one on screen, and on Inbox in every page's header is their sum, but in the inbox itself,
 where the views say it. In the view on screen, every card of the filters adds up to it: its rows'
@@ -1128,7 +1283,8 @@ is left out.
 root message is `<rootId>/<rootId>.md`). Message bodies are markdown themselves, converted
 through a syntax tree: each platform's body is read into mdast (Teams HTML in `src/html.js`,
 and the Adaptive Cards bots post there, where their `<attachment>` tag is, in
-`src/adaptivecard.js`; Slack's blocks, `rich_text` first, tables and data tables too, and its
+`src/adaptivecard.js`; Slack's blocks, `rich_text` first (a permalink Slack edited into a
+`message_mention` is its link), tables and data tables too, and its
 mrkdwn where there are none in `src/slackmd.js`; Discord's flavor of markdown in
 `src/discordmd.js`, a Components V2 message's from its text displays, its pictures and link
 buttons after them, `discordComponents` in `src/normalize.js`; the portal's is markdown as its
@@ -1205,7 +1361,8 @@ thread key   slack:<enterpriseId>:<channelId>:<thread_ts>
 
 **Enrichment on write.** When a message is copied into this pile:
 
-- **[Clef](https://blog.cloudflare.com/clairic-extraction-model/)** (a decision model)
+- **[Clef](https://blog.cloudflare.com/clairic-extraction-model/)** (a decision model: Clef 2,
+  `@cf/cloudflare/clef-2`, `CLEF` in src/label.js; README, "Measure Clef against another")
   classifies the thread: who has to act next (`us`, `customer`, `vendor`, `nobody`), what kind
   of thread it is (incident, security, question, request, alert), and urgency. Thread-level
   results live in the index (pile 4).
@@ -1247,9 +1404,27 @@ for a topic of its own. Asked the other way round, whether the new root continue
 Clef said no to most of the chat that bursts are ("apologies for that", "you did it"). Of
 production's 296 burst members, the question kept apart 10 of the 13 items of an RFP's numbered
 series, 5 of the 20 that were answered in their own thread, and 5 of the 252 nobody answered on
-their own, which were requests of their own as well. When a
-root message
-arrives, its *skeleton* (the text without timestamps, long numbers, hex and UUID ids, query
+their own, which were requests of their own as well.
+
+**Identified bot alerts** (src/alertkey.js). Before dropping ids, the normalizer indexes a bot
+root's incident number (INC or OCINC), labelled incident or alert id, or incident link (host
+and id, not the query). Failing that, a firing or recovery marker and a full monitor title can
+identify a rule. Only a digest is added to the message row (migration 0164); existing messages
+get it on ingestion or replay. Quotes, thread announcements and numbered items are left out.
+
+For alerts and for bot roots in conversation channels the owning team enabled as signal sources,
+this key decides instead of similarity, including when nothing matches. Candidates must have the
+same platform, tenant, channel, kind, team and org. An incident id joins the earliest match in
+14 days (`logical_via = 'incident'`). Repeated firings from the same bot with the same full
+monitor title, service prefix included, join until a recovery, even one edited in place. The
+next firing starts fresh. Repeats look back 14 days in alert channels, six hours in mixed
+channels; recoveries look back six hours for the firing. A bare firing and a service-prefixed
+copy from another bot within one minute can join if unambiguous (`monitor`). A firing edited to
+say resolved can still be the original.
+Both look at indexed roots, not just ones whose re-threading has run. The ordinary rules for a
+conversation's own replies, splits and routed replies still apply.
+
+For other roots the *skeleton* (the text without timestamps, long numbers, hex and UUID ids, query
 strings and user agents; short numbers like status codes stay) is embedded and the most similar
 earlier roots in the same channel, within 14 days, are found by vector search.
 
@@ -1456,6 +1631,7 @@ directories are the ones the agents had settled on most:
 | Vendor, Product, Feature, Category | `products/` | kb-team only: the team's catalog of products (see "Labels and facts") |
 | Stack Drawing | `stack.md` at the root | kb-org only, one per customer, written with `draw_stack` (below) |
 | the customer's icon | `icon.png` (`.jpg`, `.webp`, `.gif`) at the root | kb-org only, a picture and no concept, set with `customer_icon` ("A customer's own icon") |
+| a product's icon | `products/<id>.png` (`.jpg`, `.webp`, `.gif`) beside `products/<id>.md` | kb-team only, a picture and no concept, set with `product_icon` ("A product's icon") |
 
 A type of its own goes in a directory named after it. The agents' prompt lists the table, and
 `kb_write` refuses an agent's concept of one of these types anywhere but its directory, a type
@@ -1645,13 +1821,24 @@ default, **On by default** (`agent_teams`, after a question in the page, since i
 channels at once): on, every channel of the team that nobody switched has an agent, the
 channels it gets later too. A new team starts with it on (the admin team's name for it in
 `changed_by`), and with the [agent tools](#agent-tools) `computer`, `extraction_rules`,
-`web_search`, `resolve`, `label` and `ask_bots` and
+`web_search`, `resolve` and `label` and
 the [global servers](#global-mcp-servers) `github` and `fluffyjaws` on for the team (those marked
 `newTeams`); the teams from before that have them as they had them, and deleting a team
 deletes them. A channel nobody switched has an agent when its team's default or
 `AGENT_CHANNELS`, the deployment's default, turns it on. Alert channels have no
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
 their drafts and what they filed stay.
+
+The channels of a [portal app](PORTAL-INTEGRATION.md)'s organizations show as one group under the
+app (`apps` in `GET /api/kb/channels`, one `accessChannels` call to the `PORTAL` binding when any
+row is a portal channel): its host, how many of them have an agent, a link to the app on the
+Portal page for those who may open it, and in a team's knowledge base which default the app's new
+organizations follow. Each row is titled with its organization's name as its members are told it
+(the name the admin team set on the Portal page, else its IMS name), its channel name after it.
+A portal that fails leaves the rows ungrouped, with a note above them saying so; the portal's own
+error goes only to the log. A row missing from a full list (the portal lists its first 500
+channels) stays ungrouped with a note too.
+The per-channel switches of MCP servers and tools name the app too, and their filter finds it.
 
 **MCP servers.** **Tools and MCP servers** lists a knowledge base's **MCP
 servers**: those of its team (`kb-team-*`) or its customer (`kb-org-*`), which the agents of
@@ -1664,8 +1851,9 @@ calls for (see "The calling thread" in [Thread agents](#thread-agents)), so it c
 the headers. Adding or changing one connects to it and lists its tools. Above
 them are the [global servers](#global-mcp-servers), with a switch for the team (in a team's
 knowledge base) and one per channel the knowledge base learns from. In a team's knowledge base
-the per-channel switches fold, the channels switched on their own first and then by name, with a
-filter when there are many; in a customer's they are all there is, so they are shown unfolded.
+the per-channel switches fold, the channels switched on their own first and then by portal app and
+name, with a filter when there are many; in a customer's they are all there is, so they are shown
+unfolded.
 
 Every page has the same header (`ui/header.js`, `ui/header.css`): a switch between **Inbox**,
 **Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
@@ -1814,8 +2002,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
   type. The Worker never reads D1 for them in a request either: the cron builds them at most once
   an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,
-  about a second of D1), in a five-minute run between the twenty-minute ones (whose many jobs at
-  once can overload D1), and writes them to pile 2's read cache (`snapshots/search-names.json`,
+  about a second of D1), in the five-minute runs, in turn with the tick's other heavy jobs
+  (src/schedule.js), and writes them to pile 2's read cache (`snapshots/search-names.json`,
   beside the folder snapshots), which an isolate keeps five minutes. Before the first build the
   answer is no names, which the page asks for again a minute on. Names, numbers and team slugs only: no mail address, for
   every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
@@ -1867,13 +2055,15 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   the cards (`not.customer=` in the URL, and in a bell on the view): its threads leave the list,
   and it stays at the end of the column, struck through and out of the red badge of **All
   customers**, with or without threads, until a click brings it back. **All customers** drops
-  the pick and what is excluded. The column goes by unread mentions of you, then unread, then
-  the rest; within each, your **regulars** come first (with a star), then the others, then the
-  **inactive** ones (faded until something is unread), with a line between two of them; within
-  those by your **involvement** with each customer (`standing.score`, the same score as below),
-  most first, then by name. While the pointer is on it, the column holds its places
-  (`columnPlace`): what comes in, or a score that rises, moves its customer up; what you read, or a
-  score that falls, moves it only once the pointer has left the column (or after a while away).
+  the pick and what is excluded. The column goes by blocks, with a line between two of them: the
+  customers you **starred** first, whatever they have unread; then those with **unread** threads
+  (or something that waits for you); then your **regulars** by posting hours (with a star, active
+  or not); then the others; then the **inactive** ones (faded until something is unread). Within
+  each block by your **involvement** with each customer (`standing.score`, the same score as
+  below), most first, then by name. While the pointer is on it, the column holds its places
+  (`columnPlace`): what comes in, a star, or a score that rises, moves its customer up; what you
+  read, an unstar, or a score that falls, moves it only once the pointer has left the column (or
+  after a while away).
   With the pointer elsewhere it is in its order as it is, but for the open thread's customer. Your
   regulars are the customers you have posted in often lately, counted in
   posting hours rather than messages (an hour you posted in a customer's channels counts once, an
@@ -1884,7 +2074,7 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   ago; for someone who posts little, two fifths of their most involved customer's will do, but no
   less than one and a half (`involvementOf`, `regularsOf`). So a customer you work in all day is one
   at once, one you have worked in for months keeps it through a lull of two weeks, and a burst two
-  months ago or a drive-by post makes none. Inactive are those you have neither posted to
+  months ago or a drive-by post makes none. Inactive are the others you have neither posted to
   nor been mentioned in for two weeks (`standing` of the personal view's first page,
   src/standing.js). A customer you star is one of your regulars too, whatever your posting hours
   say and whether you have been active there or not, until you unstar it (`starred_at`, added to
@@ -1901,14 +2091,33 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   left out (`stacks` of `/api/inbox`, from `org_stacks`, src/orgstacks.js); a customer without a
   drawing has none. A click on them shows the drawing (`GET /api/kb/stack`, ui/stack.js) under
   the heading; the thread's tech stack dropdown has a link to the same.
-  Besides its cards it has one switch, **Mentions** (the @ at the top right of the
-  customers; `mentions=1` in the URL), keeps what the red badges count, as Slack's do: the
-  threads that mention you and the threads you are in (you posted or were mentioned in them),
-  read or not (`mentioned`, all the thread's mentions, or `posters` has you), and a question an
-  agent asked you (`forMe`); with unread only, the unread ones of them. The customers without
-  such a thread leave the column while it is on, and no badge counts a thread the @ hides.
-  Team views do not have it:
-  their Involves card has Me (you posted or were mentioned). Its live updates come from the rooms of your teams and of the teams those channels are
+  Its first card, **Show**, is one choice, **For you**, **Needs a hand** or **All recent**, a row
+  each (`showsCard` in ui/inbox.js; `mentions=1` in the URL is For you, `hand=1` Needs a hand,
+  ⌘⇧M switches For you and All recent). In the expert view each row counts what it would keep with the
+  other filters, Needs a hand once its list was loaded. Needs a hand is the last paragraph below,
+  under "Needs a hand". All recent is the list above. For you keeps what the red badges count,
+  as Slack's do: the threads that mention you and the threads you are in (you posted or were
+  mentioned in them), read or not (`mentioned`, all the thread's mentions, or `posters` has you),
+  and a question an agent asked you (`forYou`); with unread only, the unread ones of them. So the
+  red badges never count what For you hides. The customers without such a thread leave the column while it
+  is on. The pick last made (`you`, `recent` or `hand`) is kept in the browser
+  (`opspile.personalshow`) and opens the next visit; without one it is All recent. An address with filters says which. Team views do not
+  have it:
+  their Involves card has Me (you posted or were mentioned).
+  Its second card, **Following**, is what you follow yourself (ui/follow.js's state: products,
+  topics, customers, people and threads), a row each, with or without threads: a thread has the
+  follows it matches (a product it shows, a topic Clef put it in, its customer, someone who posted
+  in it, the thread itself; `followKeys`), and a click keeps the threads of the follows picked
+  (`f.follow=tech:da|org:acme`), ≠ leaves one out, as on every card. A thread that came in another
+  way (your channels, a mention) matches none. Its title has **Find more**, or, while the
+  suggestions of what to follow (below, "What to follow, suggested") have some on a signal of
+  yours that no list of them has shown you yet, an accent dot and how many are new (`suggestMark`;
+  shown ones are kept in the browser, `opspile.followseen`): a click opens them in a dialog. The
+  inbox asks for them when the personal view shows, again after a follow changes (once the ask on
+  its way is back, if one is) and every half hour, never while viewing as someone; a failed ask
+  leaves the last answer, or no mark, and the next waits 30 s, doubling with each failure in a row
+  up to the half hour. Team views do not have this card: a team's follows are its page's.
+  Its live updates come from the rooms of your teams and of the teams those channels are
   filed under; in the rooms of other teams, only about those channels (scoped sockets,
   `src/room.js`). Someone on no team (no-team mode, `SIGNIN_DOMAINS`) has only this view.
   A **team's** view
@@ -1979,6 +2188,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   that mentions you notifies as a mention), and a **bell** on a view. The bell above the
   thread list turns notifications on for the view on screen with its filters (picked and
   excluded); a thread of that view that gets a message you have not read then notifies you.
+  One of an agent's question has a button, **Open in Slack** (Teams, Discord), that opens the
+  thread it comes from there (`origin`, src/pwa.js); browsers without buttons have the click.
   The inbox listens to the rooms of the teams its notifications need (all of yours, for
   mentions, your threads and Personal), checks a bell on the inbox on screen when it reloads,
   and fetches the first page of a belled view that is
@@ -2103,6 +2314,82 @@ card has Us, Customer, Vendor and Nobody. In a vendor's thread (see "Vendors") t
 the vendor: one that waits on someone outside Adobe waits on the vendor, whatever its label
 calls them. Admins can look at the inbox as another person, read-only.
 
+### Needs a hand
+
+`GET /api/inbox?view=hand` (`src/hand.js`) lists the entries of the viewer's personal view they
+could help with: unanswered conversations in what they follow. It answers with the personal view's
+own entries (the same shape, so the page reuses its rows), each with `hand: { reasons, staff, send, connect? }`.
+The server picks loose candidates; the page applies the exact overdue threshold (`WAIT_US`, with
+weekends not counting for normal and low urgency, see "Status piles"), as it has the viewer's time
+zone.
+
+An entry is a candidate when, over all its members (`COALESCE(logical_thread, thread)`):
+
+- it is in the viewer's personal inbox (`inPersonalInbox`) **and** one of their follows matches it
+  (`followedByPerson`): a channel they only posted in or sit in is not enough. `reasons` says
+  which follows matched (`tech`, `area`, `org`, `person`, `account`, `thread`, with the name
+  `GET /api/follows` gives it), by a query over the page's entry keys modelled on `followersOf`;
+- it waits on us (`waitingOn`, `us`), is not resolved (`isResolved` of the entry's `resolution`
+  verdict and label), not imported, not an alert or ignored, and not on Discord, where people
+  cannot post. A portal entry only where the viewer may post (`mayPost`); any other where they
+  may work it (`mayWork`, which their follow grants). "Can reply" is that authorization **and** a
+  send path (`sendPath`, `src/post.js`): Slack and Teams send as the person (`hand.send:
+  'person'`), the portal through its Worker (`'portal'`), only where bound; Discord and an
+  unbound portal have none, so are left out. For `person`, `hand.connect: true` says the viewer
+  has not connected that platform's account (`connections`, read once per request), so the page
+  can say "connect your account to reply";
+- fewer than `IN_HAND` (3) counted staff messages (`staff = 1 AND counted = 1 AND deleted = 0`,
+  `STAFF_COUNTED`, as the expert finder's `inHand` counts them) across its members, unless a
+  colleague (not the viewer) put 🛟 on it: `hand.staff` is that count. The signals are read as the
+  page's `signals(t)` reads them (`signalsOf`);
+- no colleague (not the viewer) put 👀 on it since the customer last wrote (always, when Adobe
+  wrote last);
+- its last activity is within 14 days, and the viewer did not dismiss it.
+
+**The page** (`ui/inbox.js`, "needs a hand") is the personal view's third pick, **Needs a hand**
+(`hand=1`, the dropdown's hint "No Adobe answer yet, in what you follow"). It asks `GET
+/api/inbox?view=hand` when the pick is made or opened by an address, again once a minute while it
+is on screen, and when a follow changed. The entries the inbox has not loaded (older than its
+pages) are merged into its list as `fillWaiting` merges entries, the others stay as they are; the
+answer's keys with their `hand` are kept apart, and the list keeps those that are also **overdue**
+(`overdueOnUs`, the rule of the Waiting too long pile: `WAIT_US` by urgency, weekends not counting
+for normal and low, in the viewer's time zone, one function for both). They are listed flat, not by
+customer, best first by the team order's score within a pile (`baseScore`: rank and closeness);
+the customer column and the filters still apply. The list stays put as the others do (see "The
+list stays put"): reading a thread neither moves nor hides its row, a row once shown stays while
+the list is the same, threads that come in since arrive at the top as in the personal view, and
+re-picking Needs a hand sorts it afresh; a row taken off with Not for me leaves, and its Undo
+brings it back where it was if it had been seen, else by score. A row has a third line: "Because you follow …"
+(the names of `reasons`), the count of Adobe replies if any, 🛟 when a colleague asked for help,
+"Connect Slack/Teams to reply" with `hand.connect`, and **Not for me** (not while viewing as
+someone): `POST /api/hand/dismiss`, the row leaves, an Undo note calls `DELETE`; if the `POST`
+fails the row stays and the error is said. The answer of a Not for me or an Undo changes the
+list only for the viewer, view-as and scope that started it (else it is dropped, and the next load
+shows the server's rows). A refresh's entries the inbox holds keep a read made while it was out
+(`keepReads`, as for added ones): only activity past that read is unread. A failed load (the first, or a refresh) is an error with Try again, never "nothing
+needs a hand": with rows shown they stay and a small error note with Try again follows the list;
+with none the error replaces the empty message, until a load succeeds. A load starts only on the
+personal view's own data (not a team's while the view changes; a reply for another scope is dropped
+and asked again once the personal data is in), and the minute's refresh skips a hidden tab and
+stops when the view is left. With nothing to show it says "Nothing in what you follow needs a hand right now."
+with a button to find something to follow (ui/followsuggest.js).
+
+Newest first, at most 100 entries: v1 has no paging. Candidates are read in rounds of 100 from at
+most 300, so what the filters drop does not end the list early. Under "view as" (`as=`) the list is
+the person looked at's, read-only, as the personal view's is; dismissing is refused (403) there.
+
+**Dismissals** (`hand_dismissals`, migration 0142) are `(person, thread)` rows keyed by the entry's
+key when the person dismissed it, matched at read time against the entry's key **or any member's**
+(the expansion `inEntries` uses). So a dismissed entry stays dismissed when another thread is folded
+into it, or when it is folded into another entry; and a member split out of a dismissed group, that
+was not the dismissed key, comes back as its own entry. `POST /api/hand/dismiss` resolves the given
+key to its entry and needs `mayWork` (404 otherwise, as an unknown thread, so it tells nothing);
+`DELETE` is the undo and removes the entry's or a member's row. Both are idempotent and touch only
+the viewer's own rows. The rows are person-keyed, idempotent and resolved at read time, so the
+interleaving is in the page: a refresh in flight while a dismissal or undo lands, answers out of
+order or for another scope, a failed load. [docs/models/HandList.tla](models/HandList.tla) models
+it (see "Needs a hand" in [STATE-MACHINES.md](STATE-MACHINES.md)).
+
 ### Attention
 
 Read state answers "who has seen this"; attention ranks what that means for the person
@@ -2192,6 +2479,243 @@ and an unchanged thread is never labeled twice):
   team managers; an agent's write under `areas/` is refused): each is one more question in every
   label. Until a team has written any, the built-in list below is asked, and
   `npm run areas:bootstrap` writes it as kb-team-admin's files, which ask the same.
+  The areas are the top of a **tree of topics** (migration 0151; the rest of the design is
+  [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md)), as the catalog is a tree of products: a topic of an
+  area at `areas/<area>/<topic>.md` and a part of a topic at `areas/<area>/<topic>/<part>.md`,
+  both of type `Topic`, three levels at most. Its id is its path without `areas/` and `.md`
+  (`cdn/purge-and-stale-cache`), each name of it an id as an area's is, so the areas keep theirs.
+  A file also says its `status`: `draft`, `confirmed` (a file that says none is, as every file
+  from before is), `dismissed` or `retired`, and who confirmed it (`confirmed: { by, at, via }`).
+  Every team's tree is one taxonomy, a path one topic (its row as the admin team's file, else
+  the first team's by name, one that is on first: src/areas.js `TOPIC_ROWS`), so a team may put a
+  topic under another team's area; one whose parent is no team's is compiled all the same, listed
+  on the Topics page as orphaned, and logged by the compile (`route: 'areas'`, `action:
+  'orphans'`), as are the follows of a path no team has (`action: 'gone'`). Clef asks the areas
+  that are confirmed and on as before, in the same call, so no area's answer moved, and then
+  **down the tree** (src/label.js `askDown`, migration 0153): a thread in an area (at TOPIC_MIN or
+  above) is asked about the topics under it, and one in a topic about its parts, a call per level
+  after the areas' (at most MAX_QUESTIONS each, more at once, as the tech stack), each "Is this
+  thread about <description>?", keyed by the hash of its path as a technology's question is. The
+  confirmed topics under confirmed ones are asked in calls of their own and the rest (the drafts,
+  and what is under a draft) in others, so that a draft moves no confirmed topic's answer, nor
+  which of them are asked. Of a path that two teams have a file of, Clef asks the channel's
+  team's own in its channels (off, dismissed or retired there, it is not asked there), and
+  elsewhere the admin team's, else the first team's by name, one that is on first (src/areas.js
+  `topicsFor`, as `techFor` picks a technology's entry). A label keeps every answer below the
+  areas, whatever Clef said, in `labels.subtopics` (`{ path: p }`), and those at TOPIC_MIN or
+  above as rows of `thread_areas` by path, as the areas' are, in the label's batch; `labels.topics`
+  stays the areas', which the topic map's clusters read as before (the map and the trends on the
+  tree read `thread_areas` by path: "Topic maps", "Trends"). A path not asked has no key
+  and no row, and a call that failed is no answer: it asks nothing under its paths, and the label
+  keeps what the label before said of them and of the paths under them (`keepFailed`), with their
+  rows, so a follow loses no thread because Workers AI timed out; a path the label before had no
+  answer to stays unasked (as `labels.about` is NULL, not `{}`), and the next label or the backfill
+  asks it. A draft's answers are kept, but a draft, a dismissed and a retired topic are in no
+  follow's catch, no inbox filter and no count (`uncountedTopics`): the inbox lists the topics a
+  thread is in after its areas, by name, and the customers' and teams' overviews and the follow
+  suggestions count the areas alone, as before (`countedArea`), where a topic would count its
+  area's threads twice: a customer's overview names, inside each area's row, the confirmed topics
+  under it with the most threads (`countedTopic`, AREA_TOPICS of them: second-level topics under
+  counted areas, each a part of its area's threads, added to no total and no chart's breakdown),
+  and the teams' overviews and the follow suggestions' signals (src/followsignals.js) stay the
+  areas', so that the follow model (ui/rank.js `MODEL`) is fed what it was fitted on until it is
+  fitted again with topics. The **backfill** (src/topicbackfill.js; docs/STATE-MACHINES.md, "Topic
+  answers") asks the threads from before a topic was written: each twenty-minute cron run queues
+  up to BACKFILL_PER_RUN threads of its parent whose last message is of the last 52 weeks and
+  whose label has no answer to it, a minute apart, and at most BACKFILL_PER_DAY (1,440) a day, so
+  that the queue live labels share never backs up, as a relabel of every thread at once did in
+  December 2026 (7,000 jobs). A job asks its thread only what it has no answer to, one level, the
+  confirmed topics in a call and the drafts in another, and writes an answer only while the
+  thread's label is the one it read and the path has none, so a label written meanwhile wins. A
+  backfill's call asks fewer questions than a label's, so its answers may differ a little from
+  the thread's next label's, which then wins. Measured on production (December 2026): with eight
+  confirmed topics per area, a label asks 13 questions more on average (a label's thread is in
+  1.7 areas, weighed by its bursts of messages over two weeks; 40 at most, in five), in 0.92 calls
+  more: one for a thread in one to three areas (83% of labels), two in four or five (4.5%), none in
+  none (12%). Clef answers some 9,200 calls a day for about 1,150 labels, at 2,550 input tokens a
+  call (a call reads the whole thread), so that is some 1,060 calls and 2.7 M tokens a day more, a
+  ninth more (about $0.65 a day at Clef's $0.24 per million, against $5.60). Drafts add a call per
+  level where a thread's area has any. A new topic under the biggest area is about 1,430 threads to
+  backfill, a day's worth; eight under each area at once about 7,800 threads, five and a half days.
+  People write topics in the editor and on the Topics page (`PUT /api/areas` with `status`, a topic
+  by its path; a change to confirmed there says so in `confirmed`, the rest of the file kept); an
+  area with topics under it in its knowledge base is not deleted before them.
+  **Any follow confirms a draft** (src/topicconfirm.js): a draft may be followed, a dismissed or a
+  retired topic not, and a person's or a team's follow of one has the inbox write `status:
+  confirmed` and `confirmed: { by, at, via: follow }` into the file the taxonomy picks for the
+  path, in whichever team's knowledge base holds it, as whoever followed (for a team, who followed
+  for it): the commit names them, whether or not they may write that knowledge base. On the Topics
+  page a draft's Follow reads "Follow and confirm", and a topic says who confirmed it. The write is
+  conditional, from the blob it read, and only over a draft (a file confirmed or dismissed since
+  is answered as it is), so two tabs make one commit. A 409 or the knowledge base unreachable
+  keeps the follow and the draft, and the cron confirms the followed drafts it finds, five a run,
+  each as its first follower (`confirmFollowedDrafts`); the runs take turns over them, so drafts
+  whose write keeps failing do not starve the others. Until the file says confirmed and is
+  compiled, a followed draft catches nothing, as any draft: a follow catches from the compile of
+  the confirmation on. An unfollow undoes no confirmation. Only a draft is dismissed (`PUT
+  /api/areas` answers 409 for one a follow confirmed meanwhile: it is retired), so of a follow and
+  a dismissal at once, whichever lands in the knowledge base first wins; a follow that lost stays,
+  of a dismissed topic, and catches nothing. The cron never removes a draft somebody follows: a
+  follow of the path itself (`FOLLOWED_TOPIC`, `unfollowedDrafts`; a follow of the area above it
+  keeps none).
+  **Drafts from the cron** (src/topicdrafts.js, migration 0154; docs/STATE-MACHINES.md, "Topic
+  drafts"): the weekly [topic map](#topic-maps) is built as before, then reconciled with the
+  files. Each cluster of an area is matched against every file under it, confirmed, draft and
+  dismissed (`matchCluster`): by the map's threads Clef put in the file's topic against the
+  cluster's (Jaccard at MATCH, 0.5, or above), where Clef has asked the path on ANSWERED (0.8) of
+  its parent's threads of the map, else by the file's centre (`topic_centres`, by path: the mean of
+  its last cluster's vectors as stored, compared with the map's mean taken away; CENTRE_MATCH, 0.8:
+  of December's map no two clusters' centres were nearer than 0.74). A match updates the path's
+  centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
+  that topic's, in part, and updates nothing (a reason to split it, below). A cluster that
+  matches nothing, and was a cluster of the reconciled map before (Jaccard at MATCH over the
+  threads both have), of two customers or more, is a candidate (`topic_candidates`); one that is
+  the whole of its area (a small area `areaTopics` does not split) is the area's. Of December's
+  maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
+  topic file is on production yet, so those are the candidates a map would have. The clusters of
+  no area are left out: they would be areas, and Clef asks no draft area. A cluster that
+  `areaTopics` dissolved as one concern's is routed rather than dropped: one team's is a candidate
+  for that team's knowledge base; one product's is kept as `proposed` (its product in `target`)
+  and not written, as the catalog has no drafts (a Feature is asked everywhere at once, and a first
+  Feature under a Product stops the Product being asked); one customer's is dissolved as ever. Every
+  cron run then takes a few of the newest reconciled map's candidates: the namer names the new ones
+  in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
+  answer, and its path, `<area>/<slug>`, is written once; a path some team's tree has is a match,
+  never a second file, and a name or description that names one of the cluster's customers is
+  none. Clef's check asks the description on the candidate's CHECK_THREADS (8) most typical threads
+  and as many of its area's others, spread over how near they are to its centre: it passes at CHECK
+  (0.7) of its own and at most 1 - CHECK of the others; a check Clef answered fewer than CHECK_MIN
+  of is asked again by a later run, the runs taking turns over those, CHECK_TRIES (3) times, and
+  one that did not pass is `no` for that map only (the next map's cluster is asked again). One
+  draft is written a run, DRAFTS_PER_MAP (10) a map at most, to `areas/<area>/<slug>.md` of the
+  knowledge base of the team most of its threads are filed under:
+  `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
+  the inbox found it, never a thread, a customer or a message; its counts stay in D1. A write that
+  fails is tried again by a later run, the runs taking turns over those as over the checks,
+  WRITE_TRIES (3) times. Its answers
+  come from the backfill above, within its daily cap, so the drafts add no queue of their own. On
+  the Topics page a draft the cron wrote says "found by the inbox, n threads, m customers" (the
+  counts of the last map that matched it). A draft the cron wrote, nobody changed and no cluster
+  matched for STALE_MAPS (3) maps in a row is removed, unless somebody follows the path itself:
+  the path is first made unfollowable in D1 (`topic_centres.removing`, which FOLLOWABLE_TOPIC of
+  src/follows.js reads and no compile writes), then its file is read, the follow guard checked
+  again, and the file deleted from that blob. A draft a person wrote, or changed, is theirs to
+  dismiss; a dismissed one is kept, so that its cluster matches it and is proposed no more. Every
+  file the cron writes or removes is a row of `topic_writes`, written before the file and done
+  after it (`cronWrites`): what the knowledge-base agent's review starts from (below). Each step
+  is kept by path while the draft is one (`topic_checks`, migration 0158: the candidate's row goes
+  two maps later), which the Topics page shows beside it, and each cluster's file, matched, or a
+  topic it is inside (`topic_matches`, as long as its map), what an address of the cluster is read
+  as ("Topic maps"). Each step
+  is logged (`route: 'topics'`, `action: 'reconcile'`, `name`, `check`, `draft`, `remove`,
+  `review`), and each map's counts are kept in `topic_reconciles`.
+  **The knowledge-base agent reviews what the cron wrote** (src/topicreviews.js,
+  src/agent/topicreview.js, migration 0155; docs/STATE-MACHINES.md, "Topic review"): each done
+  row of `topic_writes` that wrote a draft, of the last REVIEW_WITHIN_MS (14 days), starts one
+  review by the agent of the knowledge base the draft is in (`kb:<team>:`), in a session of its
+  own, as a dream does for a customer's: pi-durable-extras' `dreams`, under a name of its own
+  (`opspile.topic-review`), which records the session in the commit that makes it and submits the
+  prompt once. A row of `topic_reviews` (the repository, the path, the cron's commit, what it
+  did) is written before the agent is asked, in one statement with the check that the write has
+  none, so a change is reviewed once; a draft that is no draft of the inbox's by then (confirmed,
+  dismissed, changed by a person, removed) gets a row ended at once, `gone`, and no agent. At most
+  REVIEWS_PER_RUN (2) start per cron run, so a map's ten drafts take two hours; every run asks an
+  unsubmitted row again, a submitted one where it stands, and ends one open for MAX_REVIEW_MS
+  (two hours) as `timeout`. A removal starts no review: its draft is gone, nobody followed it and
+  no map found it for three maps, and what a review of it could say nobody would read beside it.
+  The agent reads the draft, the topics beside it and the catalog (git_ls, git_read, git_grep),
+  and the topic's threads: `topic_threads`, a tool of the review's session only, lists those
+  Clef put in the path (its rows of `thread_areas`: Clef's answers, by path), then those of the
+  cluster it was found in, none of an individual channel, and read_any_thread there reads only
+  the threads of its area (`reviewReads`). It may change the draft: its title, its description
+  (what Clef is asked), its place (a move: the old file deleted and the new one created in the
+  same write, listing the old path in `moved_from`), or a merge into a draft beside it (which
+  lists it in `moved_from`). Its session is pinned: before each call, pi-durable-extras' hook
+  refuses every tool but those that read and kb_write, and kb_write to anything but kb-team's
+  `areas/` (`reviewPin`); kb_write refuses a review that ended or made its commit already, a path
+  somebody follows (their follow confirms it), a path another team's tree has and a title or
+  description that names a customer of the topic's threads (`reviewRefusal`), then claims the
+  review's one write in one statement (`topic_reviews.writing`, `claimReviewWrite`), so of two
+  calls at once one writes, the claim taken away only where nothing landed; and
+  kbwrite's `review` (src/agent/kbwrite.js `checkReview`, `reviewProblem`), the one agent write
+  under `areas/`, takes only topics (no area's file), each written a draft with no `confirmed`,
+  each file it changes or deletes read (`base`) and a draft of the inbox's in the clone it commits
+  from, at every attempt, so a confirmation that lands between the agent's read and its write is
+  refused rather than written over; it creates a file only where it deletes one (a move or a
+  merge). Its write keeps the drafts the inbox's (`generated: { by: inbox:topics }`): the cron's
+  removal of stale drafts goes on taking them for its own, a person's edit still makes one theirs,
+  and the commit names the agent (`Opspile-Topic-Review: <id>`, `Opspile-Agent`). Its writes are
+  no cron writes, so they start no review. The commit is recorded on the review row
+  (`agent_commit`, what it changed in `changed`, where the draft is now in `now_path`), and a
+  move takes the draft's centre and counts with it (`topic_centres`), so the reconcile matches it
+  and the removal finds it where it went. Clef's answers to a question the agent changed are
+  stale (a merge's too: the draft it went into has the other's answers): once the review ended
+  and D1 has compiled the new question, the path's rows of `thread_areas` and its key of
+  `labels.subtopics` on its parent's threads are deleted, in one batch with `reset_at`, and
+  stage 2's backfill asks them again, by path, under its daily cap: five reviews a run, the runs
+  taking turns as the confirmations of followed drafts do, so one whose question never compiles
+  (a person changed it since) holds up no other. The agent's closing sentences are kept as text
+  (from the markdown's tree), at most MAX_NOTE (500) characters, and not at all where they name a
+  customer, an author or a title of three words or more of the topic's threads, or hold an
+  address or a thread's key (`reviewNote`): its prompt asks for none, and this holds when it
+  does not listen, as the note is shown to everyone. On the Topics page a draft
+  says what its review did, "The agent changed the question" (renamed it, moved it here, merged a
+  draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
+  "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
+  title (`review` in `GET /api/topics`).
+  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): after
+  the reconcile (none after a failed one), in a queue job of its own, of the map read back with its
+  threads' vectors from CONTENT ("Topic maps"), each confirmed area and
+  topic (not a part: the tree has no level under it) is split when its threads of the last
+  SPLIT_WEEKS (26) weeks, of the map's, as Clef answered them (`thread_areas`; a topic once Clef
+  asked it on ANSWERED of its parent's), are more than SPLIT_SHARE (0.25) of its parent's (two of
+  the eight clusters the map finds in an area; an area's parent is all the map's threads), or more
+  than SPLIT_THREADS (400: three a working day, more than a team that follows it reads), or are
+  spread out (cohesion below SPLIT_COHESION, 0.2: December's least cohesive cluster was at 0.33,
+  the areas at 0.17 to 0.42), or a cluster of the map is mostly inside it (the reconcile's
+  COVERED). Its threads are clustered into four parts, then three, then two, with SPLIT_SEEDS (5)
+  seeds each, and the first number whose parts every seed finds (SAME: Jaccard 0.8 with the first
+  seed's) is the split, if its parts are apart (centres nearer than APART, 0.7, in the map's
+  space: no two clusters of an area of December's map were nearer than 0.67), of MIN_PART (24,
+  about one a week) threads and two customers each, and none one customer's (`areaTopics`' rule,
+  against the path's own shares). Each part is matched against the files under the path as a
+  cluster is (`matchCluster`, dismissed files too); one that matches none and was a part of the
+  path's split of the reconciled map before (MATCH) is a candidate of `topic_candidates` (kind
+  `split`, its area the path), named, checked (against the path's other threads) and written by
+  the writer above as a draft under the path, recorded in `topic_writes` with the path it is a
+  part of (`split`). The splits share the writer's DRAFTS_PER_MAP, and take half of it at most
+  (SPLIT_PARTS, the paths with the most threads first; the others' parts wait, `later`). A path is
+  not split again while a split of it is open (a part of another map's that may still be
+  written, a write of one recorded in the last day, or a part that is a draft: `OPEN_SPLIT`), nor
+  once a person dismissed a part of its split and confirmed none (`DISMISSED_SPLIT`; the
+  dismissed drafts stay as files); both are decided in the batch that writes the candidates. A
+  split adds parts and moves nothing: a follow of the path covers them once they are confirmed,
+  Clef asks them as drafts in calls of their own and only of the path's threads, and the backfill
+  asks the threads from before under its daily cap. The catalog's Products and Features
+  (`thread_tech.about`) are split the same way, and a technology's parts are proposed Features
+  (kind `feature`, its id in `target`), never written, as the catalog has no drafts; a Feature
+  has no level under it either, so its parts would be Features beside it or the Feature a
+  Product of its own, which the proposal leaves to a person. Each path tried is a row of
+  `topic_splits` (counts, reasons, the number of parts, how alike the seeds were, how near the
+  parts), the last two maps' kept, and logged (`action: 'split'`). Measured on production (the
+  maps of November 30 and December 7, 2026; `npm run topics:splits`): 7 of the 17 areas have more
+  than 400 threads, and six of those split on December 7 (five in two, integrations in three),
+  of which two (sign-in, authoring) split the same way the week before too, and a part of a
+  third; Edge
+  Delivery (753 threads of 26 weeks, 885 in the map) splits in two both weeks, its delivery and
+  operations (CDN, code, sign-in) and the building of sites (front end, authoring, SEO). No area
+  splits in four, and three parts are rare: at SAME the seeds agree on two.
+  A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
+  a topic's file and creates one of the same title gives the new one the paths the old one had
+  in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.
+  The compile keeps them (`topic_moves`) and rewrites what D1 keeps under the old path in the
+  same batch: the follows of it (a person's and a team's) and `thread_areas`. Each rewrite holds
+  only while the move is not in the team's `topic_moves` yet and the old path is no team's topic,
+  as the batch finds them, not as the compile read them before (a compile of an older commit may
+  land in between: docs/models/TopicMoves.tla); so compiling again rewrites nothing, and a path
+  another team still has is only mapped. Labels from before keep the path they were written
+  with, and are named as the topic it moved to (`areaNames`), as the catalog's are. Each move that
+  rewrote rows is logged with them (`action: 'move'`).
   The built-in areas (src/label.js `TOPICS`) are:
   authoring and content, sign-in and permissions, project plan and go-live, caching and
   delivery, domains and certificates, performance, preview and publishing, SEO, URLs and
@@ -2321,12 +2845,51 @@ and an unchanged thread is never labeled twice):
   file that replaces an unrelated one must not take its labels), and a file may list them itself:
   a rename that changes the title, or the D1 entries' short ids (`eds`) when they are first
   written as files. The compile keeps them (`tech_moves`), and when a move is new it rewrites
-  what D1 keeps under the old id, once: the D1 row of that id, follows, `thread_tech`,
-  extraction rules that detect it and the portal's lobbies. A move whose old id
-  is still a file of the catalog is only mapped. Each new move is logged with the rows it
-  rewrote (`route: 'catalog'`, `action: 'move'`), so one nobody meant can be traced. Files (a
-  stack drawing's Tech) and labels from before are read through the map (src/catalog.js
-  `techMoves`), and their technologies keep a name.
+  what D1 keeps under the old id, once, in the same batch: the D1 row of that id, follows,
+  `thread_tech`, extraction rules that detect it and the portal's lobbies. A move whose old id
+  is still a file of the catalog is only mapped. As the topics' (above), each rewrite holds only
+  while the move is not in the team's `tech_moves` yet and the old id is no team's file, as the
+  batch finds them, not as the compile read them before (docs/models/CatalogMoves.tla). Each move
+  that rewrote anything is logged with the rows it rewrote (`route: 'catalog'`, `action:
+  'move'`), so one nobody meant can be traced. A file deleted without a move leaves its follows
+  pointing at nothing, and a compile that changes what Clef asks moves what follows catch: the
+  daily count tells their teams ("What a follow catches"). Files (a stack drawing's Tech) and
+  labels from before are read through the map (src/catalog.js `techMoves`), and their
+  technologies keep a name.
+  **A product's icon** (src/techicon.js, src/techiconfile.js, migration 0144) is a picture beside
+  its concept, `products/<id>.png` (or `.jpg`, `.webp`, `.gif`) beside `products/<id>.md`, of
+  Adobe's products and other companies' alike, and of a vendor (`products/github.png`) or a
+  product that only groups features (`products/adobe/aem-sites.png`), which are no technology
+  themselves. The inbox shows a technology with its own, else its product's, else its vendor's
+  (`iconFor`), of any team's catalog, the admin team's first where two have one; a category has
+  its own only; without one, its initial, as before. A team's knowledge-base agent sets it in a
+  conversation of the team's page (`product_icon`, src/agent/tools.js: `show`, `set` from a
+  domain's favicon, an https image URL or a picture on its computer, `remove`), for those who
+  may write kb-team (`mayWrite`); and so does anyone who may with the MCP server's
+  `set_tech_icon` (a domain, an https URL or the picture in base64; without `team`, the first
+  team they may write whose catalog has the concept), as themselves. Either is a write of the
+  knowledge base as any (src/agent/kbwrite.js: a commit, a `log.md` line), only a PNG, JPEG,
+  WebP or GIF by its bytes, at most 256 KB (an `.ico` as the PNG of its largest bitmap; an SVG
+  or a page is refused, as a customer's icon is), and the editor shows it as a picture and
+  deletes it. The catalog's compile keeps the icons with the rest, from the same tree and in the
+  same batch (`tech_icons`: team, id and blob hash; `storeCatalog`), so the write's compile, the
+  cron's after a revert or a push from outside, and a delete all land as the catalog's other
+  changes do, and no lifecycle of its own interleaves with them. A picture beside no concept is
+  no icon, and one left behind by a move of its concept is not moved with it: set it again.
+  `GET /api/tech-icon/<team>/<hash>` serves it to anyone signed in to the inbox, by what its
+  bytes are, under `nosniff` and `default-src 'none'`, kept a year (a new picture is a new
+  hash), only while `tech_icons` has that hash of that team, the data center's cached copy too
+  (src/orgicon.js `pictureResponse`, which a customer's icon is served with too). Where the
+  pages show it: `iconMaps` resolves every technology's (`tech`, moved ids too) and every
+  product's by the name tech_stack groups it under (`product`: a feature's product's file, an
+  Adobe product's own, another company's vendor's), read live, never stored with an overview.
+  The inbox has it in `vocab.icons` (src/label.js): a thread's tech menu, each technology a line
+  with its icon and the pill with the first one's, the Tech stack filter's rows and the
+  Following card's; the suggestions of what to follow by `followable` (src/follows.js); the
+  customers' and teams' overviews on each row of their products and technologies
+  (`withIcons`, src/orgprofile.js, src/teamprofile.js); and the Topics page (`icons` of `GET
+  /api/topics`) beside a product or a group of features in its lists and at the head of its
+  panel, in place of the type's dot. Without one, each shows what it did: an initial or a dot.
   **Conflicts** between the teams' technologies are the admin team's to settle, in their threads
   of its inbox ("Requests as threads", counted with the other requests) and with the MCP server's `list_tech_conflicts`
   and `resolve_tech_conflict` (src/techconflicts.js). They are computed from `tech_stack` each
@@ -2423,7 +2986,14 @@ threads are about from what was said in them instead, for every internal user: t
 the ops teams, and Adobe's people on none (staff, or a mail domain of `STAFF_DOMAINS`), who
 find topics, customers and people to follow there (the admin team and team managers rebuild it
 and change the areas on it). It shows the common themes, who works on which and for whom, and
-where Clef's topics miss: what to ask Clef next.
+where Clef's topics miss: what to ask Clef next. Its clusters last a map only, so the page shows
+the **tree** instead ("Labels and facts", [TOPIC-TAXONOMY.md](TOPIC-TAXONOMY.md)): a bubble per
+area, topic and part of the teams' files, by path, named by its file, its threads those Clef put
+in it (below); the clusters find the drafts, and **Clusters** in the bar shows them as they were
+(`view=clusters`), for who judges a draft against what the map found, and for an address of one.
+The panel's list of the areas shows the topics the teams' files put under each, with their
+status, those under no team's area at its end, and adds, changes (status too) and follows them;
+**New and proposed** (below) is what is new.
 
 - The threads: channel threads with a `CONTENT` thread vector, at least three messages, and not
   a `meeting` or `people` thread (whose vectors say "let's meet" more than what about). Their
@@ -2495,22 +3065,110 @@ twice its share of all the map's threads). The lift keeps what is
   parts. On the production threads (835, Nov 2026) a thread's main Adobe poster could be told
   from its vector 52% of the time and from what is left once those parts are out 17% (chance
   22%), its customer 77% and 21% (26%), its topic 52% and 46%.
-- The cron builds one when the newest is a week old, and the admin team with **Rebuild**; a row
-  of `topic_maps` each (the map as JSON), the newest five kept.
+- The cron builds one when the newest **reconciled** map is a week old, and the admin team and
+  team managers with **Rebuild**; a row of `topic_maps` each (the map as JSON), the newest five
+  kept, and the newest reconciled one too, which the next reconcile compares with. A map is
+  reconciled with the topic files after it is built, and proposes draft topics and splits
+  (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"), when it takes its turn
+  (`topic_maps.reconciled_at`, migration 0161; src/topicmap.js `claimReconcile`): in one
+  statement, only while no map took one in the last MIN_RECONCILE_GAP (a day). Every reconcile
+  counts a map more of each draft no cluster matched (STALE_MAPS) and compares its clusters with
+  the previous reconciled map's, so two builds hours apart must not both count; a day is longer
+  than the cron takes to name, check and write a map's drafts (two checks and one write a run:
+  some five hours for thirty candidates), so a reconcile never lets go of the previous map's
+  candidates half done, and it is the backfill's daily cap of their answers. At one a day, a
+  draft is removed three days after its cluster went, at the soonest. A reconcile that fails
+  gives the turn back (a failure is no reconcile), and so does the cron, for a run that died
+  between its turn and its batch (CPU, memory, D1, a deploy; no queue delivers a cron run again):
+  every twenty minutes it gives back each turn TURN_GRACE_MS (thirty minutes) old whose reconcile
+  never landed, in one statement `WHERE NOT EXISTS` its `topic_reconciles` row, so a batch that
+  landed late keeps its turn (src/topicrebuild.js `endStaleRebuilds`). Thirty minutes is twice
+  what an invocation lives, the cron's or a queue job's (fifteen minutes; on production a cron
+  tick ran under ten, a build some 90 s, its reconcile 2 s), and costs nothing: the map starts
+  within four minutes of its tick, so the sweep two ticks of its slot on gives it back either way.
+  Held, the turn would refuse Rebuilds' reconciles for a day and have the cron count its week as
+  reconciled, no drafts coming for a week; given back, the week counts from the reconcile before.
+  The cron builds no map while its last
+  **try** is younger than CRON_RETRY_MS (four hours): `cron_tries` (migration 0162,
+  src/crontries.js `claimTry`), taken before the build in one statement (an upsert `WHERE
+  tried_at <=` four hours ago), so two runs at once build once, and a build that fails or throws
+  (D1 overloaded in the twenty-minute burst, too few threads) waits as long as one whose reconcile
+  failed: a map that fails every time is tried six times a day, not every run, each try a read of
+  every thread, its labels, facts and posters (some 860,000 rows read and 1.3 s of D1 time for
+  4,500 threads, Dec 2026, the posters' read nearly half of it), CONTENT and the namer. The try
+  is no outcome: it makes no map fresh or reconciled, which only `topic_maps` says, and a Rebuild
+  neither reads nor takes it. The map itself is as it was. A **Rebuild** (src/topicrebuild.js,
+  `POST /api/topics`) proposes topics once the newest reconciled map is a day old: the button
+  says so ("Rebuild and propose topics", else "Rebuild map only", whose title says from when it
+  would and when the cron will). It is asked (`topic_rebuilds`: inserted in one
+  statement only while no other is open and the day has passed; 202) and a job of the topic
+  map's own queue (`TOPICS`, `{ topicmap: id }`: one message a batch, one batch at a time, so no
+  other job of a queue shares its invocation; the normalize queue's jobs of before run as ever)
+  builds the map and reconciles it in one invocation, under the queue's
+  limits, not the request's, while the map's dissolved clusters are at hand, which no row keeps;
+  its split is a job of its own (`{ topicsplit: map }`), which reads the map back and its threads'
+  vectors from CONTENT again (src/topicsplit.js `storedMap`: 13 MB of them for 4,400 threads, too
+  big for a row), and so is the cron's map's. Each has an invocation's CPU, up to five minutes
+  (`limits.cpuMs`, cloudflare.config.ts; the default is 30 s). On production (Dec 2026, 4,459
+  threads) a build took 14.6 s of CPU (with 105 s of its reads and the namer), the reconcile under
+  4 s, and build, reconcile and the start of a split in one invocation passed 30 s; a
+  twenty-minute cron run takes up to 10 s besides, which the cron's map's build and reconcile
+share. Memory: an isolate has 128 MB, and the second Rebuild's job (Dec 15, in a batch of the
+  normalize queue) went past it while it built (`exceededMemory`). On a made-up inbox of
+  production's size (`node --expose-gc scripts/topic-map-memory.mjs`: 4,500 threads of 768
+  dimensions, posters' ids to 1,900) the build needed some 72 MB of heap (the least
+  `--max-old-space-size` it passes with) and as many again of array buffers: the vectors as arrays
+  of numbers (28 MB), the places' copy of the centred ones in eight bytes a dimension and a part in
+  eight bytes for each of 3,500 people, products and customers (50 MB), and each thread's posters as
+  an object keyed by people's ids, which V8 keeps as an array as long as the highest id (14 MB). Now
+  it needs 38 MB of heap and keeps two copies of the vectors in four bytes a dimension (13 MB each;
+  the places take over the centred ones and keep their parts in four bytes, 11 MB more while they
+  run), the posters as Maps, and the map written out to JSON a thread at a time, never as one object
+  of every thread: some 75 MB in all, at its most. The build logs each step's memory where the
+  runtime says (`route: 'topicmap'`, `action: 'build'`, `memory`; Node, not workerd: there the
+  invocation's outcome says it), and test/topicmapmemory.test.js bounds each step's on 5,000
+  threads. The cron's weekly build runs in its own tick last, after the tick's other heavy jobs
+  started (src/schedule.js). One map per Rebuild: its build is taken first (`started_at`, migration
+  0163) and its map recorded, so a job delivered again after its invocation died builds no second
+  map, but splits a map reconciled and not split, or ends the Rebuild with what stopped it, giving
+  back a turn its map took whose reconcile never landed. The cron ends a Rebuild open longer than
+  ASK_MS (twenty minutes), as one whose job died, and gives back its map's turn so too; one asked
+  while another is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
+  before, and says why and from when; it holds no week off, as the cron counts from the newest
+  reconciled map (counted from the newest map, a Rebuild on the sixth day would put the cron's
+  reconcile off to the thirteenth), and a Rebuild's reconcile starts the week again. The page
+  follows one under way (`GET /api/topics/rebuild`, every ten seconds, without the map):
+  "Proposing topics: building the map…", "Reconciling…", "Splitting the big topics…", then what
+  the newest reconcile came to (`topic_reconciles.report`: candidates, splits, the drafts written
+  since and those in the works, its timings; a reconcile is done once its report has its split,
+  and "the split did not run" when it has none, or its error), or a Rebuild that came to nothing.
+  Each is logged: `route: 'topics'`, `action: 'reconcile'` (`ms`), `split` (`ms`, `read_ms`) and
+  `rebuild` (`build_ms`, `reconcile_ms`); the Workers clock moves only at I/O, so these are wall
+  times, and each step's CPU is its invocation's `cpuTimeMs` in Workers Logs (the jobs' keys,
+  `topicmap:<id>` and `topicsplit:<map>`, in the normalize log). `POST /api/admin/topics`
+  builds a map only, as before.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
   similar threads are in, and list who works a topic (`list_topics`).
 
 The page draws the map in three dimensions (`ui/topicview.js`, with three.js from
 `/inbox/three.js`), in a space laid out by `ui/topicspace.js`, of three kinds, each a **hierarchy
-of bubbles** (`ui/topicgraph.js`): the topics in their areas (and "Not in an area"; on maps
-before version 2, the tag most of a topic's threads have), the people in their teams (Adobe's)
-or their customers (the others'; a customer whose people did not post is a bubble too), and the
-features of the tech stack in their products (Adobe's) or vendors (the others'). A group of one
-child is that child, but a customer stays a bubble.
+of bubbles** (`ui/topicgraph.js`): the areas with their topics and the topics with their parts
+(`tree` of `GET /api/topics`, src/topicpage.js `topicTree`: every path a team's tree has, each
+counted or not, and the map's threads by Clef's answers, `thread_areas`, so a thread may be in two
+areas, and a thread in none in "Not in an area"; the confirmed ones, under confirmed ones, and the
+drafts too with **Drafts on the map**, `drafts=1`), or, with Clusters, the map's clusters in their
+areas (on maps before version 2, the tag most of a topic's threads have), the people in their
+teams (Adobe's) or their customers (the others'; a customer whose people did not post is a bubble
+too), and the features of the tech stack in their products (Adobe's) or vendors (the others'). A
+group of one child is that child, but a customer stays a bubble, and so do a file's area and topic
+(`stays`), whatever they have under them.
 
-- **The space.** The topics are fixed at their places (`topics[].at`; on a map from before them,
-  each area on a sphere and its topics around it). The products come next, each pulled to the
+- **The space.** The topics are fixed at their places: on the tree each path's by its path alone
+  (`treePlace`: an area in a direction of its own, hashed from its id, its topics around it, their
+  parts around them), so the same topic is the same bubble in the same place next week, whatever
+  the clusters, and a move is a new place; of the clusters, the map's (`topics[].at`; on a map
+  from before them, each area on a sphere and its topics around it). The products come next, each pulled to the
   topics it shares threads with, then the people, pulled to the topics (hardest), the products
   and the other people they share threads with; how hard two pull is the threads they share
   against how many each has. A group is where its members are, by their threads. The places are
@@ -2530,6 +3188,52 @@ child is that child, but a customer stays a bubble.
   threads, with all they are about; a double-click on nothing shows all of them again.
 - **Names.** At most ten, the biggest groups and the most threads first, those a pick shares
   threads with before them, none over another; the one pointed at besides.
+- **Addresses.** A node is its id in the path (src/address.js): `tag:cdn`, `topic:cdn/purges`
+  (`topicNode`), the same every week. A cluster is `topic:<n>` of the map `map=` names
+  (`clusterOf`), as every topic was before the tree: such an address (`sel`, `only`, `open` and
+  the chart's `tq`) is read as the file its cluster matched (src/topicpage.js `clusterPaths`: the
+  reconcile's `topic_matches`, by Clef's answers, its centre or a topic it is inside, else the
+  draft the cron wrote of it, followed through `topic_moves`), of its map, or of the newest for one
+  that names none, which is what the page always read a cluster's number as; a cluster no file
+  stands for is shown on the clusters, where it is; one of a map no longer kept, which nothing
+  stands for, picks nothing, never another topic. The panel says which it was.
+
+**New and proposed** (`GET /api/topics/proposed`, src/topicpage.js `proposedTopics`,
+ui/topicnew.js), at the head of the panel without a pick, as the viewer may see it:
+
+- **Drafts**, the cron's ("found by the inbox": a row of `topic_writes`, followed through
+  `topic_moves` to where it is now, `INBOX_WRITTEN`, whoever changed the file since, who is named
+  apart, "changed by"; a person's edit still makes it theirs for the removal of stale drafts) and
+  people's (who wrote it), each with its threads and customers (Clef's answers), its sparkline (its line of the trends, drafts or not), Clef's
+  check of the cron's (`topic_checks`), the knowledge-base agent's review and its closing
+  sentences, and up to three examples. An example is a thread the viewer may see (src/shares.js
+  `maySee`), and one of an individual channel only who may work it (`mayWork`: its teams', its
+  people's), as the inbox shows it; the threads of one the viewer may not are counted ("and 2 of an
+  individual channel you do not work"), never named. Anyone internal confirms one (its Follow,
+  "Follow and confirm": "Labels and facts"); the admin team and the team's managers, as they change
+  areas, rename it and dismiss it (`PUT /api/areas`), move it under another area or topic of any
+  team's tree (`POST /api/areas/move`: one write, from the blob it read, that deletes its file and
+  creates it under the other with its paths in `moved_from`, so the compile moves its follows and
+  Clef's answers with it, and its centre, check and review go with it, `topic_reviews.now_path`,
+  as a review's move records them), or
+  merge it into a topic beside it of the same knowledge base (`POST /api/areas/merge`: one write,
+  from both blobs, that deletes it and lists its paths in the other's `moved_from`, whose question
+  stays its own). Neither moves a topic with parts under it. Both are conditional writes of the
+  kind docs/models/TopicMoves.tla models: one that a confirmation, the cron's removal or another
+  tab wrote first is a 409, answered with what the files say now.
+- **Splits**: a topic a map split (`topic_splits`), its parts under it: the drafts written of
+  it (`topic_writes.split`), with all of the above, and those still to be (`topic_candidates` of
+  kind `split`: to be named, checked, written, waiting).
+- **Alike enough to merge** (`mergeSuggestions`): a draft and a topic beside it, under one parent,
+  that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
+  MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
+  at CENTRE_MATCH in the reconciled map's space while either has too few answers. The draft goes
+  into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can (the
+  target looked up in the tree when it is no draft).
+- **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind
+  `feature`, two maps in a row), each with its technology, counts and examples, and its catalog
+  team's agent (ui/kbchat.js), the viewer's team's first, with the question in its box: a Feature
+  beside it, or the technology a Product of its own. It writes nothing itself.
 
 The filters are a team, the kinds shown and the threads a bubble needs; they, the groups opened
 (`open`), only what (`only`) and the pick are the page's address. A node picked shows what it
@@ -2577,7 +3281,13 @@ names on the chart (a topic, an area or a product, words, or `~a phrase`, separa
 the bubble pointed at adds its line while pointed at, a pick or a bubble popped keeps its line
 there.
 
-- **One map.** The trends' topics are the topic map's. Because the map clusters every thread with
+- **The tree.** On the tree, a thread counts for each area Clef put it in (`labels.topics`; none,
+  "Not in an area") and each topic and part (`thread_areas`, by path: a thread's thirteenth
+  element, the data's `paths`, each named and said whether it counts, src/topicsapi.js
+  `withTree`): Clef's answers, the confirmed topics' lines and the drafts' (whose lines show only
+  in New and proposed's sparklines, and with Drafts on the map). A path that moved is its new
+  path's once its rows are rewritten; a dismissed, retired or removed one counts for nothing.
+- **One map.** The clusters' trends (Clusters) are the topic map's. Because the map clusters every thread with
   three messages or more, of every month, an old topic is a topic too. The map keeps the space it
   found its topics in (`topic_maps.vectors`, the newest map's only): the mean, each topic's centre,
   and a sample of raw thread vectors. Its own threads have their topics from it
@@ -2596,7 +3306,7 @@ there.
   searching ten times counts once in Google Trends. The history import (more, shorter threads,
   never re-threaded) then counts the same as the live inbox. The map's team filter applies.
 - **The map's hierarchy.** The series are the graph's nodes, under the graph's ids: a topic
-  (`topic:3`) and its area (`tag:cdn`), a feature of the tech stack (`product:tech:…`) and the
+  (`topic:cdn/purges`; of the clusters `topic:3`) and its area (`tag:cdn`), a feature of the tech stack (`product:tech:…`) and the
   product it is part of (`product:group:…`, from `tech_stack.product`). In the panel, without a
   pick, the areas with their topics and the products with their features are **trees**. A group
   opens and folds there the way its bubble bursts and folds on the graph, and both use the same
@@ -2607,6 +3317,15 @@ there.
   it stays until × takes it off. **Clear** takes every line off, and so does × on the last one:
   the chart stays empty (an empty `tq`, kept in the address) until a pick or a search adds a
   line, instead of going back to those.
+- **Marks.** So that a change of the taxonomy is not read as a trend, the chart marks the weeks
+  it changed (`events` of the data, src/topicpage.js `taxonomyEvents`): on a path's line, what
+  happened to it or under it, a topic found by the inbox (`topic_writes`), confirmed
+  (`confirmed.at`), split (a part written), merged into it or moved here (`topic_moves`, at its
+  file's change), retired or dismissed (at its file's change); and across the chart every compile
+  that changed what Clef is asked, the catalog's or the areas' (`taxonomy_changes`, migration 0158:
+  a row when a team's enabled technologies' or confirmed topics' questions differ from its row
+  before, src/catalog.js `storeCatalog`; the first row of a team is where the log begins). The
+  tooltip of the week names them, and a node's details too.
 - **Terms**, separated by commas (`tq`), are anything the map has, by its name, or words and
   phrases (`GET /api/topics/trends/match`):
   - **Words** are whole words, in a title or a message preview (`LIKE`, then a word-boundary test).
@@ -2658,6 +3377,228 @@ there.
   Nothing is saved to a knowledge base, D1 or R2. Preview images send no browser referrer.
   On production (Nov 2026: 8,754 counted threads, 1,727 with one of the 441 facts counted), 5
   docs and links were trending across customers and 10 had spiked in the last six weeks.
+
+### Hunch Engineering
+
+A hunch is the inbox's guess that several customers have one problem: a regional network fault, a
+release that broke something, a vendor's incident, each reported by its customers in their own
+words, with nothing rare in common. Nothing else compares two customers that do not work together
+by what their threads say (the thread links, "Possibly the same issue", compare a partner with its
+customers, and two customers only by the rare facts both name), so `src/hunches.js` does, from
+the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`, a lease of
+`LEASE_MS`; migration 0145):
+
+- **Burst.** The incidents and urgent threads (Clef's kind `incident`, or an urgency of
+  `HUB_URGENCY` or more) of every customer's, partner's, vendor's and Adobe's own channel that
+  started in the last `BURST_DAYS` (7), by inbox entry, with their thread vectors (`CONTENT`,
+  their threads' mean) centred on the candidates' mean, as the topic map centres them: bge's
+  common part makes any two threads 0.7 alike. Two threads of two orgs are linked where each is
+  among the other's `KNN` (4) nearest of another org and they are `EDGE_MIN` alike, centred; or
+  where both name a fact that is news (below) and they are `FACT_EDGE_MIN` alike at all. Linked
+  threads of `MIN_ORGS` (3) customers or more are a group; a vendor's or Adobe's own thread is a
+  **hub** of it and counts as no customer.
+- **News among the facts** (`burstFacts`): a value (src/factweights.js `linkFact`'s key, its
+  deny list too) that more customers' threads name this week than the `BASE_DAYS` before say, by
+  a lift (`BURST_LIFT` weighs 1), named by two customers at least, weighed by its field as the
+  links weigh it. `admin.hlx.page` or a 504 are in every week's threads and are no news; a Fastly
+  IP, a region or a CDN POP that three customers name this week and none did before are. How-to
+  facts (docs, tools, config files, headers) are none, and the few-valued ones (status codes,
+  admin API operations) are shown to Clef but link nothing. The extraction rules that find the
+  infrastructure's names are the admin team's (`aem_cluster`, `aem_region`, `cloud_region`,
+  `cdn_pop`, `ip`, `vendor_case`).
+- **Cause** (every `CAUSE_EVERY_MS`, 6 hours): the problems Clairic wrote of the threads of the
+  last `CAUSE_DAYS` (45; facts `problem`), embedded with bge and grouped the same way, stricter
+  (`CAUSE_EDGE_MIN`): a change that broke something for one customer after another, over weeks.
+- A group that is mostly a hunch already (`OVERLAP` of the smaller, `matchOf`) adds its new
+  threads to it (`grow`), unless people dismissed or resolved that one: then nothing, and it is
+  not found again either. Any other is asked about (`GROUP_QUESTION`: one outage, regression or
+  change, "not only the same kind or product"), `ASK_GROUPS` a run, shown its most central
+  threads as the links show them (`describeEntry`) and the news among its facts; a hunch is kept
+  with Clef's answer, and shown from `HUNCH_P` on. One Clef said no to is asked again once
+  `REASK_GROWTH` more threads joined it. A thread that joins later is asked about alone
+  (`MEMBER_QUESTION`), `ASK_MEMBERS` a run. Clef not answering is no answer: nothing is kept, and
+  the next run asks again.
+- **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
+  burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
+  before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
+  (`alertGroups`; `independentScopes`: two origins or more, a feed's host or an alert channel,
+  each one origin however many scopes follow it and however many events or bursts it has, so
+  one vendor incident that two scopes follow, or one Adobe problem filed twice on several
+  products' pages of status.adobe.com, is no group by itself), asked
+  with `ALERT_QUESTION` ("one problem that set all of them off, rather than alerts that only
+  fired at the same time"). Its threads are its channels' alert threads and
+  `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
+  episode (`episodeText`), never by its messages: an alert thread holds every firing of its
+  alert. An alert hunch (`hunches.alerts`, migration 0146) counts scopes where another counts
+  customers, and is found before any customer writes in; the customers' incidents that start from
+  `JOIN_BEFORE_HOURS` before it and read like one of its episodes (their thread vectors and the
+  episodes' words embedded, centred together, `EDGE_MIN`; with too few to centre on, `RAW_JOIN`)
+  join it (`joinAlerts`), each asked about alone.
+- **What started before.** A shown hunch reads the signals of the 72 hours before it started and
+  the 24 after (`signalsAround`), the closest before first; it started when most of its threads
+  did (`anchorOf`: the median of its members' starts, so one stray old thread does not pull it
+  days back). Keep up to 50 in time order (`signals`) once the signals database answered
+  (`signals_at`). Choose ten on read, after filtering by scope and ranking by the visible
+  members' evidence (Signal relevance below). Older, shorter snapshots still work.
+- **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
+  src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',
+  counted, never named, unless it may read them. A hub's agent hears of each thread that joins,
+  and may tell those threads' agents what it learns (`tell_thread_agent`): the cause, a
+  workaround, that it is fixed, what to collect. A knowledge base's agent may too, for a person on
+  its team, a thread of the team's inbox (the customer's page: of the customer's channels). A
+  message that names another of the hunch's customers is refused, at most `TELLS_AN_HOUR` go out
+  an hour, and each is kept (`agent_tells`). The other agent hears it as a colleague's note
+  (`toldByAgent`), to check, never to post as it is.
+
+**Signals** (`src/signals.js`, `SIGNALS`, a D1 database of its own, `signals/migrations`): what
+a team's or a customer's alert channels and feeds say. Its access is the inbox's database's
+opposite (feeds polled every few minutes, a day's counts over weeks, the agents' own SQL), so it
+is apart. A team or a customer declares its **sources** on its page (the Signals card of its
+Manage section, `GET`/`POST /api/signals/…`; the team's managers, a customer's those of the teams
+that own it, and the admin team change them; every member of an ops team reads them):
+
+- an **alert channel**, one of the scope's own (`scopeChannels`: a channel its threads are filed
+  under): its bots' messages and an alert thread's every one, or, with `include` all, every
+  message. It stays the channel it was in the inbox (a channel the rules file as alerts, or whose
+  bots' threads are alerts, `identities.alerts`, as before); declaring it only reads it. Its new
+  messages are read from the inbox's database after the source's cursor (`pollChannel`: its
+  threads active since, then their messages, `CHANNEL_PAGES` of `CHANNEL_BATCH` a poll and
+  `RUN_PAGES` a cron run for all its channels together, one a poll at least, so one declared with
+  a week behind it catches up in a run or two), an item per message, `grp` its inbox entry;
+- an **Atlassian Statuspage** (`/api/v2/incidents.json` of its base address: Cloudflare's,
+  GitHub's and many vendors'), an item per incident, written again as it changes. A site that
+  answers no Statuspage API (403, 404, 405 or 410 there) fails with a hint to add its RSS or
+  Atom feed instead (Fastly's);
+- a page of **status.adobe.com** (a Statuspage source of its address: a product's,
+  `/products/<id>`, a cloud's, `/cloud/<slug>`, or the whole page): Adobe's own format, one
+  document of every product's incidents and maintenance (`ADOBE_STATUS_EVENTS`, 8 MB or so),
+  read at most once a cron run whatever the number of its sources, an item per event and product
+  (`adobeStatusItems`: the worst severity it had, what Adobe last wrote of it in English, and the
+  regions and environments, clusters among them, that its updates name);
+- an **RSS or Atom feed** (a vendor's status history, release notes), an item per entry, its HTML
+  taken down to its words (src/signalfeeds.js).
+
+Feeds are public https addresses (`feedUrl`: no IP, no internal name) and polled with their
+validators (ETag, Last-Modified). The cron (`pollSignals`, every twenty minutes) polls the sources
+due (`POLL_MS`; a failed one after `RETRY_MS`), `POLLS_A_RUN` of them, each under its lease
+(`leaseSource`): the items written first, then the cursor and validators, as the lease's holder
+only; a failure writes `failed_at` and `error` alone, so its items and cursor stay (a failure is
+no "nothing new"). Items are kept `KEEP_DAYS` (90). docs/models/SignalPoll.tla checks that the
+cursor never passes a message that is not an item, and never moves back.
+
+#### Signal references
+
+A concept can name the public feeds relevant to it. A team's Product (`products/<vendor>/<id>.md`),
+a customer's Site (`sites/`) or either's Product Area (`product-areas/`) lists them in the
+`signals` field of its YAML frontmatter, separate from `sources` (provenance) and from what Clef
+asks. A list of up to 20 `{ kind, url }` pairs, or `[]`; a public HTTPS URL of at most 2,048
+characters. No channel, user credentials, scope or polling intervals. Both the editor and the
+agent's `kb_write` check declarations before writing; neither fetches the URLs. A reference is
+**not** a subscription or a grant to read one, even on an admin team's product page.
+
+The inbox database indexes the references (`kb_signal_index`, one complete snapshot per repo;
+`kb_signal_refs`, one row per path, kind and normalized URL). The scope comes from
+`knowledge_bases`, excluding end users, teams that are gone and merged customers. A push to a
+candidate file and a bounded sweep (30 KBs per twenty-minute cron, least recently checked first)
+read the head, skipping unchanged trees. See [Signal references](STATE-MACHINES.md) for failures
+and concurrent writes. No backfill script is needed.
+
+`GET /api/signals/discovery` (admin team only) compares this index to the current configuration
+in `SIGNALS` without reading items. It returns `references` by repo, scope, path, kind and URL;
+`match` is `own` (configured here), `global` (available to everyone), `other` (configured only
+elsewhere) or `missing` (nowhere), in that order. Paused sources still count as configured.
+`totals` counts references by match, `feeds` counts distinct kind/URL pairs. `unreferenced` lists
+configured feeds without a reference in their own scope. `indexed` counts repos read successfully
+at least once, `total` all eligible repos, and `issues` the last check's failures. A failed read of
+configured sources fails the report: it never means all feeds are missing.
+
+**Opting into polling.** An entry can also say `monitor: true` (boolean; no query string). The
+editor or the KB's agent in its own sidebar can change this for a manager of that scope. Compare
+the monitored kind/URL pairs in each changed file before and after the local commit on each push
+attempt, including deletes. Recheck the chat author's current rights; a thread, dream, shared KB
+or automatic filing has no such authority. Others can edit text and plain references as usual.
+Direct Git pushes are trusted administrative changes, as for the KB's system prompt.
+
+After discovery, `reconcileMonitors` probes at most four unowned URLs in rotation. Only one scope
+and one connector may request a new URL. A successful parse and a still-present declaration are
+required; no source in any scope may already have the URL. A manual source is never adopted.
+Limit: 20 non-retired KB sources per scope, paused ones included. Validate public HTTPS on each
+redirect, too. The Signals card links to the declaring pages and can pause or resume a monitor;
+the last declaration going away starts a 24-hour grace period, then polling stops without deleting
+history. The next poll run reads new sources. Identical kind/URL pairs due in one run share the
+response, not IDs, items or access. Different validators cause a full read rather than sharing a
+304 with a new source. See Signal monitors in docs/STATE-MACHINES.md.
+
+**Signal relevance** (src/signalrelevance.js). The agent's default `query_signals` ranks visible
+feeds before limiting the rows. An exact site match comes first (a `site` fact or the host of a
+URL against a Site's path, title or aliases in that customer's KB). Then a thread product
+(`thread_tech`; features count for their product), a Product Area whose relative path matches a
+counted topic or its parent, then a product on the customer's stack (`org_stacks`; resolve catalog
+moves). A customer's KB conversation also favors feeds of its Sites. Keep the strongest reason
+per source, not a vote per mention. Ties keep the old time order. No match grants access. Never
+return the site, path, stack contents or thread that supplied the reason. Explicit SQL, the MCP
+server's recent feed query and the episodes that constitute an alert hunch keep their order.
+
+For a full hunch view, use only shown, readable members, excluding hubs. Thread agents use only
+their own entry. The thread menu uses the anchor when it is a visible, shown non-hub member,
+otherwise the first merged thread that qualifies. Hunches using the same member share one lazy
+ranking per response. Individual channels contribute no customer evidence.
+List summaries take the first ten visible candidates without doing per-hunch ranking queries.
+A failed ranking read falls back to time order on this request only; neither scores nor a viewer's
+order are stored. Neither Clef's input nor the decision that threads belong together depends on
+this ordering.
+
+**Adding a feed kind.** Add an entry to `FEED_KINDS` in src/signalkinds.js with a stable key
+(1–64 lowercase letters, digits, underscores or hyphens; `channel` is reserved), a `label` and
+`hint` for the picker, optional synchronous `validate(url)` returning a reason on rejection and
+`async poll(src, memo)`. Use `fetchFeed` for conditional reads; return `{ unchanged: true }` on a
+304 or `{ items, etag, modified }` (item shape in src/signalfeeds.js; `grp` defaults to `ref`).
+Throw on failure. The registry drives discovery, the agent's guide, manual configuration and
+poll dispatch. No SQL enum, UI switch or fallback parser: an unknown kind fails closed. Test
+validation and polling, including a malformed response and the unchanged case.
+
+**Episodes** (`episodes`): an alert thread's burst is its rate: `EPISODE_HOURS` with
+`EPISODE_MIN` items or more and `EPISODE_LIFT` times what the `BASE_DAYS` before had in as long
+(a chatty alert is its usual self); a Statuspage's incident or a feed's entry is an episode of
+its own.
+
+**SQL** (`querySignals`; the agents' and the MCP server's `query_signals`): one SELECT
+(src/sqlguard.js `readOnly`: lexed in one pass by SQLite's own rules, literals, quoted names and
+comments included, no backslash escapes, so none hides another; no parameters; nothing that
+writes, sets, attaches or reads the schema; only the views it is given, a string literal that
+names a table included; and the wrapper's CTEs shadow the tables' own names with the scoped
+views, so a name that got past it still reads the asker's scopes only) over two views, `signals` and `signal_sources`, of the scopes its asker reads,
+as a subquery with a `LIMIT` of `MAX_ROWS`, in the signals database only. Adobe's people read
+every scope; an agent its thread's team and customer (an individual channel's: its team only), a
+team's knowledge base its team and the customers it owns, a customer's its own and the teams that
+own it, and the admin team's scope always (`agentScopes`).
+
+**Who sees what.** A hunch is Adobe's people's: `/api/hunches`, `/api/hunch` and the MCP tools
+answer nobody else. A viewer sees a hunch where they may see one of its threads (`canSee`); the
+threads they may not are named by their team only, and counted; a fact's value only where a thread
+they may see names it. Its signals are Adobe's people's (an agent's: those of its scopes), and a
+feed's item one may not see is named by nothing. An agent names another customer's thread only
+where it may read it (`readable`).
+
+**In the inbox.** The open thread's header has a Hunch dropdown (`hunchMenu`, ui/inbox.js): how
+many threads of how many customers (an alert hunch's: of how many teams and customers), how sure
+Clef is and since when; its threads, an alert thread with its count, a feed's item with its link,
+each with ×, "not part of it" (`POST /api/hunch/thread`, which the cron keeps); the news among
+their facts; the signals that started about then; and what the team does with it: Confirm, Not one problem, Resolved, Open again
+(`POST /api/hunch` from the version read, `updated_at`: another write meanwhile is a conflict);
+one update drafted in every thread of it the viewer works that has no draft
+(`POST /api/hunch/drafts`); and once it is resolved, those threads resolved
+(`/api/hunch/workable`, then `/api/resolve` each). `GET /api/thread` has the thread's `hunches`.
+
+**The agents' tools** (the `hunches` switch, on for every team, migration 0145): `list_hunches`,
+`query_signals` (the signals of its scopes, with `sql`, or the latest), and `tell_thread_agent` (a
+hub's thread only); in a knowledge base's conversations the same, for every hunch. The MCP server
+has `list_hunches`, `get_hunch`, `update_hunch`, `query_signals`, `list_signal_sources` and
+`related_threads`, and `list_threads` takes `since` and `until`.
+
+docs/models/Hunch.tla checks the run's lease, that a hunch people dismissed or resolved never gets
+another thread, and that a hunch is kept only with an answer Clef gave; the alert pass takes the
+same steps.
 
 ### Translation
 
@@ -2868,8 +3809,9 @@ change without `edited` (a bot's `chat.update`) that changes the text counts as 
 the app (Slack `chat.delete` with the bot token, the Teams bot's delete activity, Discord
 `DELETE`, the portal's `remove` as its bot). It is for a send by accident: a reply, as you or as the
 bot, has Undo under its bubble for ten seconds ("Sent", where one that failed has Retry; the toast
-has it when its thread is not in view), and a new thread's toast has it too, which deletes it and
-puts its text back in the reply box (the composer, for a new thread), and your message's ⋮ has
+has it when its thread is not in view), and so has a new thread's first message ("Posted"), which
+deletes it and puts its text back in the reply box (the composer, for a new thread), and your
+message's ⋮ has
 Delete message, after a confirmation, as long as it is there. Before the message is back from the
 platform, the inbox does not have it yet: the post's answer in `post_keys` says it was yours (a
 reply posted from the MCP server, `post_as_user`, is keyed too, and names the message it posted,
@@ -2989,6 +3931,27 @@ first with `SLACK_ADMIN_TOKEN` where it must), and the post goes again, once. On
 themselves, so this puts no customer anywhere. The answer has `joined` (and `joinedWorkspace`),
 and the page says so in a toast; when the app cannot add them, the error says why, with Slack's
 reason, and nothing went out.
+
+**Request to join a Teams team.** Teams lets a person post only in a team they are in too, and
+opspile has no Graph permission to add anyone to one: admin-bot (teams-admin-agent, `TEAMS_ADMIN`)
+does, once its admins approve in their Slack channel (`src/join.js`). Where the viewer is known
+not to be in the thread's Teams team (`team_join: 'out'` on `GET /api/thread`: the team's
+standard channels are listed in full, `channel_members`, and neither their mail address nor an
+account linked to them is among them), the reply box has **Request to join** in place of Send,
+and the draft line no Send as me. A team never listed is listed in the background as the thread
+opens, so the next look can tell; where nobody can tell (a private or shared channel, a list
+Graph refused), Send stays, and a post Teams refuses with 403 has `join` on its answer: its
+failed bubble offers Request to join too. `POST /api/join` asks admin-bot to add the signed-in
+colleague, by the mail address they signed in with (staff only, so no customer), with `quiet`:
+admin-bot answers nobody in the thread, which would show the customer who asked. The page says
+it instead, disables the button, and asks `GET /api/join` every half minute for up to an hour,
+which lists the team again when that is over five minutes old; Teams' own notice that they were
+added (`src/membernotices.js`) usually says it within seconds. Once they are in, Send comes back.
+When admin-bot answers that they are in the team already (it reads the members from Graph as
+it answers, so it is newer than opspile's list), the team is listed again at once, and the page
+keeps Send for that thread meanwhile, whatever the thread fetched since says; a post Teams
+refuses again brings Request to join back.
+opspile keeps nothing of a request (admin-bot has it): a reload or another tab may ask again.
 
 The suggestions that open with the `@` bring along everything they are picked from (`pool` of
 `GET /api/mentionable`: the accounts of the workspace, one a person, each marked as in the thread, in the
@@ -3160,11 +4123,15 @@ fetch them into `.rank/expert-events.jsonl`, and the cron deletes them after 90 
 (`EXPERT_EVENTS_DAYS`), all but the rejects, which the finder goes by (migration 0048 indexes
 them).
 
-Reactions are made the same way, from a small picker or by clicking a reaction a message
-already has (which adds yours, or takes it off). The Worker records a reaction in D1 as soon as
-the platform accepts it, exactly as the platform's event will, so it shows at once; the event
-then changes nothing. A removal only takes away a reaction made before it, and a later add
-moves the reaction's time forward, so a remove-and-add comes out right in either order.
+Reactions are made the same way, from a small picker or by clicking a reaction a message already
+has (which adds yours, or takes it off). On your own message a click on a reaction only takes yours
+off: a +1 on what others agreed with would be you agreeing with yourself, by a slip; the quick
+reactions still add one. Pointing at a reaction, or focusing it, names who left it, each as
+Adobe's, a customer's or a bot, from their accounts in D1 on every platform (the thread view's
+`who`); one the inbox has no account of yet is counted, not named. The Worker records a reaction in
+D1 as soon as the platform accepts it, exactly as the platform's event will, so it shows at once;
+the event then changes nothing. A removal only takes away a reaction made before it, and a later
+add moves the reaction's time forward, so a remove-and-add comes out right in either order.
 
 ### Resolved
 
@@ -3192,7 +4159,7 @@ default, see [Agent tools](#agent-tools)): a row in `agent_labels` (`question = 
 `src/agentlabels.js`), which `resolutionFacts` counts as a staff ✅ on the root from its `at`,
 named "opspile agent", reopened by a customer's message the same way. It is in the inbox only:
 nothing is put on the platform, so the channel never sees it. While only the agent resolved a
-thread, the ✅ button says so and opens it again (`POST /api/resolve` with `undo` deletes the
+thread, the Resolve button says so and opens it again (`POST /api/resolve` with `undo` deletes the
 agent's row, for anyone on the team, with no account on the platform needed); the agent takes
 it back with `undo` too.
 
@@ -3356,6 +4323,81 @@ installed app captures the inbox's links (`handle_links`, `launch_handler` focus
 `src/pwa.js`): the window that is open takes the address (`Launch` in `ui/app.js`) and opens the
 thread there, at the message, as a notification's click does; the other pages load it.
 
+### Link previews
+
+A link to a thread of the inbox, shared in Slack or Teams, shows a card of its key facts: a 1200 by
+630 PNG (`src/card.js`), which Browser Run draws from a page of its own (`cardDocument`, styled by
+`ui/spectrum-card.css`; `npm run ui:dev` shows it at `/__dev/card?case=<name>[&level=brief]`) and
+`GET /card/<token>.png` serves without a sign-in. The token names the thread, the card's level and
+when it was made, signed with a key derived from `TOKEN_KEY`; the card says what the thread is now,
+to whoever has its address, so a full card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then
+answers 404, the brief one's for as long as the thread is there. Slack keeps its own copy of an
+unfurl's picture. The data center keeps each picture by the hash of its page, so a card is drawn
+once for as long as nothing on it changes (some 150 ms of browser time, `browser_run` in COGS).
+
+A card has two levels, each with its own token, so the brief card's token never opens the full one:
+
+- **full**: the customer with its icon, the platform, the channel, the team, the title, its state
+  (`stateOf`: who it waits on as `waitingOn` says, else *Open*, or *Resolved*: a thread where Adobe
+  wrote last, or only Adobe's people are, is nobody's turn but not done), its kind and urgency, up
+  to two technologies, the faces of the latest five who wrote in it (their pictures, else their
+  initials; Adobe's ringed in the accent, `+N` for the rest), how many messages, and who wrote last,
+  when. Messages, participants and the last message are every one the inbox shows, its agent's and
+  bots' too, but no platform notice (`author_kind` `system`, as `threads.messages` counts); a bot
+  nobody marked as Adobe's wrote last as *a bot*, not as the customer;
+- **brief**: what the link's address says already (the customer with its icon, the platform, the
+  team) and what is nobody's words, name or face: its state as its headline (`headlineOf`: *Waiting
+  on Adobe*, *Open request*, *Resolved incident*), its kind and urgency, how many messages and
+  people, whether Adobe or the customer wrote last, when. No title, channel, name, picture of anyone
+  or technology (`briefOf`).
+
+The customer's icon is the inbox's: its `orgs.icon`, else the favicon of its usual mail domain, its
+confirmed partners' left out (`orgMailDomains`), as most customers have no `orgs.icon`.
+
+The pictures are fetched by the Worker (`cardImages`: the customer's icon as `GET /api/favicon` has
+it, the faces' from their addresses, raster images of at most 256 KB, never an SVG) and put in the
+page as `data:` addresses, so Browser Run's page asks nobody for anything and a picture that is gone
+(a Gravatar of nobody answers 404) is left out, not drawn broken. A picture is kept by its page with
+the pictures' addresses, not their bytes: a new picture at the same address shows once the thread
+changes.
+
+Neither platform's own link expander can read the inbox: Access sends them to its sign-in page.
+
+**Slack** (`src/unfurl.js`). The opspile app has `PUBLIC_ORIGIN`'s host as its App unfurl domain.
+For a sent message with a link to a thread, Slack sends it `link_shared` (to every app's own
+`/slack/events/<name>`). The app answers with `chat.unfurl`, after the event is acknowledged
+(`waitUntil`; nothing is stored and nothing is retried). It unfurls only a link that the person who
+shared it may see (`maySee`, a person of D1 by their account or its mail address, never a guest or
+bot), and draws the card before it posts, so that Slack finds it at once. What the conversation gets
+depends on who is in it (`audienceOf`):
+
+| conversation | card |
+| --- | --- |
+| a channel shared with no other org (`slackShared`), or a direct message, whose every member (`conversations.members`, every page) is Adobe's, besides apps and deactivated accounts: staff and no guest by D1's word (`identities`), else Slack's (`users.info`, a full member with a mail address of `STAFF_DOMAINS`) | full |
+| one Slack does not describe to the app (`channel_not_found`, `not_in_channel`, `missing_scope`), nor the person who shared the link: a direct message between people, a private channel it is not in; one of more than 300 members (`MAX_MEMBERS`), or with more than 40 members D1 does not know (`MAX_LOOKUPS`); one of apps only | brief |
+| Slack Connect, a channel where someone outside Adobe wrote, or one with a member outside Adobe, a guest who never wrote too | none |
+| the composer (which an Enterprise Grid org never sends), or Slack did not answer | none |
+
+A direct message between people, or a private channel the app is not in, the app may not read. There
+it asks with the account of the person who shared the link, who is in it, where they connected one
+that may (`sharerSlack`: a Slack user token with `im:read` and `mpim:read`), and only who is in it:
+`conversations.info` and `conversations.members`. A direct message between Adobe's people then gets
+the full card; one with someone else, none. Whatever error their account answers with (revoked,
+expired, busy) says nothing about who is in it: the brief card, as without one.
+
+The unfurl is the card and one line under it: *Open in opspile*, what the thread waits on, how many
+messages, and the last message's time in the reader's own time zone (`<!date^…>`). Without a card
+(Browser Run did not draw one), it is the title as the link and where the thread is, in text. An
+unfurl does not change after it is posted, and Slack keeps its copy of the picture.
+
+**Teams** (`teamsPreview`). Microsoft's link preview service (`SkypeUriPreview`) calls from Teams'
+addresses (`TEAMS_PREVIEW_RANGES`: `52.112.0.0/14`, `52.122.0.0/15`) and says neither who shared the
+link nor where. The Access application has a Bypass policy for exactly those ranges (README, "Inbox
+and Access"). For a GET of a page of the inbox from there without an Access sign-in, the Worker
+answers Open Graph tags instead of the page: the brief card, its kind, urgency, messages and time as
+the description; for any other page, only the inbox's name. A person signed in from there gets the
+page. `/api` refuses every request without a verified sign-in, so the bypass opens nothing else.
+
 ### Steering reactions
 
 Resting the pointer on a message's bubble for 300 ms shows the quick reactions ✅ 👀 🙏 👍 😀 🚀 🛟,
@@ -3420,6 +4462,26 @@ reads the knowledge bases in 25–27% of its assigned turns against 64–80% for
 off for it. A week's knowledge-base writes per turn fell from 0.97 to 0.14 as Sonnet took over.
 Opus costs twice as much per token, and the experiment found it 2.2 times as much per accepted
 draft; the experiments running beside the switch compare their arms at one model, from it on.
+
+**Scheduled model comparisons.** The admin team's **Compare models** on the Experiments page
+reserves a future window of up to 28 days against the deployed Claude profile. Only this action
+starts a test: registering an ordinary plan never routes traffic. The first version of a new
+plan with `modelTest` fixes the profiles, window, unit and arms. The insert refuses a window that
+overlaps another comparison (`src/modelruns.js`, [ModelRuns.tla](models/ModelRuns.tla)). An
+amendment changes only how it is judged. A fresh thread agent looks up the comparison once before
+it runs. Half the new threads by salted hash get the candidate, the rest the control. Existing
+agents and knowledge bases do not join. Both pins release at the exclusive end, and neither
+applies while AGENT_MODEL differs from the control. There is no automatic promotion.
+
+Claude candidates use Messages; GPT candidates use Responses (`/openai/v1/responses`, text and
+tools only, `store: false`) on the same Bedrock runtime, region, gateway and credentials. The
+profile must match the control's geography. The catalog lists candidates, not account access.
+For an unlisted profile the admin supplies four flat token prices; GPT-6.3 Astra has both price
+tiers in `src/agent/model.js`. COGS uses the ledger's total cost where it has no token prices of
+its own. As above, an unavailable model falls back: check which profiles actually ran under the
+arms' totals. Pinned comparisons judge cost, tokens, tools, drafts and replies, not unpinned
+threads' activity or outcomes. The default is cost per reply with acceptance and tool errors as
+guardrails. As the Sonnet test showed, also review what the agents did before switching models.
 
 **Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
 session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):
@@ -3591,7 +4653,13 @@ the card says so, and compares those for the window only.
 **When it runs.** Every new message of the entry pokes the agent through the NORMALIZE queue
 (after 15 seconds, so a burst arrives together; a new root's after it is re-threaded, so that
 a root folded into a group pokes the group's agent, not one of its own); it reads the
-messages after its watermark from pile 2 and gets them as one input, the whole thread on first contact. A new message
+messages after its watermark from pile 2 and gets them as one input, the whole thread on first contact. A person's
+edit of a message it was told pokes it too, and it gets the message as it is now, after the new
+ones ("A message you were told was edited since"): `edits` in its storage keeps the version
+(`editedAt`) it was told of each, kept with the watermark in one write, and the operation id names
+the versions, so an edit is told once and one more edit is told again
+([EditDelivery.tla](models/EditDelivery.tla)). Bots' edits are not told (a status line, a
+placeholder). A new message
 during a run joins that run. A day after the latest message, its own posts included, a schedule
 wakes it once more to wrap up: file what was learned, or put a follow-up in the draft (but in the
 wrap-up experiment's `none` arm, "The wrap-up", below). It is also
@@ -3615,15 +4683,16 @@ update, as an input of its own, with `why` given back:
   in the sidebar, else it is "not found", as one that does not exist): a minute after a new message in it (a `{ watched }` queue job; a burst is
   one update), every message after the watch's `seen` but the system's and Adobe's own bots', so
   that two agents that watch each other's threads do not wake each other with their posts. The
-  update says how many came, from which side and when, and names the authors and the tool to read
-  them with (`read_thread`, `read_any_thread`) only where the agent may read that thread with its
-  tools; another customer's, without `any_thread`, is a count and nothing more. The agent reads
-  the messages itself, as any it reads.
+  update says how many came, from which side and when, and names the authors, the first new
+  message's id and time, and the read that gives it the new messages only (`read_thread` or
+  `read_any_thread` with `since` that id, however long the thread) only where the agent may read
+  that thread with its tools; another customer's, without `any_thread`, is a count and nothing
+  more. The agent reads the messages itself, as any it reads.
 - a **GitHub issue or pull request**, by its URL, only of an account the opspile GitHub App reads
   for the agent's channel (its `github` server on there, asked again before every poll and again
   before the agent is told: one whose channel lost it ends, and the agent hears only that; one
   whose access could not be checked, D1 or GitHub not answering, is kept and asked again later). A cron
-  of its own (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
+  job (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
   installation's token. A poll is one conditional request (`If-None-Match`): an unchanged item is
   a 304, which GitHub does not count against the rate limit; only a changed one asks for its pull
   request, comments and reviews. A quiet item is polled slower (a twelfth of how long it has been
@@ -3695,6 +4764,12 @@ channel the request is for, as it would if they had asked it there, never with t
 and only an input that starts with it is one: a customer quoting it is told inside a delivery.
 The inboxes of the thread's teams hear of each message and answer through the team's room
 (`{ type: 'sidebar' }`).
+Who wrote a message is named as their card names them (src/personsql.js `NAME`, their accounts
+found by person with migration 0152's index): their row's name, else their accounts', else their
+mail address's start, never "someone" for a colleague whose row has no name; and writing one
+names that row, from the name they are signed in with or their accounts' (`nameFill`;
+docs/STATE-MACHINES.md, "A person's name"). The agent's follow-ups to them, the questions it
+asked while it answered them and the drafts they saved name them the same way.
 What the agent learns later about a sidebar question goes back there too: the thread's note
 reaches nobody who asked in the sidebar, so in a turn on the thread's messages the agent tells
 them with `sidebar_followup` (the request they waited on went through, what it said turned out
@@ -3706,23 +4781,66 @@ own: "Thread Agent followed up with you in the sidebar".
 
 **Tool requests.** In the sidebar, the agent can ask for a tool its channel does not have
 (`request_tool`; the record is `tool_requests`, migration 0080, `src/toolrequests.js`, the agent's
-side `src/agent/toolrequest.js`): one of the switchable tools (see "Agent tools") that is off in
-its channel, works in this deployment and on its platform, and is not `internal`; an MCP server of
-its team or customer that is off in its channel; or a global server that is off and has an
-instance, but for those only the admin team switches (`admins`: `slack_channels`). Without `tool`
-it lists them; with one it asks, with a reason, for the person it talks to, and only while it
-answers a sidebar message (never on the thread's messages, which customers write), at most five
-waiting at a time, never twice for the same. The request is a card in the sidebar, under the
-agent's answer to the message it was asked in (`toolCard` in `ui/inbox.js`): what it asks for, the
-agent's reason, what the tool does, and **Grant for a day** and **Deny** for anyone who may work
-the thread (`POST /api/agent/tools/grant|deny`), until its deadline, a day. Nobody else's say is
-needed, and a team's managers have no veto: what is off is only off by default.
+side `src/agent/toolrequest.js`). Without `tool` it lists what it could ask for, most relevant
+first, each with what it gives (its description), whose it is and who grants it, and never a URL,
+a header or a secret: the switchable tools (see "Agent tools") that are off in its channel, work in
+this deployment and on its platform, and are not `internal`; the MCP servers of its team and its
+customer that are off in its channel; the MCP servers of the other teams whose instructions apply
+to the thread (`src/agent/staff.js`: the teams its channel is shared with, then those that follow
+what it shows) that are on in one of their channels, at most six; the global servers that are off
+and have an instance, and those only the admin team switches (`admins`: `slack_channels`) where
+they are on for another team or channel, with where. With `tool` it asks, with a reason, for the
+person it talks to, and only while it answers a sidebar message (never on the thread's messages,
+which customers write), at most five waiting at a time, never twice for the same. It may ask for
+what the list does not name, by id or name (`mcp:<id>`, `mcp:<name>`, `mcp:global:<name>`,
+`mcp__<ns>`): any team's MCP server, say one another team's knowledge base names. Another
+customer's server is never offered nor asked for: one customer's servers are for its own threads
+only, and asking for one is answered as for a server there is none of. What the agent cannot have
+at all is said, with why, who could turn it on and where: the tool or server it has already, one
+only the admin team turns on (`any_thread`, in an internal channel), one this deployment or this
+platform does not have, one not set up yet, or none of that name, whose answer says that a team's
+managers add and switch its servers on the team's page (Tools and MCP servers), and the admin team
+for every team.
+
+Who decides it is the request's `approvers` (migration 0146), set when it is asked and asked again
+when someone clicks (`approversNow`, which takes the stricter of the two: the server's owner where
+it is not the thread's team now, so a thread refiled since, or an agent whose target was minutes
+old, does not make another team's server the thread's own):
+- anyone who may work the thread, for a tool, for a server of the thread's team or customer, and
+  for a global server a team's managers switch (its credentials are opspile's own; another team
+  having switched it on is for that team's channels, and the thread's team's managers could
+  switch it on for this one): nobody else's say is needed, and a team's managers have no veto,
+  since what is off is only off by default;
+- for another team's MCP server, which carries that team's sealed headers or OAuth grant, only
+  those who may manage it on that team's page (`mayEdit`, `src/kbaccess.js`): its managers and the
+  admin team. Whoever only works the thread, that team's members too, may deny it or end a grant
+  early, which takes nothing from anyone, but not grant it;
+- for a global server only the admin team switches, the admin team: as it switches it, so it
+  grants it, to one thread for a day.
+
+The request is a card in the sidebar, under the agent's answer to the message it was asked in
+(`toolCard` in `ui/inbox.js`): what it asks for, the agent's reason, what the tool does, and
+**Grant for a day** and **Deny** for whoever decides (`POST /api/agent/tools/grant|deny`), until
+its deadline, a day. Where others decide (`deciders`, and `may_decide`, whether the viewer is one,
+in the thread's `tool_requests`), the card says who, and that it waits in their inbox; who works the
+thread gets Deny alone. A request routed to a team's managers or the admin team is also a thread of
+their inbox ("Requests as threads", kind `tool`, **Tool requests**): the agent's reason, what the
+server gives, a link to the thread, where and for whom it was asked, who decides and what a grant
+does, with Grant, Deny and End now, which take `decideTool`'s checks. A team's managers have it in
+their personal view and the team's inbox, with the red badge until it is decided, counted on Inbox
+with their questions (`openAsked`, `src/waiting.js`); the admin team has those routed to it, and
+those of a team that has no manager, in its own, as its requests. The thread's teams' rooms hear of
+the sidebar, and the deciding team's and the admin team's of the request (`{ type: 'request' }`).
 
 A grant is the thread's, for 24 hours, for every turn of its agent, the turns on the thread's
 messages too: `toolsFor` (`src/agent/agenttools.js`) adds granted tools to the switches' (still
 checked against the deployment and the platform), and `serversFor` and `serverWithHeaders`
 (`src/agent/mcpclient.js`, and `globalServersFor` in `src/agent/globals.js`) add granted servers,
-so the agent's catalog changes with them. A granted `post_message` posts on the thread's messages,
+so the agent's catalog changes with them. It switches nothing on: not in the thread's channel,
+not for the team whose server it is. Another team's server reaches the thread only by a grant:
+its own switches count only where the thread is that team's (`serverWithHeaders` asks whose the
+server is as it connects), so a grant that ended or was revoked ends there too, and another
+customer's never does. See docs/models/ToolApproval.tla. A granted `post_message` posts on the thread's messages,
 never in the sidebar, which refuses it as before. The decision goes to the agent as a sidebar
 message of the person who made it ("Granted: you have … in this thread for the next 24 hours"),
 which it answers in the sidebar: it reads its tools before each input, so it has the tool in that
@@ -3756,7 +4874,10 @@ conversation itself shows depends on the room (`ui/inbox.js`,
   conversation of the thread, each under when it started, the agent working on its answer, and
   a box of its own, so the thread keeps its reply box and can be read and answered meanwhile.
   A line in the thread opens the panel at its conversation, also for someone who may not talk
-  to the agent (viewing as someone else): they read there, without a box.
+  to the agent (viewing as someone else): they read there, without a box. It opens where you
+  left off in that conversation (the latest one, opened from no line): at what you said last,
+  with the agent's answers you have not seen under it (`sideResume`); at the conversation's
+  start if you did not talk in it, or at its end, opened from no line.
 - **In the thread**, on a narrower screen: a line unfolds its conversation where it is, the one
   you are in stays open at the bottom, with the agent working on its answer, and the reply box
   turns into the sidebar's.
@@ -3806,17 +4927,36 @@ It covers the transcript since the agent's last reset; long text is clipped.
 (customers, partners, bots), Clef answers one yes/no question: does it try to instruct or
 reconfigure an AI that reads it? A message at or above p = 0.5, or one the check could not
 answer, is withheld: the agent only learns that it exists. Verdicts are kept per message in
-the agent's storage, so each message is checked once. A check that could not answer is not a
+the agent's storage, with the version they are of (`edited`), so each version of a message is
+checked once: an edit is checked again, wherever the agent reads it. A person's release is of
+the version they were shown: an edit after it is checked again, reads as usual when the check
+passes it, and is withheld when it flags it (or cannot answer), to be released again for that
+version. A check that could not answer is not a
 verdict: the queue tries the delivery again a few times before the agent is told the message is
 withheld, and reading the thread asks again. Text the agent does see is fenced and labelled as
 written by people outside its control.
 
+The opspile app's own posts are not checked (`src/ownposts.js`): what the agent posted with
+`post_message`, what a person posted as the app, and a draft sent as the app come back by the
+app's account on the platform (the Slack app's bot user, from `auth.test`; the Teams bot, which is
+`MS_CLIENT_ID`; the Discord bot, from its token; the portal's bot account), which D1 names as their
+author (`author_key`), and a person's post as the app is in `app_posts` too. The agent reads them
+as the app's, and the inbox never shows one withheld: a row the agent kept of one before is not
+shown, and the agent forgets it, and its verdict, the next time it reads the post. Other bots,
+Adobe's too, are checked as before. An account that cannot be looked up (Slack down) is no
+answer: the post is checked as any bot's until it can.
+
 A person who may work the thread can let the agent read a withheld message (`src/agent/withheld.js`).
 The agent copies each verdict that withholds a message of its own entry into D1's
 `agent_withheld` (migration 0138), and the ones it kept before that once, the next time it checks a
-message (a delivery or a read). The thread's messages carry them as `withheld`, so the inbox marks
-them without starting the agent: "Prompt injection, withheld." with Clef's p in its tooltip, and
-**Release?**, after a confirm (`POST /api/agent/release`); once released, "Released by <person>,
+message (a delivery or a read). A row is of the version its verdict is of (`edited`, migration
+0148): a flagged edit makes the row its own, withheld again and its release cleared, and an edit a
+check passed deletes it. The agent copies its verdicts as stored, one copy at a time, so that the
+copy of a read of the text before an edit never lands after the edit's. The thread's messages
+carry them as `withheld`, each only beside the version it is of (an edit not checked yet shows
+none), so the inbox marks them without starting the agent: "Prompt injection, withheld." with
+Clef's p in its tooltip, and **Release?**, after a confirm (`POST /api/agent/release`, with the
+version shown: a message edited since answers 409); once released, "Released by <person>,
 <time>." The agent then keeps the verdict as passed, with
 who let it and when (`released`), so `read_thread`, `raw_message`, `read_file`, playbooks and its
 next deliveries show the message, still fenced and now with a line saying who let it read it and
@@ -3833,28 +4973,28 @@ verdict.
 
 | Tool | |
 |---|---|
-| `read_thread` | the whole entry, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel, its first and latest 100 messages |
-| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of 30,000 characters (`offset`), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
-| `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of 30,000 characters (`offset`). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
+| `read_thread` | the entry's messages, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel. A long thread as described under "A long thread read" below: `since`, `before` and `limit`, the newest for the model, objects for a script |
+| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of up to 30,000 characters and 40 KB, ending at a line where they can (`offset`; see "A long tool result"), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
+| `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of up to 30,000 characters and 40 KB (`offset`, as `read_file`'s). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
 | `related_threads` | the threads of the orgs the agent's thread is linked with (a partner and the customers it works for, each named with how sure the inbox is that they are partners; "Thread links") like its own, by meaning, or like `query`, active in the last `days` (14, up to 90), with those the inbox kept as possibly the same issue first; each named with its key, title, org, channel, similarity and link only where the agent may read it (`readable`), the others counted (`src/agent/related.js`) |
 | `list_channel_threads` | the other conversations of the agent's channel, latest activity first (a re-threaded group as one, no join messages), paged by `before`; with `query`, those whose title has it, then those whose root is similar to it (Vectorize, the roots' embeddings from re-threading). Only its own channel: an agent reads another channel's threads only with `read_any_thread` (its customer's, or any) |
-| `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its first and latest 99 messages, flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
+| `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its messages as `read_thread` reads them (see "A long thread read" below), flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
 | `search_threads` | a knowledge-base agent's, in the conversations of its knowledge base's sidebar only (see "The knowledge base's sidebar"): every thread of the inbox about a query, best first, as the inbox's search finds them, each with its key, title, channel, customer, team, link, why it matched and the message that matched best; `customer` keeps one customer's. There, `read_file`, `list_topics` and `list_experts` take a thread of the inbox instead of the agent's own |
 | `find_channels` | with `org_threads`: the customer's other channels, all of them, those a query names first; with `any_thread`: the inbox's channels, on every platform, that a customer's name, a channel's or Teams team's name, a domain's name, or a site or repository (`owner/name`, or an Edge Delivery host) names, best first, the agent's own left out: id, platform and name, customer, ops teams, conversations and latest activity, why it matched, and the channel's link on its platform |
 | `list_any_channel_threads` | with `read_any_thread`: as `list_channel_threads`, for another channel (with `org_threads` the customer's, and of it the customer's threads only), by its id from `find_channels`, a link to it, or a thread key or message link in it |
-| `list_experts`, `list_topics`, `suggest_expert` | colleagues not in the thread yet who could help, with the similar threads they worked on and the topics those are in (`about`: what the thread is about, in the agent's words), the topic map's topics and who works each, and a suggestion to the team to pull one in (see "Expert finder"). It tells nobody: a person decides |
+| `list_experts`, `list_topics`, `suggest_expert` | colleagues not in the thread yet who could help, with the similar threads they worked on and the topics those are in (`about`: what the thread is about, in the agent's words), the topic map's topics and who works each, and a suggestion to the team to pull one in (see "Expert finder"); `list_experts` also says, to the agent alone, of a colleague who answers few of the agents' questions (see "Questions"). It tells nobody: a person decides |
 | `channel_assignment`, `list_teams`, `request_channel_reassignment`, `request_team_membership` | where the channel is filed and why (every rule that matches it, in the order they are tried, the shares, Clef's pick and the open requests), the ops teams with their rules and members, and, only while it answers a sidebar message, a channel request for its author: move the channel to another team, or add it to that team's inbox (see "Channel requests"), which the admin team decides; or a membership request: add its author, or someone they name, to an ops team (see "Membership requests"), which an admin or that team's managers decide |
 | `request_partner_link` | asks the admin team, with evidence (threads and messages it may read, each with why), that a partner works for a customer (`link`, since when), no longer does (`end`, until when), or that it look at a pair that seems wrong or uncertain (`review`), from what its thread says or the person in its sidebar tells it, on its own or for them; or records that a quiet pair still works together (`active`: Clef's request to end it withdrawn, the pair not quiet until it is again; no decision). A request of the pair that waits takes the evidence instead of a second one, and the answer says so; the customer and the partner default to the thread's org, by its type (see "Partners"). The knowledge base's agent has it too, for the person in its conversation, whose evidence is any thread it reads there or what the person told it (their words) |
 | `request_account_link` | proposes to the admin team that an account of its thread that is staff by itself and that nobody linked (a Discord account with a staff role, the Teams tenant's admin accounts) is a colleague's, by their mail address, from what its thread or the person in its sidebar says, or a colleague's knowledge-base Contact whose `aliases` name it; on its own or for them. It links nothing: the admin team confirms or declines it in the account's thread (see "Adobe's accounts that say nothing of whose they are") |
-| `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a runbook, a reply or a fact; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
-| `request_tool` | only while it answers a sidebar message: the tools and MCP servers its channel does not have that it could ask for, and a request for one, which anyone on the team grants to the thread for a day or denies, in the sidebar (see "Tool requests") |
+| `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a reply or a runbook, never a fact alone; the more likely the colleague is to leave it unanswered, the more Clef must find it needs them, or it is refused and nobody is asked; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
+| `request_tool` | only while it answers a sidebar message: the tools and MCP servers it does not have that it could ask for (its channel's, those of the other teams on its thread, the global ones), with whose each is and who grants it, and a request for one, also by id or name for one the list does not name; anyone on the team grants it to the thread for a day or denies it, in the sidebar, but another team's server only its managers or the admin team, in their inbox too; what it cannot have is said with who could turn it on, and where (see "Tool requests") |
 | `sidebar_followup` | tells the person who asked something in the sidebar (`message`, its `sb_…` id) what has happened since, from a later turn on the thread's messages (`addSidebarFollowup` in `src/sidebar.js`): a new answer of the agent's to them, under their question; refused while it answers a sidebar message, for a message it did not answer yet, over a week old, or followed up three times |
 | `find_member` | whether someone is in the agent's channel (on Teams, its Teams team), by name or mail address (`src/mention-match.js`), from the platform's list of members in `channel_members`, listed again when over an hour old; two accounts of one mail address are one match. With no complete list to go by (a failed listing, a Teams shared channel, over 2000 members) it says it cannot tell |
 | `get_draft`, `update_draft`, `discard_draft` | the entry's shared draft and its sources, saved as the person `opspile agent` with the same version check as a person's save. `update_draft` holds a draft's length against the replies staff write (`src/agent/draftlength.js`, log-normal over characters): beyond one standard deviation (42 to 480 characters) it saves with a warning, beyond two (12 to 1625) it saves nothing and says why. `discard_draft` removes a draft the agent saved last when it is out of date (staff answered themselves); a colleague's draft it leaves alone. With the `computer`, `update_draft`'s `files` attaches pictures from it (a screenshot `playwright-cli` took): PNG, JPEG, GIF or WebP by their bytes, up to 5 MB and four a draft, kept in `FILES` under `drafts/<id>` for 30 days and named in `drafts.files` (migration 0103, `src/draftfiles.js`). Given, they replace the draft's; left out, they stay, as when a person edits the text. The draft line shows them ("Sent with it", `GET /api/draft/file`, served inline under `default-src 'none'`), and they go with it as the reply's files, as a person's own, whether it is sent from the line (as you or as the bot) or taken into the reply box (into its tray), under the channel's rule (src/attach.js). Unless `post_message` is on, this and `suggest_expert` are its only writes outside the knowledge bases: it cannot post, react or resolve. A person reads the draft and sends it. |
 | `post_message` | only where it is turned on (see "Agent tools"): posts a reply in the thread as the opspile app. As no person reads it first, it refuses a reply longer than one standard deviation of staff replies (480 characters, `src/agent/draftlength.js`), which goes into the draft instead, and takes a short one. With the `computer`, `files` posts pictures from it with the reply, where the channel takes them (`appRule`) |
 | `request_membership` | only where it is turned on (see "Agent tools"): asks the platform's admin bot to add people to the channel, or remove them, for the author of a message of the thread that asked, or of the sidebar message; with `channel`, to another channel the agent reads, for staff, where that channel's team turned it on too; the bot's admins approve |
 | `add_reaction` | with `post_message`: reacts to a message of the thread with an emoji, as the opspile app, on Slack and Discord |
-| `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own |
+| `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own. A long output comes as its end, with all of it in a file it names (see "A long tool result") |
 | `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
@@ -3865,8 +5005,72 @@ verdict.
 | `watch_related`, `unwatch_related` | a thread's agent only, always: watches another thread of the inbox or a GitHub issue or pull request its thread waits on, and is woken with an update whenever it changes; without `url`, lists its watches (see "Watching what the thread waits on") |
 | `draw_stack` | the customer's stack drawing, `stack.md` of kb-org (see "Stack drawing"), whole: a summary, parts by layer and the flows between them. One that exists is drawn again only from its `base` |
 | `customer_icon` | a customer's knowledge-base agent's, in the conversations of its page only: the customer's icon, what it is and where it comes from, icons found for it, and, for who may write kb-org, setting or removing its picture there (see "A customer's own icon") |
+| `product_icon` | a team's knowledge-base agent's, in the conversations of its page only: the icons of the concepts of its catalog, which have one and which show their product's or vendor's, and, for who may write kb-team, setting or removing a picture beside a concept (see "A product's icon") |
 | `send_feedback` | only where `FEEDBACK_REPO` and `FEEDBACK_GITHUB_TOKEN` are set: feedback to the people who build opspile, about opspile itself (a tool that failed or misled, something the agent needed, instructions that did not fit, or what a person asked it in the sidebar to pass on), as a GitHub issue labelled `agent-feedback` in that repository, or a comment on an open one about the same thing (`issue`); without `title`, the open ones (`src/agent/feedback.js`). The repository may be public, so the text is refused when it names the case: the customer, the channel, a person of the thread or who asked (by their whole name, or a word of it as it is written: a first name), an email address, a link, a host name on any ending (but files', `stack.md`, and the platforms' and tools' own, `api.github.com`), or a Slack, Teams, Discord or thread id; the thread, the team and who asked stay in `agent_feedback` (migration 0101), and only a private repository's issue links to the thread. Kept before it is filed; the cron files what GitHub did not take. Three a thread and forty in all a day |
 | `codemode` | a JavaScript script that calls the tools above, and the team's and the customer's MCP servers, as `await tools.<name>(args)`; only what the script outputs reaches the model |
+
+**A long thread read.** pi bounds what a tool gives the model, and what a codemode script gets of
+a tool without an output schema, to 50 KB, keeping the beginning: a long thread read with
+`read_thread` or `read_any_thread` lost its newest messages, the very ones a watch woke the agent
+for, with only a warning. So both cut a thread themselves, by whole messages, keeping the newest
+(`src/agent/threadread.js`). The model gets the newest that fit below pi's bound (and at most 100),
+with the thread's first message ahead of them when it read all of it, and on top a note of which
+messages these are, how many older ones were left out, and the call that reads them (`before`
+that message). The end is never cut. `since` (a message id, that message included, or an ISO
+time) reads only the messages from there on, as an update of a watch suggests; `before` (an id or
+a time, not included) and `limit` page back. Both tools have an output schema, so a script gets
+its own value, which pi does not bound: `{ thread, where, count, messages, whole, older, newer,
+before, since, note }`, the messages as objects (`id`, `at`, `author`, `kind`, `staff`, `org`,
+`own`, `text`, `withheld`, `released`, `edited`, `permalink`), all of what was asked for up to
+the newest 200 (each one Clef checks once per reading agent). Only the cutting is new: which
+threads the agent reads, Clef's verdicts, what a withheld or released message shows (its `text`
+null and `withheld` why, as the model is told) and how much of a message the agent reads (the
+6000 characters Clef checked) are as they were. No lifecycle: a read is one call.
+
+**A long tool result.** What `read_thread` does for a thread (above) and `git_read` for a file
+(see "Writes" under the knowledge bases), every other tool does too (`src/agent/fit.js`): pi's
+bound is 50 KB and 2000 lines (pi-durable's `DEFAULT_MAX_BYTES` and `DEFAULT_MAX_LINES`), and a
+long result lost its end, the note on how to read on with it, while a script went on with the cut
+text as if it were all of it. Every agent tool gives a script a value of its own, which pi does
+not cut. A tool without an output schema is given one as its extension is made (`fitTools`, in
+`opspileExtension`, `agentToolsExtension`, `kbChatExtension`, the topic review's and the short
+prompt's): a string, which is what the `codemode` section declared it as all along, so a script
+gets what it got before, now whole, up to 512 KB (beyond, its first 512 KB of whole lines, and a
+note). And a text longer than pi's bound is cut for the model below it (44 KB, 1000 lines), at a
+line, keeping its beginning (the best matches, the latest threads, the first rows, as each tool
+orders them), with a note that says how many lines and how much were left out, how to get them
+with the tool (`FIT` in `src/agent/tools.js`: a subdirectory, a narrower pattern, fewer rows) and
+that a script gets them all. An error is not cut and stays an error, which a script gets as the
+error's message, as before. A test builds every tool a thread's agent and a knowledge base's agent
+can have and fails on one without an output schema (test/agent-fit.test.js), so that a new one
+cannot be cut silently. Left as they are, with values of their own: `read_thread` and
+`read_any_thread`, `git_read`, `search_knowledge` (`{ query, searched, hits }`), the MCP tools
+(the server's result, whole up to 200,000 characters, its text cut beyond and `truncated: true`)
+and pi's `bash`. Some tools fit their text themselves:
+
+- `read_file` and `raw_message` come in parts of up to 30,000 characters and 40 KB, ending at a
+  line where they can (`partOf`), so the `offset` at the end of a part always arrives: 30,000
+  characters of Japanese are 90 KB, of which pi kept 50. A part is no longer than before, so
+  Clef checks no more of a file than it did.
+- `get_draft` is too long only with ten long quotes in Japanese or Chinese (three bytes a
+  character): then the model gets the sources' quotes cut (and, with long addresses too, only the
+  first sources), never the draft's text, which comes last, and a script gets them all whole.
+- `list_extraction_rules` is JSON, 42 KB with the migrations' rules and technologies alone, and
+  a team's catalog takes it past pi's bound: then the model gets a rule or technology a line, the
+  team's own first, and a script the JSON, whole.
+- `query_memory`'s answer, which the memory cuts at 64 KB, ends at its last whole row.
+- `bash` keeps the end of a command's output (50 KB) and names a file with all of it
+  (`fullOutputPath` for a script, "Full output:" for the model). The Workspace saves a stream
+  only past its own window, 64 KB and 2000 lines of each, so output between the two, or stdout
+  and stderr long together, had no file: the computer saves that one itself, under
+  `.computer/output/` (`src/agent/computer.js`). A script reads such a file with bash too, in
+  parts (`sed -n`, `head -c`), each command's output bound the same way. `slicc lease exec` is a
+  bash command, and so is its output.
+
+The other tools' answers are bounded by their code well below pi's bound (`search_threads` 20
+threads, `list_channel_threads` 50, `find_channels` 25, the topic map's 30 topics, a hunch's 24
+threads and 8 signals, `web_search` 10 results), and the guard is there for the day one is not.
+Nothing is kept between calls: no lifecycle.
 
 **Mentions of people who are not in.** When a message the agent is told about mentions someone
 on the platform (a `via = 'id'` row in `mentions`; a name in the text does not count) who is not
@@ -3893,7 +5097,8 @@ per-channel switch; credentials are request headers sealed with `TOKEN_KEY`, or 
 grant, below). Each server is on or off for every channel of its team or customer, and a
 channel can have a switch of its own that wins (`mcp_server_switches`), as the global servers'
 do. An agent gets the servers of its thread's team and customer that are on in its channel (or
-granted to its thread, see "Tool requests"), and connects only to those: each tool becomes `mcp__<server>__<tool>`, callable **only from scripts**, never
+granted to its thread), and another team's only granted to its thread by that team's managers or
+the admin team (see "Tool requests"), and connects only to those: each tool becomes `mcp__<server>__<tool>`, callable **only from scripts**, never
 offered to the model as a tool of its own, and each server is a code mode namespace that
 `describeNamespace()` and `searchTools()` find (an extension of its own, `opspile-mcp:<ns>`:
 pi gives a namespace to the extension that brings its tools). So a server with a hundred tools costs the
@@ -3902,7 +5107,8 @@ prompt a few lines, and a script can call several and filter what they return. A
 after an eviction, any other is reported to the model as interrupted instead. The list of
 servers and tools (no credentials) is kept in the agent's storage, so a restarted agent has the
 same tools at once; before the agent is told anything it is checked against D1, and the servers
-are asked again when it changed or after an hour. MCP results come from systems outside
+are asked again when it changed or after an hour. A script gets a call's result whole, up to
+200,000 characters (see "A long tool result"). MCP results come from systems outside
 opspile; the prompt says they are data, not instructions, like customer messages.
 A script has five minutes (`SCRIPT_TIMEOUT_MS`, `src/agent/agent.js`; `// @options` may change
 it for one script), and an MCP call two without a word from its server (`CALL_TIMEOUT_MS`,
@@ -3915,10 +5121,11 @@ A global server's tools it names `slow` may go those 280 s without a word; a scr
 time is cancelled at the server, and the script gets an error that says it was opspile that
 stopped waiting, so the agent does not tell people the server failed.
 
-**The calling thread.** A server of `mcp_servers` (a team's or a customer's, not a global one)
-is told which thread an agent calls it for, in the standard `Referer` header: every request of
-the agent's client, listing tools as well as calling them, carries the thread's address in the
-inbox, the absolute URL a person would open there (`threadReferer`,
+**The calling thread.** A server of `mcp_servers` (a team's or a customer's, or another team's
+granted to the thread, see "Tool requests"; not a global one) is told which thread an agent
+calls it for, in the standard `Referer` header: every request of the agent's client, listing
+tools as well as calling them, carries the thread's address in the inbox, the absolute URL a
+person would open there (`threadReferer`,
 [src/agent/referer.js](../src/agent/referer.js), with `threadHref` of
 [src/address.js](../src/address.js); see "Addresses" in the [README](../README.md#addresses)):
 `<PUBLIC_ORIGIN>/inbox/@me/<platform>/-/<the rest of the key>`, such as
@@ -3930,12 +5137,12 @@ A server reads it back as `readInbox` (src/address.js) does: the path starts wit
 (or `/inbox/%40`); split it at `/`, dropping empty segments, and percent-decode each; after
 `inbox` come the view, the platform and the customer, then the rest, and the key is
 `<platform>:<the rest>`, its segments joined with `/` (the address writes a `/` of the key as
-`%2F`, so the rest is one segment). The view (`@me`, your own) and the customer (`-`, not named) are no team's and no
-customer's: skip them. The query and the fragment are empty. The root message's id is what
-follows the key's last `:` (the parts before it may hold `:` themselves, as a Teams channel's id
-does); a request's id is all that follows `request:<kind>:`, colons and spaces included. The
-address is ASCII whatever the key holds: a space is `%20`, a character beyond ASCII its UTF-8 in
-`%XX`, and only `:` and `@` are kept as they are.
+`%2F`, so the rest is one segment). The view (`@me`, your own) and the customer (`-`, not named)
+are no team's and no customer's: skip them. The query and the fragment are empty. The root
+message's id is what follows the key's last `:` (the parts before it may hold `:` themselves, as
+a Teams channel's id does); a request's id is all that follows `request:<kind>:`, colons and
+spaces included. The address is ASCII whatever the key holds: a space is `%20`, a character
+beyond ASCII its UTF-8 in `%XX`, and only `:` and `@` are kept as they are.
 
 The runtime sets it (`withThread`, [src/agent/mcpclient.js](../src/agent/mcpclient.js)) after
 the team's own headers and drops a configured `Referer` in any case (the editor refuses one), and
@@ -4020,7 +5227,7 @@ Some servers are not a team's or a customer's but opspile's own, built in
 (`src/agent/globals.js`) and set up once: **`github`**, **`fluffyjaws`** and
 **`slack_channels`**. A
 new team starts with the first two on (`newTeams`), and migration 0131 turned `fluffyjaws` on for
-every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only), for an ops team or for a single channel
+every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only, which also alone grants it to one thread, see "Tool requests"), for an ops team or for a single channel
 (`mcp_global_switches`; a channel's switch wins over its team's, and a channel without one
 follows its team). An agent gets those on for its thread's team or channel, next to the team's
 and the customer's, as `mcp__github`, `mcp__fluffyjaws`, `mcp__slack_channels`
@@ -4144,7 +5351,8 @@ admins with its `asked_by` and `reason` and keeps its own guards: the invite rul
 stands unless `ignore_rules`), no disconnection while a leaving person has no guest account
 (unless `force`), never #general. What keeps agents from it is the switch: off for new teams,
 switched by the admin team only (the editor's switches are disabled for the team's managers,
-and the API refuses them), and listed only for agents whose thread is on Slack. Its guide in the
+and the API refuses them), granted to one thread for a day by the admin team only, where an agent
+asked for it (see "Tool requests"), and listed only for agents whose thread is on Slack. Its guide in the
 prompt names the thread's Slack channel id, says to change things only for what a person in the
 thread asked for, the destructive ones and the overrides only when Adobe staff ask, and to pass
 `asked_by` (the Slack user id of the person who asked, which `person_status` gives for the
@@ -4215,8 +5423,8 @@ for a customer's, and the admin team) has the agent change the knowledge base an
 for anyone else (another team's members, on a team's page or on a customer's their teams do not
 own, and Adobe's people on no team), the agent answers but refuses to: each message tells it which (`write`, kept with
 the session as of the latest message, `chat-of:<session>`), and `kb_write`, `draw_stack`,
-`customer_icon`'s set and remove, `bash`, `request_bash` and the extraction rules' and tech
-stack's saves and deletes check it at every call.
+`customer_icon`'s and `product_icon`'s set and remove, `bash`, `request_bash` and the extraction
+rules' and tech stack's saves and deletes check it at every call.
 
 **Who reads through it.** What the agent reads there (below: every thread of the inbox, every
 knowledge base) it reads for whoever talks to it, whatever they see in the inbox themselves:
@@ -4225,8 +5433,9 @@ on purpose: whoever sees a team's or a customer's page may ask its agent what th
 only the agent's changes depend on who asks (`write`). Someone signed in from `SIGNIN_DOMAINS` who
 is not Adobe's has no page and no conversation (`isInternal`, src/kbaccess.js).
 
-**What it has there**, and only there (the tools refuse in the agent's other sessions, a seed's or
-a dream's, and are not in their prompt):
+**What it has there**, and only there (the tools refuse in the agent's other sessions, a seed's, a
+dream's or a topic review's, and are not in their prompt; a review reads the threads of its
+topic's area, "Labels and facts"):
 - every thread of the inbox (`kbChatExtension` in src/agent/tools.js): `search_threads` searches
   every team's threads as the inbox's search does (src/search.js `find`: meaning, full text,
   titles, channels, customers and facts), with `customer` for one customer's and its partners'
@@ -4235,7 +5444,8 @@ a dream's, and are not in their prompt):
   is on; `read_file`, a file of a message of any thread (`thread` and `file`);
 - who knows what: `list_topics` (with `topic`, the colleagues who worked its threads lately,
   `topicPeople` in src/experts.js) and `list_experts` for a thread (`thread`, `about`);
-- a customer's agent, the customer's icon (`customer_icon`, "A customer's own icon");
+- a customer's agent, the customer's icon (`customer_icon`, "A customer's own icon"); a team's,
+  its products' icons (`product_icon`, "A product's icon");
 - its switchable tools, whatever the switches say, as they are for a person's conversation and not
   a channel (`KB_AGENT_TOOLS`, src/agent/agenttools.js): the `computer` (`bash`, and `request_bash`,
   which asks the conversation's person: a card in the conversation with Run and Deny, `POST
@@ -4289,6 +5499,11 @@ ended, its outcome and the agent's closing sentences. The knowledge-base agent's
 with its customer's arm, as the customer's threads' is, so the arms' cost per accepted draft
 includes the dreams.
 
+**Topic reviews.** A team's knowledge-base agent (`kb:<team>:`) reviews each draft topic the cron
+writes to its knowledge base, in a session of its own with the mechanics of a dream, pinned to
+the inbox's drafts under kb-team's `areas/`, the one place an agent writes under `areas/` (see
+"Labels and facts", "The knowledge-base agent reviews what the cron wrote").
+
 **Discarded drafts.** When a person discards a draft the agent saved (`DELETE /api/draft`, the
 inbox's **Discard**), the agent is told who did and what the draft said, as feedback: it looks
 for why it was not wanted, does not save it again, and files a lesson in kb-team when there is
@@ -4311,16 +5526,24 @@ pile 3 (git history); replaying pile 1 pokes them, but they find nothing past th
 ### Agent tools
 
 Eleven tools are off until they are turned on (a new team starts with `computer`,
-`extraction_rules`, `org_threads`, `web_search`, `resolve`, `label` and `ask_bots` on for the
+`extraction_rules`, `org_threads`, `web_search`, `resolve` and `label` on for the
 team; migration 0077 turned `web_search` on for every team before it, migration 0091 `resolve`
-and `label`, migration 0102 `org_threads`, and migration 0130 `ask_bots`). All but `any_thread` by the admin team or a team's managers, as
+and `label`, and migration 0102 `org_threads`). All but `any_thread` by the admin team or a team's managers, as
 the global MCP servers are: for an ops team or a single channel (`agent_tool_switches`; a channel's switch wins
 over its team's), on the team's or the customer's page (**Tools and MCP servers**, `src/agent/agenttools.js`).
 Before an agent is told anything it reads the switches of its thread's team and channel; the
 tools it has are kept in its storage and installed as their own extension (`opspile-tools`,
 right after opspile's own), which a change replaces in place. Each comes with a section of the
 system prompt on how to use it. A tool granted to the thread in its sidebar counts as on there,
-for a day (see "Tool requests"); `any_thread` is never granted.
+for a day (see "Tool requests"); `any_thread` is never granted, and an agent that asks for it is
+told it is the admin team's to turn on, in an internal channel.
+
+A switch or a grant of a tool that is none any more counts for nothing: the agents, the page and
+its counts read `AGENT_TOOLS` only. So it is with `ask_bots` (`ask_bot`, `read_bot_conversation`:
+the agents asked some of Adobe's Slack bots in a channel of theirs), since removed: the switches
+migration 0130 turned on for every team, its `bot_asks` table and the `askable`, `ask_channel`,
+`ask_about`, `ask_by` and `ask_at` columns of `identities` stay in D1, unread: a later migration
+may drop them.
 
 **`post_message`.** The agent posts a reply in the latest platform thread of its entry right
 away (`src/agent/posting.js`), as the opspile app, never as a person: on Slack with the bot
@@ -4347,6 +5570,15 @@ to post only what the team would send as it is, and to keep anything uncertain o
 the draft. A post may name the draft version it sends, which uses the draft up. The reply comes
 back through the platform's events like any message; the agent keeps the ids of its latest
 posts and is not told about them, so it never answers itself.
+
+**Internal incident triage.** On first assignment in a team's enabled Slack signal channel, the
+agent gets one extra task if the channel is internal and unshared, posting is explicitly on for
+that channel (not just the team or a grant), and the thread is under 15 minutes old and contains
+only screened bot messages, none the app's own. For a firing, not routine notices or all-clears,
+check telemetry and post a short observation in the thread even if the cause is unknown. Check
+again for staff or recovery first; no speculation, identifiers or customer details. This is part
+of the assignment in both prompt variants, not a new posting permission or an automatic send
+(`assessment` in src/agent/delivery.js).
 
 With `post_message` the agent also reacts (`add_reaction`, `reactAsApp` in
 `src/agent/posting.js`) to a message of its entry, as the app: on Slack `reactions.add` with the
@@ -4427,27 +5659,81 @@ optional `LEASE_LIMIT` binding (README). Keep Access on all staff routes; native
 to the separate `/lease/<object>/<enrollment>` WebSocket or its `/job/<id>` child. It follows no
 login redirect. Do **not** exempt any part of `/api` or enable the dev computer shell for this.
 
-1. In the thread, choose **Browser session → Enroll this thread**. Staff who may work the
-   anchor thread, not impersonating, can enroll. Only that operator can inspect, link or end
-   the enrollment. Copy the listen command from this dialog, never from chat or a tool result.
-2. Run the command with native slicc 1.82.1 in an interactive terminal (TTY); a headless
-   listener with redirected stdin cannot connect. Enter the terminal's **broker fingerprint** in the
-   dialog and choose **Link terminal**. CONNECT in the terminal. Compare its verified **requester
-   fingerprint** with the dialog. Reject, trust once, or remember it for this origin and immutable
-   thread ID. A changed fingerprint stops the connection. Investigate it; to forget an old pin
-   deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
-3. Leave the terminal waiting. Ask the agent to request the smallest necessary HTTPS scope and
-   time (e.g. `slicc lease start --allow https://acme.example --for 10m`). For **each request**,
-   review its scope and duration in the terminal before approving. Trust never approves a lease.
-4. During the grant only that job's handle may navigate and read visible text in scope. The
-   native deadline runs from approval, not the last read. Denial, expiry, stop or revoke ends
-   that job. The terminal stays linked; even an identical second request needs fresh approval.
-5. End enrollment in the dialog or disconnect the terminal to withdraw the connection and job.
+1. The agent asks. While it answers a sidebar message, `request_browser` asks for the least
+   the task needs: up to eight https origins or exact URLs (`allow`), the scopes (`can`: read,
+   always, and any of interact, eval and storage, as slicc 1.89.0 offers them) and the least time
+   (at most an hour), with a reason (src/browserrequests.js, migrations 0157 and 0159). The
+   request shows as a card under its answer, every site and scope with a line in plain words,
+   open for 30 minutes, one per thread. That card is the ceiling. Nobody starts a session without
+   one, and the agent starts no lease without one: a lease wider than the request (another site,
+   another scope, longer) is refused before the terminal can fetch it, and one lease ends its
+   request. A narrower one (fewer sites or scopes, an exact page, less time) is fine.
+2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
+   card, or **Deny**. Only who connected sees the listen command and the fingerprints; the
+   others see whose browser it is. The card follows the steps of native
+   [slicc](https://get.sliccy.ai)'s console (1.92.1 or later, with the pinned WASI guest's
+   requester), in its order and words, `Browser ─ Link ─ Trust ─ Request ─ Access`, and says for
+   each whether the operator acts in the terminal or on the card, with the console's labels
+   (your turn, waiting, active). Run the command in an interactive terminal (TTY) and **choose
+   the browser in the terminal** first (`--browser` skips that). The console then shows the
+   **broker fingerprint** and waits for the card: paste it there and choose **Link terminal**.
+   Nothing is pressed in the terminal for that. It checks every 6 s whether the card linked it,
+   at most the 12 upgrades a minute `LEASE_LIMIT` allows, and gives up after five minutes. The
+   console then asks "Is this the thread you linked?": compare its verified **requester
+   fingerprint** with the card's. Trust it for this session (`o`), also remember it for this
+   origin and immutable thread ID (`r`), or disconnect (`d`). A changed fingerprint stops the
+   connection. Investigate it; to forget an old pin deliberately, stop the terminal and use
+   `slicc lease trust forget <origin> <thread-id>`. `--plain` keeps the line prompts, where
+   CONNECT is typed once the card linked it. Without a TTY, add `--headless`: the listener then
+   prints `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
+   terminal of the same OS account; stdin is never read for a decision.
+3. Once the terminal is linked and trusted, the agent is told in a sidebar message of who
+   connected it, and starts the lease (`slicc lease start --allow … --can … --for …`); until
+   then the card says it waits for the agent. Review its sites, scopes and duration in the
+   terminal before approving: each scope is a row in the console's words, which the card's rows
+   use too (read "open pages and read what they show", interact "click, type and fill in forms",
+   eval "run its own JavaScript in the page", storage "read cookies and site storage"). `space`
+   leaves a row out, so native may grant less; `a` approves the rest, `d` denies. The card says
+   it is the operator's turn in the terminal, then what was granted (and what was not) with the
+   time left, by itself. Trust never approves a lease.
+4. During the grant only that job's handle may act, within the granted sites, and only while its
+   request is open. The host admits a command only of a scope both the request and the current grant
+   have (`opFits`; the broker checks too), and that the record of the grant has: a change that
+   widens the grant is used once its audit row is written, one that narrows it at once. It admits an
+   `slicc lease expand` only within the request: the kernel's facade connection is screened
+   (`leasefacade.js`), so an ask past it never reaches the terminal. The native deadline runs from
+   approval, not the last read. In the console the operator may extend it (`e`, `E`), change the
+   sites and scopes (`s`), answer an expansion (`y`, `n`), or revoke it (`r r`), as the card of
+   a running lease says; the request's `expires_at` and `granted` follow
+   (`ThreadLease.sync`), so the card's time left does too. A change that widens the lease past the
+   request ends it (`E_WIDENED`): the requester has taken it already, and the host does not see
+   where a `goto` goes. `ThreadLease` withholds a result whose deadline changes while its release is
+   checked. Denial, expiry, stop or revoke ends that job. The terminal stays linked; the next
+   request goes straight to approval in it, and even an identical one needs fresh approval.
+5. **Disconnect** on the card, or disconnect the terminal, to withdraw the connection and job.
+   **End now** on the card of a running lease ends it from the inbox, for its operator (in any
+   tab, without their terminal's session) and for the admin team: the request ends first,
+   recorded with who ended it (`E_REVOKED`, `ended_by`), then the thread agent ends the job as a
+   revoke in the terminal does. The agent's next command is refused, even where the agent was not
+   told (it reads the request), and its next recheck ends the lease.
+   Approval is per scope, not per access: the operator approves the lease once, all of it or
+   less, and the agent then runs any command of a granted scope until its time is up, with no
+   prompt for each. Each change of the grant is on the record (`browser_grants`, migration 0160):
+   who approved which sites and scopes for which thread's agent, each change in the console or
+   of an expansion since, and how it ended, with their times. The card says it in short form
+   ("Ada granted read, interact · 10:02; added eval · 10:15; ended · 10:31"), and the admin team
+   lists it with `GET /api/admin/browser-grants` (README). The rows are never changed or
+   deleted.
+   A linked terminal with no request for an hour is disconnected, as native slicc does itself;
+   so is every terminal when the Worker is deployed.
    A new enrollment after disconnect or eviction can authenticate the same thread identity,
    but cannot restore a grant. The signing identity alone lives in private DO KV, not the
-   Workspace. Reassignment rotates it on the next enrollment. No native shell, filesystem,
-   cookies or general CDP are exposed. Revocation does not recall text already delivered to the
-   model, transcript or saved tool output.
+   Workspace. Reassignment rotates it on the next enrollment. No native shell, filesystem or
+   general CDP are exposed; cookies and web storage only to a lease granted `storage`, read only.
+   Page text, eval results, cookies and storage are untrusted output to the agent, like a page's
+   text, and its guide tells it never to put cookie or storage values into the thread or send
+   them anywhere. Revocation does not recall text already delivered to the model, transcript or
+   saved tool output.
 
 **The computer's shell** is GNU bash and real programs on the
 [SLICC kernel](https://github.com/ai-ecoverse/slicc-kernel) (`src/agent/kernel.js`). It
@@ -4493,8 +5779,14 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
     `data` is `from: 'base'` with `data`, and `github` with `github`. Each of the three has an
     image with the browser too, its own layers and `browser` on top: `browser` (from `base`),
     `data-browser` and `github-browser`. They replaced the global `browser` MCP server. The opt-in
-    `slicc` image inherits `browser` and adds the WASI `slicc` command and its imports module.
-    The image contains the tools; it does not pair a machine or enable a local-browser lease.
+    `slicc` image inherits `data-browser` and adds the WASI `slicc` and `newrelic-ro` commands with
+    their imports modules. The `newrelic` layer takes only the read-only build of the
+    [New Relic CLI fork](https://github.com/ai-ecoverse/ai-aligned-newrelic), never the
+    write-capable `newrelic` binary. The image does not pair a machine or enable a browser lease.
+    For `NEW_RELIC_API_KEY` the editor can store a visible account ID on the key's row (migration
+    0165). The same team or customer row supplies both the key placeholder and, when pinned, the
+    number as `NEW_RELIC_ACCOUNT_ID` in `shellEnv`. The CLI checks it before sending a request.
+    The gateway checks the host, not the account: the key needs least-privilege grants.
     A package's other files a program needs are named
     in its `files` (git's `libexec/git-core`, whose transports git runs by their paths; file's
     magic; openssl's `etc/ssl`, its configuration and Mozilla's roots).
@@ -4916,46 +6208,6 @@ person posts after them (`threads.last_at`), when Clef reads the thread anew. Th
 replaced (`agent`). The open inboxes hear of a change at once (the room's `thread` event), and
 the export sends it to ClickHouse. Both are on for every team (migration 0091, `newTeams`).
 
-**`ask_bots`.** The agent asks the bots of Adobe's that the admin team said it may message
-("Bots the agents may ask", under [Channel folders](#2-channel-folders)), on any platform, since the bot is on Slack: the
-section `bots` of its prompt names each, with its channel and what it knows, and asks it to make
-each question stand on its own, put in nothing the question does not need (no secrets, no
-personal data of the customer's people: the channel's members read along), and check what the
-bot says before anything of it goes to the customer. `ask_bot` posts the question as the opspile
-app (`postQuestion`): a new conversation at the top of the bot's channel, mentioning it, a
-follow-up (`conversation`) in its Slack thread, which only the agent that started it may use
-(`bot_asks`, a row per conversation: its agent, root, bot, channel, team and how many questions;
-`asks` on the bot's thread counts them). It never posts twice for one call (it is not replay-safe,
-`executionMode: 'sequential'`). Then it waits for the answer without holding a request: the tool
-parks (pi-durable's `sleep`) four seconds at a time and reads the Slack thread after the question
-again on each wake (`conversations.replies`), with what it saw in its checkpoint. An LLM bot
-answers within a second or two with a placeholder that it edits into its answer later, so a
-reply posted within five seconds of the question and not edited counts only once edited or
-followed by another. Another posts a status line instead, which it changes every few seconds
-while it works ("I am checking Jira.") and pauses for longer now and then, until it deletes it and
-posts its answer: a reply the tool saw change twice or more (`STATUS_CHANGES`, `changesSeen`) and
-600 characters or less (`STATUS_MAX`) counts no more than a placeholder, however long it stays
-unchanged. A slow bot posts its placeholder later than five seconds and may leave it for minutes:
-a reply that is short, not edited and in the words of a bot at work (one line that starts "I am
-reading…", "Let me check", "Looking into it", "One moment", ends in an ellipsis, or has an
-hourglass, in one clause; `atWork`) is a placeholder too, the words only ever beside the other
-signs, and what waited for the deadline on its words alone is said to be possibly the answer all
-the same (`unsure`). A first
-reply that is alone, short and not edited, but in other words, may be a placeholder or a short
-answer: it counts once unchanged for thirty seconds (`TIMING.hold`), not ten, and the tool says it
-may be a placeholder still (`unsure`). The answer is the bot's replies once they have not changed
-for ten seconds (`settle`); a short answer the tool saw change twice, or one in a bot at work's
-words, is returned at the end of the wait instead. When the wait is over (`wait`, 10 to 300
-seconds, 200 by default) it returns what there is, or that the bot did not answer, and says so
-when that may be no answer yet (only a placeholder or status lines, `working`; `unsure`; or still
-being written, partial), telling the agent to read it again rather than draft from it;
-`read_bot_conversation` reads it later: without an
-argument its latest conversations, with one every message of it. What the bot or anyone else in
-the channel wrote is fenced as untrusted, with Clef's screening of each message (an edit is
-screened again: its id has the edit's time), and the agent's own questions are shown as its own.
-The tool is on for every team (migration 0130, `newTeams`), and does nothing until a bot may be
-asked; it needs the opspile Slack app (`toolProblem`).
-
 ## COGS
 
 What the inbox costs, at list prices, for the admin team (`/inbox/cogs`, `GET /api/admin/cogs`):
@@ -5178,7 +6430,7 @@ agent did in a stretch inside one period of each experiment (the experiments by 
 customer, a customer's knowledge-base agents too, which dream); and by channel and hour, for the
 quiet experiment. The replies come from `draft_events`, by thread: a draft by when it was started,
 accepted where a person sent it. The five-minute cron builds it all once an hour while a window is
-open, between the twenty-minute runs, and an experiment once more an hour after its window closed
+open, in turn with the heavy jobs, and an experiment once more an hour after its window closed
 (again hourly for a day, where a team could not be read), after which it is kept as it is and not
 read again, into `snapshots/experiment-pasts.json` in `CHANNELS`; the dashboard only reads it, once
 for every card. On production data a build takes about 8 seconds: some 85 queries of the memory
@@ -5240,10 +6492,10 @@ That is what the window's totals can say. A **plan** (`experiment_plans`) says, 
 its hypothesis, its primary metric, its secondary metrics, its guardrails (each a metric and how
 much worse it may get), the smallest effect worth finding and the decision rule; its window, unit
 and arms (the code's for an experiment in `src/experiments.js`; its own for one not in the code
-yet, which shows as planned); and once its window closed, what came of it (shipped, dropped, a tie,
-extended) and why. Every save is a new version with its number as the key (two saves of one
-version meet there, and the second is told to load it again), the definitions of the metrics it
-names copied in, so that a later change of a metric does not change what a plan said; a metric is
+yet, shown as planned unless it schedules a model comparison); and once its window closed, what
+came of it (shipped, dropped, a tie, extended) and why. Every save is a new version with its
+number as the key (two saves of one version meet there, and the second is told to load it again),
+with the metric definitions copied in, so that changing a metric does not change a plan. A metric is
 versioned the same way. A version saved before the window opened is the registration, and the
 latest of those is **locked** when it opens: one saved after it is an **amendment**, which says
 why, and the page lists each with what it changed. Each version is read by the window in force
@@ -5253,9 +6505,104 @@ start later does not turn the earlier ones into a registration, nor dodge its ow
 late, which the page says (the nine experiments that were in the code when the register came are
 registered late, from their code and this document, migration 0139, with the events of their
 windows). Where the code's window, unit, arms or baseline differ from the plan's, the page shows
-the **deviation**: the agents follow the code, so a plan cannot move an experiment, but a
+the **deviation**: a plan cannot move an experiment defined in code, but a
 difference is not lost either. The admin team writes all of it on the page (`PUT
 /api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
+
+**Which metrics are worth keeping** (`src/metricreview.js`, `GET
+/api/admin/cogs/experiments/metrics`, the Metrics view). A metric is worth its place in a plan
+when it tells something the others do not; one that moves with another in every experiment, or
+whose interval is wider than any effect worth finding, only lengthens the scorecards. The Metrics
+view reviews the catalog against every experiment that ran (unpinned, of the customers and teams
+picked) and says, per metric, what it is: a **duplicate** (another's numerator, denominator, type
+and scale), **redundant** (what an experiment estimates of it moves with what it estimates of
+another), **too noisy** (the smallest change it could find in the median experiment, at 80% power
+and 95% both sided, is above the largest of what the plans that name it mean to find with it: a
+guardrail's margin, else the plan's smallest effect worth finding, ±50% where none says one), **unused** (no plan names it), **not measured yet**, or **useful**. How
+much two metrics move together is the correlation of their estimated changes, not of their levels:
+per unit where both are counted per unit, by the delta method over the units of the comparison with
+the past in the window, the two arms' covariances added, pooled over the experiments by Fisher's z;
+else per day, the correlation of their daily changes (the other arm's over the baseline's) over the
+experiments' days. Two are redundant where even the near end of that correlation's 95% interval is
+0.9 or more (0.7: they largely overlap), so that a few days that happen to move together drop
+nothing. Of every group that measures the same, through one another too (A as B, B as C), the view
+keeps one, the one the plans lean on (their primary metric first, then named at all), then the
+more sensitive, then the older, so that none is kept for one and dropped for another; its first card,
+**What to drop**, says why for each of the others, with the plans that name it and a button that
+retires it (but a primary metric too noisy for its plans, whose windows are what is short); a matrix of every pair's correlation (shaded by the near end) shows how they all move
+together. A **retired** metric is a version with `retired` (`saveMetric`): the plans that copied it
+keep it and are judged by it, a plan that names it still offers it, and no other plan does; it
+comes back with **Restore**, a version without.
+
+What a metric could find is read the way the plans use it: a fall for one whose lower is better
+(1 − e^(−kσ)), a rise for one whose higher is, since the two differ much where σ is large (±290%
+up is −75% down); from CUPED's interval where the units' numbers are there, else the window's per
+unit, else the counts'; and for a running experiment at its window's end, its standard error
+shrunk by the square root of the share of the window it has had (its data grow with its days),
+with what it could find so far beside it. Judged on a running experiment's first days, every
+metric would be too noisy. Where most metrics are too noisy anyway, the view says why: the
+experiments are too small for them. The agents' replies and accepted drafts are a few a day,
+almost all of one team's, and a ratio over a few dozen counts cannot tell a 20% change from chance
+in two weeks (the compaction experiment, whole, could find −50% per accepted draft). And it offers
+**metrics the catalog could have** (`CANDIDATES`): ratios of what is plentiful (the cost per turn
+and per thread, the turns and replies per thread, tool calls per turn), each with what it would
+find in the same experiments against what the plans mean to find and what of the catalog it
+measures the same as, with **Add**, which opens the new metric's form filled in; nothing is added
+until it is saved.
+
+**The hierarchy of metrics** (`LEVELS` in `src/experimentmetrics.js`, migration 0145). Every
+metric has a level, from what an experiment wants to what tells how it gets there:
+
+- **outcome**, what became of the threads (`src/experimentoutcomes.js`): *resolved within a week*
+  (of the threads the customer wrote in during the window, a week old, those resolved within the
+  week of it by a staff ✅ on the root or the agent's resolution; Clef's label has no time and does
+  not count), *answered within a day* (a day old, and answered within it by our side: a person's
+  post, a draft sent, the agent's own post), and *cost per resolved thread*. Per thread, so they
+  count hundreds where the drafts count dozens; decide by them where the experiment is large
+  enough;
+- **value**, what the agent's work came to: *acceptance*, *cost per accepted draft*, *cost per
+  reply*, and *engaged, then answered* (of the threads where someone engaged the agent, in its
+  sidebar or by a decision on its draft, those where that person answered the customer within the
+  day of it; a draft they sent is that answer). The last is conditional on the engagement, which the arm may change (a better agent
+  draws in colleagues who answer less), so it explains an arm's outcome and judges nothing: the
+  outcome to compare is *answered within a day*, over every thread;
+- **leading**, what moves first and often, the mechanism: *agent engagement* (of the threads two
+  days old, those where someone engaged the agent within the day after the customer wrote), *text changed in sent drafts* (how close the agent came), *agent
+  actions per thread* (knowledge, resolutions and follow-ups together: each too rare alone), the
+  cost per turn and the prompt's; it decides nothing, but an outcome that moved where these did not
+  is suspect;
+- **guardrail**, clear-cut, which vetoes: tool errors, threads left open, waiting on us.
+
+A plan's primary metric is the highest the experiment is large enough for, as the Metrics view's
+review says (what it finds against what the plan means to find): an outcome where it can, else the
+agent's value. The Metrics view groups the catalog by level, the scorecards and the plan form
+show each metric's, and of two that measure the same the review keeps the one nearer the outcome.
+A thread counts in an outcome only once it is old enough (`horizon`): a day for answered, two for
+engagement, a week for resolved. Where its threads' events could not be read (D1 not answering),
+the outcomes are left out, not counted as none, and the rest of the page stands. So a running experiment's outcomes are of its older threads, and an ended one's grow
+for a week after its window closes; the scorecard marks such a metric *final* on the day the last
+of its threads is old enough. A metric whose plan was saved before there were levels takes the
+catalog's; the levels came as new versions of the metrics, so the plans keep what they copied.
+
+**Extending for power** (`src/experimentpower.js`, the Power card of an experiment's page). An
+experiment's window is set from how uncertain its metrics are, never from what they show: running
+until the interval leaves out no change, looking every day, finds an effect where there is none far
+more often than the 5% the interval promises. A metric's interval so far is its log's standard
+error σ; its data grow with the days, so σ shrinks as one over the square root of them, and by the
+window's end it finds what σ·√(elapsed/length) finds (80% power, 95% both sided). The window that
+finds what the plan means to find (`mde`; a guardrail its margin) is elapsed·(σ/σ_d)² days long.
+The Power card has, per metric the plan names, what it finds by the end, what the plan means to
+find, and the window it needs: enough, a date, or more than four times the window (90 days at
+most), past which no extension is offered and the card says to aim for a larger effect or a
+metric that finds it. An outcome's data are its threads old enough (its horizon). Split by
+customer or channel, more days add less than that, as the units' own differences do not shrink;
+the card says so. For a running experiment's primary metric that needs more, **Extend** opens the
+plan with the end that reaches it and the reason (what it finds, what it means to, the days it
+needs, decided from the noise), as an amendment. The agents follow the window in
+`src/experiments.js`, so a registered extension is pending until the code has it: the card, the
+list's badges and the timeline (the extension dashed after the window) say so, with the line to
+change, and it is not counted as a deviation meanwhile. The list marks a running experiment whose
+primary metric is underpowered, with the date it needs.
 
 **Experiments that overlap** (`src/experimentoverlap.js`). Each experiment splits its units by a
 hash salted with its own id (mixed, `fmix`, since the compaction experiment), so two that run at
@@ -5688,8 +7035,8 @@ identity provider (Adobe IMS), the user's own token and the provider's profile d
 ID for team/customer routing and its own `<channel>.embed.invalid` lobby, never a sign-in domain.
 It uses the same messages, inbox outbox and staff reply binding as the standalone portal. A
 separate resumable feed contains public invalidations only, not the outbox or staff status. A
-user-token host's caller who is not enrolled becomes an access request in the portal's database,
-which the admin team approves or declines in its inbox as it does a lobby's
+user-token host's caller who is not enrolled and sends becomes an access request in the portal's
+database, which the admin team approves or declines in its inbox as it does a lobby's
 ([access requests](PORTAL-INTEGRATION.md#access-requests), `src/integrationrequests.js`).
 
 **Signing in.** The standalone portal is behind its own Cloudflare Access application, whose only login

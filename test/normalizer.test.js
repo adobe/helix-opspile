@@ -15,6 +15,7 @@ import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
 import { parse } from '../src/channels.js';
+import { rethread } from '../src/rethread.js';
 import {
   requestOf, runBackfill, slackBackfillKey, sweepBackfills,
 } from '../src/backfill.js';
@@ -288,6 +289,48 @@ describe('processKey', () => {
     const labels = e.queued.filter((q) => q.body.label).map((q) => q.body.label);
     assert.ok(labels.length > 0);
     assert.ok(labels.every((t) => t.endsWith(at(3))), labels.join(' '));
+  });
+
+  it('groups a mirrored firing and its all-clear in a mixed signal channel, not the next firing', async () => {
+    const e = env({}, { SIGNALS: d1({ migrations: new URL('../signals/migrations/', import.meta.url) }) });
+    const rule = 'Queue wait above 30 seconds on shard 42';
+    const add = async (seconds, bot, state) => {
+      const ts = `${1792584000 + seconds}.000111`;
+      const key = `slack/E1/C1/2026/10/21/${ts}-Ev${seconds}.json`;
+      const title = `${state} [Monitor] API (prod) - ${rule}`;
+      const msg = bot === 'B1' ? { text: `ERROR - ${rule}\nSample: 84 seconds` }
+        : { text: '', attachments: [{ title, text: '<https://status.example|Status>' }] };
+      await e.RAW.put(key, JSON.stringify(event({
+        type: 'message', subtype: 'bot_message', channel: 'C1', bot_id: bot, ts, ...msg,
+      })));
+      await processKey(e, key);
+      return `slack:E1:C1:${ts}`;
+    };
+    const first = await add(0, 'B1');
+    const copy = await add(5, 'B2', ':boom:');
+    const clear = await add(1200, 'B2', ':white_check_mark:');
+    const next = await add(3600, 'B2', ':boom:');
+    const end = await add(3900, 'B2', ':white_check_mark:');
+    const [{ team }] = e.DB.rows('SELECT team FROM threads LIMIT 1');
+    e.SIGNALS.sqlite.prepare(`INSERT INTO sources (id, scope, kind, name, channel, created_at, updated_at)
+      VALUES ('s1', ?, 'channel', 'Signals', 'slack:E1:C1', 'now', 'now')`).run(`team:${team}`);
+    // The jobs may run backwards. The first bot edits the firing to say it recovered in place.
+    e.DB.sqlite.prepare('UPDATE messages SET title = ?, edited = 1 WHERE thread = ?')
+      .run(`RESOLVED - ${rule}`, first);
+    for (const key of [end, next, clear, copy, first]) {
+      // eslint-disable-next-line no-await-in-loop
+      await rethread(e, key);
+    }
+    assert.deepEqual(e.DB.rows('SELECT logical_thread, logical_via FROM threads ORDER BY root_at'), [
+      { logical_thread: null, logical_via: null },
+      { logical_thread: first, logical_via: 'monitor' },
+      { logical_thread: first, logical_via: 'monitor' },
+      { logical_thread: null, logical_via: null },
+      { logical_thread: next, logical_via: 'monitor' },
+    ]);
+    const [{ path, root_id: id }] = e.DB.rows('SELECT path, root_id FROM threads WHERE thread = ?', clear);
+    assert.equal(parse(await (await e.CHANNELS.get(`${path}${id}.md`)).text()).meta.logicalThread, first);
+    assert.equal((await rethread(e, clear)).result, 'unchanged');
   });
 
   it('keeps a Slack bot\'s picture, and writes the name an admin gave it', async () => {
@@ -1440,7 +1483,7 @@ describe('backfill, mentions and labels', () => {
     const AI = {
       async run(model, input) {
         calls.push({ model, input });
-        return model.endsWith('/clef') ? {
+        return model.endsWith('/clef-2') ? {
           model: 'clef',
           answers: { next_actor: { type: 'choice', choice: 'vendor', probabilities: { vendor: 0.8 } } },
         } : { model: 'clairic', answers: {} };
@@ -1458,7 +1501,7 @@ describe('backfill, mentions and labels', () => {
       ON CONFLICT (slug) DO UPDATE SET type = 'vendor'`).run(org, NOW_ISO);
     const r = await labelThread(e, 'slack:E1:C1:1.1', new Date(NOW_ISO));
     assert.equal(r.next_actor, 'vendor');
-    const first = calls.find((c) => c.model.endsWith('/clef') && c.input.questions.next_actor);
+    const first = calls.find((c) => c.model.endsWith('/clef-2') && c.input.questions.next_actor);
     assert.match(first.input.questions.next_actor.instructions, /Adobe is the customer/);
     assert.deepEqual(Object.keys(first.input.questions.next_actor.criteria), ['us', 'vendor', 'nobody']);
     assert.match(first.input.state, /\nVendor: .* \(Adobe is its customer here\)\n/);
@@ -1470,7 +1513,7 @@ describe('backfill, mentions and labels', () => {
     const AI = {
       async run(model, input) {
         calls.push({ model, input });
-        if (model.endsWith('/clef')) {
+        if (model.endsWith('/clef-2')) {
           return {
             model: 'clef',
             answers: {
@@ -1515,7 +1558,7 @@ describe('backfill, mentions and labels', () => {
     assert.deepEqual([r.result, r.next_actor, r.kind, r.facts], ['labeled', 'us', 'incident', 1]);
     // Clef is asked in calls of at most MAX_QUESTIONS: the labels first, then topics and the
     // tech stack the admin team configured (migration 0043).
-    const clef = calls.filter((c) => c.model.endsWith('/clef'));
+    const clef = calls.filter((c) => c.model.endsWith('/clef-2'));
     const sizes = clef.map((c) => Object.keys(c.input.questions).length);
     assert.ok(sizes.length > 1 && sizes.every((n) => n <= MAX_QUESTIONS));
     const asked = clef.flatMap((c) => Object.keys(c.input.questions));
@@ -1607,7 +1650,7 @@ describe('backfill, mentions and labels', () => {
   it('keeps "about" unasked, not empty, when its call fails', async () => {
     const AI = {
       async run(model, input) {
-        if (model.endsWith('/clef')) {
+        if (model.endsWith('/clef-2')) {
           if (Object.keys(input.questions).some((k) => k.startsWith('about.'))) {
             throw new Error('3040: capacity');
           }
@@ -1650,11 +1693,11 @@ describe('backfill, mentions and labels', () => {
           }
           return { response: (typeof answer === 'function' ? answer() : answer) ?? 'None' };
         }
-        if (model.endsWith('/clef') && input.questions.title) {
+        if (model.endsWith('/clef-2') && input.questions.title) {
           const title = /the title "([^"]*)"/.exec(input.questions.title.instructions)[1];
           return { model: 'clef', answers: { title: { type: 'noul', noul: fit[title] ?? 0.9 } } };
         }
-        return model.endsWith('/clef') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
+        return model.endsWith('/clef-2') ? { model: 'clef', answers: {} } : { model: 'clairic', answers: {} };
       },
     };
     const keys = {

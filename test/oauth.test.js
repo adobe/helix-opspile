@@ -16,9 +16,11 @@ import { describe, it } from 'node:test';
 import { personById } from '../src/api.js';
 import { mcp, PROTOCOL } from '../src/mcp.js';
 import {
-  bearerPerson, oauth, pruneOauth, redirectAllowed, redirectMatches,
+  bearerPerson, CONSENT_STYLES, consentHead, oauth, pruneOauth, redirectAllowed, redirectMatches,
 } from '../src/oauth.js';
+import { spectrumTokens } from '../src/page.js';
 import { d1 } from './d1.js';
+import { SCRIPTS } from './ui.js';
 
 // Made-up origin, people and clients only.
 const ORIGIN = 'https://inbox.example';
@@ -37,9 +39,10 @@ const b64url = (b) => b.toString('base64url');
 const VERIFIER = 'a-long-random-verifier-made-up-for-this-test-0123456789';
 const CHALLENGE = b64url(createHash('sha256').update(VERIFIER).digest());
 
+const HEAD = consentHead(SCRIPTS);
 async function call(e, path, init = {}, { who = async () => null, now = NOW } = {}) {
   const request = new Request(`${ORIGIN}${path}`, init);
-  return oauth(request, e, new URL(request.url), { now, who });
+  return oauth(request, e, new URL(request.url), { now, who, head: HEAD });
 }
 const form = (o) => new URLSearchParams(o);
 const ada = (e) => async () => personById(e, 1);
@@ -110,6 +113,38 @@ describe('oauth for mcp clients', () => {
     assert.equal(as.registration_endpoint, `${ORIGIN}/oauth/register`);
     assert.equal(as.authorization_endpoint, `${ORIGIN}/oauth/authorize`);
     assert.deepEqual(as.code_challenge_methods_supported, ['S256']);
+  });
+
+  it('looks as every page does: Spectrum 2\'s stylesheets inlined, none of its own, its fonts allowed', async () => {
+    const e = env();
+    const client = await registered(e);
+    const url = `/api/oauth/authorize?${form({
+      client_id: client, redirect_uri: 'https://agent.example/callback', response_type: 'code', code_challenge: CHALLENGE, code_challenge_method: 'S256',
+    })}`;
+    const page = await call(e, url, {}, { who: ada(e) });
+    const html = await page.text();
+    assert.match(html, /^<!doctype html>\n<html lang="en" class="spectrum consent">/);
+    const at = (f) => html.indexOf(SCRIPTS[f]);
+    const tokens = html.indexOf(spectrumTokens(CONSENT_STYLES.map((f) => SCRIPTS[f]).join('\n')));
+    assert.ok(at('spectrum-fonts.css') > 0 && tokens > at('spectrum-fonts.css'));
+    assert.ok(at('spectrum.css') > tokens && at('spectrum-consent.css') > at('spectrum.css'));
+    assert.ok(at('spectrum-consent.css') < html.indexOf('</head>'));
+    // Nothing styled but by those: no <style> or style="" of the page's own, no stylesheet left
+    // to fetch.
+    assert.equal(html.match(/<style>/g).length, 4);
+    assert.doesNotMatch(html, /style="|<link rel="stylesheet"|<script/);
+    assert.doesNotMatch(html.slice(html.indexOf('</head>')), /<style/);
+    // The accent Button approves, the secondary one declines.
+    assert.match(html, /<button class="primary" name="decision" value="approve">Approve<\/button>/);
+    assert.match(html, /<button class="danger" name="decision" value="deny">Deny<\/button>/);
+    // Adobe Fonts' typefaces load, and nothing else does.
+    const csp = page.headers.get('content-security-policy');
+    assert.match(csp, /^default-src 'none'; style-src 'unsafe-inline'; font-src https:\/\/use\.typekit\.net; img-src 'self';/);
+    const fonts = [...SCRIPTS['spectrum-fonts.css'].matchAll(/url\('([^']+)'\)/g)].map((m) => new URL(m[1]).origin);
+    assert.deepEqual([...new Set(fonts)], ['https://use.typekit.net']);
+    // Without its head the page is not served unstyled.
+    const request = new Request(`${ORIGIN}${url}`);
+    await assert.rejects(oauth(request, e, new URL(request.url), { who: ada(e) }), /no head for the consent page/);
   });
 
   it('shows the callback host, issues a code, a token that works on /mcp, and rotates refresh', async () => {

@@ -36,7 +36,7 @@ import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armTags, cacheRetention, hasShortPrompt } from '../experiments.js';
 import { quietCost } from '../quiet.js';
-import { askedModel, pinnedArm, threadModel } from './arms.js';
+import { pinnedArm, requestModel, threadModel } from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
@@ -51,6 +51,7 @@ import {
 import { setWakeup, wakeupDue } from './wakeups.js';
 import { removeWatch, setWatch, watchUpdate } from './watches.js';
 import { relatedUpdate } from './related.js';
+import { hunchUpdate, toldByAgent } from './hunch.js';
 import { retitle } from './retitle.js';
 import { armCompact, compactIdle } from './idlecompact.js';
 import {
@@ -66,6 +67,8 @@ import { computerBrowser } from './browser.js';
 import { leaseOrigin, leasePolicy } from './leasepolicy.js';
 import { identityStorage } from './leaseidentity.js';
 import { ThreadLease } from './threadlease.js';
+import { browserChanged, browserEvents } from './browserrequest.js';
+import { endedBrowserRequest, openBrowserRequest } from '../browserrequests.js';
 import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
 import { shortPromptExtension } from './shortprompt.js';
 import { countTool } from './toolcount.js';
@@ -75,6 +78,9 @@ import { agentProvider, modelProblem, modelRef } from './model.js';
 import { forward } from './secrets.js';
 import { DOH, socketUplink } from './uplink.js';
 import { seed, seedPin } from './seed.js';
+import {
+  reviewOf, reviewsOf, topicReview, topicReviewExtension, topicReviewState,
+} from './topicreview.js';
 import {
   chatOf, chatState, keepChats, talkInChat,
 } from './kbchat.js';
@@ -196,6 +202,11 @@ export class ThreadAgent extends Agent {
       policy: (operator) => this.leasePolicy(operator),
       image: () => this.image,
       create: (...args) => this.createLeaseRequester(...args),
+      // The SDK's heartbeat alarm: an enrollment is memory only, and a quiet object is evicted.
+      hold: () => this.keepAlive(),
+      // A lease is for the thread's open browser request (src/browserrequests.js).
+      request: () => openBrowserRequest(this.env, this.name),
+      events: browserEvents(this),
     });
     // The commands a person started here that are still running (src/agent/bashrequest.js).
     this.bashRuns = new Map();
@@ -225,7 +236,7 @@ export class ThreadAgent extends Agent {
         // where the session was started with another model.
         models.setProvider(agentProvider(env, {
           cacheRetention: () => cacheRetention(this.name),
-          model: () => askedModel(env, this.modelArm),
+          model: () => requestModel(env, this.modelArm),
         }));
         const agent = {
           env,
@@ -240,10 +251,14 @@ export class ThreadAgent extends Agent {
           // Which sidebar message it answers, for what it files for its author; in a session of
           // its own (a knowledge base's conversation), that session's.
           sidebarMessage: (session) => currentSidebar(this, session),
-          // A seed's knowledge base, or a dream's, kb-org (src/agent/dream.js).
-          pinned: (session) => pinOf(this, session, seedPin),
+          // A seed's knowledge base, a topic review's, kb-team (src/agent/topicreview.js), or a
+          // dream's, kb-org (src/agent/dream.js).
+          pinned: (session) => pinOf(this, session, async (a, s) => (await seedPin(a, s))
+            || ((await reviewOf(a, s)) ? 'team' : null)),
           // Which dream a session is, if one (src/agent/dream.js).
           dreamOf: (session) => dreamOf(this, session),
+          // Which topic review a session is, if one (src/agent/topicreview.js).
+          reviewOf: (session) => reviewOf(this, session),
           // Which conversation of its knowledge base's sidebar a session is (src/agent/kbchat.js).
           chatOf: (session) => chatOf(this, session),
           // For request_bash and request_codemode: the deadline of what it asks for.
@@ -259,6 +274,8 @@ export class ThreadAgent extends Agent {
           shell: () => this.shellInfo(),
           // A file of the computer, for the tools that take one (src/agent/computer.js).
           computerFile: (path, options) => this.computerFile(path, options),
+          // Who has a native terminal linked to this thread now, for request_browser.
+          browserLinked: () => this.browserLease.linkedOperator(),
         };
         this.agentContext = agent;
         // In this order, which is the system prompt's: opspile, the tools the team turned on,
@@ -266,10 +283,13 @@ export class ThreadAgent extends Agent {
         // an extension in place.
         this.registry.install(opspileExtension(agent));
         // A knowledge-base agent talks on its knowledge base's page too, and reads every thread
-        // there (src/kbchat.js), and dreams, pinned to kb-org (src/agent/dream.js).
+        // there (src/kbchat.js), and dreams, pinned to kb-org (src/agent/dream.js), and a
+        // team's reviews the cron's draft topics, pinned to kb-team's (src/agent/topicreview.js).
         if (!agent.hasThread) {
           this.registry.install(kbChatExtension(agent));
           this.registry.install(dreamsOf(this).extension);
+          this.registry.install(reviewsOf(this).extension);
+          this.registry.install(topicReviewExtension(agent));
         }
         await this.currentArm();
         await this.currentImage();
@@ -376,9 +396,13 @@ export class ThreadAgent extends Agent {
   /** The model experiment's arm this thread is pinned to, or null (src/agent/arms.js). */
   async currentArm() {
     if (this.modelArm === undefined) {
-      this.modelArm = await pinnedArm({
-        storage: this.ctx.storage, env: this.env, name: this.name,
-      });
+      // The D1 schedule read can yield to another open. Share the decision, not a failed read.
+      this.pinning ||= pinnedArm({ storage: this.ctx.storage, env: this.env, name: this.name })
+        .catch((error) => {
+          this.pinning = null;
+          throw error;
+        });
+      this.modelArm = await this.pinning;
     }
     return this.modelArm;
   }
@@ -593,11 +617,36 @@ export class ThreadAgent extends Agent {
    * the assignment it checked. Never initialize a requester from the public upgrade.
    */
   async staffLease(operator, options) {
+    await this.settleBrowser();
     if (options.action === 'enroll') {
       await this.syncTools();
       return this.browserLease.enroll(operator, options.version);
     }
     return this.browserLease.control(operator, options);
+  }
+
+  /**
+   * A browser request still reading whose lease died with an earlier instance of this object (an
+   * eviction, a deploy) is done: no job of this one reads for it.
+   */
+  async settleBrowser() {
+    const s = this.browserLease.current;
+    if (s && this.browserLease.live(s) && ['pending', 'active'].includes(s.requester?.job()?.phase)) {
+      return;
+    }
+    const open = await openBrowserRequest(this.env, this.name);
+    if (open?.status === 'reading' && await endedBrowserRequest(this.env, open.id, 'E_REVOKED')) {
+      await browserChanged(this.env, this.name);
+    }
+  }
+
+  /**
+   * End now in the inbox (src/agent/stub.js `revokeBrowser`), recorded in D1 already: this
+   * object's lease of browser request `id` ends as a revoke in the terminal does. Whether it
+   * held one; none (an eviction took it) is ended already.
+   */
+  stopBrowser(id) {
+    return this.browserLease.stop(id);
   }
 
   /** The Worker only forwards the lease path. Never dispatch it through the Agents SDK. */
@@ -923,6 +972,18 @@ export class ThreadAgent extends Agent {
     return relatedUpdate(this, change);
   }
 
+  /** Its thread is in a hunch, or one joined the hunch it is a hub of (src/agent/hunch.js). */
+  async hunchUpdate(change) {
+    this.meterModel();
+    return hunchUpdate(this, change);
+  }
+
+  /** A hub's or a knowledge base's agent told this one something (src/agent/hunch.js). */
+  async toldByAgent(msg) {
+    this.meterModel();
+    return toldByAgent(this, msg);
+  }
+
   /** Its thread wants a title Clef accepts: set_title (src/agent/retitle.js). */
   async retitle(note) {
     this.meterModel();
@@ -963,6 +1024,16 @@ export class ThreadAgent extends Agent {
   /** Where a dream stands (src/agent/dream.js). */
   async dreamState(query) {
     return dreamState(this, query);
+  }
+
+  /** A review of a draft topic the cron wrote starts (src/agent/topicreview.js). */
+  async topicReview(note) {
+    return topicReview(this, note);
+  }
+
+  /** Where a topic review stands (src/agent/topicreview.js). */
+  async topicReviewState(query) {
+    return topicReviewState(this, query);
   }
 
   /**

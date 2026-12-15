@@ -35,6 +35,7 @@ const M = 1e6;
 const GB = 1e9;
 
 const WORKERS_AI_MODELS = {
+  '@cf/cloudflare/clef-2': { input: 0.24, output: 0 },
   '@cf/cloudflare/clef': { input: 0.24, output: 0 },
   '@cf/cloudflare/clef-flash': { input: 0.038, output: 0 },
   '@cf/cloudflare/clef-omni': { input: 0.15, output: 0 },
@@ -79,7 +80,7 @@ export const SERVICES = [
   {
     id: 'bedrock',
     name: 'Amazon Bedrock',
-    about: 'The thread agents\' model (Claude), through AI Gateway, which is free',
+    about: 'The thread agents\' models through AI Gateway, which is free',
     url: 'https://aws.amazon.com/bedrock/pricing/',
     metrics: [
       {

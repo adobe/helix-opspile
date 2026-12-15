@@ -10,9 +10,10 @@
  * governing permissions and limitations under the License.
  */
 
+import { alertMatch } from './alertkey.js';
 import { parse, render } from './channels.js';
 import { sweepDelay, sweepsNow } from './deadjobs.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { QUOTE_HEAD, quotesAsText } from './markdown.js';
 import { fold } from './mention-match.js';
 import { notifyRoom } from './notify.js';
@@ -206,7 +207,7 @@ export async function askClef(env, text, candidates) {
     criteria[`c${i}`] = `Continues this earlier thread${when}: ${c.text.slice(0, SNIPPET)}`;
   });
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     state: text.slice(0, MAX_TEXT * 2),
     questions: {
       continues: {
@@ -416,9 +417,11 @@ async function kindsOf(env, threads) {
   if (!keys.length) {
     return new Map();
   }
-  const { results } = await env.DB.prepare(`SELECT thread, kind FROM threads
+  // A vector from before a replay may still be in the index. A keyed alert is never a
+  // candidate for an unkeyed alert, not even when the latter job pulls later roots in.
+  const { results } = await env.DB.prepare(`SELECT thread, kind, skeleton_hash FROM threads
     WHERE thread IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(keys)).all();
-  return new Map((results || []).map((r) => [r.thread, r.kind]));
+  return new Map((results || []).map((r) => [r.thread, r.skeleton_hash?.startsWith('alert:') ? null : r.kind]));
 }
 
 /**
@@ -553,7 +556,7 @@ export async function askClefConversation(env, text, at, convs, opts = {}) {
     criteria[`c${i}`] = `Continues conversation ${LABELS[i]} (${c.messages[0].text.slice(0, 80)})`;
   });
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     state,
     questions: {
       continues: { type: 'choice', instructions: CONVERSATION_INSTRUCTIONS, criteria },
@@ -711,7 +714,7 @@ async function separate(env, prev, prevBody, next, nextBody) {
   }
   const gap = Math.max(0, Math.round((Date.parse(next.root_at) - Date.parse(prev.root_at)) / 1000));
   const res = await env.AI.run(CLEF, {
-    model: 'clef',
+    model: CLEF_MODEL,
     state: `Previous message, by the same person, ${gap} seconds before:\n${String(prevBody).slice(0, MAX_TEXT)}`
       + `\n\nNew message:\n${String(nextBody).slice(0, MAX_TEXT)}`,
     questions: { separate: { type: 'noul', instructions: SEPARATE_INSTRUCTIONS } },
@@ -807,7 +810,11 @@ const SWEEP_LIMIT = 100;
  * last, so a job that fails half way is repeated by its retry, not cut short by this guard.
  */
 export async function rethread(env, key, { force = false } = {}) {
-  const thread = await env.DB.prepare('SELECT * FROM threads WHERE thread = ?').bind(key).first();
+  const thread = await env.DB.prepare(`SELECT t.*, m.alert_key, m.title AS alert_title,
+      m.author_key AS alert_author, m.edited AS alert_edited FROM threads t
+    LEFT JOIN messages m ON m.source = t.source AND m.tenant = t.tenant AND m.channel_id = t.channel_id
+      AND m.id = t.root_id AND m.deleted = 0 AND m.author_kind = 'bot'
+    WHERE t.thread = ?`).bind(key).first();
   if (!thread || !thread.root_at) {
     return { result: 'skip', reason: 'no root' };
   }
@@ -850,15 +857,19 @@ export async function rethread(env, key, { force = false } = {}) {
   }
 
   const at = Math.floor(Date.parse(thread.root_at) / 1000);
-  const hash = (await sha256(text)).slice(0, 32);
+  // An identified bot alert is not a fuzzy candidate in either direction. It still gets a
+  // decision marker for sweepRethreads, but never shares a skeleton hash with an ordinary root.
+  const hash = thread.kind === 'alert' && thread.alert_key
+    ? `alert:${await sha256(key)}` : (await sha256(text)).slice(0, 32);
   await env.DB.prepare('UPDATE threads SET skeleton_hash = ? WHERE thread = ?').bind(hash, key).run();
+  const alert = await alertMatch(env, thread, WINDOW_DAYS * 86400 * 1000);
 
   // An exact repeat: the earliest thread in the channel and window with the same skeleton.
   // Only alerts: in conversations, the same words ("thanks!") are often a different talk.
   const conversation = thread.kind === 'channel';
   // A channel may hold conversations and an alert bot's alerts both (src/alertbots.js): an alert
   // joins alerts only.
-  const twin = !conversation && await env.DB.prepare(`SELECT thread, logical_thread FROM threads
+  const twin = !alert && !conversation && await env.DB.prepare(`SELECT thread, logical_thread FROM threads
     WHERE source = ? AND tenant = ? AND channel_id = ? AND skeleton_hash = ? AND thread != ?
       AND root_at >= ? AND root_at <= ? AND kind = ? ORDER BY root_at LIMIT 1`)
     .bind(
@@ -905,15 +916,18 @@ export async function rethread(env, key, { force = false } = {}) {
     : null;
   const burst = timed && separated === null ? previous : null;
 
-  const values = await embed(env, text);
-  const found = await env.VECTORS.query(values, {
-    topK: TOP_K,
-    filter: { channel: channelKey(thread) },
-    returnMetadata: 'all',
-  });
-  await env.VECTORS.upsert([{
-    id: await vectorId(key), values, metadata: { channel: channelKey(thread), thread: key, at },
-  }]);
+  let found = { matches: [] };
+  if (!alert) {
+    const values = await embed(env, text);
+    found = await env.VECTORS.query(values, {
+      topK: TOP_K,
+      filter: { channel: channelKey(thread) },
+      returnMetadata: 'all',
+    });
+    await env.VECTORS.upsert([{
+      id: await vectorId(key), values, metadata: { channel: channelKey(thread), thread: key, at },
+    }]);
+  }
 
   // The kinds of the threads found: a conversation joins conversations only, an alert alerts only,
   // where a channel has both (src/alertbots.js).
@@ -933,7 +947,7 @@ export async function rethread(env, key, { force = false } = {}) {
   const quoting = quotes(root.parsed.body);
   const announcing = conversation && !quoting && announcesThread(root.parsed.body);
   const numbering = conversation && !quoting && !announcing && numbersItem(root.parsed.body);
-  const asking = Boolean(conversation && !quoting && !announcing && !numbering && !burst);
+  const asking = Boolean(conversation && !quoting && !announcing && !numbering && !burst && !alert);
   // The channel's latest conversations and the similar ones, read as a transcript.
   // Not the one it was just told apart from: Clef said it is no part of it.
   const convs = (asking ? await conversations(env, thread, earlier.slice(0, 4)) : [])
@@ -949,10 +963,12 @@ export async function rethread(env, key, { force = false } = {}) {
   ) : null;
   // A burst is one request in pieces, wherever it is answered; anything else that people answer
   // in its own platform thread is a conversation of its own, unless it is such a reply.
-  const own = asking && await answered(env, thread);
+  const own = (asking || (alert && conversation)) && await answered(env, thread);
   const replied = own && !addressed;
   if (quoting || announcing || numbering || replied) {
     // On its own: see quotes(), announcesThread(), numbersItem() and answered().
+  } else if (alert) {
+    match = alert.thread ? { ...alert, p: 1 } : null;
   } else if (burst) {
     match = { thread: burst.thread, via: 'burst', p: 1 };
   } else if (conversation) {
@@ -994,23 +1010,20 @@ export async function rethread(env, key, { force = false } = {}) {
     }
   }
 
-  let logical = null;
-  if (match) {
-    // Point at the group's first thread, so a chain of repeats is one group.
-    const target = await env.DB.prepare('SELECT logical_thread FROM threads WHERE thread = ?')
-      .bind(match.thread).first();
-    logical = (target && target.logical_thread) || match.thread;
-  }
-  // Unless it was split or routed while Clef was asked (dethread, src/post.js routeReply): what
-  // the checks at the top would have left alone stays so.
-  const { meta: decided } = await env.DB.prepare(`UPDATE threads SET logical_thread = ?,
-      logical_via = ?, logical_p = ?
-    WHERE thread = ? AND logical_via IS NOT ? AND (routed_at IS NULL OR logical_thread IS NULL)`)
-    .bind(logical, match ? match.via : null, match ? match.p : null, key, SPLIT)
-    .run();
-  if (!decided || !decided.changes) {
+  // Read the candidate's group in the decision itself. If the copy of a firing joins the
+  // original while we fold its recovery, either its move below sees the recovery, or this write
+  // sees the original. A separate SELECT can miss both (docs/models/AlertFold.tla).
+  // Leave a root split or routed meanwhile alone (dethread, src/post.js routeReply).
+  const decided = await env.DB.prepare(`UPDATE threads SET logical_thread =
+      COALESCE((SELECT a.logical_thread FROM threads a WHERE a.thread = ?1), ?1),
+      logical_via = ?2, logical_p = ?3
+    WHERE thread = ?4 AND logical_via IS NOT ?5 AND (routed_at IS NULL OR logical_thread IS NULL)
+    RETURNING logical_thread`)
+    .bind(match?.thread ?? null, match?.via ?? null, match?.p ?? null, key, SPLIT).first();
+  if (!decided) {
     return { result: 'unchanged', reason: 'split or routed meanwhile' };
   }
+  const logical = decided.logical_thread;
   await markRootFile(env, thread, logical);
 
   // Replays arrive in any order: near-identical later alerts that found nothing earlier
@@ -1034,7 +1047,7 @@ export async function rethread(env, key, { force = false } = {}) {
     }
   }
   // Later exact twins join, unless they already belong to a group that starts earlier.
-  const { results: laterTwins } = conversation ? { results: [] } : await env.DB.prepare(`SELECT t.thread, t.logical_thread,
+  const { results: laterTwins } = conversation || alert ? { results: [] } : await env.DB.prepare(`SELECT t.thread, t.logical_thread,
       a.root_at AS anchor_at FROM threads t LEFT JOIN threads a ON a.thread = t.logical_thread
     WHERE t.source = ? AND t.tenant = ? AND t.channel_id = ? AND t.skeleton_hash = ? AND t.thread != ?
       AND t.root_at > ? AND t.root_at <= ? AND t.kind = ?`)

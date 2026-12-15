@@ -76,7 +76,7 @@ globalThis.Tour = (() => {
         id: 'filters',
         title: 'Filters',
         html: simple
-          ? `<p>Pick a customer to see only their threads. ${teams ? 'Your teams\' inboxes and the expert view (in your menu) have' : 'The expert view (in your menu) has'} more filters.</p>`
+          ? `<p><b>Show</b> what is for you, what needs a hand, or everything; then pick what you follow or a customer. ${teams ? 'Your teams\' inboxes and the expert view (in your menu) have' : 'The expert view (in your menu) has'} more filters.</p>`
           : `<p>Click a value to filter; ${kbd('⇧')} click or ≠ to exclude. <b>Waiting on</b> shows whose move it is.</p>`,
         at: ['#filters', '#threads [data-filters]'],
       },
@@ -131,7 +131,7 @@ globalThis.Tour = (() => {
       out.push({
         id: 'follow',
         title: 'Follow what you work on',
-        html: `<p>Follow a product, topic, customer or person to see their threads in <b>Personal</b>.${teams ? '' : ' On no team, this is how threads come here.'} ${empty ? 'These are suggested for you; <b>Find something to follow</b> in your menu has more.' : '<b>Find something to follow</b> in your menu has suggestions.'}</p>`,
+        html: `<p>Follow a product, topic, customer or person to see their threads in <b>Personal</b>.${teams ? '' : ' On no team, this is how threads come here.'} ${empty ? 'These are suggested for you; <b>Find something to follow</b> in your menu has more.' : 'The <b>Following</b> filter says when there are new suggestions for you.'}</p>`,
         at: ['#threads .getstarted', '#user'],
       });
     }

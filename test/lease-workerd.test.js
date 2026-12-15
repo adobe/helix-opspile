@@ -21,6 +21,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fixtureConfig } from '../scripts/lease-fixture/database.mjs';
 import { build } from '../scripts/computer-images.mjs';
+import { imagesUnbuilt } from './images-installed.js';
 import { syncImages, waitForReady } from '../scripts/dev-computer/check.mjs';
 
 const origin = 'http://127.0.0.1:18381';
@@ -72,7 +73,8 @@ function broker(t, view, mode, dir) {
 }
 
 test('signed native grants through two workerd ThreadAgent Workspaces', {
-  skip: !binary && 'The read-only Native browser lease fixture workflow builds the test broker.',
+  skip: (!binary && 'The read-only Native browser lease fixture workflow builds the test broker.')
+    || imagesUnbuilt(),
   timeout: 240000,
 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'opspile-document-'));
@@ -103,7 +105,10 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   };
   const session = (thread, action, data) => post(`/fixture/session?thread=${thread}`, { action, ...data });
   const run = (thread, command) => post(`/?thread=${thread}`, { image: 'slicc', command });
+  // The agent's browser request, as request_browser stores it: every lease needs an open one.
+  const ask = async (thread) => (await session(thread, 'ask', { allow: scope, for: '10m' })).request;
   const start = async (thread, duration = '10m') => {
+    await ask(thread);
     const out = await run(thread, `slicc lease start --allow ${scope} --for ${duration}`);
     assert.equal(out.exitCode, 0, out.stderr);
     return /^Lease: ([a-f0-9-]+)$/m.exec(out.stdout)[1];
@@ -137,7 +142,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
     assert.fail(`expected ${wanted}, last phase ${last}`);
   };
   const link = async (thread, mode = 'once') => {
-    const view = await session(thread, 'enroll');
+    const view = await session(thread, 'enroll', { request: await ask(thread) });
     assert.equal(view.phase, 'enrolled');
     const native = broker(t, view, mode, dir);
     const fingerprint = await native.see('pin');
@@ -169,6 +174,8 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   const h = await start('a');
   const offer = await a.see('offer');
   assert.deepEqual(offer.allow, [{ kind: 'origin', url: scope }]);
+  // Without --can a lease is read-only (wasi-slicc 1.89.0 scopes).
+  assert.deepEqual(offer.can, ['read']);
   assert.equal(offer.ttlSeconds, 600);
   refused(await act('a', h, 'snapshot'), /E_PENDING/);
   a.send('issue fixture');
@@ -195,7 +202,7 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   assert.ok((await session('b', 'evict')).interrupted);
   await phase('b', 'none');
   refused(await act('b', evicted, 'snapshot'));
-  const restored = await session('b', 'enroll');
+  const restored = await session('b', 'enroll', { request: await ask('b') });
   assert.equal(restored.fingerprint, b.view.fingerprint); // just identity survived
   assert.notEqual(restored.session, b.view.session);
   assert.equal(restored.pinned, false);
@@ -203,14 +210,34 @@ test('signed native grants through two workerd ThreadAgent Workspaces', {
   assert.equal((await act('a', h, `goto ${scope}/page`)).exitCode, 0);
   assert.equal((await act('a', h, 'snapshot')).stdout.trim(), 'Synthetic document');
   assert.equal((await act('a', h, 'snapshot')).stdout.trim(), 'Synthetic document');
-  refused(await run('a', `slicc lease start --allow ${scope} --for 20m`), /E_BUSY/);
+  // Busy, and its request is approved already: one lease per request.
+  refused(await run('a', `slicc lease start --allow ${scope} --for 20m`));
   refused(await act('a', h, 'goto https://offsite.example'), /E_SCOPE/);
+  // A read-only request's lease: the host admits no op of another scope, nor an expansion past
+  // the request (src/agent/leasefacade.js answers it EACCES before the requester sees it).
+  refused(await act('a', h, 'eval document.title'));
+  refused(await run('a', `slicc lease expand ${h} --can eval`));
   a.send('inspect');
-  assert.deepEqual(await a.see('registry'), [grant]);
+  // A lease whose offer carried `can` is live (its scope can change) once its data connection is.
+  assert.deepEqual(await a.see('registry'), [{ ...grant, live: true }]);
   a.send('revoke');
   await a.see('ended');
   await phase('a', 'waiting');
   refused(await act('a', h, 'snapshot'));
+  // A scope beyond reading is wider than the read-only request: the job is retired before the
+  // terminal can fetch it for review, and the request is refused.
+  await ask('a');
+  refused(await run('a', `slicc lease start --allow ${scope} --for 10m --can eval`), /E_UNAVAILABLE/);
+  await a.see('gone');
+  await phase('a', 'waiting');
+  // A request that asks for eval: a lease with it fits, and its offer carries it to review.
+  await session('a', 'ask', { allow: scope, for: '10m', can: ['eval'] });
+  const scoped = await run('a', `slicc lease start --allow ${scope} --for 10m --can eval`);
+  assert.equal(scoped.exitCode, 0, scoped.stderr);
+  assert.deepEqual((await a.see('offer')).can, ['read', 'eval']);
+  a.send('deny');
+  await a.see('ended');
+  await phase('a', 'waiting');
   const second = await start('a'); // no second enrollment, command, or pin
   assert.notEqual(second, h);
   assert.notEqual((await a.see('offer')).jkt, offer.jkt);

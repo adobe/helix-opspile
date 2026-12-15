@@ -31,7 +31,9 @@ const SYSTEM_PROMPT = 'systemprompt.md';
 const GENERATED = new Set(['index.md', 'log.md']);
 const state = {
   me: null, bases: [], repo: null, files: null, hasSystemPrompt: false, file: null, view: 'file', turn: 0, loads: {},
-  channels: null, configured: true, teamDefault: null, mcp: null, globals: null, tools: null, perFilter: {}, openPer: new Set(),
+  channels: null, configured: true, teamDefault: null, apps: [], channelsWarning: null, mcp: null, globals: null, tools: null, perFilter: {}, openPer: new Set(),
+  // The portal apps whose organizations are folded away in Thread agents; all open at first.
+  foldedApps: new Set(),
   extraction: null,
   // Saves started (a listing read meanwhile may predate one), and when the files were listed.
   saves: 0,
@@ -183,9 +185,12 @@ function diagramTemplate(path) {
     + '  site -> content [dir=back];\n}\n';
 }
 const isDiagram = (path) => /\.dot$/.test(String(path || ''));
-// The customer's icon in its knowledge base (src/agent/okf.js `ICON_FILES`): a picture, shown as
-// one, never read or edited as text. Its agent sets it (`customer_icon`, src/agent/tools.js).
-const isIcon = (path) => /^icon\.(png|jpg|webp|gif)$/.test(String(path || ''));
+// The customer's icon in its knowledge base (src/agent/okf.js `ICON_FILES`), and a product's
+// beside its file of a team's catalog (`PRODUCT_ICON`): pictures, shown as such, never read or
+// edited as text. Their agents set them (`customer_icon`, `product_icon`, src/agent/tools.js).
+const isOrgIcon = (path) => /^icon\.(png|jpg|webp|gif)$/.test(String(path || ''));
+const isProductIcon = (path) => /^products\/[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){0,2}\.(png|jpg|webp|gif)$/.test(String(path || ''));
+const isIcon = (path) => isOrgIcon(path) || isProductIcon(path);
 
 function conceptTemplate(path) {
   if (isDiagram(path)) return diagramTemplate(path);
@@ -272,6 +277,8 @@ function reset(repo) {
     files: null,
     filesError: null,
     channels: null,
+    apps: [],
+    channelsWarning: null,
     mcp: null,
     globals: null,
     tools: null,
@@ -513,7 +520,7 @@ function reveal(path) {
 function fileRow(f, depth) {
   const name = baseName(f.path);
   const on = state.file?.path === f.path;
-  const tags = `${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${isIcon(f.path) ? '<span class="tag">customer\'s icon</span>' : ''}`;
+  const tags = `${GENERATED.has(name) ? '<span class="tag">generated</span>' : ''}${isOrgIcon(f.path) ? '<span class="tag">customer\'s icon</span>' : ''}${isProductIcon(f.path) ? '<span class="tag">product\'s icon</span>' : ''}`;
   return `<li><div class="node d${depth}${on ? ' on' : ''}"><button class="pick" data-path="${esc(f.path)}" title="${esc(f.path)}"${on ? ' aria-current="true"' : ''}>
     <span class="chev none"></span><span class="ic" aria-hidden="true"></span><span class="nm">${esc(name)}</span>${tags}</button></div></li>`;
 }
@@ -710,6 +717,8 @@ async function loadChannels(repo) {
   state.channels = ok ? body.channels : null;
   state.configured = ok ? body.configured : true;
   state.teamDefault = ok ? body.teamDefault || null : null;
+  state.apps = ok ? body.apps || [] : [];
+  state.channelsWarning = ok ? body.warning || null : null;
   return ok;
 }
 
@@ -737,9 +746,21 @@ function agentsTag() {
   return on ? `<span class="tag agent">on in ${on} of ${of} channel${of === 1 ? '' : 's'}</span>` : '<span class="tag missing">off</span>';
 }
 
-const SOURCES = { slack: 'Slack', teams: 'Teams', discord: 'Discord' };
-const channelName = (c) => (c.source !== 'teams' ? `#${c.name || c.channelId}`
-  : [c.groupName, c.name].filter(Boolean).join(' › ') || c.channelId);
+const SOURCES = {
+  slack: 'Slack', teams: 'Teams', discord: 'Discord', portal: 'Portal',
+};
+/**
+ * A channel's name as people know it: on Teams its team first; an organization's portal channel
+ * by its organization first (`Wonka › #agents-wonka`), since an app's channels are named after
+ * the customer, and one customer may have several organizations.
+ */
+function channelName(c) {
+  if (c.source === 'teams') return [c.groupName, c.name].filter(Boolean).join(' › ') || c.channelId;
+  const name = `#${c.name || c.channelId}`;
+  return c.source === 'portal' && c.orgName ? `${c.orgName} › ${name}` : name;
+}
+/** A portal app of the channels (`GET /api/kb/channels` `apps`), by its host ID, or null. */
+const appOf = (c) => (c.app && state.apps.find((a) => a.host === c.app)) || null;
 
 function ago(at) {
   if (!at) return '';
@@ -851,24 +872,85 @@ function bindTraces() {
   }
 }
 
+/**
+ * A portal app's header above its organizations' channels: how many have an agent, its Portal
+ * page for those who open it, and, in the knowledge base of the team it is delegated to, that
+ * new organizations follow the team's default (each gets a channel of that team). Its chevron
+ * folds the organizations away; the header stays.
+ */
+function appHeader(app, channels, open) {
+  const b = base();
+  const of = channels.filter((c) => c.kind === 'channel');
+  const on = of.filter((c) => c.agent.enabled).length;
+  const orgs = `${channels.length} organization${channels.length === 1 ? '' : 's'}`;
+  const link = app.may ? ` <a href="${esc(Address.portalAdminHref({ view: 'host', id: app.host }))}"
+    title="Its organizations, members and settings on the Portal page">Open on the Portal page</a>` : '';
+  const d = state.teamDefault;
+  const follows = b.kind === 'team' && app.delegated && d
+    ? `New organizations follow the default of ${esc(b.name)} (${d.enabled ? 'on' : 'off'}).` : '';
+  const toggle = `${open ? 'Hide' : 'Show'} the organizations of ${app.host}`;
+  return `<div class="ch app" data-app="${esc(app.host)}">
+      <button class="chev" data-appfold="${esc(app.host)}" aria-expanded="${open}" aria-label="${esc(toggle)}" title="${esc(toggle)}"></button>
+      <div class="who">
+        <div class="nm">${esc(app.host)}<span class="src">Portal app</span></div>
+        <div class="sub">${esc(`${orgs}, agents on in ${on} of ${of.length}`)}.${link}</div>
+        ${follows ? `<div class="sub by">${follows}</div>` : ''}
+      </div>
+    </div>`;
+}
+
+/**
+ * The channels, in their order, a portal app's together under its header where the first is,
+ * unless folded away (opened again for the channel the inbox asks for).
+ */
+function agentRows(list, row) {
+  const done = new Set();
+  return list.map((c) => {
+    const app = appOf(c);
+    if (!app) return row(c, false);
+    if (done.has(app.host)) return '';
+    done.add(app.host);
+    const of = list.filter((x) => x.app === app.host);
+    if (of.some((x) => x.channelId === state.focusChannel)) state.foldedApps.delete(app.host);
+    const open = !state.foldedApps.has(app.host);
+    return `<div class="appgroup">${appHeader(app, of, open)}<div class="orgs"${open ? '' : ' hidden'}>${of.map((x) => row(x, true)).join('')}</div></div>`;
+  }).join('');
+}
+
+/** Folds a portal app's organizations away in Thread agents, or opens them; kept while the page is. */
+function foldApp(el) {
+  const app = el.dataset.appfold;
+  const open = el.getAttribute('aria-expanded') !== 'true';
+  state.foldedApps[open ? 'delete' : 'add'](app);
+  el.closest('.appgroup').querySelector('.orgs').hidden = !open;
+  el.setAttribute('aria-expanded', String(open));
+  const label = `${open ? 'Hide' : 'Show'} the organizations of ${app}`;
+  el.setAttribute('aria-label', label);
+  el.title = label;
+}
+
 function renderAgents(note) {
   const b = base();
   const list = state.channels;
   const whose = b.kind === 'team' ? `the channels of ${b.name}` : `the channels of ${b.name}, in every ops team`;
   const explain = `Thread agents draft replies for the team and never post.${mayEdit() ? '' : ' Read-only.'}`;
-  const rows = (list || []).map((c) => {
+  const rows = agentRows(list || [], (c, inApp) => {
     const a = c.agent;
     const alert = c.kind !== 'channel';
     let by = '';
     if (a.set && a.by) by = `Turned ${a.enabled ? 'on' : 'off'} by ${esc(a.by)}, ${esc(ago(a.at))}`;
     else if (a.via === 'team') by = `On by default for ${esc(c.teamName)}`;
-    else if (a.enabled) by = 'On by default (AGENT_CHANNELS)';
+    else if (a.enabled) by = 'On by default';
     const why = alert ? 'Alert channels have no thread agents.'
       : c.may ? `Turn the agent ${a.enabled ? 'off' : 'on'}` : `Only the admin team and the managers of ${c.teamName} can change this.`;
+    // Under its app, an organization's channel is the organization first, the channel second.
+    const title = inApp && c.orgName ? c.orgName : channelName(c);
+    const sub = [inApp && c.orgName && `#${c.name || c.channelId}`, b.kind === 'org' ? c.teamName : c.org,
+      `${c.threads} thread${c.threads === 1 ? '' : 's'}`, c.latest && `last ${ago(c.latest)}`];
     return `<div class="ch" data-row="${esc(c.channelId)}">
       <div class="who">
-        <div class="nm">${esc(channelName(c))}<span class="src">${esc(SOURCES[c.source] || c.source)}</span>${alert ? '<span class="src">alerts</span>' : ''}</div>
-        <div class="sub">${esc([b.kind === 'org' ? c.teamName : c.org, `${c.threads} thread${c.threads === 1 ? '' : 's'}`, c.latest && `last ${ago(c.latest)}`].filter(Boolean).join(', '))}</div>
+        <div class="nm">${esc(title)}${inApp ? '' : `<span class="src">${esc(SOURCES[c.source] || c.source)}</span>`}${alert ? '<span class="src">alerts</span>' : ''}</div>
+        <div class="sub">${esc(sub.filter(Boolean).join(', '))}</div>
         ${by ? `<div class="sub by">${by}</div>` : ''}
         ${tracesSelect(c)}
       </div>
@@ -876,15 +958,17 @@ function renderAgents(note) {
       <button class="switch" role="switch" aria-checked="${a.enabled}" aria-label="Thread agent in ${esc(channelName(c))}" title="${esc(why)}"
         data-channel="${esc(c.channelId)}"${c.may ? '' : ' disabled'}></button>
     </div>`;
-  }).join('');
+  });
   $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="heading">Thread agents in ${esc(whose)}</span></div>
     <div class="note${note ? ` ${note.kind}` : state.configured ? '' : ' warn'}" id="note">${note ? esc(note.text)
   : state.configured ? explain : 'Agents are not configured in this deployment.'}</div>
+    ${state.channelsWarning ? `<div class="note warn">${esc(state.channelsWarning)}</div>` : ''}
     <div class="channels">${list ? tracesRow() + teamDefaultRow() + (rows || '<div class="empty">No channels yet.</div>') : '<div class="empty">Could not list the channels.</div>'}</div>`;
   for (const el of $('editor').querySelectorAll('[data-channel]')) {
     el.onclick = () => switchAgent(state.channels.find((c) => c.channelId === el.dataset.channel), el);
   }
   if ($('teamDefault')) $('teamDefault').onclick = () => switchTeamDefault($('teamDefault'));
+  for (const el of $('editor').querySelectorAll('[data-appfold]')) el.onclick = () => foldApp(el);
   bindTraces();
   // Opened from a thread's agent in the inbox: its channel, marked for a moment.
   const focus = state.focusChannel && $('editor').querySelector(`[data-row="${CSS.escape(state.focusChannel)}"]`);
@@ -1098,9 +1182,11 @@ function channelSwitches({
   const key = `${kind}:${id}`;
   const q = (state.perFilter[key] || '').trim().toLowerCase();
   const label = (c) => `${channelName(c)}${b.kind === 'org' ? `, ${c.teamName}` : ''}`;
+  const find = (c) => [label(c), c.app && c.name, c.app].filter(Boolean).join(' ').toLowerCase();
   const plain = (c) => channelName(c).replace(/^#/, '');
+  // A portal app's organizations together, after the other channels.
   const sorted = [...list].sort((x, y) => Number(Boolean(switches[y.channelId])) - Number(Boolean(switches[x.channelId]))
-    || plain(x).localeCompare(plain(y)));
+    || (x.app || '').localeCompare(y.app || '') || plain(x).localeCompare(plain(y)));
   const teamState = team ? (team.enabled ? 'on' : 'off') : null;
   const rows = sorted.map((c) => {
     const ok = works(c);
@@ -1109,20 +1195,21 @@ function channelSwitches({
     const where = SOURCES[c.source] || c.source;
     const na = unworkable || `not on ${where}`;
     const tip = ok ? switchedBy(sw) : na;
-    const hidden = q && !label(c).toLowerCase().includes(q);
-    return `<div class="row2" data-find="${esc(label(c).toLowerCase())}"${hidden ? ' hidden' : ''}><span title="${esc(tip)}">${esc(label(c))}${ok ? '' : ` <i class="na">${esc(na)}</i>`}</span>
+    const hidden = q && !find(c).includes(q);
+    const via = c.app ? `<span class="via" title="Portal app">${esc(c.app)}</span>` : '';
+    return `<div class="row2" data-find="${esc(find(c))}"${hidden ? ' hidden' : ''}><span title="${esc(tip)}">${esc(label(c))}${ok ? '' : ` <i class="na">${esc(na)}</i>`}</span>${via}
       <select data-${kind}="${esc(id)}" data-channel="${esc(c.channelId)}" aria-label="${esc(title)} in ${esc(channelName(c))}"${c.may && ok && may ? '' : ' disabled'}>
         <option value=""${value === '' ? ' selected' : ''}>${esc(follow)}${teamState ? ` (${teamState})` : ''}</option>
         <option value="on"${value === 'on' ? ' selected' : ''}>On</option>
         <option value="off"${value === 'off' ? ' selected' : ''}>Off</option>
       </select></div>`;
   }).join('');
-  const matches = sorted.filter((c) => !q || label(c).toLowerCase().includes(q)).length;
-  const find = list.length >= 6 ? `<label class="s2-search find"><input type="search" data-find-for="${esc(key)}" value="${esc(state.perFilter[key] || '')}"
+  const matches = sorted.filter((c) => !q || find(c).includes(q)).length;
+  const filter = list.length >= 6 ? `<label class="s2-search find"><input type="search" data-find-for="${esc(key)}" value="${esc(state.perFilter[key] || '')}"
     aria-label="Filter the channels of ${esc(title)}"></label>` : '';
   const none = `<div class="none"${matches ? ' hidden' : ''}>No channel matches.</div>`;
-  if (b.kind === 'org') return `<div class="per flat">${find}${rows}${none}</div>`;
-  return `<details class="per"${state.openPer.has(key) ? ' open' : ''} data-fold="${esc(key)}"><summary>${perSummary(switches)}</summary>${find}${rows}${none}</details>`;
+  if (b.kind === 'org') return `<div class="per flat">${filter}${rows}${none}</div>`;
+  return `<details class="per"${state.openPer.has(key) ? ' open' : ''} data-fold="${esc(key)}"><summary>${perSummary(switches)}</summary>${filter}${rows}${none}</details>`;
 }
 
 /** The per-channel switches of a tool; channels on a platform it does not work on are left off. */
@@ -1175,7 +1262,7 @@ const megabytes = (bytes) => `${Math.round(bytes / 1024 / 1024)} MB`;
 function shellBlock(t) {
   if (!t.image) return '';
   const b = base();
-  if (!t.images.length) return '<div class="shell"><div class="sub err">No images uploaded yet (npm run computer:images). Commands fail until one is.</div></div>';
+  if (!t.images.length) return '<div class="shell"><div class="sub err">No computer images yet. Commands fail until there is one.</div></div>';
   const now = t.images.find((i) => i.name === t.image.image);
   const options = t.images.map((i) => `<option value="${esc(i.name)}"${i === now ? ' selected' : ''}>${esc(i.title)}</option>`).join('');
   const gone = now ? '' : `<option value="" selected>${esc(t.image.image)} (not there)</option>`;
@@ -1225,6 +1312,9 @@ function secretForm(s) {
     <span class="hint">${s.id ? 'Leave empty to keep the current value. ' : ''}Stored encrypted and never shown again, not even to agents.</span>
     <label for="sHosts">Sent only to</label><input id="sHosts" class="mono" value="${esc((s.hosts || []).join(', '))}" required>
     <span class="hint">HTTPS hosts, separated by commas. *.example.com matches every subdomain.</span>
+    <label for="sAccount" data-nr hidden>Account ID</label>
+    <input id="sAccount" class="mono short" inputmode="numeric" aria-describedby="sAccountHint" value="${esc(s.newRelicAccountId || '')}" data-nr hidden disabled>
+    <span id="sAccountHint" class="hint" data-nr hidden>Optional and visible to agents. Pins newrelic-ro to this account. Enter the key without an account prefix.</span>
     <label for="sDesc">Description</label><input id="sDesc" value="${esc(s.description || '')}">
     <span class="hint">Shown to the agents, such as "The ticket API, as a bearer token".</span>
     <span class="apply"><button class="primary">${s.id ? 'Save' : 'Add'}</button><button type="button" id="sCancel">Cancel</button></span>
@@ -1237,7 +1327,7 @@ function secretsBlock(t) {
   const list = t.secrets || [];
   const whose = b.kind === 'team' ? `${b.name}'s agents` : `the agents of ${b.name}'s threads`;
   const rows = list.map((s) => `<div class="srow"><span class="what" title="${esc(s.updatedBy ? `Changed by ${s.updatedBy}, ${ago(s.updatedAt)}` : '')}"><b class="mono">$${esc(s.name)}</b>
-      to ${esc(s.hosts.join(', '))}${s.description ? `: ${esc(s.description)}` : ''}</span>
+      to ${esc(s.hosts.join(', '))}${s.newRelicAccountId ? ` (account ${esc(s.newRelicAccountId)})` : ''}${s.description ? `: ${esc(s.description)}` : ''}</span>
     ${mayEdit() ? `<span class="acts"><button type="button" data-sedit="${s.id}">Edit</button><button type="button" class="danger" data-sdel="${s.id}">Delete</button></span>` : ''}</div>`).join('');
   const editing = state.secretEditing === 'new' ? {} : list.find((s) => s.id === state.secretEditing);
   let form = '';
@@ -1270,6 +1360,19 @@ function bindSecrets(computer, stale) {
     };
   }
   if (!$('secretForm')) return;
+  const account = $('sAccount');
+  const showAccount = () => {
+    const visible = $('sName').value.trim() === 'NEW_RELIC_API_KEY';
+    for (const el of $('secretForm').querySelectorAll('[data-nr]')) el.hidden = !visible;
+    account.disabled = !visible;
+  };
+  $('sName').oninput = showAccount;
+  showAccount();
+  account.oninput = () => {
+    const id = account.value.trim();
+    const invalid = id && (!/^[1-9]\d{0,9}$/.test(id) || Number(id) > 2147483647);
+    account.setCustomValidity(invalid ? 'Enter an account ID from 1 to 2147483647.' : '');
+  };
   $('sCancel').onclick = () => { state.secretEditing = null; renderMcp(); };
   $('secretForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -1279,6 +1382,7 @@ function bindSecrets(computer, stale) {
       ...(id ? { id } : { repo }),
       name: $('sName').value.trim(),
       hosts: $('sHosts').value.trim(),
+      ...(account.disabled ? {} : { newRelicAccountId: account.value.trim() || null }),
       description: $('sDesc').value.trim(),
       ...(value ? { value } : {}),
     };
@@ -1302,8 +1406,13 @@ const TOOL_CONFIRM = {
     off: (where) => `Agents of ${where} stop changing extraction rules. The rules they saved stay.`,
   },
   computer: {
-    on: (where) => `Agents of ${where} have a bash shell with a working directory of their own per thread (Cloudflare Computer), and curl, which reaches the internet without a filter.`,
+    on: (where) => `Agents of ${where} have a bash shell with a working directory of their own per thread, and curl, which reaches the internet without a filter.`,
     off: (where) => `Agents of ${where} lose their shell. The files they made stay in their threads.`,
+  },
+  local_browser: {
+    on: (where) => `Agents in ${where} can request a session when Computer is on with the Browser + SLICC CLI image.`
+      + ' This does not grant access. The person connecting approves the sites, permissions and duration in their terminal.',
+    off: (where) => `Agents in ${where} stop asking to use a staff member’s browser.`,
   },
   org_threads: {
     on: (where) => `Agents of ${where} can list and read the other channels of their thread's customer, on every platform, never another customer's, and what they read can reach their drafts, notes, the customer's knowledge base and their posts.`,
@@ -1322,16 +1431,17 @@ const TOOL_CONFIRM = {
     off: (where) => `Agents of ${where} stop searching the web.`,
   },
   resolve: {
-    on: (where) => `Agents of ${where} can mark their threads resolved in the inbox, as a ✅ on the first message counts, without anything posted in the channel. A customer's next message opens a thread again, and so does the ✅ button.`,
+    on: (where) => `Agents of ${where} can mark their threads resolved in the inbox, as a ✅ on the first message counts, without anything posted in the channel. A customer's next message opens a thread again, and so does the Resolve button.`,
     off: (where) => `Agents of ${where} stop resolving threads. Threads they resolved stay resolved until a customer writes again.`,
   },
   label: {
     on: (where) => `Agents of ${where} can correct the kind, urgency and next actor of their threads.`,
     off: (where) => `Agents of ${where} stop labeling threads. Labels they set stay.`,
   },
-  ask_bots: {
-    on: (where) => `Agents of ${where} can ask the Slack bots of Adobe's that the admin team said they may message, as the opspile app, in those bots' channels, where Adobe people read along. They are told to put in only what a question needs, never secrets.`,
-    off: (where) => `Agents of ${where} stop asking bots. Their conversations stay in Slack.`,
+  hunches: {
+    on: (where) => `Agents in ${where} can read their threads’ hunches and check alerts and status feeds for their team and customer.`
+      + ' From a hub thread they can send findings to agents in related threads.',
+    off: (where) => `Agents in ${where} stop checking hunches and signals and sending findings to related threads.`,
   },
 };
 
@@ -1358,8 +1468,8 @@ function bindTools() {
       const t = find(el.dataset.tteam);
       const on = !(t.team && t.team.enabled);
       const yes = await ask(
-        on ? `Turn on ${t.title} for ${b.name}?` : `Turn off ${t.title} for ${b.name}?`,
-        `${TOOL_CONFIRM[t.tool][on ? 'on' : 'off'](`every channel of ${b.name}`)} Channels switched on their own keep their switch.`,
+        `Turn ${on ? 'on' : 'off'} “${t.title}” for ${b.name}?`,
+        `${TOOL_CONFIRM[t.tool][on ? 'on' : 'off'](`every channel of ${b.name}`)} Channels with their own setting keep it.`,
         on ? 'Turn on' : 'Turn off',
       );
       if (!yes) return;
@@ -1377,7 +1487,8 @@ function bindTools() {
       const t = find(el.dataset.tch);
       const c = state.channels.find((x) => x.channelId === el.dataset.channel);
       const enabled = el.value === '' ? null : el.value === 'on';
-      if (enabled && !(await ask(`Turn on ${t.title} in ${channelName(c)}?`, TOOL_CONFIRM[t.tool].on(channelName(c)), 'Turn on'))) {
+      const where = channelName(c);
+      if (enabled && !(await ask(`Turn on “${t.title}” in ${where}?`, TOOL_CONFIRM[t.tool].on(where), 'Turn on'))) {
         el.value = switchValue(t.channels[c.channelId]);
         return;
       }
@@ -1392,7 +1503,10 @@ function bindTools() {
       else delete t.channels[c.channelId];
       counted();
       refreshBases();
-      channelSwitched(el, t.channels, { kind: 'ok', text: enabled === null ? `${t.title} in ${channelName(c)} uses the team default.` : `${t.title} is ${enabled ? 'on' : 'off'} in ${channelName(c)}.` });
+      channelSwitched(el, t.channels, {
+        kind: 'ok',
+        text: enabled === null ? `${t.title} in ${where} uses the team default.` : `${t.title} is ${enabled ? 'on' : 'off'} in ${where}.`,
+      });
     };
   }
 }
@@ -1717,7 +1831,7 @@ function githubSetup(g) {
       <span class="what">Create a read-only GitHub App. Without an organization, the app belongs to your account. The name must be unique on GitHub.</span>
       <label class="fld"><span>Organization (optional)</span><input id="ghOrg" class="mono"></label>
       <label class="fld"><span>App name</span><input id="ghName"></label>
-      <button class="primary"${gh.configured ? '' : ' disabled title="TOKEN_KEY and PUBLIC_ORIGIN must be set"'}>Create on GitHub</button>
+      <button class="primary"${gh.configured ? '' : ' disabled title="Not set up for this inbox"'}>Create on GitHub</button>
     </form>`;
   }
   const rows = gh.installations.map((i) => `<div class="row2"><span title="${esc(i.approved ? `Allowed by ${i.approvedBy}, ${ago(i.approvedAt)}` : 'Agents cannot read this installation until it is allowed')}">${esc(i.account)}
@@ -2287,16 +2401,22 @@ async function newFile() {
 const PATH = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*\.(md|dot)$/;
 const AUTOSAVE_MS = 1200;
 
-/** The customer's icon, open: the picture, what it is, and Delete for who may write it. */
+/** An icon, open (the customer's or a product's): the picture, what it is, and Delete for who may write it. */
 function renderPicture(f) {
   const b = base();
   state.editor = null;
+  const product = isProductIcon(f.path);
   const what = f.readonly ? `Read-only. Only ${esc(whoWrites(f.path))} can change it.`
-    : 'Delete it, and the inbox shows the favicon of the customer\'s usual mail domain again.';
+    : (product ? 'Delete it, and the inbox shows its product\'s or its vendor\'s icon again, or its initial.'
+      : 'Delete it, and the inbox shows the favicon of the customer\'s usual mail domain again.');
+  const about = product
+    ? `The icon of ${esc(f.path.replace(/\.[a-z]+$/, '.md'))}, which the inbox shows beside the product's name, and beside its features' that have none. The team's agent sets it: ask it in its sidebar.`
+    : 'The customer\'s icon, which the inbox shows beside its name. Its knowledge base\'s agent sets it: ask it in its sidebar.';
+  const src = `/api/${product ? 'tech-icon' : 'org-icon'}/${encodeURIComponent(b?.slug || '')}/${esc(f.hash)}`;
   $('editor').innerHTML = `
     <div class="bar">${up('files', 'Files')}<span class="path">${esc(f.path)}</span><span class="hash" id="hash"></span></div>
-    <div class="note" id="note">The customer's icon, which the inbox shows beside its name. Its knowledge base's agent sets it: ask it in its sidebar. ${what}</div>
-    <div class="picture"><img class="kbicon" src="/api/org-icon/${encodeURIComponent(b?.slug || '')}/${esc(f.hash)}" alt="${esc(`The customer's icon, ${f.path}`)}"></div>
+    <div class="note" id="note">${about} ${what}</div>
+    <div class="picture"><img class="kbicon" src="${src}" alt="${esc(`${product ? 'The product\'s' : 'The customer\'s'} icon, ${f.path}`)}"></div>
     ${f.readonly ? '' : '<div class="foot"><span class="fill"></span><button id="delete" class="danger">Delete</button></div>'}`;
   showHash();
   if ($('delete')) $('delete').onclick = remove;
@@ -2624,6 +2744,9 @@ async function changed(repo) {
 async function showHistory({ force = false, nav = 'push' } = {}) {
   if (!force && state.file && !(await leave())) return false;
   if (!force) showPane('editor');
+  // A commit the address names (`#commit=<hash>`, as the Topics page links an agent's review),
+  // read before the address is written again: marked, and scrolled to.
+  const wanted = new URLSearchParams(location.hash.replace(/^#/, '')).get('commit');
   state.view = 'history';
   state.file = null;
   renderFiles();
@@ -2631,9 +2754,10 @@ async function showHistory({ force = false, nav = 'push' } = {}) {
   $('editor').innerHTML = '<div class="empty">Loading…</div>';
   const { ok, body } = await call(`/api/kb/log?repo=${encodeURIComponent(state.repo)}`);
   if (!ok) { $('editor').innerHTML = `<div class="empty">${esc(body.error || 'Could not read the history.')}</div>`; return true; }
-  $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="path">History of ${esc(state.repo)}</span></div>
-    <div class="log">${body.commits.map((c) => `<div class="c"><div class="h">${esc(c.hash)}, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
+  $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="heading">History of ${esc(base()?.name || 'the knowledge base')}</span></div>
+    <div class="log">${body.commits.map((c) => `<div class="c${wanted && c.hash === wanted.slice(0, c.hash.length) ? ' here' : ''}"><div class="h"><span class="mono">${esc(c.hash)}</span>, ${esc(new Date(c.at).toLocaleString())}, ${esc(c.author)}</div>
       <div class="m">${esc(c.message)}</div></div>`).join('') || '<div class="empty">No commits yet.</div>'}</div>`;
+  $('editor').querySelector('.log .c.here')?.scrollIntoView({ block: 'center' });
   return true;
 }
 

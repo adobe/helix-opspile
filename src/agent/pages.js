@@ -11,7 +11,12 @@
  */
 
 import { Type } from 'typebox';
+import {
+  bytesOf, kb, linesOf, MODEL_TEXT, SCRIPT_TEXT,
+} from './fit.js';
 import { readText } from './repos.js';
+
+export { linesOf };
 
 /*
  * git_read in pages (src/agent/tools.js). pi bounds what a tool gives the model, and what a
@@ -30,12 +35,11 @@ import { readText } from './repos.js';
  */
 
 const enc = new TextEncoder();
-const bytesOf = (s) => enc.encode(s).length;
 
 /** What a page for the model holds at most: below pi's 50 KB and 2000 lines, with its notes. */
-export const MODEL_PAGE = { maxBytes: 44 * 1024, maxLines: 1000 };
+export const MODEL_PAGE = MODEL_TEXT;
 /** What a page for a script holds at most: a whole concept, and small enough to journal. */
-export const SCRIPT_PAGE = { maxBytes: 512 * 1024, maxLines: Infinity };
+export const SCRIPT_PAGE = SCRIPT_TEXT;
 
 /** What a codemode script gets of git_read. */
 export const READ_RESULT = Type.Object({
@@ -48,13 +52,6 @@ export const READ_RESULT = Type.Object({
   whole: Type.Boolean({ description: 'Whether `text` is the whole file; when not, read on from `next` with the same `hash`' }),
   next: Type.Union([Type.Integer(), Type.Null()], { description: 'The `offset` of the rest, or null at the end of the file' }),
 });
-
-/** The lines of `text`, each with its newline; joined, they are `text`. */
-export function linesOf(text) {
-  return String(text).match(/[^\n]*\n|[^\n]+$/g) || [];
-}
-
-const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
 
 /**
  * The page of `text` that starts at line `offset` (1 is the first): whole lines, at most

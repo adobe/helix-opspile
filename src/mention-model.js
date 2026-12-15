@@ -168,7 +168,7 @@ function linear(part, features, m) {
 }
 
 /** Logistic regression with a ridge, by Newton's method: the weights of `[1, ...z]`. */
-function logistic(z, y) {
+export function logistic(z, y) {
   const k = z[0].length;
   let w = Array(k).fill(0);
   for (let step = 0; step < 30; step += 1) {

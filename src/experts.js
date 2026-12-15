@@ -387,6 +387,12 @@ async function inEntry(env, threads) {
 export const IN_HAND = 3;
 
 /**
+ * SQL: the messages `inHand` counts, those of Adobe's people that count (not a system notice,
+ * not a deleted one). Over `messages` rows (no alias).
+ */
+export const STAFF_COUNTED = 'staff = 1 AND counted = 1 AND deleted = 0';
+
+/**
  * Whether Adobe has the entry in hand: staff wrote IN_HAND messages in it (a first answer
  * may only say who will look). Then its own people are the ones to ask, and the finder only
  * says more when `me` was mentioned and has not posted since (they may be looking for whom to
@@ -399,7 +405,7 @@ async function inHand(env, threads, me) {
   // the thread to me.
   const asked = `SELECT MAX(at) FROM mentions WHERE ${of} AND person = ?`;
   const row = await env.DB.prepare(`SELECT
-      (SELECT COUNT(*) FROM messages WHERE ${of} AND staff = 1 AND counted = 1 AND deleted = 0)
+      (SELECT COUNT(*) FROM messages WHERE ${of} AND ${STAFF_COUNTED})
         AS staff,
       (${asked}) AS askedMe,
       EXISTS (SELECT 1 FROM messages WHERE ${of} AND person = ? AND deleted = 0

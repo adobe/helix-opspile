@@ -288,18 +288,21 @@ const names = () => {
 /**
  * GET /api/topics/trends: every thread the page counts, with the newest topic map's topic, made
  * small: a thread is `[id, week, channel, org, team, source, kind, topic, areas, tech, weeks,
- * facts]`, the names as indexes into the lists beside them, `week` the week it started, `weeks`
- * its messages as `[week, count, …]` (both as indexes into `weeks`), and `facts` its docs, links
- * and other facts (`facts`: `{ key, field, label, href, weight, threads, orgs }`, those of two
- * customers or more weighing MIN_WEIGHT or more). `id` is the thread's rowid, as the
- * matches and GET /api/topics/trends/threads name it.
+ * facts, paths]`, the names as indexes into the lists beside them, `week` the week it
+ * started, `weeks` its messages as `[week, count, …]` (both as indexes into `weeks`), and
+ * `facts` its docs, links and other facts (`facts`: `{ key, field, label, href, weight, threads,
+ * orgs }`, those of two customers or more weighing MIN_WEIGHT or more), `paths` the topics and
+ * parts below the areas Clef put it in (`thread_areas`, by path: `paths`). `id` is the thread's
+ * rowid, as the matches and GET /api/topics/trends/threads name it.
  */
 export async function trendsData(env, { now = new Date() } = {}) {
   const weeks = weeksTo(now);
   const from = since(now);
   const map = await env.DB.prepare(`SELECT id, built_at FROM topic_maps
     ORDER BY built_at DESC, id DESC LIMIT 1`).first();
-  const [threads, msgs, orgRows, tech, areaRows, assigned, factRows, labels] = await Promise.all([
+  const [
+    threads, msgs, orgRows, tech, areaRows, assigned, factRows, labels, pathRows,
+  ] = await Promise.all([
     env.DB.prepare(`SELECT t.rowid AS id, t.thread, t.source, t.team, t.org, t.root_at, l.kind,
         l.topics, l.about, g.topic
       FROM threads t JOIN labels l ON l.thread = t.thread LEFT JOIN orgs o ON o.slug = t.org
@@ -322,6 +325,12 @@ export async function trendsData(env, { now = new Date() } = {}) {
       WHERE t.kind = 'channel' AND t.root_at >= ? AND f.field NOT IN (SELECT value FROM json_each(?))`)
       .bind(from, JSON.stringify([...SKIP_FIELDS])).all(),
     factLabels(env),
+    // Clef's answers below the areas, by path (`thread_areas`): the topics and their parts, which
+    // the page counts as it counts the areas (src/topicsapi.js names them and says which count).
+    env.DB.prepare(`SELECT t.rowid AS id, a.area AS path FROM thread_areas a
+        JOIN threads t ON t.thread = a.thread JOIN labels l ON l.thread = t.thread
+        LEFT JOIN orgs o ON o.slug = t.org
+      WHERE ${COUNTED} AND instr(a.area, '/') > 0`).bind(from).all().catch(() => ({ results: [] })),
   ]);
   const W = new Map(weeks.map((w, i) => [w, i]));
   const byThread = new Map();
@@ -340,7 +349,12 @@ export async function trendsData(env, { now = new Date() } = {}) {
     area: names(),
     tech: names(),
     fact: names(),
+    path: names(),
   };
+  const pathsOf = new Map();
+  for (const r of pathRows.results || []) {
+    pathsOf.set(r.id, [...(pathsOf.get(r.id) || []), r.path]);
+  }
   // The facts' weights over the threads counted; of the others' facts, none.
   const counted = new Map((threads.results || []).map((t) => [t.thread, t]));
   const { of: factsOf, weights } = factWeights((factRows.results || [])
@@ -362,6 +376,7 @@ export async function trendsData(env, { now = new Date() } = {}) {
         keysOf(t.about).map((a) => lists.tech.of(a)),
         counts,
         [...(factsOf.get(t.thread) || [])].filter(trendFact).sort().map((k) => lists.fact.of(k)),
+        (pathsOf.get(t.id) || []).sort().map((p) => lists.path.of(p)),
       ]);
     }
   }
@@ -411,6 +426,9 @@ export async function trendsData(env, { now = new Date() } = {}) {
         orgs: w.orgs,
       };
     }),
+    // The paths below the areas the threads are in (Clef's answers), as the twelfth element
+    // of a thread indexes them.
+    paths: lists.path.list(),
     threads: rows,
   };
 }

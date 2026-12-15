@@ -16,15 +16,18 @@ import { memfs } from './memfs.js';
 import { checkDiagrams } from '../diagrams.js';
 import {
   addLogEntry, asSystemPrompt, checkConcept, checkLayout, dotInfo, ICON_FILES, isDiagram, isEntry,
-  isIcon, renderIndex, RESERVED, splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
+  isIcon, isProductIcon, renderIndex, RESERVED, splitFrontmatter, stampGenerated, SYSTEM_PROMPT,
 } from './okf.js';
 import { checkIcon, orgIconBefore, syncOrgIcon } from '../orgicon.js';
 import { checkStackTech } from '../stacktech.js';
 import {
-  AREAS, checkArea, compileAreas, isArea,
+  AREAS, areaId, areaMovesOf, checkArea, compileAreas, isArea, parseArea,
 } from '../areas.js';
 import { storeOrgStack } from '../orgstacks.js';
 import { indexWrite, isConcept } from '../kbindex.js';
+import {
+  conceptSignals, monitorProblem, signalPath, signalWrite,
+} from '../signalrefs.js';
 import { shrinkProblem } from './shrink.js';
 import { STACK_PATH } from '../stack.js';
 import {
@@ -73,19 +76,51 @@ export const pathOwner = (path) => (path === SYSTEM_PROMPT || String(path).start
   ? 'manager' : 'member');
 
 /**
+ * A topic review's write, as it is (src/topicreviews.js; docs/STATE-MACHINES.md, "Topic review"):
+ * the knowledge-base agent's session that reviews a draft the cron wrote may write draft topics
+ * under `areas/` of a team's knowledge base and nothing else. Every file a topic's (an area's is
+ * people's), and every file it writes a draft (`status: draft`) with no `confirmed`. That each
+ * file is a draft of the inbox's still is checked in the clone (`reviewProblem`), at every
+ * attempt. An error message, or null.
+ */
+export function checkReview(changes, kind) {
+  if (kind !== 'team') {
+    return 'a topic review writes the draft topics of a team\'s knowledge base only';
+  }
+  for (const c of changes) {
+    const id = areaId(c.path);
+    if (!id || !id.includes('/')) {
+      return `${c.path}: a topic review writes draft topics under ${AREAS}/<area>/ only, never an area or anything else. Nothing was written.`;
+    }
+    if (!c.delete) {
+      const now = parseArea(c.path, String(c.content ?? ''));
+      if (now && (now.status !== 'draft' || now.confirmed)) {
+        return `${c.path}: a topic review leaves a draft a draft: keep \`status: draft\`, and no \`confirmed\`. A person confirms it, by following it. Nothing was written.`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Checks a change set before anything is cloned; returns an error message or null. Only
  * `staff` writes (the admin team, in the knowledge-base editor) may touch `systemprompt.md`.
  * The agents' concepts (not `staff`) of a knowledge base of `kind` go where their type goes
- * (`checkLayout`); people file as they like. The one picture is a customer's icon (`ICON_FILES`,
- * kb-org only), its `bytes` the picture its name says (src/orgicon.js `checkIcon`); it is deleted
- * as any file.
+ * (`checkLayout`); people file as they like. The pictures are a customer's icon (`ICON_FILES`,
+ * kb-org only) and the products' icons beside the catalog (`PRODUCT_ICON`, kb-team only), their
+ * `bytes` the picture their names say (src/orgicon.js `checkIcon`); they are deleted as any file.
+ * `review`: a topic review's write (`checkReview`), the one agent write under `areas/`.
  */
-export function checkChanges(changes, { staff = false, kind = null } = {}) {
+export function checkChanges(changes, { staff = false, kind = null, review = null } = {}) {
   if (!Array.isArray(changes) || !changes.length) {
     return 'give at least one change';
   }
   if (changes.length > MAX_CHANGES) {
     return `at most ${MAX_CHANGES} files per write`;
+  }
+  const reviewed = review ? checkReview(changes, kind) : null;
+  if (reviewed) {
+    return reviewed;
   }
   const seen = new Set();
   for (const c of changes) {
@@ -96,8 +131,11 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
       return `${c.path} appears twice`;
     }
     seen.add(c.path);
-    if (isIcon(c.path)) {
-      const why = kind === 'org' || c.delete ? null : 'only a customer\'s knowledge base has an icon';
+    if (isIcon(c.path) || isProductIcon(c.path)) {
+      const own = isIcon(c.path) ? kind === 'org' : kind === 'team';
+      const whose = isIcon(c.path) ? 'only a customer\'s knowledge base has an icon'
+        : 'only a team\'s knowledge base has a catalog, and its products\' icons';
+      const why = own || c.delete ? null : whose;
       if (why || (!c.delete && checkIcon(c.path, c.bytes))) {
         return `${c.path}: ${why || checkIcon(c.path, c.bytes)}`;
       }
@@ -105,7 +143,7 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
       continue;
     }
     if (c.bytes !== undefined) {
-      return `${c.path}: a knowledge base's files are text; its one picture is the customer's icon (${Object.values(ICON_FILES).join(', ')})`;
+      return `${c.path}: a knowledge base's files are text; its pictures are the customer's icon (${Object.values(ICON_FILES).join(', ')}) and a team's products' icons (products/<id>.png beside products/<id>.md)`;
     }
     if (c.path === SYSTEM_PROMPT) {
       if (!staff) {
@@ -117,8 +155,9 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
       // eslint-disable-next-line no-continue
       continue;
     }
-    // An area is a Clef question in every label: people author them (src/areas.js), not agents.
-    if (!staff && String(c.path).startsWith(`${AREAS}/`)) {
+    // An area is a Clef question in every label: people author them (src/areas.js), not agents;
+    // a topic review writes the inbox's drafts (checkReview).
+    if (!staff && !review && String(c.path).startsWith(`${AREAS}/`)) {
       return `${c.path}: areas are kept by the admin team and team managers, on the Topics page`;
     }
     if (c.delete) {
@@ -130,6 +169,7 @@ export function checkChanges(changes, { staff = false, kind = null } = {}) {
         // What is under products/ of a team's is what Clef asks: people are held to it too.
         || (kind === 'team' ? checkCatalog(c.path, String(c.content ?? '')) : null)
         || (kind === 'team' ? checkArea(c.path, String(c.content ?? '')) : null)
+        || conceptSignals(kind, c.path, String(c.content ?? '')).error
         || (!staff && kind ? checkLayout(c.path, String(c.content ?? ''), kind) : null);
       if (why) {
         return `${c.path}: ${why}`;
@@ -146,6 +186,43 @@ async function exists(fs, path) {
   } catch {
     return false;
   }
+}
+
+/**
+ * What a topic review's write (`changes`, with their moves kept) may do in the clone in `fs`, and
+ * what it does: each file it changes or deletes is there, read (`base`), and a draft whose
+ * `generated.by` is `stamp` (the inbox's: a confirmed, dismissed or retired topic, or a person's
+ * draft, is refused), and it creates a file only in a move or a merge, as many as it deletes.
+ * `{ problem }`, or `{ files: [{ path, was, now }] }`, each `was` and `now` `{ name, what, moved }`
+ * or null (none, deleted). Run in the clone each attempt, after a rejected push too, so that a
+ * confirmation that landed after the agent read the file is refused.
+ */
+async function reviewProblem(fs, changes, { stamp }) {
+  const files = [];
+  let created = 0;
+  let deleted = 0;
+  for (const c of changes) {
+    const abs = `${DIR}/${c.path}`;
+    // eslint-disable-next-line no-await-in-loop
+    const text = await exists(fs, abs) ? await fs.promises.readFile(abs, 'utf8') : null;
+    const was = text === null ? null : parseArea(c.path, text);
+    if (text === null) {
+      created += c.delete ? 0 : 1;
+    } else if (c.base === undefined || c.base === null) {
+      return { problem: `${c.path}: give \`base\`, the hash you read it at: a review changes the draft it read, or nothing. Nothing was written.` };
+    } else if (!was || was.status !== 'draft' || was.by !== stamp) {
+      const what = was && was.status !== 'draft' ? `${was.status} now` : 'no draft of the inbox\'s';
+      return { problem: `${c.path} is ${what}: a review changes the inbox's drafts only. Nothing was written.` };
+    }
+    deleted += c.delete && text !== null ? 1 : 0;
+    const now = c.delete ? null : parseArea(c.path, String(c.content ?? ''));
+    const fields = (x) => (x ? { name: x.name, what: x.what, moved: x.moved } : null);
+    files.push({ path: areaId(c.path), was: fields(was), now: fields(now) });
+  }
+  if (created > deleted) {
+    return { problem: 'a review creates a draft only where it moves one, or merges two: delete the draft it replaces in the same write. Nothing was written.' };
+  }
+  return { files };
 }
 
 const dirOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
@@ -240,7 +317,7 @@ async function apply(fs, changes, { by, at, guard = false }) {
       // eslint-disable-next-line no-await-in-loop
       await fs.mkdirp(dirOf(abs));
       if (c.bytes instanceof Uint8Array) {
-        // The customer's icon (checkChanges): its bytes as they are, with nothing to stamp.
+        // An icon (checkChanges): its bytes as they are, with nothing to stamp.
         // eslint-disable-next-line no-await-in-loop
         await fs.promises.writeFile(abs, c.bytes);
         // eslint-disable-next-line no-continue
@@ -282,14 +359,16 @@ async function stageAll(fs) {
 }
 
 /**
- * `changes` with what a move of a catalog file keeps (src/catalog.js): a file the write deletes
- * and one it creates in its place, the new one listing the old one's ids in `moved_from`.
+ * `changes` with what a move of a catalog file (src/catalog.js) or of an area or a topic
+ * (src/areas.js) keeps: a file the write deletes and one it creates in its place, the new one
+ * listing the old one's ids in `moved_from`.
  */
 async function keepMoves(fs, changes) {
-  const pairs = await movesOf(changes, {
+  const read = {
     old: (path) => fs.promises.readFile(`${DIR}/${path}`, 'utf8').catch(() => ''),
     present: (path) => exists(fs, `${DIR}/${path}`),
-  });
+  };
+  const pairs = [...await movesOf(changes, read), ...await areaMovesOf(changes, read)];
   if (!pairs.length) {
     return changes;
   }
@@ -303,12 +382,19 @@ async function keepMoves(fs, changes) {
  * Commits `changes` to the clone in `fs` (already cloned or initialised at `DIR`). Exported
  * for tests, which run it without a remote. `catalog`: a team's knowledge base, whose moved
  * catalog files keep their ids. `guard`: refuse a change that drops much of its file unsaid.
+ * `review`: a topic review's write (`{ stamp }`, reviewProblem), its files stamped `stamp` as
+ * they were, whose `review` (`files`) it answers with.
  */
 export async function commitChanges(fs, changes, {
-  message, by, at, logEntry, author = AGENT_AUTHOR, catalog = false, guard = false,
+  message, by, at, logEntry, author = AGENT_AUTHOR, catalog = false, guard = false, review = null,
 }) {
-  const conflict = await apply(fs, catalog ? await keepMoves(fs, changes) : changes, {
-    by, at, guard,
+  const kept = catalog ? await keepMoves(fs, changes) : changes;
+  const checked = review ? await reviewProblem(fs, kept, review) : null;
+  if (checked && checked.problem) {
+    return { conflict: checked.problem };
+  }
+  const conflict = await apply(fs, kept, {
+    by: review ? review.stamp : by, at, guard,
   });
   if (conflict) {
     return { conflict };
@@ -328,7 +414,7 @@ export async function commitChanges(fs, changes, {
       name: author.name, email: author.email, timestamp: Math.floor(Date.parse(at) / 1000),
     },
   });
-  return { commit };
+  return checked ? { commit, review: checked.files } : { commit };
 }
 
 /** A fresh clone of the repo's main branch in memory, or an empty repo when it has none. */
@@ -365,21 +451,27 @@ async function countEntries(env, artifact, fs) {
 
 /**
  * Compiles the catalog of a team's knowledge base from the work tree that was pushed
- * (src/catalog.js): its products/ files into tech_stack. A failure leaves the rows as they were,
- * and the cron compiles it again (its commit is not recorded).
+ * (src/catalog.js): its products/ files into tech_stack, and their icons, and its areas/ tree
+ * (src/areas.js). A failure leaves the
+ * rows as they were, and the cron compiles it again (its commit is not recorded).
  */
 export async function compileTree(env, artifact, fs, commit) {
   if (!env.DB) {
     return null;
   }
   try {
-    const paths = fs.files(DIR).filter((f) => !f.startsWith('.git/') && (inCatalog(f) || isArea(f)));
+    const tracked = fs.files(DIR).filter((f) => !f.startsWith('.git/'));
+    const paths = tracked.filter((f) => inCatalog(f) || isArea(f));
     const files = await Promise.all(paths.map(async (path) => ({
       path, text: await fs.promises.readFile(`${DIR}/${path}`, 'utf8'),
     })));
+    // The products' icons (src/techicon.js), by their blob hashes.
+    const icons = await Promise.all(tracked.filter(isProductIcon).map(async (path) => ({
+      path, hash: (await git.hashBlob({ object: await fs.promises.readFile(`${DIR}/${path}`) })).oid,
+    })));
     const team = artifact.replace(/^kb-team-/, '');
     return await storeCatalog(env, { team, repo: artifact, commit }, {
-      ...compileCatalog(files.filter((f) => inCatalog(f.path))),
+      ...compileCatalog(files.filter((f) => inCatalog(f.path)), icons),
       areas: compileAreas(files.filter((f) => isArea(f.path))),
     });
   } catch (e) {
@@ -406,7 +498,12 @@ async function indexChanged(env, artifact, fs, changes) {
       text: await fs.promises.readFile(`${DIR}/${c.path}`, 'utf8'),
     };
   }));
-  await indexWrite(env, artifact, files);
+  await Promise.all([
+    indexWrite(env, artifact, files),
+    signalWrite(env, artifact, changes).catch((e) => console.error(JSON.stringify({
+      route: 'kb', action: 'signalRefs', artifact, error: e.message,
+    }))),
+  ]);
 }
 
 const rejected = (e) => /PushRejected|not a simple fast-forward|non-fast-forward|fetch first|failed to update ref/i
@@ -433,14 +530,17 @@ async function storeIcon(env, artifact, before, at) {
  * `generated`, `author` the commit author (default: the agent), and `staff` allows changes
  * to `systemprompt.md`. `guard` (an agent's kb_write) refuses a change that replaces a file
  * with much less of it, its end or half of it gone, unless the change says `shorten`: people in
- * the editor, and the code's own writes, write what they mean.
+ * the editor, and the code's own writes, write what they mean. `review` (`{ stamp }`): a topic
+ * review's write, of draft topics only (checkReview, reviewProblem), answered with what it
+ * changed (`review`).
  *
  * @returns {Promise<{ commit?: string, conflict?: string, unchanged?: boolean, files?: string[] }>}
  */
 export async function writeKnowledge(env, artifact, changes, {
   message, by, at = new Date().toISOString(), logEntry, author, staff = false, guard = false,
+  review = null, monitorActor = null,
 }) {
-  const invalid = checkChanges(changes, { staff, kind: kindOf(artifact) })
+  const invalid = checkChanges(changes, { staff, kind: kindOf(artifact), review })
     || await checkDiagrams(env, changes);
   if (invalid) {
     return { error: invalid };
@@ -469,12 +569,34 @@ export async function writeKnowledge(env, artifact, changes, {
       const empty = !(await repo.log({ limit: 1 })).length;
       // eslint-disable-next-line no-await-in-loop
       const fs = await cloneOrInit(remote, headers, empty);
+      const candidates = changes.filter((c) => signalPath(c.path));
+      // Compare actual bytes on both sides of the commit (including generated metadata and
+      // moves), before every push attempt. No caller-supplied before image or agent identity.
+      const read = async ({ path }) => {
+        try {
+          return await fs.promises.readFile(`${DIR}/${path}`, 'utf8');
+        } catch (e) {
+          if (e.code !== 'ENOENT') {
+            throw e;
+          }
+          return '';
+        }
+      };
+      // eslint-disable-next-line no-await-in-loop
+      const before = await Promise.all(candidates.map(read));
       // eslint-disable-next-line no-await-in-loop
       const result = await commitChanges(fs, changes, {
-        message, by, at, logEntry, author, catalog: kindOf(artifact) === 'team', guard,
+        message, by, at, logEntry, author, catalog: kindOf(artifact) === 'team', guard, review,
       });
       if (!result.commit) {
         return result;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const after = await Promise.all(candidates.map(read));
+      // eslint-disable-next-line no-await-in-loop
+      const denied = await monitorProblem(env, artifact, candidates, before, after, monitorActor);
+      if (denied) {
+        return { error: denied, status: 403 };
       }
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -508,7 +630,8 @@ export async function writeKnowledge(env, artifact, changes, {
               })));
           });
         }
-        if (kindOf(artifact) === 'team' && changes.some((c) => inCatalog(c.path) || isArea(c.path))) {
+        if (kindOf(artifact) === 'team'
+          && changes.some((c) => inCatalog(c.path) || isArea(c.path) || isProductIcon(c.path))) {
           // eslint-disable-next-line no-await-in-loop
           await compileTree(env, artifact, fs, result.commit);
         }
@@ -518,7 +641,12 @@ export async function writeKnowledge(env, artifact, changes, {
           await storeIcon(env, artifact, icon, at);
         }
         const files = changes.map((c) => c.path);
-        return { commit: result.commit, files, ...(filled.length ? { filled } : {}) };
+        return {
+          commit: result.commit,
+          files,
+          ...(filled.length ? { filled } : {}),
+          ...(result.review ? { review: result.review } : {}),
+        };
       } catch (e) {
         if (!rejected(e) || attempt >= ATTEMPTS) {
           throw e;

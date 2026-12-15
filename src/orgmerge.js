@@ -17,7 +17,7 @@ import { orgDomain } from './favicons.js';
 import { json } from './http.js';
 import { isolateCache } from './isolatecache.js';
 import { ensureKnowledgeBase, repoName } from './kb.js';
-import { CLEF } from './label.js';
+import { CLEF, CLEF_MODEL } from './label.js';
 import { domainList, loadRules } from './lookup.js';
 import { platformName } from './platforms.js';
 import {
@@ -90,22 +90,34 @@ async function rows(env, sql, ...args) {
 // ---- what is known of each org ---------------------------------------------------------------
 
 /**
- * The mail domains of the people outside Adobe who post in an org's threads (all orgs', or
- * `slug`'s), most people first: `Map<org, [domain]>`. Free mail and tenant domains are left
- * out; the first is the org's usual mail domain, whose favicon it has without an icon.
+ * The mail domains of the people outside Adobe who post in an org's threads (all orgs', `slug`'s,
+ * or those of a list of slugs), most people first: `Map<org, [domain]>`. Free mail and tenant
+ * domains are left out; the first is the org's usual mail domain, whose favicon it has without an
+ * icon.
  *
- * One org's from its threads (`threads_org`), not from every message: `?1 IS NULL OR t.org = ?1`
- * kept SQLite off the index, and an org's page (and each of its icon searches) read all the
- * messages there are, some 200,000 rows a time.
+ * One org's (or a list's) from its threads (`threads_org`), not from every message: `?1 IS NULL OR
+ * t.org = ?1` kept SQLite off the index, and an org's page (and each of its icon searches) read
+ * all the messages there are, some 200,000 rows a time.
  */
 export async function mailDomains(env, slug = null) {
+  const only = Array.isArray(slug) ? [...new Set(slug.filter(Boolean))] : null;
+  if (only && !only.length) {
+    return new Map();
+  }
+  const where = only ? 'AND t.org IN (SELECT value FROM json_each(?1))' : 'AND t.org = ?1';
+  let args = [];
+  if (only) {
+    args = [JSON.stringify(only)];
+  } else if (slug) {
+    args = [slug];
+  }
   const list = await rows(env, `SELECT t.org, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
       COUNT(DISTINCT m.thread || ' ' || m.author_key) AS n
     FROM ${slug ? 'threads t JOIN messages m ON m.thread = t.thread' : 'messages m JOIN threads t ON t.thread = m.thread'}
     JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
     WHERE m.staff = 0 AND m.deleted = 0 AND m.counted = 1 AND i.email LIKE '%_@_%'
-      ${slug ? 'AND t.org = ?1' : ''}
-    GROUP BY t.org, domain ORDER BY t.org, n DESC, domain`, ...(slug ? [slug] : []));
+      ${slug ? where : ''}
+    GROUP BY t.org, domain ORDER BY t.org, n DESC, domain`, ...args);
   const by = new Map();
   for (const r of list) {
     if (orgDomain(env, r.domain)) {
@@ -554,7 +566,7 @@ async function askPair(env, state) {
   });
   try {
     const res = await Promise.race([env.AI.run(CLEF, {
-      model: 'clef', state, questions: { one: { type: 'noul', instructions: QUESTION } },
+      model: CLEF_MODEL, state, questions: { one: { type: 'noul', instructions: QUESTION } },
     }), timeout]);
     // A timeout answers null, and Number(null) is 0: only a number Clef gave is a verdict.
     const p = res && res.answers && res.answers.one && res.answers.one.noul;

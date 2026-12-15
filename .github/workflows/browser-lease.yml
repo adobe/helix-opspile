@@ -7,6 +7,8 @@ on:
       - 'scripts/dev-computer/**'
       - 'src/agent/**'
       - 'src/leaseroute.js'
+      - 'src/browserrequests.js'
+      - 'migrations/**'
       - 'test/lease-workerd.test.js'
       - 'package*.json'
 permissions:
@@ -29,7 +31,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: ai-ecoverse/slicc-cli
-          ref: 845c9687ba6035b7241970fa0eef688c50f6b1ee
+          ref: de1a5447a5eae2572f6383cf75627738668cc537
           path: upstream
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -51,7 +53,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci && npm run build --silent
-      - name: Photograph the operator dialog (fake inbox, fresh runner profile)
+      - name: Photograph the browser request card (fake inbox, fresh runner profile)
         run: python3 scripts/lease-fixture/preview.py "$RUNNER_TEMP/browser-session.png"
       - uses: actions/upload-artifact@v4
         with:

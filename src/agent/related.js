@@ -18,6 +18,7 @@ import {
   entryLinks, linkedOrgs, RELATED_DAYS, similarIn,
 } from '../threadlinks.js';
 import { agentEnabled } from './enabled.js';
+import { hunchNote } from './hunch.js';
 import { modelProblem } from './model.js';
 import { awake } from '../quiet.js';
 import { readable } from './watches.js';
@@ -104,10 +105,15 @@ export async function relatedNote(env, t) {
       lines.push(`${not} more in channels you may not read: the team sees ${not === 1 ? 'it' : 'them'} in the inbox.`);
     }
   }
-  if (!lines.length) {
+  // The hunches it is in (src/agent/hunch.js): several customers' threads about one problem.
+  const hunch = await hunchNote(env, t).catch((e) => {
+    console.log(JSON.stringify({ route: 'agent', hunch: 'failed', error: e.message }));
     return '';
+  });
+  if (!lines.length) {
+    return hunch;
   }
-  return `${lines.join('\n')}\n${LINKED_GUIDE}`;
+  return `${lines.join('\n')}\n${LINKED_GUIDE}${hunch ? `\n\n${hunch}` : ''}`;
 }
 
 /**

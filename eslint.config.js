@@ -100,6 +100,8 @@ export default [
         // The Topics page's trends: their counting, ui/trends.js, and their chart, ui/trendview.js.
         Trends: 'readonly',
         TrendView: 'readonly',
+        // Its New and proposed, ui/topicnew.js.
+        TopicNew: 'readonly',
         // A team's or a customer's agent, ui/agent.js (in Teams and Customers, ui/admin.js).
         Agent: 'readonly',
         // What a team's and a customer's overviews are drawn with, ui/overview.js.

@@ -89,7 +89,7 @@ describe('the agent\'s labels', () => {
     assert.equal(resolution(facts.get(SLACK), null, 1).verdict, 'open');
   });
 
-  it('are taken back with the ✅ button, without an account on the platform', async () => {
+  it('are taken back with the Resolve button, without an account on the platform', async () => {
     const e = env();
     await setAgentLabels(e.DB, SLACK, [SLACK], { resolved: 'yes' }, 'done');
     const res = await quiet(() => resolve(e, ME, { thread: SLACK, undo: true }, inTeam));

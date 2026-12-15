@@ -15,16 +15,17 @@ import {
 } from '../drafts.js';
 import { chatRequests, requestOf } from '../bashrequests.js';
 import { json } from '../http.js';
-import { managesTeam } from '../roles.js';
+import { isAdmin, managesTeam } from '../roles.js';
 import { ensureKnowledgeBase, repoName } from '../kb.js';
 import { notifyRoom } from '../notify.js';
 import {
   addSidebarMessage, MAX_SIDEBAR, seeSidebar, sidebarId,
 } from '../sidebar.js';
 import {
-  denyToolRequest, grantToolRequest, revokeToolRequest, toolRequestOf,
+  decidersText, denyToolRequest, grantToolRequest, mayApprove, revokeToolRequest, toolRequestOf,
 } from '../toolrequests.js';
-import { denyText, grantText } from './toolrequest.js';
+import { announceRequest } from '../requestkeys.js';
+import { approversNow, denyText, grantText } from './toolrequest.js';
 import { releaseText } from './withheld.js';
 import {
   addChatMessage, chatAgentName, chatId, chatMessageId, chatMessages, chatsOf, dropChatMessage,
@@ -32,6 +33,11 @@ import {
 } from '../kbchat.js';
 import { switchedOn } from './enabled.js';
 import { leasePolicy } from './leasepolicy.js';
+import {
+  browserRequestOf, connectBrowserRequest, denyBrowserRequest, openBrowserRequest,
+  revokeBrowserRequest,
+} from '../browserrequests.js';
+import { browserChanged, deniedText } from './browserrequest.js';
 import { liveTurn } from './kept.js';
 
 /**
@@ -52,6 +58,63 @@ export async function agentStub(env, name) {
   return stub;
 }
 
+/** Denies browser request `r` of an anchor thread `me` may work, and tells its agent. */
+async function denyBrowser(env, me, r, working) {
+  const entry = await entryOf(env, r.thread);
+  if (entry?.key !== r.thread || !await working(entry.teams, entry)) {
+    return json({ error: 'Not found.' }, 404);
+  }
+  if (!await denyBrowserRequest(env, r.id, me.id)) {
+    return json({ error: 'This browser request is no longer open.' }, 409);
+  }
+  const agent = await agentStub(env, r.thread);
+  const text = deniedText(r);
+  const message = await addSidebarMessage(env, r.thread, {
+    id: sidebarId(), person: me.id, name: me.name, text,
+  });
+  const res = await agent.sidebar({ id: message.id, by: me.name || me.email || 'staff', text })
+    .catch((e) => ({ error: e.message }));
+  if (res.error) {
+    await env.DB.prepare('DELETE FROM sidebar_messages WHERE id = ?').bind(message.id).run();
+  }
+  await browserChanged(env, r.thread);
+  return json({ request: await browserRequestOf(env, r.id), ...(res.error ? {} : { message }) });
+}
+
+/**
+ * Whether `me` may end browser request `r`'s running lease in the inbox (End now): whose browser
+ * it is, or one of the admin team, as themselves.
+ */
+export const mayEndBrowser = (me, r) => Boolean(me?.id && me.staff && !me.readonly
+  && (r?.operator?.id === me.id || (Array.isArray(me.teams) && isAdmin(me))));
+
+/**
+ * End now on browser request `id` of `thread`, by `me` (`mayEndBrowser`; anyone else is told
+ * there is none): its running lease ends, recorded first, with who ended it and its audit row
+ * (`revokeBrowserRequest`), then the thread agent's lease of it (ThreadAgent.stopBrowser), as a
+ * revoke in the terminal ends it. Were the agent not told, its next command is refused anyway,
+ * as the request is no longer open, and its next recheck ends the lease.
+ */
+async function revokeBrowser(env, me, thread, id) {
+  const r = typeof id === 'string' && id ? await browserRequestOf(env, id) : null;
+  if (!r || r.thread !== thread || !mayEndBrowser(me, r)) {
+    return json({ error: 'Not found.' }, 404);
+  }
+  if (!await revokeBrowserRequest(env, r.id, me.id)) {
+    return json({
+      error: 'This browser session is not running any more.',
+      request: await browserRequestOf(env, r.id),
+    }, 409);
+  }
+  if (env.AGENTS) {
+    await agentStub(env, thread).then((agent) => agent.stopBrowser(r.id)).catch((e) => {
+      console.log(JSON.stringify({ route: 'agent', lease: 'stop', error: e?.message }));
+    });
+  }
+  await browserChanged(env, thread);
+  return json({ request: await browserRequestOf(env, r.id) });
+}
+
 /** POST /api/agent/lease: an authenticated staff decision for one anchor thread. Read policy
  * before checking who may work that assignment: the DO compares the same generation before
  * installing anything. Never accept staff, holder identity, endpoint or policy from the body.
@@ -61,11 +124,28 @@ export async function staffLease(env, me, body, working) {
     return json({ error: 'Staff only.' }, 403);
   }
   const {
-    thread, action, session, fingerprint,
+    thread, action, session, fingerprint, request: asked,
   } = body || {};
-  if (!['enroll', 'status', 'link', 'end'].includes(action) || typeof thread !== 'string'
-    || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
+  if (!['enroll', 'status', 'link', 'end', 'deny', 'revoke'].includes(action)
+    || typeof thread !== 'string' || !thread || thread.length > 1024 || thread.startsWith('kb:')) {
     return json({ error: 'Expected a thread and a browser session action.' }, 400);
+  }
+  // End now on a running lease: its operator's, or the admin team's (`mayEndBrowser`).
+  if (action === 'revoke') {
+    return revokeBrowser(env, me, thread, asked);
+  }
+  // Enrolling and denying are for the thread's open browser request: the agent asks first. One
+  // still reading after its object lost the lease is settled first (ThreadAgent.settleBrowser).
+  let open = ['enroll', 'deny'].includes(action) ? await openBrowserRequest(env, thread) : null;
+  if (open?.status === 'reading' && env.AGENTS) {
+    await (await agentStub(env, thread)).settleBrowser().catch(() => {});
+    open = await openBrowserRequest(env, thread);
+  }
+  if (['enroll', 'deny'].includes(action) && (!open || open.id !== asked || open.status !== 'pending')) {
+    return json({ error: 'This browser request is no longer open.' }, 409);
+  }
+  if (action === 'deny') {
+    return denyBrowser(env, me, open, working);
   }
   const allowed = async () => {
     const policy = await leasePolicy(env, thread);
@@ -88,6 +168,9 @@ export async function staffLease(env, me, body, working) {
   const { status, ...result } = await agent.staffLease(me.id, {
     action, session, fingerprint, version: policy.version,
   });
+  if (action === 'enroll' && result.session && await connectBrowserRequest(env, open.id, me.id)) {
+    await browserChanged(env, thread);
+  }
   const res = json(result, status || 200);
   res.headers.set('cache-control', 'no-store');
   return res;
@@ -260,7 +343,7 @@ export async function talkToAgent(env, me, body, canSee) {
   const by = me.name || me.email || 'staff';
   // Written first: the agent's answer is kept only for a message the thread has.
   const message = await addSidebarMessage(env, t.entry.key, {
-    id: sidebarId(), person: me.id, name: by, text,
+    id: sidebarId(), person: me.id, name: me.name, text,
   });
   const agent = await agentStub(env, t.entry.key);
   const res = await agent.sidebar({ id: message.id, by, text })
@@ -556,13 +639,17 @@ function toolDecided(r) {
 
 /**
  * POST /api/agent/tools/grant, …/deny and …/revoke `{ thread, id }`: a person decides on a tool
- * the thread's agent asked for in its sidebar (src/agent/toolrequest.js), or ends a grant. Only
- * who may work the thread. A grant or a denial is said to the agent in the sidebar, as the
- * person's sidebar message (`grantText`, `denyText`), and the agent answers it there; it has a
- * granted tool from that message on, as its tools are read before each one. Ended early, the
- * agent goes without it from its next message. Answers with the request, and the sidebar
- * message when there is one. Who only sees the thread (`seeing`, `maySee`) is told whose it is,
- * with a 403.
+ * the thread's agent asked for in its sidebar (src/agent/toolrequest.js), or ends a grant. Who
+ * decides is the request's (`approversNow`, asked again now): anyone who may work the thread;
+ * for another team's MCP server that team's managers and the admin team, who need only see the
+ * thread; for a global server only the admin team switches, the admin team. Only they grant it;
+ * a denial or an early end takes nothing away from anyone, so whoever may work the thread may
+ * too. Another customer's server is granted by nobody. A grant or a denial is said to the agent
+ * in the sidebar, as the person's sidebar message (`grantText`, `denyText`), and the agent
+ * answers it there; it has a granted tool from that message on, as its tools are read before
+ * each one. Ended early, the agent goes without it from its next message. Answers with the
+ * request, and the sidebar message when there is one. Who only sees the thread (`seeing`,
+ * `maySee`) and does not decide it is told whose it is, with a 403.
  */
 export async function decideTool(env, me, body, inTeam, action, { seeing = null } = {}) {
   if (me.readonly) {
@@ -572,15 +659,32 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
     return json({ error: 'agents are not configured' }, 503);
   }
   const t = await threadTarget(env, body && body.thread);
-  if (!t || !await inTeam(t.entry.teams, t.entry)) {
-    return t && seeing && await seeing(t.entry.teams, t.entry)
-      ? notTheirs(env, t.entry, 'decide on the tools its agent asks for')
-      : json({ error: 'not found' }, 404);
+  const works = Boolean(t) && await inTeam(t.entry.teams, t.entry);
+  if (!t || !(works || (seeing && await seeing(t.entry.teams, t.entry)))) {
+    return json({ error: 'not found' }, 404);
   }
   const request = await toolRequestOf(env, body.id);
   // The agent that asked is the one that gets it: the entry's.
-  if (!request || request.thread !== t.entry.key) {
-    return json({ error: 'not found' }, 404);
+  const rule = request && request.thread === t.entry.key
+    ? await approversNow(env, request, { team: t.entry.team, org: t.org }) : null;
+  if (!rule) {
+    return works ? json({ error: 'not found' }, 404)
+      : notTheirs(env, t.entry, 'decide on the tools its agent asks for');
+  }
+  if (action === 'grant' && rule.never) {
+    return json({ error: `nobody grants it to this thread: ${rule.never}`, request }, 403);
+  }
+  const approves = rule.approvers ? mayApprove(me, rule.approvers) : works;
+  if (!works && !approves) {
+    return notTheirs(env, t.entry, 'decide on the tools its agent asks for');
+  }
+  if (action === 'grant' && !approves) {
+    const team = rule.approvers === 'admin' ? null : await env.DB.prepare('SELECT name FROM teams WHERE slug = ?')
+      .bind(rule.approvers).first();
+    return json({
+      error: `only ${decidersText(rule.approvers, team && team.name)} may grant it: it is theirs`,
+      request,
+    }, 403);
   }
   if (action !== 'revoke' && !t.enabled) {
     return json({ error: 'this thread has no agent', request }, 409);
@@ -597,38 +701,49 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
   console.log(JSON.stringify({
     route: 'agent', action: `tool_${action}`, id: request.id, kind: request.kind, name: request.name,
   }));
+  // The inboxes of the thread's teams, and the thread of who decides it (src/requestthreads.js).
+  const told = async () => {
+    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    const routed = decided.approvers || rule.approvers;
+    if (routed) {
+      await announceRequest(env, 'tool', decided.id, { teams: routed === 'admin' ? [] : [routed] });
+    }
+  };
   const agent = await agentStub(env, t.entry.key);
   if (action === 'revoke') {
     // At once where the agent is at work; else at its next message, which reads them anyway.
     await Promise.all([agent.syncTools(), agent.syncMcp()]).catch(() => {});
-    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    await told();
     return json({ request: decided });
   }
   const text = action === 'grant' ? grantText(decided) : denyText(decided);
   const message = await addSidebarMessage(env, t.entry.key, {
-    id: sidebarId(), person: me.id, name: by, text,
+    id: sidebarId(), person: me.id, name: me.name, text,
   });
   const res = await agent.sidebar({ id: message.id, by, text })
     .catch((e) => ({ error: e.message }));
   if (res.error) {
     // Decided all the same: the agent has a granted tool at its next message.
     await env.DB.prepare('DELETE FROM sidebar_messages WHERE id = ?').bind(message.id).run();
-    await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+    await told();
     return json({ request: decided, error: `the agent was not told: ${res.error}` });
   }
-  await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
+  await told();
   return json({ request: decided, message }, 202);
 }
 
 /**
- * POST /api/agent/release `{ thread, message }`: a person lets the thread's agent read message
- * `message`, which its check withheld as a possible prompt injection (src/agent/withheld.js).
- * Only who may work the thread: it is a decision to trust a message, as a tool grant is. The
- * agent keeps the verdict as passed, with who let it; `agent_withheld` says who and when, for
- * the inbox; and the agent is told in the sidebar, as the person's sidebar message
- * (`releaseText`, which never quotes the message: a sidebar message is trusted), and answers it
- * there. Answers with `released` (`{ by, at }`) and the sidebar message. Who only sees the
- * thread (`seeing`) is told whose it is, with a 403.
+ * POST /api/agent/release `{ thread, message, edited }`: a person lets the thread's agent read
+ * message `message` as they were shown it (`edited`, its edit's time, or none as posted), which
+ * its check withheld as a possible prompt injection (src/agent/withheld.js). Only who may work
+ * the thread: it is a decision to trust a message, as a tool grant is. The release is of that
+ * version only: the agent's verdict and the `agent_withheld` row must be of it, and an edit after
+ * it is checked again. The agent keeps the verdict as passed, with who let it; `agent_withheld`
+ * says who and when, for the inbox; and the agent is told in the sidebar, as the person's
+ * sidebar message (`releaseText`, which never quotes the message: a sidebar message is trusted),
+ * and answers it there. Answers with `released` (`{ by, at }`) and the sidebar message; a
+ * message edited since the person saw it, with a 409. Who only sees the thread (`seeing`) is
+ * told whose it is, with a 403.
  */
 export async function releaseMessage(env, me, body, inTeam, { seeing = null } = {}) {
   if (me.readonly) {
@@ -647,6 +762,7 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
     return json({ error: 'this thread has no agent' }, 409);
   }
   const id = String((body && body.message) || '');
+  const edited = (body && body.edited) || null;
   // Of the entry's threads only: the agent keeps verdicts of other threads it read too.
   const row = id && await env.DB.prepare(`SELECT * FROM agent_withheld WHERE message = ?
       AND thread IN (SELECT thread FROM threads WHERE thread = ? OR logical_thread = ?)`)
@@ -654,22 +770,34 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
   if (!row) {
     return json({ error: 'the agent does not withhold this message' }, 404);
   }
+  const changed = () => json({ error: 'the message was edited since: the agent checks it again' }, 409);
+  if ((row.edited || null) !== edited) {
+    return changed();
+  }
   const by = me.name || me.email || 'staff';
   const agent = await agentStub(env, t.entry.key);
-  const done = await agent.release({ id, by }).catch((e) => ({ error: e.message }));
+  const done = await agent.release({ id, by, edited }).catch((e) => ({ error: e.message }));
+  if (done.error === 'edited since') {
+    return changed();
+  }
   if (done.error) {
     return json({ error: done.error }, done.error === 'not withheld' ? 409 : 503);
   }
   const claimed = await env.DB.prepare(`UPDATE agent_withheld
       SET released_by = ?, released_by_name = ?, released_at = ?
-    WHERE thread = ? AND message = ? AND released_at IS NULL`)
-    .bind(me.id || null, by, done.released.at, row.thread, id).run();
+    WHERE thread = ? AND message = ? AND released_at IS NULL AND edited IS ?`)
+    .bind(me.id || null, by, done.released.at, row.thread, id, edited).run();
   const released = { by: done.released.by, at: done.released.at };
   if (!claimed.meta || !claimed.meta.changes) {
-    // Someone let it already: the agent was told then.
-    const now = await env.DB.prepare('SELECT released_by_name, released_at FROM agent_withheld WHERE thread = ? AND message = ?')
+    // Someone let it already: the agent was told then. Or the row is of a later version now,
+    // or gone (an edit the agent checked since): this release is of a version the message no
+    // longer has.
+    const now = await env.DB.prepare('SELECT released_by_name, released_at, edited FROM agent_withheld WHERE thread = ? AND message = ?')
       .bind(row.thread, id).first();
-    const then = now && now.released_at && { by: now.released_by_name, at: now.released_at };
+    if (!now || (now.edited || null) !== edited) {
+      return changed();
+    }
+    const then = now.released_at && { by: now.released_by_name, at: now.released_at };
     return json({ released: then || released });
   }
   console.log(JSON.stringify({
@@ -677,7 +805,7 @@ export async function releaseMessage(env, me, body, inTeam, { seeing = null } = 
   }));
   const text = releaseText(id, row.p);
   const message = await addSidebarMessage(env, t.entry.key, {
-    id: sidebarId(), person: me.id, name: by, text,
+    id: sidebarId(), person: me.id, name: me.name, text,
   });
   const res = await agent.sidebar({ id: message.id, by, text })
     .catch((e) => ({ error: e.message }));

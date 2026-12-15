@@ -20,7 +20,7 @@ import { QUESTIONS } from './label.js';
  *
  * - `resolved` (`yes`): as a staff ✅ on the root (src/resolve.js `resolutionFacts`): the thread
  *   is resolved from `at` until a customer writes again, then reopened until Clef has read that
- *   message. resolve_thread's `undo` and the inbox's ✅ button take it back.
+ *   message. resolve_thread's `undo` and the inbox's Resolve button take it back.
  * - `kind`: Clef's answer is replaced until the agent says otherwise: what a thread is about
  *   rarely changes, and Clef's answer can flip from one message to the next.
  * - `urgency` and `next_actor`: replaced until a person posts after `at` (`threads.last_at`):

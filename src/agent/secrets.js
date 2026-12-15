@@ -73,6 +73,9 @@ export function nameProblem(name) {
   if (!NAME.test(name)) {
     return 'give the secret a name of capitals, digits and _, starting with a capital (ACME_API_KEY), at most 64';
   }
+  if (name === 'NEW_RELIC_ACCOUNT_ID') {
+    return 'set the visible Account ID on NEW_RELIC_API_KEY instead of a separate NEW_RELIC_ACCOUNT_ID';
+  }
   if (RESERVED.has(name) || name.startsWith('BASH')) {
     return `${name} is a variable the shell has itself`;
   }
@@ -136,8 +139,8 @@ async function secretRows(env, { team, org }, { values = false } = {}) {
   if (!env.DB || (!team && !org)) {
     return new Map();
   }
-  const { results } = await env.DB.prepare(`SELECT scope, name, hosts, description
-      ${values ? ', value' : ''} FROM agent_secrets
+  const { results } = await env.DB.prepare(`SELECT scope, name, hosts, description,
+      newrelic_account_id${values ? ', value' : ''} FROM agent_secrets
     WHERE (scope = 'team' AND slug = ?) OR (scope = 'org' AND slug = ?)
     ORDER BY CASE scope WHEN 'team' THEN 0 ELSE 1 END, name`).bind(team || '', org || '').all();
   const out = new Map();
@@ -151,25 +154,38 @@ async function secretRows(env, { team, org }, { values = false } = {}) {
 
 /**
  * What an agent of `target` (its team and customer) may use: `[{ name, scope, hosts,
- * description }]`, by name, without values.
+ * description, newRelicAccountId? }]`, by name, without values.
  */
 export async function secretsFor(env, target) {
   const rows = await secretRows(env, target || {});
   return [...rows.values()].map((r) => ({
-    name: r.name, scope: r.scope, hosts: r.hosts, description: r.description || '',
+    name: r.name,
+    scope: r.scope,
+    hosts: r.hosts,
+    description: r.description || '',
+    ...(r.newrelic_account_id != null ? { newRelicAccountId: r.newrelic_account_id } : {}),
   }));
 }
 
-/** The shell's variables for `list` (secretsFor): `{ NAME: placeholder }`. */
-export const shellEnv = (list) => Object.fromEntries(list.map((s) => [s.name,
-  placeholder(s.name)]));
+/** Only the selected key's non-secret pin is visible. The gateway still replaces the key. */
+export function shellEnv(list) {
+  const env = Object.fromEntries(list.map((s) => [s.name, placeholder(s.name)]));
+  const key = list.find((s) => s.name === 'NEW_RELIC_API_KEY');
+  if (key?.newRelicAccountId != null) {
+    env.NEW_RELIC_ACCOUNT_ID = String(key.newRelicAccountId);
+  }
+  return env;
+}
 
 /** What the agent is told about `list` (secretsFor), for the computer's section; '' for none. */
 export function secretsNote(list) {
   if (!list.length) {
     return '';
   }
-  const lines = list.map((s) => `- $${s.name}, sent to ${s.hosts.join(', ')}${s.description ? `: ${s.description}` : ''}`);
+  const lines = list.map((s) => {
+    const pin = s.newRelicAccountId != null ? ` (NEW_RELIC_ACCOUNT_ID=${s.newRelicAccountId})` : '';
+    return `- $${s.name}, sent to ${s.hosts.join(', ')}${pin}${s.description ? `: ${s.description}` : ''}`;
+  });
   return `Secrets: the team keeps API keys for you, as variables of your shell. Use them as they are, quoted, where the API wants the key: in a header (curl -H "Authorization: Bearer $NAME"), the URL, a JSON or form body, or curl -u, as $NAME and not encoded: the value is escaped for where it goes (the URL, a form, a JSON string). Your shell only has a placeholder (${PREFIX}NAME): the value is put in on the way out, in HTTPS requests to the hosts listed and nowhere else, and taken out again from what comes back. A request that names a secret for another host is refused, and nothing is sent. You never see a value, so do not try to find one out or ask anyone for it, and never write a placeholder into a draft or a note.
 ${lines.join('\n')}`;
 }

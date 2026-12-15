@@ -1,0 +1,68 @@
+/*
+ * The page that connects an agent (src/oauth.js, `consentPage`, at /api/oauth/consent/…), in
+ * Spectrum 2's look: after ui/spectrum.css. Only Spectrum 2 tokens (see ui/spectrum.css).
+ *
+ * What each part is in Spectrum 2 (https://s2.spectrum.adobe.com):
+ * - the page: the app frame's layer, with the question a content area in its middle, as wide
+ *   as a Dialog of size S;
+ * - its title: a Heading, size M;
+ * - the address the key is sent to: an InLineAlert of the notice variant, subtle (what to check
+ *   before approving), in the code typeface, large and bold, broken anywhere to fit;
+ * - the note under it: help text, subdued;
+ * - the actions: a ButtonGroup, Approve the accent Button and Deny, which declines, the
+ *   secondary (outline) one (ui/spectrum.css, `.primary` and `.danger`).
+ */
+
+/* A document that scrolls: every page's base (ui/spectrum.css) holds the window still for an
+   app's columns, and lays out a header and main. */
+.spectrum.consent, .spectrum.consent body { height: auto; overflow: visible; }
+.spectrum.consent body {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--spectrum-spacing-400) var(--spectrum-spacing-300);
+  translate: none;
+}
+
+.spectrum.consent main {
+  width: min(calc(var(--spectrum-spacing-1000) * 5), 100%);
+  padding: var(--spectrum-spacing-500);
+  background: var(--content);
+  border-radius: var(--content-radius);
+  box-shadow: var(--content-shadow);
+}
+.spectrum.consent h1 {
+  margin: 0 0 var(--spectrum-spacing-300);
+  color: var(--spectrum-heading-color);
+  font-size: var(--spectrum-heading-size-m);
+  font-weight: var(--spectrum-heading-sans-serif-font-weight);
+  line-height: var(--spectrum-heading-line-height);
+}
+.spectrum.consent p { margin: 0 0 var(--spectrum-spacing-200); }
+
+/* The address: what the person must recognise before approving. */
+.spectrum.consent .host {
+  margin: var(--spectrum-spacing-100) 0 var(--spectrum-spacing-300);
+  padding: var(--spectrum-spacing-200) var(--spectrum-spacing-300);
+  font-family: var(--s2-code);
+  font-size: var(--spectrum-font-size-300);
+  font-weight: var(--spectrum-bold-font-weight);
+  line-height: var(--spectrum-line-height-100);
+  color: var(--spectrum-neutral-content-color-default);
+  background: var(--spectrum-notice-subtle-background-color-default);
+  border: var(--spectrum-border-width-200) solid var(--spectrum-notice-visual-color);
+  border-radius: var(--spectrum-corner-radius-medium-default);
+  word-break: break-all;
+}
+.spectrum.consent .mute {
+  margin: 0;
+  color: var(--mute);
+  font-size: var(--spectrum-font-size-75);
+  line-height: var(--spectrum-line-height-200);
+}
+.spectrum.consent .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spectrum-spacing-300);
+  margin-top: var(--spectrum-spacing-500);
+}

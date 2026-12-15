@@ -17,7 +17,8 @@
                a version (Unique), the save answers 409
      Tick      the clock
    A metric's save is the same without the window: Load, Read (`MAX(version)`), Check, Insert.
-   The code's experiments are the case where every version says the same start (the code's).
+   Code experiments and scheduled comparisons have the same start on each version. ModelRuns
+   checks the latter's extra insert guard across ids; a refused insert here writes nothing.
    Timing: none is modelled; a save's time is the request's (`now`, taken once, at Read), which
    it is written with however much later the insert comes. Bounds:
    two tabs, two versions (a third where a check is gone), the clock 0 to 2, starts 1 and 2.
@@ -32,7 +33,7 @@
    Code (compared with this model; `npm run models -- --stamp PlanVersions` after comparing):
      src/experimentplans.js inForceFrom 417d8dc4
      src/experimentplans.js planState 5eb9166b
-     src/experimentplans.js savePlan 9dbec270
+     src/experimentplans.js savePlan 39323756
      src/experimentplans.js saveMetric d419aaf8
 *)
 EXTENDS Naturals, FiniteSets

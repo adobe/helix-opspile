@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -78,7 +79,7 @@ func TestSyntheticDocument(t *testing.T) {
 		if _, err := readPin(r.path(dir)); err != nil {
 			t.Fatal("expected a remembered public identity")
 		}
-		release, err := trustDecision(ctx, io.Discard, r)
+		release, err := trustDecision(ctx, io.Discard, r, nil)
 		if mode == "changed" {
 			if err == nil || !strings.Contains(err.Error(), "fingerprint CHANGED") {
 				t.Fatal("changed key not rejected")
@@ -124,6 +125,12 @@ func fixtureJob(t *testing.T, ctx context.Context, u *url.URL, cert tls.Certific
 	}
 	defer b.Close()
 	conn, err := dialWorker(ctx, u, cert)
+	if errors.Is(err, errWorkerJobGone) {
+		// The Worker retired the job before review (a lease wider than its browser request):
+		// its /job/<id> answers 410, and native finishes the offer with nothing issued.
+		send("gone", true)
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,18 @@
 import { channelPath, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
+import { personName } from '../src/searchnames.js';
+import { SOURCE_KINDS } from '../src/signalkinds.js';
+
+/** A verified domain was added after these two empty reservations had already been made. */
+export const EMPTY_RESERVATIONS = [
+  {
+    id: 71, status: 'pending', name: 'Lee Sample', email: 'lee@initech.example',
+  },
+  {
+    id: 72, status: 'approved', name: 'Pat Example', email: 'pat@initech.example',
+  },
+];
 
 /** A deterministic preview: never fetch a real thread's link from the local UI. */
 export function linkPreviewFixture(url) {
@@ -38,6 +50,119 @@ export function linkPreviewFixture(url) {
 }
 
 const MIN = 60 * 1000;
+
+/**
+ * The link preview cards' cases (src/card.js `cardFacts`), by name, for `GET /__dev/card` of
+ * scripts/dev-ui.mjs: a busy incident, a long title in another script, one that is resolved, an
+ * alert, one nobody labeled yet. Placeholders all, as every fixture here.
+ */
+export function cardCases(now = Date.now()) {
+  const at = (min) => new Date(now - min * MIN).toISOString();
+  // Generated patterns (Gravatar's identicons of made-up hashes), never anyone's picture; the last
+  // is nobody's at all (404), which the card draws as initials.
+  const face = (n, initials, adobe) => ({
+    avatar: `https://www.gravatar.com/avatar/${String(n).repeat(32).slice(0, 32)}?s=96&d=${n === 0 ? '404' : 'identicon'}`,
+    initials,
+    adobe,
+  });
+  const faces = [face(1, 'PE', false), face(2, 'DE', true), face(3, 'KE', false), face(0, 'RE', true)];
+  const base = {
+    icon: 'wikipedia.org',
+    faces,
+    thread: 'teams:T-FAKE:G1:C1:1',
+    platform: 'teams',
+    team: 'edge',
+    org: { slug: 'acme', name: 'Acme Corp', type: 'customer' },
+    channel: 'General',
+    group: 'acme-support',
+    startedAt: at(240),
+    place: null,
+  };
+  const cases = {
+    incident: {
+      ...base,
+      title: 'Page properties do not save in the author environment on all tiers',
+      kind: 'incident',
+      urgency: 'high',
+      waiting: 'us',
+      resolved: false,
+      messages: 7,
+      people: 4,
+      lastAt: at(3),
+      lastStaff: false,
+      lastAuthor: 'Pat Example',
+      tech: ['Cloud Service', 'Universal Editor'],
+    },
+    long: {
+      ...base,
+      platform: 'slack',
+      channel: 'acme-japan-press-releases-and-other-very-long-channel-names',
+      group: null,
+      title: 'プレスリリースのバナーが公開環境で更新されない問題について、至急ご確認をお願いできますでしょうか。明日の朝に公開予定です 🙏',
+      kind: 'question',
+      urgency: 'critical',
+      waiting: 'customer',
+      resolved: false,
+      messages: 42,
+      people: 9,
+      lastAt: at(90),
+      lastStaff: true,
+      lastAuthor: 'Dana Example',
+      tech: ['Edge Delivery Services'],
+    },
+    resolved: {
+      ...base,
+      title: 'Access to the staging environment for a new developer',
+      kind: 'access',
+      urgency: 'normal',
+      waiting: 'nobody',
+      resolved: true,
+      messages: 3,
+      people: 2,
+      lastAt: at(60 * 26),
+      lastStaff: true,
+      lastAuthor: 'Dana Example',
+      tech: [],
+    },
+    alert: {
+      ...base,
+      platform: 'slack',
+      org: { slug: 'acme', name: 'Acme Corp', type: 'customer' },
+      channel: 'acme-alerts',
+      group: null,
+      title: 'Origin 5xx rate above 2% for www.example.com',
+      kind: 'alert',
+      urgency: null,
+      waiting: 'nobody',
+      resolved: false,
+      messages: 1,
+      people: 1,
+      lastAt: at(12),
+      lastStaff: null,
+      lastAuthor: 'Monitor',
+      tech: [],
+    },
+    unlabeled: {
+      ...base,
+      org: null,
+      team: null,
+      title: null,
+      kind: null,
+      urgency: null,
+      waiting: 'us',
+      resolved: false,
+      messages: 1,
+      people: 1,
+      lastAt: at(1),
+      lastStaff: false,
+      lastAuthor: 'Pat Example',
+      tech: [],
+    },
+  };
+  // As many faces as people, at most four.
+  return Object.fromEntries(Object.entries(cases)
+    .map(([k, c]) => [k, { ...c, faces: c.faces.slice(0, Math.min(c.people, 4)) }]));
+}
 const TENANT = 'T-FAKE';
 // Another Slack org's tenant, which has an opspile app of its own (src/slackapps.js): the
 // composer of its threads asks for an account there, besides the one Dana connected.
@@ -115,8 +240,28 @@ const MEMBERS = [
   },
 ];
 
+/**
+ * Colleagues whose row in D1 has no name, as a row made from a mail address alone has none, who
+ * talk to a thread's agent in its sidebar only. The Worker names them as their card does
+ * (src/personsql.js `NAME`, src/searchnames.js `personName` here): Rosa by her own Slack account,
+ * Tariq, who has none, by his mail address's start. Not in `people`, whose names the rest of the
+ * preview reads.
+ */
+const NAMELESS = [
+  {
+    key: 'rosa', id: 21, name: null, email: 'rosa.vidal@example.com', staff: true, accounts: [{ source: 'slack', name: 'Rosa Vidal' }],
+  },
+  {
+    key: 'tariq', id: 22, name: null, email: 'tariq.ahmed@example.com', staff: true, accounts: [],
+  },
+];
+
 /** The `partner_domains` table: mail domain -> partner name. */
 const PARTNERS = new Map([['agency.example', 'Agency Co']]);
+
+// Computers already on in Tools and MCP servers. As --manager, switch native browser
+// requests on for Edge ops or just one of its channels. No real browser is connected.
+export const TEAM_IMAGES = { platform: 'data', edge: 'slicc' };
 
 const TEAMS = [
   { slug: 'platform', name: 'Platform ops', members: [1, 2, 3, 4] },
@@ -154,14 +299,384 @@ const SYSTEM = {
   kind: 'system', name: 'Microsoft Teams', org: null, staff: false,
 };
 
+/**
+ * The cases of the page that connects an agent (src/oauth.js, `consentResponse`), by name, for
+ * `GET /__dev/consent` of scripts/dev-ui.mjs: an agent on a site, one on your own computer, and
+ * one whose name and address are long enough to wrap. Made-up clients and addresses only.
+ */
+export function consentCases() {
+  const consent = (name, redirect) => ({
+    client: { id: 'preview-client', name },
+    redirect,
+    params: {
+      client_id: 'preview-client',
+      redirect_uri: redirect,
+      response_type: 'code',
+      code_challenge: 'preview-challenge',
+      code_challenge_method: 'S256',
+      state: 'preview-state',
+      scope: 'opspile',
+      resource: '',
+    },
+    nonce: 'preview-nonce',
+  });
+  return {
+    remote: consent('Example Agent', 'https://agent.example.com/oauth/callback'),
+    local: consent('Example Desktop Agent', 'http://127.0.0.1:33418/callback'),
+    long: consent(
+      'Example Agent Platform for Enterprise Support Workflows',
+      'https://a-rather-long-tenant-name.agents.region-one.example.com/oauth/callback',
+    ),
+  };
+}
+
+/**
+ * The steps of `slicc lease listen`'s console (Browser, Link, Trust, Request, Access) for
+ * `POST /__dev/terminal?step=` of scripts/dev-ui.mjs: Dana's enrollment for open browser request
+ * `r` held at `step`, as GET status answers it (src/agent/threadlease.js `view`), and what the
+ * request records then (`request`). `browser` is right after Connect my browser (the console
+ * chooses the browser, then shows the broker fingerprint to link), `trust` once the card linked
+ * it, `waiting` once the terminal trusts the thread, `request` while the agent's lease waits for
+ * approval, `access` once the terminal granted it. Made-up fingerprints and endpoint only.
+ */
+export function terminalStep(step, r, session, now = Date.now()) {
+  const id = 'a'.repeat(64);
+  const base = {
+    session,
+    pinned: step !== 'browser',
+    fingerprint: 'a'.repeat(43),
+    command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+  };
+  // The agent's lease: one page of the request's first site, with the scopes it asked for.
+  const scope = { kind: 'exact', url: `${r.allow}/orders/4711` };
+  const offer = {
+    scope, scopes: [scope], can: r.can || ['read'], ttlSeconds: 300,
+  };
+  const linked = ['waiting', 'request', 'access'].includes(step);
+  const iso = (t) => new Date(t).toISOString();
+  const request = {
+    status: 'pending',
+    connected_at: linked ? iso(now - 60000) : null,
+    approved_at: null,
+    expires_at: null,
+    granted: null,
+    history: [],
+  };
+  const phase = {
+    browser: 'enrolled', trust: 'connecting', waiting: 'waiting', request: 'pending', access: 'active',
+  }[step];
+  if (!phase) {
+    return null;
+  }
+  if (step === 'access') {
+    const expires = now + 5 * 60000;
+    Object.assign(request, {
+      status: 'reading',
+      approved_at: iso(now),
+      expires_at: iso(expires),
+      granted: { sites: [scope], can: offer.can },
+      history: [{
+        id: 1, request: r.id, thread: r.thread, change: 'approved', operator: r.operator, sites: [scope], can: offer.can, expires_at: iso(expires), reason: null, ended_by: null, at: iso(now),
+      }],
+    });
+    return {
+      view: {
+        ...base, phase, ...offer, expires,
+      },
+      request,
+    };
+  }
+  return { view: { ...base, phase, ...(step === 'request' ? offer : {}) }, request };
+}
+
+// COGS → Experiments can compare Bedrock models without credentials or any live inference.
+export const PREVIEW_MODEL = 'us.anthropic.claude-opus-5-5';
+
 /** The thread agent, which saves shared drafts as this person (src/agent/tools.js). */
 export const AGENT = { id: 900, name: 'opspile agent' };
+
+// Computer > Edit NEW_RELIC_API_KEY shows the account pin, never the key.
+export const NEW_RELIC_SECRET = {
+  repo: 'kb-team-platform',
+  name: 'NEW_RELIC_API_KEY',
+  value: 'made-up-preview-key',
+  hosts: 'api.newrelic.com',
+  newRelicAccountId: 42,
+  description: 'Read application metrics',
+};
 
 /**
  * The customers Dana starred in her customer column (customer_marks.starred_at, src/standing.js
  * `withStarred`): regulars whatever her messages say. Tyrell she has not posted to in weeks.
  */
 export const STARRED = ['tyrell'];
+
+/**
+ * Questions thread agents asked Dana (src/questions.js), each a thread of her inbox, Personal and
+ * the inbox of the team of the thread it comes from (`thread`, that thread's title here;
+ * scripts/dev-ui-admin.mjs files them, with the Teams one there). A card says where its question
+ * comes from: the thread in the inbox, and beside it the thread on its platform ("in Slack", and
+ * the header's icon opens it there, src/requestthreads.js `originOf`). One from the customer
+ * portal has no platform of its own: only the inbox's link. `ago` in days, `answers` for one
+ * answered (`decided` days ago); `status` and `note` for one closed otherwise: a reply Dana typed
+ * in its thread is her answer in her own words (answered, no `answers`) or, declining, "I don't
+ * know" (`unknown`); one asked more than three days ago that nobody answered has expired.
+ * `notes` are what she wrote in its thread (`[days ago, text]`), `read` when she last read it:
+ * closed, none of them is unread for her, so "Questions for you" is bold, and counted, for those
+ * that wait only (src/requestthreads.js `closedRead`).
+ */
+export const QUESTIONS = [
+  {
+    id: 'b7c8d9e0f1a2',
+    thread: 'Is there an issue with the Sidekick right now? We are running into errors.',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Mei asks whether the Sidekick has an issue right now. Neither the status page nor kb-team says so, and the errors could be their own login.',
+    items: [
+      { text: 'Is there a known Sidekick issue right now?', guess: 'No, nothing known', choices: ['No, nothing known', 'Yes, being fixed'] },
+      { text: 'What should Mei try first?', guess: 'Sign out of the Sidekick and in again', choices: ['Sign out of the Sidekick and in again', 'Clear the browser cache'] },
+    ],
+    ago: 0.04,
+  },
+  {
+    id: 'c8d9e0f1a2b3',
+    thread: 'Universal Editor shows a blank canvas for our press releases',
+    team: 'edge',
+    purpose: 'fact',
+    why: 'Lucius says /press has a component filter of its own since last week. kb-org does not say whether a folder\'s filter replaces the site\'s.',
+    items: [{ text: 'Does a folder\'s own component filter replace the site\'s?', guess: 'Yes, it replaces it', choices: ['Yes, it replaces it', 'No, they are merged'] }],
+    ago: 0.02,
+    answers: [{ pick: 'Yes, it replaces it', text: 'So it has to list the blocks of the site\'s too.' }],
+    decided: 0.01,
+  },
+  // Expired after Dana wrote in it and read it: the deadline's line came later, and it is read.
+  {
+    id: 'd9e0f1a2b3c4',
+    thread: 'Own CDN in front of the managed CDN',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Jonas asks for a guideline on a CDN of their own in front of the managed one. kb-team has the managed CDN\'s docs, not whether a second one in front is supported.',
+    items: [{ text: 'Is a customer CDN in front of the managed CDN supported?', guess: 'Yes, with the origin shield off', choices: ['Yes, with the origin shield off', 'No, not supported'] }],
+    ago: 4.5,
+    notes: [[4.2, 'Checking with the CDN folks first.']],
+    read: 4.2,
+  },
+  // Answered with a reply Dana typed in its thread: her words are the answer.
+  {
+    id: 'e0f1a2b3c4d5',
+    thread: 'Release 42 cut',
+    team: 'platform',
+    purpose: 'reply',
+    why: 'Tom asks whether anything else lands before the freeze. The release notes list only the cache header fix.',
+    items: [{ text: 'Does anything besides the cache header fix land before the freeze?', guess: 'No, only that fix' }],
+    ago: 1.2,
+    status: 'answered',
+    note: 'Only the cache header fix; the redirect change waits for release 43.',
+    decided: 1,
+    read: 1.1,
+  },
+  // Declined with a reply Dana typed in its thread: closed as "I don't know".
+  {
+    id: 'f1a2b3c4d5e6',
+    thread: 'Preview restarts after the cache flush',
+    team: 'platform',
+    purpose: 'runbook',
+    why: 'Lena says the cache flush job restarts the preview workers after every deploy. kb-team has no runbook for a preview that answers 503 meanwhile.',
+    items: [{ text: 'How long may the preview answer 503 after a deploy?', guess: 'About a minute' }],
+    ago: 0.6,
+    status: 'unknown',
+    note: 'Please don\'t ask me about the preview workers, I don\'t work on them.',
+    decided: 0.5,
+    read: 0.55,
+  },
+];
+
+/**
+ * What follows catch (src/followcounts.js), in the preview: the daily counts of yesterday and
+ * today (`[kind, target, before, after]`; an `area` of null is the topic Edge ops follows, the
+ * first one dev-ui.mjs finds), and what Edge ops follows besides (`follows`, one of them in no
+ * catalog: `legacy-cms`, gone). Platform's catalog was compiled again since, and a relabel ran,
+ * so the reports say both. scripts/dev-ui-admin.mjs stores them as the cron would and files the
+ * reports with the real code: Edge ops' are its manager's (`--manager`), else the admin team's
+ * (`--admin`); Dana's own follows show theirs in her menu's Following.
+ */
+export const FOLLOW_COUNTS = {
+  counts: [['tech', 'da', 6, 130], ['tech', 'aemcs', 41, 33], ['area', null, 18, 31], ['area', 'seo', 52, 70]],
+  gone: [['tech', 'legacy-cms']],
+  follows: ['da', 'aemcs', 'legacy-cms'],
+  total: 4200,
+  relabeled: 3300,
+};
+
+/**
+ * The products' icons in the preview (src/techicon.js): pictures beside their files of a team's
+ * catalog, as `product_icon` sets them (dev-ui-kb.mjs draws a made-up logo in the color given).
+ * Fastly has one, so its card in what to follow, a thread's tech menu and the overviews show it;
+ * Experience Manager Sites has one, which its features without their own show (the managed CDN,
+ * and the Topics page's group); the others, short ids of D1, their initial.
+ */
+export const PRODUCT_ICONS = {
+  'kb-team-edge': [['products/fastly/cdn.png', [234, 88, 12]]],
+  'kb-team-platform': [['products/fastly/cdn.png', [234, 88, 12]], ['products/adobe/aem-sites.png', [200, 16, 46]]],
+};
+
+/**
+ * The topics under the areas in the preview (src/areas.js), as files of the teams' knowledge bases
+ * (dev-ui-kb.mjs writes them): `[path, title, description, status, confirmed]`. The Topics page
+ * lists each under its area with its status: a part of a topic (a draft, Follow and confirm), a
+ * retired topic, Edge ops' draft under the admin team's area, one a follow confirmed (who did), one
+ * the inbox proposed (TOPIC_FOUND), and one under no team's area (orphaned, at the end).
+ */
+export const TOPIC_FILES = {
+  'kb-team-admin': [
+    ['cdn/purge-and-stale-cache', 'Purges and stale cache', 'purging a CDN cache, and pages that stay stale after a publish'],
+    ['cdn/purge-and-stale-cache/surrogate-keys', 'Surrogate keys', 'purging by surrogate key or cache tag', 'draft'],
+    ['seo/sitemaps', 'Sitemaps', 'sitemaps: generating, submitting and indexing them'],
+    ['seo/hreflang', 'Hreflang', 'hreflang tags for the pages of a site in several languages', 'retired'],
+  ],
+  'kb-team-edge': [
+    ['cdn/edge-rules', 'Edge rules', 'rules at the CDN edge: redirects, headers and rewrites', 'draft'],
+    ['checkout/payments', 'Payments', 'payment steps of a checkout'],
+    // A draft Priya confirmed by following it (src/topicconfirm.js): "confirmed by Priya Nair".
+    ['cdn/image-delivery', 'Image delivery', 'resizing and serving images from the CDN', 'confirmed',
+      { by: 'priya@example.com', at: '2026-12-10T09:00:00.000Z', via: 'follow' }],
+    // A draft the cron proposed from the topic map (src/topicdrafts.js, TOPIC_FOUND): "found by
+    // the inbox, 14 threads, 6 customers".
+    ['cdn/redirect-loops', 'Redirect loops', 'redirects at the CDN that send a page back to itself, or round in a loop', 'draft'],
+    // Another the cron proposed, its review by the knowledge base's agent under way
+    // (TOPIC_REVIEWS): "the agent is reviewing it".
+    ['cdn/origin-timeouts', 'Origin timeouts', 'requests from the CDN to the origin that time out', 'draft'],
+    // A draft Priya wrote (dev-ui.mjs), which Clef answers as it answers Redirect loops
+    // (TOPIC_ANSWERS): New and proposed suggests merging it.
+    ['cdn/redirect-chains', 'Redirect chains', 'chains of redirects at the CDN, one rule sending to another', 'draft'],
+    // A draft of Edge ops' that Clef answers as it answers Image delivery, a confirmed topic beside
+    // it (TOPIC_ANSWERS): New and proposed suggests merging the draft into the confirmed one.
+    ['cdn/image-resizing', 'Image resizing', 'images resized at the CDN for each screen size', 'draft'],
+  ],
+};
+
+/**
+ * The Topics page on the tree in the preview (src/topicpage.js): which threads of the made-up
+ * map's clusters (dev-ui-topics.mjs, by label) Clef put in which topic file, and how many of them
+ * (`[cluster, path, share, like?]`, `like` a path whose threads it takes that share of); a thread
+ * in a topic is in its area too. Redirect loops and Redirect chains take almost the same threads
+ * (a merge of two drafts suggested), Image resizing almost Image delivery's (a draft into a
+ * confirmed topic), and the purge topic's part the cron split off half of the purge cluster's.
+ */
+export const TOPIC_ANSWERS = [
+  ['CDN purge and stale cache', 'cdn/purge-and-stale-cache', 0.9],
+  ['CDN purge and stale cache', 'cdn/purge-and-stale-cache/surrogate-keys', 0.45],
+  ['Bring-your-own CDN setup', 'cdn/edge-rules', 0.5],
+  ['Bring-your-own CDN setup', 'cdn/origin-timeouts', 0.35],
+  ['Redirects and URLs', 'cdn/redirect-loops', 0.6],
+  // Most of Redirect loops' threads, and few others: `[cluster, path, share, like]`.
+  ['Redirects and URLs', 'cdn/redirect-chains', 0.9, 'cdn/redirect-loops'],
+  ['Images and page speed', 'cdn/image-delivery', 0.5],
+  // Almost all of Image delivery's threads: a draft to merge into the confirmed topic.
+  ['Images and page speed', 'cdn/image-resizing', 0.9, 'cdn/image-delivery'],
+  ['Indexing and sitemaps', 'seo/sitemaps', 0.8],
+];
+
+/**
+ * What else New and proposed shows in the preview: the purge topic split in two by the cron (its
+ * part Surrogate keys written as a draft, another named and checked, still to be written), Clef's
+ * checks of the cron's drafts (`[path, own, others]`), the catalog's proposals (`[kind, cluster,
+ * name of the technology]`: a part of Managed CDN, and a cluster about one product alone), the
+ * cluster an old address (`/inbox/topics/topic:<n>`) names that matched a file, and one thread of
+ * an individual portal channel of a team Dana is not on, in Redirect loops: counted, not shown.
+ */
+export const TOPIC_PAGE = {
+  split: {
+    team: 'admin',
+    path: 'cdn/purge-and-stale-cache',
+    part: 'cdn/purge-and-stale-cache/surrogate-keys',
+    at: '2026-12-07T09:30:00.000Z',
+    pending: { name: 'Purge API errors', what: 'errors and refusals from the purge API', state: 'checked' },
+  },
+  checks: [
+    ['cdn/redirect-loops', '7/8', '1/8'],
+    ['cdn/origin-timeouts', '6/8', '2/8'],
+    ['cdn/purge-and-stale-cache/surrogate-keys', '8/8', '1/8'],
+  ],
+  features: [
+    ['feature', 'Bring-your-own CDN setup', 'Adobe Managed CDN'],
+    ['product', 'Forms and integrations', 'Adaptive forms'],
+  ],
+  matched: [['CDN purge and stale cache', 'cdn/purge-and-stale-cache']],
+  individual: {
+    path: 'cdn/redirect-loops', team: 'experience-workspace', title: 'A redirect loop on the sign-in page',
+  },
+  // A team's compile that changed what Clef is asked, weeks ago: the catalog's, then the areas'.
+  changes: [['edge', 8, 'a', 'x'], ['edge', 5, 'b', 'x'], ['admin', 9, 'c', 'y'], ['admin', 3, 'c', 'z']],
+};
+
+/**
+ * The Topics page's Rebuild in the preview (src/topicrebuild.js), by `--rebuild=<case>` of
+ * scripts/dev-ui.mjs, of the made-up map: `propose` (its topics were proposed two days ago: a
+ * Rebuild proposes them again, and does in the preview, a few seconds a step), `map-only` (three
+ * hours ago: a map only, which says from when it would), `reconciling` (a Rebuild Dana asked three
+ * minutes ago, its map built and being reconciled), `splitting` (reconciled, its split's job under
+ * way), `unsplit` (reconciled five hours ago, and its split did not run). `ago` the minutes
+ * since the map was reconciled, `report` what its reconcile and split counted
+ * (`topic_reconciles`), `asked` the minutes since the Rebuild was asked, or none.
+ */
+const REPORT = {
+  clusters: 31,
+  matched: 14,
+  areas: 2,
+  candidates: 4,
+  proposed: 1,
+  once: 9,
+  missed: 2,
+  ms: 2140,
+  split: {
+    split: 2, candidates: 1, proposed: 1, ms: 4870,
+  },
+};
+export const TOPIC_REBUILDS = {
+  propose: { ago: 2 * 24 * 60, report: REPORT, asked: null },
+  'map-only': { ago: 3 * 60, report: REPORT, asked: null },
+  reconciling: { ago: 1, report: null, asked: 3 },
+  splitting: { ago: 1, report: { ...REPORT, split: undefined }, asked: 4 },
+  // Its job's invocation died after the reconcile, and the split did not run.
+  unsplit: {
+    ago: 5 * 60, report: { ...REPORT, split: { error: 'the job stopped before it' } }, asked: null,
+  },
+};
+export const TOPIC_REBUILD_REPORT = REPORT;
+
+/**
+ * The drafts of TOPIC_FILES the cron proposed (src/topicdrafts.js), as D1 has them: `[team, path,
+ * threads, customers, at]`, a row of topic_writes and of topic_centres each.
+ */
+export const TOPIC_FOUND = [
+  ['edge', 'cdn/redirect-loops', 14, 6, '2026-12-08T16:30:00.000Z'],
+  ['edge', 'cdn/origin-timeouts', 9, 4, '2026-12-11T10:10:00.000Z'],
+];
+
+/**
+ * The knowledge-base agent's reviews of TOPIC_FOUND's drafts (src/topicreviews.js): `[team, path,
+ * review]`, `review.what` the question it wrote instead (a commit of its own, beside the draft:
+ * "The agent changed the question", linking it in the history), or none for one still open
+ * ("the agent is reviewing it").
+ */
+export const TOPIC_REVIEWS = [
+  ['edge', 'cdn/redirect-loops', {
+    what: 'redirect rules at the CDN or the origin that send a page back to itself, or round in a loop between two hosts',
+    note: 'Its threads are loops between the CDN\'s and the origin\'s redirects as much as the CDN\'s alone: the question asks about both now.',
+    at: '2026-12-08T17:05:00.000Z',
+  }],
+  ['edge', 'cdn/origin-timeouts', { at: '2026-12-11T10:30:00.000Z' }],
+];
+
+/**
+ * What to follow, suggested (GET /api/follows/suggest, src/followsuggest.js), in the preview: what
+ * Dana's colleagues follow themselves (person id, technology), for "Your colleagues follow it" and
+ * the faces of who follows a suggestion; and what the preview says is like her work by meaning
+ * (`[kind, id, share]`: it has no vectors), in channels she is not in.
+ */
+export const COLLEAGUE_FOLLOWS = [[2, 'xw'], [3, 'xw'], [4, 'xw'], [2, 'aemcs']];
+export const LIKE_HER_WORK = [['tech', 'xw', 0.5], ['area', 'errors', 0.4]];
 
 /**
  * The knowledge base's sidebar (ui/kbchat.js) of kb-team-platform, as GET /api/kb/chat answers:
@@ -291,7 +806,6 @@ const CHANNELS = {
   aemAcme: {
     source: 'slack',
     channelId: 'C0ACMEAEM',
-    leasePreview: true,
     name: 'aem-acme',
     org: 'acme',
     team: 'platform',
@@ -357,6 +871,18 @@ const CHANNELS = {
   edgeQ: {
     source: 'slack', channelId: 'C0EDGEQ01', name: 'edge-questions', org: 'opspile', team: 'edge',
   },
+  // A customer's Teams team Dana is not in (src/join.js): the reply box has Request to join in
+  // place of Send, which asks admin-bot to add her, and Send comes back once she is in.
+  initechTeams: {
+    source: 'teams',
+    channelId: 'CH-INITECH-WEB',
+    name: 'Main',
+    groupName: 'Initech Web',
+    org: 'initech',
+    team: 'platform',
+    teamId: 'TEAM-INITECH-WEB',
+    notInTeam: true,
+  },
   // In another Slack org, with an opspile app of its own: Dana has not connected her account
   // there, so its composer asks her to (`slack_accounts` of /api/me, scripts/dev-ui.mjs).
   edgeOther: {
@@ -382,13 +908,14 @@ const CHANNELS = {
   portal: {
     source: 'portal', channelId: 'c0wayne0000001', name: 'wayne-enterprises', org: 'wayne', team: 'edge', tech: ['eds', 'ue', 'da'],
   },
-  // Customers of Dana's personal view she has nothing unread from, for the sections of its
+  // Customers of Dana's personal view she has nothing unread from, for the blocks of its
   // customer column (src/standing.js): Hooli she posts to most (a regular); Vandelay, Aperture and
   // Stark now and then, which go by how much she posted there lately (`standing.score`), not by
   // name: Vandelay most, yesterday; Aperture twelve days ago; Stark five days ago, but only the
   // agent's draft she sent, which counts for half. Wonka, Tyrell and Cyberdyne have been quiet
   // for her for more than two weeks (inactive), but Tyrell she starred, so it is one of her
-  // regulars all the same (STARRED).
+  // regulars all the same, and first in the column, above the customers with unread threads
+  // (STARRED).
   hooli: {
     source: 'slack', channelId: 'C0HOOLI001', name: 'hooli-aem', org: 'hooli', team: 'edge',
   },
@@ -667,7 +1194,7 @@ function addBigInbox({
  */
 export function createStore(now = Date.now(), { big = false, admin = false } = {}) {
   const people = new Map(PEOPLE.map((p) => [p.id, p]));
-  const byKey = new Map(PEOPLE.map((p) => [p.key, p]));
+  const byKey = new Map([...PEOPLE, ...NAMELESS].map((p) => [p.key, p]));
   const threads = new Map(); // key -> { row, team, rootId, path, messages: [...] }
   const files = new Map(); // pile-2 path -> markdown text
   const watermarks = new Map(); // `${person}|${thread}` -> { person, thread, read_at, via }
@@ -687,6 +1214,8 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
   const bashRequests = new Map();
   // thread -> the tools its agent asked for in the sidebar (src/toolrequests.js)
   const toolRequests = new Map();
+  // thread -> the pages its agent asked to read in a person's browser (src/browserrequests.js)
+  const browserRequests = new Map();
   // thread -> what the team said to its agent in the sidebar, and its answers (src/sidebar.js)
   const sidebars = new Map();
   // How src/sources.js would show the fixtures' sources: a frame, Markdown; any other, not at all.
@@ -896,13 +1425,23 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    * its answers, `[who, minutesAgo, body]`, `who` a person key or 'agent' (src/sidebar.js); an
    * answer `[..., { unseen: true }]` its asker has not seen yet (the purple badge).
    * `tools`: what the agent asked for there (src/toolrequests.js), `[{ asked, ago, kind, name,
-   * title, about, reason, status?, by? }]`: `asked` the index in `sidebar` of the message it
-   * answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was decided.
+   * title, about, reason, status?, by?, approvers?, id? }]`: `asked` the index in `sidebar` of
+   * the message it answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was
+   * decided; `approvers` the team whose managers decide one that is its server; `id` its id.
+   * `browser`: the pages the agent asked to read in a person's browser (src/browserrequests.js),
+   * `[{ asked, ago, allow, sites?, can?, ttl, reason, status?, operator?, outcome?, granted?,
+   * history? }]`: `asked` the index in `sidebar` of the message it answered, `ago` minutes ago,
+   * `allow` its site (`sites` its sites, the first `allow`), `can` its scopes beyond read, `ttl`
+   * seconds; `status` (and `operator`, a person key, and `outcome`) for one that ended, or
+   * `reading` for one whose lease runs, `granted` (`{ sites, can }`) what native granted of it;
+   * `history` its grant's audit rows (`browser_grants`), `[change, minutesAgo, { sites?, can?,
+   * until?, reason?, by? }]`: what it held after (`can` beyond read), until how many minutes from
+   * now, and an end's reason and who ended it in the inbox (a person key).
    * `imported`: the thread came in through the history import (src/history.js).
    */
   function seed({
     ch, messages, reads = {}, label, facts: threadFacts = [], mentioned = [], draft, bash = [],
-    sidebar = [], tools = [], imported = false,
+    sidebar = [], tools = [], browser = [], imported = false,
   }) {
     const ids = messages.map(([, ago]) => newId(ch.source, now - ago * MIN));
     const rootId = ids[0];
@@ -1024,7 +1563,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         const m = {
           id: p ? id : `${asked}:${followup ? `followup:${followups}` : 'answer'}`,
           role: p ? 'person' : 'agent',
-          by: p ? { id: p.id, name: p.name } : null,
+          by: p ? { id: p.id, name: personName(p, p.accounts) } : null,
           body,
           state: 'done',
           reply_to: p ? null : asked,
@@ -1045,8 +1584,10 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         const at = now - r.ago * MIN;
         const decided = r.status ? new Date(at + MIN).toISOString() : null;
         return {
-          // Twelve hex digits, as src/agent/toolrequest.js makes them.
-          id: (0x4a1c0de51ab0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
+          // Twelve hex digits, as src/agent/toolrequest.js makes them; `id`, one the admin
+          // pages' D1 has too (scripts/dev-ui-admin.mjs), its thread in an inbox's requests.
+          id: r.id
+            || (0x4a1c0de51ab0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
           thread: key,
           sidebar: said[r.asked].id,
           kind: r.kind,
@@ -1054,6 +1595,8 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           title: r.title,
           about: r.about,
           reason: r.reason,
+          // Who decides it (src/toolrequests.js): another team's managers, for its server.
+          approvers: r.approvers || null,
           status: r.status || 'pending',
           created_at: new Date(at).toISOString(),
           deadline: new Date(at + 24 * 60 * MIN).toISOString(),
@@ -1062,6 +1605,68 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           expires_at: r.status === 'granted' ? new Date(at + MIN + 24 * 60 * MIN).toISOString() : null,
           revoked_by: null,
           revoked_at: null,
+        };
+      }));
+    }
+    if (browser.length) {
+      const said = sidebars.get(key) || [];
+      const iso = (t) => new Date(t).toISOString();
+      browserRequests.set(key, browser.map((r, i) => {
+        const at = now - r.ago * MIN;
+        const op = r.operator && byKey.get(r.operator);
+        const ended = r.status && !['pending', 'reading'].includes(r.status);
+        const sites = r.sites || [r.allow];
+        const kind = (url) => (new URL(url).origin === url ? 'origin' : 'exact');
+        const approved = ['done', 'reading'].includes(r.status);
+        // Twelve hex digits, as src/agent/browserrequest.js makes them.
+        const id = (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16)
+          .slice(-12);
+        const person = (k) => {
+          const p = k && byKey.get(k);
+          return p ? { id: p.id, name: p.name } : null;
+        };
+        const last = (r.history || []).at(-1);
+        return {
+          id,
+          thread: key,
+          sidebar: said[r.asked].id,
+          allow: sites[0],
+          scope_kind: kind(sites[0]),
+          sites,
+          can: ['read', ...(r.can || [])],
+          ttl_seconds: r.ttl,
+          reason: r.reason,
+          status: r.status || 'pending',
+          created_at: iso(at),
+          deadline: iso(at + 30 * MIN),
+          operator: op ? { id: op.id, name: op.name } : null,
+          connected_at: op ? iso(at + 2 * MIN) : null,
+          approved_at: approved ? iso(at + 3 * MIN) : null,
+          // A lease that runs: until its time from approval, as native's deadline.
+          expires_at: (r.status === 'done' && iso(at + 4 * MIN))
+            || (r.status === 'reading' && iso(at + 3 * MIN + r.ttl * 1000)) || null,
+          granted: r.granted ? {
+            sites: r.granted.sites.map((url) => ({ kind: kind(url), url })),
+            can: ['read', ...(r.granted.can || [])],
+          } : null,
+          ended_at: ended ? iso(at + 4 * MIN) : null,
+          outcome: r.outcome || null,
+          by: r.status === 'denied' && op && r.outcome === 'inbox' ? { id: op.id, name: op.name } : null,
+          ended_by: last?.[0] === 'ended' ? person(last[2]?.by) : null,
+          // As src/browserrequests.js: each change of its grant, oldest first.
+          history: (r.history || []).map(([change, ago, h = {}], j) => ({
+            id: j + 1,
+            request: id,
+            thread: key,
+            change,
+            operator: op ? { id: op.id, name: op.name } : null,
+            sites: (h.sites || r.granted?.sites || sites).map((url) => ({ kind: kind(url), url })),
+            can: ['read', ...(h.can || r.granted?.can || r.can || [])],
+            expires_at: iso(now + (h.until ?? 0) * MIN),
+            reason: h.reason || null,
+            ended_by: person(h.by),
+            at: iso(now - ago * MIN),
+          })),
         };
       }));
     }
@@ -1376,8 +1981,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       ['dana', 60 * 36, 'Here they are: `x-cache: HIT`, `age: 5402`, served by the FRA edge after the purge returned 200.'],
     ],
     reads: { dana: 'latest' },
+    // In a topic under its area too (Clef down the tree, labels.subtopics): the inbox's Topic
+    // filter and the thread's topics list it after the area, by the name of its file.
     label: {
-      kind: 'incident', next_actor: 'vendor', urgency: 1.2, resolved_p: 0.1, topics: ['cdn'],
+      kind: 'incident',
+      next_actor: 'vendor',
+      urgency: 1.2,
+      resolved_p: 0.1,
+      topics: ['cdn', 'cdn/purge-and-stale-cache'],
     },
   });
 
@@ -1525,6 +2136,113 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
 
   // Two messages mention the viewer since she last read it, one before: the red badge counts 2
   // of this thread on ACME, and the personal view has ACME's channel.
+  // The agent asks to read a page only a signed-in customer user sees (request_browser): its
+  // card under the answer, for Dana to connect her browser; earlier, Priya's read went through,
+  // and one was denied in her terminal.
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 95, 'Order 4711 shows as unpaid in our customer portal, but the payment went through.', { subject: 'Order 4711 shows as unpaid' }],
+      ['priya', 90, 'Looking into it.'],
+    ],
+    sidebar: [
+      ['priya', 85, 'What does the portal show for order 4710, the one that worked?'],
+      ['agent', 84, 'That page needs a signed-in customer user, so I asked to read it in your browser.'],
+      ['priya', 60, 'And the payment history page?'],
+      ['agent', 59, 'I asked for it too.'],
+      ['dana', 20, 'Can you check what the portal shows for order 4711?'],
+      ['agent', 19, 'It needs a signed-in customer user. I\'ve asked to read it in your browser.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 84,
+        allow: 'https://portal.acme.example/orders/4710',
+        ttl: 300,
+        status: 'done',
+        operator: 'priya',
+        outcome: 'E_REVOKED',
+        history: [['approved', 81, { until: -76 }], ['ended', 80, { reason: 'E_REVOKED', until: -80 }]],
+        reason: 'To compare order 4710, which shows as paid, with order 4711.',
+      },
+      {
+        asked: 2,
+        ago: 59,
+        allow: 'https://portal.acme.example/payments',
+        ttl: 300,
+        status: 'denied',
+        operator: 'priya',
+        outcome: 'terminal',
+        reason: 'To see whether the payment for order 4711 was booked.',
+      },
+      {
+        asked: 4,
+        ago: 19,
+        allow: 'https://portal.acme.example',
+        ttl: 600,
+        reason: 'To read order 4711\'s status page, which only a signed-in customer user can see.',
+      },
+    ],
+  });
+  // A browser request for more than reading (interact and eval, on two sites), whose lease runs:
+  // Priya's terminal granted part of it (interact on the shop alone), and the card says so.
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [
+      ['mei', 70, 'Saving the address form in our account area fails with "Something went wrong".', { subject: 'Address form fails to save' }],
+      ['priya', 60, 'Checking.'],
+    ],
+    sidebar: [
+      ['priya', 12, 'Can you reproduce the address form error?'],
+      ['agent', 11, 'Only signed in. I asked to use your browser to fill in the form and read the console.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 11,
+        sites: ['https://account.globex.example/address', 'https://shop.globex.example'],
+        can: ['interact', 'eval'],
+        ttl: 1800,
+        status: 'reading',
+        operator: 'priya',
+        granted: { sites: ['https://account.globex.example/address'], can: ['interact'] },
+        history: [['approved', 8, { until: 22 }]],
+        reason: 'To fill in and save the address form as a signed-in customer, and read the error the page logs.',
+      },
+    ],
+  });
+  // A lease in Dana's own browser, whose grant her terminal changed since: approved with interact
+  // and storage, eval added, storage taken away. The card says each change with its time, and
+  // End now ends it from the inbox (its operator's, or the admin team's).
+  seed({
+    ch: CHANNELS.initech,
+    messages: [
+      ['jonas', 40, 'The coupon field in our checkout rejects every code since this morning.', { subject: 'Checkout rejects every coupon' }],
+      ['dana', 35, 'Looking into it.'],
+    ],
+    sidebar: [
+      ['dana', 20, 'Can you try a coupon in the checkout, signed in as a customer?'],
+      ['agent', 19, 'Only signed in: I asked to use your browser to enter a code and read what the page logs.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 19,
+        sites: ['https://shop.initech.example/checkout'],
+        can: ['interact', 'eval', 'storage'],
+        ttl: 1800,
+        status: 'reading',
+        operator: 'dana',
+        granted: { sites: ['https://shop.initech.example/checkout'], can: ['interact', 'eval'] },
+        history: [
+          ['approved', 16, { can: ['interact', 'storage'], until: 14 }],
+          ['widened', 12, { can: ['interact', 'eval', 'storage'], until: 14 }],
+          ['narrowed', 7, { can: ['interact', 'eval'], until: 14 }],
+        ],
+        reason: 'To enter a coupon code in the checkout as a signed-in customer, and read the error the page logs.',
+      },
+    ],
+  });
   seed({
     ch: CHANNELS.aemAcme,
     messages: [
@@ -1611,6 +2329,31 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
   });
 
+  // A long sidebar conversation of Dana's, read up to her last question, whose answer waits for
+  // her: the panel opens at that question, the answer under it, not at the conversation's start.
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [
+      ['ola', 400, 'Our sitemap still lists the pages we unpublished last week. Search keeps finding them.', { subject: 'Unpublished pages stay in the sitemap' }],
+      ['dana', 380, 'Looking into it. Which sitemap do you submit to search, the index or the language ones?'],
+      ['ola', 360, 'The index, `/sitemap-index.xml`.'],
+    ],
+    reads: { dana: 'latest' },
+    sidebar: [
+      ['dana', 370, 'How is their sitemap built?'],
+      ['agent', 369, 'From the query index: `helix-sitemap.yaml` names `/query-index.json` as its source, with one sitemap per language, and `/sitemap-index.xml` lists those.\n\nEvery page in the index gets a `<url>` entry with its `lastmod`, taken from when it was last published. Pages under `/drafts/` are left out by the index\'s own filter, so they never reach the sitemap.'],
+      ['dana', 355, 'And when is the query index updated?'],
+      ['agent', 354, 'On publish and on unpublish, page by page: an unpublished page leaves the index once its unpublish is processed, which takes a minute or so.\n\nThe sitemap is not updated with it. It is built from the index when the sitemap itself is published, and stays as it was until then. Search reads the sitemap, not the index.'],
+      ['dana', 340, 'So the sitemap is only as fresh as its last publish?'],
+      ['agent', 339, 'Yes. Until someone publishes it again, it lists the pages that were in the index when it was last built, unpublished ones too, with their old `lastmod`.\n\nSome sites publish it from a scheduled job after each release. Umbrella\'s knowledge base does not say whether they have one.'],
+      ['dana', 330, 'Can you see when it was last published?'],
+      ['agent', 329, 'Nine days ago, before they unpublished the pages: that is why the sitemap still lists them. Nothing published it since, so there is no scheduled job, or it has stopped.\n\nPublishing `/sitemap-index.xml` again builds it from the index as it is now, and the pages are gone from it within a few minutes. Search drops them once it reads the sitemap again, which can take a few days.\n\nI put both in the draft, and asked whether they want a job that publishes it after each release. Nothing went to the channel.', { unseen: true }],
+    ],
+    label: {
+      kind: 'request', next_actor: 'us', urgency: 0.8, resolved_p: 0.1,
+    },
+  });
+
   // Moved to Forms ops at Dana's asking, in the sidebar: not in her inbox any more, and she still
   // sees it (from a link, ?t=…) and talks to its agent, though she may not work it. The sidebar
   // says who sees it; the reply box is not hers.
@@ -1627,6 +2370,29 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     ],
     label: {
       kind: 'incident', next_actor: 'us', urgency: 1.2, resolved_p: 0.1,
+    },
+  });
+
+  // Two colleagues whose rows in D1 have no name (NAMELESS) asked the agent in the sidebar: the
+  // inbox names them as their cards do, Rosa by her account and Tariq by his mail address's
+  // start, and so does the agent's follow-up to Tariq once the thread moved on ("Thread Agent
+  // followed up with tariq.ahmed in the sidebar"), never "someone".
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [
+      ['mei', 400, 'Our sitemap still lists pages we deleted last week.', { subject: 'Sitemap lists deleted pages' }],
+      ['dana', 300, 'Looking at it: the sitemap is built from the query index, which still has them.'],
+      ['mei', 90, 'They are gone from the sitemap now, thanks.'],
+    ],
+    sidebar: [
+      ['rosa', 380, 'Is the sitemap built from the query index or from a crawl?'],
+      ['agent', 379.5, 'From the query index: kb-team says the sitemap lists every path the index has, so a page deleted without being unpublished first stays in both.'],
+      ['tariq', 370, 'Does unpublishing a page take it out of the index at once?'],
+      ['agent', 369.5, 'Yes: unpublishing removes its row from the query index, and the sitemap follows at its next build. Deleting the source alone does not.'],
+      ['agent', 80, 'Mei confirms the deleted pages are gone from the sitemap: they were unpublished, as you asked about, and the next build left them out.', { followup: true }],
+    ],
+    label: {
+      kind: 'question', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.85, topics: ['seo'],
     },
   });
 
@@ -1665,6 +2431,17 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       kind: 'request', next_actor: 'nobody', urgency: 0.2, resolved_p: 0.9,
     },
     mentioned: ['tom'],
+  });
+
+  seed({
+    ch: CHANNELS.initechTeams,
+    messages: [
+      ['jonas', 300, 'We would like to put our own CDN in front of the managed one. Is there a guideline for that?', { subject: 'Own CDN in front of the managed CDN' }],
+      ['jonas', 120, 'The idea is to keep the managed CDN for caching, and ours only for security.'],
+    ],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.05, topics: ['cdn'],
+    },
   });
 
   seed({
@@ -2010,8 +2787,8 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   });
 
   // No mention, but Dana asked: the two replies since she read it are hers to read, and the red
-  // badge counts them, as Slack's does (src/threads.js unreadInYours), and Mentions (the @ of the
-  // personal view) keeps the thread, as it keeps every thread the badge counts.
+  // badge counts them, as Slack's does (src/threads.js unreadInYours), and For you (the personal
+  // view's Show card) keeps the thread, as it keeps every thread the badge counts.
   seed({
     ch: CHANNELS.aemUmbrella,
     messages: [
@@ -2106,7 +2883,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     const noon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - n, 12);
     return Math.round((now - noon.getTime()) / MIN);
   };
-  seed({
+  const hashedNames = seed({
     ch: CHANNELS.aemUmbrella,
     messages: [
       ['ola', noonBefore(430), 'Could the image CDN keep the original file names in its URLs? Our analytics group by them.'],
@@ -2121,6 +2898,154 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     label: {
       kind: 'question', next_actor: 'nobody', urgency: 0.4, resolved_p: 0.7, topics: ['publishing'],
     },
+  });
+  {
+    // Two +1s on Dana's own message, a colleague's and the customer's: pointing at the chip
+    // names them, each with their side; a click on it adds no +1 of her own. Her 👀 on it comes
+    // off with a click.
+    const entry = threads.get(hashedNames);
+    const putBack = entry.messages.find((m) => m.body.startsWith('It was not'));
+    entry.reactionSeeds = [
+      { id: putBack.id, emoji: '+1', by: 'priya' },
+      { id: putBack.id, emoji: '+1', by: 'ola' },
+      { id: putBack.id, emoji: 'eyes', by: 'dana' },
+    ];
+  }
+
+  // "Needs a hand" (GET /api/inbox?view=hand): conversations in what Dana follows that wait on
+  // us, with different reasons: a followed product (Document Authoring), a followed customer
+  // (Initech) and a followed topic (SEO). Then the ones the list leaves out: three of Adobe's
+  // people have answered already (listed again with a colleague's 🛟), and a colleague has put
+  // 👀 on it since the customer wrote.
+  seed({
+    ch: CHANNELS.aemGlobex,
+    messages: [['mei', 310, 'Can someone look at why the preview of our new pages answers 404?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+    },
+  });
+  seed({
+    ch: CHANNELS.initech,
+    messages: [['jonas', 700, 'The redirect for the old /shop paths loops. Is that a known issue?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.5, resolved_p: 0.1, tech: {}, topics: [],
+    },
+  });
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [['ola', 1500, 'Search Console reports duplicate titles on our product pages. Where do we set them?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: {}, topics: ['seo'],
+    },
+  });
+  // In the other Slack org, where Dana has not connected her account: the row says to connect it.
+  seed({
+    ch: CHANNELS.edgeOther,
+    messages: [['ola', 240, 'Our sitemap lists pages that answer 404 since the migration. Who can look?']],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: {}, topics: ['seo'],
+    },
+  });
+  {
+    const helped = seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [
+        ['mei', 2000, 'Our sheet does not publish: the preview shows the old rows.'],
+        ['priya', 1900, 'Looking into it.'],
+        ['lena', 1800, 'The sheet needs the new header row; can you re-save it?'],
+        ['priya', 1700, 'Did the re-save work?'],
+        ['mei', 400, 'Still the same rows after the re-save. We are stuck.'],
+      ],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 1.6, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    threads.get(helped).reactionSeeds = [{ id: threads.get(helped).rootId, emoji: 'ring_buoy', by: 'priya' }];
+    seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [
+        ['mei', 1200, 'The language selector is gone from the docs header.'],
+        ['priya', 1100, 'Checking.'],
+        ['lena', 1000, 'It was in the old header block; we are restoring it.'],
+        ['priya', 900, 'Restored on the preview, please confirm.'],
+        ['mei', 450, 'It is there now, but the German label is missing.'],
+      ],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    const looked = seed({
+      ch: CHANNELS.aemGlobex,
+      messages: [['mei', 500, 'Does the Document Authoring editor support our custom blocks?']],
+      label: {
+        kind: 'question', next_actor: 'us', urgency: 0.5, resolved_p: 0.1, tech: { da: 1 }, topics: [],
+      },
+    });
+    threads.get(looked).reactionSeeds = [{ id: threads.get(looked).rootId, emoji: 'eyes', by: 'lena' }];
+  }
+
+  // The agent asked for another team's MCP server, which that team's knowledge base names for
+  // the Forms block's known issues: Forms ops', so only its managers or the admin team grant it
+  // (src/toolrequests.js `approvers`). Dana works the thread: she may deny it, and the card says
+  // whose it is to grant; it waits in their inbox (scripts/dev-ui-admin.mjs seeds its thread,
+  // the admin team's with `--admin`, as Forms ops has no manager). With `--admin` she grants it.
+  // A thread of yesterday, older than ACME's others: the threads ACME's vendors' profiles pick
+  // stay as they were (scripts/dev-ui-vendor.mjs).
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 1510, 'Our contact form answers "submission failed" since this morning. We changed nothing.', { subject: 'Contact form submissions fail' }],
+      ['dana', 1505, 'Looking into it. Which page is the form on?'],
+      ['sam', 1502, 'The one on /contact, the Forms block.'],
+    ],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'incident', next_actor: 'us', urgency: 1, resolved_p: 0.1, topics: ['frontend'],
+    },
+    sidebar: [
+      ['dana', 46, 'Is this a known issue of the Forms block?'],
+      ['agent', 45.5, 'Maybe. Forms ops keep the known issues of the Forms service in an MCP server of theirs, forms-docs, which their agents use; it is not on in this channel. I asked for it below. It is Forms ops\' to grant: their managers or the admin team decide, and it waits in their inbox.'],
+    ],
+    tools: [{
+      id: '7f0ac0de51ab',
+      asked: 0,
+      ago: 45.5,
+      kind: 'server',
+      name: '41',
+      title: 'MCP server forms-docs',
+      about: 'Forms ops\' documentation of the Forms service: its known issues, limits and runbooks',
+      reason: 'Dana asks whether failing submissions of the Forms block are a known issue. Forms ops document those in this server: I would look this error up there.',
+      approvers: 'forms',
+    }],
+  });
+  // And one of Edge ops, whose CDN logs answer a Platform thread: with `--manager` Dana, who
+  // manages Edge ops, grants it in the sidebar, and it is a thread of her personal view and of
+  // Edge ops' inbox (scripts/dev-ui-admin.mjs); without, she is only on Edge ops: not hers.
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 1560, 'Images on /products load slowly for visitors in Asia since yesterday.', { subject: 'Slow images in Asia' }],
+      ['tom', 1556, 'We see nothing on the origin. Checking the CDN next.'],
+    ],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'incident', next_actor: 'us', urgency: 0.8, resolved_p: 0.1, topics: ['cdn'],
+    },
+    sidebar: [
+      ['dana', 64, 'Can you see what the CDN logs say for /products in Asia?'],
+      ['agent', 63.5, 'Not from here: the CDN logs are in Edge ops\' cdn-logs MCP server, which is not on in this channel. I asked for it below: Edge ops\' managers or the admin team grant it.'],
+    ],
+    tools: [{
+      id: '7e0dc0de51ab',
+      asked: 0,
+      ago: 63.5,
+      kind: 'server',
+      name: '42',
+      title: 'MCP server cdn-logs',
+      about: 'Edge ops\' CDN logs: requests, cache status and latency by region, for the last 7 days',
+      reason: 'Dana asks what the CDN logs say about slow images on /products in Asia; only Edge ops\' server has them.',
+      approvers: 'edge',
+    }],
   });
 
   // A follow-up posted as a new root, folded into the thread it continues (re-threading): one
@@ -2259,6 +3184,96 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
     facts: [['aemcs_env', 'p4242-e1717'], ['url', 'https://github.com/umbrella-web/site/pull/42']],
   });
+  // Hunch Engineering (src/hunches.js): the vendor's case about the stage author's outage, the
+  // hub of a hunch the three customers' threads above are in.
+  const vendorCase = seed({
+    ch: CHANNELS.initech,
+    messages: [
+      ['jonas', 160, 'Requests to the stage authors from one region get no answer since the maintenance window.'],
+      ['priya', 140, 'We see it from three customers. Can you share which edge serves that region?'],
+    ],
+    label: {
+      kind: 'incident', next_actor: 'vendor', urgency: 2.4, resolved_p: 0.1, tech: { cloudflare: 1 },
+    },
+    facts: [['cloud_region', 'somewhere east']],
+  });
+  const hunches = [{
+    id: 'h_fixture1',
+    via: 'burst',
+    status: 'open',
+    p: 0.83,
+    central: umbrellaAuthor,
+    first_at: new Date(now - 300 * 60 * 1000).toISOString(),
+    last_at: new Date(now - 125 * 60 * 1000).toISOString(),
+    orgs: 3,
+    facts: [{
+      field: 'aemcs_env', value: 'p4242-e1717', w: 0.9, entries: [umbrellaAuthor, hooliAuthor, globexAuthor],
+    },
+    {
+      field: 'cloud_region', value: 'somewhere east', w: 0.7, entries: [vendorCase],
+    }],
+    // The signals of the teams' and customers' feeds that started about then (src/signals.js).
+    signals: [{
+      source: 'sig_fx_status', scope: 'team:platform', source_name: 'status.example', source_kind: 'statuspage', kind: 'incident', grp: 'signal:sig_fx_status:inc1', start: new Date(now - 320 * 60 * 1000).toISOString(), count: 1, usual: null, title: 'Stage authors slow after maintenance', url: 'https://status.example/incidents/inc1',
+    }, {
+      source: 'sig_fx_alerts', scope: 'team:platform', source_name: '#alerts-platform', source_kind: 'channel', grp: storm, start: new Date(now - 14 * 60 * 60 * 1000).toISOString(), count: 12, usual: 1.5, title: '[FIRING] Origin errors above 1% on www', url: '',
+    }],
+    signals_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    updated_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    members: [
+      {
+        entry: umbrellaAuthor, hub: false, score: 0.62, p: 0.83,
+      },
+      {
+        entry: hooliAuthor, hub: false, score: 0.58, p: 0.83,
+      },
+      {
+        entry: globexAuthor, hub: false, score: 0.41, p: 0.74,
+      },
+      {
+        entry: vendorCase, hub: true, score: 0.55, p: 0.8,
+      },
+    ],
+  }, {
+    // An alert hunch: the team's alert channel bursting and a Statuspage's incident, before any
+    // customer wrote in; Umbrella's thread joined it later.
+    id: 'h_fixture2',
+    via: 'burst',
+    alerts: true,
+    status: 'open',
+    p: 0.76,
+    central: storm,
+    first_at: new Date(now - 14 * 60 * 60 * 1000).toISOString(),
+    last_at: new Date(now - 125 * 60 * 1000).toISOString(),
+    orgs: 2,
+    facts: [],
+    signals: [{
+      source: 'sig_fx_alerts', scope: 'team:platform', source_name: '#alerts-platform', source_kind: 'channel', grp: storm, start: new Date(now - 14 * 60 * 60 * 1000).toISOString(), count: 12, usual: 1.5, title: '[FIRING] Origin errors above 1% on www', url: '',
+    }, {
+      source: 'sig_fx_status', scope: 'team:platform', source_name: 'status.example', source_kind: 'statuspage', kind: 'incident', grp: 'signal:sig_fx_status:inc2', start: new Date(now - 13 * 60 * 60 * 1000).toISOString(), count: 1, usual: null, title: 'Elevated origin errors in one region', url: 'https://status.example/incidents/inc2',
+    }],
+    signals_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+    updated_at: new Date(now - 100 * 60 * 1000).toISOString(),
+    members: [
+      {
+        entry: storm, hub: true, score: null, p: 0.76, scope: 'team:platform',
+      },
+      {
+        entry: 'signal:sig_fx_status:inc2', hub: true, score: null, p: 0.76, scope: 'team:platform',
+      },
+      {
+        entry: umbrellaAuthor, hub: false, score: 0.44, p: 0.68, scope: 'org:umbrella',
+      },
+    ],
+  }];
+  // The teams' and customers' signal sources (src/signals.js), for their pages' Signals card.
+  const signalSources = [{
+    id: 'sig_fx_alerts', scope: 'team:platform', kind: 'channel', name: '#alerts-platform', url: null, channel: 'slack:T-FAKE:C0ALERTS01', include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 7 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 412, last_at: new Date(now - 6 * 60 * 1000).toISOString(),
+  }, {
+    paths: ['products/initech/edge.md'], id: 'sig_fx_status', scope: 'team:platform', kind: 'statuspage', name: 'status.example', url: 'https://status.example/', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 4 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 8, last_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+  }, {
+    id: 'sig_fx_acme', scope: 'org:acme', kind: 'rss', name: 'Acme status history', url: 'https://status.acme.example/history.atom', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 30 * 60 * 1000).toISOString(), failed_at: new Date(now - 9 * 60 * 1000).toISOString(), error: 'HTTP 503', items: 3, last_at: new Date(now - 3 * 86400 * 1000).toISOString(),
+  }];
   const threadLinks = [{
     a: agencyMove, b: preview503, score: 0.87, p: 0.81, via: ['owner', 'clef'],
   }, {
@@ -2291,6 +3306,9 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     partners: PARTNERS,
     threadOrgs,
     threadLinks,
+    hunches,
+    signalSources,
+    signalKinds: SOURCE_KINDS,
     people,
     members: MEMBERS,
     threads,
@@ -2305,6 +3323,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     drafts,
     bashRequests,
     toolRequests,
+    browserRequests,
     sidebars,
     sourceViews,
     sourcePage,

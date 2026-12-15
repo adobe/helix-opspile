@@ -1128,7 +1128,7 @@ function wire() {
   Header.user(me, Header.role(me));
   Header.init(me);
   if (!me.admin) {
-    $('body').innerHTML = `<div class="empty">What opspile costs is for the admin team. <a href="${esc(Header.href('inbox'))}">Back to the inbox</a></div>`;
+    $('body').innerHTML = `<div class="empty">What the inbox costs is for the admin team. <a href="${esc(Header.href('inbox'))}">Back to the inbox</a></div>`;
     return;
   }
   fromUrl();

@@ -13,7 +13,8 @@
 /**
  * A person of D1 (`people`, alias `p`) as both their cards show them (src/person.js,
  * src/teamprofile.js): the best of what their platform accounts (`identities`) say, whichever
- * account is on screen. Each is SQL for a column, `person` the SQL of their id.
+ * account is on screen. Each is SQL for a column, `person` the SQL of their id; and `nameFill`
+ * records a name their row lacks.
  */
 
 /** SQL: a person's picture: their own account's, Slack's before Teams', Gravatar's last. */
@@ -27,13 +28,39 @@ export const TITLE = (person) => `(SELECT i.title FROM identities i WHERE i.pers
     AND i.title IS NOT NULL AND i.title != '' ORDER BY i.source = 'slack' DESC LIMIT 1)`;
 
 /**
+ * SQL: a person's name as one of their accounts has it: a full one (with a space) first, else
+ * any, Slack's before the others'.
+ */
+const accountName = (person, full) => `(SELECT COALESCE(i.display_name, i.name) FROM identities i
+    WHERE i.person = ${person} AND COALESCE(i.display_name, i.name) ${full ? "LIKE '% %'" : "!= ''"}
+    ORDER BY i.source = 'slack' DESC LIMIT 1)`;
+
+/** SQL: the best name of a person's own accounts (`NAME` without their row), or NULL. */
+export const ACCOUNT_NAME = (person) => `COALESCE(${accountName(person, true)},
+    ${accountName(person, false)})`;
+
+/**
  * SQL: a person's name: a full one (with a space) first, theirs in D1 else an account's, then
  * a handle; else the start of their mail address (someone added who never posted).
  */
-export const NAME = (person) => {
-  const account = (full) => `(SELECT COALESCE(i.display_name, i.name) FROM identities i
-    WHERE i.person = ${person} AND COALESCE(i.display_name, i.name) ${full ? "LIKE '% %'" : "!= ''"}
-    ORDER BY i.source = 'slack' DESC LIMIT 1)`;
-  return `COALESCE(CASE WHEN p.name LIKE '% %' THEN p.name END, ${account(true)}, NULLIF(p.name, ''),
-    ${account(false)}, SUBSTR(p.email, 1, INSTR(p.email, '@') - 1))`;
-};
+export const NAME = (person) => `COALESCE(CASE WHEN p.name LIKE '% %' THEN p.name END,
+    ${accountName(person, true)}, NULLIF(p.name, ''), ${accountName(person, false)},
+    SUBSTR(p.email, 1, INSTR(p.email, '@') - 1))`;
+
+/**
+ * Records person `id`'s name where their row has none (NULL or ''): `name`, the one they are
+ * signed in with, unless it is blank or a mail address; else their own accounts'
+ * (`ACCOUNT_NAME`), as their first sign-in names a new row (src/api.js `personByEmail`). It
+ * never replaces a name, and never writes a mail address. Only for the signed-in person: `id`
+ * is theirs, never someone they write about or an admin views as. A statement of `db`, to run
+ * or batch.
+ */
+export function nameFill(db, id, name = null) {
+  const given = String(name ?? '').trim();
+  const own = given && !given.includes('@') ? given : null;
+  const named = `COALESCE(?2, ${ACCOUNT_NAME('people.id')})`;
+  // NULL (nothing names them) is NOT LIKE anything: no write. An account whose name is a mail
+  // address gives no name either.
+  return db.prepare(`UPDATE people SET name = ${named}
+    WHERE id = ?1 AND COALESCE(name, '') = '' AND ${named} NOT LIKE '%@%'`).bind(id, own);
+}

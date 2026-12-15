@@ -11,7 +11,7 @@
  */
 
 import {
-  adminHref, portalAdminHref, repoHref, threadHref,
+  adminHref, inboxHref, portalAdminHref, repoHref, threadHref,
 } from './address.js';
 import { admin, channelLabel } from './admin.js';
 import { json } from './http.js';
@@ -42,14 +42,27 @@ import {
 } from './githubrequests.js';
 import { getRequest, listRequests } from './requests.js';
 import {
-  closeQuestion, closeStatement, closing, createQuestion, getQuestion, listQuestions, markTold,
+  closeQuestion, closeStatement, closing, createQuestion, getQuestion, inOwnWords, listQuestions,
+  markTold, replyClosing,
 } from './questions.js';
 import { answerNote } from './agent/question.js';
-import { agentStub } from './agent/stub.js';
-import { ADMIN_TEAM, isAdmin } from './roles.js';
+import { agentStub, decideTool } from './agent/stub.js';
+import { entryOf as threadEntry } from './drafts.js';
+import {
+  endReport, MIN_MOVED, reportOf, routedReports, SHARE, WINDOW_WEEKS,
+} from './followcounts.js';
+import { changeFollow } from './following.js';
+import { mdLink } from './markdown.js';
+import {
+  ADMIN_TEAM, isAdmin, managedTeams, managesTeam,
+} from './roles.js';
+import { maySee, mayWork } from './shares.js';
+import {
+  decidersText, GRANT_MS, mayApprove, routedRequestOf, routedRequests,
+} from './toolrequests.js';
 import { ruleConflicts } from './ruleconflicts.js';
 import { techConflicts } from './techconflicts.js';
-import { advanceWatermark, readState } from './threads.js';
+import { advanceWatermark, permalinkStatement, readState } from './threads.js';
 
 /**
  * The admin team's requests as threads of its inbox. What waits for the admin team (a channel a
@@ -96,9 +109,18 @@ export const KIND_NAMES = {
   rule: 'Rule conflicts',
   question: 'Questions for you',
   github: 'GitHub App installations',
+  tool: 'Tool requests',
+  follow: 'What follows catch',
 };
 /** The kinds that are one person's, not the admin team's: every inbox of theirs has them. */
 export const PERSONAL = new Set(['question']);
+/**
+ * The kinds a team's managers decide, and the admin team: a tool request routed to them
+ * (src/toolrequests.js `approvers`), in the personal view and the team's inbox of its managers,
+ * and the admin team's inbox where it is the admin team's (`toAdmin`); and what a team's follows
+ * catch (src/followcounts.js), routed the same way.
+ */
+export const MANAGED = new Set(['tool', 'follow']);
 /** The kinds without a row that says when they waited from: `request_threads` does. */
 const TRACKED = new Set(['bot', 'account', 'person', 'tech', 'rule']);
 /** The kinds that are worked out each time, and gone once settled. */
@@ -186,7 +208,10 @@ async function logEntry(env, me, key, type, body) {
 // off? }` for the thread view, with `run(values, dryRun)` (the admin route it takes: `{ method,
 // path, body }`), `done(answer, values)` (what came of it, markdown) and `previewed(answer)`
 // (what a dry run says, markdown) here. `question` is what an admin asks a colleague of it
-// (the title, without one).
+// (the title, without one). `reply(env, me, key, text)`, of a kind whose thread takes a typed reply
+// as a decision (an open question: its answer), decides with what `me` wrote in the thread's box
+// (`addNote`): `{ ok, done, at }`, `{ error, at }` when it lost (its words are a note then), or
+// null when it is no decision of theirs.
 //
 // A kind may say what its request is based on: `evidence(env, r, me)`, `{ sections, people }`
 // (src/requestevidence.js), the threads behind what it says and who at Adobe could know, which its
@@ -517,9 +542,9 @@ const integrationKind = {
       ],
     };
     const fields = into ? [personField, ...autoField] : [
-      {
-        name: 'name', label: 'Channel name', type: 'text', max: 80, required: true, value: m ? m.name : r.suggest.name,
-      },
+      ...(m ? [] : [{
+        name: 'name', label: 'Channel name', type: 'text', max: 80, required: true, value: r.suggest.name,
+      }]),
       {
         name: 'org', label: `Customer${r.suggest.known ? `: ${r.suggest.orgName || r.suggest.org}` : ' (new)'}`, type: 'text', max: 63, required: true, value: (m && m.route && m.route.org) || r.suggest.org,
       },
@@ -534,15 +559,17 @@ const integrationKind = {
       ...autoField,
       audienceField,
     ];
+    const approveLabel = m ? `Finish #${m.name}` : 'Approve';
+    const start = m ? `Finishes the reservation for #${md(m.name)}` : 'Creates the channel';
     const actions = open ? [
       {
-        id: 'approve',
-        label: into ? `Add to #${m.name}` : 'Approve',
+        id: m?.resumable ? `resume:${m.channel}` : 'approve',
+        label: into ? `Add to #${m.name}` : approveLabel,
         tone: 'accent',
         off,
         hint: into
           ? `Enrolls ${md(person)} in the channel ${md(org)} has on ${md(r.host)}: ${m.audience === 'individual' ? 'they see the threads they start or are added to, never another member\'s,' : 'they see its threads'} and write there. Recorded as approved by you.`
-          : 'Makes the organization\'s channel in the portal, files it under the team and the customer by hand (a channel-id rule with priority 10 each), then enrolls the person and enables the channel, in that order. Recorded as approved by you.',
+          : `${start}, files it under the selected team and customer, then enrolls the person and enables the channel. Recorded as approved by you.`,
         fields,
         run: (v) => ({
           method: 'POST',
@@ -552,7 +579,7 @@ const integrationKind = {
             person: v.person,
             auto: Boolean(v.auto),
             ...(into ? {} : {
-              name: v.name, org: v.org, team: v.team, audience: v.audience === 'individual' ? 'individual' : 'shared',
+              name: m ? m.name : v.name, org: v.org, team: v.team, audience: v.audience === 'individual' ? 'individual' : 'shared',
             }),
           },
         }),
@@ -567,6 +594,38 @@ const integrationKind = {
         done: () => `Declined ${md(person)}.`,
       },
     ] : [];
+    if (r.destination && m && bound) {
+      const { channel: intoId, name } = r.destination;
+      actions.push({
+        id: `consolidate:${r.status}:${m.channel}:${intoId}`,
+        label: `${open ? 'Approve in' : 'Move to'} #${name}`,
+        hint: `Enroll ${md(person)} in **#${md(name)}** using their verified email address. This removes the empty **#${md(m.name)}** reservation. Threads stay individual. No other member moves.`,
+        run: () => ({
+          method: 'POST',
+          path: 'portal/integration/consolidate',
+          body: {
+            id: r.id, channel: m.channel, into: intoId, status: r.status,
+          },
+        }),
+        done: () => `Enrolled ${md(person)} in #${md(name)} and removed empty #${md(m.name)}.`,
+      });
+    }
+    const moved = r.consolidation;
+    if (moved && r.cleanup && bound) {
+      actions.push({
+        id: `cleanup:${moved.channel}:${r.channel}`,
+        label: `Finish removing #${moved.name}`,
+        hint: 'Remove the unused inbox entry. The membership has already moved.',
+        run: () => ({
+          method: 'POST',
+          path: 'portal/integration/consolidate',
+          body: {
+            id: r.id, channel: moved.channel, into: r.channel, status: 'approved',
+          },
+        }),
+        done: () => `Removed empty #${md(moved.name)} from the inbox.`,
+      });
+    }
     const status = { pending: 'waiting', approved: 'approved', declined: 'declined' }[r.status] || r.status;
     return {
       title: `${person} (${org.length > 40 ? `${org.slice(0, 39).trim()}…` : org}) asks for ${r.product || r.host}`,
@@ -574,10 +633,15 @@ const integrationKind = {
       status,
       askedAt: r.requestedAt,
       askedBy: { name: r.name, email: r.email, customer: true },
-      body: `Asks to use Enterprise Support in ${md(hostOf(r))}, signed in with the host's identity provider, which verified who they are. Nobody has enrolled them yet.\n\n${facts}`,
+      body: `Asks to use Enterprise Support in ${md(hostOf(r))}, signed in with the host's identity provider, which verified who they are.${open ? ' Nobody has enrolled them yet.' : ''}\n\n${facts}`,
+      events: moved ? [{
+        id: 'consolidated',
+        at: new Date(moved.at * 1000).toISOString(),
+        body: `${md(moved.by)} consolidated empty #${md(moved.name)} into #${md(moved.destination)} using the verified mail domain.`,
+      }] : [],
       decidedAt: open ? null : r.decidedAt,
       decidedBy: r.decidedBy,
-      decision: open ? null : rowDecision(r, r.status === 'approved' ? `enrolled${r.channel ? ` in ${code(r.channel)}` : ''}` : ''),
+      decision: open ? null : rowDecision(r, r.status === 'approved' && !moved ? `enrolled${r.channel ? ` in ${code(r.channel)}` : ''}` : ''),
       actions,
     };
   },
@@ -967,52 +1031,6 @@ const partnerKind = {
 
 const botName = (b) => b.displayName || b.name || b.handle || b.id;
 
-/**
- * Whether the thread agents may message the bot `b` (`ask_bot`, src/agent/askbot.js): the review's
- * actions of an Adobe Slack bot with a user of its own, which can be mentioned; none of another.
- */
-function askActions(b, name) {
-  if (b.source !== 'slack' || !/^[UW][A-Z0-9]+$/.test(b.id || '') || (!b.ours && !b.askable)) {
-    return [];
-  }
-  const where = (a) => {
-    const x = (a && a.bot) || b;
-    return x.askChannelName ? `#${x.askChannelName}` : x.askChannel;
-  };
-  return [
-    {
-      id: 'ask',
-      label: b.askable ? 'Where opspile messages it' : 'Opspile may message it',
-      pressed: b.askable,
-      hint: 'The agents ask it what it knows, as the opspile app, in a Slack channel of Adobe\'s only, where the app and the bot are members: give its link. Everyone in the channel reads along, and the inbox files it like any channel: turn its thread agents off, or no agent asks there, and put it under Ignore unless these conversations should show in the inbox. The agents are told what it knows, and when to ask it.',
-      fields: [
-        {
-          name: 'channel', label: 'Slack channel', type: 'text', max: 200, value: b.askChannel || '', required: true,
-        },
-        {
-          name: 'about', label: 'What it knows, and when to ask it', type: 'textarea', max: 1500, value: b.askAbout || '',
-        },
-      ],
-      run: (v) => ({
-        method: 'PUT',
-        path: 'bots',
-        body: {
-          key: b.key, askable: true, channel: v.channel, about: v.about || null,
-        },
-      }),
-      done: (a) => `The agents may message ${md(name)} in ${md(where(a))}.`,
-    },
-    ...(b.askable ? [{
-      id: 'unask',
-      label: 'Opspile may not message it',
-      tone: 'negative',
-      hint: 'The agents stop asking it from their next turn. The conversations they had stay in the channel.',
-      run: () => ({ method: 'PUT', path: 'bots', body: { key: b.key, askable: false } }),
-      done: () => `The agents no longer message ${md(name)}.`,
-    }] : []),
-  ];
-}
-
 const botKind = {
   async list(env) {
     const { bots } = await (await listBots(env)).json();
@@ -1037,7 +1055,6 @@ const botKind = {
     const name = botName(b);
     const open = b.ours === null && b.messages > 0;
     const where = b.channel && (b.source === 'teams' ? [b.group, b.channel].filter(Boolean).join(' › ') : `#${b.channel}`);
-    const askIn = b.askChannelName ? `#${b.askChannelName}` : b.askChannel;
     const recent = (b.recent || []).map((m) => {
       const ch = m.channel && (b.source === 'teams' ? [m.group, m.channel].filter(Boolean).join(' › ') : `#${m.channel}`);
       return `${quote(m.preview || '(no text)')}\n>\n> — ${ch ? `${md(ch)}, ` : ''}[open the thread](${threadHref({ team: m.team, thread: m.thread, org: m.org })})`;
@@ -1047,8 +1064,6 @@ const botKind = {
       b.handle && b.handle !== b.name ? `- Mentioned as @${md(b.handle)}` : '',
       `- ${code(b.id)}`,
       b.alerts ? '- Only posts alerts: the threads it starts are alerts' : '',
-      b.askable ? `- The agents may message it in ${md(askIn)}${b.asks ? `: ${plural(b.asks, 'question')} so far` : ''}` : '',
-      b.askable && b.askAbout ? `- What they are told of it:\n\n${quote(b.askAbout)}\n` : '',
     ].filter(Boolean).join('\n');
     const said = b.ours === null ? null
       : `**${b.ours ? 'Adobe\'s' : 'External'}**, said ${md(b.oursBy || 'an admin')}`;
@@ -1101,7 +1116,6 @@ const botKind = {
           }),
           done: (a) => `${md(name)} shows as ${md(botName(a.bot || b))}${a.bot?.displayAvatar ? ', with its picture' : ''}.`,
         },
-        ...askActions(b, name),
       ],
     };
   },
@@ -1602,6 +1616,10 @@ function answerLog(q) {
   if (q.status === 'unknown') {
     return `Does not know.${note}`;
   }
+  // A reply typed in the question's thread: their words are the answer.
+  if (inOwnWords(q)) {
+    return `Answered, in their own words:${note}`;
+  }
   return `Answered:\n\n${answersText(q)}${note}`;
 }
 
@@ -1610,11 +1628,11 @@ function answerLog(q) {
  * `shut`, if it still waits: how it ended goes into the request's decision log, as a note of
  * whoever answered (`me`), in one batch with the close and its `told_at`, so that an answered
  * question has its note there, once (docs/models/Question.tla); then the admin team's inboxes
- * hear of it. Whether it closed it.
+ * hear of it. `also` goes into the batch before the close, at its time `at` (a typed reply's note,
+ * `noteUnlessOpen`). Whether it closed it.
  */
-async function tellRequest(env, q, shut, me) {
-  const at = now();
-  const [, closed] = await env.DB.batch([
+async function tellRequest(env, q, shut, me, { at = now(), also = [] } = {}) {
+  const res = await env.DB.batch([
     // Written when the close after it closes the question: the same condition, in one transaction.
     env.DB.prepare(`INSERT INTO request_log (request, type, body, person, author_name,
         author_email, at) SELECT ?, 'note', ?, ?, ?, ?, ?
@@ -1629,8 +1647,10 @@ async function tellRequest(env, q, shut, me) {
         q.id,
         at,
       ),
+    ...also,
     closeStatement(env, q.id, shut, at, { told: true }),
   ]);
+  const closed = res[res.length - 1];
   if (!(closed && closed.meta && closed.meta.changes)) {
     return false;
   }
@@ -1639,6 +1659,19 @@ async function tellRequest(env, q, shut, me) {
     await announceRequest(env, parsed.kind, parsed.id);
   }
   return true;
+}
+
+/**
+ * The statement that writes `text` into the log of question `q`'s thread (`key`) as a note of
+ * `me`'s at `at`, unless `q` still waits then. In one batch before the close, a reply typed in its
+ * thread is the question's note when the close closes it, else a note of the thread's as any other:
+ * never both, never neither (docs/models/Question.tla, `Kept`).
+ */
+function noteUnlessOpen(env, me, key, q, text, at) {
+  return env.DB.prepare(`INSERT INTO request_log (request, type, body, person, author_name,
+      author_email, at) SELECT ?, 'note', ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM questions WHERE id = ? AND status = 'open' AND deadline > ?)`)
+    .bind(key, text, me.id || null, me.name || null, me.email || null, at, q.id, at);
 }
 
 /**
@@ -1662,11 +1695,46 @@ async function tellAgent(env, q, by) {
   }
 }
 
+/**
+ * The platforms whose threads a question's card opens there too: not the customer portal, which
+ * is its customers' (the inbox keeps no link of its messages; one would be to their own pages).
+ */
+const ELSEWHERE = new Set(['slack', 'teams', 'discord']);
+
+/**
+ * Where agent question `q` comes from on its platform, for `me`: `{ source, permalink }`, the
+ * link its thread's view opens it there with (src/threads.js `permalinkStatement`), for whoever
+ * that view shows the thread to (src/shares.js `maySee`). Null for an admin's question (its
+ * thread a request), a thread of the customer portal, one gone or without a link, and one that
+ * could not be read: its card is shown without it then, and asks again the next time.
+ */
+async function originOf(env, me, q) {
+  if (isRequestKey(q.thread)) {
+    return null;
+  }
+  try {
+    const e = await threadEntry(env, q.thread);
+    if (!e || !ELSEWHERE.has(e.source) || !await maySee(env, me)(e.teams, e)) {
+      return null;
+    }
+    const row = await permalinkStatement(env.DB, JSON.stringify(e.keys), e.key).first();
+    const permalink = String((row && row.permalink) || '');
+    return /^https:\/\//.test(permalink) ? { source: e.source, permalink } : null;
+  } catch (err) {
+    console.error(JSON.stringify({ route: 'requests', origin: q.id, error: err.message }));
+    return null;
+  }
+}
+
 const questionKind = {
-  list: (env, me) => listQuestions(env, { email: me.email, limit: LIMIT }),
+  list: async (env, me) => Promise.all((await listQuestions(env, { email: me.email, limit: LIMIT }))
+    .map(async (q) => ({ ...q, origin: await originOf(env, me, q) }))),
   async get(env, id, me) {
     const q = await getQuestion(env, id);
-    return q && me && q.person.email === String(me.email || '').toLowerCase() ? q : null;
+    if (!(q && me && q.person.email === String(me.email || '').toLowerCase())) {
+      return null;
+    }
+    return { ...q, origin: await originOf(env, me, q) };
   },
   id: (q) => q.id,
   describe(q) {
@@ -1675,9 +1743,11 @@ const questionKind = {
     const fromRequest = isRequestKey(q.thread);
     const asker = (q.askedBy && (q.askedBy.name || q.askedBy.email)) || 'The admin team';
     const link = threadHref({ team: q.team, thread: q.thread });
+    // Beside it, the thread on its platform, where the person may answer the customer themselves.
+    const there = q.origin ? ` (${mdLink(`in ${PLATFORM[q.origin.source]}`, q.origin.permalink)})` : '';
     const items = q.items.map((item, i) => `${i + 1}. **${md(item.text)}**${item.guess ? `\n   My guess: ${md(item.guess)}` : ''}`).join('\n');
     const facts = [
-      fromRequest ? `- About the admin team's request **${md(q.title || 'a request')}**` : `- From [${md(q.title || 'a thread')}](${link})`,
+      fromRequest ? `- About the admin team's request **${md(q.title || 'a request')}**` : `- From [${md(q.title || 'a thread')}](${link})${there}`,
       q.sidebar ? `- Asked while it answered ${md(q.askedFor || 'someone')} in the thread's sidebar` : '',
       open && fromRequest ? `- Waits for you until ${q.deadline.slice(0, 10)}; the answer goes to the admin team's request, never to a customer` : '',
       open && !fromRequest ? `- Waits for you until ${q.deadline.slice(0, 10)}; the answer goes to the agent only, never to the customer` : '',
@@ -1705,20 +1775,30 @@ const questionKind = {
       note: values.note || '',
       passedTo: values.who || '',
     });
+    const gone = { error: 'it is not waiting any more: answered meanwhile, or expired', status: 409 };
+    // Closes it as `shut`, and tells whoever asked: `{ ok, told }`, or `gone`. `also` goes into the
+    // close's batch before it, at its time `at` (a typed reply's note, `noteUnlessOpen`).
+    const settle = async (env, me, shut, { at = now(), also = [] } = {}) => {
+      if (fromRequest) {
+        const logged = await tellRequest(env, q, shut, me, { at, also });
+        return logged ? { ok: true, told: { ok: true } } : gone;
+      }
+      const changed = (r) => Boolean(r && r.meta && r.meta.changes);
+      const won = also.length
+        ? changed((await env.DB.batch([...also, closeStatement(env, q.id, shut, at)])).pop())
+        : await closeQuestion(env, q.id, shut, new Date(at));
+      if (!won) {
+        return gone;
+      }
+      const closed = await getQuestion(env, q.id);
+      return { ok: true, told: await tellAgent(env, closed, me.name || me.email) };
+    };
     const act = (status) => async (env, me, values) => {
       const shut = close(status, values);
       if (status === 'answered' && !shut.answers.some((a) => a.pick || a.text)) {
         return { error: 'answer at least one of the questions', status: 400 };
       }
-      const gone = { error: 'it is not waiting any more: answered meanwhile, or expired', status: 409 };
-      if (fromRequest) {
-        return await tellRequest(env, q, shut, me) ? { ok: true, told: { ok: true } } : gone;
-      }
-      if (!await closeQuestion(env, q.id, shut)) {
-        return gone;
-      }
-      const closed = await getQuestion(env, q.id);
-      return { ok: true, told: await tellAgent(env, closed, me.name || me.email) };
+      return settle(env, me, shut);
     };
     const told = (a) => {
       if (fromRequest) {
@@ -1726,11 +1806,28 @@ const questionKind = {
       }
       return a.told && a.told.error ? ` The agent was not told (${md(a.told.error)}): tell it in the thread's sidebar.` : ' The agent goes on with it.';
     };
+    // A reply typed in its thread (`addNote`, key `key`) while it waits, by whom it asks: their
+    // answer in their own words, or their "I don't know" when Clef says it declines
+    // (src/questions.js replyClosing), their words its note. One that loses to another answer or to
+    // the deadline is a note of the thread's instead, in the close's batch. Anyone else's, or one
+    // viewed as someone, is no answer (null): only whom it asks closes it.
+    const reply = async (env, me, key, text) => {
+      if (me.readonly || q.person.email !== String(me.email || '').toLowerCase()) {
+        return null;
+      }
+      const shut = await replyClosing(env, q, text);
+      const at = now();
+      const also = [noteUnlessOpen(env, me, key, q, text, at)];
+      const res = await settle(env, me, shut, { at, also });
+      const said = shut.status === 'unknown' ? `Told ${by} you don't know.` : `Sent to ${by} as your answer.`;
+      return { ...res, at, done: res.ok ? `${said}${told(res)}` : null };
+    };
     let decision = null;
     if (!open) {
       const then = QUESTION_DONE[q.status] || q.status;
       const how = {
-        answered: `\n\n${answersText(q)}`,
+        // Typed in its thread, the answer is their words, the note below.
+        answered: inOwnWords(q) ? '' : `\n\n${answersText(q)}`,
         passed: q.passedTo ? `: ask ${md(q.passedTo)}` : '',
         expired: ': nobody answered it in time',
       }[q.status] || '';
@@ -1739,6 +1836,8 @@ const questionKind = {
     return {
       title: q.title ? `Question on ${q.title}` : 'A question from a thread agent',
       team: q.team,
+      // The thread on its platform (`originOf`): its view's header and a notification open it.
+      origin: fromRequest ? null : q.origin || null,
       author: fromRequest && q.askedBy ? null : { name: 'Thread agent', kind: 'app', staff: true },
       open,
       status: open ? 'asked' : q.status,
@@ -1752,6 +1851,7 @@ const questionKind = {
       // What they answered is theirs to say, as a reply in the thread; an expiry is the inbox's.
       answeredBy: q.status === 'expired' ? null : q.person,
       decision,
+      reply: open ? reply : null,
       actions: open ? [
         {
           id: 'answer',
@@ -1796,6 +1896,218 @@ const questionKind = {
   },
 };
 
+const TOOL_GRANT_HOURS = GRANT_MS / (60 * 60 * 1000);
+
+/** How tool request `r` was decided, as its thread says it. */
+function toolDecision(r) {
+  const by = (p) => `**${md((p && p.name) || 'Someone')}**`;
+  return {
+    granted: `**Granted** by ${by(r.by)}, until ${r.expires_at && r.expires_at.slice(0, 16).replace('T', ' ')} UTC: the thread's agent has it in every turn.`,
+    ended: `**Granted** by ${by(r.by)}; the ${TOOL_GRANT_HOURS} hours are over.`,
+    revoked: `**Granted** by ${by(r.by)}, ended early by ${by(r.revoked_by)}.`,
+    denied: `**Denied** by ${by(r.by)}.`,
+    expired: '**Expired**: nobody decided in time. The agent may ask again.',
+  }[r.status] || null;
+}
+
+/**
+ * A tool request routed to a team's managers, or to the admin team (src/toolrequests.js
+ * `approvers`): another team's MCP server, or a global one only the admin team switches, that a
+ * thread agent asked for in its sidebar (src/agent/toolrequest.js). Its thread is the agent's
+ * reason, what the server gives, where it was asked and who decides; Grant, Deny and End now are
+ * the sidebar's (`decideTool`, src/agent/stub.js), as the person deciding, so its checks hold:
+ * only who decides grants it, and the agent is told in its sidebar.
+ */
+const toolKind = {
+  list: (env, me, { admins = false } = {}) => routedRequests(env, {
+    teams: managedTeams(me), admin: admins, limit: LIMIT,
+  }),
+  async get(env, id, me) {
+    const r = await routedRequestOf(env, id);
+    return r && mayApprove(me, r.approvers) ? r : null;
+  },
+  id: (r) => r.id,
+  describe(r, n) {
+    const open = r.status === 'pending';
+    const global = /^global:/.test(r.name);
+    const owner = r.approvers === 'admin' ? null : r.approvers;
+    const link = threadHref({ team: r.threadTeam, thread: r.thread });
+    const where = `[${md(r.threadTitle || 'a thread')}](${link})`;
+    const whose = global ? 'a global MCP server only the admin team switches'
+      : `${md(poss(n.team(owner)))} MCP server`;
+    const decides = decidersText(r.approvers, owner && n.team(owner));
+    const facts = [
+      r.about ? `- What it gives: ${md(r.about)}` : '',
+      `- Who decides: ${md(decides)}, ${global ? 'as only it switches it' : `as it carries ${md(poss(n.team(owner)))} credentials`}. Whoever only works the thread may deny it, not grant it.`,
+      `- A grant is that thread's, for every turn of its agent, for ${TOOL_GRANT_HOURS} hours. It turns the server on in no channel, neither ${md(poss(n.team(r.threadTeam)))} nor ${global ? 'any other' : md(poss(n.team(owner)))}.`,
+      open ? `- Waits until ${r.deadline.slice(0, 16).replace('T', ' ')} UTC.` : '',
+    ].filter(Boolean).join('\n');
+    const act = (action) => async (env, me) => {
+      const body = { thread: r.thread, id: r.id };
+      const seeing = maySee(env, me);
+      const res = await decideTool(env, me, body, mayWork(env, me), action, { seeing });
+      const said = await res.json().catch(() => ({}));
+      return res.ok ? { ok: true, told: said } : { error: said.error || `failed (${res.status})`, status: res.status };
+    };
+    const told = (a) => (a.told && a.told.error ? ` The agent was not told (${md(a.told.error)}): it has it from its next message.` : ' The agent was told in its sidebar.');
+    let actions = [];
+    if (open) {
+      actions = [
+        {
+          id: 'grant',
+          label: 'Grant for a day',
+          tone: 'accent',
+          hint: `The thread's agent gets ${md(r.title)} in that thread for ${TOOL_GRANT_HOURS} hours, in every turn; you can end it early. Nothing else changes.`,
+          act: act('grant'),
+          done: (a) => `Granted.${told(a)}`,
+        },
+        {
+          id: 'deny',
+          label: 'Deny',
+          tone: 'negative',
+          act: act('deny'),
+          done: (a) => `Denied.${told(a)}`,
+        },
+      ];
+    } else if (r.status === 'granted') {
+      actions = [{
+        id: 'revoke', label: 'End now', tone: 'negative', act: act('revoke'), done: () => 'Ended: the agent goes without it from its next message.',
+      }];
+    }
+    return {
+      title: `${r.title} for ${r.threadTitle || 'a thread'}`,
+      team: r.toAdmin ? ADMIN_TEAM : owner,
+      author: { name: 'Thread agent', kind: 'app', staff: true },
+      open,
+      status: r.status,
+      askedAt: r.created_at,
+      askedBy: null,
+      body: `The agent of ${where}, a thread of ${md(poss(n.team(r.threadTeam)))} with ${md(n.org(r.threadOrg))}, asks for **${md(r.title)}**, ${whose}, in that thread${r.asker ? `, for ${md(r.asker)}, who asked it in the thread's sidebar` : ''}:\n\n${quote(r.reason)}\n\n${facts}`,
+      decidedAt: r.revoked_at || r.decided_at
+        || ({ expired: r.deadline, ended: r.expires_at }[r.status]) || null,
+      decidedBy: null,
+      answeredBy: null,
+      decision: toolDecision(r),
+      actions,
+    };
+  },
+};
+
+const NOUNS = { tech: 'product', area: 'topic' };
+const num = (n) => Number(n).toLocaleString('en-US');
+/** Where a report's team works the threads of its target: its inbox, filtered to it. */
+const caughtHref = (r) => inboxHref({
+  team: r.team, query: { [r.kind === 'tech' ? 'f.tech' : 'f.topic']: r.target },
+});
+const REPORT_DONE = {
+  seen: 'Seen', kept: 'Kept', unfollowed: 'Unfollowed', back: 'Back', moved: 'Moved',
+};
+
+/** The likely cause of report `r`'s move, as its thread says it: a line for each, or one. */
+function causeLines(r) {
+  const c = r.cause || {};
+  const lines = [];
+  if (c.catalog && c.catalog.length) {
+    const teams = c.catalog.map((t) => md(r.causeTeams[t] || t));
+    lines.push(`- Since ${r.since}, the catalog or the areas of ${teams.join(', ')} were compiled again: a product or a topic was added, split out, changed or removed, and Clef asks what the files say now.`);
+  }
+  if (c.relabeled) {
+    lines.push(`- Since ${r.since}, ${num(c.relabeled)} of the ${num(c.total)} conversations of the last ${WINDOW_WEEKS} weeks were labeled again without a new message: a relabel, with Clef's answers as they are now.`);
+  }
+  return lines.length ? lines.join('\n')
+    : `- Since ${r.since}, no catalog or areas were compiled again, and no relabel: its threads moved by themselves, or Clef answers its question otherwise.`;
+}
+
+/**
+ * What a team's follow catches (src/followcounts.js): a technology or an area it follows that
+ * went up or down by more than a tenth since the day before (`moved`), or that no team has any
+ * more (`gone`), told to the team's managers (or the admin team, as a tool request is routed).
+ * Its thread names the product or the topic, the counts and the likely cause, never a thread or a
+ * customer. Seen, Keep it and Unfollow end it; nothing ends a follow without them.
+ */
+const followKind = {
+  list: (env, me, { admins = false } = {}) => routedReports(env, {
+    teams: managedTeams(me), admin: admins, limit: LIMIT,
+  }),
+  async get(env, id, me) {
+    const r = await reportOf(env, id);
+    return r && managesTeam(me, r.team) ? r : null;
+  },
+  id: (r) => r.id,
+  describe(r) {
+    const open = r.status === 'open';
+    const noun = NOUNS[r.kind];
+    const name = r.name || r.target;
+    const team = md(r.teamName);
+    const gone = r.what === 'gone';
+    const unfollow = {
+      id: 'unfollow',
+      label: 'Unfollow',
+      tone: 'negative',
+      hint: `${team} no longer follows **${md(name)}**: its threads are in ${md(poss(r.teamName))} inbox only where they are anyway (filed under it, or shared with it).`,
+      act: async (env, me) => {
+        const res = await changeFollow(env, me, {
+          kind: r.kind, target: r.target, team: r.team, follow: false,
+        });
+        return res.error ? res : endReport(env, me, r.id, 'unfollowed');
+      },
+      done: () => `Unfollowed: ${team} no longer follows ${md(name)}.`,
+    };
+    const actions = [];
+    if (open && !gone) {
+      actions.push({
+        id: 'seen', label: 'Seen', tone: 'accent', hint: `${team} keeps following **${md(name)}**, as it catches now.`, act: (env, me) => endReport(env, me, r.id, 'seen'), done: () => 'Seen.',
+      }, unfollow);
+    } else if (open) {
+      actions.push(unfollow, {
+        id: 'keep', label: 'Keep it', hint: `${team} keeps following it, and is not told again while it stays gone (it comes back if a team writes it again).`, act: (env, me) => endReport(env, me, r.id, 'kept'), done: () => 'Kept: not told again while it stays gone.',
+      });
+    } else if (r.status === 'kept') {
+      actions.push(unfollow);
+    }
+    const where = r.kind === 'tech'
+      ? 'no team\'s catalog has it (no file under `products/` of any team\'s knowledge base), and no move says where it went (`moved_from`)'
+      : 'no team\'s knowledge base has its file under `areas/` any more: it was deleted, or renamed without `moved_from`';
+    let body;
+    let title;
+    if (gone) {
+      title = `${name}: gone, still followed`;
+      const id = r.name ? ` (${code(r.target)})` : '';
+      body = `**${md(name)}**${id}, a ${noun} ${team} follows, is gone: ${where}. Clef no longer asks about it, so the follow catches no new threads, and nothing ends it by itself.\n\n- Unfollow it, or follow what it became; Keep it to be told nothing more while it stays gone.\n- Found by the daily count of ${r.day}.`;
+    } else {
+      const d = r.after - r.before;
+      const pct = r.before ? `${d > 0 ? '+' : ''}${Math.round((d / r.before) * 100)}%` : 'from none';
+      title = `${name}: ${num(r.before)} → ${num(r.after)} threads`;
+      body = `**${md(name)}**, a ${noun} ${team} follows, catches **${plural(r.after, 'thread')}** of the last ${WINDOW_WEEKS} weeks, ${d > 0 ? 'up' : 'down'} from ${num(r.before)} on ${r.since} (${pct}): ${md(poss(r.teamName))} inbox has ${num(Math.abs(d))} ${d > 0 ? 'more' : 'fewer'} of them. [Its threads](${caughtHref(r)})\n\nLikely why:\n\n${causeLines(r)}\n\nCounted daily: the conversations ${r.kind === 'tech' ? 'that show it' : 'Clef puts in it'}, begun in the last ${WINDOW_WEEKS} weeks; a move of more than ${Math.round(SHARE * 100)}%, and of ${MIN_MOVED} threads at least, is told. Seen keeps the follow as it is, Unfollow ends it.`;
+    }
+    let decision = null;
+    if (!open) {
+      const by = r.decidedBy ? ` by ${md(who(r.decidedBy))}` : '';
+      decision = {
+        seen: `**Seen**${by}.`,
+        kept: `**Kept**${by}: not told again while it stays gone.`,
+        unfollowed: `**Unfollowed**${by || `: ${team} no longer follows it`}.`,
+        back: `**Back**: a team has ${md(name)} again.`,
+        moved: `**Moved**: a team's file took it in (\`moved_from\`), and ${team} follows it as **${md(r.movedName || r.movedTo)}**${r.movedName ? ` (${code(r.movedTo)})` : ''} now.`,
+      }[r.status] || null;
+    }
+    return {
+      title,
+      team: r.toAdmin ? ADMIN_TEAM : r.team,
+      open,
+      status: open ? 'review' : r.status,
+      askedAt: r.createdAt,
+      askedBy: null,
+      body,
+      decidedAt: open ? null : r.decidedAt,
+      decidedBy: null,
+      answeredBy: null,
+      decision: decision && REPORT_DONE[r.status] ? decision : null,
+      actions,
+    };
+  },
+};
+
 const KIND = {
   channel: channelKind,
   member: memberKind,
@@ -1811,6 +2123,8 @@ const KIND = {
   rule: ruleKind,
   question: questionKind,
   github: githubKind,
+  tool: toolKind,
+  follow: followKind,
 };
 
 // ---- the log and the times ---------------------------------------------------------------------
@@ -2004,7 +2318,10 @@ function entryOf(key, kind, d, messages) {
     waiting_on: d.open ? 'us' : 'nobody',
     draft: null,
     members: [{ thread: key, last_at: at, any_at: at }],
-    request: { kind, status: d.status, open: d.open },
+    // A question's thread on its platform (`originOf`), if it has one: its notification opens it.
+    request: {
+      kind, status: d.status, open: d.open, ...(d.origin ? { origin: d.origin } : {}),
+    },
     ...(asks ? { sideNew: [key] } : {}),
   };
 }
@@ -2019,7 +2336,9 @@ async function marksOf(env, keys) {
   }
   const { results } = await env.DB.prepare(`SELECT w.person, w.thread, w.read_at, p.staff,
       (EXISTS (SELECT 1 FROM team_members m WHERE m.person = w.person AND m.team = ?1)
-        OR (w.thread >= 'request:question:' AND w.thread < 'request:question;')) AS in_team
+        OR (w.thread >= 'request:question:' AND w.thread < 'request:question;')
+        OR (w.thread >= 'request:tool:' AND w.thread < 'request:tool;')
+        OR (w.thread >= 'request:follow:' AND w.thread < 'request:follow;')) AS in_team
     FROM watermarks w JOIN people p ON p.id = w.person
     WHERE w.thread >= 'request:' AND w.thread < 'request;'
       AND w.thread IN (SELECT value FROM json_each(?2))`).bind(ADMIN_TEAM, JSON.stringify(keys)).all();
@@ -2040,6 +2359,17 @@ const goneOf = (row) => ({
 });
 
 /**
+ * The closed questions of `entries`, read up to their end by whom they ask, as `readState` takes a
+ * post of theirs (`own`): never unread, unseen nor waiting, whenever they last opened them. A
+ * question's thread is its person's alone, and once it is closed nothing comes into it for them to
+ * read: the expiry's line is the inbox's (written at the deadline, after they last looked), and a
+ * note is their own. Whom a question asks is Adobe's (`askTeammate`, `askColleague`).
+ */
+const closedRead = (entries) => new Map(entries
+  .filter((t) => t.request.kind === 'question' && !t.request.open)
+  .map((t) => [t.thread, { at: t.last_at, staff: 1 }]));
+
+/**
  * GET /api/requests: the admin team's requests as entries of its inbox (`threads`, shaped as
  * src/api.js `inbox` shapes a thread's, with `request: { kind, status, open }`), every one that
  * waits and the latest decided of each kind, with the viewer's read state.
@@ -2051,10 +2381,11 @@ export async function requestEntries(env, me, { mine = false } = {}) {
   // tracks of them is read and written only then (a personal listing has none of them, so it
   // would take every tracked conflict for gone).
   const admins = !mine && isAdmin(me);
-  const kinds = Object.entries(KIND).filter(([kind]) => PERSONAL.has(kind) || admins);
+  const kinds = Object.entries(KIND)
+    .filter(([kind]) => PERSONAL.has(kind) || MANAGED.has(kind) || admins);
   const lists = await Promise.all(kinds.map(async ([kind, k]) => {
     try {
-      return (await k.list(env, me)).map((r) => ({ kind, id: k.id(r), r }));
+      return (await k.list(env, me, { admins })).map((r) => ({ kind, id: k.id(r), r }));
     } catch (e) {
       console.error(JSON.stringify({ route: 'requests', kind, error: e.message }));
       return null;
@@ -2085,7 +2416,7 @@ export async function requestEntries(env, me, { mine = false } = {}) {
     },
   )));
   const marks = await marksOf(env, entries.map((e) => e.thread));
-  return { threads: readState(entries, marks, [], me.id) };
+  return { threads: readState(entries, marks, [], me.id, new Map(), closedRead(entries)) };
 }
 
 /** What an admin asks a colleague of a request: its title as a question, without one. */
@@ -2225,7 +2556,7 @@ function withEvidence(key, d, ev, n) {
  */
 async function findRequest(env, me, key, { evidence = true } = {}) {
   const parsed = parseRequestKey(key);
-  if (!parsed || (!PERSONAL.has(parsed.kind) && !isAdmin(me))) {
+  if (!parsed || (!PERSONAL.has(parsed.kind) && !MANAGED.has(parsed.kind) && !isAdmin(me))) {
     return null;
   }
   const k = KIND[parsed.kind];
@@ -2287,6 +2618,8 @@ export async function requestThread(env, me, key) {
       status: x.d.status,
       open: x.d.open,
       actions: x.d.actions.map(shownAction),
+      // A question's thread on its platform (`originOf`): the header opens it there.
+      ...(x.d.origin ? { origin: x.d.origin } : {}),
     },
     can_work: true,
     can_post: true,
@@ -2343,7 +2676,10 @@ const announce = (env, key, x = null) => {
 
 /**
  * POST /api/requests/note `{ key, text }`: what `me` writes in request `key`'s thread, its
- * decision log; it is read by them up to it. Answers with the thread as it is now.
+ * decision log; it is read by them up to it. Answers with the thread as it is now. In a question's
+ * thread while it waits for them, it is their answer (its kind's `reply`): it closes the question
+ * and tells whoever asked, as a button does, with `done`; one that lost to another answer or to the
+ * deadline is a note as any other.
  */
 export async function addNote(env, me, body) {
   const key = clean(body && body.key, 600);
@@ -2355,11 +2691,23 @@ export async function addNote(env, me, body) {
   if (!x) {
     return json({ error: 'no such request' }, 404);
   }
-  const at = await logEntry(env, me, key, 'note', text);
+  const replied = x.d.reply ? await x.d.reply(env, me, key, text) : null;
+  if (replied && replied.ok) {
+    // Read up to the decision, their words, before the room says the thread changed.
+    const thread = await decidedThread(env, me, key);
+    await announce(env, key, x);
+    console.log(JSON.stringify({
+      route: 'requests', resolved: x.kind, action: 'reply', by: me.id,
+    }));
+    return json({ ok: true, done: replied.done, thread });
+  }
+  // A reply that lost is in the log already, written in its close's batch.
+  const at = replied ? replied.at : await logEntry(env, me, key, 'note', text);
   await advanceWatermark(env.DB, me.id, key, at, 'post');
   console.log(JSON.stringify({ route: 'requests', note: x.kind, by: me.id }));
   await announce(env, key, x);
-  return json({ ok: true, thread: await requestThread(env, me, key) });
+  const lost = replied ? { done: 'It was not waiting any more (answered meanwhile, or expired): kept as your note.' } : {};
+  return json({ ok: true, ...lost, thread: await requestThread(env, me, key) });
 }
 
 /**

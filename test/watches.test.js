@@ -253,16 +253,29 @@ describe('watching a thread', () => {
     const e = env();
     post(e, B, hour(8));
     await quiet(() => setWatch(watcher(e), { url: B, why: 'x' }, NOW));
-    post(e, B, hour(3), { author: 'Vic' });
+    post(e, B, hour(3), { author: 'Vic', id: '1792000100.000301' });
     post(e, B, hour(2), { author: 'opspile', staff: 1, kind: 'bot' });
-    post(e, B, hour(1), { author: 'Ada', staff: 1 });
+    post(e, B, hour(1), { author: 'Ada', staff: 1, id: '1792000100.000303' });
     const r = await quiet(() => notifyWatched(e, B, NOW));
     assert.deepEqual([r.result, r.told], ['told', 1]);
     const [[name, { watch, change }]] = e.told;
     assert.equal(name, A);
     assert.equal(watch.why, 'x');
+    // Where the news starts, for read_thread's `since`, and where it ends.
     assert.deepEqual(change, {
-      type: 'thread', target: B, channel: 'aem-acme', count: 2, adobe: 1, adobeNames: ['Ada'], others: 1, otherNames: ['Vic'], since: hour(8), latest: hour(1),
+      type: 'thread',
+      target: B,
+      channel: 'aem-acme',
+      count: 2,
+      adobe: 1,
+      adobeNames: ['Ada'],
+      others: 1,
+      otherNames: ['Vic'],
+      since: hour(8),
+      firstId: '1792000100.000301',
+      firstAt: hour(3),
+      latest: hour(1),
+      latestId: '1792000100.000303',
     });
     // The burst's second job finds nothing new.
     assert.equal((await quiet(() => notifyWatched(e, B, NOW))).result, 'nothing new');
@@ -318,15 +331,33 @@ describe('watching a thread', () => {
       id: 'w1', url: 'u', why: 'CDN Co fixes the <purge>', set_at: hour(9),
     };
     const change = {
-      type: 'thread', target: C, channel: 'cdnco-support', count: 2, adobe: 1, adobeNames: ['Ada'], others: 1, otherNames: ['Vic'], since: hour(8), latest: hour(1),
+      type: 'thread',
+      target: C,
+      channel: 'cdnco-support',
+      count: 2,
+      adobe: 1,
+      adobeNames: ['Ada'],
+      others: 1,
+      otherNames: ['Vic'],
+      since: hour(8),
+      firstId: '1792000200.000301',
+      firstAt: hour(3),
+      latest: hour(1),
+      latestId: '1792000200.000303',
     };
     const open = watchText(watch, change, 'any');
     assert.match(open, /<why>\nCDN Co fixes the <purge>\n<\/why>/);
     assert.match(open, /2 new messages since .*: 1 from outside Adobe \(Vic\), 1 from Adobe \(Ada\); the latest at/);
-    assert.match(open, /read_any_thread \(`thread`: slack:E1:C3:/);
+    // The first new message, and the read that gives the new ones only, however long the thread.
+    assert.ok(open.includes(`The first new one is message 1792000200.000301, at ${hour(3)}; the latest message 1792000200.000303. Read them with read_any_thread (\`thread\`: ${C}, \`since\`: 1792000200.000301: the new messages only, not all of a long thread) before you act`));
     assert.match(open, /Never post in your thread only to say/);
+    // A change queued before it named its messages: the read without `since`.
+    const unnamed = {
+      ...change, firstId: undefined, firstAt: undefined, latestId: undefined,
+    };
+    assert.match(watchText(watch, unnamed, 'any'), /; the latest at [^.]+\.\d+Z\. Read them with read_any_thread \(`thread`: slack:E1:C3:1792000200\.000100: the new/);
     const closed = watchText(watch, change, null);
-    assert.doesNotMatch(closed, /Vic|Ada|cdnco-support|slack:E1:C3/);
+    assert.doesNotMatch(closed, /Vic|Ada|cdnco-support|slack:E1:C3|1792000200\.0003/);
     assert.match(closed, /1 from outside Adobe, 1 from Adobe/);
     assert.match(closed, /You may not read that thread/);
     assert.match(watchText(watch, { type: 'expired' }), /ran out .*watch it again with watch_related/s);

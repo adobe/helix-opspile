@@ -18,6 +18,10 @@ import { checkDiagrams, drawDiagram } from '../src/diagrams.js';
 import { renderFmc } from '../src/fmc.js';
 import { FIGURES } from '../scripts/fmc-gallery.mjs';
 import { build, IMAGES, indexOf } from '../scripts/computer-images.mjs';
+import { imagesUnbuilt } from './images-installed.js';
+
+/** The images are built from node_modules: skipped where it is not what the lockfile pins. */
+const UNBUILT = imagesUnbuilt();
 
 const viz = await instance();
 /** The kernel's `run` of dot, played by viz-js: what the renderer Worker gets. */
@@ -114,7 +118,7 @@ describe('diagrams with the renderer (src/diagrams.js)', () => {
 });
 
 describe('dot in the images', () => {
-  it('is in the agents\' Base image, and alone in the renderer\'s, which teams are not offered', async () => {
+  it('is in the agents\' Base image, and alone in the renderer\'s, which teams are not offered', { skip: UNBUILT }, async () => {
     const built = await build({ images: IMAGES.filter((i) => ['base', 'graphviz'].includes(i.name)) });
     const base = built.images.find((i) => i.name === 'base');
     const graphviz = built.images.find((i) => i.name === 'graphviz');

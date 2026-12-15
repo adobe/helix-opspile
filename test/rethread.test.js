@@ -12,7 +12,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { alertKey } from '../src/alertkey.js';
 import { fold } from '../src/api.js';
+import { titleOf } from '../src/threads.js';
 import { parse, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { routeReply, target } from '../src/post.js';
@@ -117,6 +119,181 @@ const alert = (status, ray, time) => `*:rotating_light: [PROD] Ops alert — acm
 *Time:* ${time}
 *Ray ID:* \`${ray}\`
 *User-Agent:* Mozilla/5.0 (X11; Linux) Chrome/155.0`;
+
+/**
+ * `db.prepare`, running `step` once, just before the first statement whose SQL matches `sql`
+ * is executed: what another request did between this one's read and its write
+ * (docs/models/Split.tla).
+ */
+const between = (db, sql, step) => {
+  const { prepare } = db;
+  let pending = true;
+  return (text) => {
+    const stmt = prepare(text);
+    if (!sql.test(text)) {
+      return stmt;
+    }
+    const hook = (bound) => ({
+      ...bound,
+      bind: (...args) => hook(bound.bind(...args)),
+      async [text.includes('RETURNING') ? 'first' : 'run']() {
+        if (pending) {
+          pending = false;
+          await step();
+        }
+        return text.includes('RETURNING') ? bound.first() : bound.run();
+      },
+    });
+    return hook(stmt);
+  };
+};
+
+describe('bot alert keys', () => {
+  const at = (seconds) => new Date(T0 + seconds * 1000).toISOString();
+  const setup = () => ({ DB: d1(), CHANNELS: fakeBucket(), ...fakes({ clefChoice: 'c0', clefP: 1 }) });
+  const add = async (env, seconds, body, bot = 'B1') => {
+    const id = `${seconds}.001`;
+    const thread = await seed(env, id, body, at(seconds));
+    const title = titleOf(null, body);
+    env.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, title,
+      author_key, author_kind, alert_key) VALUES ('slack', 'E1', 'C1', ?, ?, ?, ?, ?, 'bot', ?)`)
+      .run(id, thread, at(seconds), title, bot, await alertKey(title, body));
+    return thread;
+  };
+  const group = (env, key) => env.DB.rows('SELECT logical_thread FROM threads WHERE thread = ?', key)[0].logical_thread;
+
+  it('uses an incident id even when the skeleton drops it and another incident looks identical', async () => {
+    const e = setup();
+    const text = (n) => `Queue lag above limit\n\n**Incident ID:** \`${n}\``;
+    assert.equal(skeleton(text(456789)), skeleton(text(456790)));
+    const first = await add(e, 0, text(456789));
+    const other = await add(e, 1, text(456790));
+    const clear = await add(e, 900, 'Recovered: capacity restored.\n\nIncident ID: 456789');
+    await rethread(e, first);
+    assert.equal((await rethread(e, other)).result, 'new-topic');
+    assert.equal((await rethread(e, clear)).via, 'incident');
+    assert.equal(group(e, clear), first);
+    assert.equal(group(e, other), null);
+    assert.equal(e.clefCalls.length, 0);
+    await rethread(e, first, { force: true });
+    assert.equal(group(e, other), null);
+  });
+
+  it('keeps the incident from a link, not its query, a dashboard or a sample log', async () => {
+    const link = (host, query) => `[View](https://${host}/incidents/evt-345?ref=${query})`;
+    const id = await alertKey('', link('status.example', 'new'));
+    assert.match(id, /^incident:/);
+    assert.equal(await alertKey('', link('status.example', 'end')), id);
+    assert.notEqual(await alertKey('', link('other.example', 'new')), id);
+    assert.equal(await alertKey('', '[Status](https://status.example/)'), null);
+    assert.equal(await alertKey('', '```\nINC123456\n```'), null);
+    assert.equal(await alertKey('', 'INC123456 and INC223456'), null);
+    assert.match(await alertKey('', 'OCINC123456 fired'), /^incident:/);
+    assert.equal(await alertKey('', 'OCINC123456 fired'), await alertKey('', 'Fixed OCINC123456'));
+    assert.equal(await alertKey('', '[Open](https://status.example/incidents/latest)'), null);
+    assert.equal(await alertKey('ERROR - A very long but cut off alarm…', ''), null);
+  });
+
+  it('never crosses a tenant, channel, thread kind, team, org, tombstone or split', async () => {
+    const e = setup();
+    const statements = [
+      "messages SET tenant = 'E2'", "messages SET channel_id = 'C2'", "threads SET kind = 'channel'",
+      "threads SET team = 'other'", "threads SET org = 'other'", 'messages SET deleted = 1',
+      "threads SET logical_via = 'split'", "messages SET author_kind = 'person'",
+    ];
+    for (const [i, set] of statements.entries()) {
+      // eslint-disable-next-line no-await-in-loop
+      const thread = await add(e, i, 'Firing INC123456');
+      e.DB.sqlite.prepare(`UPDATE ${set} WHERE thread = ?`).run(thread);
+    }
+    const other = await add(e, 360, 'Closing INC123456');
+    assert.equal((await rethread(e, other)).result, 'new-topic');
+    const late = await add(e, 16 * 86400, 'INC123456');
+    assert.equal((await rethread(e, late)).result, 'new-topic');
+  });
+
+  it('folds repeated firings from one bot until recovery, then starts a new entry', async () => {
+    for (const prefix of ['Error:', 'Triggered:', ':boom: [Monitor] Queue -']) {
+      const e = setup();
+      const rule = 'Worker backlog above 200 tasks';
+      const firing = `${prefix} ${rule}`;
+      const clear = prefix.startsWith(':') ? ':white_check_mark: [Monitor] Queue -' : 'RESOLVED -';
+      const posts = [firing, firing, firing, `${clear} ${rule}`, firing, firing];
+      const roots = [];
+      for (const [i, body] of posts.entries()) {
+        // eslint-disable-next-line no-await-in-loop
+        const key = await add(e, i * 600, body);
+        roots.push(key);
+        // eslint-disable-next-line no-await-in-loop
+        await rethread(e, key);
+      }
+      assert.deepEqual(roots.map((key) => group(e, key)), [
+        null, roots[0], roots[0], roots[0], null, roots[4],
+      ], prefix);
+    }
+  });
+
+  it('keeps the alert repeat window without extending the one-minute mirror window', async () => {
+    const e = setup();
+    const firing = 'Queue depth above 10';
+    const original = await add(e, 0, `ERROR - ${firing}`);
+    const lateCopy = await add(e, 90, `:boom: [Monitor] Queue - ${firing}`, 'B2');
+    const repeat = await add(e, 86400, `ERROR - ${firing}`);
+    const unrelated = await add(e, 17 * 86400, `ERROR - ${firing}`);
+    await rethread(e, original);
+    assert.equal((await rethread(e, lateCopy)).result, 'new-topic');
+    await rethread(e, repeat);
+    assert.equal(group(e, repeat), original);
+    assert.equal((await rethread(e, unrelated)).result, 'new-topic');
+  });
+
+  it('treats an in-place recovery as a boundary for later firings, not a repeat', async () => {
+    const e = setup();
+    const first = await add(e, 0, 'RESOLVED - Queue depth above 10');
+    e.DB.sqlite.prepare('UPDATE messages SET edited = 1 WHERE thread = ?').run(first);
+    const next = await add(e, 600, 'ERROR - Queue depth above 10');
+    await rethread(e, first);
+    assert.equal((await rethread(e, next)).result, 'new-topic');
+  });
+
+  it('requires the same bot, full rule and window for a recovery without an incident id', async () => {
+    const e = setup();
+    const title = '[Monitor] Queue - More than 140 pending';
+    await add(e, 0, `:boom: ${title}`);
+    const different = await add(e, 300, `:white_check_mark: ${title}`, 'B2');
+    const service = await add(e, 400, ':white_check_mark: [Monitor] Sync - More than 140 pending');
+    const limit = await add(e, 500, ':white_check_mark: [Monitor] Queue - More than 141 pending');
+    const late = await add(e, 7 * 3600, `:white_check_mark: ${title}`);
+    for (const thread of [different, service, limit, late]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await rethread(e, thread)).result, 'new-topic');
+    }
+  });
+
+  it('follows the mirror into its group when it moves just before the recovery writes', async () => {
+    const e = setup();
+    const rule = 'Requests waiting above 70';
+    const a = await add(e, 0, `ERROR - ${rule}`);
+    const b = await add(e, 5, `:boom: [Monitor] Queue - ${rule}`, 'B2');
+    const c = await add(e, 600, `:white_check_mark: [Monitor] Queue - ${rule}`, 'B2');
+    // AlertFoldBroken: the recovery picked B, which is still on its own. Now B folds into A
+    // and finishes its scan, before the recovery has written anything.
+    e.DB.prepare = between(e.DB, /logical_p = \?/, () => rethread(e, b));
+    await rethread(e, c);
+    assert.equal(group(e, b), a);
+    assert.equal(group(e, c), a);
+  });
+
+  it('leaves an ordinary conversation to the usual classifier', async () => {
+    const e = setup();
+    const root = await add(e, 0, 'Firing INC123456');
+    const next = await add(e, 300, 'Cleared INC123456');
+    e.DB.sqlite.exec("UPDATE threads SET kind = 'channel'");
+    await rethread(e, root);
+    await rethread(e, next);
+    assert.equal(e.clefCalls.length, 1);
+  });
+});
 
 describe('skeleton', () => {
   it('drops what differs between repeats and keeps status codes', () => {
@@ -1002,34 +1179,6 @@ describe('de-threading', () => {
     });
   });
 
-  /**
-   * `db.prepare`, running `step` once, just before the first statement whose SQL matches `sql`
-   * is executed: what another request did between this one's read and its write
-   * (docs/models/Split.tla).
-   */
-  const between = (db, sql, step) => {
-    const { prepare } = db;
-    let pending = true;
-    return (text) => {
-      const stmt = prepare(text);
-      if (!sql.test(text)) {
-        return stmt;
-      }
-      const hook = (bound) => ({
-        ...bound,
-        bind: (...args) => hook(bound.bind(...args)),
-        async run() {
-          if (pending) {
-            pending = false;
-            await step();
-          }
-          return bound.run();
-        },
-      });
-      return hook(stmt);
-    };
-  };
-
   it('keeps a root in its group when the inbox replies there while its split is decided', async () => {
     const { env, a, b } = await folded();
     post(env, b, '20.6', at(70), 'U3');
@@ -1068,7 +1217,7 @@ describe('de-threading', () => {
     // A reply of its own: re-threaded now, it is a topic of its own.
     post(env, b, '20.6', at(70), 'U3');
     // While Clef is asked, the inbox replies for the group in its platform thread.
-    env.DB.prepare = between(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+    env.DB.prepare = between(env.DB, /RETURNING logical_thread/, async () => {
       await routeReply(env, a, await target(env, a));
     });
     assert.equal((await rethread(env, b, { force: true })).result, 'unchanged');
@@ -1078,7 +1227,7 @@ describe('de-threading', () => {
   it('keeps a forced re-threading from undoing a split made meanwhile', async () => {
     const { env, a, b } = await folded();
     // While Clef is asked, somebody answers the root in its platform thread, which splits it.
-    env.DB.prepare = between(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+    env.DB.prepare = between(env.DB, /RETURNING logical_thread/, async () => {
       post(env, b, '20.6', at(70), 'U3');
       assert.equal((await dethread(env, b)).result, 'split');
     });
@@ -1099,8 +1248,8 @@ describe('de-threading', () => {
       const hook = (bound) => ({
         ...bound,
         bind: (...args) => hook(bound.bind(...args)),
-        async run() {
-          const res = await bound.run();
+        async [text.includes('RETURNING') ? 'first' : 'run']() {
+          const res = await (text.includes('RETURNING') ? bound.first() : bound.run());
           if (pending) {
             pending = false;
             await step();
@@ -1126,7 +1275,7 @@ describe('de-threading', () => {
     const c = await burst(env);
     // Its decision is written; then somebody answers the root in its platform thread, which
     // splits it out with its burst, all before the re-threading's next step.
-    env.DB.prepare = after(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+    env.DB.prepare = after(env.DB, /RETURNING logical_thread/, async () => {
       post(env, b, '20.8', at(70), 'U3');
       assert.deepEqual((await dethread(env, b)).split, [b, c]);
     });
@@ -1144,7 +1293,7 @@ describe('de-threading', () => {
   it('keeps the burst of a split made meanwhile with it when a re-threading dies after', async () => {
     const { env, a, b } = await folded();
     const c = await burst(env);
-    env.DB.prepare = after(env.DB, /SET logical_thread = \?,\s+logical_via = \?/, async () => {
+    env.DB.prepare = after(env.DB, /RETURNING logical_thread/, async () => {
       post(env, b, '20.8', at(70), 'U3');
       assert.deepEqual((await dethread(env, b)).split, [b, c]);
     });

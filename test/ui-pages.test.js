@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import { CONSENT_STYLES, consentHead } from '../src/oauth.js';
 import { inboxPage, page } from '../src/page.js';
 import { PORTAL_FILES, portalPage } from '../src/portal/page.js';
 import { PAGES } from './ui.js';
@@ -114,6 +115,16 @@ describe('the pages the Workers serve', () => {
       }
     }
     assert.deepEqual(PORTAL_FILES.toSorted(), Object.keys(portal.PORTAL_SCRIPTS).toSorted(), 'PORTAL_FILES');
+  });
+
+  it('build the head of the page that connects an agent, which is not a page of ui/, the same way', () => {
+    const files = (names) => Object.fromEntries(names.map((f) => [f, read(f)]));
+    assert.equal(inbox.CONSENT_HEAD, consentHead(files(CONSENT_STYLES)));
+    assert.doesNotMatch(inbox.CONSENT_HEAD, /<script|<link rel="stylesheet"/);
+    for (const file of CONSENT_STYLES) {
+      const without = files(CONSENT_STYLES.filter((f) => f !== file));
+      assert.throws(() => consentHead(without), new RegExp(`no stylesheet ${file}`), file);
+    }
   });
 
   it('do not build without a file their page names', () => {

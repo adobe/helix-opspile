@@ -451,8 +451,27 @@ function seedRegister(DB, today) {
       put.run(JSON.stringify(p), at(0), 'Registered after its window opened, from src/experiments.js and docs/ARCHITECTURE.md.', experiment);
     }
   }
-  const metrics = Object.fromEntries(DB.sqlite.prepare('SELECT id, def FROM experiment_metrics').all()
-    .map((m) => [m.id, { ...JSON.parse(m.def), version: 1 }]));
+  const metrics = Object.fromEntries(DB.sqlite.prepare(`SELECT id, version, def FROM experiment_metrics
+    ORDER BY id, version`).all().map((m) => [m.id, { ...JSON.parse(m.def), version: m.version }]));
+  // The playbooks experiment amended again, to read its threads' outcomes beside its cost (the
+  // hierarchy of metrics): exploratory, as they came after its window opened.
+  const playbooks = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
+    WHERE experiment = 'playbooks' AND version = 2`).get().plan);
+  const outcomes = ['answered_day', 'resolved_week', 'engagement_share', 'engaged_replied_share'];
+  // It means to find 12%: more than its window lets the cost per reply find, so it can be extended.
+  add.run('playbooks', 3, JSON.stringify({
+    ...playbooks,
+    mde: 0.12,
+    secondary: [...outcomes, ...playbooks.secondary],
+    metrics: {
+      ...playbooks.metrics,
+      ...Object.fromEntries(outcomes.map((m) => [m, metrics[m]])),
+    },
+  }), 'The outcomes beside the cost: answered, resolved, and the engagement that leads there.', at(0), 'dana@example.com');
+  // The wrap-up experiment extended for power in its plan, which the code does not have yet.
+  const wrapup = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
+    WHERE experiment = 'wrapup' AND version = 1`).get().plan);
+  add.run('wrapup', 2, JSON.stringify({ ...wrapup, until: at(24) }), 'Extended for power: the cost per reply would find −45% by the end, and the plan means to find 20%.', at(0), 'dana@example.com');
   add.run('digest', 1, JSON.stringify({
     title: 'A morning digest of the threads waiting on the team',
     hypothesis: 'A digest of what waits each morning leaves fewer threads waiting on the team, at no more cost per reply.',
@@ -473,6 +492,18 @@ function seedRegister(DB, today) {
   }), null, at(0), 'dana@example.com');
   DB.sqlite.prepare(`INSERT INTO experiment_events (at, title, note, created_at, by)
     VALUES (?, ?, ?, ?, ?)`).run(at(-2), 'A deploy: the agents read threads in pages of 50', 'Both arms of every experiment.', at(0), 'dana@example.com');
+  // The metrics' review (src/metricreview.js): one that is another by definition, one that
+  // measures what another does, and one long retired.
+  const metric = DB.sqlite.prepare(`INSERT INTO experiment_metrics (id, version, def, at, by)
+    VALUES (?, 1, ?, ?, ?)`);
+  const def = (d) => JSON.stringify({
+    description: '', type: 'ratio', better: 'lower', format: 'usd', scale: 1, ...d,
+  });
+  metric.run('spend_per_reply', def({ label: 'Spend per reply', num: 'bedrock_usd', den: 'replies' }), at(-3), 'dana@example.com');
+  metric.run('cost_per_turn', def({ label: 'Cost per turn', num: 'bedrock_usd', den: 'turns' }), at(-2), 'dana@example.com');
+  metric.run('calls_per_turn', def({
+    label: 'Tool calls per turn', num: 'tool_calls', den: 'turns', format: 'number', retired: true,
+  }), at(-9), 'dana@example.com');
 }
 
 export function seedCogs(DB, now = Date.now(), bucket = null) {

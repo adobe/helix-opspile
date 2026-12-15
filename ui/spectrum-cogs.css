@@ -62,7 +62,7 @@ label.check { display: flex; align-items: center; cursor: pointer; }
 #servicesMenu label:hover { background: var(--hover); }
 #servicesMenu .actions { display: flex; justify-content: space-between; }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--spectrum-spacing-1000) + var(--spectrum-spacing-800)), 1fr)); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--spectrum-spacing-1000) + var(--spectrum-spacing-800)), 1fr)); overflow: clip; }
 
 
 .kpi .v { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -279,17 +279,25 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
 .spectrum .chip button:hover:not(:disabled) { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-down); }
 .spectrum .chips > button.link { min-height: var(--spectrum-component-height-75); }
 
-/* ---- the figures: a stat panel ----------------------------------------------------------- */
+/* ---- the figures: a row of them, parted by rules ------------------------------------------
+   No panel of their own: each figure is its words over its number, a rule between it and the
+   one beside it. The rule sits in the middle of the gap at a figure's start, so that the first
+   of each row has its rule outside the row, cut off (`overflow: clip`). On the page they are
+   inset as a card's content is, so that they line up with the cards' headings under them. */
 
-.spectrum .kpis { gap: var(--spectrum-spacing-300); margin-bottom: var(--spectrum-spacing-300); }
+.spectrum .kpis { --kpi-gap: var(--spectrum-spacing-600); gap: var(--spectrum-spacing-400) var(--kpi-gap); margin-bottom: var(--spectrum-spacing-500); padding: 0 var(--spectrum-spacing-300); }
 .spectrum .kpi {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--spectrum-spacing-50);
-  padding: var(--spectrum-spacing-300);
-  background: var(--spectrum-background-layer-2-color);
-  border: 0;
-  border-radius: var(--spectrum-corner-radius-extra-large-default);
+}
+.spectrum .kpi::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--kpi-gap) / -2);
+  border-inline-start: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
 }
 .spectrum .kpi .k { color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); font-weight: var(--spectrum-medium-font-weight); }
 .spectrum .kpi .v {
@@ -311,9 +319,8 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
 .spectrum .kpi .trend.good { color: var(--spectrum-positive-visual-color); }
 .spectrum .kpi .trend.bad { color: var(--spectrum-negative-content-color-default); }
 .spectrum .kpi .trend.steady { color: var(--spectrum-neutral-subdued-content-color-default); font-weight: var(--spectrum-regular-font-weight); }
-/* The agents' drafts: a stat panel inside a card, its figures a layer below it. */
-.spectrum .card .kpis { margin-bottom: 0; }
-.spectrum .card .kpi { background: var(--spectrum-background-layer-1-color); }
+/* The agents' drafts: the same row of figures in their card, inset by the card already. */
+.spectrum .card .kpis { margin-bottom: 0; padding: 0; }
 /* An experiment's arms: cheaper than the baseline green, dearer red. */
 .spectrum .experiment .better { color: var(--spectrum-positive-visual-color); font-weight: var(--spectrum-bold-font-weight); }
 .spectrum .experiment .worse { color: var(--spectrum-negative-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
@@ -530,8 +537,8 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
   /* The period's dates go under its segments rather than past the screen's edge. */
   .spectrum .bar .group, .spectrum .seg { flex-wrap: wrap; }
   .spectrum .kpi .v { font-size: var(--spectrum-heading-size-s); }
-  .spectrum .card, .spectrum .kpi { padding: var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-large-default); }
-  .spectrum .kpis { gap: var(--spectrum-spacing-200); }
+  .spectrum .card { padding: var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-large-default); }
+  .spectrum .kpis { --kpi-gap: var(--spectrum-spacing-400); padding: 0 var(--spectrum-spacing-200); }
 }
 
 /* ---- the treemap: where the flow goes ------------------------------------------------------

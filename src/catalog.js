@@ -29,12 +29,17 @@
  * A file that was moved lists the ids it had in `moved_from` (code adds them on a move): the
  * compile rewrites what D1 stores under an old id once (`tech_moves`), and `stack.md` is read
  * through the map.
+ *
+ * A concept may have an icon beside it, `products/<id>.png` (or .jpg, .webp, .gif;
+ * src/agent/okf.js `PRODUCT_ICON`): compiled into `tech_icons` with the rest (src/techicon.js).
  */
 
 import { LAYER_IDS } from './stack.js';
-import { scalar, splitFrontmatter, strings } from './agent/okf.js';
+import {
+  PRODUCT_ICON, scalar, splitFrontmatter, strings,
+} from './agent/okf.js';
 import { isTechId } from './techid.js';
-import { areaStatements } from './areas.js';
+import { areaStatements, reportAreas } from './areas.js';
 
 export const PRODUCTS = 'products';
 export const CATEGORIES = 'categories';
@@ -153,14 +158,37 @@ export function parseEntry(path, text) {
   };
 }
 
+/** The order an id's icons are taken in, where a tree has more than one of them. */
+const ICON_ORDER = ['png', 'webp', 'jpg', 'gif'];
+
 /**
- * A team's catalog files (`[{ path, text }]`) as tech_stack rows and moves: `{ rows, moves,
- * skipped }`. A Feature is part of its Product (its name, and its layer when it has none); a
- * Product of Adobe's is a product of its own, another company's is its vendor's; a Category is
- * one of its own. A Product with features is asked only with `asked: true`. What the portal
- * offers is Adobe's (`portal`).
+ * The icons of a team's catalog (`icons`, `[{ path, hash }]` of the pictures under products/):
+ * `[{ tech, hash }]`, one per id that is a concept of the catalog (`ids`), a vendor's and a
+ * product's that only groups features among them; a picture beside nothing is no icon.
  */
-export function compileCatalog(files) {
+function iconsOf(icons, ids) {
+  const best = new Map();
+  for (const f of icons || []) {
+    const m = PRODUCT_ICON.exec(String(f.path || ''));
+    if (m && ids.has(m[1]) && /^[0-9a-f]{40}$/.test(String(f.hash || ''))) {
+      const had = best.get(m[1]);
+      if (!had || ICON_ORDER.indexOf(m[2]) < ICON_ORDER.indexOf(had.ext)) {
+        best.set(m[1], { ext: m[2], hash: f.hash });
+      }
+    }
+  }
+  return [...best].map(([tech, { hash }]) => ({ tech, hash }))
+    .sort((a, b) => a.tech.localeCompare(b.tech));
+}
+
+/**
+ * A team's catalog files (`[{ path, text }]`) as tech_stack rows and moves, and its icons
+ * (`icons`, `[{ path, hash }]`, iconsOf): `{ rows, moves, skipped, icons }`. A Feature is part
+ * of its Product (its name, and its layer when it has none); a Product of Adobe's is a product
+ * of its own, another company's is its vendor's; a Category is one of its own. A Product with
+ * features is asked only with `asked: true`. What the portal offers is Adobe's (`portal`).
+ */
+export function compileCatalog(files, icons = []) {
   const entries = [];
   const skipped = [];
   for (const f of files || []) {
@@ -208,7 +236,9 @@ export function compileCatalog(files) {
     e.moved.forEach((old) => moves.push({ old, tech: e.id }));
   }
   rows.sort((a, b) => a.tech.localeCompare(b.tech));
-  return { rows, moves, skipped };
+  return {
+    rows, moves, skipped, icons: iconsOf(icons, new Set(entries.map((e) => e.id))),
+  };
 }
 
 /**
@@ -283,44 +313,75 @@ export async function movesOf(changes, { old, present }) {
 }
 
 /**
- * What D1 keeps under id `old`, rewritten to `tech`: the statements of one move, across every
- * team's rows (the D1 rows of that id too, another team's own among them).
+ * What D1 keeps under id `old`, rewritten to `tech` for team `team`'s move: the statements of one
+ * move, across every team's rows (the D1 rows of that id too, another team's own among them).
+ *
+ * Each statement holds only while the move is new (not in the team's `tech_moves` yet) and its
+ * old id is no team's file of the catalog (`tech_stack` with a path), as the batch finds them
+ * when it runs, not as they were read before it: a compile of an older commit may have run in
+ * between (docs/models/CatalogMoves.tla). So they go after the team's rows of tech_stack and
+ * before its `tech_moves`, in one batch.
  */
-function rewrites(db, old, tech) {
+function rewrites(db, team, old, tech) {
+  const holds = `NOT EXISTS (SELECT 1 FROM tech_moves m WHERE m.team = ?3 AND m.old = ?1 AND m.tech = ?2)
+    AND NOT EXISTS (SELECT 1 FROM tech_stack s WHERE s.tech = ?1 AND s.path IS NOT NULL)`;
   const swap = (table) => [
-    db.prepare(`UPDATE OR IGNORE ${table} SET tech = ?2 WHERE tech = ?1`).bind(old, tech),
-    db.prepare(`DELETE FROM ${table} WHERE tech = ?1`).bind(old),
+    db.prepare(`UPDATE OR IGNORE ${table} SET tech = ?2 WHERE tech = ?1 AND ${holds}`).bind(old, tech, team),
+    db.prepare(`DELETE FROM ${table} WHERE tech = ?1 AND ${holds}`).bind(old, tech, team),
   ];
   return [
     // A row written in D1 under the old id is the file now.
-    db.prepare('DELETE FROM tech_stack WHERE path IS NULL AND tech = ?1').bind(old),
+    db.prepare(`DELETE FROM tech_stack WHERE path IS NULL AND tech = ?1 AND ${holds}`).bind(old, tech, team),
     ...swap('team_follows'),
     ...swap('person_follows'),
     ...swap('thread_tech'),
-    db.prepare('UPDATE extraction_rules SET field = ?2 WHERE target = \'tech\' AND field = ?1')
-      .bind(old, tech),
+    db.prepare(`UPDATE extraction_rules SET field = ?2 WHERE target = 'tech' AND field = ?1
+      AND ${holds}`).bind(old, tech, team),
     db.prepare(`UPDATE portal_requests SET tech = (SELECT json_group_array(CASE WHEN value = ?1
         THEN ?2 ELSE value END) FROM json_each(portal_requests.tech))
-      WHERE EXISTS (SELECT 1 FROM json_each(portal_requests.tech) WHERE value = ?1)`).bind(old, tech),
+      WHERE EXISTS (SELECT 1 FROM json_each(portal_requests.tech) WHERE value = ?1)
+        AND ${holds}`).bind(old, tech, team),
   ];
+}
+
+/** A hex SHA-256 of `text`. */
+async function hashOf(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+/**
+ * What a team's compiled catalog and tree ask Clef, as two hashes (`{ tech, areas }`, `areas` null
+ * without a tree): its enabled technologies' ids and questions, and its enabled, confirmed areas'
+ * and topics' (a draft is asked in calls of its own, and moves no counted answer).
+ */
+export async function questionHashes(rows, areas = null) {
+  const tech = rows.filter((r) => r.enabled).map((r) => `${r.tech}\u0000${r.description || ''}`).sort();
+  const tree = Array.isArray(areas) ? areas.filter((a) => a.enabled !== false
+    && (a.status || 'confirmed') === 'confirmed').map((a) => `${a.id}\u0000${a.what || ''}`).sort() : null;
+  return {
+    tech: await hashOf(tech.join('\n')),
+    areas: tree ? await hashOf(tree.join('\n')) : null,
+  };
 }
 
 /**
  * Stores what `compileCatalog` made of team `team`'s files, compiled from `commit` of `repo`:
  * its catalog rows of tech_stack and its moves replaced, the moves that are new rewritten (one
- * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch.
+ * whose old id is still a file of the catalog is no move: it is only mapped), all in one batch;
+ * `rewritten` counts the moves that rewrote anything.
  */
-export async function storeCatalog(env, kb, { rows, moves, areas = null }, now = new Date()) {
+export async function storeCatalog(env, kb, {
+  rows, moves, areas = null, icons = [],
+}, now = new Date()) {
   const { team, repo, commit = null } = kb;
   const db = env.DB;
   const at = now.toISOString();
-  const [before, live] = await Promise.all([
-    db.prepare('SELECT old, tech FROM tech_moves WHERE team = ?').bind(team).all(),
-    db.prepare('SELECT DISTINCT tech FROM tech_stack WHERE path IS NOT NULL AND team != ?').bind(team).all(),
-  ]);
-  const had = new Map((before.results || []).map((m) => [m.old, m.tech]));
-  const ids = new Set([...(live.results || []).map((r) => r.tech), ...rows.map((r) => r.tech)]);
-  const fresh = moves.filter((m) => had.get(m.old) !== m.tech && !ids.has(m.old));
+  const withAreas = Array.isArray(areas);
+  // A move whose old id is one of the team's own is no move; whether another is new, and its old
+  // id no other team's, its rewrites ask in the batch (`rewrites`).
+  const own = new Set(rows.map((r) => r.tech));
+  const moving = moves.filter((m) => !own.has(m.old));
   const statements = [
     db.prepare('DELETE FROM tech_stack WHERE team = ? AND path IS NOT NULL').bind(team),
     ...rows.map((r) => db.prepare(`INSERT INTO tech_stack (team, tech, name, description, product,
@@ -348,30 +409,76 @@ export async function storeCatalog(env, kb, { rows, moves, areas = null }, now =
         r.by || `kb:${repo}`,
         r.at || at,
       )),
+  ];
+  // Each move's rewrites, after the team's rows and before its moves.
+  const cursor = statements.length;
+  const each = moving.map((m) => rewrites(db, team, m.old, m.tech));
+  statements.push(...each.flat());
+  statements.push(
     db.prepare('DELETE FROM tech_moves WHERE team = ?').bind(team),
     ...moves.map((m) => db.prepare('INSERT OR IGNORE INTO tech_moves (team, old, tech) VALUES (?, ?, ?)')
       .bind(team, m.old, m.tech)),
-  ];
-  let cursor = statements.length;
-  const each = fresh.map((m) => rewrites(db, m.old, m.tech));
-  statements.push(...each.flat());
-  // The team's areas (src/areas.js), compiled from the same commit: one watermark for both.
-  if (Array.isArray(areas)) {
-    statements.push(...areaStatements(db, team, areas, at));
-  }
+    // Its products' icons (src/techicon.js), from the same commit.
+    db.prepare('DELETE FROM tech_icons WHERE team = ?').bind(team),
+    ...(icons || []).map((i) => db.prepare('INSERT OR IGNORE INTO tech_icons (team, tech, hash) VALUES (?, ?, ?)')
+      .bind(team, i.tech, i.hash)),
+  );
+  // The team's areas and topics (src/areas.js), compiled from the same commit: one watermark for
+  // both, and the topics' moves rewritten in the same batch as the catalog's.
+  const topicsAt = statements.length;
+  const topics = withAreas ? areaStatements(db, team, areas, at) : { statements: [], moves: [] };
+  statements.push(...topics.statements);
   statements.push(db.prepare('UPDATE knowledge_bases SET catalog_commit = ? WHERE repo = ?')
     .bind(commit, repo));
+  // When what Clef is asked changed (migration 0158): the trends mark the week, so a change of
+  // the taxonomy is not read as a trend. A log, after the rest: nothing reads it to decide.
+  const asked = await questionHashes(rows, withAreas ? areas : null);
+  statements.push(db.prepare(`INSERT INTO taxonomy_changes (team, at, commit_id, tech, areas)
+    SELECT ?1, ?2, ?3, ?4, COALESCE(?5, (SELECT areas FROM taxonomy_changes WHERE team = ?1
+      ORDER BY id DESC LIMIT 1))
+    WHERE NOT EXISTS (SELECT 1 FROM (SELECT tech, areas FROM taxonomy_changes WHERE team = ?1
+      ORDER BY id DESC LIMIT 1) l WHERE l.tech = ?4 AND (?5 IS NULL OR l.areas IS ?5))`)
+    .bind(team, at, commit, asked.tech, asked.areas));
   const results = await db.batch(statements);
-  // Every new move, with the rows it rewrote: one nobody meant is traced, and reversed, from this.
-  for (const [i, m] of fresh.entries()) {
-    const changed = results.slice(cursor, cursor + each[i].length)
+  // Every move that rewrote what it found in the batch, with the rows it rewrote: one nobody meant
+  // is traced, and reversed, from this.
+  let rewritten = 0;
+  let from = cursor;
+  for (const [i, m] of moving.entries()) {
+    const changed = results.slice(from, from + each[i].length)
       .reduce((n, r) => n + Number(r?.meta?.changes || 0), 0);
-    cursor += each[i].length;
-    console.log(JSON.stringify({
-      route: 'catalog', action: 'move', team, repo, commit, old: m.old, tech: m.tech, changed,
-    }));
+    from += each[i].length;
+    if (changed) {
+      rewritten += 1;
+      console.log(JSON.stringify({
+        route: 'catalog', action: 'move', team, repo, commit, old: m.old, tech: m.tech, changed,
+      }));
+    }
   }
-  return { rows: rows.length, moves: moves.length, rewritten: fresh.length };
+  // A topic's move rewrote what it found in the batch (src/areas.js topicRewrites): those that did.
+  let topicsMoved = 0;
+  for (const m of topics.moves) {
+    const changed = results.slice(topicsAt + m.at, topicsAt + m.at + m.n)
+      .reduce((n, r) => n + Number(r?.meta?.changes || 0), 0);
+    if (changed) {
+      topicsMoved += 1;
+      console.log(JSON.stringify({
+        route: 'areas', action: 'move', team, repo, commit, old: m.old, topic: m.topic, changed,
+      }));
+    }
+  }
+  if (withAreas) {
+    await reportAreas(env, team, areas).catch((e) => console.error(JSON.stringify({
+      route: 'areas', action: 'report', team, error: e.message,
+    })));
+  }
+  return {
+    rows: rows.length,
+    moves: moves.length,
+    rewritten,
+    icons: (icons || []).length,
+    ...(withAreas ? { topics: areas.length, moved: topicsMoved } : {}),
+  };
 }
 
 /**

@@ -92,6 +92,18 @@ describe('invitations to the inbox', () => {
     assert.equal(out.get(2).slack, 'https://slack.com/app_redirect?channel=U2&team=T2');
   });
 
+  it('opens in the org\'s main workspace where nobody\'s is known, never in Slack\'s pick', async () => {
+    const env = seed();
+    // A Grid org's app sees no workspace of anyone's: the one most of the org's channels are in.
+    env.DB.sqlite.exec(`UPDATE identities SET home = NULL WHERE tenant = 'E1';
+      INSERT INTO channels (source, tenant, channel_id, name, group_id, fetched_at) VALUES
+        ('slack', 'E1', 'C1', 'one', 'T7', '${AT}'), ('slack', 'E1', 'C2', 'two', 'T7', '${AT}'),
+        ('slack', 'E1', 'C3', 'three', 'T8', '${AT}'), ('slack', 'E1', 'C4', 'org', 'E1', '${AT}'),
+        ('slack', 'E2', 'C5', 'other', 'T6', '${AT}')`);
+    const out = await invitable(env, ada, [2]);
+    assert.equal(out.get(2).slack, 'https://slack.com/app_redirect?channel=U2&team=T7');
+  });
+
   it('is on both of their cards, and leaves no mail address', async () => {
     const env = seed();
     const card = await personCard(env, ada, 2);

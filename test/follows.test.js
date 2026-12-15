@@ -363,11 +363,18 @@ describe('following technologies', () => {
       ('admin', 'seo', 'SEO', 'SEO', 'areas/seo.md'), ('admin', 'cdn', 'CDN and caching', 'CDN', 'areas/cdn.md')`);
     await e.DB.batch(threadAreaStatements(e.DB, key('C2', '4.1'), { seo: 0.9 }));
     followTeam(e, 'helix', 'xw');
+    // Globex has no row in orgs, no icon: its people's mail domain gives it its favicon.
+    e.DB.sqlite.exec(`INSERT INTO identities (source, tenant, user_id, kind, name, email, fetched_at)
+      VALUES ('slack', 'E1', 'U9', 'person', 'Gina', 'gina@globex.example', '${AT}')`);
     const s = await suggestFollows(e, SOLO, { now });
     assert.deepEqual(s.tech.map((t) => [t.id, t.mine, t.recent]), [['da', 1, 1], ['xw', 0, 2]]);
     assert.deepEqual(s.tech[1].teams, ['Helix']);
+    // da is where Solo replied (the group's entry), xw only trending.
+    assert.deepEqual(s.tech.map((t) => [t.why, t.replied]), [['replied', 1], ['trending', 0]]);
     assert.deepEqual(s.area.map((a) => a.id), ['seo']);
-    assert.deepEqual(s.org.map((o) => [o.id, o.mine]), [['globex', 1]]);
+    assert.deepEqual(s.org.map((o) => [o.id, o.mine, o.name, o.icon]), [['globex', 1, 'globex', 'globex.example']]);
+    // A product's customers have it too.
+    assert.deepEqual(s.tech[0].customers, [{ id: 'globex', name: 'globex', icon: 'globex.example' }]);
     // Not what they follow already.
     followPerson(e, SOLO.id, 'da');
     assert.deepEqual((await suggestFollows(e, SOLO, { now })).tech.map((t) => t.id), ['xw']);
@@ -382,6 +389,96 @@ describe('following technologies', () => {
     const r = await call(e, asMe(SOLO), 'GET', '/api/follows/suggest?q=workspace');
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.tech.map((t) => t.id), ['xw']);
+  });
+
+  it('suggests where the person replied first, then their channels, then trending', async () => {
+    const e = { ...env(), SIGNIN_DOMAINS: 'staff.example' };
+    forgetTrends();
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.parse(AT) + day;
+    const db = e.DB.sqlite;
+    const post = (channel, root, id, at, person, counted = 1, deleted = 0) => db.prepare(`INSERT INTO
+      messages (source, tenant, channel_id, id, thread, at, staff, counted, deleted, person)
+      VALUES ('slack', 'E1', ?, ?, ?, ?, 0, ?, ?, ?)`)
+      .run(channel, id, key(channel, root), at, counted, deleted, person);
+    const addThread = (channel, root, org) => db.prepare(`INSERT INTO threads (thread, source, tenant,
+        channel_id, root_id, org, team, kind, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?, 'slack', 'E1', ?, ?, ?, 'helix', 'channel', ?, ?, ?, ?, 1, ?)`)
+      .run(key(channel, root), channel, root, org, `p/${root}/`, AT, AT, AT, AT);
+    db.exec(`INSERT INTO areas (team, id, name, what, path) VALUES
+      ('admin', 'seo', 'SEO', 'SEO', 'areas/seo.md'), ('admin', 'cdn', 'CDN', 'CDN', 'areas/cdn.md'),
+      ('admin', 'dns', 'DNS', 'DNS', 'areas/dns.md'), ('admin', 'perf', 'Speed', 'S', 'areas/p.md')`);
+    const area = (k, id) => e.DB.batch(threadAreaStatements(e.DB, k, { [id]: 0.9 }));
+    // Replied, twice in the group's first thread (one entry): the entry 3.1 + 4.1 shows seo and
+    // da, of globex, in her channel C2.
+    post('C2', '3.1', 'r2', AT, SOLO.id);
+    post('C2', '3.1', 'r3', AT, SOLO.id);
+    db.prepare('UPDATE messages SET person = ? WHERE thread = ? AND id = ?')
+      .run(SOLO.id, key('C2', '3.1'), '3.1');
+    await area(key('C2', '4.1'), 'seo');
+    // In the same group, a post of C9, a channel she is not in: its cdn is hers to follow, its
+    // customer (initech) is not suggested.
+    addThread('C9', '8.1', 'initech');
+    db.prepare('UPDATE threads SET logical_thread = ? WHERE thread = ?')
+      .run(key('C2', '3.1'), key('C9', '8.1'));
+    await area(key('C9', '8.1'), 'cdn');
+    // Her channel's, not replied: dns, in C2, with a bot's post and a deleted one of hers.
+    addThread('C2', '6.1', 'globex');
+    addThread('C2', '7.1', 'globex');
+    post('C2', '7.1', 'bot', AT, SOLO.id, 0);
+    post('C2', '7.1', 'gone', AT, SOLO.id, 1, 1);
+    await area(key('C2', '6.1'), 'dns');
+    await area(key('C2', '7.1'), 'dns');
+    // Trending in C1, which she never posted in: perf.
+    addThread('C1', '9.1', 'acme');
+    await area(key('C1', '9.1'), 'perf');
+    db.prepare('INSERT INTO thread_tech (thread, tech, p) VALUES (?, ?, ?)')
+      .run(key('C1', '9.1'), 'xw', 0.8);
+    await area(key('C1', '1.1'), 'perf');
+    const s = await suggestFollows(e, SOLO, { now });
+    assert.deepEqual(s.area.map((a) => [a.id, a.why, a.replied, a.mine]), [
+      ['seo', 'replied', 1, 1], ['cdn', 'replied', 1, 0], ['dns', 'channels', 0, 2],
+      ['perf', 'trending', 0, 0],
+    ]);
+    assert.deepEqual(s.tech.map((t) => [t.id, t.why, t.replied]), [
+      ['da', 'replied', 1], ['xw', 'trending', 0],
+    ]);
+    // A customer only from a channel in her view: globex, not initech nor acme.
+    assert.deepEqual(s.org.map((o) => [o.id, o.replied, o.mine]), [['globex', 1, 3]]);
+    // Only names and counts: no thread, channel or message in the answer.
+    const text = JSON.stringify(s);
+    assert.doesNotMatch(text, /slack:E1|C1|C2|about |"thread"|"channel(_id|_name)?"/);
+    for (const x of [...s.tech, ...s.area, ...s.org]) {
+      assert.deepEqual(Object.keys(x).filter((k) => !['id', 'name', 'product', 'icon', 'teams',
+        'replied', 'mine', 'recent', 'before', 'why', 'meaning', 'peers', 'team', 'score',
+        'customers', 'customerCount', 'followers', 'followerCount'].includes(k)), []);
+    }
+    // What she follows is left out, whatever the reason.
+    followPerson(e, SOLO.id, 'da');
+    db.prepare('INSERT INTO person_follows_by (person, kind, target, added_at) VALUES (?, ?, ?, ?)')
+      .run(SOLO.id, 'area', 'seo', AT);
+    const f = await suggestFollows(e, SOLO, { now });
+    assert.deepEqual(f.tech.map((t) => t.id), ['xw']);
+    assert.deepEqual(f.area.map((a) => a.id), ['cdn', 'dns', 'perf']);
+    // Someone who replied nowhere gets the trending ones only, and no customer.
+    const other = await suggestFollows(e, { id: EW.id }, { now });
+    assert.deepEqual(other.area.map((a) => a.why), ['trending', 'trending']);
+    assert.deepEqual(other.org, []);
+  });
+
+  it('searches a person\'s replies by index', () => {
+    const e = env();
+    const plan = e.DB.sqlite.prepare(`EXPLAIN QUERY PLAN WITH e AS (
+        SELECT DISTINCT COALESCE(x.logical_thread, x.thread) AS k FROM messages m
+          JOIN threads x ON x.thread = m.thread
+        WHERE m.person = ?1 AND m.at >= ?2 AND m.counted = 1 AND m.deleted = 0
+          AND x.kind = 'channel')
+      SELECT g.area, COUNT(DISTINCT e.k) FROM e
+        JOIN threads t ON t.thread = e.k OR t.logical_thread = e.k
+        JOIN thread_areas g ON g.thread = t.thread WHERE t.kind = 'channel' GROUP BY g.area`)
+      .all(1, AT).map((r) => r.detail).join('\n');
+    assert.match(plan, /messages_person_at/);
+    assert.doesNotMatch(plan, /SCAN (m|messages|t|x|threads)\b/);
   });
 
   it('tells a follower that a thread stopped showing what they follow, so it can go', async () => {
@@ -452,6 +549,8 @@ describe('following technologies', () => {
       // A member follows for no team.
       may: [],
       teamNames: { ew: 'EW' },
+      // Nothing counted yet (src/followcounts.js).
+      moved: {},
     });
     assert.ok(names['tech:xw'] && names['tech:da']);
     r = await call(e, ew, 'PUT', '/api/follows', { tech: 'xw', follow: false });
@@ -487,6 +586,51 @@ describe('following technologies', () => {
     // What no one may follow, and who may not.
     assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'nope' })).status, 400);
     assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'team', target: 'ew' })).status, 400);
+  });
+
+  it('catches the topics under a followed area by path, and none that is a draft or retired', async () => {
+    const e = env();
+    const ew = asMe(EW);
+    const personal = async () => entries(await inbox(e, ew, null, { personal: true })).sort();
+    e.DB.sqlite.exec(`INSERT INTO areas (team, id, name, what, path, status, parent, depth) VALUES
+      ('admin', 'cdn', 'CDN', 'CDN', 'areas/cdn.md', 'confirmed', NULL, 1),
+      ('admin', 'cdn-x', 'Not under it', 'x', 'areas/cdn-x.md', 'confirmed', NULL, 1),
+      ('admin', 'cdn/purges', 'Purges', 'purges', 'areas/cdn/purges.md', 'confirmed', 'cdn', 2),
+      ('admin', 'cdn/maybe', 'Maybe', 'maybe', 'areas/cdn/maybe.md', 'draft', 'cdn', 2)`);
+    // What Clef will answer of the topics once it asks them (none yet): written by hand here.
+    await e.DB.batch(threadAreaStatements(e.DB, key('C2', '4.1'), { 'cdn/purges': 0.9 }));
+    await e.DB.batch(threadAreaStatements(e.DB, key('C1', '1.1'), { 'cdn/maybe': 0.9 }));
+    await e.DB.batch(threadAreaStatements(e.DB, key('C1', '2.1'), { 'cdn-x': 0.9 }));
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn' })).status, 200);
+    // The area's topic, not its draft, and not an area whose id only starts the same.
+    assert.deepEqual(await personal(), [key('C2', '3.1')]);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C2', '3.1'))], [EW.id]);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C1', '1.1'))], []);
+    // A draft is followed (which confirms it, src/topicconfirm.js: here there is no knowledge
+    // base to write, so it stays a draft, followed) and catches nothing until it is confirmed.
+    const maybe = await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' });
+    assert.equal(maybe.status, 200);
+    assert.equal(maybe.body.confirmed.pending, true);
+    assert.deepEqual([...await followersOf(e, [EW.id], key('C1', '1.1'))], []);
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe', follow: false })).status, 200);
+    // A dismissed one is not followed.
+    e.DB.sqlite.exec("UPDATE areas SET status = 'dismissed' WHERE id = 'cdn/maybe'");
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/maybe' })).status, 400);
+    assert.equal((await call(e, ew, 'PUT', '/api/follows', { kind: 'area', target: 'cdn/purges' })).status, 200);
+    // A team's follow catches the same.
+    const lead = asMe(MANAGER, 'manager');
+    assert.equal((await call(e, lead, 'PUT', '/api/follows', { kind: 'area', target: 'cdn', team: 'ew' })).status, 200);
+    assert.deepEqual(await followingTeams(e, key('C2', '4.1')), ['ew']);
+    assert.deepEqual(await entryFollows(e, key('C2', '4.1')), [{ team: 'ew', area: 'cdn' }]);
+    assert.deepEqual(await followingTeams(e, key('C1', '1.1')), []);
+    assert.deepEqual(entries(await inbox(e, ew, 'ew')), [key('C2', '3.1')]);
+    assert.deepEqual(await teamsFollowing(e, [], ['cdn/purges']), ['ew']);
+    assert.deepEqual(await teamsFollowing(e, [], ['cdn-x']), []);
+    // Retired, it catches nothing, its follows kept.
+    e.DB.sqlite.exec("UPDATE areas SET status = 'retired' WHERE id = 'cdn/purges'");
+    assert.deepEqual(await personal(), []);
+    assert.deepEqual(await followingTeams(e, key('C2', '4.1')), []);
+    assert.deepEqual(entries(await inbox(e, ew, 'ew')), []);
   });
 
   it('puts a public thread a followed customer\'s people posted in where the customer\'s threads go', async () => {

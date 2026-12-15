@@ -40,7 +40,7 @@ import { fakeRepo } from './fakes.js';
 const THREAD = 'slack:E1:C1:1792584000.000100';
 const TEAMS = Array.from({ length: 30 }, (_, i) => ({ slug: `team-${String(i).padStart(2, '0')}-ops`, name: `Team ${i}` }));
 const ALL_TOOLS = ['post_message', 'computer', 'extraction_rules', 'membership', 'org_threads',
-  'resolve', 'label', 'web_search', 'ask_bots'];
+  'resolve', 'label', 'web_search'];
 const STAFF_NOTE = 'Sign drafts as the Helix team.';
 
 function artifacts(repos) {
@@ -275,8 +275,9 @@ describe('the prompt experiment\'s short arm', () => {
     assert.ok(full.tools.find((t) => t.name === 'bash').description.endsWith(` ${NO_RUNTIMES}`));
     assert.match(short.tools.find((t) => t.name === 'bash').description, /There is no python, node or npm here: [^\n]*\. Read guide\("bash"\)/);
     // Every tool it names is one a thread agent may have: here, or where feedback and the
-    // memory are set up.
-    const offered = new Set([...names(full), 'send_feedback', 'query_memory']);
+    // memory are set up, or Hunch Engineering is on.
+    const offered = new Set([...names(full), 'send_feedback', 'query_memory', 'list_hunches',
+      'query_signals', 'tell_thread_agent']);
     assert.deepEqual(Object.keys(TOOL_TOPICS).filter((name) => !offered.has(name)), []);
   });
 
@@ -326,7 +327,7 @@ describe('the prompt experiment\'s short arm', () => {
     assert.match(bash.text, /^## computer\n\nYou have a computer: /);
     // A tool it cut nothing of: its description. A topic as people write it.
     assert.equal(readThread.error, false);
-    assert.match(readThread.text, /^Nothing on read_thread for your thread beyond the tool's own description: Read every message of your thread/);
+    assert.match(readThread.text, /^Nothing on read_thread for your thread beyond the tool's own description: Read the messages of your thread, oldest first/);
     assert.match(kbFormat.text, /^## kb-format\n\nKnowledge base format:/);
     assert.match(search.text, /^## looking-up\n\n- Look things up: the knowledge bases first, with search_knowledge/);
   });
