@@ -127,7 +127,12 @@ const shape = (r) => ({
   url: r.url || null,
   channel: r.channel || null,
   include: r.include,
-  enabled: Boolean(r.enabled),
+  enabled: Boolean(r.enabled) && !r.kb_retired,
+  ...(r.kb_paths != null ? {
+    paths: JSON.parse(r.kb_paths),
+    retired: Boolean(r.kb_retired),
+    missing_since: r.kb_missing_since,
+  } : {}),
   created_by: r.created_by || null,
   created_at: r.created_at,
   polled_at: r.polled_at || null,
@@ -226,14 +231,17 @@ export async function sourceRow(env, id) {
 
 /** Removes source `id` and its items (the caller checks `mayManage` of its scope). */
 export async function removeSource(env, id) {
-  const res = await env.SIGNALS.prepare('DELETE FROM sources WHERE id = ?').bind(String(id || '')).run();
-  await env.SIGNALS.prepare('DELETE FROM items WHERE source = ?').bind(String(id || '')).run();
+  const res = await env.SIGNALS.prepare('DELETE FROM sources WHERE id = ? AND kb_paths IS NULL')
+    .bind(String(id || '')).run();
+  if (!res.meta.changes && (await sourceRow(env, id))?.kb_paths != null) {
+    return { error: 'Remove monitor: true in the knowledge base, or turn the feed off.', status: 409 };
+  }
   return res.meta && res.meta.changes ? { ok: true } : { error: 'not found', status: 404 };
 }
 
 /** `{ id, enabled }`: turns source `id` off or on again. */
 export async function setEnabled(env, id, enabled) {
-  const res = await env.SIGNALS.prepare('UPDATE sources SET enabled = ?, updated_at = ? WHERE id = ?')
+  const res = await env.SIGNALS.prepare('UPDATE sources SET enabled = ?, updated_at = ? WHERE id = ? AND kb_retired = 0')
     .bind(enabled ? 1 : 0, new Date().toISOString(), String(id || '')).run();
   return res.meta && res.meta.changes ? { ok: true } : { error: 'not found', status: 404 };
 }
@@ -244,7 +252,7 @@ export async function setEnabled(env, id, enabled) {
 export async function leaseSource(env, id, now = new Date()) {
   const lease = crypto.randomUUID();
   const res = await env.SIGNALS.prepare(`UPDATE sources SET lease = ?1, leased_until = ?2
-    WHERE id = ?3 AND (leased_until IS NULL OR leased_until < ?4)`)
+    WHERE id = ?3 AND enabled = 1 AND kb_retired = 0 AND (leased_until IS NULL OR leased_until < ?4)`)
     .bind(lease, iso(now.getTime() + LEASE_MS), id, now.toISOString()).run();
   return res.meta && res.meta.changes ? lease : null;
 }
@@ -352,7 +360,9 @@ async function writeItems(env, id, items, at) {
 export async function pollSource(env, src, lease, now = new Date(), memo = null) {
   const at = now.toISOString();
   try {
-    const got = src.kind === 'channel' ? await pollChannel(env, src, now, memo) : await pollFeed(src, memo);
+    const shared = memo?.get(src);
+    const got = src.kind === 'channel' ? await pollChannel(env, src, now, memo)
+      : await (shared ? shared() : pollFeed(src, memo));
     if (!got.unchanged) {
       const keep = iso(now.getTime() - KEEP_DAYS * DAY);
       await writeItems(env, src.id, got.items.filter((x) => x.at >= keep), at);
@@ -388,7 +398,7 @@ export async function pollSignals(env, now = new Date()) {
   }
   const due = await all(
     env.SIGNALS,
-    `SELECT * FROM sources WHERE enabled = 1
+    `SELECT * FROM sources WHERE enabled = 1 AND kb_retired = 0
       AND (leased_until IS NULL OR leased_until < ?1)
       AND (polled_at IS NULL OR polled_at < ?2) AND (failed_at IS NULL OR failed_at < ?3)
     ORDER BY COALESCE(polled_at, '') LIMIT ?4`,
@@ -400,6 +410,27 @@ export async function pollSignals(env, now = new Date()) {
   let polled = 0;
   let failed = 0;
   const memo = new Map();
+  // Identical public connectors share one response within a run, never state or permissions.
+  // Different validators need a full response: a new subscriber cannot use another's 304.
+  const groups = new Map();
+  for (const src of due.filter((s) => s.url && s.kind !== 'channel')) {
+    const key = JSON.stringify([src.kind, src.url]);
+    const group = groups.get(key) || [];
+    group.push(src);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length > 1) {
+      const [first] = group;
+      const same = group.every((s) => s.etag === first.etag && s.modified === first.modified);
+      let promise;
+      const shared = () => {
+        promise ||= pollFeed(same ? first : { kind: first.kind, url: first.url }, memo);
+        return promise;
+      };
+      group.forEach((s) => memo.set(s, shared));
+    }
+  }
   for (const src of due) {
     // eslint-disable-next-line no-await-in-loop
     const lease = await leaseSource(env, src.id, now);
@@ -568,11 +599,12 @@ export function episodeText(e) {
 export function scopedViews(scopes) {
   const where = scopes ? 'WHERE s.scope IN (SELECT value FROM json_each(?1))' : 'WHERE ?1 IS NULL';
   return `signal_sources AS (SELECT s.id, s.scope, s.kind, s.name, s.url, s.channel, s.include,
-      s.enabled, s.polled_at, s.failed_at, s.error FROM main.sources s ${where}),
+      (s.enabled AND NOT s.kb_retired) AS enabled, s.polled_at, s.failed_at, s.error FROM main.sources s ${where}),
     signals AS (SELECT i.at, i.ends_at, s.scope, i.source, s.name AS source_name, s.kind AS source_kind,
       i.kind, i.grp, i.service, i.title, i.body, i.url, i.ref FROM main.items i
       JOIN main.sources s ON s.id = i.source ${where}),
     items AS (SELECT * FROM signals), sources AS (SELECT * FROM signal_sources),
+    monitor_run AS (SELECT NULL AS holder WHERE 0),
     d1_migrations AS (SELECT NULL AS name WHERE 0), sqlite_master AS (SELECT NULL AS name WHERE 0),
     sqlite_schema AS (SELECT NULL AS name WHERE 0)`;
 }
@@ -586,7 +618,7 @@ export async function querySignals(env, { sql, scopes = null }) {
   if (!signalsOn(env)) {
     return { error: 'Signals are not set up here (no SIGNALS database).' };
   }
-  const q = readOnly(sql, { refused: ['items', 'sources', 'd1_migrations'] });
+  const q = readOnly(sql, { refused: ['items', 'sources', 'monitor_run', 'd1_migrations'] });
   if (q.error) {
     return q;
   }

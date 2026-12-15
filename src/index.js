@@ -84,6 +84,7 @@ import { sweepExports } from './clickhouse.js';
 import { sweepHunches } from './hunches.js';
 import { pollSignals } from './signals.js';
 import { syncSignalRefs } from './signalrefs.js';
+import { reconcileMonitors } from './signalmonitors.js';
 import { pruneRankEvents } from './rankevents.js';
 import { pruneDraftUndo } from './draftevents.js';
 import { sweepBackfills } from './backfill.js';
@@ -164,9 +165,14 @@ function cronJobs(controller, env) {
     kbSearch: () => syncConcepts(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'search', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'search', error: e.message }))),
-    // Public feed references in knowledge bases. Discovery only, independent of polling.
+    // Compile before reconciling explicit monitors. A failed scan is never an empty KB.
     kbSignalRefs: () => syncSignalRefs(env)
-      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'signalRefs', ...r })))
+      .then(async (r) => {
+        const monitors = await reconcileMonitors(env);
+        console.log(JSON.stringify({
+          route: 'cron', kb: 'signalRefs', ...r, monitors,
+        }));
+      })
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'signalRefs', error: e.message }))),
     // The customers' stack drawings the inbox's list by customer has not read yet.
     kbStacks: () => syncOrgStacks(env)

@@ -41,11 +41,44 @@ export function feedUrl(url) {
   return u.href;
 }
 
-async function timed(url, init) {
+/** Keep the same deadline through redirects and the final body; bound bytes, not code units. */
+async function timed(url, init, max) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: ctl.signal, redirect: 'follow' });
+    let next = feedUrl(url);
+    for (let redirects = 0; next && redirects <= 4; redirects += 1) {
+      // Workers follow redirects to arbitrary hosts unless each hop is checked here.
+      // eslint-disable-next-line no-await-in-loop
+      const res = await fetch(next, { ...init, signal: ctl.signal, redirect: 'manual' });
+      const location = res.headers.get('location');
+      if (location && [301, 302, 303, 307, 308].includes(res.status)) {
+        res.body?.cancel().catch(() => {});
+        next = feedUrl(new URL(location, next).href);
+      } else {
+        if (!res.ok || !res.body) {
+          return { res, text: '' };
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        let text = '';
+        for (;;) {
+          // eslint-disable-next-line no-await-in-loop
+          const { done, value } = await reader.read();
+          if (done) {
+            return { res, text: text + decoder.decode() };
+          }
+          bytes += value.byteLength;
+          if (bytes > max) {
+            reader.cancel().catch(() => {});
+            throw new Error('the feed is too large');
+          }
+          text += decoder.decode(value, { stream: true });
+        }
+      }
+    }
+    throw new Error('Invalid or excessive feed redirects');
   } finally {
     clearTimeout(timer);
   }
@@ -63,16 +96,12 @@ async function fetchFeed(src, url, accept, { max = MAX_BODY, reason } = {}) {
   if (src.modified) {
     headers['if-modified-since'] = src.modified;
   }
-  const res = await timed(url, { headers });
+  const { res, text } = await timed(url, { headers }, max);
   if (res.status === 304) {
     return { unchanged: true };
   }
   if (!res.ok) {
     throw new Error(reason?.(res.status) || `HTTP ${res.status}`);
-  }
-  const text = await res.text();
-  if (text.length > max) {
-    throw new Error('the feed is too large');
   }
   return { text, etag: res.headers.get('etag'), modified: res.headers.get('last-modified') };
 }
@@ -141,7 +170,8 @@ async function pollRss(src) {
   if (got.unchanged) {
     return got;
   }
-  if (!/<(rss|feed|rdf:RDF)\b/i.test(got.text)) {
+  const root = got.text.replace(/<\?[\s\S]*?\?>|<!--[\s\S]*?-->/g, '').trim();
+  if (!/^<(rss|feed|rdf:RDF)\b[^>]*>[\s\S]*<\/\1\s*>$/i.test(root)) {
     throw new Error('not an RSS or Atom feed');
   }
   return { ...got, items: feedItems(got.text) };
