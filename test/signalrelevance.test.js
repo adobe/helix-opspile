@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { agentToolsExtension } from '../src/agent/tools.js';
 import { hunchText } from '../src/agent/hunch.js';
-import { hunchView, listHunches } from '../src/hunches.js';
+import { hunchesOf, hunchView, listHunches } from '../src/hunches.js';
 import { agentScopes, recentSignals } from '../src/signals.js';
 import { signalRelevance } from '../src/signalrelevance.js';
 import { d1 } from './d1.js';
@@ -158,6 +158,31 @@ describe('which visible signals are relevant', () => {
     const alerts = await hunchView(e, { ...h, alerts: 1 }, only, { internal: true, scopes });
     assert.equal(alerts.signals.length, 13);
     assert.equal(alerts.signals[0].source, 'othertech');
+  });
+
+  it('shares one relevance lookup per thread menu and skips dismissed members', async () => {
+    const e = world();
+    const h = hunch();
+    const at = stamp(5);
+    for (const id of ['one', 'two', 'three']) {
+      e.DB.sqlite.prepare(`INSERT INTO hunches (id,via,status,p,asked_members,central,first_at,last_at,
+        orgs,created_at,updated_at,signals) VALUES (?,'burst','open',1,1,?,?,?,1,?,?,?)`)
+        .run(id, key, at, at, at, at, h.signals);
+      e.DB.sqlite.prepare(`INSERT INTO hunch_threads (hunch,entry,org,hub,score,p,asked_at,added_at,dismissed_at)
+        VALUES (?,?,'shop',0,1,1,?,?,?)`).run(id, key, at, at, id === 'three' ? at : null);
+    }
+    let reads = 0;
+    const { prepare } = e.SIGNALS;
+    e.SIGNALS.prepare = (sql) => {
+      reads += 1;
+      return prepare(sql);
+    };
+    const menu = await hunchesOf(e, [key], () => true, { internal: true });
+    assert.equal(reads, 1);
+    assert.equal(menu.filter((v) => v.signals[0].why === 'thread site').length, 2);
+    assert.equal(menu.find((v) => v.id === 'three').signals[0].why, undefined);
+    await hunchesOf(e, [key], () => false, { internal: true });
+    assert.equal(reads, 1, 'no ranking reads when the entry is hidden');
   });
 
   it('filters list results too and falls back to time order on ranking failures', async () => {

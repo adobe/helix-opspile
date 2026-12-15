@@ -156,7 +156,7 @@ export async function signalRelevance(env, { scopes = null, threads = [], target
 
 /** A hunch's time-ordered candidates after visibility checks. Use stable ties. Do not rank the
  * episodes of alert hunches: those are themselves the members of the hunch. */
-export async function rankHunchSignals(env, signals, threads, scopes, target) {
+export async function rankHunchSignals(env, signals, threads, scopes, target, entry) {
   if (!signals.length || !threads.length || !signals.some((s) => s.source_kind !== 'channel')) {
     return signals.slice(0, 10);
   }
@@ -165,7 +165,16 @@ export async function rankHunchSignals(env, signals, threads, scopes, target) {
   if (target?.key && ![target.key, ...(target.threads || [])].some((t) => threads.includes(t))) {
     return signals.slice(0, 10);
   }
-  const matches = await signalRelevance(env, { scopes, threads, target }).catch(() => new Map());
+  if (entry && !threads.includes(entry.key)) {
+    return signals.slice(0, 10);
+  }
+  const matches = entry?.matches || await signalRelevance(env, {
+    scopes, threads: entry ? [entry.key] : threads, target,
+  }).catch(() => new Map());
+  if (entry) {
+    // Only shared within this thread response, never across viewers.
+    Object.assign(entry, { matches });
+  }
   const score = (s) => matches.get(s.source)?.score || 0;
   return [...signals].sort((a, b) => score(b) - score(a)).slice(0, 10)
     .map((s) => (score(s) ? { ...s, why: matches.get(s.source).why } : s));

@@ -1123,7 +1123,7 @@ export async function sweepHunches(env, now = new Date()) {
  * thread they may see names one; the change feed for Adobe's people only (`internal`).
  */
 export async function hunchView(env, h, canSee, {
-  internal = false, scopes = null, target = null, rank = true,
+  internal = false, scopes = null, target = null, rank = true, entry = null,
 } = {}) {
   const { members } = h;
   // The signals Adobe's people see, and an agent those of the scopes it reads.
@@ -1203,6 +1203,7 @@ export async function hunchView(env, h, canSee, {
       evidence.map((t) => t.thread),
       scopes,
       target,
+      entry,
     ) : visibleSignals.slice(0, 10);
   }
   const facts = parse(h.facts, []).map((f) => ((f.entries || []).some((e) => seen.has(e))
@@ -1250,13 +1251,16 @@ export async function hunchesOf(env, keys, canSee, opts = {}) {
     return [];
   }
   const ids = await rows(env, 'SELECT DISTINCT hunch FROM hunch_threads WHERE entry IN (SELECT value FROM json_each(?))', JSON.stringify(keys));
+  // The thread menu renders the order. Rank for this open entry once, lazily, not for all
+  // members of every hunch. Only a visible, shown entry can supply its evidence.
+  const entry = { key: keys[0] };
   const out = [];
   for (const { hunch } of ids) {
     // eslint-disable-next-line no-await-in-loop
     const h = await hunchRow(env, hunch);
     if (h && (shownHunch(h) || h.status !== 'open')) {
       // eslint-disable-next-line no-await-in-loop
-      out.push(await hunchView(env, h, canSee, opts));
+      out.push(await hunchView(env, h, canSee, { ...opts, entry }));
     }
   }
   return out;
