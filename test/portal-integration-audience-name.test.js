@@ -41,7 +41,7 @@ const shared = async (w, opts) => {
 describe('the customer a shared channel is shared with (audienceName)', () => {
   it('names the organization as the identity provider did when its request was approved', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', {
       id: 1, team: 'agents', org: 'mill', name: 'agents-mill',
     }));

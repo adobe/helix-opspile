@@ -28,23 +28,30 @@ describe('integration access requests', () => {
   it('records one pending request per host, tenant and subject, and says so in the error', async () => {
     const w = world();
     const bearer = await w.token();
-    const first = await w.list({ bearer });
+    // Asked by sending, not by reading.
+    assert.deepEqual((await w.list({ bearer })).body, { error: { code: 'not_enrolled' } });
+    assert.equal(requests(w).length, 0);
+    const first = await w.send({ bearer });
     assert.equal(first.status, 403);
     assert.deepEqual(first.body, { error: { code: 'not_enrolled', request: 'pending' } });
     assert.deepEqual(w.announced, [1]);
     for (let i = 0; i < 5; i += 1) {
       // eslint-disable-next-line no-await-in-loop
-      assert.deepEqual((await w.list({ bearer: await w.token(), clock: now + i * 1000 })).body.error.request, 'pending');
+      assert.deepEqual((await w.send({ bearer: await w.token(), clock: now + i * 1000 })).body.error.request, 'pending');
     }
     let [row] = requests(w);
     assert.equal(requests(w).length, 1);
     assert.deepEqual([row.host, row.tenant, row.subject, row.status], ['panel', ORG, ADA, 'pending']);
     assert.deepEqual([row.name, row.email], ['Ada Example', 'ada@mill.example']);
     assert.equal(row.org_name, 'Mill Paper Products International Inc. - Marketing (Prod)');
-    // Refreshed at most every 15 minutes; the organization's name asked once a day.
+    // Refreshed by a send at most every 15 minutes; the organization's name asked once a day. A
+    // read tells how it stands, and changes nothing.
     assert.equal(row.attempts, 1);
     assert.equal(w.upstream.orgs, 1);
-    await w.list({ bearer, clock: now + 16 * 60 * 1000 });
+    const later = now + 16 * 60 * 1000;
+    assert.equal((await w.list({ bearer, clock: later })).body.error.request, 'pending');
+    assert.equal(requests(w)[0].attempts, 1);
+    await w.send({ bearer, clock: later });
     [row] = requests(w);
     assert.equal(row.attempts, 2);
     assert.equal(w.upstream.orgs, 1);
@@ -58,7 +65,7 @@ describe('integration access requests', () => {
   it('keeps only a verified mail address, and no organization name without the scope', async () => {
     const w = world();
     w.upstream.scope = false;
-    await w.list({ bearer: await w.token({ profile: { emailVerified: 'false' } }) });
+    await w.send({ bearer: await w.token({ profile: { emailVerified: 'false' } }) });
     const [row] = requests(w);
     assert.equal(row.email, null);
     assert.equal(row.org_name, null);
@@ -68,16 +75,17 @@ describe('integration access requests', () => {
   it('records nothing for an assertion host, a refused scope, no organization or a member row', async () => {
     const w = world();
     const plain = { error: { code: 'not_enrolled' } };
-    const assertion = await consoleAssertion();
-    assert.deepEqual((await w.list({ host: 'console', bearer: assertion })).body, plain);
+    const assertion = await consoleAssertion({ method: 'POST', scope: 'threads:create' });
+    const body = { title: 'Exports', body: 'Exports fail.' };
+    assert.deepEqual((await w.call('POST', '/threads', { host: 'console', bearer: assertion, body })).body, plain);
     const personal = await w.token({ profile: { ownerOrg: null } });
-    assert.deepEqual((await w.list({ bearer: personal })).body, plain);
-    w.db.sqlite.exec("UPDATE integration_hosts SET scopes = '[\"threads:create\"]' WHERE id = 'desk'");
-    assert.deepEqual((await w.list({ host: 'desk' })).body, plain);
+    assert.deepEqual((await w.send({ bearer: personal })).body, plain);
+    w.db.sqlite.exec("UPDATE integration_hosts SET scopes = '[\"threads:read\"]' WHERE id = 'desk'");
+    assert.deepEqual((await w.send({ host: 'desk' })).body, plain);
     // A revoked member is the operator's to decide.
     const channel = w.handMade('panel', ORG, 'agents-mill', ADA);
     w.db.sqlite.prepare('UPDATE integration_members SET active = 0 WHERE channel = ?').run(channel);
-    assert.deepEqual((await w.list()).body, plain);
+    assert.deepEqual((await w.send()).body, plain);
     assert.equal(requests(w).length, 0);
   });
 
@@ -89,20 +97,20 @@ describe('integration access requests', () => {
     for (let i = 0; i < 100; i += 1) {
       insert.run(ORG, `user-${i}@AdobeID`, old, old);
     }
-    assert.deepEqual((await w.list()).body, { error: { code: 'not_enrolled' } });
+    assert.deepEqual((await w.send()).body, { error: { code: 'not_enrolled' } });
     // Another tenant of the host still asks; then the hour's new requests are spent.
     const elsewhere = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } });
-    assert.equal((await w.list({ bearer: elsewhere })).body.error.request, 'pending');
+    assert.equal((await w.send({ bearer: elsewhere })).body.error.request, 'pending');
     for (let i = 0; i < 119; i += 1) {
       insert.run(`T${i}@AdobeOrg`, `x-${i}@AdobeID`, Math.floor(now / 1000), Math.floor(now / 1000));
     }
     const third = await w.token({ user: 'C1B2C3D4E5F6A7B8C9D0E1F2@AdobeID', profile: { ownerOrg: OTHER_ORG } });
-    assert.deepEqual((await w.list({ bearer: third })).body, { error: { code: 'not_enrolled' } });
+    assert.deepEqual((await w.send({ bearer: third })).body, { error: { code: 'not_enrolled' } });
   });
 
   it('approves a new organization: its channel, routed by hand, then the person, enabled', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const { body } = await w.staff(w.admin, 'GET', '/api/admin/requests');
     const [r] = body.integration;
     assert.equal(body.open, 1);
@@ -166,7 +174,7 @@ describe('integration access requests', () => {
     const w = world();
     const channel = w.handMade('desk', ORG, 'agents-mill', BO);
     const rulesBefore = w.inbox.DB.rows('SELECT * FROM rules');
-    assert.equal((await w.list({ host: 'desk' })).body.error.request, 'pending');
+    assert.equal((await w.send({ host: 'desk' })).body.error.request, 'pending');
     const [r] = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
     assert.deepEqual(r.mapping, {
       channel, name: 'agents-mill', customer: 'agents-mill', tenant: ORG, enabled: true, resumable: false, autoApprove: false, audience: 'shared', via: null, autoReserved: false, route: { team: 'agents', org: 'mill' },
@@ -188,10 +196,10 @@ describe('integration access requests', () => {
 
   it('keeps hosts and tenants apart: an approval admits only its own host and organization', async () => {
     const w = world();
-    await w.list();
-    await w.list({ host: 'desk' });
+    await w.send();
+    await w.send({ host: 'desk' });
     const other = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } });
-    await w.list({ bearer: other });
+    await w.send({ bearer: other });
     assert.deepEqual(requests(w).map((r) => [r.id, r.host, r.tenant, r.subject]), [
       [1, 'panel', ORG, ADA], [2, 'desk', ORG, ADA], [3, 'panel', OTHER_ORG, BO],
     ]);
@@ -211,7 +219,7 @@ describe('integration access requests', () => {
     assert.deepEqual((await w.list({ bearer: other })).body.items, []);
     assert.equal((await w.call('GET', `/threads/${thread.body.threadId}`, { bearer: other })).status, 404);
     // A second organization cannot take a customer name the host has.
-    await w.list({ host: 'desk', bearer: await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } }) });
+    await w.send({ host: 'desk', bearer: await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG } }) });
     await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', {
       id: 2, team: 'agents', org: 'mill', name: 'agents-mill',
     }));
@@ -221,9 +229,9 @@ describe('integration access requests', () => {
     assert.equal(clash.status, 409);
   });
 
-  it('declines with a reason the person is told, and asks again after 30 days', async () => {
+  it('declines with a reason the person is told, and asks again on a send after 30 days', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/decline', {
       id: 1, reason: 'Use your partner channel.',
     }));
@@ -236,7 +244,10 @@ describe('integration access requests', () => {
     assert.equal((await w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', { id: 1, team: 'agents' })).status, 409);
     assert.equal((await w.staff(w.admin, 'POST', '/api/admin/portal/integration/decline', { id: 1 })).status, 409);
     const later = now + (DECLINE_TTL + 60) * 1000;
-    assert.deepEqual((await w.list({ clock: later, bearer: await w.token({ at: later }) })).body, { error: { code: 'not_enrolled', request: 'pending' } });
+    // A read then says no more, and asks for nothing.
+    assert.deepEqual((await w.list({ clock: later, bearer: await w.token({ at: later }) })).body, { error: { code: 'not_enrolled' } });
+    assert.equal(requests(w)[0].status, 'declined');
+    assert.deepEqual((await w.send({ clock: later, bearer: await w.token({ at: later }) })).body, { error: { code: 'not_enrolled', request: 'pending' } });
     assert.deepEqual(w.announced, [1, 1]);
     const [row] = requests(w);
     assert.deepEqual([row.status, row.reason, row.decided_by], ['pending', null, null]);
@@ -244,7 +255,7 @@ describe('integration access requests', () => {
 
   it('is for the admin team only', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const manager = viewer(MANAGER, 'manager');
     for (const path of ['approve', 'decline']) {
       // eslint-disable-next-line no-await-in-loop
@@ -263,7 +274,7 @@ describe('integration access requests', () => {
 
   it('finishes an approval whose routing failed, and leaves a suspended channel to an operator', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     // The first attempt reserved the channel, then failed before anyone was enrolled.
     const reserved = await platform.reserve(w.portal, {
       id: 1, customer: 'agents-mill', name: 'agents-mill', by: { email: ADMIN.email },
@@ -280,7 +291,7 @@ describe('integration access requests', () => {
     // Suspended after it was enabled: a new person's request cannot re-enable it.
     w.db.sqlite.exec('UPDATE integration_customers SET enabled = 0');
     const bo = await w.token({ user: BO });
-    assert.equal((await w.list({ bearer: bo })).body.error.request, 'pending');
+    assert.equal((await w.send({ bearer: bo })).body.error.request, 'pending');
     const thread = (await w.staff(w.admin, 'GET', '/api/thread?thread=request%3Aintegration%3A2')).body;
     assert.match(thread.request.actions.find((a) => a.id === 'approve').off, /suspended/);
     const refused = await w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', { id: 2, team: 'agents' });
@@ -290,7 +301,7 @@ describe('integration access requests', () => {
 
   it('never claims a subject that has a member row, nor reassigns one', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const channel = w.handMade('panel', ORG, 'agents-mill', BO);
     // Enrolled by hand meanwhile: the approval stops, and changes nothing.
     w.db.sqlite.prepare('INSERT INTO integration_actors (channel, actor, name) VALUES (?, \'pmanual\', \'Ada\')').run(channel);
@@ -299,6 +310,11 @@ describe('integration access requests', () => {
     assert.equal(res.status, 409);
     assert.equal(w.db.rows('SELECT COUNT(*) AS n FROM integration_members WHERE subject = ?', ADA)[0].n, 1);
     assert.equal(requests(w)[0].status, 'pending');
+    // Revoked by the operator: a read says no more of the request than a send.
+    w.db.sqlite.prepare('UPDATE integration_members SET active = 0 WHERE subject = ?').run(ADA);
+    const plain = { error: { code: 'not_enrolled' } };
+    assert.deepEqual((await quiet(() => w.list())).body, plain);
+    assert.deepEqual((await quiet(() => w.send())).body, plain);
   });
 });
 

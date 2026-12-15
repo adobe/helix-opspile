@@ -278,7 +278,7 @@ describe('the agents of an individual channel', () => {
 
   it('records a resumed reservation\'s audience in the inbox either way', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     // A first approval reserved it individual, and the inbox recorded that; then routing failed.
     const reserved = await platform.reserve(w.portal, {
       id: 1, customer: 'agents-mill', name: 'agents-mill', by: { email: w.admin.email }, audience: 'individual',

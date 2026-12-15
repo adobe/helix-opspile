@@ -1572,7 +1572,7 @@ async function setIntegrationAudienceName(env, me, body) {
 /**
  * POST /api/admin/portal/integration/decline `{ id, reason? }`: the admin team declines access
  * request `id`, with a reason the person is told (the error body's `reason`). After 30 days their
- * next call asks again.
+ * next send asks again.
  */
 async function declineIntegration(env, me, body) {
   const { request: r, error } = await pendingIntegration(env, body.id);
