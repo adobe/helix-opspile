@@ -2362,6 +2362,21 @@ A host has one mode (`integration_hosts.identity` or assertion keys, never both)
 token's verification and profile are cached at most five minutes and one minute.
 A receipt, its message and the inbox outbox event commit or roll back together.
 
+**Empty reservation → verified-domain channel.** The admin team's access request offers the
+move after checking both inbox routes and the portal's `eligible` predicate. The portal repeats
+that predicate in the first statement of `consolidationBatch` (src/portal/consolidate.js): the
+receipt in `integration_log` pins the source, destination and request, with a fresh claim token.
+Only that claim may approve the pending request or move its sole active member, bind the address,
+issue a fresh cursor and remove the unused reservation, all in one transaction. A first post
+that materialized the source channel prevents the claim; if the move won, migration 0004's
+`integration_channel` rejects a late insert for the removed mapping and rolls the message back.
+The inbox deletes only its unused channel stub, audience and exact manual rules in a separate
+batch. A lost answer or a concurrent approval writing the stub late can leave cleanup to repeat:
+the portal checks the receipt and the missing source, without enrolling anyone again. Model:
+[PortalConsolidation](models/PortalConsolidation.tla), one competing decision and first post;
+without the claim check a changed rule is ignored, without the post guard a late send can
+recreate the removed channel. Concurrent edits of inbox configuration are outside the model.
+
 **Managed viewer.** Snapshot → following changes → relist on expiry. Public mutations write
 `integration_changes` in the same transaction; an inbox resend writes no change. Only advancing
 a viewer's read position emits a viewer-only change. Pruning the week-old rows advances the

@@ -28,6 +28,8 @@ import {
   openChannel, reactTo, resend, setAudience, setTyping, writeMessage,
 } from './store.js';
 
+export { consolidateAccess } from './consolidate.js';
+
 /**
  * What the inbox does in the portal, as it calls Slack's API to post in Slack: the methods of
  * the `PortalPlatform` entrypoint (src/portal/worker.js), which only a Worker of the same

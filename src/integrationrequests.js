@@ -111,6 +111,22 @@ async function routeOf(env, channelId) {
   return { team: by.team || null, org: by.org || null };
 }
 
+// These are inbox settings, not the portal's admission checks. Leave configured channels alone.
+const UNUSED = `NOT EXISTS (SELECT 1 FROM threads WHERE source = 'portal' AND channel_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM channel_teams WHERE source = 'portal' AND channel_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM agent_channels WHERE channel_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM channel_requests WHERE source = 'portal' AND channel_id = ?1)`;
+
+const unused = async (db, channel) => Boolean(await db.prepare(`SELECT 1 WHERE ${UNUSED}`)
+  .bind(channel).first());
+
+/** Never move an enrolled person across inbox routes. An unfinished filing may lack a rule. */
+async function compatible(env, mapping, into) {
+  const route = await routeOf(env, into);
+  return ['team', 'org'].every((key) => route[key] && (mapping.route[key] === route[key]
+    || (mapping.resumable && !mapping.route[key]))) && unused(env.DB, mapping.channel);
+}
+
 /** A request as the portal answers it, with where approving would start from. */
 async function shape(env, r) {
   const part = customerPart(r.orgName, r.email);
@@ -121,9 +137,22 @@ async function shape(env, r) {
       WHERE slug IN (SELECT value FROM json_each(?1)) ORDER BY slug != ?2 LIMIT 1`)
     .bind(JSON.stringify(slugs), slugs[0]).first() : null;
   const mapping = r.mapping ? { ...r.mapping, route: await routeOf(env, r.mapping.channel) } : null;
+  const destination = r.destination && mapping
+    && await compatible(env, mapping, r.destination.channel)
+    ? r.destination : null;
+  // A competing approval can finish its inbox writes after the portal released the ID. The
+  // portal receipt lets an admin finish a lost or late cleanup without ever enrolling again.
+  const cleanup = r.consolidation && await env.DB.prepare(`SELECT 1 WHERE ${UNUSED} AND (
+    EXISTS (SELECT 1 FROM channels WHERE source = 'portal' AND channel_id = ?1)
+    OR EXISTS (SELECT 1 FROM channel_audiences WHERE source = 'portal' AND channel_id = ?1)
+    OR EXISTS (SELECT 1 FROM rules WHERE source = 'portal' AND field = 'channel_id'
+      AND pattern = '^' || ?1 || '$' AND priority = 10 AND target IN ('org', 'team')))`)
+    .bind(r.consolidation.channel).first();
   return {
     ...r,
     mapping,
+    destination,
+    cleanup: Boolean(cleanup),
     suggest: {
       name: channelName(r.product, part),
       org: org ? org.slug : toSlug(part),
@@ -139,6 +168,18 @@ async function shape(env, r) {
       person: r.name || (r.email ? r.email.split('@')[0] : '') || 'Customer',
     },
   };
+}
+
+/** Retire only the unused inbox stub and the exact manual rules made at approval. */
+export function retireReservation(db, channel) {
+  return db.batch([
+    db.prepare(`DELETE FROM rules WHERE source = 'portal' AND field = 'channel_id'
+      AND pattern = '^' || ?1 || '$' AND priority = 10 AND target IN ('team', 'org') AND ${UNUSED}`)
+      .bind(channel),
+    ...['channel_audiences', 'channels'].map((table) => db.prepare(`DELETE FROM ${table}
+      WHERE source = 'portal' AND channel_id = ?1 AND tenant = ?1 || '.embed.invalid'
+      AND ${UNUSED}`).bind(channel)),
+  ]);
 }
 
 /** The requests the portal keeps, shaped: the pending ones first. [] when it is not bound. */
@@ -162,6 +203,27 @@ export async function getIntegrationRequest(env, id) {
   }
   const res = await portalCall(env, 'accessRequests', { id: Number(id) });
   return res.ok && res.request ? shape(env, res.request) : null;
+}
+
+/** Admin only. Pin the operation to the request, state and channel IDs the admin saw. */
+export async function consolidateIntegration(env, me, {
+  id, channel, into, status,
+}) {
+  const r = await getIntegrationRequest(env, id);
+  const retry = r?.consolidation?.channel === channel && r?.channel === into && Boolean(channel);
+  if (!r || (!retry && (r.status !== status || r.mapping?.channel !== channel
+      || !r.destination || r.destination.channel !== into))) {
+    return { error: 'the request or its route changed: look again', status: 409 };
+  }
+  const result = await portalCall(env, 'consolidateAccess', {
+    id: r.id, channel, into, status, by: { email: me.email, name: me.name },
+  });
+  if (!result.ok) {
+    return result;
+  }
+  // Repeating the same operation after a lost reply finishes cleanup from the portal's receipt.
+  await retireReservation(env.DB, channel);
+  return result;
 }
 
 /** How many wait; 0 when the portal is not bound or does not answer. */

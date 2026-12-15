@@ -25,6 +25,16 @@ import { previewOf, titleOf } from '../src/threads.js';
 import { personName } from '../src/searchnames.js';
 import { SOURCE_KINDS } from '../src/signalkinds.js';
 
+/** A verified domain was added after these two empty reservations had already been made. */
+export const EMPTY_RESERVATIONS = [
+  {
+    id: 71, status: 'pending', name: 'Lee Sample', email: 'lee@initech.example',
+  },
+  {
+    id: 72, status: 'approved', name: 'Pat Example', email: 'pat@initech.example',
+  },
+];
+
 /** A deterministic preview: never fetch a real thread's link from the local UI. */
 export function linkPreviewFixture(url) {
   const doc = url?.includes('/docs/');

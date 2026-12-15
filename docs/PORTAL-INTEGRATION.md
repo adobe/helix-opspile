@@ -251,7 +251,8 @@ decide it there (or with the admin API, README), unless the host approves
   by hand (the manual rules of step 4: source `portal`, field `channel_id`,
   `^<reserved ID>$`, priority 10, one for the team and one for the org). Only then is the person
   enrolled and the channel enabled. If filing fails, nobody is enrolled. The channel stays
-  reserved, and approving again finishes it.
+  reserved. **Finish** uses the reserved name, which is no longer editable. To use an existing
+  channel instead, see [Empty reservations](#empty-reservations).
 - **Approve, known organization.** The organization has an enabled channel on this host already
   (made by an approval or by hand). The person is enrolled in it. Nothing else changes, and its
   routing stays as it was.
@@ -298,6 +299,28 @@ still works:
 | `{"error":{"code":"not_enrolled"}}` | Nothing recorded: an assertion host, a scope the host lacks, a read or reply of someone who never sent, a profile without `ownerOrg` that no listed domain places, a member row (revoked or another email), or the bounds reached. |
 
 Once approved, the person's next call is admitted as any member's.
+
+### Empty reservations
+
+An organization's own channel takes precedence over a verified domain, even if the app reserved
+it but never finished the approval. Adding a domain rule does not change existing assignments.
+The admin team can open the access request in the inbox (also linked from the Portal page):
+
+- **Approve in #…** redirects a pending request instead of finishing the reservation.
+- **Move to #…** moves the only member of an approved but still empty channel. The member keeps
+  their account, gets a fresh cursor and must present the exact verified address on every call.
+
+Both remove the unused reservation. Neither enrolls the whole organization. Only a channel
+reserved automatically and never used for a post qualifies. It must have no other requests,
+actors or catches. Both channels must be individual, on the same user-token host. The destination
+must already auto-approve that verified mail domain. An existing inbox filing must agree on team
+and customer. Suspensions and revocations cannot be undone this way.
+
+The operation is admin-only, not delegated: `POST /api/admin/portal/integration/consolidate`
+takes the request `id`, original `channel` ID, destination `into` ID and the request's `status`
+(`pending` or `approved`). A stale choice is refused. After a lost response repeat the same
+operation or use **Finish removing** on the request to finish inbox cleanup. The Portal page's
+history records who made the change. The host should relist with a fresh cursor after a move.
 
 ## Auto-approval
 

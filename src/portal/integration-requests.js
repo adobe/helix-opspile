@@ -28,6 +28,7 @@
  */
 
 import { AUTO_NAMES, domainOf } from './ids.js';
+import { destination } from './consolidate.js';
 import {
   HOST_AUTO_HOURLY, memberOnHost, resolveChannel, verifiedEmail,
 } from './integration-auto.js';
@@ -253,6 +254,16 @@ export async function listAccess(env, args = {}) {
   const db = env.DB;
   if (args.id !== undefined) {
     const request = await requestById(db, args.id);
+    if (request?.mapping?.autoReserved && request.mapping.audience === 'individual') {
+      request.destination = await destination(db, request.id);
+    }
+    if (request?.status === 'approved' && request.channel) {
+      request.consolidation = await db.prepare(`SELECT l.was AS channel, l.value AS name, l.by,
+          l.at, d.name AS destination FROM integration_log l
+        JOIN integration_customers d ON d.channel = l.channel
+        WHERE l.channel = ?1 AND l.ref = ?2 AND l.what = 'channel.consolidated' LIMIT 1`)
+        .bind(request.channel, String(request.id)).first();
+    }
     return request ? { ok: true, request } : fail('no such request', 404);
   }
   const { n } = await db.prepare("SELECT COUNT(*) AS n FROM integration_requests WHERE status = 'pending'")
@@ -333,6 +344,9 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
   const individual = (['individual', 'shared'].includes(args.audience) ? args.audience
     : r.hostAudience) === 'individual';
   if (m) {
+    if (!args.auto && args.name && args.name !== m.name) {
+      return fail('the channel is already reserved: reload the request to see its options', 409);
+    }
     if (!m.enabled && m.resumable && ['individual', 'shared'].includes(args.audience)) {
       // Approving again what was reserved and never enabled: as the admin says now, either way.
       await audienceOf(db, r, by, sec0(now), args.audience).run();
@@ -371,15 +385,18 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
     SELECT h.id, ?2, n.value, COALESCE(?4, n.value), h.auto_by, ?5, ?6, 1, h.auto_by, ?5, 1
     FROM integration_hosts h CROSS JOIN json_each(?3) n
     WHERE h.id = ?1 AND h.auto_approve = 1 AND h.auto_by IS NOT NULL
+      AND EXISTS (SELECT 1 FROM integration_requests WHERE id = ?7 AND status = 'pending')
       AND (SELECT COUNT(*) FROM integration_customers WHERE host = ?1 AND auto_reserved = 1
         AND approved_at > ?5 - 3600) < ${HOST_AUTO_HOURLY}
       AND (?4 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM integration_customers
         WHERE host = ?1 AND customer = n.value))
     ORDER BY n.key LIMIT 1 RETURNING channel, name`)
-    .bind(r.host, r.tenant, JSON.stringify(names), display, sec, r.orgName || null)
+    .bind(r.host, r.tenant, JSON.stringify(names), display, sec, r.orgName || null, r.id)
     : db.prepare(`INSERT INTO integration_customers(host, tenant, customer, name,
-      approved_by, approved_at, org_name) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING channel, name`)
-      .bind(r.host, r.tenant, customer, name, by.email, sec, r.orgName || null);
+      approved_by, approved_at, org_name) SELECT ?, ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM integration_requests WHERE id = ? AND status = 'pending')
+      RETURNING channel, name`)
+      .bind(r.host, r.tenant, customer, name, by.email, sec, r.orgName || null, r.id);
   for (let i = 0; i < 3; i += 1) {
     try {
       // eslint-disable-next-line no-await-in-loop
@@ -390,7 +407,7 @@ export async function reserveAccess(env, args = {}, now = Date.now()) {
       ]);
       const row = inserted.results[0];
       if (!row) {
-        return fail('auto-approval is off, its hourly cap is reached or all names are taken: the admin team decides', 409);
+        return fail('the request was decided, auto-approval stopped, or no capacity or names remain', 409);
       }
       // eslint-disable-next-line no-await-in-loop
       await db.prepare(`UPDATE integration_requests SET channel = ? WHERE id = ?
