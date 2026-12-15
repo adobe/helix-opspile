@@ -17,9 +17,10 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { before, describe, it } from 'node:test';
 import {
-  AT_ONCE, fingerprint, fingerprintOf, LIMIT_MS, models, pool, ROOT, run, WALL_MS,
+  AT_ONCE, fingerprint, fingerprintOf, LIMIT_MS, models, pool, ROOT, run, tooLong, WALL_MS,
 } from '../scripts/models.mjs';
 
 /** What a broken configuration may end in: a property it breaks, not a model that does not run. */
@@ -74,9 +75,7 @@ describe('the models of docs/models', () => {
       for (const c of m.configs) {
         it(c.broken ? `fails with ${c.file}` : `holds with ${c.file}`, { skip: QUICK && 'checked by CI\'s models job' }, () => {
           const r = results.get(`${m.name}/${c.file}`);
-          assert.notEqual(r.status, 'timeout', `${c.file} took more than ${r.wall ? `${WALL_MS / 1000} s on the clock`
-            : `${LIMIT_MS / 1000} s of CPU`}: bound it tighter for npm test, and check bigger bounds by hand `
-            + '(docs/models/README.md)');
+          assert.notEqual(r.status, 'timeout', tooLong(c.file, r));
           if (c.broken) {
             assert.ok(VIOLATIONS.includes(r.status), `${c.file} must break a property, and ended ${r.status}${r.message ? `: ${r.message}` : ''}`);
           } else {
@@ -125,6 +124,55 @@ describe('the fingerprint of a workflow\'s job', () => {
 
   it('is none for a job the workflow does not have', () => {
     assert.equal(fingerprintOf(WORKFLOW, source, 'test'), null);
+  });
+});
+
+describe('a check of a configuration on an older Node', () => {
+  // A Node without the APIs the CPU-time limit reads, in a process of its own: an --import that
+  // takes them away, in the worker threads too (they run the parent's --import).
+  const older = (strip, code) => {
+    const dir = mkdtempSync(join(tmpdir(), 'models-older-'));
+    try {
+      writeFileSync(join(dir, 'strip.mjs'), `import { Worker } from 'node:worker_threads';\n${strip}\n`);
+      const out = execFileSync(process.execPath, ['--import', pathToFileURL(join(dir, 'strip.mjs')).href,
+        '--input-type=module', '-e', `import * as m from ${JSON.stringify(pathToFileURL(join(ROOT, 'scripts/models.mjs')).href)};
+          const model = m.models().find((x) => x.name === 'Watch');
+          const config = model.configs.find((c) => c.file === 'Watch.cfg');
+          ${code}`], { encoding: 'utf8' });
+      return JSON.parse(out);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('is checked without process.threadCpuUsage (before 23.9), its result without cpuMs', () => {
+    const r = older(
+      'delete process.threadCpuUsage; delete Worker.prototype.cpuUsage;',
+      'console.log(JSON.stringify(await m.run(model, config)));',
+    );
+    assert.equal(r.status, 'ok');
+    assert.equal(r.cpuMs, undefined);
+    assert.ok(r.distinct > 0);
+  });
+
+  it('ends at the limit on the clock without worker.cpuUsage (before 24.6), and says so', () => {
+    const r = older(
+      'delete Worker.prototype.cpuUsage;',
+      'console.log(JSON.stringify(await m.run(model, config, { limit: 1 })));',
+    );
+    assert.deepEqual(r, { status: 'timeout', distinct: null, wall: 1 });
+    assert.match(tooLong('Watch.cfg', { ...r, wall: LIMIT_MS }), /^Watch\.cfg took more than 15 s on the clock: /);
+  });
+
+  it('ends at the limit of CPU time where it can read it, and at WALL_MS on the clock only', async () => {
+    const model = all.find((x) => x.name === 'FollowCounts');
+    const config = model.configs.find((c) => c.file === 'FollowCounts.cfg');
+    const cpu = await run(model, config, { limit: 300 });
+    assert.equal(cpu.status, 'timeout');
+    assert.ok(cpu.cpuMs > 300 && !cpu.wall, JSON.stringify(cpu));
+    assert.match(tooLong('FollowCounts.cfg', cpu), /^FollowCounts\.cfg took more than 15 s of CPU: /);
+    assert.deepEqual(await run(model, config, { wall: 200 }), { status: 'timeout', distinct: null, wall: 200 });
+    assert.ok(WALL_MS > LIMIT_MS);
   });
 });
 
