@@ -11,6 +11,8 @@
  */
 
 import { WRAPUP, wrapsUp } from '../experiments.js';
+import { internalChannel, toolSwitches } from './agenttools.js';
+import { TYPICAL } from './draftlength.js';
 import {
   agentEnabled, deliveryText, entryMessages, markOf, screen, untrusted,
 } from './deliver.js';
@@ -189,6 +191,43 @@ export async function whenBusy(agent) {
   }
 }
 
+/**
+ * A task on first assignment only, not an instruction on every turn (sidebar, idle, all-clear).
+ * Only a team's own internal Slack signal channel with posting explicitly enabled there. A team
+ * default or a one-thread grant alone is not a request for unsolicited incident reports.
+ */
+async function assessment(agent, t, messages, verdicts) {
+  const { env } = agent;
+  if (t.source !== 'slack' || t.orgType !== 'internal' || t.individual || !env.SIGNALS
+    || !messages.every((m) => {
+      const v = verdicts.get(m.id);
+      return m.author?.kind === 'bot' && v && !v.flagged && !v.own;
+    })) {
+    return '';
+  }
+  const age = Date.now() - Date.parse(messages[0].at);
+  if (!(age >= 0 && age < 15 * 60 * 1000) || !(await agent.currentTools()).includes('post_message')) {
+    return '';
+  }
+  const [source, internal, switches] = await Promise.all([
+    env.SIGNALS.prepare(`SELECT 1 FROM sources WHERE scope = ? AND channel = ?
+      AND kind = 'channel' AND enabled = 1`)
+      .bind(`team:${t.team}`, `${t.source}:${t.tenant}:${t.channelId}`).first(),
+    internalChannel(env, t.channelId, t.key),
+    toolSwitches(env, t),
+  ]);
+  if (!source || !internal || !switches.get('post_message').channel?.enabled) {
+    return '';
+  }
+  return '\n\nInternal incident triage: only for a fresh firing, not a release, routine notice or all-clear.'
+    + ' Investigate now. Once independent telemetry adds useful evidence, post one brief assessment'
+    + ` in this thread with post_message (at most ${TYPICAL[1]} characters), even if the cause is unknown.`
+    + ' Name the evidence source, UTC window, scope, symptom and latest observed trend.'
+    + ' Leave incident declarations and root cause to engineers. No speculation, identifiers, raw logs'
+    + ' or customer details. Follow staff instructions. Immediately before posting, read_thread again;'
+    + ' skip if cleared, already covered, or staff are handling it. If unverified or sensitive, do not post.';
+}
+
 async function tell(agent, { retry }) {
   const { env, ctx: { storage } } = agent;
   const problem = modelProblem(env);
@@ -272,10 +311,17 @@ async function tell(agent, { retry }) {
   await agent.syncTools();
   await agent.syncMcp();
   await agent.syncUploads(entry);
+  const task = mark ? '' : await assessment(agent, t, all, verdicts).catch((e) => {
+    if (retry) {
+      throw e;
+    }
+    console.log(JSON.stringify({ route: 'agent', assessment: 'failed', error: e.message }));
+    return '';
+  });
   // The harness takes an operation id once: one told again after a failure (the mark or the
   // edits not kept) is the same one, and one with an edit more is not.
   const versions = edited.map((m) => `${m.id}@${m.editedAt}`).join(',');
-  const receipt = await agent.harness.submit(input, {
+  const receipt = await agent.harness.submit(input + task, {
     operationId: [
       ...(fresh.length ? [`messages:${last}`] : []), ...(edited.length ? [`edits:${versions}`] : []),
     ].join(';'),
