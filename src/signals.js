@@ -13,9 +13,7 @@
 import { isIndividualChannel } from './individual.js';
 import { customerTeams, ownedCustomers } from './shares.js';
 import { isAdmin, managesTeam } from './roles.js';
-import {
-  ADOBE_STATUS_EVENTS, adobeStatusItems, adobeStatusPage, feedItems, statuspageItems,
-} from './signalfeeds.js';
+import { feedDefinition, pollFeed, SOURCE_KINDS } from './signalkinds.js';
 import { readOnly } from './sqlguard.js';
 
 /**
@@ -39,7 +37,9 @@ import { readOnly } from './sqlguard.js';
  * Adobe's people read every scope (they see every thread); an agent the scopes of its thread.
  */
 
-export const KINDS = ['channel', 'statuspage', 'rss'];
+export { feedUrl, pollFeed } from './signalkinds.js';
+
+export const KINDS = Object.keys(SOURCE_KINDS);
 export const GLOBAL = 'team:admin';
 export const KEEP_DAYS = 90;
 export const POLL_MS = 15 * 60 * 1000;
@@ -49,8 +49,6 @@ export const CHANNEL_BATCH = 500;
 export const CHANNEL_PAGES = 10;
 /** A cron run's pages of every channel it polls, together: its D1 writes stay bounded. */
 export const RUN_PAGES = 10;
-/** What a site with no Statuspage API answers there (not a throttle or a timeout: 429, 408). */
-const NO_API = new Set([403, 404, 405, 410]);
 export const POLLS_A_RUN = 20;
 export const EPISODE_HOURS = 6;
 export const EPISODE_MIN = 3;
@@ -58,10 +56,6 @@ export const EPISODE_LIFT = 4;
 export const BASE_DAYS = 14;
 export const MAX_ROWS = 200;
 const MAX_CELL = 500;
-const TIMEOUT_MS = 10000;
-const MAX_BODY = 2 * 1024 * 1024;
-/** status.adobe.com's one document of every product's events is larger (8 MB or so). */
-const MAX_ADOBE_BODY = 24 * 1024 * 1024;
 const DAY = 86400 * 1000;
 const HOUR = 3600 * 1000;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -156,26 +150,6 @@ export async function listSources(env, scopes = null) {
 }
 
 /**
- * Whether `url` may be polled: https, a name (no address, no localhost or internal name). The
- * Worker reaches no private network, and this keeps the feeds to the public web anyway.
- */
-export function feedUrl(url) {
-  let u;
-  try {
-    u = new URL(String(url || '').trim());
-  } catch {
-    return null;
-  }
-  const host = u.hostname.toLowerCase();
-  if (u.protocol !== 'https:' || u.username || u.password || !host.includes('.')
-    || /^[\d.]+$/.test(host) || host.includes(':') || /(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host)) {
-    return null;
-  }
-  u.hash = '';
-  return u.href;
-}
-
-/**
  * The channels a source of `scope` may be: those the inbox files under that team (`team:`) or
  * customer (`org:`), by their latest thread, with their names: `[{ channel, name, platform }]`.
  */
@@ -223,14 +197,11 @@ export async function addSource(env, me, body) {
     channel = ch.channel;
     name = name || `#${ch.name}`;
   } else {
-    url = feedUrl(body.url);
-    if (!url) {
-      return { error: 'Give the feed\'s https address (a public host name).', status: 400 };
+    const feed = feedDefinition({ kind, url: body.url });
+    if (feed.error) {
+      return { error: feed.error, status: 400 };
     }
-    const adobe = kind === 'statuspage' && adobeStatusPage(url);
-    if (adobe && adobe.error) {
-      return { error: `${adobe.error[0].toUpperCase()}${adobe.error.slice(1)}.`, status: 400 };
-    }
+    url = feed.url;
     name = name || new URL(url).hostname;
   }
   const include = body.include === 'all' ? 'all' : 'bots';
@@ -276,126 +247,6 @@ export async function leaseSource(env, id, now = new Date()) {
     WHERE id = ?3 AND (leased_until IS NULL OR leased_until < ?4)`)
     .bind(lease, iso(now.getTime() + LEASE_MS), id, now.toISOString()).run();
   return res.meta && res.meta.changes ? lease : null;
-}
-
-async function timed(url, init) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    return await fetch(url, { ...init, signal: ctl.signal, redirect: 'follow' });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** A fetch of `url` as a connector's: its validators sent, `{ unchanged }` on a 304. */
-async function fetchFeed(src, url, accept, max) {
-  const headers = {
-    accept,
-    'user-agent': 'opspile-signals (+https://github.com/adobe/helix-opspile)',
-  };
-  if (src.etag) {
-    headers['if-none-match'] = src.etag;
-  }
-  if (src.modified) {
-    headers['if-modified-since'] = src.modified;
-  }
-  const res = await timed(url, { headers });
-  if (res.status === 304) {
-    return { unchanged: true };
-  }
-  if (!res.ok) {
-    throw new Error(src.kind === 'statuspage' && NO_API.has(res.status) && !adobeStatusPage(src.url)
-      ? `not a Statuspage (HTTP ${res.status} at /api/v2/incidents.json): add its RSS or Atom feed instead`
-      : `HTTP ${res.status}`);
-  }
-  const text = await res.text();
-  if (text.length > max) {
-    throw new Error('the feed is too large');
-  }
-  return { text, etag: res.headers.get('etag'), modified: res.headers.get('last-modified') };
-}
-
-/**
- * status.adobe.com's events: one document, every product's, which each of its sources asks for
- * with its own validators. The first full answer of a cron run (`memo`, by `pollSignals`, which
- * polls one source at a time) is every later one's of that run, so it is read once a run at most.
- */
-async function adobeEvents(src, memo) {
-  if (memo && memo.has(ADOBE_STATUS_EVENTS)) {
-    return memo.get(ADOBE_STATUS_EVENTS);
-  }
-  const r = await fetchFeed(src, ADOBE_STATUS_EVENTS, 'application/json', MAX_ADOBE_BODY);
-  if (r.unchanged) {
-    return r;
-  }
-  let data;
-  try {
-    data = JSON.parse(r.text);
-  } catch {
-    throw new Error('status.adobe.com answered no JSON');
-  }
-  if (!data || !data.incidentEvent) {
-    throw new Error('status.adobe.com answered no events');
-  }
-  const got = { data, etag: r.etag, modified: r.modified };
-  if (memo) {
-    memo.set(ADOBE_STATUS_EVENTS, got);
-  }
-  return got;
-}
-
-/**
- * A connector's poll: `{ items, etag, modified }`, `{ unchanged }` on a 304; throws on failure.
- * A Statuspage of status.adobe.com (its whole page, a product's, a cloud's) is Adobe's own
- * format (src/signalfeeds.js `adobeStatusItems`), read once a run (`memo`).
- */
-export async function pollFeed(src, memo = null) {
-  const adobe = src.kind === 'statuspage' ? adobeStatusPage(src.url) : null;
-  if (adobe && adobe.error) {
-    throw new Error(adobe.error);
-  }
-  if (adobe) {
-    const got = await adobeEvents(src, memo);
-    return got.unchanged ? got : {
-      items: adobeStatusItems(got.data, adobe).map((x) => ({ ...x, grp: x.grp || x.ref })),
-      etag: got.etag,
-      modified: got.modified,
-    };
-  }
-  const base = String(src.url).replace(/\/+$/, '');
-  const statuspage = src.kind === 'statuspage';
-  const got = await fetchFeed(
-    src,
-    statuspage ? `${base}/api/v2/incidents.json` : src.url,
-    statuspage ? 'application/json' : 'application/rss+xml, application/atom+xml, application/xml, text/xml',
-    MAX_BODY,
-  );
-  if (got.unchanged) {
-    return got;
-  }
-  const { text } = got;
-  let items;
-  if (statuspage) {
-    let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new Error('not a Statuspage: no JSON at /api/v2/incidents.json');
-    }
-    if (!data || !Array.isArray(data.incidents)) {
-      throw new Error('not a Statuspage: no incidents at /api/v2/incidents.json');
-    }
-    items = statuspageItems(data);
-  } else {
-    if (!/<(rss|feed|rdf:RDF)\b/i.test(text)) {
-      throw new Error('not an RSS or Atom feed');
-    }
-    items = feedItems(text);
-  }
-  return {
-    items: items.map((x) => ({ ...x, grp: x.ref })), etag: got.etag, modified: got.modified,
-  };
 }
 
 /**

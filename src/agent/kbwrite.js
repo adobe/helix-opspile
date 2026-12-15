@@ -25,6 +25,7 @@ import {
 } from '../areas.js';
 import { storeOrgStack } from '../orgstacks.js';
 import { indexWrite, isConcept } from '../kbindex.js';
+import { conceptSignals, signalWrite } from '../signalrefs.js';
 import { shrinkProblem } from './shrink.js';
 import { STACK_PATH } from '../stack.js';
 import {
@@ -166,6 +167,7 @@ export function checkChanges(changes, { staff = false, kind = null, review = nul
         // What is under products/ of a team's is what Clef asks: people are held to it too.
         || (kind === 'team' ? checkCatalog(c.path, String(c.content ?? '')) : null)
         || (kind === 'team' ? checkArea(c.path, String(c.content ?? '')) : null)
+        || conceptSignals(kind, c.path, String(c.content ?? '')).error
         || (!staff && kind ? checkLayout(c.path, String(c.content ?? ''), kind) : null);
       if (why) {
         return `${c.path}: ${why}`;
@@ -494,7 +496,12 @@ async function indexChanged(env, artifact, fs, changes) {
       text: await fs.promises.readFile(`${DIR}/${c.path}`, 'utf8'),
     };
   }));
-  await indexWrite(env, artifact, files);
+  await Promise.all([
+    indexWrite(env, artifact, files),
+    signalWrite(env, artifact, changes).catch((e) => console.error(JSON.stringify({
+      route: 'kb', action: 'signalRefs', artifact, error: e.message,
+    }))),
+  ]);
 }
 
 const rejected = (e) => /PushRejected|not a simple fast-forward|non-fast-forward|fetch first|failed to update ref/i

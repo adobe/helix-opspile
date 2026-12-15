@@ -23,6 +23,7 @@ import { channelPath, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
 import { personName } from '../src/searchnames.js';
+import { SOURCE_KINDS } from '../src/signalkinds.js';
 
 /** A deterministic preview: never fetch a real thread's link from the local UI. */
 export function linkPreviewFixture(url) {
@@ -3283,6 +3284,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     threadLinks,
     hunches,
     signalSources,
+    signalKinds: SOURCE_KINDS,
     people,
     members: MEMBERS,
     threads,

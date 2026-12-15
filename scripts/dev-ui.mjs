@@ -3936,7 +3936,7 @@ async function api(req, res, url) {
       return json(res, { channels });
     }
     if (url.pathname === '/api/signals/sources' && req.method === 'GET') {
-      return json(res, { sources: listed(), may: true });
+      return json(res, { sources: listed(), may: true, kinds: store.signalKinds });
     }
     if (url.pathname === '/api/signals/sources' && req.method === 'POST') {
       if (body.kind !== 'channel' && !/^https:\/\/[^/]+\.[^/]+/.test(String(body.url || ''))) {

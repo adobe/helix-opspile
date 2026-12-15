@@ -59,6 +59,7 @@ import {
 } from './history.js';
 import { findChannels, MAX_CHANNELS, resolveChannel } from './channelfind.js';
 import { writeKnowledge } from './kbwrite.js';
+import { FEED_KINDS } from '../signalkinds.js';
 import {
   claimReviewWrite, recordReviewWrite, releaseReviewWrite, REVIEW_STAMP, reviewReads,
   reviewRefusal,
@@ -391,7 +392,7 @@ Products (kb-team only): \`products/\` is the team's catalog, and the union of e
 
 People: one Contact per person, at \`${CONTACTS}/<first-last>.md\` from their full name as the platform shows it (its title: \`${CONTACTS}/dana-ops.md\` for "Dana Ops"), never a list of people in one file; split one you find into a Contact each. In kb-org, everyone who works on this customer's threads: the customer's people, partners' and Adobe's, with their role on this account. In kb-team, the team's own members (listed under team-members) and the colleagues and partners the team works with across customers, never a customer's people. A member's Contact in kb-team is their profile on the team, one for every customer: their description says what they do on the team and what they own; the body what they know (the products and areas they answer for), the customers they work with most, and how they like to be reached, each with its sources. Keep it as you learn: when a thread shows a member's expertise, a customer they work with, or a change of role, update their profile in kb-team (their role on this one account goes to their Contact in kb-org). Start a member's profile when a thread shows enough of their work for a description; never write one of what a thread does not show. Its description says who they are to us in one sentence (role, company, what they own or decide); the inbox shows it when someone points at their picture. \`aliases\` lists the other names they go by (a handle, a nickname), and \`resource: mailto:<address>\` their address when a message shows it. Asked about someone, read their Contact in both knowledge bases first.
 
-Each concept starts with YAML frontmatter:
+Each concept starts with YAML frontmatter. On a Product, Product Area or Site in kb-team or kb-org, preserve \`signals\` on unrelated edits. To document a known public feed, add a list such as \`signals: [{ kind: rss, url: "https://status.example.org/feed" }]\` (kinds: ${Object.keys(FEED_KINDS).join(', ')}). Never include credentials or channels. These are references, not subscriptions: recording one does not start monitoring. Keep \`sources\` for provenance. Example:
 ---
 type: Site            # required: a type above (your own only when none fits)
 title: Main website

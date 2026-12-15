@@ -141,6 +141,8 @@ on:
       - 'src/shortcodes.js'
       - 'src/sidebar.js'
       - 'src/signalfeeds.js'
+      - 'src/signalkinds.js'
+      - 'src/signalrefs.js'
       - 'src/signals.js'
       - 'src/slackapps.js'
       - 'src/slackmd.js'

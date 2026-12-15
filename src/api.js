@@ -128,6 +128,8 @@ import {
   addSource, listSources, mayManage, parseScope, removeSource, scopeChannels, setEnabled, signalsOn,
   sourceRow,
 } from './signals.js';
+import { signalDiscovery } from './signalrefs.js';
+import { SOURCE_KINDS } from './signalkinds.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
 import { openAsked, waitingFor } from './waiting.js';
@@ -1931,6 +1933,9 @@ async function route(request, env, url, {
     if (!signalsOn(env)) {
       return json({ error: 'Signals are not set up here.', off: true }, 503);
     }
+    if (request.method === 'GET' && url.pathname === '/api/signals/discovery') {
+      return isAdmin(me) ? json(await signalDiscovery(env)) : json({ error: 'not found' }, 404);
+    }
     if (request.method === 'GET' && (url.pathname === '/api/signals/sources'
       || url.pathname === '/api/signals/channels')) {
       const scope = url.searchParams.get('scope');
@@ -1941,7 +1946,7 @@ async function route(request, env, url, {
       if (url.pathname === '/api/signals/channels') {
         return may ? json({ channels: await scopeChannels(env, scope) }) : json({ error: 'not allowed' }, 403);
       }
-      return json({ sources: await listSources(env, [scope]), may });
+      return json({ sources: await listSources(env, [scope]), may, kinds: SOURCE_KINDS });
     }
     if (request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
