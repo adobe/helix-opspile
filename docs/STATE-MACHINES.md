@@ -1649,6 +1649,21 @@ together now start in different ticks, or, the heavy ones of a tick, one after a
 the one before is done or HEAVY_WAIT_MS after it started): no job relied on another of the same
 run, and every one already ran beside the others in any order.
 
+**Deploy.** pushed → tested → waiting → deploying → live, or cancelled while waiting (CI's
+`deploy` job, .github/workflows/ci.yml; docs/models/DeployOrder.tla). Each push to `main` runs
+its tests, then its deploy, in one concurrency group (`deploy-prod`): one deploy runs, one more
+waits, and a newer waiting one cancels it, in the order the runs' tests finished, not the order
+of their commits, so the run that deploys last may be an older commit's. So a deploy checks out
+`main`'s head as it is when it starts, never its own run's commit, and every step (the
+migrations, the portal, the renderer, the inbox, the signals' migrations, the images) runs from
+that checkout and names it (`DEPLOY_SHA`, in the versions' messages). The deploys run in turn and
+`main` only moves on, so none deploys a commit older than the one before it, and once every run
+is done, the last one started after the newest push: the newest push's own deploy, or the newer
+waiting one that cancelled it. Nothing skips a head that is live already: deployed again, it
+applies no migration and uploads no image, and a deploy re-run by hand takes the secrets as they
+are now. Assumed: each run's tests pass, as its commit's did in the merge queue (a run whose tests
+fail does not deploy, and the next deploy deploys the head anyway).
+
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet
 for a week.

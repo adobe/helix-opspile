@@ -1580,7 +1580,13 @@ extension.
 
 **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, tests and a build
 check on every pull request. A push to `main` applies the D1 migrations and deploys
-`helix-opspile-prod`. It authenticates with the repository secrets `CLOUDFLARE_API_TOKEN`
+`helix-opspile-prod`, one deploy at a time (`deploy-prod`). Each deploys `main`'s head as it is
+when the deploy starts, not its own run's commit: GitHub keeps one more deploy waiting and
+cancels it for a newer one in the order the runs' tests finish, so the last to run may be an
+older commit's, which would roll production back (docs/models/DeployOrder.tla). Every commit of
+`main` passed the merge queue's checks. Re-running any run's deploy deploys the head as it is
+then, with the secrets as they are then; to roll back, revert on `main`. It authenticates with
+the repository secrets `CLOUDFLARE_API_TOKEN`
 (an account token scoped to Workers scripts, R2, Queues, D1, Artifacts and Workers
 Observability; it expires after a year) and `CLOUDFLARE_ACCOUNT_ID`, and reads the plain-text vars from the
 secrets of the same name. Migrations must be additive, because they run before the new code
