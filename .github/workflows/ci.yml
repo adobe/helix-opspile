@@ -51,14 +51,15 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, models]
     runs-on: ubuntu-latest
-    # One deploy at a time. GitHub keeps one more waiting, and a newer waiting one cancels it, in
-    # the order the runs' tests finish, not the order of their commits: the deploy that runs last
-    # may be of an older commit than one that ran before it. So each deploys main's head as it is
-    # when it starts (the checkout below), never its own run's commit (README, "Develop and
-    # deploy"; docs/models/DeployOrder.tla).
+    # One deploy at a time, and every one waits its turn (`queue: max`): without it GitHub keeps
+    # one waiting and cancels it for the next, which may be an older commit's. They run in the
+    # order their runs' tests finished, not that of their commits, so only the run of main's
+    # head deploys (the check below), and the newest commit's own run always comes (README,
+    # "Develop and deploy"; docs/models/DeployOrder.tla).
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
+      queue: max
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -151,26 +152,35 @@ jobs:
       # App on once threads name them (optional; off while empty; src/githubrequests.js).
       ADOBE_GITHUB_ORGS: ${{ secrets.ADOBE_GITHUB_ORGS }}
     steps:
-      # main's head now, not github.sha: the deploys run in turn and main only moves on, so each
-      # deploys a commit no older than the one before it, and the last one the newest. Every
-      # commit of main passed the merge queue's checks. Every step below deploys from this one
-      # checkout, and names it with DEPLOY_SHA, not GITHUB_SHA.
       - uses: actions/checkout@v6
-        with:
-          ref: main
-      - name: Name the commit deployed
+      # Only while this run's commit is main's head: once main moved on, the newer commit's own
+      # run deploys it, after this one, with its own code and workflow. Deployed now, this older
+      # commit would roll production back. Main's head unknown is a failure, not a skip.
+      - name: Deploy only main's head
+        id: head
         run: |
-          sha=$(git rev-parse HEAD)
-          echo "DEPLOY_SHA=$sha" >> "$GITHUB_ENV"
-          echo "::notice::deploying main's head, ${sha::7}"
+          head=$(git ls-remote --exit-code origin refs/heads/main)
+          head=${head%%[[:space:]]*}
+          if [[ ! $head =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::main's head is unknown"
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main is at ${head::7} now, not ${GITHUB_SHA::7}: that commit's run deploys it"
+          fi
       - uses: actions/setup-node@v6
+        if: steps.head.outputs.deploy == 'yes'
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+        if: steps.head.outputs.deploy == 'yes'
       # Migrations are additive and run before the deploy, so the new code never meets
       # an old schema.
       - name: Apply D1 migrations
+        if: steps.head.outputs.deploy == 'yes'
         run: |
           id=$(npx cf d1 list | node -e '
             const d = JSON.parse(require("fs").readFileSync(0));
@@ -182,13 +192,16 @@ jobs:
       # the inbox's, which calls it as the admin team acts; what the portal tells the inbox waits
       # in its outbox meanwhile. It refuses to drop a var the deployed Worker has.
       - name: Deploy the portal
-        run: node scripts/deploy-portal.mjs --message "ci ${DEPLOY_SHA::7}"
+        if: steps.head.outputs.deploy == 'yes'
+        run: node scripts/deploy-portal.mjs --message "ci ${GITHUB_SHA::7}"
       # The renderer Worker first (graphviz/cloudflare.config.ts): the inbox Worker binds it.
       - name: Deploy the renderer
-        run: npm run deploy:graphviz:prod -- --message "ci ${DEPLOY_SHA::7}"
+        if: steps.head.outputs.deploy == 'yes'
+        run: npm run deploy:graphviz:prod -- --message "ci ${GITHUB_SHA::7}"
       # Worker secrets kept as repository secrets go up with the version (`--secrets-file`);
       # the others the Worker has stay as they are.
       - name: Deploy
+        if: steps.head.outputs.deploy == 'yes'
         env:
           # The agents' web_search on Microsoft Web IQ (optional).
           WEBIQ_API_KEY: ${{ secrets.WEBIQ_API_KEY }}
@@ -207,12 +220,13 @@ jobs:
             for (const name of ["WEBIQ_API_KEY", "FEEDBACK_GITHUB_TOKEN", "MEMORY_CLICKHOUSE_PASSWORD", "MEMORY_CLICKHOUSE_TEAM_KEY", "CLICKHOUSE_CLOUD_KEY_ID", "CLICKHOUSE_CLOUD_KEY_SECRET"]) if (process.env[name]) out[name] = process.env[name];
             require("fs").writeFileSync(process.argv[1], JSON.stringify(out), { mode: 0o600 });
           ' "$secrets"
-          npx cf deploy --mode prod --message "ci ${DEPLOY_SHA::7}" --secrets-file "$secrets"
+          npx cf deploy --mode prod --message "ci ${GITHUB_SHA::7}" --secrets-file "$secrets"
           rm -f "$secrets"
       # The signals database (src/signals.js, signals/migrations): the deploy creates it the first
       # time, so its migrations run after. Until they have, the cron's signals find no tables and
       # say so; nothing else reads them.
       - name: Apply the signals database's migrations
+        if: steps.head.outputs.deploy == 'yes'
         run: |
           id=$(npx cf d1 list | node -e '
             const d = JSON.parse(require("fs").readFileSync(0));
@@ -223,4 +237,5 @@ jobs:
       # The images of the agents' computers on the SLICC kernel (scripts/computer-images.mjs),
       # into the bucket the deploy made: only what changed since the last upload.
       - name: Upload computer images
+        if: steps.head.outputs.deploy == 'yes'
         run: npm run computer:images -- --mode prod
