@@ -863,8 +863,11 @@ export async function anchorOf(env, h) {
       .bind(JSON.stringify(items.map((m) => `${m[1]}:${m[2]}`))).all()
       .then((r) => r.results || []) : [],
   ]);
-  const starts = [...a, ...b].map((r) => r.at).filter((x) => Number.isFinite(Date.parse(x))).sort();
-  return starts.length ? starts[Math.floor((starts.length - 1) / 2)] : h.first_at;
+  // By time, not by text: the two databases need not write their times alike.
+  const starts = [...a, ...b].map((r) => Date.parse(r.at)).filter(Number.isFinite)
+    .sort((x, y) => x - y);
+  const mid = starts[Math.floor((starts.length - 1) / 2)];
+  return starts.length ? new Date(mid).toISOString() : h.first_at;
 }
 
 /**
@@ -877,9 +880,11 @@ async function lookUpSignals(env, kept) {
   }
   let read = 0;
   for (const h of kept.filter((x) => shownHunch(x) && !x.signals_at).slice(0, 5)) {
+    // A start that could not be read is no start: the hunch is read again the next run.
     // eslint-disable-next-line no-await-in-loop
+    const at = await anchorOf(env, h).catch(() => null);
     // eslint-disable-next-line no-await-in-loop
-    const { signals, error } = await signalsAround(env, await anchorOf(env, h));
+    const { signals, error } = at ? await signalsAround(env, at) : { error: 'no start' };
     if (!error) {
       // eslint-disable-next-line no-await-in-loop
       await env.DB.prepare('UPDATE hunches SET signals = ?, signals_at = ? WHERE id = ? AND signals_at IS NULL')

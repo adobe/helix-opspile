@@ -437,6 +437,10 @@ describe('alert hunches', () => {
     };
     assert.equal(await anchorOf(e, h), ago(20));
     assert.equal(await anchorOf(e, { first_at: ago(5), members: [] }), ago(5));
+    // Times written otherwise (no milliseconds, an offset) are still times.
+    e.DB.sqlite.prepare('UPDATE threads SET root_at = ? WHERE thread = ?')
+      .run('2026-12-01T10:00:00+02:00', 'slack:E1:CX:1.9');
+    assert.equal(await anchorOf(e, { members: [{ entry: 'slack:E1:CX:1.9' }] }), '2026-12-01T08:00:00.000Z');
   });
 
   it('takes in a customer\'s incident that starts after it and reads like it, asked about alone', async () => {
