@@ -212,6 +212,50 @@ describe('bot alert keys', () => {
     assert.equal((await rethread(e, late)).result, 'new-topic');
   });
 
+  it('folds repeated firings from one bot until recovery, then starts a new entry', async () => {
+    for (const prefix of ['Error:', 'Triggered:', ':boom: [Monitor] Queue -']) {
+      const e = setup();
+      const rule = 'Worker backlog above 200 tasks';
+      const firing = `${prefix} ${rule}`;
+      const clear = prefix.startsWith(':') ? ':white_check_mark: [Monitor] Queue -' : 'RESOLVED -';
+      const posts = [firing, firing, firing, `${clear} ${rule}`, firing, firing];
+      const roots = [];
+      for (const [i, body] of posts.entries()) {
+        // eslint-disable-next-line no-await-in-loop
+        const key = await add(e, i * 600, body);
+        roots.push(key);
+        // eslint-disable-next-line no-await-in-loop
+        await rethread(e, key);
+      }
+      assert.deepEqual(roots.map((key) => group(e, key)), [
+        null, roots[0], roots[0], roots[0], null, roots[4],
+      ], prefix);
+    }
+  });
+
+  it('keeps the alert repeat window without extending the one-minute mirror window', async () => {
+    const e = setup();
+    const firing = 'Queue depth above 10';
+    const original = await add(e, 0, `ERROR - ${firing}`);
+    const lateCopy = await add(e, 90, `:boom: [Monitor] Queue - ${firing}`, 'B2');
+    const repeat = await add(e, 86400, `ERROR - ${firing}`);
+    const unrelated = await add(e, 17 * 86400, `ERROR - ${firing}`);
+    await rethread(e, original);
+    assert.equal((await rethread(e, lateCopy)).result, 'new-topic');
+    await rethread(e, repeat);
+    assert.equal(group(e, repeat), original);
+    assert.equal((await rethread(e, unrelated)).result, 'new-topic');
+  });
+
+  it('treats an in-place recovery as a boundary for later firings, not a repeat', async () => {
+    const e = setup();
+    const first = await add(e, 0, 'RESOLVED - Queue depth above 10');
+    e.DB.sqlite.prepare('UPDATE messages SET edited = 1 WHERE thread = ?').run(first);
+    const next = await add(e, 600, 'ERROR - Queue depth above 10');
+    await rethread(e, first);
+    assert.equal((await rethread(e, next)).result, 'new-topic');
+  });
+
   it('requires the same bot, full rule and window for a recovery without an incident id', async () => {
     const e = setup();
     const title = '[Monitor] Queue - More than 140 pending';

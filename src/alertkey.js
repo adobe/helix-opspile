@@ -13,8 +13,8 @@
 import { readMarkdown } from './mdast.js';
 import { sha256 } from './raw.js';
 
-// A monitor is not an incident. Pair a recovery with the last firing from the same bot, or
-// two copies of a firing within a minute (one bare, the other with a service prefix).
+// A monitor is not an incident. Fold repeats until recovery, or two copies of a firing
+// within a minute (one bare, the other with a service prefix).
 const RECOVERY_MS = 6 * 3600 * 1000;
 const MIRROR_MS = 60 * 1000;
 const STATUS = /^(?:(ERROR|FIRING|TRIGGERED|RESOLVED|RECOVERED)(?:\s+[-–—]|:)\s+|(:boom:|💥|:white_check_mark:|✅)\s+)(.+)$/iu;
@@ -104,9 +104,10 @@ export async function alertMatch(env, thread, windowMs) {
   const incident = thread.alert_key.startsWith('incident:');
   const rule = !incident && monitor(thread.alert_title);
   const closing = rule && rule.clear && !thread.alert_edited;
-  const monitorWindow = closing ? RECOVERY_MS : MIRROR_MS;
-  const span = incident ? windowMs : monitorWindow;
-  const { results } = await env.DB.prepare(`SELECT t.thread, m.title, m.author_key, m.edited
+  // Keep the ordinary alert window for repeats. Only look back six hours for a recovery
+  // or in a mixed channel, where an old unanswered alert must not absorb a new assignment.
+  const span = incident || (kind === 'alert' && !closing) ? windowMs : RECOVERY_MS;
+  const { results } = await env.DB.prepare(`SELECT t.thread, m.title, m.author_key, m.edited, m.at
     FROM messages m JOIN threads t ON t.thread = m.thread AND t.root_id = m.id
     WHERE m.source = ? AND m.tenant = ? AND m.channel_id = ? AND m.alert_key = ?
       AND m.at >= ? AND m.at < ? AND m.deleted = 0 AND m.author_kind = 'bot'
@@ -126,22 +127,27 @@ export async function alertMatch(env, thread, windowMs) {
   if (incident) {
     return { via: 'incident', thread: results[0]?.thread };
   }
-  // Only one possible mirror. A second copy or competing services could bridge two firings.
-  if (!closing && results.length !== 1) {
-    return { via: 'monitor', thread: null };
+  const separate = { via: 'monitor', thread: null };
+  if (!rule || !thread.alert_author) {
+    return separate;
   }
-  const prior = results.find((row) => {
-    const other = monitor(row.title);
-    if (!other || !rule || !thread.alert_author || !row.author_key) {
-      return false;
+  // Only one possible mirror *within the minute*. Older posts do not make it ambiguous.
+  // A bot may already have edited its original firing in place to say RESOLVED on replay.
+  if (!closing) {
+    const since = new Date(Date.parse(at) - MIRROR_MS).toISOString();
+    const recent = results.filter((r) => r.at >= since);
+    const copy = recent.length === 1 && recent[0];
+    const other = copy && monitor(copy.title);
+    if (other && copy.author_key && copy.author_key !== thread.alert_author
+      && (other.full === rule.name) !== (rule.full === rule.name)
+      && (!other.clear || copy.edited)) {
+      return { via: 'monitor', thread: copy.thread };
     }
-    if (closing) {
-      return row.author_key === thread.alert_author && other.full === rule.full;
-    }
-    const bare = other.full === rule.name;
-    return row.author_key !== thread.alert_author && bare !== (rule.full === rule.name);
-  });
-  // A bot may edit its original firing in place to say RESOLVED before a replay reads it.
-  const opening = prior && (!monitor(prior.title).clear || prior.edited);
-  return { via: 'monitor', thread: opening ? prior.thread : null };
+  }
+  // The latest post with this bot and full title decides. Never skip over a recovery (even
+  // an edit of the firing) to find an older firing for a new occurrence of the same rule.
+  const last = results.find((r) => r.author_key === thread.alert_author
+    && monitor(r.title)?.full === rule.full);
+  return last && (!monitor(last.title).clear || (closing && last.edited))
+    ? { via: 'monitor', thread: last.thread } : separate;
 }

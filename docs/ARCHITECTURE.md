@@ -1415,10 +1415,12 @@ get it on ingestion or replay. Quotes, thread announcements and numbered items a
 For alerts and for bot roots in conversation channels the owning team enabled as signal sources,
 this key decides instead of similarity, including when nothing matches. Candidates must have the
 same platform, tenant, channel, kind, team and org. An incident id joins the earliest match in
-14 days (`logical_via = 'incident'`). A rule name alone does not join successive firings: a
-recovery looks back six hours for the latest matching title from the same bot, including its
-service prefix. A bare firing and a service-prefixed copy from another bot within one minute
-can join if unambiguous (`monitor`). A firing edited to say resolved can still be the original.
+14 days (`logical_via = 'incident'`). Repeated firings from the same bot with the same full
+monitor title, service prefix included, join until a recovery, even one edited in place. The
+next firing starts fresh. Repeats look back 14 days in alert channels, six hours in mixed
+channels; recoveries look back six hours for the firing. A bare firing and a service-prefixed
+copy from another bot within one minute can join if unambiguous (`monitor`). A firing edited to
+say resolved can still be the original.
 Both look at indexed roots, not just ones whose re-threading has run. The ordinary rules for a
 conversation's own replies, splits and routed replies still apply.
 
