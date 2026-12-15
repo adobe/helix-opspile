@@ -54,8 +54,8 @@ async function tell(env, w, change) {
 /**
  * Queue job `{ watched: thread }`: the watches of the thread's entry hear of its messages after
  * their `seen`, but the system's and Adobe's bots': who posted (names, and whether at Adobe), how
- * many, the latest when. Each watch once: `seen` moves only where it was what this job read, so
- * two jobs of one burst wake its agent once.
+ * many, the first and the latest when, and their ids. Each watch once: `seen` moves only where it
+ * was what this job read, so two jobs of one burst wake its agent once.
  */
 export async function notifyWatched(env, thread, now = new Date()) {
   const entry = await entryOf(env, thread);
@@ -71,7 +71,7 @@ export async function notifyWatched(env, thread, now = new Date()) {
   let failed = 0;
   for (const w of watches || []) {
     // eslint-disable-next-line no-await-in-loop
-    const { results: rows } = await env.DB.prepare(`SELECT at, author, staff, author_kind FROM messages
+    const { results: rows } = await env.DB.prepare(`SELECT id, at, author, staff, author_kind FROM messages
       WHERE thread IN (SELECT value FROM json_each(?)) AND at > ? AND deleted = 0
         AND COALESCE(author_kind, 'person') != 'system'
         AND NOT (staff = 1 AND COALESCE(author_kind, 'person') = 'bot')
@@ -95,7 +95,11 @@ export async function notifyWatched(env, thread, now = new Date()) {
           others: rows.filter((r) => !r.staff).length,
           otherNames: names(false),
           since: w.seen || null,
+          // Where the news starts and ends, for read_thread's and read_any_thread's `since`.
+          firstId: rows[0].id,
+          firstAt: rows[0].at,
           latest,
+          latestId: rows[rows.length - 1].id,
         });
         if (ok) {
           told += 1;

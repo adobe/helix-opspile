@@ -327,7 +327,7 @@ describe('the prompt experiment\'s short arm', () => {
     assert.match(bash.text, /^## computer\n\nYou have a computer: /);
     // A tool it cut nothing of: its description. A topic as people write it.
     assert.equal(readThread.error, false);
-    assert.match(readThread.text, /^Nothing on read_thread for your thread beyond the tool's own description: Read every message of your thread/);
+    assert.match(readThread.text, /^Nothing on read_thread for your thread beyond the tool's own description: Read the messages of your thread, oldest first/);
     assert.match(kbFormat.text, /^## kb-format\n\nKnowledge base format:/);
     assert.match(search.text, /^## looking-up\n\n- Look things up: the knowledge bases first, with search_knowledge/);
   });
