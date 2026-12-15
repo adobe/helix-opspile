@@ -94,9 +94,9 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 :where(.agent) .switch[aria-checked="true"] { background: var(--green); }
 :where(.agent) .switch[aria-checked="true"]::after { left: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-300)); }
 :where(.agent) .switch:focus-visible { outline: var(--spectrum-border-width-200) solid var(--accent); outline-offset: var(--spectrum-spacing-50); }
-/* A portal app's organizations: its header, then their channels indented under it. */
-:where(.agent) .appgroup > .ch:not(.app) { margin-left: var(--spectrum-spacing-300); padding-left: var(--spectrum-spacing-200); border-left: var(--spectrum-border-width-200) solid var(--line); }
-:where(.agent) .ch.app { border-bottom: 0; padding-bottom: var(--spectrum-spacing-75); }
+/* A portal app's organizations: its header, its chevron on the name's line, then their channels
+   under it (`.orgs`), which the chevron folds away. How far they are set in is in its look. */
+:where(.agent) .ch.app > .chev { flex: none; align-self: flex-start; }
 :where(.agent) .ch.app .sub a { margin-left: var(--spectrum-spacing-75); }
 :where(.agent) .ch.global .per .row2 span.via { flex: none; color: var(--faint); font-size: var(--spectrum-font-size-75); }
 /* MCP servers of the agents: one row per server, as the channels above, its form below. */
@@ -278,7 +278,7 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
 .spectrum .agent .node > button:hover, .spectrum .agent .node > button:active { color: inherit; background: none; }
 .spectrum .agent .node > button:focus-visible { outline: var(--s2-focus); outline-offset: calc(-1 * var(--spectrum-focus-indicator-thickness)); }
 .spectrum .agent .node > .pick { gap: var(--spectrum-spacing-75); }
-.spectrum .agent .node .chev {
+.spectrum .agent .node .chev, .spectrum .agent .ch.app > .chev {
   display: inline-grid;
   place-items: center;
   width: var(--spectrum-component-height-75);
@@ -287,7 +287,7 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   color: var(--spectrum-neutral-subdued-content-color-default);
   border-radius: var(--spectrum-corner-radius-75);
 }
-.spectrum .agent .node .chev::before {
+.spectrum .agent .node .chev::before, .spectrum .agent .ch.app > .chev::before {
   content: "";
   width: var(--spectrum-workflow-icon-size-50);
   height: var(--spectrum-workflow-icon-size-50);
@@ -296,11 +296,15 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   transition: rotate var(--s2-ease);
 }
 .spectrum .agent .node .chev.none::before { content: none; }
-.spectrum .agent .node :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"])::before { rotate: 90deg; }
-.spectrum .agent .node .chev:dir(rtl)::before { scale: -1 1; }
-.spectrum .agent .node :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"]):dir(rtl)::before { rotate: -90deg; }
+.spectrum .agent .node :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"])::before,
+.spectrum .agent .ch.app > .chev[aria-expanded="true"]::before { rotate: 90deg; }
+.spectrum .agent :is(.node, .ch.app) .chev:dir(rtl)::before { scale: -1 1; }
+.spectrum .agent .node :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"]):dir(rtl)::before,
+.spectrum .agent .ch.app > .chev[aria-expanded="true"]:dir(rtl)::before { rotate: -90deg; }
 .spectrum .agent .node > button.chev { min-height: 0; }
-.spectrum .agent .node > button.chev:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-hover); }
+.spectrum .agent .ch.app > button.chev { margin: 0; padding: 0; background: none; border: 0; }
+.spectrum .agent .node > button.chev:hover, .spectrum .agent .ch.app > button.chev:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-hover); }
+.spectrum .agent .ch.app > button.chev:focus-visible { outline: var(--s2-focus); }
 .spectrum .agent .node .ic {
   width: var(--spectrum-workflow-icon-size-75);
   height: var(--spectrum-workflow-icon-size-75);
@@ -582,6 +586,14 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   gap: var(--spectrum-spacing-300);
   padding: var(--spectrum-spacing-200) 0;
   border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
+}
+/* A portal app: its header runs into its organizations while they are open; their rows hang
+   on a line down from its chevron, their names where the app's is (a TreeView's indent). */
+.spectrum .agent .ch.app:has(+ .orgs:not([hidden])) { padding-bottom: var(--spectrum-spacing-75); border-bottom: 0; }
+.spectrum .agent .appgroup .orgs > .ch {
+  margin-left: calc((var(--spectrum-component-height-75) - var(--spectrum-border-width-200)) / 2);
+  padding-left: calc((var(--spectrum-component-height-75) - var(--spectrum-border-width-200)) / 2 + var(--spectrum-spacing-300));
+  border-left: var(--spectrum-border-width-200) solid var(--spectrum-gray-200);
 }
 .spectrum .agent .ch .nm {
   color: var(--spectrum-neutral-content-color-default);
@@ -963,7 +975,7 @@ dialog.ask .apply { display: flex; justify-content: flex-end; gap: var(--spectru
   .spectrum .agent .ch.default, .spectrum .agent .mcpform, .spectrum .agent #editor .note:is(.warn, .err) {
     border: var(--spectrum-border-width-100) solid ButtonBorder;
   }
-  .spectrum .agent #editor .note::before, .spectrum .agent .node .ic, .spectrum .agent .node .chev::before { background: CanvasText; }
+  .spectrum .agent #editor .note::before, .spectrum .agent .node .ic, .spectrum .agent :is(.node, .ch.app) .chev::before { background: CanvasText; }
 }
 
 
