@@ -1404,9 +1404,27 @@ for a topic of its own. Asked the other way round, whether the new root continue
 Clef said no to most of the chat that bursts are ("apologies for that", "you did it"). Of
 production's 296 burst members, the question kept apart 10 of the 13 items of an RFP's numbered
 series, 5 of the 20 that were answered in their own thread, and 5 of the 252 nobody answered on
-their own, which were requests of their own as well. When a
-root message
-arrives, its *skeleton* (the text without timestamps, long numbers, hex and UUID ids, query
+their own, which were requests of their own as well.
+
+**Identified bot alerts** (src/alertkey.js). Before dropping ids, the normalizer indexes a bot
+root's incident number (INC or OCINC), labelled incident or alert id, or incident link (host
+and id, not the query). Failing that, a firing or recovery marker and a full monitor title can
+identify a rule. Only a digest is added to the message row (migration 0164); existing messages
+get it on ingestion or replay. Quotes, thread announcements and numbered items are left out.
+
+For alerts and for bot roots in conversation channels the owning team enabled as signal sources,
+this key decides instead of similarity, including when nothing matches. Candidates must have the
+same platform, tenant, channel, kind, team and org. An incident id joins the earliest match in
+14 days (`logical_via = 'incident'`). Repeated firings from the same bot with the same full
+monitor title, service prefix included, join until a recovery, even one edited in place. The
+next firing starts fresh. Repeats look back 14 days in alert channels, six hours in mixed
+channels; recoveries look back six hours for the firing. A bare firing and a service-prefixed
+copy from another bot within one minute can join if unambiguous (`monitor`). A firing edited to
+say resolved can still be the original.
+Both look at indexed roots, not just ones whose re-threading has run. The ordinary rules for a
+conversation's own replies, splits and routed replies still apply.
+
+For other roots the *skeleton* (the text without timestamps, long numbers, hex and UUID ids, query
 strings and user agents; short numbers like status codes stay) is embedded and the most similar
 earlier roots in the same channel, within 14 days, are found by vector search.
 

@@ -23,7 +23,10 @@ import { backfillTopics } from './topicbackfill.js';
 import { runRebuild, runSplit } from './topicrebuild.js';
 import { VECTORIZE_DELAY_SECONDS, vectorizeThread } from './vectors.js';
 import { linkThread } from './threadlinks.js';
-import { dethread, rethread, RETHREAD_DELAY_SECONDS } from './rethread.js';
+import { alertKey } from './alertkey.js';
+import {
+  announcesThread, dethread, numbersItem, quotes as quotesMessage, rethread, RETHREAD_DELAY_SECONDS,
+} from './rethread.js';
 import { overloaded } from './d1batch.js';
 import {
   botIdentity, getChannel, getIdentity, loadRules, toAuthor, updateChannelName,
@@ -589,6 +592,9 @@ export async function processKey(env, key, cache = {}) {
   });
 
   const folder = path.slice(0, path.lastIndexOf('/') + 1);
+  const title = deleted ? null : titleOf(message.subject, body);
+  const botRoot = !deleted && author.kind === 'bot' && message.id === message.rootId
+    && !quotesMessage(body) && !announcesThread(body) && !numbersItem(body);
   const indexed = await indexMessage(env.DB, {
     ...message,
     authorKey,
@@ -597,7 +603,8 @@ export async function processKey(env, key, cache = {}) {
     staff: author.staff,
     counted: author.kind === 'person',
     deleted,
-    title: deleted ? null : titleOf(message.subject, body),
+    title,
+    alertKey: botRoot ? await alertKey(title, body) : null,
     preview: deleted ? null : previewOf(body),
     org: cls.org,
     team: cls.team,

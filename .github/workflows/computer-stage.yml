@@ -41,6 +41,7 @@ on:
       - 'src/agentactions.js'
       - 'src/agentlabels.js'
       - 'src/alertbots.js'
+      - 'src/alertkey.js'
       - 'src/areas.js'
       - 'src/attach.js'
       - 'src/bashrequests.js'

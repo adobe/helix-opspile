@@ -125,8 +125,8 @@ export function folders(value) {
 export async function indexMessage(db, m, now = new Date()) {
   await db.prepare(`INSERT INTO messages
     (source, tenant, channel_id, id, thread, at, author, person, staff, counted, deleted, title,
-     permalink, author_key, preview, author_kind, edited, attachments, imported)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     permalink, author_key, preview, author_kind, edited, attachments, imported, alert_key)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (source, tenant, channel_id, id) DO UPDATE SET thread = excluded.thread,
       at = excluded.at, author = excluded.author, person = excluded.person,
       staff = excluded.staff, counted = excluded.counted,
@@ -136,6 +136,7 @@ export async function indexMessage(db, m, now = new Date()) {
       author_key = COALESCE(excluded.author_key, messages.author_key),
       preview = COALESCE(excluded.preview, messages.preview),
       author_kind = COALESCE(excluded.author_kind, messages.author_kind),
+      alert_key = excluded.alert_key,
       edited = COALESCE(excluded.edited, messages.edited),
       attachments = COALESCE(excluded.attachments, messages.attachments),
       -- Heard of any other way than the history import once, and it was never only imported.
@@ -160,6 +161,7 @@ export async function indexMessage(db, m, now = new Date()) {
       m.edited == null ? null : Number(Boolean(m.edited)),
       m.attachments ?? null,
       m.imported ? 1 : 0,
+      m.alertKey || null,
     )
     .run();
 

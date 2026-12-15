@@ -58,7 +58,7 @@
      src/channels.js merge 346f00dd
      src/channels.js readFile 7750dc4e
      src/channels.js writeMessage 5a6f320c
-     src/threads.js indexMessage 8791ae17
+     src/threads.js indexMessage 43b397d1
      src/edit.js remove d042a1ad
      src/edit.js deleteAsUser 6e2c7723
      src/agent/posting.js deleteAsApp 4402357d

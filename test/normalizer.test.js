@@ -15,6 +15,7 @@ import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
 import { parse } from '../src/channels.js';
+import { rethread } from '../src/rethread.js';
 import {
   requestOf, runBackfill, slackBackfillKey, sweepBackfills,
 } from '../src/backfill.js';
@@ -288,6 +289,48 @@ describe('processKey', () => {
     const labels = e.queued.filter((q) => q.body.label).map((q) => q.body.label);
     assert.ok(labels.length > 0);
     assert.ok(labels.every((t) => t.endsWith(at(3))), labels.join(' '));
+  });
+
+  it('groups a mirrored firing and its all-clear in a mixed signal channel, not the next firing', async () => {
+    const e = env({}, { SIGNALS: d1({ migrations: new URL('../signals/migrations/', import.meta.url) }) });
+    const rule = 'Queue wait above 30 seconds on shard 42';
+    const add = async (seconds, bot, state) => {
+      const ts = `${1792584000 + seconds}.000111`;
+      const key = `slack/E1/C1/2026/10/21/${ts}-Ev${seconds}.json`;
+      const title = `${state} [Monitor] API (prod) - ${rule}`;
+      const msg = bot === 'B1' ? { text: `ERROR - ${rule}\nSample: 84 seconds` }
+        : { text: '', attachments: [{ title, text: '<https://status.example|Status>' }] };
+      await e.RAW.put(key, JSON.stringify(event({
+        type: 'message', subtype: 'bot_message', channel: 'C1', bot_id: bot, ts, ...msg,
+      })));
+      await processKey(e, key);
+      return `slack:E1:C1:${ts}`;
+    };
+    const first = await add(0, 'B1');
+    const copy = await add(5, 'B2', ':boom:');
+    const clear = await add(1200, 'B2', ':white_check_mark:');
+    const next = await add(3600, 'B2', ':boom:');
+    const end = await add(3900, 'B2', ':white_check_mark:');
+    const [{ team }] = e.DB.rows('SELECT team FROM threads LIMIT 1');
+    e.SIGNALS.sqlite.prepare(`INSERT INTO sources (id, scope, kind, name, channel, created_at, updated_at)
+      VALUES ('s1', ?, 'channel', 'Signals', 'slack:E1:C1', 'now', 'now')`).run(`team:${team}`);
+    // The jobs may run backwards. The first bot edits the firing to say it recovered in place.
+    e.DB.sqlite.prepare('UPDATE messages SET title = ?, edited = 1 WHERE thread = ?')
+      .run(`RESOLVED - ${rule}`, first);
+    for (const key of [end, next, clear, copy, first]) {
+      // eslint-disable-next-line no-await-in-loop
+      await rethread(e, key);
+    }
+    assert.deepEqual(e.DB.rows('SELECT logical_thread, logical_via FROM threads ORDER BY root_at'), [
+      { logical_thread: null, logical_via: null },
+      { logical_thread: first, logical_via: 'monitor' },
+      { logical_thread: first, logical_via: 'monitor' },
+      { logical_thread: null, logical_via: null },
+      { logical_thread: next, logical_via: 'monitor' },
+    ]);
+    const [{ path, root_id: id }] = e.DB.rows('SELECT path, root_id FROM threads WHERE thread = ?', clear);
+    assert.equal(parse(await (await e.CHANNELS.get(`${path}${id}.md`)).text()).meta.logicalThread, first);
+    assert.equal((await rethread(e, clear)).result, 'unchanged');
   });
 
   it('keeps a Slack bot\'s picture, and writes the name an admin gave it', async () => {
