@@ -4564,10 +4564,11 @@ update, as an input of its own, with `why` given back:
   in the sidebar, else it is "not found", as one that does not exist): a minute after a new message in it (a `{ watched }` queue job; a burst is
   one update), every message after the watch's `seen` but the system's and Adobe's own bots', so
   that two agents that watch each other's threads do not wake each other with their posts. The
-  update says how many came, from which side and when, and names the authors and the tool to read
-  them with (`read_thread`, `read_any_thread`) only where the agent may read that thread with its
-  tools; another customer's, without `any_thread`, is a count and nothing more. The agent reads
-  the messages itself, as any it reads.
+  update says how many came, from which side and when, and names the authors, the first new
+  message's id and time, and the read that gives it the new messages only (`read_thread` or
+  `read_any_thread` with `since` that id, however long the thread) only where the agent may read
+  that thread with its tools; another customer's, without `any_thread`, is a count and nothing
+  more. The agent reads the messages itself, as any it reads.
 - a **GitHub issue or pull request**, by its URL, only of an account the opspile GitHub App reads
   for the agent's channel (its `github` server on there, asked again before every poll and again
   before the agent is told: one whose channel lost it ends, and the agent hears only that; one
@@ -4853,12 +4854,12 @@ verdict.
 
 | Tool | |
 |---|---|
-| `read_thread` | the whole entry, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel, its first and latest 100 messages |
+| `read_thread` | the entry's messages, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel. A long thread as described under "A long thread read" below: `since`, `before` and `limit`, the newest for the model, objects for a script |
 | `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of 30,000 characters (`offset`), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
 | `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of 30,000 characters (`offset`). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
 | `related_threads` | the threads of the orgs the agent's thread is linked with (a partner and the customers it works for, each named with how sure the inbox is that they are partners; "Thread links") like its own, by meaning, or like `query`, active in the last `days` (14, up to 90), with those the inbox kept as possibly the same issue first; each named with its key, title, org, channel, similarity and link only where the agent may read it (`readable`), the others counted (`src/agent/related.js`) |
 | `list_channel_threads` | the other conversations of the agent's channel, latest activity first (a re-threaded group as one, no join messages), paged by `before`; with `query`, those whose title has it, then those whose root is similar to it (Vectorize, the roots' embeddings from re-threading). Only its own channel: an agent reads another channel's threads only with `read_any_thread` (its customer's, or any) |
-| `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its first and latest 99 messages, flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
+| `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its messages as `read_thread` reads them (see "A long thread read" below), flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
 | `search_threads` | a knowledge-base agent's, in the conversations of its knowledge base's sidebar only (see "The knowledge base's sidebar"): every thread of the inbox about a query, best first, as the inbox's search finds them, each with its key, title, channel, customer, team, link, why it matched and the message that matched best; `customer` keeps one customer's. There, `read_file`, `list_topics` and `list_experts` take a thread of the inbox instead of the agent's own |
 | `find_channels` | with `org_threads`: the customer's other channels, all of them, those a query names first; with `any_thread`: the inbox's channels, on every platform, that a customer's name, a channel's or Teams team's name, a domain's name, or a site or repository (`owner/name`, or an Edge Delivery host) names, best first, the agent's own left out: id, platform and name, customer, ops teams, conversations and latest activity, why it matched, and the channel's link on its platform |
 | `list_any_channel_threads` | with `read_any_thread`: as `list_channel_threads`, for another channel (with `org_threads` the customer's, and of it the customer's threads only), by its id from `find_channels`, a link to it, or a thread key or message link in it |
@@ -4888,6 +4889,24 @@ verdict.
 | `product_icon` | a team's knowledge-base agent's, in the conversations of its page only: the icons of the concepts of its catalog, which have one and which show their product's or vendor's, and, for who may write kb-team, setting or removing a picture beside a concept (see "A product's icon") |
 | `send_feedback` | only where `FEEDBACK_REPO` and `FEEDBACK_GITHUB_TOKEN` are set: feedback to the people who build opspile, about opspile itself (a tool that failed or misled, something the agent needed, instructions that did not fit, or what a person asked it in the sidebar to pass on), as a GitHub issue labelled `agent-feedback` in that repository, or a comment on an open one about the same thing (`issue`); without `title`, the open ones (`src/agent/feedback.js`). The repository may be public, so the text is refused when it names the case: the customer, the channel, a person of the thread or who asked (by their whole name, or a word of it as it is written: a first name), an email address, a link, a host name on any ending (but files', `stack.md`, and the platforms' and tools' own, `api.github.com`), or a Slack, Teams, Discord or thread id; the thread, the team and who asked stay in `agent_feedback` (migration 0101), and only a private repository's issue links to the thread. Kept before it is filed; the cron files what GitHub did not take. Three a thread and forty in all a day |
 | `codemode` | a JavaScript script that calls the tools above, and the team's and the customer's MCP servers, as `await tools.<name>(args)`; only what the script outputs reaches the model |
+
+**A long thread read.** pi bounds what a tool gives the model, and what a codemode script gets of
+a tool without an output schema, to 50 KB, keeping the beginning: a long thread read with
+`read_thread` or `read_any_thread` lost its newest messages, the very ones a watch woke the agent
+for, with only a warning. So both cut a thread themselves, by whole messages, keeping the newest
+(`src/agent/threadread.js`). The model gets the newest that fit below pi's bound (and at most 100),
+with the thread's first message ahead of them when it read all of it, and on top a note of which
+messages these are, how many older ones were left out, and the call that reads them (`before`
+that message). The end is never cut. `since` (a message id, that message included, or an ISO
+time) reads only the messages from there on, as an update of a watch suggests; `before` (an id or
+a time, not included) and `limit` page back. Both tools have an output schema, so a script gets
+its own value, which pi does not bound: `{ thread, where, count, messages, whole, older, newer,
+before, since, note }`, the messages as objects (`id`, `at`, `author`, `kind`, `staff`, `org`,
+`own`, `text`, `withheld`, `released`, `edited`, `permalink`), all of what was asked for up to
+the newest 200 (each one Clef checks once per reading agent). Only the cutting is new: which
+threads the agent reads, Clef's verdicts, what a withheld or released message shows (its `text`
+null and `withheld` why, as the model is told) and how much of a message the agent reads (the
+6000 characters Clef checked) are as they were. No lifecycle: a read is one call.
 
 **Mentions of people who are not in.** When a message the agent is told about mentions someone
 on the platform (a `via = 'id'` row in `mentions`; a name in the text does not count) who is not
