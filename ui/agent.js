@@ -31,7 +31,9 @@ const SYSTEM_PROMPT = 'systemprompt.md';
 const GENERATED = new Set(['index.md', 'log.md']);
 const state = {
   me: null, bases: [], repo: null, files: null, hasSystemPrompt: false, file: null, view: 'file', turn: 0, loads: {},
-  channels: null, configured: true, teamDefault: null, mcp: null, globals: null, tools: null, perFilter: {}, openPer: new Set(),
+  channels: null, configured: true, teamDefault: null, apps: [], channelsWarning: null, mcp: null, globals: null, tools: null, perFilter: {}, openPer: new Set(),
+  // The portal apps whose organizations are folded away in Thread agents; all open at first.
+  foldedApps: new Set(),
   extraction: null,
   // Saves started (a listing read meanwhile may predate one), and when the files were listed.
   saves: 0,
@@ -275,6 +277,8 @@ function reset(repo) {
     files: null,
     filesError: null,
     channels: null,
+    apps: [],
+    channelsWarning: null,
     mcp: null,
     globals: null,
     tools: null,
@@ -713,6 +717,8 @@ async function loadChannels(repo) {
   state.channels = ok ? body.channels : null;
   state.configured = ok ? body.configured : true;
   state.teamDefault = ok ? body.teamDefault || null : null;
+  state.apps = ok ? body.apps || [] : [];
+  state.channelsWarning = ok ? body.warning || null : null;
   return ok;
 }
 
@@ -740,9 +746,21 @@ function agentsTag() {
   return on ? `<span class="tag agent">on in ${on} of ${of} channel${of === 1 ? '' : 's'}</span>` : '<span class="tag missing">off</span>';
 }
 
-const SOURCES = { slack: 'Slack', teams: 'Teams', discord: 'Discord' };
-const channelName = (c) => (c.source !== 'teams' ? `#${c.name || c.channelId}`
-  : [c.groupName, c.name].filter(Boolean).join(' › ') || c.channelId);
+const SOURCES = {
+  slack: 'Slack', teams: 'Teams', discord: 'Discord', portal: 'Portal',
+};
+/**
+ * A channel's name as people know it: on Teams its team first; an organization's portal channel
+ * by its organization first (`Wonka › #agents-wonka`), since an app's channels are named after
+ * the customer, and one customer may have several organizations.
+ */
+function channelName(c) {
+  if (c.source === 'teams') return [c.groupName, c.name].filter(Boolean).join(' › ') || c.channelId;
+  const name = `#${c.name || c.channelId}`;
+  return c.source === 'portal' && c.orgName ? `${c.orgName} › ${name}` : name;
+}
+/** A portal app of the channels (`GET /api/kb/channels` `apps`), by its host ID, or null. */
+const appOf = (c) => (c.app && state.apps.find((a) => a.host === c.app)) || null;
 
 function ago(at) {
   if (!at) return '';
@@ -854,12 +872,69 @@ function bindTraces() {
   }
 }
 
+/**
+ * A portal app's header above its organizations' channels: how many have an agent, its Portal
+ * page for those who open it, and, in the knowledge base of the team it is delegated to, that
+ * new organizations follow the team's default (each gets a channel of that team). Its chevron
+ * folds the organizations away; the header stays.
+ */
+function appHeader(app, channels, open) {
+  const b = base();
+  const of = channels.filter((c) => c.kind === 'channel');
+  const on = of.filter((c) => c.agent.enabled).length;
+  const orgs = `${channels.length} organization${channels.length === 1 ? '' : 's'}`;
+  const link = app.may ? ` <a href="${esc(Address.portalAdminHref({ view: 'host', id: app.host }))}"
+    title="Its organizations, members and settings on the Portal page">Open on the Portal page</a>` : '';
+  const d = state.teamDefault;
+  const follows = b.kind === 'team' && app.delegated && d
+    ? `New organizations follow the default of ${esc(b.name)} (${d.enabled ? 'on' : 'off'}).` : '';
+  const toggle = `${open ? 'Hide' : 'Show'} the organizations of ${app.host}`;
+  return `<div class="ch app" data-app="${esc(app.host)}">
+      <button class="chev" data-appfold="${esc(app.host)}" aria-expanded="${open}" aria-label="${esc(toggle)}" title="${esc(toggle)}"></button>
+      <div class="who">
+        <div class="nm">${esc(app.host)}<span class="src">Portal app</span></div>
+        <div class="sub">${esc(`${orgs}, agents on in ${on} of ${of.length}`)}.${link}</div>
+        ${follows ? `<div class="sub by">${follows}</div>` : ''}
+      </div>
+    </div>`;
+}
+
+/**
+ * The channels, in their order, a portal app's together under its header where the first is,
+ * unless folded away (opened again for the channel the inbox asks for).
+ */
+function agentRows(list, row) {
+  const done = new Set();
+  return list.map((c) => {
+    const app = appOf(c);
+    if (!app) return row(c, false);
+    if (done.has(app.host)) return '';
+    done.add(app.host);
+    const of = list.filter((x) => x.app === app.host);
+    if (of.some((x) => x.channelId === state.focusChannel)) state.foldedApps.delete(app.host);
+    const open = !state.foldedApps.has(app.host);
+    return `<div class="appgroup">${appHeader(app, of, open)}<div class="orgs"${open ? '' : ' hidden'}>${of.map((x) => row(x, true)).join('')}</div></div>`;
+  }).join('');
+}
+
+/** Folds a portal app's organizations away in Thread agents, or opens them; kept while the page is. */
+function foldApp(el) {
+  const app = el.dataset.appfold;
+  const open = el.getAttribute('aria-expanded') !== 'true';
+  state.foldedApps[open ? 'delete' : 'add'](app);
+  el.closest('.appgroup').querySelector('.orgs').hidden = !open;
+  el.setAttribute('aria-expanded', String(open));
+  const label = `${open ? 'Hide' : 'Show'} the organizations of ${app}`;
+  el.setAttribute('aria-label', label);
+  el.title = label;
+}
+
 function renderAgents(note) {
   const b = base();
   const list = state.channels;
   const whose = b.kind === 'team' ? `the channels of ${b.name}` : `the channels of ${b.name}, in every ops team`;
   const explain = `Thread agents draft replies for the team and never post.${mayEdit() ? '' : ' Read-only.'}`;
-  const rows = (list || []).map((c) => {
+  const rows = agentRows(list || [], (c, inApp) => {
     const a = c.agent;
     const alert = c.kind !== 'channel';
     let by = '';
@@ -868,10 +943,14 @@ function renderAgents(note) {
     else if (a.enabled) by = 'On by default';
     const why = alert ? 'Alert channels have no thread agents.'
       : c.may ? `Turn the agent ${a.enabled ? 'off' : 'on'}` : `Only the admin team and the managers of ${c.teamName} can change this.`;
+    // Under its app, an organization's channel is the organization first, the channel second.
+    const title = inApp && c.orgName ? c.orgName : channelName(c);
+    const sub = [inApp && c.orgName && `#${c.name || c.channelId}`, b.kind === 'org' ? c.teamName : c.org,
+      `${c.threads} thread${c.threads === 1 ? '' : 's'}`, c.latest && `last ${ago(c.latest)}`];
     return `<div class="ch" data-row="${esc(c.channelId)}">
       <div class="who">
-        <div class="nm">${esc(channelName(c))}<span class="src">${esc(SOURCES[c.source] || c.source)}</span>${alert ? '<span class="src">alerts</span>' : ''}</div>
-        <div class="sub">${esc([b.kind === 'org' ? c.teamName : c.org, `${c.threads} thread${c.threads === 1 ? '' : 's'}`, c.latest && `last ${ago(c.latest)}`].filter(Boolean).join(', '))}</div>
+        <div class="nm">${esc(title)}${inApp ? '' : `<span class="src">${esc(SOURCES[c.source] || c.source)}</span>`}${alert ? '<span class="src">alerts</span>' : ''}</div>
+        <div class="sub">${esc(sub.filter(Boolean).join(', '))}</div>
         ${by ? `<div class="sub by">${by}</div>` : ''}
         ${tracesSelect(c)}
       </div>
@@ -879,15 +958,17 @@ function renderAgents(note) {
       <button class="switch" role="switch" aria-checked="${a.enabled}" aria-label="Thread agent in ${esc(channelName(c))}" title="${esc(why)}"
         data-channel="${esc(c.channelId)}"${c.may ? '' : ' disabled'}></button>
     </div>`;
-  }).join('');
+  });
   $('editor').innerHTML = `<div class="bar">${up('files', 'Files')}<span class="heading">Thread agents in ${esc(whose)}</span></div>
     <div class="note${note ? ` ${note.kind}` : state.configured ? '' : ' warn'}" id="note">${note ? esc(note.text)
   : state.configured ? explain : 'Agents are not configured in this deployment.'}</div>
+    ${state.channelsWarning ? `<div class="note warn">${esc(state.channelsWarning)}</div>` : ''}
     <div class="channels">${list ? tracesRow() + teamDefaultRow() + (rows || '<div class="empty">No channels yet.</div>') : '<div class="empty">Could not list the channels.</div>'}</div>`;
   for (const el of $('editor').querySelectorAll('[data-channel]')) {
     el.onclick = () => switchAgent(state.channels.find((c) => c.channelId === el.dataset.channel), el);
   }
   if ($('teamDefault')) $('teamDefault').onclick = () => switchTeamDefault($('teamDefault'));
+  for (const el of $('editor').querySelectorAll('[data-appfold]')) el.onclick = () => foldApp(el);
   bindTraces();
   // Opened from a thread's agent in the inbox: its channel, marked for a moment.
   const focus = state.focusChannel && $('editor').querySelector(`[data-row="${CSS.escape(state.focusChannel)}"]`);
@@ -1099,9 +1180,11 @@ function channelSwitches({
   const key = `${kind}:${id}`;
   const q = (state.perFilter[key] || '').trim().toLowerCase();
   const label = (c) => `${channelName(c)}${b.kind === 'org' ? `, ${c.teamName}` : ''}`;
+  const find = (c) => [label(c), c.app && c.name, c.app].filter(Boolean).join(' ').toLowerCase();
   const plain = (c) => channelName(c).replace(/^#/, '');
+  // A portal app's organizations together, after the other channels.
   const sorted = [...list].sort((x, y) => Number(Boolean(switches[y.channelId])) - Number(Boolean(switches[x.channelId]))
-    || plain(x).localeCompare(plain(y)));
+    || (x.app || '').localeCompare(y.app || '') || plain(x).localeCompare(plain(y)));
   const teamState = team ? (team.enabled ? 'on' : 'off') : null;
   const rows = sorted.map((c) => {
     const ok = works(c);
@@ -1110,20 +1193,21 @@ function channelSwitches({
     const where = SOURCES[c.source] || c.source;
     const na = unworkable || `not on ${where}`;
     const tip = ok ? switchedBy(sw) : na;
-    const hidden = q && !label(c).toLowerCase().includes(q);
-    return `<div class="row2" data-find="${esc(label(c).toLowerCase())}"${hidden ? ' hidden' : ''}><span title="${esc(tip)}">${esc(label(c))}${ok ? '' : ` <i class="na">${esc(na)}</i>`}</span>
+    const hidden = q && !find(c).includes(q);
+    const via = c.app ? `<span class="via" title="Portal app">${esc(c.app)}</span>` : '';
+    return `<div class="row2" data-find="${esc(find(c))}"${hidden ? ' hidden' : ''}><span title="${esc(tip)}">${esc(label(c))}${ok ? '' : ` <i class="na">${esc(na)}</i>`}</span>${via}
       <select data-${kind}="${esc(id)}" data-channel="${esc(c.channelId)}" aria-label="${esc(title)} in ${esc(channelName(c))}"${c.may && ok && may ? '' : ' disabled'}>
         <option value=""${value === '' ? ' selected' : ''}>${esc(follow)}${teamState ? ` (${teamState})` : ''}</option>
         <option value="on"${value === 'on' ? ' selected' : ''}>On</option>
         <option value="off"${value === 'off' ? ' selected' : ''}>Off</option>
       </select></div>`;
   }).join('');
-  const matches = sorted.filter((c) => !q || label(c).toLowerCase().includes(q)).length;
-  const find = list.length >= 6 ? `<label class="s2-search find"><input type="search" data-find-for="${esc(key)}" value="${esc(state.perFilter[key] || '')}"
+  const matches = sorted.filter((c) => !q || find(c).includes(q)).length;
+  const filter = list.length >= 6 ? `<label class="s2-search find"><input type="search" data-find-for="${esc(key)}" value="${esc(state.perFilter[key] || '')}"
     aria-label="Filter the channels of ${esc(title)}"></label>` : '';
   const none = `<div class="none"${matches ? ' hidden' : ''}>No channel matches.</div>`;
-  if (b.kind === 'org') return `<div class="per flat">${find}${rows}${none}</div>`;
-  return `<details class="per"${state.openPer.has(key) ? ' open' : ''} data-fold="${esc(key)}"><summary>${perSummary(switches)}</summary>${find}${rows}${none}</details>`;
+  if (b.kind === 'org') return `<div class="per flat">${filter}${rows}${none}</div>`;
+  return `<details class="per"${state.openPer.has(key) ? ' open' : ''} data-fold="${esc(key)}"><summary>${perSummary(switches)}</summary>${filter}${rows}${none}</details>`;
 }
 
 /** The per-channel switches of a tool; channels on a platform it does not work on are left off. */

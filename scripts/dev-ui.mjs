@@ -57,6 +57,12 @@
  * worker's, a mention in the inbox) and opens the inbox's notification troubleshooter.
  * `POST /__dev/rethread?into=<key>&after=<ms>` starts a thread in the channel of `into` and
  * folds it into `into`'s group `after` ms later (30 s by default), as re-threading does.
+ * `POST /__dev/terminal?step=<step>[&thread=<key>]` holds Dana's terminal for the open browser
+ * request of `thread` (the first Dana may connect, by default) at a step of `slicc lease
+ * listen`'s console: `browser`, `trust`, `waiting`, `request` or `access` (`terminalStep` of
+ * dev-ui-fixtures.mjs), or `end` disconnects it, as Ctrl-C does. A card that follows a terminal
+ * already shows it within two seconds; reload for one that does not. Link on a held card plays
+ * the rest by itself, as without.
  *
  * What is shared with the Worker: the pages of ui/ and their scripts (ui/*.js), served from
  * disk on every request (the Worker imports the same files) as src/page.js puts them together,
@@ -159,7 +165,7 @@ import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
   TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
-  TRANSLATIONS,
+  TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
 import {
   briefOf, cardCss, cardDocument, cardImages,
@@ -3230,6 +3236,11 @@ async function api(req, res, url) {
     if (!lease) {
       return json(res, { error: 'No such browser session.' }, 404);
     }
+    // Held at a step (POST /__dev/terminal) until Link plays the rest.
+    if (lease.hold && action !== 'link') {
+      return json(res, lease.view);
+    }
+    delete lease.hold;
     if (action === 'link') {
       Object.assign(lease.view, { phase: 'connecting', pinned: true });
       lease.linked = Date.now();
@@ -4387,6 +4398,38 @@ function simulate(key, mention = Math.random() < 0.2) {
 }
 
 /**
+ * Dana's terminal for the open browser request of thread `key` (the first one she may connect,
+ * by default) held at `step` of the listen console (`terminalStep`), or disconnected (`end`):
+ * `{ thread, view }`, or `{ error }`. POST /__dev/terminal?step=<step>&thread=<key>.
+ */
+let heldRequest = null;
+function holdTerminal(step, key) {
+  // The request held before, or one nobody connected yet (or Dana did).
+  const open = (r) => r.id === heldRequest
+    || (r.status === 'pending' && (!r.operator || r.operator.id === ME));
+  const found = [...store.browserRequests].find(([k, list]) => (key ? k === key : list.some(open))
+    && mayWork(store.threads.get(k)));
+  const r = found && found[1].find(open);
+  if (!r) {
+    return { error: 'No open browser request Dana may connect.' };
+  }
+  heldRequest = r.id;
+  const entry = store.threads.get(found[0]);
+  if (step === 'end') {
+    delete entry.previewLease;
+    return { thread: found[0], view: { phase: 'none' } };
+  }
+  r.operator = { id: ME, name: 'Dana Ops' };
+  const held = terminalStep(step, r, entry.previewLease?.view.session || crypto.randomUUID());
+  if (!held) {
+    return { error: 'Expected step browser, trust, waiting, request, access or end.' };
+  }
+  Object.assign(r, held.request);
+  entry.previewLease = { request: r.id, view: held.view, hold: true };
+  return { thread: found[0], view: held.view };
+}
+
+/**
  * A follow-up posted as a new root in the channel of `key` (a random conversation without
  * it), as src/rethread.js sees one: it arrives as a thread of its own, and `after` ms later
  * (30 s in production) is folded into `key`'s group, which the room announces with `folded`.
@@ -4612,6 +4655,11 @@ const server = createServer(async (req, res) => {
       } else {
         json(res, { error: 'no thread to fold into' }, 404);
       }
+      return;
+    }
+    if (url.pathname === '/__dev/terminal' && req.method === 'POST') {
+      const done = holdTerminal(url.searchParams.get('step'), url.searchParams.get('thread'));
+      json(res, done, done.error ? 404 : 200);
       return;
     }
     if (url.pathname === '/__dev/simulate' && req.method === 'POST') {

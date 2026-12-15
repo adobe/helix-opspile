@@ -315,6 +315,65 @@ export function consentCases() {
   };
 }
 
+/**
+ * The steps of `slicc lease listen`'s console (Browser, Link, Trust, Request, Access) for
+ * `POST /__dev/terminal?step=` of scripts/dev-ui.mjs: Dana's enrollment for open browser request
+ * `r` held at `step`, as GET status answers it (src/agent/threadlease.js `view`), and what the
+ * request records then (`request`). `browser` is right after Connect my browser (the console
+ * chooses the browser, then shows the broker fingerprint to link), `trust` once the card linked
+ * it, `waiting` once the terminal trusts the thread, `request` while the agent's lease waits for
+ * approval, `access` once the terminal granted it. Made-up fingerprints and endpoint only.
+ */
+export function terminalStep(step, r, session, now = Date.now()) {
+  const id = 'a'.repeat(64);
+  const base = {
+    session,
+    pinned: step !== 'browser',
+    fingerprint: 'a'.repeat(43),
+    command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+  };
+  // The agent's lease: one page of the request's first site, with the scopes it asked for.
+  const scope = { kind: 'exact', url: `${r.allow}/orders/4711` };
+  const offer = {
+    scope, scopes: [scope], can: r.can || ['read'], ttlSeconds: 300,
+  };
+  const linked = ['waiting', 'request', 'access'].includes(step);
+  const iso = (t) => new Date(t).toISOString();
+  const request = {
+    status: 'pending',
+    connected_at: linked ? iso(now - 60000) : null,
+    approved_at: null,
+    expires_at: null,
+    granted: null,
+    history: [],
+  };
+  const phase = {
+    browser: 'enrolled', trust: 'connecting', waiting: 'waiting', request: 'pending', access: 'active',
+  }[step];
+  if (!phase) {
+    return null;
+  }
+  if (step === 'access') {
+    const expires = now + 5 * 60000;
+    Object.assign(request, {
+      status: 'reading',
+      approved_at: iso(now),
+      expires_at: iso(expires),
+      granted: { sites: [scope], can: offer.can },
+      history: [{
+        id: 1, request: r.id, thread: r.thread, change: 'approved', operator: r.operator, sites: [scope], can: offer.can, expires_at: iso(expires), reason: null, ended_by: null, at: iso(now),
+      }],
+    });
+    return {
+      view: {
+        ...base, phase, ...offer, expires,
+      },
+      request,
+    };
+  }
+  return { view: { ...base, phase, ...(step === 'request' ? offer : {}) }, request };
+}
+
 // COGS → Experiments can compare Bedrock models without credentials or any live inference.
 export const PREVIEW_MODEL = 'us.anthropic.claude-opus-5-5';
 

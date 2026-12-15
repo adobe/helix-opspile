@@ -1811,6 +1811,17 @@ deletes them. A channel nobody switched has an agent when its team's default or
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
 their drafts and what they filed stay.
 
+The channels of a [portal app](PORTAL-INTEGRATION.md)'s organizations show as one group under the
+app (`apps` in `GET /api/kb/channels`, one `accessChannels` call to the `PORTAL` binding when any
+row is a portal channel): its host, how many of them have an agent, a link to the app on the
+Portal page for those who may open it, and in a team's knowledge base which default the app's new
+organizations follow. Each row is titled with its organization's name as its members are told it
+(the name the admin team set on the Portal page, else its IMS name), its channel name after it.
+A portal that fails leaves the rows ungrouped, with a note above them saying so; the portal's own
+error goes only to the log. A row missing from a full list (the portal lists its first 500
+channels) stays ungrouped with a note too.
+The per-channel switches of MCP servers and tools name the app too, and their filter finds it.
+
 **MCP servers.** **Tools and MCP servers** lists a knowledge base's **MCP
 servers**: those of its team (`kb-team-*`) or its customer (`kb-org-*`), which the agents of
 that team's or customer's threads may call from code mode (see [Thread agents](#thread-agents)).
@@ -1820,8 +1831,9 @@ credentials (sent once, sealed with `TOKEN_KEY`, then shown by name only) and op
 only tools agents may call. Adding or changing one connects to it and lists its tools. Above
 them are the [global servers](#global-mcp-servers), with a switch for the team (in a team's
 knowledge base) and one per channel the knowledge base learns from. In a team's knowledge base
-the per-channel switches fold, the channels switched on their own first and then by name, with a
-filter when there are many; in a customer's they are all there is, so they are shown unfolded.
+the per-channel switches fold, the channels switched on their own first and then by portal app and
+name, with a filter when there are many; in a customer's they are all there is, so they are shown
+unfolded.
 
 Every page has the same header (`ui/header.js`, `ui/header.css`): a switch between **Inbox**,
 **Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
@@ -5424,22 +5436,32 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    request. A narrower one (fewer sites or scopes, an exact page, less time) is fine.
 2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
    card, or **Deny**. Only who connected sees the listen command and the fingerprints; the
-   others see whose browser it is. The card's numbered steps: run the command with native
-   [slicc](https://get.sliccy.ai) 1.89.0 (the pinned WASI guest's release) in an interactive
-   terminal (TTY), where a full-screen console walks through linking, trust and each request
-   (`--plain` keeps line prompts); without one, add `--headless`: the listener then prints
-   `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
-   terminal of the same OS account; stdin is never read for a decision. Paste the terminal's
-   **broker fingerprint** into the card and choose **Link** *before* confirming CONNECT in the
-   terminal (`c` in the console). Then compare its verified **requester fingerprint** with the
-   card. Reject, trust once, or remember it for this origin and immutable thread ID (`d`, `o`,
-   `r`). A changed fingerprint stops the connection. Investigate it; to forget an old pin
-   deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
+   others see whose browser it is. The card follows the steps of native
+   [slicc](https://get.sliccy.ai)'s console (1.92.1 or later, with the pinned WASI guest's
+   requester), in its order and words, `Browser ─ Link ─ Trust ─ Request ─ Access`, and says for
+   each whether the operator acts in the terminal or on the card, with the console's labels
+   (your turn, waiting, active). Run the command in an interactive terminal (TTY) and **choose
+   the browser in the terminal** first (`--browser` skips that). The console then shows the
+   **broker fingerprint** and waits for the card: paste it there and choose **Link terminal**.
+   Nothing is pressed in the terminal for that. It checks every 6 s whether the card linked it,
+   at most the 12 upgrades a minute `LEASE_LIMIT` allows, and gives up after five minutes. The
+   console then asks "Is this the thread you linked?": compare its verified **requester
+   fingerprint** with the card's. Trust it for this session (`o`), also remember it for this
+   origin and immutable thread ID (`r`), or disconnect (`d`). A changed fingerprint stops the
+   connection. Investigate it; to forget an old pin deliberately, stop the terminal and use
+   `slicc lease trust forget <origin> <thread-id>`. `--plain` keeps the line prompts, where
+   CONNECT is typed once the card linked it. Without a TTY, add `--headless`: the listener then
+   prints `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
+   terminal of the same OS account; stdin is never read for a decision.
 3. Once the terminal is linked and trusted, the agent is told in a sidebar message of who
-   connected it, and starts the lease (`slicc lease start --allow … --can … --for …`). Review its
-   sites, scopes and duration in the terminal before approving; `space` leaves a row out, so
-   native may grant less. The card shows "Approve in your terminal", then what was granted (and
-   what was not) with the time left, by itself. Trust never approves a lease.
+   connected it, and starts the lease (`slicc lease start --allow … --can … --for …`); until
+   then the card says it waits for the agent. Review its sites, scopes and duration in the
+   terminal before approving: each scope is a row in the console's words, which the card's rows
+   use too (read "open pages and read what they show", interact "click, type and fill in forms",
+   eval "run its own JavaScript in the page", storage "read cookies and site storage"). `space`
+   leaves a row out, so native may grant less; `a` approves the rest, `d` denies. The card says
+   it is the operator's turn in the terminal, then what was granted (and what was not) with the
+   time left, by itself. Trust never approves a lease.
 4. During the grant only that job's handle may act, within the granted sites, and only while its
    request is open. The host admits a command only of a scope both the request and the current grant
    have (`opFits`; the broker checks too), and that the record of the grant has: a change that
@@ -5447,7 +5469,8 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    `slicc lease expand` only within the request: the kernel's facade connection is screened
    (`leasefacade.js`), so an ask past it never reaches the terminal. The native deadline runs from
    approval, not the last read. In the console the operator may extend it (`e`, `E`), change the
-   sites and scopes, or revoke it (`r r`); the request's `expires_at` and `granted` follow
+   sites and scopes (`s`), answer an expansion (`y`, `n`), or revoke it (`r r`), as the card of
+   a running lease says; the request's `expires_at` and `granted` follow
    (`ThreadLease.sync`), so the card's time left does too. A change that widens the lease past the
    request ends it (`E_WIDENED`): the requester has taken it already, and the host does not see
    where a `goto` goes. `ThreadLease` withholds a result whose deadline changes while its release is

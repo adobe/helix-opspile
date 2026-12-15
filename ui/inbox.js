@@ -5783,10 +5783,11 @@ async function decideToolRequest(key, id, act) {
 
 // A page the agent asked to read in the browser of whoever works the thread (request_browser,
 // src/browserrequests.js): a card under its answer, with every site and scope it asked for, a
-// line each in plain words (`BROWSER_CAN`), so whoever connects sees what they would grant.
-// Connect my browser enrolls the viewer's native terminal (POST /api/agent/lease), and the card
-// walks them through linking it; native slicc approves each lease in the terminal, all of it or
-// less, and the card follows it: what was granted, and the time left, which the terminal may
+// line each in the terminal's words (`BROWSER_CAN`), so whoever connects sees what they would
+// grant. Connect my browser enrolls the viewer's native terminal (POST /api/agent/lease), and the
+// card walks them through the steps of its console (`BROWSER_STEPS`), saying for each whether
+// they act in the terminal or here; native slicc approves each lease in the terminal, all of it
+// or less, and the card follows it: what was granted, and the time left, which the terminal may
 // extend. While the viewer's terminal connects or is linked, the card asks how it stands every
 // two seconds (`browserWatch`). Command, fingerprints and session are the operator's alone,
 // never stored. The card says each change of the grant in short form (`browserHistory`, its
@@ -5811,13 +5812,13 @@ const clockTime = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric',
 const browserChip = (tone, text, until, label) => `<span class="bq-chip ${tone}"${until ? ` data-browser-until="${esc(String(until))}" data-browser-label="${esc(label)}"` : ''}>${esc(text)}</span>`;
 const whose = (p) => (p?.id === viewerId() ? 'your' : `${p?.name || 'a colleague'}'s`);
 
-// What each scope of a lease lets the agent do, in the order native lists them (the slicc-cli
-// README's "Scopes" table): read is always granted.
+// What each scope of a lease lets the agent do, in the order and the words of native's console
+// (`slicc lease listen`, 1.92.1), which shows the same rows for approval: read is always granted.
 const BROWSER_CAN = [
-  ['read', 'Read', 'Open pages of these sites and read what they show: text, links, buttons and form fields (not passwords).'],
-  ['interact', 'Interact', 'Click, type, fill in and send forms, press keys and scroll, as you.'],
-  ['eval', 'Run JavaScript', 'Run scripts in the page and read what they return.'],
-  ['storage', 'Cookies and storage', 'Read the sites\u2019 cookies, sign-in cookies too, and their local and session storage.'],
+  ['read', 'read', 'Open pages and read what they show.'],
+  ['interact', 'interact', 'Click, type and fill in forms.'],
+  ['eval', 'eval', 'Run its own JavaScript in the page.'],
+  ['storage', 'storage', 'Read cookies and site storage.'],
 ];
 /** Scopes `list` in their order, read first. */
 const browserCan = (list) => BROWSER_CAN.map(([c]) => c).filter((c) => c === 'read' || (Array.isArray(list) && list.includes(c)));
@@ -5902,8 +5903,19 @@ function browserLine(r) {
   return `<div class="bq-line${history ? ' has-history' : ''}" data-browser-request="${esc(r.id)}">${BROWSER_ICON}<code>${esc(r.allow)}</code><span>${more > 0 ? `+${more} · ` : ''}${esc(text)}</span>${history ? `<span class="bq-history">${history}</span>` : ''}</div>`;
 }
 
-/** A step of connecting: `done`, `now` or `later`. */
-const browserStep = (n, st, title, detail = '') => `<li class="bq-step ${st}"><span class="bq-n">${st === 'done' ? '✓' : n}</span><div><div class="bq-t">${title}</div>${detail ? `<div class="bq-d">${detail}</div>` : ''}</div></li>`;
+// The steps of native's console (`slicc lease listen` 1.92.1 or later; the slicc-cli README's
+// "The waiting terminal's console"), in its order and words, which its title line shows as
+// `Browser ─ Link ─ Trust ─ Request ─ Access`: the browser is chosen in the terminal, the card
+// links it, the terminal trusts the thread and approves each request, then the agent has access.
+const BROWSER_STEPS = ['Browser', 'Link', 'Trust', 'Request', 'Access'];
+const SLICC_NATIVE = '1.92.1';
+/** The console's steps as its line does, step `at` (0 to 4) the one it is on. */
+const browserFlow = (at) => `<ol class="bq-flow" aria-label="Steps">${BROWSER_STEPS.map((name, i) => {
+  const st = (i < at && 'done') || (i === at && 'now') || 'later';
+  return `<li class="${st}"${st === 'now' ? ' aria-current="step"' : ''}><span aria-hidden="true">${{ done: '✓', now: '●', later: '○' }[st]}</span>${name}</li>`;
+}).join('')}</ol>`;
+/** What to do now, and where: in the viewer's terminal, or here, on the card. */
+const browserDo = (here, title, detail = '') => `<div class="bq-do"><div class="bq-where">${here ? 'Here' : 'In your terminal'}</div><div class="bq-t">${title}</div>${detail ? `<div class="bq-d">${detail}</div>` : ''}</div>`;
 
 /** Browser request `r`'s card in thread `key`. */
 function browserCard(key, r) {
@@ -5931,12 +5943,12 @@ function browserCard(key, r) {
     if (active) granted = { sites: viewSites(active), can: browserCan(active.can) };
     const only = granted.can.length === 1;
     let note = `In ${esc(whose(r.operator))} browser. Only they, or the admin team, can end it.`;
-    if (mine) note = `${only ? 'Navigation and visible text only. No clicks or forms.' : 'Only what is granted here.'} Your terminal can change it, or end it.`;
+    if (mine) note = `${only ? 'Navigation and visible text only. No clicks or forms.' : 'Only what is granted here.'} In your terminal, <kbd>e</kbd> or <kbd>E</kbd> adds time, <kbd>s</kbd> changes access, <kbd>y</kbd> or <kbd>n</kbd> answers when the agent asks for more, and <kbd>r</kbd> <kbd>r</kbd> ends it.`;
     else if (r.may_end) note = `In ${esc(whose(r.operator))} browser. You can end it, as the admin team.`;
     const when = r.approved_at ? `approved ${clockTime(r.approved_at)} · until ${clockTime(until)}` : `until ${clockTime(until)}`;
     const title = `<b>${AGENT_NAME}</b> is ${only ? 'reading in' : 'using'} ${mine ? 'your' : 'a'} browser`;
-    const label = only ? 'Reading' : 'In use';
-    const chip = browserChip('positive', `${label} · ${mmss(until - Date.now())} left`, until, label);
+    // The terminal's word for this step, as its console says it.
+    const chip = browserChip('positive', `Active · ${mmss(until - Date.now())} left`, until, 'Active');
     // End now: its operator's or the admin team's, recorded with who ended it (`revoke`); the
     // operator's own enrollment ends it too, while the inbox has not recorded it running yet.
     let end = '';
@@ -5944,43 +5956,47 @@ function browserCard(key, r) {
     else if (mine && view?.session) end = btn('end', 'End now', 'end');
     const history = browserHistory(r);
     setTimeout(browserTick, 0);
-    return shell('reading', title, chip, `${browserScope(granted.sites, granted.can, when, asked)}${history ? `<p class="bq-history">${history}</p>` : ''}`, note, end);
+    const flow = active && view.session ? browserFlow(4) : '';
+    return shell('reading', title, chip, `${flow}${browserScope(granted.sites, granted.can, when, asked)}${history ? `<p class="bq-history">${history}</p>` : ''}`, note, end);
   }
   if (r.operator && !mine) {
     const name = r.operator.name || 'A colleague';
     return shell('pending', asks, browserChip('info', r.connected_at ? `${name}'s terminal is linked` : `${name} is connecting`), scope + why, 'Only they see the steps.', deny);
   }
   const cancel = btn('end', 'Cancel', 'quiet');
+  // The viewer's own terminal, a step of its console at a time (`BROWSER_STEPS`): the chip says
+  // whose move it is, in the console's words (your turn, waiting, active), and each step where.
   if (mine && view?.session && !view.pinned) {
+    // Browser and Link: the terminal chooses the browser first, then shows the broker
+    // fingerprint and checks every few seconds until the card links it; nothing to press there.
     const copied = Boolean(live.copied);
     const left = live.since ? ` · ${mmss(live.since + 5 * 60000 - Date.now())} to link` : '';
     const typed = browserTyped.get(r.id) || '';
     const command = `<div class="bq-cmd"><code>${esc(view.command)}</code>${btn('copy', copied ? 'Copied' : 'Copy', copied ? '' : 'grant')}</div>`;
-    const field = `<div class="bq-field"><input data-browser-fp aria-label="Broker fingerprint" autocomplete="off" spellcheck="false" maxlength="64" value="${esc(typed)}"${off}>${btn('link', 'Link', copied ? 'grant' : '')}</div>`;
-    const steps = `<ol class="bq-steps">${browserStep(1, copied ? 'done' : 'now', 'Run this in a terminal', `With ${SLICC_LINK} 1.89.0 or later. Leave it running.${command}`)}
-      ${browserStep(2, 'now', 'Paste the broker fingerprint it shows', `The line after “Broker fingerprint:”. <b>Don't confirm CONNECT yet.</b>${field}`)}
-      ${browserStep(3, 'later', 'Confirm CONNECT, then check the requester fingerprint')}</ol>`;
+    const field = `<div class="bq-field"><input data-browser-fp aria-label="Broker fingerprint" autocomplete="off" spellcheck="false" maxlength="64" value="${esc(typed)}"${off}>${btn('link', 'Link terminal', copied ? 'grant' : '')}</div>`;
+    const steps = `${browserFlow(copied ? 1 : 0)}
+      ${browserDo(false, 'Run this, then choose the browser in the terminal', `With ${SLICC_LINK} ${SLICC_NATIVE} or later. Leave it running.${command}`)}
+      ${browserDo(true, 'Paste the broker fingerprint it shows, and choose Link terminal', `<kbd>y</kbd> copies it there. The terminal says YOUR AGENT while it waits for this card, and moves on by itself once linked: nothing else to press there.${field}`)}`;
     const again = live.error ? btn('restart', 'Start over', 'grant') : '';
-    return shell('pending', 'Connect your browser', browserChip('info', `Step ${copied ? 2 : 1} of 3${left}`), steps, '', `${cancel}${again}`);
+    return shell('pending', 'Connect your browser', browserChip('notice', `Your turn${left}`), steps, 'With <code>--plain</code> or <code>--headless</code>, type CONNECT in the terminal once linked.', `${cancel}${again}`);
   }
   if (mine && view?.session && view.phase === 'connecting') {
-    const steps = `<ol class="bq-steps">${browserStep(1, 'done', 'Command run')}${browserStep(2, 'done', 'Terminal linked')}
-      ${browserStep(3, 'now', 'Now confirm CONNECT in your terminal', `Continue only if the requester fingerprint it shows is exactly <code class="bq-fp">${esc(view.fingerprint)}</code>. Then choose ONCE, or REMEMBER to skip this check next time. Trusting the thread approves nothing.`)}</ol>`;
-    return shell('pending', 'Connect your browser', browserChip('info', 'Step 3 of 3 · in your terminal'), steps, 'Updates when your terminal answers.', cancel);
+    const steps = `${browserFlow(2)}${browserDo(false, 'Is this the thread you linked?', `Press <kbd>o</kbd> only if the requester fingerprint it shows is exactly <code class="bq-fp">${esc(view.fingerprint)}</code>, or <kbd>r</kbd> to also remember it. <kbd>d</kbd> disconnects. A remembered thread skips this. Trusting it approves nothing.`)}`;
+    return shell('pending', 'Connect your browser', browserChip('notice', 'Your turn · in your terminal'), steps, 'Updates when your terminal answers.', cancel);
   }
   if (mine && view?.session && view.phase === 'pending') {
     // What the agent's lease asks for, as the terminal shows it for approval.
     const sites = viewSites(view);
     const offer = sites.length ? browserScope(sites, browserCan(view.can), browserTime(view.ttlSeconds)) : scope;
-    return shell('pending', asks, browserChip('notice', 'Approve in your terminal'), offer, 'Your terminal shows the same sites, scopes and time. Approve all of it there, or less, or deny it.', deny);
+    return shell('pending', asks, browserChip('notice', 'Your turn · in your terminal'), browserFlow(3) + offer, 'Your terminal shows the same sites, scopes and time: <kbd>space</kbd> leaves one out, <kbd>a</kbd> approves the rest, <kbd>d</kbd> denies. Nothing is read until you approve it there.', deny);
   }
   if (mine && view?.session) {
-    return shell('pending', asks, browserChip('info', 'Your terminal is linked'), scope + why, `The agent starts the lease; you approve it in your terminal. Open for ${timeLeft(r.deadline)}.`, `${deny}${btn('end', 'Disconnect', 'quiet')}`);
+    return shell('pending', asks, browserChip('info', 'Waiting for the agent'), browserFlow(3) + scope + why, `Nothing to do yet: the agent starts the lease, then you approve it in your terminal. Open for ${timeLeft(r.deadline)}.`, `${deny}${btn('end', 'Disconnect', 'quiet')}`);
   }
   // Asked: nobody connects yet, or the viewer's terminal went away.
   const { gone } = live;
   const connectBtn = works ? btn('enroll', gone ? 'Connect again' : 'Connect my browser', 'grant') : '';
-  let note = gone ? 'Nothing was read. Run the listen command again to go on.' : `Open for ${timeLeft(r.deadline)}. Nothing is read until you approve it in your terminal.`;
+  let note = gone ? 'Nothing was read. To go on, choose Connect again and run the new command.' : `Open for ${timeLeft(r.deadline)}. Nothing is read until you approve it in your terminal.`;
   if (!works && canSide(key)) note = canWork(key) ? 'Only staff who work this thread, as themselves, can connect a browser.' : onlyTeam('connect a browser');
   else if (!works) note = '';
   return shell('pending', asks, gone ? browserChip('negative', 'Terminal disconnected') : browserChip('info', 'Asked'), scope + why, esc(note), `${deny}${connectBtn}`);
@@ -6107,7 +6123,7 @@ function browserTick() {
   if (browserTicker) return;
   browserTicker = setInterval(() => {
     const shown = document.querySelectorAll('[data-browser-until]');
-    for (const el of shown) el.textContent = `${el.dataset.browserLabel || 'Reading'} · ${mmss(Number(el.dataset.browserUntil) - Date.now())} left`;
+    for (const el of shown) el.textContent = `${el.dataset.browserLabel || 'Active'} · ${mmss(Number(el.dataset.browserUntil) - Date.now())} left`;
     if (!shown.length) { clearInterval(browserTicker); browserTicker = null; }
   }, 1000);
 }

@@ -1154,8 +1154,10 @@ curl localhost:8788 -d '{"image":"browser","command":"playwright-cli resize 390 
 The opt-in `slicc` image adds the in-kernel SLICC CLI to `browser`; its commands are
 `slicc` and `playwright-cli` in addition to Base's. Choosing this image does not connect
 to an owner's browser or grant a lease. The pinned WASI 1.89.0 includes the waiting requester.
-Use matching native slicc 1.89.0 in a terminal (its full-screen console, `--plain` for line
-prompts, or `--headless` with `slicc lease review`) for trust and per-request approval. A browser
+Use native slicc 1.92.1 or later in a terminal for trust and per-request approval: its
+full-screen console goes through `Browser ─ Link ─ Trust ─ Request ─ Access`, as the card does,
+and links by itself once the card has the broker fingerprint (`--plain` for line prompts, or
+`--headless` with `slicc lease review`). A browser
 request (`request_browser`) names up to eight sites and the scopes its lease may have (`read`, and
 any of `interact`, `eval` and `storage`); its card shows them all. The Worker refuses a lease with
 more, admits a command only of a scope the request asked for and the terminal granted, screens
