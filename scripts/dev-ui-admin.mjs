@@ -1460,22 +1460,25 @@ export function createAdmin(store, {
       .run(...[`portal:${tenant}:${wonkaChannel}:m0wonka0000001`, tenant, wonkaChannel,
         `channels/wonka/edge/portal-${wonkaChannel}/m0wonka0000001/`, at, at, at, at]);
   }
-  // A second organization of Wonka's on the app, with its channel numbered (src/admin.js
-  // `autoApproveIntegration`): Thread agents shows both under the app, each by its organization.
+  // A second organization of Wonka's on the app, its channel named by the words its organization
+  // adds (src/admin.js `autoApproveIntegration`, src/integrationrequests.js `orgWords`): Thread
+  // agents shows both under the app, each by its organization.
   {
     const { channel } = portalDb.sqlite.prepare(`INSERT INTO integration_customers (host, tenant,
         customer, name, enabled, org_name) VALUES ('panel-prod', '0000000000000000000000B1@AdobeOrg',
-        'agents-wonka-2', 'agents-wonka-2', 1, 'Wonka Industries - Chocolate Room (Stage)')
+        'agents-wonka-chocolate-room-stage', 'agents-wonka-chocolate-room-stage', 1,
+        'Wonka Industries - Chocolate Room (Stage)')
       RETURNING channel`).get();
     DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
       VALUES ('team', 10, 'portal', 'channel_id', ?, 'edge', 'manual assignment')`).run(`^${channel}$`);
     const tenant = `${channel}.embed.invalid`;
     const at = new Date(Date.now() - 5 * 3600000).toISOString();
     DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, fetched_at)
-      VALUES ('portal', ?, ?, 'agents-wonka-2', ?)`).run(tenant, channel, at);
+      VALUES ('portal', ?, ?, 'agents-wonka-chocolate-room-stage', ?)`).run(tenant, channel, at);
     DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
         kind, channel_name, path, root_at, last_at, any_at, messages, updated_at)
-      VALUES (?, 'portal', ?, ?, 'm0wonka0000002', 'wonka', 'edge', 'channel', 'agents-wonka-2', ?, ?, ?, ?, 1, ?)`)
+      VALUES (?, 'portal', ?, ?, 'm0wonka0000002', 'wonka', 'edge', 'channel',
+        'agents-wonka-chocolate-room-stage', ?, ?, ?, ?, 1, ?)`)
       .run(...[`portal:${tenant}:${channel}:m0wonka0000002`, tenant, channel,
         `channels/wonka/edge/portal-${channel}/m0wonka0000002/`, at, at, at, at]);
   }
