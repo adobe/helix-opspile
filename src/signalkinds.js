@@ -165,16 +165,44 @@ async function pollStatuspage(src, memo) {
   return { ...got, items: statuspageItems(data) };
 }
 
+/** Skip a single leading XML doctype as opaque text. Its internal subset and quoted literals
+ * can contain `>` or even complete items. Never load a DTD or interpret entity declarations. */
+function feedRoot(xml) {
+  const root = xml.replace(/<\?[\s\S]*?\?>|<!--[\s\S]*?-->/g, '').trim();
+  if (!/^<!DOCTYPE\s/.test(root)) {
+    return root;
+  }
+  let quote = '';
+  let subset = false;
+  for (let i = 9; i < root.length; i += 1) {
+    const c = root[i];
+    if (quote) {
+      if (c === quote) {
+        quote = '';
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '[') {
+      subset = true;
+    } else if (c === ']') {
+      subset = false;
+    } else if (c === '>' && !subset) {
+      return root.slice(i + 1).trimStart();
+    }
+  }
+  return '';
+}
+
 async function pollRss(src) {
   const got = await fetchFeed(src, src.url, 'application/rss+xml, application/atom+xml, application/xml, text/xml');
   if (got.unchanged) {
     return got;
   }
-  const root = got.text.replace(/<\?[\s\S]*?\?>|<!--[\s\S]*?-->/g, '').trim();
+  const root = feedRoot(got.text);
   if (!/^<(rss|feed|rdf:RDF)\b[^>]*>[\s\S]*<\/\1\s*>$/i.test(root)) {
     throw new Error('not an RSS or Atom feed');
   }
-  return { ...got, items: feedItems(got.text) };
+  return { ...got, items: feedItems(root) };
 }
 
 /**

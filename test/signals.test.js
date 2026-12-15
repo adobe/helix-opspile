@@ -160,6 +160,36 @@ describe('individual channels', () => {
 });
 
 describe('polling', () => {
+  it('skips an RSS doctype without fetching its DTD or reading items in it', async () => {
+    const source = { kind: 'rss', url: 'https://status.example/history.rss' };
+    const item = (id) => `<item><guid>${id}</guid><pubDate>2026-01-01</pubDate></item>`;
+    const rss = `<rss version="0.91"><channel>${item('real')}</channel></rss>`;
+    const prolog = '<?xml version="1.0"?>\n<!-- status -->\n';
+    for (const declaration of [
+      '<!DOCTYPE rss PUBLIC "-//Example//DTD RSS 0.91//EN"\n "https://dtd.example/rss.dtd">',
+      `<!DOCTYPE rss SYSTEM 'https://dtd.example/rss.dtd' [
+         <!ENTITY decoy "${item('fake')}">
+         <!ENTITY external SYSTEM "https://dtd.example/other">
+       ]>`,
+    ]) {
+      const requests = [];
+      globalThis.fetch = async (url) => {
+        requests.push(url);
+        return new Response(`${prolog}${declaration}\n${rss}`);
+      };
+      // eslint-disable-next-line no-await-in-loop
+      const { items } = await pollFeed(source);
+      assert.deepEqual(items.map((x) => x.ref), ['real']);
+      assert.deepEqual(requests, [source.url]);
+    }
+    for (const bad of [`<!DOCTYPE html><html>${rss}</html>`, `<!DOCTYPE rss [${rss}`,
+      `<!DOCTYPE rss><html>${rss}</html>`, `<!DOCTYPE rss SYSTEM "missing>${rss}`]) {
+      globalThis.fetch = async () => new Response(bad);
+      // eslint-disable-next-line no-await-in-loop
+      await assert.rejects(pollFeed(source), /not an RSS/);
+    }
+  });
+
   it('dispatches RSS and Atom separately from Statuspage, keeping HTTP validators', async () => {
     const source = { kind: 'rss', url: 'https://status.example/history.atom', etag: 'v1' };
     globalThis.fetch = async (url, init) => {
