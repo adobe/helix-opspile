@@ -58,7 +58,7 @@ export function memoryTools(ctx) {
     })],
     tools: [defineTool({
       name: 'query_memory',
-      description: `Run one SQL query (ClickHouse) of your team's agents' memory: every step they took, in the tables entries and spans (see "memory" in your instructions). Read-only, at most ${MAX_QUERY_ROWS} rows; in a customer's channel, that customer's threads only.`,
+      description: `Run one SQL query (ClickHouse) of your team's agents' memory: every step they took, in the tables entries and spans (see "memory" in your instructions). Read-only, at most ${MAX_QUERY_ROWS} rows and ${MAX_QUERY_BYTES / 1024} KB (what is too long for you comes cut at a row, saying so; a codemode script gets all of it); in a customer's channel, that customer's threads only.`,
       parameters: Type.Object({
         sql: Type.String({ minLength: 1, maxLength: MAX_SQL, description: 'One SELECT, e.g. SELECT at, thread, substring(text, 1, 300) FROM entries WHERE kind = \'pi.user\' AND hasToken(lower(text), \'purge\') ORDER BY at DESC LIMIT 20' }),
       }),
@@ -95,8 +95,11 @@ export function memoryTools(ctx) {
           bytes: res.text.length,
           ...(res.truncated ? { truncated: true } : {}),
         }));
+        // Cut at its last whole row; for the model, below pi's bound too (src/agent/fit.js).
+        const rows = res.ok && res.truncated
+          ? res.text.slice(0, res.text.lastIndexOf('\n') + 1) || res.text : res.text;
         const text = res.ok && res.truncated
-          ? `${res.text}\n[… cut at ${MAX_QUERY_BYTES / 1024} KB: select fewer columns or rows]` : res.text;
+          ? `${rows}${rows.endsWith('\n') ? '' : '\n'}[… cut at ${MAX_QUERY_BYTES / 1024} KB: select fewer columns or rows]` : res.text;
         return { output: [{ type: 'text', text: text || '(no rows)' }], isError: !res.ok };
       },
     })],

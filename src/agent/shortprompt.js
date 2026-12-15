@@ -14,6 +14,7 @@ import {
   defineExtension, defineTool, wrapSection, wrapTool,
 } from '@earendil-works/pi-durable';
 import { Type } from 'typebox';
+import { fitTools } from './fit.js';
 import { CONTACTS, LAYOUT } from './okf.js';
 
 /*
@@ -414,7 +415,7 @@ export function shortPromptExtension({ short = false } = {}) {
   })));
   return defineExtension({
     name: 'opspile-short-prompt',
-    tools: [guideTool()],
+    tools: fitTools([guideTool()]),
     wraps: [...sections, ...tools],
   });
 }
