@@ -1390,6 +1390,11 @@ const TOOL_CONFIRM = {
     on: (where) => `Agents of ${where} have a bash shell with a working directory of their own per thread, and curl, which reaches the internet without a filter.`,
     off: (where) => `Agents of ${where} lose their shell. The files they made stay in their threads.`,
   },
+  local_browser: {
+    on: (where) => `Agents in ${where} can request a session when Computer is on with the Browser + SLICC CLI image.`
+      + ' This does not grant access. The person connecting approves the sites, permissions and duration in their terminal.',
+    off: (where) => `Agents in ${where} stop asking to use a staff member’s browser.`,
+  },
   org_threads: {
     on: (where) => `Agents of ${where} can list and read the other channels of their thread's customer, on every platform, never another customer's, and what they read can reach their drafts, notes, the customer's knowledge base and their posts.`,
     off: (where) => `Agents of ${where} stop reading the customer's other channels at once. What they read before stays in their transcripts.`,
@@ -1413,6 +1418,11 @@ const TOOL_CONFIRM = {
   label: {
     on: (where) => `Agents of ${where} can correct the kind, urgency and next actor of their threads.`,
     off: (where) => `Agents of ${where} stop labeling threads. Labels they set stay.`,
+  },
+  hunches: {
+    on: (where) => `Agents in ${where} can read their threads’ hunches and check alerts and status feeds for their team and customer.`
+      + ' From a hub thread they can send findings to agents in related threads.',
+    off: (where) => `Agents in ${where} stop checking hunches and signals and sending findings to related threads.`,
   },
 };
 
@@ -1439,8 +1449,8 @@ function bindTools() {
       const t = find(el.dataset.tteam);
       const on = !(t.team && t.team.enabled);
       const yes = await ask(
-        on ? `Turn on ${t.title} for ${b.name}?` : `Turn off ${t.title} for ${b.name}?`,
-        `${TOOL_CONFIRM[t.tool][on ? 'on' : 'off'](`every channel of ${b.name}`)} Channels switched on their own keep their switch.`,
+        `Turn ${on ? 'on' : 'off'} “${t.title}” for ${b.name}?`,
+        `${TOOL_CONFIRM[t.tool][on ? 'on' : 'off'](`every channel of ${b.name}`)} Channels with their own setting keep it.`,
         on ? 'Turn on' : 'Turn off',
       );
       if (!yes) return;
@@ -1458,7 +1468,8 @@ function bindTools() {
       const t = find(el.dataset.tch);
       const c = state.channels.find((x) => x.channelId === el.dataset.channel);
       const enabled = el.value === '' ? null : el.value === 'on';
-      if (enabled && !(await ask(`Turn on ${t.title} in ${channelName(c)}?`, TOOL_CONFIRM[t.tool].on(channelName(c)), 'Turn on'))) {
+      const where = channelName(c);
+      if (enabled && !(await ask(`Turn on “${t.title}” in ${where}?`, TOOL_CONFIRM[t.tool].on(where), 'Turn on'))) {
         el.value = switchValue(t.channels[c.channelId]);
         return;
       }
@@ -1473,7 +1484,10 @@ function bindTools() {
       else delete t.channels[c.channelId];
       counted();
       refreshBases();
-      channelSwitched(el, t.channels, { kind: 'ok', text: enabled === null ? `${t.title} in ${channelName(c)} uses the team default.` : `${t.title} is ${enabled ? 'on' : 'off'} in ${channelName(c)}.` });
+      channelSwitched(el, t.channels, {
+        kind: 'ok',
+        text: enabled === null ? `${t.title} in ${where} uses the team default.` : `${t.title} is ${enabled ? 'on' : 'off'} in ${where}.`,
+      });
     };
   }
 }

@@ -248,6 +248,10 @@ const NAMELESS = [
 /** The `partner_domains` table: mail domain -> partner name. */
 const PARTNERS = new Map([['agency.example', 'Agency Co']]);
 
+// Computers already on in Tools and MCP servers. As --manager, switch native browser
+// requests on for Edge ops or just one of its channels. No real browser is connected.
+export const TEAM_IMAGES = { platform: 'data', edge: 'slicc' };
+
 const TEAMS = [
   { slug: 'platform', name: 'Platform ops', members: [1, 2, 3, 4] },
   { slug: 'edge', name: 'Edge ops', members: [1, 3] },
