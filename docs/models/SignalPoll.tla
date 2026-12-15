@@ -28,9 +28,10 @@
    lapses only once its run is dead (Timing).
 
    Left out: what an item says (an update of a ref writes it again, which is the same set), the
-   prune (items older than KEEP_DAYS; messages here are all recent), and a message whose time is
-   older than the cursor when it arrives (a backfill), which the cursor passes: a limit of
-   reading by time that the docs name.
+   prune (items older than KEEP_DAYS; messages here are all recent), where a channel with no
+   cursor starts (a week before the poll's `now`, which every message here is after), and a
+   message whose time is older than the cursor when it arrives (a backfill), which the cursor
+   passes: a limit of reading by time that the docs name.
 
    Promises:
      NoSkip           every message the cursor has passed is an item.
@@ -38,8 +39,8 @@
 
    Code (compared with this model; `npm run models -- --stamp SignalPoll` after comparing):
      src/signals.js leaseSource 8ea3ebaa
-     src/signals.js pollChannel 0f01e3c5
-     src/signals.js pollSource 625d22ff
+     src/signals.js pollChannel 41f7c1e2
+     src/signals.js pollSource 0c767c89
      src/signals.js pollSignals e4cccee9
 *)
 EXTENDS Naturals
