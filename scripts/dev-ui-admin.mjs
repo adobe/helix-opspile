@@ -37,7 +37,9 @@ import { seedVendorProfile } from './dev-ui-vendor.mjs';
 import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
-import { FOLLOW_COUNTS, PREVIEW_MODEL, QUESTIONS } from './dev-ui-fixtures.mjs';
+import {
+  FOLLOW_COUNTS, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
+} from './dev-ui-fixtures.mjs';
 import { sweepFollowCounts } from '../src/followcounts.js';
 
 /**
@@ -1648,6 +1650,8 @@ export function createAdmin(store, {
     // which runs extraction scripts (src/extract.js) in this process, with network access: the
     // preview's scripts are your own.
     SLACK_BOT_TOKEN: 'xoxb-made-up-preview-token',
+    // Native sessions are simulated by /__dev/terminal, never a live lease.
+    LEASE_LIMIT: { limit: async () => ({ success: false }) },
     // The images of the computers on the SLICC kernel, as the bucket lists them
     // (scripts/computer-images.mjs): the real ones' names and layers, with made-up sizes, and
     // not the renderer Worker's, which the index leaves out.
@@ -1707,12 +1711,17 @@ export function createAdmin(store, {
     DB.sqlite.exec(`INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('fluffyjaws', 'channel', 'C0INITECH1', 1, 'Dana', '2026-10-26T09:05:00Z')`);
   });
-  // The computer is on for the platform team already, and posting in one of its channels: the
-  // per-channel lists put the channels switched on their own first. Web search is on for the
+  for (const [team, image] of Object.entries(TEAM_IMAGES)) {
+    DB.sqlite.prepare(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by, changed_at)
+      VALUES ('computer', 'team', ?, 1, 'Dana', '2026-10-24T09:00:00Z')`).run(team);
+    DB.sqlite.prepare(`INSERT INTO agent_tool_options (tool, team, name, value, changed_by, changed_at)
+      VALUES ('computer', ?, 'image', ?, 'Dana', '2026-10-27T09:00:00Z')`).run(team, image);
+  }
+  // Posting is on in one of the platform team's channels: the per-channel lists put the
+  // channels switched on their own first. Web search is on for the
   // team as migration 0077 turned it on (without Workers AI here, the page says it cannot run),
   // and reading the customer's channels as migration 0102 did, with one channel opted out.
   DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by, changed_at) VALUES
-    ('computer', 'team', 'platform', 1, 'Dana', '2026-10-24T09:00:00Z'),
     ('post_message', 'channel', 'C0INITECH1', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('any_thread', 'channel', 'C0EDGEQ01', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('web_search', 'team', 'platform', 1, 'migration 0077', '2026-11-18T00:00:00Z'),
@@ -1720,9 +1729,6 @@ export function createAdmin(store, {
     ('org_threads', 'channel', 'C0INITECH1', 0, 'Dana', '2026-11-25T09:00:00Z');
     INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('github', 'channel', 'C0GLOBEX01', 1, 'Dana', '2026-10-25T09:00:00Z')`);
-  // The admin team gave platform ops' computers the image for working on data.
-  DB.sqlite.exec(`INSERT INTO agent_tool_options (tool, team, name, value, changed_by, changed_at)
-    VALUES ('computer', 'platform', 'image', 'data', 'Dana', '2026-10-27T09:00:00Z')`);
   // Platform ops' own extraction rules, one saved by its agent (without a label: the inbox shows
   // its field as it is), and its own tech stack: one technology of its own, and one of the admin
   // team's turned off for its channels. The admin team's rule for Figma files, added after
