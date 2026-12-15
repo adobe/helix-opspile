@@ -4,13 +4,13 @@
    `reconcileThenSplit` and `runSplit` (the split's own job, src/topicsplit.js `splitStored`);
    src/topicsapi.js `rebuildTopics`; src/topicmap.js `claimReconcile`, `afterBuilt` and
    `sweepTopicMap`; src/crontries.js `claimTry`; src/topicdrafts.js `reconcileMap` (its miss
-   counts, one batch).
+   counts, one batch); src/topicrebuild.js `endStaleRebuilds` (the sweep of turns).
    docs/STATE-MACHINES.md, "Topic rebuild"; docs/models/README.md runs it.
 
    Time is counted in steps (`now`, Tick), Gap of them MIN_RECONCILE_GAP, Stale of them
-   STALE_DAYS and Backoff CRON_RETRY_MS. Each map is a row of topic_maps: built (`built`, at
-   `bat`), its turn taken at `rat` (`reconciled_at`, None for none), its reconcile's batch landed
-   `recs` times.
+   STALE_DAYS, Backoff CRON_RETRY_MS and Grace TURN_GRACE_MS. Each map is a row of topic_maps:
+   built (`built`, at `bat`), its turn taken at `rat` (`reconciled_at`, None for none), its
+   reconcile's batch landed `recs` times.
      Rebuild   two people (or one in two tabs), once each. Ask: the INSERT of topic_rebuilds,
                only while no other is open and no map took its turn in the last Gap, and the
                queue job sent; else a map only, built in the request, which takes no turn.
@@ -36,9 +36,14 @@
                without FixAttempt, as before it, the cron's own last map Backoff old. Then the
                build, of the clock the try was taken at (buildTopicMap's `now`): a map, or a build
                that fails or throws (D1 overloaded), MaxBuildFail in all, which writes nothing;
-               then CClaim and CReconcile as the job's, which queues the split's job; two
-               reconciles may fail (MaxFail). A job's
-               build may fail too, and ends its Rebuild; a Rebuild reads and takes no try.
+               then CClaim (as of the run's clock, the build's: afterBuilt's `now`) and
+               CReconcile as the job's, which queues the split's job; two reconciles may fail
+               (MaxFail). A job's build may fail too, and ends its Rebuild; a Rebuild reads and
+               takes no try. A run dies between its turn and its batch (CDie), MaxCronDie in all:
+               no queue delivers a cron run again, and its map keeps the turn.
+     Sweep     the cron's light job, at any time: with FixSweep, every turn Grace old whose
+               reconcile never landed given back in one statement (`WHERE NOT EXISTS` its
+               `topic_reconciles` row), the Rebuilds' as the cron's.
      Claim     with FixClaim, one statement: the map takes its turn only while it has none and no
                map took one in the last Gap; else (the guard read, then written: Broken) CRead
                decides from what it read and CWrite writes the turn whatever happened between.
@@ -49,17 +54,23 @@
    no reconcile, so nothing the promises speak of. A delivery again comes once the invocation that
    took the turn is over (the queue retries a job after its invocation ended), so its give-back
    lands no turn under a batch still to come; a duplicate delivery at once would, and is left out
-   as above. A Rebuild let go after ASK_MS gives its map's turn back too (endStaleRebuilds), the
-   same way, its invocation surely over by then.
+   as above. A Rebuild let go after ASK_MS gives its map's turn back too (endStaleRebuilds, by its
+   Rebuild's row), the same way, its invocation surely over by then: the Sweep, later, stands for
+   it here. A cron run that dies between its reconcile and the split's queue leaves the map
+   unsplit, which the page says: it keeps its turn, its reconcile landed.
 
-   Timing: none assumed: a step of the clock may come between any two statements, so a map
-   built long ago may take its turn now. A Rebuild whose jobs all died stays open here; the code
-   lets it go after ASK_MS (twenty minutes, longer than a queue job lives). The bounds are split
-   to check in a few seconds each, at once: TopicRebuild.cfg a consumer dying and its job
-   delivered again (three maps, no build or reconcile fails: 142 k states), TopicRebuildFails.cfg
-   two builds and a reconcile failing (two maps, no consumer dies: 120 k), TopicRebuildCrons.cfg
-   two cron runs at once (two maps, nothing fails: 143 k). By hand, `npx everystate -workers auto`
-   with TopicRebuild.cfg's MaxFail = 1 checks a death and a failed reconcile together (398 k).
+   Timing: a step of the clock may come between any two statements, so a map built long ago may
+   take its turn now, but a run that took its turn lands its batch, fails or dies before the clock
+   is Life past the turn's time (Lives: an invocation lives fifteen minutes at most, the cron's and
+   a queue job's alike, and the cron's turn is of its run's start), which Grace exceeds (thirty
+   minutes; TopicRebuildBrokenGrace.cfg sweeps at Life, under a run still to land its batch). A
+   Rebuild whose jobs all died stays open here; the code lets it go after ASK_MS (twenty minutes,
+   longer than a queue job lives). The bounds are split to check in a few seconds each, at once:
+   TopicRebuild.cfg a consumer dying and its job delivered again, and a cron run dying (three maps,
+   no build or reconcile fails: 133 k states), TopicRebuildFails.cfg two builds and a reconcile
+   failing (two maps, no consumer dies: 99 k), TopicRebuildCrons.cfg two cron runs at once (two
+   maps, nothing fails: 74 k). By hand, `npx everystate -workers auto` with TopicRebuild.cfg's
+   MaxFail = 1 checks the deaths and a failed reconcile together (357 k).
 
    Promises: a map's reconcile lands once at most (OnePerMap); two maps that took their turns
    took them Gap apart or more, so a draft's misses (STALE_MAPS) and the candidates' "again" are
@@ -70,7 +81,10 @@
    (OneMapPerRebuild: TopicRebuildBrokenResume.cfg builds again on the delivery after a death, as
    the first production Rebuild did); only a reconciled map is split (SplitReconciled); and once
    all is quiet no turn is held without its reconcile (NoStuckTurn: TopicRebuildBrokenGiveBack.cfg
-   keeps the turn of a job that died between its turn and its batch).
+   keeps the turn of a job that died between its turn and its batch, TopicRebuildBrokenSweep.cfg
+   that of a cron run, which the cron's next runs count as the week's reconcile); and a turn whose
+   reconcile landed is kept, no give-back taking it and no batch landing after one
+   (LandedKeepsTurn).
 
    Code (compared with this model; `npm run models -- --stamp TopicRebuild` after comparing again):
      src/topicrebuild.js askRebuild c4584edd
@@ -83,6 +97,7 @@
      src/topicrebuild.js reconcileThenSplit 96c46963
      src/topicrebuild.js runSplit 16788ce0
      src/topicdrafts.js reconcileMap 378cb4c4
+     src/topicrebuild.js endStaleRebuilds ced8dda6
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -102,7 +117,11 @@ CONSTANTS Gap,        \* steps of the clock: MIN_RECONCILE_GAP
           MaxBuildFail, \* builds that fail, in all
           FixAttempt,  \* the back-off counts from the cron's try, not from the maps it built
           FixTryClaim, \* the try taken in one conditional statement
-          Crons        \* cron runs that may be at once
+          Crons,       \* cron runs that may be at once
+          MaxCronDie,  \* cron runs that die between their turn and their batch, in all
+          Life,        \* steps of the clock a run lives past its turn's time at most
+          Grace,       \* steps of the clock: TURN_GRACE_MS
+          FixSweep     \* the cron gives back a turn Grace old whose reconcile never landed
 
 None == 99
 Maps == 1..MaxMaps
@@ -111,10 +130,10 @@ Consumers == {"w1", "w2"}
 
 VARIABLES now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap, wok,
           cpc, cmap, cok, dies, fails, lost, cbuilt, storm, tried, ctry, decided, bfails,
-          amap, astart, abuilt, split, squeue, wjob
+          amap, astart, abuilt, split, squeue, wjob, cdies, cdied
 vars == <<now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap, wok,
           cpc, cmap, cok, dies, fails, lost, cbuilt, storm, tried, ctry, decided, bfails,
-          amap, astart, abuilt, split, squeue, wjob>>
+          amap, astart, abuilt, split, squeue, wjob, cdies, cdied>>
 \* Each Rebuild's row: its map (`topic_rebuilds.map`, 0 none) and its build taken
 \* (`started_at`), and the maps it built (of the model only); each map's split landed
 \* (`topic_reconciles.report.split`) and its split jobs queued (`{ topicsplit }`); which job a
@@ -124,6 +143,9 @@ rb == <<amap, astart, abuilt, split, squeue, wjob>>
 \* what each run's read of it saw (Broken); when a run last set out to build (`decided`, of
 \* the model only), and whether one set out again sooner than Backoff after that.
 cronv == <<cbuilt, storm, tried, ctry, decided>>
+\* Cron runs that died holding a turn, and of each map whether one held its turn when it died
+\* ("dead"), and the sweep of turns ran since that turn was Grace old ("swept"): of the model only.
+sweepv == <<cdies, cdied>>
 
 Init == /\ now = 0 /\ nmaps = 0
         /\ built = [m \in Maps |-> FALSE] /\ bat = [m \in Maps |-> 0]
@@ -139,17 +161,26 @@ Init == /\ now = 0 /\ nmaps = 0
         /\ amap = [a \in Asks |-> 0] /\ astart = [a \in Asks |-> FALSE]
         /\ abuilt = [a \in Asks |-> 0] /\ split = [m \in Maps |-> FALSE]
         /\ squeue = [m \in Maps |-> 0] /\ wjob = [w \in Consumers |-> "map"]
+        /\ cdies = 0 /\ cdied = [m \in Maps |-> "no"]
 
 Turned == {m \in Maps : rat[m] # None}
-\* No map took its turn in the last Gap (the claim's and the ask's NOT EXISTS).
-GapHolds == \A m \in Turned : now >= rat[m] + Gap
+\* No map took its turn in the last Gap before `t` (the claim's and the ask's NOT EXISTS: a turn
+\* of a later time than `t` is one too).
+GapAt(t) == \A m \in Turned : t >= rat[m] + Gap
+GapHolds == GapAt(now)
 LastTurn == IF Turned = {} THEN None ELSE CHOOSE t \in {rat[m] : m \in Turned} :
               \A m \in Turned : rat[m] <= t
 Newest == IF nmaps = 0 THEN None ELSE bat[nmaps]
+\* Timing: a run lands its batch, fails or dies before the clock is Life past its turn's time
+\* (the cron's: of its build, which it claims as of), the clock waiting for it: an invocation lives
+\* fifteen minutes at most, the cron's or a queue job's.
+Lives == /\ \A c \in Crons : cpc[c] \in {"claim", "write", "reconcile"} =>
+                               now + 1 <= bat[cmap[c]] + Life
+         /\ \A w \in Consumers : wpc[w] = "reconcile" => now + 1 <= rat[wmap[w]] + Life
 
-Tick == /\ now < MaxTime /\ now' = now + 1
+Tick == /\ now < MaxTime /\ now' = now + 1 /\ Lives
         /\ UNCHANGED <<nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-                       cpc, cmap, cok, dies, fails, lost, cronv, bfails, rb>>
+                       cpc, cmap, cok, dies, fails, lost, cronv, bfails, rb, sweepv>>
 
 \* A new map, of the clock now (buildTopicMap's INSERT).
 Build(m) == /\ built' = [built EXCEPT ![m] = TRUE] /\ bat' = [bat EXCEPT ![m] = now]
@@ -165,12 +196,16 @@ Ask(a) == /\ ask[a] = "none"
                     /\ IF (\A b \in Asks : ask[b] # "open") /\ nmaps < MaxMaps
                          THEN Build(nmaps + 1) ELSE UNCHANGED <<nmaps, built, bat>>
           /\ UNCHANGED <<now, rat, recs, failed, wpc, wask, wmap, wok, cpc, cmap, cok, dies, fails,
-                         lost, cronv, bfails, rb>>
+                         lost, cronv, bfails, rb, sweepv>>
 
 \* The claim, of map m by a process whose pc and flag are updated by the caller: with FixClaim
-\* the conditional UPDATE; else the read (`ok` what it saw) and later the unconditional write.
-ClaimNow(m) == rat[m] = None /\ GapHolds
-TakeTurn(m) == rat' = [rat EXCEPT ![m] = now]
+\* the conditional UPDATE; else the read (`ok` what it saw) and later the unconditional write. A
+\* Rebuild's job claims as of the clock after its build; the cron as of its run's (`now`, the
+\* clock of its try and its build: `bat`).
+ClaimAt(m, t) == rat[m] = None /\ GapAt(t)
+ClaimNow(m) == ClaimAt(m, now)
+TakeTurnAt(m, t) == rat' = [rat EXCEPT ![m] = t]
+TakeTurn(m) == TakeTurnAt(m, now)
 
 \* reconcileMap's batch (recs), or a failure (reconcileAfter's catch): the turn given back.
 Land(m) == recs' = [recs EXCEPT ![m] = @ + 1] /\ UNCHANGED <<rat, failed, fails>>
@@ -193,7 +228,7 @@ WTake(w) == /\ wpc[w] = "idle"
             /\ wpc' = [wpc EXCEPT ![w] = "start"]
             /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, wmap, wok, cpc, cmap,
                            cok, dies, fails, lost, cronv, bfails, amap, astart, abuilt, split,
-                           squeue, wjob>>
+                           squeue, wjob, sweepv>>
 \* runRebuild: an ended Rebuild builds nothing. With FixResume, one whose row has a map goes on
 \* from it (reconciled and not split: the split, in this invocation; else the end, with what
 \* stopped it), and one whose build was taken and has no map ends ("stopped while it built");
@@ -231,7 +266,7 @@ WStart(w) == /\ wpc[w] = "start"
                        /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
                        /\ UNCHANGED <<nmaps, built, bat, bfails, amap, astart, abuilt, rat>>
              /\ UNCHANGED <<now, recs, failed, ask, queue, cpc, cmap, cok, dies, fails,
-                            lost, cronv, split, squeue>>
+                            lost, cronv, split, squeue, sweepv>>
 WClaim(w) == /\ wpc[w] = "claim"
              /\ LET m == wmap[w] IN
                   IF FixClaim
@@ -242,24 +277,24 @@ WClaim(w) == /\ wpc[w] = "claim"
                          /\ wpc' = [wpc EXCEPT ![w] = "write"]
              /\ IF FixClaim THEN UNCHANGED wok ELSE TRUE
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wask, wmap, cpc, cmap,
-                            cok, dies, fails, lost, cronv, bfails, rb>>
+                            cok, dies, fails, lost, cronv, bfails, rb, sweepv>>
 WWrite(w) == /\ wpc[w] = "write"
              /\ IF wok[w] THEN TakeTurn(wmap[w]) ELSE UNCHANGED rat
              /\ wpc' = [wpc EXCEPT ![w] = IF wok[w] THEN "reconcile" ELSE "end"]
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wask, wmap, wok, cpc,
-                            cmap, cok, dies, fails, lost, cronv, bfails, rb>>
+                            cmap, cok, dies, fails, lost, cronv, bfails, rb, sweepv>>
 \* The reconcile's batch, or a failure, which ends the Rebuild; landed, its split queued next.
 WReconcile(w) == /\ wpc[w] = "reconcile"
                  /\ \/ Land(wmap[w]) /\ wpc' = [wpc EXCEPT ![w] = "send"]
                     \/ Fail(wmap[w]) /\ wpc' = [wpc EXCEPT ![w] = "end"]
                  /\ UNCHANGED <<now, nmaps, built, bat, ask, queue, wask, wmap, wok, cpc, cmap,
-                                cok, dies, lost, cronv, bfails, rb>>
+                                cok, dies, lost, cronv, bfails, rb, sweepv>>
 \* reconcileThenSplit's send of `{ topicsplit, rebuild }`; the job acked, its Rebuild open.
 WSend(w) == /\ wpc[w] = "send"
             /\ squeue' = [squeue EXCEPT ![wmap[w]] = @ + 1]
             /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
             /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, queue, cpc, cmap, cok,
-                           dies, fails, lost, cronv, bfails, amap, astart, abuilt, split>>
+                           dies, fails, lost, cronv, bfails, amap, astart, abuilt, split, sweepv>>
 \* A delivery of a split's job (`{ topicsplit }`), the cron's or a Rebuild's.
 WTakeSplit(w) == /\ wpc[w] = "idle"
                  /\ \E m \in Maps : /\ squeue[m] > 0
@@ -269,7 +304,7 @@ WTakeSplit(w) == /\ wpc[w] = "idle"
                  /\ wpc' = [wpc EXCEPT ![w] = "split"]
                  /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, queue, wask, wok,
                                 cpc, cmap, cok, dies, fails, lost, cronv, bfails, amap, astart,
-                                abuilt, split>>
+                                abuilt, split, sweepv>>
 \* runSplit / splitStored: the map read back and split (run again, it changes nothing), and its
 \* Rebuild ended.
 WSplit(w) == /\ wpc[w] = "split"
@@ -277,13 +312,13 @@ WSplit(w) == /\ wpc[w] = "split"
              /\ EndOf(wmap[w])
              /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
              /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, queue, cpc, cmap, cok, dies,
-                            fails, lost, cronv, bfails, amap, astart, abuilt, squeue>>
+                            fails, lost, cronv, bfails, amap, astart, abuilt, squeue, sweepv>>
 \* The Rebuild ended, with what stopped it.
 WEnd(w) == /\ wpc[w] = "end"
            /\ ask' = [ask EXCEPT ![wask[w]] = "done"]
            /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
            /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, queue, cpc, cmap, cok, dies,
-                          fails, lost, cronv, bfails, amap, astart, abuilt, split, squeue>>
+                          fails, lost, cronv, bfails, amap, astart, abuilt, split, squeue, sweepv>>
 \* The consumer dies (CPU, the isolate): the queue delivers its job again.
 WDie(w) == /\ wpc[w] \in {"start", "claim", "write", "reconcile", "send", "split", "end"}
            /\ dies < MaxDie
@@ -293,7 +328,7 @@ WDie(w) == /\ wpc[w] \in {"start", "claim", "write", "reconcile", "send", "split
                 ELSE queue' = [queue EXCEPT ![wask[w]] = @ + 1] /\ UNCHANGED squeue
            /\ wpc' = [wpc EXCEPT ![w] = "idle"] /\ Forget(w)
            /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, cpc, cmap, cok, fails,
-                          lost, cronv, bfails, amap, astart, abuilt, split>>
+                          lost, cronv, bfails, amap, astart, abuilt, split, sweepv>>
 
 \* ---- the cron ---------------------------------------------------------------------------------
 Stale_ == IF FixStale THEN LastTurn = None \/ now >= LastTurn + Stale
@@ -314,7 +349,7 @@ CCheck(c) == /\ cpc[c] = "idle"
              /\ cpc' = [cpc EXCEPT ![c] = IF Stale_ /\ Rested /\ nmaps < MaxMaps THEN "try"
                                           ELSE "idle"]
              /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap,
-                            wok, cmap, cok, dies, fails, cronv, bfails, rb>>
+                            wok, cmap, cok, dies, fails, cronv, bfails, rb, sweepv>>
 \* buildTopicMap, of the clock the try was taken at (its `now`): a map (the cron's: `cbuilt`, read
 \* only without FixAttempt), or a build that fails or throws, which writes nothing; the try
 \* stays taken. MaxMaps reached (a bound of the model only): nothing.
@@ -344,32 +379,33 @@ CTry(c) == /\ cpc[c] = "try"
                    /\ UNCHANGED <<tried, storm, decided, nmaps, built, bat, cmap, cbuilt, bfails,
                                   rb>>
            /\ UNCHANGED <<now, rat, recs, failed, ask, queue, wpc, wask, wmap, wok, cok, dies,
-                          fails, lost, rb>>
+                          fails, lost, rb, sweepv>>
 CTryWrite(c) == /\ cpc[c] = "trywrite"
                 /\ IF ctry[c] THEN tried' = now /\ SetOut /\ CronBuild(c)
                    ELSE UNCHANGED <<tried, storm, decided>> /\ CronIdle(c)
                 /\ ctry' = [ctry EXCEPT ![c] = FALSE]
                 /\ UNCHANGED <<now, rat, recs, failed, ask, queue, wpc, wask, wmap, wok, cok, dies,
-                               fails, lost, rb>>
+                               fails, lost, rb, sweepv>>
 CClaim(c) == /\ cpc[c] = "claim"
              /\ LET m == cmap[c] IN
                   IF FixClaim
-                    THEN IF ClaimNow(m)
-                           THEN TakeTurn(m) /\ cpc' = [cpc EXCEPT ![c] = "reconcile"]
+                    THEN IF ClaimAt(m, bat[m])
+                           THEN TakeTurnAt(m, bat[m]) /\ cpc' = [cpc EXCEPT ![c] = "reconcile"]
                            ELSE UNCHANGED rat /\ cpc' = [cpc EXCEPT ![c] = "idle"]
-                    ELSE /\ cok' = [cok EXCEPT ![c] = ClaimNow(m)] /\ UNCHANGED rat
+                    ELSE /\ cok' = [cok EXCEPT ![c] = ClaimAt(m, bat[m])] /\ UNCHANGED rat
                          /\ cpc' = [cpc EXCEPT ![c] = "write"]
              /\ IF FixClaim THEN UNCHANGED cok ELSE TRUE
-             /\ cmap' = [cmap EXCEPT ![c] = IF FixClaim /\ ~ClaimNow(cmap[c]) THEN 1 ELSE @]
+             /\ cmap' = [cmap EXCEPT ![c] = IF FixClaim /\ ~ClaimAt(cmap[c], bat[cmap[c]])
+                                                 THEN 1 ELSE @]
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-                            dies, fails, lost, cronv, bfails, rb>>
+                            dies, fails, lost, cronv, bfails, rb, sweepv>>
 CWrite(c) == /\ cpc[c] = "write"
-             /\ IF cok[c] THEN TakeTurn(cmap[c]) ELSE UNCHANGED rat
+             /\ IF cok[c] THEN TakeTurnAt(cmap[c], bat[cmap[c]]) ELSE UNCHANGED rat
              /\ cpc' = [cpc EXCEPT ![c] = IF cok[c] THEN "reconcile" ELSE "idle"]
              /\ cok' = [cok EXCEPT ![c] = FALSE]
              /\ cmap' = [cmap EXCEPT ![c] = IF cok[c] THEN @ ELSE 1]
              /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wpc, wask, wmap, wok,
-                            dies, fails, lost, cronv, bfails, rb>>
+                            dies, fails, lost, cronv, bfails, rb, sweepv>>
 \* The cron's reconcile, its split queued in the same step (reconcileThenSplit; a run that dies
 \* between them is not modelled: its map is unsplit, and the page says so).
 CReconcile(c) == /\ cpc[c] = "reconcile"
@@ -377,20 +413,43 @@ CReconcile(c) == /\ cpc[c] = "reconcile"
                     \/ Fail(cmap[c]) /\ UNCHANGED squeue
                  /\ cpc' = [cpc EXCEPT ![c] = "idle"] /\ cmap' = [cmap EXCEPT ![c] = 1]
                  /\ UNCHANGED <<now, nmaps, built, bat, ask, queue, wpc, wask, wmap, wok, cok,
-                                dies, lost, cronv, bfails, amap, astart, abuilt, split, wjob>>
+                                dies, lost, cronv, bfails, amap, astart, abuilt, split, wjob,
+                                sweepv>>
+\* The cron's run dies between its turn and its batch (CPU, memory, D1, a deploy), MaxCronDie in
+\* all: no queue delivers it again, and its map keeps the turn.
+CDie(c) == /\ cpc[c] = "reconcile" /\ cdies < MaxCronDie
+           /\ cdies' = cdies + 1 /\ cdied' = [cdied EXCEPT ![cmap[c]] = "dead"]
+           /\ cpc' = [cpc EXCEPT ![c] = "idle"] /\ cmap' = [cmap EXCEPT ![c] = 1]
+           /\ UNCHANGED <<now, nmaps, built, bat, rat, recs, failed, ask, queue, wpc, wask, wmap,
+                          wok, cok, dies, fails, lost, cronv, bfails, rb>>
+
+\* ---- the sweep of turns ------------------------------------------------------------------------
+\* endStaleRebuilds, a light job of the cron's tick, at any time: with FixSweep, in one statement,
+\* every turn Grace old whose reconcile never landed (`WHERE NOT EXISTS` its `topic_reconciles`
+\* row) given back. Only a run that changes something is a step (one that changes nothing is a
+\* stutter): a turn given back, or a dead run's turn found Grace old, which without FixSweep
+\* it keeps.
+Unlanded(m) == rat[m] # None /\ recs[m] = 0 /\ now >= rat[m] + Grace
+Sweep == /\ \E m \in Maps : Unlanded(m) /\ (FixSweep \/ cdied[m] = "dead")
+         /\ rat' = [m \in Maps |-> IF FixSweep /\ Unlanded(m) THEN None ELSE rat[m]]
+         /\ cdied' = [m \in Maps |-> IF cdied[m] = "dead" /\ Unlanded(m) THEN "swept" ELSE cdied[m]]
+         /\ UNCHANGED <<now, nmaps, built, bat, recs, failed, ask, queue, wpc, wask, wmap, wok,
+                        cpc, cmap, cok, dies, fails, lost, cronv, bfails, rb, cdies>>
 
 Next == \/ Tick
         \/ \E a \in Asks : Ask(a)
         \/ \E w \in Consumers : WTake(w) \/ WStart(w) \/ WClaim(w) \/ WWrite(w) \/ WReconcile(w)
                                 \/ WSend(w) \/ WTakeSplit(w) \/ WSplit(w) \/ WEnd(w) \/ WDie(w)
         \/ \E c \in Crons : CCheck(c) \/ CTry(c) \/ CTryWrite(c) \/ CClaim(c) \/ CWrite(c)
-                            \/ CReconcile(c)
+                            \/ CReconcile(c) \/ CDie(c)
+        \/ Sweep
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ now \in 0..MaxTime /\ nmaps \in 0..MaxMaps
           /\ rat \in [Maps -> (0..MaxTime) \cup {None}] /\ recs \in [Maps -> 0..3]
           /\ ask \in [Asks -> {"none", "open", "map", "done"}]
+          /\ cdied \in [Maps -> {"no", "dead", "swept"}]
 
 OnePerMap == \A m \in Maps : recs[m] <= 1
 
@@ -409,11 +468,17 @@ OneMapPerRebuild == \A a \in Asks : abuilt[a] <= 1
 \* Only a reconciled map is split.
 SplitReconciled == \A m \in Maps : split[m] => recs[m] > 0
 
-\* Once nothing runs and no job waits, every turn taken is a reconcile that landed: none holds
-\* off the next Rebuild or the cron's week for nothing. (The cron's run is not delivered again
-\* and does not die here: one that dies between its turn and its batch is left out.)
+\* Once nothing runs, no job waits and the cron's sweep ran after the turn of each of its dead runs
+\* was Grace old (no queue delivers a cron run again: the sweep is what comes), every turn taken is
+\* a reconcile that landed: none holds off the next Rebuild or the cron's week for nothing.
 Quiet == /\ \A w \in Consumers : wpc[w] = "idle"
          /\ \A c \in Crons : cpc[c] = "idle"
          /\ \A a \in Asks : queue[a] = 0
+         /\ \A m \in Maps : cdied[m] = "dead" => rat[m] = None \/ recs[m] > 0
 NoStuckTurn == Quiet => \A m \in Maps : rat[m] # None => recs[m] > 0
+
+\* A turn whose reconcile landed is kept: no give-back takes it, and no batch lands after one,
+\* which would leave a reconcile counted without its turn, and another map free to take one
+\* inside the gap.
+LandedKeepsTurn == \A m \in Maps : recs[m] > 0 => rat[m] # None
 ====

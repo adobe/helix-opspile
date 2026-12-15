@@ -37,6 +37,17 @@ import { recordSplit, splitStored } from './topicsplit.js';
  * delivery. One open longer is let go as one whose job died, and another may be asked.
  */
 export const ASK_MS = 20 * 60000;
+
+/**
+ * A turn (`topic_maps.reconciled_at`) this old whose reconcile never landed is given back by the
+ * cron (endStaleRebuilds): the run that took it is over. A run lives fifteen minutes at most, the
+ * cron's and a queue job's alike (the platform's limit), and the cron's turn is of its run's
+ * start; on production (Dec 2026) a cron tick ran under ten minutes, a build some 90 s and its
+ * reconcile 2 s. Twice the limit, and no later for that: the weekly map starts within four
+ * minutes of its tick, so the sweep of the same slot two ticks on (forty minutes) gives it back
+ * as it would at twenty, and the cron builds again only CRON_RETRY_MS after its try anyway.
+ */
+export const TURN_GRACE_MS = 30 * 60000;
 const DAY_MS = 86400000;
 
 const parse = (s) => {
@@ -54,8 +65,8 @@ const parse = (s) => {
  * `asked`: the open one, `{ by, at, map }`; `last`: the newest reconciled map, `{ map, built_at,
  * at, state, report, written, pending }`, `state` reconciling (no report yet) or splitting (a
  * report without its split) while under way, done, unsplit (the split failed or did not run)
- * or unfinished (no report: from before reports, or its job died); `failed`: the newest Rebuild
- * since then that came to nothing.
+ * or unfinished (no report: from before reports, or its run died, until the cron gives its turn
+ * back: endStaleRebuilds); `failed`: the newest Rebuild since then that came to nothing.
  */
 export async function rebuildState(env, now = new Date()) {
   const since = new Date(now.getTime() - ASK_MS).toISOString();
@@ -167,8 +178,9 @@ export async function reconcileThenSplit(env, built, rebuild = null) {
 
 /**
  * Map `map`'s turn given back when no reconcile of it landed (`topic_reconciles`): a turn whose
- * batch never came. Only once the invocation that took it is over (a job delivered again, a
- * Rebuild let go after ASK_MS): one under way may still land it.
+ * batch never came. Only once the invocation that took it is over (a job delivered again; a
+ * Rebuild let go after ASK_MS, or any turn TURN_GRACE_MS old: endStaleRebuilds): one under way may
+ * still land it.
  */
 const giveBack = (env, map) => env.DB.prepare(`UPDATE topic_maps SET reconciled_at = NULL
     WHERE id = ?1 AND reconciled_at IS NOT NULL
@@ -274,21 +286,27 @@ export async function runRebuild(env, id, now = new Date()) {
 
 /**
  * Cron: the Rebuilds open longer than ASK_MS (their job died and was not delivered again, or
- * never ran) ended as such, so that the page says so and another may be asked; a turn their map
- * took whose reconcile never landed given back (giveBack: by then no invocation of it runs), in
- * the same batch, before.
+ * never ran) ended as such, so that the page says so and another may be asked; before, in the
+ * same batch, the turns whose reconcile never landed given back, in one statement that holds only
+ * while there is no `topic_reconciles` row (a batch that landed late keeps its turn): of their
+ * maps, and of every map whose turn is TURN_GRACE_MS old. By then no invocation of it runs (a
+ * cron run that died between its turn and its batch, which no queue delivers again), so none
+ * holds off the next Rebuild a day or the cron's week (docs/models/TopicRebuild.tla `Sweep`).
+ * `{ ended, turns }`: the Rebuilds ended, the turns given back.
  */
 export async function endStaleRebuilds(env, now = new Date()) {
   const before = new Date(now.getTime() - ASK_MS).toISOString();
-  const [, res] = await env.DB.batch([
+  const [turns, res] = await env.DB.batch([
     env.DB.prepare(`UPDATE topic_maps SET reconciled_at = NULL WHERE reconciled_at IS NOT NULL
-      AND id IN (SELECT map FROM topic_rebuilds WHERE done_at IS NULL AND asked_at <= ?1)
-      AND NOT EXISTS (SELECT 1 FROM topic_reconciles r WHERE r.map = topic_maps.id)`).bind(before),
+      AND (reconciled_at <= ?2
+        OR id IN (SELECT map FROM topic_rebuilds WHERE done_at IS NULL AND asked_at <= ?1))
+      AND NOT EXISTS (SELECT 1 FROM topic_reconciles r WHERE r.map = topic_maps.id)`)
+      .bind(before, new Date(now.getTime() - TURN_GRACE_MS).toISOString()),
     env.DB.prepare(`UPDATE topic_rebuilds SET done_at = ?1,
       error = 'the job did not finish' WHERE done_at IS NULL AND asked_at <= ?2`)
       .bind(now.toISOString(), before),
   ]);
-  return { ended: res?.meta?.changes || 0 };
+  return { ended: res?.meta?.changes || 0, turns: turns?.meta?.changes || 0 };
 }
 
 /** A topic map's job, as either queue delivers it: what it came to. */

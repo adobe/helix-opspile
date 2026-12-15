@@ -1706,17 +1706,26 @@ job or a Rebuild inside the gap builds one in a single run, a row when it is don
 five are kept, and the newest reconciled one. A build that fails (too few threads, no index, D1
 overloaded) writes nothing and leaves the last map on the page; two at once both write a row, and
 the newer is shown.
-A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`, of when it is taken)
-is taken in one statement, only while it has none and no map took one in the last
-MIN_RECONCILE_GAP, so of two maps built at once (the cron's and a Rebuild's, two Rebuilds' jobs) one is reconciled; a reconcile that
-fails gives it back (`WHERE NOT EXISTS` its `topic_reconciles` row: a batch that landed keeps it),
-and one whose run died keeps it, which the page shows as unfinished. The cron builds when the newest
-reconciled map is STALE_DAYS old, so a map that only shows holds off no reconcile, and its last try
-is CRON_RETRY_MS (four hours) old: never tried → tried → tried again four hours on (`cron_tries`,
-src/crontries.js `claimTry`), taken before the build in one statement (an upsert `WHERE tried_at
-<=` four hours ago), so two runs at once build once, and a build that fails or throws, writing no
-map, waits as a reconcile that fails does: either is tried six times a day, not every run. The try
-is no outcome: it makes nothing fresh or reconciled, and a Rebuild neither reads nor takes it.
+A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`, of when it is taken; the
+cron's of its run's start) is taken in one statement, only while it has none and no map took one in
+the last MIN_RECONCILE_GAP, so of two maps built at once (the cron's and a Rebuild's, two Rebuilds'
+jobs) one is reconciled; a reconcile that fails gives it back (`WHERE NOT EXISTS` its
+`topic_reconciles` row: a batch that landed keeps it). One whose run died before its batch (CPU,
+memory, D1, a deploy) keeps it, shown as unfinished, until the cron's sweep of turns gives it back,
+the first once it is TURN_GRACE_MS (thirty minutes) old, twice as long as an invocation lives, the
+cron's or a queue job's (src/topicrebuild.js `endStaleRebuilds`, a light job of slot 1, every twenty
+minutes, in one statement `WHERE NOT EXISTS` its `topic_reconciles` row, so a batch that landed late
+keeps its turn; a map whose reconcile landed and whose split did not is no such turn, and says it is
+unsplit). Held, it would refuse every Rebuild's reconcile for a day and have the cron count the week
+from it, no drafts coming for a week; given back, the week counts from the reconcile before, and the
+cron, which took its try with the run that died, builds again once that try is CRON_RETRY_MS old, as
+after any failure: not at once, and not every run. The cron builds when the newest reconciled map is
+STALE_DAYS old, so a map that only shows holds off no reconcile, and its last try is CRON_RETRY_MS
+(four hours) old: never tried → tried → tried again four hours on (`cron_tries`, src/crontries.js
+`claimTry`), taken before the build in one statement (an upsert `WHERE tried_at <=` four hours ago),
+so two runs at once build once, and a build that fails or throws, writing no map, waits as a
+reconcile that fails does: either is tried six times a day, not every run. The try is no outcome: it
+makes nothing fresh or reconciled, and a Rebuild neither reads nor takes it.
 
 **Topic rebuild.** none → asked → started → built → reconciled → split, or ended on the way with
 what stopped it (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked
@@ -1743,25 +1752,29 @@ N was reconciled"), giving back a turn the map took whose batch never landed (`W
 Rebuild nor the cron's week. A delivery again comes after the invocation that took the turn ended,
 so no batch is still to come. A split's job delivered again after it was done splits nothing. The
 cron ends every Rebuild open longer than ASK_MS, longer than a queue job lives ("the job did not
-finish"), giving back its map's turn the same way, in one batch before, so the page shows no Rebuild
-under way for one whose job is gone; a split that did not run (its job not queued, its run dead or
-failed) the page says so. The cron's own map is reconciled in its run and split by the same job (a
-cron run is not delivered again: one that dies between the reconcile and the queue leaves the map
-unsplit, which the page says; one that dies between its turn and its batch, seconds, keeps the turn
-without a reconcile). Model: [TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two
-consumers of their jobs and of the splits' jobs, one dying, after the reconcile too, and its job
-delivered again, the cron, two reconciles failing, the clock between any two statements; `Broken`
-configurations: the turn's guard read before its write (two maps reconciled within the gap:
-`TopicRebuildBroken.cfg`), a failed reconcile keeping its turn (`TopicRebuildBrokenRelease.cfg`),
-the cron's week counted from the newest map, which a map only puts off
-(`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having the cron build a
-map every run (`TopicRebuildBrokenStorm.cfg`), the back-off counted from the maps the cron built
-rather than its tries, a failing build having it build every run (`TopicRebuildBrokenAttempt.cfg`),
-the try read before it is written, two cron runs at once both building
-(`TopicRebuildBrokenTwice.cfg`), a job delivered again that builds again, a second map of one
-Rebuild (`TopicRebuildBrokenResume.cfg`), and one that keeps the turn of a reconcile that never
-landed (`TopicRebuildBrokenGiveBack.cfg`); builds that fail, `TopicRebuildFails.cfg`, and two cron
-runs at once, `TopicRebuildCrons.cfg`, hold).
+finish"), giving back its map's turn the same way, in one batch before (and every turn TURN_GRACE_MS
+old without a reconcile, "Topic map"), so the page shows no Rebuild under way for one whose job is
+gone; a split that did not run (its job not queued, its run dead or failed) the page says so. The
+cron's own map is reconciled in its run and split by the same job (a cron run is not delivered
+again: one that dies between the reconcile and the queue leaves the map unsplit, which the page
+says; one that dies between its turn and its batch has its turn given back by the cron's sweep of
+turns, TURN_GRACE_MS on, "Topic map" above). Model: [TopicRebuild.tla](models/TopicRebuild.tla) (two
+Rebuilds, two consumers of their jobs and of the splits' jobs, one dying, after the reconcile too,
+and its job delivered again, the cron, one of its runs dying between its turn and its batch, the
+sweep of turns, two reconciles failing, the clock between any two statements, a run living less than
+the sweep's grace; `Broken` configurations: the turn's guard read before its write (two maps
+reconciled within the gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
+(`TopicRebuildBrokenRelease.cfg`), the cron's week counted from the newest map, which a map only
+puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having the cron
+build a map every run (`TopicRebuildBrokenStorm.cfg`), the back-off counted from the maps the cron
+built rather than its tries, a failing build having it build every run
+(`TopicRebuildBrokenAttempt.cfg`), the try read before it is written, two cron runs at once both
+building (`TopicRebuildBrokenTwice.cfg`), a job delivered again that builds again, a second map of
+one Rebuild (`TopicRebuildBrokenResume.cfg`), and one that keeps the turn of a reconcile that never
+landed (`TopicRebuildBrokenGiveBack.cfg`), no sweep of turns, a dead cron run's turn held
+(`TopicRebuildBrokenSweep.cfg`), and a sweep whose grace a run may outlive, a turn given back under
+a batch that lands after it (`TopicRebuildBrokenGrace.cfg`); builds that fail,
+`TopicRebuildFails.cfg`, and two cron runs at once, `TopicRebuildCrons.cfg`, hold).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in
@@ -1949,7 +1962,9 @@ counts (`topic_centres`), each draft no cluster matched a miss (`missed`, a map 
 it was a cluster of the map before too (one that is the whole of its area, fewer than CHECK_MIN of
 the area's threads left beside it, is the area's and none); run again, the batch changes nothing.
 A failed reconcile leaves that map unreconciled: no candidate and no miss, and the next map goes
-on. The cron runs work on the newest reconciled map's candidates: a candidate's name and path are
+on; so does a run that died before its batch, once its turn is given back ("Topic map"), and the
+next map is compared with the reconciled one before it. The cron runs work on the newest
+reconciled map's candidates: a candidate's name and path are
 written once (from `new` to `named`), a check is claimed for CLAIM_MS and leaves it `named` when
 Clef failed, keeping its claim's time so that the runs take turns (those never tried first, then
 the oldest attempt), and `no` for the map after CHECK_TRIES failures; a write is claimed only
