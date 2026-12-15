@@ -3058,12 +3058,19 @@ twice its share of all the map's threads). The lift keeps what is
   some five hours for thirty candidates), so a reconcile never lets go of the previous map's
   candidates half done, and it is the backfill's daily cap of their answers. At one a day, a
   draft is removed three days after its cluster went, at the soonest. A reconcile that fails
-  gives the turn back (a failure is no reconcile), and the cron builds no map while its own last
-  one is younger than CRON_RETRY_MS (four hours), so one that fails every time is tried six times
-  a day. The map itself is as it was. A **Rebuild** (src/topicrebuild.js, `POST /api/topics`)
-  proposes topics once the newest reconciled map is a day old: the button says so ("Rebuild and
-  propose topics", else "Rebuild map only", whose title says from when it would and when the
-  cron will). It is asked (`topic_rebuilds`: inserted in one
+  gives the turn back (a failure is no reconcile), and the cron builds no map while its last
+  **try** is younger than CRON_RETRY_MS (four hours): `cron_tries` (migration 0162,
+  src/crontries.js `claimTry`), taken before the build in one statement (an upsert `WHERE
+  tried_at <=` four hours ago), so two runs at once build once, and a build that fails or throws
+  (D1 overloaded in the twenty-minute burst, too few threads) waits as long as one whose reconcile
+  failed: a map that fails every time is tried six times a day, not every run, each try a read of
+  every thread, its labels, facts and posters (some 860,000 rows read and 1.3 s of D1 time for
+  4,500 threads, Dec 2026, the posters' read nearly half of it), CONTENT and the namer. The try
+  is no outcome: it makes no map fresh or reconciled, which only `topic_maps` says, and a Rebuild
+  neither reads nor takes it. The map itself is as it was. A **Rebuild** (src/topicrebuild.js,
+  `POST /api/topics`) proposes topics once the newest reconciled map is a day old: the button
+  says so ("Rebuild and propose topics", else "Rebuild map only", whose title says from when it
+  would and when the cron will). It is asked (`topic_rebuilds`: inserted in one
   statement only while no other is open and the day has passed; 202) and a job of the normalize
   queue (`{ topicmap: id }`) builds the map, reconciles and splits it in one invocation: under
   the queue's limits (fifteen minutes, and CPU of its own, which the request's budget and its

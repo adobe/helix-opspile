@@ -22,6 +22,7 @@ import { sameAccounts, sameLinks } from './accountpairs.js';
 import {
   factOf, factWeights, MIN_WEIGHT, SKIP_FIELDS,
 } from './factweights.js';
+import { claimTry } from './crontries.js';
 import {
   coveredBy, GENERIC, nameKey, productKey, techIndex,
 } from './products.js';
@@ -50,12 +51,12 @@ export {
  * are centred (their mean taken away) before they are clustered: bge's vectors share a large
  * common part, and without it the clusters are fewer big ones and many of one or two threads.
  *
- * A map is built by the cron once the newest reconciled one is STALE_DAYS old, and by the admin
- * team and team managers on the page (src/topicrebuild.js); one row of `topic_maps` each, the
- * newest KEEP kept, and the newest reconciled one too, which the next reconcile compares with. A
- * map is reconciled with the topic files and split (`afterBuilt`) when it takes its turn
- * (`claimReconcile`): at most one map every MIN_RECONCILE_GAP. The expert finder reads the newest
- * (src/topicindex.js).
+ * A map is built by the cron once the newest reconciled one is STALE_DAYS old (and at most once a
+ * CRON_RETRY_MS, whatever came of the try), and by the admin team and team managers on the page
+ * (src/topicrebuild.js); one row of `topic_maps` each, the newest KEEP kept, and the newest
+ * reconciled one too, which the next reconcile compares with. A map is reconciled with the topic
+ * files and split (`afterBuilt`) when it takes its turn (`claimReconcile`): at most one map every
+ * MIN_RECONCILE_GAP. The expert finder reads the newest (src/topicindex.js).
  */
 
 export const MIN_MESSAGES = 3;
@@ -78,11 +79,14 @@ export const KEEP = 5;
  */
 export const MIN_RECONCILE_GAP = 86400000;
 /**
- * The cron builds no map while the last one it built is this young, whatever came of its
- * reconcile: one that fails gives its turn back, and would otherwise have the cron build a map
- * every run (CONTENT's reads, the namer, the maps kept), where now it tries six times a day.
+ * The cron tries no map while its last try is this young, whatever came of it: a build that
+ * failed (D1 overloaded, the namer) or wrote too few threads, or a reconcile that failed and gave
+ * its turn back, would otherwise have it build a map every run (all threads' reads, CONTENT's, the
+ * namer, the maps kept), where now it tries six times a day (`cron_tries`, src/crontries.js).
  */
 export const CRON_RETRY_MS = 4 * 3600000;
+/** The cron's try of the weekly map, in `cron_tries`. */
+export const TRY_JOB = 'topicmap';
 /** Vectors per CONTENT.getByIds call. */
 const GET_BATCH = 20;
 /** Titles the namer reads per topic, the most typical first. */
@@ -1080,9 +1084,12 @@ export async function afterBuilt(env, built, after, now = new Date()) {
 
 /**
  * Cron: builds a topic map when the newest reconciled one is STALE_DAYS old, or there is none, or
- * the newest has no space, and the last map the cron built is CRON_RETRY_MS old. `after`, given,
- * reconciles it (afterBuilt), and what it answers is `topics`. A Rebuild's map that only shows
- * holds nothing off: the week counts from a reconcile.
+ * the newest has no space, and its last try (`cron_tries`, claimTry) is CRON_RETRY_MS old. The
+ * try is taken before the build, in one statement, so a build that fails or throws waits as long
+ * as one whose reconcile failed, and two runs at once build once; it makes nothing fresh nor
+ * reconciled. `after`, given, reconciles the map (afterBuilt), and what it answers is `topics`.
+ * A Rebuild's map that only shows holds nothing off: the week counts from a reconcile; and a
+ * Rebuild neither reads nor takes the cron's try.
  */
 export async function sweepTopicMap(env, now = new Date(), { after = null } = {}) {
   if (!env.CONTENT || !env.AI) {
@@ -1091,14 +1098,18 @@ export async function sweepTopicMap(env, now = new Date(), { after = null } = {}
   const row = await env.DB.prepare(`SELECT (SELECT vectors IS NOT NULL FROM topic_maps
       ORDER BY built_at DESC, id DESC LIMIT 1) AS space,
     (SELECT MAX(reconciled_at) FROM topic_maps) AS at,
-    (SELECT MAX(built_at) FROM topic_maps WHERE built_by = 'cron') AS cron`).first();
+    (SELECT tried_at FROM cron_tries WHERE job = ?) AS tried`).bind(TRY_JOB).first();
   // One from before maps kept their space is built again: the trends need it (src/trends.js).
   if (row && row.at && row.space && now.getTime() - Date.parse(row.at) < STALE_DAYS * 86400000) {
     return { fresh: row.at };
   }
-  // A map of its own whose reconcile failed is tried again a few hours on, not every run.
-  if (row && row.cron && now.getTime() - Date.parse(row.cron) < CRON_RETRY_MS) {
-    return { waiting: row.cron };
+  // A try that failed, or whose reconcile did, is tried again a few hours on, not every run; read
+  // first so that a run that waits writes nothing, then taken: another run may have meanwhile.
+  if (row && row.tried && now.getTime() - Date.parse(row.tried) < CRON_RETRY_MS) {
+    return { waiting: row.tried };
+  }
+  if (!(await claimTry(env, TRY_JOB, now, CRON_RETRY_MS))) {
+    return { waiting: 'another run' };
   }
   const built = await buildTopicMap(env, { now });
   if (built.error) {

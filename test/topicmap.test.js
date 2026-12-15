@@ -17,8 +17,9 @@ import {
   afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, CRON_RETRY_MS, KEEP, kmeans,
   latestTopicMap, MIN_RECONCILE_GAP, MIN_THREADS, NAMER_ALL,
   areaTopics, shares, parseNames, productKey, productsOf, sweepTopicMap, techIndex, topicCount,
-  topicFacts,
+  topicFacts, TRY_JOB,
 } from '../src/topicmap.js';
+import { claimTry } from '../src/crontries.js';
 import { factWeights } from '../src/factweights.js';
 import { threadVectorId } from '../src/vectors.js';
 import { d1 } from './d1.js';
@@ -640,6 +641,54 @@ describe('topic map: building', () => {
     assert.deepEqual(again.topics, { map: again.built });
     const cron = env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM topic_maps WHERE built_by = 'cron'");
     assert.equal(cron.get().n, 2);
+  });
+
+  it('waits CRON_RETRY_MS after a build that failed, and a failed try makes nothing fresh', async () => {
+    const env = await setup();
+    const at = (ms) => new Date(NOW.getTime() + ms);
+    const after = async (e, b) => ({ map: b.id });
+    // D1 overloaded half way through the reads: no map, and the try is taken.
+    const { getByIds } = env.CONTENT;
+    env.CONTENT.getByIds = async () => {
+      throw new Error('D1 DB is overloaded');
+    };
+    await assert.rejects(sweepTopicMap(env, NOW, { after }), /overloaded/);
+    env.CONTENT.getByIds = getByIds;
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n, 0);
+    assert.equal(await latestTopicMap(env), null);
+    const waiting = { waiting: NOW.toISOString() };
+    assert.deepEqual(await sweepTopicMap(env, at(20 * 60000), { after }), waiting);
+    assert.deepEqual(await sweepTopicMap(env, at(CRON_RETRY_MS - 1), { after }), waiting);
+    assert.equal(env.calls.get, 0);
+    // A Rebuild neither waits for the cron's try nor takes it.
+    const rebuild = await buildTopicMap(env, { now: at(60000), by: 'Ada' });
+    assert.ok(rebuild.id);
+    assert.deepEqual(await sweepTopicMap(env, at(CRON_RETRY_MS - 1), { after }), waiting);
+    // A build that answers an error waits as long.
+    const few = { ...env, CONTENT: { getByIds: async () => [] } };
+    assert.match((await sweepTopicMap(few, at(CRON_RETRY_MS), { after })).error, /needs 24/);
+    assert.deepEqual(
+      await sweepTopicMap(env, at(2 * CRON_RETRY_MS - 1), { after }),
+      { waiting: at(CRON_RETRY_MS).toISOString() },
+    );
+    const built = await sweepTopicMap(env, at(2 * CRON_RETRY_MS), { after });
+    assert.deepEqual(built.topics, { map: built.built });
+  });
+
+  it('takes the try in one statement: two runs at once build one map', async () => {
+    const env = await setup();
+    const after = async (e, b) => ({ map: b.id });
+    const [a, b] = await Promise.all([sweepTopicMap(env, NOW, { after }),
+      sweepTopicMap(env, NOW, { after })]);
+    assert.deepEqual([a, b].filter((r) => r.built).length, 1);
+    assert.deepEqual([a, b].find((r) => !r.built), { waiting: 'another run' });
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n, 1);
+    // The claim itself: once a CRON_RETRY_MS, never twice in one.
+    const later = new Date(NOW.getTime() + CRON_RETRY_MS);
+    assert.equal(await claimTry(env, TRY_JOB, new Date(later.getTime() - 1), CRON_RETRY_MS), false);
+    assert.equal(await claimTry(env, TRY_JOB, later, CRON_RETRY_MS), true);
+    assert.equal(await claimTry(env, TRY_JOB, later, CRON_RETRY_MS), false);
+    assert.equal(await claimTry(env, 'other', later, CRON_RETRY_MS), true);
   });
 
   it('reconciles one map a MIN_RECONCILE_GAP, and a failed reconcile gives its turn back', async () => {
