@@ -101,12 +101,19 @@ through the messages the pane actually showed, including bot replies. A live arr
 when the reader is following the conversation or reaches the bottom. An HTTP receipt that fails
 transiently is retried once. [ReadFlush.tla](models/ReadFlush.tla) models it.
 
-**Thread grouping.** undecided → new topic, or folded by burst, reply, Clef, vector or skeleton → (a
-conversation's root folded by Clef that gets a person's reply in its own platform thread, or a burst
-member that somebody else answered in its own, as the root of its group before it) splitting
+**Thread grouping.** undecided → new topic, or folded by burst, reply, incident, monitor, Clef,
+vector or skeleton → (a folded conversation root that gets a person's reply in its own platform
+thread, or a burst member that somebody else answered in its own, as the root of its group
+before it) splitting
 → split (`threads.logical_*` and `split_from`, `src/rethread.js`). `skeleton_hash` is written
-before the work that can fail, and `rethreaded_at` after all of it. So a retry starts from the top, and hash without decision means
-the job died, which `sweepRethreads` picks up. A root skipped on purpose (a system notice) has no
+before the work that can fail, and `rethreaded_at` after all of it. So a retry starts from the top,
+and a hash without a decision means the job died, which `sweepRethreads` picks up. For a keyed
+alert (kind `alert`), the marker is unique to the root; the match uses the indexed message's
+`alert_key`. The decision reads the candidate's group
+in its UPDATE: when a firing's copy joins the original while its recovery joins the copy, either
+the copy's scan takes the recovery with it, or the recovery sees the original. AlertFold.tla
+checks the three indexed roots with retries; AlertFoldBroken.cfg reads the group separately and
+leaves the recovery pointing at the copy, a chain. A root skipped on purpose (a system notice) has no
 hash. One that is skipped after a job died on it (its file is gone, or an edit emptied it) gets
 `rethreaded_at`, since asking again finds the same. Split is final: `logical_via = 'split'`,
 `logical_thread` cleared and `rethreaded_at` moved to the split (for the export sweep), and neither
