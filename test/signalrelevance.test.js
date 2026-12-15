@@ -185,6 +185,43 @@ describe('which visible signals are relevant', () => {
     assert.equal(reads, 1, 'no ranking reads when the entry is hidden');
   });
 
+  it('ranks member-only hunches without reusing the anchor’s evidence or a hidden member', async () => {
+    const e = world();
+    const at = stamp(5);
+    const merged = 'slack:T:C:2';
+    e.DB.sqlite.prepare(`INSERT INTO threads (thread, logical_thread, source, tenant, channel_id,
+      root_id, org, team, kind, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES (?,?,'slack','T','C','2','shop','ops','channel','b',?,?,?,1,?)`)
+      .run(merged, key, at, at, at, at);
+    e.DB.sqlite.prepare('INSERT INTO thread_tech (thread,tech,p) VALUES (?, \'vendor/other\',1)')
+      .run(merged);
+    for (const [id, member] of [['anchor', key], ['first', merged], ['second', merged]]) {
+      e.DB.sqlite.prepare(`INSERT INTO hunches (id,via,status,p,asked_members,central,first_at,last_at,
+        orgs,created_at,updated_at,signals) VALUES (?,'burst','open',1,1,?,?,?,1,?,?,?)`)
+        .run(id, member, at, at, at, at, hunch().signals);
+      e.DB.sqlite.prepare(`INSERT INTO hunch_threads (hunch,entry,org,hub,score,p,asked_at,added_at)
+        VALUES (?,?,'shop',0,1,1,?,?)`).run(id, member, at, at);
+    }
+    let reads = 0;
+    const { prepare } = e.SIGNALS;
+    e.SIGNALS.prepare = (sql) => {
+      reads += 1;
+      return prepare(sql);
+    };
+    const menu = async (canSee) => {
+      const views = await hunchesOf(e, [key, merged], canSee, { internal: true });
+      return Object.fromEntries(views.map((v) => [v.id, v.signals[0].why]));
+    };
+    assert.deepEqual(await menu(() => true), {
+      anchor: 'thread site', first: 'thread product', second: 'thread product',
+    });
+    assert.equal(reads, 2, 'one lookup per distinct visible member, not per hunch');
+    assert.deepEqual(await menu((k) => k === key), {
+      anchor: 'thread site', first: undefined, second: undefined,
+    });
+    assert.equal(reads, 3, 'the hidden member does not cause another lookup');
+  });
+
   it('filters list results too and falls back to time order on ranking failures', async () => {
     const e = world();
     const h = hunch();
