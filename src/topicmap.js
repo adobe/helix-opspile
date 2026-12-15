@@ -1180,8 +1180,9 @@ export async function afterBuilt(env, built, after, now = new Date()) {
  * try is taken before the build, in one statement, so a build that fails or throws waits as long
  * as one whose reconcile failed, and two runs at once build once; it makes nothing fresh nor
  * reconciled. `after`, given, reconciles the map (afterBuilt), and what it answers is `topics`.
- * A Rebuild's map that only shows holds nothing off: the week counts from a reconcile; and a
- * Rebuild neither reads nor takes the cron's try.
+ * A Rebuild's map that only shows holds nothing off: the week counts from a reconcile (a turn whose
+ * run died before its batch, until the cron gives it back: src/topicrebuild.js endStaleRebuilds);
+ * and a Rebuild neither reads nor takes the cron's try.
  */
 export async function sweepTopicMap(env, now = new Date(), { after = null } = {}) {
   if (!env.CONTENT || !env.AI) {

@@ -26,7 +26,7 @@ import { threadVectorId } from '../src/vectors.js';
 import { d1 } from './d1.js';
 import {
   ASK_MS, askRebuild, consumeTopics, endStaleRebuilds, rebuildState, reconcileThenSplit,
-  runRebuild, runSplit,
+  runRebuild, runSplit, TURN_GRACE_MS,
 } from '../src/topicrebuild.js';
 import { storedMap } from '../src/topicsplit.js';
 
@@ -890,7 +890,7 @@ describe('topic map: a Rebuild that proposes topics', () => {
     assert.equal(await claimReconcile(env, built.id), true);
     // Let go after ASK_MS, with no reconcile: the cron gives the turn back as it ends it.
     const later = new Date(Date.now() + ASK_MS + 1000);
-    assert.deepEqual(await endStaleRebuilds(env, later), { ended: 1 });
+    assert.deepEqual(await endStaleRebuilds(env, later), { ended: 1, turns: 1 });
     assert.equal(of(env, built.id).reconciled_at, null);
     // One whose batch landed keeps it.
     env.DB.sqlite.exec('DELETE FROM topic_rebuilds');
@@ -959,9 +959,97 @@ describe('topic map: a Rebuild that proposes topics', () => {
   it('ends the Rebuilds whose job never finished, as such', async () => {
     const env = await queued();
     const id = await askRebuild(env, 'Ada', new Date(Date.now() - ASK_MS - 1000));
-    assert.deepEqual(await endStaleRebuilds(env), { ended: 1 });
+    assert.deepEqual(await endStaleRebuilds(env), { ended: 1, turns: 0 });
     assert.equal(row(env, id).error, 'the job did not finish');
-    assert.deepEqual(await endStaleRebuilds(env), { ended: 0 });
+    assert.deepEqual(await endStaleRebuilds(env), { ended: 0, turns: 0 });
+  });
+
+  // The cron's run, which reaches its reconcile (its turn taken) and then never comes back: its
+  // invocation died (CPU, memory, D1, a deploy), and no queue delivers it again.
+  const dyingRun = (env, at, after) => {
+    let reached;
+    const claimed = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const run = sweepTopicMap(env, at, {
+      after: async (e, b) => {
+        reached();
+        return after ? after(e, b) : new Promise(() => {});
+      },
+    });
+    return { claimed, run };
+  };
+  const reports = (env, id) => env.DB.sqlite
+    .prepare('SELECT COUNT(*) AS n FROM topic_reconciles WHERE map = ?').get(id).n;
+
+  it('gives back the turn of a cron run that died before its reconcile, and the cron builds again', async () => {
+    const env = await queued();
+    const at = (ms) => new Date(NOW.getTime() + ms);
+    const week = 7 * 86400000;
+    const first = await sweepTopicMap(env, NOW, { after: reconcileThenSplit });
+    assert.equal(reports(env, first.built), 1);
+    // A week on, the cron's run takes its map's turn and dies before the batch lands.
+    const { claimed } = dyingRun(env, at(week));
+    await claimed;
+    const dead = env.DB.sqlite.prepare('SELECT id FROM topic_maps ORDER BY id DESC LIMIT 1').get().id;
+    assert.equal(of(env, dead).reconciled_at, at(week).toISOString());
+    assert.equal(reports(env, dead), 0);
+    // Held, the turn refuses a Rebuild for a day and has the cron count the week as reconciled.
+    assert.equal((await rebuildState(env, at(week + 20 * 60000))).reconciles, false);
+    assert.deepEqual(
+      await sweepTopicMap(env, at(week + 20 * 60000), { after: reconcileThenSplit }),
+      { fresh: at(week).toISOString() },
+    );
+    // The run may still land it until TURN_GRACE_MS; then the cron gives the turn back.
+    const none = { ended: 0, turns: 0 };
+    assert.deepEqual(await endStaleRebuilds(env, at(week + TURN_GRACE_MS - 1)), none);
+    assert.equal(of(env, dead).reconciled_at, at(week).toISOString());
+    assert.deepEqual(await endStaleRebuilds(env, at(week + TURN_GRACE_MS)), { ended: 0, turns: 1 });
+    assert.equal(of(env, dead).reconciled_at, null);
+    assert.equal(of(env, first.built).reconciled_at, NOW.toISOString());
+    // The week is the previous reconcile's again: a Rebuild may propose topics, and the cron builds
+    // once its try is CRON_RETRY_MS old, not before and not every run.
+    const back = at(week + TURN_GRACE_MS);
+    assert.equal((await rebuildState(env, back)).reconciles, true);
+    const waiting = { waiting: at(week).toISOString() };
+    assert.deepEqual(await sweepTopicMap(env, back, { after: reconcileThenSplit }), waiting);
+    assert.deepEqual(
+      await sweepTopicMap(env, at(week + CRON_RETRY_MS - 1), { after: reconcileThenSplit }),
+      waiting,
+    );
+    const again = await sweepTopicMap(env, at(week + CRON_RETRY_MS), { after: reconcileThenSplit });
+    assert.ok(again.built > dead);
+    assert.equal(again.topics.split, 'queued');
+    assert.equal(of(env, again.built).reconciled_at, at(week + CRON_RETRY_MS).toISOString());
+    assert.equal(reports(env, again.built), 1);
+    assert.deepEqual(await endStaleRebuilds(env, at(week + CRON_RETRY_MS + TURN_GRACE_MS)), none);
+  });
+
+  it('keeps the turn of a cron run whose reconcile landed late, its split not run yet', async () => {
+    const env = await queued();
+    let land;
+    const gate = new Promise((resolve) => {
+      land = resolve;
+    });
+    const { claimed, run } = dyingRun(env, NOW, async (e, b) => {
+      await gate;
+      return reconcileThenSplit(e, b);
+    });
+    await claimed;
+    // The batch lands after the run took longer than usual, and before the sweep.
+    land();
+    const done = await run;
+    assert.equal(done.topics.split, 'queued');
+    assert.equal(reports(env, done.built), 1);
+    const later = new Date(NOW.getTime() + TURN_GRACE_MS + 60000);
+    assert.deepEqual(await endStaleRebuilds(env, later), { ended: 0, turns: 0 });
+    assert.equal(of(env, done.built).reconciled_at, NOW.toISOString());
+    // Not split (its job not run): the page says so, and the cron's week holds.
+    assert.equal((await rebuildState(env, later)).last.state, 'unsplit');
+    assert.deepEqual(
+      await sweepTopicMap(env, later, { after: reconcileThenSplit }),
+      { fresh: NOW.toISOString() },
+    );
   });
 
   it('reads a map back as its build had it, for the split', async () => {

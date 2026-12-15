@@ -3076,7 +3076,17 @@ twice its share of all the map's threads). The lift keeps what is
   some five hours for thirty candidates), so a reconcile never lets go of the previous map's
   candidates half done, and it is the backfill's daily cap of their answers. At one a day, a
   draft is removed three days after its cluster went, at the soonest. A reconcile that fails
-  gives the turn back (a failure is no reconcile), and the cron builds no map while its last
+  gives the turn back (a failure is no reconcile), and so does the cron, for a run that died
+  between its turn and its batch (CPU, memory, D1, a deploy; no queue delivers a cron run again):
+  every twenty minutes it gives back each turn TURN_GRACE_MS (thirty minutes) old whose reconcile
+  never landed, in one statement `WHERE NOT EXISTS` its `topic_reconciles` row, so a batch that
+  landed late keeps its turn (src/topicrebuild.js `endStaleRebuilds`). Thirty minutes is twice
+  what an invocation lives, the cron's or a queue job's (fifteen minutes; on production a cron
+  tick ran under ten, a build some 90 s, its reconcile 2 s), and costs nothing: the map starts
+  within four minutes of its tick, so the sweep two ticks of its slot on gives it back either way.
+  Held, the turn would refuse Rebuilds' reconciles for a day and have the cron count its week as
+  reconciled, no drafts coming for a week; given back, the week counts from the reconcile before.
+  The cron builds no map while its last
   **try** is younger than CRON_RETRY_MS (four hours): `cron_tries` (migration 0162,
   src/crontries.js `claimTry`), taken before the build in one statement (an upsert `WHERE
   tried_at <=` four hours ago), so two runs at once build once, and a build that fails or throws

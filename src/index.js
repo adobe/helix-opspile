@@ -309,7 +309,8 @@ function cronJobs(controller, env) {
     topicMap: () => sweepTopicMap(env, new Date(), { after: reconcileThenSplit })
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicMap: 'error', error: e.message }))),
-    // The Rebuilds whose job died, ended as such (src/topicrebuild.js).
+    // The Rebuilds whose job died, ended as such, and the topic maps' turns whose run died
+    // without a reconcile given back (src/topicrebuild.js).
     topicRebuilds: () => endStaleRebuilds(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicRebuilds: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicRebuilds: 'error', error: e.message }))),
