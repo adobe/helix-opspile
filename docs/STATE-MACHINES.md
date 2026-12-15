@@ -1649,6 +1649,20 @@ together now start in different ticks, or, the heavy ones of a tick, one after a
 the one before is done or HEAVY_WAIT_MS after it started): no job relied on another of the same
 run, and every one already ran beside the others in any order.
 
+**Deploy.** pushed → tested → waiting → deploying or skipped → live (CI's `deploy` job,
+.github/workflows/ci.yml; docs/models/DeployOrder.tla). Each push to `main` runs its tests, then
+its deploy, in one concurrency group (`deploy-prod`), one at a time, in the order the runs' tests
+finished, not the order of their commits: an older commit's run may be the last. So every deploy
+waits its turn (`queue: max`; without it GitHub keeps one waiting and cancels it for the next,
+which could be the newest commit's), and a deploy goes on only while its run's commit is
+`main`'s head (`git ls-remote`, once its turn came), else skips every other step: the newer
+commit's own run comes after it, with that commit's code and workflow. `main` only moves on, so
+no deploy is of a commit older than the one before it, and the newest commit's own run deploys
+it. Main's head unknown fails the job; it is not a skip. Assumed: the head's own run deploys,
+its tests passing as its commit's did in the merge queue. One that does not (its tests fail, a
+`[skip ci]` commit, a push past the queue that fails them) leaves its commit, and the older ones
+that skipped for it, undeployed until it is re-run or a newer commit's run deploys.
+
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet
 for a week.

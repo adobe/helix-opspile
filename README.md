@@ -1586,11 +1586,16 @@ extension.
 
 **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, tests and a build
 check on every pull request. A push to `main` applies the D1 migrations and deploys
-`helix-opspile-prod`. It authenticates with the repository secrets `CLOUDFLARE_API_TOKEN`
-(an account token scoped to Workers scripts, R2, Queues, D1, Artifacts and Workers
-Observability; it expires after a year) and `CLOUDFLARE_ACCOUNT_ID`, and reads the plain-text vars from the
-secrets of the same name. Migrations must be additive, because they run before the new code
-is live.
+`helix-opspile-prod`, one deploy at a time (`deploy-prod`). The deploys run in the order their
+runs' tests finish, not that of their commits, so every one waits its turn (`queue: max`), and
+only the run of `main`'s head deploys. An older commit's run skips its deploy: the newer
+commit's own run comes after it, and the older commit would roll production back
+(docs/models/DeployOrder.tla). To deploy again (a changed secret), re-run the deploy of
+`main`'s newest run; to roll back, revert on `main`. It authenticates with the repository
+secrets `CLOUDFLARE_API_TOKEN` (an account token scoped to Workers scripts, R2, Queues, D1,
+Artifacts and Workers Observability; it expires after a year) and `CLOUDFLARE_ACCOUNT_ID`, and
+reads the plain-text vars from the secrets of the same name. Migrations must be additive,
+because they run before the new code is live.
 
 **D1 read replication** is a setting of the database, not of the deploy: `cf d1 update <database
 id> --read-replication-mode auto` (or the dashboard's D1 settings) turns it on, `disabled` off.
