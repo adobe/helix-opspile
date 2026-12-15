@@ -706,7 +706,8 @@ describe('the agent\'s switchable tools', () => {
     const slicc = await guide(shellOf(images.find((i) => i.name === 'slicc')));
     assert.match(slicc, /sqlite3, strings, playwright-cli, slicc, newrelic-ro\./);
     assert.match(slicc, /newrelic-ro nrql query .*\$NEW_RELIC_API_KEY for api\.newrelic\.com/);
-    assert.doesNotMatch(browser, /newrelic-ro|NEW_RELIC_API_KEY/);
+    assert.match(slicc, /NEW_RELIC_ACCOUNT_ID pins the account when configured; never unset or override it/);
+    assert.doesNotMatch(browser, /newrelic-ro|NEW_RELIC_API_KEY|NEW_RELIC_ACCOUNT_ID/);
     const data = await guide(shellOf(images[1]));
     assert.match(data, /curl, dig, host, nslookup, openssl, git, qjs, dot \(Graphviz\), sqlite3, strings\. curl reaches the internet;/);
     for (const text of [base, data]) {

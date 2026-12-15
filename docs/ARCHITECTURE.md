@@ -5615,6 +5615,10 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
     their imports modules. The `newrelic` layer takes only the read-only build of the
     [New Relic CLI fork](https://github.com/ai-ecoverse/ai-aligned-newrelic), never the
     write-capable `newrelic` binary. The image does not pair a machine or enable a browser lease.
+    For `NEW_RELIC_API_KEY` the editor can store a visible account ID on the key's row (migration
+    0165). The same team or customer row supplies both the key placeholder and, when pinned, the
+    number as `NEW_RELIC_ACCOUNT_ID` in `shellEnv`. The CLI checks it before sending a request.
+    The gateway checks the host, not the account: the key needs least-privilege grants.
     A package's other files a program needs are named
     in its `files` (git's `libexec/git-core`, whose transports git runs by their paths; file's
     magic; openssl's `etc/ssl`, its configuration and Mozilla's roots).

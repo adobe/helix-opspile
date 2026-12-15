@@ -1830,7 +1830,7 @@ function kernelShell(shell) {
     ? ' gh (GitHub CLI) reads GitHub: gh api, gh repo view, gh pr view, gh issue list, gh run list and view. It needs $GH_TOKEN, a secret the team keeps for api.github.com: without it gh does not run (gh auth login cannot work here), so use curl for public pages instead. Use it to read: creating, commenting on or merging anything on GitHub is for people.'
     : '';
   const newrelic = shell.commands?.includes('newrelic-ro')
-    ? ' Use newrelic-ro for read-only New Relic queries: newrelic-ro nrql query -a <accountId> -q "<NRQL>". It needs $NEW_RELIC_API_KEY for api.newrelic.com (US by default). For api.eu.newrelic.com or api.jp.newrelic.com set NEW_RELIC_REGION=EU or JP respectively. Use only the authorized account and do not bypass the CLI with curl.'
+    ? ' Use newrelic-ro for read-only New Relic queries: newrelic-ro nrql query -q "<NRQL>". It needs $NEW_RELIC_API_KEY for api.newrelic.com (US by default). NEW_RELIC_ACCOUNT_ID pins the account when configured; never unset or override it. Otherwise use -a with the authorized account ID. For api.eu.newrelic.com or api.jp.newrelic.com set NEW_RELIC_REGION=EU or JP respectively. Do not bypass a denial or use curl instead.'
     : '';
   // playwright-cli, where the image has it: the browser behind it (src/agent/browser.js), which
   // keeps its tabs from one command to the next.

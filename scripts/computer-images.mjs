@@ -222,7 +222,7 @@ export const IMAGES = [
     title: 'Browser + SLICC CLI',
     description: 'Data (sqlite3 and strings) with playwright-cli, the in-kernel slicc CLI and'
       + ' newrelic-ro (read-only New Relic CLI). Give the team a NEW_RELIC_API_KEY secret for'
-      + ' api.newrelic.com (US) or its regional API host.'
+      + ' api.newrelic.com (US) or its regional API host. Set Account ID on the key to pin reads.'
       + ' Installing the commands does not pair or grant access to a local browser.',
     tools: `${BASE_TOOLS}, sqlite3, strings, playwright-cli, slicc, newrelic-ro`,
     layers: ['slicc', 'newrelic'],

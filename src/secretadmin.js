@@ -27,8 +27,9 @@ import { seal } from './post.js';
  *
  * - `GET /api/kb/tools?repo=` lists them with the Computer tool (`secrets`), by name, with
  *   their hosts, never their values (src/tooladmin.js);
- * - `POST { repo, name, value, hosts, description? }` adds one;
- * - `PUT { id, name?, value?, hosts?, description? }` changes it (`value` absent: kept);
+ * - `POST { repo, name, value, hosts, description?, newRelicAccountId? }` adds one;
+ * - `PUT { id, name?, value?, hosts?, description?, newRelicAccountId? }` changes it (omit a
+ *   field to keep it; a null account ID clears the pin);
  * - `DELETE { id }` removes it.
  *
  * Values are sealed with TOKEN_KEY. Agents notice at their next command.
@@ -49,6 +50,7 @@ export const shownSecret = (r) => ({
   name: r.name,
   hosts: String(r.hosts || '').split(',').filter(Boolean),
   description: r.description || '',
+  ...(r.newrelic_account_id != null ? { newRelicAccountId: r.newrelic_account_id } : {}),
   updatedBy: r.updated_by || null,
   updatedAt: r.updated_at,
 });
@@ -56,7 +58,7 @@ export const shownSecret = (r) => ({
 /** The secrets of a team or a customer (`owner`, as ownerOf gives it), by name, as shown. */
 export async function secretsOf(env, owner) {
   const { results } = await env.DB.prepare(`SELECT id, scope, slug, name, hosts, description,
-      updated_by, updated_at FROM agent_secrets WHERE scope = ? AND slug = ? ORDER BY name`)
+      newrelic_account_id, updated_by, updated_at FROM agent_secrets WHERE scope = ? AND slug = ? ORDER BY name`)
     .bind(owner.scope, owner.slug).all();
   return (results || []).map(shownSecret);
 }
@@ -75,12 +77,31 @@ async function fieldsFrom(env, body, current) {
   if (hosts.error) {
     return { error: hosts.error };
   }
+  // A pin is visible metadata, never derived from the sealed value. Keep it on partial edits
+  // and key rotation; an explicit blank or a rename to a different variable clears it.
+  const newRelic = name === 'NEW_RELIC_API_KEY';
+  const prior = newRelic ? current.newrelic_account_id : null;
+  const account = 'newRelicAccountId' in body ? body.newRelicAccountId : prior;
   const fields = {
     name,
+    newRelicAccountId: null,
     hosts: hosts.hosts.join(','),
     description: 'description' in body ? clean(body.description) : (current.description || ''),
   };
+  if (account != null && account !== '') {
+    if (!newRelic) {
+      return { error: 'only NEW_RELIC_API_KEY takes a New Relic account ID' };
+    }
+    if (!['string', 'number'].includes(typeof account) || !/^[1-9]\d{0,9}$/.test(String(account))
+      || Number(account) > 2147483647) {
+      return { error: 'give a New Relic account ID from 1 to 2147483647' };
+    }
+    fields.newRelicAccountId = Number(account);
+  }
   const given = body.value === undefined || body.value === null ? '' : String(body.value).trim();
+  if (newRelic && given.includes(':')) {
+    return { error: 'enter the raw New Relic key without a prefix and set the account ID separately' };
+  }
   if (given || !current.value) {
     const wrong = valueProblem(given);
     if (wrong) {
@@ -115,13 +136,15 @@ async function create(env, me, body) {
     return bad(`at most ${MAX_SECRETS} secrets here`);
   }
   const row = await env.DB.prepare(`INSERT INTO agent_secrets (scope, slug, name, value, hosts,
-      description, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).bind(
+      description, newrelic_account_id, updated_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).bind(
     owner.scope,
     owner.slug,
     fields.name,
     fields.value,
     fields.hosts,
     fields.description,
+    fields.newRelicAccountId,
     me.email || String(me.id),
     new Date().toISOString(),
   ).first();
@@ -153,10 +176,12 @@ async function update(env, me, body) {
     return json({ error: `there is a secret named ${fields.name} here already` }, 409);
   }
   const row = await env.DB.prepare(`UPDATE agent_secrets SET name = ?, hosts = ?, description = ?,
-      value = COALESCE(?, value), updated_by = ?, updated_at = ? WHERE id = ? RETURNING *`).bind(
+      newrelic_account_id = ?, value = COALESCE(?, value), updated_by = ?, updated_at = ?
+    WHERE id = ? RETURNING *`).bind(
     fields.name,
     fields.hosts,
     fields.description,
+    fields.newRelicAccountId,
     fields.value ?? null,
     me.email || String(me.id),
     new Date().toISOString(),

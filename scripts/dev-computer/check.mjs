@@ -269,7 +269,7 @@ export const CHECKS = [
     match: /^playwright-cli - run playwright mcp commands from terminal\nws:\/\/127\.0\.0\.1:9222\/devtools\/browser\n(200|503)\n$/,
   },
   {
-    name: 'slicc: both CLIs start and requester help works offline',
+    name: 'slicc: slicc and playwright-cli start and requester help works offline',
     image: 'slicc',
     command: 'slicc --version && slicc lease --help >/dev/null && slicc tray --help >/dev/null && playwright-cli --version',
     match: /^slicc \d+\.\d+\.\d+\nplaywright-cli \d+\.\d+\.\d+\n$/,
@@ -281,6 +281,14 @@ export const CHECKS = [
       + ' && ! command -v newrelic && newrelic-ro version'
       + ' && { NEW_RELIC_API_KEY=test newrelic-ro config reset --key loglevel 2>&1; echo $?; }',
     match: /^42\nhello\nnewrelic-ro version \S+\nread-only build forbids this operation\n2\n$/,
+    timeout: 120,
+  },
+  {
+    name: 'slicc: an account pin blocks a cross-account NerdGraph query with a placeholder key',
+    image: 'slicc',
+    command: 'NEW_RELIC_API_KEY=opspile-secret-NEW_RELIC_API_KEY NEW_RELIC_ACCOUNT_ID=42'
+      + ' newrelic-ro nerdgraph query "{ actor { account(id: 43) { id } } }" 2>&1; echo $?',
+    match: /^account scope forbids this request: target differs or cannot be verified\n2\n$/,
     timeout: 120,
   },
   ...uploadChecks(),
