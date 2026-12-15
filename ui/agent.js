@@ -32,6 +32,8 @@ const GENERATED = new Set(['index.md', 'log.md']);
 const state = {
   me: null, bases: [], repo: null, files: null, hasSystemPrompt: false, file: null, view: 'file', turn: 0, loads: {},
   channels: null, configured: true, teamDefault: null, apps: [], channelsWarning: null, mcp: null, globals: null, tools: null, perFilter: {}, openPer: new Set(),
+  // The portal apps whose organizations are folded away in Thread agents; all open at first.
+  foldedApps: new Set(),
   extraction: null,
   // Saves started (a listing read meanwhile may predate one), and when the files were listed.
   saves: 0,
@@ -875,8 +877,9 @@ function bindTraces() {
  * page for those who open it, and, in the knowledge base of the team it is delegated to, that
  * new organizations follow the team's default (each gets a channel of that team). For whoever
  * switches some of them, buttons that switch them all at once, or reset them to the default.
+ * Its chevron folds the organizations away; the header stays.
  */
-function appHeader(app, channels) {
+function appHeader(app, channels, open) {
   const b = base();
   const of = channels.filter((c) => c.kind === 'channel');
   const on = of.filter((c) => c.agent.enabled).length;
@@ -893,7 +896,9 @@ function appHeader(app, channels) {
       ${act('off', 'Turn all off', mine.some((c) => c.agent.enabled), `Turn off the agents of ${app.host}'s organizations`, 'They are all off.')}
       ${act('reset', 'Reset to default', mine.some((c) => c.agent.set), `Let ${app.host}'s organizations follow the default again`, 'Nobody switched them: they follow the default.')}
     </span>` : '';
+  const toggle = `${open ? 'Hide' : 'Show'} the organizations of ${app.host}`;
   return `<div class="ch app" data-app="${esc(app.host)}">
+      <button class="chev" data-appfold="${esc(app.host)}" aria-expanded="${open}" aria-label="${esc(toggle)}" title="${esc(toggle)}"></button>
       <div class="who">
         <div class="nm">${esc(app.host)}<span class="src">Portal app</span></div>
         <div class="sub">${esc(`${orgs}, agents on in ${on} of ${of.length}`)}.${link}</div>
@@ -903,7 +908,10 @@ function appHeader(app, channels) {
     </div>`;
 }
 
-/** The channels, in their order, a portal app's together under its header where the first is. */
+/**
+ * The channels, in their order, a portal app's together under its header where the first is,
+ * unless folded away (opened again for the channel the inbox asks for).
+ */
 function agentRows(list, row) {
   const done = new Set();
   return list.map((c) => {
@@ -912,8 +920,22 @@ function agentRows(list, row) {
     if (done.has(app.host)) return '';
     done.add(app.host);
     const of = list.filter((x) => x.app === app.host);
-    return `<div class="appgroup">${appHeader(app, of)}${of.map((x) => row(x, true)).join('')}</div>`;
+    if (of.some((x) => x.channelId === state.focusChannel)) state.foldedApps.delete(app.host);
+    const open = !state.foldedApps.has(app.host);
+    return `<div class="appgroup">${appHeader(app, of, open)}<div class="orgs"${open ? '' : ' hidden'}>${of.map((x) => row(x, true)).join('')}</div></div>`;
   }).join('');
+}
+
+/** Folds a portal app's organizations away in Thread agents, or opens them; kept while the page is. */
+function foldApp(el) {
+  const app = el.dataset.appfold;
+  const open = el.getAttribute('aria-expanded') !== 'true';
+  state.foldedApps[open ? 'delete' : 'add'](app);
+  el.closest('.appgroup').querySelector('.orgs').hidden = !open;
+  el.setAttribute('aria-expanded', String(open));
+  const label = `${open ? 'Hide' : 'Show'} the organizations of ${app}`;
+  el.setAttribute('aria-label', label);
+  el.title = label;
 }
 
 function renderAgents(note) {
@@ -958,6 +980,7 @@ function renderAgents(note) {
   for (const el of $('editor').querySelectorAll('[data-bulk]')) {
     el.onclick = () => switchApp(el.closest('[data-app]').dataset.app, el.dataset.bulk, el);
   }
+  for (const el of $('editor').querySelectorAll('[data-appfold]')) el.onclick = () => foldApp(el);
   bindTraces();
   // Opened from a thread's agent in the inbox: its channel, marked for a moment.
   const focus = state.focusChannel && $('editor').querySelector(`[data-row="${CSS.escape(state.focusChannel)}"]`);
