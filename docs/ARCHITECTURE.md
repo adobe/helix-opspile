@@ -3362,9 +3362,10 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
 - **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
   burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
   before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
-  (`alertGroups`; `independentScopes`: two signals or more, a feed's event, its feed's host and
-  group, one signal however many scopes follow it, so one vendor incident that two scopes follow,
-  or one Adobe event on two products' pages of status.adobe.com, is no group by itself), asked
+  (`alertGroups`; `independentScopes`: two origins or more, a feed's host or an alert channel,
+  each one origin however many scopes follow it and however many events or bursts it has, so
+  one vendor incident that two scopes follow, or one Adobe problem filed twice on several
+  products' pages of status.adobe.com, is no group by itself), asked
   with `ALERT_QUESTION` ("one problem that set all of them off, rather than alerts that only
   fired at the same time"). Its threads are its channels' alert threads and
   `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
@@ -3374,8 +3375,10 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
   `JOIN_BEFORE_HOURS` before it and read like one of its episodes (their thread vectors and the
   episodes' words embedded, centred together, `EDGE_MIN`; with too few to centre on, `RAW_JOIN`)
   join it (`joinAlerts`), each asked about alone.
-- **What started before.** A shown hunch reads the signals of the 72 hours before its first
-  thread and the 24 after (`signalsAround`), the closest before first; kept with it (`signals`)
+- **What started before.** A shown hunch reads the signals of the 72 hours before it started and
+  the 24 after (`signalsAround`), the closest before first; it started when most of its threads
+  did (`anchorOf`: the median of its members' starts, so one stray old thread does not pull it
+  days back); kept with it (`signals`)
   once the signals database answered (`signals_at`).
 - **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
   src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',

@@ -846,7 +846,31 @@ async function askPending(env, kept, budget, at) {
   return asked;
 }
 
-/** The signals of the days before each shown hunch started, once the signals database answered. */
+/**
+ * When hunch `h` started, as most of its threads say: the median of its members' starts (a
+ * thread's first message, a feed item's time), not the earliest, which one stray old thread
+ * would pull days back. `h.first_at` where none of them is known.
+ */
+export async function anchorOf(env, h) {
+  const members = (h.members || []).filter((m) => !m.dismissed_at);
+  const threads = members.map((m) => m.entry).filter((x) => !x.startsWith('signal:'));
+  const items = members.map((m) => /^signal:([^:]+):(.+)$/.exec(m.entry)).filter(Boolean);
+  const [a, b] = await Promise.all([
+    threads.length ? rows(env, `SELECT root_at AS at FROM threads
+      WHERE thread IN (SELECT value FROM json_each(?))`, JSON.stringify(threads)) : [],
+    items.length && signalsOn(env) ? env.SIGNALS.prepare(`SELECT at FROM items
+      WHERE source || ':' || ref IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(items.map((m) => `${m[1]}:${m[2]}`))).all()
+      .then((r) => r.results || []) : [],
+  ]);
+  const starts = [...a, ...b].map((r) => r.at).filter((x) => Number.isFinite(Date.parse(x))).sort();
+  return starts.length ? starts[Math.floor((starts.length - 1) / 2)] : h.first_at;
+}
+
+/**
+ * The signals of the days before each shown hunch started (`anchorOf`), once the signals
+ * database answered.
+ */
 async function lookUpSignals(env, kept) {
   if (!signalsOn(env)) {
     return 0;
@@ -854,7 +878,8 @@ async function lookUpSignals(env, kept) {
   let read = 0;
   for (const h of kept.filter((x) => shownHunch(x) && !x.signals_at).slice(0, 5)) {
     // eslint-disable-next-line no-await-in-loop
-    const { signals, error } = await signalsAround(env, h.first_at);
+    // eslint-disable-next-line no-await-in-loop
+    const { signals, error } = await signalsAround(env, await anchorOf(env, h));
     if (!error) {
       // eslint-disable-next-line no-await-in-loop
       await env.DB.prepare('UPDATE hunches SET signals = ?, signals_at = ? WHERE id = ? AND signals_at IS NULL')
@@ -866,14 +891,17 @@ async function lookUpSignals(env, kept) {
 }
 
 /**
- * How many scopes `episodes` come from, counted only where they are two signals or more: a feed's
- * event (`event`, its feed's host and group) is one signal however many scopes follow it, a
- * burst one each. One vendor incident that two teams follow is one signal, not two that agree;
- * with another signal beside it, every scope that follows either counts. 0 for one signal.
+ * How many scopes `episodes` come from, counted only where they come from two origins or more:
+ * a feed (`event`'s host: one status page however many scopes follow it, however many events it
+ * posts) or an alert channel (its source, however many of its threads burst). One status page's
+ * echoes (status.adobe.com filing one problem twice, on several products' pages) or one channel's
+ * bursts are one origin, not two that agree; with another beside them, every scope that follows
+ * either counts. 0 for one origin.
  */
 export function independentScopes(list) {
-  const signals = new Set(list.map((e) => e.event || `burst|${e.source}|${e.grp}`));
-  return signals.size >= 2 ? new Set(list.map((e) => e.scope)).size : 0;
+  const origin = (e) => (e.event ? `feed|${e.event.split('|')[0]}` : `channel|${e.source}`);
+  const origins = new Set(list.map(origin));
+  return origins.size >= 2 ? new Set(list.map((e) => e.scope)).size : 0;
 }
 
 /**

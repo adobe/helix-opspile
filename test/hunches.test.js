@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
-  ALERT_QUESTION, alertGroups, burstFacts, centred, cluster, decideHunch, dismissMember,
+  ALERT_QUESTION, alertGroups, anchorOf, burstFacts, centred, cluster, decideHunch, dismissMember,
   GROUP_QUESTION, getHunch, HUNCH_P, independentScopes, lease, listHunches, MEMBER_QUESTION,
   sweepHunches, workableThreads,
 } from '../src/hunches.js';
@@ -406,15 +406,37 @@ describe('alert hunches', () => {
     S.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
       SELECT 's_status2', ref, grp, at, kind, title, seen_at FROM items WHERE source = 's_status'`).run();
     assert.equal((await alertGroups(e, NOW)).groups.length, 0, 'one incident, two copies');
+    // One status page filing one problem twice, each on a page another scope follows: an echo.
+    S.prepare(`INSERT INTO items (source, ref, grp, at, kind, title, seen_at)
+      VALUES ('s_status2', 'inc2', 'inc2', ?, 'incident', 'Elevated errors again', ?)`).run(at, at);
+    assert.equal((await alertGroups(e, NOW)).groups.length, 0, 'two events, one status page');
     const x = (scope) => ({ scope, event: 'x|1' });
     const burst = (scope) => ({ scope, source: `s_${scope}`, grp: 'g' });
     assert.equal(independentScopes([x('a'), x('b')]), 0, 'one signal');
-    assert.equal(independentScopes([x('a'), { scope: 'b', event: 'x|2' }]), 2);
+    assert.equal(independentScopes([x('a'), { scope: 'b', event: 'x|2' }]), 0, 'one origin');
+    assert.equal(independentScopes([x('a'), { scope: 'b', event: 'y|1' }]), 2, 'two status pages');
     assert.equal(independentScopes([x('a'), burst('b')]), 2);
+    // One channel's bursts, of two of its threads: one origin.
+    assert.equal(independentScopes([burst('a'), { ...burst('a'), grp: 'h', scope: 'b' }]), 0);
     // Whichever copy comes first: the same answer.
     assert.equal(independentScopes([x('a'), x('b'), burst('a')]), 2);
     assert.equal(independentScopes([x('b'), x('a'), burst('a')]), 2);
     assert.equal(independentScopes([burst('a'), burst('a')]), 0, 'one burst');
+  });
+
+  it('reads what started around when most of a hunch\'s threads did, not its oldest', async () => {
+    const e = alerting();
+    e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        title, path, root_at, last_at, any_at, messages, updated_at)
+      VALUES ('slack:E1:CX:1.9', 'slack', 'E1', 'CX', '1.9', 'acme', 'helix', 'channel', 'Old and stray',
+        'channels/acme/helix/slack-CX/1.9/', ?, ?, ?, 1, ?)`).run(ago(80), ago(1), ago(1), ago(1));
+    const h = {
+      first_at: ago(80),
+      members: [{ entry: 'slack:E1:CX:1.9' }, { entry: ACME_ALERTS }, { entry: OWN_ALERTS },
+        { entry: 'signal:s_status:inc1' }, { entry: 'slack:E1:CX:1.9', dismissed_at: ago(1) }],
+    };
+    assert.equal(await anchorOf(e, h), ago(20));
+    assert.equal(await anchorOf(e, { first_at: ago(5), members: [] }), ago(5));
   });
 
   it('takes in a customer\'s incident that starts after it and reads like it, asked about alone', async () => {
