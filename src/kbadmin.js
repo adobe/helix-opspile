@@ -293,6 +293,7 @@ async function change(env, me, body, remove) {
       path, content: body.content, base, create: !base,
     }];
   const res = await writeKnowledge(env, body.repo, changes, {
+    monitorActor: { me },
     message: `${message}\n\nOpspile-Editor: ${me.name || me.email}`,
     by: `human:${me.email}`,
     author: { name: me.name || me.email, email: me.email },
@@ -300,7 +301,7 @@ async function change(env, me, body, remove) {
     staff: true,
   });
   if (res.error) {
-    return json({ error: res.error }, 400);
+    return json({ error: res.error }, res.status || 400);
   }
   if (res.conflict) {
     const current = await readText(env, body.repo, path, { full: true })

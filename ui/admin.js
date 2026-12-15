@@ -2434,12 +2434,18 @@ async function loadSignals(scope, v) {
 
 function drawSignals(scope, v, sources, may, channels, kinds) {
   const when = (at) => (at ? new Date(at).toLocaleString() : 'not yet');
+  const origin = (x) => {
+    if (!x.paths) return '';
+    if (x.retired) return '<div class="sub">Retired by knowledge base</div>';
+    if (x.missing_since) return `<div class="sub">Retiring after ${esc(when(Date.parse(x.missing_since) + 86400000))}</div>`;
+    return x.paths.map((path) => `<div class="sub"><a href="${esc(address({ section: 'kb', path }))}">${esc(path)}</a></div>`).join('');
+  };
   const rows = sources.map((x) => `<tr>
     <td>${esc(x.name)}${x.enabled ? '' : ' <span class="sub">(off)</span>'}</td><td>${esc(kinds[x.kind]?.label || x.kind)}${x.kind === 'channel' ? ` <span class="sub">${x.include === 'all' ? 'every message' : 'bots\' messages'}</span>` : ''}</td>
-    <td class="sub mono">${esc(x.url || x.channel || '')}</td>
+    <td class="sub mono">${esc(x.url || x.channel || '')}${origin(x)}</td>
     <td class="n">${x.items ?? 0}</td><td class="sub">${esc(x.error ? `failed: ${x.error}` : when(x.polled_at))}</td>
-    <td>${may ? `<button class="link" data-sig-enable="${esc(x.id)}" data-on="${x.enabled ? '' : '1'}">${x.enabled ? 'Turn off' : 'Turn on'}</button>
-      <button class="link" data-sig-remove="${esc(x.id)}">Remove</button>` : ''}</td></tr>`).join('');
+    <td>${may && !x.retired ? `<button class="link" data-sig-enable="${esc(x.id)}" data-on="${x.enabled ? '' : '1'}">${x.enabled ? 'Turn off' : 'Turn on'}</button>` : ''}
+      ${may && !x.paths ? `<button class="link" data-sig-remove="${esc(x.id)}">Remove</button>` : ''}</td></tr>`).join('');
   const have = new Set(sources.map((x) => x.channel).filter(Boolean));
   const picks = channels.filter((c) => !have.has(c.channel));
   const form = may ? `<form class="form" id="sigForm">

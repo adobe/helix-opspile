@@ -3462,7 +3462,7 @@ A concept can name the public feeds relevant to it. A team's Product (`products/
 a customer's Site (`sites/`) or either's Product Area (`product-areas/`) lists them in the
 `signals` field of its YAML frontmatter, separate from `sources` (provenance) and from what Clef
 asks. A list of up to 20 `{ kind, url }` pairs, or `[]`; a public HTTPS URL of at most 2,048
-characters. No channel, user credentials, scope or polling options. Both the editor and the
+characters. No channel, user credentials, scope or polling intervals. Both the editor and the
 agent's `kb_write` check declarations before writing; neither fetches the URLs. A reference is
 **not** a subscription or a grant to read one, even on an admin team's product page.
 
@@ -3481,6 +3481,23 @@ elsewhere) or `missing` (nowhere), in that order. Paused sources still count as 
 configured feeds without a reference in their own scope. `indexed` counts repos read successfully
 at least once, `total` all eligible repos, and `issues` the last check's failures. A failed read of
 configured sources fails the report: it never means all feeds are missing.
+
+**Opting into polling.** An entry can also say `monitor: true` (boolean; no query string). The
+editor or the KB's agent in its own sidebar can change this for a manager of that scope. Compare
+the monitored kind/URL pairs in each changed file before and after the local commit on each push
+attempt, including deletes. Recheck the chat author's current rights; a thread, dream, shared KB
+or automatic filing has no such authority. Others can edit text and plain references as usual.
+Direct Git pushes are trusted administrative changes, as for the KB's system prompt.
+
+After discovery, `reconcileMonitors` probes at most four unowned URLs in rotation. Only one scope
+and one connector may request a new URL. A successful parse and a still-present declaration are
+required; no source in any scope may already have the URL. A manual source is never adopted.
+Limit: 20 non-retired KB sources per scope, paused ones included. Validate public HTTPS on each
+redirect, too. The Signals card links to the declaring pages and can pause or resume a monitor;
+the last declaration going away starts a 24-hour grace period, then polling stops without deleting
+history. The next poll run reads new sources. Identical kind/URL pairs due in one run share the
+response, not IDs, items or access. Different validators cause a full read rather than sharing a
+304 with a new source. See Signal monitors in docs/STATE-MACHINES.md.
 
 **Adding a feed kind.** Add an entry to `FEED_KINDS` in src/signalkinds.js with a stable key
 (1–64 lowercase letters, digits, underscores or hyphens; `channel` is reserved), a `label` and

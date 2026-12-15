@@ -1505,8 +1505,12 @@ signals:
     url: https://example.org/releases.atom
 ```
 
-These are references, **not subscriptions**. Adding or removing one does not start or stop a
-poller. Manage subscriptions and alert channels on the Signals card as before. The admin team's
+These are references by default. To request polling of a new feed, a manager can add
+`monitor: true` beside its `url`, or ask the knowledge base's agent to do so. The next sweep
+checks the endpoint before creating a source. An existing subscription in another scope is not
+copied. Remove the last monitor to retire a KB-managed feed after one day. The Signals card
+links to its KB pages; use Turn off there to pause it right away. Manual sources and alert
+channels are still managed on the card, independently of KB edits. The admin team's
 `GET /api/signals/discovery` compares the last good snapshots to configured feeds. Check
 `indexed` against `total` and `issues` before treating `unreferenced` as a complete list.
 See [Signal references](docs/ARCHITECTURE.md#signal-references) for how to add a feed kind.

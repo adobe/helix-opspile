@@ -14,10 +14,11 @@ import { parseDocument } from 'yaml';
 import { isEntry, scalar, splitFrontmatter } from './agent/okf.js';
 import { readBlobs, treeFiles } from './agent/repos.js';
 import { feedDefinition } from './signalkinds.js';
-import { GLOBAL } from './signals.js';
+import { GLOBAL, mayManage } from './signals.js';
+import { personById } from './inboxperson.js';
 
-// Discovery, not subscriptions. Neither the editor nor the cron writes to SIGNALS here.
-const signalPath = (path) => isEntry(path) && /^(products|product-areas|sites)\/.+\.md$/.test(path);
+// The index records intent. Only the bounded monitor job can act on it.
+export const signalPath = (path) => isEntry(path) && /^(products|product-areas|sites)\/.+\.md$/.test(path);
 const BLOBS = 20;
 const MAX_FEEDS = 20;
 const MAX_URL = 2048;
@@ -59,16 +60,49 @@ export function conceptSignals(kind, path, text, kinds) {
   }
   const refs = new Map();
   for (const entry of entries) {
-    if (!entry || typeof entry !== 'object' || Object.keys(entry).some((k) => !['kind', 'url'].includes(k))) {
-      return { error: 'each signal needs only kind and url' };
+    if (!entry || typeof entry !== 'object'
+      || Object.keys(entry).some((k) => !['kind', 'url', 'monitor'].includes(k))
+      || (entry.monitor !== undefined && typeof entry.monitor !== 'boolean')) {
+      return { error: 'give kind, url and optionally monitor: true or false' };
     }
     const feed = feedDefinition(entry, kinds);
     if (feed.error || feed.url.length > MAX_URL) {
       return { error: feed.error || 'signal URL too long' };
     }
-    refs.set(`${feed.kind}:${feed.url}`, { path, ...feed });
+    const key = `${feed.kind}:${feed.url}`;
+    if (entry.monitor && new URL(feed.url).search) {
+      return { error: 'monitor only public URLs without query parameters' };
+    }
+    if (!refs.has(key) || entry.monitor) {
+      refs.set(key, { path, ...feed, ...(entry.monitor ? { monitor: true } : {}) });
+    }
   }
   return { refs: [...refs.values()] };
+}
+
+/** Check the effective monitored set against each fresh clone, including deletes, not just the
+ * proposed text. Only a manager in the editor or in this KB's own conversation can change it. */
+export async function monitorProblem(env, repo, changes, before, after, actor) {
+  const kind = repo.startsWith('kb-team-') ? 'team' : 'org';
+  const monitored = (path, text) => {
+    const result = conceptSignals(kind, path, text);
+    if (result.error) {
+      return null;
+    }
+    const feeds = result.refs.filter((r) => r.monitor).map((r) => [r.kind, r.url]);
+    return JSON.stringify(feeds.sort());
+  };
+  if (changes.every(({ path }, i) => monitored(path, before[i]) === monitored(path, after[i]))) {
+    return null;
+  }
+  const base = actor && env.DB && await env.DB.prepare(
+    'SELECT kind, slug FROM kb_signal_scopes WHERE repo = ?',
+  ).bind(repo).first();
+  const me = base && (actor.me || await personById(env, actor.person));
+  if (!me || !await mayManage(env, me, `${base.kind}:${base.slug}`)) {
+    return 'Only a signal manager in this knowledge base or its chat may change monitoring. Keep existing monitors and omit monitor on new references.';
+  }
+  return null;
 }
 
 /** All candidate files from one immutable tree. An unread blob is not a removed declaration. */

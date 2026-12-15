@@ -3250,7 +3250,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   const signalSources = [{
     id: 'sig_fx_alerts', scope: 'team:platform', kind: 'channel', name: '#alerts-platform', url: null, channel: 'slack:T-FAKE:C0ALERTS01', include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 7 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 412, last_at: new Date(now - 6 * 60 * 1000).toISOString(),
   }, {
-    id: 'sig_fx_status', scope: 'team:platform', kind: 'statuspage', name: 'status.example', url: 'https://status.example', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 4 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 8, last_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+    paths: ['products/initech/edge.md'], id: 'sig_fx_status', scope: 'team:platform', kind: 'statuspage', name: 'status.example', url: 'https://status.example/', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 4 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 8, last_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
   }, {
     id: 'sig_fx_acme', scope: 'org:acme', kind: 'rss', name: 'Acme status history', url: 'https://status.acme.example/history.atom', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 30 * 60 * 1000).toISOString(), failed_at: new Date(now - 9 * 60 * 1000).toISOString(), error: 'HTTP 503', items: 3, last_at: new Date(now - 3 * 86400 * 1000).toISOString(),
   }];

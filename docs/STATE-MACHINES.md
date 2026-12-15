@@ -1773,6 +1773,17 @@ failed D1 write also leaves the next sweep to catch up. [SignalRefs.tla](models/
 checks that late checks cannot regress a published snapshot (`Broken` removes the version check)
 and that failed reads cannot publish (`BrokenFailure` treats failure as a complete read).
 
+**Signal monitors.** referenced → requested → probed → active → missing → retired. Each sweep
+of `reconcileMonitors` takes a five-minute lease in `SIGNALS` (`monitor_run`, migration 0003).
+A failed or unread KB snapshot skips the scope. A failed probe changes nothing; a successful
+one rechecks the declaration before inserting. Each mutation checks the lease in the statement,
+and creation also checks URL ownership and the scope limit. A change in the inbox database after
+the recheck is seen at a later sweep, not atomically across databases. A missing monitor retires
+only after a day and a second successful check. Returning restores its ID and retained history,
+never changing the manager's pause. [SignalMonitor.tla](models/SignalMonitor.tla) checks that
+late runs cannot write after takeover, a concurrent manual subscription cannot be promoted and
+pauses survive (`Broken`, `BrokenScope` and `BrokenPause` remove the respective guards).
+
 **Signal source.** declared → polled → polled again every POLL_MS, or failed → retried after
 RETRY_MS; off and on again; removed with its items (`sources` in the signals database,
 `src/signals.js`). A poll holds the source's lease (`leaseSource`: `UPDATE … WHERE leased_until <
