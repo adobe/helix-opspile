@@ -25,6 +25,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { build } from '../scripts/computer-images.mjs';
+import { imagesUnbuilt } from './images-installed.js';
+
+/** The images are built from node_modules: skipped where it is not what the lockfile pins. */
+const UNBUILT = imagesUnbuilt();
 
 // The kernel's Cloudflare build imports `RpcTarget` from workerd; outside it, a plain class.
 registerHooks({
@@ -119,7 +123,7 @@ describe('the memory the kernel expects a program to start with', () => {
     assert.equal(await guessed(moduleOf(424, FUNCS, { own: true })), 424 * PAGE);
   });
 
-  it('is what every program of the images declares', async () => {
+  it('is what every program of the images declares', { skip: UNBUILT }, async () => {
     const built = await build();
     const programs = new Map([...built.layers.values()].flatMap((l) => l.layer.files)
       .filter((f) => f.path.endsWith('.wasm') && f.sha256)
