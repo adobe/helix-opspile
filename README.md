@@ -1492,6 +1492,25 @@ npm run truth -- review --database <D1 id> --origin <inbox origin> [--out file.h
   and what Clef and Clairic said. It exports the corrected marks as JSON (a download, else the
   clipboard, else a text box), in the format of `marks.json`.
 
+### Discover signal feeds in the knowledge bases
+
+Add `signals` to a Product, Product Area or Site's YAML frontmatter, in the editor or with
+`kb_write`. Use only public addresses without credentials. For example:
+
+```yaml
+signals:
+  - kind: statuspage
+    url: https://status.example.org/
+  - kind: rss
+    url: https://example.org/releases.atom
+```
+
+These are references, **not subscriptions**. Adding or removing one does not start or stop a
+poller. Manage subscriptions and alert channels on the Signals card as before. The admin team's
+`GET /api/signals/discovery` compares the last good snapshots to configured feeds. Check
+`indexed` against `total` and `issues` before treating `unreferenced` as a complete list.
+See [Signal references](docs/ARCHITECTURE.md#signal-references) for how to add a feed kind.
+
 ### Bootstrap the teams' catalogs
 
 The teams' catalogs (`products/` of their knowledge bases, docs/ARCHITECTURE.md "Labels and

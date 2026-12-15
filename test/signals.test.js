@@ -17,7 +17,8 @@ import {
 import {
   addSource, agentScopes, CHANNEL_BATCH, episodes, feedUrl, GLOBAL, leaseSource, listSources,
   mayManage, RUN_PAGES,
-  pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews, signalsAround,
+  pollFeed, pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews,
+  signalsAround,
 } from '../src/signals.js';
 import { d1 } from './d1.js';
 import { ADOBE_EVENTS } from './fixtures-adobestatus.js';
@@ -159,6 +160,26 @@ describe('individual channels', () => {
 });
 
 describe('polling', () => {
+  it('dispatches RSS and Atom separately from Statuspage, keeping HTTP validators', async () => {
+    const source = { kind: 'rss', url: 'https://status.example/history.atom', etag: 'v1' };
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, source.url);
+      assert.match(init.headers.accept, /atom/);
+      assert.equal(init.headers['if-none-match'], 'v1');
+      return new Response(
+        '<feed><entry><id>one</id><updated>2026-01-01T00:00:00Z</updated><title>Up</title></entry></feed>',
+        { headers: { etag: 'v2' } },
+      );
+    };
+    const r = await pollFeed(source);
+    assert.equal(r.etag, 'v2');
+    assert.equal(r.items[0].grp, 'one');
+    globalThis.fetch = async () => new Response(null, { status: 304 });
+    assert.deepEqual(await pollFeed(source), { unchanged: true });
+    globalThis.fetch = async () => new Response('<html>not a feed</html>');
+    await assert.rejects(pollFeed(source), /not an RSS/);
+  });
+
   it('reads a channel\'s bots\' messages after its cursor, once each', async () => {
     const e = world();
     e.message(ALERTS, ago(3));

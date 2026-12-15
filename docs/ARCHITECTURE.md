@@ -3438,6 +3438,41 @@ only; a failure writes `failed_at` and `error` alone, so its items and cursor st
 no "nothing new"). Items are kept `KEEP_DAYS` (90). docs/models/SignalPoll.tla checks that the
 cursor never passes a message that is not an item, and never moves back.
 
+#### Signal references
+
+A concept can name the public feeds relevant to it. A team's Product (`products/<vendor>/<id>.md`),
+a customer's Site (`sites/`) or either's Product Area (`product-areas/`) lists them in the
+`signals` field of its YAML frontmatter, separate from `sources` (provenance) and from what Clef
+asks. A list of up to 20 `{ kind, url }` pairs, or `[]`; a public HTTPS URL of at most 2,048
+characters. No channel, user credentials, scope or polling options. Both the editor and the
+agent's `kb_write` check declarations before writing; neither fetches the URLs. A reference is
+**not** a subscription or a grant to read one, even on an admin team's product page.
+
+The inbox database indexes the references (`kb_signal_index`, one complete snapshot per repo;
+`kb_signal_refs`, one row per path, kind and normalized URL). The scope comes from
+`knowledge_bases`, excluding end users, teams that are gone and merged customers. A push to a
+candidate file and a bounded sweep (30 KBs per twenty-minute cron, least recently checked first)
+read the head, skipping unchanged trees. See [Signal references](STATE-MACHINES.md) for failures
+and concurrent writes. No backfill script is needed.
+
+`GET /api/signals/discovery` (admin team only) compares this index to the current configuration
+in `SIGNALS` without reading items. It returns `references` by repo, scope, path, kind and URL;
+`match` is `own` (configured here), `global` (available to everyone), `other` (configured only
+elsewhere) or `missing` (nowhere), in that order. Paused sources still count as configured.
+`totals` counts references by match, `feeds` counts distinct kind/URL pairs. `unreferenced` lists
+configured feeds without a reference in their own scope. `indexed` counts repos read successfully
+at least once, `total` all eligible repos, and `issues` the last check's failures. A failed read of
+configured sources fails the report: it never means all feeds are missing.
+
+**Adding a feed kind.** Add an entry to `FEED_KINDS` in src/signalkinds.js with a stable key
+(1–64 lowercase letters, digits, underscores or hyphens; `channel` is reserved), a `label` and
+`hint` for the picker, optional synchronous `validate(url)` returning a reason on rejection and
+`async poll(src, memo)`. Use `fetchFeed` for conditional reads; return `{ unchanged: true }` on a
+304 or `{ items, etag, modified }` (item shape in src/signalfeeds.js; `grp` defaults to `ref`).
+Throw on failure. The registry drives discovery, the agent's guide, manual configuration and
+poll dispatch. No SQL enum, UI switch or fallback parser: an unknown kind fails closed. Test
+validation and polling, including a malformed response and the unchanged case.
+
 **Episodes** (`episodes`): an alert thread's burst is its rate: `EPISODE_HOURS` with
 `EPISODE_MIN` items or more and `EPISODE_LIFT` times what the `BASE_DAYS` before had in as long
 (a chatty alert is its usual self); a Statuspage's incident or a feed's entry is an episode of

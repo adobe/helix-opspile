@@ -49,7 +49,7 @@ function runsOf(ticks) {
 // The jobs the brief names as heavy: none may run beside another.
 const NAMED_HEAVY = [
   'topicMap', 'kbCatalog', 'kbSearch', 'trends', 'profiles', 'followCounts', 'mentionModel',
-  'followModel', 'cogs',
+  'followModel', 'cogs', 'kbSignalRefs',
 ];
 
 describe('the cron schedule', () => {
@@ -96,6 +96,7 @@ describe('the cron schedule', () => {
     assert.ok(ran(at('2026-12-14T10:40:00Z')).includes('partners'));
     assert.ok(!ran(at('2026-12-14T10:45:00Z')).includes('partners'));
     assert.ok(ran(at('2026-12-14T10:45:00Z')).includes('watches'));
+    assert.ok(due(at('2026-12-14T10:55:00Z')).heavy.includes('kbSignalRefs'));
   });
 
   it('spreads the jobs: each slot about a quarter, and none much heavier than the rest', () => {

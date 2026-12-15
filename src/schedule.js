@@ -23,7 +23,7 @@
  * HEAVY_WAIT_MS after it started.
  *
  * A heavy job is one that costs D1 most (D1_MS, measured), or a lot on the runs it works (a
- * daily model, the weekly map, a compile). Fourteen twenty-minute jobs are, and four slots cannot
+ * daily model, the weekly map, a compile). Fifteen twenty-minute jobs are, and four slots cannot
  * give each its own, so each slot has three or four, which run in turn.
  */
 
@@ -82,7 +82,7 @@ export const SCHEDULE = [
   ...entries({ every: 20, slot: 3 }, [
     'vectors', 'domainCounts', 'signals', 'draftUndo', 'rankEvents', 'postKeys', 'translations',
     'expertEvents',
-  ], ['previews', 'hunches', 'cogs']),
+  ], ['previews', 'hunches', 'cogs', 'kbSignalRefs']),
 ];
 
 /**

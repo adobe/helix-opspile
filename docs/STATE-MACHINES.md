@@ -1756,6 +1756,16 @@ database answered; an alert hunch has them from when it is made. The alert pass 
 and its joiners (`joinAlerts`) take the same steps, the same guards. [Hunch.tla](models/Hunch.tla) checks that two runs never make two hunches of one group,
 that a dismissed or resolved hunch never grows, and that every hunch kept has an answer Clef gave.
 
+**Signal references.** unread → indexed → behind → indexed again. After a KB write and on the
+cron, `indexSignalRefs` (src/signalrefs.js) reads the snapshot version before the Artifacts head,
+then the tree and candidate blobs by hash. One conditional UPSERT replaces the references and
+commit while the version is still the one read. An unchanged head advances the version too, so
+an older read cannot undo a revert. A failed read or invalid declaration updates the check time,
+version and problem only: keep the last complete snapshot, retry on a later sweep. A lost race or
+failed D1 write also leaves the next sweep to catch up. [SignalRefs.tla](models/SignalRefs.tla)
+checks that late checks cannot regress a published snapshot (`Broken` removes the version check)
+and that failed reads cannot publish (`BrokenFailure` treats failure as a complete read).
+
 **Signal source.** declared → polled → polled again every POLL_MS, or failed → retried after
 RETRY_MS; off and on again; removed with its items (`sources` in the signals database,
 `src/signals.js`). A poll holds the source's lease (`leaseSource`: `UPDATE … WHERE leased_until <
