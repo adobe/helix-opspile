@@ -124,6 +124,7 @@ export function world() {
   inbox.PORTAL = {
     accessRequests: (a) => platform.accessRequests(portal, a),
     reserveAccess: (a) => platform.reserve(portal, a),
+    consolidateAccess: (a) => platform.consolidateAccess(portal, a),
     enrollAccess: (a) => platform.enroll(portal, a),
     declineAccess: (a) => platform.declineRequest(portal, a),
     accessChannels: (a) => platform.accessChannels(portal, a, time.now),
