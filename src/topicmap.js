@@ -188,23 +188,29 @@ function seeds(X, k, rnd) {
 
 const changed = (a, b) => a.some((l, i) => l !== b[i]);
 
-/** The centroids moved to the mean of their vectors; an empty one to the farthest vector. */
-function update(X, centroids, { labels, sims }) {
-  const d = X[0].length;
-  const sums = centroids.map(() => new Float64Array(d));
+/**
+ * The centroids moved to the mean of their vectors; an empty one to the farthest vector. `sums`,
+ * a Float64Array per centroid, is the run's own, used again each iteration.
+ */
+function update(X, centroids, { labels, sims }, sums) {
+  for (const sum of sums) {
+    sum.fill(0);
+  }
   const counts = centroids.map(() => 0);
+  const d = X[0].length;
   for (let i = 0; i < X.length; i += 1) {
     const c = labels[i];
     counts[c] += 1;
     for (let j = 0; j < d; j += 1) {
+      // eslint-disable-next-line no-param-reassign -- the run's own sums, used again
       sums[c][j] += X[i][j];
     }
   }
   const taken = new Set();
   for (let c = 0; c < centroids.length; c += 1) {
     if (counts[c]) {
-      // eslint-disable-next-line no-param-reassign
-      centroids[c] = unit(Float32Array.from(sums[c]));
+      centroids[c].set(sums[c]);
+      unit(centroids[c]);
     } else {
       let far = -1;
       for (let i = 0; i < X.length; i += 1) {
@@ -213,8 +219,7 @@ function update(X, centroids, { labels, sims }) {
         }
       }
       taken.add(far);
-      // eslint-disable-next-line no-param-reassign
-      centroids[c] = Float32Array.from(X[far]);
+      centroids[c].set(X[far]);
     }
   }
 }
@@ -227,11 +232,12 @@ function update(X, centroids, { labels, sims }) {
 export function kmeans(X, k, { seed = 1, restarts = RESTARTS, iterations = ITERATIONS } = {}) {
   const rnd = random(seed);
   let best = null;
+  const sums = Array.from({ length: k }, () => new Float64Array(X[0].length));
   for (let r = 0; r < restarts; r += 1) {
     const centroids = seeds(X, k, rnd);
     let now = assign(X, centroids);
     for (let it = 0; it < iterations; it += 1) {
-      update(X, centroids, now);
+      update(X, centroids, now, sums);
       const next = assign(X, centroids);
       const moved = changed(now.labels, next.labels);
       now = next;
@@ -251,6 +257,35 @@ export function kmeans(X, k, { seed = 1, restarts = RESTARTS, iterations = ITERA
 
 /** How many topics `n` threads make. */
 export const topicCount = (n) => Math.max(2, Math.min(MAX_TOPICS, Math.round(n / PER_TOPIC)));
+
+/** Whether `k` is an array index, which an object lists before its other keys. */
+const isIndex = (k) => /^(0|[1-9]\d*)$/.test(k) && Number(k) < 4294967295;
+
+/**
+ * The keys of Maps `a` and `b` (`b`'s after `a`'s), in the order an object made of both lists
+ * them: the indexes rising first, then the rest as they came.
+ */
+export function keyOrder(a, b) {
+  const all = new Set([...(a?.keys() || []), ...(b?.keys() || [])]);
+  const index = [...all].filter(isIndex).sort((x, y) => Number(x) - Number(y));
+  return [...index, ...[...all].filter((k) => !isIndex(k))];
+}
+
+/**
+ * The isolate's memory now, `{ heap, buffers }` in MB, where the runtime says (Node's
+ * `process.memoryUsage`), else null: what a topic map's build logs of each step.
+ */
+export function memoryNow() {
+  try {
+    const m = globalThis.process?.memoryUsage?.();
+    return m && m.heapUsed > 0 ? {
+      heap: Math.round(m.heapUsed / 104857.6) / 10,
+      buffers: Math.round((m.arrayBuffers || 0) / 104857.6) / 10,
+    } : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The unit mean of `vectors`. */
 function centroid(vectors) {
@@ -523,7 +558,10 @@ export function productsOf(facts, techRows) {
   return { of, products };
 }
 
-/** The threads' vectors from CONTENT, by thread key; those it does not have are left out. */
+/**
+ * The threads' vectors from CONTENT, by thread key, each a Float32Array; those it does not have
+ * are left out. A batch's answer is let go once it is copied.
+ */
 export async function vectorsOf(env, keys) {
   const ids = await Promise.all(keys.map((k) => threadVectorId(k)));
   const byId = new Map(ids.map((id, i) => [id, keys[i]]));
@@ -533,7 +571,8 @@ export async function vectorsOf(env, keys) {
     const found = await env.CONTENT.getByIds(ids.slice(i, i + GET_BATCH));
     for (const v of found || []) {
       if (v && v.values && v.values.length && byId.has(v.id)) {
-        out.set(byId.get(v.id), [...v.values]);
+        // Four bytes a dimension, not a number's eight: 14 MB for 4,500 threads, not 28.
+        out.set(byId.get(v.id), Float32Array.from(v.values));
       }
     }
   }
@@ -791,14 +830,27 @@ const round = (x, digits = 3) => Math.round(x * 10 ** digits) / 10 ** digits;
  *   `{ name, tech, product }`: the technologies Clef says the threads are about, `tech` the entry,
  *   `product` the product that entry is part of; a thread's `products` are their ids).
  */
-export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed = 1 } = {}) {
+export async function buildTopicMap(env, {
+  now = new Date(), by = 'cron', seed = 1, memory = null,
+} = {}) {
   if (!env.CONTENT || !env.AI) {
     return { error: 'a topic map needs the CONTENT index and Workers AI' };
   }
+  // Each step's memory, where the runtime says (Node; workerd answers none), logged at the end.
+  const steps = {};
+  const mark = memory || ((step) => {
+    const m = memoryNow();
+    if (m) {
+      steps[step] = m;
+    }
+  });
+  const started = Date.now();
   const {
     threads, posts, memberships, orgs, products: facts, tech, facts: factRows,
   } = await threadsOf(env);
+  mark('read');
   const vectors = await vectorsOf(env, threads.map((t) => t.thread));
+  mark('vectors');
   const rows = threads.filter((t) => vectors.has(t.thread));
   if (rows.length < MIN_THREADS) {
     return {
@@ -808,6 +860,7 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
   }
   const raw = rows.map((t) => vectors.get(t.thread));
   const X = centered(raw);
+  mark('centred');
   const products = techProductsOf(facts, tech);
   // What the facts say of each thread, by tf-idf over the map's threads (src/factweights.js).
   const orgOf = new Map(rows.map((t) => [t.thread, t.org]));
@@ -839,6 +892,7 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
       gone.push(...dissolved.map((d) => ({ ...d, area: area || null })));
       return list.map((t) => ({ ...t, area: area || null }));
     });
+  mark('clusters');
   const clusters = found.map((t) => t.members.map((m) => m.i));
   const sims = new Float64Array(rows.length);
   for (const t of found) {
@@ -882,14 +936,18 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
     };
   });
 
+  // Each thread's posters, person → messages, as Maps: an object keyed by people's ids (numbers
+  // to V8) keeps an array as long as the highest id, some 15 KB a thread of production's.
   const staff = new Map();
   const others = new Map();
   const people = {};
   for (const p of posts) {
     const into = p.staff ? staff : others;
-    into.set(p.thread, { ...into.get(p.thread), [p.person]: p.n });
+    const of = into.get(p.thread) || into.set(p.thread, new Map()).get(p.thread);
+    of.set(String(p.person), p.n);
     people[p.person] = p.name || (String(p.person).startsWith('a:') ? 'Someone' : `#${p.person}`);
   }
+  const postersOf = (thread) => keyOrder(staff.get(thread), others.get(thread));
   // Who each person is, to group them by: Adobe's by the team they are on whose threads they
   // posted in most (else their first; none when they are on no team: the channels they post in
   // are not their team), the others by the customer of most of their threads.
@@ -899,9 +957,9 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
   }
   const counts = new Map();
   rows.forEach((t) => {
-    for (const p of Object.keys({ ...staff.get(t.thread), ...others.get(t.thread) })) {
+    for (const p of postersOf(t.thread)) {
       const c = counts.get(p) || new Map();
-      const isStaff = Boolean(staff.get(t.thread)?.[p]);
+      const isStaff = Boolean(staff.get(t.thread)?.get(p));
       const k = isStaff ? `team:${t.team}` : `org:${t.org}`;
       // By threads, not messages: one long thread does not outweigh many.
       c.set(k, (c.get(k) || 0) + 1);
@@ -919,16 +977,27 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
       ? { staff: true, team: teams.length ? best('team:', teams) || teams[0] : null }
       : { staff: false, org: best('org:') };
   }
+  // What else is read of the centred vectors, first: the places take them over.
+  const centres = clusters.map((m) => centroid(m.map((i) => X[i])));
+  const typical = (idx) => {
+    const c = centroid(idx.map((i) => X[i]));
+    return [...idx].sort((a, b) => dot(X[b], c) - dot(X[a], c));
+  };
+  const goneKeys = gone.map((d) => typical(d.members).map((i) => rows[i].thread));
   // Each topic's place on the page (src/topicspace.js): from what its threads say once their
-  // people's, products' and customer's parts are taken out.
+  // people's, products' and customer's parts are taken out. Its residuals are the centred
+  // vectors themselves, changed in place (`own`): 14 MB fewer for 4,500 threads.
   const topicOf = new Array(rows.length).fill(null);
   clusters.forEach((m, topic) => m.forEach((i) => topicOf.splice(i, 1, topic)));
   const places = topicPlaces(X, topicOf, {
-    people: rows.map((t) => Object.keys({ ...staff.get(t.thread), ...others.get(t.thread) })),
+    people: rows.map((t) => postersOf(t.thread)),
     products: rows.map((t) => products.of.get(t.thread) || []),
     orgs: rows.map((t) => (t.org ? [t.org] : [])),
+    own: true,
   });
+  X.length = 0;
   topics.forEach((t, i) => Object.assign(t, { at: places[i] }));
+  mark('places');
   // The space the topics were found in, for the threads the map does not have (src/trends.js):
   // the mean (as `centered` took it away), each topic's centre, and a sample of raw vectors.
   const mean = new Float32Array(raw[0].length);
@@ -937,12 +1006,33 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
       mean[d] += v[d] / raw.length;
     }
   }
-  const centres = clusters.map((m) => centroid(m.map((i) => X[i])));
   const pickSample = random(seed + 1);
   const sample = raw.map((v) => [pickSample(), v]).sort((a, b) => a[0] - b[0])
     .slice(0, SAMPLE_VECTORS).map(([, v]) => v);
   const used = new Set(rows.map((t) => t.org));
-  const map = {
+  // The map, as JSON: each thread's entry made and written out one at a time, so that no object
+  // of every thread is held at once (their posters' objects are V8 arrays, above).
+  const asObject = (m) => Object.fromEntries(m || []);
+  const threadsJson = `[${clusters.flatMap((m, topic) => m.map((i) => {
+    const t = rows[i];
+    return JSON.stringify({
+      key: t.thread,
+      title: t.title || '',
+      team: t.team,
+      org: t.org,
+      at: t.root_at,
+      last: t.last_at,
+      messages: t.messages,
+      kind: t.kind || null,
+      tags: topicList(t.topics),
+      products: products.of.get(t.thread) || [],
+      topic,
+      sim: round(sims[i]),
+      staff: asObject(staff.get(t.thread)),
+      customers: asObject(others.get(t.thread)),
+    });
+  })).join(',')}]`;
+  const head = {
     // 2: topics found within areas (`topics[].area`), and everyone who posted (`customers`).
     version: 2,
     built_at: now.toISOString(),
@@ -951,25 +1041,7 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
     namer,
     min_messages: MIN_MESSAGES,
     topics,
-    threads: clusters.flatMap((m, topic) => m.map((i) => {
-      const t = rows[i];
-      return {
-        key: t.thread,
-        title: t.title || '',
-        team: t.team,
-        org: t.org,
-        at: t.root_at,
-        last: t.last_at,
-        messages: t.messages,
-        kind: t.kind || null,
-        tags: topicList(t.topics),
-        products: products.of.get(t.thread) || [],
-        topic,
-        sim: round(sims[i]),
-        staff: staff.get(t.thread) || {},
-        customers: others.get(t.thread) || {},
-      };
-    })),
+    threads: null,
     people,
     // Who each person is (`{ staff, team }` or `{ staff: false, org }`), to group them by.
     peopleOf,
@@ -978,16 +1050,20 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
     tags: tagNames,
     products: products.products,
   };
+  const json = `{${Object.entries(head).filter(([k, v]) => k === 'threads' || v !== undefined)
+    .map(([k, v]) => `${JSON.stringify(k)}:${k === 'threads' ? threadsJson : JSON.stringify(v)}`)
+    .join(',')}}`;
   const built = await env.DB.prepare(`INSERT INTO topic_maps (built_at, built_by, threads, k, map,
       vectors) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`)
     .bind(
-      map.built_at,
+      head.built_at,
       by,
       rows.length,
       topics.length,
-      JSON.stringify(map),
+      json,
       packVectors([mean, ...centres, ...sample]),
     ).first();
+  mark('stored');
   // Its threads' topics are its own; the others' the cron finds (src/trends.js assignPending).
   await saveAssignments(env, built.id, rows.map((t, i) => ({
     thread: t.thread, embedded: t.embedded, topic: topicOf[i], sim: sims[i],
@@ -1013,10 +1089,6 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
     }
     return m;
   };
-  const typical = (idx) => {
-    const c = centroid(idx.map((i) => X[i]));
-    return [...idx].sort((a, b) => dot(X[b], c) - dot(X[a], c));
-  };
   const parts = {
     mean,
     clusters: found.map((t, id) => ({
@@ -1029,7 +1101,7 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
     dissolved: gone.map((d, j) => ({
       id: found.length + j,
       area: d.area,
-      keys: typical(d.members).map((i) => rows[i].thread),
+      keys: goneKeys[j],
       centre: rawMean(d.members),
       why: d.why,
     })),
@@ -1037,8 +1109,26 @@ export async function buildTopicMap(env, { now = new Date(), by = 'cron', seed =
       team: t.team, org: t.org, area: areaOf[i] || null, vector: raw[i],
     }])),
   };
+  console.log(JSON.stringify({
+    route: 'topicmap',
+    action: 'build',
+    map: built.id,
+    threads: rows.length,
+    k: topics.length,
+    ms: Date.now() - started,
+    ...(Object.keys(steps).length ? { memory: steps } : {}),
+  }));
   return {
-    id: built.id, built_at: map.built_at, threads: rows.length, k: topics.length, map, parts,
+    id: built.id,
+    built_at: head.built_at,
+    threads: rows.length,
+    k: topics.length,
+    // The map as stored, read from its JSON when asked (the tests, the split of a map at hand):
+    // the job asks it nothing.
+    get map() {
+      return JSON.parse(json);
+    },
+    parts,
   };
 }
 

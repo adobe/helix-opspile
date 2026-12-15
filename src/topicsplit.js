@@ -631,8 +631,7 @@ export async function storedMap(env, id) {
   const out = new Map();
   let mean = null;
   for (const t of threads) {
-    const v = raw.get(t.key);
-    const vector = v ? Float32Array.from(v) : null;
+    const vector = raw.get(t.key) || null;
     if (vector) {
       mean = mean || new Float32Array(vector.length);
       for (let d = 0; d < vector.length; d += 1) {

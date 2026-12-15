@@ -1705,46 +1705,49 @@ map, waits as a reconcile that fails does: either is tried six times a day, not 
 is no outcome: it makes nothing fresh or reconciled, and a Rebuild neither reads nor takes it.
 
 **Topic rebuild.** none → asked → started → built → reconciled → split, or ended on the way with
-what stopped it (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is
-asked in one statement (`INSERT … SELECT … WHERE NOT EXISTS` an open one, of the last ASK_MS, `AND
-NOT EXISTS` a map reconciled in the last MIN_RECONCILE_GAP), so two clicks at once ask one, the
-other a 409, and its queue job (`{ topicmap: id }`) is sent after the insert; a send that fails
-ends it at once with its error. The job builds nothing for one that ended or was let go (a
-delivery after its end, or a late one). Else it takes the build (`started_at`, one statement
-`WHERE started_at IS NULL`), builds the map and records it (`map`, `WHERE done_at IS NULL`: one
-ended meanwhile only shows), takes the map's turn (above: another map may have taken one, and
-then the Rebuild ends with "another map was reconciled meanwhile"), reconciles it and queues its
-split, `{ topicsplit: map, rebuild }`, a job of its own (`runSplit`): the map read back with its
-threads' vectors from CONTENT (src/topicsplit.js `storedMap`; buildTopicMap keeps them nowhere),
-split (`splitMap`, which changes nothing run again), the split's counts or its error added to the
-reconcile's report, and the Rebuild ended. So the build and reconcile, and the split, each have an
-invocation's CPU. A job delivered again after its invocation died (CPU, the isolate) builds no
-second map: one whose row has a map goes on from it (reconciled and not split: the split, in that
-invocation; split: the end), and else ends with what stopped it ("the job stopped while it built
-the map", "before map N was reconciled"), giving back a turn the map took whose batch never landed
-(`WHERE NOT EXISTS` its `topic_reconciles` row: a landed batch keeps it, no double count), so it
-holds off neither the next Rebuild nor the cron's week. A delivery again comes after the invocation
-that took the turn ended, so no batch is still to come. A split's job delivered again after it was
-done splits nothing. The cron ends every Rebuild open longer than ASK_MS, longer than a queue job
-lives ("the job did not finish"), giving back its map's turn the same way, in one batch before, so
-the page shows no Rebuild under way for one whose job is gone; a split that did not
-run (its job not queued, its run dead or failed) the page says so. The cron's own map is
-reconciled in its run and split by the same job (a cron run is not delivered again: one that
-dies between the reconcile and the queue leaves the map unsplit, which the page says; one that
-dies between its turn and its batch, seconds, keeps the turn without a reconcile). Model:
-[TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two consumers of their jobs and of the
-splits' jobs, one dying, after the reconcile too, and its job delivered again, the cron, two
-reconciles failing, the clock between any two statements; `Broken` configurations: the turn's
-guard read before its write (two maps reconciled within the gap: `TopicRebuildBroken.cfg`), a
-failed reconcile keeping its turn (`TopicRebuildBrokenRelease.cfg`), the cron's week counted from
-the newest map, which a map only puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a
-failing reconcile having the cron build a map every run (`TopicRebuildBrokenStorm.cfg`), the
-back-off counted from the maps the cron built rather than its tries, a failing build having it
-build every run (`TopicRebuildBrokenAttempt.cfg`), the try read before it is written, two cron
-runs at once both building (`TopicRebuildBrokenTwice.cfg`), a job delivered again that builds
-again, a second map of one Rebuild (`TopicRebuildBrokenResume.cfg`), and one that keeps the turn of
-a reconcile that never landed (`TopicRebuildBrokenGiveBack.cfg`); builds that fail,
-`TopicRebuildFails.cfg`, and two cron runs at once, `TopicRebuildCrons.cfg`, hold).
+what stopped it (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked
+in one statement (`INSERT … SELECT … WHERE NOT EXISTS` an open one, of the last ASK_MS, `AND NOT
+EXISTS` a map reconciled in the last MIN_RECONCILE_GAP), so two clicks at once ask one, the other a
+409, and its queue job (`{ topicmap: id }`) is sent after the insert; a send that fails ends it at
+once with its error. The job builds nothing for one that ended or was let go (a delivery after its
+end, or a late one). Else it takes the build (`started_at`, one statement `WHERE started_at IS
+NULL`), builds the map and records it (`map`, `WHERE done_at IS NULL`: one ended meanwhile only
+shows), takes the map's turn (above: another map may have taken one, and then the Rebuild ends with
+"another map was reconciled meanwhile"), reconciles it and queues its split, `{ topicsplit: map,
+rebuild }`, a job of its own (`runSplit`): the map read back with its threads' vectors from CONTENT
+(src/topicsplit.js `storedMap`; buildTopicMap keeps them nowhere), split (`splitMap`, which changes
+nothing run again), the split's counts or its error added to the reconcile's report, and the Rebuild
+ended. So the build and reconcile, and the split, each have an invocation's CPU, and its memory:
+both jobs go on the `TOPICS` queue, one message a batch and one batch at a time (`sendTopicJob`; the
+normalize queue carries those queued before it was, and runs them the same way), and a job that
+threw is delivered again a minute on, three times at most, after which the cron ends its Rebuild. A
+job delivered again after its invocation died (CPU, memory, the isolate) builds no second map: one
+whose row has a map goes on from it (reconciled and not split: the split, in that invocation; split:
+the end), and else ends with what stopped it ("the job stopped while it built the map", "before map
+N was reconciled"), giving back a turn the map took whose batch never landed (`WHERE NOT EXISTS` its
+`topic_reconciles` row: a landed batch keeps it, no double count), so it holds off neither the next
+Rebuild nor the cron's week. A delivery again comes after the invocation that took the turn ended,
+so no batch is still to come. A split's job delivered again after it was done splits nothing. The
+cron ends every Rebuild open longer than ASK_MS, longer than a queue job lives ("the job did not
+finish"), giving back its map's turn the same way, in one batch before, so the page shows no Rebuild
+under way for one whose job is gone; a split that did not run (its job not queued, its run dead or
+failed) the page says so. The cron's own map is reconciled in its run and split by the same job (a
+cron run is not delivered again: one that dies between the reconcile and the queue leaves the map
+unsplit, which the page says; one that dies between its turn and its batch, seconds, keeps the turn
+without a reconcile). Model: [TopicRebuild.tla](models/TopicRebuild.tla) (two Rebuilds, two
+consumers of their jobs and of the splits' jobs, one dying, after the reconcile too, and its job
+delivered again, the cron, two reconciles failing, the clock between any two statements; `Broken`
+configurations: the turn's guard read before its write (two maps reconciled within the gap:
+`TopicRebuildBroken.cfg`), a failed reconcile keeping its turn (`TopicRebuildBrokenRelease.cfg`),
+the cron's week counted from the newest map, which a map only puts off
+(`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having the cron build a
+map every run (`TopicRebuildBrokenStorm.cfg`), the back-off counted from the maps the cron built
+rather than its tries, a failing build having it build every run (`TopicRebuildBrokenAttempt.cfg`),
+the try read before it is written, two cron runs at once both building
+(`TopicRebuildBrokenTwice.cfg`), a job delivered again that builds again, a second map of one
+Rebuild (`TopicRebuildBrokenResume.cfg`), and one that keeps the turn of a reconcile that never
+landed (`TopicRebuildBrokenGiveBack.cfg`); builds that fail, `TopicRebuildFails.cfg`, and two cron
+runs at once, `TopicRebuildCrons.cfg`, hold).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in

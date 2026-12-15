@@ -72,7 +72,9 @@ export const SCHEDULE = [
   ...entries({ every: 20, slot: 1 }, [
     'rethreads', 'suggest', 'dreams', 'githubRequests', 'claims', 'slackJoin', 'followRules',
     'deadJobs', 'topicRebuilds',
-  ], ['profiles', 'exports', 'topicMap', 'kbSearch']),
+  // The weekly topic map last: a build holds some 80 MB, and no heavy job of the tick starts
+  // after it (src/topicmap.js).
+  ], ['profiles', 'exports', 'kbSearch', 'topicMap']),
   // Slot 2 (:10, :30, :50).
   ...entries({ every: 20, slot: 2 }, [
     'experimentStates', 'bots', 'channels', 'topicBackfill', 'kbTopics', 'kbReviews', 'kbConfirm',

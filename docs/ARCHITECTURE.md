@@ -3089,8 +3089,10 @@ twice its share of all the map's threads). The lift keeps what is
   `POST /api/topics`) proposes topics once the newest reconciled map is a day old: the button
   says so ("Rebuild and propose topics", else "Rebuild map only", whose title says from when it
   would and when the cron will). It is asked (`topic_rebuilds`: inserted in one
-  statement only while no other is open and the day has passed; 202) and a job of the normalize
-  queue (`{ topicmap: id }`) builds the map and reconciles it in one invocation, under the queue's
+  statement only while no other is open and the day has passed; 202) and a job of the topic
+  map's own queue (`TOPICS`, `{ topicmap: id }`: one message a batch, one batch at a time, so no
+  other job of a queue shares its invocation; the normalize queue's jobs of before run as ever)
+  builds the map and reconciles it in one invocation, under the queue's
   limits, not the request's, while the map's dissolved clusters are at hand, which no row keeps;
   its split is a job of its own (`{ topicsplit: map }`), which reads the map back and its threads'
   vectors from CONTENT again (src/topicsplit.js `storedMap`: 13 MB of them for 4,400 threads, too
@@ -3099,12 +3101,27 @@ twice its share of all the map's threads). The lift keeps what is
   threads) a build took 14.6 s of CPU (with 105 s of its reads and the namer), the reconcile under
   4 s, and build, reconcile and the start of a split in one invocation passed 30 s; a
   twenty-minute cron run takes up to 10 s besides, which the cron's map's build and reconcile
-  share. One map per Rebuild: its build is taken first (`started_at`, migration 0163) and its map
-  recorded, so a job delivered again after its invocation died builds no second map, but splits a
-  map reconciled and not split, or ends the Rebuild with what stopped it, giving back a turn its
-  map took whose reconcile never landed. The cron ends a Rebuild open longer than ASK_MS (twenty
-  minutes), as one whose job died, and gives back its map's turn so too; one asked while another
-  is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
+share. Memory: an isolate has 128 MB, and the second Rebuild's job (Dec 15, in a batch of the
+  normalize queue) went past it while it built (`exceededMemory`). On a made-up inbox of
+  production's size (`node --expose-gc scripts/topic-map-memory.mjs`: 4,500 threads of 768
+  dimensions, posters' ids to 1,900) the build needed some 72 MB of heap (the least
+  `--max-old-space-size` it passes with) and as many again of array buffers: the vectors as arrays
+  of numbers (28 MB), the places' copy of the centred ones in eight bytes a dimension and a part in
+  eight bytes for each of 3,500 people, products and customers (50 MB), and each thread's posters as
+  an object keyed by people's ids, which V8 keeps as an array as long as the highest id (14 MB). Now
+  it needs 38 MB of heap and keeps two copies of the vectors in four bytes a dimension (13 MB each;
+  the places take over the centred ones and keep their parts in four bytes, 11 MB more while they
+  run), the posters as Maps, and the map written out to JSON a thread at a time, never as one object
+  of every thread: some 75 MB in all, at its most. The build logs each step's memory where the
+  runtime says (`route: 'topicmap'`, `action: 'build'`, `memory`; Node, not workerd: there the
+  invocation's outcome says it), and test/topicmapmemory.test.js bounds each step's on 5,000
+  threads. The cron's weekly build runs in its own tick last, after the tick's other heavy jobs
+  started (src/schedule.js). One map per Rebuild: its build is taken first (`started_at`, migration
+  0163) and its map recorded, so a job delivered again after its invocation died builds no second
+  map, but splits a map reconciled and not split, or ends the Rebuild with what stopped it, giving
+  back a turn its map took whose reconcile never landed. The cron ends a Rebuild open longer than
+  ASK_MS (twenty minutes), as one whose job died, and gives back its map's turn so too; one asked
+  while another is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
   before, and says why and from when; it holds no week off, as the cron counts from the newest
   reconciled map (counted from the newest map, a Rebuild on the sixth day would put the cron's
   reconcile off to the thirteenth), and a Rebuild's reconcile starts the week again. The page
