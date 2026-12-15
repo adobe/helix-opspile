@@ -483,10 +483,24 @@ describe('a thread\'s long texts in Japanese', () => {
     assert.equal(saved.status, 200, await saved.clone().text());
     await withPi([ext], async (run) => {
       const told = await asModel(run, 'get_draft', {});
-      fitsWithNote(told, /^\n\[Cut to fit: each source's quote shows its first 300 characters here; the draft's text is whole\. A codemode script gets the quotes whole \(get_draft's value\)\. The sources you give update_draft replace these, quotes and all\.\]$/);
+      fitsWithNote(told, /^\n\[Cut to fit: each source's quote shows its first 300 characters here; the draft's text is whole\. A codemode script gets all of them whole \(get_draft's value\)\. The sources you give update_draft replace these, quotes and all\.\]$/);
       assert.ok(told.includes(`\n\n${body}\n[Cut to fit`), 'the draft\'s text, whole');
       const { got } = await asScript(run, 'get_draft', {}, `{ quotes: ${JSON.stringify(sources.map((s) => s.quote))}.every((q) => v.includes(q)), ends: v.endsWith(${JSON.stringify(body)}) }`);
       assert.deepEqual(got, { quotes: true, ends: true });
+    });
+    // Addresses and titles as long as a source may have too, in Japanese: the last sources go.
+    const [{ updated_at: base }] = env.DB.rows('SELECT updated_at FROM drafts');
+    const long = sources.map((x, i) => ({
+      ...x, url: `https://docs.example.org/${i}/${'削除'.repeat(105)}`, title: `${i}: ${'キャッシュの削除'.repeat(24)}`,
+    }));
+    const again = await saveDraft(env, me, {
+      thread: THREAD, text: body, mentions: [], sources: long, base,
+    }, () => true);
+    assert.equal(again.status, 200, await again.clone().text());
+    await withPi([ext], async (run) => {
+      const told = await asModel(run, 'get_draft', {});
+      fitsWithNote(told, /^\n\[Cut to fit: only the first \d of the 10 sources are shown here, without their quotes; the draft's text is whole\. A codemode script gets all of them whole/);
+      assert.ok(told.includes(`\n\n${body}\n[Cut to fit`), 'the draft\'s text, whole');
     });
   });
 });

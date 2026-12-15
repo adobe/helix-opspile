@@ -4987,8 +4987,8 @@ and pi's `bash`. Some tools fit their text themselves:
   characters of Japanese are 90 KB, of which pi kept 50. A part is no longer than before, so
   Clef checks no more of a file than it did.
 - `get_draft` is too long only with ten long quotes in Japanese or Chinese (three bytes a
-  character): then the model gets the sources' quotes cut, never the draft's text, which comes
-  last, and a script gets them whole.
+  character): then the model gets the sources' quotes cut (and, with long addresses too, only the
+  first sources), never the draft's text, which comes last, and a script gets them all whole.
 - `list_extraction_rules` is JSON, 42 KB with the migrations' rules and technologies alone, and
   a team's catalog takes it past pi's bound: then the model gets a rule or technology a line, the
   team's own first, and a script the JSON, whole.

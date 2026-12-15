@@ -1689,24 +1689,31 @@ export function opspileExtension(ctx) {
           if (!draft) {
             return text('There is no draft. update_draft without `base` creates one.');
           }
-          // Its sources' quotes cut to `quote` characters (0: left out).
-          const shown = (quote = Infinity) => {
+          // Its first `count` sources, their quotes cut to `quote` characters (0: left out).
+          const shown = (quote = Infinity, count = Infinity) => {
             const short = (s) => (s.quote && s.quote.length > quote
               ? { ...s, quote: quote ? `${s.quote.slice(0, quote)}\u2026` : undefined } : s);
-            const cited = draft.sources.map((s) => `- ${JSON.stringify(short(s))}`).join('\n');
+            const cited = draft.sources.slice(0, count).map((s) => `- ${JSON.stringify(short(s))}`).join('\n');
             const pictures = (draft.files || []).map((f) => `- ${f.name} (${f.type}, ${Math.ceil(f.size / 1024)} KB)`).join('\n');
             return `version: ${draft.updated_at}\nsaved by: ${draft.by.name || 'someone'}${cited ? `\nsources:\n${cited}` : ''}${pictures ? `\nfiles (sent with it):\n${pictures}` : ''}\n\n${draft.body}`;
           };
           const whole = shown();
-          // Too long for pi (ten long quotes, in Japanese or Chinese, three bytes a character):
-          // the quotes are cut for the model, never the draft's text, which comes last.
-          const max = within(whole, PI_BOUND) ? Infinity
-            : [300, 100, 0].find((n) => within(shown(n), MODEL_TEXT));
-          if (max === Infinity || max === undefined) {
+          if (within(whole, PI_BOUND)) {
             return text(whole);
           }
-          const note = `[Cut to fit: each source's quote shows ${max ? `its first ${max} characters` : 'nothing'} here; the draft's text is whole. A codemode script gets the quotes whole (get_draft's value). The sources you give update_draft replace these, quotes and all.]`;
-          return { output: [{ type: 'text', text: `${shown(max)}\n${note}` }], structuredOutput: scriptText(whole) };
+          // Too long for pi (long quotes or addresses, in Japanese or Chinese, three bytes a
+          // character): the quotes are cut for the model, then the last sources, never the
+          // draft's text, which comes last (8,000 characters at most: it always fits).
+          const n = draft.sources.length;
+          const fewer = draft.sources.map((_, i) => [0, n - 1 - i]);
+          const [quote, count] = [[300, n], [100, n], [0, n], ...fewer]
+            .find(([q, c]) => within(shown(q, c), MODEL_TEXT)) || [0, 0];
+          let cut = `each source's quote shows ${quote ? `its first ${quote} characters` : 'nothing'} here`;
+          if (count < n) {
+            cut = `only the first ${count} of the ${n} sources are shown here, without their quotes`;
+          }
+          const note = `[Cut to fit: ${cut}; the draft's text is whole. A codemode script gets all of them whole (get_draft's value). The sources you give update_draft replace these, quotes and all.]`;
+          return { output: [{ type: 'text', text: `${shown(quote, count)}\n${note}` }], structuredOutput: scriptText(whole) };
         },
       }),
       defineTool({
