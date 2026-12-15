@@ -55,8 +55,9 @@ export {
  * CRON_RETRY_MS, whatever came of the try), and by the admin team and team managers on the page
  * (src/topicrebuild.js); one row of `topic_maps` each, the newest KEEP kept, and the newest
  * reconciled one too, which the next reconcile compares with. A map is reconciled with the topic
- * files and split (`afterBuilt`) when it takes its turn (`claimReconcile`): at most one map every
- * MIN_RECONCILE_GAP. The expert finder reads the newest (src/topicindex.js).
+ * files (`afterBuilt`) when it takes its turn (`claimReconcile`): at most one map every
+ * MIN_RECONCILE_GAP; then split, in a queue job of its own. The expert finder reads the newest
+ * (src/topicindex.js).
  */
 
 export const MIN_MESSAGES = 3;
@@ -523,7 +524,7 @@ export function productsOf(facts, techRows) {
 }
 
 /** The threads' vectors from CONTENT, by thread key; those it does not have are left out. */
-async function vectorsOf(env, keys) {
+export async function vectorsOf(env, keys) {
   const ids = await Promise.all(keys.map((k) => threadVectorId(k)));
   const byId = new Map(ids.map((id, i) => [id, keys[i]]));
   const out = new Map();
@@ -1062,8 +1063,9 @@ export async function claimReconcile(env, id, now = new Date()) {
 }
 
 /**
- * Map `built` (buildTopicMap's, with its `parts`), reconciled and split by `after`
- * (src/topicsplit.js afterMap) when it takes its turn (claimReconcile). A reconcile that failed
+ * Map `built` (buildTopicMap's, with its `parts`), reconciled by `after` (src/topicrebuild.js
+ * reconcileThenSplit, which queues its split) when it takes its turn (claimReconcile, as of
+ * `now`: the job's caller gives the time after its build, not before). A reconcile that failed
  * gives the turn back, unless its batch landed (`topic_reconciles`): a failure is no reconcile,
  * and the next Rebuild may try again. What `after` answered, or `{ reconciled: false }`.
  */

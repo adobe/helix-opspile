@@ -76,7 +76,7 @@ import { sweepFollowCounts } from './followcounts.js';
 import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics } from './topicdrafts.js';
 import { runReviews } from './topicreviews.js';
-import { afterMap } from './topicsplit.js';
+import { endStaleRebuilds, reconcileThenSplit } from './topicrebuild.js';
 import { offPeak, sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
 import { sweepTrends } from './trends.js';
@@ -496,11 +496,15 @@ const handlers = {
       .then((r) => console.log(JSON.stringify({ route: 'cron', followCounts: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', followCounts: 'error', error: e.message }))));
     // The Topics page's map (src/topicmap.js), once the newest reconciled one is a week old,
-    // reconciled with the topic files (src/topicdrafts.js) and split (src/topicsplit.js) when it
-    // takes its turn: a Rebuild's reconcile (src/topicrebuild.js) starts the week again.
-    ctx.waitUntil(sweepTopicMap(env, new Date(), { after: afterMap })
+    // reconciled with the topic files (src/topicdrafts.js) when it takes its turn, and split
+    // (src/topicsplit.js) by a queue job of its own (src/topicrebuild.js): a Rebuild's reconcile
+    // starts the week again. And the Rebuilds whose job died, ended as such.
+    ctx.waitUntil(sweepTopicMap(env, new Date(), { after: reconcileThenSplit })
       .then((r) => console.log(JSON.stringify({ route: 'cron', topicMap: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', topicMap: 'error', error: e.message }))));
+    ctx.waitUntil(endStaleRebuilds(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', topicRebuilds: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', topicRebuilds: 'error', error: e.message }))));
     // The Topics page's trends (src/trends.js): the topics of the threads the newest topic map
     // does not have.
     ctx.waitUntil(sweepTrends(env)

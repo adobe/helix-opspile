@@ -590,9 +590,10 @@ export const TOPIC_PAGE = {
  * scripts/dev-ui.mjs, of the made-up map: `propose` (its topics were proposed two days ago: a
  * Rebuild proposes them again, and does in the preview, a few seconds a step), `map-only` (three
  * hours ago: a map only, which says from when it would), `reconciling` (a Rebuild Dana asked three
- * minutes ago, its map built and being reconciled). `ago` the minutes since the map was
- * reconciled, `report` what its reconcile and split counted (`topic_reconciles`), `asked` the
- * minutes since the Rebuild was asked, or none.
+ * minutes ago, its map built and being reconciled), `splitting` (reconciled, its split's job under
+ * way), `unsplit` (reconciled five hours ago, and its split did not run). `ago` the minutes
+ * since the map was reconciled, `report` what its reconcile and split counted
+ * (`topic_reconciles`), `asked` the minutes since the Rebuild was asked, or none.
  */
 const REPORT = {
   clusters: 31,
@@ -611,6 +612,11 @@ export const TOPIC_REBUILDS = {
   propose: { ago: 2 * 24 * 60, report: REPORT, asked: null },
   'map-only': { ago: 3 * 60, report: REPORT, asked: null },
   reconciling: { ago: 1, report: null, asked: 3 },
+  splitting: { ago: 1, report: { ...REPORT, split: undefined }, asked: 4 },
+  // Its job's invocation died after the reconcile, and the split did not run.
+  unsplit: {
+    ago: 5 * 60, report: { ...REPORT, split: { error: 'the job stopped before it' } }, asked: null,
+  },
 };
 export const TOPIC_REBUILD_REPORT = REPORT;
 

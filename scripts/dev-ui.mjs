@@ -25,7 +25,8 @@
  *   node scripts/dev-ui.mjs --new      # as --no-team, signed in for the first time: nothing yet
  *   node scripts/dev-ui.mjs --big      # a prod-sized inbox (some 250 threads, long ones too)
  *   node scripts/dev-ui.mjs --rebuild=map-only  # the Topics page's Rebuild builds a map only
- *                                               # (`reconciling`: one under way; default
+ *                                               # (`reconciling`, `splitting`: one under way;
+ *                                               # `unsplit`: its split did not run; default
  *                                               # `propose`; TOPIC_REBUILDS of dev-ui-fixtures.mjs)
  *   node scripts/dev-ui.mjs --latency=400  # every /api answer waits 400 ms, as production's do
  *   GRAPHVIZ_ORIGIN=http://localhost:8789 npm run ui:dev  # diagrams drawn by `npm run graphviz:dev`
@@ -368,8 +369,8 @@ for (const [team, path, review] of TOPIC_REVIEWS) {
       .run(id, ago(c.ago), JSON.stringify(c.report));
   }
   if (c.asked) {
-    db.prepare('INSERT INTO topic_rebuilds (asked_by, asked_at, map) VALUES (?, ?, ?)')
-      .run(store.me.name, ago(c.asked), id);
+    db.prepare(`INSERT INTO topic_rebuilds (asked_by, asked_at, started_at, map)
+      VALUES (?1, ?2, ?2, ?3)`).run(store.me.name, ago(c.asked), id);
   }
 }
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
@@ -528,12 +529,19 @@ async function previewRebuild() {
     db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
       .run(new Date().toISOString(), map);
   }, 4000);
+  // Reconciled: its report, without the split, which is a job of its own.
+  setTimeout(() => {
+    db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(map, new Date().toISOString(), JSON.stringify({
+        ...TOPIC_REBUILD_REPORT, split: undefined,
+      }));
+  }, 12000);
   setTimeout(() => {
     const at = new Date().toISOString();
     db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
       .run(map, at, JSON.stringify(TOPIC_REBUILD_REPORT));
     db.prepare('UPDATE topic_rebuilds SET done_at = ? WHERE id = ?').run(at, id);
-  }, 15000);
+  }, 24000);
   return [{ rebuild: await rebuildState(env) }, 202];
 }
 

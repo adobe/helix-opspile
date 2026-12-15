@@ -20,7 +20,7 @@ import { attachmentsOf, exportThreads, queueExport } from './clickhouse.js';
 import { ensureChannelKnowledgeBases } from './kb.js';
 import { LABEL_DELAY_SECONDS, labelThread } from './label.js';
 import { backfillTopics } from './topicbackfill.js';
-import { runRebuild } from './topicrebuild.js';
+import { runRebuild, runSplit } from './topicrebuild.js';
 import { VECTORIZE_DELAY_SECONDS, vectorizeThread } from './vectors.js';
 import { linkThread } from './threadlinks.js';
 import { dethread, rethread, RETHREAD_DELAY_SECONDS } from './rethread.js';
@@ -801,6 +801,7 @@ export async function consume(batch, baseEnv, meter = null) {
       || (body.retitle && `retitle:${body.retitle}`)
       || (body.topics && `topics:${body.topics}`)
       || (body.topicmap && `topicmap:${body.topicmap}`)
+      || (body.topicsplit && `topicsplit:${body.topicsplit}`)
       || (body.files && `files:${body.files}`)
       || (body.refile && `refile:${body.refile.source}:${body.refile.channelId}`)
       || (body.catchup && `catchup:${body.catchup.channelId}`)
@@ -887,10 +888,15 @@ export async function consume(batch, baseEnv, meter = null) {
           await announceFollowed(env, body.topics, null, r.areas);
         }
       } else if (body.topicmap) {
-        // A Rebuild of the Topics page that proposes topics (src/topicrebuild.js): the map built,
-        // reconciled and split in this invocation, where its vectors are at hand.
+        // A Rebuild of the Topics page that proposes topics (src/topicrebuild.js): the map built
+        // and reconciled in this invocation, where its clusters are at hand; its split queued.
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await runRebuild(env, body.topicmap) };
+      } else if (body.topicsplit) {
+        // A reconciled map's split (src/topicrebuild.js), in an invocation of its own: the map
+        // read back, with its threads' vectors.
+        // eslint-disable-next-line no-await-in-loop
+        r = { key, ...await runSplit(env, body.topicsplit, body.rebuild || null) };
       } else if (body.export) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await exportThreads(env, body.export, { at: body.at || null }) };

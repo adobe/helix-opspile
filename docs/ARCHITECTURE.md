@@ -2643,9 +2643,9 @@ and an unchanged thread is never labeled twice):
   draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
   "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
   title (`review` in `GET /api/topics`).
-  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): in the
-  same run, after the reconcile (none after a failed one) and while the map's vectors are at hand,
-  each confirmed area and
+  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): after
+  the reconcile (none after a failed one), in a queue job of its own, of the map read back with its
+  threads' vectors from CONTENT ("Topic maps"), each confirmed area and
   topic (not a part: the tree has no level under it) is split when its threads of the last
   SPLIT_WEEKS (26) weeks, of the map's, as Clef answered them (`thread_areas`; a topic once Clef
   asked it on ANSWERED of its parent's), are more than SPLIT_SHARE (0.25) of its parent's (two of
@@ -3072,21 +3072,33 @@ twice its share of all the map's threads). The lift keeps what is
   says so ("Rebuild and propose topics", else "Rebuild map only", whose title says from when it
   would and when the cron will). It is asked (`topic_rebuilds`: inserted in one
   statement only while no other is open and the day has passed; 202) and a job of the normalize
-  queue (`{ topicmap: id }`) builds the map, reconciles and splits it in one invocation: under
-  the queue's limits (fifteen minutes, and CPU of its own, which the request's budget and its
-  client's connection would not give, a reconcile and split taking some seven seconds of CPU for
-  4,400 threads), and while the map's vectors are at hand, which no row keeps (some 13 MB). A
-  Rebuild open longer than ASK_MS (twenty minutes) is let go, as one whose job died; one asked
-  while another is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
+  queue (`{ topicmap: id }`) builds the map and reconciles it in one invocation, under the queue's
+  limits, not the request's, while the map's dissolved clusters are at hand, which no row keeps;
+  its split is a job of its own (`{ topicsplit: map }`), which reads the map back and its threads'
+  vectors from CONTENT again (src/topicsplit.js `storedMap`: 13 MB of them for 4,400 threads, too
+  big for a row), and so is the cron's map's. Each has an invocation's CPU, up to five minutes
+  (`limits.cpuMs`, cloudflare.config.ts; the default is 30 s). On production (Dec 2026, 4,459
+  threads) a build took 14.6 s of CPU (with 105 s of its reads and the namer), the reconcile under
+  4 s, and build, reconcile and the start of a split in one invocation passed 30 s; a
+  twenty-minute cron run takes up to 10 s besides, which the cron's map's build and reconcile
+  share. One map per Rebuild: its build is taken first (`started_at`, migration 0163) and its map
+  recorded, so a job delivered again after its invocation died builds no second map, but splits a
+  map reconciled and not split, or ends the Rebuild with what stopped it, giving back a turn its
+  map took whose reconcile never landed. The cron ends a Rebuild open longer than ASK_MS (twenty
+  minutes), as one whose job died, and gives back its map's turn so too; one asked while another
+  is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
   before, and says why and from when; it holds no week off, as the cron counts from the newest
   reconciled map (counted from the newest map, a Rebuild on the sixth day would put the cron's
   reconcile off to the thirteenth), and a Rebuild's reconcile starts the week again. The page
   follows one under way (`GET /api/topics/rebuild`, every ten seconds, without the map):
-  "Proposing topics: building the map…", "Reconciling…", then what the newest reconcile came to
-  (`topic_reconciles.report`: candidates, splits, the drafts written since and those in the
-  works, its timings; a reconcile is done once its report has its split), or a Rebuild that
-  came to nothing. Each is logged: `route: 'topics'`, `action: 'reconcile'` (`ms`), `split`
-  (`ms`) and `rebuild` (`build_ms`, `reconcile_ms`, `split_ms`, `ms`). `POST /api/admin/topics`
+  "Proposing topics: building the map…", "Reconciling…", "Splitting the big topics…", then what
+  the newest reconcile came to (`topic_reconciles.report`: candidates, splits, the drafts written
+  since and those in the works, its timings; a reconcile is done once its report has its split,
+  and "the split did not run" when it has none, or its error), or a Rebuild that came to nothing.
+  Each is logged: `route: 'topics'`, `action: 'reconcile'` (`ms`), `split` (`ms`, `read_ms`) and
+  `rebuild` (`build_ms`, `reconcile_ms`); the Workers clock moves only at I/O, so these are wall
+  times, and each step's CPU is its invocation's `cpuTimeMs` in Workers Logs (the jobs' keys,
+  `topicmap:<id>` and `topicsplit:<map>`, in the normalize log). `POST /api/admin/topics`
   builds a map only, as before.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
