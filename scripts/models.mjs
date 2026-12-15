@@ -269,6 +269,9 @@ async function main(args) {
   if (names.length && all.length !== names.length) {
     throw new Error(`no such model: ${names.filter((n) => !all.some((m) => m.name === n)).join(', ')}`);
   }
+  console.log(typeof Worker.prototype.cpuUsage === 'function'
+    ? `limit: ${LIMIT_MS / 1000} s of CPU per configuration (Node ${process.versions.node})`
+    : `limit: ${LIMIT_MS / 1000} s on the clock per configuration: Node ${process.versions.node} has no worker.cpuUsage`);
   const jobs = [];
   for (const m of all) {
     if (stamping) {
