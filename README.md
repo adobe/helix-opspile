@@ -654,7 +654,8 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   grep, ripgrep, sed, gawk, jq, yq, find, diff, tar, gzip, zip, xz, html2markdown, curl, dig,
   host, nslookup, openssl, git, `qjs`, a JavaScript interpreter, and `dot`), **Data** (Base,
   with sqlite3 and strings) or **GitHub** (Base, with `gh`, the GitHub CLI; give the team a
-  `GH_TOKEN` secret for `api.github.com`).
+  `GH_TOKEN` secret for `api.github.com`). Each has a browser variant. The **Browser + SLICC CLI**
+  image adds `slicc` and `newrelic-ro` to **Data + browser**.
   An image is a stack of read-only layers, as a container image is, defined in
   [scripts/computer-images.mjs](scripts/computer-images.mjs). They live in the `IMAGES`
   bucket, not in the Worker, and a computer mounts its image at `/opt/image` without copying
@@ -1151,9 +1152,18 @@ curl localhost:8788 -d '{"image":"browser","timeout":60,"command":"playwright-cl
 curl localhost:8788 -d '{"image":"browser","command":"playwright-cli resize 390 844; playwright-cli screenshot --filename=m.png"}'
 ```
 
-The opt-in `slicc` image adds the in-kernel SLICC CLI to `browser`; its commands are
-`slicc` and `playwright-cli` in addition to Base's. Choosing this image does not connect
-to an owner's browser or grant a lease. The pinned WASI 1.89.0 includes the waiting requester.
+The opt-in **Browser + SLICC CLI** image (`slicc`) has `sqlite3`, `strings`, `playwright-cli`,
+`slicc` and [`newrelic-ro`](https://github.com/ai-ecoverse/ai-aligned-newrelic) besides Base.
+For NRQL and NerdGraph, save the **raw New Relic user key** as a Computer secret named
+`NEW_RELIC_API_KEY`. Restrict it to **`api.newrelic.com`** (US, default). For EU or Japan use
+`api.eu.newrelic.com` or `api.jp.newrelic.com` instead and run the command with
+`NEW_RELIC_REGION=EU` or `NEW_RELIC_REGION=JP`. Pass the account separately with
+`newrelic-ro nrql query -a <accountId> -q '<NRQL>'`. The CLI sees only a placeholder and cannot
+parse an account prefix inside a secret. Use a key with only the read and account permissions
+needed: the CLI refuses writes, but other programs such as curl can use the key on the same host.
+
+Choosing this image does not connect to an owner's browser or grant a lease. The pinned WASI
+1.89.0 includes the waiting requester.
 Use native slicc 1.92.1 or later in a terminal for trust and per-request approval: its
 full-screen console goes through `Browser ─ Link ─ Trust ─ Request ─ Access`, as the card does,
 and links by itself once the card has the broker fingerprint (`--plain` for line prompts, or

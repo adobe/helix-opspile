@@ -274,6 +274,15 @@ export const CHECKS = [
     command: 'slicc --version && slicc lease --help >/dev/null && slicc tray --help >/dev/null && playwright-cli --version',
     match: /^slicc \d+\.\d+\.\d+\nplaywright-cli \d+\.\d+\.\d+\n$/,
   },
+  {
+    name: 'slicc: data tools and only the read-only New Relic CLI',
+    image: 'slicc',
+    command: 'sqlite3 :memory: "select 42" && printf "hello\\0" | strings'
+      + ' && ! command -v newrelic && newrelic-ro version'
+      + ' && { NEW_RELIC_API_KEY=test newrelic-ro config reset --key loglevel 2>&1; echo $?; }',
+    match: /^42\nhello\nnewrelic-ro version \S+\nread-only build forbids this operation\n2\n$/,
+    timeout: 120,
+  },
   ...uploadChecks(),
   // Graphviz's dot (the diagrams layer), in Base.
   {

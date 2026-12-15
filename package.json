@@ -52,6 +52,7 @@
     "@adobe/helix-rum-enhancer": "2.53.0",
     "@ai-ecoverse/slicc-cdp": "2.15.5",
     "@ai-ecoverse/slicc-kernel": "1.203.2",
+    "@ai-ecoverse/wasi-ai-aligned-newrelic": "https://github.com/ai-ecoverse/ai-aligned-newrelic/releases/download/wasi-0.117.9-1/ai-ecoverse-wasi-ai-aligned-newrelic-0.117.9-1.tgz",
     "@ai-ecoverse/wasi-gh": "2.102.0-3",
     "@ai-ecoverse/wasi-html-to-markdown": "2.5.2-1",
     "@ai-ecoverse/wasi-quickjs": "0.18.0-1",
