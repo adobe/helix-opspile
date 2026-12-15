@@ -5346,6 +5346,15 @@ the draft. A post may name the draft version it sends, which uses the draft up. 
 back through the platform's events like any message; the agent keeps the ids of its latest
 posts and is not told about them, so it never answers itself.
 
+**Internal incident triage.** On first assignment in a team's enabled Slack signal channel, the
+agent gets one extra task if the channel is internal and unshared, posting is explicitly on for
+that channel (not just the team or a grant), and the thread is under 15 minutes old and contains
+only screened bot messages, none the app's own. For a firing, not routine notices or all-clears,
+check telemetry and post a short observation in the thread even if the cause is unknown. Check
+again for staff or recovery first; no speculation, identifiers or customer details. This is part
+of the assignment in both prompt variants, not a new posting permission or an automatic send
+(`assessment` in src/agent/delivery.js).
+
 With `post_message` the agent also reacts (`add_reaction`, `reactAsApp` in
 `src/agent/posting.js`) to a message of its entry, as the app: on Slack `reactions.add` with the
 bot token (bot scope `reactions:write`), on Discord `PUT …/reactions/<emoji>/@me` as the bot
