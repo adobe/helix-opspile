@@ -3408,8 +3408,9 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
 - **What started before.** A shown hunch reads the signals of the 72 hours before it started and
   the 24 after (`signalsAround`), the closest before first; it started when most of its threads
   did (`anchorOf`: the median of its members' starts, so one stray old thread does not pull it
-  days back); kept with it (`signals`)
-  once the signals database answered (`signals_at`).
+  days back). Keep up to 50 in time order (`signals`) once the signals database answered
+  (`signals_at`). Choose ten on read, after filtering by scope and ranking by the visible
+  members' evidence (Signal relevance below). Older, shorter snapshots still work.
 - **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
   src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',
   counted, never named, unless it may read them. A hub's agent hears of each thread that joins,
@@ -3498,6 +3499,24 @@ the last declaration going away starts a 24-hour grace period, then polling stop
 history. The next poll run reads new sources. Identical kind/URL pairs due in one run share the
 response, not IDs, items or access. Different validators cause a full read rather than sharing a
 304 with a new source. See Signal monitors in docs/STATE-MACHINES.md.
+
+**Signal relevance** (src/signalrelevance.js). The agent's default `query_signals` ranks visible
+feeds before limiting the rows. An exact site match comes first (a `site` fact or the host of a
+URL against a Site's path, title or aliases in that customer's KB). Then a thread product
+(`thread_tech`; features count for their product), a Product Area whose relative path matches a
+counted topic or its parent, then a product on the customer's stack (`org_stacks`; resolve catalog
+moves). A customer's KB conversation also favors feeds of its Sites. Keep the strongest reason
+per source, not a vote per mention. Ties keep the old time order. No match grants access. Never
+return the site, path, stack contents or thread that supplied the reason. Explicit SQL, the MCP
+server's recent feed query and the episodes that constitute an alert hunch keep their order.
+
+For a full hunch view, use only shown, readable members, excluding hubs. Thread agents use only
+their own entry. The thread menu shares one lazy ranking for the open thread across its hunches,
+only where it is a visible, shown member. Individual channels contribute no customer evidence.
+List summaries take the first ten visible candidates without doing per-hunch ranking queries.
+A failed ranking read falls back to time order on this request only; neither scores nor a viewer's
+order are stored. Neither Clef's input nor the decision that threads belong together depends on
+this ordering.
 
 **Adding a feed kind.** Add an entry to `FEED_KINDS` in src/signalkinds.js with a stable key
 (1–64 lowercase letters, digits, underscores or hyphens; `channel` is reserved), a `label` and
