@@ -1379,6 +1379,21 @@ agent connects), so the agent connects to it no more once it ended or was revoke
 its grants; [ToolApproval.tla](models/ToolApproval.tla) who grants another team's server, across
 refiles and a stale target, and what the agent connects to after.
 
+**Personal MCP server.** asked → granted by its owner → called in their sidebar turns → ended
+(`src/agent/personal.js`; a tool request whose `approvers` is `person:<id>`). A person's own server
+or their GitHub is never on in a channel: a thread's agent gets it by its owner's grant only, and
+only the owner grants it (`mayApprove`, asked again as they click, from the server's row:
+`approversNow`), once it works (`personalGrantProblem`); anyone who works the thread may deny it or
+end it early. Who the agent may ask for is the author of the sidebar message it answers, never
+anyone else. Granted, it is in the agent's catalog while the grant lasts and the server is on, but
+each call asks who the turn answers now, from the turn's latest input (`currentSpeaker`): a turn on
+the thread's messages, another colleague's sidebar message, or one a thread message was steered
+into calls nothing, and is told why. Nothing about it is stored: it is read off the transcript
+as the script calls, so no state can disagree. A client opened in the owner's turn is dropped at the
+next input's sync if the grant ended, as for any server ("Tool request"). Switched off or removed,
+it leaves the catalog at the next sync, and a connection finds none. Modelled in
+[PersonalServer.tla](models/PersonalServer.tla).
+
 **Sidebar message.** asked → answered (or failed → answered) (`sidebar_messages`, `src/sidebar.js`,
 `src/agent/sidebar.js`). The person's row is written before the agent is told, and deleted when the
 agent did not take it, so an answer is only ever kept for a message the thread has (the insert
@@ -1575,13 +1590,14 @@ switches.
 ## Credentials
 
 **MCP OAuth grant.** none → signing in → connected → rejected (`grantState` in
-`src/agent/mcpoauth.js`, from the `oauth_*` columns). One refresh at a time, under the `oauth_lock`
+`src/agent/mcpoauth.js`, from the `oauth_*` columns of `mcp_servers`, or of `person_mcp_servers`
+for a person's own server, whose grant is theirs). One refresh at a time, under the `oauth_lock`
 lease, which gives back only its own lease, and gives the server up within it (10 s). Disconnecting
 and signing in do not wait for it, so a refresh writes only over the sealed grant it started from.
 One that lost revokes what it got, unless the grant is still the same one. What the server gave a
 refresh is all there is of the grant once it rotates refresh tokens, so a write D1 fails is asked
 again (`insist`), twice. Disconnecting, or a change that forgets the grant (`resetOauth` in
-src/mcpadmin.js), forgets first and then revokes what its write replaced, read in the same batch:
+src/agent/mcpoauth.js), forgets first and then revokes what its write replaced, read in the same batch:
 a refresh may have stored another refresh token since. The model is
 [OAuthGrant.tla](models/OAuthGrant.tla), for both grants.
 
@@ -1593,6 +1609,19 @@ Connecting again revokes the grant before once the new one is kept (the one its 
 in the same batch), and revokes the new one when the row is gone; disconnecting deletes the row and
 revokes what it deleted (`RETURNING`). Modelled with the MCP OAuth grant in
 [OAuthGrant.tla](models/OAuthGrant.tla) (`OAuthGrantFluffy.cfg`).
+
+**GitHub user grant.** none → signing in → connected → rejected → signing in → connected, or
+stale (`grantState` in `src/agent/githubuser.js`, from a person's row of `github_user_grants`). The
+FluffyJaws grant's rules, one row per person: one refresh at a time under `refresh_lock`, a refresh
+writes only over the sealed tokens it started from (GitHub uses each refresh token once), one that
+lost revokes the access token it got unless the grant is the same, and a write D1 fails is asked
+again (`insist`). Connecting again revokes the access token before once the new one is kept (the
+one its write replaced, read in the same batch), and the new one when the row is gone;
+disconnecting deletes the row and revokes the whole authorization at GitHub (`RETURNING`). A grant
+GitHub refuses for good (`bad_refresh_token`) is dropped with the reason until they connect again.
+A grant of another write app than the one now (the admin team made a new one) is `stale`: none,
+until they connect again. Modelled with the FluffyJaws grant in
+[OAuthGrant.tla](models/OAuthGrant.tla) (`Fluffy`).
 
 **Computer secret.** none → set → changed → deleted (a row in `agent_secrets`,
 `src/secretadmin.js`). Not stored anywhere else: the shell has only a placeholder, and the gateway

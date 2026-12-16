@@ -1723,6 +1723,14 @@ export function createAdmin(store, {
     DB.sqlite.prepare(`INSERT INTO github_apps (id, slug, name, owner, html_url, client_id, private_key,
         created_by, created_at) VALUES (1, 'opspile-preview', 'opspile preview', 'acme-labs',
         'https://github.com/apps/opspile-preview', 'Iv1.preview', ?, 'dev', '2026-10-20T09:00:00Z')`).run(key);
+    // And the app people connect their own GitHub with (src/agent/githubuser.js): installed
+    // where the made-up GitHub says, which needs no allowing.
+    return seal(env, 'preview-client-secret').then((secret) => DB.sqlite.prepare(`INSERT INTO
+        github_apps (id, slug, name, owner, html_url, client_id, private_key, client_secret,
+        created_by, created_at, kind) VALUES (2, 'opspile-preview-users', 'opspile preview users',
+        'acme-labs', 'https://github.com/apps/opspile-preview-users', 'Iv1.previewusers', ?, ?,
+        'dev', '2026-10-20T09:05:00Z', 'write')`).run(key, secret));
+  }).then(() => {
     // Allowed on acme-labs; someone-else installed it too, and waits to be allowed.
     DB.sqlite.exec(`INSERT INTO github_installations (id, app_id, account, approved_by, approved_at)
       VALUES (4242, 1, 'acme-labs', 'dana@example.com', '2026-10-21T09:00:00Z')`);

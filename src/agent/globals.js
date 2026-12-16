@@ -58,7 +58,7 @@ import {
  */
 
 export const GITHUB_MCP_URL = 'https://api.githubcopilot.com/mcp/readonly';
-const GITHUB_TOOLSETS = 'context,repos,issues,pull_requests,actions,discussions';
+export const GITHUB_TOOLSETS = 'context,repos,issues,pull_requests,actions,discussions';
 
 /**
  * How to call FluffyJaws: the arguments of the tools agents use most, the exact lookups that are

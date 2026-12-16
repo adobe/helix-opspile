@@ -1832,7 +1832,7 @@ function githubSetup(g) {
       <label class="fld"><span>Organization (optional)</span><input id="ghOrg" class="mono"></label>
       <label class="fld"><span>App name</span><input id="ghName"></label>
       <button class="primary"${gh.configured ? '' : ' disabled title="Not set up for this inbox"'}>Create on GitHub</button>
-    </form>`;
+    </form>${githubUsersSetup(gh)}`;
   }
   const rows = gh.installations.map((i) => `<div class="row2"><span title="${esc(i.approved ? `Allowed by ${i.approvedBy}, ${ago(i.approvedAt)}` : 'Agents cannot read this installation until it is allowed')}">${esc(i.account)}
       (${i.selection === 'all' ? 'all repositories' : 'selected repositories'}${i.suspended ? ', suspended' : ''})${i.approved ? '' : ' <b>waiting to be allowed</b>'}</span>
@@ -1840,7 +1840,31 @@ function githubSetup(g) {
   return `<div class="setup"><span>GitHub App <a href="${esc(gh.app.htmlUrl)}" target="_blank" rel="noopener">${esc(gh.app.slug)}</a>
     ${gh.app.owner ? `of ${esc(gh.app.owner)}` : ''}${gh.installations.length ? '. Agents read only installations allowed here.' : ', not installed yet'}</span>
     ${installLink(gh.app, gh.installations.length ? 'Install elsewhere or change repositories' : 'Install on repositories', !gh.installations.length)}</div>
-    ${rows ? `<div class="per">${rows}</div>` : ''}`;
+    ${rows ? `<div class="per">${rows}</div>` : ''}
+    ${githubUsersSetup(gh)}`;
+}
+
+/**
+ * The admin team's second GitHub App, which people connect their own GitHub account with (their
+ * menu in the inbox; src/agent/githubuser.js): it reads and writes as each of them, where it is
+ * installed and they may, for the agents they grant it to. Its installations need no allowing.
+ */
+function githubUsersSetup(gh) {
+  const u = gh.users;
+  if (!u) return '';
+  if (!u.app) {
+    return `<form class="setup" id="ghUsersCreate" autocomplete="off">
+      <span class="what">Create a second GitHub App, for people's own accounts: whoever connects theirs (in their menu of the inbox) can grant an agent in a thread their GitHub, which reads and writes as them, where this app is installed and they may.</span>
+      <label class="fld"><span>Organization (optional)</span><input id="ghUsersOrg" class="mono"></label>
+      <label class="fld"><span>App name</span><input id="ghUsersName"></label>
+      <button class="primary"${gh.configured ? '' : ' disabled title="Not set up for this inbox"'}>Create on GitHub</button>
+    </form>`;
+  }
+  const where = u.installations.length
+    ? `installed on ${u.installations.map((i) => esc(i.account)).join(', ')}` : 'not installed yet';
+  return `<div class="setup"><span>People connect their own GitHub with
+    <a href="${esc(u.app.htmlUrl)}" target="_blank" rel="noopener">${esc(u.app.slug)}</a>, ${where}: it reaches what they may there.</span>
+    ${installLink(u.app, u.installations.length ? 'Install elsewhere' : 'Install on accounts', !u.installations.length)}</div>`;
 }
 
 // A server the admin team alone switches (`may: false` for others), or on some platforms only.
@@ -2300,10 +2324,11 @@ function bindGlobals() {
       renderMcp({ kind: 'ok', text: `${g.title} is disconnected.` });
     };
   }
-  if ($('ghCreate')) {
-    $('ghCreate').onsubmit = async (e) => {
+  for (const [id, kind, org, name] of [['ghCreate', 'read', 'ghOrg', 'ghName'], ['ghUsersCreate', 'write', 'ghUsersOrg', 'ghUsersName']]) {
+    if (!$(id)) continue;
+    $(id).onsubmit = async (e) => {
       e.preventDefault();
-      const { ok, body } = await call('/api/kb/github/manifest', { method: 'POST', body: JSON.stringify({ org: $('ghOrg').value.trim(), name: $('ghName').value.trim() }) });
+      const { ok, body } = await call('/api/kb/github/manifest', { method: 'POST', body: JSON.stringify({ org: $(org).value.trim(), name: $(name).value.trim(), kind }) });
       if (!ok) { renderMcp({ kind: 'err', text: body.error || 'Could not start.' }); return; }
       // GitHub's manifest flow: post the manifest to GitHub, which asks to confirm and sends the
       // admin back with a code; opspile keeps the app and goes on to its installation.

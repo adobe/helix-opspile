@@ -85,7 +85,7 @@ import {
   chatOf, chatState, keepChats, talkInChat,
 } from './kbchat.js';
 import {
-  currentSidebar, inSidebar, keepAnswers, talk,
+  currentSidebar, currentSpeaker, inSidebar, keepAnswers, talk,
 } from './sidebar.js';
 import {
   agentToolsExtension, kbChatExtension, opspileExtension, staffExtension,
@@ -212,7 +212,11 @@ export class ThreadAgent extends Agent {
     this.bashRuns = new Map();
     // Not `this.mcp`: the Agents SDK's own MCP client manager lives there, and the SDK calls it
     // (listPrompts, listTools) when the agent starts.
-    this.servers = new AgentMcp(env, ctx.storage, { target: () => this.target() });
+    // A personal server is called only for the colleague whose sidebar message the turn answers.
+    this.servers = new AgentMcp(env, ctx.storage, {
+      target: () => this.target(),
+      speaker: () => currentSpeaker(this),
+    });
     // The memory experiment (src/agent/memorydb.js): its transcript and its traces go to
     // ClickHouse, where the deployment has one. Nothing here waits for them.
     this.memory = memoryEnabled(env)

@@ -99,7 +99,7 @@ import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
 import { consentHead, consentResponse } from '../src/oauth.js';
 import { releaseText } from '../src/agent/withheld.js';
-import { legacy as legacyAddress, pageOf } from '../src/address.js';
+import { inboxHref, legacy as legacyAddress, pageOf } from '../src/address.js';
 import { cleanPick } from '../src/rankevents.js';
 import { suggestMentions } from '../src/mention-match.js';
 import {
@@ -767,17 +767,61 @@ const maySee = (entry) => isInternal(adminApi.env, store.me) || mayWork(entry)
  * (another team's MCP server: its managers, and the admin team): with `--admin` all of them; with
  * `--manager` Edge ops', which she manages.
  */
-const approves = (approvers) => Boolean(approvers) && !MEMBER && !NO_TEAM
-  && (ADMIN || (MANAGER && approvers === 'edge'));
+const approves = (approvers) => {
+  // A personal server's owner alone (src/agent/personal.js): Dana's own, whatever her role.
+  if (/^person:/.test(approvers || '')) {
+    return approvers === `person:${ME}`;
+  }
+  return Boolean(approvers) && !MEMBER && !NO_TEAM && (ADMIN || (MANAGER && approvers === 'edge'));
+};
+/** Who decides `approvers`, by name: a team's, or a person's. */
+const decidersName = (approvers) => {
+  const person = /^person:(\d+)$/.exec(approvers || '');
+  if (person) {
+    return [...store.people.values()].find((p) => p.id === Number(person[1]))?.name;
+  }
+  return store.teams.find((t) => t.slug === approvers)?.name;
+};
+// Dana's own tools for agents (src/personaladmin.js), as GET /api/me/mcp answers them here.
+const myTools = {
+  servers: [{
+    id: 1,
+    name: 'tickets',
+    url: 'https://tickets.example/mcp',
+    description: 'My ticket queue',
+    headerNames: ['Authorization'],
+    auth: 'headers',
+    oauth: null,
+    allow: '',
+    enabled: true,
+    tools: [{ name: 'list_tickets' }, { name: 'comment' }],
+    checkedAt: new Date(Date.now() - 3600e3).toISOString(),
+    checkError: null,
+    updatedAt: new Date(Date.now() - 86400e3).toISOString(),
+    granted: 1,
+  }],
+  github: {
+    available: true,
+    problem: null,
+    app: { slug: 'opspile-users', installUrl: 'https://github.com/apps/opspile-users/installations/new' },
+    connected: false,
+    login: null,
+    name: null,
+    at: null,
+    error: null,
+    granted: 0,
+  },
+  oauth: true,
+};
 /** As src/api.js `shownToolRequests`: whether Dana decides each, and who does a routed one. */
-const shownTools = (entry, list) => list.map((r) => {
-  const name = store.teams.find((t) => t.slug === r.approvers)?.name;
-  return {
-    ...r,
-    may_decide: r.approvers ? approves(r.approvers) : mayWork(entry),
-    deciders: r.approvers ? decidersText(r.approvers, name) : null,
-  };
-});
+const shownTools = (entry, list) => list.map((r) => ({
+  ...r,
+  may_decide: r.approvers ? approves(r.approvers) : mayWork(entry),
+  deciders: r.approvers ? decidersText(r.approvers, decidersName(r.approvers)) : null,
+  // Her own GitHub, not connected yet: Connect GitHub on its card.
+  ...(r.name === `personal:github:${ME}` && r.status === 'pending' && !myTools.github.connected
+    ? { connect: `/api/me/github/start?${new URLSearchParams({ thread: r.thread })}` } : {}),
+}));
 /**
  * As src/waiting.js `openAsked`: the questions thread agents asked Dana, and with `--manager` the
  * tool requests routed to Edge ops, which she manages.
@@ -2935,6 +2979,75 @@ async function api(req, res, url) {
     }
     return json(res, { ...await followsNow(req), tech: await followable(adminApi.env) });
   }
+  // Dana's own tools for agents (src/personaladmin.js).
+  if (url.pathname === '/api/me/mcp' && req.method === 'GET') {
+    return json(res, as ? { readonly: true, servers: [], github: null } : myTools);
+  }
+  if (url.pathname === '/api/me/mcp' && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
+    const body = await readJson(req);
+    if (req.method === 'POST') {
+      if (!/^[a-z][a-z0-9_-]{0,31}$/.test(body.name || '')) {
+        return json(res, { error: 'the name is lowercase letters, digits, - and _, starting with a letter, like docs' }, 400);
+      }
+      const server = {
+        id: Math.max(0, ...myTools.servers.map((s) => s.id)) + 1,
+        name: body.name,
+        url: body.url,
+        description: body.description || null,
+        headerNames: (body.headers || []).map((h) => h.name),
+        auth: body.auth || 'headers',
+        oauth: body.auth === 'oauth' ? { connected: false } : null,
+        allow: '',
+        enabled: true,
+        tools: [],
+        checkedAt: null,
+        checkError: body.auth === 'oauth' ? null : 'connecting to the server timed out after 15 s',
+        updatedAt: new Date().toISOString(),
+        granted: 0,
+      };
+      myTools.servers.push(server);
+      return json(res, { ok: true, server });
+    }
+    const server = myTools.servers.find((s) => s.id === Number(body.id));
+    if (!server) {
+      return json(res, { error: 'no such server' }, 404);
+    }
+    if (req.method === 'DELETE') {
+      myTools.servers = myTools.servers.filter((s) => s !== server);
+      return json(res, { ok: true, deleted: server.id });
+    }
+    if (typeof body.enabled === 'boolean') {
+      server.enabled = body.enabled;
+    }
+    return json(res, { ok: true, server });
+  }
+  if (url.pathname === '/api/me/mcp/check' && req.method === 'POST') {
+    const { id } = await readJson(req);
+    const server = myTools.servers.find((s) => s.id === Number(id));
+    if (!server) {
+      return json(res, { error: 'no such server' }, 404);
+    }
+    server.checkedAt = new Date().toISOString();
+    return json(res, { ok: true, server });
+  }
+  if (url.pathname === '/api/me/mcp/oauth/start' && req.method === 'POST') {
+    return json(res, { error: 'There is no OAuth server to sign in to in the preview.' }, 502);
+  }
+  if (url.pathname === '/api/me/github/start') {
+    // GitHub's authorization page, then back to the thread: connected at once here.
+    Object.assign(myTools.github, {
+      connected: true, login: 'dana-example', name: store.me.name, at: new Date().toISOString(),
+    });
+    const back = inboxHref({ thread: url.searchParams.get('thread') || null, hash: { tools: 'github', login: 'dana-example' } });
+    res.writeHead(302, { location: back }).end();
+    return true;
+  }
+  if (url.pathname === '/api/me/github/disconnect' && req.method === 'POST') {
+    Object.assign(myTools.github, {
+      connected: false, login: null, name: null, at: null,
+    });
+    return json(res, { ok: true, github: myTools.github });
+  }
   if (url.pathname === '/api/settings') {
     if (req.method === 'PUT') {
       const r = mergeSettings(store.me, settings, await readJson(req));
@@ -3504,10 +3617,13 @@ async function api(req, res, url) {
     if (!request) {
       return json(res, { error: 'not found' }, 404);
     }
-    // Another team's MCP server: only its managers or the admin team grant it.
+    // Another team's MCP server: only its managers or the admin team grant it; a personal one
+    // its owner alone, once it works.
     if (tool[1] === 'grant' && request.approvers && !approves(request.approvers)) {
-      const name = store.teams.find((t) => t.slug === request.approvers)?.name;
-      return json(res, { error: `only ${decidersText(request.approvers, name)} may grant it: it is theirs`, request }, 403);
+      return json(res, { error: `only ${decidersText(request.approvers, decidersName(request.approvers))} may grant it: it is theirs`, request }, 403);
+    }
+    if (tool[1] === 'grant' && request.name === `personal:github:${ME}` && !myTools.github.connected) {
+      return json(res, { error: 'not granted yet: connect your GitHub account first', request, connect: true }, 409);
     }
     const me = store.people.get(ME);
     const at = new Date().toISOString();

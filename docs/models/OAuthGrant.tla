@@ -1,9 +1,13 @@
 ---- MODULE OAuthGrant ----
 (* The MCP OAuth grant and the FluffyJaws grant: their refresh, sign-in and disconnect.
    The MCP OAuth grant of an agents' MCP server (src/agent/mcpoauth.js, the `oauth*` columns of
-   `mcp_servers`) and the FluffyJaws grant (src/agent/fluffyjaws.js, the row of
-   `mcp_global_grants`) follow the same steps, and differ where the constants say. docs/STATE-MACHINES.md, "MCP OAuth grant" and "FluffyJaws
-   grant"; docs/models/README.md runs it.
+   `mcp_servers`, and of `person_mcp_servers`, a person's own, which the same code writes with its
+   table) and the FluffyJaws grant (src/agent/fluffyjaws.js, the row of `mcp_global_grants`)
+   follow the same steps, and differ where the constants say. A person's GitHub grant
+   (src/agent/githubuser.js, their row of `github_user_grants`) is the FluffyJaws grant's steps,
+   one row per person (`Fluffy`: signing in again revokes the grant before, a disconnect deletes
+   the row): GitHub rotates refresh tokens as Okta may. docs/STATE-MACHINES.md, "MCP OAuth
+   grant", "FluffyJaws grant" and "GitHub user grant"; docs/models/README.md runs it.
 
    The row holds the grant sealed (`ver`: a seal is new every time, so two writes never leave
    the same value), its refresh token `rt`, which grant it is (`at`: `oauth_at`,
@@ -38,7 +42,7 @@
    FluffyJaws only (`Fluffy`) revokes the grant before (SRevoke); FluffyJaws' row may be gone by
    then (a disconnect deletes it), and the grant just made is revoked (`NoRowRevokes`, the fix). Disconnecting is
    `disconnect` / `disconnectGrant`, once, and so is a change of URL or client that forgets the
-   grant (`resetOauth` in src/mcpadmin.js): the row is read (DRead), its grant revoked (DRevoke)
+   grant (`resetOauth` in src/agent/mcpoauth.js): the row is read (DRead), its grant revoked (DRevoke)
    and forgotten (DForget: UPDATE, or DELETE). `ForgetFirst`, the fix: the write reads what it
    replaces in the same batch (DELETE … RETURNING, SELECT then UPDATE), and revokes that after.
 
@@ -64,18 +68,18 @@
    memory, two sign-ins or disconnects at once, the release failing (as a dead holder's lease).
 
    Code (compared with this model; `npm run models -- --stamp OAuthGrant` after comparing again):
-     src/agent/mcpoauth.js finishSignIn 4ed0e127
-     src/agent/mcpoauth.js load 92ceff70
-     src/agent/mcpoauth.js drop 866f4935
+     src/agent/mcpoauth.js finishSignIn 0c980ee5
+     src/agent/mcpoauth.js load 7e04beee
+     src/agent/mcpoauth.js drop 001f342e
      src/agent/mcpoauth.js insist 12b89330
-     src/agent/mcpoauth.js refresh aae5920b
-     src/agent/mcpoauth.js lease bb2d2ad4
-     src/agent/mcpoauth.js release 1c118f35
-     src/agent/mcpoauth.js underLease 4d6283ea
-     src/agent/mcpoauth.js freshToken 7e256356
-     src/agent/mcpoauth.js disconnect a31ca5bd
-     src/agent/mcpoauth.js keepOAuthAlive 4ed764d8
-     src/mcpadmin.js resetOauth 2d99521b
+     src/agent/mcpoauth.js refresh 9ac793b7
+     src/agent/mcpoauth.js lease e75a7c07
+     src/agent/mcpoauth.js release 3ac339f4
+     src/agent/mcpoauth.js underLease 19267663
+     src/agent/mcpoauth.js freshToken 939b968a
+     src/agent/mcpoauth.js disconnect 298d6f97
+     src/agent/mcpoauth.js keepOAuthAlive af5f88f4
+     src/agent/mcpoauth.js resetOauth 5fa34dca
      src/agent/fluffyjaws.js finishConnect 8d1180d2
      src/agent/fluffyjaws.js disconnectGrant 2e2f5a0a
      src/agent/fluffyjaws.js load 6b3b8b54
@@ -83,6 +87,13 @@
      src/agent/fluffyjaws.js refresh 431f240b
      src/agent/fluffyjaws.js underLease b55f5549
      src/agent/fluffyjaws.js freshGrantToken 6748e95a
+     src/agent/githubuser.js finishConnect 8bc76a78
+     src/agent/githubuser.js disconnectUser 7742f785
+     src/agent/githubuser.js load 698576a1
+     src/agent/githubuser.js drop 3b94bc85
+     src/agent/githubuser.js refresh ed7bb817
+     src/agent/githubuser.js underLease 9a5e1423
+     src/agent/githubuser.js freshUserToken 8be5524b
 *)
 EXTENDS Naturals, FiniteSets
 

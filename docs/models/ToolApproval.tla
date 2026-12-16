@@ -33,7 +33,9 @@
    `never`, and serversFor and serverWithHeaders never take one); a global server only the admin
    team switches (its approvers are the admin team, whatever was stored: Recompute with an owner
    that is never the thread's team); the request's thread in the inbox of who decides
-   (src/requestthreads.js, kind `tool`), whose Grant, Deny and End now are decideTool's; the
+   (src/requestthreads.js, kind `tool`), whose Grant, Deny and End now are decideTool's; a
+   personal server (PersonalServer.tla: its owner alone grants it, whichever team the thread is
+   filed under, so a refile changes nothing of it); the
    thread's Referer that serverWithHeaders ends the headers with (withThread, src/agent/referer.js):
    it fails a connection where the thread cannot be named, and never makes one.
 
@@ -49,12 +51,12 @@
    switch let the agent connect to it in A's thread, after its grant was ended or revoked.
 
    Code (compared with this model; `npm run models -- --stamp ToolApproval` after comparing):
-     src/agent/toolrequest.js requestTool 313505d1
-     src/agent/toolrequest.js approversNow 1a10133b
-     src/agent/stub.js decideTool 87138495
-     src/toolrequests.js mayApprove 74656234
-     src/agent/mcpclient.js serverWithHeaders b464e812
-     src/agent/mcpclient.js serversFor 4ff3907e
+     src/agent/toolrequest.js requestTool 5b9c39fb
+     src/agent/toolrequest.js approversNow 1d8978a1
+     src/agent/stub.js decideTool f35e00c5
+     src/toolrequests.js mayApprove eeb9f723
+     src/agent/mcpclient.js serverWithHeaders 1b3e36b5
+     src/agent/mcpclient.js serversFor 53fc039c
 *)
 EXTENDS Naturals
 

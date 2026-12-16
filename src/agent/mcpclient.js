@@ -17,6 +17,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/valida
 import { unseal } from '../post.js';
 import { globalConnection, globalServersFor } from './globals.js';
 import { NOT_CONNECTED, oauthAuthProvider } from './mcpoauth.js';
+import { isPersonal, personalConnection, personalServersFor } from './personal.js';
 import { REFERER, threadReferer } from './referer.js';
 
 /**
@@ -78,7 +79,8 @@ const GRANTED = (n) => `EXISTS (SELECT 1 FROM tool_requests g WHERE g.thread = ?
  * or granted to the thread `key` in its sidebar (src/toolrequests.js), team first, then the org's,
  * then another team's granted to the thread (only a grant gives one: its own switches are for its
  * team's channels), then the global servers on for the team or the channel (and for its platform,
- * `source`), or granted; without their headers. Never another org's.
+ * `source`), or granted, then the personal servers granted to the thread by their owners
+ * (src/agent/personal.js: never on by a switch); without their headers. Never another org's.
  */
 export async function serversFor(env, {
   team, org, channelId, source, key,
@@ -94,7 +96,7 @@ export async function serversFor(env, {
     .bind(channelId || '', team || '', org || '', key || '', new Date().toISOString()).all();
   return [...(results || []), ...await globalServersFor(env, {
     team, channelId, source, key,
-  })];
+  }), ...await personalServersFor(env, key)];
 }
 
 /**
@@ -105,13 +107,25 @@ export async function serversFor(env, {
  * switches are for its own team's channels), never another org's; with `anywhere` (the editor's
  * check), one on in any channel. Throws for an OAuth server nobody connected, or whose grant
  * stopped working. With `thread`, and not `anywhere`, its headers end with REFERER, the
- * thread's address (withThread), another team's server granted to the thread included.
+ * thread's address (withThread), another team's server granted to the thread included. A personal
+ * server (`personal:…`, src/agent/personal.js) only where it is granted to `thread` (`anywhere`:
+ * its owner's own check), with the thread's address for one of their server rows.
  */
 export async function serverWithHeaders(env, id, {
   fetch: fetchFn, channelId, thread, team, org, anywhere = false,
 } = {}) {
   if (String(id).startsWith('global:')) {
     return globalConnection(env, id);
+  }
+  if (isPersonal(id)) {
+    const p = await personalConnection(env, id, { thread, fetch: fetchFn, anywhere });
+    if (!p) {
+      return null;
+    }
+    const { referer, ...server } = p;
+    const from = anywhere ? null : thread;
+    return referer ? { ...server, headers: withThread(env, server.headers, from, server.name) }
+      : server;
   }
   const row = await env.DB.prepare(`SELECT id, scope, slug, name, url, headers, auth, oauth_by,
       oauth_error, updated_at FROM mcp_servers s WHERE id = ?1

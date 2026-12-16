@@ -163,7 +163,7 @@ async function latestAt(env, keys) {
  */
 export async function githubAccess(env, target, owner) {
   // `currentApp` answers null for a failed read too: whether there is one is asked first.
-  const any = await env.DB.prepare('SELECT 1 AS one FROM github_apps LIMIT 1').first();
+  const any = await env.DB.prepare("SELECT 1 AS one FROM github_apps WHERE kind = 'read' LIMIT 1").first();
   if (!any) {
     return { error: 'there is no opspile GitHub App in this deployment' };
   }

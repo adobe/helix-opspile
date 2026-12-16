@@ -22,10 +22,13 @@ import {
   addSidebarMessage, MAX_SIDEBAR, seeSidebar, sidebarId,
 } from '../sidebar.js';
 import {
-  decidersText, denyToolRequest, grantToolRequest, mayApprove, revokeToolRequest, toolRequestOf,
+  decidersText, denyToolRequest, grantToolRequest, isPersonApprovers, mayApprove, revokeToolRequest,
+  toolRequestOf,
 } from '../toolrequests.js';
 import { announceRequest } from '../requestkeys.js';
+import { NAME } from '../personsql.js';
 import { approversNow, denyText, grantText } from './toolrequest.js';
+import { approverPerson, personalGrantProblem } from './personal.js';
 import { releaseText } from './withheld.js';
 import {
   addChatMessage, chatAgentName, chatId, chatMessageId, chatMessages, chatsOf, dropChatMessage,
@@ -642,7 +645,9 @@ function toolDecided(r) {
  * the thread's agent asked for in its sidebar (src/agent/toolrequest.js), or ends a grant. Who
  * decides is the request's (`approversNow`, asked again now): anyone who may work the thread;
  * for another team's MCP server that team's managers and the admin team, who need only see the
- * thread; for a global server only the admin team switches, the admin team. Only they grant it;
+ * thread; for a global server only the admin team switches, the admin team; for a personal
+ * server (src/agent/personal.js) its owner alone, once it works (their GitHub connected, their
+ * server signed in: `personalGrantProblem`), who need only see the thread. Only they grant it;
  * a denial or an early end takes nothing away from anyone, so whoever may work the thread may
  * too. Another customer's server is granted by nobody. A grant or a denial is said to the agent
  * in the sidebar, as the person's sidebar message (`grantText`, `denyText`), and the agent
@@ -679,12 +684,23 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
     return notTheirs(env, t.entry, 'decide on the tools its agent asks for');
   }
   if (action === 'grant' && !approves) {
-    const team = rule.approvers === 'admin' ? null : await env.DB.prepare('SELECT name FROM teams WHERE slug = ?')
-      .bind(rule.approvers).first();
+    const person = approverPerson(rule.approvers);
+    let named = null;
+    if (person) {
+      named = await env.DB.prepare(`SELECT ${NAME('p.id')} AS name FROM people p WHERE p.id = ?`)
+        .bind(person).first();
+    } else if (rule.approvers !== 'admin') {
+      named = await env.DB.prepare('SELECT name FROM teams WHERE slug = ?').bind(rule.approvers).first();
+    }
     return json({
-      error: `only ${decidersText(rule.approvers, team && team.name)} may grant it: it is theirs`,
+      error: `only ${decidersText(rule.approvers, named && named.name)} may grant it: it is theirs${person ? ', and acts as them' : ''}`,
       request,
     }, 403);
+  }
+  // A personal server is granted once it works: their GitHub connected, their server signed in.
+  const problem = action === 'grant' ? await personalGrantProblem(env, request.name) : null;
+  if (problem) {
+    return json({ error: `not granted yet: ${problem}`, request, connect: /GitHub/.test(problem) }, 409);
   }
   if (action !== 'revoke' && !t.enabled) {
     return json({ error: 'this thread has no agent', request }, 409);
@@ -705,7 +721,8 @@ export async function decideTool(env, me, body, inTeam, action, { seeing = null 
   const told = async () => {
     await notifyRoom(env, t.entry.teams, { type: 'sidebar', thread: t.entry.key });
     const routed = decided.approvers || rule.approvers;
-    if (routed) {
+    // A personal server's request is no thread of anyone's inbox: its owner decides it here.
+    if (routed && !isPersonApprovers(routed)) {
       await announceRequest(env, 'tool', decided.id, { teams: routed === 'admin' ? [] : [routed] });
     }
   };

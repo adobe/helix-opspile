@@ -3066,6 +3066,63 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     }],
   });
 
+  // Personal MCP servers (src/agent/personal.js): Dana asks the agent to file an issue, and it
+  // asks for her own GitHub, which only she grants, and connects first (Connect GitHub, as
+  // `/api/me/github/start` of scripts/dev-ui.mjs does it here); in another thread Tom asked for
+  // his, which Dana sees she cannot grant: it acts as him.
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 1460, 'Could the header block support a sticky mode? Our editors keep asking.', { subject: 'Sticky header request' }],
+      ['dana', 1455, 'Good idea. I will file it as a feature request.'],
+    ],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'request', next_actor: 'us', urgency: 0.3, resolved_p: 0.2, topics: ['frontend'],
+    },
+    sidebar: [
+      ['dana', 30, 'Please file this as an issue in the block library repository.'],
+      ['agent', 29.5, 'I can file it as you once you grant me your GitHub in this thread: I asked for it below. It acts as you, and I use it only while I answer you here.'],
+    ],
+    tools: [{
+      id: '7d0bc0de51ab',
+      asked: 0,
+      ago: 29.5,
+      kind: 'server',
+      name: 'personal:github:1',
+      title: 'Dana\'s GitHub, read and write',
+      about: 'GitHub\'s MCP server as their own GitHub account: read and write code, issues, pull requests and discussions, where they and the opspile GitHub App for people\'s accounts may.',
+      reason: 'Dana asks me to file the sticky header request as an issue in the block library repository, as her.',
+      approvers: 'person:1',
+    }],
+  });
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 1400, 'The hero image is cropped on tablets since the last release.', { subject: 'Hero cropped on tablets' }],
+      ['tom', 1396, 'Reproduced. The fix is a one-line change in the hero block.'],
+    ],
+    reads: { dana: 'latest' },
+    label: {
+      kind: 'incident', next_actor: 'us', urgency: 0.6, resolved_p: 0.2, topics: ['frontend'],
+    },
+    sidebar: [
+      ['tom', 20, 'Open a pull request with the fix, please.'],
+      ['agent', 19.5, 'I asked for your GitHub below, Tom: grant it and I open the pull request as you.'],
+    ],
+    tools: [{
+      id: '7c0ac0de51ab',
+      asked: 0,
+      ago: 19.5,
+      kind: 'server',
+      name: 'personal:github:4',
+      title: 'Tom\'s GitHub (tom-codes), read and write',
+      about: 'GitHub\'s MCP server as their own GitHub account: read and write code, issues, pull requests and discussions, where they and the opspile GitHub App for people\'s accounts may.',
+      reason: 'Tom asks me to open a pull request with the one-line fix of the hero block, as him.',
+      approvers: 'person:4',
+    }],
+  });
+
   // A follow-up posted as a new root, folded into the thread it continues (re-threading): one
   // inbox entry, "2 posts folded into one thread". The live case, a root folded after it was
   // in the list, is `POST /__dev/rethread` (scripts/dev-ui.mjs).
