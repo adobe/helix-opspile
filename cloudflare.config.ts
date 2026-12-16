@@ -54,7 +54,8 @@ const VARS = [
 // they are on (switched in the knowledge-base editor; AGENT_CHANNELS, comma-separated channel
 // ids, is the default for channels nobody switched). AGENT_GATEWAY names the AI Gateway in front of Amazon Bedrock,
 // in the account AI_GATEWAY_ACCOUNT (default: the Worker's); AGENT_REGION is the Bedrock
-// region (default us-east-2).
+// region (default us-east-2). QUIET_EXEMPT, comma-separated channel ids or `<channel>/<bot user
+// id>` pairs: threads the quiet experiment leaves out (src/quiet.js `exemptions`).
 // The sign-in allow list (Cloudflare Access policy of the inbox) follows the ops teams when
 // these are set, with the secret ACCESS_API_TOKEN (Access: Apps and Policies Write). With
 // Access: Audit Logs Read too, the token counts the account's Access seats for COGS.
@@ -126,8 +127,8 @@ const CLICKHOUSE_CLOUD_VARS = ['CLICKHOUSE_CLOUD_ORG', 'CLICKHOUSE_CLOUD_SERVICE
 // FEEDBACK_REPO (`owner/name`), with the secret FEEDBACK_GITHUB_TOKEN: the repository the
 // agents' send_feedback files its issues in (src/agent/feedback.js); off without both.
 const AGENT_VARS = [
-  'AGENT_MODEL', 'AGENT_CHANNELS', 'AGENT_GATEWAY', 'AGENT_REGION', 'AI_GATEWAY_ACCOUNT',
-  'AGENT_ANTHROPIC_BETA', 'AGENT_BASE_URL', 'TEAMS_APP_ID', 'TEAMS_BOT_SERVICE_URL',
+  'AGENT_MODEL', 'AGENT_CHANNELS', 'QUIET_EXEMPT', 'AGENT_GATEWAY', 'AGENT_REGION',
+  'AI_GATEWAY_ACCOUNT', 'AGENT_ANTHROPIC_BETA', 'AGENT_BASE_URL', 'TEAMS_APP_ID', 'TEAMS_BOT_SERVICE_URL',
   'WEB_SEARCH_PROVIDER', 'WEB_SEARCH_GATEWAY', 'FEEDBACK_REPO', 'BROWSER_RUN_ACCOUNT',
 ] as const;
 
@@ -240,6 +241,9 @@ function resources(mode: string | undefined) {
     // `npm run computer:images` uploads after a deploy made the bucket.
     IMAGES: bindings.r2({ name: `helix-opspile-images${suffix}` }),
     NORMALIZE: bindings.queue({ name: `helix-opspile-normalize${suffix}` }),
+    // The topic map's jobs (src/topicrebuild.js): a Rebuild's build and reconcile, and each map's
+    // split, one at a time, each alone in its invocation (the build holds some 80 MB of 128).
+    TOPICS: bindings.queue({ name: `helix-opspile-topics${suffix}` }),
     DB: bindings.d1({ name: `helix-opspile${suffix}` }),
     // Signals (src/signals.js): the teams' and customers' alert channels and feeds, apart from
     // the inbox's database (signals/migrations, applied by CI after the deploy creates it).
@@ -295,6 +299,18 @@ function consumers(mode: string | undefined) {
       maxRetries: 5,
       deadLetterQueue: `helix-opspile-normalize-dlq${suffix}`,
     }),
+    // One message a batch and one batch at a time: a topic map's build shares its invocation,
+    // and its isolate's 128 MB, with no other job of the queue. A job delivered again goes on
+    // from its Rebuild's row (src/topicrebuild.js runRebuild); one that ran out of retries is
+    // ended by the cron (endStaleRebuilds).
+    triggers.queue({
+      name: `helix-opspile-topics${suffix}`,
+      maxBatchSize: 1,
+      maxBatchTimeout: 1,
+      maxConcurrency: 1,
+      maxRetries: 3,
+      retryDelay: 60,
+    }),
   ];
 }
 
@@ -340,6 +356,11 @@ export default defineConfig(({ mode }) => {
       ...(deployed && domains().length ? { domains: domains() } : {}),
       // Workers Logs; logs carry event metadata only, never message content.
       observability: { enabled: true },
+      // CPU per invocation, the Paid plan's most (default 30 s): every invocation, the queue's
+      // consumers and the cron's runs too. A topic map's build takes some 15 s of CPU and its
+      // reconcile a few more (src/topicrebuild.js), and a cron run (all its slot's jobs) up to 10 s
+      // besides; at 30 s the first Rebuild's job was killed after its reconcile (exceededCpu).
+      limits: { cpuMs: 300_000 },
       // Pi (thread agents) and isomorphic-git use Node's Buffer and friends.
       compatibilityFlags: ['nodejs_compat'],
       // Renews the Graph subscription, which lives at most 60 minutes (#5), and creates
@@ -353,9 +374,9 @@ export default defineConfig(({ mode }) => {
         BrowserBox: workerExports.durableObject({ state: 'deleted' }),
       },
       triggers: deployed
-        // Every five minutes too, for the GitHub items thread agents watch alone (src/index.js).
-        ? [triggers.scheduled({ schedule: '*/20 * * * *' }), triggers.scheduled({ schedule: '*/5 * * * *' }),
-          ...consumers(mode)]
+        // Every five minutes: each tick runs its slot's jobs (src/schedule.js), so that they do not
+        // all start at once, as the twenty-minute trigger's did.
+        ? [triggers.scheduled({ schedule: '*/5 * * * *' }), ...consumers(mode)]
         : [],
       env: {
         ...vars(deployed),

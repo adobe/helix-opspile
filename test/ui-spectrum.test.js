@@ -183,6 +183,17 @@ describe('Spectrum 2', () => {
     }
   });
 
+  it('sets code in --s2-code, never the bare Spectrum font token, which has no fallback', () => {
+    // --spectrum-code-font-family is "Source Code Pro" alone: where that font is not loaded,
+    // the field falls back to the browser's serif. --s2-code (ui/spectrum.css) ends in monospace.
+    for (const file of STYLESHEETS) {
+      const bare = rules(SCRIPTS[file]).flatMap(([list, body]) => body
+        .filter(([p, v]) => p === 'font-family' && /var\(--spectrum-code-font-family\)/.test(v))
+        .map(() => list.join(', ')));
+      assert.deepEqual(bare, [], file);
+    }
+  });
+
   it('labels its fields, with no placeholder, and asks before a team is deleted', () => {
     const written = [...Object.entries(PAGES), ...Object.entries(SCRIPTS)].filter(([name]) => /\.(html|js)$/.test(name));
     for (const [name, text] of written) {

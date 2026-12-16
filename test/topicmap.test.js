@@ -14,13 +14,21 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
 import {
-  buildTopicMap, centered, coveredBy, KEEP, kmeans, latestTopicMap, MIN_THREADS, NAMER_ALL,
+  afterBuilt, buildTopicMap, centered, claimReconcile, coveredBy, CRON_RETRY_MS, keyOrder, KEEP,
+  kmeans,
+  latestTopicMap, MIN_RECONCILE_GAP, MIN_THREADS, NAMER_ALL,
   areaTopics, shares, parseNames, productKey, productsOf, sweepTopicMap, techIndex, topicCount,
-  topicFacts,
+  topicFacts, TRY_JOB,
 } from '../src/topicmap.js';
+import { claimTry } from '../src/crontries.js';
 import { factWeights } from '../src/factweights.js';
 import { threadVectorId } from '../src/vectors.js';
 import { d1 } from './d1.js';
+import {
+  ASK_MS, askRebuild, consumeTopics, endStaleRebuilds, rebuildState, reconcileThenSplit,
+  runRebuild, runSplit, TURN_GRACE_MS,
+} from '../src/topicrebuild.js';
+import { storedMap } from '../src/topicsplit.js';
 
 // Made-up people, customers, channels and titles only.
 const ADA = {
@@ -146,6 +154,17 @@ async function setup({ perGroup = 10 } = {}) {
     },
   };
 }
+
+describe('topic map: the posters of a thread', () => {
+  it('lists them as an object of them lists its keys: ids rising, then the accounts', () => {
+    const staff = new Map([['12', 1], ['3', 2]]);
+    const others = new Map([['a:slack:E1:U9', 1], ['7', 1], ['3', 1]]);
+    assert.deepEqual(keyOrder(staff, others), Object.keys({
+      ...Object.fromEntries(staff), ...Object.fromEntries(others),
+    }));
+    assert.deepEqual(keyOrder(undefined, undefined), []);
+  });
+});
 
 describe('topic map: clustering', () => {
   it('finds groups by cosine, the same ones from the same seed, and centres the vectors first', () => {
@@ -603,14 +622,124 @@ describe('topic map: building', () => {
     assert.equal(rows[KEEP - 1].built_at, newest);
   });
 
-  it('is built by the cron once the newest is a week old', async () => {
+  it('is built by the cron once the newest reconciled map is a week old', async () => {
     const env = await setup();
+    const after = async (e, built) => ({ map: built.id });
     assert.deepEqual(await sweepTopicMap({ DB: env.DB }, NOW), { skipped: 'no CONTENT index' });
-    const first = await sweepTopicMap(env, NOW);
+    const first = await sweepTopicMap(env, NOW, { after });
     assert.equal(first.threads, 30);
+    assert.deepEqual(first.topics, { map: first.built });
     const later = (days) => new Date(NOW.getTime() + days * 86400000);
-    assert.deepEqual(await sweepTopicMap(env, later(6)), { fresh: NOW.toISOString() });
-    assert.equal((await sweepTopicMap(env, later(7))).k, 3);
+    assert.deepEqual(await sweepTopicMap(env, later(6), { after }), { fresh: NOW.toISOString() });
+    // A map that only shows, built since (a Rebuild inside the gap), holds the week off no more.
+    await buildTopicMap(env, { now: later(6.5), by: 'Ada' });
+    const due = await sweepTopicMap(env, later(7), { after });
+    assert.equal(due.k, 3);
+    assert.deepEqual(due.topics, { map: due.built });
+  });
+
+  it('builds again a few hours after a reconcile that failed, not every run', async () => {
+    const env = await setup();
+    const after = async () => ({ error: 'D1 overloaded' });
+    const at = (ms) => new Date(NOW.getTime() + ms);
+    const first = await sweepTopicMap(env, NOW, { after });
+    assert.deepEqual(first.topics, { error: 'D1 overloaded' });
+    const waiting = { waiting: NOW.toISOString() };
+    assert.deepEqual(await sweepTopicMap(env, at(20 * 60000), { after }), waiting);
+    assert.deepEqual(await sweepTopicMap(env, at(CRON_RETRY_MS - 1), { after }), waiting);
+    // A Rebuild's map that only shows, built meanwhile, is none of the cron's: it counts not.
+    await buildTopicMap(env, { now: at(60000), by: 'Ada' });
+    const ok = async (e, b) => ({ map: b.id });
+    const again = await sweepTopicMap(env, at(CRON_RETRY_MS), { after: ok });
+    assert.deepEqual(again.topics, { map: again.built });
+    const cron = env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM topic_maps WHERE built_by = 'cron'");
+    assert.equal(cron.get().n, 2);
+  });
+
+  it('waits CRON_RETRY_MS after a build that failed, and a failed try makes nothing fresh', async () => {
+    const env = await setup();
+    const at = (ms) => new Date(NOW.getTime() + ms);
+    const after = async (e, b) => ({ map: b.id });
+    // D1 overloaded half way through the reads: no map, and the try is taken.
+    const { getByIds } = env.CONTENT;
+    env.CONTENT.getByIds = async () => {
+      throw new Error('D1 DB is overloaded');
+    };
+    await assert.rejects(sweepTopicMap(env, NOW, { after }), /overloaded/);
+    env.CONTENT.getByIds = getByIds;
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n, 0);
+    assert.equal(await latestTopicMap(env), null);
+    const waiting = { waiting: NOW.toISOString() };
+    assert.deepEqual(await sweepTopicMap(env, at(20 * 60000), { after }), waiting);
+    assert.deepEqual(await sweepTopicMap(env, at(CRON_RETRY_MS - 1), { after }), waiting);
+    assert.equal(env.calls.get, 0);
+    // A Rebuild neither waits for the cron's try nor takes it.
+    const rebuild = await buildTopicMap(env, { now: at(60000), by: 'Ada' });
+    assert.ok(rebuild.id);
+    assert.deepEqual(await sweepTopicMap(env, at(CRON_RETRY_MS - 1), { after }), waiting);
+    // A build that answers an error waits as long.
+    const few = { ...env, CONTENT: { getByIds: async () => [] } };
+    assert.match((await sweepTopicMap(few, at(CRON_RETRY_MS), { after })).error, /needs 24/);
+    assert.deepEqual(
+      await sweepTopicMap(env, at(2 * CRON_RETRY_MS - 1), { after }),
+      { waiting: at(CRON_RETRY_MS).toISOString() },
+    );
+    const built = await sweepTopicMap(env, at(2 * CRON_RETRY_MS), { after });
+    assert.deepEqual(built.topics, { map: built.built });
+  });
+
+  it('takes the try in one statement: two runs at once build one map', async () => {
+    const env = await setup();
+    const after = async (e, b) => ({ map: b.id });
+    const [a, b] = await Promise.all([sweepTopicMap(env, NOW, { after }),
+      sweepTopicMap(env, NOW, { after })]);
+    assert.deepEqual([a, b].filter((r) => r.built).length, 1);
+    assert.deepEqual([a, b].find((r) => !r.built), { waiting: 'another run' });
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n, 1);
+    // The claim itself: once a CRON_RETRY_MS, never twice in one.
+    const later = new Date(NOW.getTime() + CRON_RETRY_MS);
+    assert.equal(await claimTry(env, TRY_JOB, new Date(later.getTime() - 1), CRON_RETRY_MS), false);
+    assert.equal(await claimTry(env, TRY_JOB, later, CRON_RETRY_MS), true);
+    assert.equal(await claimTry(env, TRY_JOB, later, CRON_RETRY_MS), false);
+    assert.equal(await claimTry(env, 'other', later, CRON_RETRY_MS), true);
+  });
+
+  it('reconciles one map a MIN_RECONCILE_GAP, and a failed reconcile gives its turn back', async () => {
+    const env = await setup();
+    const a = await buildTopicMap(env, { now: NOW });
+    const b = await buildTopicMap(env, { now: NOW });
+    const calls = [];
+    const after = async (e, built) => {
+      calls.push(built.id);
+      return { map: built.id };
+    };
+    assert.deepEqual(await afterBuilt(env, a, after, NOW), { map: a.id });
+    // The other map, or the same one again, inside the gap: no turn.
+    assert.deepEqual(await afterBuilt(env, b, after, NOW), { reconciled: false });
+    assert.deepEqual(await afterBuilt(env, a, after, NOW), { reconciled: false });
+    const inside = new Date(NOW.getTime() + MIN_RECONCILE_GAP - 1);
+    assert.equal(await claimReconcile(env, b.id, inside), false);
+    assert.deepEqual(calls, [a.id]);
+    // A day on, a reconcile that fails leaves the map unreconciled, and another may take its turn.
+    const day = new Date(NOW.getTime() + MIN_RECONCILE_GAP + 1);
+    assert.deepEqual(await afterBuilt(env, b, async () => ({ error: 'D1 overloaded' }), day), { error: 'D1 overloaded' });
+    const of = (id) => env.DB.sqlite.prepare('SELECT reconciled_at FROM topic_maps WHERE id = ?').get(id).reconciled_at;
+    assert.equal(of(b.id), null);
+    assert.equal(of(a.id), NOW.toISOString());
+    assert.equal(await claimReconcile(env, b.id, day), true);
+  });
+
+  it('keeps the newest reconciled map, however many were built since', async () => {
+    const env = await setup();
+    const first = await buildTopicMap(env, { now: NOW });
+    assert.equal(await claimReconcile(env, first.id, NOW), true);
+    for (let i = 1; i < KEEP + 2; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await buildTopicMap(env, { now: new Date(NOW.getTime() + i * 1000), by: 'Ada' });
+    }
+    const ids = env.DB.sqlite.prepare('SELECT id FROM topic_maps ORDER BY built_at').all().map((r) => r.id);
+    assert.equal(ids.length, KEEP + 1);
+    assert.equal(ids[0], first.id);
   });
 });
 
@@ -631,5 +760,310 @@ describe('topic map: the admin API', () => {
     assert.equal((await call(env, ADA, 'GET')).body.latest.id, built.body.latest.id);
     assert.equal((await call(env, BO, 'GET')).status, 403);
     assert.equal((await call({ ...env, CONTENT: undefined }, ADA, 'POST')).status, 503);
+  });
+});
+
+describe('topic map: a Rebuild that proposes topics', () => {
+  const call = async (env, me, method, path = '/api/topics') => {
+    const url = new URL(`https://opspile.example${path}`);
+    const res = await api(new Request(url, { method }), env, url, { viewer: asMe(me) });
+    return { status: res.status, body: await res.json() };
+  };
+  const queued = async () => {
+    const env = await setup();
+    const sent = [];
+    return {
+      ...env, STAFF_DOMAINS: 'staff.example', NORMALIZE: { send: async (b) => sent.push(b) }, sent,
+    };
+  };
+  const of = (env, id) => env.DB.sqlite.prepare('SELECT * FROM topic_maps WHERE id = ?').get(id);
+
+  it('is asked and queued, built, reconciled and split by the job, and a map only within the gap', async () => {
+    const env = await queued();
+    const asked = await call(env, ADA, 'POST');
+    assert.equal(asked.status, 202);
+    assert.equal(asked.body.rebuild.asked.by, 'Ada');
+    assert.equal(env.sent.length, 1);
+    const id = env.sent[0].topicmap;
+    // One at a time: the second waits for the first.
+    assert.equal((await call(env, ADA, 'POST')).status, 409);
+    assert.equal(env.sent.length, 1);
+    const done = await runRebuild(env, id);
+    assert.equal(done.reconciled, true);
+    const map = of(env, done.map);
+    assert.equal(map.built_by, 'Ada');
+    assert.ok(map.reconciled_at);
+    // The split, a job of its own: the Rebuild is open, and the page says so, until it is done.
+    assert.deepEqual(env.sent[1], { topicsplit: done.map, rebuild: id });
+    const splitting = (await call(env, BO, 'GET', '/api/topics/rebuild')).body.rebuild;
+    assert.equal(splitting.last.state, 'splitting');
+    assert.equal(splitting.asked.map, done.map);
+    assert.equal((await runSplit(env, done.map, id)).split.split, 0);
+    const state = (await call(env, BO, 'GET', '/api/topics/rebuild')).body.rebuild;
+    assert.equal(state.asked, null);
+    assert.equal(state.reconciles, false);
+    assert.equal(state.last.map, done.map);
+    assert.equal(state.last.state, 'done');
+    assert.equal(typeof state.last.report.split.ms, 'number');
+    assert.equal(typeof state.last.report.ms, 'number');
+    // Delivered again, they build and split nothing.
+    assert.equal((await runRebuild(env, id)).skipped, 'ended');
+    assert.equal((await runSplit(env, done.map, id)).skipped, 'split');
+    // Within the gap, a map only, which says why and from when; and no turn taken.
+    const only = await call(env, ADA, 'POST');
+    assert.equal(only.status, 200);
+    assert.equal(only.body.latest.reconciled_at, null);
+    assert.match(only.body.why, /^a map only: .* again from /);
+    const next = new Date(Date.parse(map.reconciled_at) + MIN_RECONCILE_GAP).toISOString();
+    assert.equal(only.body.rebuild.next, next);
+    assert.equal(env.sent.length, 2);
+    // Who may not change areas may not rebuild.
+    assert.equal((await call(env, BO, 'POST')).status, 403);
+  });
+
+  it('builds no map of a Rebuild let go, and the cron takes no turn inside the gap', async () => {
+    const env = await queued();
+    const old = await askRebuild(env, 'Ada', new Date(Date.now() - ASK_MS - 1000));
+    assert.equal((await runRebuild(env, old)).skipped, 'ended');
+    assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n, 0);
+    // Let go, it is a failure the page shows, and another may be asked.
+    const id = await askRebuild(env, 'Ada');
+    assert.ok(id);
+    assert.equal((await rebuildState(env)).failed.error, 'it did not finish');
+    // The cron at once: it built its map as the job built its own, and the job took the turn.
+    const cron = await buildTopicMap(env);
+    const done = await runRebuild(env, id);
+    assert.ok(of(env, done.map).reconciled_at);
+    assert.deepEqual(await afterBuilt(env, cron, reconcileThenSplit), { reconciled: false });
+    assert.equal(of(env, cron.id).reconciled_at, null);
+    const fresh = await sweepTopicMap(env, new Date(), { after: reconcileThenSplit });
+    assert.deepEqual(fresh, { fresh: of(env, done.map).reconciled_at });
+  });
+
+  const count = (env) => env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_maps').get().n;
+  const row = (env, id) => env.DB.sqlite.prepare('SELECT * FROM topic_rebuilds WHERE id = ?').get(id);
+
+  it('delivered again after its reconcile, splits the map it built, and builds no second', async () => {
+    const env = await queued();
+    const id = await askRebuild(env, 'Ada');
+    const done = await runRebuild(env, id);
+    // Its invocation died before the split was queued, or it was queued and the job came again.
+    const again = await runRebuild(env, id);
+    assert.equal(again.map, done.map);
+    assert.equal(typeof again.split.split, 'number');
+    assert.equal(count(env), 1);
+    assert.equal(row(env, id).error, null);
+    assert.ok(row(env, id).done_at);
+    assert.equal((await rebuildState(env)).last.state, 'done');
+  });
+
+  it('delivered again in its build or before its reconcile, ends with what stopped it', async () => {
+    const env = await queued();
+    const id = await askRebuild(env, 'Ada');
+    // The build was taken, and the invocation died in it.
+    env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), id);
+    assert.equal((await runRebuild(env, id)).error, 'the job stopped while it built the map');
+    assert.equal(count(env), 0);
+    // A map built and recorded, and the invocation died before its reconcile landed.
+    env.DB.sqlite.exec('DELETE FROM topic_rebuilds');
+    const next = await askRebuild(env, 'Ada');
+    const built = await buildTopicMap(env, { by: 'Ada' });
+    env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ?, map = ? WHERE id = ?')
+      .run(new Date().toISOString(), built.id, next);
+    // Its turn was taken (claimReconcile) and the batch never landed: the turn is given back.
+    assert.equal(await claimReconcile(env, built.id), true);
+    const stopped = await runRebuild(env, next);
+    assert.equal(stopped.error, `the job stopped before map ${built.id} was reconciled`);
+    assert.equal(count(env), 1);
+    assert.ok(row(env, next).done_at);
+    assert.equal(of(env, built.id).reconciled_at, null);
+    assert.equal((await rebuildState(env)).reconciles, true);
+  });
+
+  it('keeps a turn whose reconcile landed, and gives back one of a Rebuild let go', async () => {
+    const env = await queued();
+    const id = await askRebuild(env, 'Ada');
+    const built = await buildTopicMap(env, { by: 'Ada' });
+    env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ?, map = ? WHERE id = ?')
+      .run(new Date().toISOString(), built.id, id);
+    assert.equal(await claimReconcile(env, built.id), true);
+    // Let go after ASK_MS, with no reconcile: the cron gives the turn back as it ends it.
+    const later = new Date(Date.now() + ASK_MS + 1000);
+    assert.deepEqual(await endStaleRebuilds(env, later), { ended: 1, turns: 1 });
+    assert.equal(of(env, built.id).reconciled_at, null);
+    // One whose batch landed keeps it.
+    env.DB.sqlite.exec('DELETE FROM topic_rebuilds');
+    const next = await askRebuild(env, 'Ada');
+    env.DB.sqlite.prepare('UPDATE topic_rebuilds SET started_at = ?, map = ? WHERE id = ?')
+      .run(new Date().toISOString(), built.id, next);
+    assert.equal(await claimReconcile(env, built.id), true);
+    env.DB.sqlite.prepare('INSERT INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(built.id, new Date().toISOString(), '{"clusters":1}');
+    await endStaleRebuilds(env, later);
+    assert.ok(of(env, built.id).reconciled_at);
+  });
+
+  it('says the split did not run when its job could not be queued or failed', async () => {
+    const env = await queued();
+    const id = await askRebuild(env, 'Ada');
+    const down = async () => {
+      throw new Error('queue down');
+    };
+    const res = await runRebuild({ ...env, NORMALIZE: { send: down } }, id);
+    assert.equal(res.error, 'the split did not run: not queued: queue down');
+    const state = await rebuildState(env);
+    assert.equal(state.last.state, 'unsplit');
+    assert.equal(state.last.report.split.error, 'not queued: queue down');
+    assert.equal(state.asked, null);
+  });
+
+  it('queues its jobs on the topic map\'s own queue, which runs them alone', async () => {
+    const env = await queued();
+    const topics = [];
+    const withQueue = { ...env, TOPICS: { send: async (b) => topics.push(b) } };
+    assert.equal((await call(withQueue, ADA, 'POST')).status, 202);
+    assert.equal(env.sent.length, 0);
+    assert.equal(topics.length, 1);
+    // Its consumer runs the job and acks it; the split's job goes on the same queue.
+    const msg = (body) => {
+      const m = { body, acked: false, retried: null };
+      m.ack = () => {
+        m.acked = true;
+      };
+      m.retry = (o) => {
+        m.retried = o;
+      };
+      return m;
+    };
+    const first = msg(topics[0]);
+    await consumeTopics({ queue: 'helix-opspile-topics', messages: [first] }, withQueue);
+    assert.equal(first.acked, true);
+    assert.equal(topics.length, 2);
+    assert.ok(topics[1].topicsplit);
+    const split = msg(topics[1]);
+    await consumeTopics({ queue: 'helix-opspile-topics', messages: [split] }, withQueue);
+    assert.equal(split.acked, true);
+    assert.equal((await rebuildState(env)).last.state, 'done');
+    // One that throws is delivered again a minute on.
+    const broken = msg({ topicmap: 99 });
+    const down = {
+      prepare: () => {
+        throw new Error('D1 down');
+      },
+    };
+    await consumeTopics({ messages: [broken] }, { ...withQueue, DB: down });
+    assert.deepEqual([broken.acked, broken.retried], [false, { delaySeconds: 60 }]);
+  });
+
+  it('ends the Rebuilds whose job never finished, as such', async () => {
+    const env = await queued();
+    const id = await askRebuild(env, 'Ada', new Date(Date.now() - ASK_MS - 1000));
+    assert.deepEqual(await endStaleRebuilds(env), { ended: 1, turns: 0 });
+    assert.equal(row(env, id).error, 'the job did not finish');
+    assert.deepEqual(await endStaleRebuilds(env), { ended: 0, turns: 0 });
+  });
+
+  // The cron's run, which reaches its reconcile (its turn taken) and then never comes back: its
+  // invocation died (CPU, memory, D1, a deploy), and no queue delivers it again.
+  const dyingRun = (env, at, after) => {
+    let reached;
+    const claimed = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const run = sweepTopicMap(env, at, {
+      after: async (e, b) => {
+        reached();
+        return after ? after(e, b) : new Promise(() => {});
+      },
+    });
+    return { claimed, run };
+  };
+  const reports = (env, id) => env.DB.sqlite
+    .prepare('SELECT COUNT(*) AS n FROM topic_reconciles WHERE map = ?').get(id).n;
+
+  it('gives back the turn of a cron run that died before its reconcile, and the cron builds again', async () => {
+    const env = await queued();
+    const at = (ms) => new Date(NOW.getTime() + ms);
+    const week = 7 * 86400000;
+    const first = await sweepTopicMap(env, NOW, { after: reconcileThenSplit });
+    assert.equal(reports(env, first.built), 1);
+    // A week on, the cron's run takes its map's turn and dies before the batch lands.
+    const { claimed } = dyingRun(env, at(week));
+    await claimed;
+    const dead = env.DB.sqlite.prepare('SELECT id FROM topic_maps ORDER BY id DESC LIMIT 1').get().id;
+    assert.equal(of(env, dead).reconciled_at, at(week).toISOString());
+    assert.equal(reports(env, dead), 0);
+    // Held, the turn refuses a Rebuild for a day and has the cron count the week as reconciled.
+    assert.equal((await rebuildState(env, at(week + 20 * 60000))).reconciles, false);
+    assert.deepEqual(
+      await sweepTopicMap(env, at(week + 20 * 60000), { after: reconcileThenSplit }),
+      { fresh: at(week).toISOString() },
+    );
+    // The run may still land it until TURN_GRACE_MS; then the cron gives the turn back.
+    const none = { ended: 0, turns: 0 };
+    assert.deepEqual(await endStaleRebuilds(env, at(week + TURN_GRACE_MS - 1)), none);
+    assert.equal(of(env, dead).reconciled_at, at(week).toISOString());
+    assert.deepEqual(await endStaleRebuilds(env, at(week + TURN_GRACE_MS)), { ended: 0, turns: 1 });
+    assert.equal(of(env, dead).reconciled_at, null);
+    assert.equal(of(env, first.built).reconciled_at, NOW.toISOString());
+    // The week is the previous reconcile's again: a Rebuild may propose topics, and the cron builds
+    // once its try is CRON_RETRY_MS old, not before and not every run.
+    const back = at(week + TURN_GRACE_MS);
+    assert.equal((await rebuildState(env, back)).reconciles, true);
+    const waiting = { waiting: at(week).toISOString() };
+    assert.deepEqual(await sweepTopicMap(env, back, { after: reconcileThenSplit }), waiting);
+    assert.deepEqual(
+      await sweepTopicMap(env, at(week + CRON_RETRY_MS - 1), { after: reconcileThenSplit }),
+      waiting,
+    );
+    const again = await sweepTopicMap(env, at(week + CRON_RETRY_MS), { after: reconcileThenSplit });
+    assert.ok(again.built > dead);
+    assert.equal(again.topics.split, 'queued');
+    assert.equal(of(env, again.built).reconciled_at, at(week + CRON_RETRY_MS).toISOString());
+    assert.equal(reports(env, again.built), 1);
+    assert.deepEqual(await endStaleRebuilds(env, at(week + CRON_RETRY_MS + TURN_GRACE_MS)), none);
+  });
+
+  it('keeps the turn of a cron run whose reconcile landed late, its split not run yet', async () => {
+    const env = await queued();
+    let land;
+    const gate = new Promise((resolve) => {
+      land = resolve;
+    });
+    const { claimed, run } = dyingRun(env, NOW, async (e, b) => {
+      await gate;
+      return reconcileThenSplit(e, b);
+    });
+    await claimed;
+    // The batch lands after the run took longer than usual, and before the sweep.
+    land();
+    const done = await run;
+    assert.equal(done.topics.split, 'queued');
+    assert.equal(reports(env, done.built), 1);
+    const later = new Date(NOW.getTime() + TURN_GRACE_MS + 60000);
+    assert.deepEqual(await endStaleRebuilds(env, later), { ended: 0, turns: 0 });
+    assert.equal(of(env, done.built).reconciled_at, NOW.toISOString());
+    // Not split (its job not run): the page says so, and the cron's week holds.
+    assert.equal((await rebuildState(env, later)).last.state, 'unsplit');
+    assert.deepEqual(
+      await sweepTopicMap(env, later, { after: reconcileThenSplit }),
+      { fresh: NOW.toISOString() },
+    );
+  });
+
+  it('reads a map back as its build had it, for the split', async () => {
+    const env = await setup();
+    const built = await buildTopicMap(env, { by: 'Ada' });
+    const back = await storedMap(env, built.id);
+    assert.deepEqual([...back.parts.threads.keys()].sort(), [...built.parts.threads.keys()].sort());
+    for (const [k, t] of built.parts.threads) {
+      const b = back.parts.threads.get(k);
+      assert.deepEqual([b.team, b.org, b.area], [t.team, t.org, t.area]);
+      assert.ok(b.vector.every((x, d) => Math.abs(x - t.vector[d]) < 1e-6));
+    }
+    const shape = (parts) => parts.clusters.map((c) => [c.id, c.area, [...c.keys].sort()]);
+    assert.deepEqual(shape(back.parts), shape(built.parts));
+    assert.ok(back.parts.mean.every((x, d) => Math.abs(x - built.parts.mean[d]) < 1e-5));
   });
 });

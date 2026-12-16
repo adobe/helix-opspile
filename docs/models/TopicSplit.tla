@@ -14,7 +14,9 @@
    writes (`rec[m][r]`: none, open, done; `fresh` while younger than OPEN_MS), two at most: one a
    run that died left, and the one of the run that took its claim over.
      Build(m)   the map inserted (topic_maps) and reconciled: the candidates of the maps before
-                m - 1 deleted. Two builds may be under way at once (two cron runs).
+                m - 1 deleted. Two builds may be under way at once (two cron runs, or the cron and
+                a Rebuild's job): TopicRebuild.tla has one of them reconciled a MIN_RECONCILE_GAP,
+                which this model does not count on.
      SRead(m)   splitMap's read: whether T's split is open or dismissed (`busy`), what picks the
                 paths whose parts may be candidates.
      SStore(m)  its batch: the part `once` (not a part of the map before, any map's may be),
@@ -58,13 +60,13 @@
    (800 k states, ten seconds with one worker, four with `-workers auto`).
 
    Code (compared with this model; `npm run models -- --stamp TopicSplit` after comparing again):
-     src/topicsplit.js splitMap e91afbfc
+     src/topicsplit.js splitMap b295579a
      src/topicsplit.js OPEN_SPLIT f9634690
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
      src/topicdrafts.js writeDrafts 7d82bf07
      src/topicdrafts.js writeDraft bbfdc40e
      src/topicdrafts.js checkCandidates 693ee28d
-     src/topicdrafts.js reconcileMap 895e0325
+     src/topicdrafts.js reconcileMap 378cb4c4
 *)
 EXTENDS Naturals, FiniteSets, TLC
 

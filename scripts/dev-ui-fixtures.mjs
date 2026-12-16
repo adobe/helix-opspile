@@ -23,6 +23,17 @@ import { channelPath, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
 import { personName } from '../src/searchnames.js';
+import { SOURCE_KINDS } from '../src/signalkinds.js';
+
+/** A verified domain was added after these two empty reservations had already been made. */
+export const EMPTY_RESERVATIONS = [
+  {
+    id: 71, status: 'pending', name: 'Lee Sample', email: 'lee@initech.example',
+  },
+  {
+    id: 72, status: 'approved', name: 'Pat Example', email: 'pat@initech.example',
+  },
+];
 
 /** A deterministic preview: never fetch a real thread's link from the local UI. */
 export function linkPreviewFixture(url) {
@@ -248,6 +259,10 @@ const NAMELESS = [
 /** The `partner_domains` table: mail domain -> partner name. */
 const PARTNERS = new Map([['agency.example', 'Agency Co']]);
 
+// Computers already on in Tools and MCP servers. As --manager, switch native browser
+// requests on for Edge ops or just one of its channels. No real browser is connected.
+export const TEAM_IMAGES = { platform: 'data', edge: 'slicc' };
+
 const TEAMS = [
   { slug: 'platform', name: 'Platform ops', members: [1, 2, 3, 4] },
   { slug: 'edge', name: 'Edge ops', members: [1, 3] },
@@ -315,8 +330,80 @@ export function consentCases() {
   };
 }
 
+/**
+ * The steps of `slicc lease listen`'s console (Browser, Link, Trust, Request, Access) for
+ * `POST /__dev/terminal?step=` of scripts/dev-ui.mjs: Dana's enrollment for open browser request
+ * `r` held at `step`, as GET status answers it (src/agent/threadlease.js `view`), and what the
+ * request records then (`request`). `browser` is right after Connect my browser (the console
+ * chooses the browser, then shows the broker fingerprint to link), `trust` once the card linked
+ * it, `waiting` once the terminal trusts the thread, `request` while the agent's lease waits for
+ * approval, `access` once the terminal granted it. Made-up fingerprints and endpoint only.
+ */
+export function terminalStep(step, r, session, now = Date.now()) {
+  const id = 'a'.repeat(64);
+  const base = {
+    session,
+    pinned: step !== 'browser',
+    fingerprint: 'a'.repeat(43),
+    command: `slicc lease listen --endpoint https://inbox.example/lease/${id}/${session} --thread ${id}`,
+  };
+  // The agent's lease: one page of the request's first site, with the scopes it asked for.
+  const scope = { kind: 'exact', url: `${r.allow}/orders/4711` };
+  const offer = {
+    scope, scopes: [scope], can: r.can || ['read'], ttlSeconds: 300,
+  };
+  const linked = ['waiting', 'request', 'access'].includes(step);
+  const iso = (t) => new Date(t).toISOString();
+  const request = {
+    status: 'pending',
+    connected_at: linked ? iso(now - 60000) : null,
+    approved_at: null,
+    expires_at: null,
+    granted: null,
+    history: [],
+  };
+  const phase = {
+    browser: 'enrolled', trust: 'connecting', waiting: 'waiting', request: 'pending', access: 'active',
+  }[step];
+  if (!phase) {
+    return null;
+  }
+  if (step === 'access') {
+    const expires = now + 5 * 60000;
+    Object.assign(request, {
+      status: 'reading',
+      approved_at: iso(now),
+      expires_at: iso(expires),
+      granted: { sites: [scope], can: offer.can },
+      history: [{
+        id: 1, request: r.id, thread: r.thread, change: 'approved', operator: r.operator, sites: [scope], can: offer.can, expires_at: iso(expires), reason: null, ended_by: null, at: iso(now),
+      }],
+    });
+    return {
+      view: {
+        ...base, phase, ...offer, expires,
+      },
+      request,
+    };
+  }
+  return { view: { ...base, phase, ...(step === 'request' ? offer : {}) }, request };
+}
+
+// COGS → Experiments can compare Bedrock models without credentials or any live inference.
+export const PREVIEW_MODEL = 'us.anthropic.claude-opus-5-5';
+
 /** The thread agent, which saves shared drafts as this person (src/agent/tools.js). */
 export const AGENT = { id: 900, name: 'opspile agent' };
+
+// Computer > Edit NEW_RELIC_API_KEY shows the account pin, never the key.
+export const NEW_RELIC_SECRET = {
+  repo: 'kb-team-platform',
+  name: 'NEW_RELIC_API_KEY',
+  value: 'made-up-preview-key',
+  hosts: 'api.newrelic.com',
+  newRelicAccountId: 42,
+  description: 'Read application metrics',
+};
 
 /**
  * The customers Dana starred in her customer column (customer_marks.starred_at, src/standing.js
@@ -522,6 +609,41 @@ export const TOPIC_PAGE = {
   // A team's compile that changed what Clef is asked, weeks ago: the catalog's, then the areas'.
   changes: [['edge', 8, 'a', 'x'], ['edge', 5, 'b', 'x'], ['admin', 9, 'c', 'y'], ['admin', 3, 'c', 'z']],
 };
+
+/**
+ * The Topics page's Rebuild in the preview (src/topicrebuild.js), by `--rebuild=<case>` of
+ * scripts/dev-ui.mjs, of the made-up map: `propose` (its topics were proposed two days ago: a
+ * Rebuild proposes them again, and does in the preview, a few seconds a step), `map-only` (three
+ * hours ago: a map only, which says from when it would), `reconciling` (a Rebuild Dana asked three
+ * minutes ago, its map built and being reconciled), `splitting` (reconciled, its split's job under
+ * way), `unsplit` (reconciled five hours ago, and its split did not run). `ago` the minutes
+ * since the map was reconciled, `report` what its reconcile and split counted
+ * (`topic_reconciles`), `asked` the minutes since the Rebuild was asked, or none.
+ */
+const REPORT = {
+  clusters: 31,
+  matched: 14,
+  areas: 2,
+  candidates: 4,
+  proposed: 1,
+  once: 9,
+  missed: 2,
+  ms: 2140,
+  split: {
+    split: 2, candidates: 1, proposed: 1, ms: 4870,
+  },
+};
+export const TOPIC_REBUILDS = {
+  propose: { ago: 2 * 24 * 60, report: REPORT, asked: null },
+  'map-only': { ago: 3 * 60, report: REPORT, asked: null },
+  reconciling: { ago: 1, report: null, asked: 3 },
+  splitting: { ago: 1, report: { ...REPORT, split: undefined }, asked: 4 },
+  // Its job's invocation died after the reconcile, and the split did not run.
+  unsplit: {
+    ago: 5 * 60, report: { ...REPORT, split: { error: 'the job stopped before it' } }, asked: null,
+  },
+};
+export const TOPIC_REBUILD_REPORT = REPORT;
 
 /**
  * The drafts of TOPIC_FILES the cron proposed (src/topicdrafts.js), as D1 has them: `[team, path,
@@ -1313,11 +1435,14 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    * the message it answered, `ago` minutes ago; `status` (and `by`, a person key) for one that was
    * decided; `approvers` the team whose managers decide one that is its server; `id` its id.
    * `browser`: the pages the agent asked to read in a person's browser (src/browserrequests.js),
-   * `[{ asked, ago, allow, sites?, can?, ttl, reason, status?, operator?, outcome?, granted? }]`:
-   * `asked` the index in `sidebar` of the message it answered, `ago` minutes ago, `allow` its
-   * site (`sites` its sites, the first `allow`), `can` its scopes beyond read, `ttl` seconds;
-   * `status` (and `operator`, a person key, and `outcome`) for one that ended, or `reading` for one
-   * whose lease runs, `granted` (`{ sites, can }`) what native granted of it.
+   * `[{ asked, ago, allow, sites?, can?, ttl, reason, status?, operator?, outcome?, granted?,
+   * history? }]`: `asked` the index in `sidebar` of the message it answered, `ago` minutes ago,
+   * `allow` its site (`sites` its sites, the first `allow`), `can` its scopes beyond read, `ttl`
+   * seconds; `status` (and `operator`, a person key, and `outcome`) for one that ended, or
+   * `reading` for one whose lease runs, `granted` (`{ sites, can }`) what native granted of it;
+   * `history` its grant's audit rows (`browser_grants`), `[change, minutesAgo, { sites?, can?,
+   * until?, reason?, by? }]`: what it held after (`can` beyond read), until how many minutes from
+   * now, and an end's reason and who ended it in the inbox (a person key).
    * `imported`: the thread came in through the history import (src/history.js).
    */
   function seed({
@@ -1499,9 +1624,16 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         const sites = r.sites || [r.allow];
         const kind = (url) => (new URL(url).origin === url ? 'origin' : 'exact');
         const approved = ['done', 'reading'].includes(r.status);
+        // Twelve hex digits, as src/agent/browserrequest.js makes them.
+        const id = (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16)
+          .slice(-12);
+        const person = (k) => {
+          const p = k && byKey.get(k);
+          return p ? { id: p.id, name: p.name } : null;
+        };
+        const last = (r.history || []).at(-1);
         return {
-          // Twelve hex digits, as src/agent/browserrequest.js makes them.
-          id: (0x6b0c5e41a2d0 + threads.size * 0x10000 + i * 0x9e3779b1).toString(16).slice(-12),
+          id,
           thread: key,
           sidebar: said[r.asked].id,
           allow: sites[0],
@@ -1526,6 +1658,21 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
           ended_at: ended ? iso(at + 4 * MIN) : null,
           outcome: r.outcome || null,
           by: r.status === 'denied' && op && r.outcome === 'inbox' ? { id: op.id, name: op.name } : null,
+          ended_by: last?.[0] === 'ended' ? person(last[2]?.by) : null,
+          // As src/browserrequests.js: each change of its grant, oldest first.
+          history: (r.history || []).map(([change, ago, h = {}], j) => ({
+            id: j + 1,
+            request: id,
+            thread: key,
+            change,
+            operator: op ? { id: op.id, name: op.name } : null,
+            sites: (h.sites || r.granted?.sites || sites).map((url) => ({ kind: kind(url), url })),
+            can: ['read', ...(h.can || r.granted?.can || r.can || [])],
+            expires_at: iso(now + (h.until ?? 0) * MIN),
+            reason: h.reason || null,
+            ended_by: person(h.by),
+            at: iso(now - ago * MIN),
+          })),
         };
       }));
     }
@@ -2021,6 +2168,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         status: 'done',
         operator: 'priya',
         outcome: 'E_REVOKED',
+        history: [['approved', 81, { until: -76 }], ['ended', 80, { reason: 'E_REVOKED', until: -80 }]],
         reason: 'To compare order 4710, which shows as paid, with order 4711.',
       },
       {
@@ -2064,7 +2212,40 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         status: 'reading',
         operator: 'priya',
         granted: { sites: ['https://account.globex.example/address'], can: ['interact'] },
+        history: [['approved', 8, { until: 22 }]],
         reason: 'To fill in and save the address form as a signed-in customer, and read the error the page logs.',
+      },
+    ],
+  });
+  // A lease in Dana's own browser, whose grant her terminal changed since: approved with interact
+  // and storage, eval added, storage taken away. The card says each change with its time, and
+  // End now ends it from the inbox (its operator's, or the admin team's).
+  seed({
+    ch: CHANNELS.initech,
+    messages: [
+      ['jonas', 40, 'The coupon field in our checkout rejects every code since this morning.', { subject: 'Checkout rejects every coupon' }],
+      ['dana', 35, 'Looking into it.'],
+    ],
+    sidebar: [
+      ['dana', 20, 'Can you try a coupon in the checkout, signed in as a customer?'],
+      ['agent', 19, 'Only signed in: I asked to use your browser to enter a code and read what the page logs.'],
+    ],
+    browser: [
+      {
+        asked: 0,
+        ago: 19,
+        sites: ['https://shop.initech.example/checkout'],
+        can: ['interact', 'eval', 'storage'],
+        ttl: 1800,
+        status: 'reading',
+        operator: 'dana',
+        granted: { sites: ['https://shop.initech.example/checkout'], can: ['interact', 'eval'] },
+        history: [
+          ['approved', 16, { can: ['interact', 'storage'], until: 14 }],
+          ['widened', 12, { can: ['interact', 'eval', 'storage'], until: 14 }],
+          ['narrowed', 7, { can: ['interact', 'eval'], until: 14 }],
+        ],
+        reason: 'To enter a coupon code in the checkout as a signed-in customer, and read the error the page logs.',
       },
     ],
   });
@@ -3107,7 +3288,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
   const signalSources = [{
     id: 'sig_fx_alerts', scope: 'team:platform', kind: 'channel', name: '#alerts-platform', url: null, channel: 'slack:T-FAKE:C0ALERTS01', include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 7 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 412, last_at: new Date(now - 6 * 60 * 1000).toISOString(),
   }, {
-    id: 'sig_fx_status', scope: 'team:platform', kind: 'statuspage', name: 'status.example', url: 'https://status.example', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 4 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 8, last_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+    paths: ['products/initech/edge.md'], id: 'sig_fx_status', scope: 'team:platform', kind: 'statuspage', name: 'status.example', url: 'https://status.example/', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 4 * 60 * 1000).toISOString(), failed_at: null, error: null, items: 8, last_at: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
   }, {
     id: 'sig_fx_acme', scope: 'org:acme', kind: 'rss', name: 'Acme status history', url: 'https://status.acme.example/history.atom', channel: null, include: 'bots', enabled: true, created_by: 'dana@staff.example', polled_at: new Date(now - 30 * 60 * 1000).toISOString(), failed_at: new Date(now - 9 * 60 * 1000).toISOString(), error: 'HTTP 503', items: 3, last_at: new Date(now - 3 * 86400 * 1000).toISOString(),
   }];
@@ -3145,6 +3326,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     threadLinks,
     hunches,
     signalSources,
+    signalKinds: SOURCE_KINDS,
     people,
     members: MEMBERS,
     threads,

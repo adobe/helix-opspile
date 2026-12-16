@@ -21,8 +21,9 @@ import { random } from '../src/topicmap.js';
 import { cronWrites, partFile, writeDrafts } from '../src/topicdrafts.js';
 import {
   agreement, cohesionOf, MIN_PART, planSplits, SPLIT_PARTS, SPLIT_THREADS, splitMap, splitParts,
-  splitReasons,
+  splitReasons, splitStored,
 } from '../src/topicsplit.js';
+import { threadVectorId } from '../src/vectors.js';
 
 const NOW = new Date('2026-12-14T12:00:00.000Z');
 const LAST = '2026-12-10T00:00:00.000Z';
@@ -173,9 +174,10 @@ function world({ previous = true } = {}) {
     }
   }
   const json = JSON.stringify({ threads: [...threads.keys()].map((key) => ({ key, topic: 0 })) });
-  DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
-    VALUES (6, '2026-12-07T00:00:00Z', 'cron', 0, 0, ?), (7, ?, 'cron', 0, 0, ?)`)
-    .run(json, NOW.toISOString(), json);
+  DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map, reconciled_at)
+    VALUES (6, '2026-12-07T00:00:00Z', 'cron', 0, 0, ?1, '2026-12-07T00:00:00Z'),
+      (7, ?2, 'cron', 0, 0, ?1, ?2)`)
+    .run(json, NOW.toISOString());
   if (previous) {
     // Map 6 split cdn and the technology the same way.
     const part = (cluster, kind, of, target, list, state) => DB.sqlite.prepare(`INSERT INTO
@@ -221,6 +223,42 @@ describe('the splits in D1', () => {
     // Run again: nothing more.
     await splitMap(e, built, NOW);
     assert.equal(rows().length, got.length);
+  });
+
+  it('read back, numbers its parts after the reconcile\'s dissolved clusters', async () => {
+    const { e, built, rows } = world();
+    // Map 7 as D1 keeps it, its threads' vectors in CONTENT, and its reconcile's two dissolved
+    // clusters, candidates 0 and 1 (its report: two clusters, none of them the map's topics).
+    const ids = new Map();
+    for (const [k, t] of built.parts.threads) {
+      // eslint-disable-next-line no-await-in-loop
+      ids.set(await threadVectorId(k), [...t.vector]);
+    }
+    e.CONTENT = {
+      getByIds: async (list) => list.filter((id) => ids.has(id))
+        .map((id) => ({ id, values: ids.get(id) })),
+    };
+    e.DB.sqlite.prepare('UPDATE topic_maps SET map = ? WHERE id = 7').run(JSON.stringify({
+      topics: [],
+      threads: [...built.parts.threads].map(([key, t]) => ({
+        key, team: t.team, org: t.org, topic: 0, last: LAST, tags: [],
+      })),
+    }));
+    for (const cluster of [0, 1]) {
+      e.DB.sqlite.prepare(`INSERT INTO topic_candidates (map, cluster, area, kind, team, threads,
+          customers, state, found_at) VALUES (7, ?, 'cdn', 'team', 'edge', '[]', 2, 'once', ?)`)
+        .run(cluster, NOW.toISOString());
+    }
+    e.DB.sqlite.prepare(`INSERT INTO topic_reconciles (map, at, report)
+      VALUES (7, ?, '{"clusters":2}')`).run(NOW.toISOString());
+    const r = await splitStored(e, 7, NOW);
+    assert.equal(r.error, undefined);
+    const got = rows();
+    assert.deepEqual(got.filter((x) => x.kind === 'team').map((x) => x.cluster), [0, 1]);
+    const parts = got.filter((x) => x.kind === 'split');
+    assert.deepEqual(parts.map((x) => [x.state, x.threads]), [['new', 40], ['new', 40]]);
+    assert.ok(parts.every((x) => x.cluster >= 2));
+    assert.equal(got.filter((x) => x.kind === 'feature').length, 2);
   });
 
   it('proposes a part found once no more than once: the next map\'s is', async () => {
@@ -336,8 +374,9 @@ describe('the cron writes a split\'s parts', { skip: !hasGit() && 'git is not in
       assert.equal(e.DB.sqlite.prepare('SELECT split FROM topic_writes').get().split, 'cdn');
       // The next map's split of cdn waits while its part is a draft.
       const next = { ...built, id: 8 };
-      e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map)
-        VALUES (8, ?, 'cron', 0, 0, (SELECT map FROM topic_maps WHERE id = 7))`).run(NOW.toISOString());
+      e.DB.sqlite.prepare(`INSERT INTO topic_maps (id, built_at, built_by, threads, k, map,
+          reconciled_at) VALUES (8, ?1, 'cron', 0, 0, (SELECT map FROM topic_maps WHERE id = 7), ?1)`)
+        .run(NOW.toISOString());
       await splitMap(e, next, new Date(NOW.getTime() + 2 * 86400000));
       const later = rows(8).filter((x) => x.kind === 'split');
       // The written part is its file's now (its centre); the other waits.

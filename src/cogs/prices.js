@@ -80,7 +80,7 @@ export const SERVICES = [
   {
     id: 'bedrock',
     name: 'Amazon Bedrock',
-    about: 'The thread agents\' model (Claude), through AI Gateway, which is free',
+    about: 'The thread agents\' models through AI Gateway, which is free',
     url: 'https://aws.amazon.com/bedrock/pricing/',
     metrics: [
       {

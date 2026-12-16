@@ -22,7 +22,8 @@
      Clone      kbwrite's fresh clone, and the checks on what it holds: the `base` the agent read
                 (with Where "clone" or "none"), and the file a draft (`reviewProblem`, Where
                 "clone"). Where "read" is the check done on what the agent read instead (a tool
-                that looked first, or the prompt), and the write made unconditionally
+                that looked first, or the prompt), and the write made unconditionally.
+                The check on KB monitors before push is a no-op on reviews (areas/ only).
      Push       the commit lands while the remote is the clone's; else the push is rejected and
                 the write starts again from a fresh clone (Clone)
    Confirm      a follow's confirmation of D (stage 3, conditional itself: TopicConfirm.tla), at
@@ -55,7 +56,7 @@
      src/agent/topicreview.js releaseReviewWrite b1559b34
      src/agent/topicreview.js recordReviewWrite 639b14f5
      src/agent/kbwrite.js reviewProblem a10240ad
-     src/agent/kbwrite.js writeKnowledge a3f05a3e
+     src/agent/kbwrite.js writeKnowledge 24eec5c1
 *)
 EXTENDS Naturals, FiniteSets
 

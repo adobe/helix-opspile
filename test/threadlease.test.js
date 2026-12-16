@@ -575,6 +575,127 @@ describe('a waiting native terminal serves independent leases, each within its r
     assert.equal((await a.lease.upgrade(req(a.opts.endpoint))).status, 403);
     assert.equal(a.session, undefined);
   });
+
+  it('refuses the next command of a lease ended in the inbox, and ends it, told or not', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const a = await granted(t, ['read', 'interact']);
+    await new Promise(setImmediate);
+    assert.equal(await a.ask('click'), true);
+    // End now ends the request first (src/browserrequests.js revokeBrowserRequest): before this
+    // object is told, the job's commands and results are refused, as it is no longer open.
+    a.setAsked(null);
+    for (const op of ['goto', 'snapshot', 'click']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await a.ask(op), false, op);
+    }
+    assert.equal(await a.result('snapshot'), false);
+    assert.equal(await a.ask('status'), true); // no command
+    // Told (ThreadAgent.stopBrowser): the enrollment is retired, closing the requester, whose
+    // job ends as a revoke in the terminal does.
+    assert.equal(a.lease.stop('r2'), false);
+    assert.equal(a.lease.stop('r1'), true);
+    assert.equal(a.lease.current, undefined);
+    assert.equal(await a.ask('goto'), false);
+    // Not told (the agent did not answer): the minute's recheck finds the request ended.
+    const b = await granted(t, ['read']);
+    await new Promise(setImmediate);
+    assert.equal(await b.ask('goto'), true);
+    b.setAsked(null);
+    t.mock.timers.tick(60000);
+    for (let i = 0; i < 5; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise(setImmediate);
+    }
+    assert.equal(b.lease.current, undefined);
+    // Where D1 does not answer, nothing is ended for it: a failure is no answer.
+    const c = await granted(t, ['read']);
+    c.lease.request = async () => {
+      throw new Error('D1 is overloaded');
+    };
+    t.mock.timers.tick(60000);
+    for (let i = 0; i < 5; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise(setImmediate);
+    }
+    assert.ok(c.lease.current);
+  });
+
+  it('runs a command only of a grant on the record: a widening once written, a narrowing at once', async (t) => {
+    const a = fixture(t);
+    a.setAsked(wide());
+    await a.enroll();
+    await a.control('link', { fingerprint: pin });
+    a.trust();
+    await a.control('status');
+    const first = { kind: 'origin', url: site };
+    await a.start('holder', first, 600, { scopes: [first], can: ['read', 'interact', 'eval'] });
+    // Not approved yet: on to the requester, which runs nothing and says so (E_PENDING).
+    assert.equal(await a.ask('snapshot'), true);
+    assert.equal(await a.ask('cookies'), false); // never asked for
+    const writes = [];
+    a.lease.events.approved = (request, job, asked) => {
+      const w = Promise.withResolvers();
+      writes.push({
+        request, can: job.can, asked, ...w,
+      });
+      return w.promise;
+    };
+    /** `op`'s check, and whether it was answered before the next turn of the event loop. */
+    const asking = async (op) => {
+      let answered = false;
+      const answer = a.ask(op).then((ok) => {
+        answered = true;
+        return ok;
+      });
+      await new Promise(setImmediate);
+      return { answer, answered: () => answered };
+    };
+    a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'interact'] });
+    // Approved in the terminal, its audit row being written: a command waits for it. A write
+    // that does not land (End now won, D1 failed) puts nothing on the record: refused.
+    let check = await asking('goto');
+    assert.equal(check.answered(), false);
+    writes[0].resolve(false);
+    assert.equal(await check.answer, false);
+    // Written at the next change (or the recheck): then it runs.
+    a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'interact'] });
+    check = await asking('click');
+    assert.equal(check.answered(), false);
+    writes[1].resolve(true);
+    assert.equal(await check.answer, true);
+    assert.equal(await a.ask('goto'), true);
+    // The agent asks for eval (`slicc lease expand`), and the operator grants it: its write says
+    // so, and eval runs once it is written.
+    asks(a, {
+      kind: 'lease', op: 'expand', handle: 'h', args: { can: ['eval'] },
+    });
+    a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'interact', 'eval'] });
+    check = await asking('eval');
+    assert.deepEqual(writes[2].asked, { sites: [], can: ['eval'] });
+    assert.equal(check.answered(), false);
+    writes[2].resolve(true);
+    assert.equal(await check.answer, true);
+    // Interact taken away in the console: refused at once, its write still in flight.
+    a.job('active', 'holder', undefined, { scopes: [first], can: ['read', 'eval'] });
+    check = await asking('click');
+    assert.equal(check.answered(), true);
+    assert.equal(await check.answer, false);
+    assert.equal(await a.ask('eval'), true);
+    assert.deepEqual(writes.map((w) => w.request), ['r1', 'r1', 'r1', 'r1']);
+  });
+
+  it('tells the agent\'s own stop apart from a revoke in the terminal', async (t) => {
+    const a = await granted(t, ['read']);
+    assert.equal(await a.ask('stop'), true);
+    a.job('ended', 'holder', undefined, { reason: 'E_REVOKED' });
+    await new Promise(setImmediate);
+    assert.deepEqual(a.events.at(-1).slice(0, 2), ['ended', 'r1']);
+    assert.equal(a.events.at(-1)[2].reason, 'E_STOPPED');
+    const b = await granted(t, ['read']);
+    b.job('ended', 'holder', undefined, { reason: 'E_REVOKED' });
+    await new Promise(setImmediate);
+    assert.equal(b.events.at(-1)[2].reason, 'E_REVOKED');
+  });
 });
 
 function setup() {

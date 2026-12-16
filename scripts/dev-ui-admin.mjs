@@ -37,7 +37,9 @@ import { seedVendorProfile } from './dev-ui-vendor.mjs';
 import { seedPartnerProfile } from './dev-ui-partner.mjs';
 import { fakeBucket } from '../test/fakes.js';
 import { fakeMcpServers } from '../test/mcp-server.js';
-import { FOLLOW_COUNTS, QUESTIONS } from './dev-ui-fixtures.mjs';
+import {
+  EMPTY_RESERVATIONS, FOLLOW_COUNTS, NEW_RELIC_SECRET, PREVIEW_MODEL, QUESTIONS, TEAM_IMAGES,
+} from './dev-ui-fixtures.mjs';
 import { sweepFollowCounts } from '../src/followcounts.js';
 
 /**
@@ -493,8 +495,9 @@ const SEED_MCP = [
   },
 ];
 
-// The computer's secrets (src/agent/secrets.js): platform ops' own two, and one of ACME's.
+// The computer's secrets (src/agent/secrets.js): platform ops' own, and one of ACME's.
 const SEED_SECRETS = [
+  NEW_RELIC_SECRET,
   {
     repo: 'kb-team-platform', name: 'TICKETS_API_KEY', value: 'made-up-preview-key', hosts: 'tickets.internal.example', description: 'The ticket tracker\'s REST API, as a bearer token',
   },
@@ -1447,24 +1450,25 @@ export function createAdmin(store, {
   // has the Portal page for it alone (src/portaladmin.js `portalScope`).
   portalDb.sqlite.prepare(`UPDATE integration_hosts SET team = 'edge', settings_by = 'priya@example.com',
       settings_at = ? WHERE id = 'panel-prod'`).run(sec(4));
-  // Wonka's second organization at the host, Wonka Labs: a channel of its own, numbered, which
-  // the name IMS gave its organization tells apart from the first.
-  const { channel: labsChannel } = portalDb.sqlite.prepare(`INSERT INTO integration_customers
-      (host, tenant, customer, name, org_name, enabled) VALUES ('panel-prod',
-      '0000000000000000000000B1@AdobeOrg', 'agents-wonka-2', 'agents-wonka-2', 'Wonka Labs', 1)
-    RETURNING channel`).get();
+  // A second organization of Wonka's on the app, with its channel numbered (src/admin.js
+  // `autoApproveIntegration`): Thread agents shows both under the app, each by its organization,
+  // and the inbox tells the second apart by the name IMS gave its organization.
+  const { channel: wonka2Channel } = portalDb.sqlite.prepare(`INSERT INTO integration_customers
+      (host, tenant, customer, name, enabled, org_name) VALUES ('panel-prod',
+      '0000000000000000000000B1@AdobeOrg', 'agents-wonka-2', 'agents-wonka-2', 1,
+      'Wonka Industries - Chocolate Room (Stage)') RETURNING channel`).get();
   for (const [target, value] of [['team', 'edge'], ['org', 'wonka']]) {
     DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value, note)
-      VALUES (?, 10, 'portal', 'channel_id', ?, ?, 'manual assignment')`).run(target, `^${labsChannel}$`, value);
+      VALUES (?, 10, 'portal', 'channel_id', ?, ?, 'manual assignment')`).run(target, `^${wonka2Channel}$`, value);
   }
   // A thread its people started, so each channel is among Wonka's in Customers, which links it
   // back here (`platformHtml` in ui/admin.js): an app's channel is its own tenant, grouped under
   // its customer's name (src/portal/store.js `integrationCompany`).
-  for (const [channel, name, group, root, days] of [
-    [wonkaChannel, 'agents-wonka', 'Wonka', 'm0wonka0000001', 2],
-    [labsChannel, 'agents-wonka-2', 'Wonka Labs', 'm0wonkalabs001', 1]]) {
+  for (const [channel, name, group, root, hours] of [
+    [wonkaChannel, 'agents-wonka', 'Wonka', 'm0wonka0000001', 48],
+    [wonka2Channel, 'agents-wonka-2', 'Wonka Industries - Chocolate Room (Stage)', 'm0wonka0000002', 5]]) {
     const tenant = `${channel}.embed.invalid`;
-    const at = new Date(Date.now() - days * 86400000).toISOString();
+    const at = new Date(Date.now() - hours * 3600000).toISOString();
     DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_id, group_name,
         fetched_at) VALUES ('portal', ?, ?, ?, ?, ?, ?)`).run(tenant, channel, name, tenant, group, at);
     DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
@@ -1577,6 +1581,39 @@ export function createAdmin(store, {
     sec(0.6),
     sec(0.5),
   );
+  // A reservation can be finished in place, or removed in favor of the verified domain.
+  const portal = portalDb.sqlite;
+  for (const r of EMPTY_RESERVATIONS) {
+    const tenant = `T${r.id}@AdobeOrg`;
+    const subject = `U${r.id}@AdobeID`;
+    const name = `assist-initech-${r.id}`;
+    const { channel } = portal.prepare(`INSERT INTO integration_customers (host, tenant, customer,
+      name, approved_by, approved_at, auto_approve, auto_by, auto_at, auto_reserved)
+      VALUES ('assist-prod', ?, ?, ?, 'admin@example.com', ?, 1, 'admin@example.com', ?, 1)
+      RETURNING channel`).get(tenant, name, name, sec(1), sec(1));
+    portal.prepare("INSERT INTO channel_audiences VALUES (?, 'individual', 'admin@example.com', ?)")
+      .run(channel, sec(1));
+    let actor = null;
+    if (r.status === 'approved') {
+      portal.prepare('UPDATE integration_customers SET enabled = 1 WHERE channel = ?').run(channel);
+      ({ actor } = portal.prepare(`INSERT INTO integration_actors (channel, name) VALUES (?, ?)
+        RETURNING actor`).get(channel, r.name));
+      portal.prepare(`INSERT INTO integration_members (channel, subject, actor, approved_by,
+        approved_at) VALUES (?, ?, ?, 'admin@example.com', ?)`)
+        .run(channel, subject, actor, sec(1));
+      for (const [target, value] of [['team', 'forms'], ['org', 'initech']]) {
+        DB.sqlite.prepare(`INSERT INTO rules (target, priority, source, field, pattern, value)
+          VALUES (?, 10, 'portal', 'channel_id', ?, ?)`).run(target, `^${channel}$`, value);
+      }
+    }
+    portal.prepare(`INSERT INTO integration_requests (id, host, tenant, subject, name, email,
+      org_name, status, requested_at, seen_at, channel, actor, decided_at, decided_by)
+      VALUES (?, 'assist-prod', ?, ?, ?, ?, 'Initech', ?, ?, ?, ?, ?, ?, ?)`)
+      .run(r.id, tenant, subject, r.name, r.email, r.status, sec(1), sec(1), channel, actor, actor ? sec(1) : null, actor ? 'admin@example.com' : null);
+  }
+  portal.prepare(`INSERT INTO integration_catches VALUES ('assist-prod', ?, 'domain',
+    'initech.example', 'admin@example.com', ?)`)
+    .run(initechChannel, sec(0.5));
   // Wonka's customer name, as an admin set it on its page.
   portalDb.sqlite.prepare(`UPDATE integration_customers SET audience_name = 'Wonka',
       audience_name_by = 'priya@example.com', audience_name_at = ? WHERE channel = ?`).run(sec(2.5), wonkaChannel);
@@ -1609,6 +1646,7 @@ export function createAdmin(store, {
       decline: async () => ({ ok: true }),
       accessRequests: (a) => portalPlatform.accessRequests({ DB: portalDb }, a),
       reserveAccess: (a) => portalPlatform.reserve({ DB: portalDb }, a),
+      consolidateAccess: (a) => portalPlatform.consolidateAccess({ DB: portalDb }, a),
       enrollAccess: (a) => portalPlatform.enroll({ DB: portalDb }, a),
       declineAccess: (a) => portalPlatform.declineRequest({ DB: portalDb }, a),
       accessChannels: (a) => portalPlatform.accessChannels({ DB: portalDb }, a),
@@ -1624,7 +1662,7 @@ export function createAdmin(store, {
       setMemberActive: (a) => portalPlatform.memberActive({ DB: portalDb }, a),
       accessLog: (a) => portalPlatform.accessLog({ DB: portalDb }, a),
     },
-    AGENT_MODEL: 'dev',
+    AGENT_MODEL: PREVIEW_MODEL,
     AGENT_CHANNELS: 'C0ACMEAEM',
     // The fake inbox's staff (the team wizard counts only them).
     STAFF_DOMAINS: 'example.com',
@@ -1642,6 +1680,8 @@ export function createAdmin(store, {
     // which runs extraction scripts (src/extract.js) in this process, with network access: the
     // preview's scripts are your own.
     SLACK_BOT_TOKEN: 'xoxb-made-up-preview-token',
+    // Native sessions are simulated by /__dev/terminal, never a live lease.
+    LEASE_LIMIT: { limit: async () => ({ success: false }) },
     // The images of the computers on the SLICC kernel, as the bucket lists them
     // (scripts/computer-images.mjs): the real ones' names and layers, with made-up sizes, and
     // not the renderer Worker's, which the index leaves out.
@@ -1701,12 +1741,17 @@ export function createAdmin(store, {
     DB.sqlite.exec(`INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('fluffyjaws', 'channel', 'C0INITECH1', 1, 'Dana', '2026-10-26T09:05:00Z')`);
   });
-  // The computer is on for the platform team already, and posting in one of its channels: the
-  // per-channel lists put the channels switched on their own first. Web search is on for the
+  for (const [team, image] of Object.entries(TEAM_IMAGES)) {
+    DB.sqlite.prepare(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by, changed_at)
+      VALUES ('computer', 'team', ?, 1, 'Dana', '2026-10-24T09:00:00Z')`).run(team);
+    DB.sqlite.prepare(`INSERT INTO agent_tool_options (tool, team, name, value, changed_by, changed_at)
+      VALUES ('computer', ?, 'image', ?, 'Dana', '2026-10-27T09:00:00Z')`).run(team, image);
+  }
+  // Posting is on in one of the platform team's channels: the per-channel lists put the
+  // channels switched on their own first. Web search is on for the
   // team as migration 0077 turned it on (without Workers AI here, the page says it cannot run),
   // and reading the customer's channels as migration 0102 did, with one channel opted out.
   DB.sqlite.exec(`INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_by, changed_at) VALUES
-    ('computer', 'team', 'platform', 1, 'Dana', '2026-10-24T09:00:00Z'),
     ('post_message', 'channel', 'C0INITECH1', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('any_thread', 'channel', 'C0EDGEQ01', 1, 'Dana', '2026-10-25T09:00:00Z'),
     ('web_search', 'team', 'platform', 1, 'migration 0077', '2026-11-18T00:00:00Z'),
@@ -1714,9 +1759,6 @@ export function createAdmin(store, {
     ('org_threads', 'channel', 'C0INITECH1', 0, 'Dana', '2026-11-25T09:00:00Z');
     INSERT INTO mcp_global_switches (server, scope, target, enabled, changed_by, changed_at)
       VALUES ('github', 'channel', 'C0GLOBEX01', 1, 'Dana', '2026-10-25T09:00:00Z')`);
-  // The admin team gave platform ops' computers the image for working on data.
-  DB.sqlite.exec(`INSERT INTO agent_tool_options (tool, team, name, value, changed_by, changed_at)
-    VALUES ('computer', 'platform', 'image', 'data', 'Dana', '2026-10-27T09:00:00Z')`);
   // Platform ops' own extraction rules, one saved by its agent (without a label: the inbox shows
   // its field as it is), and its own tech stack: one technology of its own, and one of the admin
   // team's turned off for its channels. The admin team's rule for Figma files, added after

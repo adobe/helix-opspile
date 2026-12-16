@@ -50,7 +50,10 @@ import { devEnv, devSecrets } from './secrets.mjs';
 const MiB = 1024 * 1024;
 
 export class ComputerAgent extends ThreadAgent {
-  /** The kernel's programs reach the network with the dev computer's secrets. */
+  /**
+   * The kernel's programs reach the network with the dev computer's secrets. Its agents
+   * (`dev:<thread>`) are no inbox entry's, so its requests name no thread (no Referer).
+   */
   kernelFetch(request) {
     return forward(this.env, { agent: this.name }, request, { secrets: devSecrets(this.env) });
   }

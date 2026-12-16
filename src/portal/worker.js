@@ -37,7 +37,8 @@ import { deliver, pruneEvents } from './events.js';
 import { pruneFiles } from './files.js';
 import {
   accessChannels, accessHosts, accessLog, accessMembers, accessRequests, addThreadMember, again,
-  audienceName, autoApprove, avatar, channelEnabled, decline, declineRequest, edit, enroll, file,
+  audienceName, autoApprove, avatar, channelEnabled, consolidateAccess, decline, declineRequest,
+  edit, enroll, file,
   hostAutoApprove, hostSettings, logo, memberActive, open, post, react, remove, reserve,
   setChannelAudience, typing, upload,
 } from './platform.js';
@@ -206,6 +207,11 @@ export class PortalPlatform extends WorkerEntrypoint {
   /** `{ id, name, by, enable?, auto? }`: enrolls a request's person, enables what was reserved. */
   enrollAccess(args) {
     return enroll(this.env, args);
+  }
+
+  /** Move a single empty auto-reservation into the person's exact verified-domain catch. */
+  consolidateAccess(args) {
+    return consolidateAccess(this.env, args);
   }
 
   /** `{ id, reason?, by }`: declines an access request. */

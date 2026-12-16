@@ -116,10 +116,11 @@ export const AGENT_TOOLS = [
     tool: 'local_browser',
     title: 'Request a native browser session',
     names: ['slicc lease'],
-    description: 'On the slicc computer image only: the thread can ask to read visible page text'
-      + ' from an operator’s browser. Turning this on does not grant access.',
-    note: 'A staff operator links a terminal and reviews each request’s HTTPS scope and duration in'
-      + ' native slicc. The agent can use the page text as people in the thread instruct it.',
+    description: 'With Computer on and the Browser + SLICC CLI image selected, the agent can ask'
+      + ' to use a staff member’s browser. Turning this on does not grant access.',
+    note: 'The person connecting approves the sites, permissions and duration in their terminal.'
+      + ' The agent can read pages and, with extra permissions, fill in forms, run JavaScript or'
+      + ' read cookies and site storage.',
     platforms: null,
   },
   {
@@ -314,18 +315,20 @@ export async function toolSwitches(env, { team, channelId }) {
 export const switchedOn = ({ team, channel }) => Boolean((channel || team || {}).enabled);
 
 /**
- * Whether a channel is internal: filed under an org of type `internal`, and not shared with
+ * Whether a channel (at `thread` if given, else its latest) is internal: filed under an org
+ * of type `internal`, and not shared with
  * anyone (Slack Connect, a Teams shared channel). Not knowing is no. The org alone would not
  * do: an internal org can have shared channels. Neither proves that nobody outside is in the
  * channel (a guest, say), which is why someone has to turn such a tool on as well.
  */
-export async function internalChannel(env, channelId) {
+export async function internalChannel(env, channelId, thread = null) {
   const row = await env.DB.prepare(`SELECT o.type, c.shared, c.connected FROM threads t
       LEFT JOIN orgs o ON o.slug = t.org
       LEFT JOIN channels c ON c.source = t.source AND c.tenant = t.tenant
         AND c.channel_id = t.channel_id
-    WHERE t.channel_id = ? ORDER BY COALESCE(t.last_at, t.any_at) DESC LIMIT 1`)
-    .bind(channelId || '').first();
+    WHERE t.channel_id = ? AND (?2 IS NULL OR t.thread = ?2)
+    ORDER BY COALESCE(t.last_at, t.any_at) DESC LIMIT 1`)
+    .bind(channelId || '', thread).first();
   return Boolean(row) && row.type === 'internal' && row.shared === 0
     && JSON.parse(row.connected || '[]').length === 0;
 }

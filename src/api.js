@@ -18,8 +18,8 @@ import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
-  agentStatus, decideBash, decideTool, releaseMessage, sawSidebar, seedAgent, staffLease,
-  talkToAgent, tellDiscarded,
+  agentStatus, decideBash, decideTool, mayEndBrowser, releaseMessage, sawSidebar, seedAgent,
+  staffLease, talkToAgent, tellDiscarded,
 } from './agent/stub.js';
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
@@ -107,7 +107,7 @@ import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
-  changeArea, mergeArea, moveArea, proposedPage, rebuildTopics, topicsPage, trendsApi,
+  changeArea, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics, topicsPage, trendsApi,
 } from './topicsapi.js';
 import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
@@ -128,6 +128,8 @@ import {
   addSource, listSources, mayManage, parseScope, removeSource, scopeChannels, setEnabled, signalsOn,
   sourceRow,
 } from './signals.js';
+import { signalDiscovery } from './signalrefs.js';
+import { SOURCE_KINDS } from './signalkinds.js';
 import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
 import { openAsked, waitingFor } from './waiting.js';
@@ -1059,12 +1061,17 @@ async function shownToolRequests(env, me, list, work) {
   }));
 }
 
-/** The browser requests of entry `key`, open ones `withdrawn` where it has no sessions now. */
-async function shownBrowserRequests(env, key, list) {
+/**
+ * The browser requests of entry `key`, open ones `withdrawn` where it has no sessions now, each
+ * with whether `me` may end its running lease here (`may_end`, End now: its operator, or the
+ * admin team).
+ */
+async function shownBrowserRequests(env, me, key, list) {
   const open = list.some((r) => r.status === 'pending' || r.status === 'reading');
   const on = open && env.LEASE_LIMIT && await leasePolicy(env, key).catch(() => true);
   const gone = (r) => open && !on && (r.status === 'pending' || r.status === 'reading');
-  return list.map((r) => (gone(r) ? { ...r, status: 'withdrawn' } : r));
+  return list.map((r) => (gone(r) ? { ...r, status: 'withdrawn', may_end: false }
+    : { ...r, may_end: r.status === 'reading' && mayEndBrowser(me, r) }));
 }
 
 /**
@@ -1315,9 +1322,10 @@ export async function thread(env, me, asked, wanted = null, { waitUntil = null }
     // Whether the viewer may work it (`mayWork`): reply, draft, and decide on the commands and
     // tools its agent asks for. Not so, they only see it, and talk to its agent (`maySee`).
     can_work: work,
-    // What the agent asked to read in a person's browser (src/browserrequests.js). An open one
-    // of a thread that may no longer have browser sessions is `withdrawn`.
-    browser_requests: await shownBrowserRequests(env, key, browserRequests),
+    // What the agent asked to read in a person's browser (src/browserrequests.js), each with its
+    // grant's history. An open one of a thread that may no longer have browser sessions is
+    // `withdrawn`.
+    browser_requests: await shownBrowserRequests(env, me, key, browserRequests),
     // Whether the viewer may connect their browser for one, or deny it (src/agent/stub.js
     // staffLease): staff who may work the thread, not viewing as someone else.
     may_connect: Boolean(me.staff && !me.readonly && work),
@@ -1569,6 +1577,14 @@ async function route(request, env, url, {
       return json({ error: 'the topic map is for Adobe\'s people' }, 403);
     }
     return request.method === 'GET' ? proposedPage(env, me) : json({ error: 'GET' }, 405);
+  }
+  // What a Rebuild does now, and the last reconcile (src/topicrebuild.js): what the page follows
+  // while one is under way, without the whole map.
+  if (url.pathname === '/api/topics/rebuild') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    return request.method === 'GET' ? rebuildPage(env) : json({ error: 'GET' }, 405);
   }
   // The Topics page, for every internal user (src/topicsapi.js).
   if (url.pathname === '/api/topics') {
@@ -1917,6 +1933,9 @@ async function route(request, env, url, {
     if (!signalsOn(env)) {
       return json({ error: 'Signals are not set up here.', off: true }, 503);
     }
+    if (request.method === 'GET' && url.pathname === '/api/signals/discovery') {
+      return isAdmin(me) ? json(await signalDiscovery(env)) : json({ error: 'not found' }, 404);
+    }
     if (request.method === 'GET' && (url.pathname === '/api/signals/sources'
       || url.pathname === '/api/signals/channels')) {
       const scope = url.searchParams.get('scope');
@@ -1927,7 +1946,7 @@ async function route(request, env, url, {
       if (url.pathname === '/api/signals/channels') {
         return may ? json({ channels: await scopeChannels(env, scope) }) : json({ error: 'not allowed' }, 403);
       }
-      return json({ sources: await listSources(env, [scope]), may });
+      return json({ sources: await listSources(env, [scope]), may, kinds: SOURCE_KINDS });
     }
     if (request.method === 'POST') {
       const body = await request.json().catch(() => ({}));

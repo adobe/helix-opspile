@@ -20,9 +20,13 @@ import { attachmentsOf, exportThreads, queueExport } from './clickhouse.js';
 import { ensureChannelKnowledgeBases } from './kb.js';
 import { LABEL_DELAY_SECONDS, labelThread } from './label.js';
 import { backfillTopics } from './topicbackfill.js';
+import { runTopicJob } from './topicrebuild.js';
 import { VECTORIZE_DELAY_SECONDS, vectorizeThread } from './vectors.js';
 import { linkThread } from './threadlinks.js';
-import { dethread, rethread, RETHREAD_DELAY_SECONDS } from './rethread.js';
+import { alertKey } from './alertkey.js';
+import {
+  announcesThread, dethread, numbersItem, quotes as quotesMessage, rethread, RETHREAD_DELAY_SECONDS,
+} from './rethread.js';
 import { overloaded } from './d1batch.js';
 import {
   botIdentity, getChannel, getIdentity, loadRules, toAuthor, updateChannelName,
@@ -588,6 +592,9 @@ export async function processKey(env, key, cache = {}) {
   });
 
   const folder = path.slice(0, path.lastIndexOf('/') + 1);
+  const title = deleted ? null : titleOf(message.subject, body);
+  const botRoot = !deleted && author.kind === 'bot' && message.id === message.rootId
+    && !quotesMessage(body) && !announcesThread(body) && !numbersItem(body);
   const indexed = await indexMessage(env.DB, {
     ...message,
     authorKey,
@@ -596,7 +603,8 @@ export async function processKey(env, key, cache = {}) {
     staff: author.staff,
     counted: author.kind === 'person',
     deleted,
-    title: deleted ? null : titleOf(message.subject, body),
+    title,
+    alertKey: botRoot ? await alertKey(title, body) : null,
     preview: deleted ? null : previewOf(body),
     org: cls.org,
     team: cls.team,
@@ -799,6 +807,8 @@ export async function consume(batch, baseEnv, meter = null) {
       || (body.link && `link:${body.link}`)
       || (body.retitle && `retitle:${body.retitle}`)
       || (body.topics && `topics:${body.topics}`)
+      || (body.topicmap && `topicmap:${body.topicmap}`)
+      || (body.topicsplit && `topicsplit:${body.topicsplit}`)
       || (body.files && `files:${body.files}`)
       || (body.refile && `refile:${body.refile.source}:${body.refile.channelId}`)
       || (body.catchup && `catchup:${body.catchup.channelId}`)
@@ -884,6 +894,11 @@ export async function consume(batch, baseEnv, meter = null) {
           // eslint-disable-next-line no-await-in-loop
           await announceFollowed(env, body.topics, null, r.areas);
         }
+      } else if (body.topicmap || body.topicsplit) {
+        // A topic map's job (src/topicrebuild.js), which the TOPICS queue carries alone; here
+        // where it is not bound (the preview), and those queued here before it was.
+        // eslint-disable-next-line no-await-in-loop
+        r = { key, ...await runTopicJob(env, body) };
       } else if (body.export) {
         // eslint-disable-next-line no-await-in-loop
         r = { key, ...await exportThreads(env, body.export, { at: body.at || null }) };

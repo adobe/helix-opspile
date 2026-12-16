@@ -7,7 +7,8 @@
    at once: two cron runs, two isolates), is these steps, each one D1 statement, one batch or one
    call:
      Start    `leaseSource`: UPDATE sources SET lease WHERE leased_until < now; nothing where
-              another holds it                                                  [Lease = TRUE]
+              another holds it, or the source is off or retired. A pause or retirement before
+              the claim just skips this poll.                                    [Lease = TRUE]
      Read     `pollChannel`: the cursor as the run read the source's row, and the messages
               after it, up to the newest (a feed's poll the same: what it says now, or said at
               the run's first read of it, status.adobe.com's one document). The code reads
@@ -15,7 +16,9 @@
               run's RUN_PAGES are spent, one at least): messages come
               in order, so the pages are a prefix of them, which this read stands for, and the
               cursor is the last of the prefix
-     Fetch    a feed answers or fails (`pollFeed`; Fails); a channel's read fails where the
+     Fetch    a feed answers or fails (`pollFeed`; Fails). Identical feeds may reuse one answer
+              in this run. Items and validators are still written under each source's lease.
+              A channel's read fails where the
               channel became individual since it was declared, and answers otherwise
      Items    `writeItems`: INSERT … ON CONFLICT DO UPDATE of what it read, by ref
      Cursor   the UPDATE of the cursor (and validators, polled_at), WHERE lease = the run's
@@ -28,19 +31,20 @@
    lapses only once its run is dead (Timing).
 
    Left out: what an item says (an update of a ref writes it again, which is the same set), the
-   prune (items older than KEEP_DAYS; messages here are all recent), and a message whose time is
-   older than the cursor when it arrives (a backfill), which the cursor passes: a limit of
-   reading by time that the docs name.
+   prune (items older than KEEP_DAYS; messages here are all recent), where a channel with no
+   cursor starts (a week before the poll's `now`, which every message here is after), and a
+   message whose time is older than the cursor when it arrives (a backfill), which the cursor
+   passes: a limit of reading by time that the docs name.
 
    Promises:
      NoSkip           every message the cursor has passed is an item.
      CursorMonotone   the cursor never moves back, which would read messages again for nothing.
 
    Code (compared with this model; `npm run models -- --stamp SignalPoll` after comparing):
-     src/signals.js leaseSource 8ea3ebaa
-     src/signals.js pollChannel 0f01e3c5
-     src/signals.js pollSource 625d22ff
-     src/signals.js pollSignals e4cccee9
+     src/signals.js leaseSource 876a2139
+     src/signals.js pollChannel 41f7c1e2
+     src/signals.js pollSource 80e1308f
+     src/signals.js pollSignals f3d2762a
 *)
 EXTENDS Naturals
 

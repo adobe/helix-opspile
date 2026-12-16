@@ -36,11 +36,11 @@
    the second edit's delivery, which is kept as told.
 
    Code (compared with this model; `npm run models -- --stamp EditDelivery` after comparing):
-     src/agent/delivery.js tell bc101c93
+     src/agent/delivery.js tell cd5a59ba
      src/agent/delivery.js deliver 87c63faf
      src/agent/delivery.js editedSince 52374e3d
      src/agent/delivery.js editsOf 6a6fcabb
-     src/normalizer.js processKey 7b33a3ec
+     src/normalizer.js processKey 8df158d7
 *)
 EXTENDS Naturals, FiniteSets
 

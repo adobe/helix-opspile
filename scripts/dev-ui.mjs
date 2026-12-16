@@ -24,6 +24,10 @@
  *   node scripts/dev-ui.mjs --no-team  # signed in on no team (no-team mode): Personal only
  *   node scripts/dev-ui.mjs --new      # as --no-team, signed in for the first time: nothing yet
  *   node scripts/dev-ui.mjs --big      # a prod-sized inbox (some 250 threads, long ones too)
+ *   node scripts/dev-ui.mjs --rebuild=map-only  # the Topics page's Rebuild builds a map only
+ *                                               # (`reconciling`, `splitting`: one under way;
+ *                                               # `unsplit`: its split did not run; default
+ *                                               # `propose`; TOPIC_REBUILDS of dev-ui-fixtures.mjs)
  *   node scripts/dev-ui.mjs --latency=400  # every /api answer waits 400 ms, as production's do
  *   GRAPHVIZ_ORIGIN=http://localhost:8789 npm run ui:dev  # diagrams drawn by `npm run graphviz:dev`
  *   node scripts/dev-ui.mjs --send=4000    # a reply takes 4 s to send (default: 900 ms, as in
@@ -53,6 +57,12 @@
  * worker's, a mention in the inbox) and opens the inbox's notification troubleshooter.
  * `POST /__dev/rethread?into=<key>&after=<ms>` starts a thread in the channel of `into` and
  * folds it into `into`'s group `after` ms later (30 s by default), as re-threading does.
+ * `POST /__dev/terminal?step=<step>[&thread=<key>]` holds Dana's terminal for the open browser
+ * request of `thread` (the first Dana may connect, by default) at a step of `slicc lease
+ * listen`'s console: `browser`, `trust`, `waiting`, `request` or `access` (`terminalStep` of
+ * dev-ui-fixtures.mjs), or `end` disconnects it, as Ctrl-C does. A card that follows a terminal
+ * already shows it within two seconds; reload for one that does not. Link on a held card plays
+ * the rest by itself, as without.
  *
  * What is shared with the Worker: the pages of ui/ and their scripts (ui/*.js), served from
  * disk on every request (the Worker imports the same files) as src/page.js puts them together,
@@ -146,6 +156,7 @@ import { orgPartnerLinks } from '../src/orgpartners.js';
 import { personCard } from '../src/person.js';
 import { weeksTo } from '../src/trends.js';
 import { latestTopicMap } from '../src/topicmap.js';
+import { askRebuild, rebuildState } from '../src/topicrebuild.js';
 import { seedTopicTree, trendPaths, trendsFixture } from './dev-ui-topics.mjs';
 import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
@@ -153,8 +164,8 @@ import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
-  TOPIC_ANSWERS, TOPIC_PAGE,
-  TRANSLATIONS,
+  TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
+  TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
 import {
   briefOf, cardCss, cardDocument, cardImages,
@@ -184,6 +195,8 @@ const NO_TEAM = process.argv.includes('--no-team') || process.argv.includes('--n
 // Dana on no team, and new: signed in for the first time, never posted or mentioned in a channel
 // the inbox follows, so her personal view is empty.
 const NEWCOMER = process.argv.includes('--new');
+// What the Topics page's Rebuild does (TOPIC_REBUILDS of dev-ui-fixtures.mjs).
+const REBUILD = process.argv.find((a) => a.startsWith('--rebuild='))?.slice(10) || 'propose';
 const SIM_EVERY_MS = 25 * 1000;
 // A new root is re-threaded this long after it arrives (src/rethread.js: 30 s).
 const RETHREAD_MS = 30 * 1000;
@@ -342,6 +355,24 @@ for (const [team, path, review] of TOPIC_REVIEWS) {
   }
   seedTopicTree(adminApi.env.DB, { answers: TOPIC_ANSWERS, page: TOPIC_PAGE });
 }
+// The made-up map's reconcile, and a Rebuild under way (`--rebuild=`), as src/topicrebuild.js
+// keeps them.
+{
+  const c = TOPIC_REBUILDS[REBUILD] || TOPIC_REBUILDS.propose;
+  const db = adminApi.env.DB.sqlite;
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const { id } = db.prepare('SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
+    .run(ago(c.ago), id);
+  if (c.report) {
+    db.prepare('INSERT INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(id, ago(c.ago), JSON.stringify(c.report));
+  }
+  if (c.asked) {
+    db.prepare(`INSERT INTO topic_rebuilds (asked_by, asked_at, started_at, map)
+      VALUES (?1, ?2, ?2, ?3)`).run(store.me.name, ago(c.asked), id);
+  }
+}
 /** Each customer's stack, from its stack.md, as src/orgstacks.js keeps it in D1. */
 const orgStacks = {};
 const readOrgStack = async (repo) => {
@@ -469,6 +500,49 @@ function topicsViewer() {
     teams.push({ slug: 'admin', role: 'member' });
   }
   return { ...store.me, teams };
+}
+
+/**
+ * POST /api/topics in the preview: `[body, status]`. One that proposes topics is asked as
+ * src/topicrebuild.js asks it, and its job is played a few seconds a step: the map (the made-up
+ * one again) takes its turn, then its reconcile's report lands. A map only, the preview cannot
+ * build: it has no CONTENT index.
+ */
+async function previewRebuild() {
+  const { env } = adminApi;
+  if (MEMBER) {
+    return [{ error: 'the admin team and team managers build the topic map' }, 403];
+  }
+  const id = await askRebuild(env, store.me.name);
+  if (!id) {
+    const state = await rebuildState(env);
+    return state.asked
+      ? [{ error: 'a rebuild that proposes topics is under way', rebuild: state }, 409]
+      : [{ error: 'the preview has no CONTENT index to build a map from', rebuild: state }, 503];
+  }
+  const db = env.DB.sqlite;
+  const { id: map } = db.prepare('SELECT id FROM topic_maps ORDER BY built_at DESC, id DESC LIMIT 1').get();
+  setTimeout(() => {
+    db.prepare('UPDATE topic_rebuilds SET map = ? WHERE id = ?').run(map, id);
+    db.prepare('DELETE FROM topic_reconciles WHERE map = ?').run(map);
+    // The made-up map again, as the one the job built.
+    db.prepare('UPDATE topic_maps SET reconciled_at = ?1, built_at = ?1 WHERE id = ?2')
+      .run(new Date().toISOString(), map);
+  }, 4000);
+  // Reconciled: its report, without the split, which is a job of its own.
+  setTimeout(() => {
+    db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(map, new Date().toISOString(), JSON.stringify({
+        ...TOPIC_REBUILD_REPORT, split: undefined,
+      }));
+  }, 12000);
+  setTimeout(() => {
+    const at = new Date().toISOString();
+    db.prepare('INSERT OR REPLACE INTO topic_reconciles (map, at, report) VALUES (?, ?, ?)')
+      .run(map, at, JSON.stringify(TOPIC_REBUILD_REPORT));
+    db.prepare('UPDATE topic_rebuilds SET done_at = ? WHERE id = ?').run(at, id);
+  }, 24000);
+  return [{ rebuild: await rebuildState(env) }, 202];
 }
 
 /** POST, PUT or DELETE /api/areas in the preview: `[body, status]`, as src/topicsapi.js. */
@@ -2032,8 +2106,13 @@ function thread(asked) {
     })(),
     // As src/api.js: whether the thread has an agent, and what the sidebar said to it.
     agent: agentTurn(entry) !== undefined,
-    // As src/api.js: what the agent asked to read in a person's browser.
-    browser_requests: store.browserRequests.get(key) || [],
+    // As src/api.js: what the agent asked to read in a person's browser, with its grant's
+    // history, and whether Dana may end its running lease here (her own, or as the admin team).
+    browser_requests: (store.browserRequests.get(key) || []).map((r) => ({
+      ...r,
+      may_end: r.status === 'reading' && (r.operator?.id === ME
+        || (!MANAGER && !MEMBER && !NO_TEAM && (ADMIN || Boolean(store.me.admin)))),
+    })),
     may_connect: mayWork(entry),
     // As src/api.js: whether Dana may work it, or only see it and talk to its agent.
     can_work: mayWork(entry),
@@ -2760,10 +2839,12 @@ async function api(req, res, url) {
   // knowledge bases have, and Dana's follows; areas are written to the fake knowledge bases.
   if (url.pathname === '/api/topics') {
     if (req.method === 'POST') {
-      return json(res, { error: 'the preview has no CONTENT index to build a map from' }, 503);
+      return json(res, ...await previewRebuild());
     }
     const r = await topicsPage(adminApi.env, topicsViewer(), await followsNow(req));
     const body = await r.json();
+    // As where maps are built: the Rebuild is offered.
+    body.available = true;
     // The made-up map's people are on no team in the preview's D1: on the map's.
     for (const [p, who] of Object.entries(body.latest?.map?.peopleOf || {})) {
       if (who.team && !body.members[p]) {
@@ -2771,6 +2852,9 @@ async function api(req, res, url) {
       }
     }
     return json(res, body, r.status);
+  }
+  if (url.pathname === '/api/topics/rebuild') {
+    return json(res, { rebuild: await rebuildState(adminApi.env) });
   }
   if (url.pathname === '/api/areas') {
     return json(res, ...await previewArea(req.method, await readJson(req)));
@@ -3096,6 +3180,28 @@ async function api(req, res, url) {
       delete entry.previewLease;
       return json(res, { request: r });
     }
+    if (action === 'revoke') {
+      // As src/agent/stub.js revokeBrowser: End now on a running lease, Dana's own (or any, as
+      // the admin team), with who ended it and its audit row.
+      const admin = !MANAGER && !MEMBER && !NO_TEAM && (ADMIN || Boolean(store.me.admin));
+      if (!r || (r.operator?.id !== ME && !admin)) {
+        return json(res, { error: 'Not found.' }, 404);
+      }
+      if (r.status !== 'reading') {
+        return json(res, { error: 'This browser session is not running any more.', request: r }, 409);
+      }
+      const held = r.history?.at(-1);
+      Object.assign(r, {
+        status: 'done', outcome: 'E_REVOKED', ended_at: at(), expires_at: at(), ended_by: { id: ME, name: 'Dana Ops' },
+      });
+      r.history = [...(r.history || []), {
+        ...(held || {}), id: (r.history?.length || 0) + 1, change: 'ended', expires_at: at(), reason: 'E_REVOKED', ended_by: { id: ME, name: 'Dana Ops' }, at: at(),
+      }];
+      if (lease?.request === r.id) {
+        delete entry.previewLease;
+      }
+      return json(res, { request: r });
+    }
     if (action === 'end') {
       const open = list.find((x) => x.status === 'reading');
       if (open) {
@@ -3131,6 +3237,11 @@ async function api(req, res, url) {
     if (!lease) {
       return json(res, { error: 'No such browser session.' }, 404);
     }
+    // Held at a step (POST /__dev/terminal) until Link plays the rest.
+    if (lease.hold && action !== 'link') {
+      return json(res, lease.view);
+    }
+    delete lease.hold;
     if (action === 'link') {
       Object.assign(lease.view, { phase: 'connecting', pinned: true });
       lease.linked = Date.now();
@@ -3828,7 +3939,7 @@ async function api(req, res, url) {
       return json(res, { channels });
     }
     if (url.pathname === '/api/signals/sources' && req.method === 'GET') {
-      return json(res, { sources: listed(), may: true });
+      return json(res, { sources: listed(), may: true, kinds: store.signalKinds });
     }
     if (url.pathname === '/api/signals/sources' && req.method === 'POST') {
       if (body.kind !== 'channel' && !/^https:\/\/[^/]+\.[^/]+/.test(String(body.url || ''))) {
@@ -4290,6 +4401,38 @@ function simulate(key, mention = Math.random() < 0.2) {
 }
 
 /**
+ * Dana's terminal for the open browser request of thread `key` (the first one she may connect,
+ * by default) held at `step` of the listen console (`terminalStep`), or disconnected (`end`):
+ * `{ thread, view }`, or `{ error }`. POST /__dev/terminal?step=<step>&thread=<key>.
+ */
+let heldRequest = null;
+function holdTerminal(step, key) {
+  // The request held before, or one nobody connected yet (or Dana did).
+  const open = (r) => r.id === heldRequest
+    || (r.status === 'pending' && (!r.operator || r.operator.id === ME));
+  const found = [...store.browserRequests].find(([k, list]) => (key ? k === key : list.some(open))
+    && mayWork(store.threads.get(k)));
+  const r = found && found[1].find(open);
+  if (!r) {
+    return { error: 'No open browser request Dana may connect.' };
+  }
+  heldRequest = r.id;
+  const entry = store.threads.get(found[0]);
+  if (step === 'end') {
+    delete entry.previewLease;
+    return { thread: found[0], view: { phase: 'none' } };
+  }
+  r.operator = { id: ME, name: 'Dana Ops' };
+  const held = terminalStep(step, r, entry.previewLease?.view.session || crypto.randomUUID());
+  if (!held) {
+    return { error: 'Expected step browser, trust, waiting, request, access or end.' };
+  }
+  Object.assign(r, held.request);
+  entry.previewLease = { request: r.id, view: held.view, hold: true };
+  return { thread: found[0], view: held.view };
+}
+
+/**
  * A follow-up posted as a new root in the channel of `key` (a random conversation without
  * it), as src/rethread.js sees one: it arrives as a thread of its own, and `after` ms later
  * (30 s in production) is folded into `key`'s group, which the room announces with `folded`.
@@ -4515,6 +4658,11 @@ const server = createServer(async (req, res) => {
       } else {
         json(res, { error: 'no thread to fold into' }, 404);
       }
+      return;
+    }
+    if (url.pathname === '/__dev/terminal' && req.method === 'POST') {
+      const done = holdTerminal(url.searchParams.get('step'), url.searchParams.get('thread'));
+      json(res, done, done.error ? 404 : 200);
       return;
     }
     if (url.pathname === '/__dev/simulate' && req.method === 'POST') {

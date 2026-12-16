@@ -2428,13 +2428,6 @@ async function showTeam(slug) {
 // member of an ops team sees them; the team's managers (a customer's: those of the teams that own
 // it) and the admin team add and remove them.
 
-const SIGNAL_KIND = { channel: 'Alert channel', statuspage: 'Statuspage', rss: 'RSS or Atom feed' };
-const SIGNAL_HINT = {
-  channel: 'One of its own channels: its bots\' messages, or every one.',
-  statuspage: 'An Atlassian Statuspage\'s address (https://www.githubstatus.com), or a page of status.adobe.com: a product\'s (https://status.adobe.com/products/<id>), a cloud\'s, or the whole one. A status page that is no Statuspage often has an RSS feed instead.',
-  rss: 'The feed\'s own address, e.g. https://www.fastlystatus.com/rss or …/history.atom.',
-};
-
 /** The card, read once it is drawn (`loadSignals`). */
 const signalsCard = () => `<div class="card" id="signalsCard"><h2>Signals</h2>
   <div id="signalsBody"><div class="empty">Reading the signals…</div></div>
@@ -2450,21 +2443,27 @@ async function loadSignals(scope, v) {
   }
   const channels = r.body.may ? await call(`/api/signals/channels?scope=${encodeURIComponent(scope)}`) : null;
   if (state.view !== v || !$('signalsBody')) return;
-  drawSignals(scope, v, r.body.sources, r.body.may, channels && channels.ok ? channels.body.channels : []);
+  drawSignals(scope, v, r.body.sources, r.body.may, channels && channels.ok ? channels.body.channels : [], r.body.kinds);
 }
 
-function drawSignals(scope, v, sources, may, channels) {
+function drawSignals(scope, v, sources, may, channels, kinds) {
   const when = (at) => (at ? new Date(at).toLocaleString() : 'not yet');
+  const origin = (x) => {
+    if (!x.paths) return '';
+    if (x.retired) return '<div class="sub">Retired by knowledge base</div>';
+    if (x.missing_since) return `<div class="sub">Retiring after ${esc(when(Date.parse(x.missing_since) + 86400000))}</div>`;
+    return x.paths.map((path) => `<div class="sub"><a href="${esc(address({ section: 'kb', path }))}">${esc(path)}</a></div>`).join('');
+  };
   const rows = sources.map((x) => `<tr>
-    <td>${esc(x.name)}${x.enabled ? '' : ' <span class="sub">(off)</span>'}</td><td>${esc(SIGNAL_KIND[x.kind] || x.kind)}${x.kind === 'channel' ? ` <span class="sub">${x.include === 'all' ? 'every message' : 'bots\' messages'}</span>` : ''}</td>
-    <td class="sub mono">${esc(x.url || x.channel || '')}</td>
+    <td>${esc(x.name)}${x.enabled ? '' : ' <span class="sub">(off)</span>'}</td><td>${esc(kinds[x.kind]?.label || x.kind)}${x.kind === 'channel' ? ` <span class="sub">${x.include === 'all' ? 'every message' : 'bots\' messages'}</span>` : ''}</td>
+    <td class="sub mono">${esc(x.url || x.channel || '')}${origin(x)}</td>
     <td class="n">${x.items ?? 0}</td><td class="sub">${esc(x.error ? `failed: ${x.error}` : when(x.polled_at))}</td>
-    <td>${may ? `<button class="link" data-sig-enable="${esc(x.id)}" data-on="${x.enabled ? '' : '1'}">${x.enabled ? 'Turn off' : 'Turn on'}</button>
-      <button class="link" data-sig-remove="${esc(x.id)}">Remove</button>` : ''}</td></tr>`).join('');
+    <td>${may && !x.retired ? `<button class="link" data-sig-enable="${esc(x.id)}" data-on="${x.enabled ? '' : '1'}">${x.enabled ? 'Turn off' : 'Turn on'}</button>` : ''}
+      ${may && !x.paths ? `<button class="link" data-sig-remove="${esc(x.id)}">Remove</button>` : ''}</td></tr>`).join('');
   const have = new Set(sources.map((x) => x.channel).filter(Boolean));
   const picks = channels.filter((c) => !have.has(c.channel));
   const form = may ? `<form class="form" id="sigForm">
-    <label class="fld"><span>Kind</span><select id="sigKind">${Object.entries(SIGNAL_KIND).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+    <label class="fld"><span>Kind</span><select id="sigKind">${Object.entries(kinds).map(([k, { label }]) => `<option value="${esc(k)}">${esc(label)}</option>`).join('')}</select></label>
     <label class="fld grow" id="sigChannelFld"><span>Channel</span><select id="sigChannel">${picks.length ? picks.map((c) => `<option value="${esc(c.channel)}">#${esc(c.name)} (${esc(c.platform)})</option>`).join('') : '<option value="">No channel of its own left</option>'}</select></label>
     <label class="fld" id="sigIncludeFld"><span>Messages</span><select id="sigInclude"><option value="bots">Bots' only</option><option value="all">Every one</option></select></label>
     <label class="fld grow" id="sigUrlFld" hidden><span>Address (https)</span><input id="sigUrl" class="mono" autocomplete="off"></label>
@@ -2475,7 +2474,7 @@ function drawSignals(scope, v, sources, may, channels) {
   const again = (r, what) => {
     if (!r.ok) { failed(what, r); return; }
     status('ok', `${what}: done.`);
-    if (state.view === v) drawSignals(scope, v, r.body.sources, may, channels);
+    if (state.view === v) drawSignals(scope, v, r.body.sources, may, channels, kinds);
   };
   for (const b of $('signalsBody').querySelectorAll('[data-sig-remove]')) {
     b.onclick = async () => (await confirmFirst('Remove this signal source?', 'What it said goes with it.', 'Remove'))
@@ -2492,7 +2491,7 @@ function drawSignals(scope, v, sources, may, channels) {
     $('sigChannelFld').hidden = !channel;
     $('sigIncludeFld').hidden = !channel;
     $('sigUrlFld').hidden = channel;
-    $('sigHint').textContent = SIGNAL_HINT[$('sigKind').value] || '';
+    $('sigHint').textContent = kinds[$('sigKind').value]?.hint || '';
   };
   $('sigKind').onchange = kindChanged;
   kindChanged();

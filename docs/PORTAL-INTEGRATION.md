@@ -44,9 +44,9 @@ chat platform, email domain or channel naming convention.
    ([User tokens](#user-tokens)). Register it with the provider and **no** assertion keys; a host
    uses one mode or the other, and the database refuses a host with both.
 
-   **For a user-token host, steps 4 and 5 are done in the inbox:** whoever signs in and is not
-   enrolled becomes an [access request](#access-requests) that the admin team approves. The SQL
-   below is for assertion hosts, and for what an approval refuses (a suspended channel, a
+   **For a user-token host, steps 4 and 5 are done in the inbox:** whoever signs in, is not
+   enrolled and sends becomes an [access request](#access-requests) that the admin team approves.
+   The SQL below is for assertion hosts, and for what an approval refuses (a suspended channel, a
    revoked member).
 
 4. Map the host's stable tenant ID (for a user-token host, the provider's organization ID, such
@@ -230,13 +230,20 @@ On `401`, have the user sign in again; on `503`, back off and keep the session.
 ## Access requests
 
 A host with an identity provider ([User tokens](#user-tokens)) needs no SQL per person: a caller
-the provider verified, of a host that allows the operation, who is not enrolled, **asks for
-access by calling**. The portal records one request per `(host, tenant, subject)` and answers
-`403 not_enrolled` with the request's state (below). The inbox's admin team (the people who open
-the portal's lobbies) sees it in its inbox, as a thread of *Integration access*, with the host
-and its product, the organization's name and ID, the person's name, verified email and IMS user
-ID, and when they first asked. They decide it there (or with the admin API, README), unless the
-host approves [every organization](#every-organization-of-a-host) by itself:
+the provider verified, of a host that allows sending, who is not enrolled, **asks for access by
+sending** a valid `POST /threads` (including an idempotency key). The portal records one request
+per `(host, tenant, subject)` and, unless approved in time to post, answers `403 not_enrolled` with
+the request's state (below). Reading (`GET /threads`, a thread, `PUT …/read`), `/changes` and
+replying ask for nothing: they answer `403 not_enrolled` with the
+state of a request the person made by sending, if any. A host should keep the composer available
+on a plain `403 not_enrolled` and retry a pending send with the same idempotency key. Only those
+who write to support need a new channel.
+
+The inbox's admin team (the people who open the portal's lobbies) sees a request in its inbox,
+as a thread of *Integration access*, with the host and its product, the organization's
+name and ID, the person's name, verified email and IMS user ID, and when they first asked. They
+decide it there (or with the admin API, README), unless the host approves
+[every organization](#every-organization-of-a-host) by itself:
 
 - **Approve, new organization.** The organization has no channel on this host. The admin names
   the channel (suggested: `<product>-<customer>`; see below), the customer and the team. The
@@ -244,12 +251,13 @@ host approves [every organization](#every-organization-of-a-host) by itself:
   by hand (the manual rules of step 4: source `portal`, field `channel_id`,
   `^<reserved ID>$`, priority 10, one for the team and one for the org). Only then is the person
   enrolled and the channel enabled. If filing fails, nobody is enrolled. The channel stays
-  reserved, and approving again finishes it.
+  reserved. **Finish** uses the reserved name, which is no longer editable. To use an existing
+  channel instead, see [Empty reservations](#empty-reservations).
 - **Approve, known organization.** The organization has an enabled channel on this host already
   (made by an approval or by hand). The person is enrolled in it. Nothing else changes, and its
   routing stays as it was.
 - **Decline**, with an optional reason. The person's host is told the reason (below), so write
-  it for them. After 30 days, their next call opens the request again.
+  it for them. After 30 days, their next send opens the request again.
 
 Enrollment keeps the rules of step 5: an approval enrolls the request's own subject only, as a
 new actor without an email (the subject is the provider's user ID). It never links an ordinary
@@ -265,10 +273,10 @@ verified, the tenant (the IMS organization ID) and the organization's name. The 
 tenant. It needs the `read_organizations` sign-in scope; without the scope, or when IMS does not
 answer within three seconds, the name is left empty. Each organization's name is kept a day (a
 miss ten minutes) in a bounded cache, and the response is read up to 256 KB. Tokens are never
-stored. A request is refreshed at most every 15 minutes. At most 1,000 requests wait per host,
-100 per tenant, and 120 new ones per host and hour. Beyond that nothing is recorded, and the
-error says so (no `request`). Decided requests, and pending ones not repeated for 180 days, are
-pruned.
+stored. A request is refreshed by a send at most every 15 minutes (every minute on a host that
+approves every organization). At most 1,000 requests wait per host, 100 per tenant, and 120 new
+ones per host and hour. Beyond that nothing is recorded, and the error says so (no `request`).
+Decided requests, and pending ones not repeated for 180 days, are pruned.
 
 **Assertion hosts** don't capture: the host names its users itself, and its operator enrolls them
 as in steps 4 and 5. Capture is for providers Opspile verifies.
@@ -286,11 +294,33 @@ still works:
 
 | Body | Meaning |
 | --- | --- |
-| `{"error":{"code":"not_enrolled","request":"pending"}}` | Recorded (or refreshed), waiting for approval. |
+| `{"error":{"code":"not_enrolled","request":"pending"}}` | Waiting for approval: recorded (or refreshed) by this send, or by an earlier one. |
 | `{"error":{"code":"not_enrolled","request":"declined","reason":"…"}}` | Declined; `reason` only when the admin gave one (plain text, for the person). |
-| `{"error":{"code":"not_enrolled"}}` | Nothing recorded: an assertion host, a scope the host lacks, a profile without `ownerOrg` that no listed domain places, a member row (revoked or another email), or the bounds reached. |
+| `{"error":{"code":"not_enrolled"}}` | Nothing recorded: an assertion host, a scope the host lacks, a read or reply of someone who never sent, a profile without `ownerOrg` that no listed domain places, a member row (revoked or another email), or the bounds reached. |
 
 Once approved, the person's next call is admitted as any member's.
+
+### Empty reservations
+
+An organization's own channel takes precedence over a verified domain, even if the app reserved
+it but never finished the approval. Adding a domain rule does not change existing assignments.
+The admin team can open the access request in the inbox (also linked from the Portal page):
+
+- **Approve in #…** redirects a pending request instead of finishing the reservation.
+- **Move to #…** moves the only member of an approved but still empty channel. The member keeps
+  their account, gets a fresh cursor and must present the exact verified address on every call.
+
+Both remove the unused reservation. Neither enrolls the whole organization. Only a channel
+reserved automatically and never used for a post qualifies. It must have no other requests,
+actors or catches. Both channels must be individual, on the same user-token host. The destination
+must already auto-approve that verified mail domain. An existing inbox filing must agree on team
+and customer. Suspensions and revocations cannot be undone this way.
+
+The operation is admin-only, not delegated: `POST /api/admin/portal/integration/consolidate`
+takes the request `id`, original `channel` ID, destination `into` ID and the request's `status`
+(`pending` or `approved`). A stale choice is refused. After a lost response repeat the same
+operation or use **Finish removing** on the request to finish inbox cleanup. The Portal page's
+history records who made the change. The host should relist with a fresh cursor after a move.
 
 ## Auto-approval
 
@@ -337,9 +367,9 @@ domains.
   the member counts.
 
 Auto-approval never enrolls into a disabled or suspended channel. It enrolls at most 30 people per
-channel per hour. Beyond that cap, or when anything else stops it, the caller gets a pending
-[access request](#access-requests) as before. Turning it off stops new auto-enrollments. Existing
-members stay until they are revoked (`integration_members.active = 0`).
+channel per hour. Beyond that cap, or when anything else stops it, the caller is not admitted: a
+send of theirs is an [access request](#access-requests) as before. Turning it off stops new
+auto-enrollments. Existing members stay until they are revoked (`integration_members.active = 0`).
 
 **Resolution.** On a host with an identity provider, a member is found by subject (the provider's
 user ID). A subject is a member of at most one channel per host; the database refuses a second.
@@ -368,23 +398,31 @@ turns on the **host's** auto-approval, and every organization that signs in thro
 onboarded by itself. Use it only where the host's sign-in is the vetting you need, because nobody
 reviews who gets a channel. It is off by default, and assertion hosts never have it.
 
-- **A new organization.** The first call of its first person gets a pending
-  [access request](#access-requests), as before (`403 not_enrolled`, `request: "pending"`). The
-  inbox approves that request at once, as the admin team would: it creates the channel (named
-  `<product>-<customer>`), files it under the inbox team named as the host's `product` and a
-  customer, and turns on the channel's auto-approval. The customer is one the inbox already knows
-  only when it matches the person's **verified** mail domain. The organization's name is free
-  text, so a name match is never enough: without a domain match the organization becomes a new
-  customer (`-2`, `-3` when the name is taken, its channel likewise). Then it enrolls the person and enables the channel. Their
-  next call, a few seconds later, is a member's, so the host should simply call again. Everyone
-  else of the organization is then enrolled on their first call, by the channel.
+- **A new organization.** Its first person's first send (`POST /threads`) is an
+  [access request](#access-requests). Reading asks for nothing, so an organization whose people
+  only read gets no channel. The inbox approves the request at once, as the admin team would: it
+  creates the channel (named `<product>-<customer>`), files it under the inbox team named as the
+  host's `product` and a customer, and turns on the channel's auto-approval. The customer is one
+  the inbox already knows only when it matches the person's **verified** mail domain. The
+  organization's name is free text, so a name match is never enough: without a domain match the
+  organization becomes a new customer (`-2`, `-3` when the name is taken, its channel likewise).
+  Then it enrolls the person and enables the channel. The send waits for it, up to five seconds,
+  and then goes on as the new member's (`201`), the first thread in the new channel. When the
+  approval takes longer, stops half way or is not made (below), the send gets
+  `403 not_enrolled`, `request: "pending"`, as before. Everyone else of the organization is then
+  enrolled on their first call, by the channel, a read too.
 - **What stays with the admin team.** An organization that has a channel already keeps that
   channel's own setting. So does a host whose `product` names no inbox team, a channel that is
   suspended, and any request beyond **10 new organizations per host and hour**. These wait as
-  ordinary requests. A run that fails half way is retried on the person's later calls, at most
-  every 15 minutes.
+  ordinary requests. A run that fails half way, or took longer than the send waited, is retried
+  on the person's later sends, at most every minute.
 - **Who approved it.** Whoever turned the host on (`approved_by`, `decided_by`), with the request
   marked `auto-approved`. The admin team sees each one as a decided request in its inbox.
+- **When the name is taken.** The inbox sends up to 99 choices in one reservation: the suggested
+  name, then `-2` through `-99`. For a new customer it skips any suffix whose customer slug already
+  belongs to an org, merge or rule. The portal reserves the first available key on this host,
+  counting disabled channels too. That suffix goes on the new customer's slug as well. A known
+  customer's slug stays the same. If no choice is left, the request waits for the admin team.
 - **Turning it off** stops it for organizations still to come, even one half way. Their requests
   then wait for the admin team. Channels made so far, and their auto-approval, stay as they are.
 

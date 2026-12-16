@@ -25,6 +25,9 @@ import {
 } from '../areas.js';
 import { storeOrgStack } from '../orgstacks.js';
 import { indexWrite, isConcept } from '../kbindex.js';
+import {
+  conceptSignals, monitorProblem, signalPath, signalWrite,
+} from '../signalrefs.js';
 import { shrinkProblem } from './shrink.js';
 import { STACK_PATH } from '../stack.js';
 import {
@@ -166,6 +169,7 @@ export function checkChanges(changes, { staff = false, kind = null, review = nul
         // What is under products/ of a team's is what Clef asks: people are held to it too.
         || (kind === 'team' ? checkCatalog(c.path, String(c.content ?? '')) : null)
         || (kind === 'team' ? checkArea(c.path, String(c.content ?? '')) : null)
+        || conceptSignals(kind, c.path, String(c.content ?? '')).error
         || (!staff && kind ? checkLayout(c.path, String(c.content ?? ''), kind) : null);
       if (why) {
         return `${c.path}: ${why}`;
@@ -494,7 +498,12 @@ async function indexChanged(env, artifact, fs, changes) {
       text: await fs.promises.readFile(`${DIR}/${c.path}`, 'utf8'),
     };
   }));
-  await indexWrite(env, artifact, files);
+  await Promise.all([
+    indexWrite(env, artifact, files),
+    signalWrite(env, artifact, changes).catch((e) => console.error(JSON.stringify({
+      route: 'kb', action: 'signalRefs', artifact, error: e.message,
+    }))),
+  ]);
 }
 
 const rejected = (e) => /PushRejected|not a simple fast-forward|non-fast-forward|fetch first|failed to update ref/i
@@ -529,7 +538,7 @@ async function storeIcon(env, artifact, before, at) {
  */
 export async function writeKnowledge(env, artifact, changes, {
   message, by, at = new Date().toISOString(), logEntry, author, staff = false, guard = false,
-  review = null,
+  review = null, monitorActor = null,
 }) {
   const invalid = checkChanges(changes, { staff, kind: kindOf(artifact), review })
     || await checkDiagrams(env, changes);
@@ -560,12 +569,34 @@ export async function writeKnowledge(env, artifact, changes, {
       const empty = !(await repo.log({ limit: 1 })).length;
       // eslint-disable-next-line no-await-in-loop
       const fs = await cloneOrInit(remote, headers, empty);
+      const candidates = changes.filter((c) => signalPath(c.path));
+      // Compare actual bytes on both sides of the commit (including generated metadata and
+      // moves), before every push attempt. No caller-supplied before image or agent identity.
+      const read = async ({ path }) => {
+        try {
+          return await fs.promises.readFile(`${DIR}/${path}`, 'utf8');
+        } catch (e) {
+          if (e.code !== 'ENOENT') {
+            throw e;
+          }
+          return '';
+        }
+      };
+      // eslint-disable-next-line no-await-in-loop
+      const before = await Promise.all(candidates.map(read));
       // eslint-disable-next-line no-await-in-loop
       const result = await commitChanges(fs, changes, {
         message, by, at, logEntry, author, catalog: kindOf(artifact) === 'team', guard, review,
       });
       if (!result.commit) {
         return result;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const after = await Promise.all(candidates.map(read));
+      // eslint-disable-next-line no-await-in-loop
+      const denied = await monitorProblem(env, artifact, candidates, before, after, monitorActor);
+      if (denied) {
+        return { error: denied, status: 403 };
       }
       try {
         // eslint-disable-next-line no-await-in-loop

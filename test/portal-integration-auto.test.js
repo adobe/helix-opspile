@@ -63,7 +63,7 @@ describe('auto-approval of an onboarded organization', () => {
 
   it('is turned on when the first request is approved, for the organization\'s next members', async () => {
     const w = world();
-    await w.list();
+    await w.send();
     const res = await quiet(() => w.staff(w.admin, 'POST', '/api/requests/resolve', {
       key: 'request:integration:1',
       action: 'approve',
@@ -156,7 +156,7 @@ describe('auto-approval of an onboarded organization', () => {
     const theirs = w.handMade('panel', OTHER_ORG, 'agents-other', null);
     await auto(w, { channel: caught, on: true, domains: ['mill.example'] });
     const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG, email: 'bo@mill.example' } });
-    assert.deepEqual((await w.list({ bearer: bo })).body, pending);
+    assert.deepEqual((await w.send({ bearer: bo })).body, pending);
     assert.equal(members(w, caught).length, 0);
     const [r] = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
     assert.deepEqual([r.mapping.channel, r.mapping.via], [theirs, null]);
@@ -188,14 +188,14 @@ describe('auto-approval of an onboarded organization', () => {
     const w = world();
     const channel = w.handMade('panel', ORG, 'agents-mill', null);
     await auto(w, { channel, on: true, domains: ['mill.example'] });
-    assert.deepEqual((await w.list({ host: 'desk' })).body, pending);
+    assert.deepEqual((await w.send({ host: 'desk' })).body, pending);
     const personal = await w.token({ user: BO, profile: { ownerOrg: null, email: 'bo@mill.example' } });
-    assert.deepEqual((await w.list({ host: 'desk', bearer: personal })).body, plain);
+    assert.deepEqual((await w.send({ host: 'desk', bearer: personal })).body, plain);
     assert.equal(members(w, channel).length, 0);
     // Enrolled on one host, a subject is not a member of another host's channel.
     assert.equal((await w.list()).status, 200);
     const desk = w.handMade('desk', ORG, 'agents-mill-desk', null);
-    assert.deepEqual((await w.list({ host: 'desk' })).body, pending);
+    assert.deepEqual((await w.send({ host: 'desk' })).body, pending);
     assert.equal(members(w, desk).length, 0);
   });
 
@@ -210,10 +210,10 @@ describe('auto-approval of an onboarded organization', () => {
       w.db.sqlite.prepare(`INSERT INTO integration_members (channel, subject, actor, approved_by,
         approved_at, auto) VALUES (?, ?, ?, 'x', ?, 1)`).run(channel, `S${i}@AdobeID`, actor, sec - 60);
     }
-    assert.deepEqual((await w.list()).body, pending);
+    assert.deepEqual((await w.send()).body, pending);
     const [listed] = (await w.staff(w.admin, 'GET', '/api/admin/portal/integration/channels')).body.channels;
     assert.equal(listed.autoLastHour, AUTO_HOURLY);
-    // An hour on, the next one is auto-approved again, and their request with it.
+    // An hour on, the next call, a read, is auto-approved again, and their request with it.
     const later = now + 3600 * 1000;
     const bearer = await w.token({ at: later });
     assert.equal((await w.list({ bearer, clock: later })).status, 200);
@@ -225,7 +225,7 @@ describe('auto-approval of an onboarded organization', () => {
     const channel = w.handMade('panel', ORG, 'agents-mill', null);
     await auto(w, { channel, domains: ['mill.example'] });
     const bearer = await w.token({ profile: { ownerOrg: null, email: 'ada@mill.example' } });
-    assert.deepEqual((await w.list({ bearer })).body, pending);
+    assert.deepEqual((await w.send({ bearer })).body, pending);
     const [r] = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
     assert.deepEqual([r.tenant, r.mapping.channel, r.mapping.via], [null, channel, 'domain:mill.example']);
     const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', { id: r.id }));
@@ -254,7 +254,7 @@ describe('auto-approval of an onboarded organization', () => {
     // With auto-approval off, the admin team approves a third profile of that address.
     await auto(w, { channel, on: false });
     const bo = await w.token({ user: BO, profile: { ownerOrg: OTHER_ORG, email: 'ada@mill.example' } });
-    assert.deepEqual((await w.list({ bearer: bo })).body, pending);
+    assert.deepEqual((await w.send({ bearer: bo })).body, pending);
     const [r] = (await w.staff(w.admin, 'GET', '/api/admin/requests')).body.integration;
     const res = await quiet(() => w.staff(w.admin, 'POST', '/api/admin/portal/integration/approve', { id: r.id }));
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -287,7 +287,7 @@ describe('auto-approval of an onboarded organization', () => {
     assert.equal((await w.list()).status, 200);
     const off = await auto(w, { channel, on: false });
     assert.equal(off.body.channel.autoApprove, false);
-    assert.deepEqual((await w.list({ bearer: await w.token({ user: BO }) })).body, pending);
+    assert.deepEqual((await w.send({ bearer: await w.token({ user: BO }) })).body, pending);
     assert.equal((await w.list()).status, 200);
   });
 
@@ -296,14 +296,14 @@ describe('auto-approval of an onboarded organization', () => {
     const channel = w.handMade('panel', ORG, 'agents-mill', null);
     await auto(w, { channel, on: true });
     w.db.sqlite.exec('UPDATE integration_customers SET enabled = 0');
-    assert.deepEqual((await w.list()).body, pending);
+    assert.deepEqual((await w.send()).body, pending);
     assert.equal(members(w, channel).length, 0);
     w.db.sqlite.exec('UPDATE integration_customers SET enabled = 1');
     const { actor } = w.db.sqlite.prepare(`INSERT INTO integration_actors (channel, name)
       VALUES (?, 'Bo') RETURNING actor`).get(channel);
     w.db.sqlite.prepare(`INSERT INTO integration_members (channel, subject, actor, active)
       VALUES (?, ?, ?, 0)`).run(channel, BO, actor);
-    assert.deepEqual((await w.list({ bearer: await w.token({ user: BO }) })).body, plain);
+    assert.deepEqual((await w.send({ bearer: await w.token({ user: BO }) })).body, plain);
     // A provider's subject is a member of one channel of a host.
     const other = w.handMade('panel', OTHER_ORG, 'agents-other', null);
     const { actor: second } = w.db.sqlite.prepare(`INSERT INTO integration_actors (channel, name)

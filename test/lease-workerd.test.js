@@ -21,6 +21,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fixtureConfig } from '../scripts/lease-fixture/database.mjs';
 import { build } from '../scripts/computer-images.mjs';
+import { imagesUnbuilt } from './images-installed.js';
 import { syncImages, waitForReady } from '../scripts/dev-computer/check.mjs';
 
 const origin = 'http://127.0.0.1:18381';
@@ -72,7 +73,8 @@ function broker(t, view, mode, dir) {
 }
 
 test('signed native grants through two workerd ThreadAgent Workspaces', {
-  skip: !binary && 'The read-only Native browser lease fixture workflow builds the test broker.',
+  skip: (!binary && 'The read-only Native browser lease fixture workflow builds the test broker.')
+    || imagesUnbuilt(),
   timeout: 240000,
 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'opspile-document-'));

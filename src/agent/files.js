@@ -16,6 +16,7 @@ import { slackApp, tenantOfKey } from '../slackapps.js';
 import { portalFileRef } from '../portal/ids.js';
 import { openPortalFile } from '../portalsource.js';
 import { canonicalUrl, isTeamsFileUrl, keptTeamsFile } from '../teamsfiles.js';
+import { partOf } from './fit.js';
 import { imageSize, MAX_IMAGE_SIDE, tooLargeImage } from './images.js';
 
 /**
@@ -36,6 +37,10 @@ import { imageSize, MAX_IMAGE_SIDE, tooLargeImage } from './images.js';
  * Teams files (SharePoint and OneDrive files, pasted images) are read from the copies the
  * normalizer keeps in pile 1 (src/teamsfiles.js); one without a copy cannot be read. The files
  * of the customer portal are read through its Worker (src/portalsource.js).
+ *
+ * A long text comes in parts of up to MAX_FILE_TEXT characters and 40 KB (src/agent/fit.js
+ * `partOf`, ending at a line where it can), so that pi never cuts one, nor the note at its end
+ * that says where the next starts: 30,000 characters of Japanese are 90 KB.
  */
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -281,8 +286,7 @@ export async function readThreadFile(env, {
   if (content.image) {
     return { file, image: content.image };
   }
-  const from = Math.max(0, Math.floor(Number(offset) || 0));
-  const text = content.text.slice(from, from + MAX_FILE_TEXT);
+  const { text, next } = partOf(content.text, offset, { maxChars: MAX_FILE_TEXT });
   // Every part the agent gets is checked, as a message of its own would be.
   const parts = [];
   for (let i = 0; i < text.length; i += SCREEN_CHUNK) {
@@ -301,6 +305,6 @@ export async function readThreadFile(env, {
       ...(content.pixels ? { pixels: content.pixels } : {}),
     },
     text,
-    ...(from + MAX_FILE_TEXT < content.text.length ? { more: from + MAX_FILE_TEXT } : {}),
+    ...(next !== null ? { more: next } : {}),
   };
 }

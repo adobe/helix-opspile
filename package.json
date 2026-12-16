@@ -52,6 +52,7 @@
     "@adobe/helix-rum-enhancer": "2.53.0",
     "@ai-ecoverse/slicc-cdp": "2.15.5",
     "@ai-ecoverse/slicc-kernel": "1.203.2",
+    "@ai-ecoverse/wasi-ai-aligned-newrelic": "https://github.com/ai-ecoverse/ai-aligned-newrelic/releases/download/wasi-0.117.9-2/ai-ecoverse-wasi-ai-aligned-newrelic-0.117.9-2.tgz",
     "@ai-ecoverse/wasi-gh": "2.102.0-3",
     "@ai-ecoverse/wasi-html-to-markdown": "2.5.2-1",
     "@ai-ecoverse/wasi-quickjs": "0.18.0-1",
@@ -136,6 +137,7 @@
     "micromark-extension-gfm-table": "2.1.2",
     "micromark-extension-gfm-task-list-item": "2.1.0",
     "three": "0.187.0",
-    "typebox": "1.3.27"
+    "typebox": "1.3.27",
+    "yaml": "2.9.1"
   }
 }

@@ -47,11 +47,16 @@ function dot(a, b) {
 /**
  * The part of each entity of `facets` in vectors `X` (unit, centred): `facets` is a list of
  * blocks, each an array with, per thread, the keys of its entities in that block. The first
- * block's parts are returned, as a Map key → Float64Array.
+ * block's parts are returned, as a Map key → Float64Array. With `own` the residuals are X's own
+ * vectors (Float32Arrays), which it changes.
  */
-export function parts(X, facets, { ridge = RIDGE, sweeps = SWEEPS } = {}) {
+export function parts(X, facets, { ridge = RIDGE, sweeps = SWEEPS, own = false } = {}) {
   const d = X[0].length;
-  const R = X.map((x) => Float64Array.from(x));
+  // The residuals and the parts in four bytes a dimension, summed in eight: of 4,500 threads and
+  // their 3,500 people, products and customers, 25 MB instead of 50 (the build's largest step);
+  // `own`, the residuals are X's vectors themselves (Float32Arrays), changed: 14 MB fewer.
+  const R = own ? X : X.map((x) => Float32Array.from(x));
+  const sum = new Float64Array(d);
   const blocks = facets.map((block) => {
     const members = new Map();
     block.forEach((keys, i) => {
@@ -62,12 +67,12 @@ export function parts(X, facets, { ridge = RIDGE, sweeps = SWEEPS } = {}) {
         members.get(k).push(i);
       }
     });
-    return [...members].map(([key, idx]) => ({ key, idx, c: new Float64Array(d) }));
+    return [...members].map(([key, idx]) => ({ key, idx, c: new Float32Array(d) }));
   });
   for (let s = 0; s < sweeps; s += 1) {
     for (const entities of blocks) {
       for (const e of entities) {
-        const sum = new Float64Array(d);
+        sum.fill(0);
         for (const i of e.idx) {
           const r = R[i];
           for (let j = 0; j < d; j += 1) {
@@ -84,11 +89,11 @@ export function parts(X, facets, { ridge = RIDGE, sweeps = SWEEPS } = {}) {
             r[j] += e.c[j] - sum[j];
           }
         }
-        e.c = sum;
+        e.c.set(sum);
       }
     }
   }
-  return new Map(blocks[0].map((e) => [e.key, e.c]));
+  return new Map(blocks[0].map((e) => [e.key, Float64Array.from(e.c)]));
 }
 
 /**
@@ -139,19 +144,22 @@ export function principal(vectors, dims = 3) {
 /**
  * Each topic's place, `[x, y, z]` with the farthest 1 from the middle: `X` the threads' unit,
  * centred vectors, `topicOf` each thread's topic (an index), `people`, `products` and `orgs` per
- * thread the keys of its people, its products and its customer.
+ * thread the keys of its people, its products and its customer. `own`: X's vectors may be
+ * changed (they are the residuals), and are no longer X's after.
  */
-export function topicPlaces(X, topicOf, { people = [], products = [], orgs = [] } = {}) {
+export function topicPlaces(X, topicOf, {
+  people = [], products = [], orgs = [], own: mine = false,
+} = {}) {
   const n = X.length;
   const none = () => [];
+  const d = X[0].length;
   const own = parts(X, [
     topicOf.map((t) => (t === null || t === undefined ? [] : [t])),
     people.length ? people : Array.from({ length: n }, none),
     products.length ? products : Array.from({ length: n }, none),
     orgs.length ? orgs : Array.from({ length: n }, none),
-  ]);
+  ], { own: mine });
   const k = Math.max(-1, ...topicOf.filter((t) => t !== null && t !== undefined)) + 1;
-  const d = X[0].length;
   const unitOf = (v) => {
     const norm = Math.sqrt(dot(v, v)) || 1;
     return Float64Array.from(v, (x) => x / norm);

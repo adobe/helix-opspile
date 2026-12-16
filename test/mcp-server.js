@@ -17,11 +17,13 @@ import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotoc
  * every server in `servers` by its URL, through the official SDK's Streamable HTTP handler.
  * A server is `{ url, name, token?, instructions?, tools: [{ name, description, inputSchema,
  * readOnly?, run(args, ctx) }] }` (`ctx` the SDK's, to send progress with); with a `token`,
- * requests without `Authorization: Bearer <token>` get 401. `calls` records every tool call.
+ * requests without `Authorization: Bearer <token>` get 401. `calls` records every tool call,
+ * `requests` the headers of every request (`{ server, headers }`, names in lower case).
  * Made-up data only.
  */
 export function fakeMcpServers(servers) {
   const calls = [];
+  const requests = [];
   const handlers = new Map(servers.map((s) => [new URL(s.url).href, {
     server: s,
     handler: createMcpHandler(() => {
@@ -50,10 +52,13 @@ export function fakeMcpServers(servers) {
     if (!hit) {
       return new Response('not found', { status: 404 });
     }
+    requests.push({ server: hit.server.name, headers: Object.fromEntries(request.headers) });
     if (hit.server.token && request.headers.get('authorization') !== `Bearer ${hit.server.token}`) {
       return new Response('unauthorized', { status: 401 });
     }
     return hit.handler.fetch(request);
   }
-  return { fetch: fetchFn, calls, handles: (url) => handlers.has(new URL(url).href) };
+  return {
+    fetch: fetchFn, calls, requests, handles: (url) => handlers.has(new URL(url).href),
+  };
 }

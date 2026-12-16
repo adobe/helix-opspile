@@ -29,6 +29,10 @@ import {
 } from '../scripts/computer-images.mjs';
 import { d1 } from './d1.js';
 import { fakeBucket } from './fakes.js';
+import { imagesUnbuilt } from './images-installed.js';
+
+/** The images are built from node_modules: skipped where it is not what the lockfile pins. */
+const UNBUILT = imagesUnbuilt();
 
 // Made-up teams, packages and hosts only.
 
@@ -651,10 +655,19 @@ describe('the images this repository builds', () => {
     assert.equal(new Set(packages).size, packages.length);
   });
 
-  it('are built from the packages it pins, by content, with what the agent is told checked', async () => {
+  it('are built from the packages it pins, by content, with what the agent is told checked', { skip: UNBUILT }, async () => {
     const { devDependencies } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
     for (const { name } of Object.values(LAYERS).flat()) {
-      assert.match(devDependencies[name] || '', /^\d/, `${name} is pinned to one version`);
+      const { version, resolved, integrity } = lock.packages[`node_modules/${name}`];
+      // The New Relic fork ships its npm tarball on GitHub releases, not the registry.
+      if (name === '@ai-ecoverse/wasi-ai-aligned-newrelic') {
+        assert.equal(resolved, `https://github.com/ai-ecoverse/ai-aligned-newrelic/releases/download/wasi-${version}/ai-ecoverse-wasi-ai-aligned-newrelic-${version}.tgz`);
+        assert.equal(devDependencies[name], resolved);
+        assert.match(integrity, /^sha512-/);
+      } else {
+        assert.equal(devDependencies[name], version, `${name} is pinned to one version`);
+      }
     }
     const built = await build();
     assert.deepEqual(built.images.map((i) => i.name), ['base', 'data', 'github', 'browser', 'data-browser', 'github-browser', 'slicc', 'graphviz']);
@@ -747,9 +760,16 @@ describe('the images this repository builds', () => {
       ['bin/playwright-cli.wasm', 'slicc-cdp/package.json'],
     );
     const slicc = built.images.find((i) => i.name === 'slicc');
-    assert.deepEqual(slicc.layers.slice(0, -1), browser.layers);
-    assert.equal(slicc.layers.at(-1).name, 'slicc');
-    assert.deepEqual(commandsOf(slicc), [...commandsOf(browser), 'slicc'].sort());
+    const dataBrowser = built.images.find((i) => i.name === 'data-browser');
+    assert.deepEqual(slicc.layers.slice(0, -2), dataBrowser.layers);
+    assert.deepEqual(slicc.layers.slice(-2).map((l) => l.name), ['slicc', 'newrelic']);
+    assert.deepEqual(commandsOf(slicc), [...commandsOf(dataBrowser), 'slicc', 'newrelic-ro'].sort());
+    assert.deepEqual(built.images.filter((i) => commandsOf(i).includes('newrelic-ro')), [slicc]);
+    assert.ok(!built.images.some((i) => commandsOf(i).includes('newrelic')));
+    assert.deepEqual(
+      built.layers.get('newrelic').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
+      ['bin/newrelic-ro.wasm', 'host/newrelic-host.mjs', 'wasi-ai-aligned-newrelic/package.json'],
+    );
     assert.deepEqual(built.images.filter((i) => commandsOf(i).includes('slicc')), [slicc]);
     assert.deepEqual(
       built.layers.get('slicc').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
@@ -770,9 +790,7 @@ describe('the images this repository builds', () => {
     const tree = await imageTree(bucket, await readImage(bucket, 'data'));
     const { handlers } = imageDriver(bucket, tree);
     const packages = await handlers.readdir('/node_modules/@ai-ecoverse');
-    // The data image does not include the GitHub, browser, or SLICC CLI layers.
-    assert.equal(packages.length, Object.values(LAYERS).flat().length - LAYERS.github.length
-      - LAYERS.browser.length - LAYERS.slicc.length);
+    assert.equal(packages.length, data.layers.flatMap((l) => LAYERS[l.name]).length);
     const fh = await handlers.open('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm', {});
     assert.deepEqual([...await handlers.read(fh, 0, 4)], [0, 0x61, 0x73, 0x6d]);
     const { size } = await handlers.getattr('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm');
@@ -783,7 +801,7 @@ describe('the images this repository builds', () => {
     assert.deepEqual(Buffer.from(across), bash.subarray(PIECE_BYTES - 10, PIECE_BYTES + 10));
   });
 
-  it('have imports modules with the createAsyncImports the kernel\'s async host calls', async () => {
+  it('have imports modules with the createAsyncImports the kernel\'s async host calls', { skip: UNBUILT }, async () => {
     // The kernel loads a WASI command's imports module (`slicc.commands.<name>.imports`) and
     // runs the command in its async process host, which calls `createAsyncImports` and refuses
     // a module without it: every run exits 126 (wasi-slicc 1.78.2 had `createImports` only).
@@ -803,6 +821,7 @@ describe('the images this repository builds', () => {
     assert.deepEqual(modules.map(([path]) => path), [
       'node_modules/@ai-ecoverse/wasi-gh/host/gh-host.mjs',
       'node_modules/@ai-ecoverse/wasi-slicc/host/slicc-host.mjs',
+      'node_modules/@ai-ecoverse/wasi-ai-aligned-newrelic/host/newrelic-host.mjs',
     ]);
     for (const [path, body] of modules) {
       // eslint-disable-next-line no-await-in-loop
@@ -812,7 +831,7 @@ describe('the images this repository builds', () => {
     }
   });
 
-  it('are in one layer what they are in another: a layer\'s digest follows its files alone', async () => {
+  it('are in one layer what they are in another: a layer\'s digest follows its files alone', { skip: UNBUILT }, async () => {
     const modules = new URL('../node_modules', import.meta.url).pathname;
     const one = await buildLayer('net', LAYERS.net, modules);
     const same = await buildLayer('net', LAYERS.net, modules);
@@ -824,7 +843,7 @@ describe('the images this repository builds', () => {
     assert.deepEqual(paths, [...paths].sort());
   });
 
-  it('are uploaded as the objects the bucket lacks: blobs, layers, manifests, then the index', async () => {
+  it('are uploaded as the objects the bucket lacks: blobs, layers, manifests, then the index', { skip: UNBUILT }, async () => {
     const built = await build();
     const objects = objectsOf(built);
     const keys = objects.map((o) => o.key);
@@ -832,7 +851,7 @@ describe('the images this repository builds', () => {
     assert.deepEqual([...new Set(kinds)], ['blobs', 'layers', 'images']);
     assert.equal(keys.at(-1), 'images/index.json');
     assert.deepEqual(keys.slice(-9, -1), ['images/base.json', 'images/data.json', 'images/github.json', 'images/browser.json', 'images/data-browser.json', 'images/github-browser.json', 'images/slicc.json', 'images/graphviz.json']);
-    assert.equal(kinds.filter((k) => k === 'layers').length, 13);
+    assert.equal(kinds.filter((k) => k === 'layers').length, 14);
     assert.deepEqual(JSON.parse(objects.at(-1).body), indexOf(built.images));
     // An empty bucket lacks them all, and one that fails to answer too.
     assert.equal((await missingFrom(objects, async () => null)).length, objects.length);

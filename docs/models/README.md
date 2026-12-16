@@ -22,15 +22,17 @@ npx everystate -config docs/models/WatchBroken.cfg docs/models/Watch.tla   # a t
 - **`Foo.tla`**, the model, its header saying what each action stands for in the code (one action
   per D1 statement, call or other step that can interleave with others) and the promise it checks.
 - **A `Code:` block** in that header: each file and top-level function (or `Class.method`) the
-  model stands for, with a fingerprint of its tokens (comments and layout do not count). `npm test`
-  fails when one of them changes: compare the model with the code, change the model where they
-  differ, then `npm run models -- --stamp Foo`. Stamping without comparing defeats the check.
+  model stands for, with a fingerprint of its tokens (comments and layout do not count), or a
+  workflow's job (`.github/workflows/ci.yml deploy`: the job as parsed, without its `env`).
+  `npm test` fails when one of them changes: compare the model with the code, change the model
+  where they differ, then `npm run models -- --stamp Foo`. Stamping without comparing defeats the
+  check.
 - **`Foo.cfg`**, the configuration that must hold: the bounds (2 or 3 of each thing is usually
   enough) and the invariants or properties. It should check in a few seconds: `npm test` checks
-  every configuration at once, a worker thread each, and fails one that takes more than 15 s
-  (`LIMIT_MS` in scripts/models.mjs). In CI they are checked by a job of their own, `models`,
-  beside the tests, and are required to pass as the tests are. Bigger bounds are for
-  `npx everystate -workers auto` by hand.
+  every configuration at once, a worker thread each, and fails one that takes more than 15 s of
+  CPU time (`LIMIT_MS` in scripts/models.mjs: CPU, not the clock, so that a busy machine does not
+  fail it). In CI they are checked by a job of their own, `models`, beside the tests, and are
+  required to pass as the tests are. Bigger bounds are for `npx everystate -workers auto` by hand.
 - **`FooBroken.cfg`** (and other `FooBroken*.cfg`), at least one: the model with a guard of the
   code taken away (a constant that switches it off), which must break the promise. A model that
   never failed proves nothing.

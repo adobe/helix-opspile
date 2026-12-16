@@ -11,8 +11,8 @@ plain JavaScript, fed by separate ingestion services, with the data store doing 
 lifting.
 
 Everything runs on Cloudflare (Workers, R2, D1, Durable Objects, Workers AI, Vectorize,
-Artifacts, AI Gateway) in a single account; the thread agents' model is Claude on Amazon
-Bedrock, reached through AI Gateway.
+Artifacts, AI Gateway) in a single account; thread agents use Claude by default, or a model
+under comparison, on Amazon Bedrock through AI Gateway.
 
 ## The four piles
 
@@ -1404,9 +1404,27 @@ for a topic of its own. Asked the other way round, whether the new root continue
 Clef said no to most of the chat that bursts are ("apologies for that", "you did it"). Of
 production's 296 burst members, the question kept apart 10 of the 13 items of an RFP's numbered
 series, 5 of the 20 that were answered in their own thread, and 5 of the 252 nobody answered on
-their own, which were requests of their own as well. When a
-root message
-arrives, its *skeleton* (the text without timestamps, long numbers, hex and UUID ids, query
+their own, which were requests of their own as well.
+
+**Identified bot alerts** (src/alertkey.js). Before dropping ids, the normalizer indexes a bot
+root's incident number (INC or OCINC), labelled incident or alert id, or incident link (host
+and id, not the query). Failing that, a firing or recovery marker and a full monitor title can
+identify a rule. Only a digest is added to the message row (migration 0164); existing messages
+get it on ingestion or replay. Quotes, thread announcements and numbered items are left out.
+
+For alerts and for bot roots in conversation channels the owning team enabled as signal sources,
+this key decides instead of similarity, including when nothing matches. Candidates must have the
+same platform, tenant, channel, kind, team and org. An incident id joins the earliest match in
+14 days (`logical_via = 'incident'`). Repeated firings from the same bot with the same full
+monitor title, service prefix included, join until a recovery, even one edited in place. The
+next firing starts fresh. Repeats look back 14 days in alert channels, six hours in mixed
+channels; recoveries look back six hours for the firing. A bare firing and a service-prefixed
+copy from another bot within one minute can join if unambiguous (`monitor`). A firing edited to
+say resolved can still be the original.
+Both look at indexed roots, not just ones whose re-threading has run. The ordinary rules for a
+conversation's own replies, splits and routed replies still apply.
+
+For other roots the *skeleton* (the text without timestamps, long numbers, hex and UUID ids, query
 strings and user agents; short numbers like status codes stay) is embedded and the most similar
 earlier roots in the same channel, within 14 days, are found by vector search.
 
@@ -1811,17 +1829,31 @@ deletes them. A channel nobody switched has an agent when its team's default or
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
 their drafts and what they filed stay.
 
+The channels of a [portal app](PORTAL-INTEGRATION.md)'s organizations show as one group under the
+app (`apps` in `GET /api/kb/channels`, one `accessChannels` call to the `PORTAL` binding when any
+row is a portal channel): its host, how many of them have an agent, a link to the app on the
+Portal page for those who may open it, and in a team's knowledge base which default the app's new
+organizations follow. Each row is titled with its organization's name as its members are told it
+(the name the admin team set on the Portal page, else its IMS name), its channel name after it.
+A portal that fails leaves the rows ungrouped, with a note above them saying so; the portal's own
+error goes only to the log. A row missing from a full list (the portal lists its first 500
+channels) stays ungrouped with a note too.
+The per-channel switches of MCP servers and tools name the app too, and their filter finds it.
+
 **MCP servers.** **Tools and MCP servers** lists a knowledge base's **MCP
 servers**: those of its team (`kb-team-*`) or its customer (`kb-org-*`), which the agents of
 that team's or customer's threads may call from code mode (see [Thread agents](#thread-agents)).
 Whoever may edit the knowledge base adds, checks, edits, switches and deletes them. A server is a
 name, an `https://` URL, what it is for (the agents are told), request headers for its
 credentials (sent once, sealed with `TOKEN_KEY`, then shown by name only) and optionally the
-only tools agents may call. Adding or changing one connects to it and lists its tools. Above
+only tools agents may call. Opspile sets `Referer` itself, the address of the thread an agent
+calls for (see "The calling thread" in [Thread agents](#thread-agents)), so it cannot be one of
+the headers. Adding or changing one connects to it and lists its tools. Above
 them are the [global servers](#global-mcp-servers), with a switch for the team (in a team's
 knowledge base) and one per channel the knowledge base learns from. In a team's knowledge base
-the per-channel switches fold, the channels switched on their own first and then by name, with a
-filter when there are many; in a customer's they are all there is, so they are shown unfolded.
+the per-channel switches fold, the channels switched on their own first and then by portal app and
+name, with a filter when there are many; in a customer's they are all there is, so they are shown
+unfolded.
 
 Every page has the same header (`ui/header.js`, `ui/header.css`): a switch between **Inbox**,
 **Teams** and **Customers** (`/inbox/admin/teams`, `/inbox/admin/customers`, one page, each team and
@@ -1970,8 +2002,8 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
   type. The Worker never reads D1 for them in a request either: the cron builds them at most once
   an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,
-  about a second of D1), in a five-minute run between the twenty-minute ones (whose many jobs at
-  once can overload D1), and writes them to pile 2's read cache (`snapshots/search-names.json`,
+  about a second of D1), in the five-minute runs, in turn with the tick's other heavy jobs
+  (src/schedule.js), and writes them to pile 2's read cache (`snapshots/search-names.json`,
   beside the folder snapshots), which an isolate keeps five minutes. Before the first build the
   answer is no names, which the page asks for again a minute on. Names, numbers and team slugs only: no mail address, for
   every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
@@ -2536,7 +2568,7 @@ and an unchanged thread is never labeled twice):
   of December's map no two clusters' centres were nearer than 0.74). A match updates the path's
   centre and counts in D1, never its file; a cluster with COVERED (0.6) of its threads in a topic is
   that topic's, in part, and updates nothing (a reason to split it, below). A cluster that
-  matches nothing, and was a cluster of the cron's map before too (Jaccard at MATCH over the
+  matches nothing, and was a cluster of the reconciled map before (Jaccard at MATCH over the
   threads both have), of two customers or more, is a candidate (`topic_candidates`); one that is
   the whole of its area (a small area `areaTopics` does not split) is the area's. Of December's
   maps, 20, 34 and 21 of about 100 clusters of an area each were a cluster of the map before; no
@@ -2546,8 +2578,8 @@ and an unchanged thread is never labeled twice):
   for that team's knowledge base; one product's is kept as `proposed` (its product in `target`)
   and not written, as the catalog has no drafts (a Feature is asked everywhere at once, and a first
   Feature under a Product stops the Product being asked); one customer's is dissolved as ever. Every
-  cron run then takes a few of the newest cron map's candidates: the namer names those not named
-  yet in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
+  cron run then takes a few of the newest reconciled map's candidates: the namer names the new ones
+  in one call (src/topicmap.js `askNamer`, `DRAFT_NAMER`), a name and a description Clef can
   answer, and its path, `<area>/<slug>`, is written once; a path some team's tree has is a match,
   never a second file, and a name or description that names one of the cluster's customers is
   none. Clef's check asks the description on the candidate's CHECK_THREADS (8) most typical threads
@@ -2631,8 +2663,9 @@ and an unchanged thread is never labeled twice):
   draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
   "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
   title (`review` in `GET /api/topics`).
-  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): in the
-  same run, after the reconcile and while the map's vectors are at hand, each confirmed area and
+  **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): after
+  the reconcile (none after a failed one), in a queue job of its own, of the map read back with its
+  threads' vectors from CONTENT ("Topic maps"), each confirmed area and
   topic (not a part: the tree has no level under it) is split when its threads of the last
   SPLIT_WEEKS (26) weeks, of the map's, as Clef answered them (`thread_areas`; a topic once Clef
   asked it on ANSWERED of its parent's), are more than SPLIT_SHARE (0.25) of its parent's (two of
@@ -2647,7 +2680,7 @@ and an unchanged thread is never labeled twice):
   about one a week) threads and two customers each, and none one customer's (`areaTopics`' rule,
   against the path's own shares). Each part is matched against the files under the path as a
   cluster is (`matchCluster`, dismissed files too); one that matches none and was a part of the
-  path's split of the cron's map before too (MATCH) is a candidate of `topic_candidates` (kind
+  path's split of the reconciled map before (MATCH) is a candidate of `topic_candidates` (kind
   `split`, its area the path), named, checked (against the path's other threads) and written by
   the writer above as a draft under the path, recorded in `topic_writes` with the path it is a
   part of (`split`). The splits share the writer's DRAFTS_PER_MAP, and take half of it at most
@@ -3032,11 +3065,88 @@ twice its share of all the map's threads). The lift keeps what is
   parts. On the production threads (835, Nov 2026) a thread's main Adobe poster could be told
   from its vector 52% of the time and from what is left once those parts are out 17% (chance
   22%), its customer 77% and 21% (26%), its topic 52% and 46%.
-- The cron builds one when the newest is a week old, and the admin team with **Rebuild**; a row
-  of `topic_maps` each (the map as JSON), the newest five kept. The cron's maps, not a rebuild's,
-  are reconciled with the topic files after they are built, and propose draft topics and
-  splits (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"): the map itself is as it
-  was.
+- The cron builds one when the newest **reconciled** map is a week old, and the admin team and
+  team managers with **Rebuild**; a row of `topic_maps` each (the map as JSON), the newest five
+  kept, and the newest reconciled one too, which the next reconcile compares with. A map is
+  reconciled with the topic files after it is built, and proposes draft topics and splits
+  (src/topicdrafts.js, src/topicsplit.js; "Labels and facts"), when it takes its turn
+  (`topic_maps.reconciled_at`, migration 0161; src/topicmap.js `claimReconcile`): in one
+  statement, only while no map took one in the last MIN_RECONCILE_GAP (a day). Every reconcile
+  counts a map more of each draft no cluster matched (STALE_MAPS) and compares its clusters with
+  the previous reconciled map's, so two builds hours apart must not both count; a day is longer
+  than the cron takes to name, check and write a map's drafts (two checks and one write a run:
+  some five hours for thirty candidates), so a reconcile never lets go of the previous map's
+  candidates half done, and it is the backfill's daily cap of their answers. At one a day, a
+  draft is removed three days after its cluster went, at the soonest. A reconcile that fails
+  gives the turn back (a failure is no reconcile), and so does the cron, for a run that died
+  between its turn and its batch (CPU, memory, D1, a deploy; no queue delivers a cron run again):
+  every twenty minutes it gives back each turn TURN_GRACE_MS (thirty minutes) old whose reconcile
+  never landed, in one statement `WHERE NOT EXISTS` its `topic_reconciles` row, so a batch that
+  landed late keeps its turn (src/topicrebuild.js `endStaleRebuilds`). Thirty minutes is twice
+  what an invocation lives, the cron's or a queue job's (fifteen minutes; on production a cron
+  tick ran under ten, a build some 90 s, its reconcile 2 s), and costs nothing: the map starts
+  within four minutes of its tick, so the sweep two ticks of its slot on gives it back either way.
+  Held, the turn would refuse Rebuilds' reconciles for a day and have the cron count its week as
+  reconciled, no drafts coming for a week; given back, the week counts from the reconcile before.
+  The cron builds no map while its last
+  **try** is younger than CRON_RETRY_MS (four hours): `cron_tries` (migration 0162,
+  src/crontries.js `claimTry`), taken before the build in one statement (an upsert `WHERE
+  tried_at <=` four hours ago), so two runs at once build once, and a build that fails or throws
+  (D1 overloaded in the twenty-minute burst, too few threads) waits as long as one whose reconcile
+  failed: a map that fails every time is tried six times a day, not every run, each try a read of
+  every thread, its labels, facts and posters (some 860,000 rows read and 1.3 s of D1 time for
+  4,500 threads, Dec 2026, the posters' read nearly half of it), CONTENT and the namer. The try
+  is no outcome: it makes no map fresh or reconciled, which only `topic_maps` says, and a Rebuild
+  neither reads nor takes it. The map itself is as it was. A **Rebuild** (src/topicrebuild.js,
+  `POST /api/topics`) proposes topics once the newest reconciled map is a day old: the button
+  says so ("Rebuild and propose topics", else "Rebuild map only", whose title says from when it
+  would and when the cron will). It is asked (`topic_rebuilds`: inserted in one
+  statement only while no other is open and the day has passed; 202) and a job of the topic
+  map's own queue (`TOPICS`, `{ topicmap: id }`: one message a batch, one batch at a time, so no
+  other job of a queue shares its invocation; the normalize queue's jobs of before run as ever)
+  builds the map and reconciles it in one invocation, under the queue's
+  limits, not the request's, while the map's dissolved clusters are at hand, which no row keeps;
+  its split is a job of its own (`{ topicsplit: map }`), which reads the map back and its threads'
+  vectors from CONTENT again (src/topicsplit.js `storedMap`: 13 MB of them for 4,400 threads, too
+  big for a row), and so is the cron's map's. Each has an invocation's CPU, up to five minutes
+  (`limits.cpuMs`, cloudflare.config.ts; the default is 30 s). On production (Dec 2026, 4,459
+  threads) a build took 14.6 s of CPU (with 105 s of its reads and the namer), the reconcile under
+  4 s, and build, reconcile and the start of a split in one invocation passed 30 s; a
+  twenty-minute cron run takes up to 10 s besides, which the cron's map's build and reconcile
+share. Memory: an isolate has 128 MB, and the second Rebuild's job (Dec 15, in a batch of the
+  normalize queue) went past it while it built (`exceededMemory`). On a made-up inbox of
+  production's size (`node --expose-gc scripts/topic-map-memory.mjs`: 4,500 threads of 768
+  dimensions, posters' ids to 1,900) the build needed some 72 MB of heap (the least
+  `--max-old-space-size` it passes with) and as many again of array buffers: the vectors as arrays
+  of numbers (28 MB), the places' copy of the centred ones in eight bytes a dimension and a part in
+  eight bytes for each of 3,500 people, products and customers (50 MB), and each thread's posters as
+  an object keyed by people's ids, which V8 keeps as an array as long as the highest id (14 MB). Now
+  it needs 38 MB of heap and keeps two copies of the vectors in four bytes a dimension (13 MB each;
+  the places take over the centred ones and keep their parts in four bytes, 11 MB more while they
+  run), the posters as Maps, and the map written out to JSON a thread at a time, never as one object
+  of every thread: some 75 MB in all, at its most. The build logs each step's memory where the
+  runtime says (`route: 'topicmap'`, `action: 'build'`, `memory`; Node, not workerd: there the
+  invocation's outcome says it), and test/topicmapmemory.test.js bounds each step's on 5,000
+  threads. The cron's weekly build runs in its own tick last, after the tick's other heavy jobs
+  started (src/schedule.js). One map per Rebuild: its build is taken first (`started_at`, migration
+  0163) and its map recorded, so a job delivered again after its invocation died builds no second
+  map, but splits a map reconciled and not split, or ends the Rebuild with what stopped it, giving
+  back a turn its map took whose reconcile never landed. The cron ends a Rebuild open longer than
+  ASK_MS (twenty minutes), as one whose job died, and gives back its map's turn so too; one asked
+  while another is open is a 409. Inside the day a Rebuild builds a map only, in the request, as
+  before, and says why and from when; it holds no week off, as the cron counts from the newest
+  reconciled map (counted from the newest map, a Rebuild on the sixth day would put the cron's
+  reconcile off to the thirteenth), and a Rebuild's reconcile starts the week again. The page
+  follows one under way (`GET /api/topics/rebuild`, every ten seconds, without the map):
+  "Proposing topics: building the map…", "Reconciling…", "Splitting the big topics…", then what
+  the newest reconcile came to (`topic_reconciles.report`: candidates, splits, the drafts written
+  since and those in the works, its timings; a reconcile is done once its report has its split,
+  and "the split did not run" when it has none, or its error), or a Rebuild that came to nothing.
+  Each is logged: `route: 'topics'`, `action: 'reconcile'` (`ms`), `split` (`ms`, `read_ms`) and
+  `rebuild` (`build_ms`, `reconcile_ms`); the Workers clock moves only at I/O, so these are wall
+  times, and each step's CPU is its invocation's `cpuTimeMs` in Workers Logs (the jobs' keys,
+  `topicmap:<id>` and `topicsplit:<map>`, in the normalize log). `POST /api/admin/topics`
+  builds a map only, as before.
 - The [expert finder](#replying) reads the newest (`src/topicindex.js`): which topic each thread
   is in and who worked each topic's threads, so it can tell a thread agent which topics a person's
   similar threads are in, and list who works a topic (`list_topics`).
@@ -3111,13 +3221,13 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   stays its own). Neither moves a topic with parts under it. Both are conditional writes of the
   kind docs/models/TopicMoves.tla models: one that a confirmation, the cron's removal or another
   tab wrote first is a 409, answered with what the files say now.
-- **Splits**: a topic a cron map split (`topic_splits`), its parts under it: the drafts written of
+- **Splits**: a topic a map split (`topic_splits`), its parts under it: the drafts written of
   it (`topic_writes.split`), with all of the above, and those still to be (`topic_candidates` of
   kind `split`: to be named, checked, written, waiting).
 - **Alike enough to merge** (`mergeSuggestions`): a draft and a topic beside it, under one parent,
   that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
   MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
-  at CENTRE_MATCH in the newest cron map's space while either has too few answers. The draft goes
+  at CENTRE_MATCH in the reconciled map's space while either has too few answers. The draft goes
   into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can (the
   target looked up in the tree when it is no draft).
 - **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind
@@ -3311,9 +3421,10 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
 - **Alerts** (with `SIGNALS`, below): the episodes of the last `EPISODE_HOURS` (an alert thread's
   burst, a status page's incident, a feed's post), each started within `ALERT_GAP_HOURS` of the one
   before, of `ALERT_MIN_SCOPES` scopes or more (teams and customers), are a group too
-  (`alertGroups`; `independentScopes`: two signals or more, a feed's event, its feed's host and
-  group, one signal however many scopes follow it, so one vendor incident that two scopes follow,
-  or one Adobe event on two products' pages of status.adobe.com, is no group by itself), asked
+  (`alertGroups`; `independentScopes`: two origins or more, a feed's host or an alert channel,
+  each one origin however many scopes follow it and however many events or bursts it has, so
+  one vendor incident that two scopes follow, or one Adobe problem filed twice on several
+  products' pages of status.adobe.com, is no group by itself), asked
   with `ALERT_QUESTION` ("one problem that set all of them off, rather than alerts that only
   fired at the same time"). Its threads are its channels' alert threads and
   `signal:<source>:<ref>` for a feed's item (a hub of no customer), each described to Clef by its
@@ -3323,9 +3434,12 @@ the cron, at most once an hour (`RUN_EVERY_MS`), one run at a time (`hunch_runs`
   `JOIN_BEFORE_HOURS` before it and read like one of its episodes (their thread vectors and the
   episodes' words embedded, centred together, `EDGE_MIN`; with too few to centre on, `RAW_JOIN`)
   join it (`joinAlerts`), each asked about alone.
-- **What started before.** A shown hunch reads the signals of the 72 hours before its first
-  thread and the 24 after (`signalsAround`), the closest before first; kept with it (`signals`)
-  once the signals database answered (`signals_at`).
+- **What started before.** A shown hunch reads the signals of the 72 hours before it started and
+  the 24 after (`signalsAround`), the closest before first; it started when most of its threads
+  did (`anchorOf`: the median of its members' starts, so one stray old thread does not pull it
+  days back). Keep up to 50 in time order (`signals`) once the signals database answered
+  (`signals_at`). Choose ten on read, after filtering by scope and ranking by the visible
+  members' evidence (Signal relevance below). Older, shorter snapshots still work.
 - **Telling.** The agent of each thread of a shown hunch hears it once (`hunchUpdate`,
   src/agent/hunch.js; `told_at`, written after): that its thread is one of several customers',
   counted, never named, unless it may read them. A hub's agent hears of each thread that joins,
@@ -3371,6 +3485,77 @@ due (`POLL_MS`; a failed one after `RETRY_MS`), `POLLS_A_RUN` of them, each unde
 only; a failure writes `failed_at` and `error` alone, so its items and cursor stay (a failure is
 no "nothing new"). Items are kept `KEEP_DAYS` (90). docs/models/SignalPoll.tla checks that the
 cursor never passes a message that is not an item, and never moves back.
+
+#### Signal references
+
+A concept can name the public feeds relevant to it. A team's Product (`products/<vendor>/<id>.md`),
+a customer's Site (`sites/`) or either's Product Area (`product-areas/`) lists them in the
+`signals` field of its YAML frontmatter, separate from `sources` (provenance) and from what Clef
+asks. A list of up to 20 `{ kind, url }` pairs, or `[]`; a public HTTPS URL of at most 2,048
+characters. No channel, user credentials, scope or polling intervals. Both the editor and the
+agent's `kb_write` check declarations before writing; neither fetches the URLs. A reference is
+**not** a subscription or a grant to read one, even on an admin team's product page.
+
+The inbox database indexes the references (`kb_signal_index`, one complete snapshot per repo;
+`kb_signal_refs`, one row per path, kind and normalized URL). The scope comes from
+`knowledge_bases`, excluding end users, teams that are gone and merged customers. A push to a
+candidate file and a bounded sweep (30 KBs per twenty-minute cron, least recently checked first)
+read the head, skipping unchanged trees. See [Signal references](STATE-MACHINES.md) for failures
+and concurrent writes. No backfill script is needed.
+
+`GET /api/signals/discovery` (admin team only) compares this index to the current configuration
+in `SIGNALS` without reading items. It returns `references` by repo, scope, path, kind and URL;
+`match` is `own` (configured here), `global` (available to everyone), `other` (configured only
+elsewhere) or `missing` (nowhere), in that order. Paused sources still count as configured.
+`totals` counts references by match, `feeds` counts distinct kind/URL pairs. `unreferenced` lists
+configured feeds without a reference in their own scope. `indexed` counts repos read successfully
+at least once, `total` all eligible repos, and `issues` the last check's failures. A failed read of
+configured sources fails the report: it never means all feeds are missing.
+
+**Opting into polling.** An entry can also say `monitor: true` (boolean; no query string). The
+editor or the KB's agent in its own sidebar can change this for a manager of that scope. Compare
+the monitored kind/URL pairs in each changed file before and after the local commit on each push
+attempt, including deletes. Recheck the chat author's current rights; a thread, dream, shared KB
+or automatic filing has no such authority. Others can edit text and plain references as usual.
+Direct Git pushes are trusted administrative changes, as for the KB's system prompt.
+
+After discovery, `reconcileMonitors` probes at most four unowned URLs in rotation. Only one scope
+and one connector may request a new URL. A successful parse and a still-present declaration are
+required; no source in any scope may already have the URL. A manual source is never adopted.
+Limit: 20 non-retired KB sources per scope, paused ones included. Validate public HTTPS on each
+redirect, too. The Signals card links to the declaring pages and can pause or resume a monitor;
+the last declaration going away starts a 24-hour grace period, then polling stops without deleting
+history. The next poll run reads new sources. Identical kind/URL pairs due in one run share the
+response, not IDs, items or access. Different validators cause a full read rather than sharing a
+304 with a new source. See Signal monitors in docs/STATE-MACHINES.md.
+
+**Signal relevance** (src/signalrelevance.js). The agent's default `query_signals` ranks visible
+feeds before limiting the rows. An exact site match comes first (a `site` fact or the host of a
+URL against a Site's path, title or aliases in that customer's KB). Then a thread product
+(`thread_tech`; features count for their product), a Product Area whose relative path matches a
+counted topic or its parent, then a product on the customer's stack (`org_stacks`; resolve catalog
+moves). A customer's KB conversation also favors feeds of its Sites. Keep the strongest reason
+per source, not a vote per mention. Ties keep the old time order. No match grants access. Never
+return the site, path, stack contents or thread that supplied the reason. Explicit SQL, the MCP
+server's recent feed query and the episodes that constitute an alert hunch keep their order.
+
+For a full hunch view, use only shown, readable members, excluding hubs. Thread agents use only
+their own entry. The thread menu uses the anchor when it is a visible, shown non-hub member,
+otherwise the first merged thread that qualifies. Hunches using the same member share one lazy
+ranking per response. Individual channels contribute no customer evidence.
+List summaries take the first ten visible candidates without doing per-hunch ranking queries.
+A failed ranking read falls back to time order on this request only; neither scores nor a viewer's
+order are stored. Neither Clef's input nor the decision that threads belong together depends on
+this ordering.
+
+**Adding a feed kind.** Add an entry to `FEED_KINDS` in src/signalkinds.js with a stable key
+(1–64 lowercase letters, digits, underscores or hyphens; `channel` is reserved), a `label` and
+`hint` for the picker, optional synchronous `validate(url)` returning a reason on rejection and
+`async poll(src, memo)`. Use `fetchFeed` for conditional reads; return `{ unchanged: true }` on a
+304 or `{ items, etag, modified }` (item shape in src/signalfeeds.js; `grp` defaults to `ref`).
+Throw on failure. The registry drives discovery, the agent's guide, manual configuration and
+poll dispatch. No SQL enum, UI switch or fallback parser: an unknown kind fails closed. Test
+validation and polling, including a malformed response and the unchanged case.
 
 **Episodes** (`episodes`): an alert thread's burst is its rate: `EPISODE_HOURS` with
 `EPISODE_MIN` items or more and `EPISODE_LIFT` times what the `BASE_DAYS` before had in as long
@@ -4278,6 +4463,26 @@ off for it. A week's knowledge-base writes per turn fell from 0.97 to 0.14 as So
 Opus costs twice as much per token, and the experiment found it 2.2 times as much per accepted
 draft; the experiments running beside the switch compare their arms at one model, from it on.
 
+**Scheduled model comparisons.** The admin team's **Compare models** on the Experiments page
+reserves a future window of up to 28 days against the deployed Claude profile. Only this action
+starts a test: registering an ordinary plan never routes traffic. The first version of a new
+plan with `modelTest` fixes the profiles, window, unit and arms. The insert refuses a window that
+overlaps another comparison (`src/modelruns.js`, [ModelRuns.tla](models/ModelRuns.tla)). An
+amendment changes only how it is judged. A fresh thread agent looks up the comparison once before
+it runs. Half the new threads by salted hash get the candidate, the rest the control. Existing
+agents and knowledge bases do not join. Both pins release at the exclusive end, and neither
+applies while AGENT_MODEL differs from the control. There is no automatic promotion.
+
+Claude candidates use Messages; GPT candidates use Responses (`/openai/v1/responses`, text and
+tools only, `store: false`) on the same Bedrock runtime, region, gateway and credentials. The
+profile must match the control's geography. The catalog lists candidates, not account access.
+For an unlisted profile the admin supplies four flat token prices; GPT-6.3 Astra has both price
+tiers in `src/agent/model.js`. COGS uses the ledger's total cost where it has no token prices of
+its own. As above, an unavailable model falls back: check which profiles actually ran under the
+arms' totals. Pinned comparisons judge cost, tokens, tools, drafts and replies, not unpinned
+threads' activity or outcomes. The default is cost per reply with acceptance and tool errors as
+guardrails. As the Sonnet test showed, also review what the agents did before switching models.
+
 **Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
 session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):
 the session still names its first model, which pi resolves before each request, and the provider
@@ -4478,15 +4683,16 @@ update, as an input of its own, with `why` given back:
   in the sidebar, else it is "not found", as one that does not exist): a minute after a new message in it (a `{ watched }` queue job; a burst is
   one update), every message after the watch's `seen` but the system's and Adobe's own bots', so
   that two agents that watch each other's threads do not wake each other with their posts. The
-  update says how many came, from which side and when, and names the authors and the tool to read
-  them with (`read_thread`, `read_any_thread`) only where the agent may read that thread with its
-  tools; another customer's, without `any_thread`, is a count and nothing more. The agent reads
-  the messages itself, as any it reads.
+  update says how many came, from which side and when, and names the authors, the first new
+  message's id and time, and the read that gives it the new messages only (`read_thread` or
+  `read_any_thread` with `since` that id, however long the thread) only where the agent may read
+  that thread with its tools; another customer's, without `any_thread`, is a count and nothing
+  more. The agent reads the messages itself, as any it reads.
 - a **GitHub issue or pull request**, by its URL, only of an account the opspile GitHub App reads
   for the agent's channel (its `github` server on there, asked again before every poll and again
   before the agent is told: one whose channel lost it ends, and the agent hears only that; one
   whose access could not be checked, D1 or GitHub not answering, is kept and asked again later). A cron
-  of its own (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
+  job (`*/5 * * * *`, `pollWatches`) polls each when it is due (`poll_after`), with the
   installation's token. A poll is one conditional request (`If-None-Match`): an unchanged item is
   a 304, which GitHub does not count against the rate limit; only a changed one asks for its pull
   request, comments and reviews. A quiet item is polled slower (a twelfth of how long it has been
@@ -4767,12 +4973,12 @@ verdict.
 
 | Tool | |
 |---|---|
-| `read_thread` | the whole entry, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel, its first and latest 100 messages |
-| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of 30,000 characters (`offset`), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
-| `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of 30,000 characters (`offset`). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
+| `read_thread` | the entry's messages, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel. A long thread as described under "A long thread read" below: `since`, `before` and `limit`, the newest for the model, objects for a script |
+| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of up to 30,000 characters and 40 KB, ending at a line where they can (`offset`; see "A long tool result"), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
+| `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of up to 30,000 characters and 40 KB (`offset`, as `read_file`'s). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
 | `related_threads` | the threads of the orgs the agent's thread is linked with (a partner and the customers it works for, each named with how sure the inbox is that they are partners; "Thread links") like its own, by meaning, or like `query`, active in the last `days` (14, up to 90), with those the inbox kept as possibly the same issue first; each named with its key, title, org, channel, similarity and link only where the agent may read it (`readable`), the others counted (`src/agent/related.js`) |
 | `list_channel_threads` | the other conversations of the agent's channel, latest activity first (a re-threaded group as one, no join messages), paged by `before`; with `query`, those whose title has it, then those whose root is similar to it (Vectorize, the roots' embeddings from re-threading). Only its own channel: an agent reads another channel's threads only with `read_any_thread` (its customer's, or any) |
-| `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its first and latest 99 messages, flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
+| `read_any_thread` | with `org_threads` (on by default) a thread of the customer's other channels, with `any_thread` (see "Agent tools") any thread of the inbox: by its key or a link to one of its messages, its messages as `read_thread` reads them (see "A long thread read" below), flagged messages withheld; in the conversations of a knowledge base's sidebar, any thread of the inbox |
 | `search_threads` | a knowledge-base agent's, in the conversations of its knowledge base's sidebar only (see "The knowledge base's sidebar"): every thread of the inbox about a query, best first, as the inbox's search finds them, each with its key, title, channel, customer, team, link, why it matched and the message that matched best; `customer` keeps one customer's. There, `read_file`, `list_topics` and `list_experts` take a thread of the inbox instead of the agent's own |
 | `find_channels` | with `org_threads`: the customer's other channels, all of them, those a query names first; with `any_thread`: the inbox's channels, on every platform, that a customer's name, a channel's or Teams team's name, a domain's name, or a site or repository (`owner/name`, or an Edge Delivery host) names, best first, the agent's own left out: id, platform and name, customer, ops teams, conversations and latest activity, why it matched, and the channel's link on its platform |
 | `list_any_channel_threads` | with `read_any_thread`: as `list_channel_threads`, for another channel (with `org_threads` the customer's, and of it the customer's threads only), by its id from `find_channels`, a link to it, or a thread key or message link in it |
@@ -4788,7 +4994,7 @@ verdict.
 | `post_message` | only where it is turned on (see "Agent tools"): posts a reply in the thread as the opspile app. As no person reads it first, it refuses a reply longer than one standard deviation of staff replies (480 characters, `src/agent/draftlength.js`), which goes into the draft instead, and takes a short one. With the `computer`, `files` posts pictures from it with the reply, where the channel takes them (`appRule`) |
 | `request_membership` | only where it is turned on (see "Agent tools"): asks the platform's admin bot to add people to the channel, or remove them, for the author of a message of the thread that asked, or of the sidebar message; with `channel`, to another channel the agent reads, for staff, where that channel's team turned it on too; the bot's admins approve |
 | `add_reaction` | with `post_message`: reacts to a message of the thread with an emoji, as the opspile app, on Slack and Discord |
-| `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own |
+| `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own. A long output comes as its end, with all of it in a file it names (see "A long tool result") |
 | `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
@@ -4802,6 +5008,69 @@ verdict.
 | `product_icon` | a team's knowledge-base agent's, in the conversations of its page only: the icons of the concepts of its catalog, which have one and which show their product's or vendor's, and, for who may write kb-team, setting or removing a picture beside a concept (see "A product's icon") |
 | `send_feedback` | only where `FEEDBACK_REPO` and `FEEDBACK_GITHUB_TOKEN` are set: feedback to the people who build opspile, about opspile itself (a tool that failed or misled, something the agent needed, instructions that did not fit, or what a person asked it in the sidebar to pass on), as a GitHub issue labelled `agent-feedback` in that repository, or a comment on an open one about the same thing (`issue`); without `title`, the open ones (`src/agent/feedback.js`). The repository may be public, so the text is refused when it names the case: the customer, the channel, a person of the thread or who asked (by their whole name, or a word of it as it is written: a first name), an email address, a link, a host name on any ending (but files', `stack.md`, and the platforms' and tools' own, `api.github.com`), or a Slack, Teams, Discord or thread id; the thread, the team and who asked stay in `agent_feedback` (migration 0101), and only a private repository's issue links to the thread. Kept before it is filed; the cron files what GitHub did not take. Three a thread and forty in all a day |
 | `codemode` | a JavaScript script that calls the tools above, and the team's and the customer's MCP servers, as `await tools.<name>(args)`; only what the script outputs reaches the model |
+
+**A long thread read.** pi bounds what a tool gives the model, and what a codemode script gets of
+a tool without an output schema, to 50 KB, keeping the beginning: a long thread read with
+`read_thread` or `read_any_thread` lost its newest messages, the very ones a watch woke the agent
+for, with only a warning. So both cut a thread themselves, by whole messages, keeping the newest
+(`src/agent/threadread.js`). The model gets the newest that fit below pi's bound (and at most 100),
+with the thread's first message ahead of them when it read all of it, and on top a note of which
+messages these are, how many older ones were left out, and the call that reads them (`before`
+that message). The end is never cut. `since` (a message id, that message included, or an ISO
+time) reads only the messages from there on, as an update of a watch suggests; `before` (an id or
+a time, not included) and `limit` page back. Both tools have an output schema, so a script gets
+its own value, which pi does not bound: `{ thread, where, count, messages, whole, older, newer,
+before, since, note }`, the messages as objects (`id`, `at`, `author`, `kind`, `staff`, `org`,
+`own`, `text`, `withheld`, `released`, `edited`, `permalink`), all of what was asked for up to
+the newest 200 (each one Clef checks once per reading agent). Only the cutting is new: which
+threads the agent reads, Clef's verdicts, what a withheld or released message shows (its `text`
+null and `withheld` why, as the model is told) and how much of a message the agent reads (the
+6000 characters Clef checked) are as they were. No lifecycle: a read is one call.
+
+**A long tool result.** What `read_thread` does for a thread (above) and `git_read` for a file
+(see "Writes" under the knowledge bases), every other tool does too (`src/agent/fit.js`): pi's
+bound is 50 KB and 2000 lines (pi-durable's `DEFAULT_MAX_BYTES` and `DEFAULT_MAX_LINES`), and a
+long result lost its end, the note on how to read on with it, while a script went on with the cut
+text as if it were all of it. Every agent tool gives a script a value of its own, which pi does
+not cut. A tool without an output schema is given one as its extension is made (`fitTools`, in
+`opspileExtension`, `agentToolsExtension`, `kbChatExtension`, the topic review's and the short
+prompt's): a string, which is what the `codemode` section declared it as all along, so a script
+gets what it got before, now whole, up to 512 KB (beyond, its first 512 KB of whole lines, and a
+note). And a text longer than pi's bound is cut for the model below it (44 KB, 1000 lines), at a
+line, keeping its beginning (the best matches, the latest threads, the first rows, as each tool
+orders them), with a note that says how many lines and how much were left out, how to get them
+with the tool (`FIT` in `src/agent/tools.js`: a subdirectory, a narrower pattern, fewer rows) and
+that a script gets them all. An error is not cut and stays an error, which a script gets as the
+error's message, as before. A test builds every tool a thread's agent and a knowledge base's agent
+can have and fails on one without an output schema (test/agent-fit.test.js), so that a new one
+cannot be cut silently. Left as they are, with values of their own: `read_thread` and
+`read_any_thread`, `git_read`, `search_knowledge` (`{ query, searched, hits }`), the MCP tools
+(the server's result, whole up to 200,000 characters, its text cut beyond and `truncated: true`)
+and pi's `bash`. Some tools fit their text themselves:
+
+- `read_file` and `raw_message` come in parts of up to 30,000 characters and 40 KB, ending at a
+  line where they can (`partOf`), so the `offset` at the end of a part always arrives: 30,000
+  characters of Japanese are 90 KB, of which pi kept 50. A part is no longer than before, so
+  Clef checks no more of a file than it did.
+- `get_draft` is too long only with ten long quotes in Japanese or Chinese (three bytes a
+  character): then the model gets the sources' quotes cut (and, with long addresses too, only the
+  first sources), never the draft's text, which comes last, and a script gets them all whole.
+- `list_extraction_rules` is JSON, 42 KB with the migrations' rules and technologies alone, and
+  a team's catalog takes it past pi's bound: then the model gets a rule or technology a line, the
+  team's own first, and a script the JSON, whole.
+- `query_memory`'s answer, which the memory cuts at 64 KB, ends at its last whole row.
+- `bash` keeps the end of a command's output (50 KB) and names a file with all of it
+  (`fullOutputPath` for a script, "Full output:" for the model). The Workspace saves a stream
+  only past its own window, 64 KB and 2000 lines of each, so output between the two, or stdout
+  and stderr long together, had no file: the computer saves that one itself, under
+  `.computer/output/` (`src/agent/computer.js`). A script reads such a file with bash too, in
+  parts (`sed -n`, `head -c`), each command's output bound the same way. `slicc lease exec` is a
+  bash command, and so is its output.
+
+The other tools' answers are bounded by their code well below pi's bound (`search_threads` 20
+threads, `list_channel_threads` 50, `find_channels` 25, the topic map's 30 topics, a hunch's 24
+threads and 8 signals, `web_search` 10 results), and the guard is there for the day one is not.
+Nothing is kept between calls: no lifecycle.
 
 **Mentions of people who are not in.** When a message the agent is told about mentions someone
 on the platform (a `via = 'id'` row in `mentions`; a name in the text does not count) who is not
@@ -4838,7 +5107,8 @@ prompt a few lines, and a script can call several and filter what they return. A
 after an eviction, any other is reported to the model as interrupted instead. The list of
 servers and tools (no credentials) is kept in the agent's storage, so a restarted agent has the
 same tools at once; before the agent is told anything it is checked against D1, and the servers
-are asked again when it changed or after an hour. MCP results come from systems outside
+are asked again when it changed or after an hour. A script gets a call's result whole, up to
+200,000 characters (see "A long tool result"). MCP results come from systems outside
 opspile; the prompt says they are data, not instructions, like customer messages.
 A script has five minutes (`SCRIPT_TIMEOUT_MS`, `src/agent/agent.js`; `// @options` may change
 it for one script), and an MCP call two without a word from its server (`CALL_TIMEOUT_MS`,
@@ -4850,6 +5120,44 @@ A global server's tools it names `slow` may go those 280 s without a word; a scr
 `timeout_ms` of less ends them sooner, which is why FluffyJaws' guide says to set none. A call that runs out of
 time is cancelled at the server, and the script gets an error that says it was opspile that
 stopped waiting, so the agent does not tell people the server failed.
+
+**The calling thread.** A server of `mcp_servers` (a team's or a customer's, or another team's
+granted to the thread, see "Tool requests"; not a global one) is told which thread an agent
+calls it for, in the standard `Referer` header: every request of the agent's client, listing
+tools as well as calling them, carries the thread's address in the inbox, the absolute URL a
+person would open there (`threadReferer`,
+[src/agent/referer.js](../src/agent/referer.js), with `threadHref` of
+[src/address.js](../src/address.js); see "Addresses" in the [README](../README.md#addresses)):
+`<PUBLIC_ORIGIN>/inbox/@me/<platform>/-/<the rest of the key>`, such as
+`https://opspile.example/inbox/@me/slack/-/E1:C1:1712345678.123456` or
+`https://opspile.example/inbox/@me/request/-/tech:name:object%20storage`. The key is that of
+the thread's inbox entry (`slack:…`, `teams:…`, `discord:…` or `portal:…`, see "thread key" in
+[Channel folders](#2-channel-folders); `request:<kind>:<id>` for a request of the admin team).
+A server reads it back as `readInbox` (src/address.js) does: the path starts with `/inbox/@`
+(or `/inbox/%40`); split it at `/`, dropping empty segments, and percent-decode each; after
+`inbox` come the view, the platform and the customer, then the rest, and the key is
+`<platform>:<the rest>`, its segments joined with `/` (the address writes a `/` of the key as
+`%2F`, so the rest is one segment). The view (`@me`, your own) and the customer (`-`, not named)
+are no team's and no customer's: skip them. The query and the fragment are empty. The root
+message's id is what follows the key's last `:` (the parts before it may hold `:` themselves, as
+a Teams channel's id does); a request's id is all that follows `request:<kind>:`, colons and
+spaces included. The address is ASCII whatever the key holds: a space is `%20`, a character
+beyond ASCII its UTF-8 in `%XX`, and only `:` and `@` are kept as they are.
+
+The runtime sets it (`withThread`, [src/agent/mcpclient.js](../src/agent/mcpclient.js)) after
+the team's own headers and drops a configured `Referer` in any case (the editor refuses one), and
+the model never names it: a script calls a tool with its arguments only. So a server can keep
+each thread to its own data (a support ticket's, say), and the credential it gave the team tells
+it the request is opspile's. It fails closed: without `PUBLIC_ORIGIN`, or for a key that is not
+one of these forms or whose address does not read back as it or is longer than 4,096
+characters, the call fails instead of going without; and a client is used only for the thread
+it was opened for. The editor's check, a knowledge-base agent (its chat and its dreams, which
+work for no thread) and the global servers send none, so a request of opspile's without a
+`Referer` is for no thread. It is always on, with no switch per server: a server that reads no
+`Referer` is not changed by one, and the address tells a server less than what an agent asks
+it. A token opspile signs could later prove the thread to servers that want more. The
+requests of the agent's computer that carry a secret of its team or customer name the thread
+the same way, by the same key ("Computer secrets" in [Agent tools](#agent-tools)).
 
 **Memory (experiment).** Can an agent remember better by searching the raw log of what it did
 than by what it is told? Every agent writes its transcript and traces to a ClickHouse service of
@@ -5263,6 +5571,15 @@ the draft. A post may name the draft version it sends, which uses the draft up. 
 back through the platform's events like any message; the agent keeps the ids of its latest
 posts and is not told about them, so it never answers itself.
 
+**Internal incident triage.** On first assignment in a team's enabled Slack signal channel, the
+agent gets one extra task if the channel is internal and unshared, posting is explicitly on for
+that channel (not just the team or a grant), and the thread is under 15 minutes old and contains
+only screened bot messages, none the app's own. For a firing, not routine notices or all-clears,
+check telemetry and post a short observation in the thread even if the cause is unknown. Check
+again for staff or recovery first; no speculation, identifiers or customer details. This is part
+of the assignment in both prompt variants, not a new posting permission or an automatic send
+(`assessment` in src/agent/delivery.js).
+
 With `post_message` the agent also reacts (`add_reaction`, `reactAsApp` in
 `src/agent/posting.js`) to a message of its entry, as the app: on Slack `reactions.add` with the
 bot token (bot scope `reactions:write`), on Discord `PUT …/reactions/<emoji>/@me` as the bot
@@ -5353,36 +5670,60 @@ login redirect. Do **not** exempt any part of `/api` or enable the dev computer 
    request. A narrower one (fewer sites or scopes, an exact page, less time) is fine.
 2. Anyone who may work the thread, not impersonating, chooses **Connect my browser** on the
    card, or **Deny**. Only who connected sees the listen command and the fingerprints; the
-   others see whose browser it is. The card's numbered steps: run the command with native
-   [slicc](https://get.sliccy.ai) 1.89.0 (the pinned WASI guest's release) in an interactive
-   terminal (TTY), where a full-screen console walks through linking, trust and each request
-   (`--plain` keeps line prompts); without one, add `--headless`: the listener then prints
-   `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
-   terminal of the same OS account; stdin is never read for a decision. Paste the terminal's
-   **broker fingerprint** into the card and choose **Link** *before* confirming CONNECT in the
-   terminal (`c` in the console). Then compare its verified **requester fingerprint** with the
-   card. Reject, trust once, or remember it for this origin and immutable thread ID (`d`, `o`,
-   `r`). A changed fingerprint stops the connection. Investigate it; to forget an old pin
-   deliberately, stop the terminal and use `slicc lease trust forget <origin> <thread-id>`.
+   others see whose browser it is. The card follows the steps of native
+   [slicc](https://get.sliccy.ai)'s console (1.92.1 or later, with the pinned WASI guest's
+   requester), in its order and words, `Browser ─ Link ─ Trust ─ Request ─ Access`, and says for
+   each whether the operator acts in the terminal or on the card, with the console's labels
+   (your turn, waiting, active). Run the command in an interactive terminal (TTY) and **choose
+   the browser in the terminal** first (`--browser` skips that). The console then shows the
+   **broker fingerprint** and waits for the card: paste it there and choose **Link terminal**.
+   Nothing is pressed in the terminal for that. It checks every 6 s whether the card linked it,
+   at most the 12 upgrades a minute `LEASE_LIMIT` allows, and gives up after five minutes. The
+   console then asks "Is this the thread you linked?": compare its verified **requester
+   fingerprint** with the card's. Trust it for this session (`o`), also remember it for this
+   origin and immutable thread ID (`r`), or disconnect (`d`). A changed fingerprint stops the
+   connection. Investigate it; to forget an old pin deliberately, stop the terminal and use
+   `slicc lease trust forget <origin> <thread-id>`. `--plain` keeps the line prompts, where
+   CONNECT is typed once the card linked it. Without a TTY, add `--headless`: the listener then
+   prints `slicc lease review --pending <ticket>` for each decision, which the operator runs in a
+   terminal of the same OS account; stdin is never read for a decision.
 3. Once the terminal is linked and trusted, the agent is told in a sidebar message of who
-   connected it, and starts the lease (`slicc lease start --allow … --can … --for …`). Review its
-   sites, scopes and duration in the terminal before approving; `space` leaves a row out, so
-   native may grant less. The card shows "Approve in your terminal", then what was granted (and
-   what was not) with the time left, by itself. Trust never approves a lease.
+   connected it, and starts the lease (`slicc lease start --allow … --can … --for …`); until
+   then the card says it waits for the agent. Review its sites, scopes and duration in the
+   terminal before approving: each scope is a row in the console's words, which the card's rows
+   use too (read "open pages and read what they show", interact "click, type and fill in forms",
+   eval "run its own JavaScript in the page", storage "read cookies and site storage"). `space`
+   leaves a row out, so native may grant less; `a` approves the rest, `d` denies. The card says
+   it is the operator's turn in the terminal, then what was granted (and what was not) with the
+   time left, by itself. Trust never approves a lease.
 4. During the grant only that job's handle may act, within the granted sites, and only while its
-   request is open. The host admits a command only of a scope both the request and the current
-   grant have (`opFits`; the broker checks too), and an `slicc lease expand` only within the
-   request: the kernel's facade connection is screened (`leasefacade.js`), so an ask past it never
-   reaches the terminal. The native deadline runs from approval, not the last read. In the
-   console the operator may extend it (`e`, `E`), change the sites and scopes, or revoke it
-   (`r r`); the request's `expires_at` and `granted` follow (`ThreadLease.sync`), so the card's
-   time left does too. A change that widens the lease past the request ends it (`E_WIDENED`): the
-   requester has taken it already, and the host does not see where a `goto` goes. `ThreadLease`
-   withholds a result whose deadline changes while its release is checked. Denial, expiry, stop
-   or revoke ends that job. The terminal stays linked; the next request goes straight to approval
-   in it, and even an identical one needs fresh approval.
-5. **Disconnect** or **End now** on the card, or disconnect the terminal, to withdraw the
-   connection and job.
+   request is open. The host admits a command only of a scope both the request and the current grant
+   have (`opFits`; the broker checks too), and that the record of the grant has: a change that
+   widens the grant is used once its audit row is written, one that narrows it at once. It admits an
+   `slicc lease expand` only within the request: the kernel's facade connection is screened
+   (`leasefacade.js`), so an ask past it never reaches the terminal. The native deadline runs from
+   approval, not the last read. In the console the operator may extend it (`e`, `E`), change the
+   sites and scopes (`s`), answer an expansion (`y`, `n`), or revoke it (`r r`), as the card of
+   a running lease says; the request's `expires_at` and `granted` follow
+   (`ThreadLease.sync`), so the card's time left does too. A change that widens the lease past the
+   request ends it (`E_WIDENED`): the requester has taken it already, and the host does not see
+   where a `goto` goes. `ThreadLease` withholds a result whose deadline changes while its release is
+   checked. Denial, expiry, stop or revoke ends that job. The terminal stays linked; the next
+   request goes straight to approval in it, and even an identical one needs fresh approval.
+5. **Disconnect** on the card, or disconnect the terminal, to withdraw the connection and job.
+   **End now** on the card of a running lease ends it from the inbox, for its operator (in any
+   tab, without their terminal's session) and for the admin team: the request ends first,
+   recorded with who ended it (`E_REVOKED`, `ended_by`), then the thread agent ends the job as a
+   revoke in the terminal does. The agent's next command is refused, even where the agent was not
+   told (it reads the request), and its next recheck ends the lease.
+   Approval is per scope, not per access: the operator approves the lease once, all of it or
+   less, and the agent then runs any command of a granted scope until its time is up, with no
+   prompt for each. Each change of the grant is on the record (`browser_grants`, migration 0160):
+   who approved which sites and scopes for which thread's agent, each change in the console or
+   of an expansion since, and how it ended, with their times. The card says it in short form
+   ("Ada granted read, interact · 10:02; added eval · 10:15; ended · 10:31"), and the admin team
+   lists it with `GET /api/admin/browser-grants` (README). The rows are never changed or
+   deleted.
    A linked terminal with no request for an hour is disconnected, as native slicc does itself;
    so is every terminal when the Worker is deployed.
    A new enrollment after disconnect or eviction can authenticate the same thread identity,
@@ -5438,8 +5779,14 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
     `data` is `from: 'base'` with `data`, and `github` with `github`. Each of the three has an
     image with the browser too, its own layers and `browser` on top: `browser` (from `base`),
     `data-browser` and `github-browser`. They replaced the global `browser` MCP server. The opt-in
-    `slicc` image inherits `browser` and adds the WASI `slicc` command and its imports module.
-    The image contains the tools; it does not pair a machine or enable a local-browser lease.
+    `slicc` image inherits `data-browser` and adds the WASI `slicc` and `newrelic-ro` commands with
+    their imports modules. The `newrelic` layer takes only the read-only build of the
+    [New Relic CLI fork](https://github.com/ai-ecoverse/ai-aligned-newrelic), never the
+    write-capable `newrelic` binary. The image does not pair a machine or enable a browser lease.
+    For `NEW_RELIC_API_KEY` the editor can store a visible account ID on the key's row (migration
+    0165). The same team or customer row supplies both the key placeholder and, when pinned, the
+    number as `NEW_RELIC_ACCOUNT_ID` in `shellEnv`. The CLI checks it before sending a request.
+    The gateway checks the host, not the account: the key needs least-privilege grants.
     A package's other files a program needs are named
     in its `files` (git's `libexec/git-core`, whose transports git runs by their paths; file's
     magic; openssl's `etc/ssl`, its configuration and Mozilla's roots).
@@ -5587,6 +5934,21 @@ and nothing is sent. The gateway reads the secrets from D1 on each such request,
 team and customer as they are now, so a deleted secret or a moved thread counts at once. What it
 does not stop: a host on the list that publishes what it receives (the agent could post the key
 into a ticket of the API it is for), and a value the host sends back encoded otherwise.
+
+A request the gateway puts a secret into also names the agent's thread, in its `Referer`: the
+thread's address in the inbox (`threadReferer`, as the agent's MCP servers are told it; see "The
+calling thread" in [Thread agents](#thread-agents)), of the inbox entry the agent's name is in
+now, read with its team and customer, so a thread moved into another group names the group, as
+its MCP calls do. So a host the secret is for can keep each thread to its own data, and the
+secret tells it the request is opspile's. The gateway sets it over a `Referer` the shell set,
+which could name another thread; a knowledge-base agent (its chat, its dreams), which works for
+no thread, sends none, and drops the shell's. It fails closed as the MCP clients do: without
+`PUBLIC_ORIGIN`, or for an entry whose key cannot be sent, the request is refused with a 403
+that says so, and nothing is sent. A request without a secret is sent as it is, with the
+`Referer` the shell set or none, so the address goes only to the hosts a team gave a secret for.
+An API key restricted to a site's own `Referer` (some browser keys are) does not work as a
+secret then. The dev computer's agents (`dev:<thread>`, scripts/dev-computer/worker.mjs) are no
+inbox entry's and send none.
 
 **Commands a person runs.** With the computer comes `request_bash` (`src/agent/bashrequest.js`;
 the record is `bash_requests`, migration 0062, `src/bashrequests.js`): the agent asks a person on
@@ -6068,7 +6430,7 @@ agent did in a stretch inside one period of each experiment (the experiments by 
 customer, a customer's knowledge-base agents too, which dream); and by channel and hour, for the
 quiet experiment. The replies come from `draft_events`, by thread: a draft by when it was started,
 accepted where a person sent it. The five-minute cron builds it all once an hour while a window is
-open, between the twenty-minute runs, and an experiment once more an hour after its window closed
+open, in turn with the heavy jobs, and an experiment once more an hour after its window closed
 (again hourly for a day, where a team could not be read), after which it is kept as it is and not
 read again, into `snapshots/experiment-pasts.json` in `CHANNELS`; the dashboard only reads it, once
 for every card. On production data a build takes about 8 seconds: some 85 queries of the memory
@@ -6130,10 +6492,10 @@ That is what the window's totals can say. A **plan** (`experiment_plans`) says, 
 its hypothesis, its primary metric, its secondary metrics, its guardrails (each a metric and how
 much worse it may get), the smallest effect worth finding and the decision rule; its window, unit
 and arms (the code's for an experiment in `src/experiments.js`; its own for one not in the code
-yet, which shows as planned); and once its window closed, what came of it (shipped, dropped, a tie,
-extended) and why. Every save is a new version with its number as the key (two saves of one
-version meet there, and the second is told to load it again), the definitions of the metrics it
-names copied in, so that a later change of a metric does not change what a plan said; a metric is
+yet, shown as planned unless it schedules a model comparison); and once its window closed, what
+came of it (shipped, dropped, a tie, extended) and why. Every save is a new version with its
+number as the key (two saves of one version meet there, and the second is told to load it again),
+with the metric definitions copied in, so that changing a metric does not change a plan. A metric is
 versioned the same way. A version saved before the window opened is the registration, and the
 latest of those is **locked** when it opens: one saved after it is an **amendment**, which says
 why, and the page lists each with what it changed. Each version is read by the window in force
@@ -6143,7 +6505,7 @@ start later does not turn the earlier ones into a registration, nor dodge its ow
 late, which the page says (the nine experiments that were in the code when the register came are
 registered late, from their code and this document, migration 0139, with the events of their
 windows). Where the code's window, unit, arms or baseline differ from the plan's, the page shows
-the **deviation**: the agents follow the code, so a plan cannot move an experiment, but a
+the **deviation**: a plan cannot move an experiment defined in code, but a
 difference is not lost either. The admin team writes all of it on the page (`PUT
 /api/admin/cogs/experiments/plans`, `…/metrics`, `POST`/`DELETE …/events`).
 
@@ -6673,8 +7035,8 @@ identity provider (Adobe IMS), the user's own token and the provider's profile d
 ID for team/customer routing and its own `<channel>.embed.invalid` lobby, never a sign-in domain.
 It uses the same messages, inbox outbox and staff reply binding as the standalone portal. A
 separate resumable feed contains public invalidations only, not the outbox or staff status. A
-user-token host's caller who is not enrolled becomes an access request in the portal's database,
-which the admin team approves or declines in its inbox as it does a lobby's
+user-token host's caller who is not enrolled and sends becomes an access request in the portal's
+database, which the admin team approves or declines in its inbox as it does a lobby's
 ([access requests](PORTAL-INTEGRATION.md#access-requests), `src/integrationrequests.js`).
 
 **Signing in.** The standalone portal is behind its own Cloudflare Access application, whose only login

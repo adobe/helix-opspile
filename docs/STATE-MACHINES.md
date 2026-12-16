@@ -101,12 +101,19 @@ through the messages the pane actually showed, including bot replies. A live arr
 when the reader is following the conversation or reaches the bottom. An HTTP receipt that fails
 transiently is retried once. [ReadFlush.tla](models/ReadFlush.tla) models it.
 
-**Thread grouping.** undecided → new topic, or folded by burst, reply, Clef, vector or skeleton → (a
-conversation's root folded by Clef that gets a person's reply in its own platform thread, or a burst
-member that somebody else answered in its own, as the root of its group before it) splitting
+**Thread grouping.** undecided → new topic, or folded by burst, reply, incident, monitor, Clef,
+vector or skeleton → (a folded conversation root that gets a person's reply in its own platform
+thread, or a burst member that somebody else answered in its own, as the root of its group
+before it) splitting
 → split (`threads.logical_*` and `split_from`, `src/rethread.js`). `skeleton_hash` is written
-before the work that can fail, and `rethreaded_at` after all of it. So a retry starts from the top, and hash without decision means
-the job died, which `sweepRethreads` picks up. A root skipped on purpose (a system notice) has no
+before the work that can fail, and `rethreaded_at` after all of it. So a retry starts from the top,
+and a hash without a decision means the job died, which `sweepRethreads` picks up. For a keyed
+alert (kind `alert`), the marker is unique to the root; the match uses the indexed message's
+`alert_key`. The decision reads the candidate's group
+in its UPDATE: when a firing's copy joins the original while its recovery joins the copy, either
+the copy's scan takes the recovery with it, or the recovery sees the original. AlertFold.tla
+checks the three indexed roots with retries; AlertFoldBroken.cfg reads the group separately and
+leaves the recovery pointing at the copy, a chain. A root skipped on purpose (a system notice) has no
 hash. One that is skipped after a job died on it (its file is gone, or an edit emptied it) gets
 `rethreaded_at`, since asking again finds the same. Split is final: `logical_via = 'split'`,
 `logical_thread` cleared and `rethreaded_at` moved to the split (for the export sweep), and neither
@@ -977,12 +984,21 @@ tabs saving at once, a clock, and a save that moves the start; without the key, 
 or the window in force, each of which breaks it. **Experiment events.** none → added
 → removed (`experiment_events`): drawn on the timeline, read by nothing else.
 
+**Scheduled model comparisons.** A new plan with a model test reserves its window in the insert
+of version 1 (`schedule` in `src/modelruns.js`). Later versions change no routing. On a thread's
+first open, callers share one decision (`ThreadAgent.currentArm`): no pin → reading → pinned to
+an arm or to none → recorded in D1 for drafts. A failed read clears the promise, not a decision;
+a failed insert leaves the pin in storage to record on reopening. A pin stops routing and tagging
+at the end of its window. [ModelRuns.tla](models/ModelRuns.tla) checks three competing windows
+and two callers with a clock: without the insert guard two overlapping comparisons can run;
+without sharing the decision, two opens on opposite sides of an insert can store different pins.
+
 **Experiments' past.** none → built → an hour old → built again → each experiment built after its
 window closed, for good → all built for good (`snapshots/experiment-pasts.json` in the `CHANNELS`
 bucket, its `at` and, once every experiment with `past` is built for good, `done` in the object's
-custom metadata; `sweepPasts` in `src/experimentpast.js`). The five-minute cron, in the runs that are
-not a twenty-minute one's (`offPeak`), builds it once its `at` is STALE_MS old, from when the first
-window opens; only where the agents' memory is set up. A build reads the last one, keeps the
+custom metadata; `sweepPasts` in `src/experimentpast.js`). The five-minute cron, in turn with the
+tick's other heavy jobs ("Cron schedule"), builds it once its `at` is STALE_MS old, from when the
+first window opens; only where the agents' memory is set up. A build reads the last one, keeps the
 experiments in it built for good (`settled`: SETTLE_MS after the window closed with every team read,
 or RETRY_MS after it whatever failed), reads everything again for the others (every team's memory as
 its user, a page at a time, and three reads of D1) and replaces the object whole, its metadata
@@ -1040,7 +1056,7 @@ feedback issue when it is filed becomes a new issue instead. A crash between the
 `filed_at` files it twice; the footer's `fb_…` says which.
 
 **Browser request.** pending → (connected) → (approved) → done, or pending → denied | refused
-(`browser_requests`, src/browserrequests.js, migrations 0157 and 0159). The agent asks with
+(`browser_requests`, src/browserrequests.js, migrations 0157, 0159 and 0160). The agent asks with
 `request_browser` in the sidebar, for up to eight sites (`sites`, the first also `allow`) and
 the scopes it needs (`can`: read, and any of interact, eval and storage), each shown on its card:
 what the person saw there is the most a lease of it may hold. One open request per thread (the
@@ -1056,7 +1072,11 @@ fetch it (its `/job/<id>` answers 410; the notice the terminal may already have 
 and refuses the request. Native grants all of it or less (`granted`). While the lease runs:
 
 - **A command** runs only with a scope both the request and the current grant have (`opFits`; a
-  grant the host cannot read is read alone), checked again before its result is returned.
+  grant the host cannot read is read alone), checked again before its result is returned; only
+  while the job's request is still open (a D1 read at the command's check: End now, below, ends
+  the request first); and only with a scope the grant's record has (`recorded`: a widening is
+  used once its audit row is written, a command waiting for the write in flight, a narrowing at
+  once). One of a lease not approved yet goes on for the requester to refuse (E_PENDING).
 - **`slicc lease expand`** asks only within the request: the kernel's facade connection is
   screened (src/agent/leasefacade.js `screened`, `expandFits`), and an ask past it is answered
   EACCES before the requester, and so the terminal, sees it. More needs a new request.
@@ -1069,6 +1089,28 @@ and refuses the request. Native grants all of it or less (`granted`). While the 
   the latest (`ThreadLease.sync`); a failed write is written again at the minute's recheck. So the
   request stays open, and its card counts down, for as long as the operator extended it. One past
   its end stays done. The job's end is written after the write in flight.
+- **The audit trail** (`browser_grants`, migration 0160) has a row for each change of the grant:
+  the approval, each change a scope record brings (`changeOf`: widened, narrowed, changed,
+  extended, shortened, or expanded, by what the agent asked for with `slicc lease expand`), and
+  the end (its reason: native's E_REVOKED or E_EXPIRED, the host's E_WIDENED, or E_STOPPED for the
+  agent's own `slicc lease stop`; who ended it in the inbox). Each row is the request's id,
+  thread, operator, sites, scopes, `expires_at`, the kind of change and its time, and is written
+  in the same D1 batch as the change of `browser_requests` it records, on the same condition: the
+  approval's on the state it read (`approved_at`, `expires_at`, `granted`), an end's on the
+  request still running. So the two never disagree, and a write that loses a race writes no row.
+  A change that is none (the same grant written again) is no write. Rows are never updated or
+  deleted (triggers refuse it). An end the host never heard of (the object was evicted past the
+  lease's time) has no end row; the last row's `expires_at` bounds it.
+- **End now** on the card (POST /api/agent/lease `revoke`, src/agent/stub.js `revokeBrowser`), for
+  the lease's operator and the admin team: the request is made done first, from pending, approved
+  and before its end, with `outcome` E_REVOKED, `ended_by` and its end row in one batch
+  (`revokeBrowserRequest`), so it races an approval's or a scope record's write by the state
+  each names (an End before the approval was recorded ends nothing: 409). Then the thread agent
+  is told (`ThreadAgent.stopBrowser`, `ThreadLease.stop`): it retires the enrollment, which closes
+  the requester, and the job ends as a terminal's revoke ends it; its end writes nothing, the
+  request being done. Should the agent not answer, the job's next command is refused (its request
+  is no longer open), and its minute's recheck retires it (`closed`; never on a D1 read that
+  failed).
 
 A result needs the job's request still open. A job's end makes an approved request done; a native
 denial before approval denies it; anything else (a stop, a review that timed out) is no answer and
@@ -1076,8 +1118,10 @@ leaves it pending. Expired (pending past its deadline, never approved) and done 
 `expires_at`) are read off the clock. [BrowserRequest.tla](models/BrowserRequest.tla) checks that
 no terminal is offered a lease past the request or shown an ask past it (`Expand`), no running
 lease holds more (`Scope`, partial grants too), no command is admitted outside the request and
-the grant (`Run`), no text is returned for a request no longer open, and the agent is told once
-and never lost.
+the grant (`Run`), no text is returned for a request no longer open, the agent is told once
+and never lost, the request's grant and its audit trail never disagree (`Agree`; a row written
+apart from its change breaks it), no command runs on a grant without its audit row
+(`AuditedRun`), and none after End now, told to the agent or not (`NoRunAfterEnd`).
 
 **Operator's native browser session.** A live thread goes unenrolled → staff enrolled → broker
 pinned → waiting on a verified native terminal. It can cycle waiting → pending → individually
@@ -1478,7 +1522,11 @@ agent turned off. [QuietChannel.tla](models/QuietChannel.tla) models it; without
 (QuietChannelBrokenOrder), an agent of an awake channel keeps its messages. The turns are counted
 in both arms (`quiet_turns`: a statement per turn, an upsert that adds one), and the model's cost
 after each to the last one taken (`quiet:turn` in the agent's storage); a count that fails is
-not made again.
+not made again. A thread `QUIET_EXEMPT` lists (its channel, or its channel and the bot that
+posted its root) is out of the experiment, as outside the window: every turn taken, none counted;
+one on messages deletes the row it left before it was listed. QuietChannel.tla lists a thread at
+any time (`List`): once a message comes after it, every message is told
+(QuietChannelBrokenExempt, which lets the channel decide for it, leaves one in a quiet channel).
 
 **Idle compaction.** none → armed → compacted, or skipped (`compact-idle` in the agent's storage,
 `src/agent/idlecompact.js`, and the session doc `pi-durable-extras.compact-on-idle` in pi's storage;
@@ -1587,6 +1635,36 @@ untried, but a job on its last delivery is tried anyway (a `refile` that handed 
 "Channel filing", is done, and sheds the rest the same); at most five batches run at once
 (`maxConcurrency`, cloudflare.config.ts), so a backlog does not become a burst on D1.
 
+**Cron schedule.** No state: which jobs a trigger runs is a function of its `scheduledTime`
+(`due` in src/schedule.js). One trigger, every five minutes; a twenty-minute job runs in one of the
+four ticks of each twenty minutes, its slot, so its period is the same as before, its phase
+whatever its slot says (0 to 15 minutes after :00, :20 and :40). A late trigger runs its own
+tick's jobs, a doubled one the same jobs again (as a doubled twenty-minute trigger did before:
+each job's own guards, its leases, claims and conditional writes, are what make two runs at once
+safe), and the twenty-minute trigger of before, until the deploy that drops it, runs nothing, so
+no job runs twice a scheduled time. The turns a job counts from its scheduled time
+(`confirmFollowedDrafts`, `resetStaleAnswers`: `floor(now / RUN_MS)`, RUN_MS the twenty-minute
+period) stay one a run, each the one after the last: a slot is at most fifteen minutes and some
+seconds into its period, never in the next. What a job assumes of "every twenty minutes" (a
+lease, a claim, a rate a run) holds as it did, its runs twenty minutes apart; jobs that started
+together now start in different ticks, or, the heavy ones of a tick, one after another (each once
+the one before is done or HEAVY_WAIT_MS after it started): no job relied on another of the same
+run, and every one already ran beside the others in any order.
+
+**Deploy.** pushed → tested → waiting → deploying or skipped → live (CI's `deploy` job,
+.github/workflows/ci.yml; docs/models/DeployOrder.tla). Each push to `main` runs its tests, then
+its deploy, in one concurrency group (`deploy-prod`), one at a time, in the order the runs' tests
+finished, not the order of their commits: an older commit's run may be the last. So every deploy
+waits its turn (`queue: max`; without it GitHub keeps one waiting and cancels it for the next,
+which could be the newest commit's), and a deploy goes on only while its run's commit is
+`main`'s head (`git ls-remote`, once its turn came), else skips every other step: the newer
+commit's own run comes after it, with that commit's code and workflow. `main` only moves on, so
+no deploy is of a commit older than the one before it, and the newest commit's own run deploys
+it. Main's head unknown fails the job; it is not a skip. Assumed: the head's own run deploys,
+its tests passing as its commit's did in the merge queue. One that does not (its tests fail, a
+`[skip ci]` commit, a push past the queue that fails them) leaves its commit, and the older ones
+that skipped for it, undeployed until it is re-run or a newer commit's run deploys.
+
 **Backfill.** requested → done, with the messages or an error that stays (`src/backfill.js`). An error
 that may pass leaves it open, for the queue and then `sweepBackfills`, until the thread has been quiet
 for a week.
@@ -1624,10 +1702,81 @@ or went meanwhile), or a failure, is asked again a minute later, and nothing sho
 [DraftTranslation.tla](models/DraftTranslation.tla) checks that an answer is of the text of the
 version it names, and that a page shows only the translation of the draft text it shows.
 
-**Topic map.** none → built → a week old → built again (`topic_maps`, `src/topicmap.js`). No state in
-between: the cron or Rebuild builds one in a single request, a row when it is done, and the newest
-five are kept. A build that fails (too few threads, no index) writes nothing and leaves the last map
-on the page; two at once both write a row, and the newer is shown.
+**Topic map.** none → built → its turn taken (reconciled) or not → the newest reconciled a week
+old → built again (`topic_maps`, `src/topicmap.js`). No state in between: the cron, a Rebuild's
+job or a Rebuild inside the gap builds one in a single run, a row when it is done, and the newest
+five are kept, and the newest reconciled one. A build that fails (too few threads, no index, D1
+overloaded) writes nothing and leaves the last map on the page; two at once both write a row, and
+the newer is shown.
+A map's turn to be reconciled and split (`reconciled_at`, `claimReconcile`, of when it is taken; the
+cron's of its run's start) is taken in one statement, only while it has none and no map took one in
+the last MIN_RECONCILE_GAP, so of two maps built at once (the cron's and a Rebuild's, two Rebuilds'
+jobs) one is reconciled; a reconcile that fails gives it back (`WHERE NOT EXISTS` its
+`topic_reconciles` row: a batch that landed keeps it). One whose run died before its batch (CPU,
+memory, D1, a deploy) keeps it, shown as unfinished, until the cron's sweep of turns gives it back,
+the first once it is TURN_GRACE_MS (thirty minutes) old, twice as long as an invocation lives, the
+cron's or a queue job's (src/topicrebuild.js `endStaleRebuilds`, a light job of slot 1, every twenty
+minutes, in one statement `WHERE NOT EXISTS` its `topic_reconciles` row, so a batch that landed late
+keeps its turn; a map whose reconcile landed and whose split did not is no such turn, and says it is
+unsplit). Held, it would refuse every Rebuild's reconcile for a day and have the cron count the week
+from it, no drafts coming for a week; given back, the week counts from the reconcile before, and the
+cron, which took its try with the run that died, builds again once that try is CRON_RETRY_MS old, as
+after any failure: not at once, and not every run. The cron builds when the newest reconciled map is
+STALE_DAYS old, so a map that only shows holds off no reconcile, and its last try is CRON_RETRY_MS
+(four hours) old: never tried → tried → tried again four hours on (`cron_tries`, src/crontries.js
+`claimTry`), taken before the build in one statement (an upsert `WHERE tried_at <=` four hours ago),
+so two runs at once build once, and a build that fails or throws, writing no map, waits as a
+reconcile that fails does: either is tried six times a day, not every run. The try is no outcome: it
+makes nothing fresh or reconciled, and a Rebuild neither reads nor takes it.
+
+**Topic rebuild.** none → asked → started → built → reconciled → split, or ended on the way with
+what stopped it (`topic_rebuilds`, src/topicrebuild.js). A Rebuild that may propose topics is asked
+in one statement (`INSERT … SELECT … WHERE NOT EXISTS` an open one, of the last ASK_MS, `AND NOT
+EXISTS` a map reconciled in the last MIN_RECONCILE_GAP), so two clicks at once ask one, the other a
+409, and its queue job (`{ topicmap: id }`) is sent after the insert; a send that fails ends it at
+once with its error. The job builds nothing for one that ended or was let go (a delivery after its
+end, or a late one). Else it takes the build (`started_at`, one statement `WHERE started_at IS
+NULL`), builds the map and records it (`map`, `WHERE done_at IS NULL`: one ended meanwhile only
+shows), takes the map's turn (above: another map may have taken one, and then the Rebuild ends with
+"another map was reconciled meanwhile"), reconciles it and queues its split, `{ topicsplit: map,
+rebuild }`, a job of its own (`runSplit`): the map read back with its threads' vectors from CONTENT
+(src/topicsplit.js `storedMap`; buildTopicMap keeps them nowhere), split (`splitMap`, which changes
+nothing run again), the split's counts or its error added to the reconcile's report, and the Rebuild
+ended. So the build and reconcile, and the split, each have an invocation's CPU, and its memory:
+both jobs go on the `TOPICS` queue, one message a batch and one batch at a time (`sendTopicJob`; the
+normalize queue carries those queued before it was, and runs them the same way), and a job that
+threw is delivered again a minute on, three times at most, after which the cron ends its Rebuild. A
+job delivered again after its invocation died (CPU, memory, the isolate) builds no second map: one
+whose row has a map goes on from it (reconciled and not split: the split, in that invocation; split:
+the end), and else ends with what stopped it ("the job stopped while it built the map", "before map
+N was reconciled"), giving back a turn the map took whose batch never landed (`WHERE NOT EXISTS` its
+`topic_reconciles` row: a landed batch keeps it, no double count), so it holds off neither the next
+Rebuild nor the cron's week. A delivery again comes after the invocation that took the turn ended,
+so no batch is still to come. A split's job delivered again after it was done splits nothing. The
+cron ends every Rebuild open longer than ASK_MS, longer than a queue job lives ("the job did not
+finish"), giving back its map's turn the same way, in one batch before (and every turn TURN_GRACE_MS
+old without a reconcile, "Topic map"), so the page shows no Rebuild under way for one whose job is
+gone; a split that did not run (its job not queued, its run dead or failed) the page says so. The
+cron's own map is reconciled in its run and split by the same job (a cron run is not delivered
+again: one that dies between the reconcile and the queue leaves the map unsplit, which the page
+says; one that dies between its turn and its batch has its turn given back by the cron's sweep of
+turns, TURN_GRACE_MS on, "Topic map" above). Model: [TopicRebuild.tla](models/TopicRebuild.tla) (two
+Rebuilds, two consumers of their jobs and of the splits' jobs, one dying, after the reconcile too,
+and its job delivered again, the cron, one of its runs dying between its turn and its batch, the
+sweep of turns, two reconciles failing, the clock between any two statements, a run living less than
+the sweep's grace; `Broken` configurations: the turn's guard read before its write (two maps
+reconciled within the gap: `TopicRebuildBroken.cfg`), a failed reconcile keeping its turn
+(`TopicRebuildBrokenRelease.cfg`), the cron's week counted from the newest map, which a map only
+puts off (`TopicRebuildBrokenStale.cfg`), and no CRON_RETRY_MS, a failing reconcile having the cron
+build a map every run (`TopicRebuildBrokenStorm.cfg`), the back-off counted from the maps the cron
+built rather than its tries, a failing build having it build every run
+(`TopicRebuildBrokenAttempt.cfg`), the try read before it is written, two cron runs at once both
+building (`TopicRebuildBrokenTwice.cfg`), a job delivered again that builds again, a second map of
+one Rebuild (`TopicRebuildBrokenResume.cfg`), and one that keeps the turn of a reconcile that never
+landed (`TopicRebuildBrokenGiveBack.cfg`), no sweep of turns, a dead cron run's turn held
+(`TopicRebuildBrokenSweep.cfg`), and a sweep whose grace a run may outlive, a turn given back under
+a batch that lands after it (`TopicRebuildBrokenGrace.cfg`); builds that fail,
+`TopicRebuildFails.cfg`, and two cron runs at once, `TopicRebuildCrons.cfg`, hold).
 
 **Hunch.** none → open (Clef's answer kept; shown from HUNCH_P on) → confirmed, dismissed or
 resolved, and open again (`hunches.status`, `src/hunches.js`; Hunch Engineering in
@@ -1645,6 +1794,27 @@ operation id drops. The signals of before it are kept with `signals_at` only onc
 database answered; an alert hunch has them from when it is made. The alert pass (`alertGroups`)
 and its joiners (`joinAlerts`) take the same steps, the same guards. [Hunch.tla](models/Hunch.tla) checks that two runs never make two hunches of one group,
 that a dismissed or resolved hunch never grows, and that every hunch kept has an answer Clef gave.
+
+**Signal references.** unread → indexed → behind → indexed again. After a KB write and on the
+cron, `indexSignalRefs` (src/signalrefs.js) reads the snapshot version before the Artifacts head,
+then the tree and candidate blobs by hash. One conditional UPSERT replaces the references and
+commit while the version is still the one read. An unchanged head advances the version too, so
+an older read cannot undo a revert. A failed read or invalid declaration updates the check time,
+version and problem only: keep the last complete snapshot, retry on a later sweep. A lost race or
+failed D1 write also leaves the next sweep to catch up. [SignalRefs.tla](models/SignalRefs.tla)
+checks that late checks cannot regress a published snapshot (`Broken` removes the version check)
+and that failed reads cannot publish (`BrokenFailure` treats failure as a complete read).
+
+**Signal monitors.** referenced → requested → probed → active → missing → retired. Each sweep
+of `reconcileMonitors` takes a five-minute lease in `SIGNALS` (`monitor_run`, migration 0003).
+A failed or unread KB snapshot skips the scope. A failed probe changes nothing; a successful
+one rechecks the declaration before inserting. Each mutation checks the lease in the statement,
+and creation also checks URL ownership and the scope limit. A change in the inbox database after
+the recheck is seen at a later sweep, not atomically across databases. A missing monitor retires
+only after a day and a second successful check. Returning restores its ID and retained history,
+never changing the manager's pause. [SignalMonitor.tla](models/SignalMonitor.tla) checks that
+late runs cannot write after takeover, a concurrent manual subscription cannot be promoted and
+pauses survive (`Broken`, `BrokenScope` and `BrokenPause` remove the respective guards).
 
 **Signal source.** declared → polled → polled again every POLL_MS, or failed → retried after
 RETRY_MS; off and on again; removed with its items (`sources` in the signals database,
@@ -1712,9 +1882,9 @@ marked reported has its move told unless the follow ended.
 
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
-cron builds them, in the runs that are not also a twenty-minute one's (`offPeak`), once they are
+cron builds them, in turn with the tick's other heavy jobs ("Cron schedule"), once they are
 STALE_MS old or missing; a failed build (D1 overloaded) writes nothing, the last ones stay, and the
-next such run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
+next run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
 and an isolate keeps what it read KEEP_MS, so a new build reaches the page within KEEP_MS and the
 browser's MAX_AGE. No request builds them: before the first build it answers none, for
 EMPTY_MAX_AGE, and keeps nothing. Its ETag is the build's `at`. The page (`ui/searchnames.js`) keeps
@@ -1787,14 +1957,16 @@ topic dismissed, the cron not confirming the followed drafts, a compile dropping
 follows, and every run taking the first drafts by id while one of them fails forever).
 
 **Topic drafts.** a cluster → a candidate → named → checked → written as a draft, or matched; a
-draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After the cron builds a topic
-map, one batch reconciles it with the topic files: each path a cluster matched gets its centre and
+draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After a map takes its turn,
+one batch reconciles it with the topic files: each path a cluster matched gets its centre and
 counts (`topic_centres`), each draft no cluster matched a miss (`missed`, a map counted once of it,
 `missed_map`), and each cluster that matched nothing a row of `topic_candidates`, a candidate when
 it was a cluster of the map before too (one that is the whole of its area, fewer than CHECK_MIN of
 the area's threads left beside it, is the area's and none); run again, the batch changes nothing.
 A failed reconcile leaves that map unreconciled: no candidate and no miss, and the next map goes
-on. The cron runs work on the newest cron map's candidates only: a candidate's name and path are
+on; so does a run that died before its batch, once its turn is given back ("Topic map"), and the
+next map is compared with the reconciled one before it. The cron runs work on the newest
+reconciled map's candidates: a candidate's name and path are
 written once (from `new` to `named`), a check is claimed for CLAIM_MS and leaves it `named` when
 Clef failed, keeping its claim's time so that the runs take turns (those never tried first, then
 the oldest attempt), and `no` for the map after CHECK_TRIES failures; a write is claimed only
@@ -1870,10 +2042,10 @@ between them written over), and no draft check at all (a confirmed topic written
 
 **Topic splits.** a path too big → split → its parts candidates, waiting (a split of it open),
 later (other paths' first), no (dismissed) or once → written as drafts under it, as any candidate
-(src/topicsplit.js, then "Topic drafts"). After the reconcile, in the same run, one batch per map
-writes each split's row (`topic_splits`), the centre of each part that matched a file, and a row of
-`topic_candidates` for each other part, its state decided in the batch: a split is open while a
-part of another map's may still be written (`new` to `writing`: a run that read that map as the
+(src/topicsplit.js, then "Topic drafts"). After the reconcile, in a queue job of its own ("Topic
+rebuild"), one batch per map writes each split's row (`topic_splits`), the centre of each part
+that matched a file, and a row of `topic_candidates` for each other part, its state decided in
+the batch: a split is open while a part of another map's may still be written (`new` to `writing`: a run that read that map as the
 newest writes it after the next map is built), while a write of a part is recorded
 (`topic_writes.split`) in the last day (under way, or a run that died after its push, which the
 cron compiles long before), or while a part is a draft; it is dismissed once a person dismissed a
@@ -2053,8 +2225,10 @@ resort), to be assigned on a team's page.
 **Integration access request.** pending → approved | declined → (30 days) pending
 (`integration_requests.status` in the portal, `src/portal/integration-requests.js`; the inbox keeps
 nothing of it, `src/integrationrequests.js`). A verified caller of a user-token host with no member
-row in its tenant's channel is recorded on a `not_enrolled` (one row per host, tenant and subject,
-`UNIQUE`), refreshed at most every 15 minutes, and only within the bounds (1,000 pending per host,
+row in its tenant's channel is recorded on a `not_enrolled` send (`threads:create`; a read,
+`/changes` or a reply records nothing and is only told the row's state, `accessState`), one row
+per host, tenant and subject (`UNIQUE`), refreshed at most every 15 minutes (every minute on a
+host that approves every organization), and only within the bounds (1,000 pending per host,
 100 per tenant, 120 new per host and hour, all in the `INSERT … WHERE NOT EXISTS` itself). A
 member row of any state, or an approved row, stops capture: those are an operator's. Approving is
 claimed by the row's status in the same batch that inserts the actor and the member and enables
@@ -2063,7 +2237,7 @@ nothing. A new tenant's mapping is reserved first (`integration_customers.approv
 then routed in the inbox, then enrolled and enabled (`enabled_at`, set by trigger on the first
 enable): a routing failure leaves it reserved, and approving again finishes it; a mapping enabled
 once and disabled since, or made by hand and never enabled, is never re-enabled from here. A
-decline is conditional on `pending`, and a later call after 30 days makes the row pending again,
+decline is conditional on `pending`, and a later send after 30 days makes the row pending again,
 with the decision cleared. Decided rows and pending rows not seen for 180 days are pruned by the
 cron, a thousand at a time.
 
@@ -2082,14 +2256,16 @@ on the host whose tenant, extra org ID or, failing both, exact verified mail dom
 enabled channel is enrolled in one batch: the actor only if the channel is still enabled and on
 and fewer than 30 were auto-approved in the last hour, the member only if that actor exists, and
 their request approved only if that member exists. Anything that stops it (off, disabled, cap, a
-uniqueness conflict) leaves a pending request instead. Off stops new ones; members stay. A
+uniqueness conflict) leaves the caller unadmitted, and a send of theirs a pending request. Off
+stops new ones; members stay. A
 provider host's subject is one member per host (trigger `integration_member_host`), resolved by
 subject; a domain-caught member (`via` `domain:…`) is bound to its verified address.
 
 **Auto-approval of every organization of a host.** off ⇄ on (`integration_hosts.auto_approve`,
 who and when in `auto_by`, `auto_at`, portal migration 0012; a trigger refuses it on for a host
 without an identity provider). On, a new or retold access request (`captureAccess` tells the inbox
-again on the person's calls, every 15 minutes at most, while the host is on) is approved by the
+again on the person's sends, every minute at most, while the host is on; reads tell it nothing,
+so an organization that never sends gets no channel) is approved by the
 inbox itself (src/admin.js `autoApproveIntegration`, from `accessRequested`), as `auto_by`: the
 organization's channel is reserved only WHERE the host is still on and fewer than 10 were reserved
 so in the last hour (`integration_customers.auto_reserved`), auto-approving from then on; it is
@@ -2097,10 +2273,24 @@ filed under the team the host is delegated to (else the team of its product) and
 by the verified mail domain, else a new slug (`-2`, `-3` when one is taken, the channel's name with
 it); and only then the person is enrolled and the channel enabled, in one batch claimed by the
 request's `pending` AND the host on.
+The send that asked waits for the run up to five seconds (src/portal/integration-auth.js `ask`,
+`SEND_WAIT_MS`), then finds the person again and goes on only as an admitted member of an enabled
+channel; anything else, the wait running out too, answers the pending request, and their next
+send retells it.
 A run that stops half way leaves the reservation, which the next run (or the admin team) resumes
 and finishes; turned off meanwhile, nobody is enrolled and the request waits for the admin team. An
 organization with an enabled channel, or a host with no team of its own or of its product, is left to the channel's own
-auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla).
+auto-approval and to the admin team. Model: [HostAutoApprove](models/HostAutoApprove.tla) (a read
+that announces, `HostAutoApproveBrokenRead`, and a send that goes on without finding the person
+again, `HostAutoApproveBrokenRefind`, fail it).
+
+**Competing channel names.** The inbox rules out occupied fresh customer slugs in one read,
+then sends the eligible channel names to the portal in order. A single `INSERT … SELECT` chooses
+and reserves the first key still free on this host, subject to the same host and hourly checks.
+Filing uses the customer paired with the returned name, not the first one proposed. No name left:
+the request stays pending. A retry resumes its own reservation. Model:
+[PortalNames](models/PortalNames.tla) (two new tenants on one host; filing under the first
+proposal instead of the winner breaks `Paired`).
 
 **An integration host's own settings.** (portal migration 0013, src/portal/integration-admin.js
 `setHost`, the inbox's Portal page). `default_audience`: shared ⇄ individual, the audience a new
@@ -2122,8 +2312,8 @@ with `state_by`, `state_at`, portal migration 0013, `setChannelState`). Only a c
 (`enabled_at`) is resumed, conditionally in the write (`WHERE … enabled_at IS NOT NULL`): one reserved
 and never enabled is finished by approving its request, which files it in the inbox first. A
 suspended channel admits none of its members, and captures none of their calls (a member row stops
-capture); a newcomer of its organization is captured, and waits (an approval refuses a suspended
-mapping) until it is resumed.
+capture); a newcomer of its organization who sends is captured, and waits (an approval refuses a
+suspended mapping) until it is resumed.
 
 **An integration member revoked.** active → revoked → active (`integration_members.active`, with
 `active_by`, `active_at`, `setMember`). Revoked, their calls are refused and not captured (a member
@@ -2202,6 +2392,21 @@ nonce per admitted operation, for the same rate limits. A write's receipt lasts 
 A host has one mode (`integration_hosts.identity` or assertion keys, never both), and a user
 token's verification and profile are cached at most five minutes and one minute.
 A receipt, its message and the inbox outbox event commit or roll back together.
+
+**Empty reservation → verified-domain channel.** The admin team's access request offers the
+move after checking both inbox routes and the portal's `eligible` predicate. The portal repeats
+that predicate in the first statement of `consolidationBatch` (src/portal/consolidate.js): the
+receipt in `integration_log` pins the source, destination and request, with a fresh claim token.
+Only that claim may approve the pending request or move its sole active member, bind the address,
+issue a fresh cursor and remove the unused reservation, all in one transaction. A first post
+that materialized the source channel prevents the claim; if the move won, migration 0004's
+`integration_channel` rejects a late insert for the removed mapping and rolls the message back.
+The inbox deletes only its unused channel stub, audience and exact manual rules in a separate
+batch. A lost answer or a concurrent approval writing the stub late can leave cleanup to repeat:
+the portal checks the receipt and the missing source, without enrolling anyone again. Model:
+[PortalConsolidation](models/PortalConsolidation.tla), one competing decision and first post;
+without the claim check a changed rule is ignored, without the post guard a late send can
+recreate the removed channel. Concurrent edits of inbox configuration are outside the model.
 
 **Managed viewer.** Snapshot → following changes → relist on expiry. Public mutations write
 `integration_changes` in the same transaction; an inbox resend writes no change. Only advancing

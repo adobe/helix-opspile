@@ -13,6 +13,7 @@
 import {
   err, ExecutionError, FileError, ok,
 } from '@earendil-works/pi-durable/env';
+import { within } from './fit.js';
 import { timedOut } from './kernel.js';
 
 /**
@@ -35,6 +36,29 @@ export const COMPUTER_CWD = '/workspace';
  * files under COMPUTER_CWD only, and the agent is told to read the file there.
  */
 export const KERNEL_OUTPUT_DIR = `${COMPUTER_CWD}/.computer/output`;
+
+/**
+ * The file of output pi's bash cuts that the Workspace saved none of, or undefined. pi keeps the
+ * last 50 KB and 2000 lines of stdout and stderr together, and asks for the whole in a file past
+ * that (`spill`); the Workspace saves a stream only past its own window, 64 KB and 2000 lines
+ * of each. So output between the two, or two streams long together, lost its beginning, with no
+ * file of it: saved here, stdout then stderr as pi read them. A file that cannot be written
+ * fails nothing.
+ */
+async function spillOf(ws, output, spill) {
+  if (!spill || within(output, { maxBytes: spill.afterBytes, maxLines: spill.afterLines })) {
+    return undefined;
+  }
+  const path = `${KERNEL_OUTPUT_DIR}/bash.${crypto.randomUUID()}.log`;
+  try {
+    await ws.fs.mkdir(KERNEL_OUTPUT_DIR, { recursive: true });
+    await ws.fs.writeFile(path, output);
+    return path;
+  } catch (e) {
+    console.log(JSON.stringify({ route: 'agent', computer: 'spill', error: String(e.message || e).slice(0, 200) }));
+    return undefined;
+  }
+}
 
 /**
  * Makes COMPUTER_CWD when it is not there yet. Only then: the uploads mount (src/threadfiles.js)
@@ -70,9 +94,10 @@ export function computerEnv(workspace, { id = 'computer' } = {}) {
         return err(new ExecutionError('aborted', 'aborted'));
       }
       let result;
+      let ws;
       const started = Date.now();
       try {
-        const ws = await workspace();
+        ws = await workspace();
         const run = await ws.runtime.exec(command, {
           cwd: options.cwd || COMPUTER_CWD,
           encoding: 'utf8',
@@ -103,7 +128,9 @@ export function computerEnv(workspace, { id = 'computer' } = {}) {
         return err(new ExecutionError('timeout', 'timed out'));
       }
       const saved = result.truncated && (result.truncated.stdout || result.truncated.stderr);
-      return ok({ exitCode: result.exitCode, ...(saved ? { spillPath: saved.path } : {}) });
+      const spillPath = saved ? saved.path
+        : await spillOf(ws, `${result.stdout || ''}${result.stderr || ''}`, options.spill);
+      return ok({ exitCode: result.exitCode, ...(spillPath ? { spillPath } : {}) });
     },
     // Nothing runs after a command: the shell answers at the end of each.
     cleanup: async () => undefined,

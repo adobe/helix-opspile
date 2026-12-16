@@ -18,6 +18,10 @@ import {
   cachesOf, CHECKS, commandsCheck, GITHUB_SESSION, measure, measuredOf, rangeChecks, request,
   runCheck, runOf, summaryOf, syncImages, waitForReady,
 } from '../scripts/dev-computer/check.mjs';
+import { imagesUnbuilt } from './images-installed.js';
+
+/** The images are built from node_modules: skipped where it is not what the lockfile pins. */
+const UNBUILT = imagesUnbuilt();
 
 const ORIGIN = 'https://computer.example';
 const realFetch = globalThis.fetch;
@@ -80,7 +84,7 @@ describe('the checks of the stage computer', () => {
     globalThis.fetch = realFetch;
   });
 
-  it('put into its bucket what it lacks, with the token, and nothing when it has it all', async () => {
+  it('put into its bucket what it lacks, with the token, and nothing when it has it all', { skip: UNBUILT }, async () => {
     const built = await build();
     const bucket = new Map();
     const seen = fakeWorker(bucket, { token: 't' });
@@ -97,7 +101,7 @@ describe('the checks of the stage computer', () => {
     );
   });
 
-  it('put the images through connection resets and a Worker not there yet', async () => {
+  it('put the images through connection resets and a Worker not there yet', { skip: UNBUILT }, async () => {
     const built = await build();
     const bucket = new Map();
     fakeWorker(bucket, { token: 't' });
@@ -243,7 +247,7 @@ describe('the checks of the stage computer', () => {
     ]);
   });
 
-  it('look for every command of an image, and say where the computer is nowhere', async () => {
+  it('look for every command of an image, and say where the computer is nowhere', { skip: UNBUILT }, async () => {
     const { images } = await build();
     const check = commandsCheck(images[0]);
     assert.equal(check.image, 'base');
@@ -344,7 +348,7 @@ describe('the checks of the stage computer', () => {
     assert.deepEqual(asked, ['/', '/', '/drop', '/']);
   });
 
-  it('read files of the image whole and in parts, in a piece of their own and over the limit', async () => {
+  it('read files of the image whole and in parts, in a piece of their own and over the limit', { skip: UNBUILT }, async () => {
     const built = await build();
     const checks = rangeChecks(built);
     assert.deepEqual(checks.map((c) => c.name), [

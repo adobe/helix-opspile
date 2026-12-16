@@ -22,11 +22,12 @@ import {
   commitLog, countFiles, listFiles, readBlobs, readText,
 } from './agent/repos.js';
 import { json } from './http.js';
-import { mcpAdmin } from './mcpadmin.js';
+import { channelOwner, mcpAdmin } from './mcpadmin.js';
 import {
   access, mayEdit, mayRead, mayWrite,
 } from './kbaccess.js';
 import { isAdmin, managesTeam } from './roles.js';
+import { portalCall } from './portalsource.js';
 import { toolAdmin } from './tooladmin.js';
 import { extractionAdmin } from './extractadmin.js';
 import { decideKbChatBash, kbChatView, talkInKbChat } from './agent/stub.js';
@@ -292,6 +293,7 @@ async function change(env, me, body, remove) {
       path, content: body.content, base, create: !base,
     }];
   const res = await writeKnowledge(env, body.repo, changes, {
+    monitorActor: { me },
     message: `${message}\n\nOpspile-Editor: ${me.name || me.email}`,
     by: `human:${me.email}`,
     author: { name: me.name || me.email, email: me.email },
@@ -299,7 +301,7 @@ async function change(env, me, body, remove) {
     staff: true,
   });
   if (res.error) {
-    return json({ error: res.error }, 400);
+    return json({ error: res.error }, res.status || 400);
   }
   if (res.conflict) {
     const current = await readText(env, body.repo, path, { full: true })
@@ -327,14 +329,62 @@ async function change(env, me, body, remove) {
 const agentsConfigured = (env) => Boolean(env.AGENTS && env.AGENT_MODEL);
 
 /**
+ * The portal apps of `rows`' portal channels (src/portal/integration-auto.js `listChannels`):
+ * `{ of, apps, warning }`, `of` each channel's `{ app, orgName }` by its ID, `apps` each app
+ * once (`host`, `product`; `may`, whether `me` opens it on the Portal page: the admin team and
+ * the managers of the team it is delegated to; `delegated`, whether it is delegated to `team`,
+ * the knowledge base's). A standalone portal's channels are of no app. When the portal does not
+ * answer, nothing is grouped and `warning` says so.
+ */
+async function portalApps(env, me, rows, team) {
+  const none = { of: new Map(), apps: [], warning: null };
+  if (!rows.some((r) => r.source === 'portal')) {
+    return none;
+  }
+  const res = await portalCall(env, 'accessChannels', { every: true });
+  if (!res.ok) {
+    // The portal's own error stays in the log: members may read this page.
+    console.error(JSON.stringify({
+      route: 'kb', kb: 'portal-apps', error: res.error || 'no answer',
+    }));
+    return { ...none, warning: 'Portal channels are not grouped by app: the portal did not answer.' };
+  }
+  const ids = new Set(rows.filter((r) => r.source === 'portal').map((r) => r.channel_id));
+  const listed = res.channels || [];
+  const of = new Map();
+  const apps = new Map();
+  for (const c of listed) {
+    if (ids.has(c.channel)) {
+      // The organization by the name its members are told (the admin team's, else its identity
+      // provider's), as the inbox names the channel's group.
+      of.set(c.channel, { app: c.host, orgName: c.shownName || null });
+      apps.set(c.host, {
+        host: c.host,
+        product: c.product || null,
+        may: c.hostTeam ? managesTeam(me, c.hostTeam) : isAdmin(me),
+        delegated: Boolean(team && c.hostTeam === team),
+      });
+    }
+  }
+  // The portal lists at most 500 channels (`listChannels`): any of these past them stay
+  // ungrouped. A row missing from a full list may be one (or a standalone portal's, in no list).
+  const warning = listed.length >= 500 && [...ids].some((id) => !of.has(id))
+    ? 'Some portal channels may not be grouped by app: the portal listed only its first 500.' : null;
+  return { of, apps: [...apps.values()], warning };
+}
+
+/**
  * GET /api/kb/channels?repo=: the channels whose threads this knowledge base learns from (a
  * team's: the team's channels; a customer's: theirs, in every team), newest first, each with
  * its agent's state and whether `me` may switch it (the admin team, and managers of the team
- * that owns the channel). Ignored channels are left out; alert channels have no agents.
+ * that owns the channel). Ignored channels are left out; alert channels have no agents. A
+ * channel with conversations and alerts (an alert bot's threads, src/alertbots.js, in a channel
+ * the rules make a conversation) is a conversation channel, whichever posted last.
  */
 async function channels(env, me, base) {
   const column = base.kind === 'team' ? 'team' : 'org';
-  const { results } = await env.DB.prepare(`SELECT t.source, t.channel_id, t.team, t.org, t.kind,
+  const { results } = await env.DB.prepare(`SELECT t.source, t.channel_id, t.team, t.org,
+      CASE WHEN MAX(t.kind = 'channel') = 1 THEN 'channel' ELSE MAX(t.kind) END AS kind,
       MAX(t.channel_name) AS channel_name, c.name, c.group_name, COUNT(*) AS threads,
       MAX(COALESCE(t.last_at, t.any_at)) AS latest, tm.name AS team_name
     FROM threads t
@@ -342,24 +392,29 @@ async function channels(env, me, base) {
         AND c.channel_id = t.channel_id
       LEFT JOIN teams tm ON tm.slug = t.team
     WHERE t.${column} = ? AND t.kind != 'ignore'
-    GROUP BY t.source, t.tenant, t.channel_id, t.team, t.org, t.kind
+    GROUP BY t.source, t.tenant, t.channel_id, t.team, t.org
     ORDER BY latest DESC`).bind(base.slug).all();
   // A channel being re-filed has threads in two places for a while: its latest place counts.
   const seen = new Set();
   const rows = (results || []).filter((r) => !seen.has(r.channel_id) && seen.add(r.channel_id));
-  const [states, byDefault] = await Promise.all([
+  const [states, byDefault, portal] = await Promise.all([
     agentStates(env, rows.map((r) => r.channel_id), {
       // Alert channels have no agents: their team's default does not turn them on.
       teams: new Map(rows.filter((r) => r.kind === 'channel').map((r) => [r.channel_id, r.team])),
     }),
     base.kind === 'team' ? teamDefault(env, base.slug) : null,
+    portalApps(env, me, rows, base.kind === 'team' ? base.slug : null),
   ]);
   return json({
     repo: base.repo,
     configured: agentsConfigured(env),
     // A team's knowledge base: whether the channels nobody switched have agents.
     teamDefault: base.kind === 'team' ? { ...byDefault, may: managesTeam(me, base.slug) } : null,
+    // The portal apps whose organizations' channels are below (each channel's `app`).
+    apps: portal.apps,
+    ...(portal.warning ? { warning: portal.warning } : {}),
     channels: rows.map((r) => ({
+      ...(portal.of.get(r.channel_id) || {}),
       source: r.source,
       channelId: r.channel_id,
       name: r.name || r.channel_name || null,
@@ -400,8 +455,7 @@ async function switchAgent(env, me, body) {
     }));
     return json({ ok: true, team, teamDefault: { ...teamDefaults, may: true } });
   }
-  const owner = await env.DB.prepare(`SELECT team, kind FROM threads WHERE channel_id = ?
-    ORDER BY COALESCE(last_at, any_at) DESC LIMIT 1`).bind(channel).first();
+  const owner = await channelOwner(env, channel);
   if (!owner || owner.kind === 'ignore' || !(isAdmin(me) || managesTeam(me, owner.team))) {
     return json({ error: 'no such channel' }, 404);
   }

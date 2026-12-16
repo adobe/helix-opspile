@@ -11,11 +11,14 @@
  */
 
 import assert from 'node:assert/strict';
-import { afterEach, describe, it } from 'node:test';
+import {
+  afterEach, beforeEach, describe, it, mock,
+} from 'node:test';
 import {
   addSource, agentScopes, CHANNEL_BATCH, episodes, feedUrl, GLOBAL, leaseSource, listSources,
   mayManage, RUN_PAGES,
-  pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews, signalsAround,
+  pollFeed, pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews,
+  signalsAround,
 } from '../src/signals.js';
 import { d1 } from './d1.js';
 import { ADOBE_EVENTS } from './fixtures-adobestatus.js';
@@ -84,7 +87,14 @@ function world() {
 }
 
 const realFetch = globalThis.fetch;
+// The wall clock is a year past NOW in every test here: what a poll or a read takes in is of the
+// time it is given (the cron's), so one that reads the clock instead fails them, whatever the
+// day they run on.
+beforeEach(() => {
+  mock.timers.enable({ apis: ['Date'], now: NOW.getTime() + 365 * 24 * 3600 * 1000 });
+});
 afterEach(() => {
+  mock.timers.reset();
   globalThis.fetch = realFetch;
 });
 
@@ -150,6 +160,56 @@ describe('individual channels', () => {
 });
 
 describe('polling', () => {
+  it('skips an RSS doctype without fetching its DTD or reading items in it', async () => {
+    const source = { kind: 'rss', url: 'https://status.example/history.rss' };
+    const item = (id) => `<item><guid>${id}</guid><pubDate>2026-01-01</pubDate></item>`;
+    const rss = `<rss version="0.91"><channel>${item('real')}</channel></rss>`;
+    const prolog = '<?xml version="1.0"?>\n<!-- status -->\n';
+    for (const declaration of [
+      '<!DOCTYPE rss PUBLIC "-//Example//DTD RSS 0.91//EN"\n "https://dtd.example/rss.dtd">',
+      `<!DOCTYPE rss SYSTEM 'https://dtd.example/rss.dtd' [
+         <!ENTITY decoy "${item('fake')}">
+         <!ENTITY external SYSTEM "https://dtd.example/other">
+       ]>`,
+    ]) {
+      const requests = [];
+      globalThis.fetch = async (url) => {
+        requests.push(url);
+        return new Response(`${prolog}${declaration}\n${rss}`);
+      };
+      // eslint-disable-next-line no-await-in-loop
+      const { items } = await pollFeed(source);
+      assert.deepEqual(items.map((x) => x.ref), ['real']);
+      assert.deepEqual(requests, [source.url]);
+    }
+    for (const bad of [`<!DOCTYPE html><html>${rss}</html>`, `<!DOCTYPE rss [${rss}`,
+      `<!DOCTYPE rss><html>${rss}</html>`, `<!DOCTYPE rss SYSTEM "missing>${rss}`]) {
+      globalThis.fetch = async () => new Response(bad);
+      // eslint-disable-next-line no-await-in-loop
+      await assert.rejects(pollFeed(source), /not an RSS/);
+    }
+  });
+
+  it('dispatches RSS and Atom separately from Statuspage, keeping HTTP validators', async () => {
+    const source = { kind: 'rss', url: 'https://status.example/history.atom', etag: 'v1' };
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, source.url);
+      assert.match(init.headers.accept, /atom/);
+      assert.equal(init.headers['if-none-match'], 'v1');
+      return new Response(
+        '<feed><entry><id>one</id><updated>2026-01-01T00:00:00Z</updated><title>Up</title></entry></feed>',
+        { headers: { etag: 'v2' } },
+      );
+    };
+    const r = await pollFeed(source);
+    assert.equal(r.etag, 'v2');
+    assert.equal(r.items[0].grp, 'one');
+    globalThis.fetch = async () => new Response(null, { status: 304 });
+    assert.deepEqual(await pollFeed(source), { unchanged: true });
+    globalThis.fetch = async () => new Response('<html>not a feed</html>');
+    await assert.rejects(pollFeed(source), /not an RSS/);
+  });
+
   it('reads a channel\'s bots\' messages after its cursor, once each', async () => {
     const e = world();
     e.message(ALERTS, ago(3));
@@ -259,6 +319,15 @@ describe('polling', () => {
     assert.deepEqual(asked.slice(1).map((x) => x.headers['if-none-match']), ['"a1"', '"a1"']);
   });
 
+  it('finds a channel\'s active threads by index, not by reading every one of them', () => {
+    const e = world();
+    const plan = e.sql.prepare(`EXPLAIN QUERY PLAN SELECT t.thread FROM threads t
+      LEFT JOIN labels l ON l.thread = t.thread
+      WHERE t.channel_id = ?1 AND t.source = ?2 AND t.tenant = ?3 AND t.any_at >= ?4`)
+      .all('CAL', 'slack', 'E1', ago(1)).map((r) => r.detail).join('\n');
+    assert.match(plan, /threads_channel_any \(source=\? AND tenant=\? AND channel_id=\? AND any_at>\?\)/);
+  });
+
   it('catches a channel up on more than a batch in one poll', async () => {
     const e = world();
     const n = CHANNEL_BATCH * 2 + 7;
@@ -365,7 +434,7 @@ describe('SQL over the signals', () => {
       .all(JSON.stringify(['org:acme'])).map((r) => r.title);
     assert.deepEqual(raw.sort(), ['Acme post', 'https://a.example/rss'].sort());
     assert.match((await querySignals(e, { sql: 'SELECT nope FROM signals', scopes: ['org:acme'] })).error, /^D1:/);
-    assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post' })).rows.map((r) => r.title), ['Globex post']);
+    assert.deepEqual((await recentSignals(e, { scopes: ['org:globex'], query: 'post', now: NOW })).rows.map((r) => r.title), ['Globex post']);
     assert.deepEqual((await listSources(e, ['org:acme'])).map((x) => x.items), [1]);
     assert.match((await querySignals({}, { sql: 'SELECT 1' })).error, /not set up/);
   });

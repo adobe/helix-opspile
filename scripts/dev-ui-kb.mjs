@@ -308,7 +308,8 @@ const SEED = {
       // Two vendors' products (dev-ui-vendor.mjs): the vendors' pages list their customers.
       'products/initech/edge.md': [
         '---', 'type: Product', 'title: Initech Edge', 'description: Initech\'s edge network in front of the site',
-        'layer: edge', '---', '', 'A few customers run it in front of Edge Delivery.', '',
+        'layer: edge', 'signals:', '  - kind: statuspage', '    url: https://status.example/',
+        '    monitor: true', '---', '', 'A few customers run it in front of Edge Delivery.', '',
       ].join('\n'),
       'products/vandelay/translate.md': [
         '---', 'type: Product', 'title: Vandelay Translate', 'description: Vandelay\'s translation service',

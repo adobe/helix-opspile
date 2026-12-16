@@ -36,7 +36,7 @@ import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armTags, cacheRetention, hasShortPrompt } from '../experiments.js';
 import { quietCost } from '../quiet.js';
-import { askedModel, pinnedArm, threadModel } from './arms.js';
+import { pinnedArm, requestModel, threadModel } from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
@@ -129,7 +129,7 @@ import { individualOf } from '../individual.js';
  * Workspace, with the programs of the team's image from the `IMAGES` bucket
  * (src/agent/image.js), its processes in Dynamic Workers. Its requests go through the gateway's
  * `forward` (src/agent/secrets.js), which adds the team's and the customer's secrets where a
- * request names them.
+ * request names them, and the thread's address as its Referer then.
  */
 
 const TARGET_TTL_MS = 5 * 60 * 1000;
@@ -236,7 +236,7 @@ export class ThreadAgent extends Agent {
         // where the session was started with another model.
         models.setProvider(agentProvider(env, {
           cacheRetention: () => cacheRetention(this.name),
-          model: () => askedModel(env, this.modelArm),
+          model: () => requestModel(env, this.modelArm),
         }));
         const agent = {
           env,
@@ -396,9 +396,13 @@ export class ThreadAgent extends Agent {
   /** The model experiment's arm this thread is pinned to, or null (src/agent/arms.js). */
   async currentArm() {
     if (this.modelArm === undefined) {
-      this.modelArm = await pinnedArm({
-        storage: this.ctx.storage, env: this.env, name: this.name,
-      });
+      // The D1 schedule read can yield to another open. Share the decision, not a failed read.
+      this.pinning ||= pinnedArm({ storage: this.ctx.storage, env: this.env, name: this.name })
+        .catch((error) => {
+          this.pinning = null;
+          throw error;
+        });
+      this.modelArm = await this.pinning;
     }
     return this.modelArm;
   }
@@ -636,6 +640,15 @@ export class ThreadAgent extends Agent {
     }
   }
 
+  /**
+   * End now in the inbox (src/agent/stub.js `revokeBrowser`), recorded in D1 already: this
+   * object's lease of browser request `id` ends as a revoke in the terminal does. Whether it
+   * held one; none (an eviction took it) is ended already.
+   */
+  stopBrowser(id) {
+    return this.browserLease.stop(id);
+  }
+
   /** The Worker only forwards the lease path. Never dispatch it through the Agents SDK. */
   fetch(request) {
     return new URL(request.url).pathname.startsWith('/lease/')
@@ -665,7 +678,11 @@ export class ThreadAgent extends Agent {
     };
   }
 
-  /** The answer to a request of the kernel's programs: the gateway's (src/agent/secrets.js). */
+  /**
+   * The answer to a request of the kernel's programs: the gateway's (src/agent/secrets.js),
+   * which knows the agent by this object's name, never by what the shell sends: its team's
+   * and customer's secrets, and its thread, named in the Referer of a request with a secret.
+   */
   kernelFetch(request) {
     return forward(this.env, { agent: this.name }, request);
   }

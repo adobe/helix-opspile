@@ -77,7 +77,7 @@
      src/rethread.js dethread 94df5723
      src/rethread.js splitOut 0dbbac0b
      src/rethread.js splittable 1f16222f
-     src/rethread.js rethread 5c26029e
+     src/rethread.js rethread ba8320a5
      src/rethread.js sweepRethreads 96757eca
      src/post.js target c2bf5092
      src/post.js routeReply 54ea9eef

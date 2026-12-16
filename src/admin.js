@@ -76,11 +76,13 @@ import {
 } from './accountlinks.js';
 import { decideAccountPair, undecidedPairCount } from './accountpairs.js';
 import { routedOpen } from './toolrequests.js';
+import { browserGrants } from './browserrequests.js';
 import { reportsOpen } from './followcounts.js';
 import {
   followable, setTeamFollow, teamFollows, teamFollowsBy,
 } from './follows.js';
 import { portalAuthor, portalBound, portalCall } from './portalsource.js';
+import { AUTO_NAMES } from './portal/ids.js';
 import {
   APP_ROUTES, moveApps, portalLog, portalMembers, portalOverview, portalScope, setPortalChannel,
   setPortalHost, setPortalMember,
@@ -97,8 +99,8 @@ import {
 import { resetTeamVendors } from './vendors.js';
 import { CONFIRMED, TOPIC_ROWS } from './areas.js';
 import {
-  getIntegrationChannel, getIntegrationRequest, integrationOpenCount, listIntegrationChannels,
-  listIntegrationRequests, mailCompany,
+  consolidateIntegration, getIntegrationChannel, getIntegrationRequest, integrationOpenCount,
+  listIntegrationChannels, listIntegrationRequests, mailCompany,
 } from './integrationrequests.js';
 import {
   deletePartnerDomain, forgetPartnerDomains, listPartnerDomains, savePartnerDomain,
@@ -1221,11 +1223,11 @@ const portalRefused = (res, extra = {}) => json(
  * auto-approves the organization's next members from then on (`portal/integration/auto`). With
  * `audience: 'individual'`, a new organization's channel is an individual one from the start
  * (`portal/integration/audience`): each member sees only their own threads.
- * With `auto` (a host that approves every organization, `autoApproveIntegration`), the portal
- * reserves and enrolls only while the host is still on, and the channel auto-approves the
- * organization's next members from its reservation.
+ * Only the host's own approval passes `customers`: candidate channel name → inbox customer.
+ * The portal reserves the first free name and enrolls only while the host is still on.
  */
-async function approveIntegration(env, me, body, { auto = false } = {}) {
+async function approveIntegration(env, me, body, customers = null) {
+  const auto = customers !== null;
   const { request: r, error } = await pendingIntegration(env, body.id);
   if (error) {
     return error;
@@ -1243,11 +1245,11 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
     if (!await env.DB.prepare('SELECT 1 FROM teams WHERE slug = ?').bind(slug).first()) {
       return bad('give the team the channel is for');
     }
-    const customer = toSlug(clean(body.org) || r.suggest.org);
+    let customer = toSlug(clean(body.org) || r.suggest.org);
     if (!SLUG.test(customer)) {
       return bad('a customer is lowercase letters, digits and -, like acme');
     }
-    const name = toSlug(clean(body.name, 80) || r.suggest.name).slice(0, 80);
+    const name = toSlug(clean(body.name, 80) || m?.name || r.suggest.name).slice(0, 80);
     if (!SLUG.test(name)) {
       return bad('a channel name is lowercase letters, digits and -, like agents-acme');
     }
@@ -1258,12 +1260,19 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
       name,
       by,
       audience: ['individual', 'shared'].includes(body.audience) ? body.audience : undefined,
-      ...(auto ? { auto: true } : {}),
+      ...(auto ? { auto: true, names: [...customers.keys()] } : {}),
     });
     if (reserved.error || !reserved.channel) {
       return portalRefused(reserved);
     }
     channel = { ...reserved.channel, existing: Boolean(reserved.existing) };
+    if (auto && !channel.existing) {
+      // A concurrent approval can have reserved a different name. Never guess its customer.
+      customer = customers.get(channel.name);
+      if (!customer) {
+        return json({ error: 'the reservation changed: check its route again' }, 409);
+      }
+    }
     if (reserved.channel.audience) {
       // Either way: a reservation resumed as shared was individual in the inbox until now.
       await recordAudience(env, {
@@ -1336,15 +1345,15 @@ async function approveIntegration(env, me, body, { auto = false } = {}) {
   });
 }
 
-/** Whether customer slug `slug` is someone's already: an org, a merged one, or a rule's. */
-async function orgTaken(env, slug) {
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM orgs WHERE slug = ?1
-    UNION ALL SELECT 1 FROM org_merges WHERE slug = ?1
-    UNION ALL SELECT 1 FROM rules WHERE target = 'org' AND value = ?1 LIMIT 1`).bind(slug).first());
+/** Which candidate slugs already belong to an org, a merged one or a rule, in one read. */
+async function takenOrgs(env, slugs) {
+  const { results } = await env.DB.prepare(`WITH candidates AS (SELECT value FROM json_each(?))
+    SELECT slug FROM orgs WHERE slug IN candidates
+    UNION SELECT slug FROM org_merges WHERE slug IN candidates
+    UNION SELECT value FROM rules WHERE target = 'org' AND value IN candidates`)
+    .bind(JSON.stringify(slugs)).all();
+  return new Set(results.map((row) => row.slug));
 }
-
-/** Names a new organization's channel is tried by when the first is another's on the host. */
-const AUTO_NAMES = 5;
 
 /**
  * Approves access request `id` by itself, as the admin team would, when its host auto-approves
@@ -1385,43 +1394,38 @@ export async function autoApproveIntegration(env, id) {
   const me = {
     id: r.hostAuto.by, email: r.hostAuto.by, name: 'auto-approved', teams: [{ slug: ADMIN_TEAM, role: 'member' }],
   };
-  const base = (m && m.name) || r.suggest.name;
+  // The channel and a fresh customer take the same suffix. A known customer never changes.
+  // A resumed reservation can only use its own name, not the next available pair.
   const nth = (s, i, n) => (i === 1 ? s : `${s.slice(0, n)}-${i}`);
-  // A reservation resumed without its customer filed: the customer that goes with its name, if
-  // still nobody's; else the admin team decides.
-  const names = Array.from({ length: AUTO_NAMES }, (_, k) => k + 1);
-  const resumed = m && !known ? names.find((i) => nth(r.suggest.name, i, 77) === m.name) : null;
-  if (m && !known && !resumed) {
-    return null;
-  }
-  let res = null;
-  for (const i of resumed ? [resumed] : names) {
-    const customer = known || nth(r.suggest.fresh, i, 60);
-    // eslint-disable-next-line no-await-in-loop
-    if (!known && await orgTaken(env, customer)) {
-      // eslint-disable-next-line no-continue
-      continue;
+  const customers = new Map();
+  if (m && known) {
+    customers.set(m.name, known);
+  } else {
+    for (let i = 1; i <= AUTO_NAMES; i += 1) {
+      const name = nth(r.suggest.name, i, 77);
+      if (!m || name === m.name) {
+        customers.set(name, known || nth(r.suggest.fresh, i, 60));
+      }
     }
-    // eslint-disable-next-line no-await-in-loop
-    res = await approveIntegration(env, me, {
-      id: r.id,
-      team: toTeam,
-      org: customer,
-      name: resumed ? base : nth(base, i, 77),
-      person: r.suggest.person,
-    }, { auto: true });
-    // eslint-disable-next-line no-await-in-loop
-    const why = res.status === 409 ? (await res.clone().json().catch(() => ({}))).error : null;
-    if (!why || !/has a channel for customer/.test(why)) {
-      break;
+    if (!known) {
+      const taken = await takenOrgs(env, [...customers.values()]);
+      for (const [name, customer] of customers) {
+        if (taken.has(customer)) {
+          customers.delete(name);
+        }
+      }
     }
   }
-  if (!res) {
+  if (!customers.size) {
     console.log(JSON.stringify({
       route: 'admin', integration: 'not auto-approved', id: r.id, why: 'customer taken',
     }));
+    return null;
   }
-  return res;
+  const [name, customer] = customers.entries().next().value;
+  return approveIntegration(env, me, {
+    id: r.id, team: toTeam, org: customer, name, person: r.suggest.person,
+  }, customers);
 }
 
 /**
@@ -1562,7 +1566,7 @@ async function setIntegrationAudienceName(env, me, body) {
 /**
  * POST /api/admin/portal/integration/decline `{ id, reason? }`: the admin team declines access
  * request `id`, with a reason the person is told (the error body's `reason`). After 30 days their
- * next call asks again.
+ * next send asks again.
  */
 async function declineIntegration(env, me, body) {
   const { request: r, error } = await pendingIntegration(env, body.id);
@@ -1741,6 +1745,31 @@ async function agentMemory(env, url) {
   }
   const agent = await agentStub(env, name);
   return json(await agent.memoryRows({ cursor }));
+}
+
+/**
+ * GET /api/admin/browser-grants?thread=&person=&since=&limit=: the audit trail of the agents'
+ * browser grants (src/browserrequests.js `browserGrants`), newest first: who approved which
+ * sites and scopes for which thread's agent, each change since, and how each ended. `thread` an
+ * inbox entry's key, `person` a person's id (whose terminal granted it, or who ended it in the
+ * inbox), `since` a time (ISO), `limit` at most 500 (200). For the admin team.
+ */
+async function listBrowserGrants(env, url) {
+  const q = (k) => clean(url.searchParams.get(k));
+  const person = q('person') ? Number(q('person')) : null;
+  if (person !== null && !(Number.isSafeInteger(person) && person > 0)) {
+    return bad('person is a person\'s id');
+  }
+  const since = q('since') ? new Date(q('since')) : null;
+  if (since && Number.isNaN(since.getTime())) {
+    return bad('since is a time, as 2026-12-14T10:00:00Z');
+  }
+  const limit = Math.min(Math.max(Number(q('limit')) || 200, 1), 500);
+  return json({
+    grants: await browserGrants(env, {
+      thread: q('thread') || null, person, since: since && since.toISOString(), limit,
+    }),
+  });
 }
 
 /** POST /api/admin/teams `{ slug, name }`: a new team, with what new teams start with. */
@@ -2295,7 +2324,8 @@ async function orgIcons(env, slug, fresh) {
 
 /**
  * POST /api/admin/topics: builds a topic map now (src/topicmap.js), which takes a while (half a
- * minute for a few hundred threads), and answers with it as GET /api/admin/topics does.
+ * minute for a few hundred threads), and answers with it as GET /api/admin/topics does. A map
+ * only, never reconciled: the Topics page's Rebuild is what proposes topics (src/topicrebuild.js).
  */
 async function buildTopics(env, me) {
   const built = await buildTopicMap(env, { by: (me && me.name) || 'admin' });
@@ -2469,6 +2499,7 @@ async function adminRoute(request, env, url, me) {
   switch (route) {
     case 'GET teams': return listTeams(env, me);
     case 'GET agent-memory': return agentMemory(env, url);
+    case 'GET browser-grants': return listBrowserGrants(env, url);
     case 'POST teams': return createTeam(env, me, body);
     case 'PUT teams': return updateTeam(env, body);
     // The apps it was delegated to are the admin team's again (src/portaladmin.js `moveApps`).
@@ -2510,6 +2541,10 @@ async function adminRoute(request, env, url, me) {
     case 'POST portal/open': return openPortal(env, me, body);
     case 'POST portal/decline': return declinePortal(env, me, body);
     case 'POST portal/integration/approve': return approveIntegration(env, me, body);
+    case 'POST portal/integration/consolidate': {
+      const result = await consolidateIntegration(env, me, body);
+      return result.ok ? json(result) : portalRefused(result);
+    }
     case 'POST portal/integration/decline': return declineIntegration(env, me, body);
     case 'GET portal/integration/channels': return json({
       channels: await listIntegrationChannels(env), portalBound: portalBound(env),
@@ -2607,6 +2642,7 @@ async function adminRoute(request, env, url, me) {
 const DECIDING = new Set(['DELETE requests', 'POST member-requests/confirm',
   'POST member-requests/decline', 'POST portal/open', 'POST portal/decline',
   'POST portal/integration/approve', 'POST portal/integration/decline',
+  'POST portal/integration/consolidate',
   'PUT portal/integration/auto', 'PUT portal/integration/host-auto', 'PUT portal/host', 'PUT portal/channel', 'PUT portal/member', 'PUT portal/integration/audience', 'PUT portal/integration/audience-name', 'DELETE org-merge-requests', 'POST org-merge-requests/decline', 'POST org-merge',
   'DELETE org-merge', 'POST members', 'POST assign', 'DELETE assign', 'POST rules', 'PUT rules',
   'DELETE rules', 'PUT bots', 'PUT accounts', 'POST accounts/decline', 'PUT account-pairs', 'POST conflicts',

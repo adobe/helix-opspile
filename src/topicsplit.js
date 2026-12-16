@@ -12,8 +12,8 @@
 
 /**
  * Splitting (docs/ARCHITECTURE.md, "Labels and facts"; docs/STATE-MACHINES.md, "Topic splits";
- * docs/models/TopicSplit.tla). After the weekly map's reconcile (src/topicdrafts.js), in the same
- * run, while the map's vectors are at hand (`splitMap`):
+ * docs/models/TopicSplit.tla). After a map's reconcile (src/topicdrafts.js), in a queue job of its
+ * own, of the map read back with its threads' vectors (`splitStored`, src/topicrebuild.js):
  *
  * 1. Each confirmed area and topic (a part, at the third level, has no level under it) whose
  *    threads of the last SPLIT_WEEKS weeks (Clef's answers by path, `thread_areas`, of the map's
@@ -42,10 +42,10 @@
  * and stage 2's backfill asks them of the threads from before, under its daily cap.
  */
 
-import { concentration, kmeans } from './topicmap.js';
+import { concentration, kmeans, vectorsOf } from './topicmap.js';
 import {
   ANSWERED, centreSim, centreStatement, CHECK_THREADS, DRAFTS_PER_MAP, filesOf, jaccard, MATCH,
-  matchCluster, MIN_CUSTOMERS, previousOf, reconcileAfter,
+  matchCluster, MIN_CUSTOMERS, previousOf,
 } from './topicdrafts.js';
 import { CONFIRMED, MAX_DEPTH, TOPIC_ROWS } from './areas.js';
 import { DRAFT } from './topicconfirm.js';
@@ -477,13 +477,14 @@ async function splitInput(env, built, keys) {
  * nor dismissed (DISMISSED_SPLIT), and its path is of those with the most threads whose parts
  * add up to SPLIT_PARTS; a technology's parts `proposed` Features, never written. Every
  * statement holds once per map, so a split run again changes nothing. `{ map, split, candidates,
- * proposed }`, logged.
+ * proposed, ms }`, logged, `ms` as the reconcile's (src/topicdrafts.js reconcileMap).
  */
 export async function splitMap(env, built, now = new Date()) {
   const parts = built?.parts;
   if (!env.DB || !parts) {
     return { skipped: 'no map' };
   }
+  const started = Date.now();
   const at = now.toISOString();
   const keys = [...parts.threads.keys()];
   const lastOf = new Map((built.map?.threads || []).map((t) => [t.key, t.last]));
@@ -529,7 +530,9 @@ export async function splitMap(env, built, now = new Date()) {
       taken += n;
     }
   }
-  let cluster = parts.clusters.length + parts.dissolved.length;
+  // After the reconcile's numbers (its clusters and dissolved ones, reconcileMap's candidates):
+  // a map read back has no dissolved ones, and says where its reconcile's numbers end (`first`).
+  let cluster = parts.first ?? parts.clusters.length + parts.dissolved.length;
   const statements = [
     db.prepare('DELETE FROM topic_splits WHERE map < ?').bind(input.previousId ?? built.id),
   ];
@@ -598,14 +601,112 @@ export async function splitMap(env, built, now = new Date()) {
     split: plans.filter((p) => p.kind === 'topic' && p.k).map((p) => `${p.path}:${p.k}`),
     candidates: [...chosen],
     proposed: plans.filter((p) => p.kind === 'tech' && p.k).map((p) => `${p.path.slice(5)}:${p.k}`),
+    ms: Date.now() - started,
   };
   console.log(JSON.stringify({ route: 'topics', action: 'split', ...report }));
   return report;
 }
 
-/** Cron: the topic map, when it is due, reconciled (src/topicdrafts.js) and then split. */
-export async function afterMap(env, built) {
-  const reconciled = await reconcileAfter(env, built);
-  const split = await splitMap(env, built).catch((e) => ({ error: e.message }));
-  return { ...reconciled, split };
+/**
+ * Map `id` as its split reads it, from what D1 keeps of it and the vectors CONTENT has of its
+ * threads now (src/topicmap.js buildTopicMap keeps them nowhere): `{ id, map, parts }`, `parts`
+ * as buildTopicMap's (its clusters, the threads' team, customer, likeliest area and vector, the
+ * mean of the vectors), but no dissolved clusters, which the split does not read but for their
+ * numbers: `first` is where the reconcile's end, after which the split numbers its parts. A
+ * thread CONTENT has no vector of any more is in no part. Null for a map that is gone.
+ */
+export async function storedMap(env, id) {
+  const row = await env.DB.prepare(`SELECT m.id, m.map, json_extract(r.report, '$.clusters') AS n,
+      (SELECT MAX(c.cluster) FROM topic_candidates c WHERE c.map = m.id
+        AND c.kind NOT IN ('${SPLIT}', '${FEATURE}')) AS last
+    FROM topic_maps m LEFT JOIN topic_reconciles r ON r.map = m.id WHERE m.id = ?`)
+    .bind(id).first();
+  if (!row) {
+    return null;
+  }
+  const map = JSON.parse(row.map);
+  const threads = map.threads || [];
+  const raw = await vectorsOf(env, threads.map((t) => t.key));
+  const tags = map.tags || {};
+  const out = new Map();
+  let mean = null;
+  for (const t of threads) {
+    const vector = raw.get(t.key) || null;
+    if (vector) {
+      mean = mean || new Float32Array(vector.length);
+      for (let d = 0; d < vector.length; d += 1) {
+        mean[d] += vector[d] / raw.size;
+      }
+    }
+    out.set(t.key, {
+      team: t.team, org: t.org, area: (t.tags || []).find((g) => tags[g]) || null, vector,
+    });
+  }
+  const clusters = (map.topics || []).map((topic) => {
+    const keys = threads.filter((t) => t.topic === topic.id).map((t) => t.key);
+    const vs = keys.map((k) => out.get(k).vector).filter(Boolean);
+    return {
+      id: topic.id,
+      area: topic.area ?? null,
+      keys,
+      centre: vs.length ? meanOf(vs) : null,
+      why: topic.concentrated || null,
+    };
+  }).filter((c) => c.centre);
+  return {
+    id: row.id,
+    map,
+    parts: {
+      mean,
+      clusters,
+      dissolved: [],
+      threads: out,
+      // Where the reconcile's numbers end: its clusters and dissolved ones (its report), and no
+      // fewer than its candidates and the map's topics.
+      first: Math.max(
+        Number(row.n) || 0,
+        row.last == null ? 0 : Number(row.last) + 1,
+        (map.topics || []).length,
+      ),
+    },
+  };
+}
+
+/**
+ * What a map's split came to, counted, added to its reconcile's report (`topic_reconciles`),
+ * which the Topics page shows: the reconcile is done once its report has `split`. A split that
+ * failed is recorded as `{ error }`.
+ */
+export async function recordSplit(env, map, split) {
+  const counted = split.error ? { error: split.error } : {
+    split: split.split?.length || 0,
+    candidates: split.candidates?.length || 0,
+    proposed: split.proposed?.length || 0,
+    ms: split.ms,
+  };
+  await env.DB.prepare(`UPDATE topic_reconciles SET report = json_set(COALESCE(report, '{}'),
+      '$.split', json(?2)) WHERE map = ?1`).bind(map, JSON.stringify(counted)).run();
+  return counted;
+}
+
+/**
+ * Map `id`, reconciled, split in an invocation of its own (src/topicrebuild.js runRebuild): read
+ * back (storedMap), split (splitMap, which changes nothing run again) and recorded (recordSplit).
+ * Logged with how long the read took. `{ map, split?, error? }`.
+ */
+export async function splitStored(env, id, now = new Date()) {
+  const started = Date.now();
+  const built = await storedMap(env, id).catch((e) => ({ error: e.message }));
+  if (!built || built.error) {
+    const error = built?.error || 'the map is gone';
+    await recordSplit(env, id, { error }).catch(() => null);
+    return { map: id, error };
+  }
+  const readMs = Date.now() - started;
+  const split = await splitMap(env, built, now).catch((e) => ({ error: e.message }));
+  const counted = await recordSplit(env, id, split);
+  console.log(JSON.stringify({
+    route: 'topics', action: 'split', map: id, read_ms: readMs, ...counted,
+  }));
+  return { map: id, split: counted, ...(split.error ? { error: split.error } : {}) };
 }

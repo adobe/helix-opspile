@@ -156,6 +156,100 @@ const down = () => {
   throw new Error('Clef is down');
 };
 
+describe('internal incident triage', () => {
+  async function setup(t) {
+    const e = env(clef(fine));
+    await quiet(() => ingest(e, [{ ts: ROOT, bot_id: 'B1', text: 'ERROR - Queue lag above limit' }]));
+    t.mock.method(Date, 'now', () => Number(ROOT) * 1000 + 90000);
+    e.DB.sqlite.exec(`INSERT OR REPLACE INTO orgs (slug, type, updated_at) VALUES ('acme', 'internal', 'now');
+      INSERT OR REPLACE INTO channels (source, tenant, channel_id, shared, connected, fetched_at)
+        VALUES ('slack', 'E1', 'C1', 0, '[]', 'now');
+      INSERT INTO agent_tool_switches (tool, scope, target, enabled, changed_at)
+        VALUES ('post_message', 'channel', 'C1', 1, 'now')`);
+    e.SIGNALS = d1({ migrations: new URL('../signals/migrations/', import.meta.url) });
+    e.SIGNALS.sqlite.exec(`INSERT INTO sources (id, scope, kind, name, channel, created_at, updated_at)
+      VALUES ('s1', 'team:example', 'channel', 'Signals', 'slack:E1:C1', 'now', 'now')`);
+    return (options = {}) => {
+      const agent = fakeAgent(e);
+      const { target } = agent;
+      agent.target = async () => ({
+        ...await target(), team: 'example', source: 'slack', tenant: 'E1', orgType: 'internal', ...options,
+      });
+      agent.currentTools = async () => ['post_message'];
+      return agent;
+    };
+  }
+
+  async function assignment(agent) {
+    await quiet(() => deliver(agent));
+    return agent.submitted.at(-1)[0];
+  }
+
+  it('asks once, on assignment, for observations even without a diagnosis', async (t) => {
+    const make = await setup(t);
+    const agent = make();
+    const input = await assignment(agent);
+    assert.match(input, /Internal incident triage: only for a fresh firing/);
+    assert.match(input, /independent telemetry.*post_message.*cause is unknown/);
+    assert.match(input, /read_thread again; skip if cleared/);
+    assert.match(input, /No speculation, identifiers, raw logs or customer details/);
+    await quiet(() => ingest(agent.env, [{
+      ts: NEXT, thread_ts: ROOT, bot_id: 'B1', text: 'Recovered',
+    }]));
+    assert.doesNotMatch(await assignment(agent), /Internal incident triage/);
+  });
+
+  it('requires the exact internal channel, source and posting switch', async (t) => {
+    const make = await setup(t);
+    const skip = async (a) => assert.doesNotMatch(await assignment(a), /Internal incident triage/);
+    await skip(make({ individual: { name: 'Example' } }));
+    await skip(make({ orgType: 'customer' }));
+    await skip(make({ team: 'other' }));
+    await skip(make({ tenant: 'E2' }));
+    const off = make();
+    off.currentTools = async () => [];
+    await skip(off);
+    const { DB, SIGNALS } = off.env;
+    DB.sqlite.exec('UPDATE channels SET shared = 1');
+    await skip(make());
+    DB.sqlite.exec('UPDATE channels SET shared = 0');
+    SIGNALS.sqlite.exec('UPDATE sources SET enabled = 0');
+    await skip(make());
+    SIGNALS.sqlite.exec('UPDATE sources SET enabled = 1');
+    DB.sqlite.exec("UPDATE agent_tool_switches SET scope = 'team', target = 'example' WHERE tool = 'post_message'");
+    await skip(make());
+  });
+
+  it('keeps the assignment unseen on a retryable signal lookup failure', async (t) => {
+    const make = await setup(t);
+    const agent = make();
+    const { SIGNALS } = agent.env;
+    agent.env.SIGNALS = {
+      prepare() {
+        throw new Error('signals unavailable');
+      },
+    };
+    await assert.rejects(quiet(() => deliver(agent, { retry: true })), /signals unavailable/);
+    assert.equal(agent.kept.has('mark'), false);
+    agent.env.SIGNALS = SIGNALS;
+    assert.match(await assignment(agent), /Internal incident triage/);
+  });
+
+  it('never nudges on a withheld alert, old history or a staff reply', async (t) => {
+    const make = await setup(t);
+    const withheld = make();
+    withheld.verdicts = async () => new Map([[ROOT, { flagged: true, p: 0.99 }]]);
+    assert.doesNotMatch(await assignment(withheld), /Internal incident triage/);
+    t.mock.method(Date, 'now', () => Number(ROOT) * 1000 + 3600000);
+    assert.doesNotMatch(await assignment(make()), /Internal incident triage/);
+    t.mock.method(Date, 'now', () => Number(ROOT) * 1000 + 90000);
+    await quiet(() => ingest(withheld.env, [{
+      ts: NEXT, thread_ts: ROOT, user: 'U1', text: 'On it',
+    }]));
+    assert.doesNotMatch(await assignment(make()), /Internal incident triage/);
+  });
+});
+
 describe('telling a thread agent', () => {
   it('asks about a failed injection check again, and keeps only real verdicts', async () => {
     let answer = down;

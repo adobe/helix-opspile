@@ -17,6 +17,7 @@ import { asSystemPrompt, systemPromptBody } from '../src/agent/okf.js';
 import { agentEnabled } from '../src/agent/enabled.js';
 import { api } from '../src/api.js';
 import { countEntries } from '../src/kbadmin.js';
+import { channelOwner } from '../src/mcpadmin.js';
 import { d1 } from './d1.js';
 import { fakeRepo, quiet } from './fakes.js';
 import { gitServer, hasGit } from './git-server.js';
@@ -502,6 +503,121 @@ describe('thread agents in the knowledge-base editor', () => {
     assert.deepEqual(bases.bases.map((b) => [b.repo, b.agents]), [['kb-team-edge', 0], ['kb-team-helix', 1], ['kb-org-acme', 0]]);
     await quietly(() => call(env, MANAGER, 'PUT', '/api/kb/agent', { team: 'helix', enabled: false }));
     assert.equal(await agentEnabled(env, 'C5', 'helix'), false);
+
+    // A channel with conversations and an alert bot's threads is a conversation channel, also
+    // while the bot's thread is the latest: listed with its agent's switch, and switched.
+    DB.sqlite.exec(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        channel_name, path, last_at, any_at, updated_at) VALUES
+      ('slack:E1:C6:1', 'slack', 'E1', 'C6', '1', 'adobe', 'helix', 'channel', 'helix-ops', 'p',
+        '2026-10-24T00:00:00Z', '2026-10-24T00:00:00Z', '2026-10-24T00:00:00Z'),
+      ('slack:E1:C6:2', 'slack', 'E1', 'C6', '2', 'adobe', 'helix', 'alert', 'helix-ops', 'p',
+        '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z'),
+      ('slack:E1:C6:3', 'slack', 'E1', 'C6', '3', 'adobe', 'helix', 'alert', 'helix-ops', 'p',
+        '2026-10-26T00:00:00Z', '2026-10-26T00:00:00Z', '2026-10-26T00:00:00Z')`);
+    res = await (await call(env, MANAGER, 'GET', '/api/kb/channels?repo=kb-team-helix')).json();
+    assert.deepEqual(res.channels.filter((c) => c.channelId === 'C6').map((c) => [c.kind, c.threads, c.may]), [
+      ['channel', 3, true],
+    ]);
+    assert.deepEqual(await channelOwner(env, 'C6'), { team: 'helix', org: 'adobe', kind: 'channel' });
+    assert.deepEqual(await channelOwner(env, 'C3'), { team: 'helix', org: 'acme', kind: 'alert' });
+    res = await quietly(() => call(env, MANAGER, 'PUT', '/api/kb/agent', { channel: 'C6', enabled: true }));
+    assert.equal(res.status, 200);
+    assert.equal(await agentEnabled(env, 'C6', 'helix'), true);
+  });
+
+  it('group a portal app\'s organizations\' channels under the app, for those who see them', async () => {
+    const DB = d1({ teams: [{ slug: 'helix', name: 'Helix ops' }, { slug: 'edge', name: 'Edge ops' }, { slug: 'admin', name: 'Admin' }] });
+    const thread = (channel, n, team, at) => `('portal:${channel}.embed.invalid:${channel}:${n}', 'portal', '${channel}.embed.invalid',
+      '${channel}', '${n}', 'acme', '${team}', 'channel', 'ch-${channel}', 'p', '${at}', '${at}', '${at}')`;
+    DB.sqlite.exec(`INSERT INTO knowledge_bases (repo, kind, slug, remote, created_at) VALUES
+        ('kb-team-helix', 'team', 'helix', 'r', '2026-10-22T00:00:00Z');
+      INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, channel_name,
+          path, last_at, any_at, updated_at) VALUES
+        ('slack:E1:C1:1', 'slack', 'E1', 'C1', '1', 'acme', 'helix', 'channel', 'aem-acme', 'p', '2026-10-22T00:00:00Z', '2026-10-22T00:00:00Z', '2026-10-22T00:00:00Z'),
+        ${thread('p1', 1, 'helix', '2026-10-23T00:00:00Z')}, ${thread('p2', 1, 'helix', '2026-10-21T00:00:00Z')},
+        ${thread('p3', 1, 'helix', '2026-10-20T00:00:00Z')}, ${thread('p4', 1, 'helix', '2026-10-19T00:00:00Z')},
+        ${thread('p9', 1, 'edge', '2026-10-24T00:00:00Z')}`);
+    // The portal's channels: two organizations of one customer on an app delegated to helix, one
+    // on an app of nobody's, one of a standalone portal (none), and another team's on a third app.
+    // Each is named as `listChannels` shows it: the admin team's name, else the provider's.
+    const app = (channel, host, hostTeam, name, orgName, audienceName = null) => ({
+      channel,
+      host,
+      hostTeam,
+      product: host,
+      name,
+      orgName,
+      audienceName,
+      shownName: audienceName || orgName,
+    });
+    const listed = [
+      app('p1', 'panel', 'helix', 'panel-acme', 'Acme Corp'),
+      app('p2', 'panel', 'helix', 'panel-acme-2', 'Acme Corp - Labs (Stage)', 'Acme Labs'),
+      app('p3', 'console', null, 'console-acme', null, 'Acme'),
+      app('p9', 'secret', 'edge', 'secret-acme', 'Acme Corp'),
+    ];
+    let accessChannels = async (a) => (a.every ? { ok: true, channels: listed } : { error: 'one channel', status: 400 });
+    const env = {
+      DB, AGENTS: {}, AGENT_MODEL: 'm', PORTAL: { accessChannels: (a) => accessChannels(a) },
+    };
+    const MANAGER = { ...MEMBER, teams: [{ slug: 'helix', role: 'manager' }] };
+    const read = async (me) => (await call(env, me, 'GET', '/api/kb/channels?repo=kb-team-helix')).json();
+
+    let res = await read(ADMIN);
+    assert.deepEqual(res.channels.map((c) => [c.channelId, c.app ?? null, c.orgName ?? null]), [
+      ['p1', 'panel', 'Acme Corp'], ['C1', null, null], ['p2', 'panel', 'Acme Labs'],
+      ['p3', 'console', 'Acme'], ['p4', null, null],
+    ]);
+    // Only the apps of the channels here: not another team's app.
+    assert.deepEqual(res.apps, [
+      {
+        host: 'panel', product: 'panel', may: true, delegated: true,
+      },
+      {
+        host: 'console', product: 'console', may: true, delegated: false,
+      },
+    ]);
+    assert.equal(res.warning, undefined);
+    // The Portal page opens to the managers of the team an app is delegated to, else to the
+    // admin team.
+    res = await read(MANAGER);
+    assert.deepEqual(res.apps.map((a) => [a.host, a.may]), [['panel', true], ['console', false]]);
+    res = await read(MEMBER);
+    assert.deepEqual(res.apps.map((a) => [a.host, a.may]), [['panel', false], ['console', false]]);
+
+    // A full list (500) warns only when a channel here is missing from it: p4, of a standalone
+    // portal, could be one past the first 500.
+    listed.push(...Array.from({ length: 496 }, (_, i) => app(`x${i}`, 'other', null, `other-${i}`, null)));
+    res = await read(ADMIN);
+    assert.equal(res.warning, 'Some portal channels may not be grouped by app: the portal listed only its first 500.');
+    DB.sqlite.exec('DELETE FROM threads WHERE channel_id = \'p4\'');
+    res = await read(ADMIN);
+    assert.equal(res.warning, undefined);
+
+    // A portal that does not answer: the channels are all there, ungrouped, and the page says so,
+    // without the portal's own error, which only the log gets.
+    accessChannels = async () => {
+      throw new Error('down');
+    };
+    const logged = [];
+    const { error } = console;
+    console.error = (line) => logged.push(line);
+    try {
+      res = await read(ADMIN);
+    } finally {
+      console.error = error;
+    }
+    assert.deepEqual(res.channels.map((c) => [c.channelId, c.app ?? null]), [
+      ['p1', null], ['C1', null], ['p2', null], ['p3', null],
+    ]);
+    assert.deepEqual(res.apps, []);
+    assert.equal(res.warning, 'Portal channels are not grouped by app: the portal did not answer.');
+    assert.match(logged.join('\n'), /portal-apps.*down/);
+    // Without portal channels, the portal is not asked.
+    accessChannels = async () => assert.fail('asked the portal');
+    DB.sqlite.exec('DELETE FROM threads WHERE source = \'portal\'');
+    res = await read(ADMIN);
+    assert.deepEqual([res.apps, res.warning], [[], undefined]);
   });
 
   it('list the knowledge bases with their entries and the tools turned on', async () => {

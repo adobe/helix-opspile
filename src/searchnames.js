@@ -284,15 +284,8 @@ async function writeNames(env, names) {
 }
 
 /**
- * Whether a five-minute cron run is not also a twenty-minute one's (both fire at :00, :20, :40),
- * by its scheduled time.
- */
-export const offPeak = (controller) => new Date(controller?.scheduledTime || Date.now())
-  .getUTCMinutes() % 20 !== 0;
-
-/**
- * The cron: the names again once they are STALE_MS old (or missing). The five-minute one runs it
- * between the twenty-minute runs, whose many jobs at once can overload D1 (src/index.js).
+ * The cron: the names again once they are STALE_MS old (or missing). Every five minutes, in turn
+ * with the tick's other heavy jobs (src/schedule.js), so that its scans of D1 meet none of theirs.
  */
 export async function sweepSearchNames(env, now = Date.now()) {
   if (!env.CHANNELS) {
