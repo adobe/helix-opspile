@@ -48,7 +48,9 @@
    where it reads, never a grant), the prompt experiment's arm (`syncPrompt`, first in syncTools:
    the clock and the thread's key, no read, and it installs no tool a grant gives), MCP servers
    (`syncMcp` keeps the catalog on a failed read; `serverWithHeaders` asks for the grant again as it
-   connects).
+   connects), and who may grant a personal server and in which turns it is called
+   (PersonalServer.tla; `personalGrantProblem` refuses a grant before the UPDATE until the server
+   works, a refusal like a click that lost).
 
    Promises: one request of the tool is open at a time; of two decisions, or a decision at the
    deadline, one wins; a person who revokes a grant leaves the thread without the tool; a turn
@@ -71,8 +73,8 @@
      src/toolrequests.js denyToolRequest 312247f5
      src/toolrequests.js revokeToolRequest 3171140e
      src/toolrequests.js grantsOf 1b22f85e
-     src/agent/toolrequest.js requestTool 313505d1
-     src/agent/stub.js decideTool 87138495
+     src/agent/toolrequest.js requestTool 5b9c39fb
+     src/agent/stub.js decideTool f35e00c5
      src/agent/agenttools.js toolGrantsFor 0d7f1199
      src/agent/agenttools.js nextTools 220aa181
      src/agent/agent.js ThreadAgent.syncTools dea84077

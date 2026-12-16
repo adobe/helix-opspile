@@ -39,6 +39,11 @@ import { seal, unseal } from '../post.js';
  *
  * Everything but the person, the time and the expiry is sealed with TOKEN_KEY. The agents act
  * as whoever connected the server.
+ *
+ * Two tables have these columns (OAUTH_TABLES): `mcp_servers`, the teams' and customers' servers,
+ * and `person_mcp_servers`, people's own (migration 0167, src/agent/personal.js), whose grant is
+ * always their owner's. A row says which it is of by its `table`, an id by the `table` option;
+ * without one it is of `mcp_servers`.
  */
 
 export const CALLBACK_PATH = '/api/kb/mcp/oauth/callback';
@@ -56,6 +61,12 @@ const STORE_WAITS_MS = [500, 1000];
 const CLIENT_NAME = 'opspile agents';
 // What the authorization server says when a grant or a client is gone for good.
 const GONE = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
+
+/** The tables of servers that may sign in with OAuth: the teams' and customers', people's own. */
+export const OAUTH_TABLES = ['mcp_servers', 'person_mcp_servers'];
+/** One of OAUTH_TABLES, by name: `mcp_servers` for anything else. Never a name from a request. */
+const tableNamed = (t) => (t === 'person_mcp_servers' ? t : 'mcp_servers');
+const tableOf = (row) => tableNamed(row && row.table);
 
 const enc = new TextEncoder();
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -227,11 +238,12 @@ async function clientFor(env, o, server, scope, fetchFn) {
 }
 
 /**
- * Starts connecting server `row` (an `mcp_servers` row) for person `person`: the URL to send
- * the browser to. What the callback needs is kept with the row, sealed.
+ * Starts connecting server `row` (of `mcp_servers`, or of `person_mcp_servers` by its `table`)
+ * for person `person`: the URL to send the browser to. What the callback needs is kept with the
+ * row, sealed, with `back` (where a person's own goes back to: a thread's key).
  */
 export async function beginSignIn(env, row, person, options = {}) {
-  const { fetch: fetchFn = globalThis.fetch, now = Date.now() } = options;
+  const { fetch: fetchFn = globalThis.fetch, now = Date.now(), back = null } = options;
   if (!env.PUBLIC_ORIGIN || !env.TOKEN_KEY) {
     throw new Error('PUBLIC_ORIGIN and TOKEN_KEY must be set to connect with OAuth');
   }
@@ -256,16 +268,30 @@ export async function beginSignIn(env, row, person, options = {}) {
     server: { ...server, scope },
     client: { ...client, given: Boolean((o.config || {}).clientId) },
     clientIssuer,
+    ...(back ? { back: String(back).slice(0, 1000) } : {}),
   }));
-  await env.DB.prepare('UPDATE mcp_servers SET oauth_pending = ?, oauth_state = ? WHERE id = ?')
+  await env.DB.prepare(`UPDATE ${tableOf(row)} SET oauth_pending = ?, oauth_state = ? WHERE id = ?`)
     .bind(pending, await sha256(state), row.id).run();
   return started.authorizationUrl.href;
 }
 
-/** The server whose sign-in `state` belongs to; null when there is none. */
+/**
+ * The server whose sign-in `state` belongs to, of either table, with its `table`; null when there
+ * is none.
+ */
 export async function serverForState(env, state) {
-  return state ? env.DB.prepare('SELECT * FROM mcp_servers WHERE oauth_state = ?')
-    .bind(await sha256(String(state))).first() : null;
+  if (!state) {
+    return null;
+  }
+  const hash = await sha256(String(state));
+  for (const table of OAUTH_TABLES) {
+    // eslint-disable-next-line no-await-in-loop
+    const row = await env.DB.prepare(`SELECT * FROM ${table} WHERE oauth_state = ?`).bind(hash).first();
+    if (row) {
+      return { ...row, table };
+    }
+  }
+  return null;
 }
 
 /** The tokens as kept: no `expires_in`, the expiry is a column. */
@@ -280,13 +306,14 @@ const expiry = (t, now) => (t.expires_in ? iso(now + Number(t.expires_in) * 1000
 
 /**
  * Finishes the sign-in of `row` that came back with `params` (`code`, `iss`, or `error`):
- * redeems the code and keeps the tokens, for `person` (`{ id, label }`). Throws with what to
- * tell the person when it cannot. The sign-in under way is used up either way.
+ * redeems the code and keeps the tokens, for `person` (`{ id, label }`). Resolves to `{ back }`,
+ * what `beginSignIn` was given. Throws with what to tell the person when it cannot. The sign-in
+ * under way is used up either way.
  */
 export async function finishSignIn(env, row, person, params, options = {}) {
   const { fetch: fetchFn = globalThis.fetch, now = Date.now() } = options;
   const p = await openOauth(env, row.oauth_pending).catch(() => ({}));
-  await env.DB.prepare(`UPDATE mcp_servers SET oauth_pending = NULL, oauth_state = NULL
+  await env.DB.prepare(`UPDATE ${tableOf(row)} SET oauth_pending = NULL, oauth_state = NULL
     WHERE id = ?`).bind(row.id).run();
   if (p.person !== person.id || !(p.exp > now) || p.url !== row.url) {
     throw new Error('this sign-in expired, or was started by someone else or for another URL: connect again');
@@ -315,7 +342,7 @@ export async function finishSignIn(env, row, person, params, options = {}) {
     clientIssuer: p.clientIssuer,
     tokens: kept(tokens),
   };
-  await env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = ?, oauth_at = ?,
+  await env.DB.prepare(`UPDATE ${tableOf(row)} SET oauth = ?, oauth_by = ?, oauth_at = ?,
       oauth_expires_at = ?, oauth_refreshed_at = ?, oauth_error = NULL, oauth_lock = NULL,
       updated_by = ?, updated_at = ? WHERE id = ?`)
     .bind(
@@ -328,6 +355,7 @@ export async function finishSignIn(env, row, person, params, options = {}) {
       iso(now),
       row.id,
     ).run();
+  return { back: p.back || null };
 }
 
 /**
@@ -348,9 +376,9 @@ export function grantState(row) {
   return row.oauth_state ? 'signing in' : 'none';
 }
 
-async function load(env, id) {
+async function load(env, id, table) {
   const row = await env.DB.prepare(`SELECT oauth, oauth_at, oauth_expires_at, oauth_error
-    FROM mcp_servers WHERE id = ? AND auth = 'oauth'`).bind(id).first();
+    FROM ${tableNamed(table)} WHERE id = ? AND auth = 'oauth'`).bind(id).first();
   const o = row && row.oauth ? await openOauth(env, row.oauth) : null;
   if (!o || !o.tokens) {
     throw new NotConnectedError((row && row.oauth_error) || NOT_CONNECTED);
@@ -399,15 +427,17 @@ async function revoke(o, fetchFn) {
  * Drops the tokens of grant `cur`, which the server no longer accepts, and throws why. Only that
  * grant: when someone connected again meanwhile, this is null, as for a refresh that lost.
  */
-async function drop(env, id, cur, why) {
-  const { meta } = await env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_error = ?,
+async function drop(env, id, cur, why, table) {
+  const { meta } = await env.DB.prepare(`UPDATE ${tableNamed(table)} SET oauth = ?, oauth_error = ?,
       oauth_expires_at = NULL, updated_at = ? WHERE id = ? AND oauth = ?`)
     .bind(await sealOauth(env, { ...cur.o, tokens: null }), why, iso(Date.now()), id, cur.sealed)
     .run();
   if (!meta.changes) {
     return null;
   }
-  console.log(JSON.stringify({ route: 'agent', mcp: 'oauth dropped', id }));
+  console.log(JSON.stringify({
+    route: 'agent', mcp: 'oauth dropped', id, table: tableNamed(table),
+  }));
   throw new NotConnectedError(why);
 }
 
@@ -435,10 +465,10 @@ export async function insist(write, waits = STORE_WAITS_MS) {
  * back after them must not bring the old grant back: the row stays as it is, and the tokens just
  * issued are revoked, so nothing outlives the grant.
  */
-async function refresh(env, id, cur, fetchFn) {
+async function refresh(env, id, cur, fetchFn, table) {
   const { o } = cur;
   if (!o.tokens.refresh_token) {
-    return drop(env, id, cur, 'the sign-in expired, and the server gave no refresh token: connect it again');
+    return drop(env, id, cur, 'the sign-in expired, and the server gave no refresh token: connect it again', table);
   }
   let tokens;
   const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
@@ -452,7 +482,7 @@ async function refresh(env, id, cur, fetchFn) {
     });
   } catch (e) {
     if (GONE.has(e.code)) {
-      return drop(env, id, cur, `the server no longer accepts the sign-in (${e.code}): connect it again`);
+      return drop(env, id, cur, `the server no longer accepts the sign-in (${e.code}): connect it again`, table);
     }
     throw e;
   }
@@ -461,13 +491,14 @@ async function refresh(env, id, cur, fetchFn) {
   const expiresAt = expiry(tokens, now);
   const sealed = await sealOauth(env, next);
   // Asked again if D1 fails it: if it ran after all, the grant is the same one, and kept.
-  const { meta } = await insist(() => env.DB.prepare(`UPDATE mcp_servers SET oauth = ?,
+  const { meta } = await insist(() => env.DB.prepare(`UPDATE ${tableNamed(table)} SET oauth = ?,
       oauth_expires_at = ?, oauth_refreshed_at = ?, oauth_error = NULL WHERE id = ? AND oauth = ?`)
     .bind(sealed, expiresAt, iso(now), id, cur.sealed).run());
   if (!meta.changes) {
     // Unless it is the same grant, refreshed by whoever took over a lease that ran out: a server
     // that hands out the same refresh token twice would lose the one now stored.
-    const row = await env.DB.prepare('SELECT oauth_at FROM mcp_servers WHERE id = ?').bind(id).first();
+    const row = await env.DB.prepare(`SELECT oauth_at FROM ${tableNamed(table)} WHERE id = ?`)
+      .bind(id).first();
     if (!row || row.oauth_at !== cur.at) {
       await revoke(next, fetchFn);
     }
@@ -477,49 +508,49 @@ async function refresh(env, id, cur, fetchFn) {
 }
 
 /** Takes the refresh lease of server `id`: its time, or null while someone else holds it. */
-async function lease(env, id) {
+async function lease(env, id, table) {
   const now = Date.now();
   const until = iso(now + LOCK_MS);
-  const res = await env.DB.prepare(`UPDATE mcp_servers SET oauth_lock = ?
+  const res = await env.DB.prepare(`UPDATE ${tableNamed(table)} SET oauth_lock = ?
     WHERE id = ? AND (oauth_lock IS NULL OR oauth_lock < ?)`).bind(until, id, iso(now)).run();
   return res.meta && res.meta.changes ? until : null;
 }
 
 /** Gives lease `until` back, unless it ran out and someone else holds the lock now. */
-const release = (env, id, until) => env.DB.prepare(`UPDATE mcp_servers SET oauth_lock = NULL
+const release = (env, id, until, table) => env.DB.prepare(`UPDATE ${tableNamed(table)} SET oauth_lock = NULL
   WHERE id = ? AND oauth_lock = ?`).bind(id, until).run().catch(() => {});
 
 /** Refreshes under the lease, if this caller gets it: the token, or null for the others. */
-async function underLease(env, id, rejected, fetchFn) {
-  const until = await lease(env, id);
+async function underLease(env, id, rejected, fetchFn, table) {
+  const until = await lease(env, id, table);
   if (!until) {
     return null;
   }
   try {
     // Someone may have refreshed between the caller's read and the lease.
-    const again = await load(env, id);
+    const again = await load(env, id, table);
     return usable(again, rejected, Date.now()) ? answer(again)
-      : await refresh(env, id, again, fetchFn);
+      : await refresh(env, id, again, fetchFn, table);
   } finally {
-    await release(env, id, until);
+    await release(env, id, until, table);
   }
 }
 
 /**
- * An access token for server `id`, `{ token, expiresAt }`: the stored one, unless it is about to
- * expire or is `rejected` (the one the server just refused); then refreshed, one refresh at a
- * time across every agent.
+ * An access token for server `id` (of `table`), `{ token, expiresAt }`: the stored one, unless it
+ * is about to expire or is `rejected` (the one the server just refused); then refreshed, one
+ * refresh at a time across every agent.
  */
 export async function freshToken(env, id, options = {}) {
-  const { rejected = null, fetch: fetchFn = globalThis.fetch } = options;
+  const { rejected = null, fetch: fetchFn = globalThis.fetch, table } = options;
   for (const wait of [...WAITS_MS, null]) {
     // eslint-disable-next-line no-await-in-loop
-    const cur = await load(env, id);
+    const cur = await load(env, id, table);
     if (usable(cur, rejected, Date.now())) {
       return answer(cur);
     }
     // eslint-disable-next-line no-await-in-loop
-    const got = await underLease(env, id, rejected, fetchFn);
+    const got = await underLease(env, id, rejected, fetchFn, table);
     if (got) {
       return got;
     }
@@ -533,8 +564,8 @@ export async function freshToken(env, id, options = {}) {
 }
 
 /**
- * The transport's AuthProvider for server `id`: the token before each request, kept in memory
- * until it is about to expire; a refresh when the server answers 401.
+ * The transport's AuthProvider for server `id` (of `options.table`): the token before each
+ * request, kept in memory until it is about to expire; a refresh when the server answers 401.
  */
 export function oauthAuthProvider(env, id, options = {}) {
   let current = null;
@@ -558,15 +589,36 @@ export async function revokeGrant(env, row, { fetch: fetchFn = globalThis.fetch 
 }
 
 /**
+ * Forgets the grant of server `id` of `table` (its configuration stays in `oauth`, as `sealed`
+ * gives it), and revokes it where the server can: the grant the write replaced, read in the same
+ * batch, since a refresh may have stored another refresh token meanwhile. For a change of URL,
+ * client or scope, or a switch to headers (src/mcpadmin.js, src/personaladmin.js).
+ */
+export async function resetOauth(env, id, sealed, { table } = {}) {
+  const t = tableNamed(table);
+  const [before] = await env.DB.batch([
+    env.DB.prepare(`SELECT oauth, oauth_by FROM ${t} WHERE id = ?`).bind(Number(id)),
+    env.DB.prepare(`UPDATE ${t} SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
+      oauth_expires_at = NULL, oauth_refreshed_at = NULL, oauth_error = NULL, oauth_lock = NULL,
+      oauth_pending = NULL, oauth_state = NULL WHERE id = ?`).bind(sealed, Number(id)),
+  ]);
+  const was = before.results && before.results[0];
+  if (was && was.oauth_by) {
+    await revokeGrant(env, was);
+  }
+}
+
+/**
  * Disconnects server `row`: forgets its grant, and revokes it where the server can. What is
  * revoked is what the write replaced, read in the same batch: a refresh may have stored another
  * refresh token since `row` was read.
  */
 export async function disconnect(env, row, by, { fetch: fetchFn = globalThis.fetch } = {}) {
   const o = await openOauth(env, row.oauth).catch(() => ({}));
+  const table = tableOf(row);
   const [before] = await env.DB.batch([
-    env.DB.prepare('SELECT oauth FROM mcp_servers WHERE id = ?').bind(row.id),
-    env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
+    env.DB.prepare(`SELECT oauth FROM ${table} WHERE id = ?`).bind(row.id),
+    env.DB.prepare(`UPDATE ${table} SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
       oauth_expires_at = NULL, oauth_refreshed_at = NULL, oauth_error = NULL, oauth_lock = NULL,
       oauth_pending = NULL, oauth_state = NULL, tools = NULL, checked_at = NULL,
       check_error = NULL, updated_by = ?, updated_at = ? WHERE id = ?`)
@@ -585,28 +637,35 @@ export async function disconnect(env, row, by, { fetch: fetchFn = globalThis.fet
 
 /**
  * Cron: refreshes the grants nobody refreshed for KEEP_ALIVE_MS, so that refresh tokens that
- * expire unused stay alive. Resolves to what happened, per server id.
+ * expire unused stay alive, of both tables. Resolves to what happened, per server id (a
+ * person's as `personal:<id>`).
  */
 export async function keepOAuthAlive(env, options = {}) {
   const { now = Date.now(), fetch: fetchFn = globalThis.fetch } = options;
-  const { results } = await env.DB.prepare(`SELECT id, name FROM mcp_servers
-    WHERE auth = 'oauth' AND enabled = 1 AND oauth_by IS NOT NULL AND oauth_error IS NULL
-      AND (oauth_refreshed_at IS NULL OR oauth_refreshed_at < ?)
-    ORDER BY oauth_refreshed_at LIMIT 20`).bind(iso(now - KEEP_ALIVE_MS)).all();
   const out = {};
-  for (const s of results || []) {
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      const cur = await load(env, s.id);
-      if (cur.o.tokens.refresh_token) {
+  for (const table of OAUTH_TABLES) {
+    // eslint-disable-next-line no-await-in-loop
+    const { results } = await env.DB.prepare(`SELECT id, name FROM ${table}
+      WHERE auth = 'oauth' AND enabled = 1 AND oauth_by IS NOT NULL AND oauth_error IS NULL
+        AND (oauth_refreshed_at IS NULL OR oauth_refreshed_at < ?)
+      ORDER BY oauth_refreshed_at LIMIT 20`).bind(iso(now - KEEP_ALIVE_MS)).all();
+    for (const s of results || []) {
+      const key = table === 'mcp_servers' ? `${s.id}` : `personal:${s.id}`;
+      try {
         // eslint-disable-next-line no-await-in-loop
-        await freshToken(env, s.id, { rejected: cur.o.tokens.access_token, fetch: fetchFn });
-        out[`${s.id}`] = 'refreshed';
-      } else {
-        out[`${s.id}`] = 'no refresh token';
+        const cur = await load(env, s.id, table);
+        if (cur.o.tokens.refresh_token) {
+          // eslint-disable-next-line no-await-in-loop
+          await freshToken(env, s.id, {
+            rejected: cur.o.tokens.access_token, fetch: fetchFn, table,
+          });
+          out[key] = 'refreshed';
+        } else {
+          out[key] = 'no refresh token';
+        }
+      } catch (e) {
+        out[key] = String(e.message || e).slice(0, 200);
       }
-    } catch (e) {
-      out[`${s.id}`] = String(e.message || e).slice(0, 200);
     }
   }
   return out;

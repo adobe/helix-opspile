@@ -77,6 +77,22 @@ export async function currentSidebar(agent, session = null) {
 }
 
 /**
+ * Who wrote the sidebar message the turn running now answers (a person's id), or null: a turn on
+ * the thread's messages, one whose input is not a sidebar message of this agent's entry (a
+ * message steered in last), or a transcript that cannot be read. Asked as a script calls a
+ * personal MCP server, which works only for its owner (src/agent/mcp.js `AgentMcp.call`).
+ */
+export async function currentSpeaker(agent) {
+  const id = await currentSidebar(agent);
+  if (!id) {
+    return null;
+  }
+  const row = await agent.env.DB.prepare(`SELECT person FROM sidebar_messages
+    WHERE id = ? AND thread = ? AND role = 'person'`).bind(id, agent.name).first();
+  return row && row.person !== null && row.person !== undefined ? row.person : null;
+}
+
+/**
  * The agent's finished answer to a sidebar message (`turn`, with its `sidebar` id), into the
  * thread's sidebar; the inboxes of the thread's teams hear of it. Whether it was written.
  */

@@ -15,22 +15,23 @@ import {
   storedTools, storeTools, usableTools,
 } from './agent/globals.js';
 import { probe, serverWithHeaders } from './agent/mcpclient.js';
-import { REFERER } from './agent/referer.js';
 import {
   beginConnect, disconnectGrant, finishConnect, fluffyView, grantForState,
 } from './agent/fluffyjaws.js';
 import {
-  beginSignIn, CALLBACK_PATH, disconnect, finishSignIn, grantState, openOauth, revokeGrant,
+  beginSignIn, CALLBACK_PATH, disconnect, finishSignIn, grantState, openOauth, resetOauth,
   serverForState,
 } from './agent/mcpoauth.js';
 import {
-  appManifest, approveInstallation, createApp, currentApp, forgetGithub, installationsWithApprovals,
-  manifestAction, shownApp,
+  appManifest, approveInstallation, createApp, currentApp, forgetGithub, installations,
+  installationsWithApprovals, manifestAction, shownApp,
 } from './github.js';
 import { repoHref } from './address.js';
 import { closeInstalled } from './githubrequests.js';
 import { json, text } from './http.js';
-import { checkState, makeState, seal } from './post.js';
+import { fieldsFrom } from './mcpfields.js';
+import { personalCallback } from './personaladmin.js';
+import { checkState, makeState } from './post.js';
 import { repoName } from './kb.js';
 import { mayEdit, mayRead } from './kbaccess.js';
 import { isAdmin, managesTeam } from './roles.js';
@@ -78,17 +79,8 @@ import { isAdmin, managesTeam } from './roles.js';
  * back to `GET /api/kb/github/created`, which keeps the app and goes on to its installation.
  */
 
-const NAME = /^[a-z][a-z0-9_-]{0,31}$/;
-const HEADER = /^[A-Za-z0-9-]{1,64}$/;
-// The thread an agent calls for is named in the Referer, by opspile (src/agent/referer.js).
-const RESERVED = new Set(['host', 'content-length', 'content-type', 'accept', 'mcp-session-id',
-  'mcp-protocol-version', 'connection', 'cookie', REFERER.toLowerCase()]);
-const MAX_HEADERS = 10;
-const MAX_VALUE = 4096;
-const MAX_TEXT = 500;
 const NO_BASE = 'no such knowledge base';
 
-const clean = (v, n = MAX_TEXT) => String(v ?? '').trim().slice(0, n);
 const bad = (error) => json({ error }, 400);
 const parse = (s, fallback) => {
   try {
@@ -152,164 +144,6 @@ export async function ownerOf(env, me, repo, { read = false } = {}) {
     .bind(String(repo)).first();
   const may = base && await (read ? mayRead : mayEdit)(env, me, base);
   return may ? { scope: base.kind, slug: base.slug } : null;
-}
-
-/** `{ name: value }` from the request: an object, or `[{ name, value }]`. */
-function headersFrom(input) {
-  const entries = Array.isArray(input)
-    ? input.map((h) => [h && h.name, h && h.value])
-    : Object.entries(input || {});
-  const out = {};
-  for (const [rawName, rawValue] of entries) {
-    const name = clean(rawName, 64);
-    const value = String(rawValue ?? '').trim();
-    if (name || value) {
-      if (!HEADER.test(name)) {
-        return { error: `${name || 'a header'} is not a header name (letters, digits and -)` };
-      }
-      if (RESERVED.has(name.toLowerCase())) {
-        return { error: `the ${name} header is set by the MCP client itself` };
-      }
-      if (!value || value.length > MAX_VALUE || /[\r\n]/.test(value)) {
-        return { error: `give ${name} a value of one line (at most ${MAX_VALUE} characters)` };
-      }
-      out[name] = value;
-    }
-  }
-  if (Object.keys(out).length > MAX_HEADERS) {
-    return { error: `at most ${MAX_HEADERS} headers` };
-  }
-  return { headers: out };
-}
-
-/** The OAuth client staff gave, if any, and the scope, from the request: `{ config }`. */
-function oauthConfig(given, old) {
-  const clientId = clean(given.clientId, 300);
-  const secret = String(given.clientSecret ?? '').trim();
-  if (secret.length > MAX_VALUE || /[\r\n]/.test(secret)) {
-    return { error: `give the client secret on one line (at most ${MAX_VALUE} characters)` };
-  }
-  if (secret && !clientId) {
-    return { error: 'a client secret goes with a client id' };
-  }
-  // No secret given keeps the one of the same client.
-  const clientSecret = secret || (clientId && clientId === old.clientId ? old.clientSecret : '');
-  const scope = clean(given.scope, 500).split(/\s+/).filter(Boolean).join(' ');
-  return {
-    config: {
-      ...(clientId ? { clientId } : {}),
-      ...(clientSecret ? { clientSecret } : {}),
-      ...(scope ? { scope } : {}),
-    },
-  };
-}
-
-/**
- * The fields of a server that signs in with OAuth. It takes no headers. A new URL, a new
- * client or scope, or switching from headers forgets the grant: someone connects it again.
- */
-async function oauthFields(env, body, current, f) {
-  if (!env.TOKEN_KEY || !env.PUBLIC_ORIGIN) {
-    return { error: 'TOKEN_KEY and PUBLIC_ORIGIN must be set for OAuth sign-ins' };
-  }
-  const was = current.auth === 'oauth' ? await openOauth(env, current.oauth).catch(() => ({})) : {};
-  const old = was.config || {};
-  let config = old;
-  if (body.oauth !== undefined) {
-    const c = oauthConfig(body.oauth || {}, old);
-    if (c.error) {
-      return c;
-    }
-    config = c.config;
-  }
-  const out = { ...f };
-  if (current.auth !== 'oauth' || current.header_names) {
-    out.headers = null;
-    out.header_names = null;
-  }
-  if (current.auth !== 'oauth' || f.url !== current.url || JSON.stringify(config) !== JSON.stringify(old)) {
-    // A client registered for the same URL can sign in again; one staff gave changes with it.
-    const keep = current.auth === 'oauth' && f.url === current.url && !config.clientId
-      && was.client && !was.client.given;
-    out.oauth = await seal(env, JSON.stringify({
-      config, ...(keep ? { client: was.client, clientIssuer: was.clientIssuer } : {}),
-    }));
-    out.oauthReset = true;
-  }
-  return { fields: out };
-}
-
-/** The fields of a server from the request, checked. */
-async function fieldsFrom(env, body, current) {
-  const f = {
-    name: body.name !== undefined ? clean(body.name, 32).toLowerCase() : current.name,
-    url: body.url !== undefined ? clean(body.url) : current.url,
-    description: body.description !== undefined
-      ? (clean(body.description) || null) : current.description,
-    allow: body.allow !== undefined
-      ? clean(body.allow, 4000).split(/[\s,]+/).filter(Boolean).join(', ') || null
-      : current.allow,
-    enabled: Number(body.enabled !== undefined ? Boolean(body.enabled) : (current.enabled ?? 1)),
-  };
-  if (!NAME.test(f.name || '')) {
-    return { error: 'the name is lowercase letters, digits, - and _, starting with a letter, like docs' };
-  }
-  let url;
-  try {
-    url = new URL(f.url);
-  } catch {
-    return { error: 'give the server\'s https:// URL (its Streamable HTTP endpoint, often …/mcp)' };
-  }
-  if (url.protocol !== 'https:') {
-    return { error: 'the URL must be https://' };
-  }
-  if (url.username || url.password) {
-    return { error: 'put credentials in a header (e.g. Authorization), not in the URL' };
-  }
-  f.url = url.href;
-  f.auth = body.auth !== undefined ? String(body.auth) : (current.auth || 'headers');
-  if (!['headers', 'oauth'].includes(f.auth)) {
-    return { error: 'auth is headers or oauth' };
-  }
-  if (f.auth === 'oauth') {
-    return oauthFields(env, body, current, f);
-  }
-  if (current.auth === 'oauth') {
-    // Back to headers: the grant goes.
-    f.oauth = null;
-    f.oauthReset = true;
-  }
-  if (body.headers !== undefined) {
-    const h = headersFrom(body.headers);
-    if (h.error) {
-      return h;
-    }
-    const names = Object.keys(h.headers);
-    if (names.length && !env.TOKEN_KEY) {
-      return { error: 'TOKEN_KEY is not set, so headers cannot be stored' };
-    }
-    f.headers = names.length ? await seal(env, JSON.stringify(h.headers)) : null;
-    f.header_names = names.join(',') || null;
-  }
-  return { fields: f };
-}
-
-/**
- * Forgets the grant of server `id` (its configuration stays in `oauth`, sealed), and revokes it
- * where the server can: the grant the write replaced, read in the same batch, since a refresh
- * may have stored another refresh token meanwhile.
- */
-async function resetOauth(env, id, sealed) {
-  const [before] = await env.DB.batch([
-    env.DB.prepare('SELECT oauth, oauth_by FROM mcp_servers WHERE id = ?').bind(Number(id)),
-    env.DB.prepare(`UPDATE mcp_servers SET oauth = ?, oauth_by = NULL, oauth_at = NULL,
-      oauth_expires_at = NULL, oauth_refreshed_at = NULL, oauth_error = NULL, oauth_lock = NULL,
-      oauth_pending = NULL, oauth_state = NULL WHERE id = ?`).bind(sealed, Number(id)),
-  ]);
-  const was = before.results && before.results[0];
-  if (was && was.oauth_by) {
-    await revokeGrant(env, was);
-  }
 }
 
 const connected = (row) => row.auth !== 'oauth' || grantState(row) === 'connected';
@@ -411,12 +245,20 @@ async function globalsView(env, me, owner, only) {
       view.fluffyjaws = await fluffyView(env, { admin });
     }
     if (g.server === 'github') {
-      const app = await currentApp(env).catch(() => null);
+      const [app, users] = await Promise.all([
+        currentApp(env).catch(() => null), currentApp(env, 'write').catch(() => null),
+      ]);
       if (admin) {
         view.github = {
           app: shownApp(app),
           installations: app ? await installationsWithApprovals(env, app).catch(() => []) : [],
           configured: Boolean(env.TOKEN_KEY && env.PUBLIC_ORIGIN),
+          // The app people connect their own account with (src/agent/githubuser.js): where it is
+          // installed is where their personal GitHub reaches; nothing to allow here.
+          users: {
+            app: shownApp(users),
+            installations: users ? await installations(env, users).catch(() => []) : [],
+          },
         };
       } else if (app && await mayManage(env, me, owner.scope, owner.slug)) {
         // Team managers install it on their repositories; the admin team then allows that.
@@ -649,7 +491,13 @@ async function disconnectGlobal(env, me, body) {
 
 // ---- the GitHub App ----------------------------------------------------------------------
 
-/** POST /api/kb/github/manifest `{ org?, name? }`: where to post which manifest (admin team). */
+/** The state's purpose of creating an app of `kind`: GitHub sends it back with the code. */
+const appPurpose = (kind) => (kind === 'write' ? 'github-app-write' : 'github-app');
+
+/**
+ * POST /api/kb/github/manifest `{ org?, name?, kind? }`: where to post which manifest (admin
+ * team). `kind` 'write' is the app people connect their own GitHub account with.
+ */
 async function githubManifest(env, me, body) {
   if (!isAdmin(me)) {
     return json({ error: 'the admin team creates the GitHub App' }, 403);
@@ -657,11 +505,12 @@ async function githubManifest(env, me, body) {
   if (!env.TOKEN_KEY || !env.PUBLIC_ORIGIN) {
     return json({ error: 'TOKEN_KEY and PUBLIC_ORIGIN must be set first' }, 503);
   }
-  const action = manifestAction(body.org, await makeState(env, me.id, 'github-app'));
+  const kind = body.kind === 'write' ? 'write' : 'read';
+  const action = manifestAction(body.org, await makeState(env, me.id, appPurpose(kind)));
   if (!action) {
     return bad('that is not a GitHub account name');
   }
-  return json({ action, manifest: JSON.stringify(appManifest(env, { name: body.name })) });
+  return json({ action, manifest: JSON.stringify(appManifest(env, { name: body.name, kind })) });
 }
 
 /**
@@ -703,15 +552,23 @@ async function githubCreated(env, me, url) {
   if (!isAdmin(me)) {
     return text('Only the admin team creates the GitHub App.\n', 403);
   }
-  if (!await checkState(env, url.searchParams.get('state'), me.id, 'github-app')) {
+  const state = url.searchParams.get('state');
+  let kind = null;
+  for (const k of ['read', 'write']) {
+    // eslint-disable-next-line no-await-in-loop
+    if (!kind && await checkState(env, state, me.id, appPurpose(k))) {
+      kind = k;
+    }
+  }
+  if (!kind) {
     return text('This link expired or was not started here. Start again from the'
       + ' tools and MCP servers of a team.\n', 400);
   }
   try {
-    const app = await createApp(env, url.searchParams.get('code'), me.email || String(me.id));
+    const app = await createApp(env, url.searchParams.get('code'), me.email || String(me.id), kind);
     forgetGithub();
     console.log(JSON.stringify({
-      route: 'kb', github: 'app created', app: app.id, by: me.id,
+      route: 'kb', github: 'app created', app: app.id, kind, by: me.id,
     }));
     return new Response(null, {
       status: 302,
@@ -973,6 +830,10 @@ async function oauthStart(env, me, body) {
  */
 async function oauthCallback(env, me, url) {
   const row = await serverForState(env, url.searchParams.get('state'));
+  if (row && row.table === 'person_mcp_servers') {
+    // A person's own server (src/personaladmin.js): theirs to finish, back to their inbox.
+    return personalCallback(env, me, url, row);
+  }
   if (!row) {
     // The same callback finishes FluffyJaws' sign-in (the one redirect URI of its Okta client).
     const grant = await grantForState(env, url.searchParams.get('state'));

@@ -4816,7 +4816,8 @@ customer that are off in its channel; the MCP servers of the other teams whose i
 to the thread (`src/agent/staff.js`: the teams its channel is shared with, then those that follow
 what it shows) that are on in one of their channels, at most six; the global servers that are off
 and have an instance, and those only the admin team switches (`admins`: `slack_channels`) where
-they are on for another team or channel, with where. With `tool` it asks, with a reason, for the
+they are on for another team or channel, with where; and the personal servers of the person it
+talks to (see "Personal MCP servers"), theirs alone, never another person's. With `tool` it asks, with a reason, for the
 person it talks to, and only while it answers a sidebar message (never on the thread's messages,
 which customers write), at most five waiting at a time, never twice for the same. It may ask for
 what the list does not name, by id or name (`mcp:<id>`, `mcp:<name>`, `mcp:global:<name>`,
@@ -4843,7 +4844,10 @@ old, does not make another team's server the thread's own):
   admin team. Whoever only works the thread, that team's members too, may deny it or end a grant
   early, which takes nothing from anyone, but not grant it;
 - for a global server only the admin team switches, the admin team: as it switches it, so it
-  grants it, to one thread for a day.
+  grants it, to one thread for a day;
+- for a personal server (`approvers` `person:<id>`), its owner alone: it acts as them. Not their
+  team's managers, nor the admin team; anyone who works the thread may deny it or end it early.
+  It is no thread of anyone's inbox: its owner is the one in the sidebar.
 
 The request is a card in the sidebar, under the agent's answer to the message it was asked in
 (`toolCard` in `ui/inbox.js`): what it asks for, the agent's reason, what the tool does, and
@@ -5014,7 +5018,7 @@ verdict.
 | `request_partner_link` | asks the admin team, with evidence (threads and messages it may read, each with why), that a partner works for a customer (`link`, since when), no longer does (`end`, until when), or that it look at a pair that seems wrong or uncertain (`review`), from what its thread says or the person in its sidebar tells it, on its own or for them; or records that a quiet pair still works together (`active`: Clef's request to end it withdrawn, the pair not quiet until it is again; no decision). A request of the pair that waits takes the evidence instead of a second one, and the answer says so; the customer and the partner default to the thread's org, by its type (see "Partners"). The knowledge base's agent has it too, for the person in its conversation, whose evidence is any thread it reads there or what the person told it (their words) |
 | `request_account_link` | proposes to the admin team that an account of its thread that is staff by itself and that nobody linked (a Discord account with a staff role, the Teams tenant's admin accounts) is a colleague's, by their mail address, from what its thread or the person in its sidebar says, or a colleague's knowledge-base Contact whose `aliases` name it; on its own or for them. It links nothing: the admin team confirms or declines it in the account's thread (see "Adobe's accounts that say nothing of whose they are") |
 | `ask_teammate` | a question to one colleague on the thread's teams (by mail address, or by a name the inbox knows them by: theirs, or an account's linked to them, as a Discord handle the admin team linked; an account of Adobe's nobody linked yet it says so of, and points to `request_account_link`), with its best guess at each of up to three questions, for a reply or a runbook, never a fact alone; the more likely the colleague is to leave it unanswered, the more Clef must find it needs them, or it is refused and nobody is asked; they answer it in their inbox, and the agent is told in an input of its own (see "Questions") |
-| `request_tool` | only while it answers a sidebar message: the tools and MCP servers it does not have that it could ask for (its channel's, those of the other teams on its thread, the global ones), with whose each is and who grants it, and a request for one, also by id or name for one the list does not name; anyone on the team grants it to the thread for a day or denies it, in the sidebar, but another team's server only its managers or the admin team, in their inbox too; what it cannot have is said with who could turn it on, and where (see "Tool requests") |
+| `request_tool` | only while it answers a sidebar message: the tools and MCP servers it does not have that it could ask for (its channel's, those of the other teams on its thread, the global ones), with whose each is and who grants it, and a request for one, also by id or name for one the list does not name; anyone on the team grants it to the thread for a day or denies it, in the sidebar, but another team's server only its managers or the admin team, in their inbox too, and a personal server of the person it talks to only that person; what it cannot have is said with who could turn it on, and where (see "Tool requests", "Personal MCP servers") |
 | `sidebar_followup` | tells the person who asked something in the sidebar (`message`, its `sb_…` id) what has happened since, from a later turn on the thread's messages (`addSidebarFollowup` in `src/sidebar.js`): a new answer of the agent's to them, under their question; refused while it answers a sidebar message, for a message it did not answer yet, over a week old, or followed up three times |
 | `find_member` | whether someone is in the agent's channel (on Teams, its Teams team), by name or mail address (`src/mention-match.js`), from the platform's list of members in `channel_members`, listed again when over an hour old; two accounts of one mail address are one match. With no complete list to go by (a failed listing, a Teams shared channel, over 2000 members) it says it cannot tell |
 | `get_draft`, `update_draft`, `discard_draft` | the entry's shared draft and its sources, saved as the person `opspile agent` with the same version check as a person's save. `update_draft` holds a draft's length against the replies staff write (`src/agent/draftlength.js`, log-normal over characters): beyond one standard deviation (42 to 480 characters) it saves with a warning, beyond two (12 to 1625) it saves nothing and says why. `discard_draft` removes a draft the agent saved last when it is out of date (staff answered themselves); a colleague's draft it leaves alone. With the `computer`, `update_draft`'s `files` attaches pictures from it (a screenshot `playwright-cli` took): PNG, JPEG, GIF or WebP by their bytes, up to 5 MB and four a draft, kept in `FILES` under `drafts/<id>` for 30 days and named in `drafts.files` (migration 0103, `src/draftfiles.js`). Given, they replace the draft's; left out, they stay, as when a person edits the text. The draft line shows them ("Sent with it", `GET /api/draft/file`, served inline under `default-src 'none'`), and they go with it as the reply's files, as a person's own, whether it is sent from the line (as you or as the bot) or taken into the reply box (into its tray), under the channel's rule (src/attach.js). Unless `post_message` is on, this and `suggest_expert` are its only writes outside the knowledge bases: it cannot post, react or resolve. A person reads the draft and sends it. |
@@ -5224,7 +5228,8 @@ from a person's machine (`npm run memory:backfill`): `GET /api/admin/agent-memor
 agent's transcript as rows, a page at a time, and the script inserts them.
 
 **MCP servers with OAuth.** A server can sign in with OAuth instead of headers (`auth`
-'oauth', `src/agent/mcpoauth.js`); opspile is then the OAuth client. Someone who manages the
+'oauth', `src/agent/mcpoauth.js`; a person's own server too, `person_mcp_servers`, which the same
+code writes by its table: see "Personal MCP servers"); opspile is then the OAuth client. Someone who manages the
 server **connects** it in the editor: opspile asks the server without credentials and follows
 its 401 to the protected resource metadata (RFC 9728) and its authorization server's metadata
 (RFC 8414 or OpenID), and signs in as the client staff gave, else with opspile's client ID
@@ -5277,7 +5282,8 @@ hosted one, at `https://api.githubcopilot.com/mcp/readonly` with `X-MCP-Readonly
 from strangers that nobody screened). It authenticates with **installation tokens** of the
 opspile GitHub App (`src/github.js`), so it reads exactly the repositories the app is
 installed on, all of an account's or a selection, and nothing else; the app asks for read
-permissions only. The app is public, so that customers' organizations can install it too;
+permissions only (`github_apps.kind` 'read'; a second app, of kind 'write', is the one people
+connect their own account with, "Personal MCP servers"). The app is public, so that customers' organizations can install it too;
 since anyone can, an installation is used only after the admin team allowed it in the editor
 (`github_installations`), and a revoked one gets no more tokens. The admin team creates the app from the editor with GitHub's manifest flow:
 the page posts the manifest to GitHub, GitHub asks to confirm and sends them back with a code
@@ -5549,6 +5555,51 @@ request but keeps **no logs**: prompts carry customer messages, so request loggi
 
 **Replay.** Agents are not part of the replay path. Their output is user state (drafts) or
 pile 3 (git history); replaying pile 1 pokes them, but they find nothing past their watermark.
+
+### Personal MCP servers
+
+A person's own tools for the agents (`src/agent/personal.js`, migration 0167), in their menu of
+the inbox (Thread Agent, **Your tools for agents**, `ui/inbox.js`; the API is
+`src/personaladmin.js`, `/api/me/mcp` and `/api/me/github/*`). Only they see them; viewing as
+someone shows none and changes none. Two kinds:
+
+- **Their servers** (`person_mcp_servers`): any MCP server, by its URL, with request headers
+  sealed with `TOKEN_KEY` or an OAuth sign-in of theirs (the same fields and checks as a team's,
+  `src/mcpfields.js`; the OAuth grant is `src/agent/mcpoauth.js`'s, its callback the agents'
+  one, which hands a person's own back to them). Its id is `personal:<row>`; a script calls it
+  as `mcp__<name>_as_<handle>`, the handle the start of their mail address. It is told the thread
+  in its `Referer`, as a team's is ("The calling thread").
+- **Their GitHub**: GitHub's MCP server, read and write (`https://api.githubcopilot.com/mcp/`,
+  the same toolsets as the global one, with `X-MCP-Lockdown`), as their own GitHub account,
+  connected through the opspile GitHub App of kind `write` (`src/agent/githubuser.js`). The
+  admin team creates that app as the read-only one, with GitHub's manifest flow (its
+  permissions `WRITE_PERMISSIONS` in `src/github.js`: contents, issues, pull requests and
+  discussions written, the rest read; its callback `/api/me/github/callback`), and installs it
+  on the accounts people should reach, which needs no allowing: a user access token does what
+  both the app and the person may, so it reaches nothing they could not reach themselves. A person
+  connects it with PKCE; the user access token (eight hours) and its refresh token (six months,
+  used once each) are sealed in `github_user_grants`, refreshed one at a time under a lease as
+  the FluffyJaws grant is, and **Disconnect** revokes the authorization at GitHub
+  (docs/STATE-MACHINES.md, "GitHub user grant"). Its id is `personal:github:<person>`, its
+  namespace `mcp__github_as_<login>`. It is told no thread, as the global one is not. A personal
+  access token is no use for this where an organization restricts them, as Adobe's do; the
+  app's user tokens are what organizations allow.
+
+No switch turns one on, in any channel. A thread's agent gets one only as its owner grants it:
+it asks with `request_tool` while it answers their sidebar message (`personalOffers` lists the
+asker's own, and `askable` refuses anyone else's), and only they grant it, on the card in the
+sidebar (`approvers` `person:<id>`, `mayApprove`; their GitHub only once it is connected, their
+server once it is signed in: `personalGrantProblem`, and the card offers **Connect GitHub**,
+which comes back to the thread). The grant is the thread's for a day, as any ("Tool requests"),
+and `serversFor` adds the server to the agent's catalog while it lasts and the server is on.
+Even then **it is called only while the agent answers its owner's sidebar message**:
+`AgentMcp.call` (`src/agent/mcp.js`) asks who wrote the sidebar message the turn answers, from
+the turn's latest input as the script calls (`currentSpeaker`, `src/agent/sidebar.js`), and
+refuses the call, before it connects, in any other turn: one on the thread's messages, another
+colleague's sidebar message, a message steered into the turn. What customers or colleagues write
+never makes the agent act as someone. The prompt says the same (the `mcp-servers` section), and
+the grant's sidebar message says it to the agent as its owner's. Switched off or removed, the
+server is gone from the agent, granted or not. See docs/models/PersonalServer.tla.
 
 ### Agent tools
 

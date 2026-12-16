@@ -241,7 +241,7 @@ export async function syncGithubRequests(env, now = new Date()) {
  * say (the threads then say nothing of an installation waiting to be allowed).
  */
 async function appState(env, accounts) {
-  const row = await env.DB.prepare(`SELECT id, slug FROM github_apps
+  const row = await env.DB.prepare(`SELECT id, slug FROM github_apps WHERE kind = 'read'
     ORDER BY created_at DESC, id DESC LIMIT 1`).first().catch(() => null);
   if (!row) {
     return { app: null, installs: new Map() };

@@ -47,6 +47,26 @@ export const APP_PERMISSIONS = {
   statuses: 'read',
 };
 
+/**
+ * What the write app may do (`kind` 'write'): people connect their own GitHub account through it
+ * (src/agent/githubuser.js), and a user access token can do what both the app and the person may.
+ * Code, issues, pull requests and discussions it writes; the rest it reads.
+ */
+export const WRITE_PERMISSIONS = {
+  ...APP_PERMISSIONS,
+  contents: 'write',
+  discussions: 'write',
+  issues: 'write',
+  pull_requests: 'write',
+};
+
+/** Where GitHub sends a person back once they authorized the write app (src/personaladmin.js). */
+export const USER_CALLBACK_PATH = '/api/me/github/callback';
+
+/** The kinds of app: the agents' read-only one, and the one people connect their account with. */
+export const APP_KINDS = ['read', 'write'];
+const kindOf = (kind) => (kind === 'write' ? 'write' : 'read');
+
 const origin = (env) => String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
 
 /** GitHub's own limit on app names. */
@@ -54,24 +74,33 @@ const MAX_NAME = 34;
 
 /**
  * The manifest of the app, as the page posts it to GitHub. `name` must be unique on GitHub;
- * the admin can change it on GitHub's page too.
+ * the admin can change it on GitHub's page too. `kind` 'write' is the app people connect their
+ * own account with: it writes, and sends them back to USER_CALLBACK_PATH once they authorized it.
  */
-export function appManifest(env, { name } = {}) {
+export function appManifest(env, { name, kind = 'read' } = {}) {
   const base = origin(env);
   const host = base ? new URL(base).hostname.split('.')[0] : 'opspile';
+  const write = kindOf(kind) === 'write';
   return {
-    name: String(name || `opspile ${host}`).trim().slice(0, MAX_NAME),
+    name: String(name || `opspile ${host}${write ? ' users' : ''}`).trim().slice(0, MAX_NAME),
     url: base,
-    description: 'Lets the opspile thread agents read the repositories it is installed on,'
-      + ' through GitHub\'s MCP server (read-only).',
+    description: write
+      ? 'Lets people connect their own GitHub account to opspile, so that the thread agents they'
+        + ' grant it to act as them, through GitHub\'s MCP server: what both they and the app may.'
+      : 'Lets the opspile thread agents read the repositories it is installed on,'
+        + ' through GitHub\'s MCP server (read-only).',
     redirect_url: `${base}/api/kb/github/created`,
     setup_url: `${base}${adminHref({ tab: 'teams', query: { github: 'installed' } })}`,
     setup_on_update: true,
     // Installable on any account; opspile uses only the installations the admin team allows.
     public: true,
     hook_attributes: { url: `${base}/github/hook`, active: false },
-    default_permissions: APP_PERMISSIONS,
+    default_permissions: write ? WRITE_PERMISSIONS : APP_PERMISSIONS,
     default_events: [],
+    ...(write ? {
+      callback_urls: [`${base}${USER_CALLBACK_PATH}`],
+      request_oauth_on_install: false,
+    } : {}),
   };
 }
 
@@ -176,14 +205,21 @@ export async function github(path, { method = 'GET', token, body } = {}) {
   return data;
 }
 
-/** The app in use (the newest), with its private key unsealed; null when there is none. */
-export async function currentApp(env) {
-  const row = await env.DB.prepare('SELECT * FROM github_apps ORDER BY created_at DESC, id DESC LIMIT 1')
-    .first().catch(() => null);
+/**
+ * The app in use of `kind` (the newest), with its private key unsealed, and for the write app its
+ * client secret too; null when there is none.
+ */
+export async function currentApp(env, kind = 'read') {
+  const row = await env.DB.prepare(`SELECT * FROM github_apps WHERE kind = ?
+    ORDER BY created_at DESC, id DESC LIMIT 1`).bind(kindOf(kind)).first().catch(() => null);
   if (!row) {
     return null;
   }
-  return { ...row, privateKey: await unseal(env, row.private_key) };
+  const app = { ...row, privateKey: await unseal(env, row.private_key) };
+  if (kindOf(kind) === 'write') {
+    app.clientSecret = row.client_secret ? await unseal(env, row.client_secret) : null;
+  }
+  return app;
 }
 
 /** The app as the editor shows it: no secrets. */
@@ -193,6 +229,7 @@ export function shownApp(app) {
     slug: app.slug,
     name: app.name,
     owner: app.owner,
+    kind: app.kind || 'read',
     htmlUrl: app.html_url,
     installUrl: `https://github.com/apps/${app.slug}/installations/new`,
     createdBy: app.created_by,
@@ -202,9 +239,9 @@ export function shownApp(app) {
 
 /**
  * Trades the code GitHub sent back after the admin confirmed the manifest for the new app,
- * and keeps it. Resolves to the stored row (no secrets).
+ * and keeps it, of `kind`. Resolves to the stored row (no secrets).
  */
-export async function createApp(env, code, by) {
+export async function createApp(env, code, by, kind = 'read') {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(String(code || ''))) {
     throw new Error('GitHub did not send a code');
   }
@@ -223,6 +260,7 @@ export async function createApp(env, code, by) {
     webhook_secret: await sealed(app.webhook_secret),
     created_by: by,
     created_at: new Date().toISOString(),
+    kind: kindOf(kind),
   };
   const cols = Object.keys(row);
   await env.DB.prepare(`INSERT OR REPLACE INTO github_apps (${cols.join(', ')})

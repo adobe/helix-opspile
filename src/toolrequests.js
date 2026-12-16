@@ -18,8 +18,10 @@
  * grants or denies it there (`approvers`, migration 0146): anyone who may work the thread, but
  * for another team's MCP server that team's managers and the admin team, and for a global server
  * only the admin team switches the admin team; a request of theirs is also a thread of their
- * inbox (src/requestthreads.js, kind `tool`). A grant gives the thread's agent the tool for
- * GRANT_MS, in all its turns, on top of the switches of its team and channel; whoever may work
+ * inbox (src/requestthreads.js, kind `tool`). A personal MCP server (src/agent/personal.js) only
+ * its owner grants (`approvers` 'person:<id>'), in the sidebar alone: it is no thread of anyone's
+ * inbox, since they are the one who talks to the agent. A grant gives the thread's agent the tool
+ * for GRANT_MS, in all its turns, on top of the switches of its team and channel; whoever may work
  * the thread, or decide it, can end it earlier.
  *
  * This file is the record in D1 and its lifecycle, `status`:
@@ -49,27 +51,42 @@ const SHOWN = 50;
 /** A team as the agent and the inbox name it: its slug, and its name when that says more. */
 export const teamLabel = (slug, name) => `the ops team ${slug}${name && name !== slug ? ` (${name})` : ''}`;
 
+/** Whether `approvers` is a person's ('person:<id>', a personal server's owner): theirs alone. */
+export const isPersonApprovers = (approvers) => /^person:\d+$/.test(String(approvers || ''));
+
 /**
- * Who decides a request routed to `approvers` (a team's slug, or 'admin'), as the agent and the
- * inbox say it; anyone who may work the thread for null.
+ * Who decides a request routed to `approvers` (a team's slug, 'admin', or a person's), as the
+ * agent and the inbox say it; anyone who may work the thread for null. `name` is the team's
+ * name, or the person's.
  */
-export function decidersText(approvers, teamName = null) {
+export function decidersText(approvers, name = null) {
   if (!approvers) {
     return 'anyone who may work this thread';
   }
   if (approvers === 'admin') {
     return 'the admin team';
   }
-  return `the managers of ${teamLabel(approvers, teamName)}, or the admin team`;
+  if (isPersonApprovers(approvers)) {
+    return name || 'the colleague whose it is';
+  }
+  return `the managers of ${teamLabel(approvers, name)}, or the admin team`;
 }
 
 /**
  * Whether `me` decides a request routed to `approvers`: the admin team, and for a team's slug
- * its managers too, who manage its MCP servers (src/kbaccess.js `mayEdit`). Viewing as someone
- * else, they decide nothing (`decideTool` refuses it), but see what they would.
+ * its managers too, who manage its MCP servers (src/kbaccess.js `mayEdit`); for a person's, they
+ * alone, not the admin team: it acts as them. Viewing as someone else, they decide nothing
+ * (`decideTool` refuses it), but see what they would.
  */
-export const mayApprove = (me, approvers) => Boolean(me) && Boolean(approvers)
-  && (approvers === 'admin' ? isAdmin(me) : managesTeam(me, approvers));
+export function mayApprove(me, approvers) {
+  if (!me || !approvers) {
+    return false;
+  }
+  if (isPersonApprovers(approvers)) {
+    return !me.readonly && `person:${me.id}` === approvers;
+  }
+  return approvers === 'admin' ? isAdmin(me) : managesTeam(me, approvers);
+}
 
 /** The reason the agent gave, or `{ error }`. */
 export function cleanReason(input) {
@@ -103,7 +120,8 @@ const shape = (r, now) => ({
   title: r.title,
   about: r.about,
   reason: r.reason,
-  // Who decides it: null for whoever may work the thread, else a team's slug or 'admin'.
+  // Who decides it: null for whoever may work the thread, else a team's slug, 'admin', or a
+  // person's ('person:<id>', a personal server's owner).
   approvers: r.approvers || null,
   status: statusAt(r, now.toISOString()),
   created_at: r.created_at,
@@ -260,9 +278,11 @@ const routedShape = (r, now) => ({
 
 /**
  * SQL: request `r` is routed to a team of `?1` (a JSON array of slugs), or with `?2` to the admin
- * team: those routed to it, and to a team that has no manager to decide them.
+ * team: those routed to it, and to a team that has no manager to decide them. Never a personal
+ * server's: its owner decides it in the sidebar, and it is no team's.
  */
-const ROUTED_TO = `r.approvers IS NOT NULL AND (r.approvers IN (SELECT value FROM json_each(?1))
+const ROUTED_TO = `r.approvers IS NOT NULL AND r.approvers NOT LIKE 'person:%'
+  AND (r.approvers IN (SELECT value FROM json_each(?1))
   OR (?2 = 1 AND (r.approvers = 'admin' OR NOT EXISTS (SELECT 1 FROM team_members x
     WHERE x.team = r.approvers AND x.role = 'manager'))))`;
 
@@ -286,8 +306,8 @@ export async function routedRequests(env, {
 
 /** Request `id` with its thread, if it is a routed one (`routedShape`); else null. */
 export async function routedRequestOf(env, id, now = new Date()) {
-  const row = id && await env.DB.prepare(`${ROUTED} WHERE r.id = ? AND r.approvers IS NOT NULL`)
-    .bind(String(id)).first();
+  const row = id && await env.DB.prepare(`${ROUTED} WHERE r.id = ? AND r.approvers IS NOT NULL
+    AND r.approvers NOT LIKE 'person:%'`).bind(String(id)).first();
   return row ? routedShape(row, now) : null;
 }
 

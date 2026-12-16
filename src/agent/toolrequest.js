@@ -15,9 +15,14 @@ import { entryOf } from '../drafts.js';
 import { notifyRoom } from '../notify.js';
 import { announceRequest } from '../requestkeys.js';
 import {
-  cleanReason, decidersText, GRANT_MS, insertToolRequest, MAX_OPEN, openRequestFor, pendingCount,
-  teamLabel,
+  cleanReason, decidersText, GRANT_MS, insertToolRequest, isPersonApprovers, MAX_OPEN,
+  openRequestFor, pendingCount, teamLabel,
 } from '../toolrequests.js';
+import { sidebarAuthor } from './channelrequest.js';
+import { userApp } from './githubuser.js';
+import {
+  approverOf, isPersonal, parsePersonal, personalOffers, personalOwner,
+} from './personal.js';
 import {
   AGENT_TOOLS, agentTool, onPlatform, platformsOf, toolProblem, toolsFor,
 } from './agenttools.js';
@@ -41,7 +46,10 @@ import { serversFor } from './mcpclient.js';
  *   the teams its channel is shared with, then those that follow what it shows), that are on in
  *   one of their channels: at most MAX_OTHERS;
  * - the global servers (src/agent/globals.js) that are off and have an instance, and those only
- *   the admin team switches (`admins`) where they are on in another channel or team.
+ *   the admin team switches (`admins`) where they are on in another channel or team;
+ * - the personal servers of the person it talks to (src/agent/personal.js): theirs, and their
+ *   GitHub where people can connect one, which only they grant, and which work only while the
+ *   agent answers them in the sidebar. Never another person's.
  *
  * It may also ask for what it found elsewhere, by id or name (`askable`): any team's MCP server,
  * or a global one only the admin team switches. Never another customer's server: one customer's
@@ -53,9 +61,11 @@ import { serversFor } from './mcpclient.js';
  * (its credentials are opspile's, and another team's switch is for that team's channels only);
  * for another team's server, which carries that team's sealed headers, that team's managers and
  * the admin team, who manage it (src/mcpadmin.js); for a global server only the admin team
- * switches, the admin team. A request of theirs is also a thread of their inbox
+ * switches, the admin team; for a personal server, its owner alone (`person:<id>`), in the
+ * sidebar alone. A request of a team's managers or the admin team is also a thread of their inbox
  * (src/requestthreads.js, kind `tool`). A grant is the thread's, for every turn of its agent, for
- * GRANT_MS: it turns nothing on in any channel, neither the thread's nor the server's team's.
+ * GRANT_MS (a personal server's for its owner's sidebar turns only): it turns nothing on in any
+ * channel, neither the thread's nor the server's team's.
  */
 
 const HOURS = GRANT_MS / (60 * 60 * 1000);
@@ -150,12 +160,17 @@ const globalItem = (g, on, approvers) => ({
 const usable = (env, g) => instancesOf(env, g.server).then((r) => r.instances.length > 0)
   .catch(() => false);
 
+/** The id a server of serversFor has in the thread: a global one's by its key. */
+const heldId = (s) => (s.scope === 'global' ? `global:${s.slug}` : String(s.id));
+
 /**
  * What target `t` (the agent's) could be granted, most relevant first: `[{ id, kind, name, title,
  * about, whose?, approvers }]`, `id` being what the agent names it by (`web_search`, `mcp:12`,
- * `mcp:global:github`), `approvers` who decides it (null, a team's slug, 'admin').
+ * `mcp:global:github`, `mcp:personal:3`), `approvers` who decides it (null, a team's slug,
+ * 'admin', 'person:<id>'). `person` is who the agent talks to in the sidebar: their own servers
+ * are listed too, for them to grant.
  */
-export async function requestableFor(env, t) {
+export async function requestableFor(env, t, { person = null } = {}) {
   if (!t || !t.key || !env.DB) {
     return [];
   }
@@ -169,7 +184,7 @@ export async function requestableFor(env, t) {
     globalsOn(env),
   ]);
   const have = new Set(tools);
-  const has = new Set(servers.map((s) => (s.scope === 'global' ? `global:${s.slug}` : String(s.id))));
+  const has = new Set(servers.map(heldId));
   const out = AGENT_TOOLS
     .filter((x) => !x.internal && !have.has(x.tool) && !toolProblem(env, x.tool)
       && onPlatform(env, x.tool, t.source))
@@ -188,6 +203,10 @@ export async function requestableFor(env, t) {
       approvers: null,
     });
   }
+  // The person's own, next to the thread's: for them to grant, as they asked.
+  out.push(...await personalOffers(env, person, {
+    has, github: Boolean(await userApp(env).catch(() => null)),
+  }));
   for (const s of others.filter((r) => !has.has(String(r.id))).slice(0, MAX_OTHERS)) {
     out.push(otherItem(s, s.shared ? 'which your channel is shared with' : 'which follows what your thread shows'));
   }
@@ -206,7 +225,7 @@ export async function requestableFor(env, t) {
 
 /** `requestableFor`'s answer as the agent reads it. */
 export function requestableText(list) {
-  const any = 'You can also ask for a server you found elsewhere (another team\'s knowledge base, say), by its id or name: mcp:<id>, mcp:<name>, mcp:global:<name>; who decides is said then.';
+  const any = 'You can also ask for a server you found elsewhere (another team\'s knowledge base, say), by its id or name: mcp:<id>, mcp:<name>, mcp:global:<name>; who decides is said then. A personal server (mcp:personal:…) acts as the colleague it is of: only theirs, the one you talk to, are listed and may be asked for, only they grant it, and it works only while you answer them in the sidebar.';
   if (!list.length) {
     return `There is nothing listed you could ask for here: you have every tool and MCP server that works in this thread and that the teams on it use. ${any}`;
   }
@@ -293,6 +312,31 @@ async function serverAnswer(env, s, t, has) {
   return { item: otherItem({ ...s, team_name: team ? team.name : null }) };
 }
 
+/**
+ * The answer for a personal server the agent names (`ref`: `personal:…`, or a namespace of one,
+ * `<name>_as_<handle>`) that the list does not hold: none, or not of the person it talks to.
+ */
+function personalAnswer(ref, list, has, person) {
+  const found = list.find((x) => x.id === `mcp:${ref}` || x.server === ref
+    || (ref === 'personal:github' && x.id === 'mcp:personal:github'));
+  if (found) {
+    return { item: found };
+  }
+  const full = ref === 'personal:github' && person ? `personal:github:${person}` : ref;
+  if (has.has(full)) {
+    return { error: `You have the personal MCP server ${ref} already in this thread: it works while you answer its owner in the sidebar. Nothing was requested.` };
+  }
+  if (!person) {
+    return { error: 'A personal MCP server is asked for only for the person you talk to in the sidebar, who alone grants it. Nothing was requested.' };
+  }
+  const github = ref === 'personal:github' || /^github_as_/.test(ref) || /^personal:github:/.test(ref);
+  return {
+    error: github
+      ? 'There is no GitHub of the person you talk to that you could ask for here: the admin team has not set up the GitHub App for people\'s own accounts, or you named someone else\'s. Only the personal servers of the person you talk to are asked for, and only they grant them. Nothing was requested.'
+      : `${ref} is no personal MCP server of the person you talk to (switched off, removed, or someone else's): only theirs are asked for, and only they grant them. They add their own in their menu of the inbox, under Thread Agent. Nothing was requested.`,
+  };
+}
+
 /** What the agent named, without the forms it may come in: `mcp:…`, `mcp__<ns>`, `<name>`. */
 function refOf(wanted) {
   const ns = /^mcp__([A-Za-z0-9_]+?)(?:__\w+)?$/.exec(wanted);
@@ -305,21 +349,25 @@ function refOf(wanted) {
 /**
  * What the agent of target `t` may ask for by `wanted`, as it named it: `{ item }` (of
  * `requestableFor`'s `list`, or found elsewhere in the inbox) or `{ error }`, which says why not,
- * and who could give it, and where.
+ * and who could give it, and where. `person`: who it talks to, whose personal servers it may ask
+ * for (the list holds them).
  */
-export async function askable(env, t, wanted, list) {
+export async function askable(env, t, wanted, list, { person = null } = {}) {
   const listedItem = list.find((x) => x.id === wanted);
   if (listedItem) {
     return { item: listedItem };
   }
   const ref = refOf(wanted);
+  if (isPersonal(ref) || /_as_\w+$/.test(ref)) {
+    const has = new Set((await serversFor(env, t)).map(heldId));
+    return personalAnswer(ref, list, has, person);
+  }
   const tool = agentTool(ref);
   if (tool) {
     const found = list.find((x) => x.id === tool.tool);
     return found ? { item: found } : { error: toolAnswer(env, tool, t, await toolsFor(env, t)) };
   }
-  const has = new Set((await serversFor(env, t))
-    .map((s) => (s.scope === 'global' ? `global:${s.slug}` : String(s.id))));
+  const has = new Set((await serversFor(env, t)).map(heldId));
   // A global server, by its key (`global:github`, `fluffyjaws`) or an instance's name
   // (`github_<account>`).
   const gkey = ref.replace(/^global:/, '').replace(/^(github)_\w+$/, '$1');
@@ -357,7 +405,7 @@ async function announce(env, thread, request) {
   if (entry) {
     await notifyRoom(env, entry.teams, { type: 'sidebar', thread: entry.key });
   }
-  if (request && request.approvers) {
+  if (request && request.approvers && !isPersonApprovers(request.approvers)) {
     // A thread of their inbox (src/requestthreads.js): the team's room, and the admin team's.
     const teams = request.approvers === 'admin' ? [] : [request.approvers];
     await announceRequest(env, 'tool', request.id, { teams });
@@ -383,8 +431,11 @@ export async function requestTool(ctx, args, now = new Date()) {
     return { error: 'Only while you answer a sidebar message, for the person you talk to there: nothing was requested. Say in your note what you would need, and why.' };
   }
   const wanted = String((args && args.tool) || '').trim();
-  const list = await requestableFor(env, t);
-  const found = await askable(env, t, wanted, list);
+  // Whose own servers it may ask for: the author of the message it answers, and nobody's else.
+  const asker = await sidebarAuthor(env, t.key, sidebar).catch(() => null);
+  const person = asker ? asker.id : null;
+  const list = await requestableFor(env, t, { person });
+  const found = await askable(env, t, wanted, list, { person });
   if (found.error) {
     return { error: found.error };
   }
@@ -431,6 +482,10 @@ export async function requestTool(ctx, args, now = new Date()) {
 
 /** What the agent is told of request `r` it made, for `item` (`requestTool`'s). */
 export function requestedText(r, item = {}) {
+  if (isPersonApprovers(r.approvers)) {
+    const who = item.personName || 'the person you talk to';
+    return `requested (tool request ${r.id}): ${r.title}. Only ${who} may grant it, as it is theirs and acts as them: it shows in the sidebar under your answer, until ${r.deadline}. Once granted it works in this thread only while you answer ${who}'s sidebar messages. Nothing changed yet: say in your answer what you asked for and why, that they grant it under your answer${item.connected === false ? ' (connecting their GitHub account first)' : ''}, and do not wait for it in this turn.`;
+  }
   if (!r.approvers) {
     return `requested (tool request ${r.id}): ${r.title}. It shows in the sidebar under your answer, for anyone on the team to grant or deny, until ${r.deadline}. Nothing changed yet: say so in your answer, with what you need it for, and do not wait for it in this turn.`;
   }
@@ -449,6 +504,12 @@ export function requestedText(r, item = {}) {
 export async function approversNow(env, r, { team, org }) {
   if (r.kind !== 'server') {
     return { approvers: r.approvers || null };
+  }
+  if (isPersonal(r.name)) {
+    // A personal server's owner alone, whatever was stored: it acts as them.
+    const o = await personalOwner(env, r.name);
+    return o && o.owner ? { approvers: approverOf(o.owner) }
+      : { never: 'that personal MCP server was removed' };
   }
   const g = /^global:(.+)$/.exec(r.name);
   if (g) {
@@ -470,7 +531,9 @@ export async function approversNow(env, r, { team, org }) {
  * What the person who granted request `r` says to the agent in the sidebar, as a sidebar
  * message of theirs (src/agent/stub.js `decideTool`); also what the sidebar shows them say.
  */
-export const grantText = (r) => `Granted: you have **${r.title}** in this thread for the next ${HOURS} hours (tool request ${r.id}), in every turn, not only in the sidebar. Go on with what you needed it for.`;
+export const grantText = (r) => (parsePersonal(r.name)
+  ? `Granted: you have **${r.title}** in this thread for the next ${HOURS} hours (tool request ${r.id}). It is mine and acts as me: use it only while you answer my sidebar messages, for what I ask; opspile refuses it in any other turn. Go on with what you needed it for.`
+  : `Granted: you have **${r.title}** in this thread for the next ${HOURS} hours (tool request ${r.id}), in every turn, not only in the sidebar. Go on with what you needed it for.`);
 
 /** What the person who denied request `r` says to the agent in the sidebar. */
 export const denyText = (r) => `Denied: you do not get **${r.title}** (tool request ${r.id}). Go on without it.`;

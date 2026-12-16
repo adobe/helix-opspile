@@ -428,8 +428,8 @@ dialog.confirm .send { border-radius: var(--spectrum-corner-radius-100); padding
    scrolling under its title where they do not. */
 dialog.keysheet { width: min(calc(var(--spectrum-spacing-100) * 110), 94vw); max-height: 86vh; padding: 0; overflow: hidden; }
 dialog.keysheet form { display: flex; flex-direction: column; max-height: 86vh; }
-dialog:is(.keysheet, .notifyhelp) .top { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
-dialog:is(.keysheet, .notifyhelp) .close { flex: none; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
+dialog:is(.keysheet, .notifyhelp, .mytools) .top { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
+dialog:is(.keysheet, .notifyhelp, .mytools) .close { flex: none; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
 dialog.keysheet .groups { overflow: auto; columns: 2 calc(var(--spectrum-spacing-100) * 40); }
 dialog.keysheet section { break-inside: avoid; }
 dialog.keysheet .keys { display: grid; grid-template-columns: 1fr auto; margin: 0; }
@@ -439,6 +439,18 @@ dialog.keysheet .keys dd { margin: 0; text-align: right; white-space: nowrap; }
 dialog.notifyhelp { width: min(calc(var(--spectrum-spacing-100) * 70), 94vw); max-height: 88vh; overflow: hidden; }
 dialog.notifyhelp form { display: flex; flex-direction: column; max-height: 88vh; }
 dialog.notifyhelp .nh-body { overflow: auto; }
+/* Your tools for agents (your menu, Thread Agent): your GitHub and your MCP servers, a form to add one. */
+dialog.mytools { width: min(calc(var(--spectrum-spacing-100) * 80), 94vw); max-height: 88vh; overflow: auto; }
+dialog.mytools h3 { margin: var(--spectrum-spacing-300) 0 var(--spectrum-spacing-100); font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); }
+dialog.mytools .hint { margin: 0 0 var(--spectrum-spacing-75); color: var(--mute); font-size: var(--spectrum-font-size-75); overflow-wrap: anywhere; }
+dialog.mytools :is(.hint, .mt-note).err { color: var(--red); }
+dialog.mytools .mt-note { margin: 0 0 var(--spectrum-spacing-100); font-weight: var(--spectrum-bold-font-weight); }
+dialog.mytools .mt-srv { padding: var(--spectrum-spacing-100) 0; border-top: var(--spectrum-border-width-100) solid var(--line); }
+dialog.mytools .apply { flex-wrap: wrap; justify-content: flex-start; }
+dialog.mytools .apply a { align-self: center; }
+dialog.mytools .mt-add { display: grid; gap: var(--spectrum-spacing-100); }
+dialog.mytools .mt-add label { display: grid; gap: var(--spectrum-spacing-50); font-size: var(--spectrum-font-size-75); }
+dialog.mytools .mt-add label[hidden] { display: none; }
 dialog.notifyhelp .apply { flex-wrap: wrap; }
 /* What to follow (ui/followsuggest.js): in your menu's dialog, and in an empty personal view. */
 .getstarted { display: flex; flex-direction: column; gap: var(--spectrum-spacing-300); max-width: calc(var(--spectrum-spacing-100) * 75); margin: 0 auto; }
@@ -2344,6 +2356,13 @@ main.instant #threads, main.instant #pane, main.instant.reading #pane { transiti
 .spectrum .sc-body .tq button.grant { color: var(--spectrum-white); background: var(--spectrum-accent-background-color-default); border-color: transparent; }
 .spectrum .sc-body .tq button.grant:hover:not(:disabled) { color: var(--spectrum-white); background: var(--spectrum-accent-background-color-hover); }
 .spectrum .sc-body .tq button.grant:active:not(:disabled) { background: var(--spectrum-accent-background-color-down); }
+/* Connect GitHub on a request of your own GitHub: a link that looks like Grant. */
+.spectrum .sc-body .tq a.act { display: inline-flex; align-items: center; min-height: var(--spectrum-component-height-75);
+  padding: 0 var(--spectrum-component-pill-edge-to-text-75); border-radius: calc(var(--spectrum-component-height-75) / 2);
+  color: var(--spectrum-white); background: var(--spectrum-accent-background-color-default); font-size: var(--spectrum-font-size-75);
+  font-weight: var(--spectrum-bold-font-weight); text-decoration: none; }
+.spectrum .sc-body .tq a.act:hover { background: var(--spectrum-accent-background-color-hover); }
+.spectrum .sc-body .tq a.act:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
 /* A browser request (browserCard, ui/inbox.js): the tool request's card, with its state as a
    chip in the head, the scope asked for, the steps of the terminal's console, and a request
    that ended as one line. */
