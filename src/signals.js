@@ -651,19 +651,29 @@ export async function recentSignals(env, {
   // Apply the score before the limit so a busy channel cannot crowd out a relevant feed.
   // The scope predicate still decides access, even if the caller passes an unrelated ID.
   const ranked = Boolean(matches?.size);
-  const score = ranked ? `LEFT JOIN json_each(?${words.length + 4}) m ON m.key = s.id` : '';
+  // Keep in step with timely in signalrelevance.js. Put the time test in the join, not the
+  // WHERE: a stale match loses its boost and reason, but is still searchable.
+  const time = `?${words.length + 5}`;
+  const end = `COALESCE(i.ends_at, CASE WHEN i.kind = 'post' THEN i.at ELSE ${time} END)`;
+  const score = ranked ? `LEFT JOIN json_each(?${words.length + 4}) m ON m.key = s.id
+      AND i.at <= ${time} AND (${end} >= ${time}
+        OR (i.kind = 'post' AND i.at >= ?${words.length + 6})
+        OR EXISTS (SELECT 1 FROM json_each(m.value, '$.windows') w
+          WHERE ${end} >= w.value ->> 0 AND i.at <= w.value ->> 1))` : '';
   const rows = await all(
     env.SIGNALS,
-    `SELECT ${ranked ? "m.value ->> 'why' AS why," : ''} i.at, s.scope, s.name AS source_name, s.kind AS source_kind, i.kind,
+    `SELECT ${ranked ? "m.value ->> 'why' AS why," : ''} i.at, i.ends_at, s.scope, s.name AS source_name, s.kind AS source_kind, i.kind,
       i.service, i.title, SUBSTR(i.body, 1, 300) AS body, i.url FROM items i JOIN sources s ON s.id = i.source
     ${score}
     WHERE i.at >= ?1 AND (?2 IS NULL OR s.scope IN (SELECT value FROM json_each(?2))) ${like}
-    ORDER BY ${ranked ? "m.value ->> 'score' DESC," : ''} i.at DESC LIMIT ?3`,
+    ORDER BY ${ranked ? `i.at > ${time}, m.value ->> 'score' DESC,` : ''} i.at DESC LIMIT ?3`,
     iso(now.getTime() - Math.max(1, Math.min(KEEP_DAYS, Number(days) || 7)) * DAY),
     scopes ? JSON.stringify(scopes) : null,
     Math.max(1, Math.min(MAX_ROWS, Number(limit) || 50)),
     ...words.map((w) => `%${w.replace(/[%_]/g, '')}%`),
-    ...(ranked ? [JSON.stringify(Object.fromEntries(matches))] : []),
+    ...(ranked ? [
+      JSON.stringify(Object.fromEntries(matches)), now.toISOString(), iso(now.getTime() - DAY),
+    ] : []),
   );
   return { rows };
 }

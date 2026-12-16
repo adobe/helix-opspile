@@ -40,7 +40,7 @@ async function contexts(env, threads, target) {
   if (!threads.length) {
     return target?.org && !target.individual ? [{ org: target.org, team: target.team }] : [];
   }
-  const { results } = await env.DB.prepare(`SELECT t.thread, t.org, t.team,
+  const { results } = await env.DB.prepare(`SELECT t.thread, t.org, t.team, t.root_at, t.last_at,
       (SELECT json_group_array(tech) FROM thread_tech WHERE thread = t.thread) AS tech,
       (SELECT json_group_array(area) FROM thread_areas WHERE thread = t.thread
         AND area NOT IN (${UNCOUNTED_TOPICS})) AS areas,
@@ -136,22 +136,38 @@ export async function signalRelevance(env, { scopes = null, threads = [], target
       sites: new Set(JSON.parse(r.sites || '[]').flatMap(([field, v]) => siteNames(field, v))),
       stack: new Set(parts.filter((x) => x.tech).map((x) => productOf(x.tech, moves))),
     };
+    // Only matching evidence supplies a window. Don't fill gaps between separate threads.
+    const window = r.root_at && [r.root_at, r.last_at || r.root_at];
     for (const ref of refs.results) {
       const id = key(ref.kind, ref.url);
       const score = strength(ref, context);
-      if (score > (best.get(id) || 0)) {
-        best.set(id, score);
+      if (score > (best.get(id)?.score || 0)) {
+        best.set(id, { score, why: REASONS[score], windows: [] });
+      }
+      const match = best.get(id);
+      if (window && score === match?.score && match.windows.at(-1) !== window) {
+        match.windows.push(window);
       }
     }
   }
   const matches = new Map();
   for (const source of sources.results) {
-    const score = best.get(key(source.kind, feedUrl(source.url)));
-    if (score) {
-      matches.set(source.id, { score, why: REASONS[score] });
+    const match = best.get(key(source.kind, feedUrl(source.url)));
+    if (match) {
+      matches.set(source.id, match);
     }
   }
   return matches;
+}
+
+// Mirror recentSignals' SQL. A post without an end isn't an ongoing incident.
+function timely(s, match, now) {
+  if (!match || !s.start || s.start > now) {
+    return false;
+  }
+  const end = s.ends_at || (s.kind === 'post' ? s.start : now);
+  return end >= now || (s.kind === 'post' && Date.parse(now) - Date.parse(s.start) <= 86400000)
+    || match.windows.some(([start, last]) => end >= start && s.start <= last);
 }
 
 /** A hunch's time-ordered candidates after visibility checks. Use stable ties. Do not rank the
@@ -173,7 +189,10 @@ export async function rankHunchSignals(env, signals, threads, scopes, target, en
     scopes, threads: member ? [member] : threads, target,
   }).catch(() => new Map());
   entry?.matches.set(member, matches);
-  const score = (s) => matches.get(s.source)?.score || 0;
-  return [...signals].sort((a, b) => score(b) - score(a)).slice(0, 10)
-    .map((s) => (score(s) ? { ...s, why: matches.get(s.source).why } : s));
+  const now = new Date().toISOString();
+  return signals.map((s) => {
+    const match = matches.get(s.source);
+    return timely(s, match, now) ? { signal: { ...s, why: match.why }, score: match.score }
+      : { signal: s, score: 0 };
+  }).sort((a, b) => b.score - a.score).slice(0, 10).map((r) => r.signal);
 }
