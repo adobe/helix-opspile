@@ -17,11 +17,12 @@
  * already, with the styles, lists, quotes and code Slack shows; the other Block Kit blocks
  * (headers, sections, context, dividers, images, tables and data tables) are what apps send,
  * and `markdown` blocks are markdown. The mrkdwn `text` is read where there are no blocks to
- * read (old messages, some bots, the messages a message quotes): code first, then Slack's `<…>`
- * tokens, then `*bold*`, `_italics_` and `~strike-through~` where Slack takes them (after white
- * space or punctuation, around something that is not space). What Slack shows as text stays
- * text, and is escaped where markdown would read it as markup. A bot's legacy attachments are
- * read after the message (slackAttachmentsToMarkdown).
+ * read (old messages, some bots, the messages a message quotes): code and Slack's `<…>` tokens
+ * first, whichever starts first (code in a link's label is code in the link), then `*bold*`,
+ * `_italics_` and `~strike-through~` where Slack takes them (after white space or punctuation,
+ * around something that is not space). What Slack shows as text stays text, and is escaped
+ * where markdown would read it as markup. A bot's legacy attachments are read after the message
+ * (slackAttachmentsToMarkdown).
  */
 
 import { readMarkdown, writeMarkdown } from './mdast.js';
@@ -131,6 +132,11 @@ function unlinkCode(code, names) {
 const HOLD = '\uE010';
 const HELD = /\uE010(\d+)\uE010/g;
 
+/** The text of a link's label as nodes: its code spans code. */
+const labelCode = (n) => (n.type !== 'text' ? [n] : n.value.split(/`([^`\n]+)`/)
+  .map((part, i) => (i % 2 ? { type: 'inlineCode', value: part } : text(part)))
+  .filter((x) => x.value));
+
 /**
  * Bold, italics or strike-through as Slack reads them: the marker after the start, white
  * space, punctuation or another marker, then something that is not space, the same marker
@@ -158,9 +164,15 @@ function spans(line, held) {
 function mrkdwnLine(line, names) {
   const held = [];
   const hold = (nodes) => `${HOLD}${held.push(nodes) - 1}${HOLD}`;
-  const marked = line
-    .replace(/`([^`\n]+)`/g, (_, code) => hold([{ type: 'inlineCode', value: unlinkCode(code, names) }]))
-    .replace(/<([^<>\n]+)>/g, (_, inner) => hold(token(inner, names)));
+  // Code and tokens in one pass, whichever starts first: Slack links URLs and mentions in code
+  // (unlinkCode), and a link's label may have code in it (it escapes `<` and `>` in text, so a
+  // `>` ends the token), which is code in the link.
+  const marked = line.replace(/`([^`\n]+)`|<([^<>\n]+)>/g, (_, code, inner) => hold(
+    code !== undefined
+      ? [{ type: 'inlineCode', value: unlinkCode(code, names) }]
+      : token(inner, names).map((n) => (n.type === 'link'
+        ? { ...n, children: n.children.flatMap(labelCode) } : n)),
+  ));
   // Slack escapes `<`, `>` and `&` in text, so the tokens are held before they are decoded.
   return spans(decode(marked), held);
 }

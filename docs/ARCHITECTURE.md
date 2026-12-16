@@ -3683,11 +3683,16 @@ account (delegated `ChannelMessage.Send`, which also allows reactions) once. The
 email); tokens are encrypted with `TOKEN_KEY`, Microsoft tokens are refreshed when they expire.
 A reply goes to the latest platform thread of an inbox entry and comes back through the
 normal ingestion path, like any other message. Replies are written in Markdown; on Slack they
-are sent in mrkdwn (`**bold**` as `*bold*`, links as `<url|label>`, bullets as `•`). Mrkdwn has
-no tables: a reply or edit with one goes as a `markdown` block too, which Slack renders, table
+are sent in mrkdwn (`**bold**` as `*bold*`, links as `<url|label>`, bullets as `•`;
+`src/mrkdwn.js` reads what is in each line into a markdown tree and writes it from there). Slack
+styles a link as a whole, so code, bold or a mention in a link's label is its text there. Mrkdwn
+has no tables: a reply or edit with one goes as a `markdown` block too, which Slack renders, table
 and all, with the mrkdwn as its `text` (`slackBlocks` in `src/post.js`); where Slack refuses the
 block (`invalid_blocks`, `block_mismatch`), it goes once more as the text alone. A reply with
-files goes in mrkdwn still: `files.completeUploadExternal` takes its comment in mrkdwn.
+files goes in mrkdwn still: `files.completeUploadExternal` takes its comment in mrkdwn. The
+converters hold things in private-use characters while they work (U+E000 to U+E01F); none reaches
+a posted message on any platform (`withoutPlaceholders` in `src/markdown.js`, which logs one a
+converter left).
 
 **Who may reply.** Whoever may work the thread (`mayWork` in `src/shares.js`; `can_work` on
 `GET /api/thread`, which shows the reply box): the members of its teams, anyone whose personal

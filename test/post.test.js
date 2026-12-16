@@ -15,10 +15,10 @@ import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
 import {
-  channelPlace, checkState, connections, finishAuth, knownMentions, learnMembers, makeState,
-  keepTeamsPost, mentionable, post,
-  postableChannels, seal, slackAccounts, slackText, splitMentions, startAuth, teamsMessage, unseal,
-  withTypedBots, writtenMentions,
+  channelPlace, checkState, connections, discordMessage, finishAuth, knownMentions, learnMembers,
+  makeState, keepTeamsPost, mentionable, post,
+  postableChannels, seal, slackAccounts, slackBlocks, slackMarkdown, slackText, splitMentions,
+  startAuth, teamsBotMessage, teamsMessage, unseal, withTypedBots, writtenMentions,
 } from '../src/post.js';
 import { htmlToMarkdown } from '../src/html.js';
 import { suggestMentions } from '../src/mention-match.js';
@@ -100,6 +100,38 @@ describe('mentions', () => {
     assert.equal(slackText('@Ada see a<b & c>d', [ada]), '<@U1> see a&lt;b &amp; c&gt;d');
     assert.equal(slackText('<@U9> by hand', []), '&lt;@U9&gt; by hand');
     assert.equal(slackText('**@Ada**, see `a<b`', [ada]), '*<@U1>*, see `a&lt;b`');
+  });
+
+  it('writes the code in a Slack link label as its text, and a mention there as @Name', () => {
+    const url = 'https://acme.example/x';
+    assert.equal(slackText(`[see \`foo\`](${url})`), `<${url}|see foo>`);
+    assert.equal(
+      slackText(`[see \`foo\` and \`bar\`](${url}) and \`baz\``),
+      `<${url}|see foo and bar> and \`baz\``,
+    );
+    assert.equal(slackText(`[**bold** \`foo\`](${url})`), `<${url}|bold foo>`);
+    // A mention beside a link is one; in its label, where Slack takes none, it is the name.
+    assert.equal(slackText(`@Ada see [\`foo\`](${url})@Ada`, [ada]), `<@U1> see <${url}|foo><@U1>`);
+    assert.equal(slackText(`[@Ada's \`notes\`](${url}), @Ada`, [ada]), `<${url}|@Ada's notes>, <@U1>`);
+    // A table goes as a `markdown` block too, which Slack renders itself, code in labels and all.
+    const table = `| a |\n|---|\n| [see \`foo\`](${url}) @Ada |`;
+    assert.deepEqual(slackBlocks(table, [ada]), [{
+      type: 'markdown', text: `| a |\n|---|\n| [see \`foo\`](${url}) <@U1> |`,
+    }]);
+    assert.equal(slackText(table, [ada]), `| a |\n|---|\n| <${url}|see foo> <@U1> |`);
+  });
+
+  it('lets no placeholder reach a posted message, on any platform', () => {
+    // As a body read with one left in it would have (U+E010, src/slackmd.js).
+    const body = 'a\uE010b\uE0030\uE003 [`c`](https://acme.example/x) @Ada';
+    const sent = [
+      slackText(body, [ada]), slackMarkdown(body, [ada]), teamsMessage(body, [ada]).body.content,
+      teamsBotMessage(body, [ada]).text, discordMessage(body, [ada]).content,
+    ];
+    for (const out of sent) {
+      assert.doesNotMatch(out, /[\uE000-\uE01F]/, out);
+    }
+    assert.equal(sent[0], 'ab0 <https://acme.example/x|c> <@U1>');
   });
 
   it('writes Teams mentions as <at> with a mention entry each', () => {

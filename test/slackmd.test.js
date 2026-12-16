@@ -60,6 +60,27 @@ describe('slackToMarkdown', () => {
     assert.match(md, /`@Ada`/);
     assert.match(md, /```\nhttp:\/\/x\.example\/a\n```/);
   });
+
+  it('keeps the code in a link\'s label code, and leaves no placeholder in the label', () => {
+    const url = 'https://acme.example/x';
+    assert.equal(slackToMarkdown(`<${url}|see \`foo\`>`), `[see \`foo\`](${url})`);
+    assert.equal(
+      slackToMarkdown(`<${url}|see \`foo\` and \`bar\`> and \`baz\``),
+      `[see \`foo\` and \`bar\`](${url}) and \`baz\``,
+    );
+    assert.equal(slackToMarkdown(`*<${url}|\`foo\` bar>*`), `**[\`foo\` bar](${url})**`);
+    assert.equal(
+      slackToMarkdown(`<@U1> see <${url}|\`foo\`> <@U1>`, user),
+      `@Ada see [\`foo\`](${url}) @Ada`,
+    );
+    // A backtick in the address is no code.
+    assert.equal(slackToMarkdown('<https://acme.example/a`b`|c>'), '[c](https://acme.example/a`b`)');
+    // The rich text Slack makes of it: one link, in one style.
+    assert.equal(slackBlocksToMarkdown([{
+      type: 'rich_text',
+      elements: [{ type: 'rich_text_section', elements: [{ type: 'link', url, text: 'see foo and bar' }] }],
+    }]), `[see foo and bar](${url})`);
+  });
 });
 
 const section = (...elements) => ({ type: 'rich_text_section', elements });

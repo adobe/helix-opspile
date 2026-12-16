@@ -109,6 +109,12 @@ export function discordToMarkdown(text, names = {}) {
       node.value = node.value.replace(HELD, (_, n) => held[Number(n)]);
       return [node];
     }
+    // A token in a link's address or title is its name there too, never its placeholder.
+    for (const key of ['url', 'title']) {
+      if (typeof node[key] === 'string') {
+        node[key] = node[key].replace(HELD, (_, n) => held[Number(n)]);
+      }
+    }
     if (!node.children) {
       return [node];
     }
