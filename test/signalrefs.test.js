@@ -103,6 +103,30 @@ describe('feed declarations', () => {
     }
   });
 
+  it('indexes explicit Product Area topics without multiplying or subscribing to feeds', async () => {
+    const content = page('Product Area', `${rss(1)}\nsignal_topics: [cdn, assets/images, cdn]`);
+    const e = world({ [org]: { [area]: content }, [team]: { [area]: page('Product Area', rss(2)) } });
+    assert.equal((await syncSignalRefs(e)).compiled, 2);
+    const rows = e.DB.rows('SELECT topics FROM kb_signal_refs ORDER BY scope');
+    assert.deepEqual(rows.map((r) => JSON.parse(r.topics)), [['cdn', 'assets/images'], null]);
+    assert.equal((await signalDiscovery(e)).totals.missing, 2);
+    assert.equal(e.SIGNALS.rows('SELECT * FROM sources').length, 0);
+    assert.deepEqual(conceptSignals('team', area, content).refs, [{
+      path: area, kind: 'rss', url: feed(1), topics: ['cdn', 'assets/images'],
+    }]);
+  });
+
+  it('rejects malformed mappings and mappings on other types before a push', () => {
+    for (const ids of ['cdn', '[]', 'null', '[1]', '[{}]', '[a/b/c/d]', '[../name]', '[a, b, c, d, e, f, g, h, i]']) {
+      const content = page('Product Area', `${rss(1)}\nsignal_topics: ${ids}`);
+      assert.match(checkChanges([{ path: area, content }], { kind: 'team' }), /signal_topics/);
+    }
+    for (const [kind, path, type] of [['org', site, 'Site'], ['team', product, 'Product']]) {
+      const content = page(type, `${rss(1)}\nsignal_topics: [cdn]`);
+      assert.match(conceptSignals(kind, path, content).error, /signal_topics/);
+    }
+  });
+
   it('adds a connector without changing discovery, URL policy or poll dispatch', async () => {
     const kinds = {
       ...FEED_KINDS,
