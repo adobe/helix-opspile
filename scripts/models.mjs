@@ -170,15 +170,17 @@ const WORKER = `
   import { parentPort, workerData } from 'node:worker_threads';
   const { check, init } = await import(workerData.url);
   await init();
-  const before = process.threadCpuUsage();
+  // process.threadCpuUsage is Node 23.9 on: without it, the result has no cpuMs.
+  const before = process.threadCpuUsage?.();
   const { result } = check(workerData.input);
-  const { user, system } = process.threadCpuUsage(before);
-  parentPort.postMessage({ ...result, cpuMs: Math.round((user + system) / 1000) });`;
+  const used = before && process.threadCpuUsage(before);
+  parentPort.postMessage(used ? { ...result, cpuMs: Math.round((used.user + used.system) / 1000) } : result);`;
 
 /**
  * Checks configuration `config` of `model` in a worker thread: everystate's result, with
  * `cpuMs`, the CPU time of the check; or `{ status: 'timeout' }` once the worker's thread used
- * `limit` ms of CPU time (or `wall` ms passed), the worker ended then.
+ * `limit` ms of CPU time, with `cpuMs`, or once the clock's limit passed (`wall` ms, or `limit`
+ * on a Node without worker.cpuUsage), with `wall`, that limit in ms. The worker is ended then.
  */
 export function run(model, config, { limit = LIMIT_MS, wall = WALL_MS } = {}) {
   const input = { root: model.name, modules: modules(), config: config.text };
@@ -218,11 +220,17 @@ export function run(model, config, { limit = LIMIT_MS, wall = WALL_MS } = {}) {
         }, () => {});
       }, POLL_MS));
     }
-    timers.push(setTimeout(() => end({ status: 'timeout', distinct: null, wall: cpu }), cpu ? wall : limit));
+    const clock = cpu ? wall : limit;
+    timers.push(setTimeout(() => end({ status: 'timeout', distinct: null, wall: clock }), clock));
     w.once('message', (r) => end(r.cpuMs > limit ? { status: 'timeout', distinct: r.distinct, cpuMs: r.cpuMs } : r));
     w.once('error', (e) => end(null, e));
   });
 }
+
+/** What `npm test` says of configuration `file` whose check `r` (run) ended in a timeout. */
+export const tooLong = (file, r) => `${file} took more than ${r.wall ? `${r.wall / 1000} s on the clock`
+  : `${LIMIT_MS / 1000} s of CPU`}: bound it tighter for npm test, and check bigger bounds by hand `
+  + '(docs/models/README.md)';
 
 /** Runs `jobs` (functions returning promises), `n` at a time, in order of their results. */
 export async function pool(jobs, n = AT_ONCE) {
