@@ -22,7 +22,7 @@ import {
 import { rollupCogs } from './cogs/rollup.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
 import { queueRelabel } from './label.js';
-import { PLATFORMS } from './platforms.js';
+import { channelText, PLATFORMS } from './platforms.js';
 import { json } from './http.js';
 import { likePattern } from './like.js';
 import { ensureKnowledgeBase } from './kb.js';
@@ -194,14 +194,8 @@ const CHANNEL_FIELDS = [['name', 'name'], ['groupName', 'group_name'], ['orgName
 /** A channel's platform as the admin pages name it. */
 const platformLabel = (c) => ({ teams: 'Teams', discord: 'Discord', portal: 'Portal' }[c.source] || `Slack${c.shared ? ' Connect' : ''}`);
 
-/**
- * A channel's name as the admin pages show it: on Teams with its team (`acme-support › Main`),
- * on Slack and Discord as `#name`.
- */
-export function channelLabel(c) {
-  const name = c.name || c.channel_name || c.channel_id || '';
-  return c.source === 'teams' && c.group_name ? `${c.group_name} › ${name}` : `#${name}`;
-}
+/** A channel's name as the admin pages show it (`channelText`, src/platforms.js). */
+export const channelLabel = (c) => channelText(c, c.name || c.channel_name || c.channel_id || '');
 
 /** Letters and digits only, so `aem-acme › Main`, `aem acme main` and `acme/main` meet. */
 const compact = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');

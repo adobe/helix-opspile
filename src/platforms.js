@@ -26,3 +26,31 @@ export const platformName = (source) => NAMES[source] || String(source || 'unkno
 
 /** The account people connect for a platform: "Slack", "Microsoft", "Discord". */
 export const accountName = (source) => (source === 'teams' ? 'Microsoft' : platformName(source));
+
+/** Letters and digits only, lowercased: `Acme Corp` and `acme-corp` are the same name. */
+const bare = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * A customer portal channel's group (`channels.group_name`, its customer's name) when it says
+ * more than the channel's own name: `Acme Inc.` for `aem-acme-2`, nothing for `acme-corp` in
+ * `Acme Corp` or a channel grouped under its own name. '' for other platforms.
+ */
+export const portalGroup = (c, name = c.channel_name || c.name) => {
+  const group = String(c.group_name || '').trim();
+  return c.source === 'portal' && group && bare(group) !== bare(name) ? group : '';
+};
+
+/**
+ * A channel's name as people know it (a `channels` row, or one joined to it): on Teams with its
+ * team first (`acme-support › Main`); on the customer portal with its customer's name first
+ * (`Acme Inc. › #aem-acme-2`, `portalGroup`), since a customer's second channel is only
+ * numbered; elsewhere `#name`.
+ */
+export function channelText(c, name = c.channel_name || c.name || c.channel_id || '') {
+  const group = String(c.group_name || '').trim();
+  if (c.source === 'teams' && group) {
+    return `${group} › ${name}`;
+  }
+  const org = portalGroup(c, name);
+  return org ? `${org} › #${name}` : `#${name}`;
+}

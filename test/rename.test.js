@@ -373,6 +373,24 @@ describe('a renamed channel', () => {
     assert.equal(renamed, false);
     assert.equal(e.DB.sqlite.prepare('SELECT name FROM channels').get().name, 'aem-globex');
   });
+  it('follows a portal channel\'s group as its events name it, and keeps it when one does not', async () => {
+    const e = env();
+    const ref = { source: 'portal', tenant: 'cp1.embed.invalid', channelId: 'cp1' };
+    e.DB.sqlite.prepare(`INSERT INTO channels (source, tenant, channel_id, name, group_id, group_name,
+        shared, connected, fetched_at) VALUES ('portal', 'cp1.embed.invalid', 'cp1', 'aem-acme-2',
+        'cp1.embed.invalid', 'aem-acme-2', 1, '[]', '2026-01-01T00:00:00Z')`).run();
+    const changes = [];
+    const onChange = async (before, after) => changes.push([before.groupName, after.groupName]);
+    const group = () => e.DB.sqlite.prepare('SELECT name, group_name FROM channels').get();
+    assert.equal(await updateChannelName(e, { ...ref, name: 'aem-acme-2', groupName: 'Acme Inc.' }, undefined, { onChange }), true);
+    assert.deepEqual(changes, [['aem-acme-2', 'Acme Inc.']]);
+    assert.deepEqual({ ...group() }, { name: 'aem-acme-2', group_name: 'Acme Inc.' });
+    // An event that names no group (the portal's rename of the channel) leaves it.
+    assert.equal(await updateChannelName(e, { ...ref, name: 'aem-acme-two' }, undefined, { onChange }), true);
+    assert.deepEqual(changes.at(-1), ['Acme Inc.', 'Acme Inc.']);
+    assert.deepEqual({ ...group() }, { name: 'aem-acme-two', group_name: 'Acme Inc.' });
+  });
+
   it('moves a channel one job at a time, so the last rule change files it', async () => {
     const e = env();
     await ingest(e, {

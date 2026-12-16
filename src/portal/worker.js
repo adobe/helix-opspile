@@ -266,7 +266,7 @@ export class PortalPlatform extends WorkerEntrypoint {
 
   /** `{ channel, name, by }`: the customer's name a channel's members are told. */
   setAudienceName(args) {
-    return audienceName(this.env, args);
+    return this.#told(audienceName(this.env, args));
   }
 
   /** `{ channel, audience, by }`: who sees a channel's threads, `shared` or `individual`. */

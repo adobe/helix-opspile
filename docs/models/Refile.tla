@@ -6,7 +6,8 @@
    message), folders (a folder is where the rules file the channel, `channels/<org>/<team>/…`: its
    first two segments) and two changes, one after the other, each a folder the channel is to be
    filed under from then on: a rule change in the admin pages (`applyRules` in src/admin.js, with
-   `plan` and `enqueueMoves`) or a rename (`followChange`, from `getChannel` in src/lookup.js).
+   `plan` and `enqueueMoves`) or a rename (`followChange`, from `getChannel` in src/lookup.js, or
+   `updateChannelName` there, for an event that renames a channel or regroups a portal one).
    `want` is where the rules and the channel's row file it now; `row[t]` is thread t's
    `threads.path` (and org, team: one value); `rec[t]` its `threads.refile_from` (FixRecord), the
    folders some of its files may be in but the row's; `loc[i]` the folders that hold file i in
@@ -15,7 +16,8 @@
    A change is these steps, each one D1 statement (or reads that answer the same), or a send:
      Plan     `plan`: SELECT the channel, then its threads' rows: it moves where one differs (a
               rename asks only where the rules file it elsewhere than before: `was`, `now`)
-     Write    the rules saved (`write()` in `applyRules`), or the channel's row (`getChannel`)
+     Write    the rules saved (`write()` in `applyRules`), or the channel's row (`getChannel`,
+              `updateChannelName`)
      Read     `enqueueMoves`: SELECT thread, path FROM threads
      Send     `enqueueMoves`: the `refile` job, with those threads and their folders
    in the order Write, Plan, Read, Send for a rule change (Plan, Write, … without FixPlan) and
@@ -27,7 +29,7 @@
    a change files elsewhere than the rules before it (`since`, read before its Write) finds
    nothing to move when the same change is saved again, and the channel stays where it was
    (RefileBrokenReplan). A rename that fails is retried by the channel's next message
-   (`getChannel`), and is left out.
+   (`getChannel`) or the event's redelivery (`updateChannelName`), and is left out.
 
    A message (`processKey` in src/normalizer.js) is:
      Classify `classify(cache.rules, channel)`: where the rules say now, or said when its batch
@@ -162,6 +164,7 @@
      src/refile.js refile b2cc36fa
      src/admin.js applyRules a89b20b0
      src/lookup.js getChannel 61132b7b
+     src/lookup.js updateChannelName 4a107fcd
      src/threads.js indexMessage 43b397d1
      src/threads.js withoutFolders 414ab57c
      src/threads.js withFolder 04a58c38

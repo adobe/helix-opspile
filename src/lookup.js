@@ -382,11 +382,13 @@ export async function getChannel(env, {
 /**
  * Records a rename or creation that arrived as an event, without a lookup, as of when it
  * happened (`at`): one older than the row (out of order, or a replay of pile 1) is left out,
- * since the row knows a later name. A rename of a channel D1 knew runs `onChange(before,
- * after)` first, as `getChannel` does. Returns whether it renamed one.
+ * since the row knows a later name. `groupName`, when the event says one (a customer portal
+ * channel's company, src/normalize.js), is its group's new name; an event without one leaves the
+ * group as it is. A rename of a channel D1 knew runs `onChange(before, after)` first, as
+ * `getChannel` does. Returns whether it renamed one.
  */
 export async function updateChannelName(env, {
-  source, tenant, channelId, name, at,
+  source, tenant, channelId, name, groupName = null, at,
 }, now = Date.now(), { onChange } = {}) {
   const row = await env.DB.prepare(
     'SELECT * FROM channels WHERE source = ? AND tenant = ? AND channel_id = ?',
@@ -394,19 +396,19 @@ export async function updateChannelName(env, {
   if (row && at && row.fetched_at && Date.parse(row.fetched_at) > Date.parse(at)) {
     return false;
   }
-  const renamed = Boolean(row) && (row.name ?? null) !== (name ?? null);
+  const next = { ...row, name, ...(groupName ? { group_name: groupName } : {}) };
+  const renamed = Boolean(row) && classifiedChanged(row, next);
   if (renamed && onChange) {
-    const after = toChannel({ ...row, name }, source, channelId);
-    await onChange(toChannel(row, source, channelId), after);
+    await onChange(toChannel(row, source, channelId), toChannel(next, source, channelId));
   }
   // The check above, again in the write: of two events handled at once, the later one wins.
   // Moves queued for the one that lost do no harm, since a job files by the row as it is then.
   const written = await env.DB.prepare(`INSERT INTO channels
-      (source, tenant, channel_id, name, fetched_at) VALUES (?, ?, ?, ?, ?)
+      (source, tenant, channel_id, name, group_name, fetched_at) VALUES (?1, ?2, ?3, ?4, ?7, ?5)
     ON CONFLICT (source, tenant, channel_id) DO UPDATE SET name = excluded.name,
-      fetched_at = excluded.fetched_at
+      group_name = COALESCE(?7, channels.group_name), fetched_at = excluded.fetched_at
     WHERE ?6 IS NULL OR channels.fetched_at IS NULL OR channels.fetched_at <= excluded.fetched_at`)
-    .bind(source, tenant, channelId, name, at || new Date(now).toISOString(), at || null)
+    .bind(source, tenant, channelId, name, at || new Date(now).toISOString(), at || null, groupName)
     .run();
   return renamed && Boolean(written.meta && written.meta.changes);
 }

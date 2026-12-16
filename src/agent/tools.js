@@ -13,7 +13,7 @@
 import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
 import { createBashTool } from '@earendil-works/pi-durable/tools';
 import { Type } from 'typebox';
-import { platformName } from '../platforms.js';
+import { platformName, portalGroup } from '../platforms.js';
 import {
   AGENT_EMAIL, discardDraft, draftOf, draftsFor, entryOf, saveDraft,
 } from '../drafts.js';
@@ -276,10 +276,22 @@ function threadLines(res, args) {
   return `${lines.join('\n')}${more}`;
 }
 
+/**
+ * How a channel line names its group (`channels.group_name`): a portal channel's is its
+ * customer's organization, said only when it is more than the channel's name (`portalGroup`).
+ */
+function groupOf(c) {
+  if (c.source === 'portal') {
+    const org = portalGroup(c);
+    return org ? ` of the organization ${org}` : '';
+  }
+  return c.group_name ? ` in the team ${c.group_name}` : '';
+}
+
 /** A channel of src/agent/channelfind.js, in one line: what it is, whose, and why it matched. */
 function channelLine(c) {
   const name = c.name ? `#${c.name}` : 'channel (name unknown)';
-  const where = `${platformName(c.source)} ${name}${c.group_name ? ` in the team ${c.group_name}` : ''}`;
+  const where = `${platformName(c.source)} ${name}${groupOf(c)}`;
   const org = c.org ? `customer ${c.org}${c.org_name ? ` (${c.org_name})` : ''}${c.org_type !== 'customer' ? `, ${(ORG_TYPE[c.org_type] || c.org_type).toLowerCase()}` : ''}` : 'customer unknown';
   const team = c.team ? `ops team ${c.team}${c.shared.length ? `, shared with ${c.shared.join(', ')}` : ''}` : 'no ops team yet';
   const threads = c.threads ? `${c.threads} conversation${c.threads === 1 ? '' : 's'}, latest ${String(c.at || '').slice(0, 10)}` : 'no conversations yet';

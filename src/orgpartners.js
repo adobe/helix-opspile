@@ -25,10 +25,10 @@ import {
   clefRequests, dateOf, latestActive, openRequestsByPair, pairRequests, requestFor, SETTLES,
   settleRequests,
 } from './partnerrequests.js';
-import { platformName } from './platforms.js';
+import { channelText, platformName } from './platforms.js';
 import { isAdmin } from './roles.js';
 import {
-  byThread, channelText, factThreads, markSeen, md, messageHref, namedIn, PEOPLE, postedFrom,
+  byThread, factThreads, markSeen, md, messageHref, namedIn, PEOPLE, postedFrom,
   quoteLines, threadSection, threadsOf, whoCouldKnow, withQuotes,
 } from './requestevidence.js';
 import { UNASSIGNED } from './rules.js';

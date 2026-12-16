@@ -14,6 +14,7 @@ import { accessClaims, signedClaims } from '../access.js';
 import { hostIdentity, tokenUser, UpstreamError } from './integration-identity.js';
 import { accessState, captureAccess, pruneAccess } from './integration-requests.js';
 import { autoEnroll, verifiedEmail } from './integration-auto.js';
+import { channelOf, tellChannel } from './store.js';
 
 export const BASE = '/integrations/portal/v1';
 export const WEEK = 7 * 24 * 60 * 60;
@@ -122,13 +123,21 @@ async function samePerson(db, m, c, sec) {
   return { verified, verifiedAt, people };
 }
 
-/** The provider's name of a channel's own tenant, when it has none yet. Best effort. */
-async function recordOrgName(db, channel, c) {
+/**
+ * The provider's name of a channel's own tenant, when it has none yet, told to the inbox, which
+ * groups the channel under it. Best effort.
+ */
+async function recordOrgName(env, channel, c) {
   try {
     const name = String(await c.organization(c.tenant) || '').trim().slice(0, 200);
-    if (name) {
-      await db.prepare(`UPDATE integration_customers SET org_name = ? WHERE channel = ?
-        AND org_name IS NULL`).bind(name, channel).run();
+    if (!name) {
+      return;
+    }
+    const { meta } = await env.DB.prepare(`UPDATE integration_customers SET org_name = ?
+      WHERE channel = ? AND org_name IS NULL`).bind(name, channel).run();
+    const row = meta && meta.changes ? await channelOf(env, `${channel}.embed.invalid`, channel) : null;
+    if (row) {
+      await tellChannel(env, row);
     }
   } catch {
     console.warn('portal integration: organization name not recorded');
@@ -289,7 +298,7 @@ export async function authorize(request, env, scope, options = {}) {
   const person = await samePerson(env.DB, member, c, now);
   if (identity && !member.orgName && c.organization && c.tenant === member.channelTenant) {
     // A channel made by hand, or before its name was readable: the provider names its tenant.
-    options.waitUntil?.(recordOrgName(env.DB, member.channel, c));
+    options.waitUntil?.(recordOrgName(env, member.channel, c));
   }
   return { ...member, ...person, topics: JSON.parse(host.topics) };
 }

@@ -11,6 +11,7 @@
  */
 
 import { threadHref } from './address.js';
+import { channelText } from './platforms.js';
 import { isAdmin } from './roles.js';
 import { maySee, teamsOf } from './shares.js';
 
@@ -57,12 +58,6 @@ export const hasWord = (text, word) => new RegExp(`(^|[^a-z0-9])${escapeRe(word)
 async function rows(env, sql, ...args) {
   const { results } = await env.DB.prepare(sql).bind(...args).all();
   return results || [];
-}
-
-/** A channel's name as people know it: on Teams with its team first. */
-export function channelText(r) {
-  const name = r.channel_name || r.name || r.channel_id || '';
-  return r.source === 'teams' && r.group_name ? `${r.group_name} › ${name}` : `#${name}`;
 }
 
 /** Each message with its thread, channel and author, as the lists here read them. */

@@ -281,9 +281,11 @@ passed, the page looks again every minute while it is on screen.
 payload and `threads.path` say where it stands. The watermarks of what has to be redone are cleared
 before the thread row moves, since a retry compares against that row. Two things start a move: a
 rule change in the admin pages (`plan`, `enqueueMoves`), and a change in what the rules read of one
-channel (`followChange`): its name, its Teams team's name or its Slack Connect teams, from a Slack
-rename event, a Teams notice of a rename (which looks the channel up again) or a lookup that finds
-them changed (a day after the last, also from the cron). That one queues jobs only when the rules
+channel (`followChange`): its name, its Teams team's name, its Slack Connect teams or a customer
+portal channel's group (its customer's name), from a Slack rename event, a Teams notice of a
+rename (which looks the channel up again), a portal event that names the channel
+(`updateChannelName`; one without a group leaves it) or a lookup that finds them changed (a day
+after the last, also from the cron). That one queues jobs only when the rules
 classify the channel differently than before, before the channel's row is written (the row is
 the guard: a failure to queue fails the job with the old row, and its retry finds the change
 again; the jobs wait 30 seconds, so they read the new row), and before the message that came

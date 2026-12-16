@@ -12,6 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { channelLabel } from '../src/admin.js';
 import { api } from '../src/api.js';
 import { consume } from '../src/normalizer.js';
 import { movedFolder } from '../src/refile.js';
@@ -1101,5 +1102,18 @@ describe('admin: channel search', () => {
     assert.deepEqual(await found(e, 'helix ops globex'), ['C2']);
     assert.deepEqual(await found(e, '#aem-acme'), ['C1']);
     assert.deepEqual(await found(e, 'initech nothing'), []);
+  });
+
+  it('names a customer portal channel with its organization, and only once', () => {
+    const portal = (name, group) => ({
+      source: 'portal', name, group_name: group, channel_id: 'cp1',
+    });
+    assert.equal(channelLabel(portal('aem-initech-2', 'Initech Labs')), 'Initech Labs › #aem-initech-2');
+    // Grouped under its own name, as a channel whose organization has no name is.
+    assert.equal(channelLabel(portal('aem-initech-3', 'AEM-Initech-3')), '#aem-initech-3');
+    assert.equal(channelLabel(portal('aem-initech-4', null)), '#aem-initech-4');
+    // A channel named for its customer: the same name, but for case and punctuation.
+    assert.equal(channelLabel(portal('initech-corp', 'Initech Corp')), '#initech-corp');
+    assert.equal(channelLabel({ source: 'teams', name: 'Main', group_name: 'aem-initech' }), 'aem-initech › Main');
   });
 });

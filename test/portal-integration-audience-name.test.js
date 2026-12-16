@@ -18,7 +18,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
+import { consume } from '../src/normalizer.js';
+import { deliver } from '../src/portal/events.js';
 import { resetIdentityCache } from '../src/portal/integration-identity.js';
+import { receive } from '../src/portalsource.js';
 import { quiet } from './fakes.js';
 import { d1, PORTAL } from './d1.js';
 import {
@@ -116,6 +119,74 @@ describe('the customer a shared channel is shared with (audienceName)', () => {
     assert.equal((await shared(w)).audienceName, 'Mill');
     const bo = await w.token({ user: BO });
     assert.ok(!('audienceName' in await shared(w, { host: 'desk', bearer: bo })));
+  });
+});
+
+/**
+ * The world with the portal's events reaching the inbox, as its Workers are bound: `pump()`
+ * delivers them and runs what the inbox queued (filing, moves), until both are through.
+ */
+function told(w) {
+  const queued = [];
+  /* eslint-disable no-param-reassign */
+  w.portal.OPSPILE.events = (list) => receive(w.inbox, list);
+  w.inbox.NORMALIZE.send = async (body) => queued.push(body);
+  /* eslint-enable no-param-reassign */
+  return async () => {
+    for (let i = 0; i < 20; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const { sent } = await deliver(w.portal);
+      if (!sent && !queued.length) {
+        return;
+      }
+      const messages = queued.splice(0).map((body) => ({ body, ack() {}, retry() {} }));
+      // eslint-disable-next-line no-await-in-loop
+      await quiet(() => consume({ messages }, w.inbox));
+    }
+    throw new Error('the portal and the inbox never came to rest');
+  };
+}
+
+describe('the customer an integration channel is grouped under in the inbox', () => {
+  const group = (w) => w.inbox.DB.rows("SELECT name, group_name FROM channels WHERE source = 'portal'");
+  const filed = (w) => w.inbox.DB.rows('SELECT team, org FROM threads');
+  const said = (w) => w.db.rows(`SELECT json_extract(body, '$.type') AS type,
+      json_extract(body, '$.channel.company') AS company FROM events ORDER BY seq`)
+    .filter((e) => e.type !== 'channel' || e.company);
+
+  it('is its organization, on every event, and the admin team\'s name once it gives one', async () => {
+    const w = world();
+    const pump = told(w);
+    const channel = w.handMade('panel', ORG, 'agents-mill', ADA);
+    const created = await w.call('POST', '/threads', { body: { title: 'Exports', body: 'They time out.' } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    await pump();
+    assert.deepEqual(group(w), [{ name: 'agents-mill', group_name: IMS_NAME }]);
+    assert.deepEqual(filed(w), [{ team: 'agents', org: 'mill' }]);
+    // Told the inbox at once, not with the channel's next message; its threads stay where its
+    // rules put them. (The portal's clock is the inbox's, as in production.)
+    w.time.now = Date.now();
+    assert.equal((await named(w, { channel, name: 'Mill Paper' })).status, 200);
+    await pump();
+    assert.deepEqual(group(w), [{ name: 'agents-mill', group_name: 'Mill Paper' }]);
+    assert.deepEqual(filed(w), [{ team: 'agents', org: 'mill' }]);
+    // A message's event and the channel's say the same, so none undoes another.
+    assert.deepEqual(said(w), [
+      { type: 'message', company: IMS_NAME }, { type: 'channel', company: 'Mill Paper' },
+    ]);
+    await w.call('POST', '/threads', { body: { title: 'Again', body: 'Still.' } });
+    await pump();
+    assert.deepEqual(group(w), [{ name: 'agents-mill', group_name: 'Mill Paper' }]);
+  });
+
+  it('is the channel\'s own name while its organization has none', async () => {
+    const w = world();
+    const pump = told(w);
+    w.upstream.scope = false;
+    w.handMade('panel', ORG, 'agents-mill', ADA);
+    assert.equal((await w.call('POST', '/threads', { body: { title: 'Hi', body: 'Hello.' } })).status, 201);
+    await pump();
+    assert.deepEqual(group(w), [{ name: 'agents-mill', group_name: 'agents-mill' }]);
   });
 });
 
