@@ -11,6 +11,7 @@
  */
 
 import { parseDocument } from 'yaml';
+import { isTopicId } from './areas.js';
 import { isEntry, scalar, splitFrontmatter } from './agent/okf.js';
 import { readBlobs, treeFiles } from './agent/repos.js';
 import { feedDefinition } from './signalkinds.js';
@@ -21,6 +22,7 @@ import { personById } from './inboxperson.js';
 export const signalPath = (path) => isEntry(path) && /^(products|product-areas|sites)\/.+\.md$/.test(path);
 const BLOBS = 20;
 const MAX_FEEDS = 20;
+const MAX_TOPICS = 8;
 const MAX_URL = 2048;
 
 /** Only these OKF types can name a public feed. Never a portal end user's KB. */
@@ -39,7 +41,7 @@ export function conceptSignals(kind, path, text, kinds) {
   if (!fm && signalPath(path) && String(text).startsWith('---')) {
     return { error: 'incomplete frontmatter' };
   }
-  if (!fm || !/^(?:signals|"signals"|'signals')[ \t]*:/m.test(fm.yaml)) {
+  if (!fm || !/^["']?(?:signals|signal_topics)["']?[ \t]*:/m.test(fm.yaml)) {
     return { refs: [] };
   }
   const type = scalar(fm.yaml, 'type');
@@ -47,9 +49,13 @@ export function conceptSignals(kind, path, text, kinds) {
     return { error: 'signals belong on a team Product, a Product Area or a customer Site only' };
   }
   let entries;
+  let topics;
   try {
     const doc = parseDocument(fm.yaml, { logLevel: 'silent' });
     if (!doc.errors.length && !doc.warnings.length && doc.get('type') === type) {
+      if (doc.has('signal_topics')) {
+        topics = doc.get('signal_topics', true)?.toJS(doc, { maxAliasCount: 0 }) ?? null;
+      }
       entries = doc.get('signals', true)?.toJS(doc, { maxAliasCount: 0 });
     }
   } catch {
@@ -57,6 +63,13 @@ export function conceptSignals(kind, path, text, kinds) {
   }
   if (!Array.isArray(entries) || entries.length > MAX_FEEDS) {
     return { error: `signals must be a YAML list of at most ${MAX_FEEDS} feeds` };
+  }
+  if (topics !== undefined) {
+    if (type !== 'Product Area' || !Array.isArray(topics) || !topics.length
+      || topics.length > MAX_TOPICS || topics.some((id) => typeof id !== 'string' || !isTopicId(id))) {
+      return { error: `signal_topics needs 1 to ${MAX_TOPICS} topic paths on a Product Area` };
+    }
+    topics = [...new Set(topics)];
   }
   const refs = new Map();
   for (const entry of entries) {
@@ -74,7 +87,9 @@ export function conceptSignals(kind, path, text, kinds) {
       return { error: 'monitor only public URLs without query parameters' };
     }
     if (!refs.has(key) || entry.monitor) {
-      refs.set(key, { path, ...feed, ...(entry.monitor ? { monitor: true } : {}) });
+      refs.set(key, {
+        path, ...feed, ...(entry.monitor ? { monitor: true } : {}), ...(topics ? { topics } : {}),
+      });
     }
   }
   return { refs: [...refs.values()] };
@@ -197,7 +212,7 @@ export async function syncSignalRefs(env, { limit = 30, parallel = 4 } = {}) {
 export async function signalDiscovery(env) {
   const [[refs, issues, coverage], configured] = await Promise.all([
     env.DB.batch([
-      env.DB.prepare('SELECT * FROM kb_signal_refs ORDER BY scope, path, kind, url'),
+      env.DB.prepare('SELECT repo, scope, path, kind, url FROM kb_signal_refs ORDER BY scope, path, kind, url'),
       env.DB.prepare(`SELECT k.repo, i.problem FROM kb_signal_scopes k JOIN kb_signal_index i
         ON i.repo = k.repo WHERE i.problem IS NOT NULL ORDER BY k.repo`),
       env.DB.prepare(`SELECT COUNT(*) AS total, COUNT(i.head) AS indexed FROM kb_signal_scopes k

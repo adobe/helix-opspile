@@ -3496,6 +3496,22 @@ characters. No channel, user credentials, scope or polling intervals. Both the e
 agent's `kb_write` check declarations before writing; neither fetches the URLs. A reference is
 **not** a subscription or a grant to read one, even on an admin team's product page.
 
+A Product Area can name Clef topics independently of its filename. For example, on
+`product-areas/image-service.md`:
+
+```yaml
+signal_topics: [assets/images, delivery/cache]
+signals:
+  - kind: rss
+    url: https://status.example.org/feed
+```
+
+`signal_topics` replaces the default filename match for every feed on this page. Use one to eight
+IDs from `areas/`, without that prefix or `.md`. Only enabled, confirmed topics match at read time,
+including their counted descendants. An unknown or retired mapping is inert, not a fallback to
+the filename. Keep the mapping current when renaming a topic. It changes neither what Clef asks
+nor who owns or can see the feed. Omit the field to keep the original path rule.
+
 The inbox database indexes the references (`kb_signal_index`, one complete snapshot per repo;
 `kb_signal_refs`, one row per path, kind and normalized URL). The scope comes from
 `knowledge_bases`, excluding end users, teams that are gone and merged customers. A push to a
@@ -3532,8 +3548,8 @@ response, not IDs, items or access. Different validators cause a full read rathe
 **Signal relevance** (src/signalrelevance.js). The agent's default `query_signals` ranks visible
 feeds before limiting the rows. An exact site match comes first (a `site` fact or the host of a
 URL against a Site's path, title or aliases in that customer's KB). Then a thread product
-(`thread_tech`; features count for their product), a Product Area whose relative path matches a
-counted topic or its parent, then a product on the customer's stack (`org_stacks`; resolve catalog
+(`thread_tech`; features count for their product), a Product Area whose `signal_topics` or default
+path matches a counted topic or its parent, then a product on the customer's stack (resolve catalog
 moves). A customer's KB conversation also favors feeds of its Sites. Keep the strongest reason
 per source, not a vote per mention. Ties keep the old time order. No match grants access. Never
 return the site, path, stack contents or thread that supplied the reason. Explicit SQL, the MCP

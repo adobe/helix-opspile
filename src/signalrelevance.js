@@ -11,7 +11,7 @@
  */
 
 import { catalogId, resolveTech, techMoves } from './catalog.js';
-import { UNCOUNTED_TOPICS } from './areas.js';
+import { CONFIRMED, TOPIC_ROWS, UNCOUNTED_TOPICS } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { feedUrl } from './signalkinds.js';
 import { ADMIN_TEAM } from './roles.js';
@@ -78,7 +78,9 @@ function strength(ref, context) {
   }
   const id = ref.path.slice(ref.path.indexOf('/') + 1, -3);
   if (ref.path.startsWith('product-areas/')) {
-    return areas.some((a) => a === id || a.startsWith(`${id}/`)) ? 3 : 0;
+    // A missing mapping uses the legacy path. An explicit but inactive one must not.
+    const paths = ref.topics == null ? [id] : JSON.parse(ref.topics);
+    return paths.some((p) => areas.some((a) => a === p || a.startsWith(`${p}/`))) ? 3 : 0;
   }
   if (ref.path.startsWith('sites/') && ref.scope === `org:${org}`) {
     const names = [id, ref.title, ...(ref.aliases || '').split(',')];
@@ -118,7 +120,10 @@ export async function signalRelevance(env, { scopes = null, threads = [], target
   const [moves, stacks, refs, sources] = await Promise.all([
     techMoves(env),
     orgStacksOf(env, orgs),
-    env.DB.prepare(`SELECT r.scope, r.path, r.kind, r.url, c.title, c.aliases
+    env.DB.prepare(`SELECT r.scope, r.path, r.kind, r.url, c.title, c.aliases,
+        CASE WHEN r.topics IS NOT NULL THEN (SELECT json_group_array(value) FROM json_each(r.topics)
+          WHERE value IN (SELECT id FROM (${TOPIC_ROWS}) WHERE enabled AND status = '${CONFIRMED}'))
+        END AS topics
       FROM kb_signal_refs r LEFT JOIN kb_concepts c ON c.repo = r.repo AND c.path = r.path
       WHERE r.scope IN (SELECT value FROM json_each(?))`)
       .bind(JSON.stringify([...allowed].filter(permitted))).all(),

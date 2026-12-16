@@ -117,6 +117,33 @@ describe('which visible signals are relevant', () => {
     assert.doesNotMatch(sql, /Update site|thread product|restricted/);
   });
 
+  it('maps Product Areas to confirmed topics without relying on filenames or crossing scopes', async () => {
+    const e = world();
+    const db = e.DB.sqlite;
+    const scopes = await agentScopes(e, target);
+    const matches = () => signalRelevance(e, { target, scopes });
+    const mapped = (id, name) => ({ ...ref(id, `product-areas/${name}.md`), topics: ['delivery'] });
+    const set = db.prepare('UPDATE kb_signal_index SET refs=? WHERE repo=?');
+    set.run(JSON.stringify([mapped('topic', 'service')]), 'kb-team-ops');
+    set.run(JSON.stringify([mapped('unrelated', 'vendor')]), 'kb-org-other');
+    db.exec(`INSERT INTO areas (team,id,name,what,path)
+      VALUES ('ops','delivery','Delivery','Delivery issues','areas/delivery.md')`);
+    const found = await matches();
+    assert.equal(found.get('topic').why, 'product area');
+    assert.equal(found.has('unrelated'), false);
+    db.exec("UPDATE thread_areas SET area='delivery-x'");
+    assert.equal((await matches()).has('topic'), false);
+    db.exec("UPDATE thread_areas SET area='delivery'");
+    assert.equal((await matches()).has('topic'), true);
+    db.exec("UPDATE thread_areas SET area='delivery/purges'; UPDATE areas SET status='draft'");
+    assert.equal((await matches()).has('topic'), false);
+    db.exec("UPDATE areas SET status='confirmed', enabled=0");
+    assert.equal((await matches()).has('topic'), false);
+    const override = { ...mapped('topic', 'delivery'), topics: ['missing'] };
+    set.run(JSON.stringify([override]), 'kb-team-ops');
+    assert.equal((await matches()).has('topic'), false, 'no fallback to the page path');
+  });
+
   it('does not use a different org, a similarly named topic, or an individual customer stack', async () => {
     const e = world();
     const scopes = await agentScopes(e, target);
