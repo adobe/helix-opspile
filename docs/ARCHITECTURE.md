@@ -3479,8 +3479,10 @@ that own it, and the admin team change them; every member of an ops team reads t
   taken down to its words (src/signalfeeds.js).
 
 Feeds are public https addresses (`feedUrl`: no IP, no internal name) and polled with their
-validators (ETag, Last-Modified). The cron (`pollSignals`, every twenty minutes) polls the sources
-due (`POLL_MS`; a failed one after `RETRY_MS`), `POLLS_A_RUN` of them, each under its lease
+validators (ETag, Last-Modified). Every ten minutes the cron (`pollSignals`) takes up to 20 due
+sources (`POLLS_A_RUN`), oldest poll first. A successful poll is fresh for 15 minutes (`POLL_MS`),
+so two sweeps can cover 40 healthy sources every twenty minutes without a larger batch. A failed
+source is eligible again after `RETRY_MS`. Each source is polled under its own lease
 (`leaseSource`): the items written first, then the cursor and validators, as the lease's holder
 only; a failure writes `failed_at` and `error` alone, so its items and cursor stay (a failure is
 no "nothing new"). Items are kept `KEEP_DAYS` (90). docs/models/SignalPoll.tla checks that the

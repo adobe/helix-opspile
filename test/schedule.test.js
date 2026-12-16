@@ -53,13 +53,14 @@ const NAMED_HEAVY = [
 ];
 
 describe('the cron schedule', () => {
-  it('lists every job once, at a period of five or twenty minutes', () => {
+  it('lists every job once, at a period of five, ten or twenty minutes', () => {
     const names = SCHEDULE.map((j) => j.job);
     assert.equal(new Set(names).size, names.length);
     for (const j of SCHEDULE) {
-      assert.ok([5, 20].includes(j.every), j.job);
-      if (j.every === 20) {
-        assert.ok(Number.isInteger(j.slot) && j.slot >= 0 && j.slot < SLOTS, j.job);
+      assert.ok([5, 10, 20].includes(j.every), j.job);
+      if (j.every !== 5) {
+        const ticks = (j.every * 60000) / TICK_MS;
+        assert.ok(Number.isInteger(j.slot) && j.slot >= 0 && j.slot < ticks, j.job);
       }
     }
     assert.equal(SLOTS, 4);
@@ -99,12 +100,20 @@ describe('the cron schedule', () => {
     assert.ok(due(at('2026-12-14T10:55:00Z')).heavy.includes('kbSignalRefs'));
   });
 
+  it('sweeps signals twice a period without running alongside the weekly topic map', () => {
+    const ticks = ticksOf().slice(0, SLOTS);
+    assert.deepEqual(ticks.map((t) => due(t).light.includes('signals')), [true, false, true, false]);
+    assert.ok(ticks.every((t) => !ran(t).includes('signals') || !ran(t).includes('topicMap')));
+  });
+
   it('spreads the jobs: each slot about a quarter, and none much heavier than the rest', () => {
-    const slots = Array.from({ length: SLOTS }, (_, s) => SCHEDULE
-      .filter((j) => j.every === 20 && j.slot === s));
-    const twenty = SCHEDULE.filter((j) => j.every === 20).length;
+    const slots = ticksOf().slice(0, SLOTS).map((tick) => {
+      const names = ran(tick);
+      return SCHEDULE.filter((j) => j.every > 5 && names.includes(j.job));
+    });
+    const average = slots.flat().length / SLOTS;
     for (const jobs of slots) {
-      assert.ok(Math.abs(jobs.length - twenty / SLOTS) <= 2, `${jobs.length} jobs`);
+      assert.ok(Math.abs(jobs.length - average) <= 2, `${jobs.length} jobs`);
       assert.ok(jobs.filter((j) => j.heavy).length <= 4);
     }
     // No slot outweighs another by more than its heaviest job alone.
