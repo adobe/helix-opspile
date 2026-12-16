@@ -103,6 +103,73 @@ describe('which visible signals are relevant', () => {
     assert.equal((await recentSignals(e, { scopes, limit: 1 })).rows[0].source_name, 'unrelated');
   });
 
+  it('promotes ongoing and overlapping events, not stale or future matches, before the limit', async () => {
+    const e = world();
+    const now = new Date();
+    const set = (source, minutes, end, kind = 'incident') => {
+      e.SIGNALS.sqlite.prepare('UPDATE items SET at=?, ends_at=?, kind=? WHERE source=?')
+        .run(stamp(minutes), end == null ? null : stamp(end), kind, source);
+    };
+    set('site', 120, 16);
+    set('edge', 90, 12);
+    set('topic', -30, null, 'post');
+    set('cloud', 180, null);
+    const scopes = await agentScopes(e, target);
+    const matches = await signalRelevance(e, { target, scopes });
+    const read = (limit) => recentSignals(e, {
+      matches, now, scopes, limit,
+    });
+    assert.deepEqual((await read(3)).rows.map((r) => r.source_name), ['edge', 'cloud', 'unrelated']);
+    const { rows } = await read(20);
+    assert.equal(rows.at(-1).source_name, 'topic');
+    assert.deepEqual(rows.filter((r) => r.why).map((r) => r.why), ['thread product', 'customer stack']);
+    assert.equal((await recentSignals(e, { now, scopes })).rows[0].source_name, 'topic');
+    set('edge', 1, 0.5, 'maintenance');
+    set('cloud', 1500, null, 'post');
+    assert.equal((await read(1)).rows[0].source_name, 'edge'); // still in plain time order
+    assert.equal((await read(20)).rows.some((r) => r.why), false);
+    const kb = await signalRelevance(e, { target: { org: 'shop' }, scopes });
+    const result = await recentSignals(e, { matches: kb, now, scopes });
+    assert.equal(result.rows.some((r) => r.why), false);
+  });
+
+  it('does not join the gap between two windows for the same product', async () => {
+    const e = world();
+    e.DB.sqlite.prepare('UPDATE threads SET root_at=?, last_at=? WHERE thread=?')
+      .run(stamp(120), stamp(90), other);
+    e.DB.sqlite.prepare('UPDATE thread_tech SET tech=? WHERE thread=?').run('vendor/edge', other);
+    const matches = await signalRelevance(e, { threads: [key, other] });
+    const read = async (end) => {
+      e.SIGNALS.sqlite.prepare('UPDATE items SET kind=?, at=?, ends_at=? WHERE source=?')
+        .run('incident', stamp(80), stamp(end), 'edge');
+      return (await recentSignals(e, { query: 'edge', matches })).rows[0].why;
+    };
+    assert.equal(await read(60), null);
+    assert.equal(await read(10), 'thread product');
+  });
+
+  it('checks the window of matching visible evidence for hunches too', async () => {
+    const e = world();
+    const h = hunch();
+    const events = JSON.parse(h.signals);
+    const site = events.find((s) => s.source === 'site');
+    const edge = events.find((s) => s.source === 'edge');
+    Object.assign(site, { kind: 'incident', start: stamp(90), ends_at: stamp(16) });
+    Object.assign(edge, { kind: 'incident', start: stamp(90), ends_at: stamp(14) });
+    e.DB.sqlite.prepare('UPDATE threads SET root_at=? WHERE thread=?').run(stamp(120), other);
+    const scopes = await agentScopes(e, target);
+    const run = () => hunchView(e, { ...h, signals: JSON.stringify(events) }, () => true, {
+      internal: true, scopes,
+    });
+    const view = await run();
+    assert.equal(view.signals.find((s) => s.source === 'edge').why, 'thread product');
+    assert.equal(view.signals.some((s) => s.source === 'site'), false);
+    Object.assign(site, { start: stamp(-30), ends_at: null });
+    assert.equal((await run()).signals.some((s) => s.source === 'site'), false);
+    site.start = stamp(90);
+    assert.equal((await run()).signals[0].source, 'site');
+  });
+
   it('keeps agent SQL literal and adds a reason only to the default tool results', async () => {
     const env = world();
     const tool = agentToolsExtension({ env, hasThread: true, target: async () => target }, ['hunches'])
