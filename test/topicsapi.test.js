@@ -154,15 +154,33 @@ describe('the Topics page', { skip: !hasGit() && 'git is not installed' }, () =>
       // Confirmed on the page: who did, and the rest of the file as it was.
       srv.commitElsewhere('kb-team-edge', 'areas/cdn/purges.md', srv.show('kb-team-edge', 'areas/cdn/purges.md')
         .replace('status: draft', 'status: draft\nmoved_from: [cdn/stale]'));
+      // A draft's Confirm holds only from the status the page saw (`from`).
       r = await call(e, as(LEAD, 'manager'), 'PUT', '/api/areas', {
-        team: 'edge', id: 'cdn/purges', status: 'confirmed',
+        team: 'edge', id: 'cdn/purges', status: 'retired', from: 'confirmed',
+      });
+      assert.equal(r.status, 409);
+      assert.match(r.body.error, /cdn\/purges is draft now, no longer confirmed/);
+      assert.equal((await call(e, as(LEAD, 'manager'), 'PUT', '/api/areas', {
+        team: 'edge', id: 'cdn/purges', status: 'confirmed', from: 'maybe',
+      })).status, 400);
+      r = await call(e, as(LEAD, 'manager'), 'PUT', '/api/areas', {
+        team: 'edge', id: 'cdn/purges', status: 'confirmed', from: 'draft',
       });
       assert.equal(r.status, 200);
+      assert.equal(r.body.already, undefined);
       const file = srv.show('kb-team-edge', 'areas/cdn/purges.md');
       assert.doesNotMatch(file, /status:/);
       assert.match(file, /moved_from: \[cdn\/stale\]/);
       assert.match(file, /confirmed: \{ by: lee@staff\.example, at: [^,]+, via: page \}/);
       assert.deepEqual(r.body.areas.find((a) => a.id === 'cdn/purges').confirmed.by, 'lee@staff.example');
+      // Confirmed meanwhile (a follow, another tab): answered as it is, nothing written.
+      r = await call(e, admin, 'PUT', '/api/areas', {
+        team: 'edge', id: 'cdn/purges', status: 'confirmed', from: 'draft',
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.already, true);
+      assert.equal(r.body.commit, null);
+      assert.equal(srv.show('kb-team-edge', 'areas/cdn/purges.md'), file);
       // Retired, it names no confirmer any more, in the file or the row.
       r = await call(e, as(LEAD, 'manager'), 'PUT', '/api/areas', {
         team: 'edge', id: 'cdn/purges', status: 'retired',

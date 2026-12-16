@@ -296,6 +296,9 @@ const statusOf = (v) => (STATUSES.includes(String(v)) ? String(v) : undefined);
  * POST, PUT or DELETE /api/areas: an area or a topic of a team's knowledge base, written as `me`.
  * A change of status to confirmed says who confirmed it (`confirmed: { by, at, via: page }`), and
  * one away from it drops that; only a draft is dismissed (a confirmed or a retired one is retired).
+ * `from` holds a PUT to a file of that status as it is now (a draft's Confirm of New and proposed,
+ * `from: draft`): one that is already what was asked is answered as it is, nothing written
+ * (`already`), any other a 409.
  */
 export async function changeArea(env, me, method, body) {
   const team = clean(body.team, 64);
@@ -308,6 +311,9 @@ export async function changeArea(env, me, method, body) {
   }
   if (body.status !== undefined && !statusOf(body.status)) {
     return json({ error: `status is ${STATUSES.join(', ')}` }, 400);
+  }
+  if (body.from !== undefined && (method !== 'PUT' || !statusOf(body.from))) {
+    return json({ error: `from is a PUT's, and ${STATUSES.join(', ')}` }, 400);
   }
   if (!env.ARTIFACTS) {
     return json({ error: 'knowledge bases are not configured' }, 503);
@@ -362,6 +368,16 @@ export async function changeArea(env, me, method, body) {
       const status = body.status === undefined ? was : statusOf(body.status);
       if (!title || !question) {
         return json({ error: `an ${noun} has a title and what Clef is asked` }, 400);
+      }
+      // Only from the status the page saw: a draft a follow confirmed meanwhile is confirmed
+      // already (src/topicconfirm.js), one dismissed meanwhile stays so.
+      if (body.from !== undefined && was !== body.from) {
+        if (was === status) {
+          return json({
+            ok: true, commit: null, already: true, areas: await allAreas(env),
+          });
+        }
+        return json({ error: `${id} is ${was} now, no longer ${body.from}` }, 409);
       }
       // Dismissed is a draft's: one a follow confirmed meanwhile (src/topicconfirm.js) is retired,
       // so whichever lands first wins, the other answered with what the file says now.

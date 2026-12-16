@@ -544,6 +544,40 @@ p.trend { display: flex; align-items: center; }
 .spectrum .panel ul.examples li { padding: var(--spectrum-spacing-50) 0; font-size: var(--spectrum-font-size-75); }
 .spectrum .panel ul.examples a { color: var(--spectrum-accent-content-color-default); text-decoration: none; }
 .spectrum .panel ul.examples a:hover { text-decoration: underline; }
-.spectrum .panel .newrow .acts { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-75); margin-top: var(--spectrum-spacing-100); }
+.spectrum .panel .newrow .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-75); margin-top: var(--spectrum-spacing-100); }
+/* A draft's actions (ui/topicnew.js): an ActionGroup, its decision and its More actions menu at
+   the start, its Follow at the end, on one line where the panel is as wide as it is beside the
+   map. The menu's trigger: an icon-only ActionButton, as tall as the others and square. */
+.spectrum .panel .newrow .acts .newfollow { margin-inline-start: auto; }
+.spectrum .panel .newrow .acts .newmore {
+  display: grid; place-items: center; flex: none;
+  width: var(--s2-ctl); min-height: var(--s2-ctl); padding: 0;
+}
+.spectrum .panel .newrow .acts .newmore svg { width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); fill: currentColor; }
+/* Its Menu: a Popover under its trigger (the popover's anchor), over it where there is no room
+   below, its items S2's Menu items. */
+.spectrum .newmenu {
+  inset: auto;
+  margin: var(--spectrum-spacing-75) 0;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block, flip-inline;
+  min-width: calc(var(--spectrum-component-height-100) * 5);
+  padding: var(--spectrum-spacing-75);
+  color: var(--spectrum-neutral-content-color-default);
+  background: var(--spectrum-background-layer-2-color);
+  border: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
+  border-radius: var(--spectrum-corner-radius-large-default);
+  box-shadow: var(--s2-elevated);
+}
+.spectrum .newmenu:popover-open { display: flex; flex-direction: column; }
+.spectrum .newmenu button {
+  min-height: var(--spectrum-component-height-100);
+  padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100);
+  border: 0; border-radius: var(--spectrum-corner-radius-100);
+  background: none; text-align: start;
+  color: var(--spectrum-neutral-content-color-default);
+}
+.spectrum .newmenu button:hover { background: var(--s2-hover); }
+.spectrum .newmenu button:focus-visible { background: var(--s2-hover); outline: var(--s2-focus); outline-offset: calc(var(--spectrum-focus-indicator-thickness) * -1); }
 .spectrum .panel .newact { margin: var(--spectrum-spacing-100) 0 0; padding: var(--spectrum-spacing-200); }
 .spectrum .panel .hint.legacy { padding: var(--spectrum-spacing-100) var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-100); background: var(--spectrum-notice-subtle-background-color-default); }

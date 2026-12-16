@@ -24,6 +24,10 @@
    with FixDismiss only a draft is dismissed (one confirmed by then is answered 409: retire it).
    An edit (a person renames the draft, PUT /api/areas title): a new blob, the status as it was,
    so a follow's write from the blob before is a 409 and the draft stays one.
+   A Confirm of New and proposed (PUT /api/areas status confirmed, `from: draft`; the admin team or
+   the team's managers): Read in the request, then Write from that blob, a follow's confirmation
+   without the follow (`via: page`); with FixPage only over a draft (one confirmed meanwhile is
+   answered as it is, `already`, one dismissed a 409), else over whatever the file is.
    The cron runs again and again: Find, its SELECT of the followed drafts in D1 (with ~FixSweep it
    finds none: the cron not confirming them), of which it takes one (CONFIRMS_PER_RUN, as 1);
    Read and Write as a tab's, as the first follower. With `Stuck`, another followed draft, first by
@@ -32,10 +36,12 @@
    With ~FixKeep, a compile drops the follows of a path that is no confirmed topic in what it
    stored (as a "no follow of a draft" rule would).
 
-   State space: what a step read (a tab's, the dismissal's, a compile's, the cron run's) is
-   forgotten once nothing reads it again, and which tab is which does not matter (SYMMETRY Perms;
-   the promises are safety only), so TopicConfirmStuck.cfg checks some 53,000 states, not 660,000.
-   Bigger bounds, by hand (`npx everystate -workers auto`, Dec 2026): Stuck with three tabs,
+   State space: what a step read (a tab's, the dismissal's, the page's, a compile's, the cron
+   run's) is forgotten once nothing reads it again, and which tab is which does not matter
+   (SYMMETRY Perms; the promises are safety only), so TopicConfirmStuck.cfg checks some 257,000
+   states (53,000 before the page's Confirm).
+   Bigger bounds, by hand (`npx everystate -workers auto`, Dec 2026, before the page's Confirm):
+   Stuck with three tabs,
    MaxCompile 3 and MaxFail 2, 401,164 states, no error; BrokenRotate at MaxCompile 3 and MaxFail 2
    still fails Confirmed.
 
@@ -56,7 +62,7 @@
      src/following.js confirmed 65f24087
      src/follows.js setPersonFollowBy 751f53bd
      src/follows.js insertTopicFollow e39dd6eb
-     src/topicsapi.js changeArea 7bdac7ac
+     src/topicsapi.js changeArea 58234b71
 *)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -64,6 +70,7 @@ CONSTANTS MaxCompile,  \* compiles
           MaxFail,     \* reads and writes that fail (a 409 from outside, unreachable), in all
           FixCond,     \* a confirmation is written from the blob it read, only over it
           FixDismiss,  \* only a draft is dismissed
+          FixPage,     \* a Confirm of the page writes only over a draft
           FixSweep,    \* the cron confirms the followed drafts it finds
           FixKeep,     \* a compile keeps every follow
           Stuck,       \* another followed draft, first by id, whose write always fails
@@ -78,13 +85,14 @@ MaxVer == 6
 
 VARIABLES file, ver, d1, follows, wants, commits, overwrote, fails,
           tpc, ts, tv,
-          dpc, ds, dv, epc,
+          dpc, ds, dv, epc, ppc, ps, pv,
           cpc, cs, compiles,
           spc, ss, sv, sstart, after, turn
 vars == <<file, ver, d1, follows, wants, commits, overwrote, fails, tpc, ts, tv, dpc, ds, dv, epc,
-          cpc, cs, compiles, spc, ss, sv, sstart, after, turn>>
+          ppc, ps, pv, cpc, cs, compiles, spc, ss, sv, sstart, after, turn>>
 tabs == <<tpc, ts, tv>>
 dism == <<dpc, ds, dv>>
+page == <<ppc, ps, pv>>
 comp == <<cpc, cs, compiles>>
 sweep == <<spc, ss, sv, sstart, after, turn>>
 
@@ -92,13 +100,15 @@ Init == /\ file = "draft" /\ ver = 0 /\ d1 = "draft"
         /\ follows = {} /\ wants = {} /\ commits = 0 /\ overwrote = FALSE /\ fails = 0
         /\ tpc = [t \in Tabs |-> "insert"] /\ ts = [t \in Tabs |-> "draft"] /\ tv = [t \in Tabs |-> 0]
         /\ dpc = "read" /\ ds = "draft" /\ dv = 0 /\ epc = "edit"
+        /\ ppc = "read" /\ ps = "draft" /\ pv = 0
         /\ cpc = "idle" /\ cs = "draft" /\ compiles = 0
         /\ spc = "idle" /\ ss = "draft" /\ sv = 0 /\ sstart = FALSE /\ after = 0
         /\ turn = 0
 
-\* Nobody but the cron is still at it: the tabs (before their unfollow), the dismissal, the edit.
+\* Nobody but the cron is still at it: the tabs (before their unfollow), the dismissal, the edit,
+\* the page's Confirm.
 Quiet == /\ \A t \in Tabs : tpc[t] \in {"done", "gone"}
-         /\ dpc = "done" /\ epc = "done"
+         /\ dpc = "done" /\ epc = "done" /\ ppc = "done"
 
 \* What any step but the cron's does to `after`: the runs before it say nothing of it.
 Moved == after' = 0 /\ UNCHANGED turn
@@ -119,21 +129,21 @@ Insert(t) == /\ tpc[t] = "insert"
                        /\ tpc' = [tpc EXCEPT ![t] = "look"]
                   ELSE /\ tpc' = [tpc EXCEPT ![t] = "done"] /\ UNCHANGED <<follows, wants>>
              /\ Moved
-             /\ UNCHANGED <<file, ver, d1, commits, overwrote, fails, ts, tv, dism, epc, comp,
+             /\ UNCHANGED <<file, ver, d1, commits, overwrote, fails, ts, tv, dism, epc, page, comp,
                             spc, ss, sv, sstart>>
 
 Look(t) == /\ tpc[t] = "look"
            /\ tpc' = [tpc EXCEPT ![t] = IF d1 = "draft" THEN "read" ELSE "done"]
            /\ Moved
            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, ts, tv, dism,
-                          epc, comp, spc, ss, sv, sstart>>
+                          epc, page, comp, spc, ss, sv, sstart>>
 
 TRead(t) == /\ tpc[t] = "read"
             /\ ts' = [ts EXCEPT ![t] = file] /\ tv' = [tv EXCEPT ![t] = ver]
             /\ tpc' = [tpc EXCEPT ![t] = "write"]
             /\ Moved
-            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, dism, epc, comp,
-                           spc, ss, sv, sstart>>
+            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, dism, epc,
+                           page, comp, spc, ss, sv, sstart>>
 
 \* What a tab read, forgotten once it is done: nothing reads it again (fewer states).
 Forget(t) == ts' = [ts EXCEPT ![t] = "draft"] /\ tv' = [tv EXCEPT ![t] = 0]
@@ -143,27 +153,27 @@ TWrite(t) == /\ tpc[t] = "write" /\ ver < MaxVer
              /\ tpc' = [tpc EXCEPT ![t] = "done"]
              /\ Forget(t)
              /\ Moved
-             /\ UNCHANGED <<d1, follows, wants, fails, dism, epc, comp, spc, ss, sv, sstart>>
+             /\ UNCHANGED <<d1, follows, wants, fails, dism, epc, page, comp, spc, ss, sv, sstart>>
 
 TFail(t) == /\ tpc[t] \in {"read", "write"} /\ fails < MaxFail
             /\ fails' = fails + 1 /\ tpc' = [tpc EXCEPT ![t] = "done"]
             /\ Forget(t)
             /\ Moved
-            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, dism, epc, comp,
+            /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, dism, epc, page, comp,
                            spc, ss, sv, sstart>>
 
 Unfollow(t) == /\ tpc[t] = "done" /\ t \in follows
                /\ follows' = follows \ {t} /\ wants' = wants \ {t}
                /\ tpc' = [tpc EXCEPT ![t] = "gone"]
                /\ Moved
-               /\ UNCHANGED <<file, ver, d1, commits, overwrote, fails, ts, tv, dism, epc, comp,
-                              spc, ss, sv, sstart>>
+               /\ UNCHANGED <<file, ver, d1, commits, overwrote, fails, ts, tv, dism, epc, page,
+                              comp, spc, ss, sv, sstart>>
 
 DRead == /\ dpc = "read"
          /\ ds' = file /\ dv' = ver /\ dpc' = "write"
          /\ Moved
-         /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, epc, comp,
-                        spc, ss, sv, sstart>>
+         /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, epc, page,
+                        comp, spc, ss, sv, sstart>>
 
 \* changeArea: refused for a topic that is no draft (with FixDismiss), a 409 for a new blob.
 DWrite == /\ dpc = "write" /\ ver < MaxVer
@@ -173,19 +183,44 @@ DWrite == /\ dpc = "write" /\ ver < MaxVer
                     /\ overwrote' = (overwrote \/ file = "confirmed")
           /\ dpc' = "done" /\ ds' = "draft" /\ dv' = 0
           /\ Moved
-          /\ UNCHANGED <<d1, follows, wants, commits, fails, tabs, epc, comp, spc, ss, sv, sstart>>
+          /\ UNCHANGED <<d1, follows, wants, commits, fails, tabs, epc, page, comp, spc, ss, sv,
+                         sstart>>
 
 \* A rename: a blob of its own, the status kept.
 Edit == /\ epc = "edit" /\ ver < MaxVer
         /\ ver' = ver + 1 /\ epc' = "done"
         /\ Moved
-        /\ UNCHANGED <<file, d1, follows, wants, commits, overwrote, fails, tabs, dism, comp,
+        /\ UNCHANGED <<file, d1, follows, wants, commits, overwrote, fails, tabs, dism, page, comp,
                        spc, ss, sv, sstart>>
+
+\* The page's Confirm (changeArea with `from: draft`): the file read in the request.
+PRead == /\ ppc = "read"
+         /\ ps' = file /\ pv' = ver /\ ppc' = "write"
+         /\ Moved
+         /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, dism, epc,
+                        comp, spc, ss, sv, sstart>>
+
+\* Its write from that blob (a 409 for a new one): with FixPage only over a draft, nothing written
+\* for one confirmed (`already`) or dismissed (a 409) by then; else over whatever it read.
+PWrite == /\ ppc = "write" /\ ver < MaxVer
+          /\ IF ver # pv \/ (FixPage /\ ps # "draft")
+               THEN UNCHANGED <<file, ver, commits, overwrote>>
+               ELSE /\ file' = "confirmed" /\ ver' = ver + 1 /\ commits' = commits + 1
+                    /\ overwrote' = (overwrote \/ file = "dismissed")
+          /\ ppc' = "done" /\ ps' = "draft" /\ pv' = 0
+          /\ Moved
+          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, comp, spc, ss, sv, sstart>>
+
+PFail == /\ ppc \in {"read", "write"} /\ fails < MaxFail
+         /\ fails' = fails + 1 /\ ppc' = "done" /\ ps' = "draft" /\ pv' = 0
+         /\ Moved
+         /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, tabs, dism, epc, comp,
+                        spc, ss, sv, sstart>>
 
 CRead == /\ cpc = "idle" /\ compiles < MaxCompile
          /\ cs' = file /\ cpc' = "store" /\ compiles' = compiles + 1
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, dism, epc,
-                        sweep>>
+                        page, sweep>>
 
 \* The batch: D1's row is what was read; with ~FixKeep the follows of a path that is no confirmed
 \* topic go with it.
@@ -194,7 +229,8 @@ CStore == /\ cpc = "store"
           /\ IF ~FixKeep /\ cs # "confirmed"
                THEN /\ follows' = {} /\ UNCHANGED wants
                ELSE UNCHANGED <<follows, wants>>
-          /\ UNCHANGED <<file, ver, commits, overwrote, fails, tabs, dism, epc, compiles, sweep>>
+          /\ UNCHANGED <<file, ver, commits, overwrote, fails, tabs, dism, epc, page, compiles,
+                         sweep>>
 
 \* The cron's SELECT and its pick of one: this file's draft when D1 has it followed, and the stuck
 \* one, first by id, when there is one; with both, by turn (FixRotate), else the first. A run that
@@ -207,26 +243,27 @@ SFind == /\ spc = "idle"
                  THEN /\ spc' = "read" /\ sstart' = Quiet /\ UNCHANGED after
                  ELSE /\ spc' = "idle" /\ Ran(Quiet) /\ UNCHANGED sstart
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, dism, epc,
-                        comp, ss, sv>>
+                        page, comp, ss, sv>>
 
 SRead == /\ spc = "read"
          /\ ss' = file /\ sv' = ver /\ spc' = "write"
          /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, fails, tabs, dism, epc,
-                        comp, sstart, after, turn>>
+                        page, comp, sstart, after, turn>>
 
 SWrite == /\ spc = "write" /\ ver < MaxVer
           /\ Confirm(ss, sv)
           /\ spc' = "idle" /\ Ran(sstart) /\ ss' = "draft" /\ sv' = 0 /\ sstart' = FALSE
-          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, comp, turn>>
+          /\ UNCHANGED <<d1, follows, wants, fails, tabs, dism, epc, page, comp, turn>>
 
 SFail == /\ spc \in {"read", "write"} /\ fails < MaxFail
          /\ fails' = fails + 1 /\ spc' = "idle" /\ after' = 0
          /\ ss' = "draft" /\ sv' = 0 /\ sstart' = FALSE
-         /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, tabs, dism, epc, comp,
-                        turn>>
+         /\ UNCHANGED <<file, ver, d1, follows, wants, commits, overwrote, tabs, dism, epc, page,
+                        comp, turn>>
 
 Next == \/ \E t \in Tabs : Insert(t) \/ Look(t) \/ TRead(t) \/ TWrite(t) \/ TFail(t) \/ Unfollow(t)
         \/ DRead \/ DWrite \/ Edit
+        \/ PRead \/ PWrite \/ PFail
         \/ CRead \/ CStore
         \/ SFind \/ SRead \/ SWrite \/ SFail
 
@@ -235,10 +272,10 @@ Spec == Init /\ [][Next]_vars
 TypeOK == /\ file \in Statuses /\ d1 \in Statuses /\ ver \in 0..MaxVer
           /\ follows \subseteq Tabs /\ wants \subseteq Tabs /\ fails \in 0..MaxFail
 
-\* One confirmation commit, however many follow at once.
+\* One confirmation commit, however many follow or confirm at once.
 OneCommit == commits <= 1
 
-\* Neither a confirmation nor a dismissal is written over the other.
+\* Neither a confirmation (a follow's or the page's) nor a dismissal is written over the other.
 Kept == ~overwrote
 
 \* A follow stays until its follower unfollows.

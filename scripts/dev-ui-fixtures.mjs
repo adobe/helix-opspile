@@ -515,7 +515,10 @@ export const PRODUCT_ICONS = {
  * (dev-ui-kb.mjs writes them): `[path, title, description, status, confirmed]`. The Topics page
  * lists each under its area with its status: a part of a topic (a draft, Follow and confirm), a
  * retired topic, Edge ops' draft under the admin team's area, one a follow confirmed (who did), one
- * the inbox proposed (TOPIC_FOUND), and one under no team's area (orphaned, at the end).
+ * the inbox proposed (TOPIC_FOUND), and one under no team's area (orphaned, at the end). New and
+ * proposed gives the admin team Confirm, Dismiss and a More actions menu on every draft, and
+ * Edge ops' manager (`--manager`) those on Edge ops' drafts only: the admin team's surrogate keys
+ * has its Follow alone.
  */
 export const TOPIC_FILES = {
   'kb-team-admin': [

@@ -1920,12 +1920,16 @@ confirmed: five a run, the runs taking turns (each the next five by id, by its s
 drafts whose write keeps failing do not take every run's slots. D1 may be behind the file (a compile of an older commit lands last), never ahead: a
 draft in D1 whose file says confirmed or dismissed is read and left. The compile touches no follow
 but a move's (TopicMoves.tla). A dismissal is written from the blob its request read, and only over
-a draft, so of a follow and a dismissal at once the first to land wins. An unfollow deletes the row
-and nothing else. Model: [TopicConfirm.tla](models/TopicConfirm.tla) (two tabs, the cron, a
-dismissal, a rename and compiles at once, one write failing; `Broken` configurations: the
-confirmation written over whatever the file is (two commits, or one over a dismissal), a confirmed
-topic dismissed, the cron not confirming the followed drafts, a compile dropping a draft's
-follows, and every run taking the first drafts by id while one of them fails forever).
+a draft, so of a follow and a dismissal at once the first to land wins. The Confirm of New and
+proposed (the admin team, the team's managers) is a confirmation without a follow: PUT /api/areas
+with `from: draft`, written from the blob its request read and only over a draft, so one a follow
+confirmed meanwhile is answered as it is (`already`, no commit) and one dismissed meanwhile a 409.
+An unfollow deletes the row and nothing else. Model: [TopicConfirm.tla](models/TopicConfirm.tla)
+(two tabs, the page's Confirm, the cron, a dismissal, a rename and compiles at once, one write
+failing; `Broken` configurations: the confirmation written over whatever the file is (two commits,
+or one over a dismissal), the page's Confirm written over whatever it read, a confirmed topic
+dismissed, the cron not confirming the followed drafts, a compile dropping a draft's follows, and
+every run taking the first drafts by id while one of them fails forever).
 
 **Topic drafts.** a cluster → a candidate → named → checked → written as a draft, or matched; a
 draft the cron wrote → stale → marked → removed (src/topicdrafts.js). After a map takes its turn,

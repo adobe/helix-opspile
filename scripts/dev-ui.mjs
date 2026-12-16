@@ -578,14 +578,27 @@ async function previewArea(method, b) {
       create: true,
     };
   } else {
+    // As src/topicsapi.js: only from the status the page saw, where it says (a draft's Confirm).
+    const was = now.text?.match(/^status: (\w+)$/m)?.[1] || 'confirmed';
+    if (b.from !== undefined && was !== b.from) {
+      if (was === b.status) {
+        const r = await topicsPage(adminApi.env, topicsViewer(), await followsNow());
+        return [{
+          ok: true, commit: null, already: true, areas: (await r.json()).areas,
+        }, 200];
+      }
+      return [{ error: `${id} is ${was} now, no longer ${b.from}` }, 409];
+    }
     // As src/topicsapi.js: the fields set, the rest of the file kept.
     const fields = {
       ...(b.title === undefined ? {} : { title: b.title }),
       ...(b.what === undefined ? {} : { description: b.what }),
       ...(b.enabled === undefined ? {} : { enabled: b.enabled ? null : 'false' }),
       ...(b.status === undefined ? {} : { status: b.status === 'confirmed' ? null : b.status }),
-      // A topic that is not confirmed names no confirmer.
+      // A topic that is not confirmed names no confirmer; one confirmed here, who did.
       ...(b.status === undefined || b.status === 'confirmed' ? {} : { confirmed: null }),
+      ...(b.status === 'confirmed' && was !== 'confirmed'
+        ? { confirmed: { by: store.me.email, at: new Date().toISOString(), via: 'page' } } : {}),
     };
     change = { path, base: now.hash, content: withAreaFields(now.text || '', fields) };
   }
