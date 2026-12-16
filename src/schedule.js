@@ -12,9 +12,9 @@
 
 /**
  * When the cron's jobs run (src/index.js `scheduled`): one trigger every five minutes, and this
- * table. A job runs every five minutes, or every twenty in one of the four five-minute slots of
- * the twenty, its slot. Which tick it is comes from the trigger's `scheduledTime`, never the
- * clock, so a late trigger runs what its own tick runs and a doubled one what it ran.
+ * table. A job runs every five, ten or twenty minutes, in one five-minute slot of its period.
+ * Which tick it is comes from the trigger's `scheduledTime`, never the clock, so a late trigger
+ * runs what its own tick runs and a doubled one what it ran.
  *
  * Before, a second trigger started every twenty-minute job at once, some fifty of them, and D1
  * turned many away ("DB is overloaded", within the tick's first ten seconds), and the inbox's
@@ -63,6 +63,9 @@ export const SCHEDULE = [
   // experiments' past, each once an hour by its own age (two scans of D1, about a second; three
   // reads of D1 and the agents' memory, some 8 seconds).
   ...entries({ every: 5 }, ['watches'], ['searchNames', 'pasts']),
+  // Slots 0 and 2, away from the weekly topic map. Two bounded sweeps of twenty sources
+  // every twenty minutes; the fifteen-minute freshness check skips the last sweep's successes.
+  ...entries({ every: 10, slot: 0 }, ['signals'], []),
   // Slot 0 (:00, :20, :40): the partner pairs, the costliest of all, nearly alone.
   ...entries({ every: 20, slot: 0 }, [
     'subscription', 'kbTeams', 'kbEntries', 'kbStacks', 'accessSync', 'mirrors', 'discord',
@@ -82,7 +85,7 @@ export const SCHEDULE = [
   ], ['followModel', 'labels', 'trends', 'followCounts']),
   // Slot 3 (:15, :35, :55).
   ...entries({ every: 20, slot: 3 }, [
-    'vectors', 'domainCounts', 'signals', 'draftUndo', 'rankEvents', 'postKeys', 'translations',
+    'vectors', 'domainCounts', 'draftUndo', 'rankEvents', 'postKeys', 'translations',
     'expertEvents',
   ], ['previews', 'hunches', 'cogs', 'kbSignalRefs']),
 ];
@@ -126,7 +129,7 @@ export function due({ cron, scheduledTime } = {}) {
     return { slot: null, light: [], heavy: [] };
   }
   const slot = slotOf(scheduledTime || Date.now());
-  const jobs = SCHEDULE.filter((j) => j.every === 5 || j.slot === slot);
+  const jobs = SCHEDULE.filter((j) => slot % ((j.every * 60000) / TICK_MS) === (j.slot ?? 0));
   return {
     slot,
     light: jobs.filter((j) => !j.heavy).map((j) => j.job),

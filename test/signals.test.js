@@ -20,6 +20,7 @@ import {
   pollFeed, pollSignals, pollSource, querySignals, recentSignals, scopeChannels, scopedViews,
   signalsAround,
 } from '../src/signals.js';
+import { due, TICK_MS } from '../src/schedule.js';
 import { d1 } from './d1.js';
 import { ADOBE_EVENTS } from './fixtures-adobestatus.js';
 
@@ -235,6 +236,34 @@ describe('polling', () => {
     await pollSource(e, { ...all.source, include: 'all' }, await leaseSource(e, all.source.id, NOW), NOW);
     assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(source.id).n, 3);
     assert.equal(e.SIGNALS.sqlite.prepare('SELECT COUNT(*) AS n FROM items WHERE source = ?').get(all.source.id).n, 4);
+  });
+
+  it('polls forty healthy sources per twenty minutes, at most twenty in a tick', async () => {
+    const e = world();
+    const insert = e.SIGNALS.sqlite.prepare(`INSERT INTO sources
+      (id,scope,kind,name,url,created_at,updated_at) VALUES (?,'team:ops','rss','Feed',?,?,?)`);
+    for (let i = 0; i < 40; i += 1) {
+      insert.run(`feed${i}`, `https://status.example/${i}`, ago(1), ago(1));
+    }
+    const hits = new Map();
+    globalThis.fetch = async (url) => {
+      hits.set(url, (hits.get(url) || 0) + 1);
+      return new Response('<rss><channel></channel></rss>');
+    };
+    const counts = [];
+    for (let i = 0; i < 8; i += 1) {
+      const scheduledTime = NOW.getTime() + i * TICK_MS;
+      if (due({ scheduledTime }).light.includes('signals')) {
+        // eslint-disable-next-line no-await-in-loop
+        const result = await pollSignals(e, new Date(scheduledTime));
+        counts.push(result.polled);
+      }
+      if (i === 3) {
+        assert.equal(hits.size, 40, 'every source gets a turn in the first twenty minutes');
+      }
+    }
+    assert.deepEqual(counts, [20, 20, 20, 20]);
+    assert.ok([...hits.values()].every((n) => n === 2));
   });
 
   it('polls a feed under its lease, keeps its validators, and keeps what it had when it fails', async () => {

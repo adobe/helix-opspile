@@ -1636,8 +1636,9 @@ untried, but a job on its last delivery is tried anyway (a `refile` that handed 
 **Cron schedule.** No state: which jobs a trigger runs is a function of its `scheduledTime`
 (`due` in src/schedule.js). One trigger, every five minutes; a twenty-minute job runs in one of the
 four ticks of each twenty minutes, its slot, so its period is the same as before, its phase
-whatever its slot says (0 to 15 minutes after :00, :20 and :40). A late trigger runs its own
-tick's jobs, a doubled one the same jobs again (as a doubled twenty-minute trigger did before:
+whatever its slot says (0 to 15 minutes after :00, :20 and :40). The ten-minute signal sweep
+uses slots 0 and 2. A late trigger runs its own tick's jobs, a doubled one the same jobs again
+(as a doubled twenty-minute trigger did before:
 each job's own guards, its leases, claims and conditional writes, are what make two runs at once
 safe), and the twenty-minute trigger of before, until the deploy that drops it, runs nothing, so
 no job runs twice a scheduled time. The turns a job counts from its scheduled time
@@ -1814,10 +1815,11 @@ never changing the manager's pause. [SignalMonitor.tla](models/SignalMonitor.tla
 late runs cannot write after takeover, a concurrent manual subscription cannot be promoted and
 pauses survive (`Broken`, `BrokenScope` and `BrokenPause` remove the respective guards).
 
-**Signal source.** declared → polled → polled again every POLL_MS, or failed → retried after
-RETRY_MS; off and on again; removed with its items (`sources` in the signals database,
-`src/signals.js`). A poll holds the source's lease (`leaseSource`: `UPDATE … WHERE leased_until <
-now`), writes what it read (`items`, `ON CONFLICT DO UPDATE` by ref: a repeat is the same set),
+**Signal source.** declared → polled → due after POLL_MS, or failed → due after RETRY_MS.
+Every ten minutes the sweep takes at most POLLS_A_RUN due sources; no new state or parallel
+polls within a sweep. A source can be switched off and on, or removed with its items (`sources` in
+the signals database, `src/signals.js`). A poll holds the source's lease (`leaseSource`: `UPDATE …
+WHERE leased_until < now`), writes what it read (`items`, upsert by ref: a repeat is the same set),
 then the cursor, the validators and `polled_at`, `WHERE lease = <its own>`, which gives the lease
 back; a failure writes `failed_at` and `error` alone, the same way (rule 2: the items and the cursor
 stay). A poll that died keeps the lease until it lapses, five minutes, long after its fetch's ten
