@@ -269,6 +269,13 @@ describe('discordToMarkdown', () => {
     // A name is text, whatever is in it.
     assert.equal(discordToMarkdown('<@1> said', { user: () => '*star*' }), '@\\*star\\* said');
   });
+
+  it('names a token in a link\'s label, address and title, and leaves no placeholder', () => {
+    const out = discordToMarkdown('[see `x` <@1>](https://acme.example/<@1> "by <@1>")', {
+      user: () => 'Ada',
+    });
+    assert.equal(out, '[see `x` @Ada](https://acme.example/@Ada "by @Ada")');
+  });
 });
 
 /** Discord's REST API, in memory. */

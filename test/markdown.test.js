@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  codeLines, markdownToMrkdwn, mdLink, mdUrl, quoteMarkdown, quotesAsText, withoutQuotes,
+  codeLines, mdLink, mdUrl, quoteMarkdown, quotesAsText, withoutQuotes,
 } from '../src/markdown.js';
 
 describe('codeLines', () => {
@@ -40,39 +40,6 @@ describe('mdLink', () => {
   it('escapes brackets in the label', () => {
     assert.equal(mdLink('a [b] c', 'https://example.com/x y'), '[a \\[b\\] c](https://example.com/x%20y)');
     assert.equal(mdLink('pic', 'https://example.com/p.png', true), '![pic](https://example.com/p.png)');
-  });
-});
-
-describe('markdownToMrkdwn', () => {
-  it('writes emphasis, links, headings and lists as Slack shows them', () => {
-    assert.equal(
-      markdownToMrkdwn('**bold**, *it*, __also bold__, ***both*** and ~~gone~~ but 2*3*4 and snake_case'),
-      '*bold*, _it_, *also bold*, *_both_* and ~gone~ but 2*3*4 and snake_case',
-    );
-    assert.equal(
-      markdownToMrkdwn('[docs](https://example.com/a?b=1&c=2), [](https://example.org) and <https://example.net>'),
-      '<https://example.com/a?b=1&amp;c=2|docs>, <https://example.org> and <https://example.net>',
-    );
-    assert.equal(markdownToMrkdwn('## Next **steps** ##'), '*Next steps*');
-    assert.equal(
-      markdownToMrkdwn('- **one**: first\n  * two\n+ [ ] open\n- [x] done\n1. numbered'),
-      '• *one*: first\n  • two\n• ☐ open\n• ☑ done\n1. numbered',
-    );
-    assert.equal(markdownToMrkdwn('> quoted **text**\n\n---'), '> quoted *text*\n\n──────────');
-  });
-
-  it('keeps code as code and escapes what Slack would read as markup', () => {
-    assert.equal(markdownToMrkdwn('a<b & c>d, `x **y** <z>`'), 'a&lt;b &amp; c&gt;d, `x **y** &lt;z&gt;`');
-    assert.equal(
-      markdownToMrkdwn('```js\nif (a < b) { **x** }\n```\nafter **that**'),
-      '```\nif (a &lt; b) { **x** }\n```\nafter *that*',
-    );
-    // An unclosed fence still ends the code block.
-    assert.equal(markdownToMrkdwn('```\nopen'), '```\nopen\n```');
-    assert.equal(markdownToMrkdwn('text\n```js'), 'text\n```\n```');
-    // A code span on a line of its own is no fence, and a fence with text after it no end.
-    assert.equal(markdownToMrkdwn('```x``` and **b**\n**c**'), '`x` and *b*\n*c*');
-    assert.equal(markdownToMrkdwn('```\na\n```x\n```\n**c**'), '```\na\n```x\n```\n*c*');
   });
 });
 

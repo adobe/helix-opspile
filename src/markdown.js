@@ -12,8 +12,8 @@
 
 /**
  * What the converters of message bodies to markdown share (Teams HTML is src/html.js, Slack
- * src/slackmd.js, Discord src/discordmd.js; src/mdast.js writes their trees), quotes, and
- * markdown to Slack mrkdwn.
+ * src/slackmd.js, Discord src/discordmd.js; src/mdast.js writes their trees; markdown to Slack
+ * mrkdwn is src/mrkdwn.js), and quotes.
  */
 
 const ENTITIES = {
@@ -178,68 +178,26 @@ export function quotesAsText(body) {
   ]);
 }
 
-// Placeholders while markdownToMrkdwn works: kept spans (code, links), bold markers.
-const KEEP = '\uE002';
-const BOLD = '\uE001';
-const slackEscape = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-// A link label in Slack ends at `|` or `>`; neither may stay in it.
-const slackLabel = (s) => slackEscape(s.replace(/\|/g, '¦'));
-const slackUrl = (s) => s.replace(/[\s<>|]/g, encodeURIComponent).replace(/&/g, '&amp;');
-
-function mrkdwnInline(text, keep) {
-  const kept = (s) => `${KEEP}${keep.push(s) - 1}${KEEP}`;
-  return text
-    // Code spans first: nothing inside them is markup, and Slack shows them as they are.
-    .replace(/(`+)([^`\n]|[^`\n][\s\S]*?[^`\n])\1(?!`)/g, (_, ticks, code) => kept(`\`${slackEscape(code.replace(/`/g, 'ˋ'))}\``))
-    .replace(/!?\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (_, label, url) => kept(
-      label && label !== url ? `<${slackUrl(url)}|${slackLabel(label)}>` : `<${slackUrl(url)}>`,
-    ))
-    .replace(/<((?:https?|mailto):[^\s>]+)>/g, (_, url) => kept(`<${slackUrl(url)}>`))
-    .replace(/\*\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*\*/g, `${BOLD}_$1_${BOLD}`)
-    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, `${BOLD}$2${BOLD}`)
-    .replace(/(^|[^\p{L}\p{N}*\\])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\p{L}\p{N}*])/gu, '$1_$2_')
-    .replace(/~~(?=\S)([^~\n]+?)(?<=\S)~~/g, '~$1~')
-    .replace(/\\([\\`*_{}[\]()#+\-.!~|])/g, '$1')
-    .replaceAll(BOLD, '*');
-}
+/**
+ * The private-use characters opspile's converters hold things with while they work
+ * (U+E000 to U+E01F: src/mrkdwn.js, src/slackmd.js, src/discordmd.js, src/ui-markdown.js,
+ * src/post.js): none may be left in what they write, nor reach a message posted. Other
+ * private-use characters (an icon font's, Apple's logo) are what someone typed.
+ */
+const PLACEHOLDERS = /[\uE000-\uE01F]/g;
 
 /**
- * Markdown to Slack mrkdwn, for the `text` of a message: `**bold**` → `*bold*`, `*italic*` →
- * `_italic_`, `~~struck~~` → `~struck~`, `[label](url)` → `<url|label>`, headings in bold,
- * bullets as `•`; code stays code, and `&`, `<` and `>` are escaped everywhere else (a `>`
- * starting a line stays a quote). Tables and the like are kept as text.
+ * `s` without placeholders (PLACEHOLDERS). With `where`, `s` is what a converter wrote, and one
+ * left in it is the converter's bug: logged as `where` (without the text).
+ *
+ * @param {string} s
+ * @param {string} [where]
  */
-export function markdownToMrkdwn(md) {
-  const keep = [];
-  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
-  const out = [];
-  const code = codeLines(lines);
-  lines.forEach((line, i) => {
-    if (code[i] === 'open' || code[i] === 'close') {
-      out.push('```');
-    } else if (code[i] === 'code') {
-      out.push(slackEscape(line));
-    } else {
-      let m = /^ {0,3}(?:[-*_][ \t]*){3,}$/.exec(line);
-      if (m) {
-        out.push('──────────');
-      } else {
-        m = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
-        if (m) {
-          out.push(`*${slackEscape(mrkdwnInline(m[1], keep).replace(/\*/g, ''))}*`);
-        } else {
-          m = /^((?:[ \t]*>[ \t]?)*)([ \t]*)(?:([-*+])[ \t]+(?:\[([ xX])\][ \t]+)?)?(.*)$/.exec(line);
-          const quote = m[1] ? '> ' : '';
-          const task = { ' ': '☐ ', x: '☑ ', X: '☑ ' }[m[4]] || '';
-          const bullet = m[3] ? `${m[2]}• ${task}` : m[2];
-          out.push(`${quote}${bullet}${slackEscape(mrkdwnInline(m[5], keep))}`);
-        }
-      }
-    }
-  });
-  // A code block not closed ends with the text.
-  if (code.length && ['open', 'code'].includes(code[code.length - 1])) {
-    out.push('```');
+export function withoutPlaceholders(s, where = '') {
+  const text = String(s ?? '');
+  const out = text.replace(PLACEHOLDERS, '');
+  if (where && out.length !== text.length) {
+    console.warn(JSON.stringify({ placeholders: where, count: text.length - out.length }));
   }
-  return out.join('\n').replace(new RegExp(`${KEEP}(\\d+)${KEEP}`, 'g'), (_, i) => keep[Number(i)]);
+  return out;
 }

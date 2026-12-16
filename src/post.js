@@ -25,7 +25,8 @@ import { inviteAuthor, invitedFields, inviteMentioned } from './invite.js';
 import { getIdentity, isStaffDomain } from './lookup.js';
 import { threadExperts } from './expertise.js';
 import { suggestMentions } from './mention-match.js';
-import { markdownToMrkdwn } from './markdown.js';
+import { withoutPlaceholders } from './markdown.js';
+import { holdAt, markdownToMrkdwn } from './mrkdwn.js';
 import { commonMarkText, readMarkdown } from './mdast.js';
 import { mentionCandidates } from './profiles.js';
 import {
@@ -537,13 +538,15 @@ const MAX_MENTIONS = 20;
 
 /**
  * The reply split into text and mentions: every `@Name` of a mentioned account becomes a
- * mention part, longest names first so that "@Ada Lovelace" wins over "@Ada".
+ * mention part, longest names first so that "@Ada Lovelace" wins over "@Ada". A converter's
+ * placeholders (src/markdown.js `withoutPlaceholders`) are no text of a reply: they go.
  *
- * @param {string} body
+ * @param {string} text
  * @param {{ id: string, name: string }[]} mentions
  * @returns {(string|{ id: string, name: string })[]}
  */
-export function splitMentions(body, mentions) {
+export function splitMentions(text, mentions) {
+  const body = withoutPlaceholders(text);
   const named = mentions.filter((m) => m.name).sort((a, b) => b.name.length - a.name.length);
   if (!named.length) {
     return [body];
@@ -561,15 +564,16 @@ export function splitMentions(body, mentions) {
 }
 
 /**
- * Slack `text` from a Markdown reply: in mrkdwn (src/markdown.js), mentions as `<@U…>`, so
- * the person is notified.
+ * Slack `text` from a Markdown reply: in mrkdwn (src/mrkdwn.js), mentions as `<@U…>`, so
+ * the person is notified; in a link's label, where Slack takes no mention, as `@Name`.
  */
 export function slackText(body, mentions = []) {
-  const ids = [];
+  const held = [];
+  const hold = (p) => holdAt(held.push({ mrkdwn: `<@${p.id}>`, label: `@${p.name}` }) - 1);
   const marked = splitMentions(body, mentions)
-    .map((p) => (typeof p === 'string' ? p.replace(/\uE003/g, '') : `\uE003${ids.push(p.id) - 1}\uE003`))
+    .map((p) => (typeof p === 'string' ? p : hold(p)))
     .join('');
-  return markdownToMrkdwn(marked).replace(/\uE003(\d+)\uE003/g, (_, i) => `<@${ids[Number(i)]}>`);
+  return markdownToMrkdwn(marked, held);
 }
 
 /** `body` with each `@Name` of a mentioned account as `mark(account)` writes it. */
@@ -662,7 +666,7 @@ export function teamsMessage(body, mentions = []) {
   const entries = [];
   const marked = splitMentions(body, mentions).map((p) => {
     if (typeof p === 'string') {
-      return p.replace(/\uE003/g, '');
+      return p;
     }
     const id = entries.length;
     entries.push({
@@ -674,9 +678,9 @@ export function teamsMessage(body, mentions = []) {
     });
     return `\uE003${id}\uE003`;
   }).join('');
-  const content = messageHtml(marked).replace(/\uE003(\d+)\uE003/g, (_, id) => (
+  const content = withoutPlaceholders(messageHtml(marked).replace(/\uE003(\d+)\uE003/g, (_, id) => (
     `<at id="${id}">${htmlEscape(entries[id].mentionText)}</at>`
-  ));
+  )), 'teams');
   return { body: { contentType: 'html', content }, ...(entries.length ? { mentions: entries } : {}) };
 }
 
