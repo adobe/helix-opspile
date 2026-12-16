@@ -151,7 +151,51 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+/**
+ * `env()` with D1's own strictness: a bound `undefined` fails, as Workers D1's `D1_TYPE_ERROR`
+ * does (test/d1.js binds it as null).
+ */
+function strict(e) {
+  const prepare = e.DB.prepare.bind(e.DB);
+  e.DB.prepare = (sql) => {
+    const stmt = prepare(sql);
+    return {
+      ...stmt,
+      bind: (...args) => {
+        if (args.some((v) => v === undefined)) {
+          throw new Error(`D1_TYPE_ERROR: Type 'undefined' not supported, in ${sql.trim().slice(0, 40)}`);
+        }
+        return stmt.bind(...args);
+      },
+    };
+  };
+  return e;
+}
+
 describe('a person\'s own MCP servers', () => {
+  // As the inbox's form sends it: no `allow`, no `enabled`, an empty description.
+  it('are added from the inbox form, which sends no allow list', async () => {
+    const e = strict(env());
+    globalThis.fetch = async () => {
+      throw new Error('offline');
+    };
+    for (const body of [
+      {
+        name: 'tickets', url: 'https://tickets.example/mcp', description: '', auth: 'headers', headers: [{ name: 'Authorization', value: 'Bearer made-up' }],
+      },
+      { name: 'docs', url: 'https://docs.example/mcp', auth: 'oauth' },
+      { name: 'bare', url: 'https://bare.example/mcp' },
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      const added = await call(e, ADA, 'POST', '/api/me/mcp', body);
+      assert.equal(added.status, 200, JSON.stringify(added.body));
+      assert.equal(added.body.server.allow, '');
+      assert.equal(added.body.server.description, null);
+    }
+    const { id } = (await call(e, ADA, 'GET', '/api/me/mcp')).body.servers[0];
+    assert.equal((await call(e, ADA, 'PUT', '/api/me/mcp', { id, enabled: false })).status, 200);
+  });
+
   it('are theirs alone to see and change', async () => {
     const e = env();
     globalThis.fetch = async () => {

@@ -122,10 +122,10 @@ export async function fieldsFrom(env, body, current) {
     name: body.name !== undefined ? clean(body.name, 32).toLowerCase() : current.name,
     url: body.url !== undefined ? clean(body.url) : current.url,
     description: body.description !== undefined
-      ? (clean(body.description) || null) : current.description,
+      ? (clean(body.description) || null) : (current.description ?? null),
     allow: body.allow !== undefined
       ? clean(body.allow, 4000).split(/[\s,]+/).filter(Boolean).join(', ') || null
-      : current.allow,
+      : (current.allow ?? null),
     enabled: Number(body.enabled !== undefined ? Boolean(body.enabled) : (current.enabled ?? 1)),
   };
   if (!NAME.test(f.name || '')) {
