@@ -184,6 +184,30 @@ describe('which visible signals are relevant', () => {
     assert.doesNotMatch(sql, /Update site|thread product|restricted/);
   });
 
+  it('puts future posts last for agents even with no matches or a failed relevance read', async () => {
+    const env = world();
+    const scopes = await agentScopes(env, target);
+    env.SIGNALS.sqlite.prepare('UPDATE items SET at=? WHERE source=?').run(stamp(-60), 'topic');
+    const read = { scopes, query: 'Update', limit: 1 };
+    // Plain recent reads (MCP) keep literal time order. Agent ordering applies before LIMIT.
+    assert.equal((await recentSignals(env, read)).rows[0].source_name, 'topic');
+    const result = await recentSignals(env, { ...read, matches: new Map() });
+    assert.equal(result.rows[0].source_name, 'unrelated');
+    const tool = agentToolsExtension({ env, hasThread: true, target: async () => target }, ['hunches'])
+      .tools.find((t) => t.name === 'query_signals');
+    const run = async (args) => (await tool.execute(args, {})).output[0].text;
+    env.DB.sqlite.exec('DELETE FROM kb_signal_index');
+    const check = (text) => {
+      assert.ok(text.includes('Update topic'));
+      assert.ok(text.indexOf('Update noise') >= 0 && text.indexOf('Update noise') < text.indexOf('Update topic'));
+      assert.doesNotMatch(text, /restricted|thread product/);
+    };
+    check(await run({ query: 'Update' }));
+    env.DB.sqlite.exec('DROP VIEW kb_signal_refs');
+    check(await run({}));
+    assert.match(await run({ sql: 'SELECT title FROM signals ORDER BY at DESC LIMIT 1' }), /Update topic/);
+  });
+
   it('maps Product Areas to confirmed topics without relying on filenames or crossing scopes', async () => {
     const e = world();
     const db = e.DB.sqlite;

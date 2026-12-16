@@ -794,7 +794,7 @@ function hunchTools(ctx, { from, all = false, refused = async () => null }) {
       const target = await ctx.target();
       const scopes = await agentScopes(env, target);
       const matches = args.sql ? null
-        : await signalRelevance(env, { scopes, target }).catch(() => null);
+        : await signalRelevance(env, { scopes, target }).catch(() => new Map());
       const res = args.sql ? await querySignals(env, { sql: args.sql, scopes })
         : await recentSignals(env, {
           scopes, days: args.days, query: args.query, matches,

@@ -3556,10 +3556,10 @@ moves). A customer's KB conversation also favors feeds of its Sites. Keep the st
 per source, not a vote per mention. Promote ongoing incidents and maintenance, posts from the last
 24 hours and events overlapping a supporting thread (root through last message, not the gaps
 between threads). A KB chat without a thread has no such window. No boost for future starts;
-the ranked recent query puts them last. Other items remain searchable and ties keep the old time
-order. No match grants access. Never return the site, path, stack contents or thread that supplied
-the reason. Explicit SQL, the MCP server's recent feed query and the episodes that constitute an
-alert hunch keep their order.
+the default agent query puts them last even without a match or if ranking fails. Other items stay
+searchable and ties keep time order. No match grants access. Never return the site, path, stack
+contents or thread that supplied the reason. Explicit SQL, the MCP server's recent feed query and
+the episodes that constitute an alert hunch keep their order.
 
 For a full hunch view, use only shown, readable members, excluding hubs. Thread agents use only
 their own entry. The thread menu uses the anchor when it is a visible, shown non-hub member,
