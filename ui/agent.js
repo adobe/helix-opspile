@@ -1934,7 +1934,8 @@ function globalRow(g) {
 
 function mcpForm(s = {}) {
   const set = s.headerNames && s.headerNames.length;
-  const auth = s.auth || 'headers';
+  // A new server signs in with OAuth unless it is changed: most remote MCP servers do.
+  const auth = s.auth || (s.id ? 'headers' : 'oauth');
   const o = s.oauth || {};
   const hide = (kind) => (auth === kind ? '' : ' hidden');
   return `<form class="mcpform" id="mcpForm" autocomplete="off">
@@ -1946,8 +1947,8 @@ function mcpForm(s = {}) {
     <label for="mDesc">Description</label><input id="mDesc" value="${esc(s.description || '')}">
     <span class="hint">Shown to the agents, such as "Product documentation search".</span>
     <label for="mAuth">Sign-in</label><select id="mAuth" class="long">
-      <option value="headers"${auth === 'headers' ? ' selected' : ''}>Request headers: an API key or a token</option>
-      <option value="oauth"${auth === 'oauth' ? ' selected' : ''}>OAuth: someone signs in at the server</option></select>
+      <option value="oauth"${auth === 'oauth' ? ' selected' : ''}>OAuth: someone signs in at the server</option>
+      <option value="headers"${auth === 'headers' ? ' selected' : ''}>Request headers: an API key or a token</option></select>
     <label for="mHdrName" data-auth="headers"${hide('headers')}>Header name</label><input id="mHdrName" data-auth="headers" class="mono short"${hide('headers')}>
     <span class="hint" data-auth="headers"${hide('headers')}>Mostly Authorization.</span>
     <label for="mHdrValue" data-auth="headers"${hide('headers')}>Header value</label><input id="mHdrValue" data-auth="headers" class="mono" type="password"${hide('headers')}>

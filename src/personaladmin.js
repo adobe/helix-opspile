@@ -173,8 +173,21 @@ async function list(env, me) {
   });
 }
 
+/**
+ * How a new server signs in when the request does not say: OAuth, where this deployment can keep
+ * a grant and no headers came with it; else request headers.
+ */
+function defaultAuth(env, body) {
+  const headers = body.headers && Object.keys(body.headers).length;
+  return body.auth === undefined && !headers && env.TOKEN_KEY && env.PUBLIC_ORIGIN
+    ? 'oauth' : body.auth;
+}
+
 async function create(env, me, body) {
-  const { fields, error } = await fieldsFrom(env, { headers: {}, ...body }, {});
+  const auth = defaultAuth(env, body);
+  const { fields, error } = await fieldsFrom(env, {
+    headers: {}, ...body, ...(auth ? { auth } : {}),
+  }, {});
   if (error) {
     return bad(error);
   }
