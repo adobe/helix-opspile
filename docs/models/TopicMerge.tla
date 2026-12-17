@@ -15,7 +15,8 @@
    x -> y), each team's watermark (`markF`, `markI`), the follows (`follows`: p1 follows x from the
    start, p2 may follow x), whether Clef's answers of the threads are under x still (`rowsX`), and
    the merge's row (`row`: none, open, deleted (`deleted_at`), done).
-     Merge    Read: x's file and y's (their blobs: the heads), the row. Row: the upsert (not over
+     Merge    Read: x's file and y's (their blobs: the heads), the row; a read that fails, not
+              one that finds no file, writes nothing (a 503: Die here). Row: the upsert (not over
               a row deleted and not done). W1: x's file deleted from its blob (a 409 ends the
               request), its compile pending. Mark: `deleted_at`. W2: y written from its blob, x in
               its `moved_from` (skipped where y lists x already; a 409 ends the request, half
@@ -50,7 +51,7 @@
 
    Code (compared with this model; `npm run models -- --stamp TopicMerge` after comparing again):
      src/topicsapi.js mergeArea 245043a4
-     src/topicsapi.js mergeAcross 2da14666
+     src/topicsapi.js mergeAcross 8435bc58
      src/topicsapi.js finishStatements 730941ad
      src/topicsapi.js MERGE_HOLDS 4ad902c6
      src/follows.js FOLLOWABLE_TOPIC b9521486

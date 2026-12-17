@@ -449,13 +449,18 @@ export async function changeArea(env, me, method, body) {
   return json({ ok: true, commit: res.commit || null, areas: await allAreas(env) });
 }
 
-/** What a topic's file says of itself, as its row (src/areas.js parseArea), and its blob. */
+/**
+ * What a topic's file says of itself, as its row (src/areas.js parseArea), and its blob; or
+ * `{ error }`, with `gone` only where the read said there is no such file (src/agent/repos.js
+ * readText), not where it failed.
+ */
 async function fileOf(io, env, team, id) {
   const path = `${AREAS}/${id}.md`;
   const file = await Promise.resolve(io.read(env, `kb-team-${team}`, path))
     .catch((e) => ({ error: e.message }));
   if (!file || file.error) {
-    return { error: file?.error || 'unreadable' };
+    const error = file?.error || 'unreadable';
+    return { error, ...(/^no such file\b/.test(error) ? { gone: true } : {}) };
   }
   const row = parseArea(path, file.text);
   return row ? { ...file, path, row } : { error: `${path} is no topic` };
@@ -676,6 +681,11 @@ async function mergeAcross(env, me, {
     env.DB.prepare('SELECT * FROM topic_merges WHERE team = ? AND path = ? AND done_at IS NULL')
       .bind(team, id).first(),
   ]);
+  // A read that failed is no file gone: nothing is written, nor its row changed.
+  const failed = [[from, team, id], [target, intoTeam, into]].find(([f]) => f.error && !f.gone);
+  if (failed) {
+    return json({ error: `could not read ${failed[1]}'s ${failed[2]} (${failed[0].error}): try again` }, 503);
+  }
   if (target.error) {
     return json({ error: `${intoTeam} has no topic ${into}` }, 404);
   }
