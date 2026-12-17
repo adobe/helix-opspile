@@ -582,9 +582,11 @@ function newCtx() {
     // Where a topic may go (not under itself, nor where it is), three levels at most.
     parents: (d) => tree.filter((a) => (a.depth || 1) < 3 && a.id !== d.parent && a.id !== d.id
       && !a.id.startsWith(`${d.id}/`) && ['confirmed', 'draft'].includes(a.status || 'confirmed')),
-    // Into what beside it, in the same knowledge base (a merge is one write).
-    siblings: (d) => state.areas.filter((a) => a.team === d.team && a.parent === d.parent && a.id !== d.id
-      && ['confirmed', 'draft'].includes(a.status || 'confirmed')),
+    // Into what beside it: in the same knowledge base (one write), or in another the viewer may
+    // change too (two writes, src/topicsapi.js mergeAcross), its own first.
+    siblings: (d) => state.areas.filter((a) => a.parent === d.parent && a.id !== d.id
+      && (a.team === d.team || mayArea(a.team)) && ['confirmed', 'draft'].includes(a.status || 'confirmed'))
+      .sort((a, b) => Number(b.team === d.team) - Number(a.team === d.team)),
     agentFor: (f) => featureAgent(f),
   };
 }
@@ -646,7 +648,9 @@ async function changeTopic(path, method, body) {
  * An action of New and proposed, done: the files written, then the page read again. A Confirm
  * holds only over the draft the page saw (`from`): one a follow confirmed meanwhile is said so.
  */
-async function newAction(kind, { team, id, value }) {
+async function newAction(kind, {
+  team, id, value, intoTeam,
+}) {
   const d = newRow(id);
   const calls = {
     confirm: () => changeTopic('/api/areas', 'PUT', {
@@ -655,19 +659,22 @@ async function newAction(kind, { team, id, value }) {
     rename: () => changeTopic('/api/areas', 'PUT', { team, id, title: value }),
     dismiss: () => changeTopic('/api/areas', 'PUT', { team, id, status: 'dismissed' }),
     move: () => changeTopic('/api/areas/move', 'POST', { team, id, under: value }),
-    merge: () => changeTopic('/api/areas/merge', 'POST', { team, id, into: value }),
+    merge: () => changeTopic('/api/areas/merge', 'POST', {
+      team, id, into: value, intoTeam: intoTeam || team,
+    }),
   };
   state.newNote = { text: 'Writing…' };
   state.newBusy = id;
   renderPanel();
   const [ok, out] = await calls[kind]();
-  const name = d?.name || id;
+  const name = d?.name || state.areas.find((a) => a.id === id)?.name
+    || state.proposed?.merging?.find((m) => m.id === id)?.name || id;
   state.newAct = null;
   state.newBusy = null;
   state.newNote = ok ? {
     text: {
       confirm: out.already ? `${name} was confirmed already.` : `Confirmed ${name}: Clef asks it as a topic, and follows catch it.`,
-      rename: `Renamed ${name}.`, dismiss: `Dismissed ${name}: the inbox proposes it no more.`, move: `Moved ${name} to ${out.path}.`, merge: `Merged ${name} into ${out.path}.`,
+      rename: `Renamed ${name}.`, dismiss: `Dismissed ${name}: the inbox proposes it no more.`, move: `Moved ${name} to ${out.path}.`, merge: out.half ? out.note : `Merged ${name} into ${out.path}.`,
     }[kind],
   } : { err: true, text: out.error || 'Could not change it.' };
   if (out.areas) state.areas = out.areas;
@@ -1871,7 +1878,9 @@ function wire() {
     }
     const merging = ev.target.closest('button[data-new-merge]');
     if (merging) {
-      newAction('merge', { team: merging.dataset.team, id: merging.dataset.newMerge, value: merging.dataset.into });
+      newAction('merge', {
+        team: merging.dataset.team, id: merging.dataset.newMerge, value: merging.dataset.into, intoTeam: merging.dataset.intoTeam,
+      });
     }
     const askingNew = ev.target.closest('button[data-new-ask]');
     if (askingNew) {
@@ -1927,9 +1936,15 @@ function wire() {
     if (ev.target.id === 'newActForm') {
       ev.preventDefault();
       const f = ev.target.dataset;
-      const value = { rename: $('naName')?.value.trim(), move: $('naUnder')?.value, merge: $('naInto')?.value }[f.kind];
+      // A merge's target is `team:path` (ui/topicnew.js): it may be another knowledge base's.
+      const into = /^([^:]*):(.*)$/.exec($('naInto')?.value || '');
+      const value = {
+        rename: $('naName')?.value.trim(), move: $('naUnder')?.value, merge: into?.[2],
+      }[f.kind];
       if (f.kind !== 'dismiss' && !value) return;
-      newAction(f.kind, { team: f.team, id: f.id, value });
+      newAction(f.kind, {
+        team: f.team, id: f.id, value, intoTeam: into?.[1] || f.team,
+      });
       return;
     }
     if (ev.target.id !== 'areaForm') return;

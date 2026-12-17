@@ -34,6 +34,8 @@
      Follow     a person, at a path: Insert (the INSERT … WHERE the path is a draft or confirmed in
                 D1, and, with FixMark and FixMarkKept, not marked), Look (a draft in D1), Read, and
                 the conditional write of `confirmed`; a failed read or write leaves it pending.
+                (The insert also refuses a path merged into another knowledge base, which no
+                step here does: TopicMerge.tla.)
      Dismissal  a person: Read a draft, write `dismissed` from that blob.
      Compile    CRead, CStore, MaxCompile times.
      Removal    RmMark: in one statement, a draft in D1 that is stale and that nobody follows gets
@@ -65,7 +67,7 @@
      src/topicdrafts.js writeDraft bbfdc40e
      src/topicdrafts.js removeDraft 86de6cb4
      src/topicdrafts.js removeStaleDrafts 044705cb
-     src/follows.js FOLLOWABLE_TOPIC 84200e30
+     src/follows.js FOLLOWABLE_TOPIC b9521486
      src/topicconfirm.js confirmTopic 98f580aa
 *)
 EXTENDS Naturals, FiniteSets
