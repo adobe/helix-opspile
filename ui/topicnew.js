@@ -19,8 +19,9 @@
  * - **Drafts**: the cron's ("found by the inbox") and people's, each with its threads and
  *   customers (Clef's answers), its sparkline (the trends'), Clef's check, the agent's review,
  *   examples the viewer may see (a thread they may not is counted, never named) and what may be
- *   done with it: Follow and confirm (anyone internal), Rename, Move under, Merge into and Dismiss
- *   (the admin team and the team's managers, as they change areas).
+ *   done with it: Follow and confirm (anyone internal); Confirm and Dismiss, its decision, and
+ *   Rename, Move under and Merge into in its More actions menu (the admin team and the team's
+ *   managers, as they change areas), so that the row's actions stay on one line.
  * - **Splits**: a topic the cron split, its parts under it, drafts or still to be written.
  * - **Alike enough to merge**: a draft and a topic beside it that Clef answers alike.
  * - **For the catalog**: one product's cluster, or a part of a technology, proposed as a Feature:
@@ -29,6 +30,10 @@
 globalThis.TopicNew = (() => {
   let esc = (s) => String(s ?? '');
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  // S2's More icon (an ActionMenu's trigger), as ui/tour.js draws it.
+  const MORE = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>';
+  /** The edits of a draft that open a form under it, as its More actions menu lists them. */
+  const EDITS = [['rename', 'Rename'], ['move', 'Move under'], ['merge', 'Merge into']];
   /** The states of a part not written yet (src/topicsplit.js), as the page says them. */
   const PART_STATES = {
     new: 'to be named',
@@ -92,20 +97,34 @@ globalThis.TopicNew = (() => {
       ${field}<div class="acts"><button class="primary" type="submit">${label}</button><button type="button" data-new-cancel>Cancel</button></div></form>`;
   }
 
+  /**
+   * A draft's actions, S2's ActionButtons as an ActionGroup: its decision (Confirm, Dismiss) and a
+   * More actions menu of its edits, for who may change its team's areas, and its Follow at the
+   * end, for anyone. `ctx.busy`: the draft being written, whose buttons wait.
+   */
+  function actions(d, ctx) {
+    if (ctx.readonly) return '';
+    const id = esc(d.id);
+    const wait = ctx.busy === d.id ? ' disabled' : '';
+    const follow = ctx.follow(d);
+    const may = ctx.may(d.team);
+    const menu = `newmenu-${id}`;
+    const decide = may ? `<button type="button" data-new-confirm="${id}" data-team="${esc(d.team)}"${wait}
+        title="${esc(`Confirm ${d.name} as you, without following it: Clef asks it as a topic, and follows catch it`)}">Confirm</button>
+      <button type="button" data-new-act="dismiss" data-id="${id}"${wait}>Dismiss</button>
+      <button type="button" class="newmore" popovertarget="${menu}" aria-haspopup="menu"${wait}
+        aria-label="${esc(`More actions for ${d.name}`)}" title="More actions">${MORE}</button>
+      <div class="newmenu" id="${menu}" popover role="menu" aria-label="${esc(`More actions for ${d.name}`)}">${EDITS.map(([kind, label]) => `<button type="button" role="menuitem" data-new-act="${kind}" data-id="${id}">${label}</button>`).join('')}</div>` : '';
+    if (!decide && !follow) return '';
+    return `<div class="acts">${decide}${follow ? `<span class="newfollow">${follow}</span>` : ''}</div>`;
+  }
+
   /** A draft's row: what it is, its counts, its check and review, examples and actions. */
   function draftRow(d, ctx) {
     // Whose find it is (the cron's, wherever it went), and apart from it who changed it last.
     const who = d.by === 'inbox'
       ? `<span class="sub" title="${esc(d.found ? `Proposed ${String(d.found.at || '').slice(0, 10)} from the topic map` : 'Proposed from the topic map')}">found by the inbox</span>${d.who ? `, changed by ${esc(ctx.personName(d.who))}` : ''}`
       : `<span class="sub">written by ${esc(ctx.personName(d.who) || 'a person')}</span>`;
-    const may = ctx.may(d.team) && !ctx.readonly;
-    const acts = [
-      ctx.readonly ? '' : ctx.follow(d),
-      may ? `<button data-new-act="rename" data-id="${esc(d.id)}">Rename</button>` : '',
-      may ? `<button data-new-act="move" data-id="${esc(d.id)}">Move under</button>` : '',
-      may ? `<button data-new-act="merge" data-id="${esc(d.id)}">Merge into</button>` : '',
-      may ? `<button class="danger" data-new-act="dismiss" data-id="${esc(d.id)}">Dismiss</button>` : '',
-    ].filter(Boolean).join('');
     const counts = `${plural(d.threads, 'thread')}, ${plural(d.customers, 'customer')}`;
     return `<li class="newrow" data-topic="${esc(d.id)}">
       <div class="nh"><span class="dot" data-type="topic" data-draft></span><button class="link pickr-a" data-sel="${esc(Address.topicNode(d.id))}" title="${esc(d.id)}">${esc(d.name)}</button>
@@ -115,7 +134,7 @@ globalThis.TopicNew = (() => {
       ${d.check || d.review ? `<p class="sub facts">${check(d.check)}${d.check && d.review ? ' · ' : ''}${d.review ? ctx.reviewBy(d) : ''}</p>` : ''}
       ${d.review?.note ? `<p class="sub note" title="What the agent said of its review">${esc(d.review.note)}</p>` : ''}
       ${examples(d, ctx)}
-      ${acts ? `<div class="acts">${acts}</div>` : ''}
+      ${actions(d, ctx)}
       ${form(d, ctx)}</li>`;
   }
 

@@ -2545,9 +2545,12 @@ and an unchanged thread is never labeled twice):
   confirmed` and `confirmed: { by, at, via: follow }` into the file the taxonomy picks for the
   path, in whichever team's knowledge base holds it, as whoever followed (for a team, who followed
   for it): the commit names them, whether or not they may write that knowledge base. On the Topics
-  page a draft's Follow reads "Follow and confirm", and a topic says who confirmed it. The write is
-  conditional, from the blob it read, and only over a draft (a file confirmed or dismissed since
-  is answered as it is), so two tabs make one commit. A 409 or the knowledge base unreachable
+  page a draft's Follow reads "Follow and confirm", and a topic says who confirmed it. Who changes
+  the team's areas also has New and proposed's Confirm, a confirmation without a follow (`PUT
+  /api/areas` with `from: draft`: `via: page`, written only over a draft, one a follow confirmed
+  meanwhile answered `already`, one dismissed meanwhile a 409). A follow's write is conditional,
+  from the blob it read, and only over a draft (a file confirmed or dismissed since is answered as
+  it is), so two tabs make one commit. A 409 or the knowledge base unreachable
   keeps the follow and the draft, and the cron confirms the followed drafts it finds, five a run,
   each as its first follower (`confirmFollowedDrafts`); the runs take turns over them, so drafts
   whose write keeps failing do not starve the others. Until the file says confirmed and is
@@ -3211,7 +3214,8 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   people's), as the inbox shows it; the threads of one the viewer may not are counted ("and 2 of an
   individual channel you do not work"), never named. Anyone internal confirms one (its Follow,
   "Follow and confirm": "Labels and facts"); the admin team and the team's managers, as they change
-  areas, rename it and dismiss it (`PUT /api/areas`), move it under another area or topic of any
+  areas, confirm it without a follow (Confirm, `from: draft`) and dismiss it, and from its More
+  actions menu rename it (`PUT /api/areas`), move it under another area or topic of any
   team's tree (`POST /api/areas/move`: one write, from the blob it read, that deletes its file and
   creates it under the other with its paths in `moved_from`, so the compile moves its follows and
   Clef's answers with it, and its centre, check and review go with it, `topic_reviews.now_path`,

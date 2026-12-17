@@ -126,9 +126,11 @@ const state = {
   clusters: {},
   // New and proposed (GET /api/topics/proposed): null while it loads.
   proposed: null,
-  // An action under way on a draft of it (`{ id, kind }`), and what came of the last.
+  // An action under way on a draft of it (`{ id, kind }`), and what came of the last; the draft
+  // being written, whose buttons wait.
   newAct: null,
   newNote: null,
+  newBusy: null,
   // What an address from before was read as, said once in the panel.
   legacy: null,
   // The week of the chart whose threads the panel lists, and the terms they are for.
@@ -561,6 +563,7 @@ function newCtx() {
     data: state.proposed,
     drafts: state.q.drafts,
     act: state.newAct,
+    busy: state.newBusy,
     note: state.newNote,
     readonly: Boolean(state.me.readonly),
     may: mayArea,
@@ -627,7 +630,10 @@ async function reloadTopics() {
   }
 }
 
-/** POST /api/areas/move or /merge, or PUT /api/areas (a rename, a dismissal): `[ok, body]`. */
+/**
+ * POST /api/areas/move or /merge, or PUT /api/areas (a rename, a dismissal, a confirmation):
+ * `[ok, body]`.
+ */
 async function changeTopic(path, method, body) {
   const res = await fetch(path, {
     method, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -636,22 +642,31 @@ async function changeTopic(path, method, body) {
   return [Boolean(res && res.ok), out];
 }
 
-/** An action of New and proposed, done: the files written, then the page read again. */
+/**
+ * An action of New and proposed, done: the files written, then the page read again. A Confirm
+ * holds only over the draft the page saw (`from`): one a follow confirmed meanwhile is said so.
+ */
 async function newAction(kind, { team, id, value }) {
   const d = newRow(id);
   const calls = {
+    confirm: () => changeTopic('/api/areas', 'PUT', {
+      team, id, status: 'confirmed', from: 'draft',
+    }),
     rename: () => changeTopic('/api/areas', 'PUT', { team, id, title: value }),
     dismiss: () => changeTopic('/api/areas', 'PUT', { team, id, status: 'dismissed' }),
     move: () => changeTopic('/api/areas/move', 'POST', { team, id, under: value }),
     merge: () => changeTopic('/api/areas/merge', 'POST', { team, id, into: value }),
   };
   state.newNote = { text: 'Writing…' };
+  state.newBusy = id;
   renderPanel();
   const [ok, out] = await calls[kind]();
   const name = d?.name || id;
   state.newAct = null;
+  state.newBusy = null;
   state.newNote = ok ? {
     text: {
+      confirm: out.already ? `${name} was confirmed already.` : `Confirmed ${name}: Clef asks it as a topic, and follows catch it.`,
       rename: `Renamed ${name}.`, dismiss: `Dismissed ${name}: the inbox proposes it no more.`, move: `Moved ${name} to ${out.path}.`, merge: `Merged ${name} into ${out.path}.`,
     }[kind],
   } : { err: true, text: out.error || 'Could not change it.' };
@@ -1836,12 +1851,19 @@ function wire() {
       state.note = null;
       renderPanel();
     }
-    // New and proposed (ui/topicnew.js): an action opened, cancelled, or done at once.
+    // New and proposed (ui/topicnew.js): an action opened (from its More actions menu, or
+    // Dismiss), cancelled, or done at once (Confirm). An opened one's form has the focus.
     const act = ev.target.closest('button[data-new-act]');
     if (act) {
       state.newAct = { id: act.dataset.id, kind: act.dataset.newAct };
       state.newNote = null;
       renderPanel();
+      $('newActForm')?.querySelector('input, select, button[type="submit"]')?.focus();
+    }
+    const confirming = ev.target.closest('button[data-new-confirm]');
+    if (confirming && !confirming.disabled) {
+      state.newAct = null;
+      newAction('confirm', { team: confirming.dataset.team, id: confirming.dataset.newConfirm });
     }
     if (ev.target.closest('[data-new-cancel]')) {
       state.newAct = null;
@@ -1879,6 +1901,22 @@ function wire() {
         saveArea('DELETE', { team: e.team, id: e.id });
       }
     }
+  });
+  // The More actions menu of a draft (ui/topicnew.js), S2's Menu: its first item has the focus
+  // when it opens, the arrow keys, Home and End move it (Escape closes it, as a popover).
+  $('body').addEventListener('toggle', (ev) => {
+    if (ev.target.matches?.('.newmenu') && ev.newState === 'open') ev.target.querySelector('[role="menuitem"]')?.focus();
+  }, true);
+  $('body').addEventListener('keydown', (ev) => {
+    const menu = ev.target.closest?.('.newmenu');
+    if (!menu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return;
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const i = items.indexOf(ev.target);
+    const to = {
+      ArrowDown: (i + 1) % items.length, ArrowUp: (i - 1 + items.length) % items.length, Home: 0, End: items.length - 1,
+    }[ev.key];
+    ev.preventDefault();
+    items[to]?.focus();
   });
   // The drafts on the map, the chart and the sidebar, or not.
   $('body').addEventListener('change', (ev) => {

@@ -196,17 +196,39 @@ describe('New and proposed (ui/topicnew.js)', () => {
     }
   });
 
+  it('gives who changes the team\'s areas Confirm and Dismiss, its edits in a menu, Follow last', () => {
+    const html = TopicNew.render(ctx({
+      drafts: [DRAFT], splits: [], features: [], merges: [],
+    }));
+    const acts = html.match(/<div class="acts">([^]*?)<\/li>/)[1];
+    // Confirm without a follow, as the team whose file it is; then Dismiss, then the menu.
+    assert.match(acts, /^<button type="button" data-new-confirm="cdn\/loops" data-team="edge"[^>]*>Confirm<\/button>/);
+    const order = ['data-new-confirm', 'data-new-act="dismiss"', 'popovertarget="newmenu-cdn/loops"', 'data-fo-confirm'];
+    const at = order.map((x) => acts.indexOf(x));
+    assert.ok(at.every((x, i) => x > (i ? at[i - 1] : -1)), at.join(' '));
+    // Rename, Move under and Merge into are the menu's items, nowhere else.
+    const menu = acts.match(/<div class="newmenu" id="newmenu-cdn\/loops" popover role="menu"[^>]*>([^]*?)<\/div>/)[1];
+    assert.deepEqual([...menu.matchAll(/role="menuitem" data-new-act="(\w+)"/g)].map((m) => m[1]), ['rename', 'move', 'merge']);
+    assert.equal(acts.match(/data-new-act="(rename|move|merge)"/g).length, 3);
+    // While it is written, its buttons wait.
+    const busy = TopicNew.render(ctx({
+      drafts: [DRAFT], splits: [], features: [], merges: [],
+    }, { busy: 'cdn/loops' }));
+    assert.match(busy, /data-new-confirm="cdn\/loops"[^>]* disabled/);
+    assert.match(busy, /data-new-act="dismiss"[^>]* disabled/);
+  });
+
   it('offers only Follow and confirm to who may not change the team\'s areas', () => {
     const html = TopicNew.render(ctx({
       drafts: [{ ...DRAFT, team: 'other', teams: ['other'] }], splits: [], features: [], merges: [],
     }));
     assert.match(html, /data-fo-confirm/);
-    assert.doesNotMatch(html, /data-new-act/);
+    assert.doesNotMatch(html, /data-new-act|data-new-confirm|newmenu/);
     // And nothing at all to who views as someone else.
     const ro = TopicNew.render(ctx({
       drafts: [DRAFT], splits: [], features: [], merges: [],
     }, { readonly: true }));
-    assert.doesNotMatch(ro, /data-fo-confirm|data-new-act/);
+    assert.doesNotMatch(ro, /data-fo-confirm|data-new-act|data-new-confirm/);
   });
 
   it('offers to merge a draft into a confirmed topic, which is no row of the drafts', () => {

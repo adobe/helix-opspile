@@ -71,7 +71,7 @@ file, else the first team's by name, one that is on first, everywhere. Still to 
                  follow (anyone)            a person
    draft ────────────────────────► confirmed ────────► retired
      │  ▲                              ▲
-     │  └── the cron (a new cluster)   └── a person (Confirm, as a follow)
+     │  └── the cron (a new cluster)   └── a person (Confirm, without a follow)
      │
      ├── a person (Dismiss) ──► dismissed   (kept: the cron proposes it no more)
      └── the cron (no cluster for STALE_MAPS maps, nobody follows it) ──► removed
@@ -89,8 +89,9 @@ dismissed draft so that it proposes its cluster no more (built). What is still t
   review keeps a draft the cron's, `generated: { by: inbox:topics }`, so it is removed as one).
 - **confirmed:** **any follow confirms**, a person's or a team's (built: the Follow of a draft
   on the Topics page is "Follow and confirm"). An unfollow does not undo it: a topic that came and
-  went with each follower would move the labels with it. The "New and proposed" section's Confirm
-  (below) is to be a follow too.
+  went with each follower would move the labels with it. Who changes the team's areas (the admin
+  team, its managers) also has a Confirm in "New and proposed" (below), which confirms without a
+  follow (built: `via: page`, only over a draft).
 - **retired:** a person's; asked no more, its labels kept, its followers told.
 - **dismissed:** a person's; kept as a file so that the cron's next map, which finds the same
   cluster again, matches it and writes nothing (built, by the centre the cron kept of it: a
