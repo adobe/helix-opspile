@@ -660,6 +660,45 @@ describe('Move under and Merge into (src/topicsapi.js)', { skip: !hasGit() && 'g
     }
   });
 
+  it('writes nothing when the merged file cannot be read, a merge left open or not', async () => {
+    const srv = await gitServer();
+    try {
+      const {
+        DB, e, admin, state,
+      } = await twoBases(srv);
+      // A first try whose delete never landed: its row open, no deleted_at, the file still there.
+      DB.sqlite.exec(`INSERT INTO topic_merges (team, path, into_team, into_path, name, status, by, at)
+        VALUES ('admin', 'cdn/edge', 'edge', 'cdn/purges', 'Edge', 'confirmed', 'ada@staff.example', 'x')`);
+      const before = state();
+      const purges = srv.show('kb-team-edge', 'areas/cdn/purges.md');
+      const { KB_IO } = await import('../src/topicconfirm.js');
+      const writes = [];
+      const io = {
+        read: (env, repo, path) => (repo === 'kb-team-admin' ? Promise.reject(new Error('timed out'))
+          : KB_IO.read(env, repo, path)),
+        write: (...args) => {
+          writes.push(args[1]);
+          return KB_IO.write(...args);
+        },
+      };
+      const r = await mergeArea(e, admin, {
+        team: 'admin', id: 'cdn/edge', into: 'cdn/purges', intoTeam: 'edge',
+      }, io);
+      assert.equal(r.status, 503);
+      assert.match((await r.json()).error, /try again/);
+      assert.deepEqual(writes, []);
+      assert.equal(srv.show('kb-team-edge', 'areas/cdn/purges.md'), purges);
+      assert.equal(DB.sqlite.prepare('SELECT deleted_at FROM topic_merges').get().deleted_at, null);
+      assert.deepEqual(state(), before);
+      // Still a topic to follow.
+      assert.equal((await setPersonFollowBy(e, {
+        person: 4, kind: 'area', target: 'cdn/edge', follow: true,
+      })).ok, true);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('confirms a draft a confirmed topic is merged into, and refuses a path another team has too', async () => {
     const srv = await gitServer();
     try {

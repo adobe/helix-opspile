@@ -2132,8 +2132,9 @@ between the writes leaves the old path's threads and follows on their rows, the 
 topic once the deletion compiled, and the row open: the Topics page lists it ("Half merged"), and
 the merge asked again goes on from the row, its file gone (a 202 while the deletion's compile is
 behind and the path still in `areas`: the cron compiles it, and the merge asked again then
-finishes). A first write that failed leaves the file and an open row that blocks nothing; asked
-again, the merge starts over. Model: [TopicMerge.tla](models/TopicMerge.tla) (the two writes and
+finishes). Only a read that finds no file of the merged topic goes on from the row: one that
+fails is a 503, nothing written and the row as it was. A first write that failed leaves the file
+and an open row that blocks nothing; asked again, the merge starts over. Model: [TopicMerge.tla](models/TopicMerge.tla) (the two writes and
 their compiles, an older commit's compile of the merged topic's knowledge base, the cron, a
 failing compile, a write of the target by someone else, a follow, the request dying and asked
 again; `Broken` configurations: the target written first with the compile alone to move them,
