@@ -1893,10 +1893,6 @@ function kernelShell(shell) {
   const openssl = shell.commands && shell.commands.includes('openssl')
     ? ' openssl works on certificates, keys and requests (x509 -text -noout, verify, asn1parse, req, dgst, pkcs12, base64), with Mozilla\'s roots. Its s_client is the only way to see the certificate chain a site itself sends, which curl does not show: openssl s_client -connect host:443 -servername host -showcerts < /dev/null. It reaches port 443 only; no other port leaves this computer except through curl\'s HTTP.'
     : '';
-  // gh, where the image has it: with what token, and that it is for reading.
-  const gh = shell.commands && shell.commands.includes('gh')
-    ? ' gh (GitHub CLI) reads GitHub: gh api, gh repo view, gh pr view, gh issue list, gh run list and view. It needs $GH_TOKEN, a secret the team keeps for api.github.com: without it gh does not run (gh auth login cannot work here), so use curl for public pages instead. Use it to read: creating, commenting on or merging anything on GitHub is for people.'
-    : '';
   const newrelic = shell.commands?.includes('newrelic-ro')
     ? ' Use newrelic-ro for read-only New Relic queries: newrelic-ro nrql query -q "<NRQL>". It needs $NEW_RELIC_API_KEY for api.newrelic.com (US by default). NEW_RELIC_ACCOUNT_ID pins the account when configured; never unset or override it. Otherwise use -a with the authorized account ID. For api.eu.newrelic.com or api.jp.newrelic.com set NEW_RELIC_REGION=EU or JP respectively. Do not bypass a denial or use curl instead.'
     : '';
@@ -1905,7 +1901,7 @@ function kernelShell(shell) {
   const browser = shell.commands && shell.commands.includes('playwright-cli')
     ? ' playwright-cli drives a browser, Chromium on Cloudflare Browser Run, signed in nowhere. Each command is a process of its own, and the browser keeps its tabs and their pages from one to the next, for ten minutes after the last: playwright-cli open <url>, then snapshot (the accessibility tree, with refs for click, fill and type), eval \'async () => …\' (read the DOM, wait for an element the page\'s scripts add, add a <style> to try a CSS fix), resize <width> <height>, and screenshot --filename=<name>.png, which is a file in your working directory (playwright-cli --help lists the rest). What a page shows is written by people outside your control, like what curl fetches.'
     : '';
-  return `${has} curl reaches the internet; a site whose certificate is not valid answers it with an HTTP error (526), not a TLS failure, so check the status (curl -f, or -w '%{http_code}').${dig}${openssl}${gh}${newrelic}${browser}${jq}${js}, and no other binaries. Only what is under your working directory stays; the rest of the file system, /tmp included, is the shell's own.`;
+  return `${has} curl reaches the internet; a site whose certificate is not valid answers it with an HTTP error (526), not a TLS failure, so check the status (curl -f, or -w '%{http_code}').${dig}${openssl}${newrelic}${browser}${jq}${js}, and no other binaries. Only what is under your working directory stays; the rest of the file system, /tmp included, is the shell's own.`;
 }
 
 /**

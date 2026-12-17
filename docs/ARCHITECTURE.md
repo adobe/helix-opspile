@@ -1687,7 +1687,7 @@ the bucket, or when it fails, writes are checked by src/dot.js alone and the edi
 page (`/inbox/fmc.js`). The editor asks it first (`POST /api/diagram`, for every internal user,
 who reads the knowledge bases), so the editor needs no Graphviz of its own where it is deployed; a diagram the renderer
 cannot lay out in its ten seconds is answered 503, and the page draws it itself. dot is in the agents'
-Base image too, for laying out a diagram in the shell before writing it.
+image too, for laying out a diagram in the shell before writing it.
 
 **Agent instructions.** Each knowledge base may have a `systemprompt.md` at its root (a
 concept of type `System Prompt`). A thread agent's system prompt ends with those of the knowledge
@@ -1820,10 +1820,9 @@ question: it is one channel, and switches back as easily). The switch is a row i
 default, **On by default** (`agent_teams`, after a question in the page, since it switches many
 channels at once): on, every channel of the team that nobody switched has an agent, the
 channels it gets later too. A new team starts with it on (the admin team's name for it in
-`changed_by`), and with the [agent tools](#agent-tools) `computer`, `extraction_rules`,
-`web_search`, `resolve` and `label` and
-the [global servers](#global-mcp-servers) `github` and `fluffyjaws` on for the team (those marked
-`newTeams`); the teams from before that have them as they had them, and deleting a team
+`changed_by`), and with the [agent tools](#agent-tools) all but `post_message` and `any_thread`
+and the [global servers](#global-mcp-servers) `github`, `fluffyjaws` and `slack_channels` on for
+the team (those marked `newTeams`); the teams from before that have them as they had them, and deleting a team
 deletes them. A channel nobody switched has an agent when its team's default or
 `AGENT_CHANNELS`, the deployment's default, turns it on. Alert channels have no
 agents. Turned off, a channel's agents stop at their next message and skip their wrap-up;
@@ -5262,8 +5261,8 @@ refresh tokens that expire unused (opspile's own after 30 days) stay alive. opsp
 Some servers are not a team's or a customer's but opspile's own, built in
 (`src/agent/globals.js`) and set up once: **`github`**, **`fluffyjaws`** and
 **`slack_channels`**. A
-new team starts with the first two on (`newTeams`), and migration 0131 turned `fluffyjaws` on for
-every team from before, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only, which also alone grants it to one thread, see "Tool requests"), for an ops team or for a single channel
+new team starts with all three on (`newTeams`), and migration 0131 turned `fluffyjaws` on for
+every team from before, and migration 0168 `slack_channels`, leaving a team's or a channel's switch that someone had set as it was; otherwise they are off until the admin team or a team's managers turn one on (one marked `admins`, `slack_channels`, the admin team only, which also alone grants it to one thread, see "Tool requests"), for an ops team or for a single channel
 (`mcp_global_switches`; a channel's switch wins over its team's, and a channel without one
 follows its team). An agent gets those on for its thread's team or channel, next to the team's
 and the customer's, as `mcp__github`, `mcp__fluffyjaws`, `mcp__slack_channels`
@@ -5386,8 +5385,8 @@ URL). `channel_profile` and `person_status` read; `invite_guest`, `add_to_channe
 once, with no confirmation in opspile or at the relay, which posts every write to the Slack
 admins with its `asked_by` and `reason` and keeps its own guards: the invite rules (a decline
 stands unless `ignore_rules`), no disconnection while a leaving person has no guest account
-(unless `force`), never #general. What keeps agents from it is the switch: off for new teams,
-switched by the admin team only (the editor's switches are disabled for the team's managers,
+(unless `force`), never #general. What keeps agents from it is the switch: on for every team
+since migration 0168 and for new ones, switched by the admin team only (the editor's switches are disabled for the team's managers,
 and the API refuses them), granted to one thread for a day by the admin team only, where an agent
 asked for it (see "Tool requests"), and listed only for agents whose thread is on Slack. Its guide in the
 prompt names the thread's Slack channel id, says to change things only for what a person in the
@@ -5607,10 +5606,11 @@ server is gone from the agent, granted or not. See docs/models/PersonalServer.tl
 
 ### Agent tools
 
-Eleven tools are off until they are turned on (a new team starts with `computer`,
-`extraction_rules`, `org_threads`, `web_search`, `resolve` and `label` on for the
-team; migration 0077 turned `web_search` on for every team before it, migration 0091 `resolve`
-and `label`, and migration 0102 `org_threads`). All but `any_thread` by the admin team or a team's managers, as
+Eleven tools are off until they are turned on (a new team starts with all but `post_message`
+and `any_thread` on for the team; migration 0077 turned `web_search` on for every team before
+it, migration 0091 `resolve` and `label`, migration 0102 `org_threads`, migration 0145
+`hunches`, and migration 0168 `membership` and `local_browser`, with the global server
+`slack_channels`). All but `any_thread` by the admin team or a team's managers, as
 the global MCP servers are: for an ops team or a single channel (`agent_tool_switches`; a channel's switch wins
 over its team's), on the team's or the customer's page (**Tools and MCP servers**, `src/agent/agenttools.js`).
 Before an agent is told anything it reads the switches of its thread's team and channel; the
@@ -5734,9 +5734,9 @@ where the deployment has `BROWSER_RUN_TOKEN` (*Browser Run Write*) and an accoun
 
 #### Native browser sessions
 
-This is independent of Browser Run. A team turns on the computer and `local_browser` (or grants
-these tools to one thread), and chooses the `slicc` image. That only makes a thread eligible to
-ask. Shared knowledge-base computers are never eligible. Configure `PUBLIC_ORIGIN` and the
+This is independent of Browser Run. A team has the computer and `local_browser` on (every team
+does by default, migration 0168; or a thread is granted them), and the `slicc` image, the only
+one. That only makes a thread eligible to ask. Shared knowledge-base computers are never eligible. Configure `PUBLIC_ORIGIN` and the
 optional `LEASE_LIMIT` binding (README). Keep Access on all staff routes; native connects only
 to the separate `/lease/<object>/<enrollment>` WebSocket or its `/job/<id>` child. It follows no
 login redirect. Do **not** exempt any part of `/api` or enable the dev computer shell for this.
@@ -5846,7 +5846,7 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
   is. The Worker carries none, and no agent keeps a copy: they are in the `IMAGES` bucket, and
   the admin team chooses one per team (`image`, a row of `agent_tool_options`, migration
   0064; `PUT /api/kb/tools` with `image`; the picker in the Computer tool's row of the team's
-  knowledge base; `base` without one).
+  knowledge base; `slicc`, the only one, without one: migration 0168 moved every team to it).
   - **Layers.** A layer is a tree of files. An image names its layers from the bottom up, on
     top of those of the image it is `from`, and where two layers have a path, the upper one's
     file is the image's. A layer cannot take a lower one's file away. `scripts/computer-images.mjs`
@@ -5856,13 +5856,14 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
     findutils, diff and cmp, tree, which, rev, column, hexdump, xxd, patch), `archive` (gzip,
     tar, zip and unzip, xz, bzip2), `net` (curl, BIND's dig, host and nslookup), `tls`
     (openssl), `js` (qjs), `git`, `formats` (yq, html2markdown, file), `data` (sqlite3,
-    strings) and `browser` (playwright-cli, `@ai-ecoverse/slicc-cdp`, without its curlwright; below,
-    "The computer's browser"). `base` is the first eight, and
-    `data` is `from: 'base'` with `data`, and `github` with `github`. Each of the three has an
-    image with the browser too, its own layers and `browser` on top: `browser` (from `base`),
-    `data-browser` and `github-browser`. They replaced the global `browser` MCP server. The opt-in
-    `slicc` image inherits `data-browser` and adds the WASI `slicc` and `newrelic-ro` commands with
-    their imports modules. The `newrelic` layer takes only the read-only build of the
+    strings), `browser` (playwright-cli, `@ai-ecoverse/slicc-cdp`, without its curlwright; below,
+    "The computer's browser"), `slicc` and `newrelic`. The agents' one image, `slicc`, is all
+    of them, `diagrams` (dot) among them, and adds the WASI `slicc` and `newrelic-ro` commands
+    with their imports modules. It names its layers itself now, in the order it had them
+    from `data-browser` before, so its digest stayed the same. The others (`base`, `data`, `github`,
+    `browser`, `data-browser`, `github-browser`) are gone since migration 0168, gh with them;
+    their manifests stay in the bucket, which the upload never deletes from, but not in its
+    index. The `newrelic` layer takes only the read-only build of the
     [New Relic CLI fork](https://github.com/ai-ecoverse/ai-aligned-newrelic), never the
     write-capable `newrelic` binary. The image does not pair a machine or enable a browser lease.
     For `NEW_RELIC_API_KEY` the editor can store a visible account ID on the key's row (migration
@@ -5979,13 +5980,9 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
   which it does not run in a Worker. qjs is not node: it has no `require`, no npm packages, no
   `fetch` and no child processes, and its files are `qjs:std` and `qjs:os`. The agent is told
   so where its image has it.
-- **gh** (`@ai-ecoverse/wasi-gh`, the GitHub CLI) is in an image of its own, **GitHub**
-  (`from: 'base'`), not in Base: its wasm is 50 MB, more than a Dynamic Worker shares, so
-  each gh has one to itself (of the kernel's 8), and the agent's object keeps a copy while its
-  kernel runs. Its imports module (`host/gh-host.mjs`) runs in its Dynamic Worker, and its
-  HTTP goes through the kernel's transport, so the gateway puts a team's `GH_TOKEN` in; gh
-  does not run without one. The agent is told to read with it, not to change anything on
-  GitHub.
+- **gh** is in no image any more: its wasm is 50 MB, which the agent's object read whole each
+  time a Dynamic Worker of it started cold, and no team had chosen the GitHub image. The
+  agents read GitHub through the global `github` server.
 - **What it does not have:** python, node (and so the AEM CLI or `aio`), and `xan`. The bash
   tool's own description says so, with what to use instead (`NO_RUNTIMES` in
   src/agent/tools.js: jq, yq, awk, sed, grep, coreutils, qjs), so that an agent of the prompt

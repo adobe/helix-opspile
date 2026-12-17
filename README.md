@@ -198,8 +198,8 @@ Nothing below is committed; set it on the Worker.
 | `PORTAL` | service | Optional: the `PortalPlatform` entrypoint of the [customer portal](#customer-portal)'s Worker, on the same account; the deploy binds it when `PORTAL_WORKER` names the Worker (`helix-opspile-portal`). With it the inbox posts, edits, reacts, uploads files and opens channels in the portal, and shows the files and pictures the portal keeps; without it, portal threads have no reply box |
 | `MEMBERSHIP_SLACK_CHANNEL` | var | Optional: the Slack channel where membership requests are posted for the relay (its #general) |
 | `MEMBERSHIP_SLACK_BOT` | var | Optional: the relay's bot user id, which those posts mention |
-| `BROWSER_RUN_TOKEN` | secret | Account API token with *Browser Run Write* only, for the computers' browser (the `browser` image: `playwright-cli` over CDP to Browser Run, `src/agent/browser.js`), and for drawing the link preview cards (its `/screenshot`, `src/card.js`; without it a Slack unfurl has no card, and `GET /card/…` answers 503). Required when `AGENT_MODEL` is set |
-| `BROWSER_RUN_ACCOUNT` | var | Optional: the account of that token, for the computers' browser; the deploy fills in `CLOUDFLARE_ACCOUNT_ID`. Without either, the `browser` image has no browser (its programs are answered 503) |
+| `BROWSER_RUN_TOKEN` | secret | Account API token with *Browser Run Write* only, for the computers' browser (`playwright-cli` over CDP to Browser Run, `src/agent/browser.js`), and for drawing the link preview cards (its `/screenshot`, `src/card.js`; without it a Slack unfurl has no card, and `GET /card/…` answers 503). Required when `AGENT_MODEL` is set |
+| `BROWSER_RUN_ACCOUNT` | var | Optional: the account of that token, for the computers' browser; the deploy fills in `CLOUDFLARE_ACCOUNT_ID`. Without either, the computers have no browser (`playwright-cli` is answered 503) |
 | `FLUFFYJAWS_ISSUER` | var | Optional: FluffyJaws' Okta authorization server (its issuer, `https://<okta org>/oauth2/<server id>`), for the global `fluffyjaws` MCP server. Without it the server is not set up |
 | `FLUFFYJAWS_CLIENT_ID` | var | Optional: opspile's Okta client there, a native (public) OIDC app with authorization code, PKCE and refresh tokens, whose sign-in redirect URI is `<PUBLIC_ORIGIN>/api/kb/mcp/oauth/callback`; it asks for `openid profile email offline_access`. With it, a member of the admin team **connects** FluffyJaws in the editor, and the agents act as them there |
 | `FLUFFYJAWS_SERVICE_CLIENT_ID` | var | Optional: a FluffyJaws service app instead (an Okta service app registered with FluffyJaws, client credentials, scope `fluffyjaws`). With `FLUFFYJAWS_SERVICE_SECRET` it wins over the connected person: agents call FluffyJaws as `X-FluffyJaws-End-User: automation` |
@@ -630,7 +630,8 @@ management: the admin team only). They switch each for the team (in the team's k
   `asked_by` and `reason`, which the agents are told to pass (the Slack user id of the person in
   the thread who asked, and why), and keeps its guards (the invite rules, no disconnection while
   leaving people have no guest account, never #general). It is for agents of Slack threads only,
-  off for new teams, and **only the admin team switches it**, for a team or one Slack channel.
+  on for every team (migration 0168) and every new one, and **only the admin team switches
+  it**, for a team or one Slack channel.
 
 See ARCHITECTURE, "Global MCP servers".
 
@@ -673,12 +674,12 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   run and is kept nowhere, and is taken out of what the agent reads of the output; the page can
   remember it on the device, encrypted.
   **Image**, in the same row of a team's knowledge base, is the programs of that team's
-  agents' computers, and only the admin team chooses it: **Base** (the default: coreutils,
-  grep, ripgrep, sed, gawk, jq, yq, find, diff, tar, gzip, zip, xz, html2markdown, curl, dig,
-  host, nslookup, openssl, git, `qjs`, a JavaScript interpreter, and `dot`), **Data** (Base,
-  with sqlite3 and strings) or **GitHub** (Base, with `gh`, the GitHub CLI; give the team a
-  `GH_TOKEN` secret for `api.github.com`). Each has a browser variant. The **Browser + SLICC CLI**
-  image adds `slicc` and `newrelic-ro` to **Data + browser**.
+  agents' computers, and only the admin team chooses it. There is one, **Browser + SLICC CLI**
+  (`slicc`, the default): coreutils, grep, ripgrep, sed, gawk, jq, yq, find, diff, tar, gzip,
+  zip, xz, html2markdown, curl, dig, host, nslookup, openssl, git, `qjs`, a JavaScript
+  interpreter, `dot`, sqlite3, strings, `playwright-cli` with a browser, `slicc` and
+  `newrelic-ro`. The others (Base, Data, GitHub with `gh`, and their browser variants) are gone
+  since migration 0168.
   An image is a stack of read-only layers, as a container image is, defined in
   [scripts/computer-images.mjs](scripts/computer-images.mjs). They live in the `IMAGES`
   bucket, not in the Worker, and a computer mounts its image at `/opt/image` without copying
@@ -705,6 +706,7 @@ for the team, or for one channel (**Per channel**; a channel's switch wins over 
   that channel's team turned `membership` on too. Each bot ignores what other bots post, so
   opspile reaches both through service bindings (`TEAMS_ADMIN_WORKER`, `SLACK_AUTOMATION_WORKER`);
   deploy those Workers with their `MembershipRequests` entrypoint first. A platform whose bot is not bound does not get it.
+  On for every team (migration 0168) and every new one; a team's managers turn it off.
 - **`web_search`**: the agent searches the public web (`web_search`): titles, addresses and
   descriptions (on Web IQ, the passages that answer the query) of up to 10 pages, which it
   reads on its computer (`playwright-cli` in an image with the browser, or curl). On for every team (migration 0077) and
@@ -1165,24 +1167,25 @@ team's choice does, and it stays until the next change:
 ```sh
 npm run computer:dev    # http://localhost:8788
 curl localhost:8788 -d '{"command":"uname -a; ls -la"}'
-curl localhost:8788 -d '{"command":"sqlite3 --version","image":"data"}'
+curl localhost:8788 -d '{"command":"sqlite3 --version"}'
 curl localhost:8788 -d '{"command":"sleep 9","timeout":2}'
 curl localhost:8788/uploads -d '{"a.log":"line 1\nERROR boom\n"}'   # the thread's uploads
 curl localhost:8788/shell -d '{}'                                     # what the agent is told
 curl 'localhost:8788?thread=other' -d '{"command":"ls"}'              # another agent
 ```
 
-The `browser` image's browser is Browser Run's, so it needs a token: put `BROWSER_RUN_TOKEN`
+The image's browser is Browser Run's, so it needs a token: put `BROWSER_RUN_TOKEN`
 (*Browser Run Write*) and `BROWSER_RUN_ACCOUNT` into `scripts/dev-computer/.dev.vars` (not
 committed). Without them `playwright-cli` runs, and finds no browser (503):
 
 ```sh
-curl localhost:8788 -d '{"image":"browser","timeout":60,"command":"playwright-cli open https://www.aem.live/ && playwright-cli snapshot | head"}'
-curl localhost:8788 -d '{"image":"browser","command":"playwright-cli resize 390 844; playwright-cli screenshot --filename=m.png"}'
+curl localhost:8788 -d '{"timeout":60,"command":"playwright-cli open https://www.aem.live/ && playwright-cli snapshot | head"}'
+curl localhost:8788 -d '{"command":"playwright-cli resize 390 844; playwright-cli screenshot --filename=m.png"}'
 ```
 
-The opt-in **Browser + SLICC CLI** image (`slicc`) has `sqlite3`, `strings`, `playwright-cli`,
-`slicc` and [`newrelic-ro`](https://github.com/ai-ecoverse/ai-aligned-newrelic) besides Base.
+The **Browser + SLICC CLI** image (`slicc`) has `sqlite3`, `strings`, `playwright-cli`,
+`slicc` and [`newrelic-ro`](https://github.com/ai-ecoverse/ai-aligned-newrelic) besides the
+shell, text, archive, network and git programs.
 For NRQL and NerdGraph, save the **raw New Relic user key** as a Computer secret named
 `NEW_RELIC_API_KEY`. Restrict it to **`api.newrelic.com`** (US, default). For EU or Japan use
 `api.eu.newrelic.com` or `api.jp.newrelic.com` instead and run the command with
@@ -1231,7 +1234,7 @@ revoked by GitHub when the job ends, deleted from the Worker by the run) as its 
 `GITHUB_TOKEN`, which the computer's gateway puts into git's requests to github.com only, as it
 does a team's secrets: git's checks clone as the run, not anonymously from Cloudflare's shared
 addresses, which GitHub limits (429). After the checks the run measures what an agent of the
-GitHub image costs with the image cache (`--measure`; the workflow's `measure` input tries other
+slicc image costs with the image cache (`--measure`; the workflow's `measure` input tries other
 sizes) into its summary. It needs the repository's `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`, as the deploy does. The check waits for the Worker just deployed to
 answer (two minutes at most), and tries a request again, with a bounded backoff, when the

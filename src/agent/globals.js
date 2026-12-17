@@ -112,7 +112,8 @@ export const GLOBAL_SERVERS = [
     // The relay manages the first Slack org's workspaces only (src/slackapps.js).
     firstSlackOrg: true,
     admins: true,
-    newTeams: false,
+    // On for every team (migration 0168) and every new one; only the admin team switches it.
+    newTeams: true,
   },
 ];
 

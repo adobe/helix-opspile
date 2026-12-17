@@ -14,6 +14,7 @@ import { entryOf } from '../drafts.js';
 import { personById } from '../inboxperson.js';
 import { mayWork } from '../shares.js';
 import { switchedOn } from './enabled.js';
+import { DEFAULT_IMAGE } from './image.js';
 import { modelProblem } from './model.js';
 
 /** Canonical route on this deployment only. Never construct the review command from Host. */
@@ -38,7 +39,8 @@ const toolFacts = (name) => `COALESCE(
     AND name = '${name}' AND status = 'granted') AS ${name}_until`;
 
 /** The live policy of the *anchor*, from one primary D1 read. Not the DO's cached target,
- * installed tools, or a team's cached image. The version detects changes away and back.
+ * installed tools, or a team's cached image. The version detects changes away and back. A
+ * team that chose no image has the default (DEFAULT_IMAGE, `slicc`), as its computers do.
  */
 export async function leasePolicy(env, thread, operator) {
   if (!thread || thread.startsWith('kb:') || !env.DB || !env.LOADER || !env.IMAGES
@@ -49,8 +51,8 @@ export async function leasePolicy(env, thread, operator) {
     t.lease_assignment AS assignment,
     (SELECT enabled FROM agent_channels WHERE channel_id = t.channel_id) AS channel,
     (SELECT enabled FROM agent_teams WHERE team = t.team) AS on_team,
-    (SELECT value FROM agent_tool_options WHERE team = t.team AND tool = 'computer'
-      AND name = 'image') AS image, ${toolFacts('computer')}, ${toolFacts('local_browser')},
+    COALESCE((SELECT value FROM agent_tool_options WHERE team = t.team AND tool = 'computer'
+      AND name = 'image'), '${DEFAULT_IMAGE}') AS image, ${toolFacts('computer')}, ${toolFacts('local_browser')},
     (SELECT version FROM lease_policy_versions WHERE scope = 'channel' AND target = t.channel_id)
       AS c,
     (SELECT version FROM lease_policy_versions WHERE scope = 'team' AND target = t.team) AS g

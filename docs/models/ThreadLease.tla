@@ -32,7 +32,7 @@
      src/agent/threadlease.js ThreadLease.retire ad9daa72
      src/agent/threadlease.js ThreadLease.live dc36ca73
      src/agent/threadlease.js ThreadLease.check 087232b4
-     src/agent/leasepolicy.js leasePolicy 90df303d
+     src/agent/leasepolicy.js leasePolicy f6244789
 *)
 EXTENDS Integers
 CONSTANTS FenceSetup, CheckOperator, CheckHolder, CheckDeadline, InOrder

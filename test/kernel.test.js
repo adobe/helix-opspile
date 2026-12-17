@@ -91,20 +91,20 @@ const PROGRAM = 'a program of forty characters or more, a blob';
 const utf8 = (bytes) => new TextDecoder().decode(bytes);
 
 describe('the computer\'s shell', () => {
-  it('has an image, the base one unless the team has another', async () => {
+  it('has an image, the slicc one unless the team has another', async () => {
     const DB = d1({ teams: [{ slug: 'helix', name: 'Helix' }, { slug: 'edge', name: 'Edge' }] });
     const env = { DB };
-    assert.equal(DEFAULT_IMAGE, 'base');
-    assert.deepEqual(await teamImage(env, 'helix'), { image: 'base' });
-    assert.equal(await imageFor(env, { team: 'helix' }), 'base');
-    assert.equal(await imageFor(env, { team: null }), 'base');
-    assert.equal(await imageFor({}, { team: 'helix' }), 'base');
+    assert.equal(DEFAULT_IMAGE, 'slicc');
+    assert.deepEqual(await teamImage(env, 'helix'), { image: 'slicc' });
+    assert.equal(await imageFor(env, { team: 'helix' }), 'slicc');
+    assert.equal(await imageFor(env, { team: null }), 'slicc');
+    assert.equal(await imageFor({}, { team: 'helix' }), 'slicc');
     const chosen = await setTeamImage(env, { team: 'helix', image: 'data', by: 'Ada' });
     assert.deepEqual([chosen.image, chosen.by], ['data', 'Ada']);
     assert.deepEqual(await teamImage(env, 'helix'), chosen);
     assert.equal(await imageFor(env, { team: 'helix' }), 'data');
     // Another team's is its own.
-    assert.equal(await imageFor(env, { team: 'edge' }), 'base');
+    assert.equal(await imageFor(env, { team: 'edge' }), 'slicc');
     await setTeamImage(env, { team: 'helix', image: 'github', by: 'Bo' });
     assert.equal((await teamImage(env, 'helix')).by, 'Bo');
     assert.deepEqual(DB.rows('SELECT name, value FROM agent_tool_options'), [
@@ -112,7 +112,7 @@ describe('the computer\'s shell', () => {
     ]);
     // A name no image can have is the default.
     DB.sqlite.exec("UPDATE agent_tool_options SET value = '../etc' WHERE name = 'image'");
-    assert.deepEqual(await teamImage(env, 'helix'), { image: 'base' });
+    assert.deepEqual(await teamImage(env, 'helix'), { image: 'slicc' });
     assert.equal(isImageName('data-2'), true);
     assert.equal(isImageName('Data'), false);
     assert.equal(isImageName(''), false);
@@ -648,9 +648,10 @@ describe('the images this repository builds', () => {
     assert.deepEqual(layerNames(images[2], images), ['shell', 'text', 'data', 'js', 'docs']);
     assert.throws(() => layerNames(images[3], images), /is from gone, which there is none of/);
     assert.throws(() => layerNames(images[4], images), /is from itself/);
-    // The real ones: data is base and one layer more, and every package is in one layer.
-    const [base, data] = IMAGES;
-    assert.deepEqual(layerNames(data), [...layerNames(base), 'data']);
+    // The real ones: the agents' one image, and the renderer Worker's; every package is in one
+    // layer.
+    assert.deepEqual(IMAGES.map((i) => i.name), ['slicc', 'graphviz']);
+    assert.equal(IMAGES.some((i) => i.from), false);
     const packages = Object.values(LAYERS).flat().map((p) => p.name);
     assert.equal(new Set(packages).size, packages.length);
   });
@@ -670,16 +671,12 @@ describe('the images this repository builds', () => {
       }
     }
     const built = await build();
-    assert.deepEqual(built.images.map((i) => i.name), ['base', 'data', 'github', 'browser', 'data-browser', 'github-browser', 'slicc', 'graphviz']);
+    assert.deepEqual(built.images.map((i) => i.name), ['slicc', 'graphviz']);
     assert.ok(IMAGES.every((i) => isImageName(i.name) && i.title && i.description));
-    const [base, data] = built.images;
-    assert.equal(base.v, 2);
-    assert.deepEqual(base.layers.map((l) => l.name), ['shell', 'text', 'archive', 'net', 'tls', 'js', 'git', 'formats', 'diagrams']);
-    // The second image is the first one's layers, the same ones, and one more.
-    assert.deepEqual(data.layers.slice(0, 9), base.layers);
-    assert.deepEqual(data.layers.map((l) => l.name).slice(9), ['data']);
-    assert.notEqual(base.digest, data.digest);
-    assert.equal(data.bytes, base.bytes + data.layers[9].bytes);
+    const [slicc] = built.images;
+    assert.equal(slicc.v, 2);
+    assert.deepEqual(slicc.layers.map((l) => l.name), ['shell', 'text', 'archive', 'net', 'tls', 'js', 'git', 'formats', 'diagrams', 'data', 'browser', 'slicc', 'newrelic']);
+    assert.equal(slicc.bytes, slicc.layers.reduce((n, l) => n + l.bytes, 0));
     // A layer and a blob are named by what they are.
     for (const l of built.layers.values()) {
       assert.equal(sha(l.body), l.digest);
@@ -707,19 +704,17 @@ describe('the images this repository builds', () => {
     ]);
     const manifest = JSON.parse(Buffer.from(shell[2].data, 'base64').toString());
     assert.equal(manifest.slicc.commands.bash.wasm, 'bin/bash.wasm');
-    // What the agent is told names commands the image has, and the second image more of them.
+    // What the agent is told names commands the image has.
     for (const i of built.images) {
       assert.deepEqual(toolNames(i.tools).filter((w) => !commandsOf(i).includes(w)), []);
     }
-    assert.ok(toolNames(base.tools).length > 20);
-    assert.ok(commandsOf(base).includes('jq'));
+    assert.ok(toolNames(slicc.tools).length > 20);
     // A WASI program has no glue: the JavaScript interpreter is its wasm and its manifest.
     const js = built.layers.get('js').layer.files.map((f) => [f.path, Boolean(f.sha256)]);
     assert.deepEqual(js, [
       ['node_modules/@ai-ecoverse/wasi-quickjs/bin/qjs.wasm', true],
       ['node_modules/@ai-ecoverse/wasi-quickjs/package.json', false],
     ]);
-    assert.ok(commandsOf(base).includes('qjs'));
     // git, with the transports it runs by their paths, and file, with its magic.
     const git = built.layers.get('git').layer.files;
     const at = 'node_modules/@ai-ecoverse/wasm-git/';
@@ -731,51 +726,27 @@ describe('the images this repository builds', () => {
       .some((f) => f.path === 'node_modules/@ai-ecoverse/wasm-file/share/misc/magic.mgc'));
     assert.ok(built.layers.get('tls').layer.files
       .some((f) => f.path === 'node_modules/@ai-ecoverse/wasix-openssl-cli/etc/ssl/openssl.cnf'));
-    // gh, with the imports module the kernel runs beside it, in an image of its own.
-    const github = built.images[2];
-    assert.deepEqual(github.layers.slice(0, base.layers.length), base.layers);
-    assert.ok(commandsOf(github).includes('gh') && !commandsOf(base).includes('gh'));
-    assert.deepEqual(
-      built.layers.get('github').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
-      ['bin/gh.wasm', 'host/gh-host.mjs', 'wasi-gh/package.json'],
-    );
-    assert.ok(['dig', 'git', 'yq', 'html2markdown', 'file', 'xxd', 'xz', 'patch', 'openssl', 'rg']
-      .every((c) => commandsOf(base).includes(c)));
-    assert.ok(['sqlite3', 'strings'].every((c) => commandsOf(data).includes(c)
-      && !commandsOf(base).includes(c)));
-    // The shared browser layer provides playwright-cli without its package's curlwright.
-    const browser = built.images.find((i) => i.name === 'browser');
-    assert.deepEqual(browser.layers.slice(0, base.layers.length), base.layers);
-    assert.ok(commandsOf(browser).includes('playwright-cli') && !commandsOf(base).includes('playwright-cli'));
-    assert.ok(!commandsOf(browser).includes('curlwright'));
-    // Data and GitHub with it too: their own layers, then the browser's.
-    for (const [name, from] of [['data-browser', data], ['github-browser', github]]) {
-      const plus = built.images.find((i) => i.name === name);
-      assert.deepEqual(plus.layers.slice(0, -1), from.layers);
-      assert.equal(plus.layers.at(-1).name, 'browser');
-      assert.deepEqual(commandsOf(plus), [...commandsOf(from), 'playwright-cli'].sort());
-    }
+    assert.ok(['jq', 'qjs', 'dig', 'git', 'yq', 'html2markdown', 'file', 'xxd', 'xz', 'patch',
+      'openssl', 'rg', 'sqlite3', 'strings', 'playwright-cli', 'slicc', 'newrelic-ro']
+      .every((c) => commandsOf(slicc).includes(c)));
+    // No gh (an image of its own, since dropped), and only the read-only New Relic CLI.
+    assert.ok(!built.images.some((i) => commandsOf(i).includes('gh')));
+    assert.ok(!built.images.some((i) => commandsOf(i).includes('newrelic')));
+    // The browser layer provides playwright-cli without its package's curlwright.
+    assert.ok(!commandsOf(slicc).includes('curlwright'));
     assert.deepEqual(
       built.layers.get('browser').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
       ['bin/playwright-cli.wasm', 'slicc-cdp/package.json'],
     );
-    const slicc = built.images.find((i) => i.name === 'slicc');
-    const dataBrowser = built.images.find((i) => i.name === 'data-browser');
-    assert.deepEqual(slicc.layers.slice(0, -2), dataBrowser.layers);
-    assert.deepEqual(slicc.layers.slice(-2).map((l) => l.name), ['slicc', 'newrelic']);
-    assert.deepEqual(commandsOf(slicc), [...commandsOf(dataBrowser), 'slicc', 'newrelic-ro'].sort());
-    assert.deepEqual(built.images.filter((i) => commandsOf(i).includes('newrelic-ro')), [slicc]);
-    assert.ok(!built.images.some((i) => commandsOf(i).includes('newrelic')));
     assert.deepEqual(
       built.layers.get('newrelic').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
       ['bin/newrelic-ro.wasm', 'host/newrelic-host.mjs', 'wasi-ai-aligned-newrelic/package.json'],
     );
-    assert.deepEqual(built.images.filter((i) => commandsOf(i).includes('slicc')), [slicc]);
     assert.deepEqual(
       built.layers.get('slicc').layer.files.map((f) => f.path.split('/').slice(-2).join('/')),
       ['bin/slicc.wasm', 'host/slicc-host.mjs', 'wasi-slicc/package.json'],
     );
-    await assert.rejects(build({ images: [{ ...IMAGES[0], tools: 'cat, sqlite3' }] }), /tells the agent of sqlite3/);
+    await assert.rejects(build({ images: [{ ...IMAGES[0], tools: 'cat, gh' }] }), /tells the agent of gh/);
     await assert.rejects(build({ images: [{ ...IMAGES[0], layers: ['gpu'] }] }), /has a layer gpu, which there is none of/);
 
     // A kernel's file system serves what was built, from a bucket with its objects.
@@ -786,11 +757,12 @@ describe('the images this repository builds', () => {
     const listed = built.images.filter((i) => !i.internal);
     assert.deepEqual(digests(await listImages(bucket)), digests(listed));
     assert.equal((await readImage(bucket, 'graphviz')).commands.join(), 'dot');
-    assert.deepEqual((await listImages(bucket))[1].layers, ['shell', 'text', 'archive', 'net', 'tls', 'js', 'git', 'formats', 'diagrams', 'data']);
-    const tree = await imageTree(bucket, await readImage(bucket, 'data'));
+    assert.deepEqual((await listImages(bucket)).map((i) => i.name), ['slicc']);
+    assert.deepEqual((await listImages(bucket))[0].layers, slicc.layers.map((l) => l.name));
+    const tree = await imageTree(bucket, await readImage(bucket, 'slicc'));
     const { handlers } = imageDriver(bucket, tree);
     const packages = await handlers.readdir('/node_modules/@ai-ecoverse');
-    assert.equal(packages.length, data.layers.flatMap((l) => LAYERS[l.name]).length);
+    assert.equal(packages.length, slicc.layers.flatMap((l) => LAYERS[l.name]).length);
     const fh = await handlers.open('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm', {});
     assert.deepEqual([...await handlers.read(fh, 0, 4)], [0, 0x61, 0x73, 0x6d]);
     const { size } = await handlers.getattr('/node_modules/@ai-ecoverse/wasm-bash/bin/bash.wasm');
@@ -819,7 +791,6 @@ describe('the images this repository builds', () => {
       }
     }
     assert.deepEqual(modules.map(([path]) => path), [
-      'node_modules/@ai-ecoverse/wasi-gh/host/gh-host.mjs',
       'node_modules/@ai-ecoverse/wasi-slicc/host/slicc-host.mjs',
       'node_modules/@ai-ecoverse/wasi-ai-aligned-newrelic/host/newrelic-host.mjs',
     ]);
@@ -850,8 +821,8 @@ describe('the images this repository builds', () => {
     const kinds = keys.map((k) => k.split('/')[0]);
     assert.deepEqual([...new Set(kinds)], ['blobs', 'layers', 'images']);
     assert.equal(keys.at(-1), 'images/index.json');
-    assert.deepEqual(keys.slice(-9, -1), ['images/base.json', 'images/data.json', 'images/github.json', 'images/browser.json', 'images/data-browser.json', 'images/github-browser.json', 'images/slicc.json', 'images/graphviz.json']);
-    assert.equal(kinds.filter((k) => k === 'layers').length, 14);
+    assert.deepEqual(keys.slice(-3, -1), ['images/slicc.json', 'images/graphviz.json']);
+    assert.equal(kinds.filter((k) => k === 'layers').length, 13);
     assert.deepEqual(JSON.parse(objects.at(-1).body), indexOf(built.images));
     // An empty bucket lacks them all, and one that fails to answer too.
     assert.equal((await missingFrom(objects, async () => null)).length, objects.length);
@@ -871,9 +842,9 @@ describe('the images this repository builds', () => {
     // A bucket without one layer lacks it and its blobs, and no other layer's.
     const data = objects.find((o) => o.key === `layers/${built.layers.get('data').digest}.json`);
     have.delete(data.key);
-    have.set('images/data.json', 'an older manifest');
+    have.set('images/slicc.json', 'an older manifest');
     const missing = (await missingFrom(objects, read)).map((o) => o.key);
-    assert.deepEqual(missing, [...[...data.blobs].sort(), data.key, 'images/data.json']);
+    assert.deepEqual(missing, [...[...data.blobs].sort(), data.key, 'images/slicc.json']);
     assert.equal(data.blobs.length, 2);
     assert.equal(bucketOf('prod'), 'helix-opspile-images');
     assert.equal(bucketOf('stage'), 'helix-opspile-images-stage');
