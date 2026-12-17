@@ -2146,8 +2146,11 @@ of the path into itself, on the same row (`into_path` the path, `content` the wh
 the second write creates): the row, the file deleted from the blob read (a change since is a 409,
 and nothing moves), `deleted_at`, the file created in the other knowledge base only where it has
 none (skipped where it has this file already: a request before it died after its create), and
-`done_at`. Where the other has another file of the path by then, the file is written back where
-it was, created only where there is none, and the row is done. Deleting first keeps one file of
+`done_at`. Where the other has another file of the path by then (someone's create between the
+delete and this one), the file is written back where it was, created only where there is none,
+and the row is done: two files of the path, theirs and this one, which the 409 says, to merge or
+delete one. The request does not decide between two files people wrote: left half moved, this
+one would be in no knowledge base, and written over theirs, their change would be lost. Deleting first keeps one file of
 the path at a time; created first, a deletion refused by a change in between would leave two,
 each team's channels asking its own. The path is the same, so nothing is rewritten and there is
 no last batch to move what is left: the follows and answers of the path stay on it. No follow of

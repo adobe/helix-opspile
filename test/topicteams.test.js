@@ -431,7 +431,9 @@ describe('a topic moved to another team\'s knowledge base', { skip: !hasGit() &&
       };
       const back = await transferArea(e, ADMIN, { team: 'edge', id: 'checkout/carts', to: 'shop' }, racing);
       assert.equal(back.status, 409);
-      assert.match((await back.json()).error, /back in edge/);
+      const said = await back.json();
+      assert.match(said.error, /back in edge's, and both now have a file of checkout\/carts\. Merge one into the other, or delete one\./);
+      assert.equal(said.twoFiles, true);
       assert.match(srv.show('kb-team-edge', 'areas/checkout/carts.md'), /changed/);
       assert.match(srv.show('kb-team-shop', 'areas/checkout/carts.md'), /Theirs/);
       assert.deepEqual(rowOf(e), { into_path: 'checkout/carts', deleted: 1, done: 1 });

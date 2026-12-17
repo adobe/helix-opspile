@@ -45,7 +45,11 @@
    path is the same), and Finish only ends the row. A follow of x is taken while D1 has x as
    anyone's topic (`rowsF` or I's rows, `rowsI`) and, with FixBlock, the row is not deleted and
    open (done, the path is I's topic). The person's write back of a create that was refused needs
-   another's file of x in I, which no step makes here: test/topicteams.test.js drives it.
+   another's file of x in I, which no step makes here: test/topicteams.test.js drives it. That
+   write back leaves two files of x, theirs and this one, which OneFile, of this move's own
+   writes, does not cover: two files people wrote, which the request does not decide between
+   (left half moved, this one's would be in no knowledge base; written over theirs, their change
+   lost), so its 409 says both have one, to merge or delete.
 
    Timing: a row done blocks follows of x for a day (REMOVED_MS), by when an older commit's
    compile of F has stored what it read: as long as the model's (forever).
@@ -68,7 +72,7 @@
      src/topicsapi.js mergeAcross 8435bc58
      src/topicsapi.js finishStatements 730941ad
      src/topicsapi.js MERGE_HOLDS 4ad902c6
-     src/topicsapi.js transferArea 68e2e1e2
+     src/topicsapi.js transferArea 8ef2036a
      src/follows.js FOLLOWABLE_TOPIC 7846f2a7
      src/areas.js topicRewrites 86e392ab
      src/areas.js areaStatements 7eb1a763

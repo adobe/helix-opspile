@@ -1030,7 +1030,12 @@ export async function transferArea(env, me, body, io = KB_IO) {
     });
   }
   if (second.conflict) {
-    // Another file of the path there by now: this one goes back where it was.
+    // Another file of the path there by now, someone else's (its create raced the delete): this
+    // one goes back where it was. That leaves two files of the path, the one taxonomy's rule for
+    // which is "Labels and facts" (each team's channels ask its own): two topics people wrote,
+    // which nothing here may decide between. Left half moved instead, this one's file would be in
+    // no knowledge base, its text on the row only; written over theirs, their change lost. The
+    // answer says what is left to reconcile.
     const back = await Promise.resolve(io.write(env, `kb-team-${team}`, [
       { path: `${AREAS}/${id}.md`, content, create: true },
     ], writeOptions(me, `${what}: written back, ${to}'s has another file of it`, at)))
@@ -1038,7 +1043,11 @@ export async function transferArea(env, me, body, io = KB_IO) {
     if (back.commit) {
       await done();
       log('restored');
-      return json({ error: `${to}'s knowledge base has another file of ${id}: it is back in ${team}'s`, areas: await allAreas(env) }, 409);
+      return json({
+        error: `${to}'s knowledge base got another file of ${id} while it moved: it is back in ${team}'s, and both now have a file of ${id}. Merge one into the other, or delete one.`,
+        twoFiles: true,
+        areas: await allAreas(env),
+      }, 409);
     }
   }
   log('half');
