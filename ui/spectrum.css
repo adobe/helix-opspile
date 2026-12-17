@@ -818,18 +818,39 @@ dialog:is(.notifyhelp, .mytools) .apply { display: flex; justify-content: flex-e
 dialog.notifyhelp { width: min(calc(var(--spectrum-spacing-100) * 70), 94vw); max-height: 88vh; overflow: hidden; }
 dialog.notifyhelp form { display: flex; flex-direction: column; max-height: 88vh; }
 dialog.notifyhelp .nh-body { overflow: auto; }
-/* Your tools for agents (your menu, Thread Agent): your GitHub and your MCP servers, a form to add one. */
+/* Your tools for agents (your menu, Thread Agent): a row per tool (what it is, how it stands, its
+   actions on the right, under it on a narrow screen), and the form to add a server. */
 dialog.mytools { width: min(calc(var(--spectrum-spacing-100) * 80), 94vw); max-height: 88vh; overflow: auto; }
-dialog.mytools h3 { margin: var(--spectrum-spacing-300) 0 var(--spectrum-spacing-100); font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); }
-dialog.mytools .hint { margin: 0 0 var(--spectrum-spacing-75); color: var(--mute); font-size: var(--spectrum-font-size-75); overflow-wrap: anywhere; }
+dialog.mytools section { margin-top: var(--spectrum-spacing-400); }
+dialog.mytools h3 { margin: 0; font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); }
+dialog.mytools .hint { margin: var(--spectrum-spacing-50) 0 0; color: var(--mute); font-size: var(--spectrum-font-size-75); overflow-wrap: anywhere; }
 dialog.mytools :is(.hint, .mt-note).err { color: var(--red); }
-dialog.mytools .mt-note { margin: 0 0 var(--spectrum-spacing-100); font-weight: var(--spectrum-bold-font-weight); }
-dialog.mytools .mt-srv { padding: var(--spectrum-spacing-100) 0; border-top: var(--spectrum-border-width-100) solid var(--line); }
-dialog.mytools .apply { flex-wrap: wrap; justify-content: flex-start; }
-dialog.mytools .apply a { align-self: center; }
-dialog.mytools .mt-add { display: grid; gap: var(--spectrum-spacing-100); }
+dialog.mytools .hint[hidden] { display: none; }
+dialog.mytools .mt-note { margin: 0 0 var(--spectrum-spacing-200); font-weight: var(--spectrum-bold-font-weight); }
+dialog.mytools .mt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
+dialog.mytools .mt-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-300);
+  margin-top: var(--spectrum-spacing-200); padding-top: var(--spectrum-spacing-200); border-top: var(--spectrum-border-width-100) solid var(--line); }
+dialog.mytools .mt-what { flex: 1 1 calc(var(--spectrum-spacing-100) * 40); min-width: 0; }
+dialog.mytools .mt-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-100); }
+dialog.mytools .mt-acct { white-space: nowrap; }
+dialog.mytools section > .mt-row:first-child { margin-top: 0; }
+dialog.mytools .mt-state { color: var(--mute); font-size: var(--spectrum-font-size-75); }
+dialog.mytools .mt-state.ok { color: var(--spectrum-positive-visual-color); }
+dialog.mytools .mt-state.warn { color: var(--spectrum-notice-visual-color); }
+dialog.mytools .mt-acts { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100); }
+dialog.mytools a.btn { display: inline-flex; align-items: center; min-height: var(--s2-ctl); padding: 0 var(--spectrum-component-pill-edge-to-text-100);
+  border: var(--spectrum-border-width-200) solid var(--spectrum-gray-300); border-radius: calc(var(--s2-ctl) / 2);
+  color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); text-decoration: none; }
+dialog.mytools a.btn:hover { background: var(--spectrum-gray-100); }
+dialog.mytools a.btn.primary { border-color: transparent; color: var(--spectrum-white); }
+dialog.mytools a.btn:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
+dialog.mytools .mt-add { display: grid; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-200); padding-top: var(--spectrum-spacing-200);
+  border-top: var(--spectrum-border-width-100) solid var(--line); }
 dialog.mytools .mt-add label { display: grid; gap: var(--spectrum-spacing-50); font-size: var(--spectrum-font-size-75); }
 dialog.mytools .mt-add label[hidden] { display: none; }
+dialog.mytools .mt-add .hint { margin-top: calc(-1 * var(--spectrum-spacing-50)); }
+dialog.mytools .mt-submit { justify-content: flex-end; margin-top: var(--spectrum-spacing-200); }
+dialog.mytools .hint .mono { font-size: var(--spectrum-font-size-75); }
 dialog.notifyhelp .apply { flex-wrap: wrap; }
 .nh-steps { margin: 0; padding-left: var(--spectrum-spacing-400); }
 .nh-fig { margin: var(--spectrum-spacing-200) 0px var(--spectrum-spacing-300); }

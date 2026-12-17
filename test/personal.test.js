@@ -192,7 +192,10 @@ describe('a person\'s own MCP servers', () => {
       assert.equal(added.body.server.allow, '');
       assert.equal(added.body.server.description, null);
     }
-    const { id } = (await call(e, ADA, 'GET', '/api/me/mcp')).body.servers[0];
+    const listed = (await call(e, ADA, 'GET', '/api/me/mcp')).body.servers;
+    // Without a sign-in said, and no headers: OAuth, which most remote servers take.
+    assert.deepEqual(listed.map((x) => [x.name, x.auth]), [['bare', 'oauth'], ['docs', 'oauth'], ['tickets', 'headers']]);
+    const { id } = listed[0];
     assert.equal((await call(e, ADA, 'PUT', '/api/me/mcp', { id, enabled: false })).status, 200);
   });
 
