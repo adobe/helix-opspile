@@ -746,6 +746,20 @@ export function seedTopicTree(DB, { answers = [], page = {}, now = Date.now() } 
     db.prepare(`INSERT OR REPLACE INTO channel_audiences (source, tenant, channel_id, audience, seq, at)
       VALUES ('portal', 'fake-host', 'CH-INDIVIDUAL', 'individual', 1, ?)`).run(at);
   }
+  // A merge across two knowledge bases half done (src/topicsapi.js mergeAcross): its row, the
+  // merged file gone (it is no file of the preview's), some threads and a follow left on its path.
+  if (page.half) {
+    const h = page.half;
+    db.prepare(`INSERT OR REPLACE INTO topic_merges (team, path, into_team, into_path, name, status,
+        confirmed, moved, by, at, deleted_at) VALUES (?, ?, ?, ?, ?, 'confirmed', NULL, '[]', ?, ?, ?)`)
+      .run(h.team, h.path, h.intoTeam, h.into, h.name, 'priya@example.com', h.at, h.at);
+    const keys = map.threads.filter((x) => x.topic === clusterOf(h.cluster)).map((x) => x.key);
+    for (const k of keys.filter((_, i) => i % 3 === 0)) {
+      area.run(k, h.path, 0.8);
+    }
+    db.prepare(`INSERT OR IGNORE INTO team_follows_by (team, kind, target, added_by, added_at)
+      VALUES (?, 'area', ?, 'priya@example.com', ?)`).run(h.team, h.path, h.at);
+  }
   // The compiles that changed what Clef is asked, before the preview's own first (a log starts).
   for (const [team, weeks, techHash, areasHash] of page.changes || []) {
     db.prepare('INSERT INTO taxonomy_changes (team, at, commit_id, tech, areas) VALUES (?, ?, NULL, ?, ?)')

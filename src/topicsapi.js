@@ -28,9 +28,11 @@
  *   the viewer (the admin team any team's, a manager their teams'). A rename is a new title: the
  *   id, and the labels that have it, stay. A topic may go under another team's area; one under
  *   no team's is written all the same, and listed as orphaned.
- * - `POST /api/areas/move { team, id, under }`, `POST /api/areas/merge { team, id, into }`: a topic
- *   moved under another, or merged into one beside it, in one conditional write (`moveArea`,
- *   `mergeArea`); `GET /api/topics/proposed`: New and proposed (src/topicpage.js).
+ * - `POST /api/areas/move { team, id, under }`, `POST /api/areas/merge { team, id, into,
+ *   intoTeam? }`: a topic moved under another, or merged into one beside it, in one conditional
+ *   write (`moveArea`, `mergeArea`), or into one of another team's knowledge base in two
+ *   (`mergeAcross`); `GET /api/topics/proposed`: New and proposed (src/topicpage.js), and the
+ *   merges half done.
  * - `GET /api/topics` has the tree too (src/topicpage.js `topicTree`: the map's threads by path)
  *   and what each cluster of the kept maps stands for (`clusterPaths`), how much of each area its
  *   confirmed topics cover (src/topiccoverage.js, counts only), and the trends' data the paths'
@@ -152,6 +154,32 @@ async function allAreas(env) {
   }));
 }
 
+/**
+ * The merges across knowledge bases half done, for the Topics page: open (`topic_merges`) and
+ * the merged file deleted (its first write landed, or its path is no longer in its team's tree),
+ * each with how many threads and follows are still under the old path, counted, never which.
+ */
+export async function openMerges(env) {
+  const { results } = await env.DB.prepare(`SELECT m.team, m.path, m.into_team, m.into_path, m.name,
+      m.at, m.deleted_at,
+      (SELECT COUNT(*) FROM thread_areas t WHERE t.area = m.path) AS threads,
+      (SELECT COUNT(*) FROM person_follows_by f WHERE f.kind = 'area' AND f.target = m.path)
+        + (SELECT COUNT(*) FROM team_follows_by f WHERE f.kind = 'area' AND f.target = m.path) AS follows
+    FROM topic_merges m WHERE m.done_at IS NULL AND (m.deleted_at IS NOT NULL
+      OR NOT EXISTS (SELECT 1 FROM areas a WHERE a.team = m.team AND a.id = m.path))
+    ORDER BY m.at`).all().catch(() => ({ results: [] }));
+  return (results || []).map((r) => ({
+    team: r.team,
+    id: r.path,
+    intoTeam: r.into_team,
+    into: r.into_path,
+    name: r.name,
+    at: r.at,
+    threads: Number(r.threads) || 0,
+    follows: Number(r.follows) || 0,
+  }));
+}
+
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
   const [
@@ -195,10 +223,15 @@ export async function topicsPage(env, me, follows) {
   });
 }
 
-/** GET /api/topics/proposed: the page's New and proposed, as `me` may see it (src/topicpage.js). */
+/**
+ * GET /api/topics/proposed: the page's New and proposed, as `me` may see it (src/topicpage.js),
+ * and the merges across knowledge bases half done (`merging`, `openMerges`).
+ */
 export async function proposedPage(env, me) {
-  const [proposed, teams] = await Promise.all([proposedTopics(env, me), areaTeams(env, me)]);
-  return json({ ...proposed, may: { areas: teams } });
+  const [proposed, teams, merging] = await Promise.all([
+    proposedTopics(env, me), areaTeams(env, me), openMerges(env),
+  ]);
+  return json({ ...proposed, merging, may: { areas: teams } });
 }
 
 /**
@@ -567,23 +600,253 @@ export async function moveArea(env, me, body, io = KB_IO) {
 }
 
 /**
- * POST /api/areas/merge `{ team, id, into }`: topic `id` of `team`'s knowledge base merged into
- * topic `into` beside it (of the same parent, `team`'s file too): one write, from the blobs it
- * read,
- * that deletes `id`'s file and lists its paths in `into`'s `moved_from`, so the compile gives its
- * follows and Clef's answers to `into` (a merge's file lists both topics' paths, so its followers
- * are both's). `into` keeps its own question.
+ * What a merge carries of the merged topic's confirmation into the one it goes into (`target`,
+ * `merged`: their rows, src/areas.js parseArea), so that neither's is lost: the target keeps its
+ * own stamp; a confirmed one without a stamp takes the merged one's, and a draft that a confirmed
+ * topic goes into is confirmed by it, with its stamp (or, without one, the merge's), since its
+ * followers are the draft's now and a follow of a draft confirms it (src/topicconfirm.js).
+ * Fields for withAreaFields; none when there is nothing to carry.
+ */
+export function carriedConfirmation(target, merged, me, at) {
+  if (target.status === 'draft' && merged.status === CONFIRMED) {
+    return { status: null, confirmed: merged.confirmed || { by: me.email, at, via: 'page' } };
+  }
+  if (target.status === CONFIRMED && !target.confirmed && merged.confirmed) {
+    return { confirmed: merged.confirmed };
+  }
+  return {};
+}
+
+/** A knowledge-base write's options, as `me` on the Topics page. */
+const writeOptions = (me, what, at) => ({
+  message: `${what}\n\nOpspile-Editor: ${me.name || me.email}`,
+  by: `human:${me.email}`,
+  at,
+  author: { name: me.name || me.email, email: me.email },
+  logEntry: `**Update**: ${what} (${me.name || me.email})`,
+  staff: true,
+});
+
+const parsed = (s, fallback) => {
+  try {
+    return s ? JSON.parse(s) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/**
+ * SQL, `?1` the merged path and `?3` its team: the cross merge of it is open (`topic_merges`) and
+ * no team's tree has the path (`areas`), as the statement runs.
+ */
+const MERGE_HOLDS = `NOT EXISTS (SELECT 1 FROM areas a WHERE a.id = ?1)
+  AND EXISTS (SELECT 1 FROM topic_merges m WHERE m.team = ?3 AND m.path = ?1 AND m.done_at IS NULL)`;
+
+/**
+ * The last batch of a merge across knowledge bases, of `team`'s path `old` into `into`: what is
+ * left under the old path (follows, Clef's answers) moved to `into`, its centre and check let go,
+ * and the merge done, each only while `MERGE_HOLDS`. Mostly the target's compile moved them all
+ * already (its rewrite holds once the old path is in no team's `areas`, src/areas.js
+ * topicRewrites), and this moves nothing; it moves them where a compile of an older commit of the
+ * merged topic's knowledge base put the path back while the target's compile ran, which then only
+ * mapped the move (docs/models/TopicMerge.tla, `BrokenLate`). Moved once: the merge is done in the
+ * same batch, and a follow of both topics is one follow.
+ */
+export function finishStatements(db, team, old, into, at) {
+  const swap = (table, col, where = '1 = 1') => [
+    db.prepare(`UPDATE OR IGNORE ${table} SET ${col} = ?2 WHERE ${where} AND ${col} = ?1 AND ${MERGE_HOLDS}`)
+      .bind(old, into, team),
+    db.prepare(`DELETE FROM ${table} WHERE ${where} AND ${col} = ?1 AND ${MERGE_HOLDS}`).bind(old, into, team),
+  ];
+  return [
+    ...swap('person_follows_by', 'target', "kind = 'area'"),
+    ...swap('team_follows_by', 'target', "kind = 'area'"),
+    ...swap('thread_areas', 'area'),
+    db.prepare(`DELETE FROM topic_centres WHERE path = ?1 AND removing IS NULL AND removed_at IS NULL
+      AND ${MERGE_HOLDS}`).bind(old, into, team),
+    db.prepare(`DELETE FROM topic_checks WHERE path = ?1 AND ${MERGE_HOLDS}`).bind(old, into, team),
+    db.prepare(`UPDATE topic_merges SET done_at = ?4, deleted_at = COALESCE(deleted_at, ?4)
+      WHERE team = ?3 AND path = ?1 AND ${MERGE_HOLDS}`).bind(old, into, team, at),
+  ];
+}
+
+/**
+ * A merge of `team`'s topic `id` into `intoTeam`'s `into`, beside it in another knowledge base,
+ * as two writes, each from the blob it read (docs/models/TopicMerge.tla):
+ *
+ * 1. The merge's row (`topic_merges`), with what the second write needs of the merged file; then
+ *    the merged file deleted from `team`'s knowledge base, and the row's `deleted_at` (no follow
+ *    of the path from then, src/follows.js). Its compile takes the path out of `areas`.
+ * 2. `into` written in `intoTeam`'s, the merged paths in its `moved_from` (and the confirmation,
+ *    `carriedConfirmation`). Its compile's rewrite, which holds only while no team's `areas` has
+ *    the old path, moves the follows and Clef's answers. In the other order the target's compile
+ *    finds the old path still a topic and only maps the move, and the deletion's compile rewrites
+ *    nothing: the follows are left on a path that is gone (`Broken`).
+ * 3. `finishStatements`: what is left moved, and the merge done.
+ *
+ * Who may: who may write both knowledge bases (the admin team, or a manager of both teams). A
+ * failure leaves a state that is safe and that the merge asked again finishes: after the first
+ * write, the old path's threads and follows keep their rows until the second lands; once its
+ * file is deleted the merge goes on from its row (a 202 while the first write's compile is
+ * behind, the path still in `areas`: the cron compiles it, and the merge asked again then
+ * finishes). The Topics page lists the open ones (`openMerges`).
+ */
+async function mergeAcross(env, me, {
+  team, id, into, intoTeam,
+}, io) {
+  if (!(await areaTeams(env, me)).includes(intoTeam)) {
+    return json({ error: 'a merge into another team\'s knowledge base writes both: the admin team, or a manager of both teams' }, 403);
+  }
+  const [from, target, open] = await Promise.all([
+    fileOf(io, env, team, id),
+    fileOf(io, env, intoTeam, into),
+    env.DB.prepare('SELECT * FROM topic_merges WHERE team = ? AND path = ? AND done_at IS NULL')
+      .bind(team, id).first(),
+  ]);
+  if (target.error) {
+    return json({ error: `${intoTeam} has no topic ${into}` }, 404);
+  }
+  if (!['draft', CONFIRMED].includes(target.row.status)) {
+    return json({ error: `${into} is ${target.row.status}: merge into a draft or a confirmed topic` }, 409);
+  }
+  // One under way (its file deleted, by its row or as read) is finished where it was going.
+  if (open && (open.deleted_at || from.error)
+    && (open.into_team !== intoTeam || open.into_path !== into)) {
+    return json({ error: `${id} is being merged into ${open.into_team}'s ${open.into_path}: merge it there to finish that first` }, 409);
+  }
+  const at = new Date().toISOString();
+  const what = (name) => `Merge the topic ${name} (${id}, ${team}'s knowledge base) into ${target.row.name} (${into}, ${intoTeam}'s)`;
+  let merged;
+  const commits = [];
+  if (!from.error) {
+    // The compile's rewrite holds only while no team's tree has the old path: another team's file
+    // of it would keep it there, and the move would only be mapped.
+    const elsewhere = await env.DB.prepare('SELECT team FROM areas WHERE id = ? AND team != ? ORDER BY team LIMIT 1')
+      .bind(id, team).first();
+    if (elsewhere) {
+      return json({ error: `${elsewhere.team}'s knowledge base has ${id} too: merge or delete that one first` }, 409);
+    }
+    merged = {
+      name: from.row.name,
+      status: from.row.status,
+      confirmed: from.row.confirmed,
+      moved: from.row.moved,
+    };
+    // A fresh merge, or one whose first write never landed (its file is here, as read): not one
+    // another tab's first write landed for.
+    await env.DB.prepare(`INSERT INTO topic_merges (team, path, into_team, into_path, name, status,
+        confirmed, moved, by, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+      ON CONFLICT (team, path) DO UPDATE SET into_team = excluded.into_team,
+        into_path = excluded.into_path, name = excluded.name, status = excluded.status,
+        confirmed = excluded.confirmed, moved = excluded.moved, by = excluded.by, at = excluded.at,
+        deleted_at = NULL, done_at = NULL
+      WHERE topic_merges.deleted_at IS NULL OR topic_merges.done_at IS NOT NULL`)
+      .bind(
+        team,
+        id,
+        intoTeam,
+        into,
+        merged.name,
+        merged.status,
+        merged.confirmed ? JSON.stringify(merged.confirmed) : null,
+        JSON.stringify(merged.moved),
+        me.email,
+        at,
+      ).run();
+    const first = await Promise.resolve(io.write(env, `kb-team-${team}`, [
+      { path: from.path, delete: true, base: from.hash },
+    ], writeOptions(me, `${what(merged.name)}: its file deleted, the first of two writes`, at)))
+      .catch((e) => ({ error: e.message }));
+    if (first.error || first.conflict) {
+      const status = first.conflict ? 409 : 400;
+      return json({ error: first.error || first.conflict, areas: await allAreas(env) }, status);
+    }
+    commits.push(first.commit || null);
+    await env.DB.prepare(`UPDATE topic_merges SET deleted_at = ?3 WHERE team = ?1 AND path = ?2
+      AND done_at IS NULL AND deleted_at IS NULL`).bind(team, id, at).run();
+  } else if (!open) {
+    return json({ error: `${team} has no topic ${id}` }, 404);
+  } else {
+    // Its file is gone: the merge goes on from its row.
+    merged = {
+      name: open.name,
+      status: open.status,
+      confirmed: parsed(open.confirmed, null),
+      moved: parsed(open.moved, []),
+    };
+    await env.DB.prepare(`UPDATE topic_merges SET deleted_at = ?3 WHERE team = ?1 AND path = ?2
+      AND done_at IS NULL AND deleted_at IS NULL`).bind(team, id, at).run();
+  }
+  const log = (state) => console.log(JSON.stringify({
+    route: 'topics', action: 'merge', team, path: id, intoTeam, into, state, commits,
+  }));
+  if (!target.row.moved.includes(id)) {
+    const moved = [...new Set([...target.row.moved, id, ...merged.moved])]
+      .filter((p) => p !== into);
+    const second = await Promise.resolve(io.write(env, `kb-team-${intoTeam}`, [{
+      path: target.path,
+      content: withAreaFields(target.text, {
+        moved_from: moved, ...carriedConfirmation(target.row, merged, me, at),
+      }),
+      base: target.hash,
+    }], writeOptions(me, `${what(merged.name)}: the second of two writes`, at)))
+      .catch((e) => ({ error: e.message }));
+    if (second.error || second.conflict) {
+      log('half');
+      return json({
+        error: `Half merged: ${merged.name} is deleted from ${team}'s knowledge base, and ${target.row.name} of ${intoTeam}'s is not written yet (${second.error || second.conflict}). Its threads and follows keep their rows: merge it again to finish.`,
+        half: true,
+        areas: await allAreas(env),
+      }, second.conflict ? 409 : 400);
+    }
+    commits.push(second.commit || null);
+  }
+  await env.DB.batch(finishStatements(env.DB, team, id, into, at));
+  const done = await env.DB.prepare('SELECT done_at FROM topic_merges WHERE team = ? AND path = ?')
+    .bind(team, id).first();
+  if (!done?.done_at) {
+    log('compiling');
+    return json({
+      ok: true,
+      half: true,
+      commit: commits.at(-1) || null,
+      path: into,
+      note: `Half merged: ${merged.name} is deleted and ${target.row.name} lists it, but D1 has not compiled ${team}'s knowledge base without it yet. Its threads and follows keep their rows: the cron compiles it, and merging it again then finishes.`,
+      areas: await allAreas(env),
+    }, 202);
+  }
+  log('done');
+  return json({
+    ok: true, commit: commits.at(-1) || null, path: into, areas: await allAreas(env),
+  });
+}
+
+/**
+ * POST /api/areas/merge `{ team, id, into, intoTeam? }`: topic `id` of `team`'s knowledge base
+ * merged into topic `into` beside it (of the same parent). Of one knowledge base (`intoTeam` none
+ * or `team`): one write, from the blobs it read, that deletes `id`'s file and lists its paths in
+ * `into`'s `moved_from`, so the compile gives its follows and Clef's answers to `into` (a merge's
+ * file lists both topics' paths, so its followers are both's). Into another team's knowledge
+ * base: two writes (`mergeAcross`). `into` keeps its own question, and its confirmation, or takes
+ * the merged one's (`carriedConfirmation`).
  */
 export async function mergeArea(env, me, body, io = KB_IO) {
   const team = clean(body.team, 64);
   const id = clean(body.id, MAX_TOPIC_ID).toLowerCase();
   const into = clean(body.into, MAX_TOPIC_ID).toLowerCase();
+  const intoTeam = body.intoTeam === undefined || body.intoTeam === null ? team
+    : clean(body.intoTeam, 64);
   const refused = await movable(env, me, team, id);
   if (refused) {
     return json({ error: refused.error }, refused.status);
   }
   if (!isTopicId(into) || into === id || parentOf(into) !== parentOf(id)) {
     return json({ error: `${id} is merged into a topic beside it, under ${parentOf(id)}` }, 400);
+  }
+  if (intoTeam !== team) {
+    return mergeAcross(env, me, {
+      team, id, into, intoTeam,
+    }, io);
   }
   const [from, target] = await Promise.all([
     fileOf(io, env, team, id), fileOf(io, env, team, into),
@@ -592,7 +855,7 @@ export async function mergeArea(env, me, body, io = KB_IO) {
     return json({ error: `${team} has no topic ${id}` }, 404);
   }
   if (target.error) {
-    return json({ error: `${team}'s knowledge base has no topic ${into}: a merge is one write, of one knowledge base` }, 409);
+    return json({ error: `${team}'s knowledge base has no topic ${into}: name the knowledge base it is in (intoTeam)` }, 409);
   }
   if (!['draft', CONFIRMED].includes(target.row.status)) {
     return json({ error: `${into} is ${target.row.status}: merge into a draft or a confirmed topic` }, 409);
@@ -605,17 +868,12 @@ export async function mergeArea(env, me, body, io = KB_IO) {
     { path: from.path, delete: true, base: from.hash },
     {
       path: target.path,
-      content: withAreaFields(target.text, { moved_from: moved }),
+      content: withAreaFields(target.text, {
+        moved_from: moved, ...carriedConfirmation(target.row, from.row, me, at),
+      }),
       base: target.hash,
     },
-  ], {
-    message: `${what}\n\nOpspile-Editor: ${me.name || me.email}`,
-    by: `human:${me.email}`,
-    at,
-    author: { name: me.name || me.email, email: me.email },
-    logEntry: `**Update**: ${what} (${me.name || me.email})`,
-    staff: true,
-  })).catch((e) => ({ error: e.message }));
+  ], writeOptions(me, what, at))).catch((e) => ({ error: e.message }));
   if (res.error || res.conflict) {
     const status = res.conflict ? 409 : 400;
     return json({ error: res.error || res.conflict, areas: await allAreas(env) }, status);

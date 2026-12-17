@@ -21,6 +21,7 @@ import { api } from '../src/api.js';
 import { compileAreas, countedTopic } from '../src/areas.js';
 import { storeCatalog } from '../src/catalog.js';
 import { reconcile } from '../src/topicdrafts.js';
+import { setPersonFollowBy } from '../src/follows.js';
 import { mergeArea } from '../src/topicsapi.js';
 import {
   clusterPaths, examplesOf, mergeSuggestions, proposedTopics, taxonomyEvents, topicTree, treeRows,
@@ -169,11 +170,11 @@ describe('New and proposed (src/topicpage.js)', () => {
     assert.equal(draft('cdn/chains').who, 'Lee');
     // Chains' threads are Loops' (Jaccard 3/5), both asked on all of CDN's: merge it there.
     assert.deepEqual(out.merges, [{
-      from: 'cdn/chains', into: 'cdn/loops', by: 'answers', score: 0.6,
+      from: 'cdn/chains', into: 'cdn/loops', by: 'answers', score: 0.6, fromTeam: 'edge', intoTeam: 'edge',
     }]);
   });
 
-  it('suggests no merge while Clef has asked too few, and none of a confirmed pair', async () => {
+  it('suggests no merge while Clef has asked too few, then a draft\'s, and a confirmed pair\'s', async () => {
     const DB = db();
     const env = { DB };
     await compile(env, 'edge', [['cdn', AREA('CDN')], ['cdn/a', DRAFT('A')], ['cdn/b', TOPIC('B')], ['cdn/c', TOPIC('C')]]);
@@ -183,8 +184,46 @@ describe('New and proposed (src/topicpage.js)', () => {
     answers(DB, ['k0', 'k1'], ['cdn', 'cdn/a', 'cdn/b', 'cdn/c']);
     assert.deepEqual(await mergeSuggestions(env, await treeRows(env)), []);
     answers(DB, ['k2', 'k3', 'k4'], ['cdn'], ['cdn/a', 'cdn/b', 'cdn/c']);
-    // Asked of all now: the draft into the confirmed one; B and C, both confirmed, are left alone.
-    assert.deepEqual((await mergeSuggestions(env, await treeRows(env))).map((m) => [m.from, m.into]), [['cdn/a', 'cdn/b']]);
+    // Asked of all now: the draft into the confirmed one. B and C, both confirmed, have two
+    // threads each, both the other's too: too few (SHARED_MIN) to go by, and no centres.
+    const pairs = async () => (await mergeSuggestions(env, await treeRows(env)))
+      .map((m) => [m.from, m.into, m.by]);
+    assert.deepEqual(await pairs(), [
+      ['cdn/a', 'cdn/b', 'answers'],
+    ]);
+    answers(DB, ['k5', 'k6', 'k7'], ['cdn', 'cdn/a', 'cdn/b', 'cdn/c']);
+    // Five now, all of them both's: C into B (as big, by path).
+    assert.deepEqual(await pairs(), [
+      ['cdn/a', 'cdn/b', 'answers'], ['cdn/c', 'cdn/b', 'shared'],
+    ]);
+  });
+
+  it('suggests merging two confirmed topics of two knowledge bases by the threads Clef asked both', async () => {
+    const DB = db();
+    const env = { DB };
+    await compile(env, 'admin', [['shop', AREA('Shop')], ['shop/orders', TOPIC('Orders')], ['shop/tax', TOPIC('Tax')]]);
+    await compile(env, 'edge', [['shop/carts', TOPIC('Carts')]]);
+    const keys = Array.from({ length: 20 }, (_, i) => `s${i}`);
+    threads(DB, keys);
+    answers(DB, keys, ['shop'], []);
+    // Carts was asked of the first twelve only (a newer topic, the backfill not through): of
+    // those, seven are Carts', six of them Orders' too, and Orders has two more. Orders has eight
+    // more of the others.
+    const all = ['shop/orders', 'shop/carts', 'shop/tax'];
+    answers(DB, keys.slice(0, 6), ['shop', 'shop/orders', 'shop/carts'], all);
+    answers(DB, ['s6'], ['shop', 'shop/carts'], all);
+    answers(DB, keys.slice(7, 9), ['shop', 'shop/orders'], all);
+    answers(DB, keys.slice(9, 12), ['shop'], all);
+    answers(DB, keys.slice(12), ['shop', 'shop/orders'], ['shop/orders', 'shop/tax']);
+    // Tax: four of Orders' threads among its six, under SHARED_MATCH.
+    DB.sqlite.exec(`INSERT OR IGNORE INTO thread_areas (thread, area, p) VALUES
+      ('s12', 'shop/tax', 0.9), ('s13', 'shop/tax', 0.9), ('s14', 'shop/tax', 0.9), ('s15', 'shop/tax', 0.9),
+      ('s9', 'shop/tax', 0.9), ('s10', 'shop/tax', 0.9)`);
+    const merges = await mergeSuggestions(env, await treeRows(env));
+    // 6 of Carts' 7 (0.86), though by Jaccard (6 of 17) they would not be.
+    assert.deepEqual(merges, [{
+      from: 'shop/carts', into: 'shop/orders', by: 'shared', score: 0.86, fromTeam: 'edge', intoTeam: 'admin',
+    }]);
   });
 
   it('puts a split\'s parts under their topic, and the catalog\'s proposals apart', async () => {
@@ -441,6 +480,209 @@ describe('Move under and Merge into (src/topicsapi.js)', { skip: !hasGit() && 'g
         team: 'admin', id: 'cdn/edge', title: 'Edge', what: 'edge', status: 'draft',
       });
       assert.equal((await post(admin, '/api/areas/merge', { team: 'admin', id: 'cdn/edge', into: 'cdn/purges' })).status, 409);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  /**
+   * Two knowledge bases, a topic of each under the admin team's CDN: the admin team's Edge
+   * (confirmed by Ada on the page) and Edge ops' Purges (confirmed, no stamp), Mo following both,
+   * Edge ops following Edge, and a thread in each and one in both.
+   */
+  async function twoBases(srv) {
+    const DB = db();
+    for (const t of ['admin', 'edge']) {
+      srv.create(`kb-team-${t}`);
+    }
+    const e = { DB, ARTIFACTS: srv.artifacts, STAFF_DOMAINS: 'staff.example' };
+    const admin = as(ADMIN);
+    await call(e, admin, 'POST', '/api/areas', {
+      team: 'admin', id: 'cdn', title: 'CDN', what: 'the CDN',
+    });
+    await call(e, admin, 'POST', '/api/areas', {
+      team: 'admin', id: 'cdn/edge', title: 'Edge', what: 'edge rules', status: 'draft',
+    });
+    await call(e, admin, 'PUT', '/api/areas', {
+      team: 'admin', id: 'cdn/edge', status: 'confirmed', from: 'draft',
+    });
+    await call(e, as(LEAD, 'manager'), 'POST', '/api/areas', {
+      team: 'edge', id: 'cdn/purges', title: 'Purges', what: 'purges',
+    });
+    threads(DB, ['k0', 'k1', 'k2']);
+    answers(DB, ['k0'], ['cdn', 'cdn/edge']);
+    answers(DB, ['k1'], ['cdn', 'cdn/edge', 'cdn/purges']);
+    answers(DB, ['k2'], ['cdn', 'cdn/purges']);
+    DB.sqlite.exec(`INSERT INTO person_follows_by (person, kind, target, added_at)
+        VALUES (3, 'area', 'cdn/edge', 'x'), (3, 'area', 'cdn/purges', 'x');
+      INSERT INTO team_follows_by (team, kind, target, added_at) VALUES ('edge', 'area', 'cdn/edge', 'x');
+      INSERT INTO topic_centres (path, threads, customers) VALUES ('cdn/edge', 3, 1);`);
+    const q = (sql) => DB.sqlite.prepare(sql).all();
+    const state = () => ({
+      follows: q("SELECT person AS who, target FROM person_follows_by WHERE kind = 'area' UNION ALL SELECT team, target FROM team_follows_by ORDER BY 1, 2")
+        .map((r) => `${r.who}:${r.target}`),
+      areas: q("SELECT thread, area FROM thread_areas WHERE area LIKE 'cdn/%' ORDER BY 1, 2").map((r) => `${r.thread}:${r.area}`),
+    });
+    return {
+      DB, e, admin, state,
+    };
+  }
+
+  it('merges a topic into another knowledge base\'s in two writes, its file first, for who may write both', async () => {
+    const srv = await gitServer();
+    try {
+      const {
+        DB, e, admin, state,
+      } = await twoBases(srv);
+      const body = {
+        team: 'admin', id: 'cdn/edge', into: 'cdn/purges', intoTeam: 'edge',
+      };
+      // Edge ops' manager may not write the admin team's knowledge base.
+      assert.equal((await call(e, as(LEAD, 'manager'), 'POST', '/api/areas/merge', body)).status, 403);
+      const order = [];
+      const { KB_IO } = await import('../src/topicconfirm.js');
+      const io = {
+        read: KB_IO.read,
+        write: (env, repo, changes, options) => {
+          order.push(`${repo} ${changes.map((c) => (c.delete ? `-${c.path}` : c.path)).join(' ')}`);
+          return KB_IO.write(env, repo, changes, options);
+        },
+      };
+      const r = await mergeArea(e, admin, body, io);
+      assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+      // The merged file deleted first, then the target written: each its knowledge base's commit.
+      assert.deepEqual(order, ['kb-team-admin -areas/cdn/edge.md', 'kb-team-edge areas/cdn/purges.md']);
+      assert.throws(() => srv.show('kb-team-admin', 'areas/cdn/edge.md'));
+      const purges = srv.show('kb-team-edge', 'areas/cdn/purges.md');
+      assert.match(purges, /moved_from: \[cdn\/edge\]/);
+      // Purges had no stamp: it takes Edge's, Ada's on the page.
+      assert.match(purges, /confirmed: \{ by: ada@staff\.example, at: \S+, via: page \}/);
+      // The follows moved once (Mo followed both: one follow), Clef's answers with them.
+      assert.deepEqual(state(), {
+        follows: ['3:cdn/purges', 'edge:cdn/purges'],
+        areas: ['k0:cdn/purges', 'k1:cdn/purges', 'k2:cdn/purges'],
+      });
+      assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS n FROM topic_centres WHERE path = 'cdn/edge'").get().n, 0);
+      assert.ok(DB.sqlite.prepare('SELECT done_at FROM topic_merges').get().done_at);
+      assert.deepEqual((await call(e, admin, 'GET', '/api/topics/proposed')).body.merging, []);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('leaves a merge whose second write failed safe, shown, and finished by merging again', async () => {
+    const srv = await gitServer();
+    try {
+      const {
+        e, admin, state,
+      } = await twoBases(srv);
+      const before = state();
+      const { KB_IO } = await import('../src/topicconfirm.js');
+      const failing = {
+        read: KB_IO.read,
+        write: (env, repo, changes, options) => (repo === 'kb-team-edge' ? { error: 'unreachable' }
+          : KB_IO.write(env, repo, changes, options)),
+      };
+      const body = {
+        team: 'admin', id: 'cdn/edge', into: 'cdn/purges', intoTeam: 'edge',
+      };
+      const r = await mergeArea(e, admin, body, failing);
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, /Half merged/);
+      // Its file is gone, the target not written; its threads and follows keep their rows.
+      assert.throws(() => srv.show('kb-team-admin', 'areas/cdn/edge.md'));
+      assert.doesNotMatch(srv.show('kb-team-edge', 'areas/cdn/purges.md'), /moved_from/);
+      assert.deepEqual(state(), before);
+      // The page shows it, counted; and no follow of the old path is taken meanwhile.
+      const { merging } = (await call(e, admin, 'GET', '/api/topics/proposed')).body;
+      assert.deepEqual(merging.map((m) => [m.team, m.id, m.intoTeam, m.into, m.threads,
+        m.follows]), [
+        ['admin', 'cdn/edge', 'edge', 'cdn/purges', 2, 2],
+      ]);
+      assert.notEqual((await setPersonFollowBy(e, {
+        person: 4, kind: 'area', target: 'cdn/edge', follow: true,
+      })).ok, true);
+      // Merged again: the second write and the rest, from the merge's row.
+      const again = await mergeArea(e, admin, body);
+      assert.equal(again.status, 200, JSON.stringify(await again.clone().json()));
+      assert.match(srv.show('kb-team-edge', 'areas/cdn/purges.md'), /moved_from: \[cdn\/edge\]/);
+      assert.deepEqual(state().follows, ['3:cdn/purges', 'edge:cdn/purges']);
+      assert.deepEqual((await call(e, admin, 'GET', '/api/topics/proposed')).body.merging, []);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('finishes a merge the target\'s compile only mapped, once the merged topic\'s compile caught up', async () => {
+    // TopicMerge.tla's BrokenLate: a compile of an older commit of the admin team's knowledge base
+    // puts cdn/edge back between the deletion's compile and the target's.
+    const srv = await gitServer();
+    try {
+      const {
+        DB, e, admin, state,
+      } = await twoBases(srv);
+      const { KB_IO } = await import('../src/topicconfirm.js');
+      const old = DB.sqlite.prepare("SELECT * FROM areas WHERE team = 'admin' AND id = 'cdn/edge'").get();
+      const late = {
+        read: KB_IO.read,
+        write: async (env, repo, changes, options) => {
+          if (repo === 'kb-team-edge') {
+            const cols = Object.keys(old);
+            DB.sqlite.prepare(`INSERT INTO areas (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+              .run(...cols.map((c) => old[c]));
+          }
+          return KB_IO.write(env, repo, changes, options);
+        },
+      };
+      const body = {
+        team: 'admin', id: 'cdn/edge', into: 'cdn/purges', intoTeam: 'edge',
+      };
+      const r = await mergeArea(e, admin, body, late);
+      assert.equal(r.status, 202);
+      assert.equal((await r.json()).half, true);
+      // Only mapped: the move is the team's, nothing under the old path moved.
+      assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS n FROM topic_moves WHERE team = 'edge' AND old = 'cdn/edge'").get().n, 1);
+      assert.ok(state().follows.includes('3:cdn/edge'));
+      // Back in D1's tree, it is followed by nobody new all the same.
+      assert.notEqual((await setPersonFollowBy(e, {
+        person: 4, kind: 'area', target: 'cdn/edge', follow: true,
+      })).ok, true);
+      // The cron's compile of the head takes it out again; merged again, the rest is moved.
+      DB.sqlite.exec("DELETE FROM areas WHERE team = 'admin' AND id = 'cdn/edge'");
+      const again = await mergeArea(e, admin, body);
+      assert.equal(again.status, 200, JSON.stringify(await again.clone().json()));
+      assert.deepEqual(state(), {
+        follows: ['3:cdn/purges', 'edge:cdn/purges'],
+        areas: ['k0:cdn/purges', 'k1:cdn/purges', 'k2:cdn/purges'],
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('confirms a draft a confirmed topic is merged into, and refuses a path another team has too', async () => {
+    const srv = await gitServer();
+    try {
+      const { e, admin } = await twoBases(srv);
+      await call(e, admin, 'POST', '/api/areas', {
+        team: 'edge', id: 'cdn/loops', title: 'Loops', what: 'loops', status: 'draft',
+      });
+      await call(e, admin, 'POST', '/api/areas', {
+        team: 'edge', id: 'cdn/edge', title: 'Edge too', what: 'edge', status: 'draft',
+      });
+      const r = await mergeArea(e, admin, {
+        team: 'admin', id: 'cdn/edge', into: 'cdn/loops', intoTeam: 'edge',
+      });
+      assert.equal(r.status, 409);
+      assert.match((await r.json()).error, /edge's knowledge base has cdn\/edge too/);
+      await call(e, admin, 'DELETE', '/api/areas', { team: 'edge', id: 'cdn/edge' });
+      const ok = await mergeArea(e, admin, {
+        team: 'admin', id: 'cdn/edge', into: 'cdn/loops', intoTeam: 'edge',
+      });
+      assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
+      const loops = srv.show('kb-team-edge', 'areas/cdn/loops.md');
+      assert.doesNotMatch(loops, /status: draft/);
+      assert.match(loops, /confirmed: \{ by: ada@staff\.example/);
     } finally {
       await srv.close();
     }

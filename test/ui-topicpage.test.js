@@ -249,6 +249,55 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.match(html, /data-new-merge="cdn\/loops" data-into="cdn\/purges" data-team="edge"/);
   });
 
+  it('offers to merge two confirmed topics of two knowledge bases to who may change both', () => {
+    const data = {
+      drafts: [],
+      splits: [],
+      features: [],
+      merges: [{
+        from: 'cdn/edge', into: 'cdn/purges', by: 'shared', score: 0.9, fromTeam: 'admin', intoTeam: 'edge',
+      }],
+    };
+    const topics = [
+      {
+        id: 'cdn/edge', name: 'Edge', status: 'confirmed', teams: ['admin'], team: 'admin',
+      },
+      {
+        id: 'cdn/purges', name: 'Purges', status: 'confirmed', teams: ['edge'], team: 'edge',
+      },
+    ];
+    const both = TopicNew.render(ctx(data, { topics, may: () => true }));
+    // Each named with its knowledge base, and how Clef answers them alike.
+    assert.match(both, /<b>cdn\/edge<\/b> <span class="sub">of admin's knowledge base<\/span>/);
+    assert.match(both, /<b>cdn\/purges<\/b> <span class="sub">of edge's knowledge base<\/span>/);
+    assert.match(both, /Clef puts the smaller&#39;s threads in both \(0\.9\)/);
+    assert.match(both, /a merge of two knowledge bases, in two writes/);
+    assert.match(both, /data-new-merge="cdn\/edge" data-into="cdn\/purges" data-team="admin" data-into-team="edge"/);
+    // Two confirmed topics: neither dot a draft's.
+    assert.doesNotMatch(both, /data-draft/);
+    // Edge ops' manager may not write the admin team's: the pair, and no Merge.
+    const one = TopicNew.render(ctx(data, { topics }));
+    assert.match(one, /of admin's knowledge base/);
+    assert.doesNotMatch(one, /data-new-merge/);
+  });
+
+  it('shows a merge half done, its rows waiting under the old path, and Merge again', () => {
+    const data = {
+      drafts: [],
+      splits: [],
+      features: [],
+      merges: [],
+      merging: [{
+        team: 'admin', id: 'cdn/edge', intoTeam: 'edge', into: 'cdn/purges', name: 'Edge', at: '2026-12-16T10:00:00Z', threads: 12, follows: 2,
+      }],
+    };
+    const html = TopicNew.render(ctx(data, { may: () => true }));
+    assert.match(html, /<h4>Half merged <span class="sub">1<\/span><\/h4>/);
+    assert.match(html, /Half merged 2026-12-16: its file is deleted, and cdn\/purges does not take it in yet\. Its 12 threads and 2 follows wait under cdn\/edge\./);
+    assert.match(html, /data-new-merge="cdn\/edge" data-into="cdn\/purges" data-team="admin" data-into-team="edge">Merge again to finish/);
+    assert.doesNotMatch(TopicNew.render(ctx(data)), /Merge again/);
+  });
+
   it('says a cron draft a person changed is the inbox\'s find, and who changed it', () => {
     const html = TopicNew.render(ctx({
       drafts: [{ ...DRAFT, who: 'Lee' }], splits: [], features: [], merges: [],

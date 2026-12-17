@@ -390,11 +390,17 @@ function targetOf(kind, target) {
  * draft (src/areas.js). A follow of a draft confirms it (src/topicconfirm.js), and catches
  * nothing until it is; a dismissed or a retired one is not followed, nor a draft the cron is
  * removing (`topic_centres.removing`, src/topicdrafts.js: no compile writes it, so none puts the
- * path back between the removal's mark and its deletion, docs/models/TopicDrafts.tla).
+ * path back between the removal's mark and its deletion, docs/models/TopicDrafts.tla), nor the
+ * path of a topic merged into another knowledge base's once its file is deleted (`topic_merges`,
+ * src/topicsapi.js `mergeArea`): while the merge is open, and a day after it is done, so that a
+ * compile of an older commit that puts the path back takes no follow the merge would leave
+ * behind (docs/models/TopicMerge.tla).
  */
 const FOLLOWABLE_TOPIC = `EXISTS (SELECT 1 FROM (${TOPIC_ROWS}) WHERE id = ?1 AND enabled = 1
     AND status IN ('${CONFIRMED}', 'draft'))
-  AND NOT EXISTS (SELECT 1 FROM topic_centres c WHERE c.path = ?1 AND c.removing IS NOT NULL)`;
+  AND NOT EXISTS (SELECT 1 FROM topic_centres c WHERE c.path = ?1 AND c.removing IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM topic_merges m WHERE m.path = ?1 AND m.deleted_at IS NOT NULL
+    AND (m.done_at IS NULL OR m.done_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')))`;
 
 /**
  * Whether `target` is one of kind `kind` that may be followed: a customer, a person, an area, an
