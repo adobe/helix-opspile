@@ -36,6 +36,21 @@
      Follow   p2's insert of a follow of x: only while x is a topic in D1 and, with FixBlock, the
               row is not deleted or done (FOLLOWABLE_TOPIC, one statement).
 
+   With `Transfer`, the merge is of x into itself in I's knowledge base: Move to <team>
+   (src/topicsapi.js `transferArea`), on the merge's row with the whole file (`content`). Its W2
+   creates x's file in I (`hasI`), only where I has none (a write of y meanwhile is no 409), and
+   is skipped where I has it (a request before it died after its create); a read of either file
+   that failed, rather than found none, writes nothing (a 503: Die), as the merge's; nothing
+   rewrites (the
+   path is the same), and Finish only ends the row. A follow of x is taken while D1 has x as
+   anyone's topic (`rowsF` or I's rows, `rowsI`) and, with FixBlock, the row is not deleted and
+   open (done, the path is I's topic). The person's write back of a create that was refused needs
+   another's file of x in I, which no step makes here: test/topicteams.test.js drives it. That
+   write back leaves two files of x, theirs and this one, which OneFile, of this move's own
+   writes, does not cover: two files people wrote, which the request does not decide between
+   (left half moved, this one's would be in no knowledge base; written over theirs, their change
+   lost), so its 409 says both have one, to merge or delete.
+
    Timing: a row done blocks follows of x for a day (REMOVED_MS), by when an older commit's
    compile of F has stored what it read: as long as the model's (forever).
 
@@ -47,14 +62,18 @@
    follow of x not refused once its deletion is recorded, an older commit's compile having put it
    back after the merge (`BrokenBlock`). With the last batch, the order is what has the target's
    compile move them, that batch then moving nothing, and what keeps a half merge's target as it
-   was; Converged would hold in the other order too.
+   was; Converged would hold in the other order too. With Transfer: one knowledge base has x's
+   file at a time (OneFile), and once the move is done and nothing is pending, D1 has x as I's
+   topic and the follows of x stay on it (Landed); `TopicMergeBrokenTransfer`, the file created in
+   I before it is deleted from F, has both at once.
 
    Code (compared with this model; `npm run models -- --stamp TopicMerge` after comparing again):
      src/topicsapi.js mergeArea 245043a4
      src/topicsapi.js mergeAcross 8435bc58
      src/topicsapi.js finishStatements 730941ad
      src/topicsapi.js MERGE_HOLDS 4ad902c6
-     src/follows.js FOLLOWABLE_TOPIC b9521486
+     src/topicsapi.js transferArea 8ef2036a
+     src/follows.js FOLLOWABLE_TOPIC 7846f2a7
      src/areas.js topicRewrites 86e392ab
      src/areas.js areaStatements 7eb1a763
 *)
@@ -67,25 +86,27 @@ CONSTANTS Late,       \* an older commit's compile of F (x in it) in flight from
           MaxRetry,   \* the merge asked again
           FixOrder,   \* x's file deleted before y is written
           FixFinish,  \* the merge's last batch moves what is left under x
-          FixBlock    \* no follow of x once its deletion is recorded
+          FixBlock,   \* no follow of x once its deletion is recorded
+          Transfer    \* x moved to I's knowledge base at its own path (Move to <team>)
 
 People == {"p1", "p2"}
 None == "none"
 MaxI == 3
 
 VARIABLES headF, rowsF, markF,
-          headI, lists, movesI, markI,
+          headI, lists, movesI, markI, hasI, rowsI,
           pend, late, crons, fails,
           follows, rowsX,
           row, pc, rX, rY, retries, others
-vars == <<headF, rowsF, markF, headI, lists, movesI, markI, pend, late, crons, fails,
+vars == <<headF, rowsF, markF, headI, lists, movesI, markI, hasI, rowsI, pend, late, crons, fails,
           follows, rowsX, row, pc, rX, rY, retries, others>>
 kbF == <<headF, rowsF, markF>>
-kbI == <<headI, lists, movesI, markI>>
+kbI == <<headI, lists, movesI, markI, hasI, rowsI>>
 d1 == <<pend, late, crons, fails>>
 
 Init == /\ headF = 1 /\ rowsF = TRUE /\ markF = 1
         /\ headI = 1 /\ lists = [k \in 1..MaxI |-> FALSE] /\ movesI = FALSE /\ markI = 1
+        /\ hasI = [k \in 1..MaxI |-> FALSE] /\ rowsI = FALSE
         /\ pend = {} /\ late = Late /\ crons = 0 /\ fails = 0
         /\ follows = [p \in People |-> IF p = "p1" THEN "x" ELSE None] /\ rowsX = TRUE
         /\ row = "none" /\ pc = "read" /\ rX = 0 /\ rY = 0 /\ retries = 0 /\ others = 0
@@ -120,7 +141,19 @@ Mark == /\ pc = "mark"
         /\ pc' = IF FixOrder THEN "w2" ELSE "finish"
         /\ UNCHANGED <<kbF, kbI, d1, follows, rowsX, rX, rY, retries, others>>
 
-W2 == /\ pc = "w2"
+\* Transfer: x's file created in I where I has none (as the head is, not as read), else skipped.
+W2T == /\ pc = "w2"
+       /\ CASE hasI[headI] -> /\ pc' = IF FixOrder THEN "finish" ELSE "w1"
+                              /\ UNCHANGED <<headI, hasI, pend>>
+             [] headI < MaxI ->
+                  /\ headI' = headI + 1 /\ hasI' = [hasI EXCEPT ![headI + 1] = TRUE]
+                  /\ pend' = pend \cup {<<"I", headI + 1>>}
+                  /\ pc' = IF FixOrder THEN "finish" ELSE "w1"
+             [] OTHER -> /\ pc' = "ended" /\ UNCHANGED <<headI, hasI, pend>>
+       /\ UNCHANGED <<kbF, lists, movesI, markI, rowsI, late, crons, fails, follows, rowsX, row,
+                      rX, rY, retries, others>>
+
+Wm == /\ pc = "w2"
       /\ CASE lists[rY] -> /\ pc' = IF FixOrder THEN "finish" ELSE "w1"
                            /\ UNCHANGED <<headI, lists, pend>>
            [] headI = rY /\ headI < MaxI ->
@@ -128,11 +161,16 @@ W2 == /\ pc = "w2"
                 /\ pend' = pend \cup {<<"I", headI + 1>>}
                 /\ pc' = IF FixOrder THEN "finish" ELSE "w1"
            [] OTHER -> /\ pc' = "ended" /\ UNCHANGED <<headI, lists, pend>>
-      /\ UNCHANGED <<kbF, movesI, markI, late, crons, fails, follows, rowsX, row, rX, rY,
-                     retries, others>>
+      /\ UNCHANGED <<kbF, movesI, markI, hasI, rowsI, late, crons, fails, follows, rowsX, row, rX,
+                     rY, retries, others>>
+
+W2 == IF Transfer THEN W2T ELSE Wm
 
 Finish == /\ pc = "finish"
-          /\ IF ~FixFinish
+          /\ IF Transfer
+                THEN /\ row' = IF row \in {"open", "deleted"} THEN "done" ELSE row
+                     /\ UNCHANGED <<follows, rowsX>>
+             ELSE IF ~FixFinish
                 THEN /\ row' = "done" /\ UNCHANGED <<follows, rowsX>>
                 ELSE IF row \in {"open", "deleted"} /\ ~rowsF
                         THEN /\ MoveAll /\ row' = "done"
@@ -154,16 +192,17 @@ Retry == /\ pc = "ended" /\ retries < MaxRetry /\ row # "done"
 OtherWrite == /\ Other /\ others = 0 /\ headI < MaxI
               /\ others' = 1 /\ headI' = headI + 1
               /\ lists' = [lists EXCEPT ![headI + 1] = lists[headI]]
+              /\ hasI' = [hasI EXCEPT ![headI + 1] = hasI[headI]]
               /\ pend' = pend \cup {<<"I", headI + 1>>}
-              /\ UNCHANGED <<kbF, movesI, markI, late, crons, fails, follows, rowsX, row, pc, rX,
-                             rY, retries>>
+              /\ UNCHANGED <<kbF, movesI, markI, rowsI, late, crons, fails, follows, rowsX, row,
+                             pc, rX, rY, retries>>
 
 StoreF(k) == /\ rowsF' = (k = 1) /\ markF' = k
              /\ UNCHANGED <<headF, kbI, follows, rowsX>>
 
 StoreI(k) == /\ IF lists[k] /\ ~movesI /\ ~rowsF THEN MoveAll ELSE UNCHANGED <<follows, rowsX>>
-             /\ movesI' = lists[k] /\ markI' = k
-             /\ UNCHANGED <<kbF, headI, lists>>
+             /\ movesI' = lists[k] /\ markI' = k /\ rowsI' = hasI[k]
+             /\ UNCHANGED <<kbF, headI, lists, hasI>>
 
 Store == \E c \in pend :
            /\ pend' = pend \ {c}
@@ -187,8 +226,8 @@ Cron == /\ crons < MaxCron
         /\ UNCHANGED <<kbF, kbI, late, fails, follows, rowsX, row, pc, rX, rY, retries, others>>
 
 \* p2 follows x: the insert holds only while x is a topic in D1 (and, FixBlock, not merged away).
-Follow == /\ follows["p2"] = None /\ rowsF
-          /\ (~FixBlock \/ row \notin {"deleted", "done"})
+Follow == /\ follows["p2"] = None /\ (rowsF \/ (Transfer /\ rowsI))
+          /\ (~FixBlock \/ row \notin {"deleted", "done"} \/ (Transfer /\ row = "done"))
           /\ follows' = [follows EXCEPT !["p2"] = "x"]
           /\ UNCHANGED <<kbF, kbI, d1, rowsX, row, pc, rX, rY, retries, others>>
 
@@ -204,8 +243,15 @@ TypeOK == /\ headF \in 1..2 /\ markF \in 1..2 /\ headI \in 1..MaxI /\ markI \in 
 Settled == /\ pc = "ended" /\ pend = {} /\ ~late /\ markF = headF /\ markI = headI
 
 \* Done and settled: nothing is left under x.
-Converged == Settled /\ row = "done" => /\ \A p \in People : follows[p] # "x"
-                                        /\ ~rowsX
+Converged == ~Transfer /\ Settled /\ row = "done" => /\ \A p \in People : follows[p] # "x"
+                                                    /\ ~rowsX
+
+\* Transfer: x's file in one knowledge base at a time (F's head has it while it is commit 1).
+OneFile == Transfer => ~(headF = 1 /\ hasI[headI])
+
+\* Transfer, done and settled: x is I's topic in D1, and its follows and answers are still of x.
+Landed == Transfer /\ Settled /\ row = "done" => /\ rowsI /\ ~rowsF /\ follows["p1"] = "x"
+                                                /\ rowsX
 
 \* x's threads keep their rows until y lists x.
 Kept == ~lists[headI] => rowsX

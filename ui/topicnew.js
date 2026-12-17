@@ -247,6 +247,14 @@ globalThis.TopicNew = (() => {
    */
   function halfRow(h, ctx) {
     const may = ctx.may(h.team) && ctx.may(h.intoTeam) && !ctx.readonly;
+    // A move to another team's knowledge base at the same path (src/topicsapi.js transferArea):
+    // Move again finishes it; its threads and follows are of the path, and stay.
+    if (h.into === h.id) {
+      return `<li class="newrow merge half"><div class="nh"><span class="dot" data-type="topic"></span>
+        <b>${esc(h.name)}</b> <span class="sub">from ${esc(ctx.teamName(h.team))}'s knowledge base to ${esc(ctx.teamName(h.intoTeam))}'s</span></div>
+        <p class="sub facts">Half moved ${esc(String(h.at || '').slice(0, 10))}: its file is deleted, and not written to ${esc(ctx.teamName(h.intoTeam))}'s knowledge base yet.</p>
+        ${may ? `<div class="acts"><button data-transfer="${esc(h.team)}|${esc(h.id)}|${esc(h.intoTeam)}" data-again>Move again to finish</button></div>` : ''}</li>`;
+    }
     const kept = [h.threads ? plural(h.threads, 'thread') : '', h.follows ? plural(h.follows, 'follow') : '']
       .filter(Boolean).join(' and ');
     return `<li class="newrow merge half"><div class="nh"><span class="dot" data-type="topic"></span>

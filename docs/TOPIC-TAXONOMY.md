@@ -118,7 +118,10 @@ Built (docs/ARCHITECTURE.md, "Labels and facts"; src/topicdrafts.js): the reconc
 candidates, Clef's check, the distributed writes, the routing of one team's cluster, and the
 limits; and the order, by coverage (src/topiccoverage.js): how much of each area its confirmed
 topics cover, shown on the Topics page, and the candidates of the areas with the most threads
-left uncovered named, checked and written first, splits too, within the same caps. Still to come:
+left uncovered named, checked and written first, splits too, within the same caps; and which
+team's knowledge base a draft goes to, Clef's to say of the topic's title and question against
+what each team says it does (src/topicteams.js, "Which team"), the team most of its threads are
+filed under only the tiebreak and the prior. Still to come:
 
 - **One product's cluster** is kept as a proposal (`topic_candidates`, `proposed`, its product in
   `target`) and not written: the catalog has no `status`, a Feature is asked in every channel at
@@ -167,7 +170,9 @@ and beside the draft on the Topics page. Still to come:
   built too: two writes, the merged file deleted first, so that the target's compile moves the
   follows and Clef's answers (docs/STATE-MACHINES.md, "Topic merges"; docs/models/TopicMerge.tla),
   and New and proposed suggests merging two confirmed topics as well as a draft (by the share of
-  the smaller's threads Clef puts in both). Still to come: a move written in the editor, or
+  the smaller's threads Clef puts in both). So is a move to another team's knowledge base at the
+  same path, where Clef would put a topic there (Move to <team>, the same two writes in the same
+  order, on the same row: docs/models/TopicMerge.tla `Transfer`). Still to come: a move written in the editor, or
   pushed from outside, leaves the centre at the old path (the compile could move it with the
   rest); and an address of an old path (`tq=topic:cdn/old`) is not read through `topic_moves`
   as an old cluster's number is, so it shows nothing.

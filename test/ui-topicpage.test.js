@@ -298,6 +298,22 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.doesNotMatch(TopicNew.render(ctx(data)), /Merge again/);
   });
 
+  it('shows a move to another knowledge base half done, and Move again, which says no merge', () => {
+    const data = {
+      drafts: [],
+      splits: [],
+      features: [],
+      merges: [],
+      merging: [{
+        team: 'admin', id: 'cdn/edge', intoTeam: 'edge', into: 'cdn/edge', name: 'Edge', at: '2026-12-16T10:00:00Z', threads: 12, follows: 2,
+      }],
+    };
+    const html = TopicNew.render(ctx(data, { may: () => true }));
+    assert.match(html, /Half moved 2026-12-16: its file is deleted, and not written to edge's knowledge base yet\./);
+    assert.match(html, /data-transfer="admin\|cdn\/edge\|edge" data-again>Move again to finish/);
+    assert.doesNotMatch(html, /data-new-merge/);
+  });
+
   it('says a cron draft a person changed is the inbox\'s find, and who changed it', () => {
     const html = TopicNew.render(ctx({
       drafts: [{ ...DRAFT, who: 'Lee' }], splits: [], features: [], merges: [],

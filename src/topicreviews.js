@@ -78,8 +78,16 @@ export async function dueReviews(env, now = Date.now(), limit = REVIEWS_PER_RUN 
 
 /** Hands review `row` to its agent; `submitted_at` once it took it, else the error, kept open. */
 async function submit(env, row, now) {
+  // Why the draft is in this knowledge base: Clef's decision (src/topicteams.js), if it has one.
+  const pick = await env.DB.prepare(`SELECT team, p, runner, runner_p, prior, by FROM topic_teams
+    WHERE path = ? AND team = ?`).bind(row.path, row.team).first().catch(() => null);
   const res = await (await agentStub(env, `kb:${row.team}:`)).topicReview({
-    id: row.id, team: row.team, path: row.path, action: row.action, commit: row.commit_id || null,
+    id: row.id,
+    team: row.team,
+    path: row.path,
+    action: row.action,
+    commit: row.commit_id || null,
+    ...(pick ? { pick } : {}),
   }).catch((e) => ({ error: e.message }));
   if (!res || res.error) {
     await env.DB.prepare('UPDATE topic_reviews SET error = ? WHERE id = ? AND ended_at IS NULL')

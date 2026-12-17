@@ -585,6 +585,33 @@ export const TOPIC_FILES = {
 };
 
 /**
+ * Which team's knowledge base Clef puts the preview's topics in (src/topicteams.js, `topic_teams`):
+ * `[path, team, p, runner, runner_p, by]`, of the question each file has. Image delivery, Edge
+ * ops' topic, Clef says is Platform ops' work: the Areas list says "Clef would put this in
+ * Platform ops" beside it, with Move to Platform ops (click it twice); Sitemaps it puts where it
+ * is, and the list says nothing.
+ */
+export const TOPIC_TEAMS = [
+  ['cdn/image-delivery', 'platform', 0.93, 'edge', 0.41, 'clef'],
+  ['seo/sitemaps', 'admin', 0.72, 'edge', 0.38, 'clef'],
+];
+
+/**
+ * A Move to <team> half done in the preview (src/topicsapi.js transferArea, `topic_merges` with
+ * `into_path` its own path): Edge ops' Cache keys, its file deleted and not written to Platform
+ * ops' knowledge base yet. New and proposed lists it under Half merged, "Half moved", with Move
+ * again to finish, which writes it there.
+ */
+export const TOPIC_HALF_MOVE = {
+  team: 'edge',
+  path: 'cdn/cache-keys',
+  to: 'platform',
+  name: 'Cache keys',
+  content: '---\ntype: Topic\ntitle: Cache keys\ndescription: what the CDN keys its cache on: query strings, headers and cookies\n---\n\nWhat threads of this topic are about.\n',
+  at: '2026-12-16T15:00:00.000Z',
+};
+
+/**
  * The Topics page on the tree in the preview (src/topicpage.js): which threads of the made-up
  * map's clusters (dev-ui-topics.mjs, by label) Clef put in which topic file, and how many of them
  * (`[cluster, path, share, like?]`, `like` a path whose threads it takes that share of); a thread

@@ -111,7 +111,8 @@ import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
-  changeArea, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics, topicsPage, trendsApi,
+  changeArea, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics, topicsPage,
+  transferArea, trendsApi,
 } from './topicsapi.js';
 import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
@@ -1687,6 +1688,16 @@ async function route(request, env, url, {
     }
     const body = await request.json().catch(() => ({}));
     return url.pathname === '/api/areas/move' ? moveArea(env, me, body) : mergeArea(env, me, body);
+  }
+  // A topic moved to another team's knowledge base (Move to <team>, src/topicteams.js).
+  if (url.pathname === '/api/areas/transfer') {
+    if (me.readonly) {
+      return json({ error: 'read-only while viewing as someone else' }, 403);
+    }
+    if (request.method !== 'POST') {
+      return json({ error: 'POST' }, 405);
+    }
+    return transferArea(env, me, await request.json().catch(() => ({})));
   }
   if (url.pathname === '/api/standing') {
     // The star and the mute of the personal view's customer column (src/standing.js): `{ org,

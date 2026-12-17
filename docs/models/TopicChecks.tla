@@ -22,7 +22,10 @@
    that passes makes it `checked`. With `Write` the step is a draft's write: its centre is written
    before the file (`centre`), the file on a write that passes (`file`), and a failed write (no
    409: TopicDrafts.tla has those) takes the centre away again with FixDrop, else leaves a centre
-   of no file, which would match the next map's cluster to nothing. A run takes one candidate here,
+   of no file, which would match the next map's cluster to nothing. Clef's decision of the team
+   whose knowledge base it goes to (src/topicteams.js `teamFor`) comes first, and no answer is a
+   failed write before its centre: a try more, the claim's time kept, `no` at WRITE_TRIES (as a
+   write whose centre `FixDrop` took away: nothing left). A run takes one candidate here,
    where the code takes CHECKS_PER_RUN (two) checks and one write: a candidate is starved by as many
    failing ones ahead of it as a run takes.
 
@@ -37,7 +40,7 @@
    the rank puts first, so the areas least covered get their checks and drafts first (Ranked).
 
    Code (compared with this model; `npm run models -- --stamp TopicChecks` after comparing again):
-     src/topicdrafts.js writeDrafts 74d817c0
+     src/topicdrafts.js writeDrafts f638c8b7
      src/topicdrafts.js writeDraft bbfdc40e
      src/topicdrafts.js checkCandidates f4faaefb
      src/topicdrafts.js nameCandidates 276b3de8
