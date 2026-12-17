@@ -32,8 +32,8 @@ comments and Markdown: wrap them at 100 yourself.
   `ui/spectrum*.css` with `var(--spectrum-…)` only.
 - Use `ui/app.js`'s fetch for `/api/*`, without your own `redirect`.
 - Build page addresses only with `src/address.js`.
-- Shared components: header, `ui/sidenav.js`, `ui/follow.js`, `ui/person.js`,
-  `ui/writing.js`. Change them; never copy them into a page.
+- Shared components: header, your menu (`ui/menu.js`), `ui/sidenav.js`, `ui/follow.js`,
+  `ui/person.js`, `ui/writing.js`. Change them; never copy them into a page.
 - Markdown is built as mdast (`src/mdast.js`), never with regexes. Store and show markdown, not
   HTML. Never serve uploads inline as HTML or SVG.
 - Only the files that import `cloudflare:workers` or SDKs today may (`src/agent/agent.js`,

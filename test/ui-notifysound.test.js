@@ -11,16 +11,16 @@
  */
 
 /*
- * The notifications' sound (ui/inbox.js, soundOn and playChime; the menu's "Play a sound"): off
- * on a device that never chose, on only where it was turned on. The page's own code, in pieces,
- * run in Node with a browser's storage and audio stubbed.
+ * The notifications' sound (ui/menu.js, soundOn and playChime; your menu's "Play a sound", on
+ * every page; the inbox plays it): off on a device that never chose, on only where it was turned
+ * on. The menu's own code, in pieces, run in Node with a browser's storage and audio stubbed.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PAGES, SCRIPTS } from './ui.js';
+import { SCRIPTS } from './ui.js';
 
-const js = SCRIPTS['inbox.js'];
+const js = SCRIPTS['menu.js'];
 const slice = (from, to) => {
   const a = js.indexOf(from);
   const b = js.indexOf(to, a);
@@ -78,8 +78,8 @@ function page(stored) {
   const src = [
     slice('const SOUND_KEY = ', 'function playChime('),
     // playChime, to its closing brace: what follows it is not the sound's.
-    `${slice('function playChime(', '\n}\n')}\n}`,
-    slice("$('notifySound').onclick = ", 'for (const ev of [\'pointerdown\''),
+    `${slice('function playChime(', '\n  }\n')}\n}`,
+    slice("$('notifySound').onclick = ", "$('bells').onclick"),
   ].join('\n');
   // eslint-disable-next-line no-new-func
   const fns = new Function(...Object.keys(globals), `${src}\nreturn { soundOn, unlockAudio, playChime };`)(
@@ -126,7 +126,7 @@ describe('the notifications\' sound', () => {
   });
 
   it('ships its switch off, as the menu shows it before the page has drawn it', () => {
-    const [button] = PAGES['inbox.html'].match(/<button[^>]*id="notifySound"[^>]*>/);
+    const [button] = js.match(/<button[^>]*id="notifySound"[^>]*>/);
     assert.match(button, /role="switch"/);
     assert.match(button, /aria-checked="false"/);
   });

@@ -53,6 +53,10 @@
  * Run takes the picture of (src/card.js; its cases are `cardCases` of dev-ui-fixtures.mjs).
  * `GET /__dev/consent?case=<name>[&scheme=light|dark]` is the page that connects an agent
  * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs).
+ * `GET /__dev/menu` lists every page of the inbox Worker, and `?case=<name>` opens one with your
+ * menu open (ui/menu.js, the same on each; its cases are `menuCases` of dev-ui-fixtures.mjs):
+ * the inbox with a thread open, Teams, Customers, Topics, and with `--admin` Portal, COGS and
+ * its Experiments.
  * `GET /__dev/notify` has a button for each way the inbox notifies (the page's own, the service
  * worker's, a mention in the inbox) and opens the inbox's notification troubleshooter.
  * `POST /__dev/rethread?into=<key>&after=<ms>` starts a thread in the channel of `into` and
@@ -163,8 +167,8 @@ import { pathOwner } from '../src/agent/kbwrite.js';
 import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
-  OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND, TOPIC_REVIEWS,
-  TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
+  menuCases, OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND,
+  TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
   TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
 import {
@@ -812,6 +816,22 @@ const myTools = {
     checkError: null,
     updatedAt: new Date(Date.now() - 86400e3).toISOString(),
     granted: 1,
+  }, {
+    // Signed in with OAuth: Sign in again and Sign out.
+    id: 2,
+    name: 'wiki',
+    url: 'https://wiki.example/mcp',
+    description: 'The team wiki, as me',
+    headerNames: [],
+    auth: 'oauth',
+    oauth: { connected: true, at: new Date(Date.now() - 2 * 86400e3).toISOString() },
+    allow: '',
+    enabled: true,
+    tools: [{ name: 'search' }, { name: 'page' }, { name: 'comment' }],
+    checkedAt: new Date(Date.now() - 7200e3).toISOString(),
+    checkError: null,
+    updatedAt: new Date(Date.now() - 2 * 86400e3).toISOString(),
+    granted: 0,
   }],
   github: {
     available: true,
@@ -3046,6 +3066,16 @@ async function api(req, res, url) {
     server.checkedAt = new Date().toISOString();
     return json(res, { ok: true, server });
   }
+  if (url.pathname === '/api/me/mcp/oauth/disconnect' && req.method === 'POST') {
+    // As src/personaladmin.js: the grant revoked and forgotten; the server stays, signed out.
+    const { id } = await readJson(req);
+    const server = myTools.servers.find((s) => s.id === Number(id) && s.auth === 'oauth');
+    if (!server) {
+      return json(res, { error: 'no such server' }, 404);
+    }
+    Object.assign(server, { oauth: { connected: false }, tools: [], checkedAt: null });
+    return json(res, { ok: true, server });
+  }
   if (url.pathname === '/api/me/mcp/oauth/start' && req.method === 'POST') {
     // The server's sign-in, then back: signed in at once here.
     const body = await readJson(req);
@@ -4384,6 +4414,40 @@ const RELOAD_CLIENT = `<script>(() => {
   es.onmessage = () => location.reload();
 })();</script>`;
 
+// /__dev/menu?case= (see `menuPage`): the page it opens shows your menu open, once it knows who
+// you are and has drawn what it loads.
+const MENU_CLIENT = `<script>(() => {
+  if (sessionStorage.getItem('opspile.dev.menu') !== '1') return;
+  sessionStorage.removeItem('opspile.dev.menu');
+  const open = () => {
+    const menu = document.getElementById('menu');
+    if (!menu || !document.getElementById('me')?.textContent) {
+      setTimeout(open, 150);
+      return;
+    }
+    setTimeout(() => menu.showPopover(), 1500);
+  };
+  open();
+})();</script>`;
+
+/**
+ * GET /__dev/menu: every page's menu, a link to each (`menuCases`); with `?case=`, that page,
+ * its menu open (MENU_CLIENT).
+ */
+function menuPage(url) {
+  const cases = menuCases(store);
+  const name = url.searchParams.get('case');
+  if (name && !cases[name]) {
+    return { status: 404, html: `no menu case ${name}: ${Object.keys(cases).join(', ')}\n` };
+  }
+  if (name) {
+    const to = JSON.stringify(cases[name].href);
+    return { status: 200, html: `<!doctype html><script>sessionStorage.setItem('opspile.dev.menu', '1'); location.replace(${to});</script>` };
+  }
+  const rows = Object.entries(cases).map(([id, c]) => `<li><a href="/__dev/menu?case=${id}">${c.label}</a>${c.admin && !ADMIN ? ' (the admin team\'s: run with --admin)' : ''}</li>`);
+  return { status: 200, html: `<!doctype html><meta charset="utf-8"><title>Your menu, every page</title><h1>Your menu, on every page</h1><ul>${rows.join('')}</ul>` };
+}
+
 function banner() {
   const prod = backendState.mode === 'prod';
   const label = prod
@@ -4461,7 +4525,7 @@ async function uiPage(name) {
   const html = await readFile(join(uiDir, name), 'utf8');
   const served = schemed((name === 'inbox.html' ? servedInbox : servedPage)(html, await scripts()));
   const rail = name === 'inbox.html' ? RAIL_CLIENT : '';
-  return served.replace('</body>', `${banner()}${rail}${RELOAD_CLIENT}\n</body>`);
+  return served.replace('</body>', `${banner()}${rail}${MENU_CLIENT}${RELOAD_CLIENT}\n</body>`);
 }
 
 function reloadStream(req, res) {
@@ -4710,6 +4774,12 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
       // The Portal page is ui/portaladmin.html: ui/portal.html is the customer portal's own.
       res.end(await uiPage(`${served === 'portal' ? 'portaladmin' : served}.html`));
+      return;
+    }
+    // Every page's menu, open (menuPage).
+    if (url.pathname === '/__dev/menu') {
+      const { status, html } = menuPage(url);
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }).end(html);
       return;
     }
     // Buttons that try every way the inbox notifies, and open its troubleshooter.

@@ -126,11 +126,11 @@ describe('admin: teams and members', () => {
       { team: 'search', enabled: 1, changed_by: 'Ada' },
     ]);
     assert.deepEqual(rowsOf(`SELECT tool, scope, target, enabled, changed_by
-      FROM agent_tool_switches ORDER BY tool`), ['computer', 'extraction_rules', 'hunches', 'label', 'org_threads', 'resolve', 'web_search'].map((tool) => ({
+      FROM agent_tool_switches ORDER BY tool`), ['computer', 'extraction_rules', 'hunches', 'label', 'local_browser', 'membership', 'org_threads', 'resolve', 'web_search'].map((tool) => ({
       tool, scope: 'team', target: 'search', enabled: 1, changed_by: 'Ada',
     })));
     assert.deepEqual(rowsOf(`SELECT server, scope, target, enabled, changed_by
-      FROM mcp_global_switches ORDER BY server`), ['fluffyjaws', 'github'].map((server) => ({
+      FROM mcp_global_switches ORDER BY server`), ['fluffyjaws', 'github', 'slack_channels'].map((server) => ({
       server, scope: 'team', target: 'search', enabled: 1, changed_by: 'Ada',
     })));
     assert.equal((await call(e, ADA, 'PUT', '/api/admin/teams', { slug: 'search', name: 'Search' })).status, 200);

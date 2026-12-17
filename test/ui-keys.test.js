@@ -18,7 +18,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PAGES, SCRIPTS } from './ui.js';
+import * as Address from '../src/address.js';
+import { menuScript, SCRIPTS } from './ui.js';
 
 const js = SCRIPTS['inbox.js'];
 
@@ -40,7 +41,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 // have it.
 // eslint-disable-next-line no-new-func
 const { formatText, formatKind } = new Function(`const globalThis = {};\n${SCRIPTS['writing.js']}\nreturn globalThis.Writing;`)();
-const { keyLabel, SHORTCUTS, sheetHtml } = piece('const MAC =', '/** The sheet of every shortcut', 'keyLabel, SHORTCUTS, sheetHtml', { esc });
+// The keyboard's names are your menu's (ui/menu.js), which lists a few of them on every page.
+const Menu = menuScript({ Address });
+const { keyLabel, SHORTCUTS, sheetHtml } = piece('const { MAC, keyLabel } = Menu;', '/** The sheet of every shortcut', 'keyLabel, SHORTCUTS, sheetHtml', {
+  esc, Menu, Address, location: { href: 'https://inbox.example/inbox/@me' },
+});
 
 /** `text` with `[` `]` around the selection, formatted as `kind`, the selection marked again. */
 function fmt(text, kind) {
@@ -126,8 +131,12 @@ describe('the shortcut sheet', () => {
     assert.ok(SHORTCUTS.every(([, rows]) => rows.every(([what, ...ways]) => what && ways.length)));
   });
 
-  it('opens from your menu', () => {
-    assert.match(PAGES['inbox.html'], /id="keysAll"/);
+  it('opens from your menu, which lists the few the inbox gives it, and from other pages\' menus', () => {
+    assert.match(SCRIPTS['menu.js'], /id="keysAll"/);
+    assert.match(js, /\n {6}keys: MENU_KEYS,\n {6}shortcuts: toggleShortcuts,\n/);
+    // Another page's menu links to the inbox with the sheet open.
+    assert.match(js, /const KEYS_ASKED = Address\.fragmentOf\(location\.href\)\.has\('keys'\);/);
+    assert.match(js, /if \(KEYS_ASKED\) toggleShortcuts\(\);/);
   });
 });
 

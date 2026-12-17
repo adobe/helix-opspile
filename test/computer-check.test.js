@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, it } from 'node:test';
 import { build, objectsOf } from '../scripts/computer-images.mjs';
 import {
-  cachesOf, CHECKS, commandsCheck, GITHUB_SESSION, measure, measuredOf, rangeChecks, request,
+  cachesOf, CHECKS, commandsCheck, SESSION, measure, measuredOf, rangeChecks, request,
   runCheck, runOf, summaryOf, syncImages, waitForReady,
 } from '../scripts/dev-computer/check.mjs';
 import { imagesUnbuilt } from './images-installed.js';
@@ -128,7 +128,7 @@ describe('the checks of the stage computer', () => {
     assert.equal((await run()).ok, true);
     assert.equal((await run()).ok, false);
     assert.equal((await run()).ok, false);
-    assert.deepEqual([(await run()).error, seen[0].thread], ['timeout: too slow', 'check-r1-base']);
+    assert.deepEqual([(await run()).error, seen[0].thread], ['timeout: too slow', 'check-r1-slicc']);
     globalThis.fetch = async () => {
       throw reset();
     };
@@ -136,7 +136,7 @@ describe('the checks of the stage computer', () => {
     const failed = await runCheck(ORIGIN, check, { run: 'r1', retry });
     assert.deepEqual(
       [failed.ok, failed.error],
-      [false, 'POST /?thread=check-r1-base: fetch failed (ECONNRESET), 6 tries'],
+      [false, 'POST /?thread=check-r1-slicc: fetch failed (ECONNRESET), 6 tries'],
     );
   });
 
@@ -250,7 +250,7 @@ describe('the checks of the stage computer', () => {
   it('look for every command of an image, and say where the computer is nowhere', { skip: UNBUILT }, async () => {
     const { images } = await build();
     const check = commandsCheck(images[0]);
-    assert.equal(check.image, 'base');
+    assert.equal(check.image, 'slicc');
     assert.ok(images[0].commands.every((c) => check.command.includes(`'${c}'`)));
     const summary = summaryOf([
       { name: 'boots', ok: true, ms: 5 },
@@ -263,14 +263,15 @@ describe('the checks of the stage computer', () => {
     assert.doesNotMatch(summary, /https?:/);
   });
 
-  it('run an agent\'s GitHub session on a computer of its own, its commands in order', () => {
-    const session = CHECKS.filter((c) => c.thread === 'github-session');
-    assert.deepEqual(session.map((c) => c.command), GITHUB_SESSION);
-    assert.ok(session.every((c) => c.image === 'github'));
+  it('run an agent\'s session on a computer of its own, its commands in order', () => {
+    const session = CHECKS.filter((c) => c.thread === 'session');
+    assert.deepEqual(session.map((c) => c.command), SESSION);
+    // On the default image, the one there is.
+    assert.ok(session.every((c) => c.image === undefined));
     const at = CHECKS.indexOf(session[0]);
     assert.equal(CHECKS[at + 1], session[1]);
-    assert.match('gh version\n{"a":1}\nb\n200\n2\n42\nOpenSSL\n', session[0].match);
-    assert.match('1\n1\ngh version\ntar (GNU\ngzip\ndiff\ntree\nhi\n68690a\nJSON text data\n', session[1].match);
+    assert.match('slicc\n{"a":1}\nb\n200\n2\n42\nOpenSSL\n', session[0].match);
+    assert.match('1\n1\nplaywright-cli\ntar (GNU\ngzip\ndiff\ntree\nhi\n68690a\nJSON text data\n', session[1].match);
   });
 
   it('measure each cache on an agent of its own, its steps and what the isolate kept', async () => {
@@ -352,7 +353,7 @@ describe('the checks of the stage computer', () => {
     const built = await build();
     const checks = rangeChecks(built);
     assert.deepEqual(checks.map((c) => c.name), [
-      'base: magic.mgc read whole and in parts', 'base: yq.wasm read whole and in parts',
+      'slicc: magic.mgc read whole and in parts', 'slicc: yq.wasm read whole and in parts',
     ]);
     const files = [...built.layers.values()].flatMap((l) => l.layer.files);
     const sizes = checks.map((c) => files.find((f) => c.command.includes(`/opt/image/${f.path};`)));

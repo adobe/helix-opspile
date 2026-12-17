@@ -117,10 +117,6 @@ export const LAYERS = {
   js: [
     { name: '@ai-ecoverse/wasi-quickjs' },
   ],
-  // gh, with its imports module (host/gh-host.mjs), which the kernel runs beside it.
-  github: [
-    { name: '@ai-ecoverse/wasi-gh' },
-  ],
   // The in-kernel slicc CLI and its host imports. Not the native owner's broker.
   slicc: [
     { name: '@ai-ecoverse/wasi-slicc' },
@@ -156,76 +152,22 @@ const BASE_TOOLS = 'coreutils (cat, sort, uniq, head, tail, cut, tr, wc, base64,
  * top of those of the image it is `from`.
  */
 export const IMAGES = [
-  {
-    name: 'base',
-    title: 'Base',
-    description: 'GNU bash, coreutils, grep, ripgrep, sed, gawk, jq, yq, find, diff, tar, gzip,'
-      + ' zip, html2markdown, curl, dig, openssl, git, qjs (JavaScript) and dot (Graphviz): for'
-      + ' reading logs, text, JSON and YAML, searching many files, asking APIs and DNS, reading'
-      + ' certificates, cloning repositories, small scripts, and laying out diagrams.',
-    tools: BASE_TOOLS,
-    layers: ['shell', 'text', 'archive', 'net', 'tls', 'js', 'git', 'formats', 'diagrams'],
-  },
-  {
-    name: 'data',
-    from: 'base',
-    title: 'Data',
-    description: 'Base, with sqlite3 and strings: for querying CSV or JSON as tables, and'
-      + ' reading the text in binary files.',
-    tools: `${BASE_TOOLS}, sqlite3, strings`,
-    layers: ['data'],
-  },
-  // Not in Base: gh.wasm is 50 MB, which the agent's object reads whole each time a Dynamic
-  // Worker of gh starts cold (src/agent/image.js), and each gh has a Dynamic Worker to itself.
-  {
-    name: 'github',
-    from: 'base',
-    title: 'GitHub',
-    description: 'Base, with gh (GitHub CLI): for reading repositories, issues, pull requests and'
-      + ' workflow runs. Give the team a GH_TOKEN secret for github.com.',
-    tools: `${BASE_TOOLS}, gh`,
-    layers: ['github'],
-  },
-  // The images with a browser: each of the three above with the browser layer (playwright-cli,
-  // driving Chromium on Cloudflare Browser Run, src/agent/browser.js). Not in them: a session
-  // costs by the hour, and playwright-cli.wasm is 6.5 MB.
-  {
-    name: 'browser',
-    from: 'base',
-    title: 'Base + browser',
-    description: 'Base, with a browser (Chromium on Cloudflare Browser Run) and playwright-cli'
-      + ' to drive it: open a page, wait for its scripts, read its accessibility tree, run'
-      + ' JavaScript or add CSS in it, click and type, and take screenshots at any viewport.',
-    tools: `${BASE_TOOLS}, playwright-cli`,
-    layers: ['browser'],
-  },
-  {
-    name: 'data-browser',
-    from: 'data',
-    title: 'Data + browser',
-    description: 'Data (Base with sqlite3 and strings), with the browser and playwright-cli.',
-    tools: `${BASE_TOOLS}, sqlite3, strings, playwright-cli`,
-    layers: ['browser'],
-  },
-  {
-    name: 'github-browser',
-    from: 'github',
-    title: 'GitHub + browser',
-    description: 'GitHub (Base with gh), with the browser and playwright-cli. Give the team a'
-      + ' GH_TOKEN secret for github.com.',
-    tools: `${BASE_TOOLS}, gh, playwright-cli`,
-    layers: ['browser'],
-  },
+  // The one image of the agents' computers (DEFAULT_IMAGE, src/agent/image.js). Not gh: gh.wasm
+  // is 50 MB, which the agent's object reads whole each time a Dynamic Worker of it starts
+  // cold; the agents read GitHub through the global github server (src/agent/globals.js).
   {
     name: 'slicc',
-    from: 'data-browser',
     title: 'Browser + SLICC CLI',
-    description: 'Data (sqlite3 and strings) with playwright-cli, the in-kernel slicc CLI and'
-      + ' newrelic-ro (read-only New Relic CLI). Give the team a NEW_RELIC_API_KEY secret for'
-      + ' api.newrelic.com (US) or its regional API host. Set Account ID on the key to pin reads.'
-      + ' Installing the commands does not pair or grant access to a local browser.',
+    description: 'GNU bash, coreutils, grep, ripgrep, sed, gawk, jq, yq, find, diff, tar, gzip,'
+      + ' zip, html2markdown, curl, dig, openssl, git, qjs (JavaScript), dot (Graphviz), sqlite3'
+      + ' and strings, with a browser (Chromium on Cloudflare Browser Run) and playwright-cli to'
+      + ' drive it, the in-kernel slicc CLI and newrelic-ro (read-only New Relic CLI). Give the'
+      + ' team a NEW_RELIC_API_KEY secret for api.newrelic.com (US) or its regional API host. Set'
+      + ' Account ID on the key to pin reads. Installing the commands does not pair or grant'
+      + ' access to a local browser.',
     tools: `${BASE_TOOLS}, sqlite3, strings, playwright-cli, slicc, newrelic-ro`,
-    layers: ['slicc', 'newrelic'],
+    layers: ['shell', 'text', 'archive', 'net', 'tls', 'js', 'git', 'formats', 'diagrams', 'data',
+      'browser', 'slicc', 'newrelic'],
   },
   // The renderer Worker's (src/graphviz/worker.js): dot alone, no shell. Not offered to teams
   // (`internal`: not in the index the knowledge-base editor lists).

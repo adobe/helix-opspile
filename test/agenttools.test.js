@@ -265,18 +265,18 @@ describe('agent tools', () => {
         layers: ['shell'],
       })),
     });
-    const e = env({ IMAGES: fakeBucket({ 'images/index.json': index('base', 'data') }) });
+    const e = env({ IMAGES: fakeBucket({ 'images/index.json': index('slicc', 'data') }) });
     const computerOf = async (me, repo = 'kb-team-helix') => (await call(e, me, 'GET', `/api/kb/tools?repo=${repo}`))
       .body.tools.find((t) => t.tool === 'computer');
     let computer = await computerOf(manager);
-    assert.deepEqual(computer.image, { image: 'base' });
+    assert.deepEqual(computer.image, { image: 'slicc' });
     assert.equal(computer.mayImage, false);
     assert.equal((await computerOf(admin)).mayImage, true);
     // Only the Computer tool has one, and only a team: a customer's knowledge base shows none.
     const { tools } = (await call(e, admin, 'GET', '/api/kb/tools?repo=kb-team-helix')).body;
     assert.deepEqual(tools.filter((t) => t.image).map((t) => t.tool), ['computer']);
     assert.equal((await computerOf(admin, 'kb-org-acme')).image, undefined);
-    assert.deepEqual(computer.images, ['base', 'data'].map((name) => ({
+    assert.deepEqual(computer.images, ['slicc', 'data'].map((name) => ({
       name,
       title: name.toUpperCase(),
       description: `for ${name}`,
@@ -291,7 +291,7 @@ describe('agent tools', () => {
     assert.equal((await put(manager, { image: 'data' })).status, 403);
     let res = await put(admin, { image: 'gpu' });
     assert.equal(res.status, 400);
-    assert.match(res.body.error, /give image: base or data/);
+    assert.match(res.body.error, /give image: slicc or data/);
     assert.equal((await put(admin, { image: 'data', tool: 'post_message' })).status, 400);
     assert.equal((await put(admin, { image: 'data', team: 'nobody' })).status, 404);
     assert.equal(e.DB.rows('SELECT COUNT(*) AS n FROM agent_tool_options')[0].n, 0);
@@ -306,21 +306,21 @@ describe('agent tools', () => {
     // Choosing an image turns nothing on.
     assert.deepEqual(await toolsFor(e, target(SLACK, 'slack', 'C1')), []);
     assert.deepEqual(computer.team, { enabled: false });
-    res = await put(admin, { image: 'base' });
-    assert.equal((await computerOf(manager)).image.image, 'base');
+    res = await put(admin, { image: 'slicc' });
+    assert.equal((await computerOf(manager)).image.image, 'slicc');
 
     // An image the bucket lost stays the team's choice, and shows as it is.
     await put(admin, { image: 'data' });
-    await e.IMAGES.put('images/index.json', index('base'));
+    await e.IMAGES.put('images/index.json', index('slicc'));
     computer = await computerOf(admin);
     assert.equal(computer.image.image, 'data');
-    assert.deepEqual(computer.images.map((i) => i.name), ['base']);
+    assert.deepEqual(computer.images.map((i) => i.name), ['slicc']);
 
     // Without a bucket, or an empty one, there is nothing to choose, and the answer says why.
     const bare = env();
     assert.deepEqual((await call(bare, admin, 'GET', '/api/kb/tools?repo=kb-team-helix'))
       .body.tools.find((t) => t.tool === 'computer').images, []);
-    res = await call(bare, admin, 'PUT', '/api/kb/tools', { tool: 'computer', team: 'helix', image: 'base' });
+    res = await call(bare, admin, 'PUT', '/api/kb/tools', { tool: 'computer', team: 'helix', image: 'slicc' });
     assert.equal(res.status, 400);
     assert.match(res.body.error, /no images in the images bucket/);
   });
@@ -686,35 +686,43 @@ describe('the agent\'s switchable tools', () => {
       target: async () => target(SLACK, 'slack', 'C1'),
       ...(shell ? { shell } : {}),
     }, ['computer']).sections.find((s) => s.key === 'computer').render({});
-    // What its image says it has (scripts/computer-images.mjs).
+    // What its image says it has (scripts/computer-images.mjs): the one there is, and the same
+    // without some of its programs, as a shell that lacks them is told.
     const { images } = await build();
     const shellOf = (image) => async () => ({
       image: image.name, tools: image.tools, commands: commandsOf(image),
     });
-    const base = await guide(shellOf(images[0]));
+    const [image] = images;
+    const without = (name, gone) => ({
+      name,
+      tools: image.tools.split(', ').filter((w) => !gone.includes(w)).join(', '),
+      commands: commandsOf(image).filter((c) => !gone.includes(c)),
+    });
+    const EXTRA = ['sqlite3', 'strings', 'playwright-cli', 'slicc', 'newrelic-ro'];
+    const base = await guide(shellOf(without('base', EXTRA)));
     assert.match(base, /^You have a computer: the bash tool runs commands in a shell of your own, with the working directory \/workspace/);
-    assert.ok(base.includes(`The shell is GNU bash with real programs: ${images[0].tools}. curl reaches the internet; a site whose certificate`));
+    assert.ok(base.includes(`The shell is GNU bash with real programs: ${without('base', EXTRA).tools}. curl reaches the internet; a site whose certificate`));
     assert.match(base, /an HTTP error \(526\), not a TLS failure, so check the status \(curl -f, or -w '%\{http_code\}'\)\. dig, host and nslookup \(BIND's\) ask Cloudflare's resolver, over DNS over HTTPS \(cloudflare-dns\.com\), and show its answers as they are, CNAME chains and TTLs included: .* They cannot ask another name server \(no @server, no \+trace\): no DNS leaves this computer but through that resolver\. openssl works on certificates, keys and requests .* Its s_client is the only way to see the certificate chain a site itself sends, which curl does not show: openssl s_client -connect host:443 -servername host -showcerts < \/dev\/null\. It reaches port 443 only; no other port leaves this computer except through curl's HTTP\. qjs runs JavaScript \(QuickJS:/);
     // It has a JavaScript interpreter, and is told what of node that is not.
     assert.match(base, /It is not node: no require, no npm packages, no fetch \(use curl, and pipe to it\), no child processes\. There is no npm, node or python, and no other binaries\./);
     assert.doesNotMatch(base, /just-bash|sqlite3/);
     assert.match(base, /grep, rg, sed,/);
-    assert.doesNotMatch(base, /GitHub CLI/);
-    const github = await guide(shellOf(images[2]));
-    assert.match(github, /, qjs, dot \(Graphviz\), gh\. curl reaches the internet;/);
-    assert.match(github, /gh \(GitHub CLI\) reads GitHub: .* It needs \$GH_TOKEN, a secret the team keeps for api\.github\.com: without it gh does not run .* Use it to read: creating, commenting on or merging anything on GitHub is for people\./);
-    const browser = await guide(shellOf(images.find((i) => i.name === 'browser')));
+    assert.doesNotMatch(base, /GitHub CLI|GH_TOKEN/);
+    assert.doesNotMatch(base, /playwright-cli|newrelic-ro|NEW_RELIC/);
+    const browser = await guide(shellOf(without('browser', ['sqlite3', 'strings', 'slicc', 'newrelic-ro'])));
     assert.match(browser, /, playwright-cli\. curl reaches the internet;/);
     assert.match(browser, / playwright-cli drives a browser, Chromium on Cloudflare Browser Run, signed in nowhere\. Each command is a process of its own, and the browser keeps its tabs/);
-    assert.doesNotMatch(base, /playwright-cli/);
-    const slicc = await guide(shellOf(images.find((i) => i.name === 'slicc')));
+    assert.doesNotMatch(browser, /newrelic-ro|NEW_RELIC_API_KEY|NEW_RELIC_ACCOUNT_ID/);
+    const slicc = await guide(shellOf(image));
+    assert.equal(image.name, 'slicc');
     assert.match(slicc, /sqlite3, strings, playwright-cli, slicc, newrelic-ro\./);
     assert.match(slicc, /newrelic-ro nrql query .*\$NEW_RELIC_API_KEY for api\.newrelic\.com/);
     assert.match(slicc, /NEW_RELIC_ACCOUNT_ID pins the account when configured; never unset or override it/);
-    assert.doesNotMatch(browser, /newrelic-ro|NEW_RELIC_API_KEY|NEW_RELIC_ACCOUNT_ID/);
-    const data = await guide(shellOf(images[1]));
+    assert.match(slicc, / playwright-cli drives a browser/);
+    assert.doesNotMatch(slicc, /GitHub CLI|GH_TOKEN/);
+    const data = await guide(shellOf(without('data', ['playwright-cli', 'slicc', 'newrelic-ro'])));
     assert.match(data, /curl, dig, host, nslookup, openssl, git, qjs, dot \(Graphviz\), sqlite3, strings\. curl reaches the internet;/);
-    for (const text of [base, data]) {
+    for (const text of [base, data, slicc]) {
       // Both have jq, and say nothing of plain http: the kernel ends TLS for its programs.
       assert.doesNotMatch(text, /There is no jq|http:\/\/ only/);
       assert.match(text, /use its \.requests\.ndjson file with jq:/);

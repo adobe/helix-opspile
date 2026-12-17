@@ -12,9 +12,9 @@
 
 /*
  * The notification troubleshooter: what it says (ui/notifyhelp.js, `NotifyHelp`) on each
- * system, in a tab and as the installed app, and how the inbox (ui/inbox.js) sends its test and
- * its welcome, once per device in a tab and once as the app, and never while viewing as someone.
- * The page's own code, in pieces, run in Node with what they need of the page stubbed.
+ * system, in a tab and as the installed app, and how your menu (ui/menu.js, on every page) sends
+ * its test and its welcome, once per device in a tab and once as the app, and never while viewing
+ * as someone. The menu's own code, in pieces, run in Node with what they need of the page stubbed.
  */
 
 import assert from 'node:assert/strict';
@@ -139,10 +139,10 @@ describe('NotifyHelp.step', () => {
     assert.doesNotMatch(html, /<img/);
   });
 
-  it('draws with Spectrum 2\'s colors, in the inbox\'s stylesheet, and no one\'s real data', () => {
+  it('draws with Spectrum 2\'s colors, in every page\'s stylesheet, and no one\'s real data', () => {
     const all = [MAC_TAB, MAC_APP].map((w) => step('hidden', w).html).join('');
     assert.doesNotMatch(all, /style=|fill="#|stroke="#|rgb\(/);
-    const css = SCRIPTS['spectrum-inbox.css'];
+    const css = SCRIPTS['spectrum.css'];
     const classes = new Set([...all.matchAll(/class="(nh-[a-z-]+)/g)].map((m) => m[1]));
     for (const c of classes) {
       assert.ok(css.includes(`.${c}`), `.${c} has no rule`);
@@ -164,16 +164,17 @@ describe('NotifyHelp.step', () => {
   });
 });
 
-// ------------------------------------------------------------------ the inbox's side
+// ------------------------------------------------------------------ your menu's side
+const MENU = SCRIPTS['menu.js'];
 const INBOX = SCRIPTS['inbox.js'];
 
-/** A piece of the page's script, from the line starting with `from` up to `to`, run in Node. */
-function piece(from, to, expose, globals = {}) {
-  const a = INBOX.indexOf(from);
-  const b = INBOX.indexOf(to, a);
+/** A piece of your menu's script (or `js`), from the line starting with `from` up to `to`. */
+function piece(from, to, expose, globals = {}, js = MENU) {
+  const a = js.indexOf(from);
+  const b = js.indexOf(to, a);
   assert.ok(a >= 0 && b > a, `${from} … ${to} not found`);
   // eslint-disable-next-line no-new-func
-  return new Function(...Object.keys(globals), `${INBOX.slice(a, b)}\nreturn { ${expose} };`)(
+  return new Function(...Object.keys(globals), `${js.slice(a, b)}\nreturn { ${expose} };`)(
     ...Object.values(globals),
   );
 }
@@ -228,9 +229,13 @@ function page({
     world.dialogs.push(dlg);
     return dlg;
   };
-  const state = { as, settings };
-  const fns = piece('/** Where a click on the test (or the welcome) goes', '/**\n * A notification\'s picture', 'TEST_URL, NOTIFY_ASKED, deliverNote, openNotifyHelp, sendTestNote, testSeen, welcomeNote, welcomedIn', {
+  const state = { readonly: Boolean(as), settings };
+  const location = { origin: ORIGIN, href: `${ORIGIN}${at}` };
+  // What the address asks of the troubleshooter is the inbox's (#notify=help).
+  const { NOTIFY_ASKED } = piece('const NOTIFY_ASKED', '\n/**', 'NOTIFY_ASKED', { Address, location }, INBOX);
+  const fns = piece('/** Where a click on the test (or the welcome) goes', '  // ---- Thread Agent', 'TEST_URL, deliverNote, openNotifyHelp, sendTestNote, testSeen, welcomeNote, welcomedIn', {
     state,
+    cfg: { opened() {} },
     NotifyHelp: { ...NotifyHelp, where: () => ({ ...MAC_TAB, app }) },
     Notification,
     navigator: { serviceWorker: { getRegistration: async () => reg } },
@@ -238,7 +243,7 @@ function page({
       getItem: (k) => store.get(k) ?? null,
       setItem: (k, v) => store.set(k, String(v)),
     },
-    location: { origin: ORIGIN, href: `${ORIGIN}${at}` },
+    location,
     Address,
     window: {
       focus: () => {
@@ -252,18 +257,17 @@ function page({
     $: () => null,
     toNode: () => dialog(),
     Dialog: { remove() {} },
-    toast: (text, action, opts) => world.toasts.push({ text, action, ...opts }),
+    say: (text, action, opts) => world.toasts.push({ text, action, ...opts }),
     canNotify: () => perm !== 'unsupported',
     allowed: () => perm === 'granted',
-    notifying: () => !state.as && perm === 'granted',
+    notifying: () => !state.readonly && perm === 'granted',
     unlockAudio() {},
     playChime: (opts) => world.chimes.push(opts || {}),
     audio: {},
-    openFromNote() {},
     askToNotify: async () => false,
   });
   return {
-    ...fns, world, store, state,
+    ...fns, NOTIFY_ASKED, world, store, state,
   };
 }
 
@@ -383,7 +387,7 @@ describe('the welcome notification', () => {
     const calls = [];
     const settings = { mentions: false, threads: false };
     const Notification = { permission: 'default' };
-    const { toggle } = piece('  // Allowed just now: the welcome once the switch', "  $('notifyMentions').onclick", 'toggle', {
+    const { toggle } = piece('    // Allowed just now: the welcome once the switch', "    $('notifyMentions').onclick", 'toggle', {
       state: { settings },
       canNotify: () => true,
       Notification,
@@ -392,7 +396,7 @@ describe('the welcome notification', () => {
         Notification.permission = 'granted';
         return true;
       },
-      saveSettings: async (patch) => {
+      save: async (patch) => {
         Object.assign(settings, patch);
         calls.push(['save', patch]);
         return true;
@@ -417,12 +421,16 @@ describe('the welcome notification', () => {
 });
 
 describe('the user menu', () => {
-  const html = PAGES['inbox.html'];
+  const html = MENU;
 
-  it('has the test and the way to allow them again next to the permission\'s hint', () => {
+  it('has the test and the way to allow them again next to the permission\'s hint, on every page', () => {
     const box = html.slice(html.indexOf('<section id="notifyBox"'), html.indexOf('</section>', html.indexOf('<section id="notifyBox"')));
     assert.match(box, /<p class="hint" id="notifyHint"><\/p>\s*<button class="item allow" id="notifyAllow" hidden>Allow notifications in this browser<\/button>\s*<button class="item allow" id="notifyTest" hidden[^>]*>Send a test notification<\/button>\s*<button class="item allow" id="notifyFix" hidden/);
-    assert.ok(html.indexOf('<script src="notifyhelp.js">') < html.indexOf('<script type="module" src="inbox.js">'));
+    for (const name of ['inbox', 'admin', 'topics', 'cogs', 'experiments', 'portaladmin']) {
+      const doc = PAGES[`${name}.html`];
+      assert.ok(doc.indexOf('<script src="notifyhelp.js">') > 0, name);
+      assert.ok(doc.indexOf('<script src="notifyhelp.js">') < doc.indexOf('<script type="module"'), name);
+    }
   });
 
   it('shows each for the browser\'s permission, and none of it viewing as someone else', () => {
@@ -433,9 +441,9 @@ describe('the user menu', () => {
         return els[id];
       };
       const Notification = { permission: perm };
-      const { renderNotify } = piece('/** The notifications section of the user menu. */', 'function wireNotify()', 'renderNotify', {
+      const { renderNotify } = piece('/** The notifications section of the user menu. */', '  function wireNotify()', 'renderNotify', {
         $,
-        state: { as, settings: { mentions: true, threads: true, bells: [] } },
+        state: { readonly: Boolean(as), settings: { mentions: true, threads: true, bells: [] } },
         canNotify: () => perm !== 'unsupported',
         Notification,
         esc: (s) => s,

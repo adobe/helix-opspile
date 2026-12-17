@@ -19,6 +19,9 @@
  * src/channels.js, so the preview parses them with the same code the Worker uses.
  */
 
+import {
+  adminHref, experimentsHref, inboxHref, portalAdminHref, threadHref, topicsHref,
+} from '../src/address.js';
 import { channelPath, render } from '../src/channels.js';
 import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
@@ -327,6 +330,26 @@ export function consentCases() {
       'Example Agent Platform for Enterprise Support Workflows',
       'https://a-rather-long-tenant-name.agents.region-one.example.com/oauth/callback',
     ),
+  };
+}
+
+/**
+ * Your menu on every page of the inbox Worker (ui/menu.js), open, for `GET /__dev/menu?case=`
+ * of scripts/dev-ui.mjs: each case is a page's address, the inbox's with a thread of aem-acme
+ * open (its channel is the one the menu sets the agent's reasoning of). `admin`: the page is the
+ * admin team's (`--admin`). Made-up threads, teams and customers only, as all of this file's.
+ */
+export function menuCases(store) {
+  const acme = [...store.threads.values()].find((e) => e.ch.name === 'aem-acme' && e.row?.kind !== 'alert');
+  return {
+    inbox: { label: 'Inbox, a thread open', href: acme ? threadHref({ team: acme.ch.team, thread: acme.key, org: acme.ch.org }) : inboxHref() },
+    personal: { label: 'Inbox, your view', href: inboxHref() },
+    teams: { label: 'Teams', href: adminHref({ tab: 'teams', sel: 'edge' }) },
+    customers: { label: 'Customers', href: adminHref({ tab: 'orgs', sel: 'acme' }) },
+    topics: { label: 'Topics', href: topicsHref() },
+    portal: { label: 'Portal', href: portalAdminHref(), admin: true },
+    cogs: { label: 'COGS', href: '/inbox/cogs', admin: true },
+    experiments: { label: 'Experiments', href: experimentsHref(), admin: true },
   };
 }
 

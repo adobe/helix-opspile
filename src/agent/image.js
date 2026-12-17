@@ -47,7 +47,7 @@
  * No Workers runtime is needed here, so this is tested in Node, with a bucket in memory.
  */
 
-export const DEFAULT_IMAGE = 'base';
+export const DEFAULT_IMAGE = 'slicc';
 export const isImageName = (name) => /^[a-z][a-z0-9-]{0,31}$/.test(String(name || ''));
 
 /** Where a kernel has its image, and its packages in it. */

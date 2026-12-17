@@ -29,3 +29,16 @@ export const PAGES = Object.fromEntries(files.filter((f) => f.endsWith('.html'))
  * src/page.js takes them.
  */
 export const SCRIPTS = Object.fromEntries(files.filter((f) => /\.(js|css)$/.test(f)).map((f) => [f, read(f)]));
+
+/**
+ * Your menu (ui/menu.js) run in Node, as the global it makes (`Menu`), with `globals` for what
+ * it reads of the page (`document`, `location`, `Address`, …): none of a page by default, so it
+ * draws nothing as it loads.
+ */
+export function menuScript(globals = {}) {
+  const window = globals.window || {};
+  const all = { location: { href: 'https://inbox.example/inbox/@me', origin: 'https://inbox.example' }, ...globals, window };
+  // eslint-disable-next-line no-new-func
+  new Function(...Object.keys(all), SCRIPTS['menu.js'])(...Object.values(all));
+  return window.Menu;
+}

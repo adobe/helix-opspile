@@ -4612,17 +4612,12 @@ const TRANSLATE_MIN = 0.8;
 // How often a thread asks for the rest when one answer left some (`more`), and after a failure.
 const TRANSLATE_ROUNDS = 10;
 const TRANSLATE_RETRY_MS = 60 * 1000;
-const LANGUAGE_NAMES = new Intl.DisplayNames(['en'], { type: 'language' });
 const translations = new Map();
 
-/** This browser's language, its primary subtag: what threads are translated into. */
-const readerLanguage = () => String(navigator.language || 'en').toLowerCase().split(/[-_]/)[0];
-
-/** A language's name, as the inbox says it ("Japanese"); `other` is "another language". */
-function languageName(code) {
-  if (code === 'other') return 'another language';
-  try { return LANGUAGE_NAMES.of(code) || code; } catch { return code; }
-}
+/** This browser's language, its primary subtag: what threads are translated into (ui/menu.js). */
+const readerLanguage = () => Menu.readerLanguage();
+/** A language's name, as your menu's Translation says it ("Japanese"; ui/menu.js). */
+const languageName = (code) => Menu.languageName(code);
 
 /** The language thread data `data` is to be translated from, or null: where you read it as written. */
 function translateFrom(data) {
@@ -4750,26 +4745,8 @@ async function loadDraftTranslation(key, tr) {
   if (draftTranslations.get(key) === tr && tr.item?.text) renderDraftBar(key);
 }
 
-/** The user menu's translation section: the switch, and the languages you read as written. */
-function renderTranslate() {
-  const box = $('translateBox');
-  box.hidden = Boolean(state.as) || !state.settings;
-  if (box.hidden) return;
-  const s = state.settings;
-  $('translateOn').setAttribute('aria-checked', String(s.translate !== false));
-  $('translateLabel').textContent = `Translate threads into ${languageName(readerLanguage())}`;
-  $('translateList').innerHTML = (s.noTranslate || []).map((l) => `<div class="bell"><span>${esc(`As written: ${languageName(l)}`)}</span><button type="button" data-retranslate="${esc(l)}" title="Translate threads in ${esc(languageName(l))} again" aria-label="Translate threads in ${esc(languageName(l))} again">✕</button></div>`).join('');
-  $('translateHint').textContent = s.translate === false ? 'Every thread shows as it was written.'
-    : 'Threads in other languages are machine-translated, and a draft shows its translation under it.';
-}
-function wireTranslate() {
-  $('translateOn').onclick = () => saveSettings({ translate: state.settings.translate === false });
-  $('translateList').onclick = (e) => {
-    const x = e.target.closest('[data-retranslate]');
-    if (x) saveSettings({ noTranslate: (state.settings.noTranslate || []).filter((l) => l !== x.dataset.retranslate) });
-  };
-  renderTranslate();
-}
+// The user menu's Translation is every page's (ui/menu.js): the inbox repaints what it changed
+// (settingsChanged).
 
 // ---------------------------------------------------------------- the thread agent
 // Its latest turn, under the last message (GET /api/agent): what it is doing while it works,
@@ -12686,10 +12663,8 @@ function listen(team, live, { again = false, misses = 0 } = {}) {
 //   whose room announced it: the one on screen, when it is that view, else its first page.
 // Inboxes open in several tabs show one notification per thread (its tag). Nothing is shown
 // while viewing as someone else.
-const BELL = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path class="body" d="M4 11V7.2a4 4 0 0 1 8 0V11l1.2 1.5H2.8z"/><path d="M6.6 14.2a1.5 1.5 0 0 0 2.8 0" stroke-linecap="round"/></svg>';
-const PERSONAL_VIEW = '~personal';
-const canNotify = () => 'Notification' in window;
-const allowed = () => canNotify() && Notification.permission === 'granted';
+// The bell, and whether the browser shows notifications and allows them, as your menu has them.
+const { BELL, PERSONAL_VIEW, canNotify, allowed } = Menu;
 const notifying = () => !state.as && allowed();
 /** The views this inbox watches: from loading the page or turning a bell on, later messages count. */
 const watch = {
@@ -12724,38 +12699,29 @@ function bellHref(b) {
 }
 
 /**
- * Changes settings at once here, then on the server; back as they were if that fails. As
- * src/settings.js: `channelTraces` changes the channels it names (null: as everywhere again),
- * `postingDeclined` adds the channels it lists.
+ * Changes settings at once here, then on the server; back as they were if that fails: your
+ * menu's (ui/menu.js `save`), which tells the inbox of each change (settingsChanged).
  */
-async function saveSettings(patch) {
-  const before = state.settings;
-  const next = { ...before, ...patch };
-  if (patch.channelTraces) {
-    next.channelTraces = { ...before.channelTraces };
-    for (const [id, on] of Object.entries(patch.channelTraces)) {
-      if (on === null) delete next.channelTraces[id]; else next.channelTraces[id] = on;
-    }
-  }
-  if (patch.postingDeclined) next.postingDeclined = [...new Set([...(before.postingDeclined || []), ...patch.postingDeclined])];
+const saveSettings = (patch) => Menu.save(patch);
+
+/**
+ * Your settings changed (`patch`, from `before`): at once, as saved, or back as they were. The
+ * inbox draws what they change; the open thread translated, or as written, as they say now; its
+ * agent shown or gone; the rooms the notifications need.
+ */
+function settingsChanged(next, { before, patch, saved }) {
   state.settings = next;
-  // The open thread translated, or as written, as they say now.
-  const retranslate = 'translate' in patch || 'noTranslate' in patch;
-  const shown = () => { renderNotify(); renderTraces(); renderExpert(); renderTranslate(); render(); if (retranslate && state.open) repaint(state.open); };
-  shown(); syncSockets(); tracesChanged(before);
-  const res = await request('PUT', '/api/settings', patch).catch((e) => ({ ok: false, data: { error: e.message } }));
-  if (res.ok) { state.settings = res.data; shown(); return true; }
-  const tried = state.settings;
-  state.settings = before;
-  shown(); syncSockets(); tracesChanged(tried);
-  toast(`Could not save your settings: ${res.data.error || res.status}`);
-  return false;
+  render();
+  if (('translate' in patch || 'noTranslate' in patch) && state.open) repaint(state.open);
+  if (saved) return;
+  syncSockets();
+  tracesChanged(before);
 }
 
 // ---------------------------------------------------------------- the agent's thinking
-// Whether the thread agent's thinking shows under the threads (agentItem), in the user menu:
-// everywhere, and in the open thread's channel, which wins. A team's thread agents (its page in
-// Teams) have them too, by channel. Not while viewing as someone else.
+// Whether the thread agent's thinking shows under the threads (agentItem), in the user menu
+// (ui/menu.js): everywhere, and in the open thread's channel (menuChannel), which wins. A team's
+// thread agents (its page in Teams) have them too, by channel. Not while viewing as someone else.
 
 /** The open thread's channel, as the menu names it. */
 function channelLabel(t) {
@@ -12764,24 +12730,10 @@ function channelLabel(t) {
   const org = portalGroup(t.source, name, t.channel_group);
   return org ? `${org} › #${name}` : `#${name}`;
 }
-
-function renderTraces() {
-  const box = $('tracesBox');
-  box.hidden = Boolean(state.as) || !state.settings;
-  if (box.hidden) return;
-  const all = state.settings.traces === true;
-  $('tracesAll').setAttribute('aria-checked', String(all));
+/** The channel your menu sets the agent's reasoning of: the open thread's, or none. */
+function menuChannel() {
   const t = state.open && threadRow(state.open);
-  $('tracesHere').hidden = !t?.channel_id;
-  if (t?.channel_id) {
-    const own = state.settings.channelTraces?.[t.channel_id];
-    $('tracesChannelLabel').textContent = `In ${channelLabel(t)}`;
-    $('tracesChannel').options[0].textContent = `Default (${all ? 'shown' : 'hidden'})`;
-    $('tracesChannel').value = typeof own === 'boolean' ? (own ? 'on' : 'off') : '';
-  }
-  const set = Object.keys(state.settings.channelTraces || {}).length;
-  $('tracesHint').textContent = `Only affects your inbox.${set
-    ? ` ${set} channel${set === 1 ? ' overrides' : 's override'} this.` : ''}`;
+  return t?.channel_id ? { id: t.channel_id, label: channelLabel(t) } : null;
 }
 
 /** The open thread's agent, after the settings changed from `before`: shown (asked again) or gone. */
@@ -12792,251 +12744,6 @@ function tracesChanged(before) {
   const was = typeof before?.channelTraces?.[channel] === 'boolean' ? before.channelTraces[channel] : before?.traces === true;
   if (was === tracesShown(channel)) return;
   if (tracesShown(channel)) loadAgent(key); else placeAgent(key);
-}
-
-function wireTraces() {
-  $('tracesAll').onclick = () => saveSettings({ traces: state.settings.traces !== true });
-  $('tracesChannel').onchange = () => {
-    const channel = state.open && threadRow(state.open)?.channel_id;
-    if (!channel) return;
-    const v = $('tracesChannel').value;
-    saveSettings({ channelTraces: { [channel]: v === '' ? null : v === 'on' } });
-  };
-  // The open thread's channel, as the menu opens.
-  $('menu').addEventListener('beforetoggle', (e) => { if (e.newState === 'open') renderTraces(); });
-  renderTraces();
-}
-
-// ---------------------------------------------------------------- your tools for agents
-// Your own MCP servers and your GitHub account (src/personaladmin.js, src/agent/personal.js), in
-// your menu under Thread Agent. No agent has one on its own: a thread's agent asks you for one in
-// its sidebar (request_tool), you grant it to that thread for a day on its card, and it calls it
-// only while it answers you there, acting as you. Only you see them; not while viewing as someone.
-// Connecting GitHub or signing in to a server leaves the page and comes back with `#tools=`: what
-// happened is said, and the dialog opens again (TOOLS_ASKED).
-const TOOLS_ASKED = Address.fragmentOf(location.href);
-// `adding`: the form to add a server is open; `draft`: what it holds while it saves.
-const myTools = {
-  busy: false, data: null, note: null, adding: false, draft: null,
-};
-
-/** Where Connect GitHub goes: GitHub, then back to the thread open now. */
-const githubStart = () => `/api/me/github/start${state.open ? `?${new URLSearchParams({ thread: state.open })}` : ''}`;
-/** How many threads have one of your tools now, as a few words, or ''. */
-const grantedIn = (n) => (n ? `in ${n} thread${n === 1 ? '' : 's'} now` : '');
-
-/** One tool's row: its name and how it stands, what it is, its actions on the right. */
-const toolRow = ({
-  name, state: st, tone = '', about, errors = [], acts,
-}) => `<div class="mt-row">
-  <div class="mt-what"><div class="mt-name"><b>${esc(name)}</b>${st ? `<span class="mt-state${tone ? ` ${tone}` : ''}">${esc(st)}</span>` : ''}</div>
-    ${about ? `<p class="hint">${about}</p>` : ''}${errors.map((x) => `<p class="hint err">${esc(x)}</p>`).join('')}</div>
-  <div class="mt-acts">${acts}</div></div>`;
-
-function myToolsGithub(g) {
-  if (!g) return '';
-  if (!g.available) return toolRow({ name: 'GitHub', state: 'not set up', about: esc(g.problem || 'Not set up in this inbox.'), acts: '' });
-  const names = (g.accounts || []).map((a) => `<span class="mt-acct">${esc(a)}</span>`);
-  if (g.others) names.push(`${g.others} other account${g.others === 1 ? '' : 's'}`);
-  const where = names.length ? ` in ${andList(names)}` : '';
-  const about = `Issues, comments and pull requests as you${where}, as far as your own access goes.`;
-  if (!g.connected) {
-    return toolRow({
-      name: 'GitHub', state: 'not connected', about, errors: [g.error].filter(Boolean), acts: `<a class="btn primary" href="${esc(githubStart())}">Connect GitHub</a>`,
-    });
-  }
-  return toolRow({
-    name: 'GitHub',
-    state: [`connected as ${g.login}`, grantedIn(g.granted)].filter(Boolean).join(', '),
-    tone: 'ok',
-    about,
-    errors: [g.error].filter(Boolean),
-    acts: `<a class="btn" href="${esc(githubStart())}">Reconnect</a><button type="button" data-mt="gh-off">Disconnect</button>`,
-  });
-}
-
-function myToolsServer(s) {
-  const signedOut = s.auth === 'oauth' && !s.oauth?.connected;
-  let [st, tone] = ['not checked', ''];
-  if (!s.enabled) st = 'off';
-  else if (signedOut) [st, tone] = ['not signed in', 'warn'];
-  else if (s.checkError) [st, tone] = ['unreachable', 'warn'];
-  else if (s.checkedAt) [st, tone] = [`${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}`, 'ok'];
-  const sign = s.auth === 'oauth' && s.enabled
-    ? `<button type="button" data-mt="sign" data-id="${esc(s.id)}"${signedOut ? ' class="primary"' : ''}>${signedOut ? 'Sign in' : 'Sign in again'}</button>${signedOut ? '' : `<button type="button" data-mt="signout" data-id="${esc(s.id)}">Sign out</button>`}` : '';
-  const about = `<span class="mono">${esc(s.url)}</span>${s.description ? ` · ${esc(s.description)}` : ''}`;
-  return toolRow({
-    name: s.name,
-    state: [st, grantedIn(s.granted)].filter(Boolean).join(', '),
-    tone,
-    about,
-    errors: [s.enabled && s.checkError, s.oauth?.error].filter(Boolean),
-    acts: `${sign}${s.enabled && !signedOut ? `<button type="button" data-mt="check" data-id="${esc(s.id)}">Check</button>` : ''}
-      <button type="button" data-mt="toggle" data-id="${esc(s.id)}">${s.enabled ? 'Switch off' : 'Switch on'}</button>
-      <button type="button" data-mt="remove" data-id="${esc(s.id)}">Remove</button>`,
-  });
-}
-
-/** The form that adds a server: OAuth first, where this inbox can keep a sign-in. */
-function myToolsForm(d) {
-  const f = myTools.draft || {};
-  const auth = f.auth || (d.oauth ? 'oauth' : 'headers');
-  const off = myTools.busy ? ' disabled' : '';
-  const hdr = auth === 'oauth' ? ' hidden' : '';
-  return `<form class="mt-add" autocomplete="off">
-    <label>Name<input name="name" required pattern="[a-z][a-z0-9_\\-]{0,31}" value="${esc(f.name || '')}"></label>
-    <p class="hint">Lowercase letters, digits, - and _, such as tickets.</p>
-    <label>URL<input name="url" type="url" required class="mono" value="${esc(f.url || '')}"></label>
-    <p class="hint">The server's Streamable HTTP endpoint, often ending in /mcp.</p>
-    <label>What it is for<input name="description" maxlength="500" value="${esc(f.description || '')}"></label>
-    <label>Sign-in<select name="auth">${d.oauth ? `<option value="oauth"${auth === 'oauth' ? ' selected' : ''}>OAuth: you sign in at the server</option>` : ''}
-      <option value="headers"${auth === 'headers' ? ' selected' : ''}>A request header: an API key or a token</option></select></label>
-    <label class="mt-hdr"${hdr}>Header<input name="header" value="${esc(f.header || 'Authorization')}"></label>
-    <label class="mt-hdr"${hdr}>Value<input name="value" type="password"></label>
-    <p class="hint mt-hdr"${hdr}>Usually Bearer and the token. Kept encrypted, never shown again.</p>
-    <div class="mt-acts mt-submit"><button type="button" data-mt="cancel"${off}>Cancel</button><button class="primary"${off}>${auth === 'oauth' ? 'Add and sign in' : 'Add'}</button></div></form>`;
-}
-
-function renderMyTools(dlg) {
-  const body = dlg.querySelector('.mt-body');
-  const d = myTools.data;
-  const note = myTools.note ? `<p class="mt-note${myTools.note.err ? ' err' : ''}" role="status">${esc(myTools.note.text)}</p>` : '';
-  if (!d) { body.innerHTML = `${note}<p class="hint">Loading…</p>`; return; }
-  body.innerHTML = `${note}
-    <p class="hint">An agent gets one of these only when it asks you in a thread's sidebar and you grant it, for that thread and a day. It then acts as you, only while it answers you. Only you see them.</p>
-    <section>${myToolsGithub(d.github)}</section>
-    <section><div class="mt-head"><h3>Your MCP servers</h3>${myTools.adding ? '' : '<button type="button" data-mt="add">Add a server</button>'}</div>
-      ${d.servers.map(myToolsServer).join('')}${!d.servers.length && !myTools.adding ? '<p class="hint">None yet.</p>' : ''}
-      ${myTools.adding ? myToolsForm(d) : ''}</section>`;
-  const form = body.querySelector('.mt-add');
-  if (!form) return;
-  form.elements.auth.onchange = () => {
-    const oauth = form.elements.auth.value === 'oauth';
-    form.querySelectorAll('.mt-hdr').forEach((l) => { l.hidden = oauth; });
-    form.querySelector('button.primary').textContent = oauth ? 'Add and sign in' : 'Add';
-  };
-  if (!myTools.draft) form.elements.name.focus();
-}
-
-async function loadMyTools(dlg, clear = true) {
-  if (clear) myTools.data = null;
-  renderMyTools(dlg);
-  const res = await request('GET', '/api/me/mcp').catch(() => null);
-  if (!dlg.isConnected) return;
-  if (res?.ok) myTools.data = res.data;
-  else myTools.note = { text: res?.data?.error || 'Could not load your tools.', err: true };
-  renderMyTools(dlg);
-}
-
-async function myToolsCall(dlg, method, path, body, done) {
-  if (myTools.busy) return null;
-  myTools.busy = true;
-  renderMyTools(dlg);
-  const res = await request(method, path, body).catch((e) => ({ ok: false, data: { error: e.message } }));
-  myTools.busy = false;
-  if (!res.ok || res.data?.error) myTools.note = { text: res.data?.error || `The inbox answered ${res.status}`, err: true };
-  else if (done) myTools.note = { text: done };
-  if (res.ok) await loadMyTools(dlg, false);
-  else renderMyTools(dlg);
-  return res;
-}
-
-async function myToolsClick(dlg, e) {
-  const el = e.target.closest('[data-mt]');
-  if (!el || el.disabled) return;
-  const act = el.dataset.mt;
-  if (act === 'close') { dlg.close(); return; }
-  if (act === 'add' || act === 'cancel') {
-    myTools.adding = act === 'add';
-    myTools.draft = null;
-    myTools.note = null;
-    renderMyTools(dlg);
-    return;
-  }
-  const s = myTools.data?.servers.find((x) => String(x.id) === el.dataset.id);
-  if (act === 'gh-off') {
-    if (!await confirmInPage('Disconnect your GitHub account?', 'Agents lose it in every thread you granted it to, and GitHub forgets that you authorized the app.', null, 'Disconnect', true)) return;
-    await myToolsCall(dlg, 'POST', '/api/me/github/disconnect', {}, 'GitHub is disconnected.');
-  } else if (act === 'toggle' && s) {
-    await myToolsCall(dlg, 'PUT', '/api/me/mcp', { id: s.id, enabled: !s.enabled }, `${s.name} is ${s.enabled ? 'off' : 'on'}.`);
-  } else if (act === 'check' && s) {
-    await myToolsCall(dlg, 'POST', '/api/me/mcp/check', { id: s.id }, `Checked ${s.name}.`);
-  } else if (act === 'sign' && s) {
-    const res = await myToolsCall(dlg, 'POST', '/api/me/mcp/oauth/start', { id: s.id, thread: state.open || null });
-    if (res?.ok && res.data.authorizationUrl) location.href = res.data.authorizationUrl;
-  } else if (act === 'signout' && s) {
-    await myToolsCall(dlg, 'POST', '/api/me/mcp/oauth/disconnect', { id: s.id }, `Signed out of ${s.name}.`);
-  } else if (act === 'remove' && s) {
-    if (!await confirmInPage(`Remove ${s.name}?`, 'Agents lose it in every thread you granted it to.', null, 'Remove', true)) return;
-    await myToolsCall(dlg, 'DELETE', '/api/me/mcp', { id: s.id }, `${s.name} is removed.`);
-  }
-}
-
-async function myToolsSubmit(dlg, e) {
-  const form = e.target.closest('.mt-add');
-  if (!form) return;
-  e.preventDefault();
-  const f = form.elements;
-  const body = {
-    name: f.name.value.trim(), url: f.url.value.trim(), description: f.description.value.trim(), auth: f.auth.value,
-  };
-  if (body.auth !== 'oauth' && f.value.value.trim()) body.headers = [{ name: f.header.value.trim(), value: f.value.value }];
-  // What was typed stays while it saves, and when it is refused.
-  myTools.draft = { ...body, header: f.header.value };
-  const res = await myToolsCall(dlg, 'POST', '/api/me/mcp', body, `Added ${body.name}.`);
-  const added = res?.ok && !res.data?.error && res.data.server;
-  if (!added) return;
-  myTools.adding = false;
-  myTools.draft = null;
-  if (added.auth !== 'oauth') { renderMyTools(dlg); return; }
-  // Signed in at once: agents can use it only then.
-  const go = await myToolsCall(dlg, 'POST', '/api/me/mcp/oauth/start', { id: added.id, thread: state.open || null });
-  if (go?.ok && go.data.authorizationUrl) location.href = go.data.authorizationUrl;
-}
-
-/** Opens your tools; `note` is what to say first (`{ text, err }`). */
-function openMyTools(note = null) {
-  if (state.as) return;
-  $('menu')?.hidePopover?.();
-  myTools.note = note;
-  myTools.adding = false;
-  myTools.draft = null;
-  let dlg = document.querySelector('dialog.mytools[open]');
-  if (!dlg) {
-    dlg = toNode(`<dialog class="confirm mytools" aria-labelledby="mytools-title">
-      <div class="top"><h2 id="mytools-title">Your tools for agents</h2><button type="button" class="close" data-mt="close" aria-label="Close" title="Close (Esc)"><span class="s2-cross" aria-hidden="true"></span></button></div>
-      <div class="mt-body"></div></dialog>`);
-    dlg.addEventListener('click', (e) => myToolsClick(dlg, e));
-    dlg.addEventListener('submit', (e) => myToolsSubmit(dlg, e));
-    dlg.addEventListener('close', () => Dialog.remove(dlg));
-    document.body.append(dlg);
-    dlg.showModal();
-  }
-  loadMyTools(dlg);
-}
-
-/** What the address said, back from GitHub or a server's sign-in (`#tools=`): said, and shown. */
-function myToolsAsked() {
-  const what = TOOLS_ASKED.get('tools');
-  if (!what || state.as) return;
-  if (what === 'github') openMyTools({ text: `GitHub is connected as ${TOOLS_ASKED.get('login') || 'you'}. Grant it on the agent's card when it asks.` });
-  else if (what === 'connected') openMyTools({ text: `Signed in to ${TOOLS_ASKED.get('server') || 'your server'}.` });
-  else if (what === 'error') openMyTools({ text: TOOLS_ASKED.get('error') || 'That did not work.', err: true });
-}
-
-function wireMyTools() {
-  $('myTools').onclick = () => openMyTools();
-  myToolsAsked();
-}
-
-/** The user menu's switch between the simple personal view and the expert view. */
-function renderExpert() {
-  $('expertBox').hidden = Boolean(state.as) || !state.settings;
-  $('expertView').setAttribute('aria-checked', String(expertOn()));
-}
-function wireExpert() {
-  $('expertView').onclick = () => saveSettings({ expert: !expertOn() });
-  renderExpert();
 }
 
 // ---------------------------------------------------------------- the agent posting itself
@@ -13064,19 +12771,6 @@ async function allowPosting(key, offer, where) {
   if (state.open === key) openThread(key, { live: true });
 }
 
-/** Asks the browser to allow notifications (only on a click). True if they are allowed. */
-async function askToNotify({ welcome = true } = {}) {
-  if (!canNotify()) { toast('This browser does not show notifications.'); return false; }
-  const before = Notification.permission;
-  if (before === 'default') await Notification.requestPermission().catch(() => {});
-  renderNotify();
-  if (Notification.permission === 'denied') toast('Notifications are blocked for this site.', { label: 'How to allow them', run: () => openNotifyHelp('blocked') });
-  const ok = Notification.permission === 'granted';
-  // Just allowed: say so with one (and ask whether it showed).
-  if (ok && before === 'default' && welcome) welcomeNote(true);
-  return ok;
-}
-
 /** The bell above the list: on, for the view on screen with its filters, or off again. */
 async function toggleBell() {
   if (state.as) return;
@@ -13096,58 +12790,13 @@ async function toggleBell() {
   }
 }
 
-/** The notifications section of the user menu. */
-function renderNotify() {
-  const box = $('notifyBox');
-  box.hidden = Boolean(state.as);
-  if (box.hidden) return;
-  const s = state.settings;
-  $('notifyMentions').setAttribute('aria-checked', String(Boolean(s.mentions)));
-  $('notifyThreads').setAttribute('aria-checked', String(Boolean(s.threads)));
-  $('bells').innerHTML = (s.bells || []).map((b, i) => `<div class="bell">${BELL}<a href="${esc(bellHref(b))}" title="${esc(bellLabel(b))}">${esc(bellLabel(b))}</a><button type="button" data-unbell="${i}" title="Turn off notifications for this view" aria-label="Turn off notifications for ${esc(bellLabel(b))}">✕</button></div>`).join('');
-  const perm = canNotify() ? Notification.permission : 'unsupported';
-  const wanted = s.mentions || s.threads || s.bells?.length;
-  $('notifyHint').textContent = {
-    unsupported: 'This browser does not show notifications.',
-    denied: 'Blocked. Allow notifications in this site\'s settings.',
-    default: wanted ? 'Not allowed in this browser yet.' : '',
-    granted: '',
-  }[perm] || '';
-  if (perm === 'granted') $('notifyHint').textContent = 'While the inbox is open.';
-  $('notifyAllow').hidden = perm !== 'default';
-  // The troubleshooter: a test once they are allowed, how to allow them while they are not.
-  $('notifyTest').hidden = perm !== 'granted';
-  $('notifyFix').hidden = !['denied', 'unsupported'].includes(perm);
-  $('notifyFix').textContent = perm === 'denied' ? 'How to allow them again' : 'How to get them';
-  $('notifySound').setAttribute('aria-checked', String(soundOn()));
-}
+/**
+ * The notifications, as the inbox shows them: your menu sets them on every page (ui/menu.js);
+ * here the audio starts with the first click, a notification's click opens its thread, and the
+ * address may ask for the troubleshooter (#notify=help) or say its test showed (#notify=seen).
+ */
 function wireNotify() {
-  // Allowed just now: the welcome once the switch is saved, as it may be the only one on.
-  const toggle = (key) => async () => {
-    const on = !state.settings[key];
-    const unasked = on && canNotify() && Notification.permission === 'default';
-    const ok = on && await askToNotify({ welcome: false });
-    if (await saveSettings({ [key]: on }) && ok && unasked) welcomeNote(true);
-  };
-  $('notifyMentions').onclick = toggle('mentions');
-  $('notifyThreads').onclick = toggle('threads');
-  $('notifyAllow').onclick = () => askToNotify();
-  $('notifyTest').onclick = () => sendTestNote();
-  $('notifyFix').onclick = () => openNotifyHelp();
-  $('notifySound').onclick = () => {
-    localStorage.setItem(SOUND_KEY, soundOn() ? 'off' : 'on');
-    renderNotify();
-    unlockAudio();
-    playChime();
-  };
   for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, unlockAudio, { capture: true, passive: true });
-  $('bells').onclick = (e) => {
-    const x = e.target.closest('[data-unbell]');
-    if (!x) return;
-    const bells = [...state.settings.bells];
-    bells.splice(Number(x.dataset.unbell), 1);
-    saveSettings({ bells });
-  };
   // A click on a notification, in an inbox already open: it opens the thread here.
   if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'opspile:open') openFromNote(e.data.url, e.data.views); });
@@ -13161,7 +12810,6 @@ function wireNotify() {
     openFromNote(u.href);
     return true;
   };
-  renderNotify();
   // #notify=help opens the troubleshooter; #notify=seen is a click on its test (or the
   // welcome) when no inbox was open.
   if (NOTIFY_ASKED === 'seen') testSeen();
@@ -13222,7 +12870,6 @@ function showAround() {
 }
 
 function wireTour() {
-  $('tourAgain').onclick = showAround;
   if (TOUR_ASKED) { showAround(); return; }
   // A toast already on screen (an account just connected) goes first: the tour asks next time.
   if (!tourDue() || document.querySelector('.toast:not(.leaving), dialog[open]')) return;
@@ -13259,224 +12906,14 @@ function noteView(views, key) {
   if ((views || []).includes(here) || loadedHere(key)) return here;
   return (views || []).find(yourView) || here;
 }
-/**
- * The notifications' sound: /notify.mp3 (src/sound.js), which the page plays, as browsers do
- * not play a notification's own (macOS plays Chrome's only now and then), so the notifications
- * themselves are silent. Per device (localStorage `opspile.notify.sound`), off unless turned on:
- * a chime that macOS cannot mute, as it can a notification's own sound, is for who asked for it.
- * Browsers only let a page play sound once it was clicked or typed in: the audio starts on the
- * first click, and a page not clicked since it was loaded stays silent. Inboxes open in several
- * tabs play it once (a lock held for a moment). A short tone, if the sound does not load.
- */
-const SOUND_KEY = 'opspile.notify.sound';
-const soundOn = () => localStorage.getItem(SOUND_KEY) === 'on';
-let audio = null;
-let chime = null;
-function unlockAudio() {
-  if (!audio && window.AudioContext) {
-    audio = new AudioContext();
-    chime = fetch('/notify.mp3', { redirect: 'error' })
-      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status))))
-      .then((b) => audio.decodeAudioData(b))
-      .catch(() => null);
-  }
-  if (audio?.state === 'suspended') audio.resume().catch(() => {});
-}
-/** Two soft tones, a fifth apart: the sound when /notify.mp3 did not load. */
-function fallbackTone(t) {
-  [[880, 0], [1320, 0.12]].forEach(([f, d]) => {
-    const osc = audio.createOscillator();
-    const gain = audio.createGain();
-    osc.type = 'triangle';
-    osc.frequency.value = f;
-    gain.gain.setValueAtTime(0, t + d);
-    gain.gain.linearRampToValueAtTime(0.4, t + d + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + d + 0.9);
-    osc.connect(gain).connect(audio.destination);
-    osc.start(t + d);
-    osc.stop(t + d + 0.95);
-  });
-}
-function playChime({ always = false } = {}) {
-  if (!audio || !(always || soundOn())) return;
-  const run = async () => {
-    if (audio.state === 'suspended') await audio.resume().catch(() => {});
-    const buffer = await chime;
-    const t = audio.currentTime + 0.02;
-    if (!buffer) { fallbackTone(t); return; }
-    const src = audio.createBufferSource();
-    src.buffer = buffer;
-    src.connect(audio.destination);
-    src.start(t);
-  };
-  if (!navigator.locks) { run(); return; }
-  navigator.locks.request('opspile:chime', { ifAvailable: true }, async (lock) => {
-    if (!lock) return;
-    run();
-    await new Promise((r) => { setTimeout(r, 1500); });
-  }).catch(() => {});
-}
-
-// ---------------------------------------------------------------- the troubleshooter
-// A page sees whether the browser allows notifications, not whether the system shows them: a
-// Mac keeps a banner off (System Settings, a Focus) while Chrome says "granted". So the user
-// menu sends a test, with the chime, and asks whether a banner showed; if not, the dialog walks
-// through the system's settings (ui/notifyhelp.js says each step). While the browser blocks
-// them, the menu says how to allow them again. The first time the browser allows them, and
-// once on a device for a tab and once for the installed app, the inbox sends "Notifications are
-// on" and asks with a toast whether it showed. Not while viewing as someone else.
-
-/** Where a click on the test (or the welcome) goes: the inbox, which then knows it showed. */
-const TEST_URL = Address.inboxHref({ hash: { notify: 'seen' } });
-const WELCOMED_KEY = 'opspile.notify.welcomed';
+// The notifications' sound, the troubleshooter, its test and the welcome are your menu's, on
+// every page (ui/menu.js): the inbox plays the chime with its notifications, which it shows.
+const {
+  unlockAudio, playChime, deliverNote, openNotifyHelp, testSeen, welcomeNote, askToNotify,
+} = Menu;
 // What the address asked of the troubleshooter (`#notify=`), as the page was loaded: the
 // address is the view's (toUrl) once the inbox is on screen.
 const NOTIFY_ASKED = Address.fragmentOf(location.href).get('notify');
-const permission = () => (canNotify() ? Notification.permission : 'unsupported');
-
-/**
- * Shows a notification through the service worker, so that a click on it opens `opts.data.url`
- * (src/pwa.js), else as the page's own. Throws if the browser does not take it.
- */
-async function deliverNote(title, opts) {
-  let refused = null;
-  try {
-    const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) { await reg.showNotification(title, opts); return; }
-  } catch (e) {
-    refused = e; // no service worker, or it refused: a plain one, below
-  }
-  let n;
-  try {
-    // Buttons are the service worker's only: a page's own notification with them is refused.
-    const own = { ...opts };
-    delete own.actions;
-    n = new Notification(title, own);
-  } catch (e) {
-    // Where only the service worker may show them (Android), its reason is the one to tell.
-    throw refused || e;
-  }
-  n.onclick = () => { window.focus(); n.close(); openFromNote(opts.data.url, opts.data.views); };
-}
-
-/** The troubleshooter's dialog at step `name` (the browser's permission's, without). */
-function openNotifyHelp(name, extra = {}) {
-  if (state.as) return null;
-  $('menu')?.hidePopover?.();
-  let dlg = document.querySelector('dialog.notifyhelp[open]');
-  if (!dlg) {
-    dlg = toNode(`<dialog class="confirm notifyhelp" aria-labelledby="notifyhelp-title"><form method="dialog">
-      <div class="top"><h2 id="notifyhelp-title"></h2><button class="close" aria-label="Close" title="Close (Esc)"><span class="s2-cross" aria-hidden="true"></span></button></div>
-      <div class="nh-body"></div></form></dialog>`);
-    dlg.addEventListener('click', (e) => {
-      const act = e.target.closest('[data-nh]')?.dataset.nh;
-      if (act) notifyHelpAct(dlg, act);
-    });
-    dlg.addEventListener('close', () => Dialog.remove(dlg));
-    document.body.append(dlg);
-    dlg.showModal();
-  }
-  showHelpStep(dlg, name || NotifyHelp.first(permission()), extra);
-  return dlg;
-}
-function showHelpStep(dlg, name, extra = {}) {
-  const { title, html } = NotifyHelp.step(name, { where: NotifyHelp.where(), origin: location.origin, ...extra });
-  dlg.dataset.step = name;
-  dlg.querySelector('h2').textContent = title;
-  const body = dlg.querySelector('.nh-body');
-  body.innerHTML = html;
-  body.scrollTop = 0;
-  body.querySelector('.apply .send')?.focus();
-}
-async function notifyHelpAct(dlg, act) {
-  if (act === 'send') await sendTestNote();
-  else if (act === 'yes') showHelpStep(dlg, 'works');
-  else if (act === 'no') showHelpStep(dlg, 'hidden');
-  else if (act === 'reload') location.reload();
-  else if (act === 'allow') {
-    // Allowed: the test is the welcome here.
-    if (await askToNotify({ welcome: false })) await sendTestNote(); else showHelpStep(dlg, NotifyHelp.first(permission()));
-  }
-}
-
-/**
- * The menu's test: a notification, as the inbox shows them, and the chime (even with "Play a
- * sound" off: hearing it, with no banner, says the system hid the banner). Then the dialog asks.
- */
-async function sendTestNote() {
-  if (state.as) return;
-  if (!allowed()) { openNotifyHelp(); return; }
-  unlockAudio();
-  try {
-    await deliverNote('Test notification', {
-      body: 'If you see this, the inbox\'s notifications show on this device.',
-      tag: 'opspile:test',
-      renotify: true,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      silent: true,
-      data: { url: TEST_URL },
-    });
-  } catch (e) {
-    openNotifyHelp('failed', { error: e.message });
-    return;
-  }
-  // A test says what the welcome would: none on this device's next load.
-  markWelcomed();
-  playChime({ always: true });
-  openNotifyHelp('sent', { sound: Boolean(audio) });
-}
-
-/** A click on the test (or the welcome): it showed. */
-function testSeen() {
-  window.focus();
-  const dlg = document.querySelector('dialog.notifyhelp[open]');
-  if (dlg) showHelpStep(dlg, 'works');
-  else if (!state.as) toast('That was the test: notifications show on this device.');
-}
-
-/** This device's inbox in a tab (`tab`) or as the installed app (`app`), for the welcome. */
-const noteContext = () => (NotifyHelp.where().app ? 'app' : 'tab');
-function welcomedIn() {
-  try {
-    const v = JSON.parse(localStorage.getItem(WELCOMED_KEY));
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
-}
-function markWelcomed() {
-  const seen = welcomedIn();
-  if (!seen.includes(noteContext())) localStorage.setItem(WELCOMED_KEY, JSON.stringify([...seen, noteContext()]));
-}
-/**
- * "Notifications are on", as Slack says it: `justAllowed` when the browser has just allowed them,
- * else once on this device in a tab and once as the installed app (which has the tab's
- * permission, so it never asks), and only while some notification is on. A page cannot tell
- * whether its banner showed, so a toast asks, and its button opens the troubleshooter. True if
- * it was sent.
- */
-async function welcomeNote(justAllowed = false) {
-  const s = state.settings;
-  if (!notifying() || !(s?.mentions || s?.threads || s?.bells?.length)) return false;
-  if (!justAllowed && welcomedIn().includes(noteContext())) return false;
-  markWelcomed();
-  try {
-    await deliverNote('Notifications are on', {
-      body: 'This is how the inbox tells you of new messages while it is open.',
-      tag: 'opspile:welcome',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      silent: true,
-      data: { url: TEST_URL },
-    });
-  } catch {
-    return false;
-  }
-  playChime();
-  toast('Notifications are on. Didn\'t see the test notification?', { label: 'Fix it', run: () => openNotifyHelp('hidden') }, { stay: true });
-  return true;
-}
 /**
  * A notification's picture: the author's avatar, round, as the inbox shows it (initials on
  * their hue underneath, the picture on top), as a PNG data URL. A picture that does not allow
@@ -14450,11 +13887,11 @@ function wireHeadAway() {
 // Slack's shortcuts where the inbox has the same thing (see SHORTCUTS, which ⌘/ shows), its
 // own one-key ones (/, j, k, e, a) beside them. They are written for a Mac; elsewhere ⌘ is Ctrl
 // and ⌥ Alt, and the sheet and your menu say so.
-const MAC = /mac|iphone|ipad/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '');
+// Whether this is a Mac, and a shortcut as this computer's keyboard names it (`⌘⇧K`, or
+// `Ctrl+Shift+K`), as your menu says them (ui/menu.js).
+const { MAC, keyLabel } = Menu;
 // Chrome's own ⌘⇧M (switching people) comes first: there, as in Slack's web app, it is not ours.
 const CHROME = /Chrome\//.test(globalThis.navigator?.userAgent || '');
-/** A shortcut as this computer's keyboard names it: `⌘⇧K`, or `Ctrl+Shift+K`. */
-const keyLabel = (s, mac = MAC) => (mac ? s : s.replace(/[⌘⌥⇧]/g, (c) => `${{ '⌘': 'Ctrl', '⌥': 'Alt', '⇧': 'Shift' }[c]}+`).replace(/\+$/, ''));
 /**
  * The shortcuts, by what they are for: what each does, then its keys, one or more ways to
  * press it (keys pressed one after the other are apart; `click` is the pointer's).
@@ -14503,6 +13940,16 @@ const SHORTCUTS = [
     ['Bulleted / numbered list', '⌘⇧8 ⌘⇧7'],
   ]],
 ];
+/** The few of them your menu lists (ui/menu.js), as `[what, keys, title]`; the sheet has all. */
+const MENU_KEYS = [
+  ['Search, on every platform', '/'],
+  ['Next / previous thread', 'j k'],
+  ['Resolve the open thread', 'e'],
+  ['Save the reply as a draft', '⌘S', 'Your team sees drafts'],
+  ['Exclude a filter value', '⇧ click', 'Or click ≠ next to the value'],
+];
+/** Whether the address asked for the sheet (`#keys`: another page's menu links to it). */
+const KEYS_ASKED = Address.fragmentOf(location.href).has('keys');
 const keysHtml = (ways) => ways.map((w) => w.split(' ')
   .map((k) => (k === 'click' ? 'click' : `<kbd>${esc(keyLabel(k))}</kbd>`)).join(' ')).join(' or ');
 const sheetHtml = () => SHORTCUTS.map(([group, rows]) => `<section><h3>${esc(group)}</h3><dl class="keys">${rows
@@ -14538,9 +13985,6 @@ function wireFormatting() {
   document.addEventListener('focusin', (e) => {
     if (!e.target.matches?.('#pane .msg[data-id]')) Object.assign(msgFocus, { key: null, id: null });
   });
-  // Your menu's shortcuts, as this keyboard names them.
-  for (const k of document.querySelectorAll('#menu kbd')) k.textContent = keyLabel(k.textContent);
-  $('keysAll')?.addEventListener('click', toggleShortcuts);
   document.addEventListener('keydown', (e) => {
     if (!writable(e.target) || e.isComposing) return;
     const kind = formatKind(e);
@@ -14850,9 +14294,7 @@ async function start() {
   try { state.me = await get('/api/me'); } catch (e) { $('threads').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   state.teams = state.me.teams;
   state.rooms = roomsOf(state.me);
-  state.settings = state.me.settings || {
-    mentions: true, bells: [], traces: false, channelTraces: {}, postingDeclined: [],
-  };
+  state.settings = state.me.settings || Menu.defaults();
   const q = asked.query;
   if (q.get('connected')) toast(q.get('connected') === 'discord' ? 'Connected your Discord account: your posts there count as yours.'
     : `Connected your ${accountOf(q.get('connected'))} account. Replies are sent as you.`);
@@ -15166,37 +14608,42 @@ async function start() {
     count: !state.as,
     // Its numbers changed: the views say them too.
     changed: () => { if (state.data) { renderThreads(); renderFilters(); fillWaiting(); } },
+    // Your menu (ui/menu.js), every page's: here with the open thread's channel, the bells'
+    // names, the sheet of every shortcut, the tour, and "View as" in place.
+    menu: {
+      request,
+      say: toast,
+      settings: state.settings,
+      readonly: Boolean(state.as),
+      changed: settingsChanged,
+      thread: () => state.open,
+      channel: menuChannel,
+      bellLabel,
+      bellHref,
+      keys: MENU_KEYS,
+      shortcuts: toggleShortcuts,
+      tour: showAround,
+      opened: openFromNote,
+      ...(state.me.admin ? { viewAs: (id) => viewAs(id) } : {}),
+    },
   });
-  if (state.me.admin) {
-    const sel = $('as');
-    $('asBox').hidden = false;
-    get('/api/people').then(({ people }) => {
-      sel.innerHTML = `<option value="">Me</option>${people.filter((p) => p.id !== state.me.id).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}`;
-      sel.value = state.as ? String(state.as) : '';
-    });
-    const viewAs = async (id) => {
-      state.as = id;
-      sel.value = id ? String(id) : '';
-      state.cache.clear();
-      state.prevKeys = null;
-      Object.assign(state, { open: null, compose: null, awaiting: null });
-      syncReading();
-      emptyPane();
-      await loadWho();
-      renderNotify();
-      renderExpert();
-      toUrl();
-      await loadInbox();
-      connect();
-    };
-    sel.onchange = () => { $('menu').hidePopover(); viewAs(Number(sel.value) || null); };
-    $('viewing').onclick = () => viewAs(null);
+  if (state.as) Menu.viewing(state.as);
+  // Viewing as someone (the admin team), from your menu or the chip's ✕: their inbox, read-only.
+  async function viewAs(id) {
+    state.as = id;
+    Menu.viewing(id);
+    state.cache.clear();
+    state.prevKeys = null;
+    Object.assign(state, { open: null, compose: null, awaiting: null });
+    syncReading();
+    emptyPane();
+    await loadWho();
+    toUrl();
+    await loadInbox();
+    connect();
   }
+  if (state.me.admin) $('viewing').onclick = () => viewAs(null);
   wireNotify();
-  wireTraces();
-  wireMyTools();
-  wireExpert();
-  wireTranslate();
   // Following and muting (ui/follow.js): sent as the inbox sends, said in its notes.
   Follow.init({
     request,
@@ -15214,6 +14661,7 @@ async function start() {
   connect();
   registerTools();
   wireTour();
+  if (KEYS_ASKED) toggleShortcuts();
 }
 // ---------------------------------------------------------------- WebMCP
 // Tools for an agent in the browser (https://developer.chrome.com/docs/ai/webmcp). They drive

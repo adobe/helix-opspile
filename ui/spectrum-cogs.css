@@ -68,7 +68,8 @@ label.check { display: flex; align-items: center; cursor: pointer; }
 .kpi .v { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .card { min-width: 0; }
-.cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+/* The cards' two columns, the page's own: your menu (ui/menu.js) has columns of its own. */
+#body .cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 
 
 /* The chart: a stacked bar per day, a colour per service. */
@@ -139,7 +140,7 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
   input:is([type="checkbox"], [type="radio"]) { font-size: var(--spectrum-font-size-100); }
 }
 @media (max-width: 1099px) {
-  .cols { grid-template-columns: minmax(0, 1fr); }
+  #body .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 699px) {
   main { padding: 0 var(--spectrum-spacing-200) calc(var(--spectrum-spacing-500) + var(--safe-bottom)); }
@@ -181,8 +182,8 @@ details.card[open] > summary { margin-bottom: calc(var(--spectrum-spacing-50) + 
   border: 0;
   border-radius: var(--spectrum-corner-radius-extra-large-default);
 }
-.spectrum .cols { gap: var(--spectrum-spacing-300); }
-.spectrum .cols > .card { margin-bottom: var(--spectrum-spacing-300); }
+.spectrum #body .cols { gap: var(--spectrum-spacing-300); }
+.spectrum #body .cols > .card { margin-bottom: var(--spectrum-spacing-300); }
 
 /* ---- the filters: a toolbar of medium-size controls -------------------------------------- */
 

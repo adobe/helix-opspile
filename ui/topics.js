@@ -1983,7 +1983,8 @@ function wire() {
     }
   });
   Header.user(me, Header.role(me));
-  Header.init(me);
+  // Your menu's keys here (ui/menu.js): the search field's.
+  Header.init(me, { menu: { keys: [['Compare on the chart, in the search field', 'Enter']] } });
   if (!me.teams?.length && !me.staff) {
     $('body').innerHTML = `<div class="empty">The topic map is for Adobe's people. <a href="${esc(Header.href('inbox'))}">Back to the inbox</a></div>`;
     return;

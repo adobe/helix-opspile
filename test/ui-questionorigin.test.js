@@ -108,7 +108,11 @@ describe('a question\'s notification', () => {
 
   it('is shown without the button where only the page shows notifications', async () => {
     const made = [];
-    const { deliverNote } = run(slice('async function deliverNote', '/** The troubleshooter\'s dialog'), ['deliverNote'], {
+    // Your menu's (ui/menu.js), which the inbox shows its notifications with.
+    const menu = SCRIPTS['menu.js'];
+    const from = menu.indexOf('async function deliverNote');
+    const src = menu.slice(from, menu.indexOf('/** The troubleshooter\'s dialog', from));
+    const { deliverNote } = run(src, ['deliverNote'], {
       navigator: {},
       Notification: class {
         constructor(title, opts) {
@@ -119,7 +123,7 @@ describe('a question\'s notification', () => {
         }
       },
       window: { focus: () => {} },
-      openFromNote: () => {},
+      cfg: { opened: () => {} },
     });
     await deliverNote('Thread agent', { body: 'b', actions: [{ action: 'platform', title: 'Open in Slack' }], data: { url: '/inbox' } });
     assert.deepEqual(made, [['Thread agent', { body: 'b', data: { url: '/inbox' } }]]);

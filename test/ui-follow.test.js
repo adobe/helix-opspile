@@ -54,7 +54,8 @@ const STATE = {
 
 describe('Follow (ui/follow.js)', () => {
   it('is on every page that shows what may be followed, with your menu\'s Following', () => {
-    for (const page of ['inbox.html', 'admin.html', 'topics.html']) {
+    // Every page with your menu (ui/menu.js), whose Following it fills in.
+    for (const page of ['inbox.html', 'admin.html', 'topics.html', 'cogs.html', 'experiments.html', 'portaladmin.html']) {
       const html = PAGES[page];
       assert.ok(html.indexOf('<script src="follow.js"></script>') > 0, page);
       // Before the suggestions, which draw its buttons, and the page's own script.

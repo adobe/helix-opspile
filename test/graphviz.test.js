@@ -118,14 +118,14 @@ describe('diagrams with the renderer (src/diagrams.js)', () => {
 });
 
 describe('dot in the images', () => {
-  it('is in the agents\' Base image, and alone in the renderer\'s, which teams are not offered', { skip: UNBUILT }, async () => {
-    const built = await build({ images: IMAGES.filter((i) => ['base', 'graphviz'].includes(i.name)) });
-    const base = built.images.find((i) => i.name === 'base');
+  it('is in the agents\' image, and alone in the renderer\'s, which teams are not offered', { skip: UNBUILT }, async () => {
+    const built = await build({ images: IMAGES });
+    const base = built.images.find((i) => i.name === 'slicc');
     const graphviz = built.images.find((i) => i.name === 'graphviz');
     assert.ok(base.commands.includes('dot'));
-    assert.match(base.tools, /, dot \(Graphviz\)$/);
+    assert.match(base.tools, /, dot \(Graphviz\), /);
     assert.deepEqual(graphviz.commands, ['dot']);
     assert.equal(graphviz.internal, true);
-    assert.deepEqual(indexOf(built.images).images.map((i) => i.name), ['base']);
+    assert.deepEqual(indexOf(built.images).images.map((i) => i.name), ['slicc']);
   });
 });
