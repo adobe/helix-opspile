@@ -32,6 +32,7 @@ import topicsJs from '../ui/topics.js' with { type: 'text' };
 import portalAdminJs from '../ui/portaladmin.js' with { type: 'text' };
 import appJs from '../ui/app.js' with { type: 'text' };
 import headerJs from '../ui/header.js' with { type: 'text' };
+import menuJs from '../ui/menu.js' with { type: 'text' };
 import rankJs from '../ui/rank.js' with { type: 'text' };
 import tableJs from '../ui/table.js' with { type: 'text' };
 import writingJs from '../ui/writing.js' with { type: 'text' };
@@ -83,6 +84,7 @@ export const SCRIPTS = {
   'portaladmin.js': portalAdminJs,
   'app.js': appJs,
   'header.js': headerJs,
+  'menu.js': menuJs,
   'rank.js': rankJs,
   'table.js': tableJs,
   'writing.js': writingJs,

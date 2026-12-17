@@ -4834,6 +4834,8 @@ function drawLink(v) {
   }
   Header.init(state.me, {
     count: false, // renderCount, from the requests loaded here
+    // Your menu's keys here (ui/menu.js): the knowledge-base editor's.
+    menu: { keys: [['Save the open knowledge-base file', '⌘S']] },
     // The inbox, not opened yet in this browser tab (ui/header.js keeps it as it was left): the
     // team picked's.
     fallback: { inbox: () => (state.tab === 'teams' && state.sel && agented('teams', state.sel) && state.sel !== UNASSIGNED ? Address.inboxHref({ team: state.sel }) : null) },

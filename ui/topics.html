@@ -25,18 +25,18 @@
   <h1><a data-page="inbox" href="/inbox"><img src="/icon.svg" alt="Adobe"><span>Enterprise Support</span></a></h1>
   <nav class="pages" id="pages" hidden aria-label="Pages"></nav>
   <span class="spacer"></span>
-  <button id="user" popovertarget="menu" aria-haspopup="true" aria-expanded="false" aria-label="Account">
+  <button id="user" popovertarget="menu" aria-haspopup="true" aria-expanded="false" aria-label="Account, settings and shortcuts">
     <span class="av" id="userAv"></span>
     <span class="who"><span class="nm" id="me"></span><span class="sub" id="userSub"></span></span>
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
-  <div id="menu" class="menu" popover>
-    <div class="id"><span class="av" id="menuAv"></span><div><div class="nm" id="menuName"></div><div class="sub" id="menuEmail"></div></div></div>
-    <section><a class="item" href="/cdn-cgi/access/logout"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H3.5v11H6M10 5l3 3-3 3M13 8H6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Log out</a></section>
-  </div>
+  <!-- Your menu, every page's: ui/menu.js draws its sections. -->
+  <div id="menu" class="menu" popover></div>
 </header>
 <!-- The pages' addresses (src/address.js), which the header reads too. -->
 <script src="address.js"></script>
+<!-- Your menu, then the header, which adds Appearance to it. -->
+<script src="menu.js"></script>
 <script src="header.js"></script>
 <main id="main">
   <!-- The sidebar (ui/sidenav.js): the areas with their topics, the products with their
@@ -77,6 +77,7 @@
 <script src="follow.js"></script>
 <script src="followsuggest.js"></script>
 <script src="kbchat.js"></script>
+<script src="notifyhelp.js"></script>
 <script type="module" src="topics.js"></script>
 <script src="app.js"></script>
 <!-- Real user monitoring (README, "Real user monitoring"): last, as it waits for nothing. -->

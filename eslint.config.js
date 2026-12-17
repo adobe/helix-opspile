@@ -54,7 +54,8 @@ export default [
   },
   {
     // The pages' scripts (src/page.js inlines them into ui/*.html): browser code. The pages'
-    // own are module scripts; app.js and header.js, which every page runs, are classic ones.
+    // own are module scripts; app.js, header.js and menu.js, which every page runs, are classic
+    // ones.
     ...recommended,
     files: ['ui/**/*.js'],
     languageOptions: {
@@ -71,6 +72,8 @@ export default [
         Editor: 'readonly',
         // Every page's header, ui/header.js.
         Header: 'readonly',
+        // Your menu, every page's, ui/menu.js.
+        Menu: 'readonly',
         // Closed dialogs leaving the page, ui/app.js (every page's).
         Dialog: 'readonly',
         // The team order's model, ui/rank.js (the inbox).
@@ -83,7 +86,7 @@ export default [
         RichText: 'readonly',
         // A customer's stack drawing, ui/stack.js (the inbox, a team's overview in Teams).
         Stack: 'readonly',
-        // The notification troubleshooter's steps, ui/notifyhelp.js (the inbox).
+        // The notification troubleshooter's steps, ui/notifyhelp.js (every page with your menu).
         NotifyHelp: 'readonly',
         Tour: 'readonly',
         // What to follow, suggested and found, ui/followsuggest.js (every page with your menu).
@@ -145,7 +148,7 @@ export default [
     },
   },
   {
-    files: ['ui/app.js', 'ui/header.js'],
+    files: ['ui/app.js', 'ui/header.js', 'ui/menu.js'],
     languageOptions: { sourceType: 'script' },
   },
 ];

@@ -401,7 +401,8 @@ Spectrum 2's workflow icons (`wf('alert-diamond')` in `ui/inbox.js`, a mask in
 `ui/spectrum-inbox.css`); emoji are for what people put on messages. Deleting a team is
 asked about first, in an alert dialog. The browser's chrome (`theme-color`) is the frame's
 layer.
-Your menu's **Appearance** picks the color scheme per browser (localStorage `opspile.scheme`):
+Your menu (`ui/menu.js`) is the same on every page of the inbox Worker. Its **Appearance** picks
+the color scheme per browser (localStorage `opspile.scheme`):
 the system's, as the browser prefers it (the default), light or dark. `ui/header.js` sets it as
 `data-scheme` on `<html>`, which the tokens and the browser's chrome follow.
 
@@ -595,7 +596,7 @@ management: the admin team only). They switch each for the team (in the team's k
   A second app, **for people's own accounts**, reads and writes (code, issues, pull requests,
   discussions): a member of the admin team creates it in the same place (**Create a second
   GitHub App, for people's own accounts**) and installs it where people should reach, which
-  needs no allowing. Each person then connects their GitHub account in their menu of the inbox
+  needs no allowing. Each person then connects their GitHub account in their menu, on any page
   (**Your tools for agents**), and may grant a thread's agent their GitHub, which acts as them
   there: see **Personal MCP servers** below. The global `github` server stays read-only.
 - **`fluffyjaws`**, FluffyJaws' MCP server (`https://api.fluffyjaws.adobe.com/api/v1/mcp`):
@@ -636,7 +637,7 @@ management: the admin team only). They switch each for the team (in the team's k
 See ARCHITECTURE, "Global MCP servers".
 
 **Personal MCP servers.** Anyone signed in may add MCP servers of their own, and connect their
-GitHub account through the write GitHub App above, in their menu of the inbox (Thread Agent,
+GitHub account through the write GitHub App above, in their menu on any page (Thread Agent,
 **Your tools for agents**); only they see them. No agent has one until it asks the person it
 talks to in the sidebar (`request_tool`, `mcp:personal:…`) and they grant it on the card, to that
 thread for a day; the agent then calls it only while it answers that person's sidebar messages,
@@ -1135,7 +1136,10 @@ New fake messages arrive every 25 seconds (`node scripts/dev-ui.mjs --no-sim` tu
 one in five mentioning Dana, who gets a notification once the browser allows them, as for any
 message in a thread of theirs (`curl -X POST 'localhost:8787/__dev/simulate?mention=1'` sends one).
 <http://localhost:8787/__dev/notify> has a button for each way the inbox notifies, and opens its
-notification troubleshooter (`/inbox/@me#notify=help`). Dana has not taken the tour, so the first load
+notification troubleshooter (`/inbox/@me#notify=help`). <http://localhost:8787/__dev/menu> opens
+each page of the inbox Worker with your menu open (`menuCases` of the fixtures: the inbox with a
+thread open, Teams, Customers, Topics; Portal, COGS and Experiments with `--admin`), to check
+that it is the same on every page. Dana has not taken the tour, so the first load
 offers it, until she takes it or says no thanks (the server restarting forgets that);
 `/inbox/@me#tour` starts it again.
 No Cloudflare login or `.dev.vars` is needed. Teams and Customers are at

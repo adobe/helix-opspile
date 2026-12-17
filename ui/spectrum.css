@@ -96,7 +96,7 @@ header .note { white-space: nowrap; }
 #user .sub { white-space: nowrap; }
 #user svg { width: var(--spectrum-spacing-200); height: var(--spectrum-spacing-200); }
 
-/* Your menu: who you are, the page's own sections, logging out. */
+/* Your menu (ui/menu.js): who you are, then the same sections on every page. */
 .menu { inset: calc(var(--head, calc(var(--spectrum-spacing-700) + var(--spectrum-spacing-50))) - var(--spectrum-spacing-75)) var(--spectrum-spacing-200) auto auto; margin: 0; width: calc(var(--spectrum-spacing-100) * 36 + var(--spectrum-spacing-50)); padding: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75));
   max-width: calc(100vw - var(--spectrum-spacing-400)); max-height: calc(100dvh - var(--head, calc(var(--spectrum-spacing-700) + var(--spectrum-spacing-50))) - var(--spectrum-spacing-100));
   overscroll-behavior: contain;
@@ -109,8 +109,9 @@ header .note { white-space: nowrap; }
 .menu section[hidden] { display: none; }
 .menu h4 { margin: var(--spectrum-spacing-75) var(--spectrum-spacing-100) var(--spectrum-spacing-75);
  }
+/* Its items wrap as the inbox's do, whatever a page says of its own buttons. */
 .menu .item { display: flex; align-items: center; gap: var(--spectrum-spacing-100); width: 100%; border: 0;
- text-decoration: none; text-align: left; }
+ text-decoration: none; text-align: left; white-space: normal; }
 .menu .item:hover, .menu .item:focus-visible { background: var(--hover); outline: none; }
 .menu .item[hidden] { display: none; }
 .menu .item .ck { width: calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-200)); flex: none; }
@@ -122,7 +123,20 @@ header .note { white-space: nowrap; }
 .menu .keys dd { margin: 0; text-align: right; }
 .menu kbd { font: var(--spectrum-font-size-50) ui-monospace, monospace; border: var(--spectrum-border-width-100) solid var(--line); padding: 0 var(--spectrum-spacing-75);
  }
-/* A menu in columns (the inbox's: you and your view; notifications and the agent; the look, the
+.menu .item kbd.end { margin-left: auto; }
+.menu .keys[hidden] { display: none; }
+.menu select { width: calc(100% - var(--spectrum-spacing-300)); margin: var(--spectrum-spacing-50) var(--spectrum-spacing-100) var(--spectrum-spacing-75); padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); }
+.menu .hint { margin: 0 var(--spectrum-spacing-100) var(--spectrum-spacing-75); }
+.menu label.hint { display: block; margin-top: var(--spectrum-spacing-75); overflow-wrap: anywhere; }
+/* Bells: the views that notify you, each with the ✕ that turns it off. */
+.menu :is(#bells, #translateList) .bell { display: flex; align-items: center; }
+.menu :is(#bells, #translateList) .bell svg { flex: none; }
+.menu :is(#bells, #translateList) .bell :is(a, span) { flex: 1; min-width: 0; text-decoration: none; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.menu :is(#bells, #translateList) .bell a:hover { text-decoration: underline; }
+.menu :is(#bells, #translateList) .bell button { flex: none; border: 0; background: none; }
+.menu :is(#bells, #translateList) .bell button:hover { background: var(--hover); color: var(--ink); }
+/* The menu's columns (you and your view; notifications, the agent and translation; the look, the
    keyboard and logging out): one under the other, a single column as on a phone, until the
    screen is wide enough for them side by side, under who you are, each as tall as the menu and
    a line between them. A column with nothing shown in it (viewing as someone) is not there. Tab
@@ -145,6 +159,8 @@ header .note { white-space: nowrap; }
   header { --ctl: calc(var(--spectrum-spacing-75) + var(--spectrum-spacing-500)); }
 
   #user { height: calc(var(--spectrum-spacing-75) + var(--spectrum-spacing-600)); }
+  /* A field under 16px makes iOS zoom in on it when it is focused: the large scale's body size. */
+  .menu select { font-size: var(--spectrum-font-size-100); }
 }
 
 /* Under 1000px the logo's name does not fit whole beside the pages and you (a foldable
@@ -596,6 +612,24 @@ header .note { white-space: nowrap; }
 .spectrum .menu .id .sub, .spectrum .menu .hint { color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .menu kbd { border-radius: var(--spectrum-corner-radius-75); }
 .spectrum .menu select { min-height: var(--s2-ctl); }
+/* Your menu's switches and choices (ui/menu.js): Menu items whose chosen state is the
+   checkmark (regular weight, as S2's Menu), each bell a row with a quiet clear button. */
+.spectrum .menu .item[aria-checked="true"] { font-weight: var(--spectrum-regular-font-weight); }
+/* Its help text where it is, whatever a page's own (`.spectrum .hint`) says of the page's. */
+.spectrum .menu .hint { max-width: none; margin: 0 var(--spectrum-spacing-100) var(--spectrum-spacing-75); font-size: var(--spectrum-font-size-75); line-height: inherit; }
+.spectrum .menu label.hint { margin-top: var(--spectrum-spacing-75); }
+.spectrum .menu :is(#bells, #translateList) .bell { gap: var(--spectrum-spacing-100); padding: var(--spectrum-spacing-50) var(--spectrum-spacing-75) var(--spectrum-spacing-50) var(--spectrum-component-edge-to-text-100); }
+.spectrum .menu :is(#bells, #translateList) .bell svg { width: var(--spectrum-workflow-icon-size-50); height: var(--spectrum-workflow-icon-size-50); color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .menu :is(#bells, #translateList) .bell :is(a, span) { color: var(--spectrum-neutral-content-color-default); }
+.spectrum .menu :is(#bells, #translateList) .bell button {
+  width: var(--spectrum-component-height-75);
+  height: var(--spectrum-component-height-75);
+  padding: 0;
+  border-radius: var(--spectrum-corner-radius-100);
+  color: var(--spectrum-neutral-subdued-content-color-default);
+}
+.spectrum .menu :is(#bells, #translateList) .bell button:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--s2-down); }
+.spectrum .menu #tracesHere select { width: calc(100% - var(--spectrum-spacing-300)); margin: var(--spectrum-spacing-50) var(--spectrum-spacing-100) var(--spectrum-spacing-75); }
 
 /* The header (ui/header.css): the app's top bar on the base layer, the product name in Adobe
    Clean's bold, the pages as Spectrum 2's Tabs-like navigation (quiet ActionButtons, the page
@@ -772,6 +806,55 @@ dialog.followsheet .close { flex: none; display: grid; place-items: center; padd
 dialog.followsheet { width: min(calc(var(--spectrum-spacing-100) * 96), 94vw); max-height: 86vh; padding: 0; overflow: hidden; }
 dialog.followsheet form { display: flex; flex-direction: column; max-height: 86vh; }
 dialog.followsheet .fs-body { overflow: auto; }
+/* Your menu's dialogs, on every page (ui/menu.js): the notification troubleshooter
+   (ui/notifyhelp.js) and your tools for agents. Each has its title and close button on top and
+   its buttons at the end, as the inbox's confirmations do. The troubleshooter's step scrolls
+   under its title, the drawings of the system's settings as wide as the text. */
+dialog:is(.notifyhelp, .mytools) { max-width: min(calc(var(--spectrum-spacing-100) * 70), 92vw); color: var(--ink); }
+dialog:is(.notifyhelp, .mytools) .top { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
+dialog:is(.notifyhelp, .mytools) .close { flex: none; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
+dialog:is(.notifyhelp, .mytools) p { margin: 0 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-100)); }
+dialog:is(.notifyhelp, .mytools) .apply { display: flex; justify-content: flex-end; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-200); }
+dialog.notifyhelp { width: min(calc(var(--spectrum-spacing-100) * 70), 94vw); max-height: 88vh; overflow: hidden; }
+dialog.notifyhelp form { display: flex; flex-direction: column; max-height: 88vh; }
+dialog.notifyhelp .nh-body { overflow: auto; }
+/* Your tools for agents (your menu, Thread Agent): a row per tool (what it is, how it stands, its
+   actions on the right, under it on a narrow screen), and the form to add a server. */
+dialog.mytools { width: min(calc(var(--spectrum-spacing-100) * 80), 94vw); max-height: 88vh; overflow: auto; }
+dialog.mytools section { margin-top: var(--spectrum-spacing-400); }
+dialog.mytools h3 { margin: 0; font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); }
+dialog.mytools .hint { margin: var(--spectrum-spacing-50) 0 0; color: var(--mute); font-size: var(--spectrum-font-size-75); overflow-wrap: anywhere; }
+dialog.mytools :is(.hint, .mt-note).err { color: var(--red); }
+dialog.mytools .hint[hidden] { display: none; }
+dialog.mytools .mt-note { margin: 0 0 var(--spectrum-spacing-200); font-weight: var(--spectrum-bold-font-weight); }
+dialog.mytools .mt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
+dialog.mytools .mt-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spectrum-spacing-100) var(--spectrum-spacing-300);
+  margin-top: var(--spectrum-spacing-200); padding-top: var(--spectrum-spacing-200); border-top: var(--spectrum-border-width-100) solid var(--line); }
+dialog.mytools .mt-what { flex: 1 1 calc(var(--spectrum-spacing-100) * 40); min-width: 0; }
+dialog.mytools .mt-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-100); }
+dialog.mytools .mt-acct { white-space: nowrap; }
+dialog.mytools section > .mt-row:first-child { margin-top: 0; }
+dialog.mytools .mt-state { color: var(--mute); font-size: var(--spectrum-font-size-75); }
+dialog.mytools .mt-state.ok { color: var(--spectrum-positive-visual-color); }
+dialog.mytools .mt-state.warn { color: var(--spectrum-notice-visual-color); }
+dialog.mytools .mt-acts { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-100); }
+dialog.mytools a.btn { display: inline-flex; align-items: center; min-height: var(--s2-ctl); padding: 0 var(--spectrum-component-pill-edge-to-text-100);
+  border: var(--spectrum-border-width-200) solid var(--spectrum-gray-300); border-radius: calc(var(--s2-ctl) / 2);
+  color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); text-decoration: none; }
+dialog.mytools a.btn:hover { background: var(--spectrum-gray-100); }
+dialog.mytools a.btn.primary { border-color: transparent; color: var(--spectrum-white); }
+dialog.mytools a.btn:focus-visible { outline: var(--s2-focus); outline-offset: var(--spectrum-focus-indicator-gap); }
+dialog.mytools .mt-add { display: grid; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-200); padding-top: var(--spectrum-spacing-200);
+  border-top: var(--spectrum-border-width-100) solid var(--line); }
+dialog.mytools .mt-add label { display: grid; gap: var(--spectrum-spacing-50); font-size: var(--spectrum-font-size-75); }
+dialog.mytools .mt-add label[hidden] { display: none; }
+dialog.mytools .mt-add .hint { margin-top: calc(-1 * var(--spectrum-spacing-50)); }
+dialog.mytools .mt-submit { justify-content: flex-end; margin-top: var(--spectrum-spacing-200); }
+dialog.mytools .hint .mono { font-size: var(--spectrum-font-size-75); }
+dialog.notifyhelp .apply { flex-wrap: wrap; }
+.nh-steps { margin: 0; padding-left: var(--spectrum-spacing-400); }
+.nh-fig { margin: var(--spectrum-spacing-200) 0px var(--spectrum-spacing-300); }
+.nh-pic { display: block; width: 100%; height: auto; }
 .fs { display: flex; flex-direction: column; gap: var(--spectrum-spacing-300); }
 .fs-list { display: flex; flex-direction: column; gap: var(--spectrum-spacing-400); }
 /* Each suggestion a row: its icon, name and Follow on one line, then why, where it is busy and
@@ -804,6 +887,78 @@ dialog.followsheet .fs-body { overflow: auto; }
 .spectrum dialog.followsheet .close { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); border-radius: var(--s2-radius); color: var(--spectrum-neutral-content-color-default); background: transparent; }
 .spectrum dialog.followsheet .close:hover { background: var(--spectrum-gray-200); }
 .spectrum dialog.followsheet .fs-body { padding: 0 var(--spectrum-spacing-400) var(--spectrum-spacing-400); }
+/* Your menu's dialogs: S2's Dialog (layer 2, extra-large radius, elevated over the underlay),
+   with S2's Buttons: the accent one where it sends, the negative one where it deletes. */
+.spectrum dialog:is(.notifyhelp, .mytools) {
+  padding: var(--spectrum-spacing-400);
+  background: var(--spectrum-background-layer-2-color);
+  border: 0;
+  border-radius: var(--spectrum-corner-radius-extra-large-default);
+  box-shadow: var(--s2-elevated);
+}
+/* Its opacity is the dialogs', which fades it in and out with the dialog. */
+.spectrum dialog:is(.notifyhelp, .mytools)::backdrop { background: var(--spectrum-overlay-color); }
+.spectrum dialog:is(.notifyhelp, .mytools) p { margin-bottom: var(--spectrum-spacing-200); }
+.spectrum dialog:is(.notifyhelp, .mytools) .apply { margin-top: var(--spectrum-spacing-400); }
+.spectrum dialog:is(.notifyhelp, .mytools) .apply .send {
+  min-height: var(--s2-ctl);
+  padding: 0 var(--spectrum-component-pill-edge-to-text-100);
+  color: var(--spectrum-white);
+  background: var(--spectrum-accent-background-color-default);
+  border: 0;
+  border-radius: var(--s2-pill);
+  font-size: var(--spectrum-font-size-100);
+  font-weight: var(--spectrum-bold-font-weight);
+}
+.spectrum dialog:is(.notifyhelp, .mytools) .apply .send:hover:not(:disabled) { background: var(--spectrum-accent-background-color-hover); }
+.spectrum dialog:is(.notifyhelp, .mytools) .apply .send.danger { background: var(--spectrum-negative-background-color-default); }
+.spectrum dialog:is(.notifyhelp, .mytools) .apply .send.danger:hover:not(:disabled) { background: var(--spectrum-negative-background-color-hover); }
+.spectrum dialog:is(.notifyhelp, .mytools) .apply .send:disabled { opacity: 1; color: var(--spectrum-disabled-content-color); background: var(--spectrum-disabled-background-color); }
+.spectrum dialog:is(.notifyhelp, .mytools) .apply button:not(.send) {
+  min-height: var(--s2-ctl);
+  padding: 0 var(--spectrum-component-pill-edge-to-text-100);
+  color: var(--spectrum-neutral-content-color-default);
+  background: transparent;
+  border: var(--spectrum-border-width-200) solid var(--spectrum-gray-300);
+  border-radius: var(--s2-pill);
+  font-weight: var(--spectrum-bold-font-weight);
+}
+.spectrum dialog:is(.notifyhelp, .mytools) .apply button:not(.send):hover { background: var(--spectrum-gray-100); border-color: var(--spectrum-gray-400); }
+/* The notification troubleshooter: its steps headed as sections. Its drawings of System Settings are in S2's colors, the window on the base layer,
+   its boxes a step lighter, and a negative ring where to click. */
+.spectrum dialog.notifyhelp { padding: 0px; }
+.spectrum dialog.notifyhelp .top { padding: var(--spectrum-spacing-400) var(--spectrum-spacing-400) var(--spectrum-spacing-200); }
+.spectrum dialog.notifyhelp h2 { margin: 0px; font-size: var(--spectrum-font-size-300); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum dialog.notifyhelp .close { width: var(--spectrum-spacing-600); height: var(--spectrum-spacing-600); border-radius: var(--s2-radius); color: var(--spectrum-neutral-content-color-default); background: transparent; }
+.spectrum dialog.notifyhelp .close:hover { background: var(--spectrum-gray-200); }
+.spectrum dialog.notifyhelp .nh-body { padding: 0px var(--spectrum-spacing-400) var(--spectrum-spacing-400); }
+.spectrum dialog.notifyhelp h3 { margin: var(--spectrum-spacing-300) 0px var(--spectrum-spacing-100); font-size: var(--spectrum-font-size-200); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum dialog.notifyhelp a { color: var(--link); }
+.spectrum dialog.notifyhelp .apply { margin-top: var(--spectrum-spacing-300); }
+.spectrum .nh-note, .spectrum .nh-fig figcaption { color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .nh-fig figcaption { margin-top: var(--spectrum-spacing-100); font-size: var(--spectrum-font-size-75); }
+.spectrum .nh-pic text { fill: var(--spectrum-neutral-content-color-default); }
+.spectrum .nh-pic .nh-dim { fill: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .nh-pic :is(.nh-strong, .nh-title) { font-weight: var(--spectrum-bold-font-weight); }
+.spectrum .nh-pic .nh-on { fill: var(--spectrum-white); }
+.spectrum .nh-pic :is(.nh-win, .nh-bar) { fill: var(--spectrum-gray-50); stroke: var(--spectrum-gray-300); }
+.spectrum .nh-pic .nh-side { fill: var(--spectrum-gray-100); }
+.spectrum .nh-pic .nh-box { fill: var(--spectrum-gray-100); }
+.spectrum .nh-pic .nh-sep { stroke: var(--spectrum-gray-300); }
+.spectrum .nh-pic :is(.nh-sel, .nh-field, .nh-btn) { fill: var(--spectrum-gray-300); }
+.spectrum .nh-pic .nh-ico { fill: var(--spectrum-gray-visual-color); }
+.spectrum .nh-pic .nh-ico.blue { fill: var(--spectrum-blue-visual-color); }
+.spectrum .nh-pic .nh-ico.red, .spectrum .nh-pic .nh-tl.r { fill: var(--spectrum-red-visual-color); }
+.spectrum .nh-pic .nh-ico.magenta { fill: var(--spectrum-magenta-visual-color); }
+.spectrum .nh-pic .nh-ico.indigo, .spectrum .nh-pic .nh-moon { fill: var(--spectrum-indigo-visual-color); }
+.spectrum .nh-pic .nh-tl.y { fill: var(--spectrum-yellow-visual-color); }
+.spectrum .nh-pic .nh-tl.g { fill: var(--spectrum-green-visual-color); }
+.spectrum .nh-pic .nh-tog { fill: var(--spectrum-gray-400); }
+.spectrum .nh-pic :is(.nh-tog.on, .nh-btn.on) { fill: var(--spectrum-accent-background-color-default); }
+.spectrum .nh-pic .nh-knob { fill: var(--spectrum-white); }
+.spectrum .nh-pic .nh-tick { fill: none; stroke: var(--spectrum-white); stroke-linecap: round; stroke-linejoin: round; }
+.spectrum .nh-pic .nh-glyph { fill: none; stroke: var(--spectrum-neutral-content-color-default); stroke-linecap: round; }
+.spectrum .nh-pic .nh-ring { fill: none; stroke: var(--spectrum-negative-visual-color); }
 .spectrum .fs-card { padding: var(--spectrum-spacing-200) 0; border-top: var(--spectrum-border-width-100) solid var(--spectrum-gray-200); }
 .spectrum .fs-av { font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-gray-25);
   border-radius: 50%; box-shadow: 0px 0px 0px var(--spectrum-border-width-200) var(--fs-bg, var(--content)); }

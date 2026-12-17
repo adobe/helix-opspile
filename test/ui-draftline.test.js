@@ -216,7 +216,7 @@ describe('draft line', () => {
     const drawn = [];
     let answer = { from: 'zh', text: 'Hello' };
     const settings = { translate: true, noTranslate: [] };
-    const { draftTranslationOf } = piece('const draftTranslations', '/** The user menu', 'draftTranslationOf', {
+    const { draftTranslationOf } = piece('const draftTranslations', '// The user menu', 'draftTranslationOf', {
       state: { settings },
       readerLanguage: () => 'en',
       TRANSLATE_RETRY_MS: 60000,

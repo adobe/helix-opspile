@@ -98,7 +98,9 @@ describe('the tour', () => {
   it('is offered once, in a toast, and from your menu again; not while viewing as someone', () => {
     const html = PAGES['inbox.html'];
     assert.ok(html.indexOf('<script src="tour.js">') < html.indexOf('<script type="module" src="inbox.js">'));
-    assert.match(html, /<button class="item" id="tourAgain"[^>]*>.*Show me around<\/button>/);
+    // Your menu's, on every page (ui/menu.js): the inbox's tour, there or in the inbox.
+    assert.match(SCRIPTS['menu.js'], /<button class="item" id="tourAgain"[^>]*>.*Show me around<\/button>/);
+    assert.match(SCRIPTS['inbox.js'], /\n {6}tour: showAround,\n/);
     const js = SCRIPTS['inbox.js'];
     assert.match(js, /const tourDue = \(\) => !state\.as && state\.settings\?\.toured === false;/);
     assert.match(js, /stay: true, dismiss: \{ label: 'No thanks', run: \(\) => saveSettings\(\{ toured: true \}\) \}/);
