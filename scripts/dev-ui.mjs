@@ -816,12 +816,29 @@ const myTools = {
     checkError: null,
     updatedAt: new Date(Date.now() - 86400e3).toISOString(),
     granted: 1,
+  }, {
+    // Signed in with OAuth: Sign in again and Sign out.
+    id: 2,
+    name: 'wiki',
+    url: 'https://wiki.example/mcp',
+    description: 'The team wiki, as me',
+    headerNames: [],
+    auth: 'oauth',
+    oauth: { connected: true, at: new Date(Date.now() - 2 * 86400e3).toISOString() },
+    allow: '',
+    enabled: true,
+    tools: [{ name: 'search' }, { name: 'page' }, { name: 'comment' }],
+    checkedAt: new Date(Date.now() - 7200e3).toISOString(),
+    checkError: null,
+    updatedAt: new Date(Date.now() - 2 * 86400e3).toISOString(),
+    granted: 0,
   }],
   github: {
     available: true,
     problem: null,
     app: { slug: 'opspile-users', installUrl: 'https://github.com/apps/opspile-users/installations/new' },
     accounts: ['acme-labs', 'example-demos'],
+    others: 1,
     connected: false,
     login: null,
     name: null,
@@ -3047,6 +3064,16 @@ async function api(req, res, url) {
       return json(res, { error: 'no such server' }, 404);
     }
     server.checkedAt = new Date().toISOString();
+    return json(res, { ok: true, server });
+  }
+  if (url.pathname === '/api/me/mcp/oauth/disconnect' && req.method === 'POST') {
+    // As src/personaladmin.js: the grant revoked and forgotten; the server stays, signed out.
+    const { id } = await readJson(req);
+    const server = myTools.servers.find((s) => s.id === Number(id) && s.auth === 'oauth');
+    if (!server) {
+      return json(res, { error: 'no such server' }, 404);
+    }
+    Object.assign(server, { oauth: { connected: false }, tools: [], checkedAt: null });
     return json(res, { ok: true, server });
   }
   if (url.pathname === '/api/me/mcp/oauth/start' && req.method === 'POST') {

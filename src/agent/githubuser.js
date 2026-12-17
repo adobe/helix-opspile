@@ -13,6 +13,7 @@
 import {
   currentApp, GITHUB_API, installations, USER_CALLBACK_PATH,
 } from '../github.js';
+import { adobeOrgs } from '../githubrequests.js';
 import { seal, unseal } from '../post.js';
 import { insist, NotConnectedError } from './mcpoauth.js';
 
@@ -456,22 +457,27 @@ export function userAuthProvider(env, person, options = {}) {
 
 /**
  * `person`'s GitHub as their menu shows it: whether they can connect it here (`available`, and
- * why not), where the write app is installed (`accounts`: what it can reach at most; empty when
- * GitHub did not say), whether it is connected, as which account, since when, and why it stopped
- * working. Never a token.
+ * why not), where the write app is installed: of Adobe's own organizations (`accounts`, by
+ * ADOBE_GITHUB_ORGS) by name, and the other accounts only counted (`others`): the app is public,
+ * so a customer's organization may install it, and one customer's name is not for everyone who
+ * signs in (empty and 0 when GitHub did not say); whether it is connected, as which account, since
+ * when, and why it stopped working. Never a token.
  */
 export async function githubUserView(env, person) {
   const app = await userApp(env).catch(() => null);
   const row = await grantRow(env, person).catch(() => null);
   const state = grantState(row, app);
   const connected = state === 'connected';
-  const accounts = app ? (await installations(env, app).catch(() => []))
+  const installed = app ? (await installations(env, app).catch(() => []))
     .filter((i) => !i.suspended).map((i) => i.account) : [];
+  const ours = new Set(adobeOrgs(env));
+  const accounts = installed.filter((a) => ours.has(String(a).toLowerCase()));
   return {
     available: Boolean(app),
     problem: userAppProblem(app),
     app: app ? { slug: app.slug, installUrl: `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new` } : null,
     accounts,
+    others: installed.length - accounts.length,
     connected,
     login: connected ? row.login : null,
     name: connected ? row.name : null,
