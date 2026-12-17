@@ -817,6 +817,7 @@ const myTools = {
     available: true,
     problem: null,
     app: { slug: 'opspile-users', installUrl: 'https://github.com/apps/opspile-users/installations/new' },
+    accounts: ['acme-labs', 'example-demos'],
     connected: false,
     login: null,
     name: null,
@@ -3008,13 +3009,14 @@ async function api(req, res, url) {
         url: body.url,
         description: body.description || null,
         headerNames: (body.headers || []).map((h) => h.name),
-        auth: body.auth || 'headers',
-        oauth: body.auth === 'oauth' ? { connected: false } : null,
+        // As src/personaladmin.js: OAuth, unless it brings headers.
+        auth: body.auth || (body.headers?.length ? 'headers' : 'oauth'),
+        oauth: body.auth !== 'headers' && !body.headers?.length ? { connected: false } : null,
         allow: '',
         enabled: true,
         tools: [],
         checkedAt: null,
-        checkError: body.auth === 'oauth' ? null : 'connecting to the server timed out after 15 s',
+        checkError: body.headers?.length ? 'connecting to the server timed out after 15 s' : null,
         updatedAt: new Date().toISOString(),
         granted: 0,
       };
@@ -3044,7 +3046,16 @@ async function api(req, res, url) {
     return json(res, { ok: true, server });
   }
   if (url.pathname === '/api/me/mcp/oauth/start' && req.method === 'POST') {
-    return json(res, { error: 'There is no OAuth server to sign in to in the preview.' }, 502);
+    // The server's sign-in, then back: signed in at once here.
+    const body = await readJson(req);
+    const server = myTools.servers.find((s) => s.id === Number(body.id));
+    if (!server) {
+      return json(res, { error: 'no such server' }, 404);
+    }
+    Object.assign(server, {
+      oauth: { connected: true }, checkedAt: new Date().toISOString(), checkError: null, tools: [{ name: 'search' }],
+    });
+    return json(res, { ok: true, authorizationUrl: inboxHref({ thread: body.thread || null, hash: { tools: 'connected', server: server.name } }) });
   }
   if (url.pathname === '/api/me/github/start') {
     // GitHub's authorization page, then back to the thread: connected at once here.

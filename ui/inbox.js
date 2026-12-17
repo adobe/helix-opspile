@@ -12815,45 +12815,84 @@ function wireTraces() {
 // Connecting GitHub or signing in to a server leaves the page and comes back with `#tools=`: what
 // happened is said, and the dialog opens again (TOOLS_ASKED).
 const TOOLS_ASKED = Address.fragmentOf(location.href);
-const myTools = { busy: false, data: null, note: null };
+// `adding`: the form to add a server is open; `draft`: what it holds while it saves.
+const myTools = {
+  busy: false, data: null, note: null, adding: false, draft: null,
+};
 
 /** Where Connect GitHub goes: GitHub, then back to the thread open now. */
 const githubStart = () => `/api/me/github/start${state.open ? `?${new URLSearchParams({ thread: state.open })}` : ''}`;
+/** How many threads have one of your tools now, as a few words, or ''. */
+const grantedIn = (n) => (n ? `in ${n} thread${n === 1 ? '' : 's'} now` : '');
+
+/** One tool's row: its name and how it stands, what it is, its actions on the right. */
+const toolRow = ({
+  name, state: st, tone = '', about, errors = [], acts,
+}) => `<div class="mt-row">
+  <div class="mt-what"><div class="mt-name"><b>${esc(name)}</b>${st ? `<span class="mt-state${tone ? ` ${tone}` : ''}">${esc(st)}</span>` : ''}</div>
+    ${about ? `<p class="hint">${about}</p>` : ''}${errors.map((x) => `<p class="hint err">${esc(x)}</p>`).join('')}</div>
+  <div class="mt-acts">${acts}</div></div>`;
 
 function myToolsGithub(g) {
   if (!g) return '';
-  if (!g.available) return `<p class="hint">${esc(g.problem || 'Not set up in this inbox.')}</p>`;
-  const reach = g.app ? ` It reaches the repositories of the accounts where the app <a href="${esc(g.app.installUrl)}" target="_blank" rel="noopener">${esc(g.app.slug)}</a> is installed, as far as you may.` : '';
-  const err = g.error ? `<p class="hint err">${esc(g.error)}</p>` : '';
+  if (!g.available) return toolRow({ name: 'GitHub', state: 'not set up', about: esc(g.problem || 'Not set up in this inbox.'), acts: '' });
+  const where = g.accounts?.length ? ` in ${andList(g.accounts.map((a) => `<span class="mt-acct">${esc(a)}</span>`))}` : '';
+  const about = `Issues, comments and pull requests as you${where}, as far as your own access goes.`;
   if (!g.connected) {
-    return `<p>Lets an agent read and write GitHub as you, where you grant it: file an issue, comment, open a pull request.${reach}</p>${err}
-      <div class="apply"><a class="send" href="${esc(githubStart())}">Connect GitHub</a></div>`;
+    return toolRow({
+      name: 'GitHub', state: 'not connected', about, errors: [g.error].filter(Boolean), acts: `<a class="btn primary" href="${esc(githubStart())}">Connect GitHub</a>`,
+    });
   }
-  const n = g.granted ? ` ${g.granted} thread${g.granted === 1 ? ' has' : 's have'} it now.` : '';
-  return `<p>Connected as <b>${esc(g.login)}</b>${g.name ? ` (${esc(g.name)})` : ''}.${n}${reach}</p>${err}
-    <div class="apply"><a href="${esc(githubStart())}">Connect again</a><button type="button" class="danger" data-mt="gh-off">Disconnect</button></div>`;
+  return toolRow({
+    name: 'GitHub',
+    state: [`connected as ${g.login}`, grantedIn(g.granted)].filter(Boolean).join(', '),
+    tone: 'ok',
+    about,
+    errors: [g.error].filter(Boolean),
+    acts: `<a class="btn" href="${esc(githubStart())}">Reconnect</a><button type="button" data-mt="gh-off">Disconnect</button>`,
+  });
 }
 
 function myToolsServer(s) {
-  let st = s.enabled ? 'not checked' : 'off';
-  if (s.enabled && s.auth === 'oauth' && !s.oauth?.connected) st = 'not signed in';
-  else if (s.enabled && s.checkError) st = 'unreachable';
-  else if (s.enabled && s.checkedAt) st = `${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}`;
-  const sign = s.auth === 'oauth'
-    ? `<button type="button" data-mt="sign" data-id="${esc(s.id)}">${s.oauth?.connected ? 'Sign in again' : 'Sign in'}</button>${s.oauth?.connected ? `<button type="button" data-mt="signout" data-id="${esc(s.id)}">Sign out</button>` : ''}`
-    : '';
-  const n = s.granted ? `, ${s.granted} thread${s.granted === 1 ? ' has' : 's have'} it now` : '';
-  let how = '';
-  if (s.auth === 'oauth') how = ' · OAuth';
-  else if (s.headerNames.length) how = ` · ${s.headerNames.join(', ')}`;
-  const errors = [s.enabled && s.checkError, s.oauth?.error].filter(Boolean)
-    .map((x) => `<p class="hint err">${esc(x)}</p>`).join('');
-  return `<div class="mt-srv">
-    <div><b>${esc(s.name)}</b> <span class="hint">${esc(st)}${n}</span></div>
-    <p class="hint">${esc(`${s.url}${how}${s.description ? ` · ${s.description}` : ''}`)}</p>${errors}
-    <div class="apply"><button type="button" data-mt="toggle" data-id="${esc(s.id)}">${s.enabled ? 'Switch off' : 'Switch on'}</button>
-      ${s.enabled ? `<button type="button" data-mt="check" data-id="${esc(s.id)}">Check</button>` : ''}${sign}
-      <button type="button" class="danger" data-mt="remove" data-id="${esc(s.id)}">Remove</button></div></div>`;
+  const signedOut = s.auth === 'oauth' && !s.oauth?.connected;
+  let [st, tone] = ['not checked', ''];
+  if (!s.enabled) st = 'off';
+  else if (signedOut) [st, tone] = ['not signed in', 'warn'];
+  else if (s.checkError) [st, tone] = ['unreachable', 'warn'];
+  else if (s.checkedAt) [st, tone] = [`${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}`, 'ok'];
+  const sign = s.auth === 'oauth' && s.enabled
+    ? `<button type="button" data-mt="sign" data-id="${esc(s.id)}"${signedOut ? ' class="primary"' : ''}>${signedOut ? 'Sign in' : 'Sign in again'}</button>` : '';
+  const about = `<span class="mono">${esc(s.url)}</span>${s.description ? ` · ${esc(s.description)}` : ''}`;
+  return toolRow({
+    name: s.name,
+    state: [st, grantedIn(s.granted)].filter(Boolean).join(', '),
+    tone,
+    about,
+    errors: [s.enabled && s.checkError, s.oauth?.error].filter(Boolean),
+    acts: `${sign}${s.enabled && !signedOut ? `<button type="button" data-mt="check" data-id="${esc(s.id)}">Check</button>` : ''}
+      <button type="button" data-mt="toggle" data-id="${esc(s.id)}">${s.enabled ? 'Switch off' : 'Switch on'}</button>
+      <button type="button" data-mt="remove" data-id="${esc(s.id)}">Remove</button>`,
+  });
+}
+
+/** The form that adds a server: OAuth first, where this inbox can keep a sign-in. */
+function myToolsForm(d) {
+  const f = myTools.draft || {};
+  const auth = f.auth || (d.oauth ? 'oauth' : 'headers');
+  const off = myTools.busy ? ' disabled' : '';
+  const hdr = auth === 'oauth' ? ' hidden' : '';
+  return `<form class="mt-add" autocomplete="off">
+    <label>Name<input name="name" required pattern="[a-z][a-z0-9_\\-]{0,31}" value="${esc(f.name || '')}"></label>
+    <p class="hint">Lowercase letters, digits, - and _, such as tickets.</p>
+    <label>URL<input name="url" type="url" required class="mono" value="${esc(f.url || '')}"></label>
+    <p class="hint">The server's Streamable HTTP endpoint, often ending in /mcp.</p>
+    <label>What it is for<input name="description" maxlength="500" value="${esc(f.description || '')}"></label>
+    <label>Sign-in<select name="auth">${d.oauth ? `<option value="oauth"${auth === 'oauth' ? ' selected' : ''}>OAuth: you sign in at the server</option>` : ''}
+      <option value="headers"${auth === 'headers' ? ' selected' : ''}>A request header: an API key or a token</option></select></label>
+    <label class="mt-hdr"${hdr}>Header<input name="header" value="${esc(f.header || 'Authorization')}"></label>
+    <label class="mt-hdr"${hdr}>Value<input name="value" type="password"></label>
+    <p class="hint mt-hdr"${hdr}>Usually Bearer and the token. Kept encrypted, never shown again.</p>
+    <div class="mt-acts mt-submit"><button type="button" data-mt="cancel"${off}>Cancel</button><button class="primary"${off}>${auth === 'oauth' ? 'Add and sign in' : 'Add'}</button></div></form>`;
 }
 
 function renderMyTools(dlg) {
@@ -12861,24 +12900,20 @@ function renderMyTools(dlg) {
   const d = myTools.data;
   const note = myTools.note ? `<p class="mt-note${myTools.note.err ? ' err' : ''}" role="status">${esc(myTools.note.text)}</p>` : '';
   if (!d) { body.innerHTML = `${note}<p class="hint">Loading…</p>`; return; }
-  const off = myTools.busy ? ' disabled' : '';
   body.innerHTML = `${note}
-    <p class="hint">No agent has these on its own. A thread's agent asks you for one in its sidebar; you grant it to that thread for a day, and it uses it only while it answers you there, as you. Only you see them.</p>
-    <h3>GitHub</h3>${myToolsGithub(d.github)}
-    <h3>Your MCP servers</h3>${d.servers.length ? d.servers.map(myToolsServer).join('') : '<p class="hint">None yet.</p>'}
-    <form class="mt-add" autocomplete="off"><h3>Add an MCP server</h3>
-      <label>Name<input name="name" required pattern="[a-z][a-z0-9_\\-]{0,31}" class="mono"></label>
-      <label>URL, the server's Streamable HTTP endpoint<input name="url" type="url" required class="mono"></label>
-      <label>What it is for<input name="description" maxlength="500"></label>
-      <label>Sign-in<select name="auth"><option value="headers">A request header (an API key, a token)</option>${d.oauth ? '<option value="oauth">OAuth: you sign in at the server</option>' : ''}</select></label>
-      <label class="mt-hdr">Header<input name="header" value="Authorization" class="mono"></label>
-      <label class="mt-hdr">Its value (Bearer and a token, say)<input name="value" type="password" class="mono"></label>
-      <div class="apply"><button class="send"${off}>Add</button></div></form>`;
+    <p class="hint">An agent gets one of these only when it asks you in a thread's sidebar and you grant it, for that thread and a day. It then acts as you, only while it answers you. Only you see them.</p>
+    <section>${myToolsGithub(d.github)}</section>
+    <section><div class="mt-head"><h3>Your MCP servers</h3>${myTools.adding ? '' : '<button type="button" data-mt="add">Add a server</button>'}</div>
+      ${d.servers.map(myToolsServer).join('')}${!d.servers.length && !myTools.adding ? '<p class="hint">None yet.</p>' : ''}
+      ${myTools.adding ? myToolsForm(d) : ''}</section>`;
   const form = body.querySelector('.mt-add');
-  const auth = form.elements.auth;
-  const headers = () => form.querySelectorAll('.mt-hdr').forEach((l) => { l.hidden = auth.value === 'oauth'; });
-  auth.onchange = headers;
-  headers();
+  if (!form) return;
+  form.elements.auth.onchange = () => {
+    const oauth = form.elements.auth.value === 'oauth';
+    form.querySelectorAll('.mt-hdr').forEach((l) => { l.hidden = oauth; });
+    form.querySelector('button.primary').textContent = oauth ? 'Add and sign in' : 'Add';
+  };
+  if (!myTools.draft) form.elements.name.focus();
 }
 
 async function loadMyTools(dlg, clear = true) {
@@ -12909,9 +12944,16 @@ async function myToolsClick(dlg, e) {
   if (!el || el.disabled) return;
   const act = el.dataset.mt;
   if (act === 'close') { dlg.close(); return; }
+  if (act === 'add' || act === 'cancel') {
+    myTools.adding = act === 'add';
+    myTools.draft = null;
+    myTools.note = null;
+    renderMyTools(dlg);
+    return;
+  }
   const s = myTools.data?.servers.find((x) => String(x.id) === el.dataset.id);
   if (act === 'gh-off') {
-    if (!await confirmInPage('Disconnect your GitHub account?', 'Agents lose it in every thread you granted it to, and GitHub forgets the authorization.', null, 'Disconnect', true)) return;
+    if (!await confirmInPage('Disconnect your GitHub account?', 'Agents lose it in every thread you granted it to, and GitHub forgets that you authorized the app.', null, 'Disconnect', true)) return;
     await myToolsCall(dlg, 'POST', '/api/me/github/disconnect', {}, 'GitHub is disconnected.');
   } else if (act === 'toggle' && s) {
     await myToolsCall(dlg, 'PUT', '/api/me/mcp', { id: s.id, enabled: !s.enabled }, `${s.name} is ${s.enabled ? 'off' : 'on'}.`);
@@ -12937,12 +12979,17 @@ async function myToolsSubmit(dlg, e) {
     name: f.name.value.trim(), url: f.url.value.trim(), description: f.description.value.trim(), auth: f.auth.value,
   };
   if (body.auth !== 'oauth' && f.value.value.trim()) body.headers = [{ name: f.header.value.trim(), value: f.value.value }];
+  // What was typed stays while it saves, and when it is refused.
+  myTools.draft = { ...body, header: f.header.value };
   const res = await myToolsCall(dlg, 'POST', '/api/me/mcp', body, `Added ${body.name}.`);
-  const added = res?.ok && res.data.server;
-  if (added && added.auth === 'oauth') {
-    myTools.note = { text: `Added ${added.name}: sign in to it, so that agents can use it.` };
-    renderMyTools(dlg);
-  }
+  const added = res?.ok && !res.data?.error && res.data.server;
+  if (!added) return;
+  myTools.adding = false;
+  myTools.draft = null;
+  if (added.auth !== 'oauth') { renderMyTools(dlg); return; }
+  // Signed in at once: agents can use it only then.
+  const go = await myToolsCall(dlg, 'POST', '/api/me/mcp/oauth/start', { id: added.id, thread: state.open || null });
+  if (go?.ok && go.data.authorizationUrl) location.href = go.data.authorizationUrl;
 }
 
 /** Opens your tools; `note` is what to say first (`{ text, err }`). */
@@ -12950,6 +12997,8 @@ function openMyTools(note = null) {
   if (state.as) return;
   $('menu')?.hidePopover?.();
   myTools.note = note;
+  myTools.adding = false;
+  myTools.draft = null;
   let dlg = document.querySelector('dialog.mytools[open]');
   if (!dlg) {
     dlg = toNode(`<dialog class="confirm mytools" aria-labelledby="mytools-title">
