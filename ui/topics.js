@@ -124,6 +124,10 @@ const state = {
   tree: null,
   // Which file each kept map's clusters stand for (`clusters`), for an address from before.
   clusters: {},
+  // Which team's knowledge base Clef would put each topic in (GET /api/topics `teamPicks`,
+  // src/topicteams.js), by path; the topic whose Move to <team> asks to be clicked again.
+  teamPicks: {},
+  transferAsk: null,
   // How much of each area its confirmed topics cover (GET /api/topics `coverage`,
   // src/topiccoverage.js), by area: `{ threads, asked, covered, topics }`; null when unknown.
   coverage: null,
@@ -633,6 +637,7 @@ async function reloadTopics() {
     state.areas = body.areas || state.areas;
     state.tree = body.tree || state.tree;
     state.clusters = body.clusters || state.clusters;
+    state.teamPicks = body.teamPicks || state.teamPicks;
     state.coverage = body.coverage || state.coverage;
     space.pos = null;
   }
@@ -891,6 +896,53 @@ function reviewBy(a) {
 }
 
 /**
+ * Where Clef would put topic `a` (`state.teamPicks`, src/topicteams.js), when that is the knowledge
+ * base of a team that has no file of it: `{ team, p, runner, runner_p, by }`, or null.
+ */
+function pickOf(a) {
+  const p = (a.depth || 1) > 1 ? state.teamPicks?.[a.id] : null;
+  return p && p.team && !(a.teams || [a.team]).includes(p.team) ? p : null;
+}
+
+/** "Clef would put this in <team>", beside a topic of another team's knowledge base. */
+function pickBy(a) {
+  const p = pickOf(a);
+  if (!p) return '';
+  const n = (x) => (typeof x === 'number' ? x.toFixed(2) : '?');
+  const why = p.by === 'clef'
+    ? `Clef answered ${n(p.p)} that it is the work of ${teamLabel(p.team)}${p.runner ? `, ${n(p.runner_p)} of ${teamLabel(p.runner)}` : ''}`
+    : `Most of its threads are filed under ${teamLabel(p.team)}, and Clef was sure of no other`;
+  return ` <span class="sub" title="${esc(`${why}. Decided ${String(p.at || '').slice(0, 10)}; nothing moves by itself.`)}">· Clef would put this in ${esc(teamLabel(p.team))}</span>`;
+}
+
+/**
+ * Move to <team>, for who may change the topics of both teams (src/topicsapi.js transferArea):
+ * a first click asks (Move for good), a second moves its file (`state.transferAsk`).
+ */
+function moveTo(a) {
+  const p = pickOf(a);
+  if (!p || state.me.readonly || !mayArea(a.team) || !mayArea(p.team)) return '';
+  const asking = state.transferAsk === a.id;
+  return `<button data-transfer="${esc(a.team)}|${esc(a.id)}|${esc(p.team)}"${asking ? ' class="danger"' : ''}
+    title="${esc(`Its file goes from ${poss(teamLabel(a.team))} knowledge base to ${poss(teamLabel(p.team))}, at the same path: its follows and Clef's answers stay`)}">${asking ? 'Move for good' : `Move to ${esc(teamLabel(p.team))}`}</button>`;
+}
+
+/** Moves topic `id` of `team`'s knowledge base to `to`'s (POST /api/areas/transfer). */
+async function transferArea(team, id, to) {
+  state.transferAsk = null;
+  state.note = { text: 'Moving…' };
+  renderPanel();
+  const [ok, out] = await changeTopic('/api/areas/transfer', 'POST', { team, id, to });
+  const name = state.areas.find((a) => a.id === id)?.name || id;
+  state.note = ok ? { text: `Moved ${name} to ${poss(teamLabel(to))} knowledge base.` }
+    : { err: true, text: out.error || 'Could not move it.' };
+  if (out.areas) state.areas = out.areas;
+  await reloadTopics();
+  await loadProposed();
+  render();
+}
+
+/**
  * The areas, and under each the topics the teams' files put under it (src/areas.js): their
  * threads on this map, how much of each area its confirmed topics cover (`state.coverage`), their
  * status, whether the viewer follows them, and changing them. A topic
@@ -913,7 +965,7 @@ function areasSection() {
   const foundBy = (a) => (a.found
     ? ` <span class="sub" title="${esc(`Proposed ${String(a.found.at || '').slice(0, 10)} from the topic map; counted by the last map that found it`)}">found by the inbox, ${plural(a.found.threads, 'thread')}, ${plural(a.found.customers, 'customer')}</span>` : '');
   const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
-    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a) + reviewBy(a);
+    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a) + reviewBy(a) + pickBy(a);
   const row = (a) => {
     const team = a.teams.find(mayArea);
     const depth = a.depth || 1;
@@ -928,7 +980,7 @@ function areasSection() {
       <td class="n">${depth === 1 ? topics(a.id) || '–' : '–'}</td>
       <td class="n"${depth === 1 && count(a.id) ? '' : ' title="No threads on this map"'}>${depth === 1 ? count(a.id) || '–' : '–'}</td>
       <td class="n">${(depth === 1 && TopicNew.coverage(state.coverage?.[a.id])) || '–'}</td>
-      <td class="acts">${follow}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>${under(a.id).map(row).join('')}`;
+      <td class="acts">${follow}${moveTo(a)}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>${under(a.id).map(row).join('')}`;
   };
   const orphans = tree.filter((a) => a.orphaned);
   return `<h3>Areas <span class="sub">${list.length}</span></h3>
@@ -1662,6 +1714,7 @@ async function load() {
     state.clusters = body.clusters || {};
     state.coverage = body.coverage || null;
     state.rebuild = body.rebuild || null;
+    state.teamPicks = body.teamPicks || {};
     state.error = '';
     legacyLinks();
     watchRebuild();
@@ -1859,6 +1912,16 @@ function wire() {
       fold(id);
       // Its button, made again, keeps the focus, and the page stays where it was.
       $('panel')?.querySelector(`button.fold[data-fold="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }
+    const transfer = ev.target.closest('button[data-transfer]');
+    if (transfer) {
+      const [team, id, to] = transfer.dataset.transfer.split('|');
+      if (state.transferAsk === id || 'again' in transfer.dataset) {
+        transferArea(team, id, to);
+      } else {
+        state.transferAsk = id;
+        renderPanel();
+      }
     }
     const edit = ev.target.closest('button[data-edit-area]');
     if (edit) {

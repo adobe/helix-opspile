@@ -150,7 +150,7 @@ import {
   areaFile, compileAreas, isArea, isTopicId, TOPIC_ROWS, typeOf, withAreaFields,
 } from '../src/areas.js';
 import {
-  mergeArea, moveArea, proposedPage, topicsPage, withTree,
+  mergeArea, moveArea, proposedPage, topicsPage, transferArea, withTree,
 } from '../src/topicsapi.js';
 import { techInfo } from '../src/techinfo.js';
 import { teamDirectory, teamProfile } from '../src/teamprofile.js';
@@ -168,7 +168,8 @@ import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   menuCases, OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND,
-  TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
+  TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT, TOPIC_TEAMS,
+  TOPIC_HALF_MOVE,
   TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
 import {
@@ -358,6 +359,18 @@ for (const [team, path, review] of TOPIC_REVIEWS) {
     await compileKb(at);
   }
   seedTopicTree(adminApi.env.DB, { answers: TOPIC_ANSWERS, page: TOPIC_PAGE });
+  // Clef's decisions of which team's knowledge base the topics go in (src/topicteams.js), of the
+  // question each file has now.
+  for (const [path, team, p, runner, runnerP, by] of TOPIC_TEAMS) {
+    db.prepare(`INSERT OR REPLACE INTO topic_teams (path, what, team, p, runner, runner_p, prior,
+        by, decided_at, tried_at)
+      SELECT id, what, ?2, ?3, ?4, ?5, team, ?6, ?7, ?7 FROM areas WHERE id = ?1 LIMIT 1`)
+      .run(path, team, p, runner, runnerP, by, '2026-12-16T10:00:00.000Z');
+  }
+  const h = TOPIC_HALF_MOVE;
+  db.prepare(`INSERT INTO topic_merges (team, path, into_team, into_path, name, status, moved, by,
+      at, deleted_at, content) VALUES (?1, ?2, ?3, ?2, ?4, 'confirmed', '[]', ?5, ?6, ?6, ?7)`)
+    .run(h.team, h.path, h.to, h.name, store.me.email, h.at, h.content);
 }
 // The made-up map's reconcile, and a Rebuild under way (`--rebuild=`), as src/topicrebuild.js
 // keeps them.
@@ -2938,13 +2951,14 @@ async function api(req, res, url) {
   if (url.pathname === '/api/areas') {
     return json(res, ...await previewArea(req.method, await readJson(req)));
   }
-  // New and proposed (src/topicpage.js), as Dana may see it, and its Move under and Merge into,
+  // New and proposed (src/topicpage.js), as Dana may see it, its Move under and Merge into, and
+  // the Areas list's Move to <team> (src/topicteams.js),
   // written to the fake knowledge bases and compiled, as src/topicsapi.js does in the real ones.
   if (url.pathname === '/api/topics/proposed') {
     const r = await proposedPage(adminApi.env, topicsViewer());
     return json(res, await r.json(), r.status);
   }
-  if (url.pathname === '/api/areas/move' || url.pathname === '/api/areas/merge') {
+  if (['/api/areas/move', '/api/areas/merge', '/api/areas/transfer'].includes(url.pathname)) {
     if (MEMBER) {
       return json(res, { error: 'the admin team changes every team\'s topics, a team\'s managers their team\'s' }, 403);
     }
@@ -2958,7 +2972,9 @@ async function api(req, res, url) {
         return w;
       },
     };
-    const fn = url.pathname === '/api/areas/move' ? moveArea : mergeArea;
+    const fn = {
+      '/api/areas/move': moveArea, '/api/areas/merge': mergeArea, '/api/areas/transfer': transferArea,
+    }[url.pathname];
     const r = await fn(adminApi.env, topicsViewer(), await readJson(req), io);
     return json(res, await r.json(), r.status);
   }

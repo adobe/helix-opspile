@@ -66,11 +66,11 @@
      src/topicdrafts.js reconcile ed79d466
      src/topicdrafts.js matchCluster d789b9e9
      src/topicdrafts.js nameCandidates 276b3de8
-     src/topicdrafts.js writeDrafts 74d817c0
+     src/topicdrafts.js writeDrafts f638c8b7
      src/topicdrafts.js writeDraft bbfdc40e
      src/topicdrafts.js removeDraft 86de6cb4
      src/topicdrafts.js removeStaleDrafts 044705cb
-     src/follows.js FOLLOWABLE_TOPIC b9521486
+     src/follows.js FOLLOWABLE_TOPIC 7846f2a7
      src/topicconfirm.js confirmTopic 98f580aa
 *)
 EXTENDS Naturals, FiniteSets

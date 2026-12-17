@@ -86,7 +86,7 @@ export const SCHEDULE = [
   // Slot 3 (:15, :35, :55).
   ...entries({ every: 20, slot: 3 }, [
     'vectors', 'domainCounts', 'draftUndo', 'rankEvents', 'postKeys', 'translations',
-    'expertEvents',
+    'expertEvents', 'kbTopicTeams',
   ], ['previews', 'hunches', 'cogs', 'kbSignalRefs']),
 ];
 

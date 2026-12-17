@@ -67,14 +67,35 @@ export const REVIEW_TOOLS = new Set([
 ]);
 
 /**
- * What the agent is told: a review of draft `path` (`input`: `{ day, path, commit }`), which the
- * inbox's cron wrote to kb-team.
+ * Why a draft is in this knowledge base, as the review is told (`pick`: its row of `topic_teams`,
+ * src/topicteams.js), or null: Clef's decision, the next best, or the majority it fell back to.
  */
-export function reviewPrompt({ day, path, commit = null }) {
+export function pickLine(pick) {
+  if (!pick?.team) {
+    return null;
+  }
+  const p = (x) => (typeof x === 'number' ? x.toFixed(2) : '?');
+  const next = pick.runner ? ` (the next: ${pick.runner}, at ${p(pick.runner_p)})` : '';
+  const why = {
+    clef: `Clef put it in this knowledge base: it answered ${p(pick.p)} that it is the work of ${pick.team}${next}.`,
+    tie: `Clef was about as sure of another team${next}; it is here because most of its threads are filed under ${pick.team}.`,
+    prior: `Clef was sure of no team${next}; it is here because most of its threads are filed under ${pick.team}.`,
+  }[pick.by];
+  return why ? `${why} If it is another team's work, say so in your closing sentences: you cannot move it to another knowledge base, people do that on the Topics page.` : null;
+}
+
+/**
+ * What the agent is told: a review of draft `path` (`input`: `{ day, path, commit, pick }`), which
+ * the inbox's cron wrote to kb-team.
+ */
+export function reviewPrompt({
+  day, path, commit = null, pick = null,
+}) {
   const file = `areas/${path}.md`;
   const area = path.split('/').slice(0, -1).join('/');
   return [
     `It is ${day}. The inbox wrote a draft topic to kb-team, ${file}${commit ? ` (commit ${String(commit).slice(0, 12)})` : ''}: a cluster of threads of ${area} that no topic of it asks about yet, named by a model and checked by Clef. Review it as the knowledge base's agent: whether its title names what its threads are about, whether its description is the question that tells them from the rest of ${area}, and whether it sits where it belongs. kb-team's draft topics are the only files you can write here; nobody waits for an answer.`,
+    ...(pickLine(pick) ? [pickLine(pick)] : []),
     '',
     `1. Read it (git_read kb-team ${file}), its area and the topics beside it (git_ls kb-team areas, recursive; git_read each), and what the catalog says of the products it touches (git_grep kb-team in products/).`,
     '2. Read its threads: topic_threads lists those Clef put in it (Clef\'s answers, by path), else those of its cluster; read_any_thread reads one of them. Look at the drafts beside it the same way when they look alike.',
@@ -139,12 +160,12 @@ export async function reviewOf(agent, session) {
 }
 
 /**
- * ThreadAgent.topicReview `{ id, team, path, action, commit }`: review `id` (a `topic_reviews`
- * row) starts, in a session of its own. Asked again, it is the same review: the same session and
- * operation, accepted once, with what it was first asked with.
+ * ThreadAgent.topicReview `{ id, team, path, action, commit, pick }`: review `id` (a
+ * `topic_reviews` row) starts, in a session of its own. Asked again, it is the same review: the
+ * same session and operation, accepted once, with what it was first asked with.
  */
 export async function topicReview(agent, {
-  id, team, path, action = 'draft', commit = null, now = new Date(),
+  id, team, path, action = 'draft', commit = null, pick = null, now = new Date(),
 } = {}) {
   if (!id || !path) {
     return { error: 'no review' };
@@ -160,7 +181,12 @@ export async function topicReview(agent, {
   await agent.syncMcp();
   const pi = await agent.harness.pi();
   const input = {
-    day: now.toISOString().slice(0, 10), team: team || agent.name.split(':')[1], path, action, commit,
+    day: now.toISOString().slice(0, 10),
+    team: team || agent.name.split(':')[1],
+    path,
+    action,
+    commit,
+    ...(pick ? { pick } : {}),
   };
   const { accepted } = await reviewsOf(agent)
     .start(pi, { id: String(id), input }, BACKGROUND_CONTEXT);

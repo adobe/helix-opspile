@@ -74,6 +74,7 @@ import { sweepFollowModel } from './followmodels.js';
 import { sweepFollowCounts } from './followcounts.js';
 import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics } from './topicdrafts.js';
+import { decideTeams } from './topicteams.js';
 import { runReviews } from './topicreviews.js';
 import { consumeTopics, endStaleRebuilds, reconcileThenSplit } from './topicrebuild.js';
 import { sweepSearchNames } from './searchnames.js';
@@ -193,6 +194,10 @@ function cronJobs(controller, env) {
     kbReviews: () => runReviews(env, now)
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'reviews', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'reviews', error: e.message }))),
+    // Which team's knowledge base Clef puts the topics in (src/topicteams.js).
+    kbTopicTeams: () => decideTeams(env, { now: new Date(now) })
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'topicTeams', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'topicTeams', error: e.message }))),
     // The draft topics somebody follows whose confirmation was not written (src/topicconfirm.js).
     kbConfirm: () => confirmFollowedDrafts(env, { now })
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'confirm', ...r })))

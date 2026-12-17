@@ -55,6 +55,7 @@ import {
   askRebuild, rebuildState, sendTopicJob, unqueued,
 } from './topicrebuild.js';
 import { foundTopics } from './topicdrafts.js';
+import { topicTeams } from './topicteams.js';
 import { areaCoverage } from './topiccoverage.js';
 import { reviewedTopics } from './topicreviews.js';
 import { KB_IO } from './topicconfirm.js';
@@ -183,7 +184,7 @@ export async function openMerges(env) {
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
   const [
-    latest, areas, teams, names, memberships, icons, clusters, rebuild, coverage,
+    latest, areas, teams, names, memberships, icons, clusters, rebuild, coverage, picks,
   ] = await Promise.all([
     latestTopicMap(env), allAreas(env), areaTeams(env, me),
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY slug').all(),
@@ -192,6 +193,7 @@ export async function topicsPage(env, me, follows) {
     clusterPaths(env).catch(() => ({})),
     rebuildState(env).catch(() => null),
     coverageOf(env),
+    topicTeams(env),
   ]);
   // The map's threads by path (Clef's answers): the bubbles of the tree (src/topicpage.js).
   const tree = latest ? await topicTree(env, latest.map.threads.map((t) => t.key))
@@ -217,6 +219,8 @@ export async function topicsPage(env, me, follows) {
     clusters,
     // What a Rebuild does now, and what the last reconcile came to (src/topicrebuild.js).
     rebuild,
+    // Which team's knowledge base Clef would put each topic in, by path (src/topicteams.js).
+    teamPicks: picks,
     // How much of each area its confirmed topics cover (src/topiccoverage.js): counts only.
     coverage,
     may: { areas: teams, rebuild: teams.length > 0 },
@@ -885,4 +889,145 @@ export async function mergeArea(env, me, body, io = KB_IO) {
   return json({
     ok: true, commit: res.commit || null, path: into, areas: await allAreas(env),
   });
+}
+
+/** A topic's file as it says what it is: without `generated`, which every write stamps anew. */
+const unstamped = (text) => withAreaFields(String(text || ''), { generated: null });
+
+/**
+ * POST /api/areas/transfer `{ team, id, to }`: topic `id` of `team`'s knowledge base moved to
+ * `to`'s, at the same path (Move to <team>, where Clef would put it there: src/topicteams.js), for
+ * who may change both teams' topics. A merge across knowledge bases of the path into itself, in
+ * the merge's two writes and order and on its row (`mergeAcross`, `topic_merges`,
+ * docs/models/TopicMerge.tla `Transfer`):
+ *
+ * 1. the row, with the whole file (`content`: the second write creates it, and it is gone after
+ *    the first); then the file deleted from `team`'s knowledge base, from the blob read (a change
+ *    since is a 409, and nothing moves), and `deleted_at`;
+ * 2. the file created in `to`'s, only where it has none, as it was (its status, who confirmed it
+ *    and `moved_from`; `generated` the person's). Where `to` has another file of the path by then
+ *    (a 409), the file is written back where it was. Then the row is done.
+ *
+ * Deleting first keeps one file of the path at a time: written first, a delete refused by a change
+ * in between would leave two, each team's channels asking its own. The path is the same, so its
+ * follows and Clef's answers stay as they are, and nothing is left to move (no `finishStatements`);
+ * between the two compiles it is no team's topic, and no follow of it is taken (src/follows.js)
+ * until the row is done. A request that failed or died after the delete is finished by Move to
+ * <team> asked again: the file gone, it goes on from the row (New and proposed lists it, half
+ * moved, with the merges half done: `openMerges`).
+ */
+export async function transferArea(env, me, body, io = KB_IO) {
+  const team = clean(body.team, 64);
+  const id = clean(body.id, MAX_TOPIC_ID).toLowerCase();
+  const to = clean(body.to, 64);
+  const may = await areaTeams(env, me);
+  if (!may.includes(team) || !may.includes(to)) {
+    return json({ error: 'a topic moves to another team\'s knowledge base by who changes both teams\' topics: the admin team, or a manager of both' }, 403);
+  }
+  if (!isTopicId(id) || !parentOf(id) || team === to) {
+    return json({ error: 'a topic (cdn/purges), not an area, moves to another team\'s knowledge base' }, 400);
+  }
+  const kb = await env.DB.prepare('SELECT 1 FROM knowledge_bases WHERE repo = ?').bind(`kb-team-${to}`).first();
+  if (!kb) {
+    return json({ error: `${to} has no knowledge base` }, 400);
+  }
+  const [from, there, open] = await Promise.all([
+    fileOf(io, env, team, id),
+    fileOf(io, env, to, id),
+    env.DB.prepare('SELECT * FROM topic_merges WHERE team = ? AND path = ? AND done_at IS NULL')
+      .bind(team, id).first(),
+  ]);
+  // A merge of it, or a move to another team, under way (its file deleted): that one first.
+  if (open && (open.deleted_at || from.error) && (open.into_team !== to || open.into_path !== id)) {
+    return json({ error: `${id} is being ${open.into_path === id ? `moved to ${open.into_team}` : `merged into ${open.into_team}'s ${open.into_path}`}: finish that first` }, 409);
+  }
+  const at = new Date().toISOString();
+  const what = `Move the topic ${id} from ${team}'s knowledge base to ${to}'s`;
+  const log = (state) => console.log(JSON.stringify({
+    route: 'topics', action: 'transfer', team, path: id, to, state,
+  }));
+  let content;
+  if (!from.error) {
+    if (!['draft', CONFIRMED].includes(from.row.status)) {
+      return json({ error: `${id} is ${from.row.status}: only a draft or a confirmed topic moves` }, 409);
+    }
+    if (!there.error) {
+      return json({ error: `${to}'s knowledge base has ${id} already` }, 409);
+    }
+    content = from.text;
+    await env.DB.prepare(`INSERT INTO topic_merges (team, path, into_team, into_path, name, status,
+        confirmed, moved, by, at, content) VALUES (?1, ?2, ?3, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+      ON CONFLICT (team, path) DO UPDATE SET into_team = excluded.into_team,
+        into_path = excluded.into_path, name = excluded.name, status = excluded.status,
+        confirmed = excluded.confirmed, moved = excluded.moved, by = excluded.by, at = excluded.at,
+        content = excluded.content, deleted_at = NULL, done_at = NULL
+      WHERE topic_merges.deleted_at IS NULL OR topic_merges.done_at IS NOT NULL`)
+      .bind(
+        team,
+        id,
+        to,
+        from.row.name,
+        from.row.status,
+        from.row.confirmed ? JSON.stringify(from.row.confirmed) : null,
+        JSON.stringify(from.row.moved),
+        me.email,
+        at,
+        content,
+      ).run();
+    const first = await Promise.resolve(io.write(env, `kb-team-${team}`, [
+      { path: from.path, delete: true, base: from.hash },
+    ], writeOptions(me, `${what}: its file deleted, the first of two writes`, at)))
+      .catch((e) => ({ error: e.message }));
+    if (first.error || first.conflict) {
+      log(first.conflict ? 'refused' : 'failed');
+      const status = first.conflict ? 409 : 400;
+      return json({ error: first.error || first.conflict, areas: await allAreas(env) }, status);
+    }
+  } else if (open?.content && open.into_team === to) {
+    // Its file is gone: the move goes on from its row.
+    content = open.content;
+  } else {
+    return json({ error: `${team} has no topic ${id}` }, 404);
+  }
+  await env.DB.prepare(`UPDATE topic_merges SET deleted_at = ?3 WHERE team = ?1 AND path = ?2
+    AND done_at IS NULL AND deleted_at IS NULL`).bind(team, id, at).run();
+  const done = () => env.DB.prepare(`UPDATE topic_merges SET done_at = ?3 WHERE team = ?1
+    AND path = ?2 AND done_at IS NULL`).bind(team, id, at).run();
+  // Created by a request before this one, which died before it was done: done.
+  if (!there.error && unstamped(there.text) === unstamped(content)) {
+    await done();
+    log('done');
+    return json({
+      ok: true, commit: null, path: id, team: to, areas: await allAreas(env),
+    });
+  }
+  const second = there.error ? await Promise.resolve(io.write(env, `kb-team-${to}`, [
+    { path: `${AREAS}/${id}.md`, content, create: true },
+  ], writeOptions(me, `${what}: the second of two writes`, at))).catch((e) => ({ error: e.message }))
+    : { conflict: `${to}'s knowledge base has another file of ${id}` };
+  if (second.commit) {
+    await done();
+    log('done');
+    return json({
+      ok: true, commit: second.commit, path: id, team: to, areas: await allAreas(env),
+    });
+  }
+  if (second.conflict) {
+    // Another file of the path there by now: this one goes back where it was.
+    const back = await Promise.resolve(io.write(env, `kb-team-${team}`, [
+      { path: `${AREAS}/${id}.md`, content, create: true },
+    ], writeOptions(me, `${what}: written back, ${to}'s has another file of it`, at)))
+      .catch((e) => ({ error: e.message }));
+    if (back.commit) {
+      await done();
+      log('restored');
+      return json({ error: `${to}'s knowledge base has another file of ${id}: it is back in ${team}'s`, areas: await allAreas(env) }, 409);
+    }
+  }
+  log('half');
+  return json({
+    error: `Half moved: ${id} is deleted from ${team}'s knowledge base and not written to ${to}'s yet (${second.error || second.conflict}). Its threads and follows keep their rows: move it again to finish.`,
+    half: true,
+    areas: await allAreas(env),
+  }, 502);
 }

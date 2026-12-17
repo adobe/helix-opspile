@@ -2139,6 +2139,36 @@ failing compile, a write of the target by someone else, a follow, the request dy
 again; `Broken` configurations: the target written first with the compile alone to move them,
 the follows left on the old path; the compile alone in the right order with an older commit's
 compile between; and a follow of the old path taken after the merge).
+A topic moved to another team's knowledge base at the same path (Move to <team> on the Topics
+page, where Clef would put it there: "Topic teams"; src/topicsapi.js `transferArea`) is a merge
+of the path into itself, on the same row (`into_path` the path, `content` the whole file, which
+the second write creates): the row, the file deleted from the blob read (a change since is a 409,
+and nothing moves), `deleted_at`, the file created in the other knowledge base only where it has
+none (skipped where it has this file already: a request before it died after its create), and
+`done_at`. Where the other has another file of the path by then, the file is written back where
+it was, created only where there is none, and the row is done. Deleting first keeps one file of
+the path at a time; created first, a deletion refused by a change in between would leave two,
+each team's channels asking its own. The path is the same, so nothing is rewritten and there is
+no last batch to move what is left: the follows and answers of the path stay on it. No follow of
+it is taken while the row is open and its file deleted (the path is no team's topic in between),
+and from `done_at` on it is followed as any topic. A request that failed or died between the
+writes leaves the row open; the Topics page lists it ("Half moved"), and Move to <team> asked
+again goes on from the row. Model: TopicMerge.tla with `Transfer` (one knowledge base has the
+file at a time, `OneFile`; done and settled, the path is the other's topic in D1 with its follows,
+`Landed`); `TopicMergeBrokenTransfer`, the file created before it is deleted, has both at once.
+
+**Topic teams.** unasked → decided, or tried (no answer) → decided by a later run; decided →
+asked again once its question changes or TEAM_DAYS after (`topic_teams`, src/topicteams.js). One
+row per path, of the question it was decided on. A call of Clef that failed, or a knowledge base
+whose `systemprompt.md` could not be read, keeps only `tried_at` and the error (and the decision
+the row had, of its question), so the next run asks again; the cron's runs take those never tried
+first, then the one tried longest ago, TEAMS_PER_RUN a run. The cron's draft writer reads the
+decision of the candidate's path and question, else decides it first (`teamFor`), and writes to
+that team's knowledge base; no answer is a failed write before anything is written (a try more,
+the claim's time kept, `no` for its map at WRITE_TRIES: TopicChecks.tla), never a draft in the
+majority's knowledge base. A write a run left half way is finished by the next in the same
+knowledge base: the decision of the same question is kept, not asked again. The Topics page
+shows a decision only of the question a path has now; nothing moves by itself.
 
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of

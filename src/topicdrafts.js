@@ -29,11 +29,12 @@
  * Then every cron run (`proposeTopics`), a few at a time: the namer names the candidates, with a
  * description Clef can answer; Clef is asked it on the candidate's most typical threads and as
  * many of its area's others (CHECK); and the drafts that pass are written, one at a time and
- * DRAFTS_PER_MAP a map at most, to `areas/<area>/<slug>.md` of the knowledge base of the team most
- * of its threads are filed under, `status: draft`, as the inbox (BY), with no thread, customer or
- * message in it. Their answers come from stage 2's backfill (src/topicbackfill.js), under its
- * daily cap. A draft the cron wrote that no cluster matched for STALE_MAPS maps, and that nobody
- * follows, is removed (`removeStaleDrafts`): first made unfollowable in D1
+ * DRAFTS_PER_MAP a map at most, to `areas/<area>/<slug>.md` of the knowledge base of the team Clef
+ * says it is the work of (src/topicteams.js; the team most of its threads are filed under is the
+ * prior, and no answer leaves it unwritten), `status: draft`, as the inbox (BY), with no thread,
+ * customer or message in it. Their answers come from stage 2's backfill (src/topicbackfill.js),
+ * under its daily cap. A draft the cron wrote that no cluster matched for STALE_MAPS maps, and that
+ * nobody follows, is removed (`removeStaleDrafts`): first made unfollowable in D1
  * (`topic_centres.removing`, which no compile writes), then its file deleted from the blob it was
  * read as. Every file written or removed is a row of `topic_writes`, what stage 5's review starts
  * from (`cronWrites`).
@@ -46,6 +47,7 @@ import {
 } from './areas.js';
 import { DRAFT, FOLLOWED_TOPIC, KB_IO } from './topicconfirm.js';
 import { BY, namesOne } from './topicnames.js';
+import { teamFor } from './topicteams.js';
 import {
   areaCoverage, RANK, uncoveredFor, uncoveredOf,
 } from './topiccoverage.js';
@@ -904,8 +906,23 @@ export async function writeDrafts(env, map, { io = KB_IO, now = new Date() } = {
   if (!claim?.meta?.changes) {
     return { written: 0, waiting: true };
   }
+  // The team whose knowledge base it goes to: Clef's (src/topicteams.js), the one most of its
+  // threads are filed under (`team`) only its prior. No answer is none: it waits, a try more.
+  const chosen = await teamFor(env, row, { io, now }).catch(() => null);
+  if (!chosen) {
+    await env.DB.prepare(`UPDATE topic_candidates SET tries = tries + 1,
+        state = CASE WHEN tries + 1 >= ?4 THEN 'no' ELSE 'checked' END,
+        outcome = 'no team: Clef did not answer (' || (tries + 1) || ' of ' || CAST(?4 AS INTEGER) || ')',
+        claimed_at = CASE WHEN tries + 1 >= ?4 THEN NULL ELSE ?3 END
+      WHERE map = ?1 AND cluster = ?2 AND state = 'writing' AND claimed_at = ?3`)
+      .bind(map, row.cluster, at, WRITE_TRIES).run();
+    console.log(JSON.stringify({
+      route: 'topics', action: 'draft', path: row.path, map, outcome: 'no team',
+    }));
+    return { undecided: row.path };
+  }
   const space = await env.DB.prepare('SELECT mean FROM topic_reconciles WHERE map = ?').bind(map).first();
-  const res = await writeDraft(env, row, {
+  const res = await writeDraft(env, { ...row, team: chosen.team }, {
     io, now, mean: unpack(space?.mean), claimedAt: at,
   });
   return { [res.outcome]: res.path };

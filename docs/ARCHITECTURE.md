@@ -2600,8 +2600,9 @@ and an unchanged thread is never labeled twice):
   of is asked again by a later run, the runs taking turns over those, CHECK_TRIES (3) times, and
   one that did not pass is `no` for that map only (the next map's cluster is asked again). One
   draft is written a run, DRAFTS_PER_MAP (10) a map at most, to `areas/<area>/<slug>.md` of the
-  knowledge base of the team most of its threads are filed under (the order of all three steps
-  is the coverage's, below):
+  knowledge base of the team Clef says it is the work of (below, "Which team"; the team most of
+  its threads are filed under is the prior, and no answer leaves it unwritten, a try more; the
+  order of all three steps is the coverage's, below):
   `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
   the inbox found it, never a thread, a customer or a message; its counts stay in D1. A write that
   fails is tried again by a later run, the runs taking turns over those as over the checks,
@@ -2704,6 +2705,37 @@ and an unchanged thread is never labeled twice):
   draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
   "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
   title (`review` in `GET /api/topics`).
+  **Which team** a topic belongs to (src/topicteams.js, migration 0171; docs/STATE-MACHINES.md,
+  "Topic teams") is Clef's to say, not the team most of its threads are filed under: one team
+  files most of the inbox's threads, and the drafts went to its knowledge base whatever they were
+  about. Clef is asked, for each team with a knowledge base, "Is this topic the work of <team>:
+  <what it does>?" on a state of the topic's title, its question and its area (`topicState`), as
+  it is asked an area's or a technology's question of a thread, in calls of MAX_QUESTIONS. What a
+  team does (`workOf`) is the first sentence under the first heading of its `systemprompt.md`
+  ("<Team> and its threads", which every team's has), without a last clause after a colon that
+  counts its channels or its share of the inbox, MAX_WORK (400) characters at most; else "<team>
+  supports <the technologies it follows, else its catalog's>"; and "It follows threads about
+  <its areas and topics>" after it. A sentence that names a customer (by an org's name; a slug may
+  be a word) is left out, and a team with nothing to say is not asked. The team Clef is surest of
+  is picked at TEAM_MIN (0.6) or above; the majority is the tiebreak (within TEAM_TIE, 0.1, of the
+  best) and the prior (no team at TEAM_MIN). A call that failed, or a `systemprompt.md` that could
+  not be read, is no answer: nothing is decided, a draft is not written meanwhile (a try more of
+  its write, WRITE_TRIES), and a later run asks again; never the majority instead. Each decision is
+  kept by path with the question it was asked on (`topic_teams`: the team, its answer, the next
+  best and its, the majority, and how: `clef`, `tie`, `prior`). The cron writes each draft and
+  split part to the decided team's knowledge base, a write left half way in the same one (the
+  decision of the same question is kept), and decides the confirmed topics and drafts below the
+  areas, TEAMS_PER_RUN (4) a run, again when their question changed or TEAM_DAYS (7) after; the
+  knowledge-base agent's review is told why the draft is in its knowledge base. Where it differs
+  from the knowledge base that has the file, the Topics page says so and offers to move it ("Topic
+  maps"); nothing moves by itself. Measured on December 17, 2026 (`npm run topics:teams`, reading
+  only): of 24 confirmed topics, 17 where they are and 7 in another team's knowledge base (all
+  seven in the knowledge base of the team that files most threads: two commerce topics, the
+  integrations, migration, AI search, IP allowlisting and API authentication ones); 17 by Clef,
+  3 by tie (a product's storefront on the platform, both near 0.95) and 4 by the prior, where the
+  teams whose sentence names sign-in, SEO or the CDN in passing got 0.50 to 0.56 (hence TEAM_MIN
+  above them), and the team whose work it is less, as its sentence names its products only.
+  Clef's answer of one question moves by some 0.03 from call to call (hence TEAM_TIE).
   **Splitting** (src/topicsplit.js, migration 0156; docs/STATE-MACHINES.md, "Topic splits"): after
   the reconcile (none after a failed one), in a queue job of its own, of the map read back with its
   threads' vectors from CONTENT ("Topic maps"), each confirmed area and
@@ -3035,7 +3067,14 @@ in it (below); the clusters find the drafts, and **Clusters** in the bar shows t
 (`view=clusters`), for who judges a draft against what the map found, and for an address of one.
 The panel's list of the areas shows the topics the teams' files put under each, with their
 status, those under no team's area at its end, and adds, changes (status too) and follows them;
-**New and proposed** (below) is what is new.
+**New and proposed** (below) is what is new. Beside a topic whose file is in another team's
+knowledge base than Clef would put it in ("Which team" in "Labels and facts"), it says "Clef would
+put this in <team>" (Clef's answer and the next best's in its title) and offers **Move to
+<team>** to who may change both teams' topics (click it twice): the file moved at the same path
+(`POST /api/areas/transfer`, src/topicsapi.js `transferArea`), deleted first, then created there
+as it was, on a row of `topic_merges` ("Topic merges" in docs/STATE-MACHINES.md); its follows and
+Clef's answers are the path's and stay. One half done is listed in New and proposed, "Half
+moved", with Move again to finish. Nothing moves by itself.
 
 - The threads: channel threads with a `CONTENT` thread vector, at least three messages, and not
   a `meeting` or `people` thread (whose vectors say "let's meet" more than what about). Their

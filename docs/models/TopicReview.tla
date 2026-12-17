@@ -49,9 +49,9 @@
    Code (compared with this model; `npm run models -- --stamp TopicReview` after comparing):
      src/topicreviews.js runReviews de8f7cc1
      src/topicreviews.js startReview 3ce241a7
-     src/topicreviews.js submit d9d2b824
+     src/topicreviews.js submit 1278c552
      src/topicreviews.js sweepReviews dd6db98d
-     src/agent/topicreview.js topicReview ade4f757
+     src/agent/topicreview.js topicReview e0c91fd9
      src/agent/topicreview.js claimReviewWrite 6b235cc9
      src/agent/topicreview.js releaseReviewWrite b1559b34
      src/agent/topicreview.js recordReviewWrite 639b14f5

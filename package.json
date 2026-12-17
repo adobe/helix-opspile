@@ -30,6 +30,7 @@
     "facts:links": "node scripts/fact-links-measure.mjs",
     "clef:measure": "node scripts/clef-measure.mjs",
     "topics:splits": "node scripts/topic-split-measure.mjs",
+    "topics:teams": "node scripts/topic-team-measure.mjs",
     "truth": "node scripts/truth.mjs",
     "models": "node scripts/models.mjs",
     "build": "node scripts/ui-markdown.mjs",
