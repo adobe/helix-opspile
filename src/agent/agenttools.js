@@ -54,7 +54,7 @@ import { searchProblem } from './websearch.js';
  *   (src/agent/membership.js): on Teams admin-bot (teams-admin-agent), on Slack AEM Ops
  *   Automation (the slack-automation relay), each through a service binding. The admins
  *   approve, as when a person asks the bot. Someone at Adobe may ask for another channel the
- *   agent reads, where it is on there too.
+ *   agent reads, where it is on there too. On for every team (migration 0168) and every new one.
  * - `web_search`: the agent searches the public web, through Microsoft Web IQ, or Cloudflare's
  *   Web Search API and AI Gateway (src/agent/websearch.js), for pages it has no address for;
  *   it reads them on its computer (playwright-cli, curl). On for every team
@@ -116,12 +116,13 @@ export const AGENT_TOOLS = [
     tool: 'local_browser',
     title: 'Request a native browser session',
     names: ['slicc lease'],
-    description: 'With Computer on and the Browser + SLICC CLI image selected, the agent can ask'
+    description: 'With Computer on, the agent can ask'
       + ' to use a staff member’s browser. Turning this on does not grant access.',
     note: 'The person connecting approves the sites, permissions and duration in their terminal.'
       + ' The agent can read pages and, with extra permissions, fill in forms, run JavaScript or'
       + ' read cookies and site storage.',
     platforms: null,
+    newTeams: true,
   },
   {
     tool: 'extraction_rules',
@@ -183,6 +184,7 @@ export const AGENT_TOOLS = [
       + ' someone at Adobe.',
     platforms: ['slack', 'teams'],
     needs: membershipOn,
+    newTeams: true,
   },
   {
     tool: 'web_search',

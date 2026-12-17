@@ -729,6 +729,11 @@ describe('browser session policy and ingress', () => {
     const policy = () => leasePolicy(env, 'a');
     const first = await policy();
     assert.ok(first);
+    // A team that chose no image has the default, slicc (a new generation, as any change of
+    // the team's options is).
+    sqlite.exec("DELETE FROM agent_tool_options WHERE name = 'image'");
+    assert.equal(JSON.parse((await policy()).version).image, 'slicc');
+    sqlite.exec("INSERT INTO agent_tool_options VALUES ('computer','support','image','slicc','Ada','now')");
     assert.equal(await leasePolicy(env, 'kb:support:'), null);
     assert.equal(await leasePolicy(env, 'missing'), null);
     const me = { id: 1, staff: true };

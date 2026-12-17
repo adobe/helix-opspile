@@ -25,7 +25,7 @@
  *   COMPUTER_TOKEN=… npm run computer:check -- --images https://<stage worker>
  *   npm run computer:check -- --measure default,48/48 http://localhost:8788
  *
- * `--measure` checks nothing: it measures what an agent of the GitHub image costs, with each
+ * `--measure` checks nothing: it measures what an agent of the slicc image costs, with each
  * cache it names (`measure`: the Worker's own, and what the isolate keeps in all and of one
  * file, in MiB): its steps, the GETs of the images bucket, and what the isolate keeps.
  * `--images` first puts into the Worker's bucket the objects of the images it lacks
@@ -47,10 +47,11 @@ import { appendFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DEFAULT_IMAGE } from '../../src/agent/image.js';
 import { build, missingFrom, objectsOf } from '../computer-images.mjs';
 
 /**
- * The checks: `command` runs on the kernel with `image` (base by default), on a computer of
+ * The checks: `command` runs on the kernel with `image` (slicc by default), on a computer of
  * its own per image (so a check does not reboot another's kernel) or of its own `thread`, with
  * `uploads` (`{ name: text }`) put there first, and passes when its output matches `match`
  * (stdout, then stderr) and its exit code is 0.
@@ -98,26 +99,26 @@ export function uploadChecks() {
 }
 
 /**
- * Two commands of an agent of the GitHub image, in order, on a computer of their own: once the
+ * Two commands of an agent of the slicc image, in order, on a computer of their own: once the
  * second made its object exceed its memory (kernel 1.189.0 kept a copy of every program it
- * ran, gh's 50 MB too, beside the image cache's).
+ * ran, beside the image cache's; then gh's 50 MB, of an image since dropped, the largest).
  */
-export const GITHUB_SESSION = [
-  'GH_TOKEN=x gh version | head -1 | cut -d" " -f1-2 && echo \'{"a":1}\' | jq -c .'
+export const SESSION = [
+  'slicc --version | cut -d" " -f1 && echo \'{"a":1}\' | jq -c .'
     + ' && printf "a\\n" | grep a | sed s/a/b/ | awk \'{print}\''
     + ' && curl -sS -o /dev/null -w "%{http_code}\\n" https://www.aem.live/'
     + ' && dig +short www.aem.live | grep -c . && qjs -e "console.log(6 * 7)"'
     + ' && openssl version | cut -d" " -f1',
   'cd /tmp && rm -rf c && git clone -q --depth 1 https://github.com/adobe/helix-shared c'
     + ' && git -C c log --oneline | wc -l && printf "a: 1\\n" | yq .a'
-    + ' && GH_TOKEN=x gh version | head -1 | cut -d" " -f1-2'
+    + ' && playwright-cli --version | cut -d" " -f1'
     + ' && tar --version | head -1 | cut -d" " -f1-2 && gzip --version | head -1 | cut -d" " -f1'
     + ' && diff --version | head -1 | cut -d" " -f1 && tree --version | cut -d" " -f1'
     + ' && printf "<p>hi</p>" | html2markdown && echo hi | xxd -p && file -b c/package.json',
 ];
-const GITHUB_SESSION_OUTPUT = [
-  /^gh version\n\{"a":1\}\nb\n200\n[1-9]\d*\n42\nOpenSSL\n$/,
-  /^1\n1\ngh version\ntar \(GNU\ngzip\ndiff\ntree\nhi\n68690a\nJSON text data\n$/,
+const SESSION_OUTPUT = [
+  /^slicc\n\{"a":1\}\nb\n200\n[1-9]\d*\n42\nOpenSSL\n$/,
+  /^1\n1\nplaywright-cli\ntar \(GNU\ngzip\ndiff\ntree\nhi\n68690a\nJSON text data\n$/,
 ];
 
 export const CHECKS = [
@@ -236,27 +237,15 @@ export const CHECKS = [
       + ' && patch -s x < p && tail -1 x && echo hi | xz | xz -dc && echo hi | bzip2 | bzcat',
     match: /^JSON text data\n68690a\nc\nhi\nhi\n$/,
   },
-  {
-    // gh.wasm is 50 MB: its own Dynamic Worker, and its imports module beside it. Without a
-    // real token, GitHub's own 401 shows that gh's HTTP reaches it through the transport.
-    name: 'github: gh version, and gh api to github.com',
-    image: 'github',
-    command: 'gh version | head -1 | cut -d" " -f1-3'
-      + ' && { GH_TOKEN=not-a-token gh api rate_limit 2>&1 | grep -c "Bad credentials"; true; }',
-    match: /^gh version 2\.\d+\.\d+\n[1-9]\n$/,
-    timeout: 120,
-  },
-  ...GITHUB_SESSION.map((command, i) => ({
-    name: `github: a session, command ${i + 1} of ${GITHUB_SESSION.length}`,
-    image: 'github',
-    thread: 'github-session',
+  ...SESSION.map((command, i) => ({
+    name: `slicc: a session, command ${i + 1} of ${SESSION.length}`,
+    thread: 'session',
     command,
-    match: GITHUB_SESSION_OUTPUT[i],
+    match: SESSION_OUTPUT[i],
     timeout: 120,
   })),
   {
     name: 'data: sqlite3, strings',
-    image: 'data',
     command: "sqlite3 :memory: 'select 6 * 7' && printf \"\\0\\0hello\\0\" | strings",
     match: /^42\nhello\n$/,
   },
@@ -264,7 +253,6 @@ export const CHECKS = [
   // with Browser Run behind it (src/agent/browser.js, BROWSER_RUN_TOKEN), 503 without.
   {
     name: 'browser: playwright-cli starts, and the kernel serves CDP',
-    image: 'browser',
     command: 'playwright-cli --help | head -1; dirname "$SLICC_CDP_URL"; curl -s -o /dev/null -w "%{http_code}\\n" http://127.0.0.1:9222/json/version',
     match: /^playwright-cli - run playwright mcp commands from terminal\nws:\/\/127\.0\.0\.1:9222\/devtools\/browser\n(200|503)\n$/,
   },
@@ -292,7 +280,7 @@ export const CHECKS = [
     timeout: 120,
   },
   ...uploadChecks(),
-  // Graphviz's dot (the diagrams layer), in Base.
+  // Graphviz's dot (the diagrams layer), in the agents' image.
   {
     name: 'kernel: dot lays out a graph, as SVG and JSON',
     command: "printf 'digraph { a -> b }' | dot -Tsvg | grep -c 'class=\"node\"'; printf 'digraph { a -> b }' | dot -Tjson | grep -c '\"name\": \"a\"'",
@@ -301,15 +289,15 @@ export const CHECKS = [
 ];
 
 /**
- * Files of the base image read in parts, as a program reads a data file (file's magic, under
+ * Files of the agents' image read in parts, as a program reads a data file (file's magic, under
  * the isolate's per-file limit, and yq's wasm, over it): whole, its first 1.5 MB, its last
  * 3 MB and 100 kB from 2 MB on, none of them where a piece of the image driver begins or
  * ends (src/agent/image.js), each checked against what `built` (`build`) has of it.
  */
 export function rangeChecks(built) {
   const sha256 = (data) => createHash('sha256').update(data).digest('hex');
-  const base = built.images.find((i) => i.name === 'base');
-  const files = new Map(base.layers.flatMap(({ name }) => built.layers.get(name).layer.files)
+  const image = built.images.find((i) => i.name === DEFAULT_IMAGE);
+  const files = new Map(image.layers.flatMap(({ name }) => built.layers.get(name).layer.files)
     .map((f) => [f.path, f]));
   return [
     'node_modules/@ai-ecoverse/wasm-file/share/misc/magic.mgc',
@@ -320,7 +308,7 @@ export function rangeChecks(built) {
       body.subarray(2_000_000, 2_100_000)];
     const at = `/opt/image/${path}`;
     return {
-      name: `base: ${path.split('/').pop()} read whole and in parts`,
+      name: `${DEFAULT_IMAGE}: ${path.split('/').pop()} read whole and in parts`,
       command: `f=${at}; sha256sum < $f; head -c 1500000 $f | sha256sum;`
         + ' tail -c 3000000 $f | sha256sum; tail -c +2000001 $f | head -c 100000 | sha256sum',
       match: new RegExp(`^${parts.map((p) => `${sha256(p)}  -\\n`).join('')}$`),
@@ -493,7 +481,7 @@ export async function syncImages(origin, built, { token, log = console.log, retr
  * fails because it ran before.
  */
 export async function runCheck(origin, check, { token, run, retry = {} }) {
-  const image = check.image || 'base';
+  const image = check.image || DEFAULT_IMAGE;
   const thread = `check-${run}-${check.thread || image}`;
   const headers = { 'content-type': 'application/json', ...headersOf(token) };
   const started = Date.now();
@@ -609,8 +597,8 @@ export function cachesOf(spec = 'default') {
 const MB = (n) => Math.round((n || 0) / 1e5) / 10;
 
 /**
- * What an agent of the GitHub image costs, on the computer at `origin`, with each of `caches`
- * (cachesOf), each on an agent of its own: GITHUB_SESSION, then its kernel ended and the first
+ * What an agent of the slicc image costs, on the computer at `origin`, with each of `caches`
+ * (cachesOf), each on an agent of its own: SESSION, then its kernel ended and the first
  * command again (as when the object lets its kernel go and boots it again), each with its time
  * and what the isolate asked of the images bucket then and keeps: `[{ label, steps: [{ name,
  * ms, ok, gets, fetchedMB, keptMB, error }] }]`. What an object uses of its 128 MB is not to be
@@ -642,7 +630,7 @@ export async function measure(origin, caches, { token, run, log = console.log } 
       const started = Date.now();
       const body = await post(thread, '/', {
         command,
-        image: 'github',
+        image: DEFAULT_IMAGE,
         timeout: 120,
         ...(first ? { cache: cache.mib ? { mib: cache.mib, fileMib: cache.fileMib } : {} } : {}),
       }).catch((e) => ({ error: reasonOf(e) }));
@@ -663,13 +651,13 @@ export async function measure(origin, caches, { token, run, log = console.log } 
         + ` (${result.fetchedMB} MB), ${result.keptMB} MB kept${result.error ? `, ${result.error}` : ''}`);
     };
     // eslint-disable-next-line no-await-in-loop
-    await exec('command 1', GITHUB_SESSION[0], true);
+    await exec('command 1', SESSION[0], true);
     // eslint-disable-next-line no-await-in-loop
-    await exec('command 2', GITHUB_SESSION[1]);
+    await exec('command 2', SESSION[1]);
     // eslint-disable-next-line no-await-in-loop
     await post(thread, '/drop', {}).catch(() => {});
     // eslint-disable-next-line no-await-in-loop
-    await exec('command 1, its kernel booted again', GITHUB_SESSION[0]);
+    await exec('command 1, its kernel booted again', SESSION[0]);
     out.push({ label: cache.label, steps });
   }
   return out;
@@ -681,7 +669,7 @@ export function measuredOf(results) {
     ...r.steps.map((s) => `| ${r.label} | ${s.ok ? '✅' : '❌'} ${s.name} | ${s.ms} ms | ${s.gets ?? '–'}`
       + ` (${s.fetchedMB} MB) | ${s.keptMB} MB |${s.error ? ` ${s.error.replace(/\|/g, '/')}` : ''}`),
   ]);
-  return ['### What an agent of the GitHub image costs', '',
+  return ['### What an agent of the slicc image costs', '',
     '| Cache (MiB, of one file) | Step | Time | GETs (fetched) | Kept |', '| --- | --- | --- | --- | --- |',
     ...rows, ''].join('\n');
 }
