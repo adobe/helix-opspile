@@ -23,6 +23,8 @@
  *   Rename, Move under and Merge into in its More actions menu (the admin team and the team's
  *   managers, as they change areas), so that the row's actions stay on one line.
  * - **Splits**: a topic the cron split, its parts under it, drafts or still to be written.
+ * - A draft, or a split's parts, under an area: how much of the area its confirmed topics cover
+ *   now (`coverage`, which the page's list of the areas shows too), what confirming it adds to.
  * - **Alike enough to merge**: a draft and a topic beside it that Clef answers alike.
  * - **For the catalog**: one product's cluster, or a part of a technology, proposed as a Feature:
  *   a link to its catalog team's agent with the question in its box; nothing is written.
@@ -52,6 +54,44 @@ globalThis.TopicNew = (() => {
     cohesion: 'spread out',
     covered: 'a cluster inside it',
   };
+
+  /**
+   * How much of an area its confirmed topics cover (GET /api/topics `coverage`, src/topiccoverage.js
+   * `areaCoverage`: `{ threads, asked, covered, topics }` of its threads of 26 weeks), as a short
+   * text, the counts in its title, or '' for none. `to ask`: those Clef has not answered every
+   * confirmed topic of it on yet (the backfill's), which count neither way.
+   */
+  function coverage(c) {
+    if (!c || !c.threads) return '';
+    if (!c.topics) {
+      return `<span class="cov none" title="${esc(coverageTitle(c))}">no topics</span>`;
+    }
+    const left = c.threads - c.asked;
+    const pct = c.asked ? `${Math.round((100 * c.covered) / c.asked)}%` : 'not asked yet';
+    return `<span class="cov" title="${esc(coverageTitle(c))}">${esc(pct)}${c.asked && left ? `<span class="sub">${esc(left)} to ask</span>` : ''}</span>`;
+  }
+
+  /** What area coverage `c` counted, said in full: a title. */
+  function coverageTitle(c) {
+    if (!c.topics) return `No confirmed topic under it: none of its ${plural(c.threads, 'thread')} of the last 26 weeks is in one`;
+    const left = c.threads - c.asked;
+    return `Of its ${plural(c.threads, 'thread')} of the last 26 weeks, Clef was asked about every confirmed topic of it on ${c.asked}, and put ${c.covered} of those in one${left ? `; ${left} not asked yet, which the backfill asks` : ''}`;
+  }
+
+  /**
+   * The area a topic under `parent` would cover, a draft's or a split's part: an area's coverage
+   * now, or '' under a topic (its part's threads are its topic's already).
+   */
+  function covers(parent, ctx) {
+    const area = String(parent || '');
+    const c = area && !area.includes('/') && ctx.coverage ? ctx.coverage(area) : null;
+    if (!c || !c.threads) return '';
+    const name = esc(ctx.nameOf(area));
+    let now = 'which has no confirmed topic yet';
+    if (c.topics && !c.asked) now = 'whose topics Clef has not been asked about yet';
+    else if (c.topics) now = `of which its topics cover ${Math.round((100 * c.covered) / c.asked)}% now`;
+    return `<p class="sub facts cover" title="${esc(coverageTitle(c))}">Would cover threads of ${name}, ${esc(now)}</p>`;
+  }
 
   /** Clef's check of a cron draft: of its own most typical threads, and of its area's others. */
   function check(c) {
@@ -131,6 +171,7 @@ globalThis.TopicNew = (() => {
         <span class="sub">in ${esc(ctx.nameOf(d.parent))}</span>${ctx.spark(Address.topicNode(d.id))}</div>
       <p class="theme">Threads about ${esc(d.what)}</p>
       <p class="sub facts">${who}, ${esc(counts)}${d.found && d.by === 'inbox' ? ` <span class="sub" title="Counted by the last topic map that found it">(its cluster: ${esc(plural(d.found.threads, 'thread'))})</span>` : ''}</p>
+      ${covers(d.parent, ctx)}
       ${d.check || d.review ? `<p class="sub facts">${check(d.check)}${d.check && d.review ? ' · ' : ''}${d.review ? ctx.reviewBy(d) : ''}</p>` : ''}
       ${d.review?.note ? `<p class="sub note" title="What the agent said of its review">${esc(d.review.note)}</p>` : ''}
       ${examples(d, ctx)}
@@ -203,7 +244,7 @@ globalThis.TopicNew = (() => {
       const rows = [...s.drafts.map((id) => byId.get(id)).filter(Boolean).map((x) => draftRow(x, ctx)), ...s.parts.map(partRow)];
       if (rows.length) {
         parts.push(`<h4>${esc(s.name)} in ${esc(s.k)} parts <span class="sub">${esc(s.why.map((w) => WHY[w] || w).join(', '))}; ${esc(plural(s.threads, 'thread'))}, ${esc(plural(s.customers, 'customer'))}</span></h4>
-          <ul class="newlist newsplit">${rows.join('')}</ul>`);
+          ${covers(s.path, ctx)}<ul class="newlist newsplit">${rows.join('')}</ul>`);
       }
     }
     if ((d.merges || []).length) {
@@ -217,6 +258,6 @@ globalThis.TopicNew = (() => {
   }
 
   return {
-    render, featureAsk, PART_STATES, setEsc(fn) { esc = fn; },
+    render, featureAsk, coverage, PART_STATES, setEsc(fn) { esc = fn; },
   };
 })();

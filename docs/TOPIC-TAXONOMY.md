@@ -116,7 +116,9 @@ the reconcile's match, and COVERED for a cluster inside a broad topic).
 
 Built (docs/ARCHITECTURE.md, "Labels and facts"; src/topicdrafts.js): the reconcile, the
 candidates, Clef's check, the distributed writes, the routing of one team's cluster, and the
-limits. Still to come:
+limits; and the order, by coverage (src/topiccoverage.js): how much of each area its confirmed
+topics cover, shown on the Topics page, and the candidates of the areas with the most threads
+left uncovered named, checked and written first, splits too, within the same caps. Still to come:
 
 - **One product's cluster** is kept as a proposal (`topic_candidates`, `proposed`, its product in
   `target`) and not written: the catalog has no `status`, a Feature is asked in every channel at

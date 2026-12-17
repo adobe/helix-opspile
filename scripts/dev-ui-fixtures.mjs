@@ -629,6 +629,12 @@ export const TOPIC_PAGE = {
     ['product', 'Forms and integrations', 'Adaptive forms'],
   ],
   matched: [['CDN purge and stale cache', 'cdn/purge-and-stale-cache']],
+  // How much of each area its confirmed topics cover (src/topiccoverage.js), in the areas' list and
+  // beside New and proposed's drafts: Image delivery, confirmed by a follow, is a backfill under
+  // way, which this share of CDN's threads outside it has not been asked about yet ("to ask", not
+  // a gap); SEO's other threads are asked and in no topic, and an area with no confirmed topic
+  // says so.
+  coverage: { unasked: ['cdn/image-delivery', 0.4] },
   individual: {
     path: 'cdn/redirect-loops', team: 'experience-workspace', title: 'A redirect loop on the sign-in page',
   },

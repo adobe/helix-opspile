@@ -647,6 +647,19 @@ export function seedTopicTree(DB, { answers = [], page = {}, now = Date.now() } 
           AND json_type(COALESCE(subtopics, '{}'), ?1) IS NULL`).run(key, a);
     }
   }
+  // A backfill under way (TOPIC_PAGE.coverage): a share of the area's threads outside a topic
+  // confirmed lately not asked about it yet, the first by key.
+  if (page.coverage?.unasked) {
+    const [path, share] = page.coverage.unasked;
+    const key = `$."${path}"`;
+    const rows = db.prepare(`SELECT a.thread FROM thread_areas a
+      WHERE a.area = ?1 AND NOT EXISTS (SELECT 1 FROM thread_areas b WHERE b.thread = a.thread
+        AND b.area = ?2) ORDER BY a.thread`).all(path.split('/')[0], path);
+    const unasked = db.prepare('UPDATE labels SET subtopics = json_remove(subtopics, ?1) WHERE thread = ?2');
+    for (const r of rows.slice(0, Math.round(rows.length * share))) {
+      unasked.run(key, r.thread);
+    }
+  }
   const keysOf = (path) => map.threads.filter((t) => topicsOf.get(t.key)?.includes(path))
     .map((t) => t.key);
   const clusterOf = (name) => map.topics.find((t) => t.label === name)?.id;

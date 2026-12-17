@@ -2600,7 +2600,8 @@ and an unchanged thread is never labeled twice):
   of is asked again by a later run, the runs taking turns over those, CHECK_TRIES (3) times, and
   one that did not pass is `no` for that map only (the next map's cluster is asked again). One
   draft is written a run, DRAFTS_PER_MAP (10) a map at most, to `areas/<area>/<slug>.md` of the
-  knowledge base of the team most of its threads are filed under:
+  knowledge base of the team most of its threads are filed under (the order of all three steps
+  is the coverage's, below):
   `status: draft`, `generated: { by: inbox:topics }`, its title and description and a line saying
   the inbox found it, never a thread, a customer or a message; its counts stay in D1. A write that
   fails is tried again by a later run, the runs taking turns over those as over the checks,
@@ -2621,6 +2622,34 @@ and an unchanged thread is never labeled twice):
   as ("Topic maps"). Each step
   is logged (`route: 'topics'`, `action: 'reconcile'`, `name`, `check`, `draft`, `remove`,
   `review`), and each map's counts are kept in `topic_reconciles`.
+  **Coverage** (src/topiccoverage.js, migration 0169): of an area's channel threads of the last
+  COVERAGE_WEEKS (26, the split's) weeks (`thread_areas`), those Clef asked about its confirmed
+  topics, and of those the share it put in one at TOPIC_MIN (`areaCoverage`). A thread is asked
+  once it has an answer to every confirmed topic of its area (`labels.subtopics`) or a yes to one:
+  one asked about the old topics and not yet about a topic confirmed since is "to ask", counted
+  apart and neither way, so a backfill under way reads as threads to ask, never as a gap. Drafts,
+  parts and topics that are off count for nothing. Measured on production (December 17, 2026: 24
+  confirmed topics under 12 of 17 areas), a read by index of some 10,000 rows of thread_areas, 84,000
+  rows read and under 200 ms; asked so, commerce is 81% covered, SEO 87%, auth 58%, code 43%,
+  frontend 46%, assets 37%, security 29%, performance 25%, authoring 16%, integrations 17%,
+  project 15%, publishing 12%, and five areas, of 2,300 threads, have no topic; of the threads with
+  any answer instead (as asked of a few topics), auth, code, commerce and SEO read 13 to 22 points
+  lower while a topic confirmed since is backfilled. The Topics page shows it beside each area
+  (`GET /api/topics` `coverage`, kept COVERAGE_TTL_MS, five minutes, per database) and beside each
+  draft and split under an area in New and proposed ("would cover threads of …"). The cron takes
+  a map's candidates by it: the reconcile counts each area's coverage with its read and stores, on
+  each candidate's row, how many threads of its area are left uncovered (`uncovered`: its threads
+  times the share not covered, the share of every area with COVERAGE_MIN, 20, asked where it has
+  fewer and has topics, all of them where it has none) and keeps the counts in its report; the
+  split stores the same on its parts from that report (an area's split its area's, a topic's none:
+  its parts' threads are its topic's already), and takes SPLIT_PARTS of the paths by it before
+  their threads. Naming, checking and writing go by RANK, `uncovered × customers` (an area's
+  uncovered threads that a cluster of more customers is more likely to be a topic of), then the
+  customers, then the cluster: after the turns of those whose check or write failed, which stay
+  first (docs/models/TopicChecks.tla), so within the same caps the areas least covered get their
+  drafts first, a big area barely covered before a small one covered well. The rank is fixed with
+  the row, so every run reads the same order of a map; a count that failed stores none, and those
+  rows go by their customers, as before.
   **The knowledge-base agent reviews what the cron wrote** (src/topicreviews.js,
   src/agent/topicreview.js, migration 0155; docs/STATE-MACHINES.md, "Topic review"): each done
   row of `topic_writes` that wrote a draft, of the last REVIEW_WITHIN_MS (14 days), starts one
@@ -2696,7 +2725,8 @@ and an unchanged thread is never labeled twice):
   `split`, its area the path), named, checked (against the path's other threads) and written by
   the writer above as a draft under the path, recorded in `topic_writes` with the path it is a
   part of (`split`). The splits share the writer's DRAFTS_PER_MAP, and take half of it at most
-  (SPLIT_PARTS, the paths with the most threads first; the others' parts wait, `later`). A path is
+  (SPLIT_PARTS, the areas with the most threads left uncovered first, "Coverage" above, then the
+  paths with the most threads; the others' parts wait, `later`). A path is
   not split again while a split of it is open (a part of another map's that may still be
   written, a write of one recorded in the last day, or a part that is a draft: `OPEN_SPLIT`), nor
   once a person dismissed a part of its split and confirmed none (`DISMISSED_SPLIT`; the
@@ -3237,6 +3267,10 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
 - **Splits**: a topic a map split (`topic_splits`), its parts under it: the drafts written of
   it (`topic_writes.split`), with all of the above, and those still to be (`topic_candidates` of
   kind `split`: to be named, checked, written, waiting).
+- Beside a draft under an area, and a split of an area, the area's coverage now ("Labels and
+  facts", "Coverage"): "would cover threads of Authoring, of which its topics cover 16% now", its
+  counts and the threads still to ask in its title; none beside a part of a topic, which covers no
+  thread its topic does not. The panel's list of the areas has it too, in a column of its own.
 - **Alike enough to merge** (`mergeSuggestions`): a draft and a topic beside it, under one parent,
   that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
   MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
