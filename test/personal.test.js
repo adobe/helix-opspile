@@ -21,7 +21,9 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { api } from '../src/api.js';
-import { pkcs8Pem, appManifest, WRITE_PERMISSIONS } from '../src/github.js';
+import {
+  appManifest, forgetGithub, pkcs8Pem, WRITE_PERMISSIONS,
+} from '../src/github.js';
 import { seal } from '../src/post.js';
 import { sidebarNote } from '../src/sidebar.js';
 import { routedRequests } from '../src/toolrequests.js';
@@ -393,6 +395,28 @@ describe('a person\'s GitHub', () => {
     assert.equal(await disconnectUser(e, 1, { fetch: github }), true);
     assert.ok(seen.some(([m, u]) => m === 'DELETE' && u === 'https://api.github.com/applications/Iv1.users/grant'));
     assert.equal((await githubUserView(e, 1)).connected, false);
+  });
+
+  it('names only Adobe\'s own organizations it reaches, and counts the others', async () => {
+    const e = { ...env(), ADOBE_GITHUB_ORGS: 'adobe-labs, adobe-sites' };
+    await withWriteApp(e);
+    forgetGithub();
+    globalThis.fetch = async (u) => {
+      const at = String(u);
+      if (at.endsWith('/app/installations?per_page=100')) {
+        return Response.json([
+          { id: 1, account: { login: 'Adobe-Labs', type: 'Organization' } },
+          { id: 2, account: { login: 'acme-customer', type: 'Organization' } },
+          { id: 3, account: { login: 'adobe-sites', type: 'Organization' }, suspended_at: '2026-10-01T00:00:00Z' },
+        ]);
+      }
+      throw new Error(`unexpected ${at}`);
+    };
+    const view = await githubUserView(e, 2);
+    assert.deepEqual(view.accounts, ['Adobe-Labs']);
+    assert.equal(view.others, 1);
+    assert.ok(!JSON.stringify(view).includes('acme-customer'), 'a customer\'s organization is never named');
+    forgetGithub();
   });
 
   it('is offered to its owner, and granted only once it is connected', async () => {

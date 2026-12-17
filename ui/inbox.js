@@ -12836,7 +12836,9 @@ const toolRow = ({
 function myToolsGithub(g) {
   if (!g) return '';
   if (!g.available) return toolRow({ name: 'GitHub', state: 'not set up', about: esc(g.problem || 'Not set up in this inbox.'), acts: '' });
-  const where = g.accounts?.length ? ` in ${andList(g.accounts.map((a) => `<span class="mt-acct">${esc(a)}</span>`))}` : '';
+  const names = (g.accounts || []).map((a) => `<span class="mt-acct">${esc(a)}</span>`);
+  if (g.others) names.push(`${g.others} other account${g.others === 1 ? '' : 's'}`);
+  const where = names.length ? ` in ${andList(names)}` : '';
   const about = `Issues, comments and pull requests as you${where}, as far as your own access goes.`;
   if (!g.connected) {
     return toolRow({
@@ -12861,7 +12863,7 @@ function myToolsServer(s) {
   else if (s.checkError) [st, tone] = ['unreachable', 'warn'];
   else if (s.checkedAt) [st, tone] = [`${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}`, 'ok'];
   const sign = s.auth === 'oauth' && s.enabled
-    ? `<button type="button" data-mt="sign" data-id="${esc(s.id)}"${signedOut ? ' class="primary"' : ''}>${signedOut ? 'Sign in' : 'Sign in again'}</button>` : '';
+    ? `<button type="button" data-mt="sign" data-id="${esc(s.id)}"${signedOut ? ' class="primary"' : ''}>${signedOut ? 'Sign in' : 'Sign in again'}</button>${signedOut ? '' : `<button type="button" data-mt="signout" data-id="${esc(s.id)}">Sign out</button>`}` : '';
   const about = `<span class="mono">${esc(s.url)}</span>${s.description ? ` · ${esc(s.description)}` : ''}`;
   return toolRow({
     name: s.name,

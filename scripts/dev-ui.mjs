@@ -818,6 +818,7 @@ const myTools = {
     problem: null,
     app: { slug: 'opspile-users', installUrl: 'https://github.com/apps/opspile-users/installations/new' },
     accounts: ['acme-labs', 'example-demos'],
+    others: 1,
     connected: false,
     login: null,
     name: null,
