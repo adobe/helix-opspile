@@ -1401,7 +1401,11 @@ selects it). The answer's id is the message's with `:answer`: a turn kept twice 
 failed one is replaced by the next attempt's, and a finished one by nothing. It is never dated
 before its message. Whether a turn is the sidebar's is not stored: it is read from the turn's input
 (`turnSidebar`), at every `post_message` and `add_reaction`, which refuse while it is, and when the
-transcript cannot be read, and at `request_membership`, which then files for the sidebar message's
+transcript cannot be read, unless the colleague whose message the turn answers (`currentSpeaker`,
+read again from the latest input: nobody once a thread message was steered in) granted the thread
+post_message themselves and the grant is in force (`sidebarRefusal`, `grantedBy`: not a colleague's
+grant, not the team's switch, not a failed read; [SidebarPost.tla](models/SidebarPost.tla)), and
+at `request_membership`, which then files for the sidebar message's
 author only, and for nobody when it cannot say which message that is. A delivery follows a pending sidebar message
 instead of steering into it (`whenBusy`), so no other input becomes its turn's; one that did anyway
 ends it as failed (`sidebarTurns`). Answers are kept from every sidebar turn of the transcript, each

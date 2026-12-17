@@ -18,9 +18,12 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-work
 import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durable';
 import { whenBusy } from '../src/agent/delivery.js';
 import {
-  inSidebar, keepAnswer, keepAnswers, talk,
+  currentSpeaker, inSidebar, keepAnswer, keepAnswers, talk,
 } from '../src/agent/sidebar.js';
-import { agentToolsExtension, opspileExtension } from '../src/agent/tools.js';
+import { agentToolsExtension, opspileExtension, sidebarRefusal } from '../src/agent/tools.js';
+import {
+  grantedBy, grantToolRequest, insertToolRequest, revokeToolRequest,
+} from '../src/toolrequests.js';
 import { latestTurn, sidebarTurns, turnSidebar } from '../src/agent/turn.js';
 import {
   addSidebarFollowup, addSidebarMessage, inputText, keepSidebarAnswer, MAX_ANSWER, seeSidebar,
@@ -31,6 +34,10 @@ import { d1 } from './d1.js';
 // Made-up people, ids and tokens only.
 const ADA = {
   id: 1, email: 'ada@staff.example', name: 'Ada', staff: 1,
+};
+// Only in the test that grants: others make their own people.
+const BEA = {
+  id: 77, email: 'bea@staff.example', name: 'Bea', staff: 1,
 };
 const SLACK = 'slack:E1:C1:1792584000.000100';
 const OTHER = 'slack:E1:C1:1792584999.000100';
@@ -133,6 +140,93 @@ describe('the sidebar', () => {
     const before = entries.slice(0, entries.map((e) => e.kind).lastIndexOf('pi.user'));
     assert.equal(turnSidebar(before), null);
     assert.equal(latestTurn(before).sidebar, undefined);
+  });
+
+  it('posts from the sidebar of whoever granted post_message themselves, and only theirs', async () => {
+    const e = env();
+    e.DB.sqlite.prepare('INSERT INTO people (id, email, name, staff) VALUES (?, ?, ?, ?)')
+      .run(BEA.id, BEA.email, BEA.name, BEA.staff);
+    const id = sidebarId();
+    await addSidebarMessage(e, SLACK, {
+      id, person: ADA.id, name: ADA.name, text: 'Post it, I granted it.',
+    });
+    // Ada granted it to this thread (src/toolrequests.js), as decideTool does.
+    const grant = async (by) => {
+      const r = await insertToolRequest(e, `tr${by}`, SLACK, {
+        sidebar: id, kind: 'tool', name: 'post_message', title: 'Post messages', reason: 'To answer.',
+      });
+      assert.ok(await grantToolRequest(e, r.id, by));
+      return r.id;
+    };
+    const granted = await grant(ADA.id);
+    const posts = [];
+    globalThis.fetch = async (url, init) => {
+      posts.push(JSON.parse(init.body));
+      return Response.json({ ok: true, ts: '1792585000.000100' });
+    };
+    const results = [];
+    const capture = (next) => (context) => {
+      const last = context.messages[context.messages.length - 1];
+      results.push({ text: last.content.map((c) => c.text).join(''), error: last.isError });
+      return next;
+    };
+    const step = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' });
+    await run([sidebarNote({ id, by: 'Ada', text: 'Post it, I granted it.' })], [
+      () => step('post_message', { text: 'It is the CDN.' }),
+      capture(fauxAssistantMessage('Posted it.')),
+    ], (registry, transcript) => {
+      registry.install(agentToolsExtension({
+        env: e,
+        hasThread: true,
+        target: async () => ({
+          key: SLACK, team: 'helix', org: 'acme', source: 'slack', tenant: 'E1', channelId: 'C1',
+        }),
+        posted: async () => {},
+        // As ThreadAgent's: the transcript the turn is in, and who wrote its sidebar message.
+        inSidebar: () => inSidebar({ harness: { messages: transcript } }),
+        speaker: () => currentSpeaker({ env: e, name: SLACK, harness: { messages: transcript } }),
+      }, ['post_message']));
+    });
+    assert.deepEqual(results.map((r) => r.error), [false]);
+    assert.match(results[0].text, /^posted on Slack/);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].text, 'It is the CDN.');
+
+    // The same check, for each turn it refuses.
+    const turn = (inside, speaker) => ({
+      env: e, inSidebar: async () => inside, speaker: async () => speaker,
+    });
+    assert.equal(await sidebarRefusal(turn(true, ADA.id), SLACK), null);
+    assert.equal(await sidebarRefusal(turn(false, null), SLACK), null, 'a turn on the thread');
+    // Bea's sidebar message does not post on the grant Ada gave.
+    assert.match(await sidebarRefusal(turn(true, BEA.id), SLACK), /^Not while you answer a sidebar message/);
+    // Nobody: a thread message steered in, or a transcript that cannot be read.
+    assert.match(await sidebarRefusal(turn(true, null), SLACK), /^Not while/);
+    const unreadable = {
+      env: e,
+      inSidebar: async () => true,
+      speaker: async () => {
+        throw new Error('gone');
+      },
+    };
+    assert.match(await sidebarRefusal(unreadable, SLACK), /^Not while/);
+    // Another thread, the grant ended, a D1 that fails: no.
+    assert.match(await sidebarRefusal(turn(true, ADA.id), OTHER), /^Not while/);
+    const later = new Date(Date.now() + 25 * 60 * 60 * 1000);
+    assert.match(await sidebarRefusal(turn(true, ADA.id), SLACK, later), /^Not while/);
+    const overloaded = () => {
+      throw new Error('overloaded');
+    };
+    const failing = { ...turn(true, ADA.id), env: { DB: { prepare: overloaded } } };
+    assert.match(await sidebarRefusal(failing, SLACK), /^Not while/);
+    // Revoked: no more.
+    assert.ok(await revokeToolRequest(e, granted, BEA.id));
+    assert.equal(await grantedBy(e, SLACK, 'post_message', ADA.id), false);
+    assert.match(await sidebarRefusal(turn(true, ADA.id), SLACK), /^Not while/);
+    // Bea's own grant lets her sidebar post, not Ada's.
+    await grant(BEA.id);
+    assert.equal(await sidebarRefusal(turn(true, BEA.id), SLACK), null);
+    assert.match(await sidebarRefusal(turn(true, ADA.id), SLACK), /^Not while/);
   });
 
   it('keeps the answer to each of two queued questions, also while the next turn works', async () => {
