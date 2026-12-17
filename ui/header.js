@@ -39,10 +39,11 @@
  * click on it opens where the first of them is (`countHref`): the personal view, else the admin
  * team's open requests (`REQUESTS`).
  *
- * The color scheme, in your menu's Appearance: the system's (as the browser prefers), light or
- * dark, per browser (localStorage `opspile.scheme`), set as `data-scheme` on <html>, which the
- * tokens follow (src/page.js, `spectrumTokens`), and so does the browser's chrome (theme-color).
- * It is set before the page under the header is drawn, and follows a change made in another tab.
+ * Your menu (ui/menu.js) is the same on every page: `init` starts it. The color scheme, in its
+ * Appearance: the system's (as the browser prefers), light or dark, per browser (localStorage
+ * `opspile.scheme`), set as `data-scheme` on <html>, which the tokens follow (src/page.js,
+ * `spectrumTokens`), and so does the browser's chrome (theme-color). It is set before the page
+ * under the header is drawn, and follows a change made in another tab.
 
  */
 window.Header = (() => {
@@ -224,11 +225,13 @@ window.Header = (() => {
   /**
    * The pages you may open, once the page knows who you are (`me` from /api/me). `go` opens
    * another page (`id`, its address) for the page on screen; `open`, an address of the page on
-   * screen, in it (the inbox: the open requests, from the number on Inbox).
+   * screen, in it (the inbox: the open requests, from the number on Inbox). Your menu, every
+   * page's (ui/menu.js), starts with it, with what the page adds to it (`menu`).
    */
   function init(me, {
-    prefer = {}, fallback = {}, go = null, open = null, count = true, changed = null,
+    prefer = {}, fallback = {}, go = null, open = null, count = true, changed = null, menu: mine = {},
   } = {}) {
+    globalThis.Menu?.init(me, mine);
     Object.assign(opts.prefer, prefer);
     Object.assign(opts.fallback, fallback);
     opts.go = go;

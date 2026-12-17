@@ -15,7 +15,8 @@ import { describe, it } from 'node:test';
 import {
   fromPreview, inboxPage, page, spectrumColor, spectrumTokens,
 } from '../src/page.js';
-import { PAGES, SCRIPTS } from './ui.js';
+import * as Address from '../src/address.js';
+import { menuScript, PAGES, SCRIPTS } from './ui.js';
 
 const NAMES = ['inbox', 'admin', 'cogs', 'experiments', 'topics', 'portal', 'portaladmin'];
 /** The stylesheets a page links (ui/<name>.html), in order, but the built tokens. */
@@ -259,7 +260,7 @@ describe('Spectrum 2', () => {
       assert.doesNotMatch(text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, ''), /[▾▸▴◂]/, name);
       assert.doesNotMatch(text, /class="ck">|class="ck[^"]*"[^>]*>✓/, name);
     }
-    assert.match(PAGES['inbox.html'], /<span class="ck s2-check" aria-hidden="true"><\/span>When someone mentions me/);
+    assert.match(menuScript({ Address }).MARKUP, /<span class="ck s2-check" aria-hidden="true"><\/span>When someone mentions me/);
     // The header's mode (viewing as someone) is one row: icon, label, cross.
     assert.match(shared, /header \.mode \{ display: inline-flex; align-items: center;/);
     // The checkbox is drawn here, in tokens, in place of the browser's.

@@ -39,6 +39,7 @@
  * - `menu()`: the Following section of your menu (#menu), what you follow and mute, each to
  *   stop, and Find something to follow (ui/followsuggest.js, in a dialog).
  * - `follows(kind, id, who)`, `muted(kind, id)`, `teams(kind, id)`, `ready()`, `state()`.
+ * - `toast(text, undo, label)`: what happened, said at the bottom of the page.
  *
  * Its look is ui/spectrum.css's (`.fo`, `.fo-pop`). Everything in it is a name, written escaped.
  */
@@ -64,9 +65,10 @@ globalThis.Follow = (() => {
 
   /**
    * What happened, said where the page has no note of its own: S2's Toast at the bottom, with
-   * Undo where it is undone, for a few seconds.
+   * Undo where it is undone (or what `label` says it does), for a few seconds. Your menu
+   * (ui/menu.js) says its own with it where the page has no toast.
    */
-  function toast(text, undo) {
+  function toast(text, undo, label = 'Undo') {
     document.querySelectorAll('.fo-toast').forEach((el) => el.remove());
     const el = document.createElement('div');
     el.className = 'fo-toast';
@@ -77,7 +79,7 @@ globalThis.Follow = (() => {
     if (undo) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = 'Undo';
+      b.textContent = label;
       b.onclick = () => { el.remove(); undo(); };
       el.append(b);
     }
@@ -440,21 +442,8 @@ globalThis.Follow = (() => {
 
   // ---- your menu's Following ----------------------------------------------------------------
 
-  /** The section of your menu (#menu): made where the page has none (Teams, Customers, Topics). */
-  function menuBox() {
-    let box = document.getElementById('followBox');
-    if (box) return box;
-    const m = document.getElementById('menu');
-    if (!m) return null;
-    box = document.createElement('section');
-    box.id = 'followBox';
-    box.hidden = true;
-    box.innerHTML = `<h4>Following</h4><div id="followList"></div><p class="hint" id="followHint"></p>
-      <button class="item allow" id="followFind" aria-haspopup="dialog">Find something to follow</button>`;
-    const after = m.querySelector('.id');
-    if (after) after.after(box); else m.prepend(box);
-    return box;
-  }
+  /** The section of your menu (#menu, ui/menu.js), on every page. */
+  const menuBox = () => document.getElementById('followBox');
 
   function menu() {
     const box = menuBox();
@@ -558,6 +547,7 @@ globalThis.Follow = (() => {
     suggest,
     mountSuggest,
     on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    toast,
     NOUN,
   };
 })();

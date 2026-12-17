@@ -40,7 +40,7 @@ let shown;
 /** The notification pieces of the page, on `state`. */
 function page(extra = {}) {
   const src = [
-    slice('const noteUrl = ', "/**\n * The notifications' sound"),
+    slice('const noteUrl = ', "// The notifications' sound, the troubleshooter"),
     slice('async function openFromNote', '/** Text for a notification'),
     slice('async function noteMessage', '/**\n * Whether thread `t` of inbox `data`'),
     slice('function checkBells', '/** A room announced activity'),

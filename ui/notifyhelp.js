@@ -11,16 +11,17 @@
  */
 
 /*
- * What the notification troubleshooter says, as the global `NotifyHelp`: ui/inbox.js opens it
- * from the user menu ("Send a test notification"), from the toast after the first
- * notification on a device, and at /inbox/@me#notify=help, and moves it from step to step.
+ * What the notification troubleshooter says, as the global `NotifyHelp`: ui/menu.js opens it
+ * from your menu ("Send a test notification") on every page, from the toast after the first
+ * notification on a device, and the inbox at /inbox/@me#notify=help, and moves it from step to
+ * step.
  *
  * A page sees only the browser's permission (Notification.permission). Whether the system
  * shows the banner it cannot see: on a Mac, Chrome says "granted" while System Settings keeps
  * its banners off, or a Focus sends them straight to Notification Center. So the troubleshooter
  * sends a test notification with the chime, asks whether a banner showed, and if not, walks
  * through the system's settings, with drawings of them (made-up apps, no one's real list) that
- * ring where to click. The drawings are SVG in Spectrum 2's colors (ui/spectrum-inbox.css,
+ * ring where to click. The drawings are SVG in Spectrum 2's colors (ui/spectrum.css,
  * `.nh-pic`), so they follow the page's light or dark scheme.
  */
 globalThis.NotifyHelp = (() => {

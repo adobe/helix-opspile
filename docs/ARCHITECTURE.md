@@ -1876,11 +1876,20 @@ the admin sections is one too. Their addresses from before (`/inbox/admin?tab=�
 `path=`, `repo=`, or the inbox's `org=` and `team=`). The admin
 pages are always the admin's own, also when they came from a "view as" inbox. On a phone the switch is
 the page you are on, with a menu of the others.
-Your menu, on every page, has **Appearance**: the color scheme, the system's (the default),
-light or dark, kept per browser. The inbox's menu is three columns under who you are (you and
-your view; notifications and the Thread Agent; Appearance, the keyboard and logging out): side by
-side on a screen 1000px wide or more, one under the other below that, so a phone has the single
-column it always had.
+Your menu, behind your face and name, is the same on every page (`ui/menu.js`, which draws it
+into each page's empty `#menu`; `Header.init` starts it): three columns under who you are (you
+and your view: View as, Personal view, Following; Notifications, Thread Agent with your tools for
+agents, Translation; Appearance, Keyboard, Show me around and Log out), side by side on a screen
+1000px wide or more, one under the other below that, so a phone has the single column it always
+had. **Appearance** is the color scheme, the system's (the default), light or dark, kept per
+browser (`ui/header.js`). The rest are your settings, the same everywhere, and each is set where
+you are: what needs the inbox's state is shown in the inbox, and other pages say where it is or
+link to it. View as switches the inbox in place, and from another page opens the inbox as that
+person (`?as=`); the agent's reasoning has the open thread's channel in the inbox only, and other
+pages say that a thread open there sets it; Keyboard lists the page's own keys (the inbox's few,
+the knowledge-base editor's ⌘S in Teams and Customers, the search field's Enter on Topics) and
+opens the inbox's sheet of every shortcut there, or the inbox with it (`#keys`); Show me around
+starts the inbox's tour there, or opens the inbox with it (`#tour`).
 
 **Search.** The inbox's search finds concepts too (`GET /api/search`'s `kb`,
 src/kbsearch.js): those of the knowledge bases of the view's teams (a team's view: the team; the
@@ -2207,9 +2216,10 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   toast asking whether it popped up. `/inbox/@me#notify=help` opens the troubleshooter.
 - The toolbar is the same on the inbox and the admin pages: the pages on the
   left, and on the right whoever is signed in, with the view on screen under their name. Their
-  name opens a menu with "View as" (admin team; while it is on, a chip next to the name says
-  whose inbox this is and leaves it in one click), the notifications, the keyboard shortcuts, and **Log out**,
-  which is Access's `/cdn-cgi/access/logout`. Live updates are not shown while they work; the
+  name opens your menu, the same on every page (`ui/menu.js`): "View as" (admin team; while it
+  is on, a chip next to the name says whose inbox this is and leaves it in one click), the
+  notifications, the keyboard shortcuts, and **Log out**, which is Access's
+  `/cdn-cgi/access/logout`. Live updates are not shown while they work; the
   toolbar says "Reconnecting…" when a WebSocket has been down for a few seconds.
 - The inbox's keyboard follows Slack's where the inbox has the same thing (`SHORTCUTS` in
   `ui/inbox.js`, shown by ⌘/, `?` or "All keyboard shortcuts" in the menu; Ctrl and Alt for ⌘
@@ -4763,7 +4773,8 @@ thread's channel).
 
 Whether it shows is each person's own choice, in their settings (`person_settings`): `traces`,
 off unless they turn it on, for every channel, and `channelTraces`, by channel id, where they
-chose otherwise, which wins. The inbox's user menu changes both (the open thread's channel);
+chose otherwise, which wins. Your menu changes both, on every page (the open thread's channel, in
+the inbox);
 A team's **Thread agents** does too, a select on each channel with an agent. Hidden, the page asks
 `GET /api/agent` all the same (a read of the kept copy, `agent_live`), without showing the note:
 the sidebar shows the agent working on its answer, and the sidebar's tab wiggles as the agent sets
@@ -5562,9 +5573,10 @@ pile 3 (git history); replaying pile 1 pokes them, but they find nothing past th
 
 ### Personal MCP servers
 
-A person's own tools for the agents (`src/agent/personal.js`, migration 0167), in their menu of
-the inbox (Thread Agent, **Your tools for agents**, `ui/inbox.js`; the API is
-`src/personaladmin.js`, `/api/me/mcp` and `/api/me/github/*`). Only they see them; viewing as
+A person's own tools for the agents (`src/agent/personal.js`, migration 0167), in their menu on
+every page (Thread Agent, **Your tools for agents**, `ui/menu.js`; the API is
+`src/personaladmin.js`, `/api/me/mcp` and `/api/me/github/*`). Connecting GitHub or signing in to
+a server comes back to the inbox (the open thread, else your view), which opens the dialog again. Only they see them; viewing as
 someone shows none and changes none. Two kinds:
 
 - **Their servers** (`person_mcp_servers`): any MCP server, by its URL, with request headers
