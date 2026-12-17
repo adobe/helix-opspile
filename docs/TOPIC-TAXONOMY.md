@@ -163,7 +163,11 @@ and beside the draft on the Topics page. Still to come:
 - **Moves** are built (`topic_moves`, which rewrites the follows and `thread_areas` of an old
   path once; a merge's file lists both old paths, so its followers are both topics'), and a move
   or a merge on the Topics page (Move under, Merge into) and a review's take the centre
-  (`topic_centres`) and Clef's check with them. Still to come: a move written in the editor, or
+  (`topic_centres`) and Clef's check with them. A merge into another knowledge base's topic is
+  built too: two writes, the merged file deleted first, so that the target's compile moves the
+  follows and Clef's answers (docs/STATE-MACHINES.md, "Topic merges"; docs/models/TopicMerge.tla),
+  and New and proposed suggests merging two confirmed topics as well as a draft (by the share of
+  the smaller's threads Clef puts in both). Still to come: a move written in the editor, or
   pushed from outside, leaves the centre at the old path (the compile could move it with the
   rest); and an address of an old path (`tq=topic:cdn/old`) is not read through `topic_moves`
   as an old cluster's number is, so it shows nothing.
@@ -180,7 +184,7 @@ and beside the draft on the Topics page. Still to come:
 ## The Topics page
 
 Built (docs/ARCHITECTURE.md, "Topic maps", "Trends"; src/topicpage.js, ui/topicnew.js): New and
-proposed (the drafts, the splits with their parts, the drafts alike enough to merge and the
+proposed (the drafts, the splits with their parts, the topics alike enough to merge and the
 catalog's proposals, with their counts, sparklines, Clef's check, the agent's review and examples
 the viewer may see, and Confirm, Rename, Move under, Merge into and Dismiss), the map and the trends
 by path (the clusters a toggle away), the addresses of the clusters from before read as the files
@@ -208,6 +212,10 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
 - **TopicReview.tla** (built, stage 5): as DreamStart: one review per change, asked again until
   it is in, and a session that writes nothing but drafts, a confirmation between its read and its
   write refused.
+- **TopicMerge.tla** (built, after stage 7): a merge into another knowledge base's topic, its two
+  writes and their compiles, an older commit's compile, a follow and the merge asked again.
+  Nothing is left under the old path once the merge is done, and its threads keep their rows
+  until the target lists it.
 - **TopicBackfill.tla** (built, stage 2): answers asked per thread and path, a failed call
   keeping nothing, a label and a backfill at once never leaving a path asked without its answer.
 

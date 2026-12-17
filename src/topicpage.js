@@ -296,26 +296,50 @@ export async function examplesOf(env, me, groups) {
 // ---- New and proposed ---------------------------------------------------------------------------
 
 /**
- * Pairs of topics beside each other (one parent) of which one is a draft, alike enough to merge
- * (`[{ from, into, by, score }]`, `from` the draft that would go into `into`): as the reconcile
- * matches a cluster with a file (src/topicdrafts.js matchCluster), by Clef's answers, the
- * yes-threads of the two at MATCH (Jaccard) where Clef asked both on ANSWERED of their parent's
- * threads, else by their centres (`topic_centres`, CENTRE_MATCH in the newest reconciled map's
- * space) while either has too few answers. Into a confirmed one before a draft, into the bigger of
- * two drafts.
+ * Two confirmed topics beside each other are alike enough to merge when, of the threads Clef
+ * asked both, this share of the smaller's threads are the other's too. Production's confirmed
+ * pairs, December 2026: the one merged by hand at 0.96 (23 of its 24 such threads, 23 of 37 of
+ * all its threads), every other pair at 0.50 or less.
+ */
+export const SHARED_MATCH = 0.7;
+/** The smaller topic's threads among those Clef asked both, at least, for SHARED_MATCH to count. */
+export const SHARED_MIN = 5;
+
+/**
+ * Pairs of topics beside each other (one parent) alike enough to merge (`[{ from, into, by,
+ * score, fromTeam, intoTeam }]`, `from` the one that would go into `into`, each of the knowledge
+ * base of the file the taxonomy picks for it, `TOPIC_ROWS`, which may be two):
+ * - of which one is a draft: as the reconcile matches a cluster with a file (src/topicdrafts.js
+ *   matchCluster), by Clef's answers, the yes-threads of the two at MATCH (Jaccard) where Clef
+ *   asked both on ANSWERED of their parent's threads, else by their centres (`topic_centres`,
+ *   CENTRE_MATCH in the newest reconciled map's space) while either has too few answers. Into a
+ *   confirmed one before a draft, into the bigger of two drafts;
+ * - both confirmed: by Clef's answers, of the threads it asked both (`labels.subtopics`), the
+ *   share of the smaller's yes-threads (`thread_areas`) that are the other's too, at SHARED_MATCH,
+ *   once the smaller has SHARED_MIN of them (a confirmed topic is asked of its parent's threads
+ *   as the backfill gets to them, so of two asked since different weeks only the threads both
+ *   were asked of compare), else by their centres as a draft's; into the bigger.
  */
 export async function mergeSuggestions(env, rows) {
   const live = [...rows.values()].filter((r) => r.depth > 1 && r.enabled
     && ['draft', CONFIRMED].includes(r.status));
   const drafts = live.filter((r) => r.status === 'draft');
-  const parents = new Set(drafts.map((r) => r.parent));
+  const confirmedUnder = new Map();
+  for (const r of live.filter((x) => x.status === CONFIRMED)) {
+    confirmedUnder.set(r.parent, (confirmedUnder.get(r.parent) || 0) + 1);
+  }
+  const parents = new Set([...drafts.map((r) => r.parent),
+    ...[...confirmedUnder].filter(([, n]) => n > 1).map(([p]) => p)]);
   const siblings = live.filter((r) => parents.has(r.parent));
-  if (!drafts.length || siblings.length < 2) {
+  if (siblings.length < 2) {
     return [];
   }
   const ids = siblings.map((r) => r.id);
+  const confirmedIds = siblings.filter((r) => r.status === CONFIRMED
+    && confirmedUnder.get(r.parent) > 1).map((r) => r.id);
   const [
     { results: yes }, { results: asked }, { results: due }, { results: centres }, space,
+    { results: pairs },
   ] = await Promise.all([
     env.DB.prepare(`SELECT area, thread FROM thread_areas
       WHERE area IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all(),
@@ -329,7 +353,19 @@ export async function mergeSuggestions(env, rows) {
       AND path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all(),
     env.DB.prepare(`SELECT r.mean FROM topic_reconciles r JOIN topic_maps m ON m.id = r.map
       WHERE m.reconciled_at IS NOT NULL ORDER BY m.built_at DESC, m.id DESC LIMIT 1`).first(),
-  ]).catch(() => [{ results: [] }, { results: [] }, { results: [] }, { results: [] }, null]);
+    // Of each two confirmed topics, the threads Clef asked both: the yes-threads of each, of both.
+    confirmedIds.length > 1 ? env.DB.prepare(`WITH k AS (SELECT l.thread, j.key AS path
+        FROM labels l, json_each(l.subtopics) j
+        WHERE l.subtopics IS NOT NULL AND j.key IN (SELECT value FROM json_each(?1))),
+      y AS (SELECT k.thread, k.path, EXISTS (SELECT 1 FROM thread_areas t
+        WHERE t.thread = k.thread AND t.area = k.path) AS yes FROM k)
+      SELECT a.path AS a, b.path AS b, SUM(a.yes) AS na, SUM(b.yes) AS nb,
+        SUM(a.yes AND b.yes) AS shared
+      FROM y a JOIN y b ON b.thread = a.thread AND a.path < b.path GROUP BY a.path, b.path`)
+      .bind(JSON.stringify(confirmedIds)).all() : { results: [] },
+  ]).catch(() => [
+    { results: [] }, { results: [] }, { results: [] }, { results: [] }, null, { results: [] },
+  ]);
   const yesOf = new Map();
   for (const r of yes || []) {
     (yesOf.get(r.area) || yesOf.set(r.area, new Set()).get(r.area)).add(r.thread);
@@ -337,10 +373,46 @@ export async function mergeSuggestions(env, rows) {
   const askedOf = new Map((asked || []).map((r) => [r.path, Number(r.n)]));
   const dueOf = new Map((due || []).map((r) => [r.area, Number(r.n)]));
   const centreOf = new Map((centres || []).map((r) => [r.path, unpack(r.centre)]));
+  const pairOf = new Map((pairs || []).map((r) => [`${r.a}\u0000${r.b}`, r]));
   const mean = unpack(space?.mean);
   const answered = (r) => (dueOf.get(r.parent) || 0) > 0
     && (askedOf.get(r.id) || 0) >= ANSWERED * dueOf.get(r.parent);
+  const byCentre = (a, b) => {
+    if (!centreOf.get(a.id) || !centreOf.get(b.id)) {
+      return null;
+    }
+    const score = centreSim(centreOf.get(a.id), centreOf.get(b.id), mean);
+    return score >= CENTRE_MATCH ? { by: 'centre', score } : null;
+  };
+  // Two confirmed topics: the smaller's share of the threads Clef asked both, else their centres.
+  const confirmedPair = (a, b) => {
+    const [x, y] = a.id < b.id ? [a, b] : [b, a];
+    const p = pairOf.get(`${x.id}\u0000${y.id}`);
+    const smaller = p ? Math.min(Number(p.na), Number(p.nb)) : 0;
+    if (smaller >= SHARED_MIN) {
+      const score = Number(p.shared) / smaller;
+      return score >= SHARED_MATCH ? { by: 'shared', score } : null;
+    }
+    return byCentre(a, b);
+  };
+  const size = (r) => (yesOf.get(r.id) || new Set()).size;
   const out = [];
+  const add = (a, b, m) => {
+    // Into the confirmed one, else into the bigger (by path, as two runs would agree).
+    const intoB = (b.status === CONFIRMED && a.status !== CONFIRMED)
+      || (a.status === b.status && (size(b) > size(a) || (size(b) === size(a) && b.id < a.id)));
+    const [from, into] = intoB ? [a, b] : [b, a];
+    if (!out.some((x) => x.from === from.id && x.into === into.id)) {
+      out.push({
+        from: from.id,
+        into: into.id,
+        by: m.by,
+        score: Math.round(m.score * 100) / 100,
+        fromTeam: from.team,
+        intoTeam: into.team,
+      });
+    }
+  };
   for (const a of drafts) {
     let best = null;
     for (const b of siblings) {
@@ -349,9 +421,8 @@ export async function mergeSuggestions(env, rows) {
         if (answered(a) && answered(b)) {
           const score = jaccard(yesOf.get(a.id) || new Set(), yesOf.get(b.id) || new Set());
           m = score >= MATCH ? { by: 'answers', score } : null;
-        } else if (centreOf.get(a.id) && centreOf.get(b.id)) {
-          const score = centreSim(centreOf.get(a.id), centreOf.get(b.id), mean);
-          m = score >= CENTRE_MATCH ? { by: 'centre', score } : null;
+        } else {
+          m = byCentre(a, b);
         }
         if (m && (!best || m.score > best.score)) {
           best = { ...m, other: b };
@@ -359,16 +430,17 @@ export async function mergeSuggestions(env, rows) {
       }
     }
     if (best) {
-      const b = best.other;
-      const size = (r) => (yesOf.get(r.id) || new Set()).size;
-      // Into the confirmed one, else into the bigger draft (by path, as two runs would agree).
-      const intoB = b.status === CONFIRMED || size(b) > size(a)
-        || (size(b) === size(a) && b.id < a.id);
-      const [from, into] = intoB ? [a, b] : [b, a];
-      if (!out.some((x) => x.from === from.id && x.into === into.id)) {
-        out.push({
-          from: from.id, into: into.id, by: best.by, score: Math.round(best.score * 100) / 100,
-        });
+      add(a, best.other, best);
+    }
+  }
+  const confirmed = siblings.filter((r) => r.status === CONFIRMED);
+  for (const a of confirmed) {
+    for (const b of confirmed) {
+      if (a.id < b.id && a.parent === b.parent) {
+        const m = confirmedPair(a, b);
+        if (m) {
+          add(a, b, m);
+        }
       }
     }
   }
@@ -408,7 +480,7 @@ async function techOf(env, ids) {
  * - `features`: the catalog's proposals (stage 4's one product's cluster, `kind: product`, and
  *   stage 6's parts of a technology, `kind: feature`), each with its technology, the catalog teams
  *   whose agent is asked, its counts and examples; written nowhere;
- * - `merges`: mergeSuggestions.
+ * - `merges`: mergeSuggestions (of drafts, and of two confirmed topics, either team's).
  * No thread of an individual channel the viewer does not work is named; such are `unseen`.
  */
 export async function proposedTopics(env, me) {

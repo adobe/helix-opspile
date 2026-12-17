@@ -2034,8 +2034,8 @@ A dismissed draft is kept: the reconcile matches it by its centre, so its cluste
 more. The reconcile's batch records each cluster's match (`topic_matches`) and a check's answer is
 recorded by path (`topic_checks`) in the batch that stores it: records for the Topics page, which
 no step of these reads. A person's Move under or Merge into on the page (src/topicsapi.js
-`moveArea`, `mergeArea`) is one conditional write, from the blobs it read, of the kind a review's
-move is: the cron's removal deleting the same draft, a follow's confirmation or another tab between
+`moveArea`, `mergeArea`) is one conditional write (a merge into another knowledge base's topic
+two: "Topic merges"), from the blobs it read, of the kind a review's move is: the cron's removal deleting the same draft, a follow's confirmation or another tab between
 its read and its write makes it a 409; after its commit it moves the path's centre and check where
 it went (`removing` none: a centre being removed stays the removal's), and the draft, now a
 person's, is no stale draft of the cron's any more. Model: [TopicDrafts.tla](models/TopicDrafts.tla) (a reconcile, two cron runs' writes, a follow
@@ -2109,6 +2109,37 @@ at once, two cron runs' writes, a person confirming or dismissing, compiles, one
 one run dying; `Broken` configurations: a written part not keeping the split open, another map's
 unwritten part not keeping it open, open decided from the read before the batch, a dismissed split
 split again, and a concurrent reconcile deleting a claimed part before its record).
+
+**Topic merges.** none → open → deleted → done, or open or deleted and left half done → done
+when the merge is asked again (`topic_merges`, src/topicsapi.js `mergeAcross`). A merge of a topic
+into one beside it in another team's knowledge base is two writes, each from the blob it read:
+the row first (with what the second write needs of the merged file, whose file is gone after the
+first; an upsert that does not touch a row another request's deletion is recorded on), then the
+merged file deleted from its knowledge base, then `deleted_at`, then the target written with the
+merged path in its `moved_from` (skipped where it lists it already), then one batch that, while
+no team's `areas` has the old path and the row is open, moves what is left under it (follows,
+`thread_areas`) to the target, lets its centre and check go and sets `done_at`. The order is what
+the compile needs: the deletion's compile takes the old path out of `areas`, and the target's
+compile's guarded rewrite ("Catalog compile") then moves the follows and Clef's answers, the last
+batch moving nothing. In the other order the target's compile finds the old path a topic still
+and only maps the move, and the deletion's compile, a team with no move of it, rewrites nothing,
+as the merge done by hand once found. The last batch is for a compile of an older commit of the
+merged topic's knowledge base that puts the old path back while the target's compile runs, which
+then only maps the move too. From `deleted_at` no follow of the old path is taken (src/follows.js
+FOLLOWABLE_TOPIC), while the row is open and for a day once it is done, so an older commit's
+compile that puts the path back after the merge takes none it would leave behind. A failure
+between the writes leaves the old path's threads and follows on their rows, the old path no
+topic once the deletion compiled, and the row open: the Topics page lists it ("Half merged"), and
+the merge asked again goes on from the row, its file gone (a 202 while the deletion's compile is
+behind and the path still in `areas`: the cron compiles it, and the merge asked again then
+finishes). Only a read that finds no file of the merged topic goes on from the row: one that
+fails is a 503, nothing written and the row as it was. A first write that failed leaves the file
+and an open row that blocks nothing; asked again, the merge starts over. Model: [TopicMerge.tla](models/TopicMerge.tla) (the two writes and
+their compiles, an older commit's compile of the merged topic's knowledge base, the cron, a
+failing compile, a write of the target by someone else, a follow, the request dying and asked
+again; `Broken` configurations: the target written first with the compile alone to move them,
+the follows left on the old path; the compile alone in the right order with an older commit's
+compile between; and a follow of the old path taken after the merge).
 
 **Technology conflicts.** open → kept → open again (src/techconflicts.js). Computed from
 `tech_stack` on every read, so settling one by changing the definitions closes it with no state of

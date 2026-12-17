@@ -3259,11 +3259,15 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   creates it under the other with its paths in `moved_from`, so the compile moves its follows and
   Clef's answers with it, and its centre, check and review go with it, `topic_reviews.now_path`,
   as a review's move records them), or
-  merge it into a topic beside it of the same knowledge base (`POST /api/areas/merge`: one write,
+  merge it into a topic beside it (`POST /api/areas/merge`): of the same knowledge base, one write,
   from both blobs, that deletes it and lists its paths in the other's `moved_from`, whose question
-  stays its own). Neither moves a topic with parts under it. Both are conditional writes of the
-  kind docs/models/TopicMoves.tla models: one that a confirmation, the cron's removal or another
-  tab wrote first is a 409, answered with what the files say now.
+  stays its own; of another team's (`intoTeam`, for who may change both: the admin team, or a
+  manager of both teams), two, its file deleted first and then the other written, each from the
+  blob it read, recorded in `topic_merges` ("Topic merges" in docs/STATE-MACHINES.md). Either way
+  the topic it goes into keeps its confirmation, or takes the merged one's (a draft a confirmed
+  topic goes into is confirmed by it). Neither moves a topic with parts under it. Both are
+  conditional writes of the kind docs/models/TopicMoves.tla models: one that a confirmation, the
+  cron's removal or another tab wrote first is a 409, answered with what the files say now.
 - **Splits**: a topic a map split (`topic_splits`), its parts under it: the drafts written of
   it (`topic_writes.split`), with all of the above, and those still to be (`topic_candidates` of
   kind `split`: to be named, checked, written, waiting).
@@ -3275,8 +3279,18 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
   that are one topic as the reconcile tells a cluster from a file: Clef's yes-threads of the two at
   MATCH (Jaccard), where Clef asked both on ANSWERED of their parent's threads, else their centres
   at CENTRE_MATCH in the reconciled map's space while either has too few answers. The draft goes
-  into the confirmed one, or the smaller draft into the bigger; its Merge, where one write can (the
-  target looked up in the tree when it is no draft).
+  into the confirmed one, or the smaller draft into the bigger. And two confirmed topics beside
+  each other, either team's: of the threads Clef asked both (`labels.subtopics`), the share of the
+  smaller's yes-threads that are the other's too, at SHARED_MATCH (0.7) once the smaller has
+  SHARED_MIN (5) of them, else their centres as a draft's; the smaller into the bigger. Of
+  production's confirmed pairs in December 2026 the one merged by hand stood at 0.96 and every
+  other at 0.50 or less; by Jaccard of all their threads (0.42) it would not have been suggested,
+  nor by its centres (0.63). Each topic is named with its knowledge base where they are two; its
+  Merge, where the viewer may change both (the target looked up in the tree when it is no draft).
+- **Half merged** (`topic_merges`, src/topicsapi.js `openMerges`): a merge across two knowledge
+  bases whose merged file is deleted and whose target is not written or not compiled yet, with
+  how many threads and follows still wait under the old path, and its Merge again, which finishes
+  it.
 - **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind
   `feature`, two maps in a row), each with its technology, counts and examples, and its catalog
   team's agent (ui/kbchat.js), the viewer's team's first, with the question in its box: a Feature

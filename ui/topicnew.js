@@ -25,7 +25,9 @@
  * - **Splits**: a topic the cron split, its parts under it, drafts or still to be written.
  * - A draft, or a split's parts, under an area: how much of the area its confirmed topics cover
  *   now (`coverage`, which the page's list of the areas shows too), what confirming it adds to.
- * - **Alike enough to merge**: a draft and a topic beside it that Clef answers alike.
+ * - **Alike enough to merge**: a draft and a topic beside it that Clef answers alike, or two
+ *   confirmed topics, each named with its knowledge base where they are two; and the merges
+ *   across two knowledge bases half done, with a Merge again that finishes one.
  * - **For the catalog**: one product's cluster, or a part of a technology, proposed as a Feature:
  *   a link to its catalog team's agent with the question in its box; nothing is written.
  */
@@ -123,10 +125,11 @@ globalThis.TopicNew = (() => {
       field = under.length ? `<label class="fld"><span>Under</span><select id="naUnder">${under.join('')}</select></label>`
         : '<p class="hint">No other area or topic to move it under.</p>';
     } else if (a.kind === 'merge') {
-      const into = ctx.siblings(d).map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.status === 'draft' ? ' (draft)' : ''}</option>`);
+      // Beside it in its own knowledge base, or in another's the viewer may write too (two writes).
+      const into = ctx.siblings(d).map((p) => `<option value="${esc(p.team)}:${esc(p.id)}">${esc(p.name)}${p.status === 'draft' ? ' (draft)' : ''}${p.team !== d.team ? ` (${esc(ctx.teamName(p.team))}'s knowledge base)` : ''}</option>`);
       field = into.length ? `<label class="fld"><span>Into</span><select id="naInto">${into.join('')}</select></label>
         <p class="hint">It goes, and the topic it goes into keeps its own question; its follows and Clef's answers move there.</p>`
-        : `<p class="hint">No topic beside it in ${esc(d.team)}'s knowledge base to merge it into.</p>`;
+        : '<p class="hint">No topic beside it to merge it into, in a knowledge base you may change.</p>';
     } else if (a.kind === 'dismiss') {
       field = '<p class="hint">Dismissed, it is kept as a file so that the cron proposes it no more, asked no more, and in no follow.</p>';
     }
@@ -207,18 +210,49 @@ globalThis.TopicNew = (() => {
       ${examples(f, ctx)}<div class="acts">${ask}</div></li>`;
   }
 
-  /** A pair alike enough to merge, and its Merge where the viewer may and one write can. */
+  /** Who says a pair is alike, and how, as a merge's row says it. */
+  const ALIKE = {
+    answers: ['Clef answers them alike', 'Jaccard of the threads Clef put in each'],
+    shared: ['Clef puts the smaller\'s threads in both', 'Of the threads Clef asked both, the share of the smaller topic\'s that are the other\'s too'],
+    centre: ['their threads read alike', 'Cosine of their centres in the topic map'],
+  };
+
+  /**
+   * A pair alike enough to merge, and its Merge where the viewer may: of one knowledge base (one
+   * write), or of two they may both change (two), each topic named with its knowledge base then.
+   */
   function mergeRow(m, ctx) {
     // A draft of the list, else the topic of the tree it goes into (a confirmed one, mostly).
     const rowOf = (id) => ctx.row(id) || (ctx.topics || []).find((a) => a.id === id) || null;
     const from = rowOf(m.from);
     const into = rowOf(m.into);
-    const team = from && into && from.teams.find((t) => (into.teams || []).includes(t) && ctx.may(t));
-    const by = m.by === 'answers' ? 'Clef answers them alike' : 'their threads read alike';
-    return `<li class="newrow merge"><div class="nh"><span class="dot" data-type="topic" data-draft></span>
-      <b>${esc(ctx.nameOf(m.from))}</b> <span class="sub">and</span> <b>${esc(ctx.nameOf(m.into))}</b></div>
-      <p class="sub facts" title="${esc(m.by === 'answers' ? 'Jaccard of the threads Clef put in each' : 'Cosine of their centres in the topic map')}">${esc(by)} (${esc(m.score)}), under ${esc(ctx.nameOf(ctx.parentOf(m.from)))}</p>
-      ${team && !ctx.readonly ? `<div class="acts"><button data-new-merge="${esc(m.from)}" data-into="${esc(m.into)}" data-team="${esc(team)}">Merge ${esc(ctx.nameOf(m.from))} into ${esc(ctx.nameOf(m.into))}</button></div>` : ''}</li>`;
+    const one = from && into && from.teams.find((t) => (into.teams || []).includes(t) && ctx.may(t));
+    const fromTeam = one || m.fromTeam || from?.team;
+    const intoTeam = one || m.intoTeam || into?.team;
+    const two = !one && fromTeam && intoTeam && fromTeam !== intoTeam;
+    const may = one || (two && ctx.may(fromTeam) && ctx.may(intoTeam));
+    const [by, how] = ALIKE[m.by] || ALIKE.centre;
+    const kb = (t) => (two ? ` <span class="sub">of ${esc(ctx.teamName(t))}'s knowledge base</span>` : '');
+    const draft = (r) => (r?.status === 'draft' || ctx.row(r?.id) ? ' data-draft' : '');
+    return `<li class="newrow merge"><div class="nh"><span class="dot" data-type="topic"${draft(from)}></span>
+      <b>${esc(ctx.nameOf(m.from))}</b>${kb(fromTeam)} <span class="sub">and</span> <b>${esc(ctx.nameOf(m.into))}</b>${kb(intoTeam)}</div>
+      <p class="sub facts" title="${esc(how)}">${esc(by)} (${esc(m.score)}), under ${esc(ctx.nameOf(ctx.parentOf(m.from)))}${two ? ': a merge of two knowledge bases, in two writes' : ''}</p>
+      ${may && !ctx.readonly ? `<div class="acts"><button data-new-merge="${esc(m.from)}" data-into="${esc(m.into)}" data-team="${esc(fromTeam)}" data-into-team="${esc(intoTeam)}">Merge ${esc(ctx.nameOf(m.from))} into ${esc(ctx.nameOf(m.into))}</button></div>` : ''}</li>`;
+  }
+
+  /**
+   * A merge across knowledge bases half done (GET /api/topics/proposed `merging`): the merged
+   * file deleted, the target not written or not compiled yet; its threads and follows keep their
+   * rows, counted. Merge again finishes it, for who may change both.
+   */
+  function halfRow(h, ctx) {
+    const may = ctx.may(h.team) && ctx.may(h.intoTeam) && !ctx.readonly;
+    const kept = [h.threads ? plural(h.threads, 'thread') : '', h.follows ? plural(h.follows, 'follow') : '']
+      .filter(Boolean).join(' and ');
+    return `<li class="newrow merge half"><div class="nh"><span class="dot" data-type="topic"></span>
+      <b>${esc(h.name)}</b> <span class="sub">of ${esc(ctx.teamName(h.team))}'s knowledge base, into</span> <b>${esc(ctx.nameOf(h.into))}</b> <span class="sub">of ${esc(ctx.teamName(h.intoTeam))}'s</span></div>
+      <p class="sub facts">Half merged ${esc(String(h.at || '').slice(0, 10))}: its file is deleted, and ${esc(ctx.nameOf(h.into))} does not take it in yet.${kept ? ` Its ${esc(kept)} wait under ${esc(h.id)}.` : ''}</p>
+      ${may ? `<div class="acts"><button data-new-merge="${esc(h.id)}" data-into="${esc(h.into)}" data-team="${esc(h.team)}" data-into-team="${esc(h.intoTeam)}">Merge again to finish</button></div>` : ''}</li>`;
   }
 
   /**
@@ -246,6 +280,9 @@ globalThis.TopicNew = (() => {
         parts.push(`<h4>${esc(s.name)} in ${esc(s.k)} parts <span class="sub">${esc(s.why.map((w) => WHY[w] || w).join(', '))}; ${esc(plural(s.threads, 'thread'))}, ${esc(plural(s.customers, 'customer'))}</span></h4>
           ${covers(s.path, ctx)}<ul class="newlist newsplit">${rows.join('')}</ul>`);
       }
+    }
+    if ((d.merging || []).length) {
+      parts.push(`<h4>Half merged <span class="sub">${d.merging.length}</span></h4><ul class="newlist">${d.merging.map((h) => halfRow(h, ctx)).join('')}</ul>`);
     }
     if ((d.merges || []).length) {
       parts.push(`<h4>Alike enough to merge <span class="sub">${d.merges.length}</span></h4><ul class="newlist">${d.merges.map((m) => mergeRow(m, ctx)).join('')}</ul>`);

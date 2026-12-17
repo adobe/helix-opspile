@@ -578,6 +578,9 @@ export const TOPIC_FILES = {
     // A draft of Edge ops' that Clef answers as it answers Image delivery, a confirmed topic beside
     // it (TOPIC_ANSWERS): New and proposed suggests merging the draft into the confirmed one.
     ['cdn/image-resizing', 'Image resizing', 'images resized at the CDN for each screen size', 'draft'],
+    // A confirmed topic of Edge ops' that Clef answers as it answers the admin team's Sitemaps
+    // beside it (TOPIC_ANSWERS): New and proposed suggests merging the two, of two knowledge bases.
+    ['seo/sitemap-submission', 'Sitemap submission', 'submitting sitemaps to search engines, and their indexing reports'],
   ],
 };
 
@@ -601,6 +604,8 @@ export const TOPIC_ANSWERS = [
   // Almost all of Image delivery's threads: a draft to merge into the confirmed topic.
   ['Images and page speed', 'cdn/image-resizing', 0.9, 'cdn/image-delivery'],
   ['Indexing and sitemaps', 'seo/sitemaps', 0.8],
+  // Almost all of them Sitemaps' too: two confirmed topics, of two knowledge bases, to merge.
+  ['Indexing and sitemaps', 'seo/sitemap-submission', 0.85, 'seo/sitemaps'],
 ];
 
 /**
@@ -608,8 +613,11 @@ export const TOPIC_ANSWERS = [
  * part Surrogate keys written as a draft, another named and checked, still to be written), Clef's
  * checks of the cron's drafts (`[path, own, others]`), the catalog's proposals (`[kind, cluster,
  * name of the technology]`: a part of Managed CDN, and a cluster about one product alone), the
- * cluster an old address (`/inbox/topics/topic:<n>`) names that matched a file, and one thread of
- * an individual portal channel of a team Dana is not on, in Redirect loops: counted, not shown.
+ * cluster an old address (`/inbox/topics/topic:<n>`) names that matched a file, one thread of
+ * an individual portal channel of a team Dana is not on, in Redirect loops: counted, not shown,
+ * and a merge across two knowledge bases half done (`half`: Edge ops' Cache headers, its file
+ * deleted, not yet in the admin team's purge topic; some of the purge cluster's threads and a
+ * team's follow still under its path), which its Merge again finishes.
  */
 export const TOPIC_PAGE = {
   split: {
@@ -637,6 +645,15 @@ export const TOPIC_PAGE = {
   coverage: { unasked: ['cdn/image-delivery', 0.4] },
   individual: {
     path: 'cdn/redirect-loops', team: 'experience-workspace', title: 'A redirect loop on the sign-in page',
+  },
+  half: {
+    team: 'edge',
+    path: 'cdn/cache-headers',
+    name: 'Cache headers',
+    intoTeam: 'admin',
+    into: 'cdn/purge-and-stale-cache',
+    cluster: 'CDN purge and stale cache',
+    at: '2026-12-16T15:20:00.000Z',
   },
   // A team's compile that changed what Clef is asked, weeks ago: the catalog's, then the areas'.
   changes: [['edge', 8, 'a', 'x'], ['edge', 5, 'b', 'x'], ['admin', 9, 'c', 'y'], ['admin', 3, 'c', 'z']],
