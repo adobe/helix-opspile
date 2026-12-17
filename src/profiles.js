@@ -135,34 +135,43 @@ function nameIn(said) {
 }
 
 /**
- * The names `@` mentions in these texts may stand for: one to six words after each `@`,
- * without the punctuation that follows them (once with the brackets they close kept, once
- * without any), and `Last, First` turned round. Markdown code is not told apart: a name that
- * matches nobody costs nothing.
+ * The names each `@` in these texts may stand for, an array of them for each `@`, as
+ * `{ name, words }` (how many words after the `@` it takes): one to six words, without the
+ * punctuation that follows them (once with the brackets they close kept, once without any), and
+ * `Last, First` turned round. Markdown code is not told apart: a name that matches nobody costs
+ * nothing. Up to `MAX_MENTION_NAMES` names in all.
  */
-export function mentionCandidates(texts) {
-  const out = new Set();
+export function mentionRuns(texts) {
+  const runs = [];
+  const seen = new Set();
   for (const text of texts) {
     for (const [, run] of String(text || '').matchAll(AT_NAME)) {
       const words = run.split(' ');
+      const names = [];
+      runs.push(names);
       for (let n = 1; n <= words.length; n += 1) {
         const said = words.slice(0, n).join(' ');
         for (const name of new Set([nameIn(said), said.replace(AFTER_ALL, '')])) {
           if (name) {
-            out.add(name);
             const swapped = /^([^,]+), (\S+)$/.exec(name);
-            if (swapped) {
-              out.add(`${swapped[2]} ${swapped[1]}`);
+            for (const each of swapped ? [name, `${swapped[2]} ${swapped[1]}`] : [name]) {
+              if (seen.size >= MAX_MENTION_NAMES && !seen.has(each)) {
+                return runs;
+              }
+              seen.add(each);
+              names.push({ name: each, words: n });
             }
           }
-        }
-        if (out.size >= MAX_MENTION_NAMES) {
-          return [...out].slice(0, MAX_MENTION_NAMES);
         }
       }
     }
   }
-  return [...out];
+  return runs;
+}
+
+/** The names `@` mentions in these texts may stand for (`mentionRuns`), each once. */
+export function mentionCandidates(texts) {
+  return [...new Set(mentionRuns(texts).flat().map((c) => c.name))];
 }
 
 /**

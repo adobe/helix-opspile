@@ -28,7 +28,7 @@ import { suggestMentions } from './mention-match.js';
 import { withoutPlaceholders } from './markdown.js';
 import { holdAt, markdownToMrkdwn } from './mrkdwn.js';
 import { commonMarkText, readMarkdown } from './mdast.js';
-import { mentionCandidates } from './profiles.js';
+import { mentionCandidates, mentionRuns } from './profiles.js';
 import {
   inPersonalView, personalChannels, sharesByChannel, teamsOf,
 } from './shares.js';
@@ -1009,30 +1009,47 @@ export function mailOutside(text, mentions, outside, bot = DEFAULT_ADMIN_BOT) {
 }
 
 /**
- * Accounts by the names an earlier version of a message mentioned them by (`@Name` in its
- * markdown), so that editing it keeps them mentioned: a name that stands for exactly one
- * account of the thread's workspace or tenant (or one bot of its Teams team), else none.
+ * Accounts by the names a text mentions them by (`@Name`): agents write names and pick nobody
+ * from a list, and an earlier version of a message, edited, keeps those it mentioned. A name
+ * that stands for exactly one account of the thread's workspace or tenant (or one bot of its
+ * Teams team), else none.
  *
  * A person's account is the one for the thread (src/accounts.js), and a name that stands for
  * several accounts of one person is that one mention. A name of several people (or bots) is
  * still one mention when only one of them is in the thread's channel (`CHANNEL_PEOPLE`; a
- * person with any account in it, as their account for the thread then is). Different people of
- * one name, none or several of them in the channel, stay text: nobody is guessed. The mention
+ * person with any account in it, as their account for the thread then is), or, of several in
+ * it, only one posted in the thread: whom a reply names there. Different people of one name
+ * otherwise stay text: nobody is guessed. With `strangers` false, someone outside Adobe who
+ * is not in the channel is none either (an agent's names, `writtenMentions`): the mention would
+ * call them into a channel that may be another customer's, and name them to it. The mention
  * keeps the name it was written with.
+ *
+ * Each `@` is the longest name it may stand for that is anyone's (`mentionRuns`): when that one
+ * stays text, so do its first words, which another account may have ("@Ada Lovelace" of two
+ * Adas Lovelace in the channel is no mention of a third, "Ada"). Mentions are by name, not by
+ * place (`splitMentions`), so such a shorter name stays text at any other `@` as well.
  */
-export async function mentionsByName(env, t, names) {
-  const wanted = [...new Set(names.filter(Boolean))].slice(0, 400);
+export async function mentionsByName(env, t, texts, { strangers = true } = {}) {
+  const runs = mentionRuns(texts);
+  const wanted = [...new Set(runs.flat().map((c) => c.name))].slice(0, 400);
   if (!wanted.length) {
     return [];
   }
-  const { results } = await env.DB.prepare(`SELECT i.user_id AS id, ${NAME} AS name,
-    i.person ${ACCOUNTS} AND ${NAME} IN (SELECT value FROM json_each(?))`)
-    .bind(t.source, t.tenant, JSON.stringify(wanted)).all();
-  const { results: bots } = t.source === 'teams' && t.group_id
-    ? await env.DB.prepare(`SELECT i.user_id AS id, ${BOT_NAME} AS name ${BOTS}
-      AND ${BOT_NAME} IN (SELECT value FROM json_each(?))`)
-      .bind(t.tenant, t.group_id, JSON.stringify(wanted)).all()
-    : { results: [] };
+  const key = t.logical_thread || t.thread || '';
+  const [{ results }, { results: bots }, { results: posters }] = await Promise.all([
+    env.DB.prepare(`SELECT i.user_id AS id, ${NAME} AS name, i.person,
+      MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff
+      ${ACCOUNTS} AND ${NAME} IN (SELECT value FROM json_each(?))`)
+      .bind(t.source, t.tenant, JSON.stringify(wanted)).all(),
+    t.source === 'teams' && t.group_id
+      ? env.DB.prepare(`SELECT i.user_id AS id, ${BOT_NAME} AS name ${BOTS}
+        AND ${BOT_NAME} IN (SELECT value FROM json_each(?))`)
+        .bind(t.tenant, t.group_id, JSON.stringify(wanted)).all()
+      : { results: [] },
+    key ? env.DB.prepare(`SELECT DISTINCT author_key FROM messages
+      WHERE thread IN (SELECT thread FROM threads WHERE thread = ? OR logical_thread = ?)`)
+      .bind(key, key).all() : { results: [] },
+  ]);
   const found = [
     ...(results || []).map((r) => ({ ...r, kind: 'person' })),
     ...(bots || []).map((r) => ({ ...r, kind: 'bot' })),
@@ -1045,37 +1062,64 @@ export async function mentionsByName(env, t, names) {
     }
     byName.set(a.name, ids);
   }
-  const reached = await keptAccounts(env, t, {
-    ids: found.filter((a) => a.kind === 'person').map((a) => a.id),
-  });
-  // Who a name stands for: each person once, by their account for the thread.
-  const whom = (ids) => [...new Map([...ids.values()].map((a) => {
-    const id = a.kind === 'person' ? kept(reached, a.id) : a.id;
-    return [`${a.kind}:${id}`, { ...a, id }];
-  })).values()];
-  const tied = [...byName.values()].map(whom).filter((list) => list.length > 1).flat()
-    .map((a) => a.id);
-  const here = tied.length ? await inChannelOf(env, t, tied) : new Set();
+  const people = found.filter((a) => a.kind === 'person').map((a) => a.id);
+  const reached = await keptAccounts(env, t, { ids: people });
+  const channel = people.length
+    ? await inChannelOf(env, t, [...people, ...people.map((id) => kept(reached, id))])
+    : new Set();
+  const prefix = `${t.source}:${t.tenant}:`;
+  const posted = new Set((posters || []).map((r) => String(r.author_key || ''))
+    .filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
+  // Who a name stands for: each person once, by their account for the thread, in the channel
+  // or the thread when any of their accounts is, and Adobe's when any is.
+  const whom = (ids) => {
+    const out = new Map();
+    for (const a of ids.values()) {
+      const id = a.kind === 'person' ? kept(reached, a.id) : a.id;
+      const was = out.get(`${a.kind}:${id}`);
+      out.set(`${a.kind}:${id}`, {
+        ...a,
+        id,
+        here: Boolean((was && was.here) || channel.has(a.id) || channel.has(id)),
+        posted: Boolean((was && was.posted) || posted.has(a.id) || posted.has(id)),
+        staff: Boolean((was && was.staff) || Number(a.staff)),
+      });
+    }
+    return [...out.values()];
+  };
+  const one = (list) => (list.length === 1 ? list[0] : null);
   const pick = (ids) => {
     const accounts = whom(ids);
-    if (accounts.length === 1) {
-      return accounts[0];
-    }
-    const present = accounts.filter((a) => here.has(a.id));
-    return present.length === 1 ? present[0] : null;
+    const present = accounts.filter((a) => a.kind === 'bot' || a.here);
+    const a = one(accounts) || one(present) || one(present.filter((p) => p.posted));
+    return a && (strangers || a.kind === 'bot' || a.here || a.staff) ? a : null;
   };
-  return [...byName.values()].map(pick).filter(Boolean)
-    .map((a) => ({ id: a.id, name: a.name, kind: a.kind }));
+  const picked = new Map([...byName].map(([name, ids]) => [name, pick(ids)]));
+  // At each `@`, the longest name that is anyone's: when it stays text, its first words do.
+  const blocked = new Set();
+  for (const run of runs) {
+    const matched = run.filter((c) => byName.has(c.name));
+    const longest = Math.max(0, ...matched.map((c) => c.words));
+    if (longest && !matched.some((c) => c.words === longest && picked.get(c.name))) {
+      matched.filter((c) => c.words < longest).forEach((c) => blocked.add(c.name));
+    }
+  }
+  return [...picked].filter(([name, a]) => a && !blocked.has(name))
+    .map(([, a]) => ({ id: a.id, name: a.name, kind: a.kind }));
 }
 
 /**
  * The accounts the `@Name`s of a text written for entry `key` stand for: agents write names and
  * pick nobody from a list, so this is what makes their `@Name`s mentions (see `mentionsByName`).
+ * Nobody outside Adobe who is not in the channel: a person picks such a stranger knowingly, a
+ * name an agent wrote may be anyone's.
  */
 export async function writtenMentions(env, key, text) {
-  const names = mentionCandidates([text]);
-  const t = names.length && await target(env, key);
-  return t ? mentionsByName(env, t, names) : [];
+  if (!mentionRuns([text]).length) {
+    return [];
+  }
+  const t = await target(env, key);
+  return t ? mentionsByName(env, t, [text], { strangers: false }) : [];
 }
 
 /** Other names of an account, for the matching, without what its name already says. */

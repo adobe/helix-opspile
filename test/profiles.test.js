@@ -17,7 +17,7 @@ import { api as route, inbox } from '../src/api.js';
 import { render } from '../src/channels.js';
 import { TOOLS } from '../src/mcp-tools.js';
 import {
-  mentionCandidates, mentionKinds, mentionedPeople, partnerOf, profiles, relationOf,
+  mentionCandidates, mentionKinds, mentionRuns, mentionedPeople, partnerOf, profiles, relationOf,
 } from '../src/profiles.js';
 import { indexMessage } from '../src/threads.js';
 import { d1 } from './d1.js';
@@ -180,6 +180,14 @@ describe('profiles', () => {
   it('finds the names after each @', () => {
     assert.deepEqual(mentionCandidates(['hi @Ada Lovelace, see', 'a@b.example @Young, Cy.']), [
       'Ada', 'Ada Lovelace', 'Ada Lovelace, see', 'see Ada Lovelace', 'Young', 'Young, Cy', 'Cy Young',
+    ]);
+  });
+
+  it('keeps the names of each @ together, with how many words they take', () => {
+    assert.deepEqual(mentionRuns(['@Ada Lovelace and @Bo.']), [
+      [{ name: 'Ada', words: 1 }, { name: 'Ada Lovelace', words: 2 },
+        { name: 'Ada Lovelace and', words: 3 }],
+      [{ name: 'Bo', words: 1 }],
     ]);
   });
 

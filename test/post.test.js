@@ -213,20 +213,37 @@ describe('mentions', () => {
     const e = withAccounts(env());
     const key = 'slack:E1:C1:1.1';
     const bob = { id: 'U2', name: 'Bob Builder', kind: 'person' };
+    const member = e.DB.sqlite.prepare(`INSERT INTO channel_members (source, tenant, channel_id,
+      user_id) VALUES ('slack', 'E1', 'C1', ?)`);
+    // Outside Adobe and not in the channel: perhaps another customer's, so no mention.
+    assert.deepEqual(await writtenMentions(e, key, 'Hi @Bob Builder, thanks.'), []);
+    member.run('U2');
     assert.deepEqual(await writtenMentions(e, key, 'Hi @Bob Builder, thanks.'), [bob]);
     assert.deepEqual(await writtenMentions(e, key, '@Bob Builder and @Bob Builder'), [bob]);
     // Only whole names, of this workspace, of people: the rest stays text.
     assert.deepEqual(await writtenMentions(e, key, 'Hi @Bob, @Bob Elsewhere and @Bobbot'), []);
     assert.deepEqual(await writtenMentions(e, key, 'no one here'), []);
     assert.deepEqual(await writtenMentions(e, 'slack:E1:C1:9.9', '@Bob Builder'), []);
-    // Two accounts with one name: neither is guessed.
+    // Two accounts with one name, only one of them in the channel: that one.
     e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, fetched_at)
       VALUES ('slack', 'E1', 'U9', 'person', 'Bob Builder', '2026-10-21T10:00:00Z')`).run();
-    assert.deepEqual(await writtenMentions(e, key, '@Bob Builder'), []);
-    // Unless only one of them is in the channel.
-    e.DB.sqlite.prepare(`INSERT INTO channel_members (source, tenant, channel_id, user_id)
-      VALUES ('slack', 'E1', 'C1', 'U9')`).run();
-    assert.deepEqual(await writtenMentions(e, key, '@Bob Builder'), [{ ...bob, id: 'U9' }]);
+    assert.deepEqual(await writtenMentions(e, key, '@Bob Builder'), [bob]);
+    // Both in it: neither is guessed, nor someone named by the name's first word.
+    member.run('U9');
+    e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, staff,
+      fetched_at) VALUES ('slack', 'E1', 'U11', 'person', 'Bob', 1, '2026-10-21T10:00:00Z')`).run();
+    const text = '@Bob Builder can you send it?';
+    assert.deepEqual(await writtenMentions(e, key, text), []);
+    assert.equal(slackText(text, await writtenMentions(e, key, text)), text);
+    // That first word alone is that one.
+    assert.deepEqual(await writtenMentions(e, key, 'cc @Bob'), [
+      { id: 'U11', name: 'Bob', kind: 'person' },
+    ]);
+    // Unless one of them posted in the thread: the one a reply there names.
+    e.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at,
+      author_key) VALUES ('slack', 'E1', 'C1', '1.4', 'slack:E1:C1:1.1', '2026-10-21T10:00:00Z',
+      'slack:E1:U9')`).run();
+    assert.equal(slackText(text, await writtenMentions(e, key, text)), '<@U9> can you send it?');
   });
 
   it('finds @Names that are not all letters, and mentions them on Slack', async () => {
@@ -239,6 +256,10 @@ describe('mentions', () => {
     add.run('U32', 'Di Duck (she/her)');
     add.run('U33', 'Ed O\u2019Hare');
     add.run('U34', 'Fe\u0301lix Nu\u0301n\u0303ez');
+    for (const id of ['U31', 'U32', 'U33', 'U34']) {
+      e.DB.sqlite.prepare(`INSERT INTO channel_members (source, tenant, channel_id, user_id)
+        VALUES ('slack', 'E1', 'C1', ?)`).run(id);
+    }
     const text = '@Cy Young - Acme one small fix.\n\n(@Di Duck (she/her)), **@Ed O\u2019Hare**'
       + ' and @Fe\u0301lix Nu\u0301n\u0303ez: thanks!';
     const found = await writtenMentions(e, key, text);
@@ -343,8 +364,9 @@ describe('mentions', () => {
     assert.deepEqual(await knownMentions(e, t, ['U8', 'U0']), [
       { id: 'U1', name: 'Ada', kind: 'person' }, { id: 'U9', name: 'Cy Cust', kind: 'person' },
     ]);
+    // Written by an agent, a customer in no channel here stays text.
     const written = await writtenMentions(e, 'slack:E1:C1:1.1', 'cc @Cy Cust and @Ada');
-    assert.deepEqual(written.map((m) => `${m.id} ${m.name}`).sort(), ['U1 Ada', 'U9 Cy Cust']);
+    assert.deepEqual(written.map((m) => `${m.id} ${m.name}`).sort(), ['U1 Ada']);
   });
 
   // Made-up: a colleague who never posted in the thread, with a login unlike her name.
