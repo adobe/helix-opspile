@@ -124,6 +124,9 @@ const state = {
   tree: null,
   // Which file each kept map's clusters stand for (`clusters`), for an address from before.
   clusters: {},
+  // How much of each area its confirmed topics cover (GET /api/topics `coverage`,
+  // src/topiccoverage.js), by area: `{ threads, asked, covered, topics }`; null when unknown.
+  coverage: null,
   // New and proposed (GET /api/topics/proposed): null while it loads.
   proposed: null,
   // An action under way on a draft of it (`{ id, kind }`), and what came of the last; the draft
@@ -588,6 +591,8 @@ function newCtx() {
       && (a.team === d.team || mayArea(a.team)) && ['confirmed', 'draft'].includes(a.status || 'confirmed'))
       .sort((a, b) => Number(b.team === d.team) - Number(a.team === d.team)),
     agentFor: (f) => featureAgent(f),
+    // How much of an area its confirmed topics cover now: what a draft under it would add to.
+    coverage: (area) => state.coverage?.[area] || null,
   };
 }
 
@@ -628,6 +633,7 @@ async function reloadTopics() {
     state.areas = body.areas || state.areas;
     state.tree = body.tree || state.tree;
     state.clusters = body.clusters || state.clusters;
+    state.coverage = body.coverage || state.coverage;
     space.pos = null;
   }
 }
@@ -886,7 +892,8 @@ function reviewBy(a) {
 
 /**
  * The areas, and under each the topics the teams' files put under it (src/areas.js): their
- * threads on this map, their status, whether the viewer follows them, and changing them. A topic
+ * threads on this map, how much of each area its confirmed topics cover (`state.coverage`), their
+ * status, whether the viewer follows them, and changing them. A topic
  * under no team's area is listed at the end, orphaned.
  */
 function areasSection() {
@@ -920,12 +927,13 @@ function areasSection() {
     return `<tr${cls ? ` class="${cls}"` : ''} data-topic="${esc(a.id)}"><td>${name}${flags(a)}</td>
       <td class="n">${depth === 1 ? topics(a.id) || '–' : '–'}</td>
       <td class="n"${depth === 1 && count(a.id) ? '' : ' title="No threads on this map"'}>${depth === 1 ? count(a.id) || '–' : '–'}</td>
+      <td class="n">${(depth === 1 && TopicNew.coverage(state.coverage?.[a.id])) || '–'}</td>
       <td class="acts">${follow}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>${under(a.id).map(row).join('')}`;
   };
   const orphans = tree.filter((a) => a.orphaned);
   return `<h3>Areas <span class="sub">${list.length}</span></h3>
     ${note}${areaForm()}
-    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th></th></tr></thead><tbody>${list.map(row).join('')}${orphans.map(row).join('')}</tbody></table>
+    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th class="n" title="Of each area's threads of the last 26 weeks that Clef was asked about its confirmed topics, the share it put in one">Covered</th><th></th></tr></thead><tbody>${list.map(row).join('')}${orphans.map(row).join('')}</tbody></table>
     ${may && !state.editArea ? '<button id="newArea">New area or topic</button>' : ''}`;
 }
 
@@ -1652,6 +1660,7 @@ async function load() {
     state.icons = body.icons || { tech: {}, product: {} };
     state.tree = body.tree || null;
     state.clusters = body.clusters || {};
+    state.coverage = body.coverage || null;
     state.rebuild = body.rebuild || null;
     state.error = '';
     legacyLinks();

@@ -8,11 +8,15 @@
    `writeDrafts` and `writeDraft`. docs/STATE-MACHINES.md, "Topic drafts"; docs/models/README.md
    runs it.
 
-   Two named candidates of one map: `s`, first by the order the code falls back to (more
-   customers), whose check fails every time, and `g`, whose check passes but may fail MaxFail
-   times. A cron run (Pick, Claim, Ask, Store) takes the first candidate that is named and not
-   claimed by this run's time: with FixRotate those never tried first, then the one whose last
-   failed check is oldest (the claim's time it keeps), else by the fixed order alone. The claim is
+   Two named candidates of one map: `s`, first by customers, whose check fails every time, and
+   `g`, whose check passes but may fail MaxFail times. The order the code falls back to is the
+   rank of src/topiccoverage.js (RANK: the threads of its area left uncovered, stored on the row by
+   the batch that wrote it and fixed for the map, times its customers, then its customers): with
+   FixRank it puts CovFirst first (`g`: an area less covered, fewer customers), else customers
+   alone (the code before). A cron run (Pick, Claim, Ask, Store) takes the first candidate that is
+   named and not claimed by this run's time: with FixRotate those never tried first, then the one
+   whose last failed check is oldest (the claim's time it keeps), each by the rank, else by the
+   rank alone. The claim is
    the UPDATE … WHERE state = 'named' AND claimed_at is none or stale. A failed check adds a try:
    with FixCap the candidate is `no` at CHECK_TRIES (for its map only), else named again. A check
    that passes makes it `checked`. With `Write` the step is a draft's write: its centre is written
@@ -28,13 +32,15 @@
 
    Promises: no candidate's check (write) is tried more than CHECK_TRIES (WRITE_TRIES) times in a
    map (Bounded); `g` is settled within two runs and two more for each of its failures, whatever
-   `s` does (Settled); and between runs no centre is left of a draft not written (NoOrphan).
+   `s` does and whichever the rank puts first (Settled); between runs no centre is left of a
+   draft not written (NoOrphan); and of candidates none of which was tried, a run takes the one
+   the rank puts first, so the areas least covered get their checks and drafts first (Ranked).
 
    Code (compared with this model; `npm run models -- --stamp TopicChecks` after comparing again):
-     src/topicdrafts.js writeDrafts 7d82bf07
+     src/topicdrafts.js writeDrafts 74d817c0
      src/topicdrafts.js writeDraft bbfdc40e
-     src/topicdrafts.js checkCandidates 693ee28d
-     src/topicdrafts.js nameCandidates 20558ccf
+     src/topicdrafts.js checkCandidates f4faaefb
+     src/topicdrafts.js nameCandidates 276b3de8
 *)
 EXTENDS Naturals
 
@@ -44,23 +50,28 @@ CONSTANTS MaxRuns,    \* cron runs
           FixRotate,  \* the runs take turns: never tried first, then the oldest attempt
           FixCap,     \* a candidate is let go after Tries failed checks
           Write,      \* the step is a draft's write, not Clef's check
-          FixDrop     \* a failed write takes the centre it wrote away
+          FixDrop,    \* a failed write takes the centre it wrote away
+          CovFirst,   \* the candidate the rank (its area's uncovered threads x customers) puts first
+          FixRank     \* the order falls back to the rank, not to the customers alone
 
 C == {"s", "g"}
-\* The order the code falls back to: s first (more customers).
-Rank(c) == IF c = "s" THEN 0 ELSE 1
+\* By customers: s first (more customers).
+Customers(c) == IF c = "s" THEN 0 ELSE 1
+\* The rank (RANK): CovFirst first; the code before had the customers alone.
+Rank(c) == IF FixRank THEN (IF c = CovFirst THEN 0 ELSE 1) ELSE Customers(c)
 
-VARIABLES state, claimed, tries, asks, gfails, now, pc, pick, ok, centre, file
-vars == <<state, claimed, tries, asks, gfails, now, pc, pick, ok, centre, file>>
+VARIABLES state, claimed, tries, asks, gfails, now, pc, pick, ok, centre, file, misranked
+vars == <<state, claimed, tries, asks, gfails, now, pc, pick, ok, centre, file, misranked>>
 
 Init == /\ state = [c \in C |-> "named"] /\ claimed = [c \in C |-> 0]
         /\ tries = [c \in C |-> 0] /\ asks = [c \in C |-> 0] /\ gfails = 0
         /\ now = 0 /\ pc = "idle" /\ pick = "none" /\ ok = FALSE
         /\ centre = [c \in C |-> FALSE] /\ file = [c \in C |-> FALSE]
+        /\ misranked = FALSE
 
 Eligible(c, t) == state[c] = "named" /\ (claimed[c] = 0 \/ claimed[c] < t)
 
-\* The ORDER BY: `claimed_at IS NOT NULL, claimed_at, customers DESC, cluster`, or the last two.
+\* The ORDER BY: `claimed_at IS NOT NULL, claimed_at, RANK`, or RANK alone.
 Before(a, b) == IF FixRotate
                   THEN \/ claimed[a] = 0 /\ claimed[b] # 0
                        \/ (claimed[a] = 0) = (claimed[b] = 0)
@@ -68,20 +79,23 @@ Before(a, b) == IF FixRotate
                              \/ claimed[a] = claimed[b] /\ Rank(a) < Rank(b)
                   ELSE Rank(a) < Rank(b)
 
-\* A run starts: its time, and the first eligible candidate (none: nothing to check).
+\* A run starts: its time, and the first eligible candidate (none: nothing to check). Taking
+\* another than CovFirst while both are due and neither was tried is a misranked pick.
 Pick == /\ pc = "idle" /\ now < MaxRuns
         /\ now' = now + 1
         /\ LET due == {c \in C : Eligible(c, now + 1)} IN
-             IF due = {} THEN /\ pick' = "none" /\ pc' = "idle"
+             IF due = {} THEN /\ pick' = "none" /\ pc' = "idle" /\ UNCHANGED misranked
              ELSE /\ pick' = CHOOSE c \in due : \A d \in due \ {c} : Before(c, d)
                   /\ pc' = "claim"
+                  /\ misranked' = (misranked \/ (due = C /\ \A c \in C : claimed[c] = 0
+                                                   /\ pick' # CovFirst))
         /\ UNCHANGED <<state, claimed, tries, asks, gfails, ok, centre, file>>
 
 Claim == /\ pc = "claim"
          /\ IF Eligible(pick, now)
               THEN /\ claimed' = [claimed EXCEPT ![pick] = now] /\ pc' = "ask"
               ELSE /\ pc' = "idle" /\ UNCHANGED claimed
-         /\ UNCHANGED <<state, tries, asks, gfails, now, pick, ok, centre, file>>
+         /\ UNCHANGED <<state, tries, asks, gfails, now, pick, ok, centre, file, misranked>>
 
 \* Clef on its threads, or the write (its centre first, then the file): s fails always, g passes or
 \* fails (MaxFail times at most).
@@ -93,7 +107,7 @@ Ask == /\ pc = "ask"
        /\ centre' = IF Write THEN [centre EXCEPT ![pick] = TRUE] ELSE centre
        /\ file' = IF Write /\ ok' THEN [file EXCEPT ![pick] = TRUE] ELSE file
        /\ pc' = "store"
-       /\ UNCHANGED <<state, claimed, tries, now, pick>>
+       /\ UNCHANGED <<state, claimed, tries, now, pick, misranked>>
 
 \* The UPDATE … WHERE state = 'named' AND claimed_at = the run's.
 Store == /\ pc = "store"
@@ -111,7 +125,7 @@ Store == /\ pc = "store"
          /\ centre' = IF Write /\ FixDrop /\ ~ok /\ ~file[pick]
                         THEN [centre EXCEPT ![pick] = FALSE] ELSE centre
          /\ pc' = "idle"
-         /\ UNCHANGED <<asks, gfails, now, pick, ok, file>>
+         /\ UNCHANGED <<asks, gfails, now, pick, ok, file, misranked>>
 
 Next == Pick \/ Claim \/ Ask \/ Store
 
@@ -128,4 +142,7 @@ Settled == (pc = "idle" /\ now >= 2 + 2 * gfails) => state["g"] # "named"
 
 \* Between runs, every centre is of a draft written.
 NoOrphan == pc = "idle" => \A c \in C : centre[c] => file[c]
+
+\* Of candidates none of which was tried, the one the rank puts first is taken first.
+Ranked == ~misranked
 ====

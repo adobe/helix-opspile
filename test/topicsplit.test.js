@@ -314,9 +314,8 @@ describe('the splits in D1', () => {
     assert.deepEqual(rows().filter((x) => x.kind === 'split').map((x) => x.state), ['waiting', 'waiting']);
   });
 
-  it('takes the parts of the paths with the most threads, SPLIT_PARTS a map', async () => {
-    const { e, built, rows } = world();
-    // Two more areas just as split: their parts wait for the next map.
+  /** Two more areas split as cdn is, assets of 72 threads and code of 66, parts of map 6 too. */
+  function twoMore(e, built) {
     const extra = [];
     for (const [area, n] of [['assets', 72], ['code', 66]]) {
       const more = mapOf([[`${area}x`, n / 2, 400], [`${area}y`, n / 2, 500]], 9);
@@ -338,11 +337,40 @@ describe('the splits in D1', () => {
       threads: built.map.threads.map((t) => ({ key: t.key, topic: 0 })),
     });
     e.DB.sqlite.prepare('UPDATE topic_maps SET map = ? WHERE id = 6').run(json);
+  }
+
+  it('takes the parts of the paths with the most threads, SPLIT_PARTS a map', async () => {
+    const { e, built, rows } = world();
+    // Two more areas just as split: their parts wait for the next map.
+    twoMore(e, built);
     await splitMap(e, built, NOW);
     const split = rows().filter((x) => x.kind === 'split');
     const by = (area) => split.filter((x) => x.area === area).map((x) => x.state);
     assert.ok(SPLIT_PARTS < 6);
     assert.deepEqual([by('cdn'), by('assets'), by('code')], [['new', 'new'], ['new', 'new'], ['later', 'later']]);
+  });
+
+  it('takes the parts of the areas with the most threads uncovered first, as the reconcile counted', async () => {
+    const { e, built, rows } = world();
+    twoMore(e, built);
+    // The map's reconcile: code, the smallest, is the least covered; assets the most.
+    e.DB.sqlite.prepare('INSERT INTO topic_reconciles (map, at, report) VALUES (7, ?, ?)')
+      .run(NOW.toISOString(), JSON.stringify({ uncovered: { cdn: 30, assets: 4, code: 60 } }));
+    await splitMap(e, built, NOW);
+    const split = e.DB.sqlite.prepare(`SELECT area, state, uncovered FROM topic_candidates
+      WHERE map = 7 AND kind = 'split' ORDER BY cluster`).all();
+    const by = (area) => split.filter((x) => x.area === area).map((x) => [x.state, x.uncovered]);
+    assert.deepEqual([by('code'), by('cdn'), by('assets')], [
+      [['new', 60], ['new', 60]], [['new', 30], ['new', 30]], [['later', 4], ['later', 4]],
+    ]);
+    // No count (a reconcile from before): none stored, and the most threads first, as before.
+    e.DB.sqlite.exec('DELETE FROM topic_candidates WHERE map = 7; DELETE FROM topic_reconciles');
+    await splitMap(e, built, NOW);
+    assert.deepEqual(rows().filter((x) => x.kind === 'split').map((x) => x.state), [
+      'new', 'new', 'new', 'new', 'later', 'later',
+    ]);
+    assert.deepEqual(e.DB.sqlite.prepare(`SELECT DISTINCT uncovered FROM topic_candidates
+      WHERE map = 7 AND kind = 'split'`).all().map((r) => r.uncovered), [null]);
   });
 });
 

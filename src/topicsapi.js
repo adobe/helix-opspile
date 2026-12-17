@@ -34,8 +34,9 @@
  *   (`mergeAcross`); `GET /api/topics/proposed`: New and proposed (src/topicpage.js), and the
  *   merges half done.
  * - `GET /api/topics` has the tree too (src/topicpage.js `topicTree`: the map's threads by path)
- *   and what each cluster of the kept maps stands for (`clusterPaths`), and the trends' data the
- *   paths' names and the taxonomy's marks (`withTree`).
+ *   and what each cluster of the kept maps stands for (`clusterPaths`), how much of each area its
+ *   confirmed topics cover (src/topiccoverage.js, counts only), and the trends' data the paths'
+ *   names and the taxonomy's marks (`withTree`).
  */
 
 import { readText } from './agent/repos.js';
@@ -54,6 +55,7 @@ import {
   askRebuild, rebuildState, sendTopicJob, unqueued,
 } from './topicrebuild.js';
 import { foundTopics } from './topicdrafts.js';
+import { areaCoverage } from './topiccoverage.js';
 import { reviewedTopics } from './topicreviews.js';
 import { KB_IO } from './topicconfirm.js';
 import {
@@ -70,6 +72,26 @@ import {
  */
 export const TRENDS_TTL_MS = 5 * 60000;
 const trendsCache = new WeakMap();
+/**
+ * How long each area's coverage (src/topiccoverage.js) is kept for GET /api/topics, per database
+ * as the trends are: a read of every area's threads of 26 weeks (under 200 ms on production), which
+ * the backfill moves by a few threads a minute at most.
+ */
+export const COVERAGE_TTL_MS = 5 * 60000;
+const coverageCache = new WeakMap();
+
+/** Each area's coverage, kept COVERAGE_TTL_MS; null where it could not be read (none is shown). */
+async function coverageOf(env) {
+  const hit = coverageCache.get(underlying(env.DB));
+  if (hit && Date.now() - hit.at < COVERAGE_TTL_MS) {
+    return hit.coverage;
+  }
+  const coverage = await areaCoverage(env).catch(() => null);
+  if (coverage) {
+    coverageCache.set(underlying(env.DB), { at: Date.now(), coverage });
+  }
+  return coverage;
+}
 
 /** The teams whose areas `me` may change: every team for the admin team, else those they manage. */
 async function areaTeams(env, me) {
@@ -160,13 +182,16 @@ export async function openMerges(env) {
 
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
-  const [latest, areas, teams, names, memberships, icons, clusters, rebuild] = await Promise.all([
+  const [
+    latest, areas, teams, names, memberships, icons, clusters, rebuild, coverage,
+  ] = await Promise.all([
     latestTopicMap(env), allAreas(env), areaTeams(env, me),
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY slug').all(),
     env.DB.prepare('SELECT person, team FROM team_members ORDER BY person, team').all(),
     iconMaps(env).catch(() => ({ tech: {}, product: {} })),
     clusterPaths(env).catch(() => ({})),
     rebuildState(env).catch(() => null),
+    coverageOf(env),
   ]);
   // The map's threads by path (Clef's answers): the bubbles of the tree (src/topicpage.js).
   const tree = latest ? await topicTree(env, latest.map.threads.map((t) => t.key))
@@ -192,6 +217,8 @@ export async function topicsPage(env, me, follows) {
     clusters,
     // What a Rebuild does now, and what the last reconcile came to (src/topicrebuild.js).
     rebuild,
+    // How much of each area its confirmed topics cover (src/topiccoverage.js): counts only.
+    coverage,
     may: { areas: teams, rebuild: teams.length > 0 },
   });
 }
