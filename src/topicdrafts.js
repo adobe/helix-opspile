@@ -47,6 +47,9 @@ import {
 import { DRAFT, FOLLOWED_TOPIC, KB_IO } from './topicconfirm.js';
 import { BY, namesOne } from './topicnames.js';
 import {
+  areaCoverage, RANK, uncoveredFor, uncoveredOf,
+} from './topiccoverage.js';
+import {
   askTopics, garbled, stateOf, threadMessages, threadReactions, TOPIC_MIN,
 } from './label.js';
 
@@ -408,7 +411,13 @@ export async function reconcileMap(env, built, now = new Date()) {
   const started = Date.now();
   const at = now.toISOString();
   const keys = [...parts.threads.keys()];
-  const [files, previous] = await Promise.all([filesOf(env, keys), previousOf(env, built.id)]);
+  const [files, previous, coverage] = await Promise.all([
+    filesOf(env, keys),
+    previousOf(env, built.id),
+    // What its candidates would cover (src/topiccoverage.js): a failed count ranks none.
+    areaCoverage(env, now).catch(() => null),
+  ]);
+  const uncovered = coverage && uncoveredOf(coverage);
   const common = new Set(keys.filter((k) => previous.keys.has(k)));
   const clusters = [...parts.clusters, ...parts.dissolved];
   const {
@@ -431,8 +440,9 @@ export async function reconcileMap(env, built, now = new Date()) {
       WHERE path IN (SELECT value FROM json_each(?2)) AND COALESCE(missed_map, 0) < ?1`)
       .bind(built.id, JSON.stringify(missed)),
     ...candidates.map((c) => db.prepare(`INSERT OR IGNORE INTO topic_candidates (map, cluster,
-        area, kind, target, team, threads, others, customers, centre, state, outcome, found_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        area, kind, target, team, threads, others, customers, centre, state, outcome, found_at,
+        uncovered)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(
         built.id,
         c.id,
@@ -447,6 +457,7 @@ export async function reconcileMap(env, built, now = new Date()) {
         c.state,
         c.outcome,
         at,
+        uncoveredFor(c.area, uncovered),
       )),
     // Each cluster's file, for the addresses of the clusters (src/topicpage.js), as long as its
     // map is kept: a record, which nothing here reads.
@@ -469,6 +480,8 @@ export async function reconcileMap(env, built, now = new Date()) {
       proposed: candidates.filter((c) => c.state === 'proposed').length,
       once: candidates.filter((c) => c.state === 'once').length,
       missed: missed.length,
+      // Each area's coverage as it ranked the candidates, which the split ranks its parts by.
+      ...(coverage ? { coverage, uncovered } : {}),
     })),
   ];
   await db.batch(statements);
@@ -536,14 +549,15 @@ export function parseDraftNames(text, rows, customers = new Map()) {
 }
 
 /**
- * Cron: the candidates of map `map` that are not named yet, NAMES_PER_RUN at most, in one call
+ * Cron: the candidates of map `map` that are not named yet, NAMES_PER_RUN at most, those that
+ * would cover most of their area first (src/topiccoverage.js RANK), in one call
  * of the namer (src/topicmap.js askNamer). Each name is stored once (from `new` to `named`, with
  * its path): two runs at once keep the first's. A path some team's tree has is a match, never a
  * second file. A call that failed names nothing: they are named by the next run, NAME_TRIES times.
  */
 export async function nameCandidates(env, map, now = new Date()) {
   const { results: rows } = await env.DB.prepare(`SELECT * FROM topic_candidates
-    WHERE map = ? AND state = 'new' ORDER BY cluster LIMIT ?`).bind(map, NAMES_PER_RUN).all();
+    WHERE map = ? AND state = 'new' ORDER BY ${RANK} LIMIT ?`).bind(map, NAMES_PER_RUN).all();
   if (!(rows || []).length) {
     return { named: 0 };
   }
@@ -683,7 +697,8 @@ export async function checkCandidate(env, row) {
  * Cron: CHECKS_PER_RUN named candidates of map `map` checked (checkCandidate), each claimed for
  * CLAIM_MS: `checked` when Clef tells it apart, `no` when it does not (for this map: the next
  * map's cluster is asked again). A failed check keeps its claim's time, so the runs take turns:
- * those never tried first, then the one tried longest ago; after CHECK_TRIES failures it is `no`
+ * those never tried first, then the one tried longest ago, each by how much of its area it would
+ * cover (RANK); after CHECK_TRIES failures it is `no`
  * too, for this map only, so that one that always fails takes no other's turn
  * (docs/models/TopicChecks.tla).
  */
@@ -692,7 +707,7 @@ export async function checkCandidates(env, map, now = new Date()) {
   const stale = new Date(now.getTime() - CLAIM_MS).toISOString();
   const { results } = await env.DB.prepare(`SELECT * FROM topic_candidates WHERE map = ?
       AND state = 'named' AND (claimed_at IS NULL OR claimed_at < ?)
-    ORDER BY claimed_at IS NOT NULL, claimed_at, customers DESC, cluster LIMIT ?`)
+    ORDER BY claimed_at IS NOT NULL, claimed_at, ${RANK} LIMIT ?`)
     .bind(map, stale, CHECKS_PER_RUN).all();
   const out = { checked: 0, no: 0, failed: 0 };
   for (const row of results || []) {
@@ -865,14 +880,15 @@ export async function writeDraft(env, row, {
  * Cron: one draft of map `map` written (writeDraft), claimed so that no other write is under way
  * (a stale claim, CLAIM_MS old, is taken over) and only while the map has fewer than
  * DRAFTS_PER_MAP written or being written. The runs take turns: a write taken over first, then
- * the drafts never tried, then the one whose last failed write is oldest.
+ * the drafts never tried, then the one whose last failed write is oldest, each by how much of its
+ * area it would cover (RANK): within DRAFTS_PER_MAP, the areas least covered get theirs first.
  */
 export async function writeDrafts(env, map, { io = KB_IO, now = new Date() } = {}) {
   const at = now.toISOString();
   const stale = new Date(now.getTime() - CLAIM_MS).toISOString();
   const row = await env.DB.prepare(`SELECT * FROM topic_candidates WHERE map = ?1
       AND state IN ('checked', 'writing') AND (claimed_at IS NULL OR claimed_at < ?2)
-    ORDER BY state = 'writing' DESC, claimed_at IS NOT NULL, claimed_at, customers DESC, cluster
+    ORDER BY state = 'writing' DESC, claimed_at IS NOT NULL, claimed_at, ${RANK}
     LIMIT 1`).bind(map, stale).first();
   if (!row) {
     return { written: 0 };

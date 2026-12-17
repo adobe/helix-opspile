@@ -49,6 +49,7 @@ import {
 } from './topicdrafts.js';
 import { CONFIRMED, MAX_DEPTH, TOPIC_ROWS } from './areas.js';
 import { DRAFT } from './topicconfirm.js';
+import { uncoveredFor } from './topiccoverage.js';
 import { packVectors } from './trends.js';
 
 /**
@@ -85,7 +86,9 @@ export const APART = 0.7;
 /**
  * The parts that are candidates a map, at most (but those of one path, however many): half of
  * the drafts the cron writes of a map (DRAFTS_PER_MAP), so that a map's splits leave the other
- * half to its new clusters. The paths with the most threads first; the others wait for a map.
+ * half to its new clusters. The areas with the most threads left uncovered first (a topic's parts
+ * cover none more: src/topiccoverage.js), then the paths with the most threads; the others wait
+ * for a map.
  */
 export const SPLIT_PARTS = DRAFTS_PER_MAP / 2;
 /**
@@ -474,7 +477,8 @@ async function splitInput(env, built, keys) {
  * its splits (planSplits), in one batch: each split a row of `topic_splits`; each part that
  * matched a file that path's centre and counts; each other part a row of `topic_candidates`, a
  * candidate (`new`) when it was a part before too, its path's split is neither open (OPEN_SPLIT)
- * nor dismissed (DISMISSED_SPLIT), and its path is of those with the most threads whose parts
+ * nor dismissed (DISMISSED_SPLIT), and its path is of those first by the threads of it left
+ * uncovered (the map's reconcile's count), then by the most threads, whose parts
  * add up to SPLIT_PARTS; a technology's parts `proposed` Features, never written. Every
  * statement holds once per map, so a split run again changes nothing. `{ map, split, candidates,
  * proposed, ms }`, logged, `ms` as the reconcile's (src/topicdrafts.js reconcileMap).
@@ -490,6 +494,10 @@ export async function splitMap(env, built, now = new Date()) {
   const lastOf = new Map((built.map?.threads || []).map((t) => [t.key, t.last]));
   const threads = new Map([...parts.threads].map(([k, t]) => [k, { ...t, last: lastOf.get(k) }]));
   const input = await splitInput(env, built, keys);
+  // What each part would cover, as the map's reconcile counted it (src/topiccoverage.js).
+  const counted = await env.DB.prepare(`SELECT json_extract(report, '$.uncovered') AS u
+    FROM topic_reconciles WHERE map = ?`).bind(built.id).first().catch(() => null);
+  const uncovered = parse(counted?.u, null);
   const vectorOf = (k) => parts.threads.get(k)?.vector || null;
   // A cluster of the map mostly inside a topic says the topic holds a topic of its own.
   const covered = new Set(parts.clusters.filter((c) => c.area)
@@ -510,7 +518,8 @@ export async function splitMap(env, built, now = new Date()) {
   const db = env.DB;
   const since = new Date(now.getTime() - OPEN_MS).toISOString();
   // The paths whose parts may be candidates: neither open nor dismissed as read now (the batch
-  // decides again), the most threads first.
+  // decides again), those whose parts would cover most of their area first (an area's: a topic's
+  // cover none more), then the most threads.
   const fresh = [];
   for (const p of plans.filter((x) => x.kind === 'topic'
     && x.parts.some((part) => !part.match && part.again))) {
@@ -523,7 +532,9 @@ export async function splitMap(env, built, now = new Date()) {
   }
   const chosen = new Set();
   let taken = 0;
-  for (const p of fresh.sort((a, b) => b.n - a.n || a.path.localeCompare(b.path))) {
+  const rank = (p) => uncoveredFor(p.path, uncovered) || 0;
+  for (const p of fresh.sort((a, b) => rank(b) - rank(a) || b.n - a.n
+    || a.path.localeCompare(b.path))) {
     const n = p.parts.filter((part) => !part.match && part.again).length;
     if (!chosen.size || taken + n <= SPLIT_PARTS) {
       chosen.add(p.path);
@@ -575,10 +586,11 @@ export async function splitMap(env, built, now = new Date()) {
         } else {
           // Open and dismissed are decided here, in the batch: two runs at once split a path once.
           statements.push(db.prepare(`INSERT OR IGNORE INTO topic_candidates (map, cluster, area,
-              kind, target, team, threads, others, customers, centre, found_at, state, outcome)
+              kind, target, team, threads, others, customers, centre, found_at, state, outcome,
+              uncovered)
             SELECT ?1, ?2, ?3, '${SPLIT}', ?3, ?4, ?5, ?6, ?7, ?8, ?9, s.state,
               CASE s.state WHEN 'no' THEN 'split dismissed' WHEN 'waiting' THEN 'a split is open'
-                WHEN 'later' THEN 'other splits first' ELSE NULL END
+                WHEN 'later' THEN 'other splits first' ELSE NULL END, ?13
             FROM (SELECT CASE WHEN ?10 = 0 THEN 'once' WHEN ${DISMISSED_SPLIT('?3')} THEN 'no'
               WHEN ${OPEN_SPLIT('?3', '?1', '?11')} THEN 'waiting'
               WHEN ?12 = 0 THEN 'later' ELSE 'new' END AS state) s`)
@@ -590,6 +602,7 @@ export async function splitMap(env, built, now = new Date()) {
               part.again ? 1 : 0,
               since,
               chosen.has(p.path) ? 1 : 0,
+              uncoveredFor(p.path, uncovered),
             ));
         }
       }

@@ -18,7 +18,8 @@
                 a Rebuild's job): TopicRebuild.tla has one of them reconciled a MIN_RECONCILE_GAP,
                 which this model does not count on.
      SRead(m)   splitMap's read: whether T's split is open or dismissed (`busy`), what picks the
-                paths whose parts may be candidates.
+                paths whose parts may be candidates (among several, those whose area the map's
+                reconcile counted the most threads of uncovered first: one path here).
      SStore(m)  its batch: the part `once` (not a part of the map before, any map's may be),
                 `no` (dismissed), `waiting` (open), `later` (busy as read) or `new`; with FixBatch
                 open and dismissed are decided in the batch, else as read.
@@ -60,13 +61,13 @@
    (800 k states, ten seconds with one worker, four with `-workers auto`).
 
    Code (compared with this model; `npm run models -- --stamp TopicSplit` after comparing again):
-     src/topicsplit.js splitMap b295579a
+     src/topicsplit.js splitMap e877444e
      src/topicsplit.js OPEN_SPLIT f9634690
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
-     src/topicdrafts.js writeDrafts 7d82bf07
+     src/topicdrafts.js writeDrafts 74d817c0
      src/topicdrafts.js writeDraft bbfdc40e
-     src/topicdrafts.js checkCandidates 693ee28d
-     src/topicdrafts.js reconcileMap 378cb4c4
+     src/topicdrafts.js checkCandidates f4faaefb
+     src/topicdrafts.js reconcileMap 9a604ad5
 *)
 EXTENDS Naturals, FiniteSets, TLC
 

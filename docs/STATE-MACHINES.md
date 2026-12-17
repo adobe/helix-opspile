@@ -2008,7 +2008,10 @@ next map is compared with the reconciled one before it. The cron runs work on th
 reconciled map's candidates: a candidate's name and path are
 written once (from `new` to `named`), a check is claimed for CLAIM_MS and leaves it `named` when
 Clef failed, keeping its claim's time so that the runs take turns (those never tried first, then
-the oldest attempt), and `no` for the map after CHECK_TRIES failures; a write is claimed only
+the oldest attempt, each by its rank: src/topiccoverage.js RANK, the uncovered threads of its
+area the reconcile's batch stored on its row times its customers, fixed for the map, so every run
+reads one order and the areas least covered go first), and `no` for the map after CHECK_TRIES
+failures; a write is claimed only
 while no other write holds a claim and the map has fewer than DRAFTS_PER_MAP written or
 being written; a claim whose run died is taken over once it is stale. The write matches again
 first: a file of the path in D1, or a centre of another path near it (a draft written meanwhile, not
@@ -2041,8 +2044,10 @@ configurations: the removal with the follow guard alone, its mark on the compile
 naming the cluster itself and writing beside another, the reconcile matching no dismissed file, a
 draft written over whatever file is there, and a failed write taking away the centre of a path
 whose other write is open); [TopicChecks.tla](models/TopicChecks.tla) (a candidate whose check, or
-write, always fails ahead of another; `Broken`: every run taking the first by customers again, no
-cap on the tries, and a failed write keeping a centre of no file).
+write, always fails ahead of another, and the rank putting the other first; `Broken`: every run
+taking the first by customers again, no cap on the tries, a failed write keeping a centre of no
+file, and the order by customers alone, which takes the candidate of the better covered area
+first).
 
 **Topic review.** a draft the cron wrote → due → started → taken → ended (done, unanswered or
 timeout), or gone (`topic_reviews`, src/topicreviews.js; the session in the team's
@@ -2090,7 +2095,10 @@ newest writes it after the next map is built), while a write of a part is record
 cron compiles long before), or while a part is a draft; it is dismissed once a person dismissed a
 recorded part and confirmed none. Decided from the read before the batch instead, two maps built
 at once would both split the path. A split run again changes nothing (`INSERT OR IGNORE` by map
-and cluster). The parts are then named, checked and written by the writer of "Topic drafts" (a
+and cluster). Which paths' parts are candidates and which wait (`later`, SPLIT_PARTS) is an order
+read before the batch, as before (the areas the map's reconcile counted the most uncovered threads
+of first, its report's, then the most threads), and each part's rank is stored with its row, as
+a candidate's is. The parts are then named, checked and written by the writer of "Topic drafts" (a
 part a check failed on stays `named`, and so keeps the split open, until CHECK_TRIES failures or a
 no end it), one write at a time, created only where there is no file: a 409 or a failure deletes the write's own
 record, and a record a dead run left stays, so the split stays open. Timing: a claim and its

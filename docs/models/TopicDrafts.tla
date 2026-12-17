@@ -15,6 +15,9 @@
    (`centre`), that row's removal mark (`mark`, `topic_centres.removing`), and whether no cluster
    matched it for STALE_MAPS maps (`stale`, the maps a map at a time as one).
      Reconcile  RRead: D1's rows and the centres; the cluster is in this map or not (`present`).
+                (It reads each area's coverage too, src/topiccoverage.js, stored on the
+                candidates as their rank: an order of the cron's runs over a map's candidates,
+                one cluster here, which decides none of the promises.)
                 RStore, the batch: a match clears `stale` of the paths matched (a cluster that is
                 the whole of its area is the area's, no candidate: a match to this model); no
                 cluster sets it of the drafts read; a cluster that matched nothing is the newest
@@ -57,11 +60,11 @@
    for it (OneFile).
 
    Code (compared with this model; `npm run models -- --stamp TopicDrafts` after comparing again):
-     src/topicdrafts.js reconcileMap 378cb4c4
+     src/topicdrafts.js reconcileMap 9a604ad5
      src/topicdrafts.js reconcile ed79d466
      src/topicdrafts.js matchCluster d789b9e9
-     src/topicdrafts.js nameCandidates 20558ccf
-     src/topicdrafts.js writeDrafts 7d82bf07
+     src/topicdrafts.js nameCandidates 276b3de8
+     src/topicdrafts.js writeDrafts 74d817c0
      src/topicdrafts.js writeDraft bbfdc40e
      src/topicdrafts.js removeDraft 86de6cb4
      src/topicdrafts.js removeStaleDrafts 044705cb
