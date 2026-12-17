@@ -251,6 +251,21 @@ export async function grantsOf(env, thread, kind, now = new Date()) {
   return new Map((results || []).map((r) => [r.name, r.at]));
 }
 
+/**
+ * Whether `person` granted `thread` (an entry's key) the tool `name` themselves, and the grant is
+ * in force at `now`: what lets the agent post from that person's sidebar turn
+ * (src/agent/tools.js `sidebarRefusal`). Rejects when D1 does; the caller counts that as no.
+ */
+export async function grantedBy(env, thread, name, person, now = new Date()) {
+  if (!thread || !env.DB || person === null || person === undefined) {
+    return false;
+  }
+  const row = await env.DB.prepare(`SELECT 1 AS yes FROM tool_requests
+    WHERE thread = ? AND kind = 'tool' AND name = ? AND status = 'granted' AND expires_at > ?
+      AND decided_by = ? LIMIT 1`).bind(thread, name, now.toISOString(), Number(person)).first();
+  return Boolean(row);
+}
+
 /** The fields of a routed request its thread in the inbox of who decides it shows. */
 const ROUTED = `SELECT r.*, d.name AS decider, v.name AS revoker,
     COALESCE(l.title, t.title) AS thread_title, t.team AS thread_team, t.org AS thread_org,

@@ -533,7 +533,7 @@ export async function approversNow(env, r, { team, org }) {
  */
 export const grantText = (r) => (parsePersonal(r.name)
   ? `Granted: you have **${r.title}** in this thread for the next ${HOURS} hours (tool request ${r.id}). It is mine and acts as me: use it only while you answer my sidebar messages, for what I ask; opspile refuses it in any other turn. Go on with what you needed it for.`
-  : `Granted: you have **${r.title}** in this thread for the next ${HOURS} hours (tool request ${r.id}), in every turn, not only in the sidebar. Go on with what you needed it for.`);
+  : `Granted: you have **${r.title}** in this thread for the next ${HOURS} hours (tool request ${r.id}), in every turn, not only in the sidebar.${r.kind === 'tool' && r.name === 'post_message' ? ' Since I granted it, you may also post and react right here, while you answer my sidebar messages, what I ask you to.' : ''} Go on with what you needed it for.`);
 
 /** What the person who denied request `r` says to the agent in the sidebar. */
 export const denyText = (r) => `Denied: you do not get **${r.title}** (tool request ${r.id}). Go on without it.`;

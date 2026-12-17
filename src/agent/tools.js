@@ -130,6 +130,7 @@ import {
 import { getHunch } from '../hunches.js';
 import { signalRelevance } from '../signalrelevance.js';
 import { addSidebarFollowup } from '../sidebar.js';
+import { grantedBy } from '../toolrequests.js';
 import { teamsOf } from '../shares.js';
 import { find, withSnippets } from '../search.js';
 import { queueExport } from '../clickhouse.js';
@@ -204,9 +205,30 @@ const FIT = {
   query_memory: { more: 'Select fewer columns or rows: substring(text, 1, 500), a smaller LIMIT.' },
   web_search: { more: 'Ask for fewer results (`limit`).' },
 };
-// While the agent answers a sidebar message (src/sidebar.js), nothing it does reaches the channel.
-const SIDEBAR_REFUSED = 'Not while you answer a sidebar message: the sidebar never reaches the channel. Nothing was sent. Say in your answer what you would send, or put it in the draft.';
+// While the agent answers a sidebar message (src/sidebar.js), nothing it does reaches the channel,
+// unless the person it answers granted it post_message themselves (`sidebarRefusal`).
+const SIDEBAR_REFUSED = 'Not while you answer a sidebar message: the sidebar never reaches the channel, unless the colleague you answer granted you Post messages themselves (request_tool). Nothing was sent. Say in your answer what you would send, or put it in the draft.';
 const inSidebar = async (ctx) => Boolean(ctx.inSidebar && await ctx.inSidebar());
+
+/**
+ * Why post_message and add_reaction may not act in the turn running now, or null. In a turn on
+ * the thread's messages they may. In a sidebar turn (and when the transcript cannot be read)
+ * only where the person whose sidebar message it answers (`ctx.speaker()`, from the turn's
+ * latest input, src/agent/sidebar.js `currentSpeaker`) granted thread `key` post_message
+ * themselves, and that grant is in force now (`grantedBy`): they asked for it to go out. Not a
+ * colleague's grant, nor the team's switch, nor a read that failed. docs/models/SidebarPost.tla.
+ */
+export async function sidebarRefusal(ctx, key, now = new Date()) {
+  if (!await inSidebar(ctx)) {
+    return null;
+  }
+  const who = ctx.speaker ? await ctx.speaker().catch(() => null) : null;
+  if (who === null || who === undefined) {
+    return SIDEBAR_REFUSED;
+  }
+  const granted = await grantedBy(ctx.env, key, 'post_message', who, now).catch(() => false);
+  return granted ? null : SIDEBAR_REFUSED;
+}
 // Whom the `@Name`s of a reply or draft mention (src/post.js `writtenMentions`), for its answer:
 // an `@Name` that is not named there stays text, and nobody is notified.
 const taggedNote = (mentions) => `, tags ${mentions.map((m) => m.name).join(', ') || 'nobody'}`;
@@ -2367,8 +2389,9 @@ function readTools(ctx, wide, scopeOf = null) {
  * `tools` is the list of keys that are on; `ctx` as for opspileExtension, with `shell()`, what
  * the computer's shell is and has (the ThreadAgent's `shellInfo`), and
  * `posted(platformMessageId)` to call for every message the agent posts, `inSidebar()`, whether
- * the turn answers a sidebar message (src/agent/sidebar.js: then posting, reacting and asking
- * the admin bots are refused), and
+ * the turn answers a sidebar message (src/sidebar.js: then posting and reacting are refused
+ * unless its author granted post_message themselves, `sidebarRefusal`), `speaker()`, who wrote
+ * it (src/agent/sidebar.js `currentSpeaker`), and
  * `schedule(when, callback, payload)`, the ThreadAgent's.
  *
  * A knowledge-base agent (no thread) has the computer, the web search and its team's extraction
@@ -2417,10 +2440,11 @@ export function agentToolsExtension(ctx, tools) {
       }),
       executionMode: 'sequential',
       async execute(args) {
-        if (await inSidebar(ctx)) {
-          return fail(SIDEBAR_REFUSED);
-        }
         const t = await ctx.target();
+        const refused = await sidebarRefusal(ctx, t.key);
+        if (refused) {
+          return fail(refused);
+        }
         const max = MAX_POST[t.source];
         if (max && String(args.text || '').trim().length > max) {
           return fail(`Too long: ${platformName(t.source)} takes up to ${max} characters. Nothing was posted.`);
@@ -2480,10 +2504,11 @@ export function agentToolsExtension(ctx, tools) {
       }),
       executionMode: 'sequential',
       async execute(args) {
-        if (await inSidebar(ctx)) {
-          return fail(SIDEBAR_REFUSED);
-        }
         const t = await ctx.target();
+        const refused = await sidebarRefusal(ctx, t.key);
+        if (refused) {
+          return fail(refused);
+        }
         const res = await reactAsApp(env, t.key, args.message, args.emoji);
         if (res.error) {
           return fail(`No reaction was added: ${res.error}`);

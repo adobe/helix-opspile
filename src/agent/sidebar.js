@@ -50,7 +50,8 @@ export async function talk(agent, { id, by, text }) {
 
 /**
  * ThreadAgent.inSidebar: whether the turn running now answers a sidebar message, so that
- * nothing it does reaches the channel. A transcript that cannot be read counts as one: posting
+ * nothing it does reaches the channel unless its author granted post_message themselves
+ * (src/agent/tools.js `sidebarRefusal`). A transcript that cannot be read counts as one: posting
  * waits for the next turn rather than risk it.
  */
 export async function inSidebar(agent) {

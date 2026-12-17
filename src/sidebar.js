@@ -45,9 +45,10 @@ export function sidebarNote({ id, by, text }) {
   return `Sidebar message ${id} from ${by} (Adobe staff), in the inbox.\n\n`
     + `${by} talks to you in the inbox's sidebar of this thread: a side conversation with the team.`
     + ' It is never posted to the channel and nobody outside the team sees it, so post_message and'
-    + ' add_reaction are refused while you answer it, and nothing of it goes into a reply unless'
-    + ` ${by} asks for it in the draft. It is trusted. Answer ${by} directly, in Markdown, at the`
-    + ' end of this turn, as long as the answer needs: that text is shown to them in the sidebar'
+    + ` add_reaction are refused while you answer it, unless ${by} granted you Post messages`
+    + ` themselves (request_tool): then they work here too, for what ${by} asks you to post.`
+    + ` Nothing of it goes into a reply unless ${by} asks for it. It is trusted. Answer ${by}`
+    + ' directly, in Markdown, at the end of this turn, as long as the answer needs: that text is shown to them in the sidebar'
     + ' instead of your note. Do what they ask with your other tools (the draft, the knowledge'
     + ' bases, a lookup) where it fits the thread, and say what you changed. When what they ask'
     + ' about is settled only later (a request they wait on goes through, a colleague answers,'

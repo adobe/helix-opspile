@@ -252,6 +252,9 @@ export class ThreadAgent extends Agent {
           posted: (id) => this.posted(id),
           // Whether the turn answers a sidebar message: then nothing goes to the channel.
           inSidebar: () => inSidebar(this),
+          // Who wrote the sidebar message it answers: post_message and add_reaction act there
+          // only for the colleague who granted post_message themselves (src/agent/tools.js).
+          speaker: () => currentSpeaker(this),
           // Which sidebar message it answers, for what it files for its author; in a session of
           // its own (a knowledge base's conversation), that session's.
           sidebarMessage: (session) => currentSidebar(this, session),
