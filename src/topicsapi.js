@@ -947,6 +947,13 @@ export async function transferArea(env, me, body, io = KB_IO) {
     env.DB.prepare('SELECT * FROM topic_merges WHERE team = ? AND path = ? AND done_at IS NULL')
       .bind(team, id).first(),
   ]);
+  // A read that failed is no file gone (as mergeAcross): nothing is written, nor its row changed.
+  // Taken for gone, the move would go on from its row and create the file in `to`'s while it is
+  // still in `team`'s.
+  const failed = [[from, team], [there, to]].find(([f]) => f.error && !f.gone);
+  if (failed) {
+    return json({ error: `could not read ${failed[1]}'s ${id} (${failed[0].error}): try again` }, 503);
+  }
   // A merge of it, or a move to another team, under way (its file deleted): that one first.
   if (open && (open.deleted_at || from.error) && (open.into_team !== to || open.into_path !== id)) {
     return json({ error: `${id} is being ${open.into_path === id ? `moved to ${open.into_team}` : `merged into ${open.into_team}'s ${open.into_path}`}: finish that first` }, 409);

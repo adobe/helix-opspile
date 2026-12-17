@@ -39,7 +39,9 @@
    With `Transfer`, the merge is of x into itself in I's knowledge base: Move to <team>
    (src/topicsapi.js `transferArea`), on the merge's row with the whole file (`content`). Its W2
    creates x's file in I (`hasI`), only where I has none (a write of y meanwhile is no 409), and
-   is skipped where I has it (a request before it died after its create); nothing rewrites (the
+   is skipped where I has it (a request before it died after its create); a read of either file
+   that failed, rather than found none, writes nothing (a 503: Die), as the merge's; nothing
+   rewrites (the
    path is the same), and Finish only ends the row. A follow of x is taken while D1 has x as
    anyone's topic (`rowsF` or I's rows, `rowsI`) and, with FixBlock, the row is not deleted and
    open (done, the path is I's topic). The person's write back of a create that was refused needs
@@ -66,7 +68,7 @@
      src/topicsapi.js mergeAcross 8435bc58
      src/topicsapi.js finishStatements 730941ad
      src/topicsapi.js MERGE_HOLDS 4ad902c6
-     src/topicsapi.js transferArea 7dbc8a1f
+     src/topicsapi.js transferArea 68e2e1e2
      src/follows.js FOLLOWABLE_TOPIC 7846f2a7
      src/areas.js topicRewrites 86e392ab
      src/areas.js areaStatements 7eb1a763
@@ -188,8 +190,8 @@ OtherWrite == /\ Other /\ others = 0 /\ headI < MaxI
               /\ lists' = [lists EXCEPT ![headI + 1] = lists[headI]]
               /\ hasI' = [hasI EXCEPT ![headI + 1] = hasI[headI]]
               /\ pend' = pend \cup {<<"I", headI + 1>>}
-              /\ UNCHANGED <<kbF, movesI, markI, rowsI, late, crons, fails, follows, rowsX, row, pc, rX,
-                             rY, retries>>
+              /\ UNCHANGED <<kbF, movesI, markI, rowsI, late, crons, fails, follows, rowsX, row,
+                             pc, rX, rY, retries>>
 
 StoreF(k) == /\ rowsF' = (k = 1) /\ markF' = k
              /\ UNCHANGED <<headF, kbI, follows, rowsX>>

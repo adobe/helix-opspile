@@ -440,6 +440,36 @@ describe('a topic moved to another team\'s knowledge base', { skip: !hasGit() &&
     }
   });
 
+  it('writes nothing when a knowledge base could not be read, half done or not: 503', async () => {
+    const { srv, e } = await kbs();
+    try {
+      const { transferArea } = await import('../src/topicsapi.js');
+      const down = (repo) => ({
+        read: async (env, r, ...rest) => (r === repo ? { error: 'Artifacts unreachable' } : KB_IO.read(env, r, ...rest)),
+        write: async () => assert.fail('nothing is written'),
+      });
+      for (const repo of ['kb-team-edge', 'kb-team-shop']) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await transferArea(e, ADMIN, { team: 'edge', id: 'checkout/carts', to: 'shop' }, down(repo));
+        assert.equal(r.status, 503);
+      }
+      assert.equal(e.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM topic_merges').get().n, 0);
+      // Half moved (its row open, its file deleted), and the source unreadable: not gone, so the
+      // move does not go on from its row.
+      const read = await KB_IO.read(e, 'kb-team-edge', 'areas/checkout/carts.md');
+      e.DB.sqlite.prepare(`INSERT INTO topic_merges (team, path, into_team, into_path, name, status,
+          moved, by, at, deleted_at, content) VALUES ('edge', 'checkout/carts', 'shop',
+          'checkout/carts', 'Carts', 'confirmed', '[]', 'ada@staff.example', ?1, ?1, ?2)`)
+        .run(NOW.toISOString(), read.text);
+      const r = await transferArea(e, ADMIN, { team: 'edge', id: 'checkout/carts', to: 'shop' }, down('kb-team-edge'));
+      assert.equal(r.status, 503);
+      // Shop ops' knowledge base has no commit at all: nothing was written to it.
+      assert.equal(srv.head('kb-team-shop'), null);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('half done, takes no follow of the path, is listed, and finishes when asked again', async () => {
     const { srv, e } = await kbs();
     try {
