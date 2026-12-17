@@ -623,7 +623,7 @@ describe('the agent\'s switchable tools', () => {
       capture(step('bash', { command: 'cat missing.txt' })),
       // Longer than a typical staff reply (src/agent/draftlength.js): refused, nothing is sent.
       capture(step('post_message', { text: 'word '.repeat(100) })),
-      capture(step('post_message', { text: '@Cy Customer, purges take up to 5 minutes.' })),
+      capture(step('post_message', { text: '@Cy Customer, purges take up to 5 minutes. cc @Nobody Here' })),
       capture(step('add_reaction', { message: '1792584000.000100', emoji: ':tada:' })),
       capture(fauxAssistantMessage('Posted the purge time.')),
     ]);
@@ -642,13 +642,13 @@ describe('the agent\'s switchable tools', () => {
     assert.equal(sum.text.trim(), '2\n1\ndata.csv');
     assert.ok(missing.error);
     assert.match(missing.text, /missing\.txt/);
-    assert.match(post.text, /^posted on Slack \(message 1792584999\.000900, tags [^)]+\)\./);
+    assert.match(post.text, /^posted on Slack \(message 1792584999\.000900, tags Cy Customer; an @ that tags nobody stays text: [^)]*which find_member tells\)\./);
     assert.equal(reacted.text, 'reacted with :tada: on Slack.');
     assert.deepEqual(posts, [{
       channel: 'C1',
       thread_ts: '1792584000.000100',
-      text: '<@U2>, purges take up to 5 minutes.',
-      blocks: [{ type: 'markdown', text: '<@U2>, purges take up to 5 minutes.' }],
+      text: '<@U2>, purges take up to 5 minutes. cc @Nobody Here',
+      blocks: [{ type: 'markdown', text: '<@U2>, purges take up to 5 minutes. cc @Nobody Here' }],
     }, { channel: 'C1', timestamp: '1792584000.000100', name: 'tada' }]);
     assert.deepEqual(posted, ['1792584999.000900']);
     // A post that sent no draft is counted as the agent's own (src/draftevents.js).

@@ -97,6 +97,7 @@ import {
 } from './okf.js';
 import { staffInstructions } from './staff.js';
 import { writtenMentions } from '../post.js';
+import { mentionRuns } from '../profiles.js';
 import { MAX_POST, postAsApp, reactAsApp } from './posting.js';
 import {
   MAX_DRAFT_FILE_BYTES, MAX_DRAFT_FILES, sniffImage, storeDraftFile,
@@ -208,8 +209,14 @@ const FIT = {
 const SIDEBAR_REFUSED = 'Not while you answer a sidebar message: the sidebar never reaches the channel. Nothing was sent. Say in your answer what you would send, or put it in the draft.';
 const inSidebar = async (ctx) => Boolean(ctx.inSidebar && await ctx.inSidebar());
 // Whom the `@Name`s of a reply or draft mention (src/post.js `writtenMentions`), for its answer:
-// an `@Name` that is not named there stays text, and nobody is notified.
-const taggedNote = (mentions) => `, tags ${mentions.map((m) => m.name).join(', ') || 'nobody'}`;
+// an `@Name` that is not named there stays text, and nobody is notified. An `@` that tags nobody
+// is said, and why it may be, so the agent can find whom it meant.
+const UNTAGGED = '; an @ that tags nobody stays text: a name of several people in the channel, of nobody here, or of someone outside Adobe the inbox does not know is in it, which find_member tells';
+const taggedNote = (mentions, written = '') => {
+  const names = new Set(mentions.map((m) => m.name));
+  const untagged = mentionRuns([written]).some((run) => !run.some((c) => names.has(c.name)));
+  return `, tags ${mentions.map((m) => m.name).join(', ') || 'nobody'}${untagged ? UNTAGGED : ''}`;
+};
 
 /**
  * read_file's answer: the file `args.file` (from `args.offset`) of a message of `entry` (as
@@ -1799,7 +1806,7 @@ export function opspileExtension(ctx) {
           if (!res.ok) {
             return fail(body.error || `failed (${res.status})`);
           }
-          const tagged = taggedNote(mentions);
+          const tagged = taggedNote(mentions, args.text);
           const note = lengthNote(length);
           const pictures = body.draft.files.length ? `, with ${body.draft.files.map((f) => f.name).join(', ')}` : '';
           return text(`saved (version ${body.draft.updated_at}${tagged}${pictures})${note ? ` ${note}` : ''}`);
@@ -2468,7 +2475,7 @@ export function agentToolsExtension(ctx, tools) {
           }
         }
         const sent = files.length ? `, with ${files.map((f) => f.name).join(', ')}` : '';
-        return text(`posted on ${platformName(res.platform)} (message ${res.id}${taggedNote(mentions)}${sent}).${invitedNote(res)}${used}`);
+        return text(`posted on ${platformName(res.platform)} (message ${res.id}${taggedNote(mentions, args.text)}${sent}).${invitedNote(res)}${used}`);
       },
     }));
     list.push(defineTool({

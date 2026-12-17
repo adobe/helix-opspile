@@ -5123,7 +5123,10 @@ Nothing is kept between calls: no lifecycle.
 of several in it, the one who posted in the thread; otherwise it stays text. Someone outside
 Adobe who is not in the channel is never one: the name may be another customer's guest. And an
 `@` stands for the longest name that is anyone's, so when "@Ada Lovelace" stays text, "@Ada" of
-it is not a mention of a third person named Ada either.
+it is not a mention of a third person named Ada either. Where a channel's members are not
+listed in full (a Teams shared channel, a list cut short), a customer who never posted there stays
+text too: the safe side. The tool's answer says whom it tags and, when an `@` tags nobody, why it
+may not have (src/agent/tools.js `taggedNote`), so the agent can check with `find_member`.
 
 **Mentions of people who are not in.** When a message the agent is told about mentions someone
 on the platform (a `via = 'id'` row in `mentions`; a name in the text does not count) who is not
