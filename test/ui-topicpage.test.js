@@ -296,6 +296,39 @@ describe('New and proposed (ui/topicnew.js)', () => {
       kind: 'feature', name: 'Y', tech: 'x/y', threads: 20, customers: 7, examples: [],
     }), /Name no customer/);
   });
+
+  it('says how much of its area a draft under an area, or an area\'s split, would add to', () => {
+    const coverage = {
+      cdn: {
+        threads: 120, asked: 80, covered: 20, topics: 2,
+      },
+      seo: {
+        threads: 40, asked: 0, covered: 0, topics: 0,
+      },
+    };
+    const html = TopicNew.render(ctx({
+      drafts: [DRAFT, {
+        ...DRAFT, id: 'cdn/purges/keys', name: 'Keys', parent: 'cdn/purges',
+      }, {
+        ...DRAFT, id: 'seo/maps', name: 'Maps', parent: 'seo',
+      }],
+      splits: [{
+        path: 'seo', name: 'SEO', k: 2, why: ['threads'], threads: 40, customers: 9, drafts: [], parts: [{ threads: 12, customers: 4, state: 'new' }],
+      }],
+      features: [],
+      merges: [],
+    }, { coverage: (a) => coverage[a] || null }));
+    assert.match(html, /Would cover threads of CDN, of which its topics cover 25% now/);
+    assert.match(html, /title="Of its 120 threads of the last 26 weeks, Clef was asked about every confirmed topic of it on 80, and put 20 of those in one; 40 not asked yet, which the backfill asks"/);
+    // A draft and a split under seo, which has no topic; none for a part of a topic.
+    assert.equal(html.match(/Would cover threads of seo, which has no confirmed topic yet/g).length, 2);
+    assert.equal(html.match(/Would cover/g).length, 3);
+    // The areas' list: the share of the asked, and those to ask apart.
+    assert.match(TopicNew.coverage(coverage.cdn), />25%<span class="sub">40 to ask<\/span>/);
+    assert.match(TopicNew.coverage(coverage.seo), />no topics</);
+    assert.match(TopicNew.coverage({ ...coverage.cdn, asked: 0, covered: 0 }), />not asked yet</);
+    assert.equal(TopicNew.coverage(null), '');
+  });
 });
 
 describe('the chart\'s marks (ui/trendview.js)', () => {

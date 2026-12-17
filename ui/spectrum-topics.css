@@ -282,6 +282,10 @@ p.trend { display: flex; align-items: center; }
 .spectrum .panel table.areas td.acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--spectrum-spacing-75); }
 .spectrum .panel table.areas tr.off td:first-child { color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .panel table.areas .pickr-a { text-align: left; }
+/* How much of an area its confirmed topics cover (src/topiccoverage.js): its share, and the
+   threads still to ask under it. */
+.spectrum .panel table.areas .cov { white-space: nowrap; }
+.spectrum .panel table.areas .cov .sub { display: block; }
 /* A topic under its area, a part under its topic (src/areas.js). */
 .spectrum .panel table.areas tr.nested td:first-child { padding-inline-start: var(--spectrum-spacing-300); }
 .spectrum .panel table.areas tr.nested.d3 td:first-child { padding-inline-start: var(--spectrum-spacing-500); }
