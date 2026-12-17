@@ -571,6 +571,9 @@ describe('the agent\'s switchable tools', () => {
     const e = env();
     e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, fetched_at)
       VALUES ('slack', 'E1', 'U2', 'person', 'Cy Customer', '2026-10-21T10:00:00Z')`).run();
+    // In the channel: an agent mentions nobody outside Adobe who is not.
+    e.DB.sqlite.prepare(`INSERT INTO channel_members (source, tenant, channel_id, user_id)
+      VALUES ('slack', 'E1', 'C1', 'U2')`).run();
     e.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at)
       VALUES ('slack', 'E1', 'C1', '1792584000.000100', ?, '2026-10-21T10:00:00Z')`).run(SLACK);
     const posts = [];

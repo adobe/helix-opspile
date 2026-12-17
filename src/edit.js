@@ -21,7 +21,6 @@ import {
   slackWithBlocks, target, TEAMS_EDIT_SCOPE, teamsMessage, threadOf, withTypedBots,
 } from './post.js';
 import { portalAccount, portalAuthor, portalCall } from './portalsource.js';
-import { mentionCandidates } from './profiles.js';
 import { segment } from './raw.js';
 import { teamsOf } from './shares.js';
 import { resolveShortcodes } from './shortcodes.js';
@@ -80,7 +79,7 @@ async function bodyOf(env, t, id) {
 async function mentionsFor(env, t, id, ids) {
   const [picked, before] = await Promise.all([
     knownMentions(env, t, ids),
-    bodyOf(env, t, id).then((body) => mentionsByName(env, t, mentionCandidates([body]))),
+    bodyOf(env, t, id).then((body) => mentionsByName(env, t, [body])),
   ]);
   const seen = new Set(picked.map((m) => m.id));
   return [...picked, ...before.filter((m) => !seen.has(m.id))];

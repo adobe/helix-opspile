@@ -5117,6 +5117,14 @@ threads, `list_channel_threads` 50, `find_channels` 25, the topic map's 30 topic
 threads and 8 signals, `web_search` 10 results), and the guard is there for the day one is not.
 Nothing is kept between calls: no lifecycle.
 
+**Names an agent writes.** An agent picks nobody from a list: each `@Name` in its post or draft
+(and in an MCP client's) is a mention of the one account it stands for (`writtenMentions`,
+`mentionsByName` in `src/post.js`). Of several people of that name, the one in the channel, and
+of several in it, the one who posted in the thread; otherwise it stays text. Someone outside
+Adobe who is not in the channel is never one: the name may be another customer's guest. And an
+`@` stands for the longest name that is anyone's, so when "@Ada Lovelace" stays text, "@Ada" of
+it is not a mention of a third person named Ada either.
+
 **Mentions of people who are not in.** When a message the agent is told about mentions someone
 on the platform (a `via = 'id'` row in `mentions`; a name in the text does not count) who is not
 in the channel, or on Teams the Teams team, the agent is told so below the messages and says so in
